@@ -1,7 +1,7 @@
 // pluginracks_http.go — switch, routes and timer for the plugin racks that
 // show Live's VST3 plugins in Push's own browser. Work lives in package
 // pluginracks; this file holds the on/off setting, one run at a time, and
-// the 60 s check of Live's plugin database.
+// the regular check of Live's plugin database.
 package main
 
 import (
@@ -41,7 +41,9 @@ func newestMTime(files ...string) time.Time {
 	return m
 }
 
-const pluginracksTickEvery = 60 * time.Second
+// Short: a user loads a new plugin seconds after Live starts, and its
+// parameter file must be there first. One tick = three stat calls.
+const pluginracksTickEvery = 3 * time.Second
 
 func pluginracksConfig() pluginracks.Config {
 	return pluginracks.Config{
@@ -251,7 +253,7 @@ func pluginracksTick() {
 	runClaimed(pluginracksSyncFn, true)
 }
 
-// startPluginracks: once now, then every 60 s. Call after waitForBootSettle.
+// startPluginracks: once now, then every tick. Call after waitForBootSettle.
 func startPluginracks() {
 	pluginracksTick()
 	go func() {

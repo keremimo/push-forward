@@ -534,9 +534,9 @@ plugin has one. Surge XT, Vital and Valhalla Supermassive do not have one. Vital
 
 Turn it on in the web UI: System page, VST3 PLUGINS card, **Racks and encoders on Push**.
 It is off by default, also after an update. When it is on, Push Manager checks Live's
-plugin database every 60 seconds and updates the racks when it changed. **Rebuild**
+plugin database every 3 seconds and updates the racks when it changed. **Rebuild**
 runs it now. The racks follow `plugin-folders.json`: a plugin in a folder shows in that
-folder, and a folder edit starts a run within a minute. Turning it off removes every file Push Manager wrote. A rack you saved there
+folder, and a folder edit starts a run within a few seconds. Turning it off removes every file Push Manager wrote. A rack you saved there
 yourself stays.
 
 Tested on a Push 3 with AbletonOS 3.23 and Live 12.4.17 (2026-12-22), with Surge XT
