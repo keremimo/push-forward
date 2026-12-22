@@ -513,11 +513,11 @@ func (s *Store) dropPacks(st State) (State, error) {
 			continue
 		}
 		next, kept, err := s.removePack(st, p.Plugin, p.Name)
+		st = next
 		if err != nil {
 			errs = errors.Join(errs, err)
 			continue
 		}
-		st = next
 		if kept > 0 {
 			s.tell("%s: %s from %s stay, because you changed them.", p.Plugin, count(kept, "preset"), p.Name)
 		}

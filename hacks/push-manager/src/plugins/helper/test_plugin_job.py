@@ -170,6 +170,10 @@ class ConvertTest(Case):
         got = self.run_job("convert", os.path.join(self.dir, "in"), os.path.join(self.dir, "o2"),
                            "--known", known)
         self.assertEqual((got["same"], got["same_ids"], len(got["made"])), (1, {VITAL: 1}, 1))
+        self.assertEqual(got["known"], {VITAL: digest})
+        # twice in the input is no reason to be in "known"
+        self.put("in/Copy.vital", vital("Bass"))
+        self.assertEqual((self.convert()["same"], self.convert()["known"]), (1, {}))
 
     def test_convert_copies_ready(self):
         data = preset(b"state", SURGE, cont=True)

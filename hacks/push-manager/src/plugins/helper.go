@@ -96,29 +96,45 @@ type badFile struct{ File, Why string }
 type Converted struct {
 	Dir              string // "" when Files is 0
 	Files, Same, Bad int
+
+	shares  []string          // paths of Same files, ours or not
+	digests map[string]string // file in Dir -> digest
 }
 
 // Convert turns presets under src into .vstpreset files under out, by class
 // ID. Skips what the User Library has. A file that cannot be read has no
 // class: it counts for the only class, else under key "" (never a class).
 func (s *Store) Convert(src, glob, out string) (map[string]*Converted, error) {
-	res, _, err := s.convert(src, glob, out)
+	have, err := s.digests()
+	if err != nil {
+		return nil, err
+	}
+	res, _, err := s.convert(src, glob, out, have)
 	return res, err
 }
 
-func (s *Store) convert(src, glob, out string) (map[string]*Converted, []badFile, error) {
+// digests of all presets in the User Library -> path. Slow: reads all of it.
+func (s *Store) digests() (map[string]string, error) {
 	// a half pack in the User Library must not count as presets the user has
 	s.mu.Lock()
 	_, err := s.loadFinished()
 	s.mu.Unlock()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	var have struct{ Digests map[string]string }
-	if err := s.ask(&have, "digests", s.Library); err != nil {
-		return nil, nil, err
+	var got struct{ Digests map[string]string }
+	if err := s.ask(&got, "digests", s.Library); err != nil {
+		return nil, err
 	}
-	known, err := writeKnown(filepath.Dir(out), have.Digests)
+	if got.Digests == nil {
+		got.Digests = map[string]string{}
+	}
+	return got.Digests, nil
+}
+
+// convert: have is what digests gave.
+func (s *Store) convert(src, glob, out string, have map[string]string) (map[string]*Converted, []badFile, error) {
+	known, err := writeKnown(filepath.Dir(out), have)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -131,8 +147,10 @@ func (s *Store) convert(src, glob, out string) (map[string]*Converted, []badFile
 		Made []struct {
 			File    string
 			ClassID string `json:"class_id"`
+			Digest  string
 		}
-		SameIDs map[string]int `json:"same_ids"`
+		SameIDs map[string]int      `json:"same_ids"`
+		Known   map[string][]string // class -> digests in have
 		Bad     []badFile
 	}
 	if err := s.ask(&got, append(args, "--known="+known)...); err != nil {
@@ -153,12 +171,24 @@ func (s *Store) convert(src, glob, out string) (map[string]*Converted, []badFile
 		c := of(m.ClassID)
 		c.Dir = dir
 		c.Files++
+		if m.Digest != "" {
+			if c.digests == nil {
+				c.digests = map[string]string{}
+			}
+			c.digests[filepath.Base(m.File)] = m.Digest
+		}
 	}
 	for id, n := range got.SameIDs {
 		if !hexClassID.MatchString(id) {
 			return nil, nil, fmt.Errorf("bad helper output: class %q", id)
 		}
-		of(id).Same = n
+		c := of(id)
+		c.Same = n
+		for _, d := range got.Known[id] {
+			if path := have[d]; path != "" {
+				c.shares = append(c.shares, path)
+			}
+		}
 	}
 	if n := len(got.Bad); n > 0 {
 		only := ""

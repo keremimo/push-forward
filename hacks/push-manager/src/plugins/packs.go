@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -90,8 +91,8 @@ func presetFiles(r *os.Root) ([]string, error) {
 
 // AddPack moves dir's files to PresetRoot/<Plugin>/<Name>. dir is "" or a
 // folder in tmp/. No files but Same = all of them are in the User Library:
-// still a pack, or the one of that name and class when there is one. Else a
-// used name gets " (2)".
+// still a pack, or the one of that name, class and source when there is one.
+// Else a used name gets " (2)". p.Shares: paths of Same files, we keep those of ours.
 func (s *Store) AddPack(p Pack, dir string) (Pack, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -101,6 +102,7 @@ func (s *Store) AddPack(p Pack, dir string) (Pack, error) {
 	}
 	p.Plugin, p.Name = cleanName(p.Plugin), cleanName(p.Name)
 	p.Files = map[string]string{}
+	p.Shares = old.onlyShared(p.Shares, nil)
 	var from *os.Root
 	var names []string
 	if dir != "" {
@@ -118,14 +120,22 @@ func (s *Store) AddPack(p Pack, dir string) (Pack, error) {
 		}
 		same := func(n string) int {
 			i := old.pack(p.Plugin, n)
-			if i >= 0 && old.Packs[i].ClassID != p.ClassID {
+			if i >= 0 && (old.Packs[i].ClassID != p.ClassID || old.Packs[i].Source != p.Source) {
 				return -1
 			}
 			return i
 		}
 		p.Name = freeName(p.Name, func(n string) bool { return same(n) < 0 && old.taken(p.Plugin, n) })
 		if i := same(p.Name); i >= 0 {
-			return old.Packs[i], nil
+			q := old.Packs[i]
+			shares := old.onlyShared(append(slices.Clone(q.Shares), p.Shares...), q.Files)
+			if len(shares) == len(q.Shares) {
+				return q, nil
+			}
+			q.Shares, q.Same = shares, max(q.Same, len(shares))
+			old.Packs = slices.Clone(old.Packs)
+			old.Packs[i] = q
+			return q, s.save(old)
 		}
 		return p, s.save(old.with(p))
 	}
@@ -154,6 +164,96 @@ func (s *Store) AddPack(p Pack, dir string) (Pack, error) {
 func (st State) with(p Pack) State {
 	st.Packs = append(slices.Clip(st.Packs), p)
 	return st
+}
+
+// onlyShared: those of paths that a pack of ours has, each once, not in own.
+func (st State) onlyShared(paths []string, own map[string]string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	ours := map[string]bool{}
+	for _, p := range st.Packs {
+		for path := range p.Files {
+			ours[path] = own[path] == ""
+		}
+	}
+	var left []string
+	for _, path := range paths {
+		if ours[path] {
+			left = append(left, path)
+			ours[path] = false
+		}
+	}
+	return left
+}
+
+// handOver gives files of pack i to packs that count on them. Changed files
+// not: the user's now. Never to a pack that goes too. done: relative paths.
+func (s *Store) handOver(st State, i int, dirs map[string]*os.Root) (_ State, done []string, err error) {
+	heirs := map[string]int{}
+	for n, p := range slices.Backward(st.Packs) { // first one wins
+		for _, path := range p.Shares {
+			if n != i && !p.Removing {
+				heirs[path] = n
+			}
+		}
+	}
+	next := st
+	next.Packs = slices.Clone(st.Packs)
+	for n := range next.Packs {
+		next.Packs[n].Files = maps.Clone(next.Packs[n].Files)
+	}
+	for path, hash := range st.Packs[i].Files {
+		n, ok := heirs[path]
+		if !ok {
+			continue
+		}
+		rel, err := under(s.PresetRoot, path)
+		if err != nil {
+			return st, nil, err
+		}
+		if same, _, err := unchanged(dirs[filepath.Dir(rel)], filepath.Base(rel), hash); err != nil {
+			return st, nil, err
+		} else if !same {
+			continue
+		}
+		q := &next.Packs[n]
+		if q.Files == nil {
+			q.Files = map[string]string{}
+		}
+		q.Files[path] = hash
+		q.Same = max(q.Same-1, 0)
+		delete(next.Packs[i].Files, path)
+		done = append(done, rel)
+	}
+	if len(done) == 0 {
+		return st, nil, nil
+	}
+	next.dropShares()
+	return next, done, s.save(next)
+}
+
+// dropShares forgets paths that are no longer another pack's. st.Packs must be a copy.
+func (st State) dropShares() {
+	for i := range st.Packs {
+		st.Packs[i].Shares = st.onlyShared(st.Packs[i].Shares, st.Packs[i].Files)
+	}
+}
+
+// unchanged: file name in r (nil: no folder) has this hash. there: something is.
+func unchanged(r *os.Root, name, want string) (same, there bool, err error) {
+	if r == nil {
+		return false, false, nil
+	}
+	fi, err := r.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, false, nil
+	}
+	if err != nil || !fi.Mode().IsRegular() {
+		return false, true, err
+	}
+	hash, err := hashFile(r, name)
+	return err == nil && hash == want, true, err
 }
 
 // place saves what it will do, writes the temp folder, saves the pack,
@@ -344,7 +444,8 @@ func (st State) remember(plugin, name string) State {
 	return st
 }
 
-// removePack: caller holds mu. Gives the state after it. Can run again after a stop.
+// removePack: caller holds mu. Gives the state as saved, also with an error.
+// Can run again after a stop.
 func (s *Store) removePack(st State, plugin, name string) (_ State, kept int, err error) {
 	i := st.pack(plugin, name)
 	if i < 0 {
@@ -379,28 +480,25 @@ func (s *Store) removePack(st State, plugin, name string) (_ State, kept int, er
 		}
 		dirs[dir] = r
 	}
+	// new owners are saved before anything is deleted
+	after, given, err := s.handOver(st, i, dirs)
+	if err != nil {
+		return st, 0, err
+	}
+	st = after
+	for _, rel := range given {
+		delete(files, rel)
+	}
 	for rel, want := range files {
 		r, name := dirs[filepath.Dir(rel)], filepath.Base(rel)
-		if r == nil {
-			continue
-		}
-		fi, err := r.Lstat(name)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
+		same, there, err := unchanged(r, name, want)
 		if err != nil {
 			return st, kept, err
 		}
-		if !fi.Mode().IsRegular() {
-			kept++
-			continue
-		}
-		hash, err := hashFile(r, name)
-		if err != nil {
-			return st, kept, err
-		}
-		if hash != want {
-			kept++
+		if !same {
+			if there {
+				kept++
+			}
 			continue
 		}
 		if err := r.Remove(name); err != nil {
@@ -412,6 +510,7 @@ func (s *Store) removePack(st State, plugin, name string) (_ State, kept int, er
 	}
 	next := st
 	next.Packs = slices.Delete(slices.Clone(st.Packs), i, i+1)
+	next.dropShares()
 	if err := s.save(next); err != nil {
 		return st, kept, err
 	}

@@ -47,7 +47,7 @@ type RowPack struct {
 	Name   string `json:"name"`
 	Source string `json:"source"`
 	Count  int    `json:"count"` // Same too
-	Same   int    `json:"same"`  // the user had these
+	Same   int    `json:"same"`  // were in the library already
 }
 
 // NeedsRestart: something waits for the next Live restart.

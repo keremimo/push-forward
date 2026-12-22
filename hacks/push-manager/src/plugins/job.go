@@ -27,15 +27,20 @@ type job struct {
 	s      *Store
 	ctx    context.Context
 	report Report
-	dir    string // in tmp/, only root writes: downloads, bundles to place
-	work   string // in dir, user ableton writes: unpacked, converted
-	n      int
-	res    Result
-	undos  []func() error
+	// in tmp/, made by root: downloads, bundles to place. Against broken archives
+	// and links, not a hostile plugin: Dir's parent is ableton's on a real Push,
+	// so ableton can rename what is in there
+	dir   string
+	work  string // in dir, user ableton writes: unpacked, converted
+	n     int
+	res   Result
+	undos []func() error
 	// what archives may still unpack
 	bytesLeft int64
 	filesLeft int
 	noInfo    map[string]bool // bundles that failed their check
+	// digests of the User Library, with what this job added. nil: not read yet
+	have map[string]string
 }
 
 // oneLine: errors.Join and helpers make lines, the page shows a sentence.

@@ -39,8 +39,11 @@ type Pack struct {
 	Name    string            `json:"name"`
 	Source  string            `json:"source"` // "recipe" | "user"
 	Files   map[string]string `json:"files"`  // full path -> SHA-256
-	Same    int               `json:"same"`
+	Same    int               `json:"same"`   // were in the User Library already
 	Bad     int               `json:"bad"`
+	// paths of Same files that another pack of ours has. That pack goes: the
+	// file is ours then. Same files not in here are the user's. Old state: none.
+	Shares []string `json:"shares,omitempty"`
 	// its plugin is gone, files may be half gone. See dropPacks.
 	Removing bool `json:"removing,omitempty"`
 }

@@ -161,8 +161,11 @@ func (j *job) presets(name, source, src, glob string, find func(classID string) 
 	var classes map[string]*Converted
 	var bad []badFile
 	err := s.room()
+	if err == nil && j.have == nil {
+		j.have, err = s.digests()
+	}
 	if err == nil {
-		classes, bad, err = s.convert(src, glob, j.path(j.work, "out"))
+		classes, bad, err = s.convert(src, glob, j.path(j.work, "out"), j.have)
 	}
 	if err != nil {
 		j.note("The presets from %s could not be added: %v", name, err)
@@ -203,7 +206,7 @@ func (j *job) presets(name, source, src, glob string, find func(classID string) 
 		if c.Files == 0 && c.Same == 0 {
 			continue
 		}
-		if err := j.addPack(Pack{Plugin: t.name, ClassID: id, Name: name, Source: source, Same: c.Same, Bad: c.Bad}, c); err != nil {
+		if err := j.addPack(Pack{Plugin: t.name, ClassID: id, Name: name, Source: source, Same: c.Same, Bad: c.Bad, Shares: c.shares}, c); err != nil {
 			j.note("The presets from %s could not be added: %v", name, err)
 		}
 	}
@@ -227,8 +230,22 @@ func (j *job) addPack(p Pack, c *Converted) error {
 	if p, err = j.s.AddPack(p, c.Dir); err != nil {
 		return err
 	}
-	if before.pack(p.Plugin, p.Name) < 0 {
+	for path := range p.Files { // next convert must know them
+		if d := c.digests[filepath.Base(path)]; d != "" {
+			j.have[d] = path
+		}
+	}
+	if i := before.pack(p.Plugin, p.Name); i < 0 {
 		j.undos = append(j.undos, func() error { _, err := j.s.takePack(p.Plugin, p.Name, false); return err })
+	} else if was := before.Packs[i]; len(was.Shares) != len(p.Shares) {
+		j.undos = append(j.undos, func() error {
+			return j.s.change(func(st *State) error {
+				if i := st.pack(p.Plugin, p.Name); i >= 0 {
+					st.Packs[i] = was
+				}
+				return nil
+			})
+		})
 	}
 	j.res.Packs = append(j.res.Packs, p.Name)
 	if p.Source == "user" && c.Files > 0 {

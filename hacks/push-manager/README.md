@@ -229,7 +229,7 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
 | `managed` | Push Manager installed it. |
 | `installed` | The plugin is on the disk, or waits in `staged/`. |
 | `recipe` | It has a recipe, so `/install` works. |
-| `packs` | The preset sets. `source` is `recipe` or `user`. `count` is all presets of the set, with the `same` ones that the user had already. |
+| `packs` | The preset sets. `source` is `recipe` or `user`. `count` is all presets of the set, with the `same` ones that were in the User Library already. When another set that holds such a file is removed, the file goes to this set, and `same` gets smaller by one. |
 | `missing` | What `/install` would download now, for a managed plugin with a recipe that is on the disk. `names`: the preset sets that are not here. `size` and `hosts` count the plugin's own file too when it is needed: a set is inside it, or the plugin itself must come again. So `names` can be empty with a `size` that is not 0. `removed`: those of `names` that the user removed. The others failed to download or are new in the recipe. All of it is empty while a job runs. A plugin that was changed by hand is not seen here. |
 | `job` | The job that runs, or the last one. `what` is `install`, `add` or `""`. `id` is the recipe, for `install`. `done` and `total` are bytes; `total` 0 means not known. `notes` are sentences for the user, `error` is one. They stay until the next job starts. A Live restart adds to them. |
 | `scan` | The VST3 scanning switch: `on`, `off` or `unknown`. |

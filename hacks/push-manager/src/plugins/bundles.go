@@ -154,7 +154,8 @@ func (j *job) place(p Plugin, from []string) error {
 	if err := s.room(); err != nil {
 		return err
 	}
-	// same file system as VST3Dir, and a folder only root can write
+	// same file system as VST3Dir, and out of the way of the unpack folder.
+	// Guards against broken archives and links, not a hostile plugin: see job.dir
 	fresh, hashes := j.path(j.dir, "new"), map[string]string{}
 	for _, path := range from {
 		hash, err := s.copyBundle(fresh, path)

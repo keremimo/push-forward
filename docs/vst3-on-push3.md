@@ -77,7 +77,7 @@ Press **Add...** and choose files or a folder. You can also drop them on the pag
 - Presets go in only when their plugin is installed. It can be a plugin that you
   copied by hand. If it is missing, the page says which plugin the presets need, when
   it knows the name.
-- A preset that is in the User Library already is not added again. "The same" means
+- A preset that is in the User Library already is not added again, only counted. "The same" means
   the same plugin and the same content. The name can differ.
 - A plugin that is installed already does not change.
 
@@ -95,7 +95,8 @@ The files are here:
 
 Each set has a **Remove** button in the opened row. It works at once, with no
 restart. A preset that you changed stays. Presets that were in your library before
-stay too.
+stay too. If another set on this page also counts a preset of this set, the file stays
+where it is and belongs to that other set from then on.
 
 After you remove a set that came with the plugin, the row says only **Installed**.
 **Get presets** in the opened row brings the set back.

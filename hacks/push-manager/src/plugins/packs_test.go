@@ -597,7 +597,7 @@ func TestNothingToAdd(t *testing.T) {
 	c := &Converted{Dir: e.job("A"), Files: 1}
 	e.Helper = fakeHelper(func([]string) (string, error) { return `{"bad": [{"file": "A.vstpreset"}]}`, nil })
 	e.ok(e.Try("/b.vst3", vital, c))
-	if *c != (Converted{Bad: 1}) {
+	if !reflect.DeepEqual(*c, Converted{Bad: 1}) {
 		t.Errorf("%+v", c)
 	}
 	for _, dir := range []string{"", e.job()} {
@@ -874,7 +874,7 @@ func TestSameContentSkipped(t *testing.T) {
 	e.ok(os.Rename(e.preset("Vital", "Mine", "Bass - One.vstpreset"), filepath.Join(e.Library, "x.vstpreset")))
 	second, err := e.Convert(src, "", filepath.Join(e.job(), "out"))
 	e.ok(err)
-	if want := (map[string]*Converted{vital: {Same: 1}}); !reflect.DeepEqual(second, want) {
+	if want := (map[string]*Converted{vital: {Same: 1, shares: []string{filepath.Join(e.Library, "x.vstpreset")}}}); !reflect.DeepEqual(second, want) {
 		t.Fatalf("%+v", second[vital])
 	}
 	again, err := e.AddPack(Pack{Plugin: "Vital", ClassID: vital, Name: "Mine", Source: "user", Same: 1}, second[vital].Dir)

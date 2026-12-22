@@ -132,6 +132,13 @@ set. For the user's own files (`add.go`) it does the same without a download.
 - **State first.** Push Manager writes to the state file what it is going to do, and then
   does it. After a power cut the next start finishes the work or takes it back. A file is
   removed only if the state lists it and its SHA-256 is the same.
+- **Shared presets.** A preset that is in the User Library already is only counted
+  (`same`). If the file belongs to another set of ours, the new set also keeps its path
+  (`shares`). When the other set is removed, the file goes to the set that counts on it:
+  this is saved first, and only then the other files are deleted. A file that is in no
+  set is the user's.
+- **One read of the User Library per job.** The digests of all presets are read once and
+  updated with each set that the job adds.
 - **Never in Live's way.** A new plugin goes straight to `/data/.vst3`. If something is
   there already, the new one waits in `staged/`. It is swapped in with a rename while Live
   is stopped. All hashing for a plugin is done before its first rename. This part has 20

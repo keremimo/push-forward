@@ -150,6 +150,7 @@ def convert(top, out, glob=None, known=None, max_bytes=MAX_BYTES, max_files=MAX_
         with open(known, encoding="utf-8") as f:
             have = {line.strip() for line in f}
     wanted = matcher([glob] if glob else None)
+    old, in_known = frozenset(have), {}  # class id -> digests from the known file
     used, made, bad, same_ids = {}, [], [], {}
     total, new_files, new_folders = 0, [], []
     try:
@@ -163,6 +164,8 @@ def convert(top, out, glob=None, known=None, max_bytes=MAX_BYTES, max_files=MAX_
                 d = formats.digest(p)
                 if d in have:
                     same_ids[p.class_id] = same_ids.get(p.class_id, 0) + 1
+                    if d in old:
+                        in_known.setdefault(p.class_id, set()).add(d)
                     continue
                 have.add(d)
                 data = None
@@ -197,7 +200,8 @@ def convert(top, out, glob=None, known=None, max_bytes=MAX_BYTES, max_files=MAX_
             except OSError:
                 pass  # not empty: not all ours
         raise
-    return {"made": made, "same": sum(same_ids.values()), "same_ids": same_ids, "bad": bad}
+    return {"made": made, "same": sum(same_ids.values()), "same_ids": same_ids,
+            "known": {c: sorted(ds) for c, ds in in_known.items()}, "bad": bad}
 
 
 def digests(top):
