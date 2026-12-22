@@ -139,7 +139,12 @@ func (j *job) presets(name, source, src, glob string, find func(classID string) 
 	if err := j.step(step); err != nil {
 		return nil, err
 	}
-	classes, bad, err := s.convert(src, glob, j.path(j.work, "out"))
+	var classes map[string]*Converted
+	var bad []badFile
+	err := s.room()
+	if err == nil {
+		classes, bad, err = s.convert(src, glob, j.path(j.work, "out"))
+	}
 	if err != nil {
 		j.note("The presets from %s could not be added: %v", name, err)
 		return nil, nil
@@ -193,6 +198,9 @@ func (j *job) presets(name, source, src, glob string, find func(classID string) 
 }
 
 func (j *job) addPack(p Pack, c *Converted) error {
+	if err := j.s.room(); err != nil {
+		return err
+	}
 	before, err := j.s.Load()
 	if err != nil {
 		return err

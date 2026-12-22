@@ -75,7 +75,9 @@ func TestAddPresetsBeforePlugin(t *testing.T) {
 }
 
 func TestRoomShrinks(t *testing.T) {
-	for at, want := range []string{"3 GB are needed", "Vital could not be unpacked: ", "Vital could not be installed: ", "The presets from muted.io could not be unpacked: "} {
+	for at, want := range []string{"3 GB are needed", "Vital could not be unpacked: ", "Vital could not be installed: ",
+		"The presets from Factory could not be added: ", "The presets from Factory could not be added: ", "The presets from muted.io could not be unpacked: ",
+		"The presets from muted.io could not be added: ", "The presets from muted.io could not be added: "} {
 		sh := newShop(t)
 		calls := 0
 		sh.Free = func(string) (uint64, error) {
@@ -92,8 +94,8 @@ func TestRoomShrinks(t *testing.T) {
 			continue
 		}
 		sh.ok(err)
-		if len(res.Plugins) != 1 || len(res.Notes) != 1 || !strings.HasPrefix(res.Notes[0], want) {
-			t.Fatalf("%+v", res)
+		if len(res.Plugins) != 1 || len(res.Packs) != at/5 || len(res.Notes) == 0 || !strings.HasPrefix(res.Notes[0], want) || !strings.Contains(res.Notes[0], "3 GB are needed") {
+			t.Errorf("%d: %+v", at, res)
 		}
 	}
 }

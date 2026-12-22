@@ -127,10 +127,10 @@ func (j *job) place(p Plugin, from []string) error {
 	if err := j.step("Installing " + p.Name); err != nil {
 		return err
 	}
-	// same file system as VST3Dir, and a folder only root can write
 	if err := s.room(); err != nil {
 		return err
 	}
+	// same file system as VST3Dir, and a folder only root can write
 	fresh, hashes := j.path(j.dir, "new"), map[string]string{}
 	for _, path := range from {
 		hash, err := s.copyBundle(fresh, path)
