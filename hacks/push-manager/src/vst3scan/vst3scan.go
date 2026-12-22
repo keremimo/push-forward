@@ -6,6 +6,9 @@ package vst3scan
 //	GET  /api/vst3                 state: on | off | unknown, plugin count
 //	POST /api/vst3 {"enabled":b}   change the flag, restart the Push stack
 //
+// Restart is also what the Plugins page uses: plugins go in and out while
+// Live is stopped.
+//
 // Flag = AreSystemPathsEnabled in Live's Preferences.cfg. Live reads it only at
 // start (tested on device 2026-11-09: file patched while Live ran, no scan).
 // Live API has no rescan call. So change = stop push3, patch one byte, start.
@@ -258,26 +261,46 @@ func (c *Ctl) prepare(want bool) (path string, data []byte, changed bool, err er
 	return path, data, true, nil
 }
 
-// apply: stop, patch, check, start. Start always runs, also after a failure,
-// so Push never stays without Live. A bad write is rolled back from data.
+// apply: what Set does, with no goroutine. Tests use it.
 func (c *Ctl) apply(path string, data []byte, want bool) error {
+	return c.restart(flagStep(path, data, want))
+}
+
+// flagStep patches and checks. A bad write is rolled back from data.
+func flagStep(path string, data []byte, want bool) func() error {
+	return func() error {
+		err := writeFlag(path, data, want)
+		if err != nil {
+			log.Printf("vst3: %v; restoring backup", err)
+			_ = replaceFile(path, data)
+		}
+		return err
+	}
+}
+
+// restart: stop, all steps, start. Start always runs, also after an error or
+// a panic, so Push never stays without Live. Stop failed: Live may run, so no steps.
+func (c *Ctl) restart(steps ...func() error) error {
 	if c.BeforeStop != nil {
 		c.BeforeStop()
 	}
-	if err := c.stack("stop"); err != nil {
-		_ = c.stack("start")
-		return err
+	err := c.stack("stop")
+	if err == nil {
+		time.Sleep(c.pause)
+		for _, step := range steps {
+			err = errors.Join(err, guard(step))
+		}
 	}
-	time.Sleep(c.pause)
-	err := writeFlag(path, data, want)
-	if err != nil {
-		log.Printf("vst3: %v; restoring backup", err)
-		_ = replaceFile(path, data)
-	}
-	if serr := c.stack("start"); serr != nil && err == nil {
-		err = serr
-	}
-	return err
+	return errors.Join(err, c.stack("start"))
+}
+
+func guard(step func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	return step()
 }
 
 func writeFlag(path string, data []byte, want bool) error {
@@ -330,25 +353,65 @@ func copyOwner(path string, st os.FileInfo) {
 	}
 }
 
-// set runs the checks, then the restart in a goroutine. The HTTP answer goes
-// out first, because the stack restart takes the session down.
+// Set runs the checks, then the restart in a goroutine.
 func (c *Ctl) Set(want bool) (restarting bool, err error) {
+	return c.begin(func() ([]func() error, error) {
+		path, data, changed, err := c.prepare(want)
+		if err != nil || !changed {
+			return nil, err
+		}
+		return []func() error{flagStep(path, data, want)}, nil
+	})
+}
+
+// Restart restarts Live in a goroutine. scan: also turns the flag on, in the
+// same stop. whileStopped runs last, also when the flag could not be changed.
+// Its error is logged. Flag not readable: with scan an error, and no restart.
+func (c *Ctl) Restart(scan bool, whileStopped func() error) error {
+	_, err := c.begin(func() ([]func() error, error) {
+		steps := []func() error{} // not nil: restart also with no step
+		if scan {
+			path, data, changed, err := c.prepare(true)
+			if err != nil {
+				return nil, err
+			}
+			if changed {
+				steps = append(steps, flagStep(path, data, true))
+			}
+		}
+		if whileStopped != nil {
+			steps = append(steps, whileStopped)
+		}
+		return steps, nil
+	})
+	return err
+}
+
+// Busy: a restart is going on.
+func (c *Ctl) Busy() bool {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.busy
+}
+
+// begin claims busy and restarts in a goroutine. The HTTP answer goes out
+// first, because the stack restart takes the session down. check gives the
+// steps, nil = nothing to do.
+func (c *Ctl) begin(check func() ([]func() error, error)) (restarting bool, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.busy {
-		c.mu.Unlock()
 		return false, ErrBusy
 	}
-	path, data, changed, err := c.prepare(want)
-	if err != nil || !changed {
-		c.mu.Unlock()
+	steps, err := check()
+	if err != nil || steps == nil {
 		return false, err
 	}
 	c.busy = true
-	c.mu.Unlock()
 	go func() {
 		time.Sleep(500 * time.Millisecond)
-		if err := c.apply(path, data, want); err != nil {
-			log.Printf("vst3: change failed: %v", err)
+		if err := c.restart(steps...); err != nil {
+			log.Printf("vst3: restart: %v", err)
 		}
 		c.mu.Lock()
 		c.busy = false
