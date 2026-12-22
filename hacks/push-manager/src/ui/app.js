@@ -2233,15 +2233,16 @@ const PLUG = {
   upload: null,      // AbortController while files go up
   settle: 0,         // after restart: ask until then, Live still reads its plugins
   busy: '',          // 'job' or 'live' at last draw
-  waiting: false,    // POST got 409, asks again
+  asking: false,     // a button's question or its POST is open: one at a time
+  visit: 0,          // +1 when the view closes: what began before it ends
   seq: 0, timer: null,
   open: new Set(),   // row ids
   els: new Map(),    // row id -> element
 };
+const PLUG_AGAIN = 'Add the files again when it is done.';
 const PLUG_LOST = 'Push does not answer. Check that it is on and in the same network.';
 const plugNum = n => n.toLocaleString('en');
 const plugCount = n => plugNum(n) + (n === 1 ? ' preset' : ' presets');
-const plugWait = ms => new Promise(r => setTimeout(r, ms));
 
 // 1 MB = 1,000,000 bytes, like download pages say it
 function plugMB(b) {
@@ -2265,25 +2266,29 @@ function startPlugins() {
 }
 function stopPlugins() {
   PLUG.shown = false;
+  PLUG.visit++;
   clearTimeout(PLUG.timer);
   PLUG.seq++; // answer on its way: drop it
   for (const id of ['plug-ask', 'plug-pick']) if ($(id).open) $(id).close('');
 }
 
+// Gives the fresh answer, null = none.
 async function plugLoad() {
   clearTimeout(PLUG.timer);
-  if (!PLUG.shown || document.hidden) return;
+  if (!PLUG.shown || document.hidden) return null;
   const seq = ++PLUG.seq;
   let data = null;
   try {
     const res = await fetch('/api/plugins', {signal: AbortSignal.timeout(8000)});
     if (res.ok) data = await res.json();
   } catch (e) { /* data stays null */ }
-  if (seq !== PLUG.seq) return;
+  if (seq !== PLUG.seq) return data; // a newer one draws
   if (data) {
     // Live starts, then reads its plugins: restart_needed ends a bit later
     if (PLUG.data && PLUG.data.restarting && !data.restarting) PLUG.settle = Date.now() + 60000;
-    if (!data.restart_needed || data.job.running || data.restarting) PLUG.settle = 0;
+    // something new waits for a restart: offer it at once
+    if (!data.restart_needed || data.job.running || data.restarting
+        || data.rows.some(r => r.phase === 'removing' || r.phase === 'staged')) PLUG.settle = 0;
     PLUG.data = data;
     PLUG.lost = 0;
   } else {
@@ -2293,6 +2298,18 @@ async function plugLoad() {
   plugRender();
   const d = PLUG.data;
   if (PLUG.upload || PLUG.settle || d && (d.job.running || d.restarting)) PLUG.timer = setTimeout(plugLoad, 1000);
+  return data;
+}
+
+// Fresh state before something big. null = not now, and the user knows why.
+async function plugFresh(then) {
+  const visit = PLUG.visit, d = await plugLoad();
+  if (visit !== PLUG.visit || document.hidden || PLUG.readonly) return null;
+  if (!d) plugFail(PLUG_LOST);
+  else if (d.restarting) plugFail('Live is restarting.' + (then === PLUG_AGAIN ? ' ' + then : ''), 'info');
+  else if (d.job.running) plugFail('Another job is running. ' + then, 'info');
+  else return d;
+  return null;
 }
 
 // all buttons off?
@@ -2346,13 +2363,12 @@ function plugRender() {
   if ($('plug-notes')._html !== notes) $('plug-notes').innerHTML = $('plug-notes')._html = notes;
   plugText('plug-job-err', stopped ? '' : job.error);
 
-  // one plain line
-  plugText('plug-info', PLUG.readonly ? 'Push Manager is in read-only mode, so nothing can be changed here.'
-    : PLUG.waiting ? 'One moment...'
-    : !d ? (err ? '' : 'Loading...')
-    : !d.rows.length ? (err ? '' : 'There are no plugins yet. Add one with the button above.')
-    : d.scan === 'off' && !d.rows.some(r => r.managed)
-      ? 'Plugins are switched off in Live. They are switched on at the next Restart Live after an install.' : '');
+  // plain lines
+  plugText('plug-info', [
+    PLUG.readonly ? 'Push Manager is in read-only mode, so nothing can be changed here.' : '',
+    !d ? (err ? '' : 'Loading...') : !d.rows.length && !err ? 'There are no plugins yet. Add one with the button above.' : '',
+    d && d.scan === 'off' && !restarting ? plugScanOff(d) : '',
+  ].filter(Boolean).join(' '));
   $('plug-info').hidden = !$('plug-info').textContent;
 
   plugRenderRows(d ? d.rows : []);
@@ -2382,6 +2398,13 @@ function plugRender() {
   PLUG.busy = busy;
 }
 
+function plugScanOff(d) {
+  if (!d.rows.some(r => r.managed && r.phase !== 'removing'))
+    return 'Plugins are switched off in Live. They are switched on at the next Restart Live after an install.';
+  return d.restart_needed ? 'Plugins are switched off in Live. Restart Live switches them on.'
+    : 'Plugins are switched off in Live, so these do not load. Turn on Scanning under VST3 Plugins in System.';
+}
+
 function plugRenderRows(rows) {
   const box = $('plug-rows'), ids = new Set(rows.map(r => r.id));
   for (const [id, el] of PLUG.els) if (!ids.has(id)) { el.remove(); PLUG.els.delete(id); }
@@ -2402,10 +2425,12 @@ function plugRenderRows(rows) {
 
 function plugStatus(r) {
   if (r.phase === 'removing') return 'Goes away at the next Live restart.' + (r.recipe ? '' : ' Add its file again to keep it.');
-  if (r.phase === 'staged') return 'Restart Live to use it.';
-  if (r.managed && !r.installed) return 'Its files are gone. Install it again or remove it.';
-  if (r.phase === 'restart') return 'Restart Live to use it.';
-  if (r.managed) return 'Installed';
+  const some = r.missing.names.length > 0;
+  const restart = 'Restart Live to use it.' + (some ? ' Some presets are missing.' : '');
+  if (r.phase === 'staged') return restart;
+  if (r.managed && !r.installed) return `Its files are gone. ${r.recipe ? 'Install it again' : 'Add its file again'} or remove it.`;
+  if (r.phase === 'restart') return restart;
+  if (r.managed) return some ? 'Installed, some presets missing' : 'Installed';
   if (r.installed) return 'Installed, copied by hand';
   return r.recipe ? '' : 'Not installed. Its presets are still here.';
 }
@@ -2428,6 +2453,9 @@ function plugRowHTML(r, open, id) {
   const home = /^https:\/\//i.test(r.homepage)
     ? `<a href="${esc(r.homepage)}" target="_blank" rel="noopener noreferrer" data-k="home">Website</a>` : '';
   const from = !r.installed && r.hosts.length ? `Comes from ${esc(plugAnd(r.hosts))}.` : '';
+  const names = r.missing.names;
+  const missing = names.length ? `<div class="plug-missing"><p>Some presets are missing: ${esc(plugAnd(names))}.</p>
+      <button class="plug-btn" data-act="missing" data-k="missing" aria-label="Get presets ${esc(plugAnd(names))}">Get presets</button></div>` : '';
   return `<div class="plug-top">
       <button class="plug-open" data-act="open" data-k="open" aria-expanded="${open}" aria-controls="${id}">
         <span class="plug-arrow" aria-hidden="true">›</span>
@@ -2438,7 +2466,8 @@ function plugRowHTML(r, open, id) {
       <div class="plug-btns">${btns}</div>
     </div>
     <div class="plug-more" id="${id}"${open ? '' : ' hidden'}>
-      ${packs ? `<ul>${packs}</ul>` : '<p>No presets added yet.</p>'}
+      ${packs ? `<ul>${packs}</ul>` : missing ? '' : '<p>No presets added yet.</p>'}
+      ${missing}
       ${from || home ? `<p>${from} ${home}</p>` : ''}
     </div>`;
 }
@@ -2450,6 +2479,7 @@ const plugAnd = list => list.length < 2 ? list.join('') : list.slice(0, -1).join
 function plugDialog(id) {
   const dlg = $(id);
   dlg.returnValue = '';
+  dlg._at = performance.now();
   dlg.showModal();
   return new Promise(done => dlg.addEventListener('close', () => done(dlg.returnValue), {once: true}));
 }
@@ -2463,42 +2493,38 @@ async function plugAsk(text, yes, more = '', danger = false) {
 
 function plugFail(text, type = 'error') { toast(text, type); plugSay(text); }
 
-// POST. Throws an Error to show; no message: the page says it already.
+// POST, once: never sent again by itself. Throws an Error to show; no
+// message: the page says it already. busy: 409, not an error, just not now.
 async function plugPost(path, body, signal) {
   const opts = {method: 'POST', signal};
   if (body instanceof FormData) opts.body = body;
   else if (body) { opts.body = JSON.stringify(body); opts.headers = {'Content-Type': 'application/json'}; }
-  for (let i = 0; ; i++) {
-    let res;
-    try { res = await fetch('/api/plugins/' + path, opts); }
-    catch (e) { throw new Error(signal && signal.aborted ? '' : PLUG_LOST); }
-    const out = await res.json().catch(() => ({}));
-    if (res.ok) return out;
-    const text = out.error || 'That did not work (error ' + res.status + ').';
-    if (res.status === 403 && /read-only/.test(text)) { PLUG.readonly = true; throw new Error(''); }
-    if (res.status !== 409) throw new Error(text);
-    // 409. A job or restart: the page shows it. Else old files go away after a restart: ask again
-    if (path === 'cancel') throw new Error('');
-    await plugLoad();
-    const d = PLUG.data;
-    if (d && d.restarting) throw new Error('');
-    if (d && d.job.running) { plugFail(text, 'info'); throw new Error(''); }
-    if (i >= 30 || !PLUG.shown) throw new Error(text);
-    PLUG.waiting = true;
-    plugRender();
-    await plugWait(1000);
-  }
+  let res;
+  try { res = await fetch('/api/plugins/' + path, opts); }
+  catch (e) { throw new Error(signal && signal.aborted ? '' : path === 'add' ? 'The upload did not arrive. Add the files again.' : PLUG_LOST); }
+  const out = await res.json().catch(() => ({}));
+  if (res.ok) return out;
+  const text = out.error || 'That did not work (error ' + res.status + ').';
+  if (res.status === 403 && /read-only/.test(text)) { PLUG.readonly = true; throw new Error(''); }
+  const err = new Error(res.status === 409 && path === 'add' ? text + ' ' + PLUG_AGAIN : text);
+  err.busy = res.status === 409;
+  throw err;
 }
+function plugFailed(e) { if (e.message) plugFail(e.message, e.busy ? 'info' : 'error'); }
 
 // One change at a time. Gives the answer, null = did not work.
 async function plugDo(path, body, signal) {
   if (PLUG.acting) return null;
   PLUG.acting = true;
   plugRender();
-  try { return await plugPost(path, body, signal); }
-  catch (e) { if (e.message) plugFail(e.message); return null; }
+  try {
+    const out = await plugPost(path, body, signal);
+    if (path !== 'pack/remove') PLUG.settle = 0; // that one needs no restart
+    return out;
+  }
+  catch (e) { plugFailed(e); return null; }
   finally {
-    PLUG.acting = PLUG.waiting = false;
+    PLUG.acting = false;
     PLUG.upload = null;
     plugRender();
     await plugLoad();
@@ -2520,6 +2546,10 @@ const PLUG_ACTS = {
         && await plugDo('install', {id: r.id})) plugReveal('plug-job');
   },
   keep(r) { return r.installed ? plugDo('install', {id: r.id}) : PLUG_ACTS.install(r); }, // files gone: a download, so ask
+  async missing(r) {
+    if (await plugAsk(`Get the missing presets? This downloads ${plugMB(r.missing.size)} from ${plugAnd(r.missing.hosts)}.`, 'Get presets')
+        && await plugDo('install', {id: r.id})) plugReveal('plug-job');
+  },
   async remove(r) {
     if (await plugAsk(`Remove ${r.name} and the presets that came with it? This happens when you press Restart Live. Sets that use it will open without it.`, 'Remove', '', true))
       if (await plugDo('remove', {id: r.id})) plugSay(r.name + ' goes away at the next Live restart.');
@@ -2527,9 +2557,9 @@ const PLUG_ACTS = {
   async pack(r, btn) {
     const p = r.packs[btn.dataset.i];
     const n = p.count - p.same; // the user's own ones are never deleted
-    const text = n > 1 ? `Remove these ${plugNum(n)} presets? Presets you changed stay.`
-      : n === 1 ? 'Remove this preset? If you changed it, it stays.'
-      : 'Remove this from the list? Its presets were in your library already, so they stay.';
+    const text = n > 1 ? `Remove these ${plugNum(n)} presets (${p.name})? Presets you changed stay.`
+      : n === 1 ? `Remove this preset (${p.name})? If you changed it, it stays.`
+      : `Remove ${p.name} from the list? Its presets were in your library already, so they stay.`;
     if (!await plugAsk(text, 'Remove', '', true)) return;
     const out = await plugDo('pack/remove', {plugin: p.plugin, pack: p.name});
     if (!out) return;
@@ -2539,15 +2569,23 @@ const PLUG_ACTS = {
     plugSay(done);
   },
   async restart() {
-    const removed = PLUG.data.rows.some(r => r.phase === 'removing');
-    if (await plugAsk('Restart Live now? The open Set closes, so save it first. The screen comes back after about 30 seconds.', 'Restart Live',
-      removed ? 'If Live asks to recover your work, choose No. Live can crash if the Set used the removed plugin.' : ''))
-      if (await plugDo('restart')) plugReveal('plug-bar');
+    // the page may be old: another browser can have removed a plugin
+    for (let warned = null; ;) {
+      const d = await plugFresh('Restart Live when it is done.');
+      if (!d) return;
+      if (!d.restart_needed) { plugFail('Live needs no restart any more.', 'info'); return; }
+      const removed = d.rows.some(r => r.phase === 'removing');
+      if (warned !== null && (warned || !removed)) break; // answered, and nothing new to tell
+      if (!await plugAsk('Restart Live now? The open Set closes, so save it first. The screen comes back after about 30 seconds.', 'Restart Live',
+        removed ? 'If Live asks to recover your work, choose No. Live can crash if the Set used the removed plugin.' : '')) return;
+      warned = removed;
+    }
+    if (await plugDo('restart')) plugReveal('plug-bar');
   },
   async cancel() {
     const up = PLUG.upload;
     try { await plugPost('cancel'); }
-    catch (e) { if (e.message) plugFail(e.message); }
+    catch (e) { plugFailed(e); }
     if (up) up.abort();
     await plugLoad();
   },
@@ -2560,17 +2598,24 @@ const PLUG_ACTS = {
 $('view-plugins').addEventListener('click', e => {
   const btn = e.target.closest('button[data-act]');
   if (!btn || btn.getAttribute('aria-disabled') === 'true') return;
-  const row = btn.closest('.plug-row');
-  PLUG_ACTS[btn.dataset.act](row && row._row, btn);
+  const act = btn.dataset.act, row = btn.closest('.plug-row');
+  const go = () => PLUG_ACTS[act](row && row._row, btn);
+  if (act === 'open' || act === 'again' || act === 'cancel') { go(); return; }
+  if (PLUG.asking) return;
+  PLUG.asking = true;
+  go().finally(() => { PLUG.asking = false; });
 });
-document.querySelectorAll('.plug-dlg').forEach(dlg =>
-  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(''); })); // beside the sheet
+document.querySelectorAll('.plug-dlg').forEach(dlg => dlg.addEventListener('click', e => {
+  const beside = e.target === dlg;
+  // second half of a double click on the button that opened it
+  if (performance.now() - dlg._at < 300 && (beside || e.target.closest('.confirm'))) e.preventDefault();
+  else if (beside) dlg.close('');
+}));
 
 // ── Plugins: files ──
 // list: [{file, path}]. The server wants relativePath before each file.
 async function plugAdd(list) {
-  await plugLoad(); // somebody else may have started a job
-  if (plugOff()) { if (!PLUG.readonly) plugFail(PLUG.lost ? PLUG_LOST : 'Wait until this is done, then add your files again.', PLUG.lost ? 'error' : 'info'); return; }
+  if (!await plugFresh(PLUG_AGAIN) || PLUG.acting) return; // somebody else may have started a job
   if (!list.length) { plugFail('There are no files in it.'); return; }
   if (list.length > 20000) { plugFail('Too many files: 20,000 at most.'); return; }
   if (list.reduce((n, f) => n + f.file.size, 0) > 2 * 2 ** 30) { plugFail('The upload is too big: 2 GB at most.'); return; }
@@ -2620,16 +2665,17 @@ function plugDrag(e, over) {
 window.addEventListener('dragover', e => plugDrag(e, true));
 window.addEventListener('dragleave', e => { if (!e.relatedTarget) $('view-plugins').classList.remove('drag-over'); });
 window.addEventListener('drop', async e => {
-  if (!plugDrag(e, false) || $('plug-ask').open || $('plug-pick').open) return;
+  if (!plugDrag(e, false) || PLUG.asking) return;
   // before any await: the items are empty after it
   const entries = [], list = [];
   for (const item of e.dataTransfer.items) {
     const entry = item.webkitGetAsEntry && item.webkitGetAsEntry(), file = item.getAsFile();
     if (entry) entries.push(entry); else if (file) list.push({file, path: file.name});
   }
+  const visit = PLUG.visit;
   try { for (const x of entries) await plugWalk(x, list); }
   catch (err) { plugFail('These files cannot be read.'); return; }
-  plugAdd(list);
+  if (visit === PLUG.visit) plugAdd(list);
 });
 
 document.addEventListener('visibilitychange', () => {

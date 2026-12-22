@@ -777,6 +777,8 @@ body.has-update-bar { padding-bottom: 52px; }
 .plug-more { padding: 0 0 12px 20px; font-size: 13px; color: var(--grey-mid); }
 .plug-more ul { list-style: none; }
 .plug-more li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.plug-missing { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.plug-missing p { min-width: 0; overflow-wrap: anywhere; }
 .plug-more p { padding: 6px 0; }
 .plug-more a { color: var(--black); display: inline-block; padding: 11px 0; }
 .plug-pack { min-width: 0; overflow-wrap: anywhere; }
