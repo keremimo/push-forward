@@ -1,8 +1,12 @@
 package plugins
 
 import (
+	"context"
+	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -14,7 +18,9 @@ func TestRows(t *testing.T) {
 	r.Package.Size, r.Presets[1].Size = 100, 20
 	none := Recipe{ID: "none", Name: "None", Package: Package{URL: "https://a.example/n", Size: 5, Bundles: []string{"x/None.vst3"}},
 		Presets: []PresetSource{{Name: "P", URL: "https://a.example/p", Size: 1}}}
-	row := func(id, name string) Row { return Row{ID: id, Name: name, Hosts: []string{}, Packs: []RowPack{}} }
+	row := func(id, name string) Row {
+		return Row{ID: id, Name: name, Hosts: []string{}, Packs: []RowPack{}, Missing: NoneMissing()}
+	}
 	want := func(st State, w ...Row) {
 		t.Helper()
 		if got := sh.Rows(st, []Recipe{none, r}); !reflect.DeepEqual(got, w) {
@@ -54,6 +60,7 @@ func TestRows(t *testing.T) {
 		{ID: "user-none", Name: "None", Phase: "removing", Bundles: map[string]string{sh.vst3("None.vst3"): ""}},
 	}
 	v.Phase, v.Managed = "staged", true
+	v.Missing = Missing{[]string{"Factory", "muted.io"}, 120, []string{"a.example", "b.example"}}
 	z.ID, z.Phase, z.Managed = "user-zeta", "ready", true
 	n.Phase, n.Managed = "removing", true // a bundle of the recipe, not there any more
 	v.Installed = true
@@ -63,4 +70,100 @@ func TestRows(t *testing.T) {
 			t.Errorf("%s: %v", phase, got)
 		}
 	}
+}
+
+// What Install would download for the presets that are not here.
+func TestRowsMissing(t *testing.T) {
+	sh := newShop(t)
+	r := sh.recipe() // presets: one set in the package, one with its own address
+	r.Package.URL, r.Presets[1].URL = "https://a.example/x.zip", "https://b.example/y.zip"
+	r.Package.Size, r.Presets[1].Size = 100, 20
+	inside, extra := r.Presets[0].Name, r.Presets[1].Name
+	ours := Plugin{ID: r.ID, Name: r.Name, Version: r.Package.Version, Phase: "ready", Bundles: map[string]string{}}
+	for _, b := range r.Package.Bundles {
+		path := sh.vst3(filepath.Base(b))
+		sh.put(filepath.Join(path, "a"), "x")
+		ours.Bundles[path] = ""
+	}
+	pack := func(name string) Pack { return Pack{Plugin: r.Name, Name: name, Source: "recipe"} }
+	change := func(do func(*Plugin)) []Plugin { p := ours; do(&p); return []Plugin{p} }
+	mine := []Plugin{ours}
+	none := NoneMissing()
+	pkg, own := []string{"a.example"}, []string{"b.example"}
+	both := []string{"a.example", "b.example"}
+	for _, c := range []struct {
+		name string
+		st   State
+		want Missing
+	}{
+		{"none", State{Plugins: mine, Packs: []Pack{pack(inside), pack(extra)}}, none},
+		{"none, one with a number", State{Plugins: mine, Packs: []Pack{pack(inside), pack(extra + " (2)")}}, none},
+		{"own address", State{Plugins: mine, Packs: []Pack{pack(inside)}}, Missing{[]string{extra}, 20, own}},
+		{"in the package", State{Plugins: mine, Packs: []Pack{pack(extra)}}, Missing{[]string{inside}, 100, pkg}},
+		{"both", State{Plugins: mine}, Missing{[]string{inside, extra}, 120, both}},
+		{"the user's own set has the name", State{Plugins: mine, Packs: []Pack{pack(inside), {Plugin: r.Name, Name: extra, Source: "user"}}},
+			Missing{[]string{extra}, 20, own}},
+		{"just installed", State{Plugins: change(func(p *Plugin) { p.Phase = "restart" }), Packs: []Pack{pack(inside)}}, Missing{[]string{extra}, 20, own}},
+		// Install brings the plugin again too
+		{"other version", State{Plugins: change(func(p *Plugin) { p.Version = "0" }), Packs: []Pack{pack(inside)}}, Missing{[]string{extra}, 120, both}},
+		{"put in by Add", State{Plugins: change(func(p *Plugin) { p.ID = "user-vital" }), Packs: []Pack{pack(inside)}}, Missing{[]string{extra}, 120, both}},
+		{"one bundle gone", State{Plugins: change(func(p *Plugin) { p.Bundles = map[string]string{sh.vst3("Vital.vst3"): ""} }), Packs: []Pack{pack(inside)}},
+			Missing{[]string{extra}, 120, both}},
+		{"leaving", State{Plugins: change(func(p *Plugin) { p.Phase = "removing" })}, none},
+		{"not ours", State{}, none},
+		{"files gone", State{Plugins: change(func(p *Plugin) { p.Bundles = map[string]string{"/no/Vital.vst3": ""} })}, none},
+	} {
+		if c.name == "files gone" {
+			for _, b := range r.Package.Bundles {
+				if err := os.RemoveAll(sh.vst3(filepath.Base(b))); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if got := sh.Rows(c.st, []Recipe{r})[0].Missing; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+// A set that could not be downloaded shows at once, and one that was removed.
+// The next Install downloads exactly what the row said.
+func TestMissingAfterInstall(t *testing.T) {
+	sh := newShop(t)
+	r := sh.recipe()
+	bad := r
+	bad.Presets = slices.Clone(r.Presets)
+	bad.Presets[1].SHA256 = "no"
+	if res := sh.install(bad); len(res.Notes) == 0 {
+		t.Fatal("no note about the presets")
+	}
+	missing := func() Missing {
+		t.Helper()
+		st, err := sh.Load()
+		sh.ok(err)
+		return sh.Rows(st, []Recipe{r})[0].Missing
+	}
+	again := func(name string, size int64, download string) {
+		t.Helper()
+		if m := missing(); !slices.Equal(m.Names, []string{name}) || m.Size != size {
+			t.Errorf("%s: %+v", name, m)
+		}
+		var got []string
+		_, err := sh.Install(context.Background(), r, func(step string, _, _ int64) {
+			if strings.HasPrefix(step, "Downloading") && !slices.Contains(got, step) {
+				got = append(got, step)
+			}
+		})
+		sh.ok(err)
+		if !slices.Equal(got, []string{download}) {
+			t.Errorf("%s: %q", name, got)
+		}
+		if m := missing(); !reflect.DeepEqual(m, NoneMissing()) {
+			t.Errorf("%s: still missing: %+v", name, m)
+		}
+	}
+	again("muted.io", r.Presets[1].Size, "Downloading presets from muted.io")
+	_, err := sh.RemovePack("Vital", "Factory")
+	sh.ok(err)
+	again("Factory", r.Package.Size, "Downloading Vital")
 }

@@ -47,6 +47,11 @@ func handlePlugins(w http.ResponseWriter, r *http.Request) {
 	default:
 		if state, err = s.Load(); err == nil {
 			rows = s.Rows(state, pluginsRecipes())
+			if job.Running { // it may be getting them
+				for i := range rows {
+					rows[i].Missing = plugins.NoneMissing()
+				}
+			}
 			idle := ready && !job.Running && !restarting
 			if idle && state.Pending != nil && !config.Settings.ReadOnly {
 				err = s.Finish() // it blocks every change: say why

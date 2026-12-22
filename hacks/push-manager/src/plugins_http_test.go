@@ -332,6 +332,39 @@ func TestRowsHandCopied(t *testing.T) {
 	}
 }
 
+// Presets of the recipe that are not here: in the JSON, but not while a job
+// runs, it may be getting them.
+func TestMissingPresetsShown(t *testing.T) {
+	f := usePlugins(t)
+	f.install()
+	raw := func() string {
+		rec := httptest.NewRecorder()
+		handlePlugins(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		return strings.Join(strings.Fields(rec.Body.String()), "")
+	}
+	const none = `"missing":{"names":[],"size":0,"hosts":[]}`
+	if got := raw(); !strings.Contains(got, none) {
+		t.Errorf("none missing: %s", got)
+	}
+	r := pluginsRecipes()[0]
+	r.Presets = []plugins.PresetSource{{Name: "Inside", From: "x/**"}}
+	pluginsRecipes = func() []plugins.Recipe { return []plugins.Recipe{r} } // usePlugins puts the old one back
+	if got := raw(); !strings.Contains(got, `"missing":{"names":["Inside"],"size":3,"hosts":["127.0.0.1"]}`) {
+		t.Errorf("one missing: %s", got)
+	}
+	st := &pluginsState
+	st.Lock()
+	st.job.Running = true
+	st.Unlock()
+	got := raw()
+	st.Lock()
+	st.job.Running = false
+	st.Unlock()
+	if !strings.Contains(got, none) {
+		t.Errorf("while a job runs: %s", got)
+	}
+}
+
 func TestInstallTurnsOnSwitches(t *testing.T) {
 	f := usePlugins(t)
 	j := f.install() // no Push Display

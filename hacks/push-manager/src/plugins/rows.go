@@ -25,7 +25,19 @@ type Row struct {
 	Installed bool      `json:"installed"` // a bundle is there, or waits for the restart
 	Recipe    bool      `json:"recipe"`
 	Packs     []RowPack `json:"packs"`
+	Missing   Missing   `json:"missing"`
 }
+
+// Missing: presets of the recipe that are not here. Only for a plugin that
+// is ours, in place and not leaving. Lists are never nil.
+type Missing struct {
+	Names []string `json:"names"`
+	Size  int64    `json:"size"`  // what Install downloads to get them
+	Hosts []string `json:"hosts"` // where from
+}
+
+// NoneMissing: also for the page while a job runs.
+func NoneMissing() Missing { return Missing{Names: []string{}, Hosts: []string{}} }
 
 // RowPack: Plugin and Name are what RemovePack takes.
 type RowPack struct {
@@ -83,7 +95,7 @@ func (s *Store) Rows(st State, rs []Recipe) []Row {
 
 	var first, rest []Row
 	for _, r := range rs {
-		row := Row{ID: r.ID, Name: r.Name, Kind: r.Kind, Homepage: r.Homepage, Size: r.Package.Size, Hosts: hosts(r), Recipe: true}
+		row := Row{ID: r.ID, Name: r.Name, Kind: r.Kind, Homepage: r.Homepage, Size: r.Package.Size, Hosts: hosts(r), Recipe: true, Missing: NoneMissing()}
 		for _, p := range r.Presets {
 			if p.URL != "" {
 				row.Size += p.Size
@@ -103,13 +115,16 @@ func (s *Store) Rows(st State, rs []Recipe) []Row {
 		if i >= 0 {
 			manage(&row, st.Plugins[i])
 			names = append(names, cleanName(st.Plugins[i].Name))
+			if row.Installed && row.Phase != phaseRemoving {
+				row.Missing = s.missing(st, st.Plugins[i], r)
+			}
 		}
 		row.Packs = packs(names...)
 		first = append(first, row)
 	}
 	for _, p := range st.Plugins {
 		if !shown[p.ID] {
-			row := Row{ID: p.ID, Name: p.Name, Hosts: []string{}, Packs: packs(cleanName(p.Name))}
+			row := Row{ID: p.ID, Name: p.Name, Hosts: []string{}, Missing: NoneMissing(), Packs: packs(cleanName(p.Name))}
 			manage(&row, p)
 			rest = append(rest, row)
 		}
@@ -120,17 +135,46 @@ func (s *Store) Rows(st State, rs []Recipe) []Row {
 		}
 		rel, _ := filepath.Rel(s.VST3Dir, path)
 		name := bundleName(path)
-		rest = append(rest, Row{ID: "disk:" + rel, Name: name, Installed: true, Hosts: []string{}, Packs: packs(cleanName(name))})
+		rest = append(rest, Row{ID: "disk:" + rel, Name: name, Installed: true, Hosts: []string{}, Missing: NoneMissing(), Packs: packs(cleanName(name))})
 	}
 	for _, p := range st.Packs {
 		if !p.Removing && !packed[p.Plugin] {
-			rest = append(rest, Row{ID: "packs:" + p.Plugin, Name: p.Plugin, Hosts: []string{}, Packs: packs(p.Plugin)})
+			rest = append(rest, Row{ID: "packs:" + p.Plugin, Name: p.Plugin, Hosts: []string{}, Missing: NoneMissing(), Packs: packs(p.Plugin)})
 		}
 	}
 	slices.SortStableFunc(rest, func(a, b Row) int {
 		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.ID, b.ID))
 	})
 	return append(first, rest...)
+}
+
+// missing goes the way of Install. One thing it does not see: a bundle that
+// was changed by hand. That needs hashing, and Install brings the package.
+func (s *Store) missing(st State, p Plugin, r Recipe) Missing {
+	m, from := NoneMissing(), Recipe{}
+	_, placed := s.placed(p, r)
+	pkg := p.ID != r.ID || !placed
+	for _, src := range r.Presets {
+		if st.hasRecipePack(r.Name, src.Name) {
+			continue
+		}
+		m.Names = append(m.Names, src.Name)
+		if src.URL == "" {
+			pkg = true
+			continue
+		}
+		m.Size += src.Size
+		from.Presets = append(from.Presets, src)
+	}
+	if len(m.Names) == 0 {
+		return m
+	}
+	if pkg {
+		m.Size += r.Package.Size
+		from.Package.URL = r.Package.URL
+	}
+	m.Hosts = hosts(from)
+	return m
 }
 
 func hosts(r Recipe) []string {

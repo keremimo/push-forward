@@ -83,24 +83,35 @@ func (s *Store) keptPhase(p Plugin) string {
 // intact: all bundles of r are where we put them, not changed. Gives the
 // phase p should have: installing again takes back a removal.
 func (s *Store) intact(p Plugin, r Recipe) (phase string, ok bool) {
-	if p.Version != r.Package.Version {
+	paths, ok := s.placed(p, r)
+	if !ok {
 		return "", false
 	}
-	dir, phase := s.VST3Dir, s.keptPhase(p)
+	for _, path := range paths {
+		if got, err := hashTree(path); err != nil || got != p.Bundles[path] {
+			return "", false
+		}
+	}
+	return s.keptPhase(p), true
+}
+
+// placed: where all bundles of r are. The cheap half of intact, no hashing.
+func (s *Store) placed(p Plugin, r Recipe) (paths []string, ok bool) {
+	if p.Version != r.Package.Version {
+		return nil, false
+	}
+	dir := s.VST3Dir
 	if s.waits(p) {
 		dir = s.staged()
 	}
 	for _, b := range r.Package.Bundles {
 		path := filepath.Join(dir, filepath.Base(b))
-		want, ours := p.Bundles[path]
-		if !ours {
-			return "", false
+		if _, ours := p.Bundles[path]; !ours || !exists(path) {
+			return nil, false
 		}
-		if got, err := hashTree(path); err != nil || got != want {
-			return "", false
-		}
+		paths = append(paths, path)
 	}
-	return phase, true
+	return paths, true
 }
 
 // check loads each bundle as user ableton. want: one of these classes must
