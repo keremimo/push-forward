@@ -215,6 +215,7 @@ function startStatsPolling() {
   loadUpdate();
   loadScript();
   loadVst3();
+  loadPluginracks();
   loadStats();
   _statsTimer = setInterval(loadStats, 3000);
 }
@@ -2464,4 +2465,50 @@ async function vst3Toggle() {
   _vst3Restarting = false;
   renderVst3();
   toast('VST3 scanning is ' + (_vst3 ? _vst3.state : what), 'success');
+}
+
+// ── Plugin racks (Push's own browser) ──────────────────────────────────────
+let _pr = null;
+
+async function loadPluginracks() {
+  try { _pr = await api('GET', '/api/pluginracks'); } catch (e) { return; }
+  renderPluginracks();
+  if (_pr.running) setTimeout(loadPluginracks, 2000);
+}
+
+function renderPluginracks() {
+  const s = _pr;
+  if (!s) return;
+  const msg = $('pr-msg');
+  msg.classList.remove('err');
+  $('pr-state').textContent = s.enabled ? 'on' : 'off';
+  $('pr-btn').textContent = s.enabled ? 'Turn off' : 'Turn on';
+  $('pr-btn').disabled = !!s.running;
+  $('pr-rebuild').disabled = !!s.running || !s.enabled;
+  const l = s.last || {};
+  let t = s.running ? 'Working...' : s.enabled
+    ? 'One rack per VST3 plugin, under User Library.' : 'No racks are written.';
+  if (!s.running && s.last_run) {
+    t += ' Last run ' + s.last_run + ': ' + (l.Written || 0) + ' written, ' + (l.Removed || 0) + ' removed.';
+    const bad = [].concat(l.Err ? [l.Err] : [], l.Errors || [], (l.Failed || []).map(f => 'no map: ' + f));
+    if (bad.length) { msg.classList.add('err'); t += ' ' + bad.length + ' problem(s): ' + bad.slice(0, 5).join('; '); }
+  }
+  msg.textContent = t;
+}
+
+async function pluginracksToggle() {
+  if (!_pr) return;
+  const want = !_pr.enabled;
+  if (!confirm(want
+    ? "Write one rack per VST3 plugin into Push's browser (User Library > Presets > Plugins)?"
+    : 'Remove every rack Push Manager wrote? Racks you saved yourself stay.')) return;
+  try { await api('POST', '/api/pluginracks', JSON.stringify({enabled: want})); }
+  catch (e) { toast('Failed: ' + esc(e.message), 'error'); }
+  await loadPluginracks();
+}
+
+async function pluginracksRebuild() {
+  try { await api('POST', '/api/pluginracks/rebuild', '{}'); }
+  catch (e) { toast('Failed: ' + esc(e.message), 'error'); }
+  await loadPluginracks();
 }

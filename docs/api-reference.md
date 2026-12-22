@@ -18,10 +18,19 @@ request; it returns a PNG of the current framebuffer with an
 `X-Display-Mode` header; `mirror` is a GET that returns a page showing the screen live, see "Push Display mirror" below), `/api/midi/{events,stream,filter,ports,subscribe,
 chords,led,palette,mapping,mapping/config}` (`ports?writable=1` lists output
 destinations), `/api/presets`, `/api/presets/{refresh,facets,meta}`,
-`/api/live/load`, `/api/live/plugins`, `/api/live/plugin-tree`, `/api/live/plugin-folders` (GET, PUT), `/api/live/plugin-folders/{add,remove}` (POST `{plugin, path}`), `/api/live/tempo`, `/api/live/scale`, `/api/live/listen`, `/api/live/playing`, `/api/live/play`,
+`/api/live/load`, `/api/live/plugins`, `/api/live/plugin-tree`, `/api/live/plugin-folders` (GET, PUT), `/api/live/plugin-folders/{add,remove}` (POST `{plugin, path}`), `/api/pluginracks` (GET, POST `{enabled}`), `/api/pluginracks/rebuild` (POST), `/api/live/tempo`, `/api/live/scale`, `/api/live/listen`, `/api/live/playing`, `/api/live/play`,
 `/api/live/stop`, `/api/live/script` (GET: is PushHack installed and running) and `/api/live/script/remove-old` (POST `{name}`: remove an old `PushHackBrowser` or `PushHackArrangement`), `/api/hacks/installed`, `/api/ui/tabs` (GET and POST),
 `/api/surface`, `/api/surface/{session,status,input,leave,open,star}`
 (Push Hack Home, below).
+
+Plugin racks (racks for every scanned VST3 plugin, in Push's own browser):
+`GET /api/pluginracks` returns `{enabled, running, last, last_run}`. `last` is
+`{Written, Removed, Failed, Err, Errors}`. `Written` counts only new or changed files.
+`Err` is set when nothing changed. `Errors` lists problems while the rest still ran.
+`POST /api/pluginracks {"enabled": bool}` saves the switch and starts a sync (`true`)
+or removes every file the manifest lists (`false`). `POST /api/pluginracks/rebuild`
+starts a sync. Both answer 409 while a run is going; `rebuild` also answers 409 when the
+switch is off.
 
 ### Push Hack Home: who owns the surface
 

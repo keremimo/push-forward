@@ -528,6 +528,7 @@ func main() {
 		startMidiReader()
 		go watchInterceptOff()
 		startDeviceView() // an app's view in place of Push's device view (devview.go)
+		startPluginracks() // plugin racks for Push's browser, when switched on
 		if restoreLEDsAtStart {
 			time.Sleep(ledRestoreDelay)
 			restorePushLEDs()
@@ -587,6 +588,8 @@ func main() {
 	mux.HandleFunc("/api/presets/meta", handlePresetMeta)
 	mux.HandleFunc("/api/live/load", handleLiveLoad)
 	mux.HandleFunc("/api/live/plugins", handleLivePlugins)
+	mux.HandleFunc("/api/pluginracks", handlePluginracks)
+	mux.HandleFunc("/api/pluginracks/rebuild", handlePluginracksRebuild)
 	mux.HandleFunc("/api/live/plugin-tree", handleLivePluginTree)
 	mux.HandleFunc("/api/live/plugin-folders", handleLivePluginFolders)
 	mux.HandleFunc("/api/live/plugin-folders/add", handleLivePluginFoldersAdd)

@@ -511,6 +511,23 @@ plugin is hidden, so you can install more effects later and the folders fill. Ch
 the destination first: `scp` replaces a file you already made. To add folders by hand,
 use **Folder...** in the web Browser, or edit the file over SSH.
 
+## Plugins in Push's own browser
+
+Push Manager can write one rack for every VST3 plugin Live has scanned. The racks
+sit in the User Library, under `Presets/Instruments/Plugins` and
+`Presets/Audio Effects/Plugins`. Each rack maps the first 16 usable parameters of
+its plugin to the encoders. It skips hidden, read-only and bypass parameters.
+
+Turn it on in the web UI: System page, VST3 PLUGINS card, **Racks in Push's browser**.
+It is off by default, also after an update. When it is on, Push Manager checks Live's
+plugin database every 60 seconds and updates the racks when it changed. **Rebuild**
+runs it now. The racks follow `plugin-folders.json`: a plugin in a folder shows in that
+folder. Turning it off removes every file Push Manager wrote. A rack you saved there
+yourself stays.
+
+Not yet confirmed on a device: whether Push's Add Device list shows these entries.
+Until then, find them in the browser under User Library.
+
 ## Diva (u-he)
 
 Diva 1.4.8 for Linux loads and plays on Push (glibc 2.28 at most). Tested on
