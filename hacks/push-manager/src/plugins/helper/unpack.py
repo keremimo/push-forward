@@ -12,6 +12,8 @@ import tarfile
 import zipfile
 import zlib
 
+from formats import zip_list_fits
+
 MAX_BYTES = 2 << 30
 MAX_FILES = 20000
 CHUNK = 1 << 16
@@ -243,8 +245,7 @@ def zip_member(z, info):
 
 
 def unpack_zip(f, out):
-    end = zipfile._EndRecData(f)  # size of directory, before zipfile loads it all
-    if not end or end[zipfile._ECD_SIZE] > ZIP_DIRECTORY_MAX:
+    if not zip_list_fits(f, ZIP_DIRECTORY_MAX):
         raise JobError("The zip file is damaged or lists too many files.")
     with zipfile.ZipFile(f) as z:
         infos = z.infolist()

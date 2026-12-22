@@ -140,6 +140,19 @@ class BankTest(Case):
                     self.read("a.vitalbank", data)
                 opened.assert_not_called()
 
+    def test_long_list_refused_unread(self):
+        # zipfile loads the whole list first: refuse before that
+        self.assertEqual(formats.BANK_MAX_DIRECTORY, 1 << 20)
+        data = bank([("One.vital", vital("Bass")), ("Two.vital", vital("Bass"))])
+        size = 2 * (46 + len("One.vital"))
+        with mock.patch.object(formats, "BANK_MAX_DIRECTORY", size):
+            self.assertEqual(len(self.read("a.vitalbank", data)), 2)
+        with mock.patch.object(formats, "BANK_MAX_DIRECTORY", size - 1), \
+                mock.patch.object(zipfile, "ZipFile") as opened:
+            with self.assertRaises(ValueError):
+                self.read("a.vitalbank", data)
+            opened.assert_not_called()
+
     def test_lying_size(self):
         # real deflate, content far over limit, declared 10 bytes
         data = bytearray(bank([("One.vital", bytes(8 << 20))]))

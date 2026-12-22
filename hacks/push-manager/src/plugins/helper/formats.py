@@ -30,6 +30,7 @@ EXT = ".vstpreset"
 BANK_MAX_MEMBER = 64 << 20
 BANK_MAX_TOTAL = 1 << 30
 BANK_MAX_MEMBERS = 5000
+BANK_MAX_DIRECTORY = 1 << 20
 
 
 def _info_xml(category, plugin, vendor):
@@ -85,6 +86,13 @@ def vital_comp(text):
     return b"VstW" + struct.pack(">III", 8, 1, 0) + b"CcnK" + struct.pack(">I", len(bank)) + bank
 
 
+def zip_list_fits(f, limit):
+    """False when f is no zip or its member list is over limit bytes. Ask
+    before ZipFile(f): that loads the whole list."""
+    end = zipfile._EndRecData(f)
+    return bool(end) and end[zipfile._ECD_SIZE] <= limit
+
+
 def _member(z, name):
     """One zip member, at most BANK_MAX_MEMBER bytes."""
     data = bytearray()
@@ -104,6 +112,8 @@ def bank_members(path):
     OSError when file won't open, ValueError when damaged or over a limit."""
     with open(path, "rb") as f:
         try:
+            if not zip_list_fits(f, BANK_MAX_DIRECTORY):
+                raise ValueError("bank damaged or too many files")
             z = zipfile.ZipFile(f)  # read only, nothing unpacked to disk
             infos = z.infolist()
             if any(i.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) for i in infos):
