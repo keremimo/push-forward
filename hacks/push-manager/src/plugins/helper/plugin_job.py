@@ -3,7 +3,7 @@
 
     unpack <archive> <dir> [--only GLOB]... [--max-bytes N] [--max-files N]
     scan <dir>
-    convert <dir> <out> [--glob G] [--known digests.txt]
+    convert <dir> <out> [--glob G] [--known digests.txt] [--max-bytes N] [--max-files N]
     digests <dir>
     try <bundle> <class_id> <dir>
 
@@ -41,6 +41,7 @@ HEADER_MAX = 1 << 20      # one tar header block (long name, pax)
 HEADERS_MAX = 4 << 20     # all header blocks of one member
 ZIP_DIRECTORY_MAX = 16 << 20
 PRESET_MAX = 64 << 20     # bigger is no preset (banks aside)
+MAX_DEPTH = 32            # path parts; rmtree of clean-up recurses
 STALL = 10.0
 MAX_DEATHS = 20
 EXT = formats.EXT
@@ -57,7 +58,10 @@ def parts_of(name):
     parts = name.split("/")
     if name.startswith("/") or ".." in parts or "\0" in name:
         raise JobError("The archive holds an unsafe path: %s" % name[:200])
-    return [p for p in parts if p not in ("", ".")]
+    parts = [p for p in parts if p not in ("", ".")]
+    if len(parts) > MAX_DEPTH:
+        raise JobError("The archive holds a path that is too deep: %s" % name[:200])
+    return parts
 
 
 def junk(parts):
@@ -364,20 +368,34 @@ def unpack(archive, top, only=None, max_bytes=MAX_BYTES, max_files=MAX_FILES):
 # ---- scan, convert, digests ----
 
 def presets_in(path, rel):
-    """Yield (member name, Preset or ValueError) for one file. Bank comes
-    one preset at a time."""
+    """Yield (name, Preset or ValueError) for one file. name is rel for a plain
+    file. Zip (bank) comes one preset at a time, as rel/member."""
+    ext = os.path.splitext(rel)[1].lower()
+    bank = ext == ".vitalbank"
     try:
-        if rel.lower().endswith(".vitalbank"):
-            for member, base, data in formats.bank_members(path):
-                try:
-                    yield rel + "/" + member, formats._vital(base, data)
-                except (ValueError, RuntimeError) as e:
-                    yield rel + "/" + member, ValueError(str(e))
+        if not bank:
+            with open(path, "rb") as f:
+                # these three formats.read() takes as themselves, also with 'PK'
+                bank = f.read(2) == b"PK" and ext not in (EXT, ".fxp", ".vital")
+        if bank:
+            named = ext == ".vitalbank"  # else some zip: say nothing when odd
+            try:
+                for member, base, data in formats.bank_members(path):
+                    try:
+                        p = formats._vital(base, data)
+                    except (ValueError, RuntimeError) as e:  # RuntimeError: deep JSON
+                        if not named:
+                            continue
+                        p = ValueError(str(e))
+                    yield rel + "/" + member, p
+            except ValueError:
+                if named:
+                    raise
             return
         if os.path.getsize(path) > PRESET_MAX:
-            with open(path, "rb") as f:
-                if f.read(2) != b"PK":  # zip has own limits
-                    return
+            if ext in (EXT, ".fxp", ".vital", ".h2p"):
+                yield rel, ValueError("too big to be a preset")
+            return
         for p in formats.read(path, rel):
             yield rel, p
     except (OSError, ValueError) as e:
@@ -392,7 +410,14 @@ def bundle_system(path):
         return "linux"
     if os.path.isdir(inside("MacOS")):
         return "mac"
-    return "windows" if os.path.isdir(inside("x86_64-win")) else "other"
+    arches = os.listdir(inside()) if os.path.isdir(inside()) else []
+    if any(a.lower().endswith("-win") and os.path.isdir(inside(a)) for a in arches):
+        return "windows"
+    return "other"
+
+
+def is_vst3(name):
+    return len(name) > 5 and name.lower().endswith(".vst3")
 
 
 def scan(top):
@@ -408,7 +433,8 @@ def scan(top):
     for folder, subs, names in os.walk(top):
         subs.sort()
         within = (folder + os.sep).startswith(tuple(inside))
-        if not within and folder.lower().endswith(".vst3"):
+        # root is never one (/data/.vst3), nor a folder named just '.vst3'
+        if not within and folder != top and is_vst3(os.path.basename(folder)):
             bundle(folder, bundle_system(folder))
             inside.append(folder + os.sep)
             within = True
@@ -416,7 +442,7 @@ def scan(top):
             path = os.path.join(folder, name)
             if name.startswith("._") or not stat.S_ISREG(os.lstat(path).st_mode):
                 continue
-            if not within and name.lower().endswith(".vst3"):
+            if not within and is_vst3(name):
                 bundle(path, "windows")  # one-file plugin: Windows way
                 continue
             found = 0
@@ -429,7 +455,8 @@ def scan(top):
     return {"bundles": bundles, "presets": presets, "class_ids": sorted(class_ids), "unknown": unknown}
 
 
-def convert(top, out, glob=None, known=None):
+def convert(top, out, glob=None, known=None, max_bytes=MAX_BYTES, max_files=MAX_FILES):
+    """Limits are for what this run writes. On any stop it takes that away."""
     need_folder(top)
     have = set()
     if known:
@@ -437,29 +464,52 @@ def convert(top, out, glob=None, known=None):
             have = {line.strip() for line in f}
     wanted = matcher([glob] if glob else None)
     used, made, bad, same = {}, [], [], 0
-    for rel, path in files_under(top):
-        if not wanted(rel) or os.path.basename(rel).startswith("._"):
-            continue
-        for name, p in presets_in(path, rel):
-            if isinstance(p, ValueError):
-                bad.append({"file": name, "why": str(p)})
+    total, new_files, new_folders = 0, [], []
+    try:
+        for rel, path in files_under(top):
+            if not wanted(rel) or os.path.basename(rel).startswith("._"):
                 continue
-            d = formats.digest(p)
-            if d in have:
-                same += 1
-                continue
-            have.add(d)
-            folder = os.path.join(out, p.class_id)
-            if p.class_id not in used:
-                os.makedirs(folder, exist_ok=True)
-                used[p.class_id] = {n.casefold() for n in os.listdir(folder)}
-            target = os.path.join(folder, formats.file_name(p, used[p.class_id]))
-            with open(path, "rb") as f:
-                ready = f.read(4) == b"VST3"
-                data = b"VST3" + f.read() if ready else formats.vstpreset(p)  # ready: as is
-            with open(target, "xb") as f:
-                f.write(data)
-            made.append({"file": target, "class_id": p.class_id, "digest": d})
+            for name, p in presets_in(path, rel):
+                if isinstance(p, ValueError):
+                    bad.append({"file": name, "why": str(p)})
+                    continue
+                d = formats.digest(p)
+                if d in have:
+                    same += 1
+                    continue
+                have.add(d)
+                data = None
+                if name == rel:  # plain file
+                    with open(path, "rb") as f:
+                        if f.read(4) == b"VST3":
+                            data = b"VST3" + f.read()  # ready preset: as is
+                data = data or formats.vstpreset(p)
+                total += len(data)
+                if len(made) >= max_files:
+                    raise JobError("There are too many presets.")
+                if total > max_bytes:
+                    raise JobError("The presets are too big in total.")
+                folder = os.path.join(out, p.class_id)
+                if p.class_id not in used:
+                    for need in (out, folder):
+                        if not os.path.isdir(need):
+                            os.makedirs(need)
+                            new_folders.append(need)
+                    used[p.class_id] = {n.casefold() for n in os.listdir(folder)}
+                target = os.path.join(folder, formats.file_name(p, used[p.class_id]))
+                with open(target, "xb") as f:
+                    new_files.append(target)
+                    f.write(data)
+                made.append({"file": target, "class_id": p.class_id, "digest": d})
+    except BaseException:
+        for target in new_files:
+            os.unlink(target)
+        for folder in reversed(new_folders):
+            try:
+                os.rmdir(folder)
+            except OSError:
+                pass  # not empty: not all ours
+        raise
     return {"made": made, "same": same, "bad": bad}
 
 
@@ -715,6 +765,8 @@ def parse(argv):
     c = command("convert", "dir", "out")
     c.add_argument("--glob")
     c.add_argument("--known")
+    c.add_argument("--max-bytes", type=int, default=MAX_BYTES)
+    c.add_argument("--max-files", type=int, default=MAX_FILES)
     command("digests", "dir")
     command("try", "bundle", "class_id", "dir")
     return parser.parse_args(argv)
@@ -726,7 +778,7 @@ def run(a):
     if a.command == "scan":
         return scan(a.dir)
     if a.command == "convert":
-        return convert(a.dir, a.out, a.glob, a.known)
+        return convert(a.dir, a.out, a.glob, a.known, a.max_bytes, a.max_files)
     if a.command == "digests":
         return digests(a.dir)
     return try_bundle(a.bundle, a.class_id, a.dir)

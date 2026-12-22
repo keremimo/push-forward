@@ -6,6 +6,7 @@ import io
 import json
 import lzma
 import os
+import shutil
 import stat
 import struct
 import subprocess
@@ -15,6 +16,7 @@ import tempfile
 import textwrap
 import unittest
 import zipfile
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -210,6 +212,14 @@ class UnpackTest(Case):
         self.refused(tar([("a", b"file"), ("a/b", b"under")]), word="")
         self.refused(tar([ok, ("n" * 300, b"x")]), word="")
 
+    def test_unpack_depth(self):
+        deep = "d/" * 31 + "f"  # 32 parts
+        self.assertEqual(self.unpack(tar([(deep, b"x")]))["files"], 1)
+        for make in (tar, zipped):
+            for levels in (32, 450):
+                os.path.isdir(os.path.join(self.dir, "out")) and shutil.rmtree(os.path.join(self.dir, "out"))
+                self.refused(make([("d/" * levels + "f", b"x"), ("../x", b"x")]), word="deep")
+
     def test_unpack_limits(self):
         two = [("a", bytes(600)), ("b", bytes(600))]
         for data in (zipped(two), tar(two), deb("data.tar.xz", tar(two, "w:xz"))):
@@ -304,10 +314,55 @@ class ScanTest(Case):
         self.put("W.vst3/Contents/x86_64-win/W.vst3")
         got = self.run_job("scan", self.dir)
         self.assertEqual([b["system"] for b in got["bundles"]], ["windows"])
-        # folder given is the bundle itself
-        got = self.run_job("scan", os.path.join(self.dir, "W.vst3"))
-        self.assertEqual([b["path"] for b in got["bundles"]], [os.path.join(self.dir, "W.vst3")])
-        self.assertEqual(got["unknown"], 0)
+
+    def test_every_windows(self):
+        for i, arch in enumerate(("x86_64-win", "x86-win", "arm64-win", "arm64ec-win", "arm64x-win")):
+            self.put("%d.vst3/Contents/%s/a.vst3" % (i, arch))
+        got = self.run_job("scan", self.dir)
+        self.assertEqual([b["system"] for b in got["bundles"]], ["windows"] * 5)
+
+    def test_scan_root(self):
+        # like /data/.vst3 on Push: root named .vst3 is not a bundle
+        root = os.path.join(self.dir, ".vst3")
+        self.put(".vst3/Vital.vst3/Contents/x86_64-linux/Vital.so")
+        self.put(".vst3/yabridge/X.vst3/Contents/x86_64-linux/X.so")
+        self.put(".vst3/sub/.vst3/readme", b"hi")
+        got = self.run_job("scan", root)
+        self.assertEqual(sorted(os.path.relpath(b["path"], root) for b in got["bundles"]),
+                         ["Vital.vst3", "yabridge/X.vst3"])
+        # nor is any other root
+        got = self.run_job("scan", os.path.join(root, "Vital.vst3"))
+        self.assertEqual(got["bundles"], [])
+
+    def test_big_is_no_preset(self):
+        # 'PK' start does not skip the size limit
+        big = b"PK" + preset(bytes(2000))
+        for name in ("x.vstpreset", "x.fxp", "x.vital"):
+            self.put("in/" + name, big)
+        self.put("in/x.bin", bytes(2000))
+        with mock.patch.object(plugin_job, "PRESET_MAX", 1000), \
+                mock.patch.object(formats, "read", side_effect=AssertionError("read whole")):
+            got = plugin_job.scan(os.path.join(self.dir, "in"))
+            made = plugin_job.convert(os.path.join(self.dir, "in"), os.path.join(self.dir, "out"))
+        self.assertEqual((got["presets"], got["unknown"]), (0, 4))
+        self.assertEqual(made["made"], [])
+        self.assertEqual(sorted(b["file"] for b in made["bad"]), ["x.fxp", "x.vital", "x.vstpreset"])
+
+    def test_zip_one_at_a_time(self):
+        self.put("in/x.zip", zipped([("One.vital", vital("Bass")), ("Two.vital", vital("Pad"))]))
+        self.put("in/no.zip", zipped([("readme.txt", b"hi")]))
+        self.put("in/y.h2p", zipped([("Three.vital", vital("Keys"))]))
+        self.put("in/z.bin", b"PK junk")
+        with mock.patch.object(formats, "read", side_effect=AssertionError("read whole")):
+            got = plugin_job.scan(os.path.join(self.dir, "in"))
+            made = plugin_job.convert(os.path.join(self.dir, "in"), os.path.join(self.dir, "out"))
+        self.assertEqual((got["presets"], got["unknown"]), (3, 2))
+        self.assertEqual((len(made["made"]), made["bad"]), (3, []))
+
+    def test_bank_that_starts_like_preset(self):
+        self.put("in/b.vitalbank", b"VST3" + zipped([("One.vital", vital("Bass"))]))
+        (m,) = plugin_job.convert(os.path.join(self.dir, "in"), os.path.join(self.dir, "out"))["made"]
+        self.assertEqual(formats.split(self.get(m["file"]))[0], VITAL)
 
 
 class ConvertTest(Case):
@@ -331,6 +386,20 @@ class ConvertTest(Case):
             self.assertEqual(m["class_id"], VITAL)
             class_id, comp = formats.split(self.get(m["file"]))
             self.assertEqual(formats.digest(formats.Preset(class_id, "", "", comp, b"")), m["digest"])
+
+    def test_convert_limits(self):
+        self.put("in/b.vitalbank", zipped([("%d.vital" % i, vital("Bass", i)) for i in range(5)]))
+        size = len(formats.vstpreset(formats._vital("0.vital", vital("Bass", 0))))
+        out = os.path.join(self.dir, "out")
+        for more, word in ((("--max-files", "4"), "too many"), (("--max-bytes", str(size * 4)), "too big")):
+            self.assertIn(word, self.convert(*more)["error"])
+            self.assertFalse(os.path.exists(out))
+        # what was there stays
+        keep = self.put("out/%s/keep" % VITAL)
+        self.assertIn("too many", self.convert("--max-files", "4")["error"])
+        self.assertEqual(self.tree(out), ["%s/keep" % VITAL])
+        self.assertTrue(os.path.exists(keep))
+        self.assertEqual(len(self.convert("--max-files", "5", "--max-bytes", str(size * 6))["made"]), 5)
 
     def test_convert_known(self):
         self.put("in/One.vital", vital("Bass"))
@@ -385,11 +454,23 @@ class TryTest(Case):
         for i, comp in enumerate(comps):
             self.put("in/%03d.vstpreset" % i, preset(comp))
         fake = self.put("fake/loader.py", (script or textwrap.dedent(FAKE % HERE)).encode())
-        return plugin_job.try_presets(root, [sys.executable, fake, root], **more)
+        # child's stderr goes to a file, not into the test output
+        with tempfile.TemporaryFile() as err:
+            saved = os.dup(2)
+            os.dup2(err.fileno(), 2)
+            try:
+                return plugin_job.try_presets(root, [sys.executable, fake, root], **more)
+            finally:
+                os.dup2(saved, 2)
+                os.close(saved)
+                err.seek(0)
+                self.noise = err.read()
 
     def test_try_all(self):
         self.assertEqual(self.attempt([b"a", b"no"]),
                          {"ok": 1, "bad": [{"file": "001.vstpreset", "why": "refused (5)"}]})
+        self.assertIn(b"plugin noise", self.noise)
+        self.assertIn(b"more noise", self.noise)
 
     def test_try_survives_death(self):
         got = self.attempt([b"a", b"die", b"b"])
