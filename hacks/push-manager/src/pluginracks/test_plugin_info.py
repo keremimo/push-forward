@@ -29,11 +29,13 @@ class DbTest(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout), [{
             "uid": "ABCDEF019182FAEB566D624153675854",
             "name": "Good",
+            "vendor": "Acme, LLC",
             "path": "/data/.vst3/Good.vst3",
             "type": "instr",
         }, {
             "uid": "0A0B0C0D0E0F10111213141516171819",
             "name": "",
+            "vendor": "",
             "path": "/data/.vst3/Fx.vst3",
             "type": "audiofx",
         }])

@@ -28,7 +28,8 @@ Plugin racks (racks for every scanned VST3 plugin, in Push's own browser):
 `{written, removed, failed, err, errors}`. `written` counts only new or changed files.
 `err` is set when nothing changed. `errors` lists problems while the rest still ran.
 `POST /api/pluginracks {"enabled": bool}` saves the switch and starts a sync (`true`)
-or removes every file the manifest lists (`false`). `POST /api/pluginracks/rebuild`
+or removes every file it wrote (`false`): the racks and the default parameter lists
+(`Default.appc`). `POST /api/pluginracks/rebuild`
 starts a sync. Both answer 409 while a run is going; `rebuild` also answers 409 when the
 switch is off.
 

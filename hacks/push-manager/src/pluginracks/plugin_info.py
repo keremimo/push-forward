@@ -309,19 +309,19 @@ def db_plugins(path):
     con.text_factory = lambda b: b.decode("utf-8", "replace")
     try:
         rows = con.execute(
-            "select p.dev_identifier, coalesce(p.name, ''), m.path from plugins p "
+            "select p.dev_identifier, coalesce(p.name, ''), coalesce(p.vendor, ''), m.path from plugins p "
             "join plugin_modules m on m.module_id = p.module_id where p.enabled = 1"
         ).fetchall()
     finally:
         con.close()
     out = []
-    for ident, name, mod in rows:
+    for ident, name, vendor, mod in rows:
         # device:vst3:<type>:<uuid>?n=Name ; every type, kind comes from info
         m = re.match(r"device:vst3:(\w+):([0-9a-fA-F-]{32,36})", ident or "")
         h = m.group(2).replace("-", "") if m else ""
         if len(h) != 32:
             continue
-        out.append({"uid": h.upper(), "name": name, "path": mod, "type": m.group(1)})
+        out.append({"uid": h.upper(), "name": name, "vendor": vendor, "path": mod, "type": m.group(1)})
     return out
 
 

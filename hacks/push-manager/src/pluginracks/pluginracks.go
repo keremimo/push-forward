@@ -29,7 +29,6 @@ import (
 const Manifest = ".pluginracks"
 
 const (
-	maxMapped    = 16
 	flagAuto     = 1
 	flagReadOnly = 2
 	flagHidden   = 16
@@ -40,10 +39,11 @@ const (
 
 // Plugin is one DB row.
 type Plugin struct {
-	UID  string `json:"uid"`
-	Name string `json:"name"`
-	Path string `json:"path"`
-	Type string `json:"type"` // DB device type: instr, audiofx, ...
+	UID    string `json:"uid"`
+	Name   string `json:"name"`
+	Vendor string `json:"vendor"`
+	Path   string `json:"path"`
+	Type   string `json:"type"` // DB device type: instr, audiofx, ...
 }
 
 // Kind: "instrument", "effect" or "" from the DB device type.
@@ -90,6 +90,8 @@ type Config struct {
 	DB, FoldersFile, CacheFile string
 	Roots                      map[string]string // "instrument", "effect" -> root folder
 	Run                        Runner
+	// Live's Defaults folder and our record of the files in it. "" = no parameter files.
+	ConfigRoot, ConfigState string
 }
 
 // Result of one Sync or Clear.
@@ -107,18 +109,11 @@ func (r *Result) fail(format string, a ...any) {
 
 var mu sync.Mutex
 
-// MapParams: first 16 params that are automatable, not hidden, not read-only,
-// not bypass, not program change. Plugin order. No padding.
+// MapParams: usable params as a rack's encoder map.
 func MapParams(ps []Param) []livedevice.RackParam {
 	out := []livedevice.RackParam{}
-	for _, p := range ps {
-		if p.Flags&flagAuto == 0 || p.Flags&(flagReadOnly|flagHidden|flagProgram|flagBypass) != 0 {
-			continue
-		}
+	for _, p := range usable(ps) {
 		out = append(out, livedevice.RackParam{ID: p.ID, Enum: p.List})
-		if len(out) == maxMapped {
-			break
-		}
 	}
 	return out
 }
@@ -277,6 +272,7 @@ func Sync(cfg Config) Result {
 	newCache := map[string]cacheEntry{}
 	var res Result
 	var wants []want
+	var configs []wantConfig
 	type got struct {
 		info Info
 		ok   bool
@@ -322,9 +318,17 @@ func Sync(cfg Config) Result {
 			}
 			wants = append(wants, want{kind: kind, dir: folderFor(tree, p.Name, g.info.Vendor),
 				base: safeName(cl.Name), uid: cl.UID, name: asciiOnly(cl.Name), params: MapParams(cl.Params)})
+			if ps := usable(cl.Params); len(ps) > 0 {
+				c := wantConfig{rel: configPath(p.Vendor, p.Name), name: p.Name}
+				if c.data, err = renderConfig(p.UID, kind, p.Name, ps); err != nil {
+					res.fail("%s: %v", p.Name, err)
+				}
+				configs = append(configs, c)
+			}
 			continue
 		}
 		res.Failed = append(res.Failed, p.Name)
+		configs = append(configs, wantConfig{rel: configPath(p.Vendor, p.Name), name: p.Name})
 		kind := p.Kind()
 		if kind == "" {
 			kind = kindFromCache(cache, bp, p.UID)
@@ -347,6 +351,7 @@ func Sync(cfg Config) Result {
 	for _, root := range roots {
 		syncRoot(root, byRoot[root], &res)
 	}
+	syncConfigs(cfg, configs, &res)
 	saveCache(cfg.CacheFile, newCache)
 	sort.Strings(res.Failed)
 	return res
@@ -659,6 +664,7 @@ func Clear(cfg Config) Result {
 			}
 		}
 	}
+	syncConfigs(cfg, nil, &res)
 	return res
 }
 

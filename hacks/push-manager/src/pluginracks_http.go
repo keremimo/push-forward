@@ -52,7 +52,9 @@ func pluginracksConfig() pluginracks.Config {
 			"instrument": "/data/Music/Ableton/User Library/Presets/Instruments/Plugins",
 			"effect":     "/data/Music/Ableton/User Library/Presets/Audio Effects/Plugins",
 		},
-		Run: pluginracks.ExecRunner{},
+		Run:         pluginracks.ExecRunner{},
+		ConfigRoot:  "/data/Music/Ableton/User Library/Defaults",
+		ConfigState: "/data/push-hack/pluginracks/configs.json",
 	}
 }
 

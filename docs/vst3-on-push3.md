@@ -520,10 +520,14 @@ use **Folder...** in the web Browser, or edit the file over SSH.
 
 Push Manager can write one rack for every VST3 plugin Live has scanned. The racks
 sit in the User Library, under `Presets/Instruments/Plugins` and
-`Presets/Audio Effects/Plugins`. Each rack maps the first 16 usable parameters of
-its plugin to the encoders. It skips hidden, read-only and bypass parameters.
+`Presets/Audio Effects/Plugins`. Each rack maps up to 16 parameters of its plugin
+to the encoders. It skips hidden, read-only and bypass parameters, and empty slots such
+as `M1: -` or `Reserved1`. A plugin with 32 parameters or fewer keeps its own order. For
+a bigger one, such as a synth, Push Manager looks for the usual controls by name: filter
+and amp envelope on the first page, oscillators, LFO rate, glide and volume on the
+second. If it finds fewer than 8 of them, it uses the plugin's order.
 
-Turn it on in the web UI: System page, VST3 PLUGINS card, **Racks in Push's browser**.
+Turn it on in the web UI: System page, VST3 PLUGINS card, **Racks and encoders on Push**.
 It is off by default, also after an update. When it is on, Push Manager checks Live's
 plugin database every 60 seconds and updates the racks when it changed. **Rebuild**
 runs it now. The racks follow `plugin-folders.json`: a plugin in a folder shows in that
@@ -558,10 +562,36 @@ To hide it again, delete the file and restart. The log says what happened:
 Tested on Live 12.4.17 (2026-12-22): on a MIDI track, **Add Device > Plugins** lists
 Surge XT and Surge XT Effects, and Surge XT loads from the list and plays.
 
-A plugin loaded from this category shows "No parameters mapped" on the encoders.
-Live's option `_PluginAutoPopulateThreshold=-1` in `Options.txt` does not change that
-(tested 2026-12-22). Use the plugin's rack when you want encoders: it maps up to 16
-parameters. How it works: `hacks/push-display/README.md`.
+How it works: `hacks/push-display/README.md`.
+
+### Encoders without a rack
+
+A plugin loaded from the Plugins category shows "No parameters mapped" unless Live has
+a default parameter list for it. The switch **Racks and encoders on Push** writes that
+list for every plugin, with the same parameters as the rack.
+It works for a plugin you load after the file is there. A plugin that is already in
+the Set does not change. Live needs no restart.
+
+The file is the one Live on a computer writes with "Save as Default Configuration":
+
+```
+/data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/<Vendor>/<Plugin>/Default.appc
+```
+
+- Live removes `GmbH`, `Ltd.`, `Inc`, `Inc.` or `LLC` from the end of the vendor name
+  (with the comma before it): `Valhalla DSP, LLC` becomes the folder `Valhalla DSP`.
+- Your own file always wins. To choose the parameters yourself, set the plugin up in
+  Live on a computer, save its default configuration, and copy the `Default.appc` to
+  the same path on the Push. The parameter IDs must be the same in both versions of the
+  plugin.
+- Push Manager keeps a hash of each file it wrote in
+  `/data/push-hack/pluginracks/configs.json`. It changes or removes a file only when
+  the hash still matches.
+- Live's option `_PluginAutoPopulateThreshold=-1` in `Options.txt` does not fill the
+  encoders on Push (tested 2026-12-22).
+
+Tested on Live 12.4.17 (2026-12-22) with Valhalla Supermassive: the encoders show the
+parameter names.
 
 ## Diva (u-he)
 

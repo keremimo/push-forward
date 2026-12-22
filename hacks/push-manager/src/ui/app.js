@@ -2487,7 +2487,7 @@ function renderPluginracks() {
   $('pr-rebuild').disabled = !!s.running || !s.enabled;
   const l = s.last || {};
   let t = s.running ? 'Working...' : s.enabled
-    ? 'One rack per VST3 plugin, under User Library.' : 'No racks are written.';
+    ? 'Every VST3 plugin has its parameters on the encoders, and a rack under User Library.' : 'No racks or parameter lists are written.';
   if (!s.running && s.last_run) {
     t += ' Last run ' + s.last_run + ': ' + (l.written || 0) + ' written, ' + (l.removed || 0) + ' removed.';
     const bad = [].concat(l.err ? [l.err] : [], l.errors || [], (l.failed || []).map(f => 'no map: ' + f));
@@ -2500,8 +2500,8 @@ async function pluginracksToggle() {
   if (!_pr) return;
   const want = !_pr.enabled;
   if (!confirm(want
-    ? "Write one rack per VST3 plugin into Push's browser (User Library > Presets > Instruments > Plugins and Audio Effects > Plugins)? The first run can take a few minutes."
-    : 'Remove every rack Push Manager wrote? Racks you saved yourself stay.')) return;
+    ? "Write one rack per VST3 plugin into Push's browser (User Library > Presets > Instruments > Plugins and Audio Effects > Plugins), and one parameter list per plugin so Push's encoders work without the rack? The first run can take a few minutes."
+    : 'Remove every rack and parameter list Push Manager wrote? Your own files stay.')) return;
   try { await api('POST', '/api/pluginracks', JSON.stringify({enabled: want})); }
   catch (e) { toast('Failed: ' + esc(e.message), 'error'); }
   await loadPluginracks();
