@@ -31,6 +31,13 @@ neutralize MIDI into Live. Not a daemon — it lives inside Push3.
 `/etc/init.d/push3` gets `export LD_PRELOAD=/data/push-hack/hacks/push-display/push_hook.so` added before
 its `start-stop-daemon` line (managed by install/uninstall). The env propagates Python launcher → Push3.
 
+## The Plugins category
+
+Push's Add Device list leaves out its **Plugins** category when no Live window exists.
+The hook shows it when the file `show-plugins` exists in this hack's folder on the
+Push. The flag is read when the Push app starts, so a change needs a restart. `/opt`
+does not change.
+
 ## Shared memory (control surface for push-manager)
 
 Three world-writable (`0666`) files, created by the hook constructor on first load. push-manager mmaps them

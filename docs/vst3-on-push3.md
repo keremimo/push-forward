@@ -87,7 +87,8 @@ The result must be 2.35 or lower. Push has no `ldd` and no `objdump`.
 3. After you set the flag to 1, the scanner process loads each plugin and
    records it in `/data/.local/share/Ableton/Live Database/Live-plugins-1.db`.
    The scanner log is `PluginScanner.txt` in the Live config folder.
-4. Push's own browser does not list plugins. A saved `.adg` that names the plugin
+4. Push's own browser does not list plugins by default (see [Push's own Plugins
+   category](#pushs-own-plugins-category)). A saved `.adg` that names the plugin
    still loads, because Live finds the plugin by its class ID.
 5. Push Manager asks the PushHack Remote Script for the list of scanned plugins
    and their `.vstpreset` files. It shows them in the PLUGINS tab and in the web
@@ -539,9 +540,26 @@ Tested on a Push 3 with AbletonOS 3.23 and Live 12.4.17 (2026-12-22), with Surge
 - The helper that reads the plugins runs with a small environment (no
   `LD_LIBRARY_PATH`) and works.
 
-Push's Add Device list also has a **Plugins** category of its own. The Push app hides
-it when it runs with no Live window (`faceless`), which is always the case on the
-standalone Push. The racks are a way around this.
+### Push's own Plugins category
+
+Push's Add Device list has a **Plugins** category of its own. The Push app hides it
+when it runs with no Live window (`faceless`), which is always the case on the
+standalone Push. The display hook can show it. Turn it on with one file, then restart
+the Push app and Live (the open Set is lost, so save it first):
+
+```bash
+ssh root@push.local 'touch /data/push-hack/hacks/push-display/show-plugins'
+ssh root@push.local '/etc/init.d/push3 stop; sleep 2; /etc/init.d/push3 start'
+```
+
+To hide it again, delete the file and restart. The log says what happened:
+`grep browser: /data/push-hack/logs/push-hook.log`.
+
+Tested on Live 12.4.17 (2026-12-22): on a MIDI track, **Add Device > Plugins** lists
+Surge XT and Surge XT Effects. Not confirmed yet: a load from this list in Live's log.
+
+The category and the racks can be used together. A rack maps 16 parameters to the
+encoders. How it works: `hacks/push-display/README.md`.
 
 ## Diva (u-he)
 
