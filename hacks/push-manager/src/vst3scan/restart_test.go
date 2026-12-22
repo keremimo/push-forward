@@ -107,3 +107,109 @@ func TestRestartUnknownFlag(t *testing.T) {
 		t.Fatalf("calls %v", c.list)
 	}
 }
+
+func TestStartIsRetried(t *testing.T) {
+	for fails, want := range map[int]string{1: "", 2: "", 3: "Live could not be started again: no way; really. Turn Push off and on."} {
+		var c calls
+		ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 1}, &c)
+		ctl.marker = filepath.Join(t.TempDir(), "d", "live-stopped")
+		n := 0
+		ctl.stack = func(a string) error {
+			c.list = append(c.list, a)
+			if !exists(ctl.marker) {
+				t.Errorf("no marker at %s", a)
+			}
+			if a == "start" {
+				if n++; n <= fails {
+					return errors.New("no way\n really.\n")
+				}
+			}
+			return nil
+		}
+		if err := ctl.Restart(false, nil); err != nil {
+			t.Fatal(err)
+		}
+		waitIdle(t, ctl)
+		if got := ctl.StartError(); got != want {
+			t.Errorf("%d: %q", fails, got)
+		}
+		if len(c.list) != 1+min(fails+1, 3) || exists(ctl.marker) != (fails == 3) {
+			t.Errorf("%d: calls %v, marker %v", fails, c.list, exists(ctl.marker))
+		}
+		if fails == 3 { // a good start clears it
+			if err := ctl.Restart(false, nil); err != nil {
+				t.Fatal(err)
+			}
+			waitIdle(t, ctl)
+			if ctl.StartError() != "" || exists(ctl.marker) {
+				t.Error("error stays")
+			}
+		}
+	}
+}
+
+func TestSetWritesMarker(t *testing.T) {
+	var c calls
+	ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 0}, &c)
+	ctl.marker = filepath.Join(t.TempDir(), "live-stopped")
+	ctl.stack = func(a string) error {
+		if !exists(ctl.marker) {
+			t.Errorf("no marker at %s", a)
+		}
+		return nil
+	}
+	if _, err := ctl.Set(true); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, ctl)
+	if exists(ctl.marker) {
+		t.Error("marker stays")
+	}
+}
+
+func TestRecover(t *testing.T) {
+	const boot, later = 5 * time.Second, time.Hour
+	for name, c := range map[string]struct {
+		marker bool
+		up     time.Duration
+		alive  int // from this look on; -1 never
+		start  bool
+	}{
+		"no marker":            {false, later, -1, false},
+		"stopped, new process": {true, later, -1, true},
+		"runs":                 {true, later, 0, false},
+		"boot brings it":       {true, boot, 3, false},
+		"boot does not":        {true, boot, -1, true},
+	} {
+		var got calls
+		ctl := testCtl(t, nil, &got)
+		ctl.marker = filepath.Join(t.TempDir(), "live-stopped")
+		if c.marker {
+			_ = os.WriteFile(ctl.marker, nil, 0o644)
+		}
+		looks := 0
+		ctl.Recover(func() bool {
+			if !ctl.Busy() {
+				t.Errorf("%s: not busy", name)
+			}
+			looks++
+			return c.alive >= 0 && looks > c.alive
+		}, c.up)
+		if c.start != slices.Equal(got.list, []string{"start"}) || !c.start && len(got.list) != 0 {
+			t.Errorf("%s: calls %v", name, got.list)
+		}
+		if exists(ctl.marker) || ctl.Busy() || !c.marker && looks != 0 {
+			t.Errorf("%s: marker %v, busy %v, %d looks", name, exists(ctl.marker), ctl.Busy(), looks)
+		}
+	}
+	// start fails: marker stays for the next time
+	var got calls
+	ctl := testCtl(t, nil, &got)
+	ctl.marker = filepath.Join(t.TempDir(), "live-stopped")
+	_ = os.WriteFile(ctl.marker, nil, 0o644)
+	ctl.stack = func(string) error { return errors.New("no") }
+	ctl.Recover(func() bool { return false }, later)
+	if !exists(ctl.marker) || ctl.StartError() == "" {
+		t.Error("forgotten")
+	}
+}

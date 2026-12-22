@@ -171,6 +171,11 @@ type Ctl struct {
 	pause      time.Duration
 	// BeforeStop runs once the change is accepted, before Live stops. Optional.
 	BeforeStop func()
+	marker     string        // file, there while we have Live stopped. "" = none
+	retry      time.Duration // before another start
+	settle     time.Duration // see Recover
+	tick       time.Duration // a second; 0 in tests
+	startErr   string
 	mu         sync.Mutex
 	busy       bool
 }
@@ -188,7 +193,11 @@ func New() *Ctl {
 			}
 			return nil
 		},
-		pause: 5 * time.Second,
+		pause:  5 * time.Second,
+		marker: "/data/push-hack/plugins/live-stopped",
+		retry:  3 * time.Second,
+		settle: 10 * time.Second,
+		tick:   time.Second,
 	}
 }
 
@@ -284,6 +293,9 @@ func (c *Ctl) restart(steps ...func() error) error {
 	if c.BeforeStop != nil {
 		c.BeforeStop()
 	}
+	if err := c.mark(); err != nil {
+		log.Printf("vst3: marker: %v", err) // no reason to refuse
+	}
 	err := c.stack("stop")
 	if err == nil {
 		time.Sleep(c.pause)
@@ -291,7 +303,7 @@ func (c *Ctl) restart(steps ...func() error) error {
 			err = errors.Join(err, guard(step))
 		}
 	}
-	return errors.Join(err, c.stack("start"))
+	return errors.Join(err, c.start())
 }
 
 func guard(step func() error) (err error) {
