@@ -628,6 +628,21 @@ Diva 1.4.8 for Linux loads and plays on Push (glibc 2.28 at most). Tested on
     --out out-diva --install push.local
 ```
 
+## Convert Vital presets (`.vital`) to presets
+
+The Linux download of Vital has no presets, and Vital has no parameter that changes the
+preset. `scripts/VST/vital-to-vstpreset.py` turns `.vital` and `.vitalbank` files into
+`.vstpreset` files:
+
+```bash
+./scripts/VST/vital-to-vstpreset.py "My Vital presets" --install push.local
+```
+
+They go into `Vital Presets` in the User Library, with names `<Style> - <Preset>`. The
+state in the file is the preset's JSON inside a small header. The script makes the same
+bytes as Vital 1.5.5 does for its own start sound. We loaded 245 presets from two free
+packs into Vital on a Push, outside Live, and all of them kept their settings.
+
 ## Convert Surge XT patches (`.fxp`) to presets
 
 Surge XT ships its factory patches as `.fxp` files. Push can load a
