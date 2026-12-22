@@ -523,3 +523,32 @@ func TestAddTakesBackRemoval(t *testing.T) {
 		sh.wantFile(sh.vst3("Syn.vst3"+so), "s")
 	}
 }
+
+// Before Live starts: only the empty place, nothing slow.
+func TestFillEmptyOnly(t *testing.T) {
+	sh := newShop(t)
+	sh.put(sh.vst3("Vital.vst3"+so), "by hand")
+	sh.install(sh.recipe())
+	// nothing is empty: nothing is hashed or changed
+	sh.put(sh.inStaged("Vital FX.vst3"+so), "damaged") // hash would tell
+	st := sh.state()
+	fx := sh.put(sh.vst3("Vital FX.vst3"+so), "by hand")
+	sh.ok(sh.FillEmpty())
+	if !reflect.DeepEqual(st, sh.state()) {
+		t.Fatalf("%+v", sh.state())
+	}
+	sh.put(sh.inStaged("Vital FX.vst3"+so), "fx")
+	sh.ok(os.RemoveAll(sh.vst3("Vital.vst3")))
+	st.Packs[0].Removing = true
+	st.Pending = &Pending{"..", "P", "x"} // must not stop it
+	sh.ok(sh.save(st))
+	junk := sh.put(filepath.Join(sh.Dir, "tmp", "trash-1", "a"), "x")
+	sh.ok(sh.FillEmpty())
+	sh.wantFile(sh.vst3("Vital.vst3"+so), "one")
+	sh.wantFile(fx, "by hand")
+	if now := sh.state(); len(now.Packs) != 2 || now.Pending == nil || !exists(junk) || !exists(sh.preset("Vital", "Factory")) {
+		t.Errorf("%+v", now)
+	}
+	sh.ok(os.RemoveAll(sh.Dir))
+	sh.ok(sh.FillEmpty())
+}

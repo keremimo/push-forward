@@ -12,16 +12,20 @@ import (
 	"time"
 )
 
-// start tries three times. The last error is kept for the page, and the
+// start tries three times. A failed start looks for Live before anything else:
+// it fails also when Live runs, and no Set may be lost for that. The last error is kept for the page, and the
 // marker for the next start of push-manager.
 func (c *Ctl) start() error {
 	var err error
-	for i := range 3 {
-		if i > 0 {
-			log.Printf("vst3: %v; trying again", err)
-			time.Sleep(c.retry)
-		}
+	for range 3 {
 		if err = c.stack("start"); err == nil {
+			break
+		}
+		log.Printf("vst3: %v", err)
+		time.Sleep(c.retry)
+		if c.running() {
+			log.Printf("vst3: Live runs all the same")
+			err = nil
 			break
 		}
 	}
@@ -69,6 +73,8 @@ func (c *Ctl) mark() error {
 	return d.Sync()
 }
 
+func (c *Ctl) running() bool { return c.Running != nil && c.Running() }
+
 func (c *Ctl) unmark() {
 	if c.marker == "" {
 		return
@@ -78,12 +84,13 @@ func (c *Ctl) unmark() {
 	}
 }
 
-// bootTime: until then the system itself starts Live.
+// bootTime: until then the system itself starts Live. At boot we come first
+// (S20, push3 is S21), so "not running" means nothing yet.
 const bootTime = 90 * time.Second
 
 // Recover starts Live when push-manager died while it had Live stopped. Call
 // it at start, in a goroutine. up: how long the system runs.
-func (c *Ctl) Recover(running func() bool, up time.Duration) {
+func (c *Ctl) Recover(up time.Duration) {
 	if c.marker == "" {
 		return
 	}
@@ -105,10 +112,10 @@ func (c *Ctl) Recover(running func() bool, up time.Duration) {
 	if up >= bootTime {
 		time.Sleep(c.settle) // the stop of the old process may still go on
 	}
-	alive := running()
+	alive := c.running()
 	for ; !alive && up < bootTime; up += time.Second {
 		time.Sleep(c.tick)
-		alive = running()
+		alive = c.running()
 	}
 	if alive {
 		c.unmark()

@@ -541,11 +541,34 @@ func (s *Store) settled() (State, error) {
 	return st, nil
 }
 
-// fillHoles: a power cut between two renames left no bundle at all.
-func (s *Store) fillHoles(st State) (State, error) {
+// FillEmpty is the part of CleanUp that Live must wait for: a plugin whose
+// place is empty. Changes no presets, deletes nothing. CleanUp does the rest.
+func (s *Store) FillEmpty() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.Load() // not loadFinished: packs are slow, and may fail
+	if err == nil {
+		_, err = s.fillHoles(st, true)
+	}
+	return err
+}
+
+// hasEmpty: a staged bundle has nothing in its place.
+func (s *Store) hasEmpty(p Plugin) bool {
+	for path := range p.Bundles {
+		if filepath.Dir(path) == s.staged() && !exists(filepath.Join(s.VST3Dir, filepath.Base(path))) {
+			return true
+		}
+	}
+	return false
+}
+
+// fillHoles: a power cut between two renames left no bundle at all. only:
+// leave plugins alone that have no such place.
+func (s *Store) fillHoles(st State, only bool) (State, error) {
 	var errs error
 	for _, p := range slices.Clone(st.Plugins) {
-		if p.Phase != phaseStaged || !s.waits(p) {
+		if p.Phase != phaseStaged || !s.waits(p) || only && !s.hasEmpty(p) {
 			continue
 		}
 		t, err := s.newTrash()

@@ -188,13 +188,14 @@ func TestRecover(t *testing.T) {
 			_ = os.WriteFile(ctl.marker, nil, 0o644)
 		}
 		looks := 0
-		ctl.Recover(func() bool {
+		ctl.Running = func() bool {
 			if !ctl.Busy() {
 				t.Errorf("%s: not busy", name)
 			}
 			looks++
 			return c.alive >= 0 && looks > c.alive
-		}, c.up)
+		}
+		ctl.Recover(c.up)
 		if c.start != slices.Equal(got.list, []string{"start"}) || !c.start && len(got.list) != 0 {
 			t.Errorf("%s: calls %v", name, got.list)
 		}
@@ -208,8 +209,47 @@ func TestRecover(t *testing.T) {
 	ctl.marker = filepath.Join(t.TempDir(), "live-stopped")
 	_ = os.WriteFile(ctl.marker, nil, 0o644)
 	ctl.stack = func(string) error { return errors.New("no") }
-	ctl.Recover(func() bool { return false }, later)
+	ctl.Recover(later)
 	if !exists(ctl.marker) || ctl.StartError() == "" {
 		t.Error("forgotten")
+	}
+}
+
+// A start can fail because Live runs, or run it and fail all the same. Live
+// must not be started over it, and the user must not switch Push off.
+func TestStartLooksForLive(t *testing.T) {
+	for name, c := range map[string]struct {
+		stopFails bool
+		runsAfter int // starts until Live runs; -1 never
+		calls     []string
+	}{
+		"runs all the same":  {false, 1, []string{"stop", "work", "start"}},
+		"runs after the 3rd": {false, 3, []string{"stop", "work", "start", "start", "start"}},
+		"does not run":       {false, -1, []string{"stop", "work", "start", "start", "start"}},
+		"was never stopped":  {true, 0, []string{"stop", "start"}},
+	} {
+		var got calls
+		ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 1}, &got)
+		ctl.marker = filepath.Join(t.TempDir(), "live-stopped")
+		starts := 0
+		ctl.Running = func() bool { return c.runsAfter >= 0 && starts >= c.runsAfter }
+		ctl.stack = func(a string) error {
+			got.list = append(got.list, a)
+			if a == "stop" && !c.stopFails {
+				return nil
+			}
+			if a == "start" {
+				starts++
+			}
+			return errors.New("already running")
+		}
+		if err := ctl.Restart(false, func() error { got.list = append(got.list, "work"); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		waitIdle(t, ctl)
+		bad := c.runsAfter < 0
+		if !slices.Equal(got.list, c.calls) || (ctl.StartError() != "") != bad || exists(ctl.marker) != bad {
+			t.Errorf("%s: calls %v, error %q, marker %v", name, got.list, ctl.StartError(), exists(ctl.marker))
+		}
 	}
 }

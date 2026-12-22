@@ -424,7 +424,7 @@ func (s *Store) prune(rel string) {
 	}
 }
 
-// CleanUp ends what a stop cut short. Call once at start.
+// CleanUp ends what a stop cut short. Call once at start, after FillEmpty.
 func (s *Store) CleanUp() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -434,7 +434,7 @@ func (s *Store) CleanUp() error {
 	st, err := s.loadFinished()
 	if err == nil {
 		if st, err = s.forgetLost(st); err == nil {
-			st, err = s.fillHoles(st)
+			st, err = s.fillHoles(st, false)
 		}
 		var e error
 		if st, e = s.dropPacks(st); err == nil {

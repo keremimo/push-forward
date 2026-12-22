@@ -29,6 +29,7 @@ var (
 	pluginsBusyFn    = func() bool { return vst3.Busy() }
 	pluginsScanFn    = func() string { return vst3.State().State }
 	pluginsStartErr  = func() string { return vst3.StartError() }
+	pluginsRecoverFn = func() { vst3.Recover(uptime()) }
 	pluginsDBTimeFn  = func() time.Time { return newestMTime(pluginracksDB, pluginracksDB+"-wal") }
 	pluginsListFn    = func() ([]pluginracks.Plugin, error) { return pluginracks.ExecRunner{}.List(pluginracksDB) }
 )
@@ -98,10 +99,10 @@ func startPlugins() {
 		log.Printf("plugins: %v", err)
 	}
 	beginPlugins(s, err)
-	// after CleanUp: a half-done swap is whole before Live scans
-	vst3.Recover(liveRunning, uptime())
 }
 
+// beginPlugins: plugins in place, then Live, then the slow rest. Jobs are
+// accepted after all of it.
 func beginPlugins(s *plugins.Store, err error) {
 	if s != nil {
 		s.Note = addPluginNote
@@ -110,19 +111,28 @@ func beginPlugins(s *plugins.Store, err error) {
 	st.Lock()
 	st.store, st.err, st.ready = s, err, false
 	st.Unlock()
+	if err == nil {
+		logged("empty places", s.FillEmpty)
+	}
+	pluginsRecoverFn() // Live, when we died while it was stopped
 	if err != nil {
 		return
 	}
+	logged("clean up", s.CleanUp)
+	st.Lock()
+	st.ready = true
+	st.Unlock()
+}
+
+// logged: trouble at start-up, also a panic, only goes to the log.
+func logged(what string, do func() error) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("plugins: clean up: panic: %v", r)
+			log.Printf("plugins: %s: panic: %v", what, r)
 		}
-		st.Lock()
-		st.ready = true
-		st.Unlock()
 	}()
-	if err := s.CleanUp(); err != nil {
-		log.Printf("plugins: clean up: %v", err)
+	if err := do(); err != nil {
+		log.Printf("plugins: %s: %v", what, err)
 	}
 }
 

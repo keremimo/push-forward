@@ -27,6 +27,7 @@ var vst3 = newVst3()
 // Push3 is about to rebuild, intercept holding the MIDI Push3 needs back).
 func newVst3() *vst3scan.Ctl {
 	c := vst3scan.New()
+	c.Running = liveRunning
 	c.BeforeStop = func() {
 		if filt := ensureMidiFilt(); filt != nil {
 			filt[4] = 0

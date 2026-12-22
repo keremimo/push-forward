@@ -109,7 +109,8 @@ func usePlugins(t *testing.T) *fakePush {
 	recipe := plugins.Recipe{ID: "vital", Name: "Vital", Kind: "synth", Homepage: "https://vital.audio", Package: plugins.Package{
 		URL: srv.URL + "/v.zip", Version: "1", SHA256: hex.EncodeToString(sum[:]), Size: 3, Bundles: []string{"lib/Vital.vst3"}, ClassIDs: []string{vitalClass}}}
 
-	oe := pluginsStartErr
+	oe, or := pluginsStartErr, pluginsRecoverFn
+	pluginsRecoverFn = func() {}
 	pluginsStartErr = func() string { f.mu.Lock(); defer f.mu.Unlock(); return f.startErr }
 	o1, o2, o3, o4, o5, o6, o7, ro := pushDisplayDir, pluginsRecipes, pluginsRestartFn, pluginsBusyFn, pluginsScanFn, pluginsDBTimeFn, pluginsListFn, config.Settings.ReadOnly
 	pushDisplayDir = filepath.Join(top, "push-display")
@@ -154,7 +155,7 @@ func usePlugins(t *testing.T) *fakePush {
 		until(t, "restart", func() bool { return !pluginsBusyFn() })
 		until(t, "tidy", func() bool { pluginsState.Lock(); defer pluginsState.Unlock(); return !pluginsState.held })
 		reset()
-		pluginsStartErr = oe
+		pluginsStartErr, pluginsRecoverFn = oe, or
 		pushDisplayDir, pluginsRecipes, pluginsRestartFn, pluginsBusyFn, pluginsScanFn, pluginsDBTimeFn, pluginsListFn, config.Settings.ReadOnly = o1, o2, o3, o4, o5, o6, o7, ro
 	})
 	beginPlugins(f.s, nil)
@@ -743,4 +744,36 @@ func TestUploadHasTotalLimit(t *testing.T) {
 	pr.CloseWithError(io.ErrClosedPipe)
 	<-code
 	f.noUpload()
+}
+
+// Live comes back before the slow part, and after its plugins are in place.
+func TestStartOrder(t *testing.T) {
+	f := usePlugins(t)
+	f.put(f.vst3("Vital.vst3/a"), "by hand")
+	f.install()
+	if err := os.RemoveAll(f.vst3("Vital.vst3")); err != nil { // cut between two renames
+		t.Fatal(err)
+	}
+	junk := f.put(filepath.Join(f.s.Dir, "tmp", "job-1", "a"), "x")
+	ran := 0
+	pluginsRecoverFn = func() {
+		ran++
+		if !there(f.vst3("Vital.vst3/Contents/x86_64-linux/a.so")) {
+			t.Error("Live starts without its plugin")
+		}
+		if !there(junk) {
+			t.Error("Live waits for the slow part")
+		}
+		f.post(handlePluginsInstall, `{"id":"vital"}`, http.StatusConflict)
+	}
+	beginPlugins(f.s, nil)
+	if ran != 1 || there(junk) {
+		t.Errorf("ran %d times, junk %v", ran, there(junk))
+	}
+	f.install()
+	pluginsRecoverFn = func() { ran++ }
+	beginPlugins(nil, errors.New("no user ableton"))
+	if ran != 2 {
+		t.Error("Live is not started without a Store")
+	}
 }

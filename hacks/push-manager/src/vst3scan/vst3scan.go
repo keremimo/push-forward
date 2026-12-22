@@ -171,13 +171,15 @@ type Ctl struct {
 	pause      time.Duration
 	// BeforeStop runs once the change is accepted, before Live stops. Optional.
 	BeforeStop func()
-	marker     string        // file, there while we have Live stopped. "" = none
-	retry      time.Duration // before another start
-	settle     time.Duration // see Recover
-	tick       time.Duration // a second; 0 in tests
-	startErr   string
-	mu         sync.Mutex
-	busy       bool
+	// Running: does Live run, or what starts it? Set it before use. nil: not known.
+	Running  func() bool
+	marker   string        // file, there while we have Live stopped. "" = none
+	retry    time.Duration // before another start
+	settle   time.Duration // see Recover
+	tick     time.Duration // a second; 0 in tests
+	startErr string
+	mu       sync.Mutex
+	busy     bool
 }
 
 // New returns the Ctl for the real Push paths.
