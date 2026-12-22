@@ -2,11 +2,14 @@ package plugins
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const so = "/" + linuxFile
@@ -83,7 +86,7 @@ func TestApplySwapsStaged(t *testing.T) {
 		t.Error("tmp is empty")
 	}
 	job := sh.put(filepath.Join(sh.Dir, "tmp", "job-1", "a"), "x")
-	sh.ok(sh.EmptyTrash())
+	sh.ok(sh.Tidy())
 	if got := tree(t, filepath.Join(sh.Dir, "tmp")); len(got) != 2 || !exists(job) {
 		t.Errorf("tmp %q", got)
 	}
@@ -106,8 +109,15 @@ func TestApplyKeepsUsersCopy(t *testing.T) {
 	sh.put(sh.vst3("Vital.vst3"+so), "changed")
 	sh.install(sh.recipe())
 	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.Tidy())
 	sh.wantFile(sh.vst3("Vital.vst3"+so), "one")
-	sh.wantFile(kept, "changed")
+	// both copies: nothing leaves replaced/
+	second := filepath.Join(sh.Dir, "replaced", "Vital (2).vst3")
+	sh.wantFile(kept, "by hand")
+	sh.wantFile(second+so, "changed")
+	if len(*got) != 2 || !strings.HasSuffix((*got)[1], second+".") {
+		t.Errorf("%q", *got)
+	}
 }
 
 func TestApplyRemovesOnlyOurs(t *testing.T) {
@@ -128,7 +138,13 @@ func TestApplyRemovesOnlyOurs(t *testing.T) {
 	if got := tree(t, sh.VST3Dir); slices.Contains(got, "Vital.vst3") || slices.Contains(got, "Vital FX.vst3") || !exists(other) {
 		t.Errorf("%q", got)
 	}
+	// slow work waits for Live
 	st := sh.state()
+	if len(st.Packs) != 3 || !st.Packs[0].Removing || !st.Packs[1].Removing || st.Packs[2].Removing || !exists(sh.preset("Vital", "muted.io")) {
+		t.Errorf("%+v", st.Packs)
+	}
+	sh.ok(sh.Tidy())
+	st = sh.state()
 	if len(st.Packs) != 1 || st.Packs[0].Source != "user" {
 		t.Errorf("%+v", st.Packs)
 	}
@@ -148,6 +164,7 @@ func TestApplyLeavesChangedBundle(t *testing.T) {
 	if exists(sh.vst3("Vital FX.vst3")) || len(*got) != 1 || !strings.Contains((*got)[0], "Vital.vst3 was changed") {
 		t.Errorf("%q", *got)
 	}
+	sh.ok(sh.Tidy())
 	sh.wantTree()
 }
 
@@ -162,6 +179,7 @@ func TestRemoveStaged(t *testing.T) {
 	sh.ok(sh.MarkRemove("vital"))
 	sh.ok(sh.ApplyWhileStopped())
 	sh.wantPhase("vital", "")
+	sh.ok(sh.Tidy())
 	sh.wantFile(sh.vst3("Vital.vst3"+so), "by hand")
 	sh.nothingStaged()
 	sh.wantTree()
@@ -360,8 +378,148 @@ func TestPowerCutBetweenBundles(t *testing.T) {
 	sh.wantPhase("vital", "removing")
 	sh.ok(sh.ApplyWhileStopped())
 	sh.wantPhase("vital", "")
+	sh.ok(sh.CleanUp()) // cut before Tidy
 	sh.wantTree()
 	if got := tree(t, sh.VST3Dir); len(got) != 0 {
 		t.Errorf("%q", got)
+	}
+}
+
+// No time: what is not done stays as it was, and comes at the next restart.
+func TestApplyDeadline(t *testing.T) {
+	defer func(d time.Duration) { applyTime = d }(applyTime)
+	if applyTime != 20*time.Second {
+		t.Errorf("%v", applyTime)
+	}
+	sh := newShop(t)
+	sh.put(sh.vst3("Vital.vst3"+so), "by hand")
+	sh.install(sh.recipe())
+	sh.addFiles("Syn.vst3"+so, "s")
+	before := sh.wantPhase("vital", "staged")
+	got := sh.noted()
+	applyTime = 0
+	sh.ok(sh.ApplyWhileStopped())
+	if p := sh.wantPhase("vital", "staged"); !reflect.DeepEqual(p, before) {
+		t.Errorf("%+v", p)
+	}
+	sh.wantPhase("user-syn", "ready") // needs no time
+	sh.wantFile(sh.vst3("Vital.vst3"+so), "by hand")
+	if len(*got) != 1 || !strings.Contains((*got)[0], "Vital") || !strings.Contains((*got)[0], "next restart") {
+		t.Errorf("%q", *got)
+	}
+	// somebody holds the lock
+	applyTime = 50 * time.Millisecond
+	sh.mu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- sh.ApplyWhileStopped() }()
+	select {
+	case err := <-done:
+		sh.ok(err)
+	case <-time.After(3 * time.Second):
+		t.Error("waits for the lock")
+	}
+	sh.mu.Unlock()
+	if len(*got) != 2 {
+		t.Errorf("%q", *got)
+	}
+	applyTime = 20 * time.Second
+	sh.ok(sh.ApplyWhileStopped())
+	sh.wantFile(sh.vst3("Vital.vst3"+so), "one")
+	sh.wantPhase("vital", "ready")
+}
+
+// lateCtx ends after n looks.
+type lateCtx struct {
+	context.Context
+	n int
+}
+
+func (c *lateCtx) Err() error {
+	if c.n--; c.n < 0 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestHashStops(t *testing.T) {
+	e := newEnv(t)
+	dir := filepath.Join(e.Dir, "Big.vst3")
+	e.put(filepath.Join(dir, "a"), strings.Repeat("x", 1<<20))
+	want, err := hashTree(dir)
+	e.ok(err)
+	if got, err := hashTreeCtx(context.Background(), dir); err != nil || got != want {
+		t.Fatal(got, err)
+	}
+	c := &lateCtx{context.Background(), 5} // one file: so it ended inside
+	if _, err := hashTreeCtx(c, dir); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+}
+
+// Old one is out, new one is damaged: the old one comes back.
+func TestDamagedStagedPutsOldBack(t *testing.T) {
+	for _, ours := range []bool{true, false} {
+		sh := newShop(t)
+		r := sh.recipe()
+		r.Package.Bundles = r.Package.Bundles[:1]
+		old := "one"
+		if ours {
+			sh.install(r)
+			sh.ok(sh.ApplyWhileStopped())
+		} else {
+			old = "by hand"
+			sh.put(sh.vst3("Vital.vst3"+so), old)
+		}
+		r.Package.Version = "2"
+		r.Package.URL, r.Package.SHA256, r.Package.Size = sh.serve("/2.zip", zipped(t, "lib/Vital.vst3"+so, "two"))
+		sh.install(r)
+		sh.wantPhase("vital", "staged")
+		tr, err := sh.newTrash()
+		sh.ok(err)
+		_, err = sh.moveOut(sh.vst3("Vital.vst3"), tr, ours)
+		sh.ok(err)
+		if exists(sh.vst3("Vital.vst3")) {
+			t.Fatal("still there")
+		}
+		sh.noted()
+		sh.ok(sh.Tidy()) // staged one could still come: old one is kept
+		if ours && len(tree(t, tr.dir)) == 0 {
+			t.Error("Tidy deleted the only copy")
+		}
+		sh.put(sh.inStaged("Vital.vst3"+so), "bad")
+		sh.ok(sh.CleanUp())
+		sh.wantFile(sh.vst3("Vital.vst3"+so), old)
+		sh.clean()
+		if ours {
+			sh.wantBundles(sh.wantPhase("vital", "ready"), "Vital.vst3")
+		} else {
+			sh.wantPhase("vital", "")
+		}
+	}
+}
+
+func TestCleanUpErrorKeepsTrash(t *testing.T) {
+	sh := newShop(t)
+	old := sh.put(filepath.Join(sh.Dir, "tmp", "trash-1", "1-Vital.vst3", "a"), "x")
+	sh.put(filepath.Join(sh.Dir, "tmp", "job-1", "a"), "x")
+	sh.ok(sh.save(State{Pending: &Pending{"..", "P", "x"}}))
+	wantErr(t, sh.CleanUp(), "pending")
+	if !exists(old) || exists(filepath.Join(sh.Dir, "tmp", "job-1")) {
+		t.Errorf("%q", tree(t, filepath.Join(sh.Dir, "tmp")))
+	}
+}
+
+func TestAddTakesBackRemoval(t *testing.T) {
+	sh := newShop(t)
+	sh.addFiles("Syn.vst3"+so, "s")
+	for _, phase := range []string{"restart", "ready"} {
+		sh.wantPhase("user-syn", phase)
+		sh.ok(sh.MarkRemove("user-syn"))
+		sh.wantResult(sh.addFiles("Syn.vst3"+so, "s"), notes("Syn stays installed."))
+		if p := sh.wantPhase("user-syn", phase); p.Was != "" {
+			t.Errorf("%+v", p)
+		}
+		sh.ok(sh.ApplyWhileStopped())
+		sh.wantFile(sh.vst3("Syn.vst3"+so), "s")
 	}
 }

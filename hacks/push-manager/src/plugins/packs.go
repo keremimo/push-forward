@@ -436,10 +436,14 @@ func (s *Store) CleanUp() error {
 		if st, err = s.forgetLost(st); err == nil {
 			st, err = s.fillHoles(st)
 		}
-		_, e := s.dropPacks(st)
+		var e error
+		if st, e = s.dropPacks(st); err == nil {
+			e = errors.Join(e, s.emptyTrash(st))
+		}
 		err = errors.Join(err, e)
 	}
-	return errors.Join(err, s.clearTmp(""))
+	// error: trash may hold the last copy of a bundle
+	return errors.Join(err, s.clearJobs())
 }
 
 // forgetLost: a plugin is saved before it is put in place. A stop between
@@ -470,8 +474,8 @@ func (s *Store) forgetLost(st State) (State, error) {
 	return st, s.save(st)
 }
 
-// clearTmp: what starts with prefix.
-func (s *Store) clearTmp(prefix string) error {
+// clearJobs empties tmp/, but not the trash.
+func (s *Store) clearJobs() error {
 	r, err := s.openJob(filepath.Join(s.Dir, "tmp"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -482,7 +486,7 @@ func (s *Store) clearTmp(prefix string) error {
 	defer r.Close()
 	list, err := entries(r)
 	for _, e := range list {
-		if strings.HasPrefix(e.Name(), prefix) {
+		if !strings.HasPrefix(e.Name(), trashPrefix) {
 			err = errors.Join(err, r.RemoveAll(e.Name()))
 		}
 	}

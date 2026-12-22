@@ -435,7 +435,7 @@ func (p *PluginsPanel) vst3Press() {
 		return
 	}
 	go func() {
-		restarting, err := vst3.Set(want)
+		restarting, err := switchVst3(want)
 		p.mu.Lock()
 		if err != nil || !restarting {
 			p.vst3Busy = false

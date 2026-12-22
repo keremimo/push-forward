@@ -18,6 +18,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"push-manager/plugins"
@@ -50,14 +51,14 @@ func handlePlugins(w http.ResponseWriter, r *http.Request) {
 			if idle && state.Pending != nil && !config.Settings.ReadOnly {
 				err = s.Finish() // it blocks every change: say why
 			}
-			if idle && state.InPhase("restart") {
+			if idle && state.InPhase("restart") && !config.Settings.ReadOnly {
 				lookForPlugins(s)
 			}
 		}
 	}
-	msg := ""
+	msg := pluginsStartErr()
 	if err != nil {
-		msg = err.Error()
+		msg = strings.TrimSpace(msg + " " + err.Error())
 	}
 	jsonResponse(w, map[string]any{
 		"rows": rows, "job": job, "scan": pluginsScanFn(), "restart_needed": state.NeedsRestart(),
@@ -65,11 +66,15 @@ func handlePlugins(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// pluginsPost: POST only, not in read-only mode, small JSON body into req
+// pluginsPost: POST only, not from another web site (curl is fine), not in read-only mode, small JSON body into req
 // (nil: no body). False: answered already.
 func pluginsPost(w http.ResponseWriter, r *http.Request, req any) bool {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		return false
+	}
+	if err := new(http.CrossOriginProtection).Check(r); err != nil {
+		folderFail(w, http.StatusForbidden, "This request comes from another web site.")
 		return false
 	}
 	if config.Settings.ReadOnly {
@@ -204,6 +209,9 @@ func handlePluginsRestart(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				addPluginError(err)
 			}
+			st.Lock()
+			st.held = true // until the rest is done
+			st.Unlock()
 			go pluginsAfterRestart(s, pluginsBusyFn)
 		}()
 		return s.ApplyWhileStopped()
@@ -220,12 +228,22 @@ func handlePluginsRestart(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// pluginsAfterRestart: slow deletes wait until Live is back.
+// pluginsAfterRestart: slow deletes wait until Live is back. Ends "held".
 func pluginsAfterRestart(s *plugins.Store, busy func() bool) {
+	st := &pluginsState
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("plugins: old files: panic: %v", r)
+		}
+		st.Lock()
+		st.held = false
+		st.Unlock()
+	}()
 	for busy() {
-		time.Sleep(time.Second)
+		time.Sleep(200 * time.Millisecond)
 	}
-	if err := s.EmptyTrash(); err != nil {
+	if err := s.Tidy(); err != nil {
 		log.Printf("plugins: old files: %v", err)
+		addPluginError(err)
 	}
 }

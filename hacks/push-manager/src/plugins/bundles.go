@@ -67,22 +67,28 @@ func (s *Store) change(edit func(*State) error) error {
 	return s.save(st)
 }
 
+// keptPhase: the phase of p when it is not to be removed.
+func (s *Store) keptPhase(p Plugin) string {
+	switch {
+	case s.waits(p):
+		return phaseStaged
+	case p.Phase != phaseRemoving:
+		return p.Phase
+	case p.Was != "":
+		return p.Was
+	}
+	return phaseReady
+}
+
 // intact: all bundles of r are where we put them, not changed. Gives the
 // phase p should have: installing again takes back a removal.
 func (s *Store) intact(p Plugin, r Recipe) (phase string, ok bool) {
 	if p.Version != r.Package.Version {
 		return "", false
 	}
-	dir, phase := s.VST3Dir, p.Phase
-	if phase == phaseRemoving {
-		if phase = p.Was; phase == "" {
-			phase = phaseReady
-		}
-	}
-	for path := range p.Bundles {
-		if filepath.Dir(path) == s.staged() {
-			dir, phase = s.staged(), phaseStaged
-		}
+	dir, phase := s.VST3Dir, s.keptPhase(p)
+	if s.waits(p) {
+		dir = s.staged()
 	}
 	for _, b := range r.Package.Bundles {
 		path := filepath.Join(dir, filepath.Base(b))

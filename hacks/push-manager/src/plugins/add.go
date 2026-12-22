@@ -302,7 +302,7 @@ func (j *job) addBundle(path string) error {
 	if err != nil {
 		return fmt.Errorf("The list of installed plugins cannot be read: %w", err)
 	}
-	there := slices.ContainsFunc(st.Plugins, func(p Plugin) bool {
+	at := slices.IndexFunc(st.Plugins, func(p Plugin) bool {
 		for b := range p.Bundles {
 			if strings.EqualFold(filepath.Base(b), base) && exists(b) {
 				return true
@@ -310,8 +310,16 @@ func (j *job) addBundle(path string) error {
 		}
 		return false
 	})
+	if at >= 0 && st.Plugins[at].Phase == phaseRemoving {
+		p := st.Plugins[at]
+		if err := j.setPhase(p.ID, s.keptPhase(p)); err != nil {
+			return fmt.Errorf("%s could not be installed: %w", p.Name, err)
+		}
+		j.note("%s stays installed.", p.Name)
+		return nil
+	}
 	list, _ := os.ReadDir(s.VST3Dir)
-	if there || slices.ContainsFunc(list, func(e fs.DirEntry) bool { return strings.EqualFold(e.Name(), base) }) {
+	if at >= 0 || slices.ContainsFunc(list, func(e fs.DirEntry) bool { return strings.EqualFold(e.Name(), base) }) {
 		j.note("%s is already installed. Nothing changed.", name)
 		return nil
 	}

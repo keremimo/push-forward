@@ -4,6 +4,7 @@ package plugins
 // os.Root keeps us inside; enter also refuses links to other places inside.
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -129,13 +130,30 @@ func openRegular(r *os.Root, name string) (*os.File, error) {
 func hashOf(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 
 func hashFile(r *os.Root, name string) (string, error) {
+	return hashFileCtx(context.Background(), r, name)
+}
+
+// ctxReader ends a long read when ctx does.
+type ctxReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r ctxReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}
+
+func hashFileCtx(ctx context.Context, r *os.Root, name string) (string, error) {
 	f, err := openRegular(r, name)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, ctxReader{ctx, f}); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
@@ -267,7 +285,9 @@ func writeSynced(file string, data []byte) error {
 
 // hashTree: one hash over sorted relative paths and contents of a bundle.
 // Links and special files are an error.
-func hashTree(dir string) (string, error) {
+func hashTree(dir string) (string, error) { return hashTreeCtx(context.Background(), dir) }
+
+func hashTreeCtx(ctx context.Context, dir string) (string, error) {
 	base, err := os.OpenRoot(filepath.Dir(dir))
 	if err != nil {
 		return "", err
@@ -295,7 +315,7 @@ func hashTree(dir string) (string, error) {
 	slices.Sort(files)
 	all := sha256.New()
 	for _, p := range files {
-		h, err := hashFile(r, p)
+		h, err := hashFileCtx(ctx, r, p)
 		if err != nil {
 			return "", err
 		}

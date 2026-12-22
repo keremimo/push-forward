@@ -8,8 +8,13 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
 
 	"push-manager/vst3scan"
 )
@@ -31,6 +36,50 @@ func newVst3() *vst3scan.Ctl {
 	return c
 }
 
+var errPluginJob = errors.New("A plugin job is running. Try again when it is done.")
+
+// switchVst3: the one way to the switch, for the page and the Shadow UI.
+// Not during a plugin job: it would lose Live in the middle of its work.
+func switchVst3(want bool) (restarting bool, err error) {
+	st := &pluginsState
+	st.Lock()
+	defer st.Unlock() // no job may start before busy is set
+	if st.job.Running || st.held {
+		return false, errPluginJob
+	}
+	return vst3.Set(want)
+}
+
+// liveRunning: Live, or what will start it: Push3 and its launcher.
+func liveRunning() bool {
+	files, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, name := range []string{"/opt/push3/Live", "/opt/push3/Push3", "push3-launcher"} {
+			if strings.Contains(string(raw), name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// uptime of the system. Not readable: long.
+func uptime() time.Duration {
+	var up float64
+	data, err := os.ReadFile("/proc/uptime")
+	if err == nil {
+		_, err = fmt.Sscanf(string(data), "%f", &up)
+	}
+	if err != nil {
+		return 24 * time.Hour
+	}
+	return time.Duration(up * float64(time.Second))
+}
+
 func handleVst3(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -43,11 +92,11 @@ func handleVst3(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad JSON: need {\"enabled\": bool}", http.StatusBadRequest)
 			return
 		}
-		restarting, err := vst3.Set(*req.Enabled)
+		restarting, err := switchVst3(*req.Enabled)
 		switch {
 		case err == nil:
 			jsonResponse(w, map[string]interface{}{"restarting": restarting})
-		case errors.Is(err, vst3scan.ErrBusy):
+		case errors.Is(err, vst3scan.ErrBusy), errors.Is(err, errPluginJob):
 			http.Error(w, err.Error(), http.StatusConflict)
 		case errors.Is(err, vst3scan.ErrLayout), errors.Is(err, vst3scan.ErrNoFile):
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)

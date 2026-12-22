@@ -24,6 +24,7 @@ import (
 var (
 	uploadBytes int64 = 2 << 30
 	uploadFiles       = 20000
+	uploadTime        = time.Hour
 )
 
 const (
@@ -75,12 +76,17 @@ func handlePluginsAdd(w http.ResponseWriter, r *http.Request) {
 
 // receiveUpload gives the folder. Also with an error, when it was made.
 func receiveUpload(ctx context.Context, w http.ResponseWriter, r *http.Request, s *plugins.Store) (dir string, err error) {
+	end := time.Now().Add(uploadTime)
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("panic: %v", p)
 		}
-		if err != nil && ctx.Err() != nil {
+		switch {
+		case err == nil:
+		case ctx.Err() != nil:
 			err = fmt.Errorf("The job was stopped: %w", ctx.Err())
+		case time.Now().After(end):
+			err = badUpload(http.StatusRequestTimeout, "The upload took too long.")
 		}
 	}()
 	if dir, err = s.NewUpload(); err != nil {
@@ -90,7 +96,7 @@ func receiveUpload(ctx context.Context, w http.ResponseWriter, r *http.Request, 
 	// a read that waits must end when the user stops the job
 	defer context.AfterFunc(ctx, func() { _ = rc.SetReadDeadline(time.Now()) })()
 	// 64 MB: room for what is around 20,000 files
-	r.Body = &uploadBody{ReadCloser: http.MaxBytesReader(w, r.Body, uploadBytes+64<<20), ctx: ctx, rc: rc, total: max(r.ContentLength, 0)}
+	r.Body = &uploadBody{ReadCloser: http.MaxBytesReader(w, r.Body, uploadBytes+64<<20), ctx: ctx, rc: rc, end: end, total: max(r.ContentLength, 0)}
 	parts, err := r.MultipartReader()
 	if err != nil {
 		return dir, badUpload(http.StatusBadRequest, "This is not an upload: %w", err)
@@ -205,15 +211,23 @@ type uploadBody struct {
 	io.ReadCloser
 	ctx         context.Context
 	rc          *http.ResponseController
+	end         time.Time
 	moved, told time.Time
 	done, total int64
 }
 
 func (b *uploadBody) Read(p []byte) (int, error) {
 	now := time.Now()
+	if now.After(b.end) {
+		return 0, os.ErrDeadlineExceeded
+	}
 	if now.Sub(b.moved) > uploadStall/20 {
 		b.moved = now
-		_ = b.rc.SetReadDeadline(now.Add(uploadStall))
+		limit := now.Add(uploadStall)
+		if limit.After(b.end) {
+			limit = b.end
+		}
+		_ = b.rc.SetReadDeadline(limit)
 	}
 	// after the deadline: a stop sets its own, and must win
 	if err := b.ctx.Err(); err != nil {

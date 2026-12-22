@@ -28,6 +28,7 @@ var (
 	pluginsRestartFn = func(scan bool, whileStopped func() error) error { return vst3.Restart(scan, whileStopped) }
 	pluginsBusyFn    = func() bool { return vst3.Busy() }
 	pluginsScanFn    = func() string { return vst3.State().State }
+	pluginsStartErr  = func() string { return vst3.StartError() }
 	pluginsDBTimeFn  = func() time.Time { return newestMTime(pluginracksDB, pluginracksDB+"-wal") }
 	pluginsListFn    = func() ([]pluginracks.Plugin, error) { return pluginracks.ExecRunner{}.List(pluginracksDB) }
 )
@@ -51,7 +52,7 @@ var pluginsState struct {
 	store  *plugins.Store // nil: err says why
 	err    error
 	ready  bool // CleanUp is done
-	held   bool // a removal is going on
+	held   bool // a removal is going on, or the rest of a restart
 	job    pluginJob
 	cancel context.CancelFunc
 	// Live's plugin database at the last look
@@ -97,6 +98,8 @@ func startPlugins() {
 		log.Printf("plugins: %v", err)
 	}
 	beginPlugins(s, err)
+	// after CleanUp: a half-done swap is whole before Live scans
+	vst3.Recover(liveRunning, uptime())
 }
 
 func beginPlugins(s *plugins.Store, err error) {
@@ -151,10 +154,10 @@ func pluginsBlocked() (code int, err error) {
 		return http.StatusConflict, errors.New("Push Manager is still starting. Try again in a moment.")
 	case st.job.Running:
 		return http.StatusConflict, errors.New("Another job is running.")
-	case st.held:
-		return http.StatusConflict, errors.New("Something is being removed. Try again in a moment.")
 	case pluginsBusyFn():
 		return http.StatusConflict, errors.New("Live is restarting.")
+	case st.held:
+		return http.StatusConflict, errors.New("Something is being removed. Try again in a moment.")
 	}
 	return 0, nil
 }

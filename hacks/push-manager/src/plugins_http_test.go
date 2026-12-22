@@ -35,6 +35,7 @@ type fakePush struct {
 	entered   chan struct{}
 	scan      string
 	busy      bool
+	startErr  string
 	restarts  []bool // scan of each
 	dbTime    time.Time
 	list      []pluginracks.Plugin
@@ -108,6 +109,8 @@ func usePlugins(t *testing.T) *fakePush {
 	recipe := plugins.Recipe{ID: "vital", Name: "Vital", Kind: "synth", Homepage: "https://vital.audio", Package: plugins.Package{
 		URL: srv.URL + "/v.zip", Version: "1", SHA256: hex.EncodeToString(sum[:]), Size: 3, Bundles: []string{"lib/Vital.vst3"}, ClassIDs: []string{vitalClass}}}
 
+	oe := pluginsStartErr
+	pluginsStartErr = func() string { f.mu.Lock(); defer f.mu.Unlock(); return f.startErr }
 	o1, o2, o3, o4, o5, o6, o7, ro := pushDisplayDir, pluginsRecipes, pluginsRestartFn, pluginsBusyFn, pluginsScanFn, pluginsDBTimeFn, pluginsListFn, config.Settings.ReadOnly
 	pushDisplayDir = filepath.Join(top, "push-display")
 	pluginsRecipes = func() []plugins.Recipe { return []plugins.Recipe{recipe} }
@@ -149,7 +152,9 @@ func usePlugins(t *testing.T) *fakePush {
 		})
 		until(t, "database", func() bool { pluginsState.Lock(); defer pluginsState.Unlock(); return !pluginsState.looking })
 		until(t, "restart", func() bool { return !pluginsBusyFn() })
+		until(t, "tidy", func() bool { pluginsState.Lock(); defer pluginsState.Unlock(); return !pluginsState.held })
 		reset()
+		pluginsStartErr = oe
 		pushDisplayDir, pluginsRecipes, pluginsRestartFn, pluginsBusyFn, pluginsScanFn, pluginsDBTimeFn, pluginsListFn, config.Settings.ReadOnly = o1, o2, o3, o4, o5, o6, o7, ro
 	})
 	beginPlugins(f.s, nil)
@@ -218,6 +223,7 @@ func (f *fakePush) restart() {
 	f.t.Helper()
 	f.post(handlePluginsRestart, ``, 200)
 	until(f.t, "restart", func() bool { return !pluginsBusyFn() })
+	until(f.t, "tidy", func() bool { pluginsState.Lock(); defer pluginsState.Unlock(); return !pluginsState.held })
 }
 
 func (f *fakePush) vst3(name string) string { return filepath.Join(f.s.VST3Dir, name) }
@@ -596,5 +602,145 @@ func TestAddOverNetwork(t *testing.T) {
 	}
 	pw.Close()
 	<-got
+	f.noUpload()
+}
+
+func TestCrossOriginRefused(t *testing.T) {
+	f := usePlugins(t)
+	all := []http.HandlerFunc{handlePluginsInstall, handlePluginsAdd, handlePluginsCancel, handlePluginsRemove, handlePluginsPackRemove, handlePluginsRestart}
+	send := func(h http.HandlerFunc, host, origin, site string) int {
+		r := httptest.NewRequest(http.MethodPost, "http://"+host+"/", strings.NewReader(`{"id":"no"}`))
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		if site != "" {
+			r.Header.Set("Sec-Fetch-Site", site)
+		}
+		rec := httptest.NewRecorder()
+		h(rec, r)
+		return rec.Code
+	}
+	for i, h := range all {
+		for _, c := range [][3]string{{"push.local:7701", "https://evil.example", ""}, {"push.local:7701", "http://push.local:7702", ""},
+			{"push.local:7701", "null", ""}, {"push.local:7701", "https://evil.example", "cross-site"}} {
+			if code := send(h, c[0], c[1], c[2]); code != http.StatusForbidden {
+				t.Errorf("%d %v: %d", i, c, code)
+			}
+		}
+	}
+	if len(f.restarts) != 0 || f.get().Job.What != "" {
+		t.Error("something ran")
+	}
+	for _, c := range [][3]string{{"push.local:7701", "http://push.local:7701", ""}, {"192.168.1.9:7701", "http://192.168.1.9:7701", ""},
+		{"push.local", "http://push.local", "same-origin"}, {"push.local:7701", "", ""}} {
+		if code := send(handlePluginsInstall, c[0], c[1], c[2]); code != http.StatusNotFound { // got as far as the ID
+			t.Errorf("%v: %d", c, code)
+		}
+	}
+}
+
+func TestVst3SwitchDuringJob(t *testing.T) {
+	f := usePlugins(t)
+	f.block = make(chan struct{})
+	f.post(handlePluginsInstall, `{"id":"vital"}`, 200)
+	<-f.entered
+	if rec := post(handleVst3, `{"enabled":true}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "plugin job") {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	if _, err := switchVst3(true); !errors.Is(err, errPluginJob) { // Shadow UI
+		t.Errorf("%v", err)
+	}
+	close(f.block)
+	f.waitJob()
+	if rec := post(handleVst3, `{"enabled":true}`); rec.Code == http.StatusConflict {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestStartErrorShown(t *testing.T) {
+	f := usePlugins(t)
+	f.startErr = "Live could not be started again: x. Turn Push off and on."
+	if a := f.get(); a.Error != f.startErr || len(a.Rows) != 1 {
+		t.Errorf("%+v", a)
+	}
+	f.put(filepath.Join(f.s.Dir, "state.json"), `{`)
+	if a := f.get(); !strings.HasPrefix(a.Error, f.startErr+" ") {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestReadOnlyKeepsState(t *testing.T) {
+	f := usePlugins(t)
+	f.install()
+	config.Settings.ReadOnly = true
+	f.mu.Lock()
+	f.dbTime, f.list = time.Unix(9, 0), []pluginracks.Plugin{{Path: f.vst3("Vital.vst3")}}
+	f.mu.Unlock()
+	f.get()
+	time.Sleep(50 * time.Millisecond)
+	if a := f.get(); a.Rows[0].Phase != "restart" {
+		t.Errorf("%+v", a.Rows)
+	}
+}
+
+// Presets of a removed plugin and old bundles go when Live is back. Until
+// then no job starts.
+func TestTidyAfterRestart(t *testing.T) {
+	f := usePlugins(t)
+	f.install()
+	f.post(handlePluginsRemove, `{"id":"vital"}`, 200)
+	hold, live := make(chan struct{}), pluginsRestartFn
+	pluginsRestartFn = func(scan bool, work func() error) error {
+		return live(scan, func() error { err := work(); <-hold; return err })
+	}
+	f.post(handlePluginsRestart, ``, 200)
+	until(t, "apply", func() bool { return !there(f.vst3("Vital.vst3")) })
+	left := func() int { l, _ := os.ReadDir(filepath.Join(f.s.Dir, "tmp")); return len(l) }
+	time.Sleep(30 * time.Millisecond)
+	if left() == 0 {
+		t.Error("deleted while Live is stopped")
+	}
+	close(hold)
+	until(t, "tidy", func() bool { return left() == 0 })
+	until(t, "free", func() bool { pluginsState.Lock(); defer pluginsState.Unlock(); return !pluginsState.held })
+	f.install()
+}
+
+func TestUploadHasTotalLimit(t *testing.T) {
+	if uploadTime != time.Hour {
+		t.Errorf("%v", uploadTime)
+	}
+	defer func(d time.Duration) { uploadTime = d }(uploadTime)
+	uploadTime = 300 * time.Millisecond
+	f := usePlugins(t)
+	srv := httptest.NewServer(http.HandlerFunc(handlePluginsAdd))
+	defer srv.Close()
+	ctype, whole := form(t, "", "a.txt", strings.Repeat("x", 4000))
+	pr, pw := io.Pipe()
+	code := make(chan int, 1)
+	go func() {
+		res, err := http.Post(srv.URL, ctype, pr)
+		if err != nil {
+			code <- 0
+			return
+		}
+		res.Body.Close()
+		code <- res.StatusCode
+	}()
+	go func() { // never stalls
+		for _, b := range whole.Bytes() {
+			if _, err := pw.Write([]byte{b}); err != nil {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		pw.Close()
+	}()
+	until(t, "job", func() bool { pluginsState.Lock(); defer pluginsState.Unlock(); return pluginsState.job.What == "add" })
+	if j := f.waitJob(); !strings.Contains(j.Error, "too long") {
+		t.Errorf("%+v", j)
+	}
+	pr.CloseWithError(io.ErrClosedPipe)
+	<-code
 	f.noUpload()
 }
