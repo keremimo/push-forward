@@ -6,6 +6,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -45,16 +46,33 @@ func pluginracksConfig() pluginracks.Config {
 	}
 }
 
-// run state; one run at a time.
+// run state; one run at a time. enabled is kept in memory (loaded from the
+// settings file on first use) under the same lock that claims a run, so the
+// check and the claim cannot be split by a switch.
 var pluginracksState struct {
 	sync.Mutex
+	loaded    bool
+	enabled   bool
 	running   bool
 	last      pluginracks.Result
 	lastRun   time.Time
 	lastMtime time.Time
 }
 
-func pluginracksEnabled() bool {
+// Test hook: runs at the start of a run goroutine, before the enabled re-check.
+var pluginracksRunHook func()
+
+// enabledLocked: call with the lock held.
+func enabledLocked() bool {
+	st := &pluginracksState
+	if !st.loaded {
+		st.loaded = true
+		st.enabled = readPluginracksEnabled()
+	}
+	return st.enabled
+}
+
+func readPluginracksEnabled() bool {
 	b, err := os.ReadFile(pluginracksSettingsFile)
 	if err != nil {
 		return false
@@ -80,26 +98,47 @@ func savePluginracksEnabled(on bool) error {
 	return os.Rename(tmp, pluginracksSettingsFile)
 }
 
-// startPluginracksRun runs fn in the background. False when a run is going.
-func startPluginracksRun(fn func() pluginracks.Result, mtime time.Time) bool {
+// claimLocked marks a run started. False when one is going. Lock held.
+func claimLocked(mtime time.Time) bool {
 	st := &pluginracksState
-	st.Lock()
 	if st.running {
-		st.Unlock()
 		return false
 	}
 	st.running = true
 	st.lastMtime = mtime
-	st.Unlock()
-	go func() {
-		res := fn()
-		st.Lock()
-		st.running = false
-		st.last = res
-		st.lastRun = time.Now()
-		st.Unlock()
-	}()
 	return true
+}
+
+// runClaimed runs fn in the background; the run is already claimed. A sync
+// re-checks the switch under the lock first and skips when it is off. A panic
+// is recorded in last, never raised.
+func runClaimed(fn func() pluginracks.Result, isSync bool) {
+	st := &pluginracksState
+	go func() {
+		var res pluginracks.Result
+		defer func() {
+			if r := recover(); r != nil {
+				res = pluginracks.Result{Err: asciiOnly(fmt.Sprint("panic: ", r))}
+			}
+			st.Lock()
+			st.running = false
+			st.last = res
+			st.lastRun = time.Now()
+			st.Unlock()
+		}()
+		if pluginracksRunHook != nil {
+			pluginracksRunHook()
+		}
+		if isSync {
+			st.Lock()
+			on := enabledLocked()
+			st.Unlock()
+			if !on {
+				return
+			}
+		}
+		res = fn()
+	}()
 }
 
 func pluginracksReply(w http.ResponseWriter, code int, v map[string]interface{}) {
@@ -113,7 +152,7 @@ func handlePluginracks(w http.ResponseWriter, r *http.Request) {
 		st := &pluginracksState
 		st.Lock()
 		out := map[string]interface{}{
-			"enabled": pluginracksEnabled(),
+			"enabled": enabledLocked(),
 			"running": st.running,
 			"last":    st.last,
 		}
@@ -132,19 +171,26 @@ func handlePluginracks(w http.ResponseWriter, r *http.Request) {
 			folderFail(w, http.StatusBadRequest, "bad JSON: "+err.Error())
 			return
 		}
-		fn := pluginracksClearFn
-		if req.Enabled {
-			fn = pluginracksSyncFn
-		}
-		// Claim the run first, so a busy answer leaves the setting alone.
-		if !startPluginracksRun(fn, pluginracksMtimeFn()) {
+		st := &pluginracksState
+		st.Lock()
+		if st.running {
+			st.Unlock()
 			folderFail(w, http.StatusConflict, "a run is going")
 			return
 		}
 		if err := savePluginracksEnabled(req.Enabled); err != nil {
+			st.Unlock()
 			folderFail(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		st.loaded, st.enabled = true, req.Enabled
+		fn := pluginracksClearFn
+		if req.Enabled {
+			fn = pluginracksSyncFn
+		}
+		claimLocked(pluginracksMtimeFn())
+		st.Unlock()
+		runClaimed(fn, req.Enabled)
 		jsonResponse(w, map[string]interface{}{"ok": true, "enabled": req.Enabled})
 	default:
 		http.Error(w, "GET or POST required", http.StatusMethodNotAllowed)
@@ -157,31 +203,34 @@ func handlePluginracksRebuild(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)
 		return
 	}
-	if !pluginracksEnabled() {
+	st := &pluginracksState
+	st.Lock()
+	if !enabledLocked() {
+		st.Unlock()
 		folderFail(w, http.StatusConflict, "plugin racks are off")
 		return
 	}
-	if !startPluginracksRun(pluginracksSyncFn, pluginracksMtimeFn()) {
+	if !claimLocked(pluginracksMtimeFn()) {
+		st.Unlock()
 		folderFail(w, http.StatusConflict, "a run is going")
 		return
 	}
+	st.Unlock()
+	runClaimed(pluginracksSyncFn, true)
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
 
 // pluginracksTick: sync when on and Live's database changed since the last run.
 func pluginracksTick() {
-	if !pluginracksEnabled() {
-		return
-	}
 	m := pluginracksMtimeFn()
 	st := &pluginracksState
 	st.Lock()
-	same := st.lastMtime.Equal(m) && !st.lastRun.IsZero()
-	st.Unlock()
-	if same {
+	if !enabledLocked() || (st.lastMtime.Equal(m) && !st.lastRun.IsZero()) || !claimLocked(m) {
+		st.Unlock()
 		return
 	}
-	startPluginracksRun(pluginracksSyncFn, m)
+	st.Unlock()
+	runClaimed(pluginracksSyncFn, true)
 }
 
 // startPluginracks: once now, then every 60 s. Call after waitForBootSettle.
