@@ -260,3 +260,14 @@ func TestPluginracksPanicRecovered(t *testing.T) {
 		t.Fatalf("%+v running=%v", pluginracksState.last, pluginracksState.running)
 	}
 }
+
+// Live keeps new plugins in the -wal file; the .db file stays old for hours.
+func TestPluginracksWatchesWal(t *testing.T) {
+	found := false
+	for _, f := range pluginracksWatched {
+		found = found || f == pluginracksDB+"-wal"
+	}
+	if !found {
+		t.Fatalf("-wal not watched: %v", pluginracksWatched)
+	}
+}

@@ -23,8 +23,12 @@ var (
 	pluginracksDB           = "/data/.local/share/Ableton/Live Database/Live-plugins-1.db"
 	pluginracksSyncFn       = func() pluginracks.Result { return pluginracks.Sync(pluginracksConfig()) }
 	pluginracksClearFn      = func() pluginracks.Result { return pluginracks.Clear(pluginracksConfig()) }
-	pluginracksMtimeFn      = func() time.Time { return newestMTime(pluginracksDB, pluginFoldersFile) }
+	pluginracksMtimeFn      = func() time.Time { return newestMTime(pluginracksWatched...) }
 )
+
+// pluginracksWatched: a change in any of these starts a run. Live's database
+// is in WAL mode: a new scan lands in -wal, the .db file changes much later.
+var pluginracksWatched = []string{pluginracksDB, pluginracksDB + "-wal", pluginFoldersFile}
 
 // newestMTime: latest mod time of the files that exist. Zero when none.
 func newestMTime(files ...string) time.Time {

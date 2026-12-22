@@ -20,6 +20,7 @@ between minor versions).
 
 ### Fixed
 
+- Plugin racks: a newly scanned plugin gets its rack within a minute. Live writes a new scan to the `-wal` file of its plugin database, and Push Manager watched only the main file.
 - The VST3 scan switch works with Live 12.4. Live 12.4 has 3 fields in its `Vst3Preferences` block, not 4, so Push Manager said "unexpected Preferences.cfg layout" and could not turn scanning on.
 
 
