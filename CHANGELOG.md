@@ -9,8 +9,13 @@ between minor versions).
 
 ### Added
 
-- Push Display can show Push's own **Plugins** category in Add Device, which the Push app hides on standalone. Off by default: create `show-plugins` in the hack's folder and restart the Push app. Nothing in `/opt` changes. See `docs/vst3-on-push3.md`.
-- Push Manager writes one rack for every scanned VST3 plugin, so the plugins show in Push's own browser (User Library > Presets > Instruments > Plugins, and Audio Effects > Plugins). Each rack maps up to 64 parameters to the encoders, 8 per page. For a synth with many parameters it picks the filter, envelope, oscillator, mixer and LFO controls, not empty macro slots. A switch in the VST3 PLUGINS card on the System page turns it on (off by default, also after an update). It keeps the racks in step with Live's plugin database every 60 s, follows `plugin-folders.json`, and removes only its own files when you switch off. Routes: `GET`/`POST /api/pluginracks`, `POST /api/pluginracks/rebuild`. Tested on Live 12.4.17: the rack shows under Add Device > User Library and loads the plugin. See `docs/vst3-on-push3.md`.
+- Push Manager has a **Plugins** page. **Install** downloads a VST3 plugin from its maker's site, checks it, converts its presets and puts both on the Push. Press **Restart Live** once, and the plugin and its presets are in **Add Device > Plugins**. First plugins: Vital 1.5.5 and Surge XT 1.3.4. Live restarts only when you press the button. See `docs/vst3-on-push3.md`.
+- Plugins page: **Add...** (or drop files on the page) takes your own Linux plugins (`.vst3` folder, `.zip`, `.deb`, `.tar.gz`, `.tar.xz`) and presets for Vital (`.vital`, `.vitalbank`), Surge XT (`.fxp`), Diva (`.h2p`) and any installed plugin (`.vstpreset`). Presets need no restart. A preset you have already is not added twice. A Windows or Mac plugin is refused with a reason.
+- Plugins page: **Remove** takes a plugin away at the next **Restart Live**, with the presets that came with it. Files you changed and presets you added stay. **Manage** lets Push Manager take over a plugin you copied by hand; your copy goes to `/data/push-hack/plugins/replaced/`.
+- Routes for the Plugins page: `GET /api/plugins`, `POST /api/plugins/{install,add,cancel,remove,restart}` and `POST /api/plugins/pack/remove`. A POST from another web site gets 403. See `hacks/push-manager/README.md`.
+- `docs/plugin-recipes.md`: how to add a plugin to the Plugins page.
+- Push Display can show Push's own **Plugins** category in Add Device, which the Push app hides on standalone. Off by default: an install on the Plugins page turns it on, or create `show-plugins` in the hack's folder and restart the Push app. Nothing in `/opt` changes. See `docs/vst3-on-push3.md`.
+- Push Manager writes one rack for every scanned VST3 plugin, so the plugins show in Push's own browser (User Library > Presets > Instruments > Plugins, and Audio Effects > Plugins). Each rack maps up to 64 parameters to the encoders, 8 per page. For a synth with many parameters it picks the filter, envelope, oscillator, mixer and LFO controls, not empty macro slots. A switch in the VST3 PLUGINS card on the System page turns it on (off by default, also after an update), and so does an install on the Plugins page. It checks Live's plugin database every 3 s, follows `plugin-folders.json`, and removes only its own files when you switch off. Routes: `GET`/`POST /api/pluginracks`, `POST /api/pluginracks/rebuild`. Tested on Live 12.4.17: the rack shows under Add Device > User Library and loads the plugin. See `docs/vst3-on-push3.md`.
 - Plugins loaded from Push's **Plugins** category have their parameters on the encoders, with no rack. Push Manager writes Live's default parameter list (`Default.appc`) for every scanned VST3 plugin, with the same switch as the racks. A file you made yourself is never changed. See `docs/vst3-on-push3.md`.
 - `core/livedevice.RenderRack` writes a rack for any VST3 plugin from its real parameter IDs. `RenderPreset` gives the same output as before.
 - `scripts/VST/vital-to-vstpreset.py` turns Vital presets (`.vital`, `.vitalbank`) into `.vstpreset` files for the Push User Library.
@@ -18,6 +23,8 @@ between minor versions).
 
 ### Changed
 
+- `POST /api/vst3` (the VST3 scanning switch) answers 409 while a plugin job runs. If Live does not start after a restart, Push Manager tries again, 3 times in all. If push-manager itself stopped in the middle of a restart, it starts Live when it is started again.
+- `surge-fxp-to-vstpreset.py`, `vital-to-vstpreset.py` and `diva-h2p-to-vstpreset.py` use the same code as the Plugins page (`hacks/push-manager/src/plugins/helper/formats.py`).
 - `scripts/VST/vst3_params.py` is now `hacks/push-manager/src/pluginracks/plugin_info.py`. `make-vst3-preset.py` uses it.
 
 ### Fixed

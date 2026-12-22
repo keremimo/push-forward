@@ -93,6 +93,8 @@ See [docs/adding-a-hack.md](docs/adding-a-hack.md) for the full walkthrough — 
 **Framework and API** (`docs/`):
 - `docs/architecture.md` — deploy framework, hack structure, `core/` shared library, per-hack file layout
 - `docs/api-reference.md` — HTTP routes, the RemotePanel contract, the push-display shared-memory protocol
+- `docs/vst3-on-push3.md` — VST3 plugins in Live on Push 3: the Plugins page, install by hand, presets
+- `docs/plugin-recipes.md` — write a recipe, so that the Plugins page can install one more plugin
 - `docs/scripts.md` — every flag for `discover.sh`, `install.sh`, `uninstall.sh`, and `hacks/push-display/deploy.sh`
 - `docs/adding-a-hack.md` — full walkthrough for a new hack: folder layout, `hack.json`/`Makefile` examples, port rules, `core/` shared library
 

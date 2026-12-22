@@ -31,7 +31,14 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `GET`/`POST` | `/api/update/settings` | `{"auto_check":bool,"include_prerelease":bool}`; POST takes either or both. |
 | `GET` | `/api/stats` | System stats: CPU %, memory, disk, IP addresses, battery, uptime, hotspot password |
 | `GET` | `/api/vst3` | VST3 scanning: `{state, file, plugins, busy, error}`. `state` is `on`, `off` or `unknown` (the `Preferences.cfg` layout is not the expected one). `plugins` counts `.vst3` folders in `/data/.vst3`. |
-| `POST` | `/api/vst3` | Body `{"enabled": bool}`. Sets the flag `AreSystemPathsEnabled` and restarts the Push stack (`restarting: true`). If the flag has this value already, nothing happens. 409 while a change runs, 422 when the file layout is wrong. **The Live session ends.** |
+| `POST` | `/api/vst3` | Body `{"enabled": bool}`. Sets the flag `AreSystemPathsEnabled` and restarts the Push stack (`restarting: true`). If the flag has this value already, nothing happens. 409 while a restart runs, while a job of the [Plugins page](#plugins-page) runs, or while a plugin or preset set is being removed. 422 when the file is missing or its layout is wrong. **The Live session ends.** |
+| `GET` | `/api/plugins` | The Plugins page: every row, the job, and if Live must restart. See [Plugins page](#plugins-page). |
+| `POST` | `/api/plugins/install` | `{"id"}`. Starts a job that installs a plugin from a recipe with its presets, or gets what is missing. |
+| `POST` | `/api/plugins/add` | Multipart. Starts a job that adds the user's own plugins and presets. |
+| `POST` | `/api/plugins/cancel` | Stops the job at its next step. |
+| `POST` | `/api/plugins/remove` | `{"id"}`. Marks a plugin. It goes away at the next Live restart. |
+| `POST` | `/api/plugins/pack/remove` | `{"plugin", "pack"}`. Removes one preset set now. |
+| `POST` | `/api/plugins/restart` | Restarts Live. Plugins go in and out while it is stopped. **The Live session ends.** |
 | `GET` | `/api/display/status` | Display hook status: `{connected, direct, mode, frame_seq, width, height}`. `connected` is also true while `direct` is on. |
 | `POST` | `/api/display/direct` | JSON body `{"enabled": true\|false}`. `true` claims the screen over USB, so push-manager drives it without Push3. Every frame push-manager writes then goes to the screen, whatever `mode` is. Only works while Push3 is stopped (409 otherwise). Set `false` before you start Push3 again: the call returns after the screen is released. |
 | `POST` | `/api/display/mode` | Set display mode. JSON body: `{"mode": 0\|1\|2}` (0=passthrough, 1=bar overlay, 2=custom). Entering mode 2 clears framebuf to black — no stale pixels from a previous session. |
@@ -145,7 +152,7 @@ CPU is sampled over a single 250ms window: two `/proc/stat` readings for overall
 
 ### VST3 scanning switch
 
-The **System** tab shows three cards side by side (PushHack Remote Script, VST3 Plugins, Push Hack update). On a narrow screen they stack. The **VST3 PLUGINS** card It shows if Live scans for VST3 plugins, how many plugins are in `/data/.vst3`, and a button to turn scanning on or off. Code: `vst3.go` (routes) and `vst3scan/` (logic, tested off the device).
+The **System** tab shows three cards side by side (PushHack Remote Script, VST3 Plugins, Push Hack update). On a narrow screen they stack. The **VST3 PLUGINS** card shows if Live scans for VST3 plugins, how many plugins are in `/data/.vst3`, and a button to turn scanning on or off. Code: `vst3.go` (routes) and `vst3scan/` (logic, tested off the device).
 
 Live reads the flag only at start. Live has no call to scan again, and a change to the file while Live runs has no effect (tested 2026-11-09). So the button restarts the Push stack:
 
@@ -155,14 +162,114 @@ Live reads the flag only at start. Live has no call to scan again, and a change 
 4. Copy the file to `/data/push-hack/backup/Preferences.cfg.bak`. If this fails, stop with an error.
 5. Answer the HTTP request. Then turn MIDI intercept off and close the Shadow UI (the same two steps as `/api/display/mode`), run `/etc/init.d/push3 stop`, and wait 5 seconds.
 6. Change the one flag byte through a temporary file and a rename. Keep owner and mode. Read the file again. If the byte is wrong, write the old content back.
-7. Run `/etc/init.d/push3 start`. This runs after an error too, so Push never stays without Live.
+7. Run `/etc/init.d/push3 start`. This runs after an error too, so Push does not stay without Live. If the start fails and Live does not run, it is tried again, 3 times in all.
+
+While Live is stopped, the file `/data/push-hack/plugins/live-stopped` exists. If push-manager dies in that time, its next start finds the file and starts Live.
+
+The switch does nothing while a plugin job runs (409). **Restart Live** on the Plugins page uses the same code, and turns scanning on when an installed plugin needs it.
 
 push-manager keeps running while Push3 stops. The screen and MIDI come back about 30 seconds after the start. The page asks for a confirmation first, because the Live set is lost. Turning scanning off keeps `/data/.vst3`, the plugin database and all presets. A preset for a plugin that Live does not scan fails to load. An Ableton OS update can reset the flag. Press the button again then. More: [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md).
+
+### Plugins page
+
+The **Plugins** page installs VST3 plugins with their presets, and removes them. For the user's view, see [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md#the-plugins-page). To add a plugin to the list, see [docs/plugin-recipes.md](../../docs/plugin-recipes.md). Code: `plugins_http.go` (routes), `plugins_job.go` (the one job), `plugins_upload.go` (`/add`), `plugins/` (the work, tested off the device), `ui/app.js` (the page).
+
+**`GET /api/plugins`** answers 200 with this JSON. It runs no helper and reads no plugin, so the page can ask every second while a job runs.
+
+```json
+{
+  "rows": [
+    {
+      "id": "vital",
+      "name": "Vital",
+      "kind": "synth",
+      "size": 47272617,
+      "hosts": ["builds.vital.audio", "muted.io"],
+      "homepage": "https://vital.audio",
+      "phase": "ready",
+      "managed": true,
+      "installed": true,
+      "recipe": true,
+      "packs": [
+        {"plugin": "Vital", "name": "My presets", "source": "user", "count": 12, "same": 2}
+      ],
+      "missing": {
+        "names": ["muted.io"],
+        "size": 14092875,
+        "hosts": ["muted.io"],
+        "removed": ["muted.io"]
+      }
+    }
+  ],
+  "job": {
+    "running": false,
+    "stopping": false,
+    "what": "install",
+    "id": "vital",
+    "step": "",
+    "done": 0,
+    "total": 0,
+    "notes": [],
+    "error": ""
+  },
+  "scan": "on",
+  "restart_needed": false,
+  "restarting": false,
+  "error": ""
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `rows` | First the recipes, in the order of `recipes.json`. Then the rest by name: plugins that the user added, plugins copied by hand, and preset sets whose plugin is gone. |
+| `id` | The recipe's ID. `user-<name>` for a plugin from `/add`, `disk:<path>` for one copied by hand, `packs:<plugin>` for sets with no plugin. Use it for `/install` (recipes only) and `/remove` (managed plugins only). |
+| `kind`, `homepage` | From the recipe. Empty for a row with no recipe. |
+| `size`, `hosts` | What a new install downloads, in bytes, with the preset files, and from which hosts. 0 and `[]` with no recipe. |
+| `phase` | `""`: not managed. `restart`: in place, but Live did not see it yet. `staged`: waits in `staged/` for the restart, because another copy is in its place. `ready`: installed. `removing`: goes away at the restart. |
+| `managed` | Push Manager installed it. |
+| `installed` | The plugin is on the disk, or waits in `staged/`. |
+| `recipe` | It has a recipe, so `/install` works. |
+| `packs` | The preset sets. `source` is `recipe` or `user`. `count` is all presets of the set, with the `same` ones that the user had already. |
+| `missing` | What `/install` would download now, for a managed plugin with a recipe that is on the disk. `names`: the preset sets that are not here. `size` and `hosts` count the plugin's own file too when it is needed: a set is inside it, or the plugin itself must come again. So `names` can be empty with a `size` that is not 0. `removed`: those of `names` that the user removed. The others failed to download or are new in the recipe. All of it is empty while a job runs. A plugin that was changed by hand is not seen here. |
+| `job` | The job that runs, or the last one. `what` is `install`, `add` or `""`. `id` is the recipe, for `install`. `done` and `total` are bytes; `total` 0 means not known. `notes` are sentences for the user, `error` is one. They stay until the next job starts. A Live restart adds to them. |
+| `scan` | The VST3 scanning switch: `on`, `off` or `unknown`. |
+| `restart_needed` | A plugin waits for a Live restart. |
+| `restarting` | A Live restart is going on. |
+| `error` | Why nothing can change now, or why Live did not start again. `""` if all is well. |
+
+**The POST routes** answer `{"ok": true}`. `/pack/remove` adds `"kept"`: the number of presets that stay because the user changed them. An error is `{"ok": false, "error": "<sentence>"}`, but 405 is plain text. A JSON body can have 4096 bytes. `/install` and `/add` answer when the job has started; read `GET /api/plugins` for the end.
+
+| Status | Routes | When |
+|---|---|---|
+| 400 | `install`, `remove`, `pack/remove` | The JSON is bad |
+| 400 | `add` | Not a multipart upload, no files in it, a bad path, a path twice, or cut off |
+| 403 | all POST routes | The request comes from another web site, or `read_only` is on |
+| 404 | `install`, `remove`, `pack/remove` | No such recipe, no such managed plugin, no such set |
+| 405 | all | Wrong method |
+| 408 | `add` | The upload took more than 1 hour |
+| 409 | all POST routes but `cancel` | A job runs, Live restarts, something is being removed, or Push Manager is still starting |
+| 409 | `cancel` | No job runs |
+| 413 | `add` | More than 2 GB or more than 20,000 files |
+| 422 | `restart` | VST3 scanning must go on, and `Preferences.cfg` is missing or has an unknown layout. Live is not restarted |
+| 500 | `add`, `remove`, `pack/remove`, `restart` | A file cannot be read or written. Also `add`, when the user stopped the job during the upload |
+| 503 | all POST routes but `cancel` | Plugins cannot be installed on this system: the user `ableton` or the group `users` is missing |
+| 507 | `add` | Less than 3 GB is free, or the work folder cannot be made |
+
+**Requests from another web site.** Each POST route checks that the request comes from Push Manager's own page (`http.CrossOriginProtection`: the headers `Sec-Fetch-Site` and `Origin`). A page on another host or another port gets 403, also the page of another hack. A client that is not a browser sends neither header, so `curl` and hacks work. Only the `/api/plugins` routes have this check.
+
+**`/add`** takes `multipart/form-data`. Before each file part, send a field `relativePath` with the file's path, such as `My Synth.vst3/Contents/x86_64-linux/My Synth.so`. Without it, the file name of the part counts. The name of the file part itself does not matter. A path has `/` between the parts, no `..`, no `\` and no control characters, 32 parts at most, and 255 bytes in each part. Files go to the disk as they come in, not to memory. An upload with no data for 1 minute ends.
+
+```bash
+curl -F 'relativePath=Lead.vital' -F 'file=@Lead.vital' http://push.local:7701/api/plugins/add
+```
+
+**A restart** stops Live, puts plugins in and takes them out (20 seconds at most), and starts Live again. Then, with Live back, it deletes the old plugins and the presets that came with a removed plugin. If scanning is off and a managed plugin needs it, the same restart turns it on. The start is tried 3 times. While Live is stopped, the file `/data/push-hack/plugins/live-stopped` exists. If push-manager dies in that time, its next start finds the file and starts Live.
 
 ## Security model
 
 - **Path traversal prevention:** every path validated against `allowed_roots` via `filepath.Rel()`. Any path resolving outside the roots is rejected.
 - **Advanced mode:** the checkbox on the home page adds `advanced=1` to `/api/roots`, `/api/list` and `/api/download`. Then `/data` is a root, hidden files show, and any path under `/data` can be listed or downloaded. It is read-only: upload, delete, rename and copy stay on `allowed_roots`, and a folder ZIP is refused outside them. The choice is kept in the browser (`localStorage`).
+- **Other web sites:** a page from another web site cannot use the POST routes of `/api/plugins` (see [Plugins page](#plugins-page)). The other routes do not have this check.
 - **No auth:** trusted-network model — Push hotspot or local LAN only. Do not expose to internet.
 - **Read-only mode:** set `"read_only": true` in `hack.json` to disable all write operations.
 - **Root protection:** cannot delete or rename an allowed root directory itself.
@@ -214,6 +321,7 @@ push-manager keeps running while Push3 stops. The screen and MIDI come back abou
 - Browser back/forward button works (History API `pushState`/`popstate`)
 - "‹ Back" button in header
 - "SYSTEM" button → stats page
+- "PLUGINS" button → [Plugins page](#plugins-page)
 
 ### Menu bar links for other hacks
 

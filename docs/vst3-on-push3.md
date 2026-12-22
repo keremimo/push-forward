@@ -5,27 +5,182 @@ a virtual sound card, or MIDI routing. Tested on 2026-10-03 with Surge XT on
 AbletonOS v3.23 (Live 12.4.15b5). The plugin loaded, and the pads played it
 through the normal Push audio path.
 
-Push's own browser does not show VST3 plugins. Push Manager does. After you
-turn on VST3 scanning, the **PLUGINS** tab of the Shadow UI and the **Plugins**
-list of the web Browser show each scanned plugin and its presets. You load them
-from there, with no SSH. You can also load a plugin from a saved preset file
-(`.adg`) in Push's own browser. This page explains both ways.
-
-> **Warning:** Scanning changes Live's `Preferences.cfg` and restarts Live. The
-> Live set is lost, so save it first. Push Manager makes a backup of the file
-> before it changes it. The steps below never write to `/opt`, `/boot`, or `/etc`.
+The normal way to install a plugin is the **Plugins** page of Push Manager. It
+needs no SSH: see [The Plugins page](#the-plugins-page). To do the same by hand,
+see [Install by hand](#install-by-hand).
 
 A hack can also bring its own sound engines into Live as VST3 devices,
 without a third-party plugin: see [Live devices from hacks](live-devices.md).
 
-The fast path:
+## The Plugins page
 
-1. Copy the plugin to `/data/.vst3` ([step 2](#2-copy-the-plugin)).
-2. Turn on VST3 scanning in Push Manager ([step 3](#3-turn-on-vst3-scanning)).
-3. Copy `.vstpreset` files to the User Library, if you have them
-   ([Plugin presets](#plugin-presets-vstpreset)).
-4. Select a track, then load the plugin or a preset from Push Manager
-   ([step 6](#6-load-it-on-push)).
+Open `http://push.local:7701` in a web browser and press **Plugins** at the top.
+The page lists the plugins that Push Manager can download, and the plugins that
+are on the Push already. Press a row to open it. It then shows the plugin's
+preset sets.
+
+The page is new. An install from start to end, with the restart of Live, was not
+yet tested on a Push.
+
+### Install a plugin
+
+1. Press **Install**. The page tells you how much it downloads, and from where.
+2. Wait. The page shows each step. **Cancel** stops the job at the next step, and
+   Push Manager takes back what the job did. Some steps can take up to 5 minutes
+   to end.
+3. Save your Set. Then press **Restart Live**. The open Set closes. The screen
+   comes back after about 30 seconds.
+4. On the Push, select a MIDI track and open **Add Device > Plugins**. The plugin is
+   there, with its presets.
+
+You can install these plugins with one press:
+
+| Plugin | Download | Presets |
+|---|---|---|
+| Vital 1.5.5 | 33 MB from `builds.vital.audio` | muted.io, 14 MB from `muted.io` |
+| Surge XT 1.3.4, with Surge XT Effects | 223 MB from `github.com` | Factory and Third party, from the same file |
+
+The files come from the maker's own address, over `https`. Push Manager checks the
+size and the SHA-256 of each file. It then loads the plugin once, outside Live. A
+plugin that does not load is not installed. Each preset is also tried in the
+plugin. A preset that does not load is left out, and the page says how many.
+
+If only a preset download fails, the plugin is still installed. The row says
+**some presets missing**. Open the row and press **Get presets** to try again.
+
+An install also turns on two things that a plugin needs to show up on Push, if
+they are off:
+
+- Push's own **Plugins** category (see [below](#pushs-own-plugins-category)). It
+  shows after the next restart. It needs Push Display.
+- **Racks and encoders on Push** (see [below](#encoders-without-a-rack)). It puts
+  the plugin's parameters on the encoders after Live has scanned the plugin.
+
+To add a plugin to this list, see [Write a plugin recipe](plugin-recipes.md).
+
+### Add your own files
+
+Press **Add...** and choose files or a folder. You can also drop them on the page.
+
+| You add | What happens |
+|---|---|
+| A Linux plugin: a `.vst3` folder, or a `.zip`, `.deb`, `.tar.gz`, `.tar.xz` or `.tar` file that holds one | It is checked and installed. Then press **Restart Live** |
+| A Windows or Mac plugin | It is refused. The page says that Push needs the Linux version |
+| `.vital`, `.vitalbank` | Presets for Vital |
+| `.fxp` | Presets for Surge XT. An `.fxp` of another plugin is not known |
+| `.h2p` | Presets for Diva. An `.h2p` of another u-he plugin is not known |
+| `.vstpreset` | Presets for the plugin that is named in the file |
+| Another file | It is not used, and the page says so |
+
+- An archive can hold plugins and presets together. An archive inside an archive is
+  not opened.
+- Presets go in only when their plugin is installed. It can be a plugin that you
+  copied by hand. If it is missing, the page says which plugin the presets need, when
+  it knows the name.
+- A preset that is in the User Library already is not added again. "The same" means
+  the same plugin and the same content. The name can differ.
+- A plugin that is installed already does not change.
+
+### Presets just show up
+
+Presets need no restart. Live finds new files in the User Library while it runs.
+They are under **Add Device > Plugins**, then the plugin. Push shows one long list,
+so each name starts with the style: `<Style> - <Preset>`.
+
+The files are here:
+
+```
+/data/Music/Ableton/User Library/Plugin Presets/<Plugin>/<Set>/<Style> - <Preset>.vstpreset
+```
+
+Each set has a **Remove** button in the opened row. It works at once, with no
+restart. A preset that you changed stays. Presets that were in your library before
+stay too.
+
+After you remove a set that came with the plugin, the row says only **Installed**.
+**Get presets** in the opened row brings the set back.
+
+### When Live must restart
+
+Live looks for plugins only when it starts. So these changes wait for a restart:
+
+- a new plugin
+- a plugin that replaces another copy (**Manage**)
+- a plugin that you remove
+
+Push Manager never restarts Live for this by itself. You press **Restart Live**, and
+you confirm it. The open Set is lost if you did not save it. If VST3 scanning is off
+and an installed plugin needs it, this restart also turns it on.
+
+If you turn the Push off and on, Live finds a new plugin too. But a plugin that
+replaces another one, or that goes away, needs **Restart Live**.
+
+Push Manager moves plugins only while Live is stopped, for 20 seconds at most. A
+plugin with no time left stays as it is, and the page says so. It changes at the
+next restart.
+
+### Remove a plugin
+
+Press **Remove**. Nothing happens until you press **Restart Live**. Before that,
+**Keep it** takes the removal back. If something is missing, **Keep it** asks first
+and then downloads it. For a plugin with no **Keep it**, add its file again.
+
+| At the restart | |
+|---|---|
+| The plugin | Goes away. If you changed its files, it stays and Push Manager does not manage it any more |
+| Preset sets that came with it | Go away when Live is back. A preset that you changed stays |
+| Preset sets that you added | Stay. Each has its own **Remove** |
+
+> **Warning: choose No.** After the restart, Live can ask to recover your work. If
+> you removed a plugin, choose **No**. Live can crash when it recovers a Set that
+> used a plugin that is gone. A saved Set that uses the plugin opens without it.
+
+### A plugin that you copied by hand
+
+It shows as **Installed, copied by hand**. Push Manager does not change it and has
+no **Remove** for it. You can still add presets for it.
+
+If Push Manager can download this plugin, the row has a **Manage** button. After you
+confirm, it downloads its own version. At the next **Restart Live** that version
+takes the place of yours. From then on the plugin is like one that you installed on
+the page.
+
+Your own copy is not deleted. It goes to:
+
+```
+/data/push-hack/plugins/replaced/
+```
+
+The page shows the full path. A second copy gets a number, such as
+`Vital (2).vst3`. Push Manager never deletes or overwrites these copies.
+To delete them, use SSH. `./scripts/uninstall.sh --purge` deletes the folder
+`/data/push-hack/`, so move your copies out first.
+
+### Limits
+
+- Free space: 3 GB on `/data` before a job starts, and again before each big step.
+- One upload: 2 GB and 20,000 files at most. It ends after 1 hour, or after 1 minute
+  with no data.
+- All archives of one job: 2 GB and 20,000 files at most when unpacked.
+- One job at a time. No restart of Live during a job.
+- An archive with a link, a password, or a path that leaves its folder is refused. A
+  `.deb` must hold `data.tar`, `data.tar.gz` or `data.tar.xz`.
+- One preset file: 64 MB at most. One `.vitalbank`: 5,000 files at most.
+- The plugin must work with glibc 2.35 (see [Tested plugins](#tested-plugins)).
+- Push Manager does not look for newer versions of a plugin.
+- A plugin that needs a licence or data files gets only its `.vst3`. Copy the rest
+  yourself: see [Plugins that need data files](#plugins-that-need-data-files) and
+  [Diva](#diva-u-he).
+
+### If something goes wrong
+
+| The page says | What to do |
+|---|---|
+| Installed, some presets missing | Open the row and press **Get presets** |
+| Its files are gone | Somebody deleted the plugin by hand. Install it again or add its file again, or press **Remove** |
+| ... could not be replaced: the new files are gone. Install it again. | Press **Install** or **Manage** if the row has it. If not, press **Remove**, then **Keep it**: this downloads the plugin again |
+| Plugins are switched off in Live | VST3 scanning is off. The page says what turns it on |
+| Live could not be started again | Turn the Push off and on |
 
 ## What works and what is not tested
 
@@ -35,9 +190,10 @@ The fast path:
 | Plugin plays from the pads | Works |
 | Preset made on a Mac, copied to Push | Works |
 | `.vstpreset` in the User Library, loaded through PushHack | Works (Surge XT) |
-| Preset made by `make-vst3-preset.py` (no Mac) | Written, **not yet confirmed on the device** |
+| `.vstpreset` in the User Library, in Push's own **Plugins** category | Works (Vital, 245 presets) |
+| `.adg` preset made by `make-vst3-preset.py` (no Mac) | Written, **not yet confirmed on the device** |
 | Parameters on the encoders, from a preset with a saved map (`.adg` made on a Mac) | Works |
-| Parameters on the encoders without a saved map | Does not work. Same on a Mac. `-_PluginAutoPopulateThreshold=16` did not help. |
+| Parameters on the encoders without a saved map | Works with the switch **Racks and encoders on Push** (Valhalla Supermassive, Vital). See [Encoders without a rack](#encoders-without-a-rack). Without the switch: no parameters. `-_PluginAutoPopulateThreshold=16` did not help. |
 | Parameter list read from the plugin (`--list-params`) | Works on Push (Surge XT, 2855 parameters; IDs match the Mac file) |
 | Parameter map written by `make-vst3-preset.py --params` | Same XML as the Mac file, **not yet confirmed on the device** |
 | CPU load while playing | Not measured. Idle Push uses about 13% (Live) and 6% (Push3). |
@@ -67,7 +223,7 @@ An update of Live or of AbletonOS does not change this. Push has glibc 2.35 on
 AbletonOS v4.2 with Live 13.0b25 (checked 2026-11-14). To read the version on
 your Push, run `ssh root@push.local '/lib/libc.so.6 | head -1'`.
 
-Before you copy a plugin, look at the highest glibc version that it needs. On a
+Before you copy a plugin by hand, look at the highest glibc version that it needs. On a
 Linux computer or in a container, run:
 
 ```bash
@@ -75,7 +231,8 @@ objdump -T Plugin.vst3/Contents/x86_64-linux/Plugin.so \
   | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
 ```
 
-The result must be 2.35 or lower. Push has no `ldd` and no `objdump`.
+The result must be 2.35 or lower. Push has no `ldd` and no `objdump`. The Plugins
+page does this check for you: it loads the plugin once before it installs it.
 
 ## How it works
 
@@ -96,9 +253,19 @@ The result must be 2.35 or lower. Push has no `ldd` and no `objdump`.
    Browser, and it loads the one you choose on the selected track. The PushHack
    Remote Script must run. The System tab shows if it does.
 
-## Steps
+## Install by hand
+
+You do not need this section if you use [the Plugins page](#the-plugins-page). It is
+for a plugin that the page cannot install, or if you prefer SSH.
 
 You need SSH access as `root@push.local`, and Push must be idle.
+
+> **Warning:** Scanning changes Live's `Preferences.cfg` and restarts Live. The
+> Live set is lost, so save it first. Push Manager makes a backup of the file
+> before it changes it. The steps below never write to `/opt`, `/boot`, or `/etc`.
+
+A plugin that you copy this way shows on the Plugins page as **Installed, copied by
+hand**.
 
 ### 1. Check that the plugin fits
 
@@ -115,7 +282,12 @@ scp -r "Surge XT.vst3" root@push.local:/data/.vst3/
 ssh root@push.local 'chown -R ableton:users /data/.vst3'
 ```
 
+If scanning is on already, restart Live now. Do not delete or replace a plugin while
+Live runs, and do not change a plugin that Push Manager installed: use the page for it.
+
 ### 3. Turn on VST3 scanning
+
+The **Restart Live** button of the Plugins page turns scanning on when a plugin that Push Manager installed needs it. It does not do this for a plugin that you copied by hand.
 
 The easy way: open the **System** tab of Push Manager and press **Turn on** in the **VST3 PLUGINS** card, or press button 8 (the last button under the screen) in the PLUGINS tab of the Shadow UI and press it again to confirm. Both do the steps below and restart the stack. The Live set is lost. To do it by hand, use the commands that follow.
 
@@ -169,9 +341,10 @@ The `device-class-id` is the plugin's class ID. A scan failure appears as
 
 ### 5. Make a preset
 
-Skip this step if you load plugins from Push Manager. You need an `.adg` only to
-load a plugin from Push's own browser. Push's browser cannot list the plugin, so
-you make a preset file for it. Use either way.
+Most people can skip this step. Push's own **Plugins** category lists the plugin (see
+[Push's own Plugins category](#pushs-own-plugins-category)), and so does Push Manager.
+You need an `.adg` only if you want the plugin as a preset file in the User Library.
+Use either way.
 
 **Without a Mac (script):**
 
@@ -203,13 +376,19 @@ track for an effect and a MIDI track for an instrument.
 **From Push Manager (no SSH):** see [Plugin presets](#plugin-presets-vstpreset)
 for the PLUGINS tab and the web Browser.
 
-**From Push's own browser:** open the Browser on Push, go to User Library, then
+**From Push's own browser:** open **Add Device > Plugins**, if [that category is
+on](#pushs-own-plugins-category). For an `.adg` file, open the Browser on Push, go to User Library, then
 Presets, then Instruments, and load the `.adg` preset on a MIDI track.
 To see every scanned plugin there, see [Plugins in Push's own browser](#plugins-in-pushs-own-browser).
 
 ### Optional: map parameters to the encoders
 
-A plugin loaded without a saved map shows no parameters on Push's encoders.
+The switch **Racks and encoders on Push** fills the encoders for every plugin (see
+[Encoders without a rack](#encoders-without-a-rack)). Read on only if you want your own
+map in an `.adg` file.
+
+Without that switch, a plugin loaded without a saved map shows no parameters on Push's
+encoders.
 `-_PluginAutoPopulateThreshold=16` in `/data/settings/Options.txt` did not
 change this. Live accepts the line, but it had no effect in our test.
 
@@ -306,8 +485,8 @@ What we installed: first 161 effects from the Airwindopedia categories Ambience,
 Amp Sims, Distortion, Effects, Lo-Fi, Reverb and Tape, then the other 371 (all 532).
 They appear in `PluginScanner.txt` as `device:vst3:audiofx` with no error, and Live
 ran without a crash. Live scans 50 plugins and restarts the scanner, so the full
-scan took 8 passes, about 15 seconds. Load an effect on an **audio** track. Push shows no
-parameters on the encoders without a saved parameter map (see above).
+scan took 8 passes, about 15 seconds. Load an effect on an **audio** track. For
+parameters on the encoders, see [Encoders without a rack](#encoders-without-a-rack).
 
 Checked by ear on a Push: a sample of effects from many categories, with normal Live CPU.
 Not tested: `.adg` presets with a parameter map for Airwindows effects.
@@ -368,7 +547,7 @@ packages and a different target name, so treat it as a starting point.
    ```
 
 4. Copy the whole `.vst3` folder to Push and restart Live, as in
-   [Steps](#steps), step 2.
+   [Install by hand](#install-by-hand), step 2.
 
 Notes:
 
@@ -395,7 +574,7 @@ firmware that you get from Roland (the JP-8000 update files,
 `_00001.mid` to `_00008.mid`). The firmware is not part of this project and
 must not be committed to the repository. Steps:
 
-1. Copy `JE8086.vst3` to `/data/.vst3/` and restart Live, as in [Steps](#steps).
+1. Copy `JE8086.vst3` to `/data/.vst3/` and restart Live, as in [Install by hand](#install-by-hand).
 2. Load JE8086 once. The plugin creates
    `/data/.local/share/The Usual Suspects/JE8086/` with a `roms` folder.
 3. Copy the 8 firmware files into that `roms` folder.
@@ -416,7 +595,10 @@ under that plugin.
 
 ### Where to put the files
 
-Copy the files into the **User Library** on Push:
+The easy way is **Add...** on [the Plugins page](#add-your-own-files). It puts the files
+in the right place, tries them in the plugin, and can remove them again.
+
+To do it by hand, copy the files into the **User Library** on Push:
 `/data/Music/Ableton/User Library/`. Live indexes them in about 40 seconds with
 no restart. Use a folder of your own, for example
 `/data/Music/Ableton/User Library/Surge XT Factory/`. A folder keeps the files
@@ -535,7 +717,8 @@ plugin has one. Surge XT, Vital and Valhalla Supermassive do not have one. Vital
 2 and 3, filter 2 and envelope 2, LFOs, effects, macros.
 
 Turn it on in the web UI: System page, VST3 PLUGINS card, **Racks and encoders on Push**.
-It is off by default, also after an update. When it is on, Push Manager checks Live's
+It is off by default, also after an update. An install on the Plugins page turns it on.
+When it is on, Push Manager checks Live's
 plugin database every 3 seconds and updates the racks when it changed. **Rebuild**
 runs it now. The racks follow `plugin-folders.json`: a plugin in a folder shows in that
 folder, and a folder edit starts a run within a few seconds. Turning it off removes every file Push Manager wrote. A rack you saved there
@@ -555,8 +738,9 @@ Tested on a Push 3 with AbletonOS 3.23 and Live 12.4.17 (2026-12-22), with Surge
 
 Push's Add Device list has a **Plugins** category of its own. The Push app hides it
 when it runs with no Live window (`faceless`), which is always the case on the
-standalone Push. The display hook can show it. Turn it on with one file, then restart
-the Push app and Live (the open Set is lost, so save it first):
+standalone Push. The display hook can show it. An install on the Plugins page turns it
+on, and it shows after the next restart. To turn it on by hand, make one file, then
+restart the Push app and Live (the open Set is lost, so save it first):
 
 ```bash
 ssh root@push.local 'touch /data/push-hack/hacks/push-display/show-plugins'
@@ -619,7 +803,8 @@ Diva 1.4.8 for Linux loads and plays on Push (glibc 2.28 at most). Tested on
   `/data/.u-he/` or in `Support/`), and the same two values as `KEY=value` lines
   (plain or base64). Push VST Installer writes this file too, but it did not
   run on our Mac.
-- `scripts/VST/diva-h2p-to-vstpreset.py` converts `.h2p` patches. Diva keeps its
+- **Add...** on the Plugins page takes `.h2p` patches. The manual way is
+  `scripts/VST/diva-h2p-to-vstpreset.py`. Diva keeps its
   state as the patch text with a `#pgm=<file>.h2p` first line, so the state is
   that line plus the unchanged `.h2p`. The script rebuilds a `.vstpreset` that
   Live saved, byte for byte, from its state. Class ID:
@@ -631,6 +816,9 @@ Diva 1.4.8 for Linux loads and plays on Push (glibc 2.28 at most). Tested on
 ```
 
 ## Convert Vital presets (`.vital`) to presets
+
+The Plugins page does this conversion for you: press **Add...** and choose the files. The
+script is the manual way, from a computer.
 
 The Linux download of Vital has no presets, and Vital has no parameter that changes the
 preset. `scripts/VST/vital-to-vstpreset.py` turns `.vital` and `.vitalbank` files into
@@ -646,6 +834,9 @@ bytes as Vital 1.5.5 does for its own start sound. We loaded 245 presets from tw
 packs into Vital on a Push, outside Live, and all of them kept their settings.
 
 ## Convert Surge XT patches (`.fxp`) to presets
+
+The Plugins page does this conversion for you: press **Add...** and choose the files. The
+script is the manual way, from a computer.
 
 Surge XT ships its factory patches as `.fxp` files. Push can load a
 `.vstpreset`, so `scripts/VST/surge-fxp-to-vstpreset.py` converts them. It needs
@@ -792,8 +983,8 @@ characters, then UTF-16LE text. It sits after the two flag bytes of
 
 ## Known limits
 
-- Linux plugins only. Windows and macOS plugins do not load.
+- Linux plugins only. Windows and macOS plugins do not load, and the Plugins page refuses them.
 - A plugin's own window cannot show on the 960x160 screen.
 - Plugins run inside Live, so a heavy plugin uses Live's audio CPU time.
-- A Push OS update can replace `Preferences.cfg` or reset the flag. Repeat
-  step 3 if the plugin is no longer scanned.
+- A Push OS update can replace `Preferences.cfg` or reset the flag. If the plugin is no
+  longer scanned, turn scanning on again ([step 3](#3-turn-on-vst3-scanning)).

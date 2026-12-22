@@ -91,8 +91,12 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 | `src/led_restore.go` | Brings Push's LEDs back when MIDI intercept turns off. Turning intercept on clears every button and pad LED, and Push3 only re-sends an LED when its own state changes, so the LEDs stayed dark after the Shadow UI closed. `watchInterceptOff` sees intercept go from on to off, waits 600 ms, then sends into Push3's own MIDI input (the ALSA port `Ableton Internal Input`) a Shift press, then the other pad-mode button (Note or Session), then the current one. Shift repaints the buttons, and the mode change repaints the pad grid. The current mode is the last Note or Session press seen while intercept was off (Note if none). It runs only after `clearAllLEDs` set `ledsCleared`. |
 | `src/plugins_panel.go` | The PLUGINS tab (needs the PushHack Remote Script). It lists the plugins Live has scanned in nested folders (Push's folder icon, then the VST3 effect icon on plugins), from `loadPluginTree()`. Open a folder with the jog wheel or D-pad right; Back goes up and keeps the cursor. A plugin opens to show its `.vstpreset` presets. The first row of that level is the plugin's default patch. Load sends `browser.load_plugin`, and the plugin appears on the selected track. Button 8 turns VST3 scanning on or off after a two-press confirm (`vst3scan` package; Live restarts). See `docs/vst3-on-push3.md`. |
 | `src/plugin_folders_http.go` | Plugin folders: `GET /api/live/plugin-tree`, `GET`/`PUT /api/live/plugin-folders`, `POST /api/live/plugin-folders/{add,remove}`. One lock covers every read-modify-write of `/data/push-hack/plugin-folders.json`. An invalid file shows as a note and is never overwritten by an edit. The note is ASCII only (it is drawn on the Push screen). |
-| `src/pluginracks_http.go` | Plugin racks: `GET`/`POST /api/pluginracks`, `POST /api/pluginracks/rebuild`, the on/off setting (`/data/push-hack/pluginracks/settings.json`), one run at a time, and a 60 s timer that syncs when Live's plugin database changed (also once after `waitForBootSettle`). The work is in `src/pluginracks/`. Tests inject fake sync and clear functions. |
+| `src/pluginracks_http.go` | Plugin racks: `GET`/`POST /api/pluginracks`, `POST /api/pluginracks/rebuild`, the on/off setting (`/data/push-hack/pluginracks/settings.json`), one run at a time, and a 3 s timer that syncs when Live's plugin database changed (also once after `waitForBootSettle`). The work is in `src/pluginracks/`. Tests inject fake sync and clear functions. |
 | `src/pluginracks/` | Writes one rack per scanned VST3 plugin into two root folders in the User Library, with a manifest, a cache, and a Python helper run as user `ableton` that reads each plugin's parameters. Removes only files the manifest lists. |
+| `src/plugins_http.go`, `src/plugins_job.go`, `src/plugins_upload.go` | The Plugins page: the `/api/plugins` routes, the state of the one job, and the upload, which goes to disk as it comes in. `plugins_job.go` holds the real paths and what happens at start: fill empty places, start Live if we left it stopped, then clean up. An install also turns on Push's Plugins category and the plugin racks. |
+| `src/plugins/` | The work behind that page. No Linux-only code, so `make test-manager` tests it on any computer. See "How plugins are installed" below. |
+| `src/plugins/helper/` | Python helpers, built into the binary: `formats.py` (preset formats, also used by `scripts/VST/`), `unpack.py` (archives) and `plugin_job.py` (the command: `unpack`, `scan`, `convert`, `digests`, `try`). |
+| `src/vst3.go`, `src/vst3scan/` | The VST3 scanning switch and the restart of Live. `Ctl.Restart` stops Live, runs a function, and starts Live again. See "How plugins are installed" below. |
 | `src/plugintree/` | Pure Go, no Linux code, so it tests on any computer (`make test-manager`). Reads and writes `plugin-folders.json` and builds the folder tree from Live's flat plugin list: file order, unscanned plugins skipped, empty folders hidden, a plugin in no folder grouped by vendor. |
 | `src/catalog_panel.go` | The CATALOG tab — a thin on-device client of the `push-catalog` hack's HTTP API at `http://127.0.0.1:7702` (hardcoded, same-device only). It never installs anything itself. It polls `/api/catalog` and `/api/installed` (self-healing every 10s while the tab is visible; `/api/installed` returns `[{id, enabled}]`, matching the web UI's own decode), renders a scrollable list through `core/gfx/widgets.RenderList` (the breadcrumb doubles as the selected hack's provenance line — `catalogOrigin` prints `owner/repo` plus `by <author>` when the author is not just the repo owner), tags an installed hack whose `update_available` is true with an `[update: vX]` row (its INSTALL soft-button then relabels to `Update`, since installing over an existing hack already re-extracts and restarts it), and tags an installed-but-disabled hack with `[disabled]`. It posts `/api/install`, `/api/remove`, `/api/enable`, or `/api/disable` for the selected hack from the bottom-strip soft-buttons (Bot1 Install/Update, Bot2 Remove, Bot3 Enable/Disable — all async, so a multi-second download never blocks the render or MIDI threads). It degrades gracefully, with an `EmptyText` message, if `push-catalog` is not installed or not running. |
 | `src/ui_tabs.go` | The one ordered list behind both navigations, with two switches per entry (Shadow and Web). `candidateEntries()` merges the built-in `panelDefs` with every installed, enabled hack that declares `web_ui` and/or `shadow_ui` (read live off disk; `hackNav.Enabled` comes from `hacks_nav.go`'s `hackEnabled` — a hack disabled through the catalog is skipped entirely, rather than left as a dead link or tab). `resolveUIEntries()` applies the user's saved order and switches from `<hackdir>/ui_tabs.json`, drops stale ids, and appends any never-seen id that is switched on. `activeShadowTabs()` is the hardware subset — switched on, dependency installed, capped at `maxShadowTabs` (8, since Push has 8 top buttons). Routes: `GET`/`POST /api/ui/tabs`. A `POST` calls `shadowUIReload()`, so a save applies to a running Shadow UI with no restart. The built-in `catalog` entry carries its own menu-bar link (`catalogPort` = 7702, a core-hack fact), so the Catalog link survives an installed catalog that predates `web_ui` or uses a different id. Each entry's `port` is whatever `push-catalog install` wrote into that hack's `hack.json` at install time (`hacks/push-catalog/src/push-catalog.sh`'s `allocate_port`) — collisions are structurally impossible for catalog-installed hacks, so this file carries no conflict detection. Pinned by `ui_tabs_test.go`. The same list feeds Push Hack Home: `homeEntries()` is every app (a hack declaring `surface`) and every shown Shadow tab, the superstar first, then the starred, then the rest in order; `setStarPref()` saves `star` and `super` in `ui_tabs.json` (one superstar). |
@@ -102,6 +106,54 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 | `src/surface_io.go` | The device side of Push Hack Home: `helpGesture` (Shift + Help, fired on Shift's release; any other button spoils it; Help alone, fired on Help's release, which takes Home or an app back to Live; and Help held `helpHold` (0.5 s), fired by a timer while Help is still down, which opens Home as Shift + Help does), `surfaceInputCC`/`surfaceInputPad` called from `midi.go`'s input path, one goroutine (`runSurface`) that runs every surface event in order, `deviceIO` (the intercept, the display, Home's LEDs, the Shadow UI for tools, push-catalog's `enable` to start a stopped app), and the routes `/api/surface` and `/api/surface/{session,status,input,leave,open,star}`. The session is server-sent events with a write deadline on each write, so an app that stopped reading ends its session. |
 | `src/hacks_nav.go` | `hackInstalled(id)` (checked live, shared with `ui_shadow.go`'s `panelAvailable`) and `GET /api/hacks/installed` let the web UI mirror the Shadow UI's own install-gating — a feature button whose dependency is not installed (the preset Browser tab needs the PushHack Remote Script) hides itself, polled live every 10s from `app.js`. It also decodes the nav hooks off each installed `hack.json` — `web_ui` and `shadow_ui`, and `surface` (an app of Push Hack Home: `{label, color}`), sharing one `hackUI` shape (`{label, path}`, with the port read from the hack's own `port`) — which `ui_tabs.go` turns into menu-bar links and Shadow UI tabs. `hackEnabled(id)` mirrors push-catalog.sh's own `cmd_installed` semantics: "enabled" means a boot-autostart `rc<N>.d/S<NN><svc>` symlink exists, not that the hack is currently running (a hack with no init.d service, such as a Remote Script, is always enabled). It is computed fresh into each `hackNav.Enabled`, not read off `hack.json`; `ui_tabs.go` uses it to drop a disabled hack's nav entry entirely instead of leaving a dead link. `hacksDir`/`initdDir`/`rcdGlob` are variables only so `hacks_nav_test.go` can point them at a temp directory. |
 | `src/live_log.go` | A support-detection marker. It polls `/proc` for the Live process (`findWatchedPIDs`); when a new Live instance appears, it waits an 8s grace period (Live truncates its `Log.txt` on launch), then appends one native-format line — `...: info: push-hack loaded: <id> v<ver>, ...` — to the newest `/data/.config/Ableton/Live */Log.txt`, listing every deployed hack and version (scanned from `/data/push-hack/hacks/*/hack.json`). It re-marks on each Live restart, and works with push-manager alone, independent of push-display. |
+
+### How plugins are installed
+
+The package `plugins` (type `Store`) does all of it. For a recipe it downloads,
+unpacks, checks the plugin, puts it in place, then converts, tries and adds each preset
+set. For the user's own files (`add.go`) it does the same without a download.
+
+| File in `src/plugins/` | Role |
+|---|---|
+| `recipes.json`, `recipes.go` | The plugins we can install. See [plugin-recipes.md](plugin-recipes.md) |
+| `install.go`, `add.go`, `job.go` | The two jobs, their limits and their notes. A job that fails or is stopped takes back what it did |
+| `fetch.go`, `helper.go` | Downloads (https, size, SHA-256) and the Python helpers |
+| `bundles.go`, `packs.go`, `disk.go` | Put a plugin or a preset set in place. File access that does not follow links |
+| `apply.go` | What happens to plugins while Live is stopped, and after a power cut |
+| `state.go`, `rows.go` | The state file, and the list for the page |
+
+- **Helpers.** They read untrusted files and load plugins, so they run as user
+  `ableton`, at nice 19, in their own process group, with a time limit: 5 minutes for
+  each command and 20 seconds for the check of a plugin. push-manager writes them to
+  `helper/` before it uses them. `plugin_job.py try` loads the presets in a
+  process of its own and starts a new one after a crash, so a preset that crashes the
+  plugin is only left out.
+- **State first.** Push Manager writes to the state file what it is going to do, and then
+  does it. After a power cut the next start finishes the work or takes it back. A file is
+  removed only if the state lists it and its SHA-256 is the same.
+- **Never in Live's way.** A new plugin goes straight to `/data/.vst3`. If something is
+  there already, the new one waits in `staged/`. It is swapped in with a rename while Live
+  is stopped. All hashing for a plugin is done before its first rename. This part has 20
+  seconds; what is left waits for the next restart. Slow deletes come after Live's start.
+- **The restart.** `vst3scan.Ctl` is the only code that stops and starts Live for plugins
+  and for the scanning switch. Start always runs, also after an error, and is tried 3
+  times. A failed start first looks if Live runs all the same.
+- **The marker.** `vst3scan` writes the file `live-stopped` before it stops Live, and
+  removes it when Live is started. If push-manager dies in between, `Ctl.Recover` finds the
+  file at the next start of push-manager and starts Live, if it does not run. In the first
+  90 seconds after a boot it waits first, because the system starts Live itself. Nothing
+  starts a dead push-manager again by itself, so this helps only when it is started.
+
+```
+/data/push-hack/plugins/
+├── state.json      the plugins and preset sets we installed, with the hash of each
+├── live-stopped    only there while we have Live stopped
+├── helper/         the Python helpers, written from the binary
+├── staged/         plugins that wait for the next Live restart
+├── replaced/       the user's own copies that Manage replaced; never deleted by us
+└── tmp/            work folders of jobs and uploads (job-*, upload-*), and old plugins
+                    until Live is back (trash-*)
+```
 
 **File ownership:** push-manager runs as root and chowns every file it
 creates to match its parent directory's owner. This keeps ownership at
@@ -163,6 +215,8 @@ PR-reviewed once." See `catalog/ARCHITECTURE.md` for the full model and
 /data/push-hack/
 ├── hacks/push-manager/   push-manager binary + hack.json
 ├── hacks/push-display/   push_hook.so, framebuf shm, midiflt shm
+├── plugins/              state, helpers and waiting plugins of the Plugins page (see
+│                         "How plugins are installed")
 ├── plugin-folders.json   optional: folders for the PLUGINS tab and the web Browser
 ├── update/               settings.json, state.json, last_result.json (and pending.json,
 │                         staging/ only while an update runs)

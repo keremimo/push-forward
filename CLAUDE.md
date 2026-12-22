@@ -56,7 +56,7 @@ installs without `--build`.
 ```bash
 make test    # go test ./core/...
 make vet     # GOOS=linux GOARCH=amd64 go vet ./core/... — off-device, no ALSA/shm coverage
-make test-manager   # push-manager's off-device packages: semver and update (checker, install, rollback)
+make test-manager   # push-manager's off-device packages (semver, update, rscript, plugintree, vst3scan, plugins, pluginracks) and the plugin install's Python helpers
 ```
 
 The rest of push-manager builds for Linux only. Check it with
@@ -275,6 +275,30 @@ A hack that wants its engines in Live as devices uses `core/livedevice`
   `push-catalog remove` removes only a hack's browser folders (`hack.json`'s
   `live_devices`), never its bundle.
 
+## Installing plugins (the Plugins page)
+
+Push Manager installs VST3 plugins with their presets (`hacks/push-manager/src/plugins/`;
+how it works: [docs/architecture.md](docs/architecture.md), "How plugins are installed").
+Rules that must not break:
+
+- Never delete, move or change a plugin or preset that `state.json` does not list, or
+  whose hash changed. It is the user's. The one exception is **Manage**: after the user's
+  yes, their copy is moved to `/data/push-hack/plugins/replaced/`. Nothing in that folder
+  is ever deleted or overwritten.
+- Live is restarted only when the user presses it (**Restart Live**, or the VST3 scanning
+  switch). No job, timer or retry restarts it. The page never sends such a request again
+  by itself.
+- While Live is stopped, plugins are only hashed and renamed, 20 seconds at most. No
+  download, no copy, no big delete. A plugin that is in `/data/.vst3` already is replaced
+  or removed only in that time.
+- All stops and starts of Live for this go through `vst3scan.Ctl`. It writes the marker
+  `/data/push-hack/plugins/live-stopped` before the stop and removes it after the start.
+  At push-manager's start, the marker means: start Live if it does not run. Do not stop
+  Live without it.
+- No plugins and no presets in this repo or its releases. A recipe has a fixed version,
+  size and SHA-256, and the maker's own `https` address
+  ([docs/plugin-recipes.md](docs/plugin-recipes.md)).
+
 ## Adding a New Hack
 
 New optional hacks live in their **own repo** (`push-hack-<id>`), not in
@@ -336,7 +360,8 @@ refuses and asks for `install.sh`.
 Framework and API (`docs/`):
 - `docs/architecture.md` — framework layer, hack structure convention, `core/` shared library, per-hack file layout, deployed directory layout, Push 3 hardware/OS facts
 - `docs/api-reference.md` — HTTP routes for push-manager and push-catalog, the RemotePanel contract, the push-display shared-memory protocol
-- `docs/vst3-on-push3.md` — load Linux VST3 plugins in Live on Push 3 (scan flag, preset generator `scripts/VST/make-vst3-preset.py`)
+- `docs/vst3-on-push3.md` — VST3 plugins in Live on Push 3: the Plugins page, install by hand, presets, the scan flag, `scripts/VST/`
+- `docs/plugin-recipes.md` — write a recipe, so that the Plugins page can install one more plugin
 - `docs/live-devices.md` — `core/livedevice`: a hack's engines as Live devices (the plugin, the block protocol, banks, MIDI devices, tests, measured Live facts)
 - `docs/pushhack-remote-script.md` — PushHack Remote Script: how a hack connects to Live (JSON over `127.0.0.1:7704` or `/tmp/push-hack.sock`), references, every namespace and topic, error codes
 - `docs/harmony-sync.md` — Push Hack Harmony: how one hack tells others what it plays over MIDI (ports, the SysEx message, timing), and how a follower uses it

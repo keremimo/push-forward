@@ -9,7 +9,7 @@ own README has full request/response detail for every route below.
 **Routes:**
 
 `/api/list`, `/api/download` (and `/api/roots`) accept `?advanced=1`: any path under `/data`, read-only; `/api/upload`, `/api/delete`, `/api/rename`,
-`/api/copy`, `/api/unmount`, `/api/stats`, `/api/vst3` (GET: VST3 scan state; POST `{enabled}`: change it and restart the Push stack), `/api/update/{status,check,dismiss,settings,apply,ack}`
+`/api/copy`, `/api/unmount`, `/api/stats`, `/api/vst3` (GET: VST3 scan state; POST `{enabled}`: change it and restart the Push stack; 409 while a restart or a plugin job runs), `/api/update/{status,check,dismiss,settings,apply,ack}`
 (see push-manager's README, "Push Hack update"; `/api/status` also returns `hack_version`), `/api/assets/<path>`,
 `/api/display/{status,mode,image,screenshot,direct}` (`screenshot` is a GET
 `/api/display/{status,mode,image,frame,screenshot}` (`frame` takes one raw
@@ -18,7 +18,7 @@ request; it returns a PNG of the current framebuffer with an
 `X-Display-Mode` header; `mirror` is a GET that returns a page showing the screen live, see "Push Display mirror" below), `/api/midi/{events,stream,filter,ports,subscribe,
 chords,led,palette,mapping,mapping/config}` (`ports?writable=1` lists output
 destinations), `/api/presets`, `/api/presets/{refresh,facets,meta}`,
-`/api/live/load`, `/api/live/plugins`, `/api/live/plugin-tree`, `/api/live/plugin-folders` (GET, PUT), `/api/live/plugin-folders/{add,remove}` (POST `{plugin, path}`), `/api/pluginracks` (GET, POST `{enabled}`), `/api/pluginracks/rebuild` (POST), `/api/live/tempo`, `/api/live/scale`, `/api/live/listen`, `/api/live/playing`, `/api/live/play`,
+`/api/live/load`, `/api/live/plugins`, `/api/live/plugin-tree`, `/api/live/plugin-folders` (GET, PUT), `/api/live/plugin-folders/{add,remove}` (POST `{plugin, path}`), `/api/pluginracks` (GET, POST `{enabled}`), `/api/pluginracks/rebuild` (POST), `/api/plugins` (GET), `/api/plugins/{install,add,cancel,remove,restart}` and `/api/plugins/pack/remove` (POST, see "Plugins page" below), `/api/live/tempo`, `/api/live/scale`, `/api/live/listen`, `/api/live/playing`, `/api/live/play`,
 `/api/live/stop`, `/api/live/script` (GET: is PushHack installed and running) and `/api/live/script/remove-old` (POST `{name}`: remove an old `PushHackBrowser` or `PushHackArrangement`), `/api/hacks/installed`, `/api/ui/tabs` (GET and POST),
 `/api/surface`, `/api/surface/{session,status,input,leave,open,star}`
 (Push Hack Home, below).
@@ -32,6 +32,39 @@ or removes every file it wrote (`false`): the racks and the default parameter li
 (`Default.appc`). `POST /api/pluginracks/rebuild`
 starts a sync. Both answer 409 while a run is going; `rebuild` also answers 409 when the
 switch is off.
+
+### Plugins page
+
+Routes that install VST3 plugins with their presets, and remove them. Push-manager's
+README, "Plugins page", has the full field list and the table of status codes.
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/plugins` | | `{rows, job, scan, restart_needed, restarting, error}`, always 200 |
+| POST | `/api/plugins/install` | `{"id"}` | Starts a job: a recipe's plugin and presets, or what is missing of them |
+| POST | `/api/plugins/add` | multipart: a field `relativePath` before each file part | Starts a job with the user's files, when all of them have arrived |
+| POST | `/api/plugins/cancel` | | Stops the job at its next step |
+| POST | `/api/plugins/remove` | `{"id"}` | The plugin goes away at the next `/restart` |
+| POST | `/api/plugins/pack/remove` | `{"plugin", "pack"}` | Removes a preset set now. The answer has `kept`: presets that stay because the user changed them |
+| POST | `/api/plugins/restart` | | Restarts Live. Plugins go in and out while it is stopped. The Live session ends |
+
+```
+row:     {id, name, kind, size, hosts, homepage, phase, managed, installed, recipe, packs, missing}
+packs:   [{plugin, name, source, count, same}]
+missing: {names, size, hosts, removed}
+job:     {running, stopping, what, id, step, done, total, notes, error}
+phase:   "" | "restart" | "staged" | "ready" | "removing"
+```
+
+- An answer is `{"ok": true}` or `{"ok": false, "error": "<sentence>"}`. 405 is plain text.
+- Status codes: 400 bad request, 403 another web site or read-only mode, 404 not known,
+  405 wrong method, 409 not now (a job, a restart, a removal, or push-manager is still
+  starting), 422 scanning cannot be turned on, 500 file error, 503 not possible on this
+  system. Only `/add`: 408 too slow, 413 too big, 507 not enough space.
+- There is one job at a time. Do not send a request again by yourself after a 409: a late
+  restart can cost the user an unsaved Set.
+- **Cross-site rule:** a POST from a web page of another host or another port gets 403. A
+  client that is not a browser is accepted.
 
 ### Push Hack Home: who owns the surface
 

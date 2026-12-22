@@ -8,6 +8,7 @@ import (
 )
 
 // Recipe: one plugin we can install. Each one was tried on a Push.
+// How to write one: docs/plugin-recipes.md
 type Recipe struct {
 	ID       string         `json:"id"`
 	Name     string         `json:"name"` // also the folder in PresetRoot
