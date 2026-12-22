@@ -639,40 +639,6 @@ func TestAddOverNetwork(t *testing.T) {
 	f.noUpload()
 }
 
-func TestCrossOriginRefused(t *testing.T) {
-	f := usePlugins(t)
-	all := []http.HandlerFunc{handlePluginsInstall, handlePluginsAdd, handlePluginsCancel, handlePluginsRemove, handlePluginsPackRemove, handlePluginsRestart}
-	send := func(h http.HandlerFunc, host, origin, site string) int {
-		r := httptest.NewRequest(http.MethodPost, "http://"+host+"/", strings.NewReader(`{"id":"no"}`))
-		if origin != "" {
-			r.Header.Set("Origin", origin)
-		}
-		if site != "" {
-			r.Header.Set("Sec-Fetch-Site", site)
-		}
-		rec := httptest.NewRecorder()
-		h(rec, r)
-		return rec.Code
-	}
-	for i, h := range all {
-		for _, c := range [][3]string{{"push.local:7701", "https://evil.example", ""}, {"push.local:7701", "http://push.local:7702", ""},
-			{"push.local:7701", "null", ""}, {"push.local:7701", "https://evil.example", "cross-site"}} {
-			if code := send(h, c[0], c[1], c[2]); code != http.StatusForbidden {
-				t.Errorf("%d %v: %d", i, c, code)
-			}
-		}
-	}
-	if len(f.restarts) != 0 || f.get().Job.What != "" {
-		t.Error("something ran")
-	}
-	for _, c := range [][3]string{{"push.local:7701", "http://push.local:7701", ""}, {"192.168.1.9:7701", "http://192.168.1.9:7701", ""},
-		{"push.local", "http://push.local", "same-origin"}, {"push.local:7701", "", ""}} {
-		if code := send(handlePluginsInstall, c[0], c[1], c[2]); code != http.StatusNotFound { // got as far as the ID
-			t.Errorf("%v: %d", c, code)
-		}
-	}
-}
-
 func TestVst3SwitchDuringJob(t *testing.T) {
 	f := usePlugins(t)
 	f.block = make(chan struct{})

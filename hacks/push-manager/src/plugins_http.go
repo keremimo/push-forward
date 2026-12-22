@@ -71,15 +71,11 @@ func handlePlugins(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// pluginsPost: POST only, not from another web site (curl is fine), not in read-only mode, small JSON body into req
-// (nil: no body). False: answered already.
+// pluginsPost: POST only, not in read-only mode, small JSON body into req
+// (nil: no body). Other web sites: refused before, origin.go. False: answered already.
 func pluginsPost(w http.ResponseWriter, r *http.Request, req any) bool {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)
-		return false
-	}
-	if err := new(http.CrossOriginProtection).Check(r); err != nil {
-		folderFail(w, http.StatusForbidden, "This request comes from another web site.")
 		return false
 	}
 	if config.Settings.ReadOnly {

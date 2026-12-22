@@ -23,6 +23,18 @@ destinations), `/api/presets`, `/api/presets/{refresh,facets,meta}`,
 `/api/surface`, `/api/surface/{session,status,input,leave,open,star}`
 (Push Hack Home, below).
 
+### Requests from web pages
+
+- A `POST`, `PUT` or `DELETE` from a web page of another host or another port gets 403, on
+  every route. The page of a hack on the same Push is on another port, so it gets 403 too.
+- `/api/delete`, `/api/unmount`, `/api/live/play`, `/api/live/stop` and
+  `/api/surface/session` also act on `GET`. A `GET` or `HEAD` to them from a browser gets 403.
+- A client that is not a browser (a hack, `curl`) is accepted. It sends no `Origin` and no
+  `Sec-Fetch-Site` header.
+- Other `GET` routes stay open to every page.
+
+### Plugin racks
+
 Plugin racks (racks for every scanned VST3 plugin, in Push's own browser):
 `GET /api/pluginracks` returns `{enabled, running, last, last_run}`. `last` is
 `{written, removed, failed, err, errors}`. `written` counts only new or changed files.
@@ -63,8 +75,7 @@ phase:   "" | "restart" | "staged" | "ready" | "removing"
   system. Only `/add`: 408 too slow, 413 too big, 507 not enough space.
 - There is one job at a time. Do not send a request again by yourself after a 409: a late
   restart can cost the user an unsaved Set.
-- **Cross-site rule:** a POST from a web page of another host or another port gets 403. A
-  client that is not a browser is accepted.
+- **Cross-site rule:** see "Requests from web pages" above.
 
 ### Push Hack Home: who owns the surface
 

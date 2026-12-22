@@ -12,7 +12,7 @@ between minor versions).
 - Push Manager has a **Plugins** page. **Install** downloads a VST3 plugin from its maker's site, checks it, converts its presets and puts both on the Push. Press **Restart Live** once, and the plugin and its presets are in **Add Device > Plugins**. First plugins: Vital 1.5.5 and Surge XT 1.3.4. Live restarts only when you press the button. See `docs/vst3-on-push3.md`.
 - Plugins page: **Add...** (or drop files on the page) takes your own Linux plugins (`.vst3` folder, `.zip`, `.deb`, `.tar.gz`, `.tar.xz`) and presets for Vital (`.vital`, `.vitalbank`), Surge XT (`.fxp`), Diva (`.h2p`) and any installed plugin (`.vstpreset`). Presets need no restart. A preset you have already is not added twice. A Windows or Mac plugin is refused with a reason.
 - Plugins page: **Remove** takes a plugin away at the next **Restart Live**, with the presets that came with it. Files you changed and presets you added stay. **Manage** lets Push Manager take over a plugin you copied by hand; your copy goes to `/data/push-hack/plugins/replaced/`.
-- Routes for the Plugins page: `GET /api/plugins`, `POST /api/plugins/{install,add,cancel,remove,restart}` and `POST /api/plugins/pack/remove`. A POST from another web site gets 403. See `hacks/push-manager/README.md`.
+- Routes for the Plugins page: `GET /api/plugins`, `POST /api/plugins/{install,add,cancel,remove,restart}` and `POST /api/plugins/pack/remove`. See `hacks/push-manager/README.md`.
 - `docs/plugin-recipes.md`: how to add a plugin to the Plugins page.
 - Push Display can show Push's own **Plugins** category in Add Device, which the Push app hides on standalone. Off by default: an install on the Plugins page turns it on, or create `show-plugins` in the hack's folder and restart the Push app. Nothing in `/opt` changes. See `docs/vst3-on-push3.md`.
 - Push Manager writes one rack for every scanned VST3 plugin, so the plugins show in Push's own browser (User Library > Presets > Instruments > Plugins, and Audio Effects > Plugins). Each rack maps up to 64 parameters to the encoders, 8 per page. For a synth with many parameters it picks the filter, envelope, oscillator, mixer and LFO controls, not empty macro slots. A switch in the VST3 PLUGINS card on the System page turns it on (off by default, also after an update), and so does an install on the Plugins page. It checks Live's plugin database every 3 s, follows `plugin-folders.json`, and removes only its own files when you switch off. Routes: `GET`/`POST /api/pluginracks`, `POST /api/pluginracks/rebuild`. Tested on Live 12.4.17: the rack shows under Add Device > User Library and loads the plugin. See `docs/vst3-on-push3.md`.
@@ -29,6 +29,10 @@ between minor versions).
 
 - Push Manager's page no longer jumps back to the file list when you open another view while the page is still loading.
 - `uninstall.sh --purge` keeps your own plugins that Push Manager replaced: it moves them to `/data/push-hack-replaced-plugins` first, and stops if that fails. It deletes `/data/push-hack/` as root, because some folders in it belong to root.
+
+### Security
+
+- Push Manager: a page from another web site, open in a browser on the same network, could change things on the Push: restart Live (`POST /api/vst3`), or upload, delete and rename files. Every route that changes something now answers 403 to such a page. A web page of a hack is on another port and gets 403 too; its own server must make the call. Hacks and `curl` work as before. See "Security model" in `hacks/push-manager/README.md`.
 
 ### Fixed
 

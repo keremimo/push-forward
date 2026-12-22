@@ -83,6 +83,15 @@ buttons that Live should keep (such as Play and Record) to `RunSurface`.
 If your hack stops while it owns the surface, push-manager shows Home and
 says so. See push-manager's README, "Push Hack Home", for the details.
 
+## A hack with a web page
+
+The page of your hack cannot change anything in push-manager directly. It is
+on another port, so push-manager answers 403 to its `POST`, `PUT` and
+`DELETE` requests. Let the page call your hack's own server, and let the
+server call push-manager (`core/pmclient`). Do not copy the browser's
+`Origin` or `Sec-Fetch-Site` header into that call. A link to push-manager's
+page works.
+
 ## Publish the hack
 
 Add a release workflow, cut a release, and add an entry to

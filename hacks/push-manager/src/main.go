@@ -614,7 +614,7 @@ func main() {
 	mux.HandleFunc("/api/input/usbhid", handleUsbHid)
 	mux.HandleFunc("/api/input/usbhid/status", handleUsbHidStatus)
 
-	handler := withCORS(withLogging(mux))
+	handler := webHandler(mux) // origin.go: no changes from other web sites
 
 	addr := fmt.Sprintf(":%d", config.Port)
 	log.Printf("Push Manager %s (Push Hack %s) starting on %s", config.Version, buildVersion, addr)

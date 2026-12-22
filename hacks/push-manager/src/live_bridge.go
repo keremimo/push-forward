@@ -244,7 +244,7 @@ func liveStop() error {
 	return err
 }
 
-// GET /api/live/play
+// POST /api/live/play
 func handleLivePlay(w http.ResponseWriter, r *http.Request) {
 	if err := livePlay(); err != nil {
 		jsonResponse(w, map[string]interface{}{"ok": false, "error": err.Error()})
@@ -253,7 +253,7 @@ func handleLivePlay(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
 
-// GET /api/live/stop
+// POST /api/live/stop
 func handleLiveStop(w http.ResponseWriter, r *http.Request) {
 	if err := liveStop(); err != nil {
 		jsonResponse(w, map[string]interface{}{"ok": false, "error": err.Error()})
