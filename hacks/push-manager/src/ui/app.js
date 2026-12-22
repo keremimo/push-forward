@@ -2272,10 +2272,10 @@ function stopPlugins() {
   for (const id of ['plug-ask', 'plug-pick']) if ($(id).open) $(id).close('');
 }
 
-// Gives the fresh answer, null = none.
-async function plugLoad() {
+// Gives the fresh answer, null = none. hidden: ask also when the tab is hidden.
+async function plugLoad(hidden = false) {
   clearTimeout(PLUG.timer);
-  if (!PLUG.shown || document.hidden) return null;
+  if (!PLUG.shown || document.hidden && !hidden) return null;
   const seq = ++PLUG.seq;
   let data = null;
   try {
@@ -2297,16 +2297,17 @@ async function plugLoad() {
   if (PLUG.settle && Date.now() > PLUG.settle) PLUG.settle = 0;
   plugRender();
   const d = PLUG.data;
-  if (PLUG.upload || PLUG.settle || d && (d.job.running || d.restarting)) PLUG.timer = setTimeout(plugLoad, 1000);
+  if (PLUG.upload || PLUG.settle || d && (d.job.running || d.restarting)) PLUG.timer = setTimeout(() => plugLoad(), 1000);
   return data;
 }
 
 // Fresh state before something big. null = not now, and the user knows why.
+// Add goes on in a hidden tab: the user gave the files, then looked away.
 async function plugFresh(then) {
-  const visit = PLUG.visit, d = await plugLoad();
-  if (visit !== PLUG.visit || document.hidden || PLUG.readonly) return null;
+  const add = then === PLUG_AGAIN, visit = PLUG.visit, d = await plugLoad(add);
+  if (visit !== PLUG.visit || document.hidden && !add || PLUG.readonly) return null;
   if (!d) plugFail(PLUG_LOST);
-  else if (d.restarting) plugFail('Live is restarting.' + (then === PLUG_AGAIN ? ' ' + then : ''), 'info');
+  else if (d.restarting) plugFail('Live is restarting.' + (add ? ' ' + then : ''), 'info');
   else if (d.job.running) plugFail('Another job is running. ' + then, 'info');
   else return d;
   return null;
@@ -2425,7 +2426,8 @@ function plugRenderRows(rows) {
 
 function plugStatus(r) {
   if (r.phase === 'removing') return 'Goes away at the next Live restart.' + (r.recipe ? '' : ' Add its file again to keep it.');
-  const some = r.missing.names.length > 0;
+  // taken away by the user: no nagging. A download that failed must be seen
+  const some = r.missing.names.some(n => !r.missing.removed.includes(n));
   const restart = 'Restart Live to use it.' + (some ? ' Some presets are missing.' : '');
   if (r.phase === 'staged') return restart;
   if (r.managed && !r.installed) return `Its files are gone. ${r.recipe ? 'Install it again' : 'Add its file again'} or remove it.`;
@@ -2453,7 +2455,7 @@ function plugRowHTML(r, open, id) {
   const home = /^https:\/\//i.test(r.homepage)
     ? `<a href="${esc(r.homepage)}" target="_blank" rel="noopener noreferrer" data-k="home">Website</a>` : '';
   const from = !r.installed && r.hosts.length ? `Comes from ${esc(plugAnd(r.hosts))}.` : '';
-  const names = r.missing.names;
+  const names = r.phase === 'removing' ? [] : r.missing.names; // there it is for Keep it only
   const missing = names.length ? `<div class="plug-missing"><p>Some presets are missing: ${esc(plugAnd(names))}.</p>
       <button class="plug-btn" data-act="missing" data-k="missing" aria-label="Get presets ${esc(plugAnd(names))}">Get presets</button></div>` : '';
   return `<div class="plug-top">
@@ -2545,7 +2547,12 @@ const PLUG_ACTS = {
     if (await plugAsk(`Let Push Manager take over ${r.name}? Its own version replaces yours at the next Live restart.`, 'Manage')
         && await plugDo('install', {id: r.id})) plugReveal('plug-job');
   },
-  keep(r) { return r.installed ? plugDo('install', {id: r.id}) : PLUG_ACTS.install(r); }, // files gone: a download, so ask
+  async keep(r) {
+    if (!r.installed) return PLUG_ACTS.install(r); // files gone: all of it comes again
+    const m = r.missing;
+    if (m.size > 0 && !await plugAsk(`Keep ${r.name}${m.names.length ? ' and get its missing presets' : ''}? This downloads ${plugMB(m.size)} from ${plugAnd(m.hosts)}.`, 'Keep it')) return;
+    if (await plugDo('install', {id: r.id}) && m.size > 0) plugReveal('plug-job');
+  },
   async missing(r) {
     if (await plugAsk(`Get the missing presets? This downloads ${plugMB(r.missing.size)} from ${plugAnd(r.missing.hosts)}.`, 'Get presets')
         && await plugDo('install', {id: r.id})) plugReveal('plug-job');

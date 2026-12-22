@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"fmt"
+	"log"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -17,10 +18,16 @@ type Result struct{ Plugins, Packs, Notes []string }
 
 // hasRecipePack: also when the user had the name and ours got " (2)".
 func (st State) hasRecipePack(plugin, name string) bool {
-	plugin, name = cleanName(plugin), cleanName(name)
+	plugin = cleanName(plugin)
 	return slices.ContainsFunc(st.Packs, func(p Pack) bool {
-		return p.Plugin == plugin && p.Source == "recipe" && !p.Removing && (p.Name == name || strings.HasPrefix(p.Name, name+" ("))
+		return p.Plugin == plugin && p.Source == "recipe" && !p.Removing && isPackOf(p.Name, name)
 	})
+}
+
+// isPackOf: folder name pack came from the recipe's name.
+func isPackOf(pack, name string) bool {
+	name = cleanName(name)
+	return pack == name || strings.HasPrefix(pack, name+" (")
 }
 
 // Install brings the plugin of a recipe and its presets. What is there and
@@ -108,6 +115,18 @@ func (j *job) install(r Recipe) error {
 		if _, err := j.presets(p.Name, "recipe", src, p.From, find); err != nil {
 			return err
 		}
+	}
+	// user asked for them: what is still missing now failed
+	err = s.change(func(st *State) error {
+		i := slices.IndexFunc(st.Plugins, func(p Plugin) bool { return p.ID == r.ID })
+		if i < 0 || len(st.Plugins[i].RemovedPacks) == 0 {
+			return errSame
+		}
+		st.Plugins[i].RemovedPacks = nil
+		return nil
+	})
+	if err != nil {
+		log.Printf("plugins: %v", err) // no reason to take the plugin back
 	}
 	return nil
 }
@@ -209,7 +228,7 @@ func (j *job) addPack(p Pack, c *Converted) error {
 		return err
 	}
 	if before.pack(p.Plugin, p.Name) < 0 {
-		j.undos = append(j.undos, func() error { _, err := j.s.RemovePack(p.Plugin, p.Name); return err })
+		j.undos = append(j.undos, func() error { _, err := j.s.takePack(p.Plugin, p.Name, false); return err })
 	}
 	j.res.Packs = append(j.res.Packs, p.Name)
 	if p.Source == "user" && c.Files > 0 {

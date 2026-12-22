@@ -60,7 +60,7 @@ func TestRows(t *testing.T) {
 		{ID: "user-none", Name: "None", Phase: "removing", Bundles: map[string]string{sh.vst3("None.vst3"): ""}},
 	}
 	v.Phase, v.Managed = "staged", true
-	v.Missing = Missing{[]string{"Factory", "muted.io"}, 120, []string{"a.example", "b.example"}}
+	v.Missing = Missing{[]string{"Factory", "muted.io"}, 120, []string{"a.example", "b.example"}, []string{}}
 	z.ID, z.Phase, z.Managed = "user-zeta", "ready", true
 	n.Phase, n.Managed = "removing", true // a bundle of the recipe, not there any more
 	v.Installed = true
@@ -98,18 +98,25 @@ func TestRowsMissing(t *testing.T) {
 	}{
 		{"none", State{Plugins: mine, Packs: []Pack{pack(inside), pack(extra)}}, none},
 		{"none, one with a number", State{Plugins: mine, Packs: []Pack{pack(inside), pack(extra + " (2)")}}, none},
-		{"own address", State{Plugins: mine, Packs: []Pack{pack(inside)}}, Missing{[]string{extra}, 20, own}},
-		{"in the package", State{Plugins: mine, Packs: []Pack{pack(extra)}}, Missing{[]string{inside}, 100, pkg}},
-		{"both", State{Plugins: mine}, Missing{[]string{inside, extra}, 120, both}},
+		{"own address", State{Plugins: mine, Packs: []Pack{pack(inside)}}, Missing{[]string{extra}, 20, own, []string{}}},
+		{"in the package", State{Plugins: mine, Packs: []Pack{pack(extra)}}, Missing{[]string{inside}, 100, pkg, []string{}}},
+		{"both", State{Plugins: mine}, Missing{[]string{inside, extra}, 120, both, []string{}}},
 		{"the user's own set has the name", State{Plugins: mine, Packs: []Pack{pack(inside), {Plugin: r.Name, Name: extra, Source: "user"}}},
-			Missing{[]string{extra}, 20, own}},
-		{"just installed", State{Plugins: change(func(p *Plugin) { p.Phase = "restart" }), Packs: []Pack{pack(inside)}}, Missing{[]string{extra}, 20, own}},
+			Missing{[]string{extra}, 20, own, []string{}}},
+		{"just installed", State{Plugins: change(func(p *Plugin) { p.Phase = "restart" }), Packs: []Pack{pack(inside)}}, Missing{[]string{extra}, 20, own, []string{}}},
 		// Install brings the plugin again too
-		{"other version", State{Plugins: change(func(p *Plugin) { p.Version = "0" }), Packs: []Pack{pack(inside)}}, Missing{[]string{extra}, 120, both}},
-		{"put in by Add", State{Plugins: change(func(p *Plugin) { p.ID = "user-vital" }), Packs: []Pack{pack(inside)}}, Missing{[]string{extra}, 120, both}},
+		{"other version", State{Plugins: change(func(p *Plugin) { p.Version = "0" }), Packs: []Pack{pack(inside)}}, Missing{[]string{extra}, 120, both, []string{}}},
+		{"put in by Add", State{Plugins: change(func(p *Plugin) { p.ID = "user-vital" }), Packs: []Pack{pack(inside)}}, Missing{[]string{extra}, 120, both, []string{}}},
 		{"one bundle gone", State{Plugins: change(func(p *Plugin) { p.Bundles = map[string]string{sh.vst3("Vital.vst3"): ""} }), Packs: []Pack{pack(inside)}},
-			Missing{[]string{extra}, 120, both}},
-		{"leaving", State{Plugins: change(func(p *Plugin) { p.Phase = "removing" })}, none},
+			Missing{[]string{extra}, 120, both, []string{}}},
+		// Keep it is an Install
+		{"leaving", State{Plugins: change(func(p *Plugin) { p.Phase = "removing" }), Packs: []Pack{pack(inside)}}, Missing{[]string{extra}, 20, own, []string{}}},
+		{"leaving, all there", State{Plugins: change(func(p *Plugin) { p.Phase = "removing" }), Packs: []Pack{pack(inside), pack(extra)}}, none},
+		{"no presets missing, other version", State{Plugins: change(func(p *Plugin) { p.Phase, p.Version = "removing", "0" }), Packs: []Pack{pack(inside), pack(extra)}},
+			Missing{[]string{}, 100, pkg, []string{}}},
+		{"one removed by the user", State{Plugins: change(func(p *Plugin) { p.RemovedPacks = []string{extra + " (2)", "Old"} })},
+			Missing{[]string{inside, extra}, 120, both, []string{extra}}},
+		{"removed, and back", State{Plugins: change(func(p *Plugin) { p.RemovedPacks = []string{extra} }), Packs: []Pack{pack(inside), pack(extra)}}, none},
 		{"not ours", State{}, none},
 		{"files gone", State{Plugins: change(func(p *Plugin) { p.Bundles = map[string]string{"/no/Vital.vst3": ""} })}, none},
 	} {
@@ -166,4 +173,66 @@ func TestMissingAfterInstall(t *testing.T) {
 	_, err := sh.RemovePack("Vital", "Factory")
 	sh.ok(err)
 	again("Factory", r.Package.Size, "Downloading Vital")
+}
+
+// The page nags about a set that failed, not about one the user removed.
+func TestRemovedSetIsRemembered(t *testing.T) {
+	sh := newShop(t)
+	r := sh.recipe()
+	const set = "muted.io"
+	bad := r
+	bad.Presets = slices.Clone(r.Presets)
+	bad.Presets[1].SHA256 = "no"
+	ctx := context.Background()
+	want := func(when string, names, removed []string) {
+		t.Helper()
+		st, err := sh.Load()
+		sh.ok(err)
+		m := sh.Rows(st, []Recipe{r})[0].Missing
+		if !slices.Equal(m.Names, names) || !slices.Equal(m.Removed, removed) {
+			t.Errorf("%s: %+v", when, m)
+		}
+	}
+	remove := func() {
+		t.Helper()
+		_, err := sh.RemovePack("Vital", set)
+		sh.ok(err)
+	}
+	sh.install(bad)
+	want("download failed", []string{set}, nil)
+	sh.install(r)
+	want("all there", nil, nil)
+	remove()
+	want("removed", []string{set}, []string{set})
+
+	// stopped after the set was added: taken back, that is no removal and no failure
+	stop, cancel := context.WithCancel(ctx)
+	defer cancel()
+	more := r
+	more.Presets = append(slices.Clone(r.Presets), PresetSource{Name: "More", URL: r.Presets[1].URL, SHA256: r.Presets[1].SHA256, Size: r.Presets[1].Size, From: "**"})
+	if _, err := sh.Install(stop, more, func(step string, _, _ int64) {
+		if strings.HasSuffix(step, "More") {
+			cancel()
+		}
+	}); err == nil {
+		t.Fatal("not stopped")
+	}
+	want("stopped", []string{set}, []string{set})
+
+	sh.install(bad)
+	want("asked for again, failed", []string{set}, nil)
+	sh.install(r)
+	remove()
+	sh.install(r)
+	want("back", nil, nil)
+	st, err := sh.Load()
+	sh.ok(err)
+	if len(st.Plugins[0].RemovedPacks) != 0 {
+		t.Errorf("still remembered: %q", st.Plugins[0].RemovedPacks)
+	}
+
+	// the page asks before Keep it, so the list is there
+	remove()
+	sh.ok(sh.MarkRemove("vital"))
+	want("leaving", []string{set}, []string{set})
 }

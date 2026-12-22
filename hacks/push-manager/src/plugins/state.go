@@ -57,6 +57,8 @@ type Plugin struct {
 	Bundles map[string]string `json:"bundles"`
 	Drop    []string          `json:"drop,omitempty"` // of Bundles: not in the new version, go at the restart
 	Classes map[string]string `json:"classes"`        // class ID -> bundle, last path element
+	// names of recipe packs the user took away. Next Install that ends well clears it.
+	RemovedPacks []string `json:"removed_packs,omitempty"`
 }
 
 // Pending: PresetRoot/<Plugin>/<Folder> is ours and not finished. Saved

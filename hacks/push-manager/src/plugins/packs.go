@@ -316,14 +316,32 @@ func (s *Store) finish(st State) (State, error) {
 // RemovePack deletes the pack's files that did not change, then empty
 // folders. kept: changed files, they stay and are no longer ours.
 func (s *Store) RemovePack(plugin, name string) (kept int, err error) {
+	return s.takePack(plugin, name, true)
+}
+
+// takePack: byUser remembers a recipe's pack, so that the page does not nag.
+func (s *Store) takePack(plugin, name string, byUser bool) (kept int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, err := s.loadFinished()
 	if err != nil {
 		return 0, err
 	}
+	if i := st.pack(plugin, name); byUser && i >= 0 && st.Packs[i].Source == "recipe" {
+		st = st.remember(plugin, name) // saved with the removal
+	}
 	_, kept, err = s.removePack(st, plugin, name)
 	return kept, err
+}
+
+func (st State) remember(plugin, name string) State {
+	st.Plugins = slices.Clone(st.Plugins)
+	for i := range st.Plugins {
+		if p := &st.Plugins[i]; cleanName(p.Name) == plugin && !slices.Contains(p.RemovedPacks, name) {
+			p.RemovedPacks = append(slices.Clone(p.RemovedPacks), name)
+		}
+	}
+	return st
 }
 
 // removePack: caller holds mu. Gives the state after it. Can run again after a stop.

@@ -342,14 +342,14 @@ func TestMissingPresetsShown(t *testing.T) {
 		handlePlugins(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 		return strings.Join(strings.Fields(rec.Body.String()), "")
 	}
-	const none = `"missing":{"names":[],"size":0,"hosts":[]}`
+	const none = `"missing":{"names":[],"size":0,"hosts":[],"removed":[]}`
 	if got := raw(); !strings.Contains(got, none) {
 		t.Errorf("none missing: %s", got)
 	}
 	r := pluginsRecipes()[0]
 	r.Presets = []plugins.PresetSource{{Name: "Inside", From: "x/**"}}
 	pluginsRecipes = func() []plugins.Recipe { return []plugins.Recipe{r} } // usePlugins puts the old one back
-	if got := raw(); !strings.Contains(got, `"missing":{"names":["Inside"],"size":3,"hosts":["127.0.0.1"]}`) {
+	if got := raw(); !strings.Contains(got, `"missing":{"names":["Inside"],"size":3,"hosts":["127.0.0.1"],"removed":[]}`) {
 		t.Errorf("one missing: %s", got)
 	}
 	st := &pluginsState

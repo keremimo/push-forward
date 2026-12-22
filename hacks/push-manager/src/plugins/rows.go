@@ -28,16 +28,18 @@ type Row struct {
 	Missing   Missing   `json:"missing"`
 }
 
-// Missing: presets of the recipe that are not here. Only for a plugin that
-// is ours, in place and not leaving. Lists are never nil.
+// Missing: presets of the recipe that are not here, and what Install would
+// download now. Only for a plugin that is ours and in place. No names but a
+// size: only the plugin itself. Lists are never nil.
 type Missing struct {
-	Names []string `json:"names"`
-	Size  int64    `json:"size"`  // what Install downloads to get them
-	Hosts []string `json:"hosts"` // where from
+	Names   []string `json:"names"`
+	Size    int64    `json:"size"`
+	Hosts   []string `json:"hosts"`   // where from
+	Removed []string `json:"removed"` // of Names: the user took these away
 }
 
 // NoneMissing: also for the page while a job runs.
-func NoneMissing() Missing { return Missing{Names: []string{}, Hosts: []string{}} }
+func NoneMissing() Missing { return Missing{Names: []string{}, Hosts: []string{}, Removed: []string{}} }
 
 // RowPack: Plugin and Name are what RemovePack takes.
 type RowPack struct {
@@ -115,7 +117,7 @@ func (s *Store) Rows(st State, rs []Recipe) []Row {
 		if i >= 0 {
 			manage(&row, st.Plugins[i])
 			names = append(names, cleanName(st.Plugins[i].Name))
-			if row.Installed && row.Phase != phaseRemoving {
+			if row.Installed {
 				row.Missing = s.missing(st, st.Plugins[i], r)
 			}
 		}
@@ -159,15 +161,15 @@ func (s *Store) missing(st State, p Plugin, r Recipe) Missing {
 			continue
 		}
 		m.Names = append(m.Names, src.Name)
+		if slices.ContainsFunc(p.RemovedPacks, func(pack string) bool { return isPackOf(pack, src.Name) }) {
+			m.Removed = append(m.Removed, src.Name)
+		}
 		if src.URL == "" {
 			pkg = true
 			continue
 		}
 		m.Size += src.Size
 		from.Presets = append(from.Presets, src)
-	}
-	if len(m.Names) == 0 {
-		return m
 	}
 	if pkg {
 		m.Size += r.Package.Size
