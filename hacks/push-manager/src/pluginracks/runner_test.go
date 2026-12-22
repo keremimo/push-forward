@@ -29,3 +29,41 @@ func TestHelperEnvMinimal(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+func TestRunCommandKeepsStdoutOnFailure(t *testing.T) {
+	out, err := runCommand(10*time.Second, []string{"/bin/sh", "-c", "echo said; echo why >&2; exit 1"}, nil, nil)
+	if string(out) != "said\n" || err == nil || err.Error() != "exit status 1: why" {
+		t.Fatalf("%q %v", out, err)
+	}
+}
+
+// A plugin may print without end. Drained, not kept.
+func TestRunCommandDrainsStderr(t *testing.T) {
+	out, err := runCommand(20*time.Second, []string{"/bin/sh", "-c", "head -c 5000000 /dev/zero | tr '\\0' e >&2; echo ok; exit 3"}, nil, nil)
+	if string(out) != "ok\n" || err == nil || len(err.Error()) > 400 {
+		t.Fatalf("%q %d", out, len(err.Error()))
+	}
+	var h head
+	for range 100 {
+		if n, err := h.Write(make([]byte, 1000)); n != 1000 || err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	if len(h.b) > headMax {
+		t.Fatalf("kept %d", len(h.b))
+	}
+}
+
+func TestRunAsNice(t *testing.T) {
+	u, err := user.Current()
+	if err != nil {
+		t.Skip(err)
+	}
+	out, err := runAs(u.Username, 10*time.Second, []string{"/bin/sh", "-c", "echo $(ps -o nice= -p $$) $USER; exit 1"})
+	if err == nil || string(out) != "19 "+u.Username+"\n" {
+		t.Fatalf("%q %v", out, err)
+	}
+	if _, err := runAs("no-such-user", time.Second, []string{"true"}); err == nil {
+		t.Fatal("want error")
+	}
+}

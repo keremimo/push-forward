@@ -65,6 +65,20 @@ func (r ExecRunner) run(args ...string) ([]byte, error) {
 	if name == "" {
 		name = "ableton"
 	}
+	out, err := runAs(name, r.timeout(), append([]string{"python3", script}, args...))
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// RunAs runs argv as user ableton, nice 19, own process group. Stdout comes
+// back also when argv fails: helper may say why there. Not on timeout.
+func RunAs(timeout time.Duration, argv []string) ([]byte, error) {
+	return runAs("ableton", timeout, argv)
+}
+
+func runAs(name string, timeout time.Duration, argv []string) ([]byte, error) {
 	u, err := user.Lookup(name)
 	if err != nil {
 		return nil, err
@@ -81,8 +95,7 @@ func (r ExecRunner) run(args ...string) ([]byte, error) {
 	if int(uid) != os.Geteuid() {
 		cred = &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
 	}
-	argv := append([]string{"nice", "-n", "19", "python3", script}, args...)
-	return runCommand(r.timeout(), argv, cred, helperEnv(u))
+	return runCommand(timeout, append([]string{"nice", "-n", "19"}, argv...), cred, helperEnv(u))
 }
 
 // helperEnv: minimal env for the helper, so root's env does not leak to it.
@@ -95,6 +108,16 @@ func helperEnv(u *user.User) []string {
 	}
 }
 
+const headMax = 4096
+
+// head keeps the start, takes all. Plugins may print without end.
+type head struct{ b []byte }
+
+func (h *head) Write(p []byte) (int, error) {
+	h.b = append(h.b, p[:min(len(p), headMax-len(h.b))]...)
+	return len(p), nil
+}
+
 // runCommand runs argv in its own process group. On timeout the whole group
 // dies, and WaitDelay stops a child that kept the pipes from holding us.
 func runCommand(timeout time.Duration, argv []string, cred *syscall.Credential, env []string) ([]byte, error) {
@@ -105,17 +128,18 @@ func runCommand(timeout time.Duration, argv []string, cred *syscall.Credential, 
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.Env = env
 	cmd.WaitDelay = 2 * time.Second
-	var out, errb bytes.Buffer
+	var out bytes.Buffer
+	var errb head
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("timeout after %s", timeout)
 		}
-		msg := strings.TrimSpace(errb.String())
+		msg := strings.TrimSpace(string(errb.b))
 		if len(msg) > 300 {
 			msg = msg[:300]
 		}
-		return nil, fmt.Errorf("%v: %s", err, msg)
+		return out.Bytes(), fmt.Errorf("%v: %s", err, msg)
 	}
 	return out.Bytes(), nil
 }

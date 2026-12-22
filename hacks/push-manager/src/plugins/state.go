@@ -1,0 +1,88 @@
+// Package plugins installs VST3 plugins with their presets, and removes them.
+package plugins
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync"
+)
+
+const stateVersion = 1
+
+// Store: where things are. Use one per process: mu guards the state file.
+type Store struct {
+	Dir        string // ours: state.json, tmp/
+	VST3Dir    string
+	Library    string // User Library, all of it
+	PresetRoot string // in Library
+	Helper     Helper
+	// Chown gives a path to ableton:users. Must not follow links (os.Lchown).
+	Chown func(string) error
+
+	mu sync.Mutex
+}
+
+// Pack: presets we placed in PresetRoot/<Plugin>/<Name>.
+type Pack struct {
+	Plugin  string            `json:"plugin"`
+	ClassID string            `json:"class_id"`
+	Name    string            `json:"name"`
+	Source  string            `json:"source"` // "recipe" | "user"
+	Files   map[string]string `json:"files"`  // full path -> SHA-256
+	Same    int               `json:"same"`
+	Bad     int               `json:"bad"`
+}
+
+// Plugin: one we installed.
+type Plugin struct {
+	ID      string            `json:"id"`
+	Name    string            `json:"name"`
+	Version string            `json:"version"`
+	Phase   string            `json:"phase"`   // "restart" | "ready" | "removing" | "staged"
+	Bundles map[string]string `json:"bundles"` // path -> hashTree
+}
+
+type State struct {
+	Plugins []Plugin `json:"plugins"`
+	Packs   []Pack   `json:"packs"`
+}
+
+type stateFile struct {
+	Version int `json:"version"`
+	State
+}
+
+func (s *Store) stateFile() string { return filepath.Join(s.Dir, "state.json") }
+
+// Load: no file = empty. A bad file is an error, never empty: we would
+// forget what is ours.
+func (s *Store) Load() (State, error) {
+	data, err := os.ReadFile(s.stateFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return State{}, nil
+	}
+	if err != nil {
+		return State{}, err
+	}
+	var f stateFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		return State{}, fmt.Errorf("%s: %v", s.stateFile(), err)
+	}
+	if f.Version != stateVersion {
+		return State{}, fmt.Errorf("%s: unknown version %d", s.stateFile(), f.Version)
+	}
+	return f.State, nil
+}
+
+// save: caller holds mu.
+func (s *Store) save(st State) error {
+	data, err := json.MarshalIndent(stateFile{stateVersion, st}, "", " ")
+	if err != nil {
+		return err
+	}
+	return writeSynced(s.stateFile(), data)
+}
