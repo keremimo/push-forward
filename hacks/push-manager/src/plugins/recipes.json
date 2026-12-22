@@ -1,0 +1,43 @@
+[
+  {
+    "id": "vital",
+    "name": "Vital",
+    "kind": "synth",
+    "homepage": "https://vital.audio",
+    "package": {
+      "url": "https://builds.vital.audio/VitalAudio/vital/1_5_5/VitalInstaller.zip",
+      "version": "1.5.5",
+      "sha256": "68f3c7e845f3d7a5b44a83adeb6e34ef221503df00e7964f7d5a1f132a252d13",
+      "size": 33179742,
+      "bundles": ["VitalInstaller/lib/vst3/Vital.vst3"],
+      "class_ids": ["56535456697461766974616C00000000"]
+    },
+    "presets": [
+      {
+        "name": "muted.io",
+        "from": "**/*.vitalbank",
+        "url": "https://muted.io/downloads/free-vital-presets-from-mutedio.zip",
+        "sha256": "4898d98d4b1878d7cad73b0f7745af8c19422afd777d8ade81035051f361b275",
+        "size": 14092875
+      }
+    ]
+  },
+  {
+    "id": "surge-xt",
+    "name": "Surge XT",
+    "kind": "synth",
+    "homepage": "https://surge-synthesizer.github.io",
+    "package": {
+      "url": "https://github.com/surge-synthesizer/releases-xt/releases/download/1.3.4/surge-xt-linux-x64-1.3.4.deb",
+      "version": "1.3.4",
+      "sha256": "a6e55064487f624147d515b9ae5fc79a568b69746675b2083abde628ca7bb151",
+      "size": 223339140,
+      "bundles": ["usr/lib/vst3/Surge XT.vst3", "usr/lib/vst3/Surge XT Effects.vst3"],
+      "class_ids": ["ABCDEF019182FAEB566D624153675854"]
+    },
+    "presets": [
+      {"name": "Factory", "from": "usr/share/surge-xt/patches_factory/**"},
+      {"name": "Third party", "from": "usr/share/surge-xt/patches_3rdparty/**"}
+    ]
+  }
+]

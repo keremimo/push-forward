@@ -199,7 +199,8 @@ func bundleRoot(p string) string {
 	}
 }
 
-func hasLiveDevice(bundle string) bool {
+// HasLiveDevice: bundle is a hack's own device, not a user's plugin.
+func HasLiveDevice(bundle string) bool {
 	bundle = bundleRoot(bundle)
 	for _, p := range []string{"livedevice.json", "Resources/livedevice.json", "Contents/Resources/livedevice.json"} {
 		if _, err := os.Stat(filepath.Join(bundle, p)); err == nil {
@@ -225,8 +226,8 @@ func kindFromCache(c map[string]cacheEntry, bundle, uid string) string {
 	return ""
 }
 
-// bundleMTime: newer of the bundle folder and its module binary. 0 = unknown.
-func bundleMTime(bundle string) int64 {
+// BundleMTime: newer of the bundle folder and its module binary. 0 = unknown.
+func BundleMTime(bundle string) int64 {
 	bundle = bundleRoot(bundle)
 	var m int64
 	if st, err := os.Stat(bundle); err == nil {
@@ -280,12 +281,12 @@ func Sync(cfg Config) Result {
 	infos := map[string]got{} // one Info run per bundle per Sync
 	for _, p := range plugins {
 		bp := bundleRoot(p.Path)
-		if hasLiveDevice(bp) {
+		if HasLiveDevice(bp) {
 			continue
 		}
 		g, seen := infos[bp]
 		if !seen {
-			mtime := bundleMTime(bp)
+			mtime := BundleMTime(bp)
 			if e, ok := cache[bp]; ok && e.MTime == mtime && mtime != 0 {
 				g = got{e.Info, true}
 				newCache[bp] = e

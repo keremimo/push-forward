@@ -421,8 +421,39 @@ func (s *Store) CleanUp() error {
 	if _, err := s.Load(); err != nil {
 		return err
 	}
-	_, err := s.loadFinished()
+	st, err := s.loadFinished()
+	if err == nil {
+		err = s.forgetLost(st)
+	}
 	return errors.Join(err, s.clearTmp())
+}
+
+// forgetLost: a plugin is saved before it is put in place. A stop between
+// the two: not there, so not ours. Packs stay.
+func (s *Store) forgetLost(st State) error {
+	lost := false
+	var left []Plugin
+	for _, p := range st.Plugins {
+		if p.Phase == phaseRestart {
+			there := map[string]string{}
+			for path, hash := range p.Bundles {
+				if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+					lost = true
+					continue
+				}
+				there[path] = hash
+			}
+			if p.Bundles = there; len(there) == 0 {
+				continue
+			}
+		}
+		left = append(left, p)
+	}
+	if !lost {
+		return nil
+	}
+	st.Plugins = left
+	return s.save(st)
 }
 
 func (s *Store) clearTmp() error {

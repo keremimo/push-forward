@@ -155,10 +155,77 @@ func copyFile(to, from *os.Root, name string) (string, error) {
 	}
 	h := sha256.New()
 	_, err = io.Copy(io.MultiWriter(out, h), in)
-	if err = errors.Join(err, out.Chmod(0o644), out.Close()); err != nil {
+	mode := os.FileMode(0o644)
+	if fi, e := in.Stat(); e == nil && fi.Mode()&0o100 != 0 {
+		mode = 0o755
+	}
+	if err = errors.Join(err, out.Chmod(mode), out.Close()); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// copyTree copies from to a new folder name in to. Plain files and folders only.
+func copyTree(to *os.Root, name string, from *os.Root) error {
+	if err := to.Mkdir(name, 0o755); err != nil {
+		return err
+	}
+	dir, err := enter(to, name)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := dir.Chmod(".", 0o755); err != nil { // umask
+		return err
+	}
+	list, err := entries(from)
+	if err != nil {
+		return err
+	}
+	for _, e := range list {
+		if !e.IsDir() {
+			if _, err := copyFile(dir, from, e.Name()); err != nil {
+				return err
+			}
+			continue
+		}
+		sub, err := enter(from, e.Name())
+		if err != nil {
+			return err
+		}
+		err = copyTree(dir, e.Name(), sub)
+		sub.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// chownTree hands over r. Folder after what is in it: see place.
+func (s *Store) chownTree(r *os.Root) error {
+	list, err := entries(r)
+	if err != nil {
+		return err
+	}
+	for _, e := range list {
+		if !e.IsDir() {
+			if err := s.Chown(r, e.Name()); err != nil {
+				return err
+			}
+			continue
+		}
+		sub, err := enter(r, e.Name())
+		if err != nil {
+			return err
+		}
+		err = s.chownTree(sub)
+		sub.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return s.Chown(r, ".")
 }
 
 func syncDir(r *os.Root) error {

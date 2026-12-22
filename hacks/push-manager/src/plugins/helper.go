@@ -102,20 +102,25 @@ type Converted struct {
 // ID. Skips what the User Library has. A file that cannot be read has no
 // class: it counts for the only class, else under key "" (never a class).
 func (s *Store) Convert(src, glob, out string) (map[string]*Converted, error) {
+	res, _, err := s.convert(src, glob, out)
+	return res, err
+}
+
+func (s *Store) convert(src, glob, out string) (map[string]*Converted, []badFile, error) {
 	// a half pack in the User Library must not count as presets the user has
 	s.mu.Lock()
 	_, err := s.loadFinished()
 	s.mu.Unlock()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var have struct{ Digests map[string]string }
 	if err := s.ask(&have, "digests", s.Library); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	known, err := writeKnown(filepath.Dir(out), have.Digests)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer os.Remove(known)
 	args := []string{"convert", src, out}
@@ -131,7 +136,7 @@ func (s *Store) Convert(src, glob, out string) (map[string]*Converted, error) {
 		Bad     []badFile
 	}
 	if err := s.ask(&got, append(args, "--known="+known)...); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	res := map[string]*Converted{}
 	of := func(id string) *Converted {
@@ -143,7 +148,7 @@ func (s *Store) Convert(src, glob, out string) (map[string]*Converted, error) {
 	for _, m := range got.Made {
 		dir := filepath.Join(out, m.ClassID)
 		if !hexClassID.MatchString(m.ClassID) || filepath.Dir(m.File) != dir {
-			return nil, fmt.Errorf("bad helper output: file %q, class %q", m.File, m.ClassID)
+			return nil, nil, fmt.Errorf("bad helper output: file %q, class %q", m.File, m.ClassID)
 		}
 		c := of(m.ClassID)
 		c.Dir = dir
@@ -151,7 +156,7 @@ func (s *Store) Convert(src, glob, out string) (map[string]*Converted, error) {
 	}
 	for id, n := range got.SameIDs {
 		if !hexClassID.MatchString(id) {
-			return nil, fmt.Errorf("bad helper output: class %q", id)
+			return nil, nil, fmt.Errorf("bad helper output: class %q", id)
 		}
 		of(id).Same = n
 	}
@@ -163,7 +168,7 @@ func (s *Store) Convert(src, glob, out string) (map[string]*Converted, error) {
 		}
 		of(only).Bad = n
 	}
-	return res, nil
+	return res, got.Bad, nil
 }
 
 // writeKnown: digests, one per line, in a new file user ableton can read.

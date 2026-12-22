@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -22,8 +23,12 @@ type Store struct {
 	Helper     Helper
 	// Chown gives name in r to ableton:users. See ChownTo.
 	Chown func(r *os.Root, name string) error
+	Check Checker                          // nil: pluginracks.ExecRunner
+	HTTP  *http.Client                     // nil: ours
+	Free  func(dir string) (uint64, error) // free bytes; nil: ask the system
 
-	mu sync.Mutex
+	mu    sync.Mutex
+	infos sync.Map // bundle path -> infoAt, see onDisk
 }
 
 // Pack: presets we placed in PresetRoot/<Plugin>/<Name>.
@@ -39,11 +44,14 @@ type Pack struct {
 
 // Plugin: one we installed.
 type Plugin struct {
-	ID      string            `json:"id"`
-	Name    string            `json:"name"`
-	Version string            `json:"version"`
-	Phase   string            `json:"phase"`   // "restart" | "ready" | "removing" | "staged"
-	Bundles map[string]string `json:"bundles"` // path -> hashTree
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Phase   string `json:"phase"` // "restart" | "ready" | "removing" | "staged"
+	// path -> hashTree. Staged: new ones in Dir/staged, plus the ones of
+	// ours in VST3Dir that they replace.
+	Bundles map[string]string `json:"bundles"`
+	Classes map[string]string `json:"classes"` // class ID -> bundle, last path element
 }
 
 // Pending: PresetRoot/<Plugin>/<Folder> is ours and not finished. Saved
