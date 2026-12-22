@@ -48,8 +48,9 @@ func enter(r *os.Root, name string) (*os.Root, error) {
 }
 
 // openDir opens base/rel, folder by folder. base is trusted. With made,
-// missing folders are created, and made gets each, with its open parent.
-func openDir(base, rel string, made func(*os.Root, string) error) (*os.Root, error) {
+// missing folders are created, and made gets each, open. Not by name: user
+// ableton can swap a name in own folders.
+func openDir(base, rel string, made func(*os.Root) error) (*os.Root, error) {
 	r, err := os.OpenRoot(base)
 	if err != nil || rel == "." {
 		return r, err
@@ -66,7 +67,7 @@ func openDir(base, rel string, made func(*os.Root, string) error) (*os.Root, err
 		}
 		next, err := enter(r, part)
 		if err == nil && isNew {
-			if err = errors.Join(next.Chmod(".", 0o755), made(r, part)); err != nil { // umask
+			if err = errors.Join(next.Chmod(".", 0o755), made(next)); err != nil { // umask
 				next.Close()
 			}
 		}
@@ -88,7 +89,7 @@ func (s *Store) openJob(dir string) (*os.Root, error) {
 }
 
 // openPresets opens PresetRoot/rel. Base is the User Library.
-func (s *Store) openPresets(rel string, made func(*os.Root, string) error) (*os.Root, error) {
+func (s *Store) openPresets(rel string, made func(*os.Root) error) (*os.Root, error) {
 	top, err := under(s.Library, s.PresetRoot)
 	if err != nil {
 		return nil, err

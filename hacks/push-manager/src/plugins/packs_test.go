@@ -151,7 +151,7 @@ func TestAddPack(t *testing.T) {
 			t.Errorf("%s: mode %v", path, fi.Mode())
 		}
 	}
-	for i, want := range []string{"Plugin Presets", "Vital", "Factory.push-hack-new", "Bass - Örnek.vstpreset", "Pad - Two.vstpreset"} {
+	for i, want := range []string{"Plugin Presets", "Vital", "Bass - Örnek.vstpreset", "Pad - Two.vstpreset", "Factory.push-hack-new"} {
 		if len(e.chowned) != 5 || filepath.Base(e.chowned[i]) != want {
 			t.Fatalf("chowned %q", e.chowned)
 		}
@@ -450,6 +450,57 @@ func TestCrashBeforeRename(t *testing.T) {
 	}
 }
 
+func TestFailedRename(t *testing.T) {
+	e := newEnv(t)
+	temp := e.preset("Vital", "P"+tempSuffix)
+	e.Chown = func(*os.Root, string) error {
+		if _, err := os.Stat(filepath.Join(temp, "A.vstpreset")); err == nil {
+			return os.RemoveAll(temp) // nothing to rename
+		}
+		return nil
+	}
+	_, err := e.AddPack(Pack{Plugin: "Vital", Name: "P"}, e.job("A"))
+	wantErr(t, err, "no such file")
+	e.wantTree()
+	if st := e.state(); st.Pending != nil || len(st.Packs) != 0 {
+		t.Fatalf("%+v", st)
+	}
+}
+
+// Power cut after the rename, before the note is cleared.
+func TestCrashAfterRename(t *testing.T) {
+	e := newEnv(t)
+	p := e.add("Vital", "P", "A")
+	st := e.state()
+	st.Pending = &Pending{Plugin: "Vital", Name: "P", Folder: "P" + tempSuffix}
+	e.ok(e.save(st))
+	e.ok(e.CleanUp())
+	e.wantTree("Vital", "Vital/P", "Vital/P/A.vstpreset")
+	if st := e.state(); st.Pending != nil || !reflect.DeepEqual(st.Packs, []Pack{p}) {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestNameTakenDuringCopy(t *testing.T) {
+	e := newEnv(t)
+	e.Chown = func(r *os.Root, name string) error {
+		if name == "A.vstpreset" {
+			e.put(e.preset("Vital", "P", "own.vstpreset"), "x")
+		}
+		return nil
+	}
+	p, err := e.AddPack(Pack{Plugin: "Vital", Name: "P"}, e.job("A"))
+	e.ok(err)
+	e.wantTree("Vital", "Vital/P", "Vital/P/own.vstpreset", "Vital/P (2)", "Vital/P (2)/A.vstpreset")
+	if st := e.state(); p.Name != "P (2)" || st.Pending != nil || !reflect.DeepEqual(st.Packs, []Pack{p}) {
+		t.Fatalf("%+v %+v", p, st)
+	}
+	if kept, err := e.RemovePack("Vital", "P (2)"); kept != 0 || err != nil {
+		t.Fatal(kept, err)
+	}
+	e.wantTree("Vital", "Vital/P", "Vital/P/own.vstpreset")
+}
+
 func TestBadPending(t *testing.T) {
 	for _, p := range []Pending{{"..", "P", "Samples.push-hack-new"}, {"Vital", "P", "../../Samples.push-hack-new"}, {"Vital", "P", "Mine"}, {}} {
 		e := newEnv(t)
@@ -501,7 +552,7 @@ func TestChownStaysInside(t *testing.T) {
 	moved := filepath.Join(e.Library, "moved")
 	real := ChownTo(uid, gid)
 	e.Chown = func(r *os.Root, name string) error {
-		if name == "P"+tempSuffix { // parent becomes a link to outside
+		if name == "A.vstpreset" { // parent becomes a link to outside
 			e.ok(os.Rename(e.preset("Vital"), moved))
 			e.ok(os.Symlink(outside, e.preset("Vital")))
 		}
@@ -513,8 +564,10 @@ func TestChownStaysInside(t *testing.T) {
 	if after := []syscall.Stat_t{info(victim), info(filepath.Dir(victim)), info(outside)}; !reflect.DeepEqual(before, after) {
 		t.Errorf("before %+v\nafter %+v", before, after)
 	}
-	if got := info(filepath.Join(moved, "P", "A.vstpreset")); int(got.Uid) != uid {
-		t.Errorf("owner %d", got.Uid)
+	for _, p := range []string{moved, filepath.Join(moved, "P"), filepath.Join(moved, "P", "A.vstpreset")} {
+		if got := info(p); int(got.Uid) != uid {
+			t.Errorf("%s: owner %d", p, got.Uid)
+		}
 	}
 }
 

@@ -131,9 +131,9 @@ func (s *Store) AddPack(p Pack, dir string) (Pack, error) {
 	}
 
 	newPlugin := false
-	folder, err := s.openPresets(p.Plugin, func(r *os.Root, name string) error {
+	folder, err := s.openPresets(p.Plugin, func(r *os.Root) error {
 		newPlugin = true // it is the last one
-		return s.Chown(r, name)
+		return s.Chown(r, ".")
 	})
 	if err == nil {
 		defer folder.Close()
@@ -183,7 +183,7 @@ func (s *Store) place(old State, p *Pack, folder, from *os.Root, names []string)
 		return err
 	}
 	defer to.Close()
-	if err := errors.Join(to.Chmod(".", 0o755), s.Chown(folder, temp)); err != nil { // umask
+	if err := to.Chmod(".", 0o755); err != nil { // umask
 		return err
 	}
 	for _, n := range names {
@@ -196,13 +196,19 @@ func (s *Store) place(old State, p *Pack, folder, from *os.Root, names []string)
 		}
 		p.Files[filepath.Join(s.PresetRoot, p.Plugin, p.Name, n)] = hash
 	}
+	// folder last: until here nobody else could swap a file we chown
+	if err := s.Chown(to, "."); err != nil {
+		return err
+	}
 	syscall.Sync() // one for all: thousands of fsyncs are slow
 	if err := s.save(noted.with(*p)); err != nil {
 		return err
 	}
-	if err := folder.Rename(temp, p.Name); err != nil {
+	st, err := s.settle(noted.with(*p), len(old.Packs), folder)
+	if err != nil {
 		return err
 	}
+	*p = st.Packs[len(old.Packs)]
 	// pack is there and listed. Note not cleared: next finish does it
 	if syncDir(folder) == nil {
 		_ = s.save(old.with(*p))
@@ -210,12 +216,34 @@ func (s *Store) place(old State, p *Pack, folder, from *os.Root, names []string)
 	return nil
 }
 
+// settle renames the pending folder in r to the name of pack i. Name in use
+// by now: next free one, saved first.
+func (s *Store) settle(st State, i int, r *os.Root) (State, error) {
+	p := *st.Pending
+	there := func(n string) bool { _, err := r.Lstat(n); return err == nil }
+	if there(p.Name) { // user took the name meanwhile
+		name := freeName(p.Name, func(n string) bool { return st.taken(p.Plugin, n) || there(n) })
+		files := map[string]string{}
+		for path, hash := range st.Packs[i].Files {
+			files[filepath.Join(s.PresetRoot, p.Plugin, name, filepath.Base(path))] = hash
+		}
+		st.Packs = slices.Clone(st.Packs)
+		st.Packs[i].Name, st.Packs[i].Files = name, files
+		p.Name = name
+		st.Pending = &p
+		if err := s.save(st); err != nil {
+			return st, err
+		}
+	}
+	return st, r.Rename(p.Folder, p.Name)
+}
+
 // undo: pack out of the state first, then its files, then the note.
 func (s *Store) undo(old, noted State, folder *os.Root, made bool) error {
 	if made {
 		if err := s.save(noted); err != nil {
 			now, e := s.Load()
-			if e != nil || now.pack(noted.Pending.Plugin, noted.Pending.Name) >= 0 {
+			if e != nil || now.Pending != nil && now.pack(now.Pending.Plugin, now.Pending.Name) >= 0 {
 				return err // still listed: finish takes it from here
 			}
 		}
@@ -276,22 +304,10 @@ func (s *Store) finish(st State) (State, error) {
 		}
 		return done()
 	}
-	there := func(n string) bool { _, err := r.Lstat(n); return err == nil }
-	if there(p.Name) { // user took the name meanwhile
-		name := freeName(p.Name, func(n string) bool { return st.taken(p.Plugin, n) || there(n) })
-		files := map[string]string{}
-		for path, hash := range st.Packs[i].Files {
-			files[filepath.Join(s.PresetRoot, p.Plugin, name, filepath.Base(path))] = hash
-		}
-		st.Packs = slices.Clone(st.Packs)
-		st.Packs[i].Name, st.Packs[i].Files = name, files
-		p.Name = name
-		st.Pending = &p
-		if err := s.save(st); err != nil {
-			return st, err
-		}
+	if st, err = s.settle(st, i, r); err != nil {
+		return st, err
 	}
-	if err := errors.Join(r.Rename(p.Folder, p.Name), syncDir(r)); err != nil {
+	if err := syncDir(r); err != nil {
 		return st, err
 	}
 	return done()
