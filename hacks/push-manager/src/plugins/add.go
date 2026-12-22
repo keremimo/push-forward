@@ -22,6 +22,22 @@ type group struct {
 	got            scanned
 }
 
+// NewUpload makes a folder for AddFiles. Error when space is short.
+func (s *Store) NewUpload() (string, error) {
+	tmp := filepath.Join(s.Dir, "tmp")
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		return "", fmt.Errorf("The work folder cannot be made: %w", err)
+	}
+	if err := s.room(); err != nil {
+		return "", fmt.Errorf("Push cannot do this now: %w", err)
+	}
+	dir, err := os.MkdirTemp(tmp, "upload-")
+	if err != nil {
+		return "", fmt.Errorf("The work folder cannot be made: %w", err)
+	}
+	return dir, os.Chmod(dir, 0o755) // user ableton reads it
+}
+
 // AddFiles takes what is in dir, a folder in tmp/, and removes dir.
 // Subfolders and files must be readable for user ableton.
 func (s *Store) AddFiles(ctx context.Context, dir string, report Report) (Result, error) {

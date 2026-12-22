@@ -322,9 +322,15 @@ func (s *Store) RemovePack(plugin, name string) (kept int, err error) {
 	if err != nil {
 		return 0, err
 	}
+	_, kept, err = s.removePack(st, plugin, name)
+	return kept, err
+}
+
+// removePack: caller holds mu. Gives the state after it. Can run again after a stop.
+func (s *Store) removePack(st State, plugin, name string) (_ State, kept int, err error) {
 	i := st.pack(plugin, name)
 	if i < 0 {
-		return 0, fmt.Errorf("there is no pack %s for %s", name, plugin)
+		return st, 0, NotFound(fmt.Sprintf("there is no pack %s for %s", name, plugin))
 	}
 	// open all folders first: one bad path removes nothing
 	dirs := map[string]*os.Root{} // nil: gone
@@ -339,11 +345,11 @@ func (s *Store) RemovePack(plugin, name string) (kept int, err error) {
 	for path, hash := range st.Packs[i].Files {
 		rel, err := under(s.PresetRoot, path)
 		if err != nil {
-			return 0, err
+			return st, 0, err
 		}
 		dir := filepath.Dir(rel)
 		if dir == "." { // root itself, or a file no pack has there
-			return 0, fmt.Errorf("%s is outside the packs", path)
+			return st, 0, fmt.Errorf("%s is outside the packs", path)
 		}
 		files[rel] = hash
 		if _, seen := dirs[dir]; seen {
@@ -351,7 +357,7 @@ func (s *Store) RemovePack(plugin, name string) (kept int, err error) {
 		}
 		r, err := s.openPresets(dir, nil)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return 0, err
+			return st, 0, err
 		}
 		dirs[dir] = r
 	}
@@ -365,7 +371,7 @@ func (s *Store) RemovePack(plugin, name string) (kept int, err error) {
 			continue
 		}
 		if err != nil {
-			return kept, err
+			return st, kept, err
 		}
 		if !fi.Mode().IsRegular() {
 			kept++
@@ -373,21 +379,25 @@ func (s *Store) RemovePack(plugin, name string) (kept int, err error) {
 		}
 		hash, err := hashFile(r, name)
 		if err != nil {
-			return kept, err
+			return st, kept, err
 		}
 		if hash != want {
 			kept++
 			continue
 		}
 		if err := r.Remove(name); err != nil {
-			return kept, err
+			return st, kept, err
 		}
 	}
 	for dir := range dirs {
 		s.prune(dir)
 	}
-	st.Packs = slices.Delete(st.Packs, i, i+1)
-	return kept, s.save(st)
+	next := st
+	next.Packs = slices.Delete(slices.Clone(st.Packs), i, i+1)
+	if err := s.save(next); err != nil {
+		return st, kept, err
+	}
+	return next, kept, nil
 }
 
 // prune removes PresetRoot/rel and its parents while empty. Not PresetRoot.
@@ -423,14 +433,18 @@ func (s *Store) CleanUp() error {
 	}
 	st, err := s.loadFinished()
 	if err == nil {
-		err = s.forgetLost(st)
+		if st, err = s.forgetLost(st); err == nil {
+			st, err = s.fillHoles(st)
+		}
+		_, e := s.dropPacks(st)
+		err = errors.Join(err, e)
 	}
-	return errors.Join(err, s.clearTmp())
+	return errors.Join(err, s.clearTmp(""))
 }
 
 // forgetLost: a plugin is saved before it is put in place. A stop between
 // the two: not there, so not ours. Packs stay.
-func (s *Store) forgetLost(st State) error {
+func (s *Store) forgetLost(st State) (State, error) {
 	lost := false
 	var left []Plugin
 	for _, p := range st.Plugins {
@@ -450,13 +464,14 @@ func (s *Store) forgetLost(st State) error {
 		left = append(left, p)
 	}
 	if !lost {
-		return nil
+		return st, nil
 	}
 	st.Plugins = left
-	return s.save(st)
+	return st, s.save(st)
 }
 
-func (s *Store) clearTmp() error {
+// clearTmp: what starts with prefix.
+func (s *Store) clearTmp(prefix string) error {
 	r, err := s.openJob(filepath.Join(s.Dir, "tmp"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -467,7 +482,9 @@ func (s *Store) clearTmp() error {
 	defer r.Close()
 	list, err := entries(r)
 	for _, e := range list {
-		err = errors.Join(err, r.RemoveAll(e.Name()))
+		if strings.HasPrefix(e.Name(), prefix) {
+			err = errors.Join(err, r.RemoveAll(e.Name()))
+		}
 	}
 	return err
 }

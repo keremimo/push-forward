@@ -19,7 +19,7 @@ type Result struct{ Plugins, Packs, Notes []string }
 func (st State) hasRecipePack(plugin, name string) bool {
 	plugin, name = cleanName(plugin), cleanName(name)
 	return slices.ContainsFunc(st.Packs, func(p Pack) bool {
-		return p.Plugin == plugin && p.Source == "recipe" && (p.Name == name || strings.HasPrefix(p.Name, name+" ("))
+		return p.Plugin == plugin && p.Source == "recipe" && !p.Removing && (p.Name == name || strings.HasPrefix(p.Name, name+" ("))
 	})
 }
 
@@ -31,9 +31,9 @@ func (s *Store) Install(ctx context.Context, r Recipe, report Report) (Result, e
 
 func (j *job) install(r Recipe) error {
 	s := j.s
-	st, err := s.Load()
+	st, err := s.settled()
 	if err != nil {
-		return fmt.Errorf("The list of installed plugins cannot be read: %w", err)
+		return fmt.Errorf("The list of installed plugins cannot be changed: %w", err)
 	}
 	have := false
 	if i := slices.IndexFunc(st.Plugins, func(p Plugin) bool { return p.ID == r.ID }); i >= 0 {
@@ -113,22 +113,22 @@ func (j *job) install(r Recipe) error {
 }
 
 func (j *job) setPhase(id, phase string) error {
-	was := ""
-	set := func(to string) error {
+	var was Plugin
+	set := func(to, back string) error {
 		return j.s.change(func(st *State) error {
 			for i := range st.Plugins {
 				if st.Plugins[i].ID == id {
-					was, st.Plugins[i].Phase = st.Plugins[i].Phase, to
+					was, st.Plugins[i].Phase, st.Plugins[i].Was = st.Plugins[i], to, back
 				}
 			}
 			return nil
 		})
 	}
-	if err := set(phase); err != nil {
+	if err := set(phase, ""); err != nil {
 		return err
 	}
 	old := was
-	j.undos = append(j.undos, func() error { return set(old) })
+	j.undos = append(j.undos, func() error { return set(old.Phase, old.Was) })
 	return nil
 }
 

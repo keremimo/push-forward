@@ -26,6 +26,7 @@ type Store struct {
 	Check Checker                          // nil: pluginracks.ExecRunner
 	HTTP  *http.Client                     // nil: ours
 	Free  func(dir string) (uint64, error) // free bytes; nil: ask the system
+	Note  func(string)                     // for the user, what a restart did; nil: log
 
 	mu    sync.Mutex
 	infos sync.Map // bundle path -> infoAt, see onDisk
@@ -40,6 +41,8 @@ type Pack struct {
 	Files   map[string]string `json:"files"`  // full path -> SHA-256
 	Same    int               `json:"same"`
 	Bad     int               `json:"bad"`
+	// its plugin is gone, files may be half gone. See dropPacks.
+	Removing bool `json:"removing,omitempty"`
 }
 
 // Plugin: one we installed.
@@ -47,11 +50,13 @@ type Plugin struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Version string `json:"version"`
-	Phase   string `json:"phase"` // "restart" | "ready" | "removing" | "staged"
+	Phase   string `json:"phase"`         // "restart" | "ready" | "removing" | "staged"
+	Was     string `json:"was,omitempty"` // phase before "removing"
 	// path -> hashTree. Staged: new ones in Dir/staged, plus the ones of
 	// ours in VST3Dir that they replace.
 	Bundles map[string]string `json:"bundles"`
-	Classes map[string]string `json:"classes"` // class ID -> bundle, last path element
+	Drop    []string          `json:"drop,omitempty"` // of Bundles: not in the new version, go at the restart
+	Classes map[string]string `json:"classes"`        // class ID -> bundle, last path element
 }
 
 // Pending: PresetRoot/<Plugin>/<Folder> is ours and not finished. Saved
@@ -72,6 +77,11 @@ type stateFile struct {
 	Version int `json:"version"`
 	State
 }
+
+// NotFound: the user asks for something that is not in the state.
+type NotFound string
+
+func (e NotFound) Error() string { return string(e) }
 
 func (s *Store) stateFile() string { return filepath.Join(s.Dir, "state.json") }
 

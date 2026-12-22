@@ -227,7 +227,7 @@ func TestInstallNew(t *testing.T) {
 	}
 	// marked for removal: taken back
 	st = sh.state()
-	st.Plugins[0].Phase = "removing"
+	st.Plugins[0].Phase, st.Plugins[0].Was = "removing", "restart"
 	sh.ok(sh.save(st))
 	sh.install(r)
 	if p := sh.state().Plugins[0]; p.Phase != "restart" {

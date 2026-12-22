@@ -48,7 +48,9 @@ func bundleName(path string) string {
 
 func exists(path string) bool { _, err := os.Lstat(path); return err == nil }
 
-// change edits the state file under the lock.
+var errSame = errors.New("nothing to save")
+
+// change edits the state file under the lock. errSame from edit: no save.
 func (s *Store) change(edit func(*State) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -57,6 +59,9 @@ func (s *Store) change(edit func(*State) error) error {
 		return err
 	}
 	if err := edit(&st); err != nil {
+		if err == errSame {
+			return nil
+		}
 		return err
 	}
 	return s.save(st)
@@ -70,7 +75,9 @@ func (s *Store) intact(p Plugin, r Recipe) (phase string, ok bool) {
 	}
 	dir, phase := s.VST3Dir, p.Phase
 	if phase == phaseRemoving {
-		phase = phaseRestart
+		if phase = p.Was; phase == "" {
+			phase = phaseReady
+		}
 	}
 	for path := range p.Bundles {
 		if filepath.Dir(path) == s.staged() {
@@ -185,6 +192,9 @@ func (j *job) place(p Plugin, from []string) error {
 				moves = append(moves, move{path, filepath.Join(old, base), ""})
 			default:
 				p.Bundles[path] = hash // ours until the swap
+				if hashes[base] == "" {
+					p.Drop = append(p.Drop, path)
+				}
 			}
 		}
 		if q.ID != p.ID && len(q.Bundles) > 0 {
