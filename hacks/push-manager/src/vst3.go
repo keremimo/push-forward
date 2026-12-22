@@ -48,6 +48,9 @@ func switchVst3(want bool) (restarting bool, err error) {
 	if st.job.Running || st.held {
 		return false, errPluginJob
 	}
+	if updateRunningFn() { // it restarts us: Live would stay stopped
+		return false, errUpdateRuns
+	}
 	return vst3.Set(want)
 }
 
@@ -97,7 +100,7 @@ func handleVst3(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case err == nil:
 			jsonResponse(w, map[string]interface{}{"restarting": restarting})
-		case errors.Is(err, vst3scan.ErrBusy), errors.Is(err, errPluginJob):
+		case errors.Is(err, vst3scan.ErrBusy), errors.Is(err, errPluginJob), errors.Is(err, errUpdateRuns):
 			http.Error(w, err.Error(), http.StatusConflict)
 		case errors.Is(err, vst3scan.ErrLayout), errors.Is(err, vst3scan.ErrNoFile):
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)

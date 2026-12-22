@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -90,7 +91,7 @@ func startUpdateChecker(configPath string, mux *http.ServeMux) {
 		StartHelper:     func(binary string) (<-chan error, error) { return startUpdateHelper(binary, dir, logDir) },
 		Logf:            log.Printf,
 	})
-	updateAPI = &update.API{C: checker, S: store, A: updateApplier, Dir: dir}
+	updateAPI = &update.API{C: checker, S: store, A: updateApplier, Dir: dir, Guard: guardUpdate}
 	updateAPI.Register(mux)
 
 	go func() {
@@ -98,6 +99,26 @@ func startUpdateChecker(configPath string, mux *http.ServeMux) {
 		// 1 min, plus up to 10 min of jitter, so a fleet does not call together.
 		checker.Run(context.Background(), time.Minute+time.Duration(rand.Int63n(int64(10*time.Minute))))
 	}()
+}
+
+var errUpdateRuns = errors.New("Push Hack is being updated. Try again when it is done.")
+
+// var: tests
+var updateRunningFn = func() bool { return updateApplier != nil && updateApplier.Busy() }
+
+// guardUpdate: an update restarts push-manager, so not in the middle of a
+// plugin job or while we have Live stopped. The other way round: pluginsBlocked.
+func guardUpdate(start func() error) error {
+	st := &pluginsState
+	st.Lock()
+	defer st.Unlock() // no job may start before the update counts as running
+	switch {
+	case st.job.Running || st.held:
+		return errPluginJob
+	case pluginsBusyFn():
+		return errors.New("Live is restarting. Try again when it is done.")
+	}
+	return start()
 }
 
 // loadedHookShmVersion reads the version the display hook in Push3 wrote at

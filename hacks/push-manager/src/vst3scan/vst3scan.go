@@ -178,6 +178,7 @@ type Ctl struct {
 	settle   time.Duration // see Recover
 	tick     time.Duration // a second; 0 in tests
 	startErr string
+	stepErr  string // what the last restart could not do, until the next one
 	mu       sync.Mutex
 	busy     bool
 }
@@ -274,24 +275,31 @@ func (c *Ctl) prepare(want bool) (path string, data []byte, changed bool, err er
 
 // apply: what Set does, with no goroutine. Tests use it.
 func (c *Ctl) apply(path string, data []byte, want bool) error {
-	return c.restart(flagStep(path, data, want))
+	return c.restart(c.flagStep(path, data, want))
 }
 
 // flagStep patches and checks. A bad write is rolled back from data.
-func flagStep(path string, data []byte, want bool) func() error {
+func (c *Ctl) flagStep(path string, data []byte, want bool) func() error {
 	return func() error {
 		err := writeFlag(path, data, want)
 		if err != nil {
 			log.Printf("vst3: %v; restoring backup", err)
 			_ = replaceFile(path, data)
+			to := "off"
+			if want {
+				to = "on"
+			}
+			c.trouble("Plugin scanning could not be switched " + to + ": " + sentence(err))
 		}
 		return err
 	}
 }
 
 // restart: stop, all steps, start. Start always runs, also after an error or
-// a panic, so Push never stays without Live. Stop failed: Live may run, so no steps.
+// a panic, so Push never stays without Live. Stop failed: no steps, unless
+// Live is known to be gone.
 func (c *Ctl) restart(steps ...func() error) error {
+	c.trouble("")
 	if c.BeforeStop != nil {
 		c.BeforeStop()
 	}
@@ -299,7 +307,16 @@ func (c *Ctl) restart(steps ...func() error) error {
 		log.Printf("vst3: marker: %v", err) // no reason to refuse
 	}
 	err := c.stack("stop")
-	if err == nil {
+	stopped := err == nil
+	if !stopped {
+		if stopped = c.gone(); stopped {
+			log.Printf("vst3: %v; Live is gone all the same", err)
+			err = nil
+		} else {
+			c.trouble("Live could not be stopped, so no plugin changed.")
+		}
+	}
+	if stopped {
 		time.Sleep(c.pause)
 		for _, step := range steps {
 			err = errors.Join(err, guard(step))
@@ -374,7 +391,7 @@ func (c *Ctl) Set(want bool) (restarting bool, err error) {
 		if err != nil || !changed {
 			return nil, err
 		}
-		return []func() error{flagStep(path, data, want)}, nil
+		return []func() error{c.flagStep(path, data, want)}, nil
 	})
 }
 
@@ -390,7 +407,7 @@ func (c *Ctl) Restart(scan bool, whileStopped func() error) error {
 				return nil, err
 			}
 			if changed {
-				steps = append(steps, flagStep(path, data, true))
+				steps = append(steps, c.flagStep(path, data, true))
 			}
 		}
 		if whileStopped != nil {

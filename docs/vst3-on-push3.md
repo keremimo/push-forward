@@ -183,6 +183,12 @@ To delete them, use SSH. `./scripts/uninstall.sh --purge` deletes the folder
 | ... could not be replaced: the new files are gone. Install it again. | Press **Install** or **Manage** if the row has it. If not, press **Remove**, then **Keep it**: this downloads the plugin again |
 | Plugins are switched off in Live | VST3 scanning is off. The page says what turns it on |
 | Live could not be started again | Turn the Push off and on |
+| Live could not be stopped, so no plugin changed | Press **Restart Live** again. If it says the same, turn the Push off and on, then press it again |
+| Plugin scanning could not be switched on | Turn on **Scanning** under **VST3 Plugins** in **System**. The page gives the reason |
+
+**Live does not come up after an install.** Push Manager runs without Live, so the page
+still works. Open it on your computer, press **Remove** on the new plugin, then **Restart
+Live**.
 
 ## What works and what is not tested
 

@@ -129,6 +129,12 @@ func (a *Applier) State() ApplyState {
 	return a.st
 }
 
+// Busy: an update runs, from its download to our restart.
+func (a *Applier) Busy() bool {
+	p := a.State().Phase
+	return p != "" && p != "failed"
+}
+
 func (a *Applier) set(phase, version, errMsg string) {
 	a.mu.Lock()
 	a.st = ApplyState{Phase: phase, Version: version, Error: errMsg}

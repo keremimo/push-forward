@@ -6,7 +6,7 @@
 //	POST /api/plugins/install      {"id"}           job: plugin and presets of a recipe
 //	POST /api/plugins/add          multipart        job: files of the user (plugins_upload.go)
 //	POST /api/plugins/cancel                        stop the job
-//	POST /api/plugins/remove       {"id"}           goes away at the next restart
+//	POST /api/plugins/remove       {"id"}           goes away at the next /restart
 //	POST /api/plugins/pack/remove  {"plugin","pack"}
 //	POST /api/plugins/restart                       restart Live
 package main

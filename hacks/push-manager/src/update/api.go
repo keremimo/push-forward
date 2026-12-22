@@ -14,6 +14,9 @@ type API struct {
 	S   *Store
 	A   *Applier // nil: no install
 	Dir string   // update dir, for the last result
+	// Guard calls start, or says why no update may start now. nil: always start.
+	// The caller can hold a lock over start, so nothing gets in between.
+	Guard func(start func() error) error
 }
 
 // Register adds the routes to mux.
@@ -36,7 +39,11 @@ func (a *API) Install(version string) error {
 	if !s.Available || s.Latest == nil || s.Latest.Version != version {
 		return errors.New("that is not the newest release")
 	}
-	return a.A.Start(*s.Latest)
+	start := func() error { return a.A.Start(*s.Latest) }
+	if a.Guard != nil {
+		return a.Guard(start)
+	}
+	return start()
 }
 
 func (a *API) handleApply(w http.ResponseWriter, r *http.Request) {

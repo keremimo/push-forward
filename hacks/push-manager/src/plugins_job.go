@@ -164,6 +164,8 @@ func pluginsBlocked() (code int, err error) {
 		return http.StatusConflict, errors.New("Push Manager is still starting. Try again in a moment.")
 	case st.job.Running:
 		return http.StatusConflict, errors.New("Another job is running.")
+	case updateRunningFn():
+		return http.StatusConflict, errUpdateRuns
 	case pluginsBusyFn():
 		return http.StatusConflict, errors.New("Live is restarting.")
 	case st.held:

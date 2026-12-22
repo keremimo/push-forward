@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -248,8 +249,82 @@ func TestStartLooksForLive(t *testing.T) {
 		}
 		waitIdle(t, ctl)
 		bad := c.runsAfter < 0
-		if !slices.Equal(got.list, c.calls) || (ctl.StartError() != "") != bad || exists(ctl.marker) != bad {
+		// a failed stop is told, a start that failed over a running Live is not
+		if !slices.Equal(got.list, c.calls) || (ctl.StartError() != "") != (bad || c.stopFails) || exists(ctl.marker) != bad {
 			t.Errorf("%s: calls %v, error %q, marker %v", name, got.list, ctl.StartError(), exists(ctl.marker))
 		}
+	}
+}
+
+// The steps run only when Live is known to be gone. Else the page says why not.
+func TestStopFails(t *testing.T) {
+	const why = "Live could not be stopped, so no plugin changed."
+	for name, c := range map[string]struct {
+		known bool
+		gone  int // looks until Live is gone; -1 never
+		calls []string
+		msg   string
+	}{
+		"gone":      {true, 0, []string{"stop", "work", "start"}, ""},
+		"gone soon": {true, 5, []string{"stop", "work", "start"}, ""},
+		"runs":      {true, -1, []string{"stop", "start"}, why},
+		"who knows": {false, 0, []string{"stop", "start"}, why},
+	} {
+		var got calls
+		ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 1}, &got)
+		fails, looks := true, 0
+		if c.known {
+			ctl.Running = func() bool { looks++; return c.gone < 0 || looks <= c.gone }
+		}
+		ctl.stack = func(a string) error {
+			got.list = append(got.list, a)
+			if a == "stop" && fails {
+				return errors.New("killall: no process")
+			}
+			return nil
+		}
+		restart := func() {
+			t.Helper()
+			if err := ctl.Restart(false, func() error { got.list = append(got.list, "work"); return nil }); err != nil {
+				t.Fatal(err)
+			}
+			waitIdle(t, ctl)
+		}
+		restart()
+		if !slices.Equal(got.list, c.calls) || ctl.StartError() != c.msg {
+			t.Errorf("%s: calls %v, error %q", name, got.list, ctl.StartError())
+		}
+		fails = false // next restart clears it
+		restart()
+		if ctl.StartError() != "" {
+			t.Errorf("%s: stays: %q", name, ctl.StartError())
+		}
+	}
+	if c := New(); c.tick/lookEvery*lookTimes != 3*time.Second {
+		t.Error("does not look for 3 s")
+	}
+}
+
+func TestFlagFailsIsShown(t *testing.T) {
+	var c calls
+	ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 0}, &c)
+	dir := filepath.Join(ctl.configRoot, "Live 12.4.25b1")
+	ctl.stack = func(a string) error {
+		c.list = append(c.list, a)
+		if a == "stop" { // gone while Live is stopped
+			return os.RemoveAll(dir)
+		}
+		return nil
+	}
+	if err := ctl.Restart(true, func() error { c.list = append(c.list, "work"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, ctl)
+	msg := ctl.StartError()
+	if !strings.HasPrefix(msg, "Plugin scanning could not be switched on: ") || !strings.HasSuffix(msg, "no such file or directory.") {
+		t.Errorf("%q", msg)
+	}
+	if !slices.Equal(c.list, []string{"stop", "work", "start"}) {
+		t.Errorf("calls %v", c.list)
 	}
 }

@@ -691,6 +691,50 @@ func TestVst3SwitchDuringJob(t *testing.T) {
 	}
 }
 
+// An update kills push-manager: not in a plugin job, and no job in an update.
+func TestUpdateAndPluginJob(t *testing.T) {
+	f := usePlugins(t)
+	started := 0
+	start := func() error { started++; return nil }
+	f.block = make(chan struct{})
+	f.post(handlePluginsInstall, `{"id":"vital"}`, 200)
+	<-f.entered
+	if err := guardUpdate(start); !errors.Is(err, errPluginJob) {
+		t.Errorf("%v", err)
+	}
+	close(f.block)
+	f.waitJob()
+	f.mu.Lock()
+	f.busy = true
+	f.mu.Unlock()
+	if err := guardUpdate(start); err == nil || err.Error() != "Live is restarting. Try again when it is done." {
+		t.Errorf("%v", err)
+	}
+	f.mu.Lock()
+	f.busy = false
+	f.mu.Unlock()
+	if started != 0 {
+		t.Error("started")
+	}
+	if err := guardUpdate(start); err != nil || started != 1 {
+		t.Errorf("%v, %d", err, started)
+	}
+
+	defer func(was func() bool) { updateRunningFn = was }(updateRunningFn)
+	updateRunningFn = func() bool { return true }
+	for _, h := range []http.HandlerFunc{handlePluginsInstall, handlePluginsAdd, handlePluginsRemove, handlePluginsRestart} {
+		if a := f.post(h, `{"id":"vital"}`, http.StatusConflict); a["error"] != errUpdateRuns.Error() {
+			t.Errorf("%v", a)
+		}
+	}
+	if rec := post(handleVst3, `{"enabled":true}`); rec.Code != http.StatusConflict {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	if len(f.restarts) != 0 {
+		t.Error("restarted")
+	}
+}
+
 func TestStartErrorShown(t *testing.T) {
 	f := usePlugins(t)
 	f.startErr = "Live could not be started again: x. Turn Push off and on."

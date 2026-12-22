@@ -9,7 +9,7 @@ own README has full request/response detail for every route below.
 **Routes:**
 
 `/api/list`, `/api/download` (and `/api/roots`) accept `?advanced=1`: any path under `/data`, read-only; `/api/upload`, `/api/delete`, `/api/rename`,
-`/api/copy`, `/api/unmount`, `/api/stats`, `/api/vst3` (GET: VST3 scan state; POST `{enabled}`: change it and restart the Push stack; 409 while a restart or a plugin job runs), `/api/update/{status,check,dismiss,settings,apply,ack}`
+`/api/copy`, `/api/unmount`, `/api/stats`, `/api/vst3` (GET: VST3 scan state; POST `{enabled}`: change it and restart the Push stack; 409 while a restart, a plugin job or an update of Push Hack runs), `/api/update/{status,check,dismiss,settings,apply,ack}`
 (see push-manager's README, "Push Hack update"; `/api/status` also returns `hack_version`), `/api/assets/<path>`,
 `/api/display/{status,mode,image,screenshot,direct}` (`screenshot` is a GET
 `/api/display/{status,mode,image,frame,screenshot}` (`frame` takes one raw
@@ -58,8 +58,8 @@ phase:   "" | "restart" | "staged" | "ready" | "removing"
 
 - An answer is `{"ok": true}` or `{"ok": false, "error": "<sentence>"}`. 405 is plain text.
 - Status codes: 400 bad request, 403 another web site or read-only mode, 404 not known,
-  405 wrong method, 409 not now (a job, a restart, a removal, or push-manager is still
-  starting), 422 scanning cannot be turned on, 500 file error, 503 not possible on this
+  405 wrong method, 409 not now (a job, a restart, a removal, an update of Push Hack, or
+  push-manager is still starting), 422 scanning cannot be turned on, 500 file error, 503 not possible on this
   system. Only `/add`: 408 too slow, 413 too big, 507 not enough space.
 - There is one job at a time. Do not send a request again by yourself after a 409: a late
   restart can cost the user an unsaved Set.

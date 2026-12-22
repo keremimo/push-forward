@@ -31,8 +31,7 @@ func (c *Ctl) start() error {
 	}
 	msg := ""
 	if err != nil {
-		lines := strings.FieldsFunc(err.Error(), func(r rune) bool { return r == '\n' || r == '\r' })
-		msg = "Live could not be started again: " + strings.TrimRight(strings.Join(lines, ";"), ". ") + ". Turn Push off and on."
+		msg = "Live could not be started again: " + sentence(err) + " Turn Push off and on."
 	} else {
 		c.unmark()
 	}
@@ -42,11 +41,43 @@ func (c *Ctl) start() error {
 	return err
 }
 
-// StartError: why Live is not back, for the user. "" = nothing wrong.
+// sentence: err on one line, with a full stop.
+func sentence(err error) string {
+	lines := strings.FieldsFunc(err.Error(), func(r rune) bool { return r == '\n' || r == '\r' })
+	return strings.TrimRight(strings.Join(lines, ";"), ". ") + "."
+}
+
+// StartError: what the last restart could not do, or why Live is not back, for
+// the user. "" = nothing wrong.
 func (c *Ctl) StartError() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.startErr
+	return strings.TrimSpace(c.stepErr + " " + c.startErr)
+}
+
+func (c *Ctl) trouble(msg string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stepErr = msg
+}
+
+const lookEvery, lookTimes = 5, 15 // per tick, in all: 3 s
+
+// gone: no Live, for sure. Looks for 3 s: a kill leaves processes for a
+// moment. Not known = false.
+func (c *Ctl) gone() bool {
+	if c.Running == nil {
+		return false
+	}
+	for n := range lookTimes + 1 {
+		if n > 0 {
+			time.Sleep(c.tick / lookEvery)
+		}
+		if !c.Running() {
+			return true
+		}
+	}
+	return false
 }
 
 // mark writes the marker, safe over a power cut.

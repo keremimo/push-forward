@@ -142,10 +142,13 @@ set. For the user's own files (`add.go`) it does the same without a download.
 - **Never in Live's way.** A new plugin goes straight to `/data/.vst3`. If something is
   there already, the new one waits in `staged/`. It is swapped in with a rename while Live
   is stopped. All hashing for a plugin is done before its first rename. This part has 20
-  seconds; what is left waits for the next restart. Slow deletes come after Live's start.
+  seconds; what is left waits for the next **Restart Live**. Slow deletes come after Live's start.
 - **The restart.** `vst3scan.Ctl` is the only code that stops and starts Live for plugins
   and for the scanning switch. Start always runs, also after an error, and is tried 3
-  times. A failed start first looks if Live runs all the same.
+  times. A failed start first looks if Live runs all the same. A failed stop looks for up
+  to 3 seconds if Live is gone all the same. If not, no plugin changes, and the page says so.
+- **Not during an update.** A Push Hack update restarts push-manager. So it does not start
+  while a plugin job or a restart of Live runs, and no job starts during an update.
 - **The marker.** `vst3scan` writes the file `live-stopped` before it stops Live, and
   removes it when Live is started. If push-manager dies in between, `Ctl.Recover` finds the
   file at the next start of push-manager and starts Live, if it does not run. In the first
@@ -157,7 +160,7 @@ set. For the user's own files (`add.go`) it does the same without a download.
 ├── state.json      the plugins and preset sets we installed, with the hash of each
 ├── live-stopped    only there while we have Live stopped
 ├── helper/         the Python helpers, written from the binary
-├── staged/         plugins that wait for the next Live restart
+├── staged/         plugins that wait for the next Restart Live
 ├── replaced/       the user's own copies that Manage replaced; never deleted by us
 └── tmp/            work folders of jobs and uploads (job-*, upload-*), and old plugins
                     until Live is back (trash-*)

@@ -1,6 +1,7 @@
 package update
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -157,5 +158,31 @@ func TestAPIResultAndAck(t *testing.T) {
 	}
 	if w := do(mux, "POST", "/api/update/ack", ""); !strings.Contains(w.Body.String(), `"result":null`) {
 		t.Fatalf("%s", w.Body)
+	}
+}
+
+// Another job runs: 409 with its sentence, and nothing starts. The guard holds
+// its own lock over the start.
+func TestAPIInstallGuard(t *testing.T) {
+	f := newFixture(t, "0.1.10-alpha")
+	a, h := newAPI(t, f)
+	a.A = NewApplier(ApplyConfig{Dir: f.dir, Installed: "0.1.10-alpha"})
+	do(h, "POST", "/api/update/check", "")
+	busy, inside := errors.New("A plugin job is running."), false
+	a.Guard = func(start func() error) error {
+		if busy != nil {
+			return busy
+		}
+		inside = true
+		err := start()
+		inside = a.A.Busy()
+		return err
+	}
+	if w := do(h, "POST", "/api/update/apply", `{"version":"0.1.11-alpha"}`); w.Code != 409 || w.Body.String() != "A plugin job is running.\n" || a.A.Busy() {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	busy = nil
+	if w := do(h, "POST", "/api/update/apply", `{"version":"0.1.11-alpha"}`); w.Code != 202 || !inside {
+		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }

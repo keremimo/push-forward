@@ -23,7 +23,7 @@ between minor versions).
 
 ### Changed
 
-- `POST /api/vst3` (the VST3 scanning switch) answers 409 while a plugin job runs. If Live does not start after a restart, Push Manager tries again, 3 times in all. If push-manager itself stopped in the middle of a restart, it starts Live when it is started again.
+- `POST /api/vst3` (the VST3 scanning switch) answers 409 while a plugin job or an update of Push Hack runs. A Push Hack update does not start while a plugin job or a restart of Live runs (409). If Live does not start after a restart, Push Manager tries again, 3 times in all. If push-manager itself stopped in the middle of a restart, it starts Live when it is started again.
 - `surge-fxp-to-vstpreset.py`, `vital-to-vstpreset.py` and `diva-h2p-to-vstpreset.py` use the same code as the Plugins page (`hacks/push-manager/src/plugins/helper/formats.py`).
 - `scripts/VST/vst3_params.py` is now `hacks/push-manager/src/pluginracks/plugin_info.py`. `make-vst3-preset.py` uses it.
 

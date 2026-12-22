@@ -25,18 +25,18 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/unmount?path=<path>` | Unmount a removable drive. Path must be directly under `/run/media/`. Calls `syscall.Unmount` then removes the udev lock file (`/tmp/.automount-<name>`) so the drive can be re-mounted on next plug. |
 | `GET` | `/api/update/status` | Push Hack update state: `installed`, `latest`, `available`, `visible` (show the bar), `dismissed`, `last_check`, `next_check`, `last_error`, `auto_check`, `include_prerelease`, `apply` (an update in progress or its failure), `result` (how the last update ended). Makes no request. |
 | `POST` | `/api/update/check` | Check GitHub now. Returns the new status. `429` if the last try was under a minute ago. A failed request is `200` with `last_error` set. |
-| `POST` | `/api/update/apply` | Body `{"version":"0.1.11-alpha"}`. Must be the newest known release. `202` and the status; `409` if not allowed (reason in the body); `429` if an update already runs. Progress is `apply.phase` in the status. |
+| `POST` | `/api/update/apply` | Body `{"version":"0.1.11-alpha"}`. Must be the newest known release. `202` and the status; `409` if not allowed (reason in the body), also while a plugin job runs or Live restarts; `429` if an update already runs. Progress is `apply.phase` in the status. |
 | `POST` | `/api/update/ack` | Forget how the last update ended. |
 | `POST` | `/api/update/dismiss` | Body `{"version":"0.1.11-alpha"}`. Hides the bar for that version. |
 | `GET`/`POST` | `/api/update/settings` | `{"auto_check":bool,"include_prerelease":bool}`; POST takes either or both. |
 | `GET` | `/api/stats` | System stats: CPU %, memory, disk, IP addresses, battery, uptime, hotspot password |
 | `GET` | `/api/vst3` | VST3 scanning: `{state, file, plugins, busy, error}`. `state` is `on`, `off` or `unknown` (the `Preferences.cfg` layout is not the expected one). `plugins` counts `.vst3` folders in `/data/.vst3`. |
-| `POST` | `/api/vst3` | Body `{"enabled": bool}`. Sets the flag `AreSystemPathsEnabled` and restarts the Push stack (`restarting: true`). If the flag has this value already, nothing happens. 409 while a restart runs, while a job of the [Plugins page](#plugins-page) runs, or while a plugin or preset set is being removed. 422 when the file is missing or its layout is wrong. **The Live session ends.** |
+| `POST` | `/api/vst3` | Body `{"enabled": bool}`. Sets the flag `AreSystemPathsEnabled` and restarts the Push stack (`restarting: true`). If the flag has this value already, nothing happens. 409 while a restart runs, while a job of the [Plugins page](#plugins-page) runs, while a plugin or preset set is being removed, or while Push Hack updates itself. 422 when the file is missing or its layout is wrong. **The Live session ends.** |
 | `GET` | `/api/plugins` | The Plugins page: every row, the job, and if Live must restart. See [Plugins page](#plugins-page). |
 | `POST` | `/api/plugins/install` | `{"id"}`. Starts a job that installs a plugin from a recipe with its presets, or gets what is missing. |
 | `POST` | `/api/plugins/add` | Multipart. Starts a job that adds the user's own plugins and presets. |
 | `POST` | `/api/plugins/cancel` | Stops the job at its next step. |
-| `POST` | `/api/plugins/remove` | `{"id"}`. Marks a plugin. It goes away at the next Live restart. |
+| `POST` | `/api/plugins/remove` | `{"id"}`. Marks a plugin. It goes away at the next `/api/plugins/restart`. |
 | `POST` | `/api/plugins/pack/remove` | `{"plugin", "pack"}`. Removes one preset set now. |
 | `POST` | `/api/plugins/restart` | Restarts Live. Plugins go in and out while it is stopped. **The Live session ends.** |
 | `GET` | `/api/display/status` | Display hook status: `{connected, direct, mode, frame_seq, width, height}`. `connected` is also true while `direct` is on. |
@@ -225,7 +225,7 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
 | `id` | The recipe's ID. `user-<name>` for a plugin from `/add`, `disk:<path>` for one copied by hand, `packs:<plugin>` for sets with no plugin. Use it for `/install` (recipes only) and `/remove` (managed plugins only). |
 | `kind`, `homepage` | From the recipe. Empty for a row with no recipe. |
 | `size`, `hosts` | What a new install downloads, in bytes, with the preset files, and from which hosts. 0 and `[]` with no recipe. |
-| `phase` | `""`: not managed. `restart`: in place, but Live did not see it yet. `staged`: waits in `staged/` for the restart, because another copy is in its place. `ready`: installed. `removing`: goes away at the restart. |
+| `phase` | `""`: not managed. `restart`: in place, but Live did not see it yet. `staged`: waits in `staged/` for the restart, because another copy is in its place. `ready`: installed. `removing`: goes away at `/restart`. |
 | `managed` | Push Manager installed it. |
 | `installed` | The plugin is on the disk, or waits in `staged/`. |
 | `recipe` | It has a recipe, so `/install` works. |
@@ -233,9 +233,9 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
 | `missing` | What `/install` would download now, for a managed plugin with a recipe that is on the disk. `names`: the preset sets that are not here. `size` and `hosts` count the plugin's own file too when it is needed: a set is inside it, or the plugin itself must come again. So `names` can be empty with a `size` that is not 0. `removed`: those of `names` that the user removed. The others failed to download or are new in the recipe. All of it is empty while a job runs. A plugin that was changed by hand is not seen here. |
 | `job` | The job that runs, or the last one. `what` is `install`, `add` or `""`. `id` is the recipe, for `install`. `done` and `total` are bytes; `total` 0 means not known. `notes` are sentences for the user, `error` is one. They stay until the next job starts. A Live restart adds to them. |
 | `scan` | The VST3 scanning switch: `on`, `off` or `unknown`. |
-| `restart_needed` | A plugin waits for a Live restart. |
+| `restart_needed` | A plugin waits for `/restart`. |
 | `restarting` | A Live restart is going on. |
-| `error` | Why nothing can change now, or why Live did not start again. `""` if all is well. |
+| `error` | Why nothing can change now, or what went wrong at the last restart: Live could not be stopped (then no plugin changed), scanning could not be switched, or Live did not start again. It stays until the next restart. `""` if all is well. |
 
 **The POST routes** answer `{"ok": true}`. `/pack/remove` adds `"kept"`: the number of presets that stay because the user changed them. An error is `{"ok": false, "error": "<sentence>"}`, but 405 is plain text. A JSON body can have 4096 bytes. `/install` and `/add` answer when the job has started; read `GET /api/plugins` for the end.
 
@@ -247,7 +247,7 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
 | 404 | `install`, `remove`, `pack/remove` | No such recipe, no such managed plugin, no such set |
 | 405 | all | Wrong method |
 | 408 | `add` | The upload took more than 1 hour |
-| 409 | all POST routes but `cancel` | A job runs, Live restarts, something is being removed, or Push Manager is still starting |
+| 409 | all POST routes but `cancel` | A job runs, Live restarts, something is being removed, Push Hack updates itself, or Push Manager is still starting |
 | 409 | `cancel` | No job runs |
 | 413 | `add` | More than 2 GB or more than 20,000 files |
 | 422 | `restart` | VST3 scanning must go on, and `Preferences.cfg` is missing or has an unknown layout. Live is not restarted |
