@@ -3,6 +3,8 @@
 import ctypes
 import json
 import os
+import signal
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -284,6 +286,27 @@ class TryTest(Case):
         self.assertNotEqual(pi.method(s.ptr, 0, i32, ctypes.c_char_p, pi.c_void_pp)(
             bytes(16), ctypes.byref(out)), 0)
         self.assertIsNone(out.value)
+
+
+class LimitTest(Case):
+    """Push-manager can die while a helper runs. Then nobody stops it from outside."""
+
+    def ends(self, argv, stdin=b""):
+        env = dict(os.environ, PUSH_HACK_LIMIT="1")
+        r = subprocess.run(argv, env=env, input=stdin, capture_output=True, timeout=10)
+        self.assertEqual(r.returncode, -signal.SIGALRM, r)
+
+    def test_command(self):
+        os.mkfifo(os.path.join(self.dir, "known"))  # open() waits for a writer
+        self.ends([sys.executable, os.path.join(HERE, "plugin_job.py"), "convert", self.dir,
+                   os.path.join(self.dir, "out"), "--known", os.path.join(self.dir, "known")])
+
+    def test_child_that_tries(self):
+        # hangs in C, as a plugin does
+        code = ("import ctypes, sys; sys.path.insert(0, %r); import plugin_job\n"
+                "plugin_job.plugin_loader = lambda b, c: ctypes.CDLL(None).sleep(60)\n"
+                "plugin_job.main(['_try', 'b', 'c', 'd'])\n") % HERE
+        self.ends([sys.executable, "-c", code], b"[]")
 
 
 if __name__ == "__main__":

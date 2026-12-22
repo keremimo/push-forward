@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"os/user"
@@ -95,7 +96,13 @@ func runAs(name string, timeout time.Duration, argv []string) ([]byte, error) {
 	if int(uid) != os.Geteuid() {
 		cred = &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
 	}
-	return runCommand(timeout, append([]string{"nice", "-n", "19"}, argv...), cred, helperEnv(u))
+	return runCommand(timeout, append([]string{"nice", "-n", "19"}, argv...), cred, append(helperEnv(u), limitEnv(timeout)))
+}
+
+// limitEnv: seconds after which a helper ends itself (signal.alarm). For when
+// we are killed first: own process group, so it would run on. Later than our limit.
+func limitEnv(timeout time.Duration) string {
+	return fmt.Sprintf("PUSH_HACK_LIMIT=%d", int(math.Ceil(timeout.Seconds()))+10)
 }
 
 // helperEnv: minimal env for the helper, so root's env does not leak to it.

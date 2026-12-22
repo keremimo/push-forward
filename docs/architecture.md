@@ -124,10 +124,11 @@ set. For the user's own files (`add.go`) it does the same without a download.
 
 - **Helpers.** They read untrusted files and load plugins, so they run as user
   `ableton`, at nice 19, in their own process group, with a time limit: 5 minutes for
-  each command and 20 seconds for the check of a plugin. push-manager writes them to
-  `helper/` before it uses them. `plugin_job.py try` loads the presets in a
-  process of its own and starts a new one after a crash, so a preset that crashes the
-  plugin is only left out.
+  each command and 20 seconds for the check of a plugin. A helper also ends itself 10
+  seconds after that limit (`PUSH_HACK_LIMIT`), if push-manager died and cannot stop it.
+  push-manager writes them to `helper/` before it uses them. `plugin_job.py try` loads
+  the presets in a process of its own and starts a new one after a crash, so a preset
+  that crashes the plugin is only left out.
 - **State first.** Push Manager writes to the state file what it is going to do, and then
   does it. After a power cut the next start finishes the work or takes it back. A file is
   removed only if the state lists it and its SHA-256 is the same.

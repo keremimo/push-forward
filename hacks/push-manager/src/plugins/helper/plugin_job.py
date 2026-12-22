@@ -471,7 +471,17 @@ def run(a):
     return try_bundle(a.bundle, a.class_id, a.dir)
 
 
+def set_limit():
+    """As in plugin_info.py. The child that tries presets sets its own: an alarm
+    does not go through fork, and PR_SET_PDEATHSIG is Linux only."""
+    limit = int(os.environ.get("PUSH_HACK_LIMIT") or 0)
+    if limit > 0:
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.alarm(limit)
+
+
 def main(argv):
+    set_limit()
     if argv[:1] == ["_try"] and len(argv) == 4:  # hidden: the child
         bundle, class_id, top = argv[1:]
         serve(top, lambda: plugin_loader(bundle, class_id))

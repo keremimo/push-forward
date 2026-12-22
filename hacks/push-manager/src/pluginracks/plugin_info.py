@@ -19,6 +19,7 @@ import glob
 import json
 import os
 import re
+import signal
 import sqlite3
 import sys
 
@@ -339,7 +340,17 @@ def guarded(fn):
         data = data[os.write(saved, data):]
 
 
+def set_limit():
+    """Push-manager can die first and never stop us. A plugin may hang in C, so
+    no Python handler: the default action ends the process."""
+    limit = int(os.environ.get("PUSH_HACK_LIMIT") or 0)
+    if limit > 0:
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.alarm(limit)
+
+
 def main(argv):
+    set_limit()
     if len(argv) == 3 and argv[1] == "db":
         def fn():
             try:
