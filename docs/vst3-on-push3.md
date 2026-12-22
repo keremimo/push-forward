@@ -129,7 +129,7 @@ os.system("/etc/init.d/push3 stop");
 d = bytearray(open(p, "rb").read())
 k = b"\x0fVst3Preferences"
 o = d.rfind(k) + len(k)
-assert d[o:o+4] == bytes([4,0,0,0]) and d[o+4] == 0, "unexpected layout"
+assert d[o:o+4] in (bytes([4,0,0,0]), bytes([3,0,0,0])) and d[o+4] == 0, "unexpected layout"
 d[o+4] = 1
 open(p, "wb").write(d)
 print("patched", p)
@@ -138,8 +138,11 @@ ssh root@push.local '/etc/init.d/push3 start'
 ```
 
 The byte after `Vst3Preferences` plus a 4-byte count is
-`AreSystemPathsEnabled`. The script stops if the bytes are not what it
-expects.
+`AreSystemPathsEnabled`. The count is the number of fields in the block: 4 in
+Live 12.3 and older, 3 in Live 12.4 (tested on 12.4.17, 2026-12-22). The script
+stops if the bytes are not what it expects. Push Manager also checks, for a
+count of 3, that the first field Live lists for the block is
+`AreSystemPathsEnabled`.
 
 To undo this, stop the stack, copy the backup over `Preferences.cfg`, remove
 `/data/.vst3`, and start the stack.

@@ -17,6 +17,11 @@ between minor versions).
 
 - `scripts/VST/vst3_params.py` is now `hacks/push-manager/src/pluginracks/plugin_info.py`. `make-vst3-preset.py` uses it.
 
+### Fixed
+
+- The VST3 scan switch works with Live 12.4. Live 12.4 has 3 fields in its `Vst3Preferences` block, not 4, so Push Manager said "unexpected Preferences.cfg layout" and could not turn scanning on.
+
+
 ## [0.2.1-alpha] - 2026-12-10
 
 Push Manager gets an Advanced mode to browse `/data`, and Push Hack Home and the catalog get fixes.

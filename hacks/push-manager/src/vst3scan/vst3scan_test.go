@@ -29,6 +29,57 @@ func TestVst3Flag(t *testing.T) {
 	}
 }
 
+// live124Cfg copies Live 12.4.17's two Vst3Preferences blocks: the schema
+// (3 fields, AreSystemPathsEnabled first) and the values.
+func live124Cfg(flag byte) []byte {
+	name := func(s string) []byte {
+		b := []byte{byte(len(s)), 0, 0, 0}
+		for _, r := range s {
+			b = append(b, byte(r), 0)
+		}
+		return b
+	}
+	b := []byte("head")
+	b = append(b, marker...)
+	b = append(b, 3, 0, 0, 0)
+	b = append(b, name("AreSystemPathsEnabled")...)
+	b = append(b, 0, 0x0e)
+	b = append(b, "RemoteableBool"...)
+	b = append(b, name("IsCustomPathEnabled")...)
+	b = append(b, "mid-bytes"...)
+	b = append(b, marker...)
+	b = append(b, 3, 0, 0, 0, flag, 0, 0, 0, 0, 0, 0, 0x15)
+	b = append(b, "TempoFollowerPrefData"...)
+	return b
+}
+
+func TestVst3FlagLive124(t *testing.T) {
+	for _, f := range []byte{0, 1} {
+		off, on, err := Flag(live124Cfg(f))
+		if err != nil || on != (f == 1) {
+			t.Fatalf("flag %d: got %v, %v", f, on, err)
+		}
+		if live124Cfg(f)[off] != f {
+			t.Fatalf("flag %d: offset %d points elsewhere", f, off)
+		}
+	}
+	nd, err := WithFlag(live124Cfg(0), true)
+	if err != nil || !bytes.Equal(nd, live124Cfg(1)) {
+		t.Fatalf("WithFlag: %v", err)
+	}
+}
+
+func TestVst3FlagLive124WrongFirstField(t *testing.T) {
+	d := bytes.Replace(live124Cfg(0), []byte("A\x00r\x00e\x00"), []byte("X\x00r\x00e\x00"), 1)
+	if _, _, err := Flag(d); !errors.Is(err, ErrLayout) {
+		t.Fatalf("want ErrLayout, got %v", err)
+	}
+	noSchema := append(append([]byte{}, marker...), 3, 0, 0, 0, 1)
+	if _, _, err := Flag(noSchema); !errors.Is(err, ErrLayout) {
+		t.Fatalf("3 fields, no schema: want ErrLayout, got %v", err)
+	}
+}
+
 func TestVst3FlagBadLayout(t *testing.T) {
 	cases := map[string][]byte{
 		"no marker":   []byte("nothing here"),

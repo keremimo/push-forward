@@ -13,6 +13,7 @@ package vst3scan
 // Plan: plans/2026-11-09-vst3-scan-toggle.md
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"log"
@@ -28,8 +29,21 @@ import (
 
 var marker = []byte("\x0fVst3Preferences")
 
-// Layout after marker: 04 00 00 00, then flag byte (0 or 1).
+// Layout after marker: field count (u32 LE), then flag byte (0 or 1).
+// Live 12.3 and older: 4 fields. Live 12.4: 3 fields; then the schema
+// block (first marker) must name AreSystemPathsEnabled first.
 var countField = []byte{4, 0, 0, 0}
+var countField124 = []byte{3, 0, 0, 0}
+
+// firstField124: name length 21, then UTF-16LE "AreSystemPathsEnabled".
+var firstField124 = func() []byte {
+	s := "AreSystemPathsEnabled"
+	b := []byte{byte(len(s)), 0, 0, 0}
+	for _, r := range s {
+		b = append(b, byte(r), 0)
+	}
+	return b
+}()
 
 var (
 	ErrLayout = errors.New("unexpected Preferences.cfg layout")
@@ -44,7 +58,19 @@ func Flag(d []byte) (off int, on bool, err error) {
 		return 0, false, ErrLayout
 	}
 	off = i + len(marker) + len(countField)
-	if off >= len(d) || string(d[off-len(countField):off]) != string(countField) || d[off] > 1 {
+	if off >= len(d) || d[off] > 1 {
+		return 0, false, ErrLayout
+	}
+	switch cnt := string(d[off-len(countField) : off]); cnt {
+	case string(countField):
+	case string(countField124):
+		// 3 fields only trusted when schema says flag comes first.
+		s := bytes.Index(d, marker)
+		want := append(append([]byte{}, countField124...), firstField124...)
+		if s == i || !bytes.HasPrefix(d[s+len(marker):], want) {
+			return 0, false, ErrLayout
+		}
+	default:
 		return 0, false, ErrLayout
 	}
 	return off, d[off] == 1, nil
