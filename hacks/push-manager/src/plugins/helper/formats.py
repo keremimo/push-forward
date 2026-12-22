@@ -16,7 +16,6 @@ import os
 import re
 import struct
 import zipfile
-import zlib
 
 # class_id: 32 upper-case hex digits. comp: state bytes. info: MetaInfo XML
 Preset = collections.namedtuple("Preset", "class_id style name comp info")
@@ -27,6 +26,10 @@ DIVA_CLASS_ID = "D39D5B69D6AF42FA1234567844695661"
 VITAL_VERSION = 0x00010505
 JUCE_END_MARK = bytes(16) + b"JUCEPrivateData"
 EXT = ".vstpreset"
+# .vitalbank limits: Push has little memory
+BANK_MAX_MEMBER = 64 << 20
+BANK_MAX_TOTAL = 1 << 30
+BANK_MAX_MEMBERS = 5000
 
 
 def _info_xml(category, plugin, vendor):
@@ -82,13 +85,41 @@ def vital_comp(text):
     return b"VstW" + struct.pack(">III", 8, 1, 0) + b"CcnK" + struct.pack(">I", len(bank)) + bank
 
 
+def _member(z, name):
+    """One zip member, at most BANK_MAX_MEMBER bytes."""
+    data = bytearray()
+    with z.open(name) as f:
+        while True:
+            # small steps: bzip2/lzma unpack a whole input chunk at once
+            part = f.read(min(4096, BANK_MAX_MEMBER + 1 - len(data)))
+            if not part:
+                return bytes(data)
+            data += part
+            if len(data) > BANK_MAX_MEMBER:
+                raise ValueError("preset in bank too big")
+
+
 def bank_members(path):
-    """Yield (member, file name, bytes) for each preset in a .vitalbank."""
-    with zipfile.ZipFile(path) as z:  # read only, nothing unpacked to disk
+    """Yield (member, file name, bytes) for each preset in a .vitalbank.
+    OSError when file won't open, ValueError when damaged or over a limit."""
+    with open(path, "rb") as f:
+        try:
+            z = zipfile.ZipFile(f)  # read only, nothing unpacked to disk
+            infos = z.infolist()
+            if (len(infos) > BANK_MAX_MEMBERS
+                    or any(i.file_size > BANK_MAX_MEMBER for i in infos)
+                    or sum(i.file_size for i in infos) > BANK_MAX_TOTAL):
+                raise ValueError("bank too big")
+        except Exception as e:
+            raise ValueError(str(e) or type(e).__name__) from e
         for m in sorted(z.namelist()):
             base = m.rsplit("/", 1)[-1]
             if base.lower().endswith(".vital") and not base.startswith("._"):
-                yield m, base, z.read(m)
+                try:
+                    data = _member(z, m)
+                except Exception as e:  # each codec has own error type
+                    raise ValueError(str(e) or type(e).__name__) from e
+                yield m, base, data
 
 
 def diva_comp(filename, h2p):
@@ -163,7 +194,12 @@ def _read(path, rel):
             return f.read()
 
         if head[:4] == b"VST3" or ext == EXT:
-            class_id, chunks = _chunks(whole())
+            try:
+                class_id, chunks = _chunks(whole())
+            except ValueError:
+                if ext == EXT:
+                    raise
+                return []  # only looks like one
             return [Preset(class_id, "", stem, chunks[b"Comp"], chunks.get(b"Info", b""))]
         if head[:4] == b"CcnK" or ext == ".fxp":
             # whole header, but not Surge: another plugin's .fxp
@@ -173,10 +209,15 @@ def _read(path, rel):
             chunk = fxp_chunk(whole())
             return [Preset(SURGE_XT_CLASS_ID, folder or "Patches", patch_name(chunk, stem),
                            surge_comp(chunk), SURGE_XT_INFO)]
-        if head[:2] == b"PK" or ext == ".vitalbank":
-            return [_vital(base, data) for _, base, data in bank_members(path)]
         if ext == ".vital":
             return [_vital(filename, whole())]
+        if head[:2] == b"PK" or ext == ".vitalbank":
+            try:
+                return [_vital(base, data) for _, base, data in bank_members(path)]
+            except (ValueError, RuntimeError):  # RuntimeError: deep JSON
+                if ext == ".vitalbank":
+                    raise
+                return []  # some other zip
         if head.lstrip()[:1] == b"{":  # Vital JSON under another name
             try:
                 data = whole()
@@ -184,7 +225,7 @@ def _read(path, rel):
                 if "synth_version" not in doc and "preset_style" not in doc:
                     return []
                 return [_vital(filename, data)]
-            except ValueError:
+            except (ValueError, RuntimeError):
                 return []
         if ext == ".h2p" or head.startswith((b"/*@Meta", b"#AM=")):
             data = whole()
@@ -202,8 +243,7 @@ def read(path, rel):
         return []
     try:
         return _read(path, rel)
-    except (struct.error, zipfile.BadZipFile, zlib.error, EOFError,
-            RuntimeError, NotImplementedError) as e:  # RuntimeError: encrypted zip, deep JSON
+    except (struct.error, RuntimeError) as e:  # RuntimeError: deep JSON
         raise ValueError(str(e)) from e
 
 

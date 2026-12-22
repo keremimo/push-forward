@@ -7,6 +7,7 @@ import tempfile
 import os
 import unittest
 import zipfile
+from unittest import mock
 
 import formats
 
@@ -27,6 +28,20 @@ def surge_chunk(name):
 
 def fxp(chunk):
     return b"CcnK" + bytes(4) + b"FPCh" + bytes(44) + struct.pack(">I", len(chunk)) + chunk
+
+
+def bank(members, method=zipfile.ZIP_DEFLATED):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", method) as z:
+        for name, data in members:
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def spoil(data):
+    """Overwrite first member's packed bytes."""
+    at = 30 + struct.unpack("<H", data[26:28])[0] + struct.unpack("<H", data[28:30])[0]
+    return data[:at + 4] + b"\xff" * 12 + data[at + 16:]
 
 
 class Case(unittest.TestCase):
@@ -93,6 +108,72 @@ class ReadTest(Case):
                           ("a.vital", b"[1]"), ("a.vitalbank", b"x"),
                           ("a.vstpreset", preset[:30]), ("a.vstpreset", preset[:-9]),
                           ("a.vstpreset", b"junk")):
+            with self.assertRaises(ValueError, msg=(rel, data[:8])):
+                self.read(rel, data)
+
+
+class BankTest(Case):
+    def test_damaged_member(self):
+        for method in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            data = spoil(bank([("One.vital", vital("Bass") * 20)], method))
+            with self.assertRaises(ValueError, msg=method):
+                self.read("a.vitalbank", data)
+
+    def test_missing_file(self):
+        with self.assertRaises(OSError):
+            formats.read(os.path.join(self.dir, "no.vitalbank"), "no.vitalbank")
+
+    def test_limits(self):
+        self.assertEqual((formats.BANK_MAX_MEMBER, formats.BANK_MAX_TOTAL, formats.BANK_MAX_MEMBERS),
+                         (64 << 20, 1 << 30, 5000))
+        one = vital("Bass")
+        data = bank([("One.vital", one), ("Two.vital", one), ("readme.txt", b"x")])
+        fits = {"BANK_MAX_MEMBER": len(one), "BANK_MAX_TOTAL": 2 * len(one) + 1, "BANK_MAX_MEMBERS": 3}
+        with mock.patch.multiple(formats, **fits):
+            self.assertEqual(len(self.read("a.vitalbank", data)), 2)
+        for name, limit in fits.items():
+            # nothing unpacked when over
+            with mock.patch.object(formats, name, limit - 1), \
+                    mock.patch.object(zipfile.ZipFile, "open", side_effect=AssertionError):
+                with self.assertRaises(ValueError, msg=name):
+                    self.read("a.vitalbank", data)
+
+    def test_lying_size(self):
+        data = bytearray(bank([("One.vital", vital("Bass") + b" " * 5000)]))
+        for sig, at in ((b"PK\x03\x04", 22), (b"PK\x01\x02", 24)):
+            i = data.index(sig) + at
+            data[i:i + 4] = struct.pack("<I", 10)
+        with mock.patch.object(formats, "BANK_MAX_MEMBER", 100):
+            with self.assertRaises(ValueError):
+                self.read("a.vitalbank", bytes(data))
+
+    def test_member_read_is_capped(self):
+        # even if zipfile gave more than declared
+        class Endless(io.RawIOBase):
+            given = 0
+
+            def read(self, n=-1):
+                assert 0 < n <= 1 << 16, n
+                Endless.given += n
+                return b"x" * n
+        data = bank([("One.vital", vital("Bass"))])
+        with mock.patch.object(formats, "BANK_MAX_MEMBER", 100000), \
+                mock.patch.object(zipfile.ZipFile, "open", return_value=Endless()):
+            with self.assertRaises(ValueError):
+                self.read("a.vitalbank", data)
+        self.assertLessEqual(Endless.given, 100001)
+
+
+class UnknownTest(Case):
+    def test_magic_without_extension(self):
+        preset = formats.vstpreset(formats.Preset(VITAL_ID, "", "a", b"comp", b"info"))
+        junk = (b"VST3", b"VST3 notes", preset[:-9], b"PK", b"PK\x03\x04junk",
+                bank([("One.vital", b"not json")]), spoil(bank([("One.vital", vital("B") * 20)])))
+        for data in junk:
+            self.assertEqual(self.read("a.bin", data), [], data[:8])
+        for rel, data in (("a.vstpreset", b"VST3 notes"), ("a.vitalbank", b"PK"),
+                          ("a.vital", b"PK\x03\x04junk"),
+                          ("a.vitalbank", bank([("One.vital", b"not json")]))):
             with self.assertRaises(ValueError, msg=(rel, data[:8])):
                 self.read(rel, data)
 

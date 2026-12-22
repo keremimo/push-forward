@@ -21,7 +21,6 @@ import argparse
 import importlib.util
 import os
 import sys
-import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location(
@@ -50,7 +49,7 @@ def presets(src):
                     continue
                 for m, base, data in formats.bank_members(path):
                     yield path + ":" + m, base, data
-            except (OSError, zipfile.BadZipFile) as e:
+            except (OSError, ValueError) as e:
                 yield path, fn, e
 
 
