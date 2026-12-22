@@ -48,7 +48,7 @@ The fast path:
 
 | Plugin | Result on Push |
 |--------|----------------|
-| Vital 1.5.5 (instrument) | The official Linux build loads on Push and its parameters are read. Use 1.5.5: the 1.6.0 and 1.6.2 builds need glibc 2.38, Push has 2.35. |
+| Vital 1.5.5 (instrument) | The official Linux build loads and plays, with encoder pages and presets. Use 1.5.5: the 1.6.0 and 1.6.2 builds need glibc 2.38, Push has 2.35. |
 | Surge XT 1.4 (instrument) | Scans, loads, plays, presets and encoder map work |
 | Dragonfly Reverb 3.2.10 (Early Reflections, Hall, Plate, Room; effects) | All four scan and are listed. Load them on an **audio** track. |
 | Dexed 1.0.1 (instrument) | The official Linux download does **not** load: it needs glibc 2.38 and Push has 2.35. Built from source on Ubuntu 22.04 it scans and is listed. |
@@ -440,8 +440,10 @@ ssh root@push.local 'chown -R ableton:users "/data/Music/Ableton/User Library/My
 
 ### Load a preset from Push Manager
 
-Push's own browser does not list plugins, so it does not show the preset
-either. Push Manager does. Select a track first. The plugin and its preset load
+Push's own browser shows the presets when the Plugins category is on (see
+[Push's own Plugins category](#pushs-own-plugins-category)): **Add Device > Plugins**,
+then open the plugin. Tested on 2026-12-22 with Vital and 245 presets (Live 12.4.17).
+Without that category, use Push Manager. Select a track first. The plugin and its preset load
 on the selected track.
 
 **Shadow UI (on the Push):** open the **PLUGINS** tab. A plugin that has presets

@@ -2,7 +2,7 @@
 """Turn Vital presets (.vital, .vitalbank) into .vstpreset files for the Push 3 User Library.
 
 Vital has no preset parameter and its window cannot show on Push, so a preset must
-come from Live's browser. No Live and no Vital needed for the conversion.
+come from Push's or Live's browser. No Live and no Vital needed for the conversion.
 
     ./scripts/VST/vital-to-vstpreset.py "My Vital presets" --install push.local
 
