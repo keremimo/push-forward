@@ -85,20 +85,23 @@ func TestMapParamsRules(t *testing.T) {
 	ps[2].Flags = 1 | 1<<15
 	ps[3].Flags = 0
 	ps[4].List = true
-	got := MapParams(ps)
-	if len(got) != 16 {
+	got := rackParams(usable(ps))
+	if len(got) != 17 { // 20 minus hidden, bypass, not automatable
 		t.Fatalf("len %d", len(got))
 	}
-	if got[0].ID != 104 || !got[0].Enum {
+	if got[0].ID != 102 { // program change goes first
 		t.Fatalf("first %+v", got[0])
 	}
-	for _, g := range got {
+	if got[1].ID != 104 || !got[1].Enum {
+		t.Fatalf("second %+v", got[1])
+	}
+	for _, g := range got[1:] {
 		if g.ID < 104 {
 			t.Fatalf("bad param %d", g.ID)
 		}
 	}
 	ps = append([]Param{{ID: 1, Flags: 3}}, ps[:0]...)
-	if len(MapParams(ps)) != 0 {
+	if len(rackParams(usable(ps))) != 0 {
 		t.Fatal("read-only must be skipped")
 	}
 }
@@ -108,7 +111,7 @@ func TestMapParamsFew(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		ps = append(ps, Param{ID: uint32(i), Flags: 1})
 	}
-	if len(MapParams(ps)) != 5 {
+	if len(rackParams(usable(ps))) != 5 {
 		t.Fatal("no padding")
 	}
 }

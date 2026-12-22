@@ -48,6 +48,7 @@ The fast path:
 
 | Plugin | Result on Push |
 |--------|----------------|
+| Vital 1.5.5 (instrument) | The official Linux build loads on Push and its parameters are read. Use 1.5.5: the 1.6.0 and 1.6.2 builds need glibc 2.38, Push has 2.35. |
 | Surge XT 1.4 (instrument) | Scans, loads, plays, presets and encoder map work |
 | Dragonfly Reverb 3.2.10 (Early Reflections, Hall, Plate, Room; effects) | All four scan and are listed. Load them on an **audio** track. |
 | Dexed 1.0.1 (instrument) | The official Linux download does **not** load: it needs glibc 2.38 and Push has 2.35. Built from source on Ubuntu 22.04 it scans and is listed. |
@@ -520,12 +521,16 @@ use **Folder...** in the web Browser, or edit the file over SSH.
 
 Push Manager can write one rack for every VST3 plugin Live has scanned. The racks
 sit in the User Library, under `Presets/Instruments/Plugins` and
-`Presets/Audio Effects/Plugins`. Each rack maps up to 16 parameters of its plugin
-to the encoders. It skips hidden, read-only and bypass parameters, and empty slots such
+`Presets/Audio Effects/Plugins`. Each rack maps up to 64 parameters of its plugin
+to the encoders, 8 per page. It skips hidden, read-only and bypass parameters, and empty slots such
 as `M1: -` or `Reserved1`. A plugin with 32 parameters or fewer keeps its own order. For
-a bigger one, such as a synth, Push Manager looks for the usual controls by name: filter
-and amp envelope on the first page, oscillators, LFO rate, glide and volume on the
-second. If it finds fewer than 8 of them, it uses the plugin's order.
+a bigger one, such as a synth, Push Manager looks for the usual controls by name and
+makes these pages: filter and amp envelope, oscillator 1, 2 and 3, mixer, filter envelope
+and filter 2, LFO 1 and 2, glide and output. If it finds fewer than 8 controls, it uses
+the plugin's first 32 parameters. A parameter that changes the preset is first, when the
+plugin has one. Surge XT, Vital and Valhalla Supermassive do not have one. Vital has pages picked by hand
+(`hacks/push-manager/src/pluginracks/pages.go`): filter 1 and amp envelope, oscillator 1,
+2 and 3, filter 2 and envelope 2, LFOs, effects, macros.
 
 Turn it on in the web UI: System page, VST3 PLUGINS card, **Racks and encoders on Push**.
 It is off by default, also after an update. When it is on, Push Manager checks Live's

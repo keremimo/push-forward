@@ -109,10 +109,10 @@ func (r *Result) fail(format string, a ...any) {
 
 var mu sync.Mutex
 
-// MapParams: usable params as a rack's encoder map.
-func MapParams(ps []Param) []livedevice.RackParam {
+// rackParams: params as a rack's encoder map.
+func rackParams(ps []Param) []livedevice.RackParam {
 	out := []livedevice.RackParam{}
-	for _, p := range usable(ps) {
+	for _, p := range ps {
 		out = append(out, livedevice.RackParam{ID: p.ID, Enum: p.List})
 	}
 	return out
@@ -316,9 +316,10 @@ func Sync(cfg Config) Result {
 				res.fail("%s: unknown kind, no rack", p.Name)
 				continue
 			}
+			ps := encoders(*cl)
 			wants = append(wants, want{kind: kind, dir: folderFor(tree, p.Name, g.info.Vendor),
-				base: safeName(cl.Name), uid: cl.UID, name: asciiOnly(cl.Name), params: MapParams(cl.Params)})
-			if ps := usable(cl.Params); len(ps) > 0 {
+				base: safeName(cl.Name), uid: cl.UID, name: asciiOnly(cl.Name), params: rackParams(ps)})
+			if len(ps) > 0 {
 				c := wantConfig{rel: configPath(p.Vendor, p.Name), name: p.Name}
 				if c.data, err = renderConfig(p.UID, kind, p.Name, ps); err != nil {
 					res.fail("%s: %v", p.Name, err)

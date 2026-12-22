@@ -47,6 +47,18 @@ class DbTest(unittest.TestCase):
         self.assertTrue(r.stderr)
 
 
+class ClassIdTest(unittest.TestCase):
+    def test_id_with_zero_bytes(self):
+        # Vital's ID ends in zero bytes
+        sys.path.insert(0, HERE)
+        import plugin_info
+        raw = b"VSTVitavital" + bytes(4)
+        for t in (plugin_info.PClassInfo, plugin_info.PClassInfo2):
+            info = t()
+            info.cid[:] = raw
+            self.assertEqual(bytes(info.cid), raw)
+
+
 class GuardTest(unittest.TestCase):
     def test_plugin_noise_goes_to_stderr(self):
         code = ("import sys; sys.path.insert(0, %r); import plugin_info as p\n"

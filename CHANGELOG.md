@@ -10,7 +10,7 @@ between minor versions).
 ### Added
 
 - Push Display can show Push's own **Plugins** category in Add Device, which the Push app hides on standalone. Off by default: create `show-plugins` in the hack's folder and restart the Push app. Nothing in `/opt` changes. See `docs/vst3-on-push3.md`.
-- Push Manager writes one rack for every scanned VST3 plugin, so the plugins show in Push's own browser (User Library > Presets > Instruments > Plugins, and Audio Effects > Plugins). Each rack maps up to 16 parameters to the encoders. For a synth with many parameters it picks the filter, envelope, oscillator and volume controls, not empty macro slots. A switch in the VST3 PLUGINS card on the System page turns it on (off by default, also after an update). It keeps the racks in step with Live's plugin database every 60 s, follows `plugin-folders.json`, and removes only its own files when you switch off. Routes: `GET`/`POST /api/pluginracks`, `POST /api/pluginracks/rebuild`. Tested on Live 12.4.17: the rack shows under Add Device > User Library and loads the plugin. See `docs/vst3-on-push3.md`.
+- Push Manager writes one rack for every scanned VST3 plugin, so the plugins show in Push's own browser (User Library > Presets > Instruments > Plugins, and Audio Effects > Plugins). Each rack maps up to 64 parameters to the encoders, 8 per page. For a synth with many parameters it picks the filter, envelope, oscillator, mixer and LFO controls, not empty macro slots. A switch in the VST3 PLUGINS card on the System page turns it on (off by default, also after an update). It keeps the racks in step with Live's plugin database every 60 s, follows `plugin-folders.json`, and removes only its own files when you switch off. Routes: `GET`/`POST /api/pluginracks`, `POST /api/pluginracks/rebuild`. Tested on Live 12.4.17: the rack shows under Add Device > User Library and loads the plugin. See `docs/vst3-on-push3.md`.
 - Plugins loaded from Push's **Plugins** category have their parameters on the encoders, with no rack. Push Manager writes Live's default parameter list (`Default.appc`) for every scanned VST3 plugin, with the same switch as the racks. A file you made yourself is never changed. See `docs/vst3-on-push3.md`.
 - `core/livedevice.RenderRack` writes a rack for any VST3 plugin from its real parameter IDs. `RenderPreset` gives the same output as before.
 - `scripts/VST/diva-h2p-to-vstpreset.py` turns u-he Diva `.h2p` patches into `.vstpreset` files for the Push User Library. Docs: Diva (Linux build) runs on Push as a VST3. Its license is the file `com.u-he.Diva.user.txt` in `/data/.u-he/Diva/Support/`.
@@ -22,6 +22,7 @@ between minor versions).
 ### Fixed
 
 - Plugin racks: a newly scanned plugin gets its rack within a minute. Live writes a new scan to the `-wal` file of its plugin database, and Push Manager watched only the main file.
+- Plugin racks: a plugin whose class ID contains a zero byte (for example Vital) got a rack without parameters. The ID was cut at the zero byte.
 - The VST3 scan switch works with Live 12.4. Live 12.4 has 3 fields in its `Vst3Preferences` block, not 4, so Push Manager said "unexpected Preferences.cfg layout" and could not turn scanning on.
 
 

@@ -57,7 +57,7 @@ class ParameterInfo(ctypes.Structure):
 
 class PClassInfo(ctypes.Structure):
     _fields_ = [
-        ("cid", ctypes.c_char * 16),
+        ("cid", ctypes.c_uint8 * 16),  # not c_char: that stops at a zero byte
         ("cardinality", ctypes.c_int32),
         ("category", ctypes.c_char * 32),
         ("name", ctypes.c_char * 64),
@@ -66,7 +66,7 @@ class PClassInfo(ctypes.Structure):
 
 class PClassInfo2(ctypes.Structure):
     _fields_ = [
-        ("cid", ctypes.c_char * 16),
+        ("cid", ctypes.c_uint8 * 16),  # not c_char: that stops at a zero byte
         ("cardinality", ctypes.c_int32),
         ("category", ctypes.c_char * 32),
         ("name", ctypes.c_char * 64),
