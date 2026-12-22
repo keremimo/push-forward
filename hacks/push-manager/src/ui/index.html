@@ -22,6 +22,7 @@
     <nav class="header-nav" id="header-nav" style="display:none"></nav>
     <button id="btn-back" onclick="goBack()">‹ Back</button>
     <button id="btn-browser" onclick="showBrowser()">Browser</button>
+    <button id="btn-plugins" onclick="showPlugins()">Plugins</button>
     <button id="btn-stats" onclick="showStats()">System</button>
     <button id="btn-display" onclick="showDisplay()">Display</button>
     <button id="btn-midi" onclick="showMidi()">MIDI</button>
@@ -73,6 +74,35 @@
       <button class="pb-paste" onclick="doPaste()">Paste here</button>
       <button class="pb-cancel" onclick="clearClip()">✕</button>
     </div>
+  </div>
+
+  <!-- Plugins -->
+  <div id="view-plugins" style="display:none">
+    <div class="plug-head">
+      <h1 class="page-title">Plugins</h1>
+      <button class="plug-btn go" id="plug-add" data-act="add">Add...</button>
+    </div>
+    <p class="page-desc" id="plug-takes">Add takes plugins for Linux (a .vst3 folder, .zip, .deb, .tar.gz, .tar.xz) and presets (.vital, .vitalbank, .fxp, .h2p, .vstpreset). You can also drop them on this page.</p>
+    <div id="plug-say" class="plug-sr" role="status" aria-live="polite"></div>
+    <div id="plug-bar" class="plug-bar" tabindex="-1" hidden>
+      <span id="plug-bar-msg"></span>
+      <button class="plug-btn" id="plug-restart" data-act="restart">Restart Live</button>
+    </div>
+    <div id="plug-err" class="plug-box err" tabindex="-1" hidden>
+      <span id="plug-err-msg"></span>
+      <button class="plug-btn" id="plug-again" data-act="again">Try again</button>
+    </div>
+    <div id="plug-job" class="plug-box" tabindex="-1" hidden>
+      <div id="plug-run">
+        <div class="plug-step"><span id="plug-step"></span><span id="plug-far"></span></div>
+        <div id="plug-prog" class="plug-prog" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+        <button class="plug-btn" id="plug-cancel" data-act="cancel">Cancel</button>
+      </div>
+      <ul id="plug-notes"></ul>
+      <p id="plug-job-err" class="plug-bad"></p>
+    </div>
+    <p id="plug-info" class="plug-info" hidden></p>
+    <div id="plug-rows"></div>
   </div>
 
   <!-- Stats -->
@@ -559,6 +589,30 @@
     </div>
   </div>
 </div>
+
+<!-- Plugins page: a question, and files or a folder -->
+<dialog id="plug-ask" class="plug-dlg" aria-labelledby="plug-ask-msg">
+  <form method="dialog" class="plug-sheet">
+    <p id="plug-ask-msg"></p>
+    <p id="plug-ask-more"></p>
+    <div class="sh-btns">
+      <button class="sh-btn cancel" value="">Cancel</button>
+      <button class="sh-btn confirm" id="plug-ask-yes" value="yes"></button>
+    </div>
+  </form>
+</dialog>
+<dialog id="plug-pick" class="plug-dlg" aria-labelledby="plug-pick-msg">
+  <form method="dialog" class="plug-sheet">
+    <p id="plug-pick-msg">What do you want to add?</p>
+    <div class="sh-btns">
+      <button class="sh-btn confirm go" value="files">Files</button>
+      <button class="sh-btn confirm go" id="plug-pick-folder" value="folder">A folder</button>
+      <button class="sh-btn cancel" value="">Cancel</button>
+    </div>
+  </form>
+</dialog>
+<input type="file" id="plug-files" multiple hidden>
+<input type="file" id="plug-folder" webkitdirectory multiple hidden>
 
 <footer id="footer">
   <p>This project is not approved, endorsed or supported by Ableton. Use at your own risk.</p>

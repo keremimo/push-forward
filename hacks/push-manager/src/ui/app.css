@@ -321,15 +321,15 @@ body {
 }
 #btn-stats:hover  { color: var(--blue); }
 #btn-stats.active { color: var(--blue); }
-#btn-browser {
+#btn-browser, #btn-plugins {
   background: none; border: none; cursor: pointer;
   font-size: 12px; font-weight: 600; color: var(--grey-mid);
   padding: 6px 0 6px 8px; font-family: inherit;
   white-space: nowrap; flex-shrink: 0; letter-spacing: 0.04em;
   text-transform: uppercase; transition: color 0.1s;
 }
-#btn-browser:hover { color: var(--blue); }
-#btn-browser.active { color: var(--blue); }
+#btn-browser:hover, #btn-plugins:hover { color: var(--blue); }
+#btn-browser.active, #btn-plugins.active { color: var(--blue); }
 
 /* ── Stats view ─────────────────────────────────────────────────────────── */
 .stat-row {
@@ -714,3 +714,96 @@ body.has-update-bar { padding-bottom: 52px; }
 /* System tab: PushHack script, VST3 and update cards side by side */
 .sys-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; align-items: start; }
 @media (max-width: 900px) { .sys-cards { grid-template-columns: 1fr; } }
+
+/* ── Plugins view ──────────────────────────────────────────────────────── */
+#view-plugins [hidden], .plug-dlg [hidden] { display: none !important; }
+#view-plugins.drag-over { outline: 2px dashed var(--blue); outline-offset: 8px; }
+#view-plugins :focus-visible, .plug-dlg :focus-visible, #btn-plugins:focus-visible {
+  outline: 2px solid var(--black); outline-offset: 2px;
+}
+.plug-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.plug-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; }
+.plug-head .page-title { margin: 0; }
+#plug-takes { margin: 6px 0 16px; font-size: 13px; }
+
+.plug-btn {
+  min-height: 40px; padding: 6px 14px; flex-shrink: 0;
+  background: var(--grey); color: var(--black); border: 1px solid var(--grey-mid);
+  border-radius: 5px; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap;
+}
+.plug-btn.go { background: var(--blue); border-color: var(--blue); color: #fff; }
+.plug-btn:hover { opacity: 0.8; }
+.plug-btn[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+
+.plug-bar, .plug-box { margin-bottom: 12px; padding: 10px 14px; border-radius: 6px; font-size: 14px; scroll-margin: 72px; }
+.plug-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px;
+  background: var(--yellow); color: rgb(22, 22, 24); font-weight: 600;
+}
+.plug-bar .plug-btn { background: rgb(22, 22, 24); border-color: rgb(22, 22, 24); color: #fff; font-weight: 600; }
+#view-plugins .plug-bar :focus-visible { outline-color: rgb(22, 22, 24); }
+.plug-box { border: 1px solid var(--grey-mid); overflow-wrap: anywhere; }
+.plug-box.err { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-color: var(--red); color: var(--red); }
+#plug-err-msg { min-width: 0; }
+.plug-bad { color: var(--red); }
+.plug-step { display: flex; justify-content: space-between; gap: 12px; }
+#plug-step { min-width: 0; }
+#plug-far { flex-shrink: 0; color: var(--grey-mid); font-size: 13px; font-variant-numeric: tabular-nums; }
+.plug-prog { height: 4px; margin: 8px 0 12px; background: var(--grey); overflow: hidden; }
+.plug-prog div { height: 100%; background: var(--blue); transition: width 0.4s ease; }
+.plug-prog.any div { width: 30%; animation: plug-any 1.4s ease-in-out infinite; }
+@keyframes plug-any { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .plug-prog.any div { width: 100%; opacity: 0.5; animation: none; } }
+#plug-notes { list-style: none; }
+#plug-notes li + li { margin-top: 4px; }
+.plug-info { margin-bottom: 12px; font-size: 14px; color: var(--grey-mid); }
+
+.plug-row { border-top: 1px solid var(--grey); }
+.plug-row:last-child { border-bottom: 1px solid var(--grey); }
+.plug-top { display: flex; align-items: center; gap: 12px; }
+.plug-open {
+  flex: 1; min-width: 0; min-height: 60px; padding: 10px 0;
+  display: flex; align-items: flex-start; gap: 10px;
+  background: none; border: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.plug-open:hover .plug-name { color: var(--grey-mid); }
+.plug-arrow { width: 10px; flex-shrink: 0; color: var(--grey-mid); font-size: 18px; line-height: 21px; transition: transform 0.12s; }
+.plug-open[aria-expanded="true"] .plug-arrow { transform: rotate(90deg); }
+.plug-what { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 3fr); gap: 0 16px; overflow-wrap: anywhere; line-height: 21px; }
+.plug-name, .plug-pack-name { font-size: 14px; font-weight: 500; }
+.plug-meta { font-size: 13px; color: var(--grey-mid); }
+.plug-status { font-size: 13px; }
+.plug-btns { display: flex; gap: 8px; flex-shrink: 0; }
+.plug-more { padding: 0 0 12px 20px; font-size: 13px; color: var(--grey-mid); }
+.plug-more ul { list-style: none; }
+.plug-more li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.plug-more p { padding: 6px 0; }
+.plug-more a { color: var(--black); display: inline-block; padding: 11px 0; }
+.plug-pack { min-width: 0; overflow-wrap: anywhere; }
+.plug-pack-name { display: block; color: var(--black); }
+
+.plug-dlg {
+  width: 100%; max-width: 100%; margin: auto 0 0; border: none;
+  background: var(--white); color: var(--black);
+}
+.plug-dlg[open] { animation: sh-in 0.2s cubic-bezier(0.22,1,0.36,1); }
+.plug-dlg::backdrop { background: rgba(0,0,0,0.75); }
+.plug-sheet { padding: 24px var(--px) calc(24px + var(--safe-bot)); }
+.plug-sheet p { margin-bottom: 16px; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.plug-sheet p:empty { display: none; }
+.plug-sheet .sh-btn.go { background: var(--blue); color: #fff; }
+
+@media (min-width: 601px) {
+  .plug-open { align-items: center; }
+  .plug-top .plug-btns { min-width: 84px; justify-content: flex-end; } /* same columns in all rows */
+}
+@media (max-width: 600px) {
+  /* more buttons than a phone is wide: header scrolls, not the page */
+  .header-inner { overflow-x: auto; scrollbar-width: none; }
+  .header-inner::-webkit-scrollbar { display: none; }
+  .header-nav { min-width: 30vw; } /* else the folder path has no room at all */
+  #btn-plugins { min-height: 40px; }
+  .plug-what { grid-template-columns: minmax(0, 1fr); }
+  .plug-status:empty, .plug-meta:empty { display: none; }
+  .plug-btns { flex-direction: column; }
+}
