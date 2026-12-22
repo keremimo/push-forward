@@ -17,7 +17,10 @@ import (
 const loosePack = "My presets"
 
 // group: files that make one pack. Scan reads dir, convert reads src.
-type group struct{ name, dir, src string }
+type group struct {
+	name, dir, src string
+	got            scanned
+}
 
 // AddFiles takes what is in dir, a folder in tmp/, and removes dir.
 // Subfolders and files must be readable for user ableton.
@@ -35,9 +38,20 @@ func (j *job) addFiles(dir string) error {
 	if err != nil {
 		return j.failed(err, "The uploaded files cannot be read")
 	}
+	// all plugins before any presets: they may come in different files
+	for i := range groups {
+		if err := j.scan(&groups[i]); err != nil {
+			return err
+		}
+	}
+	for _, g := range groups {
+		if err := j.addBundles(g); err != nil {
+			return err
+		}
+	}
 	unknown := 0
 	for _, g := range groups {
-		n, err := j.addGroup(g)
+		n, err := j.addPresets(g)
 		if err != nil {
 			return err
 		}
@@ -67,7 +81,7 @@ func (j *job) sort(dir string) ([]group, error) {
 	in := func(path string) string { rel, _ := filepath.Rel(tmp, path); return rel }
 	newGroup := func(name string) (group, error) {
 		d := j.path(j.dir, "in")
-		return group{name, d, d}, os.Mkdir(d, 0o755)
+		return group{name: name, dir: d, src: d}, os.Mkdir(d, 0o755)
 	}
 	from, err := j.s.openJob(dir)
 	if err != nil {
@@ -104,7 +118,7 @@ func (j *job) sort(dir string) ([]group, error) {
 			j.note("%s could not be unpacked: %v", d.Name(), err)
 			return nil
 		}
-		groups = append(groups, group{stem(d.Name()), folder, folder})
+		groups = append(groups, group{name: stem(d.Name()), dir: folder, src: folder})
 		return nil
 	})
 	if err != nil {
@@ -190,17 +204,18 @@ type scanned struct {
 	Unknown int
 }
 
-// addGroup adds plugins, then presets. Gives the number of unknown files.
-func (j *job) addGroup(g group) (unknown int, err error) {
+func (j *job) scan(g *group) error {
 	if err := j.step("Looking at " + g.name); err != nil {
-		return 0, err
+		return err
 	}
-	var got scanned
-	if err := j.s.ask(&got, "scan", g.dir); err != nil {
+	if err := j.s.ask(&g.got, "scan", g.dir); err != nil {
 		j.note("%s could not be read: %v", g.name, err)
-		return 0, nil
 	}
-	for _, b := range got.Bundles {
+	return nil
+}
+
+func (j *job) addBundles(g group) error {
+	for _, b := range g.got.Bundles {
 		if _, err := under(g.dir, b.Path); err != nil || !isBundle(filepath.Base(b.Path)) {
 			j.note("%s could not be read: bad helper output", g.name)
 			continue
@@ -208,7 +223,7 @@ func (j *job) addGroup(g group) (unknown int, err error) {
 		switch b.System {
 		case "linux":
 			if err := j.addBundle(b.Path); err != nil {
-				return 0, err
+				return err
 			}
 		case "windows":
 			j.note("This is a Windows plugin. Push needs the Linux version.")
@@ -218,8 +233,13 @@ func (j *job) addGroup(g group) (unknown int, err error) {
 			j.note("%s holds no plugin that Push can use.", filepath.Base(b.Path))
 		}
 	}
-	unknown = got.Unknown - countJunk(g.dir)
-	if got.Presets+unknown <= 0 {
+	return nil
+}
+
+// addPresets gives the number of unknown files.
+func (j *job) addPresets(g group) (unknown int, err error) {
+	unknown = g.got.Unknown - countJunk(g.dir)
+	if g.got.Presets+unknown <= 0 {
 		return 0, nil
 	}
 	bad, err := j.presets(g.name, "user", g.src, "", func(classID string) (target, bool) {
@@ -230,7 +250,7 @@ func (j *job) addGroup(g group) (unknown int, err error) {
 		if t, ok := j.s.managed(st, "", classID); ok {
 			return t, true
 		}
-		return j.s.onDisk(st, classID)
+		return j.onDisk(st, classID)
 	})
 	for _, b := range bad {
 		// counted as a preset not usable. In a bank: the bank is known

@@ -118,7 +118,7 @@ func (j *job) check(name string, bundles, want []string) (map[string]string, err
 	return classes, nil
 }
 
-type move struct{ from, to string }
+type move struct{ from, to, hash string } // hash: "" = not checked on the way back
 
 // place copies checked bundles and puts them in VST3Dir. One of them is
 // there already: all go to staged/. On error nothing is left.
@@ -128,6 +128,9 @@ func (j *job) place(p Plugin, from []string) error {
 		return err
 	}
 	// same file system as VST3Dir, and a folder only root can write
+	if err := s.room(); err != nil {
+		return err
+	}
 	fresh, hashes := j.path(j.dir, "new"), map[string]string{}
 	for _, path := range from {
 		hash, err := s.copyBundle(fresh, path)
@@ -179,7 +182,7 @@ func (j *job) place(p Plugin, from []string) error {
 			switch {
 			case !exists(path):
 			case filepath.Dir(path) == s.staged():
-				moves = append(moves, move{path, filepath.Join(old, base)})
+				moves = append(moves, move{path, filepath.Join(old, base), ""})
 			default:
 				p.Bundles[path] = hash // ours until the swap
 			}
@@ -191,7 +194,7 @@ func (j *job) place(p Plugin, from []string) error {
 	if to == s.staged() {
 		// left by a stop, in no list
 		for base := range hashes {
-			m := move{filepath.Join(to, base), filepath.Join(old, base)}
+			m := move{filepath.Join(to, base), filepath.Join(old, base), ""}
 			if exists(m.from) && !slices.Contains(moves, m) {
 				moves = append(moves, m)
 			}
@@ -199,18 +202,28 @@ func (j *job) place(p Plugin, from []string) error {
 	}
 	for base, hash := range hashes {
 		p.Bundles[filepath.Join(to, base)] = hash
-		moves = append(moves, move{filepath.Join(fresh, base), filepath.Join(to, base)})
+		moves = append(moves, move{filepath.Join(fresh, base), filepath.Join(to, base), hash})
 	}
 	st.Plugins = append(st.Plugins, p)
 
 	done := 0
 	undo := func(st State) error { // holds mu
 		var err error
+		lost := map[string]bool{} // the user's by now
 		for _, m := range slices.Backward(moves[:done]) {
+			if m.hash != "" {
+				if !exists(m.to) {
+					continue
+				}
+				if now, e := hashTree(m.to); e != nil || now != m.hash {
+					lost[m.to] = true
+					continue
+				}
+			}
 			err = errors.Join(err, os.Rename(m.to, m.from))
 		}
 		done = 0
-		st.Plugins = before
+		st.Plugins = without(before, lost)
 		return errors.Join(err, s.save(st))
 	}
 	err = s.save(st) // before the bundle: see forgetLost
@@ -225,6 +238,12 @@ func (j *job) place(p Plugin, from []string) error {
 		return errors.Join(err, undo(st))
 	}
 	_ = syncDir(vst3)
+	if to == s.staged() {
+		if r, err := os.OpenRoot(to); err == nil {
+			_ = syncDir(r)
+			r.Close()
+		}
+	}
 	j.undos = append(j.undos, func() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -236,6 +255,24 @@ func (j *job) place(p Plugin, from []string) error {
 	})
 	j.res.Plugins = append(j.res.Plugins, p.Name)
 	return nil
+}
+
+// without drops these bundles, and a plugin that has no other.
+func without(ps []Plugin, paths map[string]bool) []Plugin {
+	var left []Plugin
+	for _, p := range ps {
+		p.Bundles, p.Classes = maps.Clone(p.Bundles), maps.Clone(p.Classes)
+		for path := range p.Bundles {
+			if paths[path] {
+				delete(p.Bundles, path)
+				maps.DeleteFunc(p.Classes, func(_, base string) bool { return base == filepath.Base(path) })
+			}
+		}
+		if len(p.Bundles) > 0 {
+			left = append(left, p)
+		}
+	}
+	return left
 }
 
 // copyBundle copies a bundle in a job folder to folder to, for user ableton.
@@ -294,8 +331,10 @@ type infoAt struct {
 	info  pluginracks.Info
 }
 
-// onDisk asks the bundles in VST3Dir that we did not install.
-func (s *Store) onDisk(st State, classID string) (target, bool) {
+// onDisk asks the bundles in VST3Dir that we did not install. Also ends
+// when the job was stopped: the caller looks.
+func (j *job) onDisk(st State, classID string) (target, bool) {
+	s := j.s
 	ours := map[string]bool{}
 	for _, p := range st.Plugins {
 		for path := range p.Bundles {
@@ -303,7 +342,10 @@ func (s *Store) onDisk(st State, classID string) (target, bool) {
 		}
 	}
 	for _, path := range s.bundlesOnDisk() {
-		if ours[path] || pluginracks.HasLiveDevice(path) {
+		if j.stopped() != nil {
+			break
+		}
+		if ours[path] || j.noInfo[path] || pluginracks.HasLiveDevice(path) {
 			continue
 		}
 		mtime := pluginracks.BundleMTime(path)
@@ -311,7 +353,9 @@ func (s *Store) onDisk(st State, classID string) (target, bool) {
 		if !ok || mtime == 0 || known.(infoAt).mtime != mtime {
 			info, err := s.info(path)
 			if err != nil {
-				continue // not remembered: a busy Push may just be slow
+				// for this job only: a busy Push may just be slow
+				j.noInfo[path] = true
+				continue
 			}
 			known = infoAt{mtime, info}
 			s.infos.Store(path, known)

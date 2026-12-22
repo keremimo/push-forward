@@ -47,4 +47,19 @@ var recipes = sync.OnceValue(func() []Recipe {
 	return rs
 })
 
+const divaClass = "D39D5B69D6AF42FA1234567844695661" // no recipe, but formats.py reads it
+
+// pluginOf names the plugin of a class. "" = not known.
+func pluginOf(classID string) string {
+	if classID == divaClass {
+		return "Diva"
+	}
+	for _, r := range recipes() {
+		if slices.Contains(r.Package.ClassIDs, classID) {
+			return r.Name
+		}
+	}
+	return ""
+}
+
 func Recipes() []Recipe { return slices.Clone(recipes()) }

@@ -228,7 +228,8 @@ func (s *Store) chownTree(r *os.Root) error {
 	return s.Chown(r, ".")
 }
 
-func syncDir(r *os.Root) error {
+// var: tests
+var syncDir = func(r *os.Root) error {
 	f, err := r.Open(".")
 	if err != nil {
 		return err

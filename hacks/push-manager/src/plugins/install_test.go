@@ -537,11 +537,8 @@ func notes(n ...string) Result { return Result{Notes: n} }
 
 func TestAddPackForMissingPlugin(t *testing.T) {
 	sh := newShop(t)
-	sh.wantResult(sh.addFiles("One.vital", preset1), notes(noteMissing))
+	sh.wantResult(sh.addFiles("One.vital", preset1), notes("These presets need Vital, which is not installed."))
 	sh.nothing()
-	if noteMissing != "These presets are for a plugin that is not installed." {
-		t.Error(noteMissing)
-	}
 }
 
 func TestAddUnknown(t *testing.T) {
