@@ -1,0 +1,64 @@
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "plugin_info.py")
+
+
+def run(*args):
+    return subprocess.run([sys.executable, SCRIPT, *args],
+                          capture_output=True, text=True, timeout=60)
+
+
+class DbTest(unittest.TestCase):
+    def test_db_lists_enabled(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "plugins.db")
+            con = sqlite3.connect(path)
+            with open(os.path.join(HERE, "testdata", "plugins.sql")) as f:
+                con.executescript(f.read())
+            con.commit()
+            con.close()
+            r = run("db", path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), [{
+            "uid": "ABCDEF019182FAEB566D624153675854",
+            "name": "Good",
+            "path": "/data/.vst3/Good.vst3",
+        }])
+
+    def test_db_missing(self):
+        r = run("db", "/nonexistent/plugins.db")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(r.stdout, "")
+        self.assertTrue(r.stderr)
+
+
+@unittest.skipUnless(os.environ.get("PLUGIN_INFO_BUNDLE"), "PLUGIN_INFO_BUNDLE not set")
+class InfoTest(unittest.TestCase):
+    def test_info_livedevice(self):
+        r = run("info", os.environ["PLUGIN_INFO_BUNDLE"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        self.assertIsInstance(out["vendor"], str)
+        kinds = {c["name"]: c["kind"] for c in out["classes"]}
+        # the MIDI class "Example Octave" is an Instrument to the plugin too
+        self.assertEqual(kinds["Example Sine"], "instrument", kinds)
+        self.assertEqual(kinds["Example Gain"], "effect", kinds)
+        for c in out["classes"]:
+            self.assertRegex(c["uid"], r"^[0-9A-F]{32}$")
+            if c["kind"] in ("instrument", "effect"):
+                self.assertTrue(c["params"], c["name"])
+            for p in c["params"]:
+                self.assertIsInstance(p["id"], int)
+                self.assertIsInstance(p["flags"], int)
+                self.assertIsInstance(p["list"], bool)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -36,7 +36,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "templates", "vst3-instrument.adg.xml")
-PARAMS_SCRIPT = os.path.join(HERE, "vst3_params.py")
+PARAMS_SCRIPT = os.path.join(HERE, "..", "..", "hacks", "push-manager", "src", "pluginracks", "plugin_info.py")
 USER_PRESETS = "/data/Music/Ableton/User Library/Presets/Instruments/VST3"
 
 DEVICE_QUERY = """
