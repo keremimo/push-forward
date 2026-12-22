@@ -529,8 +529,19 @@ runs it now. The racks follow `plugin-folders.json`: a plugin in a folder shows 
 folder, and a folder edit starts a run within a minute. Turning it off removes every file Push Manager wrote. A rack you saved there
 yourself stays.
 
-Not yet confirmed on a device: whether Push's Add Device list shows these entries.
-Until then, find them in the browser under User Library.
+Tested on a Push 3 with AbletonOS 3.23 and Live 12.4.17 (2026-12-22), with Surge XT
+1.3.4 and Surge XT Effects:
+
+- Live's plugin database names the plugins `device:vst3:instr:<id>` and
+  `device:vst3:audiofx:<id>`. Each plugin gets its rack in the right folder.
+- On the Push, **Add Device > User Library > Presets > Instruments > Plugins** lists
+  the rack, and it loads the plugin on the track.
+- The helper that reads the plugins runs with a small environment (no
+  `LD_LIBRARY_PATH`) and works.
+
+Push's Add Device list also has a **Plugins** category of its own. The Push app hides
+it when it runs with no Live window (`faceless`), which is always the case on the
+standalone Push. The racks are a way around this.
 
 ## Diva (u-he)
 
