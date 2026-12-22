@@ -1,0 +1,21 @@
+package pluginracks
+
+import (
+	"os"
+	"testing"
+	"time"
+)
+
+func TestRunCommandTimeoutKillsGroup(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no sh")
+	}
+	start := time.Now()
+	_, err := runCommand(time.Second, []string{"/bin/sh", "-c", "sleep 30 & sleep 30"}, nil)
+	if err == nil {
+		t.Fatal("want error")
+	}
+	if d := time.Since(start); d > 4*time.Second {
+		t.Fatalf("took %s", d)
+	}
+}

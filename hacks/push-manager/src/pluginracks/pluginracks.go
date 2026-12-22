@@ -85,6 +85,11 @@ type Result struct {
 	Written, Removed int
 	Failed           []string // plugins whose Info failed (rack written without a map)
 	Err              string   // set when nothing was changed
+	Errors           []string // one ASCII line per problem; the rest still ran
+}
+
+func (r *Result) fail(format string, a ...any) {
+	r.Errors = append(r.Errors, asciiOnly(fmt.Sprintf(format, a...)))
 }
 
 var mu sync.Mutex
@@ -189,18 +194,29 @@ type want struct {
 	params                     []livedevice.RackParam
 }
 
-// kindFromCache: kind a past good run gave this UID, else instrument.
-func kindFromCache(c map[string]cacheEntry, uid string) string {
-	e, ok := c[uid]
-	if !ok {
-		return "instrument"
-	}
-	for _, cl := range e.Info.Classes {
+// kindFromCache: kind a past good run gave this UID in this bundle, else instrument.
+func kindFromCache(c map[string]cacheEntry, bundle, uid string) string {
+	for _, cl := range c[bundle].Info.Classes {
 		if cl.UID == uid && (cl.Kind == "instrument" || cl.Kind == "effect") {
 			return cl.Kind
 		}
 	}
 	return "instrument"
+}
+
+// bundleMTime: newer of the bundle folder and its module binary. 0 = unknown.
+func bundleMTime(bundle string) int64 {
+	var m int64
+	if st, err := os.Stat(bundle); err == nil {
+		m = st.ModTime().UnixNano()
+	}
+	mods, _ := filepath.Glob(filepath.Join(bundle, "Contents", "x86_64-linux", "*.so"))
+	for _, p := range mods {
+		if st, err := os.Stat(p); err == nil && st.ModTime().UnixNano() > m {
+			m = st.ModTime().UnixNano()
+		}
+	}
+	return m
 }
 
 func folderFor(cfg plugintree.Config, name, vendor string) string {
@@ -234,39 +250,47 @@ func Sync(cfg Config) Result {
 	newCache := map[string]cacheEntry{}
 	var res Result
 	var wants []want
+	type got struct {
+		info Info
+		ok   bool
+	}
+	infos := map[string]got{} // one Info run per bundle per Sync
 	for _, p := range plugins {
 		if hasLiveDevice(p.Path) {
 			continue
 		}
-		var mtime int64
-		if st, err := os.Stat(p.Path); err == nil {
-			mtime = st.ModTime().UnixNano()
-		}
-		info, hit := Info{}, false
-		if e, ok := cache[p.UID]; ok && e.MTime == mtime && mtime != 0 {
-			info, hit = e.Info, true
-		}
-		if !hit {
-			got, err := cfg.Run.Info(p.Path)
-			if err != nil {
-				res.Failed = append(res.Failed, p.Name)
-				if e, ok := cache[p.UID]; ok {
-					newCache[p.UID] = e // keep old, retry next time
-				}
-				wants = append(wants, want{kind: kindFromCache(cache, p.UID), dir: folderFor(tree, p.Name, ""),
-					base: safeName(p.Name), uid: p.UID, name: asciiOnly(p.Name)})
-				continue
+		g, seen := infos[p.Path]
+		if !seen {
+			mtime := bundleMTime(p.Path)
+			if e, ok := cache[p.Path]; ok && e.MTime == mtime && mtime != 0 {
+				g = got{e.Info, true}
+				newCache[p.Path] = e
+			} else if in, err := cfg.Run.Info(p.Path); err == nil {
+				g = got{in, true}
+				newCache[p.Path] = cacheEntry{MTime: mtime, Info: in}
+			} else if e, ok := cache[p.Path]; ok {
+				newCache[p.Path] = e // keep old, retry next time
 			}
-			info = got
+			infos[p.Path] = g
 		}
-		newCache[p.UID] = cacheEntry{MTime: mtime, Info: info}
-		for _, cl := range info.Classes {
-			if cl.Kind != "instrument" && cl.Kind != "effect" {
-				continue
+		var cl *Class
+		for i := range g.info.Classes {
+			if g.info.Classes[i].UID == p.UID {
+				cl = &g.info.Classes[i]
+				break
 			}
-			wants = append(wants, want{kind: cl.Kind, dir: folderFor(tree, cl.Name, info.Vendor),
+		}
+		if cl != nil && (cl.Kind == "instrument" || cl.Kind == "effect") {
+			wants = append(wants, want{kind: cl.Kind, dir: folderFor(tree, cl.Name, g.info.Vendor),
 				base: safeName(cl.Name), uid: cl.UID, name: asciiOnly(cl.Name), params: MapParams(cl.Params)})
+			continue
 		}
+		if cl != nil {
+			continue // kind other
+		}
+		res.Failed = append(res.Failed, p.Name)
+		wants = append(wants, want{kind: kindFromCache(cache, p.Path, p.UID), dir: folderFor(tree, p.Name, g.info.Vendor),
+			base: safeName(p.Name), uid: p.UID, name: asciiOnly(p.Name)})
 	}
 
 	byRoot := map[string][]want{}
@@ -302,15 +326,18 @@ type manifest struct {
 }
 
 // loadManifest: only clean relative paths survive.
-func loadManifest(root string) manifest {
+func loadManifest(root string) (manifest, error) {
 	m := manifest{files: map[string]bool{}, dirs: map[string]bool{}}
 	data, err := os.ReadFile(filepath.Join(root, Manifest))
+	if errors.Is(err, os.ErrNotExist) {
+		return m, nil
+	}
 	if err != nil {
-		return m
+		return m, err
 	}
 	var list []string
-	if json.Unmarshal(data, &list) != nil {
-		return m
+	if err := json.Unmarshal(data, &list); err != nil {
+		return m, fmt.Errorf("manifest does not parse: %v", err)
 	}
 	for _, e := range list {
 		isDir := strings.HasSuffix(e, "/")
@@ -325,7 +352,7 @@ func loadManifest(root string) manifest {
 			m.files[c] = true
 		}
 	}
-	return m
+	return m, nil
 }
 
 func saveManifest(root string, m manifest, owner [2]int) error {
@@ -402,7 +429,11 @@ func mkdirSafe(root, rel string, owner [2]int, dirs map[string]bool) error {
 }
 
 func syncRoot(root string, wants []want, res *Result) {
-	old := loadManifest(root)
+	old, err := loadManifest(root)
+	if err != nil {
+		res.fail("%s: %v", root, err)
+		return
+	}
 	owner := ownerOf(root)
 	sort.Slice(wants, func(i, j int) bool {
 		if wants[i].dir != wants[j].dir {
@@ -434,13 +465,16 @@ func syncRoot(root string, wants []want, res *Result) {
 		taken[strings.ToLower(rel)] = true
 		xml, err := livedevice.RenderRack(livedevice.Rack{UID: w.uid, Name: w.name, Effect: w.kind == "effect", Params: w.params})
 		if err != nil {
+			res.fail("%s: %v", w.name, err)
 			continue
 		}
 		data, err := livedevice.GzipRack(xml)
 		if err != nil {
+			res.fail("%s: %v", w.name, err)
 			continue
 		}
 		if err := mkdirSafe(root, w.dir, owner, keep.dirs); err != nil {
+			res.fail("%s: %v", w.name, err)
 			continue
 		}
 		full := filepath.Join(root, rel)
@@ -449,9 +483,11 @@ func syncRoot(root string, wants []want, res *Result) {
 			continue
 		}
 		if st, err := os.Lstat(full); err == nil && st.Mode()&os.ModeSymlink != 0 {
+			res.fail("%s: is a symlink", rel)
 			continue
 		}
 		if err := writeAtomic(full, data, 0o644); err != nil {
+			res.fail("%s: %v", rel, err)
 			continue
 		}
 		chown(full, owner)
@@ -459,38 +495,78 @@ func syncRoot(root string, wants []want, res *Result) {
 		res.Written++
 	}
 	for f := range old.files {
-		if !keep.files[f] && removeFile(root, f) {
+		if keep.files[f] {
+			continue
+		}
+		ok, err := removeFile(root, f)
+		if err != nil {
+			res.fail("%s: %v", f, err)
+			keep.files[f] = true // still ours, try again later
+		} else if ok {
 			res.Removed++
 		}
 	}
-	pruneDirs(root, keep.dirs)
+	pruneDirs(root, keep.dirs, res)
 	if len(keep.files) == 0 && len(keep.dirs) == 0 {
 		if _, err := os.Lstat(filepath.Join(root, Manifest)); err != nil {
 			return // nothing ever written here
 		}
 	}
-	_ = saveManifest(root, keep, owner)
+	if err := saveManifest(root, keep, owner); err != nil {
+		res.fail("%s: manifest: %v", root, err)
+	}
+}
+
+// parentsPlain: no folder between root and rel (rel itself excluded) is a
+// symlink, so a remove never leaves the root.
+func parentsPlain(root, rel string) error {
+	parts := strings.Split(rel, "/")
+	cur := root
+	for _, c := range parts[:len(parts)-1] {
+		cur = filepath.Join(cur, c)
+		st, err := os.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !st.IsDir() {
+			return fmt.Errorf("%s is not a plain folder", c)
+		}
+	}
+	return nil
 }
 
 // removeFile removes one listed file. A folder or a missing file is left.
-func removeFile(root, rel string) bool {
+func removeFile(root, rel string) (bool, error) {
+	if err := parentsPlain(root, rel); err != nil {
+		return false, err
+	}
 	p := filepath.Join(root, rel)
 	st, err := os.Lstat(p)
 	if err != nil || st.IsDir() {
-		return false
+		return false, nil
 	}
-	return os.Remove(p) == nil
+	if err := os.Remove(p); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // pruneDirs removes listed folders that are empty, deepest first. A folder
 // that holds a user's file stays listed.
-func pruneDirs(root string, dirs map[string]bool) {
+func pruneDirs(root string, dirs map[string]bool, res *Result) {
 	list := make([]string, 0, len(dirs))
 	for d := range dirs {
 		list = append(list, d)
 	}
 	sort.Slice(list, func(i, j int) bool { return len(list[i]) > len(list[j]) })
 	for _, d := range list {
+		if err := parentsPlain(root, d); err != nil {
+			res.fail("%s: %v", d, err)
+			continue
+		}
 		p := filepath.Join(root, d)
 		st, err := os.Lstat(p)
 		if err != nil {
@@ -498,6 +574,7 @@ func pruneDirs(root string, dirs map[string]bool) {
 			continue
 		}
 		if !st.IsDir() {
+			res.fail("%s: not a plain folder", d)
 			continue
 		}
 		if os.Remove(p) == nil { // fails when not empty
@@ -512,18 +589,29 @@ func Clear(cfg Config) Result {
 	defer mu.Unlock()
 	var res Result
 	for _, root := range uniqueRoots(cfg.Roots) {
-		m := loadManifest(root)
+		m, err := loadManifest(root)
+		if err != nil {
+			res.fail("%s: %v", root, err)
+			continue
+		}
 		for f := range m.files {
-			if removeFile(root, f) {
+			ok, err := removeFile(root, f)
+			if err != nil {
+				res.fail("%s: %v", f, err) // stays listed
+				continue
+			}
+			if ok {
 				res.Removed++
 			}
+			delete(m.files, f)
 		}
-		pruneDirs(root, m.dirs)
-		if len(m.dirs) == 0 {
+		pruneDirs(root, m.dirs, &res)
+		if len(m.dirs) == 0 && len(m.files) == 0 {
 			_ = os.Remove(filepath.Join(root, Manifest))
 		} else {
-			m.files = map[string]bool{}
-			_ = saveManifest(root, m, ownerOf(root))
+			if err := saveManifest(root, m, ownerOf(root)); err != nil {
+				res.fail("%s: manifest: %v", root, err)
+			}
 		}
 	}
 	return res

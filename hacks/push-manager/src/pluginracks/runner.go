@@ -22,8 +22,9 @@ const (
 
 // ExecRunner runs the embedded helper as user ableton at nice 19. Device only.
 type ExecRunner struct {
-	Dir  string // helper folder; default helperDir
-	User string // default "ableton"
+	Dir     string        // helper folder; default helperDir
+	User    string        // default "ableton"
+	Timeout time.Duration // default 20 s
 }
 
 func (r ExecRunner) dir() string {
@@ -48,15 +49,18 @@ func (r ExecRunner) script() (string, error) {
 	return p, nil
 }
 
+func (r ExecRunner) timeout() time.Duration {
+	if r.Timeout > 0 {
+		return r.Timeout
+	}
+	return runTimeout
+}
+
 func (r ExecRunner) run(args ...string) ([]byte, error) {
 	script, err := r.script()
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
-	defer cancel()
-	argv := append([]string{"-n", "19", "python3", script}, args...)
-	cmd := exec.CommandContext(ctx, "nice", argv...)
 	name := r.User
 	if name == "" {
 		name = "ableton"
@@ -65,16 +69,36 @@ func (r ExecRunner) run(args ...string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	uid, _ := strconv.Atoi(u.Uid)
-	gid, _ := strconv.Atoi(u.Gid)
-	if uid != os.Geteuid() {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		return nil, fmt.Errorf("bad uid %q", u.Uid)
 	}
+	gid, err := strconv.ParseUint(u.Gid, 10, 32)
+	if err != nil {
+		return nil, fmt.Errorf("bad gid %q", u.Gid)
+	}
+	var cred *syscall.Credential
+	if int(uid) != os.Geteuid() {
+		cred = &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
+	}
+	argv := append([]string{"nice", "-n", "19", "python3", script}, args...)
+	return runCommand(r.timeout(), argv, cred)
+}
+
+// runCommand runs argv in its own process group. On timeout the whole group
+// dies, and WaitDelay stops a child that kept the pipes from holding us.
+func runCommand(timeout time.Duration, argv []string, cred *syscall.Credential) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: cred}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("timeout after %s", runTimeout)
+			return nil, fmt.Errorf("timeout after %s", timeout)
 		}
 		msg := strings.TrimSpace(errb.String())
 		if len(msg) > 300 {
