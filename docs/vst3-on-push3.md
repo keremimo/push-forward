@@ -558,8 +558,10 @@ To hide it again, delete the file and restart. The log says what happened:
 Tested on Live 12.4.17 (2026-12-22): on a MIDI track, **Add Device > Plugins** lists
 Surge XT and Surge XT Effects, and Surge XT loads from the list and plays.
 
-The category and the racks can be used together. A rack maps 16 parameters to the
-encoders. How it works: `hacks/push-display/README.md`.
+A plugin loaded from this category shows "No parameters mapped" on the encoders.
+Live's option `_PluginAutoPopulateThreshold=-1` in `Options.txt` does not change that
+(tested 2026-12-22). Use the plugin's rack when you want encoders: it maps up to 16
+parameters. How it works: `hacks/push-display/README.md`.
 
 ## Diva (u-he)
 
