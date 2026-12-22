@@ -340,9 +340,8 @@ const ROOT_DESCS = {
   Recordings: 'Audio recorded on Push',
 };
 
+// loadRoots showed the view already. No show() here: user may be in another view by now.
 function renderRoots(roots) {
-  S.path=null; S.crumbs=[];
-  renderHeader(); show('home');
   const adv = $('adv-toggle'); if (adv) adv.checked = ADV;
   const grid = $('roots-grid');
   grid.innerHTML = '';

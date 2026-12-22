@@ -27,6 +27,7 @@ between minor versions).
 - `surge-fxp-to-vstpreset.py`, `vital-to-vstpreset.py` and `diva-h2p-to-vstpreset.py` use the same code as the Plugins page (`hacks/push-manager/src/plugins/helper/formats.py`).
 - `scripts/VST/vst3_params.py` is now `hacks/push-manager/src/pluginracks/plugin_info.py`. `make-vst3-preset.py` uses it.
 
+- Push Manager's page no longer jumps back to the file list when you open another view while the page is still loading.
 - `uninstall.sh --purge` keeps your own plugins that Push Manager replaced: it moves them to `/data/push-hack-replaced-plugins` first, and stops if that fails. It deletes `/data/push-hack/` as root, because some folders in it belong to root.
 
 ### Fixed

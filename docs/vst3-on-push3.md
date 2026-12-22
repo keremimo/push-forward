@@ -19,8 +19,13 @@ The page lists the plugins that Push Manager can download, and the plugins that
 are on the Push already. Press a row to open it. It then shows the plugin's
 preset sets.
 
-The page is new. An install from start to end, with the restart of Live, was not
-yet tested on a Push.
+Tested on a Push 3 Standalone (AbletonOS 3.23, Live 12.4.17, 2026-12-22): Vital and
+Surge XT were installed from nothing, with one restart of Live. Live listed both
+plugins and their presets. There were no audio dropouts during the installs. A preset
+that was added while Live was running showed up within a few seconds. Surge XT was then
+removed: Live started normally, and a preset set that the user had added stayed. Not
+tested: a removal while the open Set surely uses the plugin, **Manage**, and a power cut
+during a job.
 
 ### Install a plugin
 
@@ -169,11 +174,11 @@ To use your copy again, for example Vital:
 2. Wait until the row no longer shows **Remove**. Then move your copy back over SSH:
 
    ```bash
-   ssh root@push.local 'mv -n "/data/push-hack/plugins/replaced/Vital.vst3" /data/.vst3/'
+   ssh root@push.local 'mv -nT "/data/push-hack/plugins/replaced/Vital.vst3" /data/.vst3/Vital.vst3'
    ```
 
    If your copy has a number, give it its old name:
-   `mv -n ".../replaced/Vital (2).vst3" /data/.vst3/Vital.vst3`.
+   `mv -nT ".../replaced/Vital (2).vst3" /data/.vst3/Vital.vst3`.
 3. Turn the Push off and on, so that Live finds it. The page shows no **Restart Live**
    button for a plugin that you copied by hand.
 
