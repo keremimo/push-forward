@@ -48,15 +48,13 @@ func enter(r *os.Root, name string) (*os.Root, error) {
 }
 
 // openDir opens base/rel, folder by folder. base is trusted. With made,
-// missing folders are created, and made gets each path.
-func openDir(base, rel string, made func(string) error) (*os.Root, error) {
+// missing folders are created, and made gets each, with its open parent.
+func openDir(base, rel string, made func(*os.Root, string) error) (*os.Root, error) {
 	r, err := os.OpenRoot(base)
 	if err != nil || rel == "." {
 		return r, err
 	}
-	at := base
 	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
-		at = filepath.Join(at, part)
 		isNew := false
 		if made != nil {
 			err := r.Mkdir(part, 0o755)
@@ -67,17 +65,16 @@ func openDir(base, rel string, made func(string) error) (*os.Root, error) {
 			}
 		}
 		next, err := enter(r, part)
+		if err == nil && isNew {
+			if err = errors.Join(next.Chmod(".", 0o755), made(r, part)); err != nil { // umask
+				next.Close()
+			}
+		}
 		r.Close()
 		if err != nil {
 			return nil, err
 		}
 		r = next
-		if isNew {
-			if err := errors.Join(r.Chmod(".", 0o755), made(at)); err != nil { // umask
-				r.Close()
-				return nil, err
-			}
-		}
 	}
 	return r, nil
 }
@@ -91,12 +88,18 @@ func (s *Store) openJob(dir string) (*os.Root, error) {
 }
 
 // openPresets opens PresetRoot/rel. Base is the User Library.
-func (s *Store) openPresets(rel string, made func(string) error) (*os.Root, error) {
+func (s *Store) openPresets(rel string, made func(*os.Root, string) error) (*os.Root, error) {
 	top, err := under(s.Library, s.PresetRoot)
 	if err != nil {
 		return nil, err
 	}
 	return openDir(s.Library, filepath.Join(top, rel), made)
+}
+
+// ChownTo: the real Store.Chown. By open folder, so a swapped parent does
+// not matter. Does not follow a link.
+func ChownTo(uid, gid int) func(*os.Root, string) error {
+	return func(r *os.Root, name string) error { return r.Lchown(name, uid, gid) }
 }
 
 func entries(r *os.Root) ([]fs.DirEntry, error) { return fs.ReadDir(r.FS(), ".") }

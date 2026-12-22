@@ -94,7 +94,7 @@ type badFile struct{ File, Why string }
 
 // Converted: presets of one class, ready for AddPack.
 type Converted struct {
-	Dir              string // "" when Files is 0 after Convert
+	Dir              string // "" when Files is 0
 	Files, Same, Bad int
 }
 
@@ -102,6 +102,13 @@ type Converted struct {
 // ID. Skips what the User Library has. A file that cannot be read has no
 // class: it counts for the only class, else under key "" (never a class).
 func (s *Store) Convert(src, glob, out string) (map[string]*Converted, error) {
+	// a half pack in the User Library must not count as presets the user has
+	s.mu.Lock()
+	_, err := s.loadFinished()
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	var have struct{ Digests map[string]string }
 	if err := s.ask(&have, "digests", s.Library); err != nil {
 		return nil, err
@@ -202,6 +209,9 @@ func (s *Store) Try(bundle, classID string, c *Converted) error {
 		}
 		c.Files--
 		c.Bad++
+	}
+	if c.Files == 0 {
+		c.Dir = ""
 	}
 	return nil
 }

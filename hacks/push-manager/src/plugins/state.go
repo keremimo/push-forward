@@ -20,8 +20,8 @@ type Store struct {
 	Library    string // User Library, all of it
 	PresetRoot string // in Library
 	Helper     Helper
-	// Chown gives a path to ableton:users. Must not follow links (os.Lchown).
-	Chown func(string) error
+	// Chown gives name in r to ableton:users. See ChownTo.
+	Chown func(r *os.Root, name string) error
 
 	mu sync.Mutex
 }
@@ -46,9 +46,18 @@ type Plugin struct {
 	Bundles map[string]string `json:"bundles"` // path -> hashTree
 }
 
+// Pending: PresetRoot/<Plugin>/<Folder> is ours and not finished. Saved
+// before that folder is made. Pack Name in the state = finish it, else remove it.
+type Pending struct {
+	Plugin string `json:"plugin"`
+	Name   string `json:"name"`
+	Folder string `json:"folder"`
+}
+
 type State struct {
 	Plugins []Plugin `json:"plugins"`
 	Packs   []Pack   `json:"packs"`
+	Pending *Pending `json:"pending,omitempty"`
 }
 
 type stateFile struct {

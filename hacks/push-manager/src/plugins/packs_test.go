@@ -39,7 +39,11 @@ func newEnv(t *testing.T) *env {
 	e.Store = &Store{
 		Dir: filepath.Join(top, "plugins"), VST3Dir: filepath.Join(top, "vst3"),
 		Library: lib, PresetRoot: filepath.Join(lib, "Plugin Presets"),
-		Chown: func(p string) error { e.chowned = append(e.chowned, p); return nil },
+		Chown: func(r *os.Root, name string) error {
+			e.chowned = append(e.chowned, filepath.Join(r.Name(), name))
+			_, err := r.Lstat(name)
+			return err
+		},
 	}
 	for _, d := range []string{lib, filepath.Join(e.Dir, "tmp")} {
 		e.ok(os.MkdirAll(d, 0o755))
@@ -74,7 +78,7 @@ func (e *env) job(names ...string) string {
 
 func (e *env) add(plugin, name string, files ...string) Pack {
 	e.t.Helper()
-	p, err := e.AddPack(Pack{Plugin: plugin, ClassID: vital, Name: name, Source: "user"}, e.job(files...))
+	p, err := e.AddPack(Pack{Plugin: plugin, ClassID: vital, Name: name, Source: "user", Same: 1}, e.job(files...))
 	e.ok(err)
 	return p
 }
@@ -109,7 +113,8 @@ func tree(t *testing.T, dir string) []string {
 
 func (e *env) wantTree(want ...string) {
 	e.t.Helper()
-	if got := tree(e.t, e.PresetRoot); !slices.Equal(got, want) {
+	got, want := tree(e.t, e.PresetRoot), slices.Sorted(slices.Values(want))
+	if slices.Sort(got); !slices.Equal(got, want) {
 		e.t.Fatalf("tree %q, want %q", got, want)
 	}
 }
@@ -146,9 +151,13 @@ func TestAddPack(t *testing.T) {
 			t.Errorf("%s: mode %v", path, fi.Mode())
 		}
 	}
-	n := e.preset("Vital", "Factory.new")
-	if want := []string{e.PresetRoot, e.preset("Vital"), n, n + "/Bass - Örnek.vstpreset", n + "/Pad - Two.vstpreset"}; !slices.Equal(e.chowned, want) {
-		t.Errorf("chowned %q", e.chowned)
+	for i, want := range []string{"Plugin Presets", "Vital", "Factory.push-hack-new", "Bass - Örnek.vstpreset", "Pad - Two.vstpreset"} {
+		if len(e.chowned) != 5 || filepath.Base(e.chowned[i]) != want {
+			t.Fatalf("chowned %q", e.chowned)
+		}
+	}
+	if e.state().Pending != nil {
+		t.Error("still pending")
 	}
 	if left := tree(t, dir); len(left) != 0 {
 		t.Errorf("left in job: %q", left)
@@ -208,16 +217,16 @@ func TestAllSameIsAPack(t *testing.T) {
 func TestCleanName(t *testing.T) {
 	for in, want := range map[string]string{
 		"Factory": "Factory", "../../etc": "-..-etc", "a/b\\c": "a-b-c", "...hidden": "hidden", "": "Unnamed",
-		"..": "Unnamed", ".new": "new", "Pack.new": "Pack", "Pack.NEW.new ": "Pack", "a\x00b\nc\x7f": "abc",
+		"..": "Unnamed", ".push-hack-new": "push-hack-new", "Pack.push-hack-new": "Pack", "Pack.PUSH-hack-NEW.push-hack-new ": "Pack", "a\x00b\nc\x7f": "abc",
 		" . x ": "x", "\xff": "_", "Bäss 1.5": "Bäss 1.5",
 	} {
 		if got := cleanName(in); got != want {
 			t.Errorf("%q: got %q, want %q", in, got, want)
 		}
 	}
-	for _, in := range []string{strings.Repeat("ö", 200), strings.Repeat("a", 196) + ".newer", strings.Repeat(". ", 300) + "x"} {
+	for _, in := range []string{strings.Repeat("ö", 200), strings.Repeat("a", 186) + ".push-hack-newer", strings.Repeat(". ", 300) + "x"} {
 		got := cleanName(in)
-		if len(got) > 200 || !utf8.ValidString(got) || strings.HasSuffix(got, ".new") || cleanName(got) != got || got == "" {
+		if len(got) > 200 || !utf8.ValidString(got) || strings.HasSuffix(got, tempSuffix) || cleanName(got) != got || got == "" {
 			t.Errorf("%q", got)
 		}
 	}
@@ -276,11 +285,11 @@ func TestAddPackRefuses(t *testing.T) {
 func TestPresetRootIsALink(t *testing.T) {
 	e := newEnv(t)
 	outside := e.t.TempDir()
-	e.put(filepath.Join(outside, "Vital", "P.new", "x"), "x")
-	e.ok(e.save(State{Plugins: []Plugin{{Name: "Vital"}}}))
+	e.put(filepath.Join(outside, "Vital", "P.push-hack-new", "x"), "x")
 	e.ok(os.Symlink(outside, e.PresetRoot))
 	_, err := e.AddPack(Pack{Plugin: "Vital", Name: "P"}, e.job("A"))
 	wantErr(t, err, "not a plain folder")
+	e.ok(e.save(State{Pending: &Pending{"Vital", "P", "P.push-hack-new"}}))
 	wantErr(t, e.CleanUp(), "not a plain folder")
 	if got := tree(t, outside); len(got) != 3 {
 		t.Fatalf("%q", got)
@@ -290,7 +299,7 @@ func TestPresetRootIsALink(t *testing.T) {
 func TestAddPackUndo(t *testing.T) {
 	e := newEnv(t)
 	n := 0
-	e.Chown = func(string) error {
+	e.Chown = func(*os.Root, string) error {
 		if n++; n == 5 {
 			return errors.New("chown failed")
 		}
@@ -303,13 +312,248 @@ func TestAddPackUndo(t *testing.T) {
 	if got := tree(t, dir); len(got) != 2 {
 		t.Fatalf("job %q", got)
 	}
-	// state cannot be saved
-	e.ok(os.Mkdir(filepath.Join(e.Dir, "state.json.tmp"), 0o755))
-	_, err = e.AddPack(Pack{Plugin: "Vital", Name: "P"}, dir)
-	if err == nil {
+	if st := e.state(); st.Pending != nil || len(st.Packs) != 0 {
+		t.Fatalf("%+v", st)
+	}
+	// state cannot be saved, from the start and midway
+	block := filepath.Join(e.Dir, "state.json.tmp")
+	e.ok(os.Mkdir(block, 0o755))
+	if _, err = e.AddPack(Pack{Plugin: "Vital", Name: "P"}, dir); err == nil {
 		t.Fatal("want error")
 	}
 	e.wantTree()
+	e.ok(os.Remove(block))
+	e.Chown = func(_ *os.Root, name string) error {
+		if name == "B.vstpreset" {
+			return os.Mkdir(block, 0o755)
+		}
+		return nil
+	}
+	if _, err = e.AddPack(Pack{Plugin: "Vital", Name: "P"}, dir); err == nil {
+		t.Fatal("want error")
+	}
+	e.wantTree()
+	e.ok(os.Remove(block))
+	e.Chown = func(*os.Root, string) error { return nil }
+	p, err := e.AddPack(Pack{Plugin: "Vital", Name: "P"}, dir)
+	e.ok(err)
+	if p.Name != "P" || e.state().Pending != nil {
+		t.Fatalf("%+v", p)
+	}
+}
+
+// crash stops AddPack like a power cut, when file name gets its owner.
+func (e *env) crash(plugin, name, file, dir string) {
+	e.t.Helper()
+	was := e.Chown
+	defer func() {
+		e.Chown = was
+		if recover() == nil {
+			e.t.Fatal("no crash")
+		}
+	}()
+	e.Chown = func(_ *os.Root, n string) error {
+		if n == file {
+			panic("power cut")
+		}
+		return nil
+	}
+	_, _ = e.AddPack(Pack{Plugin: plugin, ClassID: vital, Name: name, Source: "user"}, dir)
+}
+
+// Leftovers of a crash must not count as presets the user has.
+func TestCrashBeforeState(t *testing.T) {
+	for _, cleanUp := range []bool{false, true} {
+		e := newEnv(t)
+		e.Helper = asMe(t)
+		src := filepath.Join(e.Dir, "src")
+		e.put(filepath.Join(src, "One.vital"), `{"preset_style": "Bass", "settings": {"volume": 1.5}}`)
+		convert := func() *Converted {
+			t.Helper()
+			got, err := e.Convert(src, "", filepath.Join(e.job(), "out"))
+			e.ok(err)
+			return got[vital]
+		}
+		e.crash("Vital", "Mine", "Bass - One.vstpreset", convert().Dir) // plugin not in the state
+		e.wantTree("Vital", "Vital/Mine.push-hack-new", "Vital/Mine.push-hack-new/Bass - One.vstpreset")
+		if cleanUp {
+			e.ok(e.CleanUp())
+			e.wantTree("Vital")
+		}
+		c := convert()
+		if c == nil || c.Files != 1 || c.Same != 0 {
+			t.Fatalf("clean up %v: %+v", cleanUp, c)
+		}
+		p, err := e.AddPack(Pack{Plugin: "Vital", ClassID: vital, Name: "Mine", Source: "user"}, c.Dir)
+		e.ok(err)
+		e.ok(e.CleanUp())
+		e.wantTree("Vital", "Vital/Mine", "Vital/Mine/Bass - One.vstpreset")
+		if len(p.Files) != 1 || e.state().Pending != nil {
+			t.Fatalf("%+v", p)
+		}
+	}
+}
+
+// AddPack alone cleans up too.
+func TestCrashThenAdd(t *testing.T) {
+	e := newEnv(t)
+	dir := e.job("A", "B")
+	e.crash("Vital", "P", "B.vstpreset", dir)
+	p, err := e.AddPack(Pack{Plugin: "Vital", ClassID: vital, Name: "P"}, dir)
+	e.ok(err)
+	if p.Name != "P" {
+		t.Errorf("%q", p.Name)
+	}
+	e.wantTree("Vital", "Vital/P", "Vital/P/A.vstpreset", "Vital/P/B.vstpreset")
+}
+
+// unrename puts a finished pack back to: state lists it, folder has its temp name.
+func (e *env) unrename(p Pack) {
+	e.t.Helper()
+	st := e.state()
+	st.Pending = &Pending{Plugin: p.Plugin, Name: p.Name, Folder: p.Name + tempSuffix}
+	e.ok(e.save(st))
+	e.ok(os.Rename(e.preset(p.Plugin, p.Name), e.preset(p.Plugin, p.Name+tempSuffix)))
+}
+
+func TestCrashBeforeRename(t *testing.T) {
+	e := newEnv(t)
+	p := e.add("Vital", "P", "A")
+	e.unrename(p)
+	e.ok(e.CleanUp())
+	e.wantTree("Vital", "Vital/P", "Vital/P/A.vstpreset")
+	if st := e.state(); st.Pending != nil || !reflect.DeepEqual(st.Packs, []Pack{p}) {
+		t.Fatalf("%+v", st)
+	}
+	// removed before any CleanUp: files go too
+	e.unrename(p)
+	if kept, err := e.RemovePack("Vital", "P"); kept != 0 || err != nil {
+		t.Fatal(kept, err)
+	}
+	e.wantTree()
+	// the name got used meanwhile
+	e.unrename(e.add("Vital", "P", "A"))
+	e.put(e.preset("Vital", "P", "own.vstpreset"), "x")
+	e.ok(e.CleanUp())
+	e.wantTree("Vital", "Vital/P", "Vital/P (2)", "Vital/P (2)/A.vstpreset", "Vital/P/own.vstpreset")
+	if kept, err := e.RemovePack("Vital", "P (2)"); kept != 0 || err != nil {
+		t.Fatal(kept, err)
+	}
+	e.wantTree("Vital", "Vital/P", "Vital/P/own.vstpreset")
+	// all gone: entry goes
+	p = e.add("Surge XT", "Q", "A")
+	e.unrename(p)
+	e.ok(os.RemoveAll(e.preset("Surge XT")))
+	e.ok(e.CleanUp())
+	if e.state().Pending != nil {
+		t.Fatal("still pending")
+	}
+}
+
+func TestBadPending(t *testing.T) {
+	for _, p := range []Pending{{"..", "P", "Samples.push-hack-new"}, {"Vital", "P", "../../Samples.push-hack-new"}, {"Vital", "P", "Mine"}, {}} {
+		e := newEnv(t)
+		e.put(filepath.Join(e.Library, "Samples.push-hack-new", "a"), "x")
+		e.put(e.preset("Vital", "Mine", "a"), "x")
+		e.ok(e.save(State{Pending: &p}))
+		before := tree(t, e.Library)
+		wantErr(t, e.CleanUp(), "pending")
+		if !slices.Equal(before, tree(t, e.Library)) {
+			t.Fatalf("%+v: %q", p, tree(t, e.Library))
+		}
+	}
+}
+
+func TestUserFoldersStay(t *testing.T) {
+	e := newEnv(t)
+	e.add("Vital", "One", "A")
+	e.put(e.preset("Vital", "Mine.new", "a"), "x")
+	e.put(e.preset("Vital", "P.push-hack-new", "a"), "x")
+	want := []string{"Vital", "Vital/Mine.new", "Vital/Mine.new/a", "Vital/One", "Vital/One/A.vstpreset",
+		"Vital/P.push-hack-new", "Vital/P.push-hack-new/a"}
+	e.ok(e.CleanUp())
+	e.wantTree(want...)
+	// temp name is used: another one, also when it fails or crashes
+	e.crash("Vital", "P", "A.vstpreset", e.job("A"))
+	e.wantTree(append(want, "Vital/P (2).push-hack-new", "Vital/P (2).push-hack-new/A.vstpreset")...)
+	e.ok(e.CleanUp())
+	e.wantTree(want...)
+	if p := e.add("Vital", "P", "A"); p.Name != "P" {
+		t.Errorf("%q", p.Name)
+	}
+	e.wantTree(append(want[:5:5], "Vital/P", "Vital/P/A.vstpreset", want[5], want[6])...)
+}
+
+func TestChownStaysInside(t *testing.T) {
+	uid, gid := os.Getuid(), os.Getgid()
+	if uid == 0 {
+		uid, gid = 1234, 1234
+	}
+	e := newEnv(t)
+	outside := e.t.TempDir()
+	victim := e.put(filepath.Join(outside, "P.push-hack-new", "A.vstpreset"), "x")
+	info := func(p string) syscall.Stat_t {
+		var st syscall.Stat_t
+		e.ok(syscall.Lstat(p, &st))
+		return st
+	}
+	before := []syscall.Stat_t{info(victim), info(filepath.Dir(victim)), info(outside)}
+	moved := filepath.Join(e.Library, "moved")
+	real := ChownTo(uid, gid)
+	e.Chown = func(r *os.Root, name string) error {
+		if name == "P"+tempSuffix { // parent becomes a link to outside
+			e.ok(os.Rename(e.preset("Vital"), moved))
+			e.ok(os.Symlink(outside, e.preset("Vital")))
+		}
+		return real(r, name)
+	}
+	_, err := e.AddPack(Pack{Plugin: "Vital", Name: "P"}, e.job("A"))
+	e.ok(err)
+	// ctime too: not even touched
+	if after := []syscall.Stat_t{info(victim), info(filepath.Dir(victim)), info(outside)}; !reflect.DeepEqual(before, after) {
+		t.Errorf("before %+v\nafter %+v", before, after)
+	}
+	if got := info(filepath.Join(moved, "P", "A.vstpreset")); int(got.Uid) != uid {
+		t.Errorf("owner %d", got.Uid)
+	}
+}
+
+func TestSameNameOtherClass(t *testing.T) {
+	e := newEnv(t)
+	add := func(plugin, class string) Pack {
+		t.Helper()
+		p, err := e.AddPack(Pack{Plugin: plugin, ClassID: class, Name: "P", Source: "user", Same: 1}, "")
+		e.ok(err)
+		return p
+	}
+	for range 2 {
+		if p := add("A/B", vital); p.Name != "P" || p.ClassID != vital {
+			t.Errorf("%+v", p)
+		}
+		if p := add("A-B", surge); p.Name != "P (2)" || p.ClassID != surge {
+			t.Errorf("%+v", p)
+		}
+	}
+	if n := len(e.state().Packs); n != 2 {
+		t.Errorf("%d packs", n)
+	}
+}
+
+func TestNothingToAdd(t *testing.T) {
+	e := newEnv(t)
+	c := &Converted{Dir: e.job("A"), Files: 1}
+	e.Helper = fakeHelper(func([]string) (string, error) { return `{"bad": [{"file": "A.vstpreset"}]}`, nil })
+	e.ok(e.Try("/b.vst3", vital, c))
+	if *c != (Converted{Bad: 1}) {
+		t.Errorf("%+v", c)
+	}
+	for _, dir := range []string{"", e.job()} {
+		_, err := e.AddPack(Pack{Plugin: "Vital", Name: "P", Bad: 1}, dir)
+		wantErr(t, err, "no presets")
+	}
+	if len(e.state().Packs) != 0 {
+		t.Error("in the state")
+	}
 }
 
 func TestRemoveKeepsChanged(t *testing.T) {
@@ -387,49 +631,20 @@ func TestRemoveStaysInside(t *testing.T) {
 func TestStartCleansUp(t *testing.T) {
 	e := newEnv(t)
 	e.add("Vital", "Done", "A")
-	half := e.add("Vital", "Half", "A")
-	// stopped after the state, before the rename
-	e.ok(os.Rename(e.preset("Vital", "Half"), e.preset("Vital", "Half.new")))
-	// stopped before the state
-	e.put(e.preset("Vital", "Lost.new", "A.vstpreset"), "x")
-	// plugin known, no pack yet
-	st := e.state()
-	st.Plugins = []Plugin{{ID: "surge", Name: "Surge XT"}}
-	e.ok(e.save(st))
-	e.put(e.preset("Surge XT", "Factory.new", "A.vstpreset"), "x")
+	e.crash("Vital", "Lost", "A.vstpreset", e.job("A"))
 	// job leftovers, with a link to outside
 	out := e.put(filepath.Join(e.Library, "keep"), "x")
 	e.put(filepath.Join(e.Dir, "tmp", "job", "deep", "f"), "x")
 	e.ok(os.Symlink(e.Library, filepath.Join(e.Dir, "tmp", "link")))
-
-	e.ok(e.CleanUp())
-	e.wantTree("Surge XT", "Vital", "Vital/Done", "Vital/Done/A.vstpreset", "Vital/Half", "Vital/Half/A.vstpreset")
-	if got := tree(t, filepath.Join(e.Dir, "tmp")); len(got) != 0 {
-		t.Fatalf("tmp %q", got)
+	for range 2 { // second run: nothing to do
+		e.ok(e.CleanUp())
+		e.wantTree("Vital", "Vital/Done", "Vital/Done/A.vstpreset")
+		if got := tree(t, filepath.Join(e.Dir, "tmp")); len(got) != 0 {
+			t.Fatalf("tmp %q", got)
+		}
 	}
 	if _, err := os.Stat(out); err != nil {
 		t.Fatal(err)
-	}
-	if kept, err := e.RemovePack("Vital", half.Name); kept != 0 || err != nil {
-		t.Fatal(kept, err)
-	}
-	// second run: nothing to do
-	e.ok(e.CleanUp())
-}
-
-func TestCleanUpLeavesOthers(t *testing.T) {
-	e := newEnv(t)
-	e.add("Vital", "P", "A")
-	e.put(e.preset("Diva", "Mine.new", "A.vstpreset"), "x") // not our plugin folder
-	outside := e.t.TempDir()
-	e.put(filepath.Join(outside, "keep"), "x")
-	e.ok(os.Symlink(outside, e.preset("Vital", "Link.new")))
-	err := e.CleanUp()
-	wantErr(t, err, e.preset("Diva", "Mine.new"))
-	wantErr(t, err, e.preset("Vital", "Link.new"))
-	e.wantTree("Diva", "Diva/Mine.new", "Diva/Mine.new/A.vstpreset", "Vital", "Vital/Link.new", "Vital/P", "Vital/P/A.vstpreset")
-	if got := tree(t, outside); len(got) != 1 {
-		t.Fatalf("%q", got)
 	}
 }
 
