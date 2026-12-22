@@ -2425,7 +2425,7 @@ function plugRenderRows(rows) {
 }
 
 function plugStatus(r) {
-  if (r.phase === 'removing') return 'Goes away at the next Live restart.' + (r.recipe ? '' : ' Add its file again to keep it.');
+  if (r.phase === 'removing') return 'Goes away when you press Restart Live.' + (r.recipe ? '' : ' Add its file again to keep it.');
   // taken away by the user: no nagging. A download that failed must be seen
   const some = r.missing.names.some(n => !r.missing.removed.includes(n));
   const restart = 'Restart Live to use it.' + (some ? ' Some presets are missing.' : '');
@@ -2544,7 +2544,7 @@ const PLUG_ACTS = {
         && await plugDo('install', {id: r.id})) plugReveal('plug-job');
   },
   async manage(r) {
-    if (await plugAsk(`Let Push Manager take over ${r.name}? Its own version replaces yours at the next Live restart.`, 'Manage')
+    if (await plugAsk(`Let Push Manager take over ${r.name}? Its own version replaces yours when you press Restart Live.`, 'Manage')
         && await plugDo('install', {id: r.id})) plugReveal('plug-job');
   },
   async keep(r) {
@@ -2559,7 +2559,7 @@ const PLUG_ACTS = {
   },
   async remove(r) {
     if (await plugAsk(`Remove ${r.name} and the presets that came with it? This happens when you press Restart Live. Sets that use it will open without it.`, 'Remove', '', true))
-      if (await plugDo('remove', {id: r.id})) plugSay(r.name + ' goes away at the next Live restart.');
+      if (await plugDo('remove', {id: r.id})) plugSay(r.name + ' goes away when you press Restart Live.');
   },
   async pack(r, btn) {
     const p = r.packs[btn.dataset.i];
@@ -2584,7 +2584,8 @@ const PLUG_ACTS = {
       const removed = d.rows.some(r => r.phase === 'removing');
       if (warned !== null && (warned || !removed)) break; // answered, and nothing new to tell
       if (!await plugAsk('Restart Live now? The open Set closes, so save it first. The screen comes back after about 30 seconds.', 'Restart Live',
-        removed ? 'If Live asks to recover your work, choose No. Live can crash if the Set used the removed plugin.' : '')) return;
+        removed ? 'If Live asks to recover your work, choose No. Live can crash if the Set used the removed plugin.'
+          : 'Live may then ask to recover your work. If you saved, choose No.')) return;
       warned = removed;
     }
     if (await plugDo('restart')) plugReveal('plug-bar');

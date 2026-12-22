@@ -404,7 +404,7 @@ func TestApplyDeadline(t *testing.T) {
 	}
 	sh.wantPhase("user-syn", "ready") // needs no time
 	sh.wantFile(sh.vst3("Vital.vst3"+so), "by hand")
-	if len(*got) != 1 || !strings.Contains((*got)[0], "Vital") || !strings.Contains((*got)[0], "next restart") {
+	if len(*got) != 1 || !strings.Contains((*got)[0], "Vital") || !strings.Contains((*got)[0], "Press Restart Live again") {
 		t.Errorf("%q", *got)
 	}
 	// somebody holds the lock

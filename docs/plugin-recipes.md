@@ -62,7 +62,7 @@ Push Hack release.
 | `kind` | Text on the row. Today the only value is `synth`. |
 | `homepage` | The maker's web site, `https`. The page links to it. |
 | `package.url` | Where the plugin's file is. |
-| `package.version` | The version of that file. When you change it, the next Install brings the plugin again. |
+| `package.version` | The version of that file. When you change it, a Push that has the plugin keeps its version, and the page does not offer the new one. To get it, the user presses **Remove**, then **Keep it**, then **Restart Live**. **Get presets** also brings it, if a set is missing. |
 | `package.sha256` | The SHA-256 of the file, lower case. |
 | `package.size` | The exact size in bytes. The page shows it before the download. |
 | `package.bundles` | The `.vst3` folders inside the file, as full paths with `/`. No `*` and no `?`. All of them are installed. |

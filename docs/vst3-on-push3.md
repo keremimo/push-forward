@@ -117,8 +117,8 @@ If you turn the Push off and on, Live finds a new plugin too. But a plugin that
 replaces another one, or that goes away, needs **Restart Live**.
 
 Push Manager moves plugins only while Live is stopped, for 20 seconds at most. A
-plugin with no time left stays as it is, and the page says so. It changes at the
-next restart.
+plugin with no time left stays as it is, and the page says so. It changes when you
+press **Restart Live** again.
 
 ### Remove a plugin
 
@@ -132,8 +132,9 @@ and then downloads it. For a plugin with no **Keep it**, add its file again.
 | Preset sets that came with it | Go away when Live is back. A preset that you changed stays |
 | Preset sets that you added | Stay. Each has its own **Remove** |
 
-> **Warning: choose No.** After the restart, Live can ask to recover your work. If
-> you removed a plugin, choose **No**. Live can crash when it recovers a Set that
+> **Warning: choose No.** After every **Restart Live**, Live can ask to recover your
+> work, because the restart stops it hard. If you saved your Set, choose **No**. If you
+> removed a plugin, always choose **No**: Live can crash when it recovers a Set that
 > used a plugin that is gone. A saved Set that uses the plugin opens without it.
 
 ### A plugin that you copied by hand
@@ -142,7 +143,7 @@ It shows as **Installed, copied by hand**. Push Manager does not change it and h
 no **Remove** for it. You can still add presets for it.
 
 If Push Manager can download this plugin, the row has a **Manage** button. After you
-confirm, it downloads its own version. At the next **Restart Live** that version
+confirm, it downloads its own version. When you press **Restart Live**, that version
 takes the place of yours. From then on the plugin is like one that you installed on
 the page.
 
@@ -157,6 +158,31 @@ The page shows the full path. A second copy gets a number, such as
 To delete them, use SSH. `./scripts/uninstall.sh --purge` deletes the folder
 `/data/push-hack/`, but first it moves your copies to
 `/data/push-hack-replaced-plugins/` and shows the path.
+
+#### Put your own copy back
+
+**Remove** does not bring your copy back: it only takes Push Manager's version away.
+To use your copy again, for example Vital:
+
+1. Press **Remove** on the row, then **Restart Live**. The preset sets that came with
+   Push Manager's version go too.
+2. Wait until the row no longer shows **Remove**. Then move your copy back over SSH:
+
+   ```bash
+   ssh root@push.local 'mv -n "/data/push-hack/plugins/replaced/Vital.vst3" /data/.vst3/'
+   ```
+
+   If your copy has a number, give it its old name:
+   `mv -n ".../replaced/Vital (2).vst3" /data/.vst3/Vital.vst3`.
+3. Turn the Push off and on, so that Live finds it. The page shows no **Restart Live**
+   button for a plugin that you copied by hand.
+
+The row then says **Installed, copied by hand** again.
+
+### If you uninstall Push Hack
+
+`./scripts/uninstall.sh` leaves the plugins in `/data/.vst3/` and all presets in the User
+Library. Live can still use them. To remove them too, use the page before you uninstall.
 
 ### Limits
 

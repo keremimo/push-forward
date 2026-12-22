@@ -230,12 +230,12 @@ func (s *Store) lockUntil(ctx context.Context) bool {
 
 // ApplyWhileStopped puts staged bundles in and takes removed ones out. Live
 // must be stopped, so it ends after applyTime. A plugin with trouble or with
-// no time left stays as it is, for the next restart. Tidy does the slow rest.
+// no time left stays as it is, for the next one. Tidy does the slow rest.
 func (s *Store) ApplyWhileStopped() error {
 	ctx, cancel := context.WithTimeout(context.Background(), applyTime)
 	defer cancel()
 	if !s.lockUntil(ctx) {
-		s.tell("Push Manager was busy, so no plugin changed. The changes come at the next restart.")
+		s.tell("Push Manager was busy, so no plugin changed. Press Restart Live again.")
 		return nil
 	}
 	defer s.mu.Unlock()
@@ -280,7 +280,7 @@ func (s *Store) ApplyWhileStopped() error {
 		errs = errors.Join(errs, err, s.syncBundles(), s.save(st))
 	}
 	if len(late) > 0 {
-		s.tell("There was not enough time for %s. The change comes at the next restart.", strings.Join(late, ", "))
+		s.tell("There was not enough time for %s. Press Restart Live again.", strings.Join(late, ", "))
 	}
 	return errs
 }

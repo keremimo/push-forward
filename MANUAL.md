@@ -130,6 +130,20 @@ If you forget to do this and start the update, Push will (hopefully) still updat
 
 If this happens: hold down the power button on Push for a few seconds until it turns off completely. Wait a few seconds, then turn it back on. Finally, verify that the update was installed successfully.
 
+## Plugins
+
+The **Plugins** page of Push Manager (`http://push.local:7701`, then **Plugins**) installs VST3 plugins and their presets on the Push.
+
+1. Press **Install** on a plugin, or **Add...** for your own Linux plugins and preset files. Wait until it is done.
+2. Save your Set, then press **Restart Live**. The open Set closes. The screen comes back after about 30 seconds. If Live asks to recover your work and you saved, choose **No**.
+3. On the Push, open **Add Device > Plugins**.
+
+Presets that you add later need no restart. To take a plugin away, press **Remove**, then **Restart Live**.
+
+If Live does not come up after an install, the page still works: press **Remove** on the new plugin, then **Restart Live**.
+
+The full guide is in [docs/vst3-on-push3.md](docs/vst3-on-push3.md).
+
 ## Additional Set up
 Some hacks required additional set up to work properly. Please follow these instructions.
 
