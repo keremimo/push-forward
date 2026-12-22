@@ -150,7 +150,7 @@ def convert(top, out, glob=None, known=None, max_bytes=MAX_BYTES, max_files=MAX_
         with open(known, encoding="utf-8") as f:
             have = {line.strip() for line in f}
     wanted = matcher([glob] if glob else None)
-    used, made, bad, same = {}, [], [], 0
+    used, made, bad, same_ids = {}, [], [], {}
     total, new_files, new_folders = 0, [], []
     try:
         for rel, path in files_under(top):
@@ -162,7 +162,7 @@ def convert(top, out, glob=None, known=None, max_bytes=MAX_BYTES, max_files=MAX_
                     continue
                 d = formats.digest(p)
                 if d in have:
-                    same += 1
+                    same_ids[p.class_id] = same_ids.get(p.class_id, 0) + 1
                     continue
                 have.add(d)
                 data = None
@@ -197,7 +197,7 @@ def convert(top, out, glob=None, known=None, max_bytes=MAX_BYTES, max_files=MAX_
             except OSError:
                 pass  # not empty: not all ours
         raise
-    return {"made": made, "same": same, "bad": bad}
+    return {"made": made, "same": sum(same_ids.values()), "same_ids": same_ids, "bad": bad}
 
 
 def digests(top):

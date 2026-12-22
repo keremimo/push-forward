@@ -167,7 +167,7 @@ class ConvertTest(Case):
         known = self.put("digests.txt", ("\n".join(digest) + "\n").encode())
         got = self.run_job("convert", os.path.join(self.dir, "in"), os.path.join(self.dir, "o2"),
                            "--known", known)
-        self.assertEqual((got["same"], len(got["made"])), (1, 1))
+        self.assertEqual((got["same"], got["same_ids"], len(got["made"])), (1, {VITAL: 1}, 1))
 
     def test_convert_copies_ready(self):
         data = preset(b"state", SURGE, cont=True)
