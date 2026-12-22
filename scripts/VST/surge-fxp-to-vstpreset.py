@@ -9,7 +9,8 @@ factory patches as .fxp, so this converts them. No Live, no Surge needed.
         "/Library/Application Support/Surge XT/patches_factory" \\
         --out out-surge --install push.local
 
-How the files are built (read from a .vstpreset that Live saved for Surge XT):
+How the files are built (read from a .vstpreset that Live saved for Surge XT;
+code in hacks/push-manager/src/plugins/helper/formats.py):
 
   .fxp           'CcnK' header, 60 bytes, then the patch chunk.
   patch chunk    'sub3' + xml size + ... + XML + 4108 bytes of tail data.
@@ -25,70 +26,21 @@ Names are "<Category> - <Patch>" so two patches with the same name in
 different folders stay apart: PushHack finds a preset by name.
 """
 import argparse
+import importlib.util
 import os
 import re
 import struct
 import subprocess
 import sys
 
-SURGE_XT_CLASS_ID = "ABCDEF019182FAEB566D624153675854"
+HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location(
+    "formats", os.path.join(HERE, "../../hacks/push-manager/src/plugins/helper/formats.py"))
+formats = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(formats)
+
 USER_LIBRARY = "/data/Music/Ableton/User Library"
 DEFAULT_SUBDIR = "Surge XT Factory"
-
-INFO_XML = (
-    "<?xml version='1.0' encoding='utf-8'?>\n<MetaInfo>"
-    "<Attribute id='MediaType' value='VstPreset' type='string' flags='writeProtected'></Attribute>"
-    "<Attribute id='PlugInCategory' value='Instrument|Synth' type='string' flags='writeProtected'></Attribute>"
-    "<Attribute id='plugtype' value='Instrument|Synth' type='string' flags='writeProtected'></Attribute>"
-    "<Attribute id='PlugInName' value='Surge XT' type='string' flags='writeProtected'></Attribute>"
-    "<Attribute id='plugname' value='Surge XT' type='string' flags='writeProtected'></Attribute>"
-    "<Attribute id='PlugInVendor' value='Surge Synth Team' type='string' flags='writeProtected'></Attribute>"
-    "</MetaInfo>"
-).encode("utf-8")
-
-JUCE_END_MARK = bytes(16) + b"JUCEPrivateData"
-
-
-def fxp_chunk(data):
-    """The patch chunk inside an .fxp (chunk-type, opaque 'FPCh' file)."""
-    if data[:4] != b"CcnK" or data[8:12] != b"FPCh":
-        raise ValueError("not an opaque-chunk .fxp")
-    (size,) = struct.unpack(">I", data[56:60])
-    chunk = data[60:60 + size]
-    if len(chunk) != size or chunk[:4] != b"sub3":
-        raise ValueError("unexpected patch chunk (no 'sub3' header)")
-    return chunk
-
-
-def vstpreset(class_id, comp, info=INFO_XML):
-    """A .vstpreset with Comp, an empty Cont and Info chunks."""
-    body = bytearray()
-    entries = []
-    for cid, payload in ((b"Comp", comp), (b"Cont", b""), (b"Info", info)):
-        entries.append((cid, 48 + len(body), len(payload)))
-        body += payload
-    list_off = 48 + len(body)
-    out = bytearray(b"VST3")
-    out += struct.pack("<I", 1)
-    out += class_id.encode("ascii")
-    out += struct.pack("<Q", list_off)
-    out += body
-    out += b"List" + struct.pack("<I", len(entries))
-    for cid, off, size in entries:
-        out += cid + struct.pack("<QQ", off, size)
-    return bytes(out)
-
-
-def patch_name(chunk, fallback):
-    """Name from the patch XML's <meta name=...>, else the file name."""
-    (xml_size,) = struct.unpack("<I", chunk[4:8])
-    xml = chunk[32:32 + xml_size].decode("utf-8", "replace")
-    m = re.search(r'<meta\s+name="([^"]*)"', xml)
-    return (m.group(1) if m and m.group(1).strip() else fallback).strip()
-
-
-def safe(text):
-    return re.sub(r'[\\/:*?"<>|]+', "-", text).strip(" .") or "patch"
 
 
 def convert(src_root, out_dir, class_id, subdir, folders=False):
@@ -103,12 +55,12 @@ def convert(src_root, out_dir, class_id, subdir, folders=False):
             category = "Patches" if rel == "." else rel.split(os.sep)[0]
             try:
                 with open(path, "rb") as f:
-                    chunk = fxp_chunk(f.read())
+                    chunk = formats.fxp_chunk(f.read())
             except (ValueError, struct.error) as e:
                 skipped.append((path, str(e)))
                 continue
-            name = patch_name(chunk, os.path.splitext(fn)[0])
-            base = safe("%s - %s" % (category, name))
+            name = formats.patch_name(chunk, os.path.splitext(fn)[0])
+            base = formats.safe("%s - %s" % (category, name))
             n = used.get(base, 0)
             used[base] = n + 1
             if n:
@@ -119,7 +71,8 @@ def convert(src_root, out_dir, class_id, subdir, folders=False):
             os.makedirs(target_dir, exist_ok=True)
             target = os.path.join(target_dir, base + ".vstpreset")
             with open(target, "wb") as f:
-                f.write(vstpreset(class_id, chunk + JUCE_END_MARK))
+                f.write(formats.vstpreset(formats.Preset(
+                    class_id, category, name, formats.surge_comp(chunk), formats.SURGE_XT_INFO)))
             made.append(target)
     return made, skipped
 
@@ -140,7 +93,7 @@ def main():
                     help="folder inside the User Library (default: %(default)s); '' for none")
     ap.add_argument("--folders", action="store_true",
                     help="keep the source's category folders (names stay '<Category> - <Patch>')")
-    ap.add_argument("--class-id", default=SURGE_XT_CLASS_ID,
+    ap.add_argument("--class-id", default=formats.SURGE_XT_CLASS_ID,
                     help="plugin class ID, 32 hex digits (default: Surge XT)")
     ap.add_argument("--install", metavar="HOST", help="copy the result to Push over ssh")
     a = ap.parse_args()
