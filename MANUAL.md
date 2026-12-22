@@ -60,9 +60,13 @@ Browse to the downloaded Push Hack folder and run the uninstall script:
 
 `./scripts/uninstall.sh`
 
+This does not remove the plugins that you installed on the Plugins page, or their presets. To remove them too, use the Plugins page before you uninstall.
+
 If you want to remove ALL the data, add the --purge flag
 
-`./scripts/unistall.sh --purge`
+`./scripts/uninstall.sh --purge`
+
+This deletes the folder `/data/push-hack`. Your own plugins that Push Manager replaced (with **Manage**) are not deleted: the script moves them to `/data/push-hack-replaced-plugins` and shows the path. The installed plugins and their presets stay here too.
 
 ## Updating Push Hack
 

@@ -46,6 +46,9 @@ confirm() {
         echo "  ║  This will permanently delete ALL push-hack data on Push:      ║"
         echo "  ║  binaries, configs, logs, and any hack-specific files.         ║"
         echo "  ║  This action CANNOT be undone.                                 ║"
+        echo "  ║                                                                ║"
+        echo "  ║  Kept: your own plugins that Push Manager replaced. They move  ║"
+        echo "  ║  to /data/push-hack-replaced-plugins first.                    ║"
         echo "  ╚════════════════════════════════════════════════════════════════╝"
         echo -e "${NC}"
     fi
@@ -79,6 +82,41 @@ remove_remote_script() {
     fi
 }
 
+# ── Purge ─────────────────────────────────────────────────────────────────────
+# Manage (Plugins page) puts the user's own plugins in plugins/replaced/. Last
+# copy, so out of the way before anything is deleted. Root: push-manager runs
+# as root, its folders are root's. Stopped first: a plugin job may still write.
+save_replaced_plugins() {
+    local svc saved
+    svc=$(service_name push-manager)
+    if [[ "${INIT}" == "systemd" ]]; then
+        push_exec_root "systemctl stop ${svc} 2>/dev/null || true"
+    else
+        push_exec_root "/etc/init.d/${svc} stop >/dev/null 2>&1 || true"
+    fi
+    saved=$(push_exec_root "
+        n=0
+        while pidof push-manager >/dev/null 2>&1; do
+            n=\$((n + 1))
+            [ \$n -le 10 ] || { echo 'push-manager does not stop' >&2; exit 1; }
+            sleep 1
+        done
+        from='${PUSH_HACK_REMOTE_DIR}/plugins/replaced'
+        [ -d \"\$from\" ] || exit 0
+        list=\$(ls -A \"\$from\") || exit 1
+        [ -n \"\$list\" ] || exit 0
+        to='${USER_DATA}/push-hack-replaced-plugins'
+        free=\$to
+        n=2
+        while [ -e \"\$free\" ] || [ -L \"\$free\" ]; do
+            free=\$to-\$n
+            n=\$((n + 1))
+        done
+        mv \"\$from\" \"\$free\" && echo \"\$free\"
+    ") || die "Your own plugins in ${PUSH_HACK_REMOTE_DIR}/plugins/replaced could not be moved. Nothing was deleted. Push Manager is stopped: turn Push off and on to start it again."
+    [[ -z "${saved}" ]] || success "Your own plugins that Push Manager replaced are now in ${saved}"
+}
+
 # ── Entry point ───────────────────────────────────────────────────────────────
 main() {
     print_banner
@@ -107,6 +145,8 @@ main() {
         remove_hack "${SPECIFIC_HACK}"
         [[ "${SPECIFIC_HACK}" == "push-manager" ]] && remove_remote_script
     else
+        [[ "${PURGE}" == true ]] && save_replaced_plugins
+
         # Remove all push-hack services
         info "Scanning for installed push-hack services..."
         local services
@@ -135,7 +175,8 @@ main() {
         if [[ "${PURGE}" == true ]]; then
             echo ""
             warn "Purging ${PUSH_HACK_REMOTE_DIR}..."
-            push_exec "rm -rf '${PUSH_HACK_REMOTE_DIR}'"
+            push_exec_root "rm -rf '${PUSH_HACK_REMOTE_DIR:?}'" \
+                || die "Not all of ${PUSH_HACK_REMOTE_DIR} could be deleted. Run this script again."
             success "Purged"
         else
             info "Leaving ${PUSH_HACK_REMOTE_DIR} intact (use --purge to delete)"

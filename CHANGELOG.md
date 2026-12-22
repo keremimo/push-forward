@@ -27,6 +27,8 @@ between minor versions).
 - `surge-fxp-to-vstpreset.py`, `vital-to-vstpreset.py` and `diva-h2p-to-vstpreset.py` use the same code as the Plugins page (`hacks/push-manager/src/plugins/helper/formats.py`).
 - `scripts/VST/vst3_params.py` is now `hacks/push-manager/src/pluginracks/plugin_info.py`. `make-vst3-preset.py` uses it.
 
+- `uninstall.sh --purge` keeps your own plugins that Push Manager replaced: it moves them to `/data/push-hack-replaced-plugins` first, and stops if that fails. It deletes `/data/push-hack/` as root, because some folders in it belong to root.
+
 ### Fixed
 
 - Plugin racks: a newly scanned plugin gets its rack and encoders within seconds. Live writes a new scan to the `-wal` file of its plugin database, and Push Manager watched only the main file.

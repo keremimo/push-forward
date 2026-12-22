@@ -57,10 +57,14 @@ When it deploys `push-manager` (or all hacks), `install.sh` also copies `remote-
 | `--user <name>` | SSH as this user |
 | `--key <path>` | Use this SSH key |
 | `--hack <id>` | Remove only this hack |
-| `--purge` | Also delete the `/data/push-hack/` data directory |
+| `--purge` | Also delete the `/data/push-hack/` data directory. Your own plugins that Push Manager replaced are kept, see below |
 | `--yes` | Skip the confirmation prompt |
 
 `uninstall.sh` also removes the `PushHack` folder from Live's User Library (with `--hack push-manager`, or with no `--hack`). It leaves other Remote Scripts alone. Clear the `PushHack` slot in Live's Preferences afterward.
+
+`uninstall.sh` leaves the plugins in `/data/.vst3/` and their presets in the User Library, with and without `--purge`. To remove them too, use the Plugins page before you uninstall.
+
+`--purge` first stops Push Manager. If `/data/push-hack/plugins/replaced/` holds plugins (your own copies that **Manage** replaced), it moves them to `/data/push-hack-replaced-plugins` and prints the path. If that name is in use, it takes `-2`, `-3` and so on. If the move fails, the script stops and deletes nothing. Then it deletes `/data/push-hack/` as root.
 
 ## hacks/push-display/deploy.sh
 

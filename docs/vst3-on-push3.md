@@ -154,7 +154,8 @@ Your own copy is not deleted. It goes to:
 The page shows the full path. A second copy gets a number, such as
 `Vital (2).vst3`. Push Manager never deletes or overwrites these copies.
 To delete them, use SSH. `./scripts/uninstall.sh --purge` deletes the folder
-`/data/push-hack/`, so move your copies out first.
+`/data/push-hack/`, but first it moves your copies to
+`/data/push-hack-replaced-plugins/` and shows the path.
 
 ### Limits
 
