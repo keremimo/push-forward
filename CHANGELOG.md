@@ -9,6 +9,7 @@ between minor versions).
 
 ### Added
 
+- `core/livedevice.RenderRack` writes a rack for any VST3 plugin from its real parameter IDs. `RenderPreset` gives the same output as before.
 - `scripts/VST/diva-h2p-to-vstpreset.py` turns u-he Diva `.h2p` patches into `.vstpreset` files for the Push User Library. Docs: Diva (Linux build) runs on Push as a VST3. Its license is the file `com.u-he.Diva.user.txt` in `/data/.u-he/Diva/Support/`.
 
 ## [0.2.1-alpha] - 2026-12-10

@@ -213,22 +213,48 @@ func PresetFolders(presets, vendor string, classes []*Class) []string {
 	return out
 }
 
-// RenderPreset is a class's browser entry, as uncompressed XML.
-func RenderPreset(c *Class) (string, error) {
-	f, err := uidFields(c.UID)
+// RackParam: one mapped parameter, by the plugin's own parameter ID.
+type RackParam struct {
+	ID   uint32
+	Enum bool // list parameter
+}
+
+// Rack: what RenderRack needs for a browser entry. UID is the VST3 class ID
+// (32 hex digits). Params keep their order: encoder 1 first.
+type Rack struct {
+	UID, Name string
+	Effect    bool
+	Params    []RackParam
+}
+
+// RenderRack is a rack's browser entry, as uncompressed XML.
+func RenderRack(r Rack) (string, error) {
+	f, err := uidFields(r.UID)
 	if err != nil {
 		return "", err
 	}
-	xml := strings.Replace(instrumentTemplate, "@PARAMS@", paramsXML(c), 1)
+	xml := strings.Replace(instrumentTemplate, "@PARAMS@", rackParamsXML(r.Params), 1)
 	for i, v := range f {
 		xml = strings.Replace(xml, fmt.Sprintf("@F%d@", i), fmt.Sprint(v), 1)
 	}
-	name := strings.NewReplacer("&", "&amp;", `"`, "&quot;", "<", "&lt;").Replace(c.Name)
+	name := strings.NewReplacer("&", "&amp;", `"`, "&quot;", "<", "&lt;").Replace(r.Name)
 	xml = strings.Replace(xml, "@NAME@", name, 1)
-	if c.Kind == Effect {
+	if r.Effect {
 		xml = asEffect(xml)
 	}
 	return xml, nil
+}
+
+// GzipRack: gzipBytes for other packages.
+func GzipRack(xml string) ([]byte, error) { return gzipBytes([]byte(xml)) }
+
+// RenderPreset is a class's browser entry, as uncompressed XML.
+func RenderPreset(c *Class) (string, error) {
+	r := Rack{UID: c.UID, Name: c.Name, Effect: c.Kind == Effect}
+	for _, id := range paramOrder(c) {
+		r.Params = append(r.Params, RackParam{ID: uint32(id), Enum: c.Params[id].Type == "enum"})
+	}
+	return RenderRack(r)
 }
 
 // paramOrder: the rack's parameter map. Banks flattened, each parameter once
@@ -250,18 +276,17 @@ func paramOrder(c *Class) []int {
 	return order
 }
 
-// paramsXML: the encoder map, the same XML make-vst3-preset.py writes.
-func paramsXML(c *Class) string {
-	order := paramOrder(c)
-	if len(order) == 0 {
+// rackParamsXML: the encoder map, the same XML make-vst3-preset.py writes.
+func rackParamsXML(params []RackParam) string {
+	if len(params) == 0 {
 		return "<ParameterSettings />"
 	}
 	pad := strings.Repeat("\t", 6)
 	p := pad + "\t"
 	var rows []string
-	for i, id := range order {
+	for i, rp := range params {
 		kind := "Float"
-		if c.Params[id].Type == "enum" {
+		if rp.Enum {
 			kind = "Enum"
 		}
 		rows = append(rows, fmt.Sprintf("%[1]s<PluginParameterSettings Id=\"%[2]d\">\n"+
@@ -272,7 +297,7 @@ func paramsXML(c *Class) string {
 			"%[1]s\t<MacroControlIndex Value=\"-1\" />\n"+
 			"%[1]s\t<MidiControllerRange />\n"+
 			"%[1]s\t<LomId Value=\"0\" />\n"+
-			"%[1]s</PluginParameterSettings>", p, i, id, kind))
+			"%[1]s</PluginParameterSettings>", p, i, rp.ID, kind))
 	}
 	return "<ParameterSettings>\n" + strings.Join(rows, "\n") + "\n" + pad + "</ParameterSettings>"
 }

@@ -3,6 +3,8 @@ package livedevice
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -183,5 +185,59 @@ func TestPresetFolders(t *testing.T) {
 	want := []string{"/p/Audio Effects/Vend", "/p/Instruments/Vend", "/p/Instruments/Vend MIDI"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatal(got)
+	}
+}
+
+func TestRenderRackUsesParamIDs(t *testing.T) {
+	xml, err := RenderRack(Rack{UID: "ABCDEF019182FAEB566D624153675854", Name: "Surge XT",
+		Params: []RackParam{{ID: 4021}, {ID: 77, Enum: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`<ParameterId Value="4021" />`, `<Index Value="0" />`, `<ParameterId Value="77" />`,
+		`<Type Value="PluginEnumParameter" />`, `<Fields.0 Value="-1412567295" />`, `<DeviceType Value="1" />`} {
+		if !strings.Contains(xml, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Count(xml, "<PluginParameterSettings ") != 2 {
+		t.Error("parameter count")
+	}
+}
+
+func TestRenderRackEffect(t *testing.T) {
+	xml, err := RenderRack(Rack{UID: "ABCDEF019182FAEB566D624153675854", Name: "Fx", Effect: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(xml, "AudioEffectGroupDevice") || !strings.Contains(xml, `<DeviceType Value="2" />`) {
+		t.Error("not an effect rack")
+	}
+}
+
+func TestRenderRackEscapesName(t *testing.T) {
+	xml, err := RenderRack(Rack{UID: "ABCDEF019182FAEB566D624153675854", Name: "A&B <x>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(xml, "A&amp;B &lt;x>") {
+		t.Error("name not escaped")
+	}
+}
+
+// Hashes taken from RenderPreset before RenderRack existed.
+func TestRenderPresetUnchanged(t *testing.T) {
+	golden := map[string]string{
+		Instrument: "0a58da8634c81b63aa22c48392ba59e72e2e5bacb249bb1e0f9f184bb82c6b54",
+		Effect:     "bcf50e4d8cc5f8d0cceaddf69cc67f3742b682b8f0ead6cfdb1b954be35d4134",
+	}
+	for kind, want := range golden {
+		xml, err := RenderPreset(testClass(kind))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%x", sha256.Sum256([]byte(xml))); got != want {
+			t.Errorf("%s output changed: %s", kind, got)
+		}
 	}
 }
