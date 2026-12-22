@@ -90,7 +90,7 @@ def _member(z, name):
     data = bytearray()
     with z.open(name) as f:
         while True:
-            # small steps: bzip2/lzma unpack a whole input chunk at once
+            # zipfile caps deflate output per call (bzip2/lzma: no cap, refused earlier)
             part = f.read(min(4096, BANK_MAX_MEMBER + 1 - len(data)))
             if not part:
                 return bytes(data)
@@ -106,6 +106,8 @@ def bank_members(path):
         try:
             z = zipfile.ZipFile(f)  # read only, nothing unpacked to disk
             infos = z.infolist()
+            if any(i.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) for i in infos):
+                raise ValueError("bank uses unsupported compression")
             if (len(infos) > BANK_MAX_MEMBERS
                     or any(i.file_size > BANK_MAX_MEMBER for i in infos)
                     or sum(i.file_size for i in infos) > BANK_MAX_TOTAL):

@@ -4,6 +4,7 @@ import io
 import json
 import struct
 import tempfile
+import tracemalloc
 import os
 import unittest
 import zipfile
@@ -134,18 +135,35 @@ class BankTest(Case):
         for name, limit in fits.items():
             # nothing unpacked when over
             with mock.patch.object(formats, name, limit - 1), \
-                    mock.patch.object(zipfile.ZipFile, "open", side_effect=AssertionError):
+                    mock.patch.object(zipfile.ZipFile, "open", return_value=io.BytesIO()) as opened:
                 with self.assertRaises(ValueError, msg=name):
                     self.read("a.vitalbank", data)
+                opened.assert_not_called()
 
     def test_lying_size(self):
-        data = bytearray(bank([("One.vital", vital("Bass") + b" " * 5000)]))
+        # real deflate, content far over limit, declared 10 bytes
+        data = bytearray(bank([("One.vital", bytes(8 << 20))]))
         for sig, at in ((b"PK\x03\x04", 22), (b"PK\x01\x02", 24)):
             i = data.index(sig) + at
             data[i:i + 4] = struct.pack("<I", 10)
-        with mock.patch.object(formats, "BANK_MAX_MEMBER", 100):
+        path = os.path.join(self.dir, "a.vitalbank")
+        with open(path, "wb") as f:
+            f.write(data)
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        with mock.patch.object(formats, "BANK_MAX_MEMBER", 1000):
             with self.assertRaises(ValueError):
-                self.read("a.vitalbank", bytes(data))
+                formats.read(path, "a.vitalbank")
+        self.assertLess(tracemalloc.get_traced_memory()[1], 1 << 20)
+
+    def test_other_codecs_refused(self):
+        # bzip2/lzma output can't be capped: not opened at all
+        for method in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            data = bank([("One.vital", vital("Bass"))], method)
+            with mock.patch.object(zipfile.ZipFile, "open", return_value=io.BytesIO()) as opened:
+                with self.assertRaises(ValueError, msg=method):
+                    self.read("a.vitalbank", data)
+                opened.assert_not_called()
 
     def test_member_read_is_capped(self):
         # even if zipfile gave more than declared
