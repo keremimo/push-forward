@@ -516,6 +516,8 @@ func main() {
 	loadPresetIndex()
 	go buildPresetIndex()
 
+	go startPlugins() // ends plugin work that a power cut stopped (plugins_http.go)
+
 	// Defer ALSA seq init (LED output fd + reader) past the early boot window.
 	// Opening /dev/snd during the USB-A port's enumeration window after a COLD
 	// boot can wedge that port — a USB-Audio device plugged into USB-A fails to
@@ -590,6 +592,13 @@ func main() {
 	mux.HandleFunc("/api/live/plugins", handleLivePlugins)
 	mux.HandleFunc("/api/pluginracks", handlePluginracks)
 	mux.HandleFunc("/api/pluginracks/rebuild", handlePluginracksRebuild)
+	mux.HandleFunc("/api/plugins", handlePlugins)
+	mux.HandleFunc("/api/plugins/install", handlePluginsInstall)
+	mux.HandleFunc("/api/plugins/add", handlePluginsAdd)
+	mux.HandleFunc("/api/plugins/cancel", handlePluginsCancel)
+	mux.HandleFunc("/api/plugins/remove", handlePluginsRemove)
+	mux.HandleFunc("/api/plugins/pack/remove", handlePluginsPackRemove)
+	mux.HandleFunc("/api/plugins/restart", handlePluginsRestart)
 	mux.HandleFunc("/api/live/plugin-tree", handleLivePluginTree)
 	mux.HandleFunc("/api/live/plugin-folders", handleLivePluginFolders)
 	mux.HandleFunc("/api/live/plugin-folders/add", handleLivePluginFoldersAdd)

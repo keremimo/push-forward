@@ -6,6 +6,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -165,6 +166,29 @@ func pluginracksReply(w http.ResponseWriter, code int, v map[string]interface{})
 	folderReply(w, code, v)
 }
 
+// switchPluginracks turns them on or off and starts the run for it. code: for HTTP.
+func switchPluginracks(on bool) (code int, err error) {
+	st := &pluginracksState
+	st.Lock()
+	if st.running {
+		st.Unlock()
+		return http.StatusConflict, errors.New("a run is going")
+	}
+	if err := savePluginracksEnabled(on); err != nil {
+		st.Unlock()
+		return http.StatusInternalServerError, err
+	}
+	st.loaded, st.enabled = true, on
+	fn := pluginracksClearFn
+	if on {
+		fn = pluginracksSyncFn
+	}
+	claimLocked(pluginracksMtimeFn())
+	st.Unlock()
+	runClaimed(fn, on)
+	return http.StatusOK, nil
+}
+
 // GET  /api/pluginracks — state. POST {"enabled":bool} — switch.
 func handlePluginracks(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
@@ -191,26 +215,10 @@ func handlePluginracks(w http.ResponseWriter, r *http.Request) {
 			folderFail(w, http.StatusBadRequest, "bad JSON: "+err.Error())
 			return
 		}
-		st := &pluginracksState
-		st.Lock()
-		if st.running {
-			st.Unlock()
-			folderFail(w, http.StatusConflict, "a run is going")
+		if code, err := switchPluginracks(req.Enabled); err != nil {
+			folderFail(w, code, err.Error())
 			return
 		}
-		if err := savePluginracksEnabled(req.Enabled); err != nil {
-			st.Unlock()
-			folderFail(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		st.loaded, st.enabled = true, req.Enabled
-		fn := pluginracksClearFn
-		if req.Enabled {
-			fn = pluginracksSyncFn
-		}
-		claimLocked(pluginracksMtimeFn())
-		st.Unlock()
-		runClaimed(fn, req.Enabled)
 		jsonResponse(w, map[string]interface{}{"ok": true, "enabled": req.Enabled})
 	default:
 		http.Error(w, "GET or POST required", http.StatusMethodNotAllowed)
