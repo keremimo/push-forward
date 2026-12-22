@@ -302,3 +302,24 @@ func (c *Config) Remove(path []string, plugin string) {
 	}
 	f.Plugins = out
 }
+
+// PathOf is the folder names holding plugin, first match in file order. Nil
+// when no folder holds it.
+func (c Config) PathOf(plugin string) []string {
+	var walk func(fs []Folder, prefix []string) []string
+	walk = func(fs []Folder, prefix []string) []string {
+		for _, f := range fs {
+			path := append(append([]string{}, prefix...), f.Name)
+			for _, p := range f.Plugins {
+				if p == plugin {
+					return path
+				}
+			}
+			if r := walk(f.Folders, path); r != nil {
+				return r
+			}
+		}
+		return nil
+	}
+	return walk(c.Folders, nil)
+}

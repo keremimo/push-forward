@@ -220,3 +220,16 @@ func TestValidateDepth(t *testing.T) {
 		t.Fatal("depth 10 must be rejected")
 	}
 }
+
+func TestPathOf(t *testing.T) {
+	c := Config{Folders: []Folder{{Name: "Reverb", Folders: []Folder{{Name: "Hall", Plugins: []string{"Big"}}}}, {Name: "Top", Plugins: []string{"Solo"}}}}
+	if got := c.PathOf("Big"); !reflect.DeepEqual(got, []string{"Reverb", "Hall"}) {
+		t.Fatalf("got %v", got)
+	}
+	if got := c.PathOf("Solo"); !reflect.DeepEqual(got, []string{"Top"}) {
+		t.Fatalf("got %v", got)
+	}
+	if c.PathOf("Nope") != nil {
+		t.Fatal("unknown must be nil")
+	}
+}
