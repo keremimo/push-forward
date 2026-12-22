@@ -30,6 +30,10 @@ class DbTest(unittest.TestCase):
             "uid": "ABCDEF019182FAEB566D624153675854",
             "name": "Good",
             "path": "/data/.vst3/Good.vst3",
+        }, {
+            "uid": "0A0B0C0D0E0F10111213141516171819",
+            "name": "",
+            "path": "/data/.vst3/Fx.vst3",
         }])
 
     def test_db_missing(self):
@@ -37,6 +41,16 @@ class DbTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(r.stdout, "")
         self.assertTrue(r.stderr)
+
+
+class GuardTest(unittest.TestCase):
+    def test_plugin_noise_goes_to_stderr(self):
+        code = ("import sys; sys.path.insert(0, %r); import plugin_info as p\n"
+                "def load():\n print('noise'); return {'a': 1}\n"
+                "p.guarded(load)\n") % HERE
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        self.assertEqual(json.loads(r.stdout), {"a": 1})
+        self.assertIn("noise", r.stderr)
 
 
 @unittest.skipUnless(os.environ.get("PLUGIN_INFO_BUNDLE"), "PLUGIN_INFO_BUNDLE not set")

@@ -176,6 +176,10 @@ def audio_classes(factory):
     return out
 
 
+class ParamError(Exception):
+    pass
+
+
 def read_class_params(factory, host, info):
     """ParameterInfo list of one class: create it, find its controller, read."""
     comp = ctypes.c_void_p()
@@ -183,7 +187,7 @@ def read_class_params(factory, host, info):
         bytes(info.cid), IID_ICOMPONENT, ctypes.byref(comp)
     )
     if res != 0 or not comp.value:
-        sys.exit("createInstance(IComponent) failed: %d" % res)
+        raise ParamError("createInstance(IComponent) failed: %d" % res)
     method(comp, 3, ctypes.c_int32, ctypes.c_void_p)(host)  # initialize
 
     # Prefer a separate controller (JUCE plugins fill their parameter list
@@ -212,7 +216,7 @@ def read_class_params(factory, host, info):
             IID_IEDITCONTROLLER, ctypes.byref(ctrl)
         )
         if res != 0 or not ctrl.value:
-            sys.exit("plugin has no edit controller")
+            raise ParamError("plugin has no edit controller")
 
     n = method(ctrl, 8, ctypes.c_int32)()
     params = []
@@ -234,6 +238,10 @@ def list_params(path):
         sys.exit("plugin has no Audio Module Class")
     results = []
     for _, info in classes:
+        try:
+            raw = read_class_params(factory, host, info)
+        except ParamError as e:
+            sys.exit(str(e))
         params = [{
             "id": p.id,
             "title": u16(p.title),
@@ -242,7 +250,7 @@ def list_params(path):
             "list": bool(p.flags & kIsList),
             "hidden": bool(p.flags & (kIsHidden | kIsReadOnly)),
             "automatable": bool(p.flags & kCanAutomate),
-        } for p in read_class_params(factory, host, info)]
+        } for p in raw]
         results.append({"class": info.name.decode("utf-8", "replace"), "params": params})
     return results
 
@@ -274,16 +282,23 @@ def plugin_info(path):
             if method(f2, 7, ctypes.c_int32, ctypes.c_int32, ctypes.POINTER(PClassInfo2))(
                     idx, ctypes.byref(i2)) == 0:
                 kind = kind_of(i2.subCategories.decode("utf-8", "replace"))
+        name = info.name.decode("utf-8", "replace")
+        raw = []
+        if kind != "other":
+            try:
+                raw = read_class_params(factory, host, info)
+            except ParamError as e:
+                print("%s: %s" % (name, e), file=sys.stderr)
         classes.append({
             "uid": bytes(info.cid).hex().upper(),
-            "name": info.name.decode("utf-8", "replace"),
+            "name": name,
             "kind": kind,
             "params": [{
                 "id": p.id,
                 "title": u16(p.title),
                 "flags": p.flags,
                 "list": bool(p.flags & kIsList),
-            } for p in read_class_params(factory, host, info)],
+            } for p in raw],
         })
     return {"vendor": fi.vendor.decode("utf-8", "replace"), "classes": classes}
 
@@ -291,36 +306,53 @@ def plugin_info(path):
 def db_plugins(path):
     """Enabled plugins of Live's plugin database. Read-only, never waits long."""
     con = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=2)
+    con.text_factory = lambda b: b.decode("utf-8", "replace")
     try:
         rows = con.execute(
-            "select p.dev_identifier, p.name, m.path from plugins p "
+            "select p.dev_identifier, coalesce(p.name, ''), m.path from plugins p "
             "join plugin_modules m on m.module_id = p.module_id where p.enabled = 1"
         ).fetchall()
     finally:
         con.close()
     out = []
     for ident, name, mod in rows:
-        h = re.sub(r"[^0-9a-fA-F]", "", re.sub(r"^[A-Za-z0-9]*-", "", ident or "", count=1))
+        # device:vst3:<type>:<uuid>?n=Name ; every type, kind comes from info
+        m = re.match(r"device:vst3:(\w+):([0-9a-fA-F-]{32,36})", ident or "")
+        h = m.group(2).replace("-", "") if m else ""
         if len(h) != 32:
             continue
         out.append({"uid": h.upper(), "name": name, "path": mod})
     return out
 
 
+def guarded(fn):
+    """Run fn with fd 1 on stderr (plugins print), write its JSON to the real stdout."""
+    saved = os.dup(1)
+    os.dup2(2, 1)
+    try:
+        res = fn()
+        sys.stdout.flush()
+    finally:
+        os.dup2(saved, 1)
+    data = json.dumps(res).encode()
+    while data:
+        data = data[os.write(saved, data):]
+
+
 def main(argv):
     if len(argv) == 3 and argv[1] == "db":
-        try:
-            res = db_plugins(argv[2])
-        except sqlite3.Error as e:
-            sys.exit("db: %s" % e)
+        def fn():
+            try:
+                return db_plugins(argv[2])
+            except sqlite3.Error as e:
+                sys.exit("db: %s" % e)
     elif len(argv) == 3 and argv[1] == "info":
-        res = plugin_info(argv[2])
+        fn = lambda: plugin_info(argv[2])
     elif len(argv) == 2:
-        res = list_params(argv[1])
+        fn = lambda: list_params(argv[1])
     else:
         sys.exit("usage: plugin_info.py db <plugins.db> | info <plugin.vst3> | <plugin.vst3>")
-    json.dump(res, sys.stdout)
-    sys.stdout.flush()
+    guarded(fn)
     os._exit(0)  # do not run plugin static destructors
 
 
