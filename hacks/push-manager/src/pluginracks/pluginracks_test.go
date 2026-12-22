@@ -67,7 +67,8 @@ func (e *env) add(uid, name, vendor, kind string, params ...Param) string {
 	if err := os.MkdirAll(b, 0o755); err != nil {
 		e.t.Fatal(err)
 	}
-	e.run.plugins = append(e.run.plugins, Plugin{UID: uid, Name: name, Path: b})
+	typ := map[string]string{"instrument": "instr", "effect": "audiofx"}[kind]
+	e.run.plugins = append(e.run.plugins, Plugin{UID: uid, Name: name, Path: b, Type: typ})
 	e.run.infos[b] = Info{Vendor: vendor, Classes: []Class{{UID: uid, Name: name, Kind: kind, Params: params}}}
 	return b
 }
@@ -346,5 +347,113 @@ func TestRemoveRefusesSymlinkedDir(t *testing.T) {
 	r = Clear(e.cfg)
 	if !exists(victim) || !exists(outside) {
 		t.Fatal("outside touched")
+	}
+}
+
+func TestFailedInfoUsesDBKind(t *testing.T) {
+	e := newEnv(t)
+	b := e.add(uidB, "Verb", "Acme", "effect")
+	e.run.failInfo[b] = true
+	r := Sync(e.cfg)
+	if r.Written != 1 || len(r.Errors) != 0 || !exists(filepath.Join(e.eff, "Other", "Verb.adg")) {
+		t.Fatalf("%+v", r)
+	}
+	data, _ := os.ReadFile(filepath.Join(e.eff, "Other", "Verb.adg"))
+	zr, _ := gzip.NewReader(bytes.NewReader(data))
+	x, _ := io.ReadAll(zr)
+	if !strings.Contains(string(x), "AudioEffectGroupDevice") {
+		t.Fatal("not an Audio Effect Rack")
+	}
+}
+
+func TestOtherKindUsesDBKind(t *testing.T) {
+	e := newEnv(t)
+	b := e.add(uidB, "Verb", "Acme", "other")
+	e.run.plugins[0].Type = "audiofx"
+	_ = b
+	r := Sync(e.cfg)
+	if r.Written != 1 || len(r.Errors) != 0 || !exists(filepath.Join(e.eff, "Acme", "Verb.adg")) {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestUnknownKindReported(t *testing.T) {
+	e := newEnv(t)
+	e.add(uidB, "Odd", "Acme", "other")
+	e.run.plugins[0].Type = "midifx"
+	r := Sync(e.cfg)
+	if r.Written != 0 || len(r.Errors) != 1 || !strings.Contains(r.Errors[0], "Odd") {
+		t.Fatalf("%+v", r)
+	}
+	if exists(filepath.Join(e.inst, "Acme", "Odd.adg")) || exists(filepath.Join(e.eff, "Acme", "Odd.adg")) {
+		t.Fatal("rack written")
+	}
+}
+
+func TestFolderLookupUsesDBName(t *testing.T) {
+	e := newEnv(t)
+	e.add(uidB, "Verb DB", "Acme", "effect")
+	e.run.infos[e.run.plugins[0].Path] = Info{Vendor: "Acme", Classes: []Class{{UID: uidB, Name: "Verb Class", Kind: "effect"}}}
+	os.WriteFile(e.cfg.FoldersFile, []byte(`{"folders":[{"name":"Reverb","plugins":["Verb DB"]}]}`), 0o644)
+	Sync(e.cfg)
+	if !exists(filepath.Join(e.eff, "Reverb", "Verb Class.adg")) {
+		t.Fatal("not in folder")
+	}
+}
+
+func TestClearRemovesEmptyRoots(t *testing.T) {
+	e := newEnv(t)
+	e.add(uidA, "Syn", "Acme", "instrument")
+	e.add(uidB, "Verb", "Acme", "effect")
+	Sync(e.cfg)
+	Clear(e.cfg)
+	if exists(e.inst) || exists(e.eff) {
+		t.Fatal("root left")
+	}
+	// a root holding a user file stays
+	Sync(e.cfg)
+	os.WriteFile(filepath.Join(e.inst, "mine.adg"), []byte("x"), 0o644)
+	Clear(e.cfg)
+	if !exists(filepath.Join(e.inst, "mine.adg")) || exists(e.eff) {
+		t.Fatal("wrong roots")
+	}
+}
+
+func TestClearKeepsSymlinkRoot(t *testing.T) {
+	e := newEnv(t)
+	real := filepath.Join(e.dir, "real")
+	os.MkdirAll(real, 0o755)
+	os.MkdirAll(filepath.Dir(e.inst), 0o755)
+	if err := os.Symlink(real, e.inst); err != nil {
+		t.Skip("no symlinks")
+	}
+	Clear(e.cfg)
+	if _, err := os.Lstat(e.inst); err != nil {
+		t.Fatal("symlink root removed")
+	}
+}
+
+func TestBundleRootWalksUp(t *testing.T) {
+	e := newEnv(t)
+	b := e.add(uidA, "Syn", "Acme", "instrument")
+	so := filepath.Join(b, "Contents", "x86_64-linux", "Syn.so")
+	if got := bundleRoot(so); got != b {
+		t.Fatalf("%s", got)
+	}
+	if got := bundleRoot("/x/y"); got != "/x/y" {
+		t.Fatalf("%s", got)
+	}
+	os.MkdirAll(filepath.Join(b, "Contents", "Resources"), 0o755)
+	os.WriteFile(filepath.Join(b, "Contents", "Resources", "livedevice.json"), []byte("{}"), 0o644)
+	e.run.plugins[0].Path = so
+	if r := Sync(e.cfg); r.Written != 0 {
+		t.Fatalf("%+v", r)
+	}
+	// Info gets the bundle, not the .so
+	e2 := newEnv(t)
+	b2 := e2.add(uidA, "Syn", "Acme", "instrument")
+	e2.run.plugins[0].Path = filepath.Join(b2, "Contents", "x86_64-linux", "Syn.so")
+	if r := Sync(e2.cfg); r.Written != 1 || len(r.Errors) != 0 {
+		t.Fatalf("%+v", r)
 	}
 }

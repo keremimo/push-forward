@@ -9,9 +9,13 @@ between minor versions).
 
 ### Added
 
-- Push Manager writes one rack for every scanned VST3 plugin, so the plugins show in Push's own browser (User Library, Presets, Plugins). Each rack maps the first 16 usable parameters to the encoders. A switch in the VST3 PLUGINS card on the System page turns it on (off by default, also after an update). It keeps the racks in step with Live's plugin database every 60 s, follows `plugin-folders.json`, and removes only its own files when you switch off. Routes: `GET`/`POST /api/pluginracks`, `POST /api/pluginracks/rebuild`. Not yet confirmed on a device: whether Push's Add Device list shows the entries. See `docs/vst3-on-push3.md`.
+- Push Manager writes one rack for every scanned VST3 plugin, so the plugins show in Push's own browser (User Library > Presets > Instruments > Plugins, and Audio Effects > Plugins). Each rack maps the first 16 usable parameters to the encoders. A switch in the VST3 PLUGINS card on the System page turns it on (off by default, also after an update). It keeps the racks in step with Live's plugin database every 60 s, follows `plugin-folders.json`, and removes only its own files when you switch off. Routes: `GET`/`POST /api/pluginracks`, `POST /api/pluginracks/rebuild`. Not yet confirmed on a device: whether Push's Add Device list shows the entries. See `docs/vst3-on-push3.md`.
 - `core/livedevice.RenderRack` writes a rack for any VST3 plugin from its real parameter IDs. `RenderPreset` gives the same output as before.
 - `scripts/VST/diva-h2p-to-vstpreset.py` turns u-he Diva `.h2p` patches into `.vstpreset` files for the Push User Library. Docs: Diva (Linux build) runs on Push as a VST3. Its license is the file `com.u-he.Diva.user.txt` in `/data/.u-he/Diva/Support/`.
+
+### Changed
+
+- `scripts/VST/vst3_params.py` is now `hacks/push-manager/src/pluginracks/plugin_info.py`. `make-vst3-preset.py` uses it.
 
 ## [0.2.1-alpha] - 2026-12-10
 

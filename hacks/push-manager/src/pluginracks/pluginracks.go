@@ -43,6 +43,18 @@ type Plugin struct {
 	UID  string `json:"uid"`
 	Name string `json:"name"`
 	Path string `json:"path"`
+	Type string `json:"type"` // DB device type: instr, audiofx, ...
+}
+
+// Kind: "instrument", "effect" or "" from the DB device type.
+func (p Plugin) Kind() string {
+	switch p.Type {
+	case "instr":
+		return "instrument"
+	case "audiofx":
+		return "effect"
+	}
+	return ""
 }
 
 // Info is what the helper reads from one bundle.
@@ -82,10 +94,11 @@ type Config struct {
 
 // Result of one Sync or Clear.
 type Result struct {
-	Written, Removed int
-	Failed           []string // plugins whose Info failed (rack written without a map)
-	Err              string   // set when nothing was changed
-	Errors           []string // one ASCII line per problem; the rest still ran
+	Written int      `json:"written"`
+	Removed int      `json:"removed"`
+	Failed  []string `json:"failed"` // plugins whose Info failed (rack written without a map)
+	Err     string   `json:"err"`    // set when nothing was changed
+	Errors  []string `json:"errors"` // one ASCII line per problem; the rest still ran
 }
 
 func (r *Result) fail(format string, a ...any) {
@@ -179,7 +192,20 @@ func writeAtomic(file string, data []byte, mode os.FileMode) error {
 	return os.Rename(tmp.Name(), file)
 }
 
+// bundleRoot: nearest .vst3 folder at or above p. p itself when none.
+func bundleRoot(p string) string {
+	for d := p; ; d = filepath.Dir(d) {
+		if strings.HasSuffix(strings.ToLower(filepath.Base(d)), ".vst3") {
+			return d
+		}
+		if filepath.Dir(d) == d {
+			return p
+		}
+	}
+}
+
 func hasLiveDevice(bundle string) bool {
+	bundle = bundleRoot(bundle)
 	for _, p := range []string{"livedevice.json", "Resources/livedevice.json", "Contents/Resources/livedevice.json"} {
 		if _, err := os.Stat(filepath.Join(bundle, p)); err == nil {
 			return true
@@ -194,18 +220,19 @@ type want struct {
 	params                     []livedevice.RackParam
 }
 
-// kindFromCache: kind a past good run gave this UID in this bundle, else instrument.
+// kindFromCache: kind a past good run gave this UID in this bundle, else "".
 func kindFromCache(c map[string]cacheEntry, bundle, uid string) string {
 	for _, cl := range c[bundle].Info.Classes {
 		if cl.UID == uid && (cl.Kind == "instrument" || cl.Kind == "effect") {
 			return cl.Kind
 		}
 	}
-	return "instrument"
+	return ""
 }
 
 // bundleMTime: newer of the bundle folder and its module binary. 0 = unknown.
 func bundleMTime(bundle string) int64 {
+	bundle = bundleRoot(bundle)
 	var m int64
 	if st, err := os.Stat(bundle); err == nil {
 		m = st.ModTime().UnixNano()
@@ -256,22 +283,23 @@ func Sync(cfg Config) Result {
 	}
 	infos := map[string]got{} // one Info run per bundle per Sync
 	for _, p := range plugins {
-		if hasLiveDevice(p.Path) {
+		bp := bundleRoot(p.Path)
+		if hasLiveDevice(bp) {
 			continue
 		}
-		g, seen := infos[p.Path]
+		g, seen := infos[bp]
 		if !seen {
-			mtime := bundleMTime(p.Path)
-			if e, ok := cache[p.Path]; ok && e.MTime == mtime && mtime != 0 {
+			mtime := bundleMTime(bp)
+			if e, ok := cache[bp]; ok && e.MTime == mtime && mtime != 0 {
 				g = got{e.Info, true}
-				newCache[p.Path] = e
-			} else if in, err := cfg.Run.Info(p.Path); err == nil {
+				newCache[bp] = e
+			} else if in, err := cfg.Run.Info(bp); err == nil {
 				g = got{in, true}
-				newCache[p.Path] = cacheEntry{MTime: mtime, Info: in}
-			} else if e, ok := cache[p.Path]; ok {
-				newCache[p.Path] = e // keep old, retry next time
+				newCache[bp] = cacheEntry{MTime: mtime, Info: in}
+			} else if e, ok := cache[bp]; ok {
+				newCache[bp] = e // keep old, retry next time
 			}
-			infos[p.Path] = g
+			infos[bp] = g
 		}
 		var cl *Class
 		for i := range g.info.Classes {
@@ -280,16 +308,32 @@ func Sync(cfg Config) Result {
 				break
 			}
 		}
-		if cl != nil && (cl.Kind == "instrument" || cl.Kind == "effect") {
-			wants = append(wants, want{kind: cl.Kind, dir: folderFor(tree, cl.Name, g.info.Vendor),
+		if cl != nil {
+			kind := p.Kind() // DB first, then the class
+			if kind == "" && (cl.Kind == "instrument" || cl.Kind == "effect") {
+				kind = cl.Kind
+			}
+			if kind == "" {
+				kind = kindFromCache(cache, bp, p.UID)
+			}
+			if kind == "" {
+				res.fail("%s: unknown kind, no rack", p.Name)
+				continue
+			}
+			wants = append(wants, want{kind: kind, dir: folderFor(tree, p.Name, g.info.Vendor),
 				base: safeName(cl.Name), uid: cl.UID, name: asciiOnly(cl.Name), params: MapParams(cl.Params)})
 			continue
 		}
-		if cl != nil {
-			continue // kind other
-		}
 		res.Failed = append(res.Failed, p.Name)
-		wants = append(wants, want{kind: kindFromCache(cache, p.Path, p.UID), dir: folderFor(tree, p.Name, g.info.Vendor),
+		kind := p.Kind()
+		if kind == "" {
+			kind = kindFromCache(cache, bp, p.UID)
+		}
+		if kind == "" {
+			res.fail("%s: unknown kind, no rack", p.Name)
+			continue
+		}
+		wants = append(wants, want{kind: kind, dir: folderFor(tree, p.Name, g.info.Vendor),
 			base: safeName(p.Name), uid: p.UID, name: asciiOnly(p.Name)})
 	}
 
@@ -608,6 +652,7 @@ func Clear(cfg Config) Result {
 		pruneDirs(root, m.dirs, &res)
 		if len(m.dirs) == 0 && len(m.files) == 0 {
 			_ = os.Remove(filepath.Join(root, Manifest))
+			removeEmptyRoot(root)
 		} else {
 			if err := saveManifest(root, m, ownerOf(root)); err != nil {
 				res.fail("%s: manifest: %v", root, err)
@@ -615,4 +660,11 @@ func Clear(cfg Config) Result {
 		}
 	}
 	return res
+}
+
+// removeEmptyRoot: os.Remove only, so a folder with files stays. Never a symlink.
+func removeEmptyRoot(root string) {
+	if st, err := os.Lstat(root); err == nil && st.IsDir() {
+		_ = os.Remove(root)
+	}
 }

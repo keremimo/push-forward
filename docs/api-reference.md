@@ -25,8 +25,8 @@ destinations), `/api/presets`, `/api/presets/{refresh,facets,meta}`,
 
 Plugin racks (racks for every scanned VST3 plugin, in Push's own browser):
 `GET /api/pluginracks` returns `{enabled, running, last, last_run}`. `last` is
-`{Written, Removed, Failed, Err, Errors}`. `Written` counts only new or changed files.
-`Err` is set when nothing changed. `Errors` lists problems while the rest still ran.
+`{written, removed, failed, err, errors}`. `written` counts only new or changed files.
+`err` is set when nothing changed. `errors` lists problems while the rest still ran.
 `POST /api/pluginracks {"enabled": bool}` saves the switch and starts a sync (`true`)
 or removes every file the manifest lists (`false`). `POST /api/pluginracks/rebuild`
 starts a sync. Both answer 409 while a run is going; `rebuild` also answers 409 when the

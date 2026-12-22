@@ -170,6 +170,32 @@ func TestPluginracksTimerOnlyOnChange(t *testing.T) {
 	}
 }
 
+func TestPluginracksTickOnFoldersChange(t *testing.T) {
+	f := useFakeRacks(t)
+	dir := t.TempDir()
+	oldDB, oldFolders := pluginracksDB, pluginFoldersFile
+	pluginracksDB, pluginFoldersFile = filepath.Join(dir, "db"), filepath.Join(dir, "folders.json")
+	pluginracksMtimeFn = func() time.Time { return newestMTime(pluginracksDB, pluginFoldersFile) }
+	t.Cleanup(func() { pluginracksDB, pluginFoldersFile = oldDB, oldFolders })
+	os.WriteFile(pluginracksDB, []byte("x"), 0o644)
+	os.Chtimes(pluginracksDB, time.Unix(100, 0), time.Unix(100, 0))
+	savePluginracksEnabled(true)
+	pluginracksTick()
+	f.wait(t)
+	pluginracksTick()
+	time.Sleep(50 * time.Millisecond)
+	if s, _ := f.counts(); s != 1 {
+		t.Fatalf("no change synced: %d", s)
+	}
+	os.WriteFile(pluginFoldersFile, []byte("{}"), 0o644)
+	os.Chtimes(pluginFoldersFile, time.Unix(300, 0), time.Unix(300, 0))
+	pluginracksTick()
+	f.wait(t)
+	if s, _ := f.counts(); s != 2 {
+		t.Fatalf("folders change: %d", s)
+	}
+}
+
 func pluginracksEnabledNow() bool {
 	pluginracksState.Lock()
 	defer pluginracksState.Unlock()

@@ -30,10 +30,12 @@ class DbTest(unittest.TestCase):
             "uid": "ABCDEF019182FAEB566D624153675854",
             "name": "Good",
             "path": "/data/.vst3/Good.vst3",
+            "type": "instr",
         }, {
             "uid": "0A0B0C0D0E0F10111213141516171819",
             "name": "",
             "path": "/data/.vst3/Fx.vst3",
+            "type": "audiofx",
         }])
 
     def test_db_missing(self):

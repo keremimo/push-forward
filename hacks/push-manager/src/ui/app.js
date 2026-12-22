@@ -2489,8 +2489,8 @@ function renderPluginracks() {
   let t = s.running ? 'Working...' : s.enabled
     ? 'One rack per VST3 plugin, under User Library.' : 'No racks are written.';
   if (!s.running && s.last_run) {
-    t += ' Last run ' + s.last_run + ': ' + (l.Written || 0) + ' written, ' + (l.Removed || 0) + ' removed.';
-    const bad = [].concat(l.Err ? [l.Err] : [], l.Errors || [], (l.Failed || []).map(f => 'no map: ' + f));
+    t += ' Last run ' + s.last_run + ': ' + (l.written || 0) + ' written, ' + (l.removed || 0) + ' removed.';
+    const bad = [].concat(l.err ? [l.err] : [], l.errors || [], (l.failed || []).map(f => 'no map: ' + f));
     if (bad.length) { msg.classList.add('err'); t += ' ' + bad.length + ' problem(s): ' + bad.slice(0, 5).join('; '); }
   }
   msg.textContent = t;
@@ -2500,7 +2500,7 @@ async function pluginracksToggle() {
   if (!_pr) return;
   const want = !_pr.enabled;
   if (!confirm(want
-    ? "Write one rack per VST3 plugin into Push's browser (User Library > Presets > Plugins)?"
+    ? "Write one rack per VST3 plugin into Push's browser (User Library > Presets > Instruments > Plugins and Audio Effects > Plugins)? The first run can take a few minutes."
     : 'Remove every rack Push Manager wrote? Racks you saved yourself stay.')) return;
   try { await api('POST', '/api/pluginracks', JSON.stringify({enabled: want})); }
   catch (e) { toast('Failed: ' + esc(e.message), 'error'); }

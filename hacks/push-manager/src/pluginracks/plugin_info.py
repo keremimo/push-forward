@@ -321,7 +321,7 @@ def db_plugins(path):
         h = m.group(2).replace("-", "") if m else ""
         if len(h) != 32:
             continue
-        out.append({"uid": h.upper(), "name": name, "path": mod})
+        out.append({"uid": h.upper(), "name": name, "path": mod, "type": m.group(1)})
     return out
 
 

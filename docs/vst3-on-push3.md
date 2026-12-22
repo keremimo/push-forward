@@ -200,6 +200,7 @@ for the PLUGINS tab and the web Browser.
 
 **From Push's own browser:** open the Browser on Push, go to User Library, then
 Presets, then Instruments, and load the `.adg` preset on a MIDI track.
+To see every scanned plugin there, see [Plugins in Push's own browser](#plugins-in-pushs-own-browser).
 
 ### Optional: map parameters to the encoders
 
@@ -522,7 +523,7 @@ Turn it on in the web UI: System page, VST3 PLUGINS card, **Racks in Push's brow
 It is off by default, also after an update. When it is on, Push Manager checks Live's
 plugin database every 60 seconds and updates the racks when it changed. **Rebuild**
 runs it now. The racks follow `plugin-folders.json`: a plugin in a folder shows in that
-folder. Turning it off removes every file Push Manager wrote. A rack you saved there
+folder, and a folder edit starts a run within a minute. Turning it off removes every file Push Manager wrote. A rack you saved there
 yourself stays.
 
 Not yet confirmed on a device: whether Push's Add Device list shows these entries.

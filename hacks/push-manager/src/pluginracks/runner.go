@@ -82,17 +82,28 @@ func (r ExecRunner) run(args ...string) ([]byte, error) {
 		cred = &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
 	}
 	argv := append([]string{"nice", "-n", "19", "python3", script}, args...)
-	return runCommand(r.timeout(), argv, cred)
+	return runCommand(r.timeout(), argv, cred, helperEnv(u))
+}
+
+// helperEnv: minimal env for the helper, so root's env does not leak to it.
+func helperEnv(u *user.User) []string {
+	return []string{
+		"HOME=" + u.HomeDir,
+		"USER=" + u.Username,
+		"LOGNAME=" + u.Username,
+		"PATH=/usr/local/bin:/usr/bin:/bin",
+	}
 }
 
 // runCommand runs argv in its own process group. On timeout the whole group
 // dies, and WaitDelay stops a child that kept the pipes from holding us.
-func runCommand(timeout time.Duration, argv []string, cred *syscall.Credential) ([]byte, error) {
+func runCommand(timeout time.Duration, argv []string, cred *syscall.Credential, env []string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: cred}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.Env = env
 	cmd.WaitDelay = 2 * time.Second
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

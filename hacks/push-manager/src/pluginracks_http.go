@@ -7,6 +7,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,14 +23,19 @@ var (
 	pluginracksDB           = "/data/.local/share/Ableton/Live Database/Live-plugins-1.db"
 	pluginracksSyncFn       = func() pluginracks.Result { return pluginracks.Sync(pluginracksConfig()) }
 	pluginracksClearFn      = func() pluginracks.Result { return pluginracks.Clear(pluginracksConfig()) }
-	pluginracksMtimeFn      = func() time.Time {
-		st, err := os.Stat(pluginracksDB)
-		if err != nil {
-			return time.Time{}
-		}
-		return st.ModTime()
-	}
+	pluginracksMtimeFn      = func() time.Time { return newestMTime(pluginracksDB, pluginFoldersFile) }
 )
+
+// newestMTime: latest mod time of the files that exist. Zero when none.
+func newestMTime(files ...string) time.Time {
+	var m time.Time
+	for _, f := range files {
+		if st, err := os.Stat(f); err == nil && st.ModTime().After(m) {
+			m = st.ModTime()
+		}
+	}
+	return m
+}
 
 const pluginracksTickEvery = 60 * time.Second
 
@@ -119,6 +125,12 @@ func runClaimed(fn func() pluginracks.Result, isSync bool) {
 		defer func() {
 			if r := recover(); r != nil {
 				res = pluginracks.Result{Err: asciiOnly(fmt.Sprint("panic: ", r))}
+			}
+			if res.Err != "" {
+				log.Printf("pluginracks: %s", asciiOnly(res.Err))
+			}
+			for _, e := range res.Errors {
+				log.Printf("pluginracks: %s", asciiOnly(e))
 			}
 			st.Lock()
 			st.running = false
@@ -220,7 +232,7 @@ func handlePluginracksRebuild(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
 
-// pluginracksTick: sync when on and Live's database changed since the last run.
+// pluginracksTick: sync when on and Live's database or plugin-folders.json changed since the last run.
 func pluginracksTick() {
 	m := pluginracksMtimeFn()
 	st := &pluginracksState
