@@ -556,7 +556,7 @@ To hide it again, delete the file and restart. The log says what happened:
 `grep browser: /data/push-hack/logs/push-hook.log`.
 
 Tested on Live 12.4.17 (2026-12-22): on a MIDI track, **Add Device > Plugins** lists
-Surge XT and Surge XT Effects. Not confirmed yet: a load from this list in Live's log.
+Surge XT and Surge XT Effects, and Surge XT loads from the list and plays.
 
 The category and the racks can be used together. A rack maps 16 parameters to the
 encoders. How it works: `hacks/push-display/README.md`.
