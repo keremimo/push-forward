@@ -221,6 +221,11 @@ changed or was odd. `Mirror.Read` in `core/display` does this and removes the XO
 `POST /api/remove?id=<id>`, `POST /api/disable?id=<id>`,
 `POST /api/enable?id=<id>`, `GET /api/progress`.
 
+The four POST routes answer 409 with the plain text `Something else is running
+in Push Catalog.` when another change runs for more than 5 seconds: one of these
+routes, or `push-catalog -repair`, `-suspend` or `-resume` (those exit with code
+75 then). Other answers are JSON `{"ok", "output"}`. The GET routes never wait.
+
 `GET /api/progress` returns `{"done": <bytes>, "total": <bytes>}` for the
 newest download. `total` is 0 when the server did not send a size. The
 values stay after a download ends, so read them only while an install runs.

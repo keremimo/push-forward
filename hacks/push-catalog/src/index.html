@@ -176,8 +176,12 @@ async function act(btn) {
   btn.disabled = true; btn.textContent = labels[verb] || "Working…";
   openModal(`$ push-catalog ${verb} ${id}\n`);
   try {
-    const res = await fetch(`/api/${verb}?id=${encodeURIComponent(id)}`, { method: "POST" }).then(r => r.json());
-    $("#log").textContent = res.output || (res.ok ? "done" : "failed");
+    const r = await fetch(`/api/${verb}?id=${encodeURIComponent(id)}`, { method: "POST" });
+    if (!r.ok) { $("#log").textContent = (await r.text()).trim(); } // 409: busy
+    else {
+      const res = await r.json();
+      $("#log").textContent = res.output || (res.ok ? "done" : "failed");
+    }
   } catch (e) { $("#log").textContent = "request failed: " + e; }
   load();
 }

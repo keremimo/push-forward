@@ -9,6 +9,7 @@ package main
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -39,8 +40,21 @@ type config struct {
 	} `json:"settings"`
 }
 
-// runStore pipes the embedded script into bash: `bash -s -- <args>`.
+// runStore runs a command of the script. One that changes something takes the
+// lock first: errBusy when another one holds it for longer than lockWait.
 func runStore(registry string, args ...string) (string, error) {
+	if changes[args[0]] {
+		unlock, err := lockStore(lockWait)
+		if err != nil {
+			return "", err
+		}
+		defer unlock()
+	}
+	return runScript(registry, args...)
+}
+
+// runScript pipes the embedded script into bash: `bash -s -- <args>`.
+func runScript(registry string, args ...string) (string, error) {
 	cmd := exec.Command("bash", append([]string{"-s", "--"}, args...)...)
 	cmd.Stdin = strings.NewReader(storeScript)
 	cmd.Env = os.Environ()
@@ -77,6 +91,29 @@ func pickVerb(repair, suspend, resume bool) (string, error) {
 	return "", fmt.Errorf("use only one of -repair, -suspend, -resume (got %s)", strings.Join(verbs, ", "))
 }
 
+// actionHandler: install/remove/disable/enable. POST, id validated, output
+// returned for the log pane. 409 when another action runs.
+func actionHandler(registry, verb string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
+		id := r.URL.Query().Get("id")
+		if !idRe.MatchString(id) {
+			http.Error(w, "invalid id", http.StatusBadRequest)
+			return
+		}
+		out, err := runStore(registry, verb, id)
+		if errors.Is(err, errBusy) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": err == nil, "output": out})
+	}
+}
+
 func main() {
 	cfgPath := flag.String("config", "hack.json", "path to hack.json")
 	addr := flag.String("addr", "", "override listen address (default :<port from config>)")
@@ -94,12 +131,7 @@ func main() {
 		log.Fatal(err)
 	}
 	if verb != "" {
-		out, err := runStore("", verb)
-		fmt.Print(out)
-		if err != nil {
-			log.Fatalf("%s: %v", verb, err)
-		}
-		return
+		os.Exit(runOnce(verb, os.Stdout, os.Stderr))
 	}
 
 	cfg := config{Port: 7702}
@@ -112,10 +144,7 @@ func main() {
 	}
 	registry := cfg.Settings.Registry
 
-	// no list of hacks that are on yet: make it now, before a system update can.
-	if out, err := runStore(registry, "remember"); err != nil {
-		log.Printf("remember: %v: %s", err, out)
-	}
+	remember(registry, log.Printf)
 
 	writeJSON := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -166,22 +195,6 @@ func main() {
 		writeJSON(w, hacks)
 	})
 
-	// install / remove: POST, id validated, output returned for the log pane.
-	action := func(verb string) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodPost {
-				http.Error(w, "POST only", http.StatusMethodNotAllowed)
-				return
-			}
-			id := r.URL.Query().Get("id")
-			if !idRe.MatchString(id) {
-				http.Error(w, "invalid id", http.StatusBadRequest)
-				return
-			}
-			out, err := runStore(registry, verb, id)
-			writeJSON(w, map[string]any{"ok": err == nil, "output": out})
-		}
-	}
 	// progress of the running download: fetch() in push-catalog.sh writes
 	// "<done> <total>" bytes. push-manager polls it for its progress bar.
 	mux.HandleFunc("/api/progress", func(w http.ResponseWriter, r *http.Request) {
@@ -195,10 +208,10 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(p) //nolint:errcheck
 	})
-	mux.HandleFunc("/api/install", action("install"))
-	mux.HandleFunc("/api/remove", action("remove"))
-	mux.HandleFunc("/api/disable", action("disable"))
-	mux.HandleFunc("/api/enable", action("enable"))
+	mux.HandleFunc("/api/install", actionHandler(registry, "install"))
+	mux.HandleFunc("/api/remove", actionHandler(registry, "remove"))
+	mux.HandleFunc("/api/disable", actionHandler(registry, "disable"))
+	mux.HandleFunc("/api/enable", actionHandler(registry, "enable"))
 
 	listen := *addr
 	if listen == "" {

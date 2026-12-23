@@ -26,6 +26,8 @@ for how to get your own hack into the catalog.
 | `/api/disable?id=<id>` | POST | Stops the service and removes its boot-autostart links, but keeps the installed files — reversible via `/api/enable`, unlike remove. For saving CPU/RAM on a hack you want to keep around but aren't using right now. |
 | `/api/enable?id=<id>` | POST | Re-adds boot-autostart links and restarts the service — the inverse of disable. |
 
+Only one action that changes something runs at a time: the four POST routes, `-repair`, `-suspend`, `-resume`, and the list made at start. Each holds a lock on `/data/push-hack/push-catalog.lock`. Another one waits up to 5 seconds, then stops with "Something else is running in Push Catalog.": the routes answer 409 with that text, the flags exit with code 75 (other failures: 1). The list made at start is skipped instead. Reading never waits. `scripts/install.sh` does not use the lock.
+
 `id` is validated against `^[a-z0-9][a-z0-9-]{0,63}$` before it ever reaches
 the shell.
 
