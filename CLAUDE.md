@@ -65,6 +65,7 @@ make test-scripts   # package-release.sh (needs make, python3), the keys built i
 MINISIGN=/path/to/minisign bash scripts/test/sign_test.sh   # sign-release.sh with the real minisign 2, not the stand-in
 bash scripts/test/name_test.sh   # the name is only in brand.env (needs Go, python3). Fails until all visible texts read it
 make -C hacks/push-display test-guard   # start guard, watcher, service, install and uninstall (Docker)
+make -C hacks/push-display test-rust test-compare   # Rust hook, its Plugins script, and C against Rust (Docker, python3.11)
 ```
 
 The rest of push-manager builds for Linux only. Check it with
@@ -146,6 +147,10 @@ must not break:
   had four normal power cycles on a real Push, one of them in controller mode,
   and `guard/starts` was back at 0 after each. 3.23 is listed now, but has not
   passed this yet.
+- **Release gate:** no public release may change Ableton's code, on the disk or in
+  memory. The hook sets one value (`hook/src/plugins.py`): only `_faceless` of `BrowserComponent`
+  objects. Never replace or wrap a method, class or code object of the Push app, and
+  never touch `Push2.push2.Push2`.
 - Scripts that run on the Push work in dash and BusyBox sh: no arrays, no
   `[[ ]]`, no `local`. Tests: `make -C hacks/push-display test-guard`,
   `make test-scripts`. Tests never contact a Push.

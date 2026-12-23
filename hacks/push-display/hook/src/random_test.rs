@@ -1,6 +1,6 @@
 //! random buffers, fixed seed, through every entry that eats outside data. no panic, no stray write.
 
-use crate::{frame, midi};
+use crate::{frame, midi, plugins};
 use push_shm::{FRAME_BYTES, TOTAL_BYTES};
 
 const PAD: usize = 64;
@@ -128,6 +128,9 @@ fn random_buffers() {
             assert!(mirror <= data.len());
             assert!(mirror == 0 || offset + mirror <= FRAME_BYTES);
         }
+        plugins::is_logging_file(data);
+        plugins::is_browser_file(data);
+        assert_eq!(plugins::with_script(data).is_none(), data.is_empty());
 
         if let Some(e) = data.first_chunk::<28>() {
             midi::input_passes(&p, e);

@@ -2,6 +2,8 @@
  *   Push3 errno    a good call leaves errno alone
  *   Push3 cancel   thread cancelled inside the real write and open: thread ends, Push3 lives
  *   Push3 pending  cancel already waiting when the hook does its own file work: hook part ends whole, then the thread
+ *   Push3 plugins  flag show-plugins: logging file of Python has our script at its end, all else is real
+ *   Push3 unseen   browser code without a logging file before it: one line in the log
  *   Push3 full     no room for the shared files: Push3 lives, frames and events go through
  *   Push3 submit   first call is libusb_submit_transfer
  *   Push3 load     the shared files are there and Push3 can use them
@@ -63,6 +65,8 @@ int snd_seq_event_input(void *seq, void **ev) {
 
 #define DIR "/data/push-hack/hacks/push-display/"
 #define FRAME 655360
+#define LOGGING "/tmp/cpython/Lib/logging/__init__.py"
+#define BROWSER "/tmp/products/push3/python/Push2/browser_component.pyc"
 static int bad;
 static void check(int ok, const char *what) { printf("%s: %s\n", ok ? "ok" : "FAIL", what); if (!ok) bad = 1; }
 
@@ -114,7 +118,10 @@ static void *with_pending(void *a) {
     if (!strcmp(step, "event")) snd_seq_event_input(NULL, &ev);
     if (!strcmp(step, "log")) libusb_bulk_transfer(NULL, 0x83, d, 4, NULL, 0);
     if (!strcmp(step, "write")) write(seq_fd, d, 28);      /* real write ends the thread */
-    came_back = 1;
+    if (!strcmp(step, "logging") && (fd = open(LOGGING, O_RDONLY)) >= 0) {
+        struct stat st;
+        came_back = fstat(fd, &st) == 0 && st.st_nlink == 0;   /* the copy in memory */
+    } else came_back = 1;
     pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old);
     if (old != PTHREAD_CANCEL_ENABLE) came_back = 2;
     pthread_setcancelstate(old, NULL);
@@ -138,6 +145,87 @@ static int in_log(const char *text) {
     b[n > 0 ? n : 0] = 0;
     return strstr(b, text) != NULL;
 }
+static void put(const char *path, const void *data, size_t n) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    check(fd >= 0 && write(fd, data, n) == (ssize_t)n, path);
+    close(fd);
+}
+static int times_in_log(const char *text) {
+    static char b[1 << 16];
+    int fd = open("/data/push-hack/logs/push-hook.log", O_RDONLY), n = 0;
+    ssize_t got = read(fd, b, sizeof b - 1);
+    close(fd);
+    b[got > 0 ? got : 0] = 0;
+    for (char *p = b; (p = strstr(p, text)); p++) n++;
+    return n;
+}
+
+/* File has exactly these bytes, then, with `script`, a line end and plugins.py (/src/plugins.py). */
+static char all[3 << 20], got[3 << 20];
+static int holds(int fd, const char *data, size_t n, int script) {
+    ssize_t len;
+    size_t have = 0;
+    int s;
+    memcpy(all, data, n);
+    if (script) {
+        all[n++] = '\n';
+        s = open("/src/plugins.py", O_RDONLY);
+        len = read(s, all + n, 1 << 20);
+        close(s);
+        if (len < 1000) return 0;
+        n += (size_t)len;
+    }
+    if (fd < 0) return 0;
+    while ((len = read(fd, got + have, sizeof got - have)) > 0) have += (size_t)len;
+    close(fd);
+    return have == n && memcmp(all, got, n) == 0;
+}
+static void test_plugins(void) {
+    static const char real[] = "import sys\n# end", code[14] = "browser code 1";
+    static char big[(1 << 20) + 1];
+    size_t n = sizeof real - 1;
+    struct stat a, b;
+    int fd;
+    memset(big, '\n', sizeof big);
+    unlink(DIR "show-plugins");
+    put(LOGGING, real, n);
+    put(BROWSER, code, 14);
+    check(holds(open(LOGGING, O_RDONLY), real, n, 0), "no flag: real logging file");
+    check(holds(open(BROWSER, O_RDONLY), code, 14, 0) && !in_log("browser:"), "no flag: real browser file, no word in the log");
+    put(DIR "show-plugins", "", 0);
+    check(holds(open(LOGGING, O_RDONLY), real, n, 1), "flag: logging file with script");
+    check(holds(open64(LOGGING, O_RDONLY | O_CLOEXEC), real, n, 1), "flag: second time too, open64");
+    fd = open(LOGGING, O_RDONLY | O_CLOEXEC);
+    check(fcntl(fd, F_GETFD) & FD_CLOEXEC, "copy closes in a child");
+    close(fd);
+    check(times_in_log("browser: waiting for Push's browser\n") == 1, "one line in the log");
+    check(holds(open(BROWSER, O_RDONLY), code, 14, 0) && holds(open64(BROWSER, O_RDONLY), code, 14, 0), "flag: browser file is the real one");
+    check(!in_log("not seen"), "browser file after the logging file: no word");
+    stat(LOGGING, &a);
+    fd = open(LOGGING, O_RDWR);
+    check(fstat(fd, &b) == 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev && holds(fd, real, n, 0), "open to read and write: real file");
+    fd = open(LOGGING, O_WRONLY | O_APPEND);
+    check(fstat(fd, &b) == 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev, "open to write: real file");
+    close(fd);
+    put("/tmp/cpython/Lib/logging/handlers.py", real, n);
+    check(holds(open("/tmp/cpython/Lib/logging/handlers.py", O_RDONLY), real, n, 0), "other Python file: real one");
+    put(LOGGING, "", 0);
+    check(holds(open(LOGGING, O_RDONLY), "", 0, 0), "empty: real file");
+    put(LOGGING, big, sizeof big);
+    check(holds(open(LOGGING, O_RDONLY), big, sizeof big, 0), "too large: real file");
+    check(times_in_log("left alone (Python's logging file not usable)\n") == 1, "one line says it");
+    put(LOGGING, big, sizeof big - 1);
+    check(holds(open(LOGGING, O_RDONLY), big, sizeof big - 1, 1), "largest: with script");
+    unlink(LOGGING);
+    errno = 0;
+    check(open(LOGGING, O_RDONLY) == -1 && errno == ENOENT, "missing: error of the real open");
+}
+static void test_unseen(void) {
+    check(holds(open(BROWSER, O_RDONLY), "\x7c\0\x6a\x18\0\0\0\0\0\0\0\0\x73\x1c", 14, 0), "real browser file");
+    close(open(BROWSER, O_RDONLY));
+    check(times_in_log("left alone (Python's logging file not seen)\n") == 1, "one line says it");
+}
+
 static void test_pending(void) {   /* run.sh made midiflt a folder: hook could not open it at start */
     int fd;
     rmdir(DIR "midiflt");
@@ -156,6 +244,9 @@ static void test_pending(void) {   /* run.sh made midiflt a folder: hook could n
     check(in_log("led_filter: 1 LED"), "log line of the LED write");
     pending("log", 1, "cancel waits, log line");
     check(in_log("MIDI    ep=0x83"), "log line whole");
+    put(LOGGING, "import sys\n", 11);
+    put(DIR "show-plugins", "", 0);
+    pending("logging", 1, "cancel waits, logging file");
     unsigned char d[4] = { 9 };
     libusb_bulk_transfer(NULL, 0x03, d, 4, NULL, 0);
     check(in_log("MIDI    ep=0x03 OUT"), "other thread can log after that");
@@ -226,6 +317,8 @@ int main(int argc, char **argv) {
         check(in_log("MIDI    ep=0x03 OUT"), "other thread can log");
     }
     else if (!strcmp(what, "pending")) test_pending();
+    else if (!strcmp(what, "plugins")) test_plugins();
+    else if (!strcmp(what, "unseen")) test_unseen();
     else if (!strcmp(what, "full")) test_full();
     else if (!strcmp(what, "load")) check(in_log("shm=0x") && in_log("mirror: ready") && in_log("midi_filt: initialized"), "all shared files in use");
     else if (!strcmp(what, "submit")) {

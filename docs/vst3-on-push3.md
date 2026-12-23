@@ -787,7 +787,9 @@ ssh root@push.local '/etc/init.d/push3 stop; sleep 2; /etc/init.d/push3 start'
 ```
 
 To hide it again, delete the file and restart. The log says what happened:
-`grep browser: /data/push-hack/logs/push-hook.log`.
+`grep browser: /data/push-hack/logs/push-hook.log`. `Plugins category on` means that it
+works. With the Rust hook (not shipped yet) this line comes only after the first press of
+**Add**.
 
 Tested on Live 12.4.17 (2026-12-22): on a MIDI track, **Add Device > Plugins** lists
 Surge XT and Surge XT Effects, and Surge XT loads from the list and plays.

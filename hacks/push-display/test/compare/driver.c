@@ -22,6 +22,8 @@
 #include "rec.h"
 
 #define HOOK_DIR "/data/push-hack/hacks/push-display/"
+#define BROWSER  "files/products/push3/python/Push2/browser_component.pyc"
+#define LOGGING  "files/cpython/Lib/logging/__init__.py"
 #define HALF     327680
 #define FRAME    655360
 #define ROOM     (FRAME + 8192)
@@ -693,6 +695,50 @@ static void open_plain(void) {
     fake_open_rec = 0;
 }
 
+static void open_browser(const char *what) {
+    static const int flags[] = { O_RDONLY, O_RDONLY | O_CLOEXEC, O_RDWR, O_WRONLY, O_RDONLY | O_CREAT };
+    for (size_t i = 0; i < sizeof flags / sizeof *flags; i++) {
+        say("browser: %s, flags %o", what, (unsigned)flags[i]);
+        int before = count_dir("/proc/self/fd");
+        errno = 0;
+        done_open(i & 1 ? open64(BROWSER, flags[i], 0600) : open(BROWSER, flags[i], 0600));
+        rec_int("fds.left", count_dir("/proc/self/fd") - before);
+    }
+}
+
+static const uint8_t code[14] = "browser code 1";
+
+static void browser_file(size_t size, int hits, ...) {   /* random bytes, code at these places */
+    uint8_t *d = malloc(size + 1);
+    va_list ap;
+    rnd_fill(d, size);
+    va_start(ap, hits);
+    while (hits--) memcpy(d + va_arg(ap, int), code, 14);
+    va_end(ap);
+    raw_file(BROWSER, d, size, (off_t)size, 0644);
+    free(d);
+}
+
+/* Flag show-plugins is never there: how to show Plugins is not the same in C and Rust.
+ * C: test/filter_test.c. Rust: hook/test/extra.c. Without flag: every file is the real one. */
+static void browser_cases(void) {
+    static const char *dirs[] = { "files/products", "files/products/push3", "files/products/push3/python", "files/products/push3/python/Push2",
+                                  "files/cpython", "files/cpython/Lib", "files/cpython/Lib/logging" };
+    for (int i = 0; i < 7; i++) if (mkdir(dirs[i], 0755) != 0) broken(dirs[i]);
+    browser_file(5000, 1, 1234); open_browser("good code");
+    browser_file(0, 0);          open_browser("empty");
+    browser_file(5000, 1, 1234);
+    say("browser: link to it"); symlink(BROWSER + 6, "files/link"); done_open(open("files/link", O_RDONLY));
+    raw_file("files/products/push3/python/Push2/browser_item.pyc", code, 14, 14, 0644);
+    say("browser: neighbour file"); done_open(open("files/products/push3/python/Push2/browser_item.pyc", O_RDONLY));
+    say("browser: file not readable"); chmod(BROWSER, 0); open_browser("not readable");
+    unlink(BROWSER); say("browser: file missing"); done_open(open(BROWSER, O_RDONLY)); done_open(open64(BROWSER, O_RDONLY | O_CLOEXEC));
+    mkdir(BROWSER, 0755); say("browser: folder"); done_open(open(BROWSER, O_RDONLY)); rmdir(BROWSER);
+    say("logging file missing"); done_open(open(LOGGING, O_RDONLY));
+    raw_file(LOGGING, "import sys\n", 11, 11, 0644);
+    say("logging file"); done_open(open(LOGGING, O_RDONLY)); done_open(open64(LOGGING, O_RDONLY | O_CLOEXEC)); done_open(open(LOGGING, O_RDWR));
+}
+
 /* --- start and files --- */
 
 static void start_files(void) {
@@ -737,6 +783,7 @@ static void scene_other(void) {
     say("not Push3: events"); play_all();
     say("not Push3: writes"); write_all(dev_at("/dev/snd/seq", 40)); write_random(40, 200);
     open_plain();
+    browser_cases();
     rec_threads();
 }
 
@@ -772,7 +819,7 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "full") == 0) fb = mir = NULL;   /* files too short: touch = SIGBUS */
     say("start");
     void (*run)(void) = scene_start;
-    if (strcmp(argv[1], "open") == 0) { open_plain(); run = NULL; }
+    if (strcmp(argv[1], "open") == 0) { open_plain(); browser_cases(); run = NULL; }
     for (size_t i = 0; i < sizeof scenes / sizeof *scenes; i++) if (strcmp(argv[1], scenes[i].name) == 0) run = scenes[i].run;
     if (run) run();
     rec("end", NULL, 0);

@@ -13,7 +13,7 @@ RUST_IMAGE  = rust:1.92.0-bullseye@sha256:c6d501c039204c21e9fa374f234bd41bdc8b36
 RUST_SRC    = Cargo.toml Cargo.lock crates hacks/push-catalog/daemon hacks/push-display/hook \
               hacks/push-display/src/splash.bin hacks/push-display/src/splash_data.h
 
-.PHONY: all splash clean test test-guard test-compare test-compare-self rust test-rust bench-rust splash-bin
+.PHONY: all splash clean test test-guard test-compare test-compare-self rust test-rust test-plugins bench-rust splash-bin
 
 all: $(HOOK_OUT)
 
@@ -77,8 +77,13 @@ rust:
 	$(call cargo_so,$(RUST_OUT))
 	@echo "Built: $(RUST_OUT)"
 
+# Script that shows Plugins, in a real Python. 3.11: what the Push app has inside
+PYTHON = python3.11
+test-plugins:
+	$(OK) plugins_test $(PYTHON) test/plugins_test.py
+
 # What test-compare cannot do: file from outside, a panic in every function, errno, cancelled threads, full disk, 3 GiB
-test-rust: rust
+test-rust: rust test-plugins
 	$(call cargo_so,$(RUST_PANIC),--features panic-test)
 	sh test/exports_test.sh $(RUST_OUT)
 	sh test/exports_test.sh $(RUST_PANIC) | grep 'test build'   # must see that this one is

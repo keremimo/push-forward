@@ -42,7 +42,7 @@ and then moved in place. The uninstall removes it. The exact text is in
 | `start-guard` | Runs before each start of the Push app. Says if the hook is loaded. Any trouble: no hook. `start-guard planned` notes a restart of our own |
 | `guard-watch` | Started by the guard with the hook. Tells a healthy start from a crash loop. Restarts nothing |
 | `known-os` | AbletonOS versions on which this hook was tested on a real Push |
-| `service.initd` | `start` and `patch` (put the line in, never restart), `apply` and `restart` (put the line in and restart once), `stop` (take the line out, restart once if it was there and the Push app runs), `status` |
+| `service.initd` | `start` and `patch` (put the line in, never restart), `apply` and `restart` (put the line in and restart once), `stop` (take the line out, restart once if it was there and the Push app runs), `status`. The last line on the Push is the layout number, which Push Manager reads before an update |
 
 The hook is left out after **Prepare for update**, after a crash loop or three starts in a row
 that did not stay up for a minute, on an AbletonOS version that is not known or allowed, and when
@@ -63,6 +63,31 @@ Push's Add Device list leaves out its **Plugins** category when no Live window e
 The hook shows it when the file `show-plugins` exists in this hack's folder on the
 Push. The flag is read when the Push app starts, so a change needs a restart. `/opt`
 does not change.
+
+The browser object of the Push app keeps a value `_faceless`. The hook changes this value
+from `True` to `False`. No code of Ableton changes, on the disk or in memory.
+
+1. The Push app opens a file of Python's own library, `logging/__init__.py`. The hook
+   gives it a copy in memory, with `hook/src/plugins.py` added at the end.
+2. The script starts one thread. Every 50 ms the thread counts the references to the
+   class `Push2.browser_component.BrowserComponent`. Each browser object holds one.
+3. When the count goes up, the thread searches for the new object, at most once per
+   second. It sets the value only if it is exactly `True`.
+
+- The search is one call, `gc.get_referrers`. No other Python thread runs during the
+  call. So an object of the Push app that dies does not die in our thread.
+- `Push2.push2.Push2` has a `_faceless` too. The script never touches it.
+- When something is not as expected, the script writes one line in the log and stops.
+  The Push app then works as Ableton made it, and the category stays hidden.
+- In a second Python interpreter of the same app, the script starts no thread.
+- The script must be plain Python: a syntax error in it would break `logging`, and with
+  it the Push app. Run `make test-plugins` after each change.
+
+| Line in the hook log | Meaning |
+|---|---|
+| `browser: waiting for Push's browser` | The Push app got the file with the script |
+| `browser: Plugins category on` | The value was set for the first time. This comes after the first press of Add |
+| `browser: Plugins category left alone (...)` | Nothing was changed, or nothing more will be. The reason is in the brackets |
 
 ## Shared memory (control surface for push-manager)
 
@@ -124,6 +149,8 @@ Display geometry, protocol, and the XOR shaping are documented in
 
 `make test-guard` tests the guard, the watcher, the service and the install scripts in dash and BusyBox (Docker). It never contacts a Push.
 
+`make test-rust` builds the Rust hook and tests it (Docker, and `python3.11` on your computer). `make test-plugins` runs only the test of the script that shows the Plugins category. `make test-compare` compares the C hook with the Rust hook. It leaves out the Plugins category.
+
 `make test` builds and runs `test/filter_test.c`, which checks the MIDI and LED filter logic.
 
 Cross-compiles `push_hook.so` for linux/amd64 via Docker (no host toolchain needed):
@@ -147,7 +174,7 @@ Log: `/data/push-hack/logs/push-hook.log`.
 
 ## Update
 
-A Push Hack update from Push Manager replaces `push_hook.so` and the start check files (`start-guard`, `guard-watch`, `known-os`) on disk when the release has different files. A release with `needs_reinstall` is not installed this way, and the current releases have it. The scripts are checked with `sh -n` first, and the folder `guard/` is not touched. Order and way back: push-manager README, "Push Hack update".
+A Push Hack update from Push Manager replaces `push_hook.so` and the start check files (`start-guard`, `guard-watch`, `known-os`) on disk when the release has different files. A release that needs a higher layout number than this Push has is not installed this way. It needs `install.sh`. The scripts are checked with `sh -n` first, and the folder `guard/` is not touched. Order and way back: push-manager README, "Push Hack update".
 
 A new `guard-watch` must work with the `start-guard` of the release before: the Push app can start in the middle of an update. The running Push3 keeps the old hook until Push3 restarts. The updater never restarts Push3.
 

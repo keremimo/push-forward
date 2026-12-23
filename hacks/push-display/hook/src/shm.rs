@@ -165,7 +165,7 @@ pub fn memory_file(data: &[u8]) -> Option<OwnedFd> {
     // SAFETY: name ends with 0. result is a new fd that nobody else has, or negative.
     let fd = unsafe {
         owned(libc::memfd_create(
-            c"push-hack-browser".as_ptr(),
+            c"push-hack-logging".as_ptr(),
             libc::MFD_CLOEXEC,
         ))
     }?;

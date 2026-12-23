@@ -6,11 +6,11 @@
 #![allow(unsafe_code)]
 
 use crate::log::logf;
-use crate::{shm, state};
+use crate::{plugins, shm, state};
 use libc::{RTLD_NEXT, c_char, c_int, c_uchar, c_uint, c_void, mode_t, size_t, ssize_t};
 use std::ffi::CStr;
 use std::marker::PhantomData;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd};
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering::*};
@@ -288,6 +288,19 @@ unsafe fn hooked_open(path: *const c_char, flags: c_int, mode: mode_t) -> c_int 
         0
     };
     let Some(real) = OPEN.get() else { return -1 };
+    if state::active() && flags & libc::O_ACCMODE == libc::O_RDONLY && !path.is_null() {
+        // SAFETY: not null, so a C string, as open needs it.
+        let name = unsafe { CStr::from_ptr(path) };
+        if plugins::is_logging_file(name.to_bytes()) {
+            let mut copy = None;
+            guard("open", || copy = state::open_logging(name));
+            if let Some(fd) = copy {
+                return fd.into_raw_fd();
+            }
+        } else if plugins::is_browser_file(name.to_bytes()) {
+            guard("open", state::browser_opened); // look only
+        }
+    }
     // SAFETY: path and flags of the caller, unchanged. mode always given: fine for open.
     unsafe { real(path, flags, mode) }
 }

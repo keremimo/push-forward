@@ -1,7 +1,7 @@
 #!/bin/bash
 # Tests of the Rust hook that test/compare cannot do. All in containers, no network.
 #   run.sh panic FILE   FILE = build with feature panic-test: Push3 sees what it sees without a hook
-#   run.sh extra FILE   errno, cancelled threads, full disk, 3 GiB without a header
+#   run.sh extra FILE   errno, cancelled threads, Plugins category, full disk, 3 GiB without a header
 #   run.sh bench A B    speed of two hooks, one after the other in the same container
 set -eu
 IMAGE=gcc:12-bullseye@sha256:5e1768ffd3230192358cfbde63443750f8f78f160a449d25007de9828c41976d
@@ -20,9 +20,19 @@ if [ "${1:-}" = --inside ]; then
         D=/data/push-hack/hacks/push-display L=/data/push-hack/logs/push-hook.log
         t() { rm -f $L; LD_PRELOAD=/a.so timeout -k 1 30 /p/Push3 $1 ${3:-} || { echo "FAIL: $1 ${2:-}: exit $?"; bad=1; }; }
         t errno; t cancel; t long; t pending "log line" log
-        rm -rf $D/*; mkdir -p $D/midiflt /tmp/products/push3/python/Push2 /dev/snd
+        rm -rf $D/*; mkdir -p $D/midiflt /tmp/products/push3/python/Push2 /tmp/cpython/Lib/logging /dev/snd
         mknod /dev/snd/seq c 116 1
         t pending
+        t plugins; t unseen
+        # A real Python in the place of Push3, all the way: hook, logging, script, value.
+        # 3.9 is what this image has. 3.11: test/plugins_test.py.
+        rm -rf /tmp/cpython; mkdir -p /tmp/cpython /p/py; rm -f $L
+        cp -R /usr/lib/python3.9 /tmp/cpython/Lib; cp /usr/bin/python3.9 /p/py/Push3
+        python() { PYTHONPATH=/tmp/cpython/Lib PYTHONDONTWRITEBYTECODE=1 LD_PRELOAD=/a.so timeout -k 1 30 /p/py/Push3 -S /src/through_python.py "$1" \
+            || { echo "FAIL: Python, $1: exit $?"; bad=1; }; }
+        find /tmp/cpython -name __pycache__ -prune -exec rm -r {} +
+        touch $D/show-plugins; python flag
+        rm $D/show-plugins; python none
         # Existing files of full size: no byte changes. Then a small disk: new files, and files with holes.
         rm -rf $D/*
         { printf 'RRIM\1\0\0\0\2\0\0\0\0\0\0\0'; head -c 327680 /dev/urandom; } >$D/mirror
@@ -61,7 +71,7 @@ fi
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-cp "$HERE"/*.c "$HERE/run.sh" "$TMP"
+cp "$HERE"/*.c "$HERE"/*.py "$HERE/run.sh" "$HERE/../src/plugins.py" "$TMP"
 what=$1; shift
 box() { docker run --rm --init --network none --platform linux/amd64 -v "$TMP":/src:ro "$@"; }
 

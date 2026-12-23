@@ -3,9 +3,11 @@
 
 use crate::line::{Addr, Hex4, HexEach};
 use crate::log::logf;
-use crate::{exports, frame, midi, shm};
-use libc::{O_RDONLY, c_int, c_void};
+use crate::{exports, frame, midi, plugins, shm};
+use libc::{O_CLOEXEC, O_RDONLY, c_int, c_void};
 use push_shm::{MODE_BAR, MODE_PASS, MODE_TAKEOVER};
+use std::ffi::CStr;
+use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -222,5 +224,49 @@ pub fn led_write(filter: &push_shm::MidiFilter, events: &mut [u8]) {
         LED_NEXT_LOG.store(now + LED_LOG_SECS, Relaxed);
         LED_LOGGED.store(held, Relaxed);
         logf!("led_filter: {held} LED events held back so far\n");
+    }
+}
+
+// --- Plugins category ---
+
+const PLUGINS_FLAG: &CStr = c"/data/push-hack/hacks/push-display/show-plugins";
+/// last word in the log about it. files are opened more than once: no line twice.
+static PLUGINS_SAID: AtomicU8 = AtomicU8::new(0);
+const HANDED_OUT: u8 = 1;
+const NO_COPY: u8 = 2;
+const NOT_SEEN: u8 = 3;
+
+/// Python's logging file with our script at its end, as a file in memory. None: caller opens the
+/// real one.
+pub fn open_logging(path: &CStr) -> Option<OwnedFd> {
+    let _whole = shm::NoCancel::new();
+    if !shm::exists(PLUGINS_FLAG) {
+        return None;
+    }
+    let real = exports::real_open(path, O_RDONLY | O_CLOEXEC, 0)?;
+    let copy = shm::read_whole(&real, plugins::LOGGING_MAX)
+        .and_then(|code| plugins::with_script(&code))
+        .and_then(|code| shm::memory_file(&code));
+    drop(real);
+    let now = if copy.is_some() { HANDED_OUT } else { NO_COPY };
+    if PLUGINS_SAID.swap(now, Relaxed) != now {
+        if copy.is_some() {
+            logf!("browser: waiting for Push's browser\n");
+        } else {
+            logf!("browser: Plugins category left alone (Python's logging file not usable)\n");
+        }
+    }
+    copy
+}
+
+/// Push3 loads its browser code, always the real one. logging came before it, or not at all
+/// (other AbletonOS: other path, or a .pyc): say so once.
+pub fn browser_opened() {
+    let _whole = shm::NoCancel::new();
+    if PLUGINS_SAID.load(Relaxed) == 0
+        && shm::exists(PLUGINS_FLAG)
+        && PLUGINS_SAID.swap(NOT_SEEN, Relaxed) == 0
+    {
+        logf!("browser: Plugins category left alone (Python's logging file not seen)\n");
     }
 }
