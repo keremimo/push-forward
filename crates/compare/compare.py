@@ -76,7 +76,8 @@ def diff(old, new):
 
 # ---- coverage
 
-# In Push Manager: functions that draw, send, or change a shared file
+# In Push Manager: functions that draw, send, or change a shared file, and those that call one of them.
+# What calls those is not looked at: it decides when, and does nothing itself
 OURS = re.compile(r"image\.NRGBA|widgets\.|gfx\.|gtext\.|sendSeq|midiOut\b|alsaseq\.|recStore\(|recMmap\(|shm\.|reserve\(|SetNRGBA|BotLEDColors")
 
 
@@ -98,15 +99,23 @@ def functions(path):
         i += 1
 
 
+def ours(copy, paths):
+    """(file, function) of all that count in Push Manager."""
+    all_of = {(p, name): text for p in paths for name, _, _, text in functions(os.path.join(copy, p))}
+    do = {k for k, text in all_of.items() if OURS.search(text)}
+    call = re.compile(r"\b(?:%s)\(" % "|".join(sorted({name.split(".")[-1] for _, name in do})))
+    return do | {k for k, text in all_of.items() if call.search(re.sub(r"^func (?:\([^)]*\) )?\w+", "", text))}
+
+
 def coverage(copy, out):
     hit = defaultdict(int)
     for f in ("core.cover", "manager.cover"):
         with open(os.path.join(out, f)) as g:
             for line in g:
-                m = re.match(r"(\S+):(\d+)\.\d+,(\d+)\.\d+ \d+ (\d+)", line)
+                m = re.match(r"(\S+):(\d+)\.(\d+),(\d+)\.(\d+) \d+ (\d+)", line)
                 if m:
                     path = m[1].replace(MODULE, "core/").replace("push-manager/", "hacks/push-manager/src/")
-                    hit[path, int(m[2]), int(m[3])] += int(m[4])
+                    hit[path, int(m[2]), int(m[4]), int(m[3]), int(m[5])] += int(m[6])
     allowed, used = [], set()
     with open(os.path.join(HERE, "unreached.txt")) as f:
         for line in f:
@@ -115,18 +124,18 @@ def coverage(copy, out):
                 allowed.append((path, name, text, why))
     unreached, total, reached = [], 0, 0
     missed = []
-    for path in sorted({p for p, _, _ in hit}):
-        if os.path.basename(path).startswith("zrec"):
-            continue
+    paths = sorted({k[0] for k in hit if not os.path.basename(k[0]).startswith("zrec")})
+    counts = ours(copy, [p for p in paths if p.startswith("hacks/")])
+    for path in paths:
         with open(os.path.join(copy, path)) as f:
             lines = f.read().split("\n")
-        blocks = [(a, b, n) for (p, a, b), n in hit.items() if p == path]
+        blocks = [(a, b, n, at) for (p, a, b, at, _), n in hit.items() if p == path]
         for name, first, last, text in functions(os.path.join(copy, path)):
-            if path.startswith("hacks/") and not OURS.search(text):
+            if path.startswith("hacks/") and (path, name) not in counts:
                 continue
             inside = [b for b in blocks if first <= b[0] and b[1] <= last]
             total += len(inside)
-            for a, b, n in sorted(inside):
+            for a, b, n, _ in sorted(inside):
                 if n:
                     reached += 1
                     continue

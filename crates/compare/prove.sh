@@ -10,14 +10,19 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 BAD=0
 
-# prove WHAT FILE OLD NEW CASE...: each CASE is a line that the check must print
-prove() {
-    WHAT=$1 FILE=$2 OLD=$3 NEW=$4
-    shift 4
+# copy: the Go code again, without mistakes
+copy() {
     rm -rf "$TMP/copy"
     mkdir -p "$TMP/copy/hacks/push-manager"
     cp -R "$ROOT/core" "$TMP/copy/core"
     cp -R "$ROOT/hacks/push-manager/src" "$TMP/copy/hacks/push-manager/src"
+}
+
+# prove WHAT FILE OLD NEW CASE...: each CASE is a line that the check must print
+prove() {
+    WHAT=$1 FILE=$2 OLD=$3 NEW=$4
+    shift 4
+    copy
     python3 -c '
 import sys
 path, old, new = sys.argv[1:]
@@ -75,5 +80,29 @@ prove "two lights in another order" hacks/push-manager/src/led_restore.go \
 	time.Sleep(40 * time.Millisecond)
 	_ = c.SendCC(dst, 0, cc, 127)
 ' "manager_out.txt: taps/help and mixer"
+prove "Home covers Live without a picture" hacks/push-manager/src/surface_io.go \
+    'func (d *deviceIO) homeCover(v homeView) {
+	if err := shmWritePixels(imageToBGR565(renderHome(v))); err != nil {' 'func (d *deviceIO) homeCover(v homeView) {
+	if err := error(nil); err != nil {' "surface.txt: Home/open and back" "surface.txt: Home/no files"
+prove "two buttons together write 2, not 1" hacks/push-manager/src/midi.go \
+    'data[4] = 1
+						newState = true' 'data[4] = 2
+						newState = true' "surface.txt: chord/Shift and Settings, on and off"
+prove "buttons stay ours after a load" hacks/push-manager/src/ui_shadow.go \
+    'filt[4] = 0' 'filt[4] = 1' "surface.txt: Shadow UI/after a load, messages wait: false"
+prove "splash at double speed" hacks/push-manager/src/splash_stars.go \
+    'int(time.Since(start) / time.Millisecond)' 'int(2 * time.Since(start) / time.Millisecond)' "surface.txt: splash/moves"
+
+# A new way to change a shared file: nothing can be recorded, so it must stop (exit 2) and show the line
+copy
+printf 'package main\n\nfunc recNew() {\n\tm := ensureMidiFilt()\n\tm[4] = 1\n}\n' >"$TMP/copy/hacks/push-manager/src/new.go"
+CODE=0
+"$HERE/record.sh" --from "$TMP/copy" --check >"$TMP/said" 2>&1 || CODE=$?
+if [ $CODE = 2 ] && grep -q 'm\[4\] = 1' "$TMP/said"; then
+    echo "ok: a write to midiflt that overlay.py does not know: it stops"
+else
+    echo "NOT SEEN: a write that overlay.py does not know (exit $CODE)"
+    BAD=1
+fi
 [ $BAD = 0 ] && echo "Every mistake was seen"
 exit $BAD

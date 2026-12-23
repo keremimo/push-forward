@@ -95,7 +95,7 @@ manager_out.txt: 56 cases
   surface: 6
   Device View: 8
 
-midi_in.txt: 566 cases
+midi_in.txt: 570 cases
   empty: 1
   every type: 1
   notes: 3
@@ -105,7 +105,7 @@ midi_in.txt: 566 cases
   cut: 112
   random events: 200
   random bytes: 200
-  loop: 8
+  loop: 12
 
 midi_out.txt: 40 cases
   open: 10
@@ -158,6 +158,15 @@ screens.txt: 328 cases
   Remote: 7
   Update: 9
 
+surface.txt: 34 cases
+  chord: 3
+  Shadow UI: 13
+  Home: 7
+  watchInterceptOff: 1
+  splash: 2
+  message: 1
+  request: 7
+
 tables.txt: 11 cases
   ColorForIndex: 1
   ColorByName: 1
@@ -171,7 +180,7 @@ tables.txt: 11 cases
   ClampInt: 1
   font: 1
 
-Go blocks that draw, send or store: 1507, reached 1306. Not reached (unreached.txt):
+Go blocks that draw, send or store: 1934, reached 1678. Not reached (unreached.txt):
   core/alsaseq/client.go Client.Unsubscribe: not moved, only hacks use it
   core/alsaseq/midi.go *: not moved, only hacks use it
   core/display/mirror.go Mirror.path: the real file on the Push
@@ -189,7 +198,6 @@ Go blocks that draw, send or store: 1507, reached 1306. Not reached (unreached.t
   hacks/push-manager/src/catalog_panel.go CatalogPanel.Render: asks another program, draws nothing
   hacks/push-manager/src/catalog_panel.go CatalogPanel.Render: asks another program, draws nothing
   hacks/push-manager/src/plugins_panel.go PluginsPanel.Render: asks Live, draws nothing
-  hacks/push-manager/src/remote_panel.go RemotePanel.Render: asks the hack, draws nothing
   hacks/push-manager/src/ui_shadow.go ShadowUI.renderFrame: not active, or no tabs: draws nothing
   hacks/push-manager/src/ui_shadow.go drawIcon: nobody calls it
   hacks/push-manager/src/display.go renderOSDFrame: the small picture has no see-through pixels
@@ -198,8 +206,6 @@ Go blocks that draw, send or store: 1507, reached 1306. Not reached (unreached.t
   hacks/push-manager/src/display.go shmWriteFrame: needs the screen on USB
   hacks/push-manager/src/display.go watchShm: starts the splash: connected is in files.txt, the splash in screens.txt
   hacks/push-manager/src/display.go scheduleStartupSplash: when the splash starts, from the age of the Push app in /proc. What it draws is in screens.txt
-  hacks/push-manager/src/display.go shmReadFrame: one call of ReadFrame, which is in files.txt
-  hacks/push-manager/src/display.go bgr565ToImage: one call of FromBGR565, which is in draw.txt
   hacks/push-manager/src/midi.go handleMidiLed: answer of the page, sends nothing
   hacks/push-manager/src/midi.go handleMidiLedStates: answer of the page, sends nothing
   hacks/push-manager/src/midi.go handleMidiLedStates: answer of the page, sends nothing
@@ -207,8 +213,6 @@ Go blocks that draw, send or store: 1507, reached 1306. Not reached (unreached.t
   hacks/push-manager/src/midi.go handleMidiFilter: answer of the page, stores nothing
   hacks/push-manager/src/midi.go midiSeqHandler.VarLen: who has the surface: surface.go, not moved here
   hacks/push-manager/src/midi.go midiSeqHandler.VarLen: nobody reads the answers: they are dropped
-  hacks/push-manager/src/midi.go processFixedEvent: what a press does in the tabs, draws nothing
-  hacks/push-manager/src/midi.go enumMidiPorts: no list of ports: in ports.txt
   hacks/push-manager/src/midi.go openMidiFilt: a file that belongs to another user: the cases run as root, as Push Manager does
   hacks/push-manager/src/midi.go openMidiFilt: fstat of an open file fails: cannot be made
   hacks/push-manager/src/midipass.go openMidiPass: fstat of an open file fails: cannot be made
@@ -216,7 +220,22 @@ Go blocks that draw, send or store: 1507, reached 1306. Not reached (unreached.t
   hacks/push-manager/src/remap.go sendSeqCCTo: no output: the same as sendSeqCC
   hacks/push-manager/src/remap.go sendSeqNoteTo: no output: the same as sendSeqNote
   hacks/push-manager/src/safestart_http.go clearStaleFiles: two calls of clearStale, which is in manager_files.txt
-  hacks/push-manager/src/safestart_http.go startScreen: order of the start, draws nothing
-  hacks/push-manager/src/safestart_http.go startDevices: order of the start, draws nothing
-  hacks/push-manager/src/ui_shadow.go BrowserPanel.HandleCC: what a press does in the tab, draws nothing
-  hacks/push-manager/src/ui_shadow.go BrowserPanel.HandleCC: what a press does in the tab, draws nothing
+  hacks/push-manager/src/safestart_http.go startScreen: order of the start: connect, clearStaleSurface (manager_files.txt), then the loops
+  hacks/push-manager/src/safestart_http.go startDevices: order of the start: calls openDevices, or waits for the hook
+  hacks/push-manager/src/safestart_http.go openDevices: order of the start: wait, open, read (each in manager_out.txt), after a stale surface restorePushLEDs
+  hacks/push-manager/src/safestart_http.go chooseStart: quiet or not, from files and /proc. What a quiet start does is in manager_files.txt
+  hacks/push-manager/src/main.go main: order of the start and the web server
+  hacks/push-manager/src/devview.go startDeviceView: starts two loops. The one that reads MIDI is in manager_out.txt, the other one asks Live
+  hacks/push-manager/src/sharedfiles.go watchSharedFiles: calls recheckSharedFiles each 5 s, which is in manager_files.txt
+  hacks/push-manager/src/sharedfiles.go recheckMidiFiles: midipass is new and cannot be opened: as at the first time, in manager_files.txt
+  hacks/push-manager/src/display.go handleDisplayScreenshot: cannot fail in memory
+  hacks/push-manager/src/display.go osdWorker: the frame was written, so the mode can be too
+  hacks/push-manager/src/display.go osdWorker: the frame was written, so the mode can be too
+  hacks/push-manager/src/ui_shadow.go FilePanel.ejectUSB: unmounts a real drive. The lights after it are those of a tab without a drive
+  hacks/push-manager/src/ui_shadow.go BrowserPanel.HandleCC: reads Ableton's library, draws nothing
+  hacks/push-manager/src/ui_shadow.go BrowserPanel.HandleCC: reads Ableton's library, draws nothing
+  hacks/push-manager/src/ui_shadow.go BrowserPanel.HandleCC: asks Live to load. shadowUIExitAfterLoad after it is in surface.txt
+  hacks/push-manager/src/ui_shadow.go BrowserPanel.loadCursor: asks Live to load. shadowUIExitAfterLoad after it is in surface.txt
+  hacks/push-manager/src/ui_shadow.go BrowserPanel.kbActivate: a key that is not there: kbMove keeps the cursor on one
+  hacks/push-manager/src/plugins_panel.go PluginsPanel.load: asks Live to load. shadowUIExitAfterLoad after it is in surface.txt
+  hacks/push-manager/src/vst3.go newVst3: writes the note for the start guard, draws nothing

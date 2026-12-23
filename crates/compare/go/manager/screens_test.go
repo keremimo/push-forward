@@ -154,7 +154,7 @@ func quietly(t *testing.T) {
 	updResultAt, updResultKey, updResultRead = time.Time{}, time.Time{}, time.Time{}
 	updatePrompt = &update.Prompt{Open: CCScreenBot8, OK: CCScreenBot7, Cancel: CCScreenBot8, Timeout: updPromptWait}
 	shm = &coredisplay.Shm{Path: filepath.Join(t.TempDir(), "no framebuf")}
-	midiOut = nil
+	midiOut, recPictures = nil, false
 }
 
 func TestScreens(t *testing.T) {

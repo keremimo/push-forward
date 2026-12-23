@@ -6,6 +6,7 @@ package seq
 import (
 	"encoding/binary"
 	"fmt"
+	"sort"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -45,7 +46,9 @@ var (
 	Quiet   bool               // do not write down reads
 	OnOpen  func()             // before each open
 	OnWrite func() bool        // false: not written down
-	Clock   func() int64       // ms. Set: a line "at" when time went on
+	Loose   bool               // Go's order is by chance: the writes of one moment are sorted
+	loose   []string
+	Clock   func() int64 // ms. Set: a line "at" when time went on
 	lastAt  int64
 )
 
@@ -55,6 +58,7 @@ func at() {
 		return
 	}
 	if now := Clock(); now != lastAt {
+		flush()
 		lastAt = now
 		rec.Line("at", now)
 	}
@@ -64,7 +68,47 @@ func Reset() {
 	mu.Lock()
 	defer mu.Unlock()
 	ports, nextFD, Client, Port, Fail, Pool = map[int]*port{}, 100, 129, 0, map[string][]Errno{}, 200
-	Quiet, OnOpen, OnWrite, Clock, lastAt = false, nil, nil, nil, 0
+	Quiet, Loose, OnOpen, OnWrite, Clock, lastAt, loose = false, false, nil, nil, nil, 0, nil
+}
+
+// Plan lets the next calls answer these errors, one each. 0: works.
+func Plan(call string, errs ...Errno) {
+	n := make([]int, len(errs))
+	for i, e := range errs {
+		n[i] = int(e)
+	}
+	rec.Line("plan", call, n)
+	mu.Lock()
+	Fail[call] = errs
+	mu.Unlock()
+}
+
+// SetPool: the kernel has this many cells.
+func SetPool(n int) {
+	rec.Line("pool", n)
+	Pool = n
+}
+
+// Moment is for lines that are not MIDI: the time before them.
+func Moment() {
+	mu.Lock()
+	defer mu.Unlock()
+	at()
+}
+
+// Flush writes down the loose writes of this moment.
+func Flush() {
+	mu.Lock()
+	defer mu.Unlock()
+	flush()
+}
+
+func flush() {
+	if len(loose) > 0 {
+		sort.Strings(loose)
+		rec.Line("writes", loose)
+		loose = nil
+	}
 }
 
 // answer takes the next planned error of a call. Holds mu.
@@ -124,7 +168,11 @@ func Write(fd int, b []byte) (int, error) {
 	}
 	at()
 	e := answer("write")
-	rec.Line("write", fd, rec.Hex(b), int(e))
+	if Loose && e == 0 {
+		loose = append(loose, rec.Hex(b))
+	} else {
+		rec.Line("write", fd, rec.Hex(b), int(e))
+	}
 	if e != 0 {
 		return -1, e
 	}
@@ -178,12 +226,22 @@ func Syscall(trap, fd, request, arg uintptr) (r1, r2 uintptr, err Errno) {
 // controller.
 func junk(i int) byte { return byte(i*29 + 10) }
 
-// Send puts an event into the queue of each open client, as snd_seq_fifo_event_in.
+// cells of the kernel's memory that an event takes: one, and one for each 28 bytes behind it.
+func cells(ev []byte) int { return 1 + (len(ev)-1)/eventSize }
+
+// Send puts an event into the queue of each open client, as snd_seq_fifo_event_in. All
+// that waits shares the pool (snd_seq_event_dup, Linux 5.15): no cell left, and the
+// event is lost and the next read says so.
 func Send(ev []byte) {
+	rec.Line("send", rec.Hex(ev))
 	mu.Lock()
 	defer mu.Unlock()
 	for _, p := range ports {
-		if ev[1]&varLen != 0 && (len(ev)-1)/eventSize >= Pool { // -ENOMEM
+		used := cells(ev)
+		for _, e := range p.queue {
+			used += cells(e)
+		}
+		if used > Pool {
 			p.lost = true
 		} else {
 			p.queue = append(p.queue, ev)

@@ -49,16 +49,43 @@ func recDevice(t *testing.T, name string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recPorts(t, name, string(b))
+	recPortsFile(t, string(b))
+	rec.Line("ports are", name) // the text is in ports.txt, real/NAME
 }
 
-func recPorts(t *testing.T, name, text string) {
+func recPortsFile(t *testing.T, text string) {
 	f := filepath.Join(t.TempDir(), "clients")
 	if err := os.WriteFile(f, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rec.Line("ports are", name)
 	alsaseq.RecClients(f)
+}
+
+func recPorts(t *testing.T, name, text string) {
+	recPortsFile(t, text)
+	rec.Line("ports are", name, text)
+}
+
+// recDo says what the case does next.
+func recDo(v ...any) { rec.Line(append([]any{"do"}, v...)...) }
+
+// recWait lets the made-up time go on.
+func recWait(d time.Duration) {
+	recDo("wait", d.Milliseconds())
+	time.Sleep(d)
+}
+
+// recComesIn is an event from the Push.
+func recComesIn(typ uint8, num, val int) {
+	ev := seq.Control(typ, 0, uint32(num), int32(val))
+	rec.Line("comes in", rec.Hex(ev))
+	alsaseq.Walk(ev, midiSeqHandler{})
+	synctest.Wait()
+}
+
+func recConfig(cc uint8, c LEDConfig) {
+	recDo("light", cc, c)
+	ledConfigs[cc] = c
 }
 
 func TestMonitor(t *testing.T) {
@@ -116,6 +143,16 @@ func TestSends(t *testing.T) {
 			rec.Line("error", err.Error())
 		}
 	}
+	do := recDo
+	start := func() { do("initMidiOut"); initMidiOut() }
+	cc := func(ch, n byte, v int32) { do("sendSeqCC", ch, n, v); did(sendSeqCC(ch, n, v)) }
+	note := func(ch, n, v byte) { do("sendSeqNote", ch, n, v); did(sendSeqNote(ch, n, v)) }
+	sysex := func(b ...byte) { do("sendSeqSysEx", rec.Hex(b)); did(sendSeqSysEx(b)) }
+	clearAll := func(but uint8) { do("clearAllLEDs", but); clearAllLEDs(but) }
+	trigger := func(n, c uint8) { do("triggerLED", n, c); triggerLED(n, c) }
+	exclusive := func(n, c uint8) { do("exclusiveLED", n, c); exclusiveLED(n, c) }
+	cleared := func(on bool) { do("ledsCleared", on); ledsCleared.Store(on) }
+	restore := func() { do("restorePushLEDs"); restorePushLEDs(); do("repaintLivePads"); repaintLivePads() }
 	flow := func(name string, f func(t *testing.T)) {
 		rec.Case(name)
 		synctest.Test(t, func(t *testing.T) {
@@ -127,25 +164,27 @@ func TestSends(t *testing.T) {
 	out := func(name string, f func(t *testing.T)) {
 		flow(name, func(t *testing.T) {
 			seq.Port = 1
-			initMidiOut()
+			start()
 			f(t)
 		})
 	}
 
-	flow("start/out", func(t *testing.T) { initMidiOut(); did(sendSeqCC(0, 1, 2)) })
+	flow("start/out", func(t *testing.T) { start(); cc(0, 1, 2) })
 	flow("start/no device", func(t *testing.T) {
-		seq.Fail["open"] = []seq.Errno{syscall.ENOENT}
-		initMidiOut()
-		did(sendSeqCC(0, 1, 2))
-		did(sendSeqNote(0, 1, 2))
-		did(sendSeqSysEx([]byte{0xF0, 0xF7}))
+		seq.Plan("open", syscall.ENOENT)
+		start()
+		cc(0, 1, 2)
+		note(0, 1, 2)
+		sysex(0xF0, 0xF7)
 		midiForwardEnabled = true
+		do("forwardSeqEvent", 6, rec.Hex(make([]byte, 12)))
 		forwardSeqEvent(6, make([]byte, 12))
+		do("tapAppButton", 128, 0, 49)
 		tapAppButton(alsaseq.Addr{Client: 128}, 49)
 	})
 	flow("start/no port", func(t *testing.T) {
-		seq.Fail["CREATE_PORT"] = []seq.Errno{syscall.ENOMEM}
-		initMidiOut()
+		seq.Plan("CREATE_PORT", syscall.ENOMEM)
+		start()
 	})
 
 	// The reader: from the start to the end of one connection
@@ -153,6 +192,7 @@ func TestSends(t *testing.T) {
 		flow("reader/"+name, func(t *testing.T) {
 			before(t)
 			done := make(chan error, 1)
+			do("readAlsaSeq")
 			go func() { done <- readAlsaSeq() }()
 			synctest.Wait()
 			rec.Line("online", midiOnline, midiTargetClient, midiTargetPort)
@@ -163,7 +203,7 @@ func TestSends(t *testing.T) {
 	}
 	nothing := func(*testing.T) {}
 	stop := func(t *testing.T) {
-		seq.Fail["read"] = []seq.Errno{syscall.ENODEV}
+		seq.Plan("read", syscall.ENODEV)
 		seq.Send(seq.Control(10, 0, 49, 127))
 	}
 	reader("no list of ports", nothing, stop)
@@ -171,17 +211,19 @@ func TestSends(t *testing.T) {
 		reader(f, func(t *testing.T) { recDevice(t, f) }, stop)
 	}
 	reader("another port is chosen", nothing, func(t *testing.T) {
+		do("subscribeMidiPort", 24, 1)
 		subscribeMidiPort(24, 1)
 		synctest.Wait()
-		did(sendSeqCC(0, 1, 2))
+		cc(0, 1, 2)
 	})
-	reader("no device", func(t *testing.T) { seq.Fail["open"] = []seq.Errno{syscall.ENOENT} }, nothing)
-	reader("no port", func(t *testing.T) { seq.Fail["CREATE_PORT"] = []seq.Errno{syscall.ENOMEM} }, nothing)
-	reader("refused", func(t *testing.T) { seq.Fail["SUBSCRIBE_PORT"] = []seq.Errno{syscall.EPERM} }, nothing)
+	reader("no device", func(t *testing.T) { seq.Plan("open", syscall.ENOENT) }, nothing)
+	reader("no port", func(t *testing.T) { seq.Plan("CREATE_PORT", syscall.ENOMEM) }, nothing)
+	reader("refused", func(t *testing.T) { seq.Plan("SUBSCRIBE_PORT", syscall.EPERM) }, nothing)
 	flow("reader/tries again each 5 s", func(t *testing.T) {
-		seq.Fail["open"] = []seq.Errno{syscall.ENOENT, syscall.EBUSY}
-		seq.Fail["SUBSCRIBE_PORT"] = []seq.Errno{syscall.ENODEV}
+		seq.Plan("open", syscall.ENOENT, syscall.EBUSY)
+		seq.Plan("SUBSCRIBE_PORT", syscall.ENODEV)
 		end := recOpens(4)
+		do("startMidiReader")
 		startMidiReader()
 		<-end
 	})
@@ -192,6 +234,7 @@ func TestSends(t *testing.T) {
 				t.Fatal(err)
 			}
 			recUptime = f
+			do("uptime", up)
 			start := time.Now()
 			waitForBootSettle()
 			rec.Line("waited ms", time.Since(start).Milliseconds())
@@ -199,6 +242,7 @@ func TestSends(t *testing.T) {
 			start = time.Now()
 			alsaseq.WaitForBootSettle()
 			rec.Line("waited ms", time.Since(start).Milliseconds())
+			do("no uptime")
 			recUptime = filepath.Join(t.TempDir(), "nothing")
 			alsaseq.RecUptime(recUptime)
 			waitForBootSettle()
@@ -207,21 +251,23 @@ func TestSends(t *testing.T) {
 	}
 
 	out("send/one of each", func(t *testing.T) {
-		did(sendSeqCC(0, 102, 127))
-		did(sendSeqCC(15, 0, 0))
-		did(sendSeqNote(0, 36, 11))
-		did(sendSeqSysEx([]byte{0xF0, 1, 2, 0xF7}))
+		cc(0, 102, 127)
+		cc(15, 0, 0)
+		note(0, 36, 11)
+		sysex(0xF0, 1, 2, 0xF7)
 	})
 	out("send/device gone", func(t *testing.T) {
-		seq.Fail["write"] = []seq.Errno{syscall.ENODEV, syscall.ENXIO, syscall.EINVAL}
-		did(sendSeqCC(0, 102, 127))
-		did(sendSeqNote(0, 36, 11))
-		did(sendSeqSysEx([]byte{0xF0, 1, 2, 0xF7}))
+		seq.Plan("write", syscall.ENODEV, syscall.ENXIO, syscall.EINVAL)
+		cc(0, 102, 127)
+		note(0, 36, 11)
+		sysex(0xF0, 1, 2, 0xF7)
 	})
 	out("palette/answers", func(t *testing.T) {
 		i := 0
 		seq.OnWrite = func() bool { // the Push answers each question
-			paletteRespCh <- []byte{0xF0, 0, 0x21, 0x1D, 1, 1, 4, byte(i), byte(i), 1, 5, 0, 0x11, 1, 0, 8, 0xF7}
+			b := []byte{0xF0, 0, 0x21, 0x1D, 1, 1, 4, byte(i), byte(i), 1, 5, 0, 0x11, 1, 0, 8, 0xF7}
+			rec.Line("answer of the Push", rec.Hex(b))
+			paletteRespCh <- b
 			i++
 			return true
 		}
@@ -229,33 +275,44 @@ func TestSends(t *testing.T) {
 		did(err)
 		rec.Line("palette", len(all), all[127])
 	})
-	out("palette/no answer", func(t *testing.T) { paletteRespCh <- []byte{1}; _, err := queryColorPalette(); did(err) })
+	out("palette/no answer", func(t *testing.T) {
+		do("an old answer waits", "01")
+		paletteRespCh <- []byte{1}
+		_, err := queryColorPalette()
+		did(err)
+	})
 	out("palette/wrong answer", func(t *testing.T) {
+		do("the answer after 1 ms", "f0f7")
 		go func() { time.Sleep(time.Millisecond); paletteRespCh <- []byte{0xF0, 0xF7} }()
 		_, err := queryColorPalette()
 		did(err)
 	})
 	out("palette/device gone", func(t *testing.T) {
-		seq.Fail["write"] = []seq.Errno{syscall.ENODEV}
+		seq.Plan("write", syscall.ENODEV)
 		_, err := queryColorPalette()
 		did(err)
 	})
 
 	// The lights
-	out("lights/clear all", func(t *testing.T) { clearAllLEDs(0) })
-	out("lights/clear all but Settings", func(t *testing.T) { clearAllLEDs(CCSettings) })
-	out("lights/clear, some stay", func(t *testing.T) { clearLEDsBut(CCHelp, map[uint8]bool{CCPlay: true, CCRecord: true}, false) })
-	out("lights/clear, pads stay", func(t *testing.T) { clearLEDsBut(0, nil, true) })
+	out("lights/clear all", func(t *testing.T) { clearAll(0) })
+	out("lights/clear all but Settings", func(t *testing.T) { clearAll(CCSettings) })
+	out("lights/clear, some stay", func(t *testing.T) {
+		do("clearLEDsBut", CCHelp, []int{CCPlay, CCRecord}, false)
+		clearLEDsBut(CCHelp, map[uint8]bool{CCPlay: true, CCRecord: true}, false)
+	})
+	out("lights/clear, pads stay", func(t *testing.T) { do("clearLEDsBut", 0, nil, true); clearLEDsBut(0, nil, true) })
 	out("lights/press", func(t *testing.T) {
-		triggerLED(85, 127)
-		triggerLED(85, 127)
-		momentaryLED(86, 11, true)
-		momentaryLED(86, 11, false)
-		ledConfigs[102] = LEDConfig{Mode: LEDModeExclusive, Group: "g"}
-		ledConfigs[103] = LEDConfig{Mode: LEDModeExclusive, Group: "g"}
-		exclusiveLED(102, 122)
-		exclusiveLED(103, 122)
-		exclusiveLED(20, 5)
+		trigger(85, 127)
+		trigger(85, 127)
+		for _, on := range []bool{true, false} {
+			do("momentaryLED", 86, 11, on)
+			momentaryLED(86, 11, on)
+		}
+		recConfig(102, LEDConfig{Mode: LEDModeExclusive, Group: "g"})
+		recConfig(103, LEDConfig{Mode: LEDModeExclusive, Group: "g"})
+		exclusive(102, 122)
+		exclusive(103, 122)
+		exclusive(20, 5)
 	})
 	out("lights/that move", func(t *testing.T) {
 		for _, kind := range []string{"", LEDAnimOneShot, LEDAnimPulse, LEDAnimBlink, "?"} {
@@ -264,42 +321,46 @@ func TestSends(t *testing.T) {
 				sendLEDAnim(85, LEDConfig{AnimType: kind, AnimSpeed: speed, AnimColor: 9}, 127)
 			}
 		}
+		do("sendLEDAnim, off", LEDAnimBlink, LEDAnimSpeedHalf)
 		sendLEDAnim(85, LEDConfig{AnimType: LEDAnimBlink, AnimSpeed: LEDAnimSpeedHalf, AnimColor: 9}, 0)
 	})
-	out("lights/bottom buttons", func(t *testing.T) { updateBotLEDs(newMidiPanel()) })
+	out("lights/bottom buttons", func(t *testing.T) { do("updateBotLEDs", "MidiPanel"); updateBotLEDs(newMidiPanel()) })
 
 	// Presses into Live's own input
 	for _, mode := range []uint32{0, CCSession} {
 		out(fmt.Sprint("taps/lights come back, mode ", mode), func(t *testing.T) {
 			recDevice(t, "seq_clients_device_v323.txt")
+			do("lastModeCC", mode)
 			lastModeCC.Store(mode)
-			restorePushLEDs() // nothing was cleared
-			ledsCleared.Store(true)
-			restorePushLEDs()
-			repaintLivePads()
+			restore() // nothing was cleared
+			cleared(true)
+			restore()
 		})
 	}
+	tap := func(d *deviceIO) { do("tapLive", CCMixerView); d.tapLive(CCMixerView) }
+	help := func(d *deviceIO, held bool) { do("closeLiveHelp", held); d.closeLiveHelp(held) }
 	out("taps/no Live", func(t *testing.T) {
-		ledsCleared.Store(true)
-		restorePushLEDs()
-		repaintLivePads()
+		cleared(true)
+		restore()
 		d := &deviceIO{}
-		d.closeLiveHelp(true)
-		d.tapLive(CCMixerView)
+		help(d, true)
+		tap(d)
+		do("settleLive")
 		settleLive()
 	})
 	out("taps/help and mixer", func(t *testing.T) {
 		recDevice(t, "seq_clients_device_v323.txt")
 		d := &deviceIO{}
-		d.closeLiveHelp(true)
-		d.closeLiveHelp(false)
-		d.tapLive(CCMixerView)
-		time.Sleep(time.Second)
+		help(d, true)
+		help(d, false)
+		tap(d)
+		recWait(time.Second)
 	})
 
 	out("remap", func(t *testing.T) {
 		remapEnabled, remapOutClient, remapOutPort = true, 20, 1
-		put := func(m MidiMapping) { remapMappings[srcKey(m.SrcType, m.SrcCh, m.SrcNum)] = m }
+		do("remap to", 20, 1)
+		put := func(m MidiMapping) { do("mapping", m); remapMappings[srcKey(m.SrcType, m.SrcCh, m.SrcNum)] = m }
 		put(MidiMapping{SrcType: "cc", SrcNum: 71, Relative: true, OutType: "cc", OutCh: 2, OutNum: 7, OutMax: 127})
 		put(MidiMapping{SrcType: "cc", SrcNum: 85, OutType: "note", OutCh: 9, OutNum: 60, OutMin: 10, OutMax: 100})
 		put(MidiMapping{SrcType: "note", SrcCh: 1, SrcNum: 36, OutType: "cc", OutNum: 64, OutMin: 127, OutMax: 0})
@@ -307,53 +368,61 @@ func TestSends(t *testing.T) {
 			kind := []string{"cc", "note"}[e[3]]
 			rec.Line("remap", kind, e[0], e[1], e[2], applyRemap(kind, uint8(e[0]), uint8(e[1]), uint8(e[2])))
 		}
+		do("remap to", 0, 1)
 		remapOutClient = 0
 		rec.Line("no way out", applyRemap("cc", 0, 85, 127))
+		do("remap only with intercept")
 		remapRequireIntercept = true
 		rec.Line("no intercept", applyRemap("cc", 0, 85, 127))
 	})
 
 	// Presses that light a button, and what the Shadow UI and Home send
 	out("lights/buttons pressed while Live has none", func(t *testing.T) {
+		do("intercept is on")
 		midiFiltData[4] = 1
-		ledConfigs[86] = LEDConfig{Mode: LEDModeMomentary, Color: 11}
-		ledConfigs[102] = LEDConfig{Mode: LEDModeExclusive, Color: 122, Group: "g"}
-		ledConfigs[103] = LEDConfig{Mode: LEDModeExclusive, Color: 122, Group: "g"}
-		ledConfigs[87] = LEDConfig{Mode: LEDModeTrigger, Color: 9, AnimType: LEDAnimPulse, AnimSpeed: LEDAnimSpeed8th, AnimColor: 3}
+		recConfig(86, LEDConfig{Mode: LEDModeMomentary, Color: 11})
+		recConfig(102, LEDConfig{Mode: LEDModeExclusive, Color: 122, Group: "g"})
+		recConfig(103, LEDConfig{Mode: LEDModeExclusive, Color: 122, Group: "g"})
+		recConfig(87, LEDConfig{Mode: LEDModeTrigger, Color: 9, AnimType: LEDAnimPulse, AnimSpeed: LEDAnimSpeed8th, AnimColor: 3})
 		for _, v := range [][2]int{{85, 127}, {85, 0}, {85, 127}, {86, 127}, {86, 0}, {102, 127}, {103, 127}, {87, 127}, {71, 127}, {14, 127}, {85, 5}} {
-			alsaseq.Walk(seq.Control(10, 0, uint32(v[0]), int32(v[1])), midiSeqHandler{})
-			synctest.Wait()
+			recComesIn(10, v[0], v[1])
 		}
 	})
 	out("lights/device gone", func(t *testing.T) { // each is tried all the same
+		do("each write fails", int(syscall.ENODEV))
 		seq.Fail["write"] = make([]seq.Errno, 1000)
 		for i := range seq.Fail["write"] {
 			seq.Fail["write"][i] = syscall.ENODEV
 		}
-		clearAllLEDs(CCSettings)
+		clearAll(CCSettings)
+		do("clearLEDsBut", CCHelp, nil, false)
 		clearLEDsBut(CCHelp, nil, false)
-		ledConfigs[102] = LEDConfig{Mode: LEDModeExclusive, Group: "g", AnimType: LEDAnimPulse, AnimSpeed: LEDAnimSpeed8th}
-		ledConfigs[103] = LEDConfig{Mode: LEDModeExclusive, Group: "g"}
-		exclusiveLED(102, 122)
-		exclusiveLED(103, 122)
+		recConfig(102, LEDConfig{Mode: LEDModeExclusive, Group: "g", AnimType: LEDAnimPulse, AnimSpeed: LEDAnimSpeed8th})
+		recConfig(103, LEDConfig{Mode: LEDModeExclusive, Group: "g"})
+		exclusive(102, 122)
+		exclusive(103, 122)
+		do("lights that are on", []int{85}, "DELETE /api/midi/led/states")
 		ledToggleState = map[uint8]uint8{85: 127}
 		handleMidiLedStates(httptest.NewRecorder(), httptest.NewRequest("DELETE", "/", nil))
 	})
 	out("lights/FILTER and REFRESH held", func(t *testing.T) {
 		bp := &BrowserPanel{}
 		for _, v := range [][2]uint8{{CCScreenBot3, 127}, {CCScreenBot3, 0}, {CCScreenBot4, 0}, {CCScreenBot3, 1}} {
+			do("BrowserPanel.HandleCC", v[0], v[1])
 			bp.HandleCC(v[0], v[1])
 		}
 	})
-	out("lights/Shadow UI ends", func(t *testing.T) { shadowUnregisterLEDs() })
+	out("lights/Shadow UI ends", func(t *testing.T) { do("shadowUnregisterLEDs"); shadowUnregisterLEDs() })
 	out("lights/Home sends only what changed", func(t *testing.T) {
 		v := homeView{Entries: []homeEntry{{ID: "a", Label: "A", App: true, Running: true, Color: "red"}}}
 		pads, ccs := homeLEDs(v)
 		d := &deviceIO{pads: pads, ccs: ccs}
+		do("homeShow, all lights are right", v)
 		d.homeShow(v)
 		rec.Line("do", "star")
 		v.Entries[0].Star = true
 		d.homeShow(v)
+		do("homeShow, no light is known")
 		d = &deviceIO{} // all: Go sends it in any order, so only the number of writes
 		n := 0
 		seq.OnWrite = func() bool { n++; return false }
@@ -377,7 +446,7 @@ func TestSends(t *testing.T) {
 		for _, b := range []string{`{"type":"cc","cc":102,"value":127}`, `{"type":"note","channel":15,"note":36,"velocity":5}`, `{"type":"cc","cc":128}`, `{"type":"note","velocity":-1}`, `{"type":"x"}`, `{`} {
 			ask(handleMidiLed, "POST", "/api/midi/led", b)
 		}
-		triggerLED(85, 127)
+		trigger(85, 127)
 		ask(handleMidiLedStates, "DELETE", "/api/midi/led/states", "")
 	})
 	out("requests/ports", func(t *testing.T) {
@@ -395,11 +464,12 @@ func TestSends(t *testing.T) {
 			dir := t.TempDir()
 			recFiles(t, dir)
 			writeFramebuf(t, dir)
+			do("connect")
 			shm.Ensure()
 			ensureMidiFilt()
 			ensureMidiPass()
 			f(&deviceIO{})
-			time.Sleep(3 * time.Second)
+			recWait(3 * time.Second)
 			recFile(t, midiFiltFile)
 			recFile(t, midiPassFile())
 			px, _, _ := shm.ReadFrame()
@@ -407,14 +477,16 @@ func TestSends(t *testing.T) {
 			rec.Line("mode", shm.Mode())
 		})
 	}
-	surfaceFlow("take all, give back", func(d *deviceIO) { d.take(nil); rec.Line("do", "release"); d.release() })
-	surfaceFlow("take, pads and some buttons stay with Live", func(d *deviceIO) { d.take([]int{CCPlay, CCRecord, 118, passPads}) })
+	take := func(d *deviceIO, pass ...int) { do("take", pass); d.take(pass) }
+	surfaceFlow("take all, give back", func(d *deviceIO) { take(d); do("release"); d.release() })
+	surfaceFlow("take, pads and some buttons stay with Live", func(d *deviceIO) { take(d, CCPlay, CCRecord, 118, passPads) })
 	surfaceFlow("take, then the pads go to Live", func(d *deviceIO) {
-		d.take(nil)
-		rec.Line("do", "setPass")
-		d.setPass([]int{passPads, CCNote, CCSession})
+		take(d)
+		pass := []int{passPads, CCNote, CCSession}
+		do("setPass", pass)
+		d.setPass(pass)
 	})
-	surfaceFlow("take it again", func(d *deviceIO) { d.take(nil); rec.Line("do", "take"); d.take([]int{85}) })
+	surfaceFlow("take it again", func(d *deviceIO) { take(d); take(d, 85) })
 	surfaceFlow("requests of an old hack", func(d *deviceIO) {
 		ask(handleMidiFilter, "POST", "/api/midi/filter", `{"enabled": true, "pass_cc": [85, 86, 88, -1]}`)
 		ask(handleDisplayMode, "POST", "/api/display/mode", `{"mode": 2}`)
@@ -423,7 +495,7 @@ func TestSends(t *testing.T) {
 		ask(handleDisplayMode, "POST", "/api/display/mode", `{"mode": 0}`)
 		ask(handleMidiFilter, "POST", "/api/midi/filter", `{"enabled": false}`)
 	})
-	surfaceFlow("screen only", func(d *deviceIO) { d.take([]int{85}); rec.Line("do", "screenOnly"); d.screenOnly() })
+	surfaceFlow("screen only", func(d *deviceIO) { take(d, 85); do("screenOnly"); d.screenOnly() })
 
 	// The second client: it reads the lights of the Push app
 	const output = "Client 128 : \"Push\" [User]\n  Port %d : \"Ableton Internal Output\" (RWe-)\n%s"
@@ -434,6 +506,7 @@ func TestSends(t *testing.T) {
 			recPorts(t, "port 0", list(0, ""))
 			d := &devViewState{appsAt: time.Now().Add(time.Hour)}
 			end := recOpens(opens)
+			do("watchLights")
 			go d.watchLights()
 			synctest.Wait()
 			f(t)
@@ -443,7 +516,7 @@ func TestSends(t *testing.T) {
 	}
 	gone := func() {
 		rec.Line("do", "device gone")
-		seq.Fail["read"] = []seq.Errno{syscall.ENODEV}
+		seq.Plan("read", syscall.ENODEV)
 		seq.Send(seq.Control(10, 0, 1, 1))
 	}
 	subscribed := list(0, "    Connecting To: 130:0\n")
@@ -454,38 +527,39 @@ func TestSends(t *testing.T) {
 		}
 		seq.Send(seq.Event(6, 128, 0, 0, 110, 127))
 		seq.Send(seq.SysEx(seq.Payload(10)))
-		time.Sleep(11 * time.Second)
+		recWait(11 * time.Second)
 		gone()
 	})
-	lights("Push restarts, same number", 2, func(t *testing.T) { time.Sleep(6 * time.Second); gone() })
+	lights("Push restarts, same number", 2, func(t *testing.T) { recWait(6 * time.Second); gone() })
 	lights("EBUSY counts as subscribed", 2, func(t *testing.T) {
-		seq.Fail["SUBSCRIBE_PORT"] = []seq.Errno{syscall.EBUSY}
-		time.Sleep(6 * time.Second)
+		seq.Plan("SUBSCRIBE_PORT", syscall.EBUSY)
+		recWait(6 * time.Second)
 		gone()
 	})
 	lights("refused, starts over", 2, func(t *testing.T) {
-		seq.Fail["SUBSCRIBE_PORT"] = []seq.Errno{syscall.EINVAL}
-		time.Sleep(6 * time.Second)
+		seq.Plan("SUBSCRIBE_PORT", syscall.EINVAL)
+		recWait(6 * time.Second)
 	})
-	lights("Push restarts, other port", 2, func(t *testing.T) { recPorts(t, "port 1", list(1, "")); time.Sleep(6 * time.Second) })
+	lights("Push restarts, other port", 2, func(t *testing.T) { recPorts(t, "port 1", list(1, "")); recWait(6 * time.Second) })
 	lights("one miss, then back", 2, func(t *testing.T) {
 		recPorts(t, "none", "")
-		time.Sleep(6 * time.Second)
+		recWait(6 * time.Second)
 		recPorts(t, "subscribed", subscribed)
-		time.Sleep(10 * time.Second)
+		recWait(10 * time.Second)
 		gone()
 	})
 	lights("two misses", 2, func(t *testing.T) {
 		recPorts(t, "none", "")
-		time.Sleep(21 * time.Second)
+		recWait(21 * time.Second)
 		recPorts(t, "port 0", list(0, ""))
 	})
 	flow("Device View/cannot start", func(t *testing.T) {
 		recPorts(t, "port 0", list(0, ""))
-		seq.Fail["open"] = []seq.Errno{syscall.ENOENT}
-		seq.Fail["CREATE_PORT"] = []seq.Errno{syscall.ENOMEM}
-		seq.Fail["SUBSCRIBE_PORT"] = []seq.Errno{syscall.EPERM}
+		seq.Plan("open", syscall.ENOENT)
+		seq.Plan("CREATE_PORT", syscall.ENOMEM)
+		seq.Plan("SUBSCRIBE_PORT", syscall.EPERM)
 		end := recOpens(4)
+		do("watchLights")
 		go (&devViewState{}).watchLights()
 		<-end
 	})

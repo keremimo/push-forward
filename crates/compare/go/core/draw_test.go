@@ -2,6 +2,7 @@
 package cases
 
 import (
+	"bytes"
 	"fmt"
 	"hash/fnv"
 	"image"
@@ -121,6 +122,18 @@ func icon(w, h, kind int) *image.NRGBA {
 }
 
 type img = *image.NRGBA
+
+// shows draws the first throw of the dice that changes the picture.
+func shows(m img, throw func() func(m img)) {
+	for {
+		draw, on := throw(), &image.NRGBA{Pix: bytes.Clone(m.Pix), Stride: m.Stride, Rect: m.Rect}
+		rec.Try(func() { draw(on) })
+		if !bytes.Equal(on.Pix, m.Pix) {
+			draw(m)
+			return
+		}
+	}
+}
 
 // how one function is tried: draw for case i of the random ones, and chosen ones
 type trial struct {
@@ -351,7 +364,10 @@ func trials() (all []*trial) {
 
 	some := []widgets.ListRow{{Text: "One", Bg: red, TextCol: rgba{0, 255, 0, 255}}, {Text: "Two", Icon: icons[1], TextCol: red}, {Icon: icons[2], Text: "Three, a long name that does not fit"}, {}, {Text: "Five", TextCol: glass}}
 	t = fn("DrawListRows", 160, 90, func(d dice, m img) {
-		widgets.DrawListRows(m, d.theme(), d.in(-9, 40), d.in(0, 170), d.in(3, 24), d.in(-9, 100), d.rows(9), d.in(-1, 9), d.in(0, 5))
+		shows(m, func() func(m img) {
+			th, y, w, rowH, maxY, rows, cursor, scroll := d.theme(), d.in(-9, 40), d.in(0, 170), d.in(3, 24), d.in(-9, 100), d.rows(9), d.in(-1, 9), d.in(0, 5)
+			return func(m img) { widgets.DrawListRows(m, th, y, w, rowH, maxY, rows, cursor, scroll) }
+		})
 	})
 	list := func(name string, y, w, rowH, maxY int, rows []widgets.ListRow, cursor, scroll int) {
 		t.add(name, func(m img) { widgets.DrawListRows(m, odd, y, w, rowH, maxY, rows, cursor, scroll) })
@@ -365,7 +381,10 @@ func trials() (all []*trial) {
 	list("no room", 80, 150, 18, 40, some, 0, 0)
 
 	t = fn("DrawListCols", 160, 60, func(d dice, m img) {
-		widgets.DrawListCols(m, d.theme(), d.in(-9, 30), d.in(0, 60), d.in(5, 60), d.in(-9, 170), d.rows(9), d.in(-1, 9), d.in(0, 5))
+		shows(m, func() func(m img) {
+			th, y, h, colW, maxX, rows, cursor, scroll := d.theme(), d.in(-9, 30), d.in(0, 60), d.in(5, 60), d.in(-9, 170), d.rows(9), d.in(-1, 9), d.in(0, 5)
+			return func(m img) { widgets.DrawListCols(m, th, y, h, colW, maxX, rows, cursor, scroll) }
+		})
 	})
 	cols := func(name string, y, h, colW, maxX int, rows []widgets.ListRow, cursor, scroll int) {
 		t.add(name, func(m img) { widgets.DrawListCols(m, odd, y, h, colW, maxX, rows, cursor, scroll) })
@@ -597,6 +616,7 @@ func codec() {
 	for i := 0; i < len(frame)/2; i++ {
 		frame[i*2], frame[i*2+1] = byte(i*7), byte(i*7>>8)
 	}
+	rec.Line("input", "word n is n*7 mod 65536, low byte first", len(frame)/2)
 	back := display.FromBGR565(frame)
 	rec.Line("FromBGR565", []any{rec.Hash(frame)}, rec.Hash(back.Pix))
 	rgb := image.NewRGBA(image.Rect(0, 0, 960, 160))

@@ -48,7 +48,7 @@ run() {
         mkdir out
         export REC_OUT=/work/out REC_DATA=/work/src/core/alsaseq/testdata REC_SMALL=/small
         timeout 120 ./core.test -test.coverprofile=out/core.cover >&2
-        timeout 240 ./manager.test -test.run "^(TestScreens|TestMonitor|TestSends|TestManagerFiles)$" -test.coverprofile=out/manager.cover >&2
+        timeout 240 ./manager.test -test.run "^(TestScreens|TestMonitor|TestSends|TestManagerFiles|TestSurface)$" -test.coverprofile=out/manager.cover >&2
         tar -cf - out' >"$W/out.tar" 2>"$W/log" || { tail -40 "$W/log" >&2; exit 2; }
     tar -C "$W" -xf "$W/out.tar"
     mv "$W/out/"* "$2/"
@@ -84,7 +84,7 @@ BAD=0
 python3 -B "$HERE/compare.py" coverage "$TMP/new.work/src" "$TMP/new" || BAD=1
 rm -f "$TMP/new/"*.cover
 SIZE=$(cat "$TMP/new/"*.txt | wc -c | tr -d ' ')
-[ "$SIZE" -lt 5000000 ] || { echo "$SIZE bytes: more than 5 MB"; BAD=1; }
+[ "$SIZE" -lt 7000000 ] || { echo "$SIZE bytes: more than 7 MB"; BAD=1; }
 if [ $DO = check ]; then
     python3 -B "$HERE/compare.py" diff "$HERE/rec" "$TMP/new" || BAD=1
     [ $BAD = 1 ] || cmp "$HERE/rec/coverage.txt" "$TMP/new/coverage.txt" || BAD=1

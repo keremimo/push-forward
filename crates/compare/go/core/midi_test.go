@@ -61,8 +61,7 @@ func TestMidiIn(t *testing.T) {
 				return
 			default:
 			}
-			rec.Line("send", rec.Hex(release)) // still reads?
-			seq.Send(release)
+			seq.Send(release) // still reads?
 			synctest.Wait()
 			c.Close()
 			rec.Line("loop ends", errno(<-done))
@@ -71,17 +70,27 @@ func TestMidiIn(t *testing.T) {
 	nothing := func() {}
 	big := func(n int) []byte { return seq.SysEx(payload(n)) }
 	loop("one read for all", nothing, press, big(10), release)
-	loop("more than one read", nothing, big(5000), press, big(5000), release)
-	loop("no memory for more events, EINTR", func() { seq.Fail["read"] = []seq.Errno{seq.ENOSPC, seq.EINTR, seq.ENOSPC} }, press)
-	loop("largest SysEx that the kernel takes", nothing, press, big(199*28), release)
-	// One byte more: the kernel drops all that waits, also the press
-	loop("SysEx too large for the kernel", nothing, press, big(199*28+1), release)
-	loop("largest SysEx for our buffer", func() { seq.Pool = 2000 }, press, big(291*28), release)
-	// Only if a program asks the kernel for more than 200 cells: Go does not.
-	// The event stays in front, so that each later read with this buffer fails too.
-	loop("SysEx too large for our buffer", func() { seq.Pool = 2000 }, press, big(8149), release)
+	loop("no memory for more events, EINTR", func() { seq.Plan("read", seq.ENOSPC, seq.EINTR, seq.ENOSPC) }, press)
+	// The kernel has 200 cells of 28 bytes for all that waits: less than our buffer
+	loop("SysEx that takes all cells", nothing, big(199*28))
+	loop("press and SysEx that take all cells", nothing, press, big(198*28))
+	// One cell too many: the kernel drops all that waits, also the press
+	loop("press and SysEx, one cell too many", nothing, press, big(199*28), release)
+	loop("SysEx, one byte too many", nothing, big(199*28+1), release)
+	var many [][]byte
+	for i := 0; i < 201; i++ {
+		many = append(many, seq.Control(10, 0, uint32(i%128), int32(i/128)))
+	}
+	loop("200 presses", nothing, many[:200]...)
+	loop("201 presses", nothing, many...)
+	// Only if a program asks the kernel for more than 200 cells: Go does not
+	more := func() { seq.SetPool(2000) }
+	loop("larger pool, more than one read", more, big(5000), press, big(5000), release)
+	loop("larger pool, largest SysEx for our buffer", more, press, big(291*28), release)
+	// The event stays in front, so that each later read with this buffer fails too
+	loop("larger pool, SysEx too large for our buffer", more, press, big(8149), release)
 	rec.Line("differs", "Go ends its loop here with EAGAIN (11). Rust must read on: see README.md")
-	loop("device gone", func() { seq.Fail["read"] = []seq.Errno{0, syscall.ENODEV} }, press)
+	loop("device gone", func() { seq.Plan("read", 0, syscall.ENODEV) }, press)
 }
 
 func payload(n int) []byte { return seq.Payload(n) }
@@ -161,11 +170,11 @@ func TestMidiOut(t *testing.T) {
 	}
 	for _, e := range []seq.Errno{syscall.ENOENT, syscall.EACCES, syscall.EBUSY, syscall.ENODEV} {
 		start(fmt.Sprint("open/no device, ", int(e)))
-		seq.Fail["open"] = []seq.Errno{e}
+		seq.Plan("open", e)
 		open()
 	}
 	start("open/no client number")
-	seq.Fail["CLIENT_ID"] = []seq.Errno{syscall.EFAULT}
+	seq.Plan("CLIENT_ID", syscall.EFAULT)
 	open()
 
 	for i, n := range []string{"", "P", strings.Repeat("n", 63), strings.Repeat("n", 64), strings.Repeat("n", 70), strings.Repeat("n", 200), "Grüße"} {
@@ -179,7 +188,7 @@ func TestMidiOut(t *testing.T) {
 		port(c, "Out", v[0], v[1])
 	}
 	start("port/not allowed")
-	seq.Fail["CREATE_PORT"] = []seq.Errno{syscall.EPERM}
+	seq.Plan("CREATE_PORT", syscall.EPERM)
 	port(open(), "Out", 1, all)
 
 	for i, n := range []string{"", "N", strings.Repeat("n", 62), strings.Repeat("n", 63), strings.Repeat("n", 64), strings.Repeat("n", 100), "Grüße"} {
@@ -188,14 +197,14 @@ func TestMidiOut(t *testing.T) {
 	}
 	for _, call := range []string{"GET_CLIENT_INFO", "SET_CLIENT_INFO"} {
 		start("client name/" + call + " fails")
-		seq.Fail[call] = []seq.Errno{syscall.EINVAL}
+		seq.Plan(call, syscall.EINVAL)
 		name(open(), "N")
 	}
 
 	for _, e := range []seq.Errno{syscall.EBUSY, syscall.EINVAL, syscall.EPERM, syscall.ENXIO} {
 		start(fmt.Sprint("subscribe/error ", int(e)))
 		c := open()
-		seq.Fail["SUBSCRIBE_PORT"] = []seq.Errno{e}
+		seq.Plan("SUBSCRIBE_PORT", e)
 		subscribe(c, live)
 		subscribe(c, live)
 	}
@@ -223,7 +232,7 @@ func TestMidiOut(t *testing.T) {
 		did(c.WriteEvent(byte(typ), dst, data))
 	}
 	c = ready("send/errors")
-	seq.Fail["write"] = []seq.Errno{syscall.EAGAIN, syscall.ENODEV, syscall.EINTR, syscall.ENXIO}
+	seq.Plan("write", syscall.EAGAIN, syscall.ENODEV, syscall.EINTR, syscall.ENXIO)
 	rec.Line("do", "SendCC", live, 0, 1, 2)
 	did(c.SendCC(live, 0, 1, 2))
 	rec.Line("do", "SendNote", live, 0, 1, 2)

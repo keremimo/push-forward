@@ -55,6 +55,48 @@ func frame(n int) []byte {
 	return f
 }
 
+func do(v ...any) { rec.Line(append([]any{"do"}, v...)...) }
+
+func wait(d time.Duration) {
+	do("wait", d.Milliseconds())
+	time.Sleep(d)
+}
+
+// screenShm and mirrorShm say what they are asked to do.
+type screenShm struct{ *display.Shm }
+
+func (s screenShm) Ensure()                { do("Ensure"); s.Shm.Ensure() }
+func (s screenShm) KeepMode()              { do("KeepMode"); s.Shm.KeepMode() }
+func (s screenShm) SetMode(m uint32) error { do("SetMode", m); return s.Shm.SetMode(m) }
+func (s screenShm) WriteFrame(b []byte) error {
+	do("WriteFrame", len(b))
+	return s.Shm.WriteFrame(b)
+}
+func (s screenShm) WritePixels(b []byte) error {
+	do("WritePixels", len(b))
+	return s.Shm.WritePixels(b)
+}
+func (s screenShm) CompareAndSetMode(from, to uint32) bool {
+	do("CompareAndSetMode", from, to)
+	return s.Shm.CompareAndSetMode(from, to)
+}
+func (s screenShm) ReadFrame() ([]byte, uint32, bool) { do("ReadFrame"); return s.Shm.ReadFrame() }
+func (s screenShm) Recheck() bool                     { do("Recheck"); return s.Shm.Recheck() }
+
+type mirrorShm struct{ *display.Mirror }
+
+func (m mirrorShm) Ensure()       { do("Ensure"); m.Mirror.Ensure() }
+func (m mirrorShm) Recheck() bool { do("Recheck"); return m.Mirror.Recheck() }
+
+// refused: mmap answers with an error.
+func refused(f func()) {
+	do("mmap fails", int(syscall.ENOMEM))
+	display.RecMmap(syscall.ENOMEM)
+	f()
+	display.RecMmap(0)
+	do("mmap works")
+}
+
 func TestFiles(t *testing.T) {
 	if !rec.On() {
 		t.Skip("only for record.sh")
@@ -64,6 +106,7 @@ func TestFiles(t *testing.T) {
 	const size, one = 16 + display.TotalBytes, display.FrameBytes
 
 	put := func(path string, b []byte) { // new file with a new inode number, as an install makes it
+		rec.Put(filepath.Base(path), b)
 		if err := os.WriteFile(path+".new", b, 0o664); err != nil {
 			t.Fatal(err)
 		}
@@ -72,11 +115,11 @@ func TestFiles(t *testing.T) {
 		}
 	}
 	// Time is made up: it only goes on in a wait.
-	screen := func(name string, f func(s *display.Shm, path string, step func(string, ...any))) {
+	screen := func(name string, f func(s screenShm, path string, step func(string, ...any))) {
 		rec.Case("framebuf/" + name)
 		synctest.Test(t, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "framebuf")
-			s := &display.Shm{Path: path}
+			s := screenShm{&display.Shm{Path: path}}
 			s.OnConnect = func(seq uint32) { rec.Line("connected", seq) }
 			f(s, path, func(name string, ret ...any) {
 				rec.Line(append([]any{"step", name}, ret...)...)
@@ -88,7 +131,7 @@ func TestFiles(t *testing.T) {
 	good := func(mode, seq uint32) []byte { return hookFile(size, [4]uint32{shmMagic, 1, mode, seq}, 0) }
 	yes := func(err error) bool { return err == nil }
 
-	screen("no file", func(s *display.Shm, path string, step func(string, ...any)) {
+	screen("no file", func(s screenShm, path string, step func(string, ...any)) {
 		s.Ensure()
 		step("ensure")
 		step("mode 2", yes(s.SetMode(2)))
@@ -100,16 +143,16 @@ func TestFiles(t *testing.T) {
 		put(path, good(0, 0))
 		s.Ensure()
 		step("file is there, ensure at once") // a try each 5 s
-		time.Sleep(4999 * time.Millisecond)
+		wait(4999 * time.Millisecond)
 		s.Ensure()
 		step("ensure after 4999 ms")
-		time.Sleep(time.Millisecond)
+		wait(time.Millisecond)
 		s.Ensure()
 		step("ensure after 5000 ms")
 		s.Ensure()
 		step("ensure again")
 	})
-	screen("frames and modes", func(s *display.Shm, path string, step func(string, ...any)) {
+	screen("frames and modes", func(s screenShm, path string, step func(string, ...any)) {
 		put(path, good(0, 0xFFFFFFFE))
 		s.Ensure()
 		step("ensure")
@@ -133,7 +176,7 @@ func TestFiles(t *testing.T) {
 		{"mode 1", good(1, 9), false}, {"longer file", append(good(0, 1), 1, 2, 3), false}, {"other version", hookFile(size, [4]uint32{shmMagic, 2, 0, 4}, 0), false},
 		{"one byte short", good(0, 1)[:size-1], false}, {"empty file", nil, false}, {"wrong magic", hookFile(size, [4]uint32{shmMagic + 1, 1, 0, 4}, 0), false},
 	} {
-		screen(c.name, func(s *display.Shm, path string, step func(string, ...any)) {
+		screen(c.name, func(s screenShm, path string, step func(string, ...any)) {
 			put(path, c.file)
 			if c.keep {
 				s.KeepMode()
@@ -143,10 +186,11 @@ func TestFiles(t *testing.T) {
 			step("mode 1", yes(s.SetMode(1)))
 		})
 	}
-	screen("new file", func(s *display.Shm, path string, step func(string, ...any)) {
+	screen("new file", func(s screenShm, path string, step func(string, ...any)) {
 		put(path, good(0, 5))
 		s.Ensure()
 		step("ensure")
+		do("remove", "framebuf")
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
@@ -161,13 +205,11 @@ func TestFiles(t *testing.T) {
 		step("recheck again", s.Recheck())
 		step("write", yes(s.WriteFrame(frame(one))))
 	})
-	screen("mapping refused", func(s *display.Shm, path string, step func(string, ...any)) {
+	screen("mapping refused", func(s screenShm, path string, step func(string, ...any)) {
 		put(path, good(0, 5))
-		display.RecMmap(syscall.ENOMEM)
-		s.Ensure()
-		display.RecMmap(0)
+		refused(s.Ensure)
 		step("ensure")
-		time.Sleep(5 * time.Second)
+		wait(5 * time.Second)
 		s.Ensure()
 		step("ensure later")
 	})
@@ -176,11 +218,11 @@ func TestFiles(t *testing.T) {
 	wire := func(version, seq uint32, fill byte) []byte {
 		return hookFile(mirror, [4]uint32{mirrorMagic, version, seq, 0}, fill)
 	}
-	look := func(name string, f func(m *display.Mirror, path string, step func(string, ...any))) {
+	look := func(name string, f func(m mirrorShm, path string, step func(string, ...any))) {
 		rec.Case("mirror/" + name)
 		synctest.Test(t, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "mirror")
-			m := &display.Mirror{Path: path}
+			m := mirrorShm{&display.Mirror{Path: path}}
 			f(m, path, func(name string, ret ...any) {
 				rec.Line(append([]any{"step", name}, ret...)...)
 				px := make([]byte, one)
@@ -190,15 +232,15 @@ func TestFiles(t *testing.T) {
 			})
 		})
 	}
-	look("no file", func(m *display.Mirror, path string, step func(string, ...any)) {
+	look("no file", func(m mirrorShm, path string, step func(string, ...any)) {
 		m.Ensure()
 		step("ensure")
 		step("recheck", m.Recheck())
 		put(path, wire(1, 8, 0))
-		time.Sleep(4999 * time.Millisecond)
+		wait(4999 * time.Millisecond)
 		m.Ensure()
 		step("ensure after 4999 ms")
-		time.Sleep(time.Millisecond)
+		wait(time.Millisecond)
 		m.Ensure()
 		step("ensure after 5000 ms")
 	})
@@ -209,13 +251,13 @@ func TestFiles(t *testing.T) {
 		{"whole frame", wire(1, 8, 1)}, {"half a frame", wire(1, 9, 1)}, {"no frame yet", wire(1, 0, 0)}, {"highest number", wire(1, 0xFFFFFFFE, 0)},
 		{"other version", wire(2, 8, 1)}, {"wrong magic", hookFile(mirror, [4]uint32{shmMagic, 1, 8, 0}, 0)}, {"one byte short", wire(1, 8, 1)[:mirror-1]}, {"empty file", nil},
 	} {
-		look(c.name, func(m *display.Mirror, path string, step func(string, ...any)) {
+		look(c.name, func(m mirrorShm, path string, step func(string, ...any)) {
 			put(path, c.file)
 			m.Ensure()
 			step("ensure")
 		})
 	}
-	look("new file", func(m *display.Mirror, path string, step func(string, ...any)) {
+	look("new file", func(m mirrorShm, path string, step func(string, ...any)) {
 		put(path, wire(1, 8, 1))
 		m.Ensure()
 		step("ensure")
@@ -227,11 +269,9 @@ func TestFiles(t *testing.T) {
 		step("new file, recheck", m.Recheck())
 		step("recheck again", m.Recheck())
 	})
-	look("mapping refused", func(m *display.Mirror, path string, step func(string, ...any)) {
+	look("mapping refused", func(m mirrorShm, path string, step func(string, ...any)) {
 		put(path, wire(1, 8, 1))
-		display.RecMmap(syscall.ENOMEM)
-		m.Ensure()
-		display.RecMmap(0)
+		refused(m.Ensure)
 		step("ensure")
 	})
 	rec.Stop()

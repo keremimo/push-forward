@@ -278,6 +278,36 @@ func own(img *image.NRGBA) {
 	}
 }
 
+// Try draws without writing it down.
+func Try(f func()) {
+	depth++
+	f()
+	depth--
+}
+
+// Put says which file a case makes: name, size, the first bytes, the filling, the last
+// bytes. Byte i of the filling is i*3 + FILL. null: zeros. A short file is all in the first bytes.
+func Put(name string, b []byte) {
+	if len(b) <= 64 {
+		Line("put", name, len(b), Hex(b), nil, "")
+		return
+	}
+	var fill any
+	at := func(int) byte { return 0 }
+	if b[16] != 0 || b[17] != 0 {
+		f := b[16] - 48
+		fill, at = f, func(i int) byte { return byte(i*3) + f }
+	}
+	end := 16
+	for end < len(b) && b[end] == at(end) {
+		end++
+	}
+	if len(b)-end > 16 {
+		panic("a file that follows no rule")
+	}
+	Line("put", name, len(b), Hex(b[:16]), fill, Hex(b[end:]))
+}
+
 // End writes the hash of the picture, and of the frame for the screen if there
 // is one. img nil: the screen made a frame without a picture.
 func End(img *image.NRGBA, frame []byte) {
