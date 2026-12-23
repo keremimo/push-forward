@@ -27,7 +27,7 @@ use tokio::sync::Mutex;
 pub const READY: bool = true;
 
 /// Between two reads of the hook's picture: at most 15 a second.
-const GAP: Duration = Duration::from_millis(66);
+const GAP: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 66 });
 /// Between two looks for new files, after an install of Push Display.
 const LOOK: Duration = Duration::from_secs(5);
 /// Buffers stay so long after the last request.
@@ -81,7 +81,8 @@ async fn mirror_page(method: Method, desk: Arc<Mutex<Desk>>) -> Result<Response,
     Ok(([(CONTENT_TYPE, "text/html; charset=utf-8")], PAGE).into_response())
 }
 
-/// The newest picture, its number in X-Mirror-Seq. `since` is this number: 204, nothing sent.
+/// The newest picture, its number in X-Mirror-Seq. `since` is this number: 204, nothing sent. But not
+/// before the next look is due: the page asks again right after a 204, and each request costs.
 async fn mirror_frame(
     method: Method,
     query: Option<String>,
@@ -89,7 +90,13 @@ async fn mirror_frame(
 ) -> Result<Response, Refused> {
     only_get(method)?;
     // two viewers: the second waits here and gets the same picture. without a thread
+    let since = since(&query.unwrap_or_default());
     let mut open = open(&desk).await;
+    if let Some(due) = open.nothing_before(since) {
+        drop(open); // others do not wait for us. viewer gone: ends here
+        tokio::time::sleep_until(due.into()).await;
+        open = desk.lock_owned().await;
+    }
     let known = if open.has_mirror()? {
         open.known()
     } else {
@@ -104,7 +111,7 @@ async fn mirror_frame(
         (CACHE_CONTROL.as_str(), "no-store".into()),
         ("x-mirror-seq", number.to_string()),
     ];
-    if since(&query.unwrap_or_default()) == Some(number) {
+    if since == Some(number) {
         return Ok((StatusCode::NO_CONTENT, headers).into_response());
     }
     Ok((headers, [(CONTENT_TYPE, "image/png")], png).into_response())
@@ -255,6 +262,12 @@ impl Desk {
             hook != 0 && hook == last.hook
         };
         (last.at.elapsed() < GAP || same()).then(|| (last.png.clone(), number))
+    }
+
+    /// Viewer has the last picture, and it is too early to look: when to look.
+    fn nothing_before(&self, since: Option<u32>) -> Option<Instant> {
+        let (last, (_, number)) = (self.last.as_ref()?, self.sum?);
+        (since == Some(number) && last.at.elapsed() < GAP).then(|| last.at + GAP)
     }
 
     fn newest(&mut self) -> Result<(Bytes, u32), Refused> {
@@ -431,6 +444,10 @@ mod tests {
             "{method} /api/display/{path} HTTP/1.1\r\nHost: push\r\nConnection: close\r\n\r\n"
         )
         .unwrap();
+        read_answer(stream)
+    }
+
+    fn read_answer(stream: &mut UnixStream) -> Answer {
         let mut all = Vec::new();
         stream.read_to_end(&mut all).unwrap();
         let end = all
@@ -609,7 +626,7 @@ mod tests {
         let go = start(&t, false);
         let mut f = picture(1);
         let (start, mut n, mut seen) = (Instant::now(), 2u32, HashSet::new());
-        while seen.len() < 12 {
+        while seen.len() < 7 {
             n += 2;
             f[..4].copy_from_slice(&n.to_le_bytes());
             send(&t, n, Some(&f));
@@ -617,7 +634,151 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(30), "{}", seen.len());
         }
         // one less: the first and the last answer can take different times
-        assert!(start.elapsed() > GAP * 10, "{:?}", start.elapsed());
+        assert!(start.elapsed() > GAP * 5, "{:?}", start.elapsed());
+    }
+
+    /// Shows picture f with number `seq`, then looks once more: the next look is due after GAP. The
+    /// first look is no good for that, encoding takes long in a test build.
+    fn look_now(t: &Folder, go: &Go, seq: u32, f: &Frame) -> Instant {
+        sleep(GAP);
+        send(t, seq, Some(f));
+        assert_eq!(get(go, "mirror/frame").number(), seq);
+        sleep(GAP);
+        send(t, seq + 2, None);
+        assert_eq!(get(go, "mirror/frame").number(), seq);
+        Instant::now()
+    }
+
+    fn ask_later(go: &Go, query: &str) -> UnixStream {
+        let mut line = go.connect();
+        write!(line, "GET /api/display/mirror/frame{query} HTTP/1.1\r\nHost: push\r\nConnection: close\r\n\r\n").unwrap();
+        line
+    }
+
+    #[test]
+    fn nothing_new_waits_for_the_next_look() {
+        let t = Folder::new();
+        put_mirror(&t, 2, &picture(1));
+        let go = start(&t, false);
+        look_now(&t, &go, 4, &picture(2));
+        let asked = Instant::now();
+        let same = get(&go, "mirror/frame?since=4");
+        assert_eq!((same.status, same.number()), (204, 4));
+        assert!(asked.elapsed() > GAP / 2, "{:?}", asked.elapsed());
+
+        // new while it waits: goes out with this answer, not with the next
+        let looked = look_now(&t, &go, 10, &picture(3));
+        let mut line = ask_later(&go, "?since=10");
+        sleep(GAP / 4);
+        send(&t, 14, Some(&picture(1)));
+        let new = read_answer(&mut line);
+        assert_eq!((new.status, new.number()), (200, 14));
+        assert!(looked.elapsed() > GAP / 2);
+        shows(&new.body, &picture(1), 2);
+    }
+
+    #[test]
+    fn who_lacks_the_picture_never_waits() {
+        let t = Folder::new();
+        put_mirror(&t, 2, &picture(1));
+        put_framebuf(&t, 0, &picture(1));
+        let go = start(&t, false);
+        let mut best = [Duration::MAX; 3];
+        for seq in [4, 8, 12] {
+            look_now(&t, &go, seq, &picture(seq as usize));
+            let mut held = ask_later(&go, &format!("?since={seq}"));
+            sleep(GAP / 10);
+            for (best, path) in
+                best.iter_mut()
+                    .zip(["mirror/frame", "mirror/frame?since=2", "mirror"])
+            {
+                let asked = Instant::now();
+                assert_eq!(get(&go, path).status, 200);
+                *best = asked.elapsed().min(*best);
+            }
+            assert_eq!(read_answer(&mut held).status, 204);
+        }
+        assert!(best.iter().all(|d| *d < GAP / 3), "{best:?}");
+    }
+
+    // More than there are threads.
+    #[test]
+    fn many_viewers_wait_without_a_thread() {
+        let t = Folder::new();
+        put_mirror(&t, 2, &picture(1));
+        let go = start(&t, false);
+        look_now(&t, &go, 4, &picture(2));
+        let before = of_process(&go, "status", "Threads:");
+        let mut held: Vec<_> = (0..40).map(|_| ask_later(&go, "?since=4")).collect();
+        sleep(GAP / 4);
+        assert!(of_process(&go, "status", "Threads:") <= before);
+        send(&t, 8, Some(&picture(3)));
+        let answers: Vec<_> = held.iter_mut().map(read_answer).collect();
+        for a in &answers {
+            assert_eq!((a.status, a.number()), (200, 8));
+            assert!(a.body == answers[0].body);
+        }
+    }
+
+    #[test]
+    fn nobody_looks_for_a_viewer_who_has_gone() {
+        let t = Folder::new();
+        put_mirror(&t, 2, &picture(1));
+        let go = start(&t, false);
+        for (seq, gone) in [(4, false), (12, true)] {
+            look_now(&t, &go, seq, &picture(2 + gone as usize));
+            let line = ask_later(&go, &format!("?since={seq}"));
+            sleep(GAP / 4);
+            let line = (!gone).then_some(line);
+            send(&t, seq + 4, Some(&picture(1)));
+            sleep(GAP * 2);
+            // the number says when the picture was seen first
+            send(&t, seq + 6, None);
+            let want = if gone { seq + 6 } else { seq + 4 };
+            assert_eq!(get(&go, "mirror/frame").number(), want, "gone: {gone}");
+            drop(line);
+        }
+    }
+
+    #[test]
+    fn the_end_waits_for_no_viewer() {
+        let t = Folder::new();
+        put_mirror(&t, 2, &picture(1));
+        let mut go = start(&t, false);
+        let best = (0..3).map(|n| {
+            if n > 0 {
+                go = start(&t, false);
+            }
+            get(&go, "mirror/frame");
+            let _held: Vec<_> = (0..10).map(|_| ask_later(&go, "?since=2")).collect();
+            sleep(GAP / 10);
+            let end = Instant::now();
+            go.link = None;
+            assert_eq!(go.want_end(Duration::from_secs(1)).code(), Some(0));
+            end.elapsed()
+        });
+        let best = best.min().unwrap();
+        assert!(best < GAP / 2, "{best:?}");
+    }
+
+    // A mix is never kept: the next one reads again.
+    #[test]
+    fn a_screenshot_after_a_mix_is_whole() {
+        let t = Folder::new();
+        put(
+            &t,
+            "framebuf",
+            [0x5055_5348, 1, 2, 1],
+            &[&picture(1), &picture(2)],
+        );
+        let go = start(&t, false);
+        shows(&get(&go, "screenshot").body, &picture(1), 1);
+        let file = fs::File::options()
+            .write(true)
+            .open(t.0.join("framebuf"))
+            .unwrap();
+        file.write_all_at(&picture(2)[..], 16).unwrap();
+        shows(&get(&go, "screenshot").body, &picture(2), 1);
     }
 
     #[test]
@@ -746,7 +907,7 @@ mod tests {
         put_mirror(&t, 2, &picture(1));
         let go = start(&t, false);
         let memory = || of_process(&go, "status", "RssAnon:");
-        for _ in 0..20 {
+        for _ in 0..5 {
             assert_eq!(frame(&go, "").number(), 2); // 1.5 s: not dropped while somebody asks
         }
         let used = memory();
