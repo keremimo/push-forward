@@ -13,7 +13,8 @@ I don't provide support for this but if you need help, join the [Discord Server]
 2. Make sure that Push is updated to the latest version available. This hack has been tested on:
     * Beta release: **2.4.5b8** (aka Live 12.4.5b8)
     * Stable release: **2.4.3** (aka Live 12.4.3)
-3. When a new version of the Push software is available, **you need to uninstall the hack and reinstall it before upgrading**.
+3. Push Hack's screen runs only on AbletonOS versions that it knows. Today that is 3.23. On another version the screen stays off until you say yes, see [Start without Push Hack](#start-without-push-hack).
+4. Before you update the software of your Push, read [Before an AbletonOS update](#before-an-abletonos-update).
 
 These instructions are written for users of the macOS operating system. Windows users, see the [Windows section](#windows-users) below before starting.
 
@@ -26,7 +27,9 @@ You have two ways to install Push Hack:
 
 Your computer and Push 3 Standalone must be connected to the same Wi‑Fi network. Make sure the connection is **stable** and that it doesn't drop during installation. If you're concerned about network reliability, you can enable the hotspot directly on Push from the settings and connect to it instead.
 
-At the end of the installation, Push will automatically reboot. Make sure to save any important files before proceeding.
+At the end of the installation, Live and the Push app restart once. Save your work first.
+
+The Push Hack Installer does not set up the check that runs before each start (see [Start without Push Hack](#start-without-push-hack)). Use the scripts to get it.
 
 * Go to http://push.local/pair to pair your computer with Push.
 * Download the Push Hack and unzip it
@@ -60,7 +63,7 @@ Browse to the downloaded Push Hack folder and run the uninstall script:
 
 `./scripts/uninstall.sh`
 
-This does not remove the plugins that you installed on the Plugins page, or their presets. To remove them too, use the Plugins page before you uninstall.
+This also removes the hacks that you got from the Catalog. It does not remove the plugins that you installed on the Plugins page, or their presets. To remove them too, use the Plugins page before you uninstall.
 
 If you want to remove ALL the data, add the --purge flag
 
@@ -70,7 +73,7 @@ This deletes the folder `/data/push-hack`. Your own plugins that Push Manager re
 
 ## Updating Push Hack
 
-Push Hack can update itself. This is different from an update of Push's own software (see the next section).
+Push Hack can update itself. This is different from an update of Push's own software (see [Before an AbletonOS update](#before-an-abletonos-update)).
 
 ### How you know that an update exists
 
@@ -114,21 +117,102 @@ Open the System tab. In the card **Push Hack update**:
 
 ### When the update is not possible
 
-- **The release changes system files.** The update refuses and tells you to run `install.sh` (or the Push Hack Installer) from a computer.
+- **The release changes system files.** The update refuses and tells you to run `install.sh` from a computer. This is so for the next version of Push Hack and, for now, for every version after it.
 - **The release has a new display hook.** The update refuses until you restart Push. Push Manager never restarts Push itself, because that ends your Live session.
 - **The display hook file changes.** Push Manager puts the new file in place. Push loads it at the next restart.
 
-The update changes only Push Manager, Push Catalog and the display hook. It does not change hacks that you installed from the Push Hack Catalog.
+The update changes only Push Manager, Push Catalog, the display hook, the check that runs before each start, and the PushHack Remote Script. It does not change hacks that you installed from the Push Hack Catalog.
 
-Push Hack versions that were installed before this feature do not update themselves. Install once with `install.sh` or the Push Hack Installer.
+Push Hack versions that were installed before this feature do not update themselves. Install once with `install.sh`.
 
-## Updating Push's Software with the hack installed
+## Before an AbletonOS update
 
-Whenever a software update for Push is released, we **highly recommend** uninstalling the hack by following the instructions above before proceeding with the update, then reinstalling it afterwards.
+AbletonOS is the software of your Push. Never start an AbletonOS update while Push Hack's screen is running. The Push can freeze in the middle of the update.
 
-If you forget to do this and start the update, Push will (hopefully) still update. However, once the update finishes, it will get stuck while rebooting, and the screen will remain black.
+You have two ways to get ready.
 
-If this happens: hold down the power button on Push for a few seconds until it turns off completely. Wait a few seconds, then turn it back on. Finally, verify that the update was installed successfully.
+**The sure way: uninstall first.** We have not seen a real AbletonOS update with **Prepare for update** yet. So this is still the safest way.
+
+1. Run `./scripts/uninstall.sh` (see [Uninstalling](#uninstalling)).
+2. Start the update in Push's settings.
+3. After the update, run `./scripts/install.sh`. It may ask you to trust a new key, see [After an AbletonOS update](#after-an-abletonos-update).
+4. Install your hacks from the Catalog again. The uninstall removes them, and their settings can be lost.
+
+**The short way: Prepare for update.** It needs no computer before the update. Your hacks stay on the Push.
+
+1. Save your work in Live.
+2. In a browser, open Push Manager (`http://push.local:7701`) and go to **System**. In the box **AbletonOS update**, press **Prepare for update**, then **Continue**.
+   On the Push you can do the same: press **Shift + Help**, open **System**, and press the first button under the screen (**PREPARE UPDATE**). Press it again within 8 seconds.
+3. Your hacks stop now.
+4. Turn your Push off and on with its power button. **Do not skip this.** Push Hack's screen is still running until you do.
+5. Open Push Manager again. The yellow bar must say: "Ready for an AbletonOS update. Push Hack's screen is off."
+6. Start the update in Push's settings.
+
+If you see an error instead, do not start the update. Use the sure way.
+
+**You changed your mind.** Before step 4, press **Cancel**. After step 4, press **Turn it back on**, then turn your Push off and on.
+
+If you forgot all of this and the Push froze or stays black after an update: hold the power button until the Push turns off. Wait a few seconds. Turn it on again. Then check in Push's settings that the update is installed.
+
+## After an AbletonOS update
+
+This is for you if you did not uninstall first. The update removes the part of Push Hack that starts it. Your Push works as Ableton made it, and the Push Manager page does not open. Your files and hacks are still on the Push.
+
+1. Connect your computer and your Push to the same Wi-Fi.
+2. Save your work in Live. Live restarts once at the end.
+3. Open the Terminal, go to the Push Hack folder, and run:
+
+   `./scripts/install.sh --repair`
+
+The script may ask you two things:
+
+- **"Trust the new key? [y/N]"** The Push has a new SSH key. This is normal after an update or a reset. Type `y`. If you did not update or reset your Push, type `n`: another device may be using its name. If the script then asks you to add your SSH key to the Push again, follow its steps.
+- **"AbletonOS ... is new to Push Hack. Turn Push Hack's screen on anyway? [y/N]"** Nobody has tested Push Hack's screen on this version. If you type `n`, everything else comes back and the screen stays off. This is the safe answer. You can turn the screen on later in Push Manager. If a show is coming up, type `n`.
+
+If the script says that files are missing or damaged, run `./scripts/install.sh`, then `./scripts/install.sh --repair`.
+
+## Start without Push Hack
+
+Push Hack checks before each start if its screen is safe to load. If it is not, your Push starts as Ableton made it. Live works. Your plugins load. Missing are Push Hack's screens on the Push (Home, System, Files and more), hacks that draw on the screen, and the **Plugins** category in **Add Device**.
+
+### Do it yourself
+
+Use this if the screen is frozen or something else is wrong.
+
+1. Turn the Push on.
+2. Turn it off again within one minute.
+3. Do this three times in a row.
+
+The next start is without Push Hack's screen. If the Push does not react, hold the power button until it turns off.
+
+To get the screen back, press **Try again** in Push Manager. Then turn the Push off and on.
+
+### When it happens by itself
+
+- You turned the Push off within a minute of turning it on, three times in a row.
+- Live or the Push app stopped several times shortly after a start. Turn the Push off and on once. That start is without the screen.
+- The AbletonOS version is new to Push Hack. Today Push Hack knows version 3.23.
+- You pressed **Prepare for update**.
+- A part of Push Hack is missing or broken, or its notes could not be saved.
+
+### What the messages mean
+
+Open Push Manager in a browser. A yellow bar at the top says why the screen is off. After you press a button, turn your Push off and on with its power button.
+
+| Message | What it means | What to do |
+|---|---|---|
+| "Ready for an AbletonOS update. Push Hack's screen is off." | You pressed **Prepare for update** | Do the update. Or press **Turn it back on** |
+| "Your Push is ready for the AbletonOS update. ..." | You pressed **Prepare for update**, and the screen is still on | Turn the Push off and on. Or press **Cancel** |
+| "Live or the Push app stopped several times, so Push Hack's screen is off." | Something kept crashing, or three short starts in a row | Press **Try again**. If the bar names new plugins, you can first remove them on the **Plugins** page |
+| "This AbletonOS version is new to Push Hack, so its screen is off." | Nobody has tested the screen on this version | Wait for a newer Push Hack, or press **Turn on anyway**. It counts for this one version |
+| "Push Hack's screen is off: its state could not be saved. ..." | The check could not write its notes | See in **Files** if the storage is full. Free some space, then press **Try again** |
+| "Push Hack's screen is off: a part of it is missing or broken. ..." | A file of Push Hack is missing or damaged | Run `./scripts/install.sh` from your computer |
+| "Preparing for the update was interrupted, and some or all of your hacks are off." | **Prepare for update** did not finish | Press **Turn hacks back on** |
+| "Push Hack's screen is off (a word)." | A reason that this page does not know | Press **Try again** |
+
+If the bar says "will be off after the next start", the screen is still on now.
+
+If Push Manager does not open, run `./scripts/uninstall.sh` from your computer.
 
 ## Plugins
 

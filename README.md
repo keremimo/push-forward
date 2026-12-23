@@ -21,7 +21,7 @@ This project is inspired by the work done for Ableton Move in the [Move Anything
 > This project is <ins>**NOT**</ins> approved, endorsed or supported by Ableton. **Use at your own risk**. Back up important sets, files and samples before installing the hack and familiarize yourself with the [official recovery methods for Push 3 Standalone](https://help.ableton.com/hc/en-us/articles/10726712498076-Recovery-methods-for-Push-3-standalone) in case you need to restore your device.
 
 > [!CAUTION]
-> Push Hack must be **uninstalled** an **reinstalled** manually after any Push's software update. Because of that, make sure that your Push is on the latest version available before installing the hack for the first time. You can read more about this in the [manual](MANUAL.md).
+> Never start a software update of your Push while Push Hack's screen is running: the Push can freeze. First [uninstall Push Hack, or press Prepare for update](MANUAL.md#before-an-abletonos-update). After the update, [bring Push Hack back](MANUAL.md#after-an-abletonos-update).
 
 --- 
 ## 📺 Demo Video
@@ -68,13 +68,15 @@ To install and uninstall Push Hack on your Push 3 Standalone you have two option
 1. Use the new cross-platform [Push Hack Installer](https://github.com/federico-pepe/push-hack-installer)
 2. Use the included scrips. See [docs/scripts.md](docs/scripts.md) for every flag and standalone `push-display` re-deploy.
 
+Before each start, Push Hack checks if its screen is safe to load. If not, your Push starts as Ableton made it. See [Start without Push Hack](MANUAL.md#start-without-push-hack). Only the scripts set up this check; the Push Hack Installer does not.
+
 ---
 
 ## Update Push Hack
 
 Push Manager checks GitHub once a day for a newer Push Hack release. It includes alpha and beta releases. It makes no other call to the internet for this, and it never calls ableton.com.
 
-When a newer release exists, a yellow bar shows on the Push screen and on the web page. You choose when to install it. The install keeps Live and the audio running. If the new version does not start, Push Manager puts the old version back.
+When a newer release exists, a yellow bar shows on the Push screen and on the web page. You choose when to install it. The install keeps Live and the audio running. If the new version does not start, Push Manager puts the old version back. Some releases change system files: the update then refuses, and you run `./scripts/install.sh`. For now that is so for every new release.
 
 You can switch the automatic check off on the System page of the web app. Read [the manual](MANUAL.md#updating-push-hack) for the steps.
 

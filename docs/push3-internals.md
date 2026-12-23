@@ -222,9 +222,9 @@ S99stop-bootlogd
 
 push-hack services are registered as `S99push-hack-<id>` (late in boot order, after network is up).
 
-> **⚠️ Firmware updates wipe init.d symlinks.** After any Push firmware update, re-run `./scripts/install.sh` to re-register services. Binary and data under `/data/push-hack/` survive updates unchanged — only the `/etc/rc5.d/` symlinks and the `/etc/init.d/push3` LD_PRELOAD patch are lost.
+> **⚠️ Firmware updates wipe init.d symlinks.** A Push firmware update removes our services, their rc links and our line in `/etc/init.d/push3`. Run `./scripts/install.sh --repair` afterwards. Binary and data under `/data/push-hack/` survive updates unchanged.
 
-> **⛔ Uninstall the hack before an Ableton OS update.** Push3 itself drives the update and flashes the co-processor firmware over USB — the same `libusb_bulk_transfer` path the push-display LD_PRELOAD hook interposes. An active hook collides and **freezes the device mid-update** (observed stuck at `SWUpdateStatus::run (6%)`, drowning in `MidiHub: Failed to push MIDI message to outgoing queue`; requires a hard power-off). There is **no in-process mitigation** — an LD_PRELOAD interposition cannot be removed from a running process, and by the time the update signal (`SWUpdateStatus::start`) appears, Push3 is already the hooked process performing the update (a detect-and-neutralize monitor was tried and confirmed insufficient: the hook was neutralized yet the update still froze). Run `./scripts/uninstall.sh` before updating, then reinstall after. Push3's update-state machine, for reference: `SWUpdateStatus::start` → `::run (N%)` → `::done` → `::success`/`::failure`, emitted to `/data/logs/Push3.log`. The underlying updater is the **`swupdate`** daemon (`S70swupdate`): it writes the new OS image to the inactive root slot (`nvme0n1p4`) and flips the boot pointer, while Push3 flashes the co-processor firmware over USB — it's the USB flash step that collides with the display hook.
+> **⛔ No hook in the Push app that starts an Ableton OS update.** Push3 itself drives the update and flashes the co-processor firmware over USB — the same `libusb_bulk_transfer` path the push-display LD_PRELOAD hook interposes. An active hook collides and **freezes the device mid-update** (observed stuck at `SWUpdateStatus::run (6%)`, drowning in `MidiHub: Failed to push MIDI message to outgoing queue`; requires a hard power-off). There is **no in-process mitigation** — an LD_PRELOAD interposition cannot be removed from a running process, and by the time the update signal (`SWUpdateStatus::start`) appears, Push3 is already the hooked process performing the update (a detect-and-neutralize monitor was tried and confirmed insufficient: the hook was neutralized yet the update still froze). Before the update, run `./scripts/uninstall.sh` (the sure way), or press **Prepare for update** and power cycle (not yet seen with a real update). See "Safe start" below. Push3's update-state machine, for reference: `SWUpdateStatus::start` → `::run (N%)` → `::done` → `::success`/`::failure`, emitted to `/data/logs/Push3.log`. The underlying updater is the **`swupdate`** daemon (`S70swupdate`): it writes the new OS image to the inactive root slot (`nvme0n1p4`) and flips the boot pointer, while Push3 flashes the co-processor firmware over USB — it's the USB flash step that collides with the display hook.
 
 ---
 
@@ -850,7 +850,7 @@ input Live doesn't already expose a shortcut for still needs the
 
 Push3 links against `/opt/push3/lib/libusb-1.0.so`. `LD_PRELOAD` resolves symbols before rpath, so a hook library in `/data/push-hack/` can intercept all `libusb_bulk_transfer` / `libusb_submit_transfer` calls.
 
-**Injection point:** `/etc/init.d/push3` has `export LD_PRELOAD=/data/push-hack/hacks/push-display/push_hook.so` added before the `start-stop-daemon` line. Environment propagates through Python launcher → Push3.
+**Injection point:** `/etc/init.d/push3` has one line before its `start-stop-daemon` line that asks the start guard, and sets `LD_PRELOAD` only if the guard says so (see "Safe start" below). Environment propagates through Python launcher → Push3.
 
 **Deployed files:**
 - `hacks/push-display/src/push_hook.c` — the hook (C, cross-compiled linux/amd64 via Docker gcc:12-bullseye)
@@ -940,6 +940,74 @@ taps Shift, then the other pad-mode button, then the current one.
 
 ---
 
+## Safe start: the start guard (2026-12-23)
+
+Not yet tested on a Push. Code: `hacks/push-display/`.
+
+`service.initd` puts two lines before the launcher start in `/etc/init.d/push3`:
+
+```sh
+# push-hack: push-display
+H=$(timeout 3 sh /data/push-hack/hacks/push-display/start-guard 2>/dev/null) || H=; [ "$H" = /data/push-hack/hacks/push-display/push_hook.so ] && [ -r "$H" ] && export LD_PRELOAD="$H" # push_hook
+```
+
+Without a `timeout` program the line has no `timeout 3`. The guard prints the hook's path, or
+nothing. It leaves the hook out for one of these, in this order: `update` (the file `off`),
+`crashes` (the file `off`, or 3 or more starts that did not become healthy), `version` (the
+number after `-v` in `VERSION_ID` of `/etc/os-release` is not in `known-os` and not in
+`allowed-os`). It also leaves it out when `guard-watch` is missing or broken, or a state file
+cannot be written.
+
+At boot, `S21push3` runs the line. `S99push-hack-push-display` runs later, finds the line
+there and restarts nothing. A second run while the launcher lives gives the same answer and
+counts nothing.
+
+With the hook, the guard starts `guard-watch`. Every 5 seconds, for 10 minutes, it looks for
+`/opt/push3/Live` and `/opt/push3/Push3` in `/proc/<n>/cmdline`. The `comm` of Live is
+`MainThread`, so the name is no help.
+
+- Both keep their process numbers for 60 seconds: the start was healthy, and `starts` is 0.
+- One of them gets a new number 3 times within 5 minutes: `off` is `crashes`. Nothing is
+  restarted. The next start is without the hook.
+- A restart of ours is noted in `planned` first, and is not counted.
+
+### State files
+
+Folder `/data/push-hack/hacks/push-display/guard/`, owned by root. Files are replaced with a
+new file and `mv`. `install.sh --repair` and the uninstall also remove files here.
+
+| File | Content | Written by | Removed by |
+|---|---|---|---|
+| `off` | `update` or `crashes` | Push Manager (`update`), guard and watcher (`crashes`) | Push Manager (**Turn it back on**, or a failed Prepare), `install.sh --repair` (`update` only) |
+| `starts` | starts in a row that did not become healthy | guard, watcher, Push Manager (0) | `install.sh --repair` (with `off=update`) |
+| `allowed-os` | one version, such as `3.24` | Push Manager (**Turn on anyway**), `install.sh --repair` (after a yes) | |
+| `planned` | `<boot_id> <uptime in seconds>` | `start-guard planned`: Push Manager's restarts, `service.initd` restarts, `uninstall.sh`, `restart-live.sh` | guard, watcher |
+| `last` | `on`, `update`, `crashes`, `version` or `off watcher` | guard | guard, before it decides |
+| `os` | this AbletonOS version, such as `3.23`. Empty: not readable | guard | |
+| `watch.pid` | process number of the watcher | guard | guard, before it decides |
+| `suspended` | `hacks`: Prepare or the way back did not end | Push Manager | Push Manager, `install.sh --repair` |
+| `newest-plugins` | plugins put in at the last **Restart Live**, one per line | Push Manager | |
+
+Temporary files end in `.guard`, `.watch`, `.manager` or `.new`.
+
+Beside the folder: `start-guard`, `guard-watch`, `known-os` (one version per line),
+`push_hook.so`. They come from `install.sh`, `deploy.sh` or a Push Hack update.
+Push Catalog keeps the hacks that are on in `/data/push-hack/enabled-hacks`.
+
+### Open questions
+
+- **Controller mode.** Do Live and the Push app keep running, with the same process numbers,
+  when the Push is a controller? If they do not run, no start becomes healthy there, and the
+  guard would leave the hook out after three starts.
+- **Which `timeout` the Push has.** BusyBox `timeout` ends only the guard's shell, not a child
+  that hangs: the start can then wait longer than 3 seconds. GNU coreutils `timeout` ends the
+  whole process group, the watcher included, if the guard runs into the limit. Check with
+  `readlink -f "$(command -v timeout)"`.
+- How long after Live does the launcher bring the Push app back? One planned note covers one
+  restart. If the two come back more than about 5 seconds apart, the second one is counted.
+
+---
+
 ## Restarting Push3 safely (2026-10-17)
 
 `/etc/init.d/push3 stop` runs `kill -9` on Push3's launcher and every
@@ -947,7 +1015,7 @@ process under it, Live included. Live then reports "Detected a prior
 crash" at its next start, offers to recover the set, and loses
 preferences it had not saved (for example Sync on a hack's MIDI port).
 push-hack's `install.sh` and push-display's service restart Push3 this way
-(three times per push-display install).
+(once per install).
 
 Ableton's own scripts ask Live to quit gracefully with SIGTERM:
 `/opt/push3/power.sh` (power button) and `/opt/push3/reboot.sh` (used by the

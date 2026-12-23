@@ -10,8 +10,10 @@ test-manager:
 test-remote-script:
 	cd remote-script && python3 -m unittest discover -s tests
 
-# install.sh --repair against a made-up Push. install and uninstall: make -C hacks/push-display test-guard
+# package-release.sh on a copy of the repo (needs make, python3), then install.sh --repair against a
+# made-up Push. install and uninstall: make -C hacks/push-display test-guard
 test-scripts:
+	bash scripts/test/package_test.sh
 	docker run --rm --init --user 65534 -v "$(CURDIR)":/repo:ro debian:bookworm-slim bash /repo/scripts/test/repair_test.sh
 
 vet:

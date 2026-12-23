@@ -50,7 +50,7 @@ With `--yes` or `--dry-run` the scripts do not ask. They stop, and you run the s
 
 When it deploys `push-manager` (or all hacks), `install.sh` also copies `remote-script/PushHack` to `/data/Music/Ableton/User Library/Remote Scripts/PushHack`. You then pick `PushHack` in a control-surface slot in Live's Preferences (Input and Output: None) and restart Live. If it finds an old `PushHackBrowser` or `PushHackArrangement`, it warns and leaves it alone.
 
-`push-display` is handled by `./scripts/install.sh`. Its `service.initd` copies `push_hook.so`, patches the `LD_PRELOAD` line into Push3's init script, and restarts Push3. For a standalone re-deploy of `push-display`, use `deploy.sh` below.
+`push-display` is handled by `./scripts/install.sh`. It copies `push_hook.so` and the start check (`start-guard`, `guard-watch`, `known-os`). Its `service.initd` puts the line that asks the start check into Push3's init script, and restarts Push3 once. For a standalone re-deploy of `push-display`, use `deploy.sh` below.
 
 ### After a system update: `--repair`
 
@@ -114,6 +114,7 @@ The script does these steps:
 2. It runs `make` in `hacks/push-manager` and `hacks/push-catalog`.
 3. It takes `hacks/push-display/push_hook.so` as committed. That file builds through Docker.
    It adds the folder `remote-script/PushHack/`, unless `releasemeta.json` has `"include_remote_script": false`. Version 0.1.16-alpha left it out because the 0.1.15 updater cannot install a folder it does not know. Version 0.1.17-alpha and later include it, and `releasemeta.json` no longer sets the key.
+   It adds the start check of `push-display`: `known-os`, `guard-watch` and `start-guard`. They have their own entries in the manifest, like every other file.
 4. It writes `dist/push-hack-<version>.tar.gz`.
 5. It writes `dist/manifest.json`.
 
@@ -129,4 +130,6 @@ The script does not sign anything. On macOS it sets `COPYFILE_DISABLE`, so the t
 
 For a test build with another version, set `PUSH_HACK_VERSION=0.1.99-alpha`. The Makefiles also read this variable. Never use it for a real release.
 
-Set `needs_reinstall` to `true` in `releasemeta.json` when a release changes anything under `/etc`. The update on the device then refuses and asks for `install.sh`.
+Set `needs_reinstall` to `true` in `releasemeta.json` when a release changes anything under `/etc`. The update on the device then refuses and asks for `install.sh`. It is `true` now. Keep it `true` while Push Hack installs without the start check line can exist: the updater reads only the newest release.
+
+`make test-scripts` tests this script on a copy of the repo, with stand-in programs.

@@ -39,6 +39,11 @@ Each hack folder holds:
 `install.sh` deploys the binary to `/data/push-hack/hacks/<id>/` and
 registers the service at `/etc/init.d/push-hack-<id>`.
 
+After an AbletonOS update, `/etc` is new and `/data` is kept.
+`install.sh --repair` puts back the start check files, the three core services
+and the line in `push3`, runs `push-catalog -repair` for the catalog hacks, and
+restarts the Push app once. It copies no programs.
+
 ## Core shared library (`core/`)
 
 `core/` is a nested Go module
@@ -189,6 +194,24 @@ before it activates. `make splash` regenerates `src/splash_data.h`.
 For the shared-memory layout and display geometry, see
 [api-reference.md](api-reference.md).
 
+### Safe start
+
+The hook is loaded only when a check says so. The parts:
+
+| Part | Role |
+|---|---|
+| `hacks/push-display/start-guard` | Shell. Runs from `/etc/init.d/push3` before each start of the Push app. Prints the hook's path, or nothing |
+| `hacks/push-display/guard-watch` | Shell. Watches Live and the Push app for 10 minutes. Healthy start or crash loop |
+| `hacks/push-display/known-os` | AbletonOS versions that were tested |
+| `hacks/push-display/service.initd` | Puts the line in `push3`, takes it out, restarts the Push app once |
+| `push-display/guard/` on the Push | Plain text state files |
+| push-manager `src/safestart/` | Reads the state. **Prepare for update** and the way back. Quiet start |
+| push-catalog | Keeps `enabled-hacks`. `-suspend`, `-resume` and `-repair` |
+
+Nothing here restarts Live by itself. Every error leads to a start without the
+hook. State files and open questions: [push3-internals.md](push3-internals.md),
+"Safe start". Design: [the plan](../plans/2026-12-23-own-release-and-safe-start-design.md).
+
 PushHack (the shared MIDI Remote Script, `remote-script/PushHack/`) gives every
 hack one way into Live: JSON lines over `127.0.0.1:7704` and `/tmp/push-hack.sock`.
 It replaces `PushHackBrowser` and `PushHackArrangement`; their old protocols were removed in script 0.4.0. Protocol, namespaces and topics: [pushhack-remote-script.md](pushhack-remote-script.md). Design and decisions:
@@ -229,7 +252,9 @@ PR-reviewed once." See `catalog/ARCHITECTURE.md` for the full model and
 ```
 /data/push-hack/
 ├── hacks/push-manager/   push-manager binary + hack.json
-├── hacks/push-display/   push_hook.so, framebuf shm, midiflt shm
+├── hacks/push-display/   push_hook.so, framebuf shm, midiflt shm, start-guard, guard-watch,
+│                         known-os, guard/ (state of the start check)
+├── enabled-hacks         catalog hacks that are on, one id per line
 ├── plugins/              state, helpers and waiting plugins of the Plugins page (see
 │                         "How plugins are installed")
 ├── plugin-folders.json   optional: folders for the PLUGINS tab and the web Browser

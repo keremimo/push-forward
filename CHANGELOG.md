@@ -9,6 +9,11 @@ between minor versions).
 
 ### Added
 
+- Safe start: before each start of the Push app, a check decides if Push Hack's screen is loaded. It is left out after a crash loop, after three starts in a row that did not stay up for a minute, on an AbletonOS version that was not tested (only 3.23 is known), and when the check itself is broken. The Push then starts as Ableton made it. Push Manager shows why, with a button. Not yet tested on a Push. See the manual, "Start without Push Hack".
+- **Prepare for update**, on Push Manager's System page and on the Push (System tab): turns the hacks off, and the screen off from the next start, before an AbletonOS update. Not yet seen with a real update.
+- `./scripts/install.sh --repair` brings Push Hack and the hacks that were on back after an AbletonOS update. It copies no programs and deletes nothing.
+- Push Catalog remembers which hacks are on. New commands: `push-catalog -repair`, `-suspend` and `-resume`.
+- Releases carry the start check (`start-guard`, `guard-watch`, `known-os`).
 - Push Manager has a **Plugins** page. **Install** downloads a VST3 plugin from its maker's site, checks it, converts its presets and puts both on the Push. Press **Restart Live** once, and the plugin and its presets are in **Add Device > Plugins**. First plugins: Vital 1.5.5 and Surge XT 1.3.4. Live restarts only when you press the button. See `docs/vst3-on-push3.md`.
 - Plugins page: **Add...** (or drop files on the page) takes your own Linux plugins (`.vst3` folder, `.zip`, `.deb`, `.tar.gz`, `.tar.xz`) and presets for Vital (`.vital`, `.vitalbank`), Surge XT (`.fxp`), Diva (`.h2p`) and any installed plugin (`.vstpreset`). Presets need no restart. A preset you have already is not added twice. A Windows or Mac plugin is refused with a reason.
 - Plugins page: **Remove** takes a plugin away at the next **Restart Live**, with the presets that came with it. Files you changed and presets you added stay. **Manage** lets Push Manager take over a plugin you copied by hand; your copy goes to `/data/push-hack/plugins/replaced/`.
@@ -23,6 +28,9 @@ between minor versions).
 
 ### Changed
 
+- Run `./scripts/install.sh` once for this release. The update from Push Manager refuses it, because the line in `/etc/init.d/push3` changes.
+- `install.sh` restarts Live and the Push app once, not three times.
+- Push Catalog runs one changing action at a time. A second one is answered "Something else is running in Push Catalog."
 - `POST /api/vst3` (the VST3 scanning switch) answers 409 while a plugin job or an update of Push Hack runs. A Push Hack update does not start while a plugin job or a restart of Live runs (409). If Live does not start after a restart, Push Manager tries again, 3 times in all. If push-manager itself stopped in the middle of a restart, it starts Live when it is started again.
 - `surge-fxp-to-vstpreset.py`, `vital-to-vstpreset.py` and `diva-h2p-to-vstpreset.py` use the same code as the Plugins page (`hacks/push-manager/src/plugins/helper/formats.py`).
 - `scripts/VST/vst3_params.py` is now `hacks/push-manager/src/pluginracks/plugin_info.py`. `make-vst3-preset.py` uses it.
@@ -32,10 +40,12 @@ between minor versions).
 
 ### Security
 
+- The scripts never trust a changed SSH key of the Push without your yes. Before, they did not check it. `--yes` and `--dry-run` stop instead.
 - Push Manager: a page from another web site, open in a browser on the same network, could change things on the Push: restart Live (`POST /api/vst3`), or upload, delete and rename files. Every route that changes something now answers 403 to such a page. A web page of a hack is on another port and gets 403 too; its own server must make the call. Hacks and `curl` work as before. See "Security model" in `hacks/push-manager/README.md`.
 
 ### Fixed
 
+- `install.sh` could report a stopped service as active.
 - Plugin racks: a newly scanned plugin gets its rack and encoders within seconds. Live writes a new scan to the `-wal` file of its plugin database, and Push Manager watched only the main file.
 - Plugin racks: a plugin whose class ID contains a zero byte (for example Vital) got a rack without parameters. The ID was cut at the zero byte.
 - The VST3 scan switch works with Live 12.4. Live 12.4 has 3 fields in its `Vst3Preferences` block, not 4, so Push Manager said "unexpected Preferences.cfg layout" and could not turn scanning on.

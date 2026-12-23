@@ -4,11 +4,12 @@
 constructor checks `/proc/self/comm == Push3`). It gives push-manager control of the Push 3 display and can
 neutralize MIDI into Live. Not a daemon — it lives inside Push3.
 
-> **⚠️ Uninstall before an Ableton OS update.** Push3 flashes co-processor firmware over the same
+> **⚠️ No hook during an Ableton OS update.** Push3 flashes co-processor firmware over the same
 > `libusb_bulk_transfer` path this hook interposes; an active hook **freezes the device mid-update**. There
-> is no in-process kill-switch (an `LD_PRELOAD` interposition can't be removed from a running process). Run
-> `./scripts/uninstall.sh` before updating, reinstall after. See the root `README.md` and
-> `../../docs/push3-internals.md`.
+> is no in-process kill-switch (an `LD_PRELOAD` interposition can't be removed from a running process).
+> Before an update, run `./scripts/uninstall.sh` (the sure way), or press **Prepare for update** and turn
+> the Push off and on (not yet seen with a real update). After the update, run
+> `./scripts/install.sh --repair`. See [MANUAL.md](../../MANUAL.md#before-an-abletonos-update).
 
 ## What it does
 
@@ -28,8 +29,28 @@ neutralize MIDI into Live. Not a daemon — it lives inside Push3.
 
 ## Injection
 
-`/etc/init.d/push3` gets `export LD_PRELOAD=/data/push-hack/hacks/push-display/push_hook.so` added before
-its `start-stop-daemon` line (managed by install/uninstall). The env propagates Python launcher → Push3.
+`/etc/init.d/push3` gets one line before its `start-stop-daemon` line. The line runs `start-guard`
+and sets `LD_PRELOAD` only when the guard prints the path of `push_hook.so`. The env propagates
+Python launcher → Push3. `service.initd` writes the line, as a new copy of `push3` that is checked
+and then moved in place. The uninstall removes it. The exact text is in
+[`docs/push3-internals.md`](../../docs/push3-internals.md), "Safe start".
+
+## Start check
+
+| File | Job |
+|---|---|
+| `start-guard` | Runs before each start of the Push app. Says if the hook is loaded. Any trouble: no hook. `start-guard planned` notes a restart of our own |
+| `guard-watch` | Started by the guard with the hook. Tells a healthy start from a crash loop. Restarts nothing |
+| `known-os` | AbletonOS versions on which this hook was tested on a real Push |
+| `service.initd` | `start`, `stop`, `apply` (put the line in and restart once), `patch` (line only), `status` |
+
+The hook is left out after **Prepare for update**, after a crash loop or three starts in a row
+that did not stay up for a minute, on an AbletonOS version that is not known or allowed, and when
+the check itself is broken. The state files are listed in `docs/push3-internals.md`.
+
+**Limit:** the line gives the guard 3 seconds with `timeout`. BusyBox `timeout` ends only the
+guard's shell. A child of it that hangs, for example on a stuck disk, can hold the start longer
+than 3 seconds.
 
 ## The Plugins category
 
@@ -96,6 +117,8 @@ Display geometry, protocol, and the XOR shaping are documented in
 
 ## Build
 
+`make test-guard` tests the guard, the watcher, the service and the install scripts in dash and BusyBox (Docker). It never contacts a Push.
+
 `make test` builds and runs `test/filter_test.c`, which checks the MIDI and LED filter logic.
 
 Cross-compiles `push_hook.so` for linux/amd64 via Docker (no host toolchain needed):
@@ -112,14 +135,16 @@ make splash                              # regenerate src/splash_data.h from gen
 hacks/push-display/deploy.sh                        # standalone re-deploy
 ```
 
-`push_hook.so` is copied as `root`; the `service.initd` patches the `LD_PRELOAD` line into
+`push_hook.so` is copied as `root`, with the start check files; the `service.initd` puts its line into
 `/etc/init.d/push3`. **Requires a Push3 restart** to take effect (hook loads when Push3 next starts).
 
 Log: `/data/push-hack/logs/push-hook.log`.
 
 ## Update
 
-A Push Hack update from Push Manager replaces `push_hook.so` on disk when the release has a different file. The running Push3 keeps the old hook until Push3 restarts. The updater never restarts Push3.
+A Push Hack update from Push Manager replaces `push_hook.so` and the start check files (`start-guard`, `guard-watch`, `known-os`) on disk when the release has different files. A release with `needs_reinstall` is not installed this way, and the current releases have it.
+
+The update replaces `push_hook.so` on disk when the release has a different file. The running Push3 keeps the old hook until Push3 restarts. The updater never restarts Push3.
 
 Each release lists the `SHM_VERSION` of its hook in `manifest.json` (`shm_protocol`). If that number differs from the hook that Push3 has loaded now, the update refuses. Restart Push first, then update. Change `SHM_VERSION` in `push_hook.c` when you change the shared-memory layout.
 

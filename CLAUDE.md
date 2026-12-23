@@ -57,6 +57,8 @@ installs without `--build`.
 make test    # go test ./core/...
 make vet     # GOOS=linux GOARCH=amd64 go vet ./core/... — off-device, no ALSA/shm coverage
 make test-manager   # push-manager's off-device packages (semver, update, rscript, plugintree, vst3scan, plugins, pluginracks, safestart) and the plugin install's Python helpers
+make test-scripts   # package-release.sh (needs make, python3) and install.sh --repair (Docker)
+make -C hacks/push-display test-guard   # start guard, watcher, service, install and uninstall (Docker)
 ```
 
 The rest of push-manager builds for Linux only. Check it with
@@ -66,6 +68,7 @@ The rest of push-manager builds for Linux only. Check it with
 ```bash
 ./scripts/install.sh                              # deploy all enabled hacks (pre-built)
 ./scripts/install.sh --hack push-manager --build  # build from source then deploy
+./scripts/install.sh --repair                     # after an AbletonOS update
 ./scripts/uninstall.sh                            # remove all hacks + services
 ./scripts/uninstall.sh --purge                    # also delete /data/push-hack/ data
 hacks/push-display/deploy.sh                      # standalone push-display re-deploy
@@ -86,18 +89,52 @@ the rules that must not be violated.
 
 **Push Display OS-update freeze:** an Ableton OS update flashes co-processor
 firmware over the same USB/libusb path the push-display hook interposes.
-With the hook installed, this hangs the device mid-update (blank screen,
-dead buttons). An in-process kill-switch does not work — an LD_PRELOAD
+With the hook loaded, this hangs the device mid-update (blank screen,
+dead buttons). An in-process kill-switch does not work: an LD_PRELOAD
 interposition cannot be removed from a running process, and by the time any
 update signal appears, Push3 is already the hooked process flashing
-firmware. **Uninstall the hack (`./scripts/uninstall.sh`) before an OS
-update, then reinstall after.** See `hacks/push-display/README.md`.
+firmware. **The hook must be absent from the Push app that starts the
+update.** Two ways: **Prepare for update**, then a power cycle (recommended,
+not yet seen with a real AbletonOS update), or
+`./scripts/uninstall.sh` (the sure way). After the update:
+`./scripts/install.sh --repair`. See `hacks/push-display/README.md`.
+
+## Safe start
+
+Before each start of the Push app, `hacks/push-display/start-guard` decides if
+the hook is loaded. `guard-watch` tells healthy starts from crash loops. State:
+text files in `/data/push-hack/hacks/push-display/guard/` (table in
+[docs/push3-internals.md](docs/push3-internals.md), "Safe start"). Rules that
+must not break:
+
+- Nothing in the startup path may delay or stop Live. The guard is run, never
+  sourced, under `timeout`. The watcher holds no pipe of the guard.
+- Every error in the guard means a start without the hook.
+- The line in `push3` stays one line that ends in `# push_hook`, so old
+  uninstallers still remove it. Only the exact hook path is accepted.
+- `push3` is changed only through `service.initd`, as a whole new file (copy,
+  check, `mv`). Never edit it in place, and never from Go.
+- The watcher finds Live and the Push app by their command line. The `comm` of
+  Live is `MainThread`.
+- Our own restarts of the Push app write the planned note first
+  (`start-guard planned`). Else they count as failed starts.
+- Prepare writes `off=update` last. A power cut in the middle leaves the screen
+  on and a way back.
+- `enabled-hacks` is never remade from "all off": an existing list is never
+  rebuilt, and none is made while no hack has a service.
+- A new AbletonOS version goes into `known-os` only after the checks on a real
+  Push were done on that version (design, "Tests", "On the Push"), with the
+  watcher finding Live and Push3.
+- Scripts that run on the Push work in dash and BusyBox sh: no arrays, no
+  `[[ ]]`, no `local`. Tests: `make -C hacks/push-display test-guard`,
+  `make test-scripts`. Tests never contact a Push.
 
 ## Push Hack self-update
 
 push-manager can install a newer Push Hack release (`hacks/push-manager/src/update/`, flow in the push-manager README, "Push Hack update"). Rules that must not break:
 
-- It writes only `push-manager`, `push-catalog` and `push_hook.so` under `/data/push-hack/hacks/<id>/`, the one folder `Remote Scripts/PushHack` in Live's User Library (the PushHack Remote Script, swapped as a whole, old copy kept in `/data/push-hack/update/remote-script.prev`), and its own files under `/data/push-hack/update/`. Never `/etc`, never a catalog hack, never `hack.json`, never another folder in the User Library (an old `PushHackBrowser` is only reported, never removed, unless the user presses Remove). A change that needs `/etc` sets `needs_reinstall` in `releasemeta.json`.
+- It writes only `push-manager`, `push-catalog`, `push_hook.so` and the start check (`push-display/start-guard`, `guard-watch`, `known-os`) under `/data/push-hack/hacks/<id>/`, the one folder `Remote Scripts/PushHack` in Live's User Library (the PushHack Remote Script, swapped as a whole, old copy kept in `/data/push-hack/update/remote-script.prev`), and its own files under `/data/push-hack/update/`. Never `/etc`, never a catalog hack, never `hack.json`, never another folder in the User Library (an old `PushHackBrowser` is only reported, never removed, unless the user presses Remove). A change that needs `/etc` sets `needs_reinstall` in `releasemeta.json`.
+- `needs_reinstall` is **not remembered from release to release**: the updater reads only the newest release. So it stays `true` while a Push with an older layout (no start-guard line in `push3`) can still be updated.
 - It never restarts Push3 (that ends the Live session). A new `push_hook.so` loads at the next Push3 restart.
 - The helper runs from the old binary (`push-manager.prev`). The new binary is only trusted after it answers with the target `hack_version`.
 - A release must keep `-version` printing the release number, and `/api/status` returning `hack_version`. An update checks both.
@@ -351,7 +388,8 @@ in it is a pre-release. Nothing is signed: trust is HTTPS and this repo, the
 same as for the catalog. Set `releasemeta.json`
 `needs_reinstall` to `true` when a release changes anything under `/etc`
 (init.d scripts, udev rules, the `push3` patch): the on-device update then
-refuses and asks for `install.sh`.
+refuses and asks for `install.sh`. It is `true` now, and stays `true` while
+older layouts are supported (see "Push Hack self-update").
 
 ## Reference Docs
 

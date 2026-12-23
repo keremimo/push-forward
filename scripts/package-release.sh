@@ -2,8 +2,10 @@
 # scripts/package-release.sh -- build the Push Hack release files into dist/.
 #
 # Makes, from VERSION and the Makefiles:
-#   dist/push-hack-<version>.tar.gz   push-manager, push-catalog, push_hook.so, the PushHack
-#                                     Remote Script (remote-script/PushHack/), manifest.json
+#   dist/push-hack-<version>.tar.gz   push-manager, push-catalog, push_hook.so, the start check
+#                                     of push-display (known-os, guard-watch, start-guard), the
+#                                     PushHack Remote Script (remote-script/PushHack/),
+#                                     manifest.json
 #   dist/manifest.json                the manifest plus the tarball's name, size and
 #                                     SHA-256, readable without the tarball
 #
@@ -31,6 +33,11 @@ make -C hacks/push-manager
 make -C hacks/push-catalog
 HOOK=hacks/push-display/push_hook.so
 [[ -f "$HOOK" ]] || { echo "error: $HOOK missing" >&2; exit 1; }
+# Start check of push-display. start-guard last: it needs the other two.
+GUARD=(known-os guard-watch start-guard)
+for f in "${GUARD[@]}"; do
+    [[ -s "hacks/push-display/$f" ]] || { echo "error: hacks/push-display/$f missing" >&2; exit 1; }
+done
 
 NAME="push-hack-${VERSION}"
 rm -rf dist
@@ -38,6 +45,10 @@ mkdir -p "dist/${NAME}/push-manager" "dist/${NAME}/push-catalog" "dist/${NAME}/p
 cp hacks/push-manager/build/push-manager "dist/${NAME}/push-manager/push-manager"
 cp hacks/push-catalog/build/push-catalog "dist/${NAME}/push-catalog/push-catalog"
 cp "$HOOK" "dist/${NAME}/push-display/push_hook.so"
+for f in "${GUARD[@]}"; do cp "hacks/push-display/$f" "dist/${NAME}/push-display/$f"; done
+# Modes as push_guard_files (lib/common.sh) sets them
+chmod 644 "dist/${NAME}/push-display/known-os"
+chmod 755 "dist/${NAME}/push-display/guard-watch" "dist/${NAME}/push-display/start-guard"
 chmod +x "dist/${NAME}/push-manager/push-manager" "dist/${NAME}/push-catalog/push-catalog"
 
 # The PushHack Remote Script, without Python caches and Mac metadata. The
@@ -61,6 +72,7 @@ SHM_PROTOCOL="$(sed -n 's/^#define SHM_VERSION \([0-9]*\)u.*/\1/p' hacks/push-di
 
 # One line per file: "<sha256>  <path>". Python turns them into JSON.
 (cd "dist/${NAME}" && sha256 push-manager/push-manager push-catalog/push-catalog push-display/push_hook.so \
+    "${GUARD[@]/#/push-display/}" \
     $([[ -d remote-script ]] && find remote-script -type f | LC_ALL=C sort)) > dist/files.txt
 python3 - "$VERSION" "$SHM_PROTOCOL" "dist/${NAME}" "$SCRIPT_VERSION" <<'PY'
 import json, os, sys, datetime
