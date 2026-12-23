@@ -634,13 +634,18 @@ fn an_old_file_is_unmapped() {
     assert_eq!(mapped(), 0);
 }
 
-// The new files come in the middle of a `set`, at each of its stores. "On" in a new file without the
+// The new files come in the middle of a `set`: at each of its stores, and between them, when no
+// mapping is locked. "On" in a new file without the
 // lists: Live gets no button at all.
 #[test]
 fn never_on_without_the_lists() {
     use std::sync::{Arc, mpsc::channel};
     let one = Pass { ccs: 1, pads: true };
-    for at in 0..18 {
+    for (moment, at) in (0..18)
+        .map(|n| (Now::Store, n))
+        .chain((0..4).map(|n| (Now::Free, n)))
+    {
+        let free = moment == Now::Free;
         let dir = Folder::new();
         let names = ["midiflt", "midipass"].map(|n| dir.0.join(n));
         let f = Arc::new(Filter::at(&dir.0));
@@ -648,10 +653,11 @@ fn never_on_without_the_lists() {
         let (mut n, f2, files) = (0, f.clone(), names.clone());
         let (tx, rx) = channel();
         fake::meanwhile(move |now| {
-            if now == Now::Store {
-                n += 1;
+            if now != moment {
+                return;
             }
-            if now != Now::Store || n != at + 1 {
+            n += 1;
+            if n != at + 1 {
                 return;
             }
             put(&files[0], &midiflt());
@@ -668,9 +674,9 @@ fn never_on_without_the_lists() {
         });
         f.set(true, one);
         fake::meanwhile(|_| {});
-        assert_eq!(rx.recv(), Ok(true), "store {at}: no new file");
+        assert_eq!(rx.recv(), Ok(true), "{at}, free {free}: no new file");
         let [low, high] = names.map(|n| fs::read(n).unwrap());
-        assert_eq!((low, high[4]), (midiflt(), 0), "store {at}");
+        assert_eq!((low, high[4]), (midiflt(), 0), "{at}, free {free}");
         f.set(true, one);
         assert!(f.on() && f.pass() == one);
     }
@@ -696,6 +702,40 @@ fn a_deleted_midipass_is_not_kept() {
     let now = fs::read(&pass).expect("not tried again");
     assert_eq!(now[4..10], [1, 255, 255, 255, 255, 255], "our last list");
     assert!(f.on() && f.pass() == ALL);
+}
+
+// The first try for midipass failed, the user has the buttons already.
+#[test]
+fn a_late_midipass_gets_the_list() {
+    let dir = Folder::new();
+    let pass = dir.0.join("midipass");
+    std::os::unix::fs::symlink("/nowhere/at/all", &pass).unwrap();
+    clock::stop();
+    let f = Filter::at(&dir.0);
+    assert!(f.ensure() && !f.pass_connected());
+    f.set(true, ALL);
+    fs::remove_file(&pass).unwrap();
+    later();
+    assert!(f.ensure() && f.pass_connected());
+    assert!(f.on() && f.pass() == ALL);
+}
+
+// Another program can make the new file while the old Push3 still runs: it reads the old one.
+#[test]
+fn the_old_midiflt_is_switched_off() {
+    let dir = Folder::new();
+    let (flt, old) = (dir.0.join("midiflt"), dir.0.join("old"));
+    let f = Filter::at(&dir.0);
+    assert!(f.ensure());
+    f.set(true, ALL);
+    fs::hard_link(&flt, &old).unwrap();
+    put(&flt, &midiflt());
+    assert!(f.recheck());
+    assert_eq!(fs::read(&old).unwrap()[4], 0);
+    // cut behind "on": the same file, but the lists are gone
+    f.set(true, ALL);
+    cut(&flt, 5);
+    assert!(f.recheck() && !f.on());
 }
 
 // The folder belongs to user ableton, we are root.
@@ -765,6 +805,11 @@ fn push3_starts_again_on_the_same_files() {
     hook();
     draw(5); // more than before: the number alone does not show it any more
     assert!(s.restarted() && !s.restarted());
+    // a restart and then a new file: one answer
+    hook();
+    draw(1);
+    put(&path, &framebuf(0, 0));
+    assert!(s.recheck() && !s.restarted());
     // an earlier run of us drew, then a start before our first frame
     put(&path, &framebuf(0, 7));
     assert!(s.recheck() && !s.restarted(), "a new file is no restart");

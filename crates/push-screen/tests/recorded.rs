@@ -79,6 +79,8 @@ struct Case {
     same_pass: bool,
     /// Switched off: we do that before the lists, Go's intercept after them. Order does not count.
     off: bool,
+    /// We switch an old midiflt off before we give it up, Go does not.
+    old_off: bool,
 }
 
 const NAMES: [&str; 4] = ["framebuf", "mirror", "midiflt", "midipass"];
@@ -106,6 +108,7 @@ impl Case {
             steps: 0,
             same_pass: false,
             off: false,
+            old_off: false,
         }
     }
 
@@ -142,6 +145,9 @@ impl Case {
         }
         if self.name.starts_with("fallocate") {
             got.retain(|l| l[0] != "fallocate"); // answers are made up: only counted
+        }
+        if std::mem::take(&mut self.old_off) {
+            assert_eq!(got.pop(), Some(json!(["store", "midiflt", 4, 1])));
         }
         if std::mem::take(&mut self.off) {
             for l in [&mut self.want, &mut got] {
@@ -246,7 +252,9 @@ impl Case {
             "recheckSharedFiles" => {
                 self.results.clear();
                 self.screen.ensure();
+                let was_on = self.filter.on();
                 let live = self.screen.recheck() | self.filter.recheck();
+                self.old_off = was_on && !self.filter.on();
                 self.mirror.recheck();
                 self.results.push(u32::from(live).into());
                 json!(self.screen.connected())

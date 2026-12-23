@@ -269,6 +269,8 @@ pub mod fake {
         Copy,
         Copied,
         Store,
+        /// The lock of a mapping is free again.
+        Free,
     }
 
     /// What others do in these moments.

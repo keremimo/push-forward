@@ -41,7 +41,10 @@ impl Link {
 
     /// None: not connected, or the file is too short now.
     pub fn with<R>(&self, f: impl FnOnce(&Map) -> R) -> Option<R> {
-        lock(&self.map).as_ref().filter(|m| m.whole()).map(f)
+        let r = lock(&self.map).as_ref().filter(|m| m.whole()).map(f);
+        #[cfg(test)]
+        crate::map::fake::now(crate::map::fake::Now::Free);
+        r
     }
 
     pub fn connected(&self) -> bool {

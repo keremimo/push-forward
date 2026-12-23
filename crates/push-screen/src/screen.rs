@@ -67,8 +67,9 @@ impl Screen {
     }
 
     /// true: a new file, taken as it is. The new Push app never heard of us: give all back to Live.
+    /// This also answers [`Screen::restarted`]: a restart before the new file is not said again.
     pub fn recheck(&self) -> bool {
-        self.link.recheck(|path, look| {
+        let new = self.link.recheck(|path, look| {
             let m = if look == Look::Other {
                 open(path)
             } else {
@@ -77,7 +78,11 @@ impl Screen {
             let seq = m.load(SEQ);
             self.look_at(&m, seq, seq);
             Some(m)
-        })
+        });
+        if new {
+            self.restarted.store(false, Relaxed);
+        }
+        new
     }
 
     /// true, once: Push3 has started again on the same files (a crash, a restart). `recheck` does not
@@ -85,7 +90,8 @@ impl Screen {
     /// buttons. The caller does what it does after a true `recheck`. Ask on the same timer.
     ///
     /// Only the hook sets the number of the last frame back to 0, so this needs one frame of us before
-    /// the restart. Write one before you take the buttons.
+    /// the restart. Write one before you take the buttons. And only one program may draw, through one
+    /// `Screen`: frames of another one can hide a restart.
     pub fn restarted(&self) -> bool {
         self.link.with(|m| {
             let seq = m.load(SEQ);

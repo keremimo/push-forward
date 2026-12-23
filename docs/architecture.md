@@ -122,13 +122,18 @@ How `push-screen` works:
   is looked at before each use, because a touch behind the end of a mapped file
   ends the program (SIGBUS).
 - `Filter::set` writes "on" and the pass lists in one step. `recheck` cannot change the
-  files in between. A new `midiflt` starts off. If only `midipass` is new, it gets the
-  last list. If `midipass` cannot be made, each `recheck` tries again.
+  files in between. A new `midiflt` starts off, and the old one is switched
+  off before it is given up. If only `midipass` is new, it gets the last list. If
+  `midipass` cannot be made, each `recheck` tries again.
 - If Push3 starts again on the same files (for example after a crash), `recheck` is
   false. The hook gives the screen to Live, but the filter stays on, so Live gets no
   buttons. `Screen::restarted` says true once. The caller must then give the screen and
   the buttons back to Live, as after `recheck`. Ask on the same timer, and write a frame
-  before you take the buttons: without a frame a restart cannot be seen.
+  before you take the buttons: without a frame a restart cannot be seen. A true
+  `Screen::recheck` clears this answer, so `recheck() || restarted()` on a `Screen`
+  says one event only once.
+- Only one program may draw, through one `Screen`: frames from a second one can hide a
+  restart of Push3.
 - `midiflt` and `midipass` are never opened through a link. The folder belongs to user
   `ableton`, and Push Manager runs as root.
 - `unsafe` is only in `src/map.rs` (the mapping) and `src/usbfs.rs` (the USB calls),

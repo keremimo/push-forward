@@ -104,6 +104,10 @@ impl Filter {
         // all files are open: from here on nothing waits for the disk
         let mut last = lock(&self.last);
         if new {
+            // an old Push3 that still runs reads the old file, and nobody can reach that one later
+            if self.on() {
+                self.enable(false);
+            }
             self.filt.take(new_filt);
             *last = None;
         }
@@ -148,17 +152,20 @@ impl Filter {
         if self.filt.connected() {
             *last = Some(pass);
         }
-        let enabled = |on: bool| self.filt.with(|m| m.store_byte(ENABLED, on.into()));
-        // the hook never sees "on" with the wrong lists
+        // "on" only beside its lists. The hook can meet a mix for one event, if it has just read "on"
         if !on {
-            enabled(false);
+            self.enable(false);
         }
         self.filt
             .with(|m| put(m, LOW, &pass.ccs.to_le_bytes()[..LOW_BYTES]));
         self.set_pass(Some(pass));
         if on {
-            enabled(true);
+            self.enable(true);
         }
+    }
+
+    fn enable(&self, on: bool) {
+        self.filt.with(|m| m.store_byte(ENABLED, on.into()));
     }
 
     /// The part in midipass. The caller holds `last`.
