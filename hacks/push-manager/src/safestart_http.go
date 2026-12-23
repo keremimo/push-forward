@@ -186,6 +186,7 @@ func endQuiet(hooked func() bool, start func()) {
 		if hooked() {
 			log.Printf("safestart: Push3 has the hook all the same: normal start")
 			quietStart.Store(false)
+			parts.Quiet(false)
 			start()
 			return
 		}

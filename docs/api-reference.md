@@ -10,7 +10,7 @@ own README has full request/response detail for every route below.
 
 `/api/list`, `/api/download` (and `/api/roots`) accept `?advanced=1`: any path under `/data`, read-only; `/api/upload`, `/api/delete`, `/api/rename`,
 `/api/copy`, `/api/unmount`, `/api/stats`, `/api/vst3` (GET: VST3 scan state; POST `{enabled}`: change it and restart the Push stack; 409 while a restart, a plugin job or an update of Push Hack runs), `/api/safestart` (GET) and `/api/safestart/{prepare,on}` (POST, see "Safe start" below), `/api/update/{status,check,dismiss,settings,apply,ack}` (`disabled` in the status says why this build never updates, or is empty; then `check` and `apply` answer 409)
-(see push-manager's README, "Push Hack update"; `/api/status` also returns `hack_version`), `/api/assets/<path>`,
+(see push-manager's README, "Push Hack update"; `/api/status` also returns `hack_version`, and `parts`: who answers Files and the screen picture, `rust`, `go`, `starting` or `failed`), `/api/assets/<path>`,
 `/api/display/{status,mode,image,screenshot,direct}` (`screenshot` is a GET
 `/api/display/{status,mode,image,frame,screenshot}` (`frame` takes one raw
 BGR565 frame, see push-manager's README) (`screenshot` is a GET

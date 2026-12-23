@@ -54,7 +54,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `GET` | `/api/display/mirror` | A web page that shows the screen live, in every mode, with the native Ableton UI too. It draws into a `<canvas>` from `/api/display/mirror/frame`. The source is the hook's `mirror` file (see [push-display](../push-display/README.md)). Returns 503 if the hook has no mirror file: it needs the newer `push_hook.so`, loaded by a Push3 restart. |
 | `GET` | `/api/display/mirror/frame` | The newest screen frame as one PNG, 1920×320: the 960×160 screen with every pixel repeated 2×2 on the Push (`mirrorScale`), so the page can show it at 960 CSS pixels wide and stay sharp on a Retina display.  number in `X-Mirror-Seq`. `?since=<seq>` returns `204` with no body when nothing changed. At most 15 new pictures a second, encoded only when the pixels changed and only when asked. Lossless, so text and colors stay exact. (An MJPEG stream was tried first and lagged in Chrome.) |
 | `GET` | `/api/assets/<path>` | Proxy Push's own PNG assets from `/opt/push3/products/push3/assets/Images/`. Cached 24h. |
-| `GET` | `/api/status` | Health check + config summary. `hack_version` is the Push Hack release this binary was built from (`version` is the `hack.json` field). |
+| `GET` | `/api/status` | Health check + config summary. `hack_version` is the Push Hack release this binary was built from (`version` is the `hack.json` field). `parts` says who answers the routes of Files and of the screen picture, see "The part in Rust". |
 | `GET` | `/api/midi/events?n=<N>` | Return last N MIDI events from ring buffer (default 50). JSON: `{connected, total, write_idx, events[]}` |
 | `GET` | `/api/midi/stream` | SSE stream of live MIDI events. Sends `event: connected` on open, then `data: {json}` per event. |
 | `POST` | `/api/midi/filter` | Set MIDI intercept (409 while Push Hack Home or an app owns the surface, unless from the owning app). JSON body: `{"enabled": true\|false, "pass_cc": [85, 86]}`. `pass_cc` (CC 0-87) lists buttons that still reach Live while intercept is on; it is replaced on every enable and cleared on disable. Enabling through this API also means a hack paints the LEDs, so push-manager repaints Live's LEDs when the filter goes off. Writes to `midiflt` shm file read by push_hook.so. When enabled, the `snd_seq_event_input` hook inside Push3's process neutralizes Note On/Off, CC, Poly Pressure, Program Change, Channel Pressure, and Pitch Bend events (types 6–13) before RtMidi reads them — Live sees no input. SysEx and Active Sensing always pass through. When intercept goes off after the LEDs were cleared (Shadow UI, chord), push-manager repaints Push's button and pad LEDs by sending Shift and a pad-mode change to Push3's own MIDI input (see `docs/push3-internals.md`, "LED state after intercept OFF"). |
@@ -364,6 +364,32 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
 `${USER_DATA}` is resolved at deploy time by `install.sh` to the detected user data directory (typically `/data`).
 
 **`/run/media` is a special root.** Instead of exposing `/run/media` itself as a browsable directory, `handleRoots` enumerates its subdirectories and emits each mounted USB drive as its own root card. A device ID check (`syscall.Stat_t.Dev`) filters out leftover empty directories from previously-unmounted drives — only subdirectories on a different filesystem than `/run/media` (i.e. genuinely mounted drives) are included. Swap partition mounts (names starting with `swap`) are also excluded.
+
+---
+
+## The part in Rust
+
+Push Manager is moving from Go to Rust, one slice at a time. The Rust program is inside `push-manager`. Go starts it from memory, stays in front, and passes the routes of a slice to it. If the Rust part is not there, Go's own code answers.
+
+| Slice | Routes |
+|---|---|
+| `files` | `/api/roots`, `list`, `download`, `upload`, `delete`, `rename`, `copy`, `unmount`, `stats`, `input/usbhid`, `input/usbhid/status` |
+| `picture` | `/api/display/screenshot`, `mirror`, `mirror/frame` |
+
+**No slice is finished yet.** The Rust part says so at the start. Then Go stops it, writes one line to the log, and answers all routes.
+
+`GET /api/status` shows it, for example `"parts": {"files": "rust", "picture": "go"}`:
+
+| Value | Meaning |
+|---|---|
+| `rust` | The Rust part answers |
+| `go` | Go answers: the file `go-parts` says so, or no slice is finished |
+| `starting` | The Rust part starts. Go answers until it is ready |
+| `failed` | The Rust part cannot start, or it ended five times in 10 minutes. Go answers until Push Manager starts again. The log has the reason, in lines with `parts:` |
+
+If the Rust part ends, Push Manager starts it again after 1 second. A request that was running gets 502 `Push Manager restarted this part. Try again.` Push Manager never sends a request twice.
+
+**To use the Go code again**, put a text file `go-parts` beside `hack.json` and restart Push Manager. Write one name on each line: `files`, `picture`, or `all`. `#` starts a comment. Installs and updates do not touch this file.
 
 ---
 

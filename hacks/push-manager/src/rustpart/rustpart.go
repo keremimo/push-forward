@@ -1,0 +1,304 @@
+// Package rustpart starts the Rust part of Push Manager from memory and passes
+// routes to it. Go stays in front and always answers: when the part is not
+// there, Go's own code does.
+//
+// Messages between the two: plans/2026-12-23-rust-push-manager-files.md,
+// "Interfaces". The other side: daemon/src/{link,web}.rs.
+package rustpart
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// known: the slices that the part must have, all of them.
+var known = []string{"files", "picture"}
+
+// limits. var: tests
+var limits = times{
+	ready: 5 * time.Second,
+	pause: time.Second,
+	ends:  5, within: 10 * time.Minute,
+	silent: 10 * time.Second, ping: 5 * time.Second,
+	stall:   time.Minute,
+	comes:   time.Second,
+	fetched: 5 * time.Second,
+	wait:    3 * time.Second,
+}
+
+type times struct {
+	ready        time.Duration // from the start to "ready"
+	pause        time.Duration // before the next start
+	ends         int           // so many ends
+	within       time.Duration // in this time: no new start
+	silent, ping time.Duration // no answer for so long: ask /ping, which has so long
+	stall        time.Duration // client: without one byte
+	comes        time.Duration // a file for its answer
+	fetched      time.Duration // a file that no answer names is closed
+	wait         time.Duration // a slice without Go code: for the next start
+}
+
+// Hello: settings for the part. Paths are absolute.
+type Hello struct {
+	Version     string   `json:"version"`
+	Name        string   `json:"name"`
+	ConfigDir   string   `json:"config_dir"`
+	Roots       []string `json:"roots"`
+	ShowHidden  bool     `json:"show_hidden"`
+	ReadOnly    bool     `json:"read_only"`
+	MaxUploadMB int      `json:"max_upload_mb"`
+	Quiet       bool     `json:"quiet"`
+	Files       string   `json:"files"`
+	Media       string   `json:"media"`
+}
+
+// check: the part would end on these.
+func (h Hello) check() error {
+	for _, p := range append([]string{h.ConfigDir, h.Files, h.Media}, h.Roots...) {
+		if !filepath.IsAbs(p) || !utf8.ValidString(p) { // JSON would change it
+			return fmt.Errorf("%q is no absolute path in UTF-8", p)
+		}
+	}
+	return nil
+}
+
+type Config struct {
+	GoParts string // path of the file go-parts
+	Hello   Hello
+	Battery func() (percent int, status string, ok bool) // for /api/stats
+	Logf    func(string, ...any)
+}
+
+// Part. nil works: Go answers all.
+type Part struct {
+	c      Config
+	lim    times
+	memfd  memfd
+	chosen map[string]bool // go-parts
+
+	mu      sync.Mutex
+	state   string
+	quiet   bool
+	talks   *run          // had hello
+	ready   *run          // answers
+	changed chan struct{} // closed at each change of state
+}
+
+// States for /api/status.
+const (
+	inGo     = "go"
+	inRust   = "rust"
+	starting = "starting"
+	failed   = "failed" // no new start until Push Manager starts again
+)
+
+// Start returns at once, the part comes later.
+func Start(c Config) *Part {
+	p := &Part{c: c, lim: limits, memfd: memfdCreate, state: starting, quiet: c.Hello.Quiet, changed: make(chan struct{})}
+	p.chosen = goParts(c.GoParts, c.Logf)
+	if len(p.chosen) == len(known) {
+		c.Logf("parts: go-parts names all: Go answers")
+		return p
+	}
+	if err := c.Hello.check(); err != nil {
+		p.giveUp(failed, err.Error())
+		return p
+	}
+	go p.keep()
+	return p
+}
+
+// State: who answers each slice.
+func (p *Part) State() map[string]string {
+	all := map[string]string{}
+	for _, s := range known {
+		all[s] = inGo
+		if p != nil && !p.chosen[s] {
+			p.mu.Lock()
+			all[s] = p.state
+			p.mu.Unlock()
+		}
+	}
+	return all
+}
+
+// Quiet: see quietStart in safestart_http.go.
+func (p *Part) Quiet(on bool) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.quiet = on // next hello
+	r := p.talks
+	p.mu.Unlock()
+	if r != nil {
+		if err := r.send(map[string]bool{"quiet": on}, nil); err != nil {
+			r.lost(err)
+		}
+	}
+}
+
+// Route: the part answers, or own while it is not there. own nil: no Go code.
+func (p *Part) Route(slice string, own http.HandlerFunc) http.HandlerFunc {
+	if own != nil && (p == nil || p.chosen[slice]) {
+		return own
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		run := p.running(r.Context(), own == nil)
+		switch {
+		case run != nil && (own == nil || r.Method != http.MethodConnect): // ReverseProxy cannot
+			run.serve(w, r, own)
+		case own != nil:
+			own(w, r)
+		default:
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "Push Manager is starting this part again. Try again in a moment.", http.StatusServiceUnavailable)
+		}
+	}
+}
+
+// running: the part that answers now. wait: a moment for the next start.
+func (p *Part) running(ctx context.Context, wait bool) *run {
+	if p == nil {
+		return nil
+	}
+	var late <-chan time.Time
+	for {
+		p.mu.Lock()
+		r, changed, over := p.ready, p.changed, p.state != starting
+		p.mu.Unlock()
+		if r != nil || over || !wait {
+			return r
+		}
+		if late == nil {
+			t := time.NewTimer(p.lim.wait)
+			defer t.Stop()
+			late = t.C
+		}
+		select {
+		case <-changed:
+		case <-late:
+			return nil
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
+// change sets what requests see. Lock held.
+func (p *Part) change(state string, ready *run) {
+	p.state, p.ready = state, ready
+	close(p.changed)
+	p.changed = make(chan struct{})
+}
+
+func (p *Part) giveUp(state, why string) {
+	p.c.Logf("parts: %s. Go answers until Push Manager starts again", why)
+	p.mu.Lock()
+	p.change(state, nil)
+	p.mu.Unlock()
+}
+
+// final: another start would end the same way.
+type final struct {
+	state string
+	error
+}
+
+// keep starts the part again and again, until it is hopeless.
+func (p *Part) keep() {
+	var ends []time.Time
+	for {
+		err := p.once()
+		var last final
+		if errors.As(err, &last) {
+			p.giveUp(last.state, err.Error())
+			return
+		}
+		now := time.Now()
+		ends = slices.DeleteFunc(append(ends, now), func(t time.Time) bool { return now.Sub(t) > p.lim.within })
+		if len(ends) >= p.lim.ends {
+			p.giveUp(failed, fmt.Sprintf("%v, end %d in %v", err, len(ends), p.lim.within))
+			return
+		}
+		p.c.Logf("parts: %v. Next start in %v", err, p.lim.pause)
+		time.Sleep(p.lim.pause)
+	}
+}
+
+// once: from the start to the end, and why it ended.
+func (p *Part) once() error {
+	cmd, link, err := launch(p.memfd)
+	if err != nil {
+		if !passes(err) {
+			err = final{failed, err}
+		}
+		return err
+	}
+	r := newRun(p, cmd, link)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		_ = cmd.Wait() // no zombie
+		r.stop("ended")
+	}()
+	defer func() {
+		p.mu.Lock()
+		p.talks = nil
+		p.mu.Unlock()
+	}()
+
+	p.mu.Lock() // so that Quiet comes before hello or after it. Does not wait: the link is empty
+	hello := p.c.Hello
+	hello.Quiet = p.quiet
+	if err = r.send(map[string]Hello{"hello": hello}, nil); err == nil {
+		p.talks = r
+	}
+	p.mu.Unlock()
+	if err != nil {
+		r.lost(err)
+	}
+	go r.listen()
+
+	late := time.NewTimer(p.lim.ready)
+	defer late.Stop()
+	select {
+	case names := <-r.names:
+		if err := match(names); err != nil {
+			r.stop("not used")
+			<-ended
+			return err
+		}
+		p.mu.Lock()
+		if !r.over() { // else stop came first
+			p.change(inRust, r)
+		}
+		p.mu.Unlock()
+	case <-late.C:
+		r.stop(fmt.Sprintf("not ready after %v", p.lim.ready))
+	case <-ended:
+	}
+	<-ended
+	return fmt.Errorf("%s (%v)", r.why, cmd.ProcessState)
+}
+
+// match: all slices or nothing. Both halves are in one file, so another start
+// says the same.
+func match(names []string) error {
+	names = slices.Sorted(slices.Values(names))
+	switch {
+	case slices.Equal(names, known):
+		return nil
+	case len(names) == 0: // as built, not a fault
+		return final{inGo, errors.New("no slice is finished in Rust")}
+	}
+	return final{failed, fmt.Errorf("it has the slices %.100q, not %s", names, strings.Join(known, ", "))}
+}

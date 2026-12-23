@@ -182,9 +182,23 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 
 ### The part in Rust
 
-`hacks/push-manager/daemon/` is the start of Push Manager in Rust. It is not used yet: no Go
-file embeds it. Go will start it from memory and pass single HTTP connections to it. The messages
-between the two are in [the plan](../plans/2026-12-23-rust-push-manager-files.md), "Interfaces".
+`hacks/push-manager/daemon/` is the start of Push Manager in Rust. No slice is finished, so Go
+starts it, sees that, stops it and answers all routes itself. The messages between the two are in
+[the plan](../plans/2026-12-23-rust-push-manager-files.md), "Interfaces".
+
+The Go side is `src/rustpart/`. The routes of each slice are in one table, `partRoutes` in `main.go`.
+
+| File in `src/rustpart/` | Role |
+|---|---|
+| `rustpart.go` | Start, new start after an end, the state for `/api/status`, `Route` |
+| `link.go` | One run of the part: the control link, connections, opened files, `/ping` when an answer takes long |
+| `proxy.go` | One request: private headers, time limits, sending an opened file. Never sends a request twice |
+| `start_linux.go` | The program in memory (`go:embed`, `memfd`), socket pairs, descriptors |
+| `goparts.go` | The file `go-parts` |
+| `testpart/` | Plays the Rust part in the tests |
+
+Its tests need Linux: build them with `GOOS=linux CGO_ENABLED=0 go test -c ./rustpart` and run the
+file in a container, as root. `TestRealProgram` needs amd64.
 
 | File in `daemon/src/` | Role |
 |---|---|

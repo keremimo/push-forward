@@ -20,6 +20,7 @@ import (
 	"github.com/federico-pepe/ableton-push-hack/core/httpx"
 
 	"push-manager/brand"
+	"push-manager/rustpart"
 	"push-manager/update"
 )
 
@@ -509,6 +510,7 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 		"port":          config.Port,
 		"read_only":     config.Settings.ReadOnly,
 		"allowed_roots": config.AllowedRoots,
+		"parts":         parts.State(),
 	})
 }
 
@@ -534,17 +536,72 @@ func httpError(w http.ResponseWriter, err error) {
 // sets it from the VERSION file; "dev" means a plain `go build`.
 var buildVersion = "dev"
 
+// parts: the Rust part. nil (tests): Go answers all.
+var parts *rustpart.Part
+
+// partRoutes go to the Rust part, by slice. Go's own code answers while it is
+// not there. /api/assets/ stays: too many small files.
+var partRoutes = []struct {
+	slice, path string
+	own         http.HandlerFunc
+}{
+	{"files", "/api/roots", handleRoots},
+	{"files", "/api/list", handleList},
+	{"files", "/api/download", handleDownload}, // files, and folders as zip
+	{"files", "/api/upload", handleUpload},
+	{"files", "/api/delete", handleDelete},
+	{"files", "/api/rename", handleRename},
+	{"files", "/api/copy", handleCopy},
+	{"files", "/api/unmount", handleUnmount},
+	{"files", "/api/stats", handleStats},
+	{"files", "/api/input/usbhid", handleUsbHid},
+	{"files", "/api/input/usbhid/status", handleUsbHidStatus},
+	{"picture", "/api/display/screenshot", handleDisplayScreenshot},
+	{"picture", "/api/display/mirror", handleDisplayMirror},
+	{"picture", "/api/display/mirror/frame", handleDisplayMirrorFrame},
+}
+
+// startParts: before startDevices, which can end the quiet start.
+func startParts(configPath string) {
+	dir, err := filepath.Abs(filepath.Dir(configPath))
+	if err != nil {
+		log.Printf("parts: %v", err)
+		return
+	}
+	parts = rustpart.Start(rustpart.Config{
+		GoParts: filepath.Join(dir, "go-parts"),
+		Hello: rustpart.Hello{
+			Version:     buildVersion,
+			Name:        config.Name,
+			ConfigDir:   dir,
+			Roots:       config.AllowedRoots,
+			ShowHidden:  config.Settings.ShowHidden,
+			ReadOnly:    config.Settings.ReadOnly,
+			MaxUploadMB: max(config.Settings.MaxUploadSizeMB, 0),
+			Quiet:       quietStart.Load(),
+			Files:       advancedRoot,
+			Media:       mediaRoot,
+		},
+		Battery: func() (int, string, bool) {
+			b, err := batteryInfo()
+			if err != nil {
+				return 0, "", false
+			}
+			return b.Percent, b.Status, true
+		},
+		Logf: log.Printf,
+	})
+}
+
 // registerRoutes: all but /api/update/*. mux is an interface for the test
 // that asks every route.
 func registerRoutes(mux interface {
 	HandleFunc(string, func(http.ResponseWriter, *http.Request))
 }) {
+	for _, r := range partRoutes {
+		mux.HandleFunc(r.path, parts.Route(r.slice, r.own))
+	}
 	mux.HandleFunc("/", handleUI)
-	mux.HandleFunc("/api/roots", handleRoots)
-	mux.HandleFunc("/api/list", handleList)
-	mux.HandleFunc("/api/download", handleDownload) // handles both files and dirs (zip)
-	mux.HandleFunc("/api/upload", handleUpload)
-	mux.HandleFunc("/api/delete", handleDelete)
 	mux.HandleFunc("/api/status", handleStatus)
 	mux.HandleFunc("/api/hacks/installed", handleHacksInstalled)
 	mux.HandleFunc("/api/ui/tabs", handleUITabs)
@@ -555,10 +612,6 @@ func registerRoutes(mux interface {
 	mux.HandleFunc("/api/surface/leave", handleSurfaceLeave)
 	mux.HandleFunc("/api/surface/open", handleSurfaceOpen)
 	mux.HandleFunc("/api/surface/star", handleSurfaceStar)
-	mux.HandleFunc("/api/rename", handleRename)
-	mux.HandleFunc("/api/copy", handleCopy)
-	mux.HandleFunc("/api/unmount", handleUnmount)
-	mux.HandleFunc("/api/stats", handleStats)
 	mux.HandleFunc("/api/vst3", handleVst3)
 	mux.HandleFunc("/api/safestart", handleSafeStart)
 	mux.HandleFunc("/api/safestart/prepare", handleSafeStartPrepare)
@@ -569,9 +622,6 @@ func registerRoutes(mux interface {
 	mux.HandleFunc("/api/display/image", handleDisplayImage)
 	mux.HandleFunc("/api/display/direct", handleDisplayDirect)
 	mux.HandleFunc("/api/display/frame", handleDisplayFrame)
-	mux.HandleFunc("/api/display/screenshot", handleDisplayScreenshot)
-	mux.HandleFunc("/api/display/mirror", handleDisplayMirror)
-	mux.HandleFunc("/api/display/mirror/frame", handleDisplayMirrorFrame)
 	mux.HandleFunc("/api/midi/events", handleMidiEvents)
 	mux.HandleFunc("/api/midi/stream", handleMidiStream)
 	mux.HandleFunc("/api/midi/filter", handleMidiFilter)
@@ -613,8 +663,6 @@ func registerRoutes(mux interface {
 	mux.HandleFunc("/api/live/playing", handleLivePlaying)
 	mux.HandleFunc("/api/live/play", handleLivePlay)
 	mux.HandleFunc("/api/live/stop", handleLiveStop)
-	mux.HandleFunc("/api/input/usbhid", handleUsbHid)
-	mux.HandleFunc("/api/input/usbhid/status", handleUsbHidStatus)
 }
 
 func main() {
@@ -663,6 +711,7 @@ func main() {
 	// Screen and MIDI: not when a system update comes next (safestart_http.go)
 	watchShm()
 	chooseStart()
+	startParts(*configPath) // in the background
 	startScreen()
 
 	// Mark Live's own Log.txt once Live is up so support can confirm push-hack is
