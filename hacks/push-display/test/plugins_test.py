@@ -94,6 +94,30 @@ p = B()
 assert until(lambda: p._faceless is False, 0.2)
 ''')
 
+SLOW = '''
+hold, count = 0, 0
+class B:
+    def __init__(self):
+        self._faceless = True
+        if hold:                 # caller holds the class once more until we return
+            n = len(searches)
+            assert until(lambda: len(searches) > n, 3)
+            time.sleep(hold)
+            sys.setswitchinterval(1)     # no look before the next object is there
+load(); show(); time.sleep(1.2)
+'''
+case("second object right after a constructor that was searched", SLOW + '''
+hold = 0.01; a = B(); hold = 0; b = B()
+sys.setswitchinterval(0.005)
+assert until(lambda: a._faceless is False and b._faceless is False, 1.3)
+''')
+
+case("same, constructor lasts for two searches", SLOW + '''
+hold = 1.5; a = B(); hold = 0; b = B()
+sys.setswitchinterval(0.005)
+assert until(lambda: a._faceless is False and b._faceless is False, 7)
+''')
+
 case("other values stay", '''
 load(); show(); time.sleep(0.2)
 a, b, c = B(None), B(1), B(False)
@@ -104,29 +128,31 @@ d = B(True)
 assert until(lambda: d._faceless is False, 0.2)
 ''', WAIT_VALUE="0.3")
 
-case("no value: line, end", '''
+case("no value: line, only this object is left alone", '''
 load(); show(); time.sleep(0.2)
-o = B()
-assert until(lambda: not ours(), 3)
-assert not hasattr(o, "_faceless")
+o, p = B(), B()
+time.sleep(1.8)
+assert ours() and not hasattr(o, "_faceless")
 assert log() == "browser: Plugins category left alone (no _faceless)\\n", log()
+q = B(True)
+assert until(lambda: q._faceless is False, 1.3) and not hasattr(p, "_faceless")
 ''', WAIT_VALUE="0.3")
 
 case("class with the value, object without", '''
 class B:
     _faceless = True
 load(); show(); o = B()
-assert until(lambda: not ours(), 3)
+assert until(lambda: "(no _faceless)" in log(), 3) and ours()
 assert o._faceless is True and B._faceless is True and not vars(o)
 ''', WAIT_VALUE="0.3")
 
-case("slots: line, end", '''
+case("slots: line, left alone", '''
 class B:
     __slots__ = ["_faceless", "__weakref__"]
 load(); show(); o = B(); o._faceless = True
-assert until(lambda: not ours(), 3)
-assert o._faceless is True and "left alone (error AttributeError)" in log(), log()
-''')
+assert until(lambda: "(no _faceless)" in log(), 3) and ours()
+assert o._faceless is True
+''', WAIT_VALUE="0.3")
 
 case("no module: line, end", '''
 load(); assert ours()
@@ -174,6 +200,23 @@ if before: assert len(os.listdir("/proc/self/task")) == before
 sub.destroy(i)
 assert "second interpreter" in log() and len(ours()) == 1, log()
 ''')
+
+case("cannot tell a second interpreter: line, goes on", '''
+sys.modules["_xxsubinterpreters"] = None
+import importlib
+importlib.reload(load()); show(); o = B(True)
+assert until(lambda: o._faceless is False, 1.5) and until(lambda: ON in log(), 1)
+assert log().count("no _xxsubinterpreters") == 1 and log().count("\\n") == 2, log()
+''')
+
+case("text from a cache, no flag: no thread", '''
+os.chmod(TMP + "/logging", 0o755)
+import py_compile
+py_compile.compile(TMP + "/logging/__init__.py", doraise=True)
+os.unlink(TMP + "/show-plugins")
+load(); show(); o = B(True); time.sleep(0.3)
+assert not ours() and o._faceless is True
+''', cache=True)
 
 case("logging looks the same", '''
 sys.path.insert(0, TMP)
@@ -250,8 +293,8 @@ assert p._faceless is True and s._faceless is True
 case("no search while the count does not rise", '''
 load(); show(); o = B(True)
 assert until(lambda: o._faceless is False, 1.5)
-time.sleep(1.2); n = len(searches)
-time.sleep(2)
+time.sleep(7); n = len(searches)       # two for the first rise, one check 5 s later
+time.sleep(6)
 assert len(searches) == n and n <= 3, searches
 ''')
 
@@ -261,6 +304,11 @@ end, held = time.monotonic() + 9, []
 while time.monotonic() < end:
     held.append(B); time.sleep(0.02)
 assert len(searches) <= 7, len(searches)
+del held[:]; time.sleep(0.1); o = B(True)
+assert until(lambda: o._faceless is False, 5.2)
+time.sleep(17); n = len(searches)      # calm: a rise is searched at once again
+for _ in range(3):
+    o = B(True); assert until(lambda: o._faceless is False, 0.2); time.sleep(1.1)
 ''')
 
 case("objects that die", '''
@@ -339,6 +387,7 @@ def files(tmp, more):
     os.mkdir(tmp + "/logging")
     with open(tmp + "/logging/__init__.py", "wb") as f:
         f.write(real + b"\n" + text.encode("ascii"))
+    os.chmod(tmp + "/logging", 0o555)  # as on the Push
     open(tmp + "/show-plugins", "w").close()
 
 
@@ -348,13 +397,18 @@ def run(name):
         tmp = os.path.realpath(tmp)
         files(tmp, more)
         try:
-            p = subprocess.run([sys.executable, "-I", "-S", "-B", "-W", "error", "-c", START + code], cwd=tmp,
+            p = subprocess.run([sys.executable, "-I", "-S", "-W", "error", "-c", START + code], cwd=tmp,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
         except subprocess.TimeoutExpired as e:
             return name, "hangs: %r" % e.output
+        finally:
+            cached = os.path.exists(tmp + "/logging/__pycache__")
+            os.chmod(tmp + "/logging", 0o755)
     out = p.stdout.decode()
     if out.startswith("SKIP") and p.returncode == 0:
         return name, out.strip()
+    if cached and os.getuid() and "cache" not in more:
+        return name, "our text is in __pycache__"
     good = p.returncode == 0 and out == more.get("want", "")
     return name, None if good else "exit %d\n%s" % (p.returncode, out)
 

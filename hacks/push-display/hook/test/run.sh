@@ -22,17 +22,25 @@ if [ "${1:-}" = --inside ]; then
         t errno; t cancel; t long; t pending "log line" log
         rm -rf $D/*; mkdir -p $D/midiflt /tmp/products/push3/python/Push2 /tmp/cpython/Lib/logging /dev/snd
         mknod /dev/snd/seq c 116 1
-        t pending
-        t plugins; t unseen
+        # From here as user nobody, like Push3 not root: for root every folder is writable.
+        chown -R 65534:65534 /data /tmp/products /tmp/cpython
+        nobody() { setpriv --reuid 65534 --regid 65534 --clear-groups env LD_PRELOAD=/a.so "$@"; }
+        tn() { rm -f $L; nobody timeout -k 1 30 /p/Push3 $1 || { echo "FAIL: $1: exit $?"; bad=1; }; }
+        tn pending; tn plugins; tn unseen
         # A real Python in the place of Push3, all the way: hook, logging, script, value.
         # 3.9 is what this image has. 3.11: test/plugins_test.py.
         rm -rf /tmp/cpython; mkdir -p /tmp/cpython /p/py; rm -f $L
         cp -R /usr/lib/python3.9 /tmp/cpython/Lib; cp /usr/bin/python3.9 /p/py/Push3
-        python() { PYTHONPATH=/tmp/cpython/Lib PYTHONDONTWRITEBYTECODE=1 LD_PRELOAD=/a.so timeout -k 1 30 /p/py/Push3 -S /src/through_python.py "$1" \
-            || { echo "FAIL: Python, $1: exit $?"; bad=1; }; }
-        find /tmp/cpython -name __pycache__ -prune -exec rm -r {} +
+        python() {
+            rm -f $L; find /tmp/cpython -name __pycache__ -prune -exec rm -r {} +
+            nobody env PYTHONPATH=/tmp/cpython/Lib timeout -k 1 30 /p/py/Push3 -S /src/through_python.py "$1" \
+                || { echo "FAIL: Python, $1: exit $?"; bad=1; }
+            ! grep -rl push_hack /tmp/cpython || { echo "FAIL: Python, $1: our text is on the disk"; bad=1; }
+        }
         touch $D/show-plugins; python flag
+        chown -R 65534 /tmp/cpython; python writable
         rm $D/show-plugins; python none
+        chown -R 0 /data
         # Existing files of full size: no byte changes. Then a small disk: new files, and files with holes.
         rm -rf $D/*
         { printf 'RRIM\1\0\0\0\2\0\0\0\0\0\0\0'; head -c 327680 /dev/urandom; } >$D/mirror

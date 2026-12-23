@@ -75,9 +75,19 @@ from `True` to `False`. No code of Ableton changes, on the disk or in memory.
    second. It sets the value only if it is exactly `True`.
 
 - The search is one call, `gc.get_referrers`. No other Python thread runs during the
-  call. So an object of the Push app that dies does not die in our thread.
+  call, and the answer is a short list. The thread holds an object of the Push app only
+  for a few steps. If the app drops the object in just that moment, it is destroyed in
+  our thread. This is very unlikely, but not impossible.
+- Something else can hold the class for a moment, for example a constructor that still
+  runs. So after a search that finds nothing, the thread searches once more 5 seconds
+  later. If many searches find nothing, they come only every 5 seconds.
+- An object without `_faceless`, or with another value in it, is left alone. The thread
+  goes on with the others.
+- Python can keep a compiled copy of a file in `__pycache__`. Our script must never get
+  into `/opt`. So if the Push app may write to the `logging` folder or its
+  `__pycache__`, the hook gives it the real file.
 - `Push2.push2.Push2` has a `_faceless` too. The script never touches it.
-- When something is not as expected, the script writes one line in the log and stops.
+- When something else is not as expected, the script writes one line in the log and stops.
   The Push app then works as Ableton made it, and the category stays hidden.
 - In a second Python interpreter of the same app, the script starts no thread.
 - The script must be plain Python: a syntax error in it would break `logging`, and with
@@ -88,6 +98,7 @@ from `True` to `False`. No code of Ableton changes, on the disk or in memory.
 | `browser: waiting for Push's browser` | The Push app got the file with the script |
 | `browser: Plugins category on` | The value was set for the first time. This comes after the first press of Add |
 | `browser: Plugins category left alone (...)` | Nothing was changed, or nothing more will be. The reason is in the brackets |
+| `browser: Plugins category goes on (no _xxsubinterpreters: ...)` | Python could not say if this is a second interpreter. The script runs as in the first one |
 
 ## Shared memory (control surface for push-manager)
 

@@ -10,7 +10,9 @@ def _push_hack_plugins():
     NAME = "push-hack-plugins"
     TICK = 0.05
     GAP = 1.0  # between two searches
-    GAP_MAX = 60.0  # searches that find nothing: rarer and rarer
+    GAP_MAX = 5.0  # searches that find nothing: rarer and rarer
+    CALM = 10.0  # no rise for so long: gap short again
+    CHECK = 5.0  # rise without a new object: look once more after this
     WAIT_CLASS = 300.0
     WAIT_VALUE = 10.0  # constructor may still run
 
@@ -41,6 +43,7 @@ def _push_hack_plugins():
         second = sub.get_current() != sub.get_main()
     except Exception:
         second = False
+        say("goes on (no _xxsubinterpreters: cannot tell a second interpreter)")
     if second:
         say("left alone (second interpreter)")
         return
@@ -54,19 +57,21 @@ def _push_hack_plugins():
     seen = False  # class was there
     mark = 0  # references to the class that are explained
     empty = 0  # searches in a row without a new object
-    next_search = begin
-    told_on = told_other = False
+    next_search = last_rise = begin
+    check_at = None
+    told_on = False
+    told = []
 
-    # one C call: no other thread runs in it, so no object of the app can die in ours.
+    # object that the app drops while we hold it dies in our thread. so hold few, and short.
+    # get_referrers: one C call, no other thread runs in it, answer is a short list.
     # gc.get_objects() + loop: 4 x slower, holds everything meanwhile.
     def search(cls, now):
+        found = [weakref.ref(o) for o in gc.get_referrers(cls) if type(o) is cls]
         new = 0
-        for o in gc.get_referrers(cls):
-            if type(o) is cls:
-                r = weakref.ref(o)
-                if all(k[0] is not r for k in known):
-                    known.append([r, now + WAIT_VALUE])
-                    new += 1
+        for r in found:
+            if all(k[0] is not r for k in known):
+                known.append([r, now + WAIT_VALUE])
+                new += 1
         return new
 
     # "set", "wait", "none", "other"
@@ -74,10 +79,15 @@ def _push_hack_plugins():
         o = r()
         if o is None:
             return "wait"  # dead: next look drops it
-        values = own(o, "__dict__")
+        try:
+            values = own(o, "__dict__")
+        except AttributeError:  # __slots__
+            values = {}
         value = values.get("_faceless", missing)
         if value is True:
             values["_faceless"] = False
+        del o, values
+        if value is True:
             return "set"
         if not last:
             return "wait"
@@ -87,7 +97,7 @@ def _push_hack_plugins():
 
     # answer: reason to stop, or None
     def look(now):
-        nonlocal seen, mark, empty, next_search, told_on, told_other
+        nonlocal seen, mark, empty, next_search, last_rise, check_at, told_on
         module = sys.modules.get("Push2.browser_component")
         cls = None if module is None else own(module, "__dict__").get("BrowserComponent")
         if not isinstance(cls, type):
@@ -102,9 +112,23 @@ def _push_hack_plugins():
                 mark -= 1
         count = sys.getrefcount(cls)
         mark = min(mark, count)
-        if count > mark and now >= next_search:
-            empty = 0 if search(cls, now) else empty + 1
-            mark = count
+        rise = count > mark
+        if rise:
+            last_rise = now
+        elif now - last_rise > CALM:
+            empty = 0
+        if now >= next_search and (rise or (check_at is not None and now >= check_at)):
+            new = search(cls, now)
+            check_at = None
+            if new:
+                empty = 0
+                mark = min(mark + new, count)  # what is left is searched again
+            elif rise:
+                empty += 1
+                mark = count
+                # maybe only a caller in the middle of a constructor. it goes and a new object
+                # comes between two looks: count is the same. so check, once.
+                check_at = now + CHECK
             next_search = time.monotonic() + min(GAP * 2 ** max(0, min(empty, 20) - 3), GAP_MAX)
 
         for k in known:
@@ -114,14 +138,12 @@ def _push_hack_plugins():
             what = set_value(k[0], last)
             if last or what == "set":
                 k[1] = None
-            if what == "none":
-                return "no _faceless"
             if what == "set" and not told_on:
                 told_on = True
                 say("on")
-            if what == "other" and not told_other:
-                told_other = True
-                say("left alone (_faceless is not True)")
+            if what in ("none", "other") and what not in told:
+                told.append(what)
+                say("left alone (" + ("no _faceless" if what == "none" else "_faceless is not True") + ")")
         return None
 
     def run():

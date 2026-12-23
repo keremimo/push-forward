@@ -706,15 +706,9 @@ static void open_browser(const char *what) {
     }
 }
 
-static const uint8_t code[14] = "browser code 1";
-
-static void browser_file(size_t size, int hits, ...) {   /* random bytes, code at these places */
+static void browser_file(size_t size) {   /* random bytes */
     uint8_t *d = malloc(size + 1);
-    va_list ap;
     rnd_fill(d, size);
-    va_start(ap, hits);
-    while (hits--) memcpy(d + va_arg(ap, int), code, 14);
-    va_end(ap);
     raw_file(BROWSER, d, size, (off_t)size, 0644);
     free(d);
 }
@@ -725,11 +719,11 @@ static void browser_cases(void) {
     static const char *dirs[] = { "files/products", "files/products/push3", "files/products/push3/python", "files/products/push3/python/Push2",
                                   "files/cpython", "files/cpython/Lib", "files/cpython/Lib/logging" };
     for (int i = 0; i < 7; i++) if (mkdir(dirs[i], 0755) != 0) broken(dirs[i]);
-    browser_file(5000, 1, 1234); open_browser("good code");
-    browser_file(0, 0);          open_browser("empty");
-    browser_file(5000, 1, 1234);
+    browser_file(5000); open_browser("some code");
+    browser_file(0);          open_browser("empty");
+    browser_file(5000);
     say("browser: link to it"); symlink(BROWSER + 6, "files/link"); done_open(open("files/link", O_RDONLY));
-    raw_file("files/products/push3/python/Push2/browser_item.pyc", code, 14, 14, 0644);
+    raw_file("files/products/push3/python/Push2/browser_item.pyc", "neighbour", 9, 9, 0644);
     say("browser: neighbour file"); done_open(open("files/products/push3/python/Push2/browser_item.pyc", O_RDONLY));
     say("browser: file not readable"); chmod(BROWSER, 0); open_browser("not readable");
     unlink(BROWSER); say("browser: file missing"); done_open(open(BROWSER, O_RDONLY)); done_open(open64(BROWSER, O_RDONLY | O_CLOEXEC));

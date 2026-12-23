@@ -101,6 +101,12 @@ pub fn exists(path: &CStr) -> bool {
     unsafe { libc::access(path.as_ptr(), libc::F_OK) == 0 }
 }
 
+/// for this process. read-only disk: no.
+pub fn writable(path: &CStr) -> bool {
+    // SAFETY: path ends with 0.
+    unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
+}
+
 pub fn rename(from: &CStr, to: &CStr) {
     // SAFETY: both end with 0.
     unsafe { libc::rename(from.as_ptr(), to.as_ptr()) };

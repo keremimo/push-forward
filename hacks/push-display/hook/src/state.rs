@@ -235,6 +235,12 @@ static PLUGINS_SAID: AtomicU8 = AtomicU8::new(0);
 const HANDED_OUT: u8 = 1;
 const NO_COPY: u8 = 2;
 const NOT_SEEN: u8 = 3;
+const WRITABLE: u8 = 4;
+
+/// true: not the last word. now it is.
+fn plugins_news(word: u8) -> bool {
+    PLUGINS_SAID.swap(word, Relaxed) != word
+}
 
 /// Python's logging file with our script at its end, as a file in memory. None: caller opens the
 /// real one.
@@ -243,13 +249,23 @@ pub fn open_logging(path: &CStr) -> Option<OwnedFd> {
     if !shm::exists(PLUGINS_FLAG) {
         return None;
     }
+    // Python would write a compiled copy with our script to the disk
+    if !plugins::cache_folders(path.to_bytes()).is_some_and(|f| !f.iter().any(|f| shm::writable(f)))
+    {
+        if plugins_news(WRITABLE) {
+            logf!(
+                "browser: Plugins category left alone (folder of Python's logging is writable)\n"
+            );
+        }
+        return None;
+    }
     let real = exports::real_open(path, O_RDONLY | O_CLOEXEC, 0)?;
     let copy = shm::read_whole(&real, plugins::LOGGING_MAX)
         .and_then(|code| plugins::with_script(&code))
         .and_then(|code| shm::memory_file(&code));
     drop(real);
     let now = if copy.is_some() { HANDED_OUT } else { NO_COPY };
-    if PLUGINS_SAID.swap(now, Relaxed) != now {
+    if plugins_news(now) {
         if copy.is_some() {
             logf!("browser: waiting for Push's browser\n");
         } else {

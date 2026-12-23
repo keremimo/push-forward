@@ -2,6 +2,8 @@
 //! that script sets one value while Push3 runs. no file and no code of Ableton changes.
 #![forbid(unsafe_code)]
 
+use std::ffi::CString;
+
 const SCRIPT: &str = include_str!("plugins.py");
 
 /// first Python file that Push3 reads as source, long before its browser code. matched as path end.
@@ -17,6 +19,15 @@ pub fn is_logging_file(path: &[u8]) -> bool {
 
 pub fn is_browser_file(path: &[u8]) -> bool {
     path.ends_with(BROWSER_FILE)
+}
+
+/// where Python would keep a compiled copy: the file's folder (makes __pycache__), or __pycache__.
+pub fn cache_folders(path: &[u8]) -> Option<[CString; 2]> {
+    let folder = path.strip_suffix(b"/__init__.py")?;
+    Some([
+        CString::new(folder).ok()?,
+        CString::new([folder, b"/__pycache__"].concat()).ok()?,
+    ])
 }
 
 /// real file, line end, script. None: empty, too large, no memory.
@@ -60,6 +71,19 @@ mod tests {
         assert!(!is_browser_file(
             b"/opt/push3/products/push3/python/Push2/browser_item.pyc"
         ));
+    }
+
+    #[test]
+    fn folders() {
+        assert_eq!(
+            cache_folders(b"/a/cpython/Lib/logging/__init__.py"),
+            Some([
+                c"/a/cpython/Lib/logging".into(),
+                c"/a/cpython/Lib/logging/__pycache__".into()
+            ])
+        );
+        assert_eq!(cache_folders(b"/a/b.py"), None);
+        assert_eq!(cache_folders(b""), None);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-"""Python called Push3, hook in LD_PRELOAD. Argument: flag = script must run, none = it must not."""
+"""Python called Push3, hook in LD_PRELOAD. Argument: flag = script must run. writable (folder of logging), none (no flag) = it must not."""
 import sys, threading, time, types
 import logging
 
@@ -21,5 +21,7 @@ flag = sys.argv[1] == "flag"
 log = open("/data/push-hack/logs/push-hook.log").read()
 assert o._faceless is not flag
 assert threading.active_count() == 1 + flag
-assert log.count("browser: waiting for Push's browser\n") == log.count("browser: Plugins category on\n") == 1, log
+for line in "waiting for Push's browser", "Plugins category on":
+    assert log.count("browser: " + line + "\n") == flag, log
+assert ("logging is writable" in log) == (sys.argv[1] == "writable"), log
 print("ok: real Python,", sys.argv[1])

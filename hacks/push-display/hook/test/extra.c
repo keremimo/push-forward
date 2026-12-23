@@ -65,6 +65,8 @@ int snd_seq_event_input(void *seq, void **ev) {
 
 #define DIR "/data/push-hack/hacks/push-display/"
 #define FRAME 655360
+#define FOLDER "/tmp/cpython/Lib/logging"
+#define CODE "browser code \n"   /* 14 bytes */
 #define LOGGING "/tmp/cpython/Lib/logging/__init__.py"
 #define BROWSER "/tmp/products/push3/python/Push2/browser_component.pyc"
 static int bad;
@@ -181,17 +183,19 @@ static int holds(int fd, const char *data, size_t n, int script) {
     return have == n && memcmp(all, got, n) == 0;
 }
 static void test_plugins(void) {
-    static const char real[] = "import sys\n# end", code[14] = "browser code 1";
+    static const char real[] = "import sys\n# end";
     static char big[(1 << 20) + 1];
     size_t n = sizeof real - 1;
     struct stat a, b;
     int fd;
     memset(big, '\n', sizeof big);
     unlink(DIR "show-plugins");
+    chmod(FOLDER, 0755);
     put(LOGGING, real, n);
-    put(BROWSER, code, 14);
+    chmod(FOLDER, 0555);
+    put(BROWSER, CODE, 14);
     check(holds(open(LOGGING, O_RDONLY), real, n, 0), "no flag: real logging file");
-    check(holds(open(BROWSER, O_RDONLY), code, 14, 0) && !in_log("browser:"), "no flag: real browser file, no word in the log");
+    check(holds(open(BROWSER, O_RDONLY), CODE, 14, 0) && !in_log("browser:"), "no flag: real browser file, no word in the log");
     put(DIR "show-plugins", "", 0);
     check(holds(open(LOGGING, O_RDONLY), real, n, 1), "flag: logging file with script");
     check(holds(open64(LOGGING, O_RDONLY | O_CLOEXEC), real, n, 1), "flag: second time too, open64");
@@ -199,7 +203,7 @@ static void test_plugins(void) {
     check(fcntl(fd, F_GETFD) & FD_CLOEXEC, "copy closes in a child");
     close(fd);
     check(times_in_log("browser: waiting for Push's browser\n") == 1, "one line in the log");
-    check(holds(open(BROWSER, O_RDONLY), code, 14, 0) && holds(open64(BROWSER, O_RDONLY), code, 14, 0), "flag: browser file is the real one");
+    check(holds(open(BROWSER, O_RDONLY), CODE, 14, 0) && holds(open64(BROWSER, O_RDONLY), CODE, 14, 0), "flag: browser file is the real one");
     check(!in_log("not seen"), "browser file after the logging file: no word");
     stat(LOGGING, &a);
     fd = open(LOGGING, O_RDWR);
@@ -207,7 +211,17 @@ static void test_plugins(void) {
     fd = open(LOGGING, O_WRONLY | O_APPEND);
     check(fstat(fd, &b) == 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev, "open to write: real file");
     close(fd);
+    chmod(FOLDER, 0755);
+    check(holds(open(LOGGING, O_RDONLY), real, n, 0), "folder writable: real file");
+    check(times_in_log("left alone (folder of Python's logging is writable)\n") == 1, "one line says it");
+    mkdir(FOLDER "/__pycache__", 0755);
+    chmod(FOLDER, 0555);
+    check(holds(open(LOGGING, O_RDONLY), real, n, 0), "only __pycache__ writable: real file");
+    chmod(FOLDER "/__pycache__", 0555);
+    check(holds(open(LOGGING, O_RDONLY), real, n, 1), "nothing writable: with script");
+    chmod(FOLDER, 0755);
     put("/tmp/cpython/Lib/logging/handlers.py", real, n);
+    chmod(FOLDER, 0555);
     check(holds(open("/tmp/cpython/Lib/logging/handlers.py", O_RDONLY), real, n, 0), "other Python file: real one");
     put(LOGGING, "", 0);
     check(holds(open(LOGGING, O_RDONLY), "", 0, 0), "empty: real file");
@@ -216,12 +230,13 @@ static void test_plugins(void) {
     check(times_in_log("left alone (Python's logging file not usable)\n") == 1, "one line says it");
     put(LOGGING, big, sizeof big - 1);
     check(holds(open(LOGGING, O_RDONLY), big, sizeof big - 1, 1), "largest: with script");
+    chmod(FOLDER, 0755);
     unlink(LOGGING);
     errno = 0;
     check(open(LOGGING, O_RDONLY) == -1 && errno == ENOENT, "missing: error of the real open");
 }
 static void test_unseen(void) {
-    check(holds(open(BROWSER, O_RDONLY), "\x7c\0\x6a\x18\0\0\0\0\0\0\0\0\x73\x1c", 14, 0), "real browser file");
+    check(holds(open(BROWSER, O_RDONLY), CODE, 14, 0), "real browser file");
     close(open(BROWSER, O_RDONLY));
     check(times_in_log("left alone (Python's logging file not seen)\n") == 1, "one line says it");
 }
@@ -246,6 +261,7 @@ static void test_pending(void) {   /* run.sh made midiflt a folder: hook could n
     check(in_log("MIDI    ep=0x83"), "log line whole");
     put(LOGGING, "import sys\n", 11);
     put(DIR "show-plugins", "", 0);
+    chmod(FOLDER, 0555);
     pending("logging", 1, "cancel waits, logging file");
     unsigned char d[4] = { 9 };
     libusb_bulk_transfer(NULL, 0x03, d, 4, NULL, 0);
