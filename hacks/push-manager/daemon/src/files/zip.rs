@@ -4,16 +4,19 @@
 mod sound;
 
 use super::place::{
-    Folder, Kind, Roots, Seen, Walk, Wanted, changed, fault, is_temporary, missed, shown, walk,
+    Folder, Kind, LINK_OUT, NOT_PLAIN, Roots, Seen, Walk, Wanted, changed, fault, is_temporary,
+    missed, shown, walk,
 };
 use crate::log;
 use crate::web::Refused;
 use axum::http::StatusCode;
 use flate2::{Compress, Compression, Crc, FlushCompress, Status};
+use rustix::io::Errno;
 use std::ffi::{OsStr, OsString};
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::vec::IntoIter;
@@ -23,8 +26,14 @@ const LARGE: u64 = 0xffff_ffff;
 const LONG: u64 = 0xf000_0000;
 /// Read at once, and packed in one way.
 const BLOCK: usize = 256 << 10;
-/// `flate2` gets that much room for its answer.
-const ROOM: usize = 64 << 10;
+/// `flate2` gets that much room for its answer, at least.
+const ROOM: usize = 96 << 10;
+/// `miniz_oxide` makes no block longer than this (its OUT_BUF_SIZE). A Sync must find room for one:
+/// if it gets full in the middle, the rest of it never comes, and the file misses bytes.
+const _: () = assert!(ROOM > (64 << 10) * 13 / 10);
+/// Made by Unix: else `unzip` takes the names for DOS ones. Then it wants a mode too: a plain file.
+const UNIX: u16 = 3 << 8;
+const MODE: u32 = 0o100_644 << 16;
 /// Of 8 bits for each byte. More than that: packing saves too little.
 const FULL: f32 = 7.6;
 
@@ -143,6 +152,9 @@ impl Writer {
     fn pause(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
         if self.packs {
             self.pack(&[], FlushCompress::Sync, out)?;
+            if !out.ends_with(&[0, 0, 0xff, 0xff]) {
+                return Err(io::Error::other("the packer kept something back"));
+            }
             self.packer.reset();
             self.packs = false;
         }
@@ -201,7 +213,11 @@ impl Writer {
         let list = &mut self.list;
         list.extend(b"PK\x01\x02");
         let version = if long { 45 } else { 20 };
-        put(list, &[version, version, now.flags, 8, 0, 0x21], &[sum]);
+        put(
+            list,
+            &[UNIX | version, version, now.flags, 8, 0, 0x21],
+            &[sum],
+        );
         let sizes = if long {
             [LARGE as u32; 2]
         } else {
@@ -209,7 +225,7 @@ impl Writer {
         };
         put(list, &[], &sizes);
         let extra = if long { 28 } else { 0 };
-        put(list, &[now.name.len() as u16, extra, 0, 0, 0], &[0]);
+        put(list, &[now.name.len() as u16, extra, 0, 0, 0], &[MODE]);
         put(
             list,
             &[],
@@ -374,6 +390,17 @@ struct Reading {
     file: File,
     name: OsString,
     left: u64,
+    was: Metadata,
+}
+
+impl Reading {
+    /// Something wrote to it since we began. Longer now: a recording that goes on, what we have is
+    /// its beginning. A file that is written over with a longer one looks the same: accepted.
+    fn is_spoiled(&self) -> io::Result<bool> {
+        let (was, is) = (&self.was, self.file.metadata()?);
+        let times = |m: &Metadata| (m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
+        Ok(is.len() < was.len() || is.len() == was.len() && times(&is) != times(was))
+    }
 }
 
 impl Level {
@@ -432,11 +459,14 @@ impl Zip {
         while out.len() < most && !self.ended {
             if let Some(now) = &mut self.file {
                 let own = |e: io::Error| {
-                    let e = rustix::io::Errno::from_io_error(&e);
-                    fault(&now.name, e.unwrap_or(rustix::io::Errno::IO))
+                    let e = Errno::from_io_error(&e);
+                    fault(&now.name, e.unwrap_or(Errno::IO))
                 };
                 let part = now.left.min(BLOCK as u64) as usize;
                 if part == 0 {
+                    if now.is_spoiled().map_err(own)? {
+                        return Err(changed());
+                    }
                     self.writer.end(out).map_err(own)?;
                     self.file = None;
                     continue;
@@ -484,27 +514,43 @@ impl Zip {
                 Kind::File => folder.plain(&name)?, // another kind now: an error too
                 Kind::Link => match roots.follow(&real) {
                     Ok(file) => file,
-                    Err(why) => {
+                    Err(why) if means_nothing(&name, &why) => {
                         left_out(&name, &why.text);
                         continue;
                     }
+                    Err(why) => return Err(why), // it can be good: a ZIP without it would look whole
                 },
                 Kind::Else => {
-                    left_out(&name, super::place::NOT_PLAIN);
+                    left_out(&name, NOT_PLAIN);
                     continue;
                 }
             };
             // what a recording adds from now on is not in it
-            let size = file.metadata().map_or(0, |m| m.len());
+            let was = file.metadata().map_err(|e| {
+                let e = Errno::from_io_error(&e);
+                fault(&name, e.unwrap_or(Errno::IO))
+            })?;
+            let size = was.len();
             self.writer.file(in_zip, size, out);
             self.file = Some(Reading {
                 file,
                 name,
                 left: size,
+                was,
             });
         }
         Ok(())
     }
+}
+
+/// A link that leads nowhere, out of the roots, or to no plain file.
+fn means_nothing(link: &OsStr, why: &Refused) -> bool {
+    let nowhere = [Errno::NOENT, Errno::NOTDIR, Errno::LOOP, Errno::NAMETOOLONG];
+    let is = |e| {
+        let one = fault(link, e);
+        one.status == why.status && one.text == why.text
+    };
+    why.text == LINK_OUT || why.text == NOT_PLAIN || nowhere.into_iter().any(is)
 }
 
 fn left_out(name: &OsStr, why: &str) {

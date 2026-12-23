@@ -82,6 +82,9 @@ fn a_folder() {
     symlink("a", set.join("to-folder")).unwrap();
     symlink("none", set.join("broken")).unwrap();
     symlink("/etc/passwd", set.join("out")).unwrap();
+    symlink("loop", set.join("loop")).unwrap();
+    symlink("empty/x", set.join("no-folder")).unwrap();
+    symlink("x".repeat(300), set.join("too-long")).unwrap();
     let to = t.0.join("x.zip");
     zip(&set, &to).unwrap();
     let want = "None 6 4000013\n'a/b/noise' 1000000\n'a/zeros' 3000000\n'empty' 0\n'link' 0\n'\\xe4.wav' 6\n'\\xa0.wav' 7\n";
@@ -96,6 +99,53 @@ sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read('a/b/noise'))";
         .output()
         .unwrap();
     assert!(out.stdout == noise);
+}
+
+/// The test above again, as a program: what it leaves out is in the log.
+#[test]
+fn what_is_left_out_is_in_the_log() {
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "files::zip::tests::a_folder", "--nocapture"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let log = String::from_utf8(out.stderr).unwrap();
+    for (name, why) in [
+        ("broken", "not found"),
+        ("loop", "loop: Too many levels of symbolic links"),
+        ("no-folder", "no-folder: Not a directory"),
+        ("out", LINK_OUT),
+        ("to-folder", NOT_PLAIN),
+        ("too-long", "too-long: File name too long"),
+    ] {
+        let line = format!("ZIP: left out {name}: {why}\n");
+        assert!(log.contains(&line), "{line}{log}");
+    }
+    assert_eq!(log.matches("left out").count(), 6, "{log}");
+}
+
+/// A link to a file that is there and cannot be opened: no ZIP without it.
+#[test]
+fn a_good_link_is_never_left_out() {
+    // plain files that nobody can read, not even root
+    let all = ["vm/compact_memory", "net/ipv4/route/flush"];
+    let file = all.map(|f| Path::new("/proc/sys").join(f));
+    let file = file.iter().find(|f| f.exists()).unwrap();
+    let t = Temp::new();
+    let set = t.0.join("set");
+    fs::create_dir(&set).unwrap();
+    fs::write(set.join("a"), "a").unwrap();
+    symlink(file, set.join("link")).unwrap();
+    let roots = Roots::for_tests(&[&set, Path::new("/proc/sys")]);
+    let mut zip = Zip::new(folder(&set), set).unwrap();
+    let e = zip.next(&roots, 1000).err().unwrap();
+    assert_eq!((e.status.as_u16(), &*e.text), (403, "forbidden"));
+
+    let name = OsStr::new("x");
+    for e in [Errno::IO, Errno::MFILE, Errno::ACCESS, Errno::NOMEM] {
+        assert!(!means_nothing(name, &fault(name, e)), "{e}");
+    }
+    assert!(!means_nothing(name, &changed()));
 }
 
 /// Noise is not packed, and the silence in it is.
@@ -331,6 +381,173 @@ fn far_behind() {
         python(&t.0.join("x.zip")),
         "None 2 9\n'first' 5\n'last' 4\n"
     );
+}
+
+fn number(from: &[u8], at: usize, bytes: usize) -> u64 {
+    let part = from[at..at + bytes].iter().rev();
+    part.fold(0, |n, b| n << 8 | u64::from(*b))
+}
+
+/// The numbers after the data and in the list, read by hand: most programs look only at the list.
+#[test]
+fn numbers_of_a_file() {
+    let data = b"abcabcabcabcabcabcabcabcabcabcabc";
+    let mut sum = Crc::new();
+    sum.update(data);
+    let sum = u64::from(sum.sum());
+    for (size, at, long) in [
+        (0, 0, false),
+        (LONG - 1, 0, false),
+        (LONG, 0, true),
+        (0, LARGE - 1, false),
+        (0, LARGE, true),
+    ] {
+        let mut writer = Writer::new();
+        writer.at = at;
+        let mut out = Vec::new();
+        writer.file(b"x".into(), size, &mut out);
+        let long_file = size >= LONG;
+        assert_eq!(number(&out, 4, 2), if long_file { 45 } else { 20 });
+        let begin = out.len();
+        writer.data(data, &mut out).unwrap();
+        writer.end(&mut out).unwrap();
+        let wide = if long_file { 8 } else { 4 };
+        let after = out.len() - 8 - 2 * wide;
+        let packed = (after - begin) as u64;
+        assert_eq!(&out[after..after + 4], b"PK\x07\x08");
+        let got = [(4, 4), (8, wide), (8 + wide, wide)].map(|(i, n)| number(&out, after + i, n));
+        assert_eq!(got, [sum, packed, 33]);
+
+        let list = &writer.list;
+        assert_eq!(list.len(), if long { 75 } else { 47 }, "{size} {at}");
+        assert_eq!(number(list, 4, 2), 3 << 8 | if long { 45 } else { 20 });
+        assert_eq!(number(list, 38, 4), 0o100_644 << 16);
+        let places = [
+            [(16, 4), (20, 4), (24, 4), (42, 4)],
+            [(16, 4), (59, 8), (51, 8), (67, 8)],
+        ];
+        let got = places[usize::from(long)].map(|(i, n)| number(list, i, n));
+        assert_eq!(got, [sum, packed, 33, at]);
+        if long {
+            assert_eq!([20, 24, 42].map(|i| number(list, i, 4)), [LARGE; 3]);
+        }
+    }
+}
+
+/// The packer fills all the room that it gets. Nothing may stay in it, also when the data ends just
+/// then: it takes 4096 bytes at once, so it can only be at such a length.
+#[test]
+fn a_full_room() {
+    let r = &mut Random(7);
+    let all = (4096..=BLOCK).step_by(4096);
+    for size in all.chain([3 * BLOCK - 997]) {
+        let mut data = noise(size, r);
+        data.iter_mut().for_each(|b| *b &= 127);
+        let mut writer = Writer::new();
+        writer.file(b"x".into(), 0, &mut Vec::new());
+        let mut all = Vec::new();
+        for block in data.chunks(BLOCK) {
+            (writer.look.blocks, writer.look.last) = (1, Way::Search);
+            let mut out = Vec::new(); // with no more room than asked for
+            writer.data(block, &mut out).unwrap();
+            assert!(writer.packs);
+            all.extend(out);
+        }
+        let mut out = Vec::new();
+        writer.pause(&mut out).unwrap();
+        all.extend(out);
+        all.extend([3, 0]);
+        let mut back = Vec::new();
+        let mut from = flate2::read::DeflateDecoder::new(&all[..]);
+        from.read_to_end(&mut back).unwrap();
+        assert!(back == data, "{} of {size}", back.len());
+    }
+}
+
+/// `a` after the first piece: what is allowed, and what breaks off.
+#[test]
+fn a_file_that_is_written_to() {
+    const SIZE: usize = 8 << 20;
+    type Change = (&'static str, bool, fn(&Path));
+    let changes: [Change; 5] = [
+        ("nothing", true, |_| {}),
+        ("a recording goes on", true, |a| {
+            let mut a = File::options().append(true).open(a).unwrap();
+            a.write_all(&[7; 5000]).unwrap();
+        }),
+        ("other bytes, same size", false, |a| {
+            fs::write(a, vec![9; SIZE]).unwrap()
+        }),
+        ("one byte", false, |a| {
+            let mut a = File::options().write(true).open(a).unwrap();
+            a.write_all(&[9]).unwrap();
+        }),
+        ("shorter, after it was read", false, |a| {
+            fs::write(a, "").unwrap()
+        }),
+    ];
+    for (what, good, change) in changes {
+        let t = Temp::new();
+        let set = t.0.join("set");
+        fs::create_dir(&set).unwrap();
+        fs::write(set.join("a"), vec![7; SIZE]).unwrap();
+        // the clock of the kernel has steps
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let roots = roots(&set);
+        let mut zip = Zip::new(folder(&set), set.clone()).unwrap();
+        let mut out = zip.next(&roots, 1000).unwrap().data.clone();
+        while what.starts_with("shorter") && zip.file.as_ref().is_some_and(|f| f.left > 0) {
+            zip.next(&roots, 1).unwrap();
+        }
+        change(&set.join("a"));
+        let end = loop {
+            match zip.next(&roots, 512 << 10) {
+                Ok(piece) if piece.data.is_empty() => break true,
+                Ok(piece) => out.extend(&piece.data),
+                Err(e) => {
+                    assert_eq!(e.status.as_u16(), 409, "{what}: {}", e.text);
+                    break false;
+                }
+            }
+        };
+        assert_eq!(end, good, "{what}");
+        if good {
+            fs::write(t.0.join("x.zip"), &out).unwrap();
+            assert_eq!(
+                python(&t.0.join("x.zip")),
+                format!("None 1 {SIZE}\n'a' {SIZE}\n")
+            );
+        }
+    }
+}
+
+/// `unzip` writes names with accents right, and files that one can read.
+#[test]
+fn unzip_makes_the_files() {
+    let t = Temp::new();
+    let set = t.0.join("set");
+    fs::create_dir_all(set.join("Größe")).unwrap();
+    let names = ["Größe/é ñ 日本 🎹.wav", "plain.wav"];
+    for name in names {
+        fs::write(set.join(name), name).unwrap();
+    }
+    zip(&set, &t.0.join("x.zip")).unwrap();
+    let out = Command::new("unzip")
+        .args(["-q", "x.zip", "-d", "back"])
+        .current_dir(&t.0)
+        .env("LC_ALL", "C.UTF-8")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for name in names {
+        let path = t.0.join("back").join(name);
+        assert_eq!(fs::read_to_string(&path).unwrap(), name);
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o7777, 0o644);
+    }
 }
 
 /// F3: not whole must not look whole.
