@@ -23,6 +23,7 @@ const (
 	prepLabel     = "PREPARE UPDATE" // "Prepare for update" is wider than the button
 	prepBusyLabel = "..."
 	prepNoteFor   = 30 * time.Second
+	prepRest      = 500 * time.Millisecond // after a run: a quick press is not for the new button
 	prepRowH      = 16
 	prepLineLen   = (suiW - 16) / 7 // font is 7 px wide
 	prepMaxLines  = 4
@@ -43,7 +44,8 @@ type updatePrep struct {
 	state     safestart.State
 	loaded    bool
 	busy      bool
-	runs      int // +1 per run: a state read before its end is old
+	ended     time.Time // of the last run
+	runs      int       // +1 per run: a state read before its end is old
 	prompt    vst3scan.Prompt
 	note      string
 	noteUntil time.Time
@@ -80,14 +82,20 @@ func (u *updatePrep) say(note string) {
 	u.mu.Unlock()
 }
 
+func (u *updatePrep) cancelAsk() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	asked := u.prompt.Active(time.Now())
+	u.prompt.Cancel()
+	return asked
+}
+
 // otherKey ends the question and the note.
 func (u *updatePrep) otherKey() {
 	u.mu.Lock()
-	asked := u.prompt.Active(time.Now())
-	u.prompt.Cancel()
 	u.note = ""
 	u.mu.Unlock()
-	if asked {
+	if u.cancelAsk() {
 		go shadowUIRefreshBotLEDs()
 	}
 }
@@ -95,7 +103,7 @@ func (u *updatePrep) otherKey() {
 // press: asks, prepares, or takes it back. One run at a time.
 func (u *updatePrep) press() {
 	u.mu.Lock()
-	if u.busy || !u.loaded {
+	if u.busy || !u.loaded || time.Since(u.ended) < prepRest {
 		u.mu.Unlock()
 		return
 	}
@@ -129,7 +137,7 @@ func (u *updatePrep) run(cancel bool) {
 		u.say("Push Hack's screen is off after the next start (" + st.Reason + "). Open Push Manager in a browser.")
 	}
 	u.mu.Lock()
-	u.state, u.busy = st, false
+	u.state, u.busy, u.ended = st, false, time.Now()
 	u.runs++
 	u.mu.Unlock()
 	shadowUIRefreshBotLEDs()

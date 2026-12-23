@@ -255,6 +255,16 @@ func (p *PluginsPanel) handleJog(val uint8) {
 	}
 }
 
+func (p *PluginsPanel) askButton() uint8 { return CCScreenBot8 }
+
+func (p *PluginsPanel) cancelAsk() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	asked := p.vst3Prompt.Active(time.Now())
+	p.vst3Prompt.Cancel()
+	return asked
+}
+
 func (p *PluginsPanel) HandleCC(cc, val uint8) {
 	if val != 127 {
 		return // press events only

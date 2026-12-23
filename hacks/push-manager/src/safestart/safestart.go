@@ -375,7 +375,8 @@ func (g *Guard) Prepare() error {
 		err = errors.Join(err, g.remove("off"))
 	}
 	if back := g.resume(); back != nil {
-		err = fmt.Errorf("%w. Not every hack could be turned on again: %v", err, back)
+		// first: the Push screen cuts a long text at its end
+		err = fmt.Errorf("Not every hack could be turned on again: %v. %w", back, err)
 	}
 	return err
 }

@@ -3095,8 +3095,8 @@ async function safePost(what) {
   } else SAFE.pressed = s.next === 'on';
   SAFE.shown = performance.now();
   safeRender();
-  const bar = $('safe-bar');
-  if (bar.hidden) return;
+  const bar = $('safe-bar'), at = document.activeElement;
+  if (bar.hidden || at !== from && at !== document.body) return; // the user went on
   bar.scrollIntoView({block: 'nearest'});
   // pressed button is gone: keyboard goes on at the bar
   if (from && (from.id === 'safe-on' || from.id === 'safe-prepare')) bar.focus({preventScroll: true});
@@ -3112,7 +3112,11 @@ async function safePrepare() {
   } finally { SAFE.asking = false; }
 }
 
-function safeDismiss() { SAFE.note = ''; safeRender(); }
+function safeDismiss() { // its button goes away: keyboard goes on at the bar, or at System
+  SAFE.note = '';
+  safeRender();
+  ($('safe-bar').hidden ? $('btn-stats') : $('safe-bar')).focus({preventScroll: true});
+}
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden) safeLoad(); });
 safeRender();

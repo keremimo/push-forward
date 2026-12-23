@@ -364,6 +364,7 @@ func shadowUIStart() {
 
 // shadowUIStop deactivates the shadow UI and restores passthrough display mode.
 func shadowUIStop() {
+	defer cancelQuestions(0) // after the unlock below
 	shadowUI.mu.Lock()
 	defer shadowUI.mu.Unlock()
 	if !shadowUI.active {
@@ -433,10 +434,37 @@ func shadowUIIsActive() bool {
 	return shadowUI.active
 }
 
+// asker is a panel with a two-press question on one button.
+type asker interface {
+	askButton() uint8
+	cancelAsk() (asked bool)
+}
+
+// cancelQuestions ends the open question of every panel, but not on the panel
+// in front when cc is the button that answers it. cc 0: all.
+func cancelQuestions(cc uint8) {
+	shadowUI.mu.Lock()
+	panels, front := append([]Panel(nil), shadowUI.panels...), shadowUI.panelIdx
+	shadowUI.mu.Unlock()
+	for i, p := range panels {
+		if a, ok := p.(asker); ok && !(i == front && cc == a.askButton()) && a.cancelAsk() {
+			go shadowUIRefreshBotLEDs()
+		}
+	}
+}
+
 // shadowUIHandleCC routes a CC event into the active shadow UI.
 // Called from the MIDI reader goroutine.
 func shadowUIHandleCC(cc, val uint8) {
-	if shadowUIIsActive() && updateCC(cc, val) { // update bar and prompt (ui_update.go)
+	taken := shadowUIIsActive() && updateCC(cc, val) // update bar and prompt (ui_update.go)
+	if val != 0 {                                    // not a release. A knob counts too
+		if taken {
+			cancelQuestions(0)
+		} else {
+			cancelQuestions(cc)
+		}
+	}
+	if taken {
 		return
 	}
 	shadowUI.mu.Lock()
@@ -1041,6 +1069,8 @@ func (sp *StatsPanel) HandleCC(cc, val uint8) {
 	}
 }
 func (sp *StatsPanel) handleJog(uint8) { sp.prep.otherKey() }
+func (sp *StatsPanel) askButton() uint8 { return CCScreenBot1 }
+func (sp *StatsPanel) cancelAsk() bool  { return sp.prep.cancelAsk() }
 
 func (sp *StatsPanel) SoftBotStrip() (b [8]widgets.SoftButton, hint string) {
 	b[0], _ = sp.prep.button()

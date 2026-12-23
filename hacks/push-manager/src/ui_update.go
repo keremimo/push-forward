@@ -52,7 +52,7 @@ var (
 func colorIdx(name string) uint8 { i, _ := push3.ColorByName(name); return i }
 
 // updatePending is the version the bar offers, if any.
-func updatePending() (string, bool) {
+var updatePending = func() (string, bool) { // var: tests
 	if updateChecker == nil {
 		return "", false
 	}
