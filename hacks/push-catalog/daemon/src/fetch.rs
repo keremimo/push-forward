@@ -1,0 +1,206 @@
+//! Downloads: https://, http:// and file://, with limits. Uses nothing else of this package.
+
+use rustls::crypto::aws_lc_rs;
+use serde_json::Value;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use ureq::Agent;
+use ureq::tls::{Certificate, RootCerts, TlsConfig};
+
+const JSON: u64 = 4 << 20;
+const ARCHIVE: u64 = 1 << 30;
+/// For a whole archive. Push Manager waits as long.
+const ALL: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 30 * 60 });
+/// Without a byte, and to connect.
+const QUIET: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
+
+/// Opens a plain file only: what is there can be anything.
+pub type OpenFile = fn(&Path) -> io::Result<File>;
+
+/// Holds 5 MB for TLS: make it for one action, then drop it.
+pub struct Client {
+    agent: Agent,
+    https_only: bool,
+    open_file: OpenFile,
+}
+
+impl Client {
+    /// registry: address of the catalog. If it is https://, all that follows must be too.
+    /// name: User-Agent.
+    pub fn new(registry: &str, name: &str, open_file: OpenFile) -> Client {
+        // CA files of the system, or SSL_CERT_FILE. None: each https:// fails and says so
+        let roots = rustls_native_certs::load_native_certs().certs;
+        let roots = roots.iter().map(|c| Certificate::from_der(c).to_owned());
+        Client::with(registry, name, open_file, roots.collect())
+    }
+
+    fn with(
+        registry: &str,
+        name: &str,
+        open_file: OpenFile,
+        roots: Vec<Certificate<'static>>,
+    ) -> Client {
+        let https_only = scheme(registry) == "https";
+        let tls = TlsConfig::builder()
+            .root_certs(RootCerts::Specific(Arc::new(roots)))
+            .unversioned_rustls_crypto_provider(Arc::new(aws_lc_rs::default_provider()));
+        let config = Agent::config_builder()
+            .https_only(https_only) // redirects too
+            .tls_config(tls.build())
+            .user_agent(name)
+            .timeout_connect(Some(QUIET))
+            .timeout_per_read(Some(QUIET))
+            .timeout_per_write(Some(QUIET));
+        Client {
+            agent: config.build().new_agent(),
+            https_only,
+            open_file,
+        }
+    }
+
+    /// limit: for all of it. None: it came, but it is no JSON.
+    pub fn json(&self, url: &str, limit: Duration) -> Result<Option<Value>, String> {
+        match self.json_or_cut(url, limit)? {
+            (None, Some(why)) => Err(why),
+            (json, _) => Ok(json),
+        }
+    }
+
+    /// The same, but it must be as long as the server has promised.
+    pub fn whole_json(&self, url: &str, limit: Duration) -> Result<Option<Value>, String> {
+        let (json, cut) = self.json_or_cut(url, limit)?;
+        cut.map_or(Ok(json), Err)
+    }
+
+    fn json_or_cut(
+        &self,
+        url: &str,
+        limit: Duration,
+    ) -> Result<(Option<Value>, Option<String>), String> {
+        let (_, mut body) = self.start(url, limit, JSON)?;
+        let mut text = Vec::new();
+        body.read_to_end(&mut text).map_err(|e| e.to_string())?;
+        Ok((serde_json::from_slice(&text).ok(), body.cut))
+    }
+
+    /// Length if the server says it, and the body. An error of the body is a whole text, as the
+    /// one here.
+    pub fn open(&self, url: &str) -> Result<(Option<u64>, Body), String> {
+        self.start(url, ALL, ARCHIVE)
+    }
+
+    fn start(&self, url: &str, time: Duration, most: u64) -> Result<(Option<u64>, Body), String> {
+        let failed = |why: &str| failed(url, why);
+        let (length, from): (_, Box<dyn Read>) = match scheme(url).as_str() {
+            "https" => self.ask(url, time).map_err(|e| failed(&reason(&e)))?,
+            _ if self.https_only => return Err(failed("only https:// is allowed here")),
+            "http" => self.ask(url, time).map_err(|e| failed(&reason(&e)))?,
+            "file" => {
+                let path = local(url).ok_or_else(|| failed("not an address of a file"))?;
+                let file = (self.open_file)(&path).map_err(|e| failed(&e.to_string()))?;
+                (file.metadata().ok().map(|m| m.len()), Box::new(file))
+            }
+            _ => return Err(failed("not an address for a download")),
+        };
+        if length.is_some_and(|l| l > most) {
+            return Err(failed(&too_big(most)));
+        }
+        let url = url.into();
+        let body = Body {
+            from,
+            url,
+            most,
+            left: most,
+            cut: None,
+        };
+        Ok((length, body))
+    }
+
+    fn ask(&self, url: &str, time: Duration) -> Result<(Option<u64>, Box<dyn Read>), ureq::Error> {
+        let request = self.agent.get(url).config().timeout_global(Some(time));
+        let body = request.build().call()?.into_body();
+        Ok((body.content_length(), Box::new(body.into_reader())))
+    }
+}
+
+pub struct Body {
+    from: Box<dyn Read>,
+    url: String,
+    most: u64,
+    left: u64,
+    /// Closed before the promised length. That is an end like any other, some servers count wrong:
+    /// is the content broken, this is why.
+    pub cut: Option<String>,
+}
+
+impl Read for Body {
+    fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
+        if self.cut.is_some() {
+            return Ok(0);
+        }
+        let n = match self.from.read(to) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                self.cut = Some(failed(&self.url, &e.to_string()));
+                0
+            }
+            Err(e) => return Err(io::Error::other(failed(&self.url, &e.to_string()))),
+            Ok(n) => n,
+        };
+        let left = self.left.checked_sub(n as u64);
+        self.left = left.ok_or_else(|| io::Error::other(failed(&self.url, &too_big(self.most))))?;
+        Ok(n)
+    }
+}
+
+fn too_big(most: u64) -> String {
+    format!("more than {} MiB", most >> 20)
+}
+
+fn failed(url: &str, why: &str) -> String {
+    let line = |text: &str| text.replace(|c: char| c.is_control(), " ");
+    format!("download failed: {} ({})", line(url), line(why))
+}
+
+fn reason(e: &ureq::Error) -> String {
+    match e {
+        ureq::Error::RequireHttpsOnly(to) => format!("it leads to {to}, only https:// is allowed"),
+        e => e.to_string(),
+    }
+}
+
+fn scheme(url: &str) -> String {
+    let scheme = url.split_once("://").map_or("", |(s, _)| s);
+    scheme.to_ascii_lowercase()
+}
+
+/// file:///a%20b, file://localhost/a
+fn local(url: &str) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let path = url.get("file://".len()..)?;
+    let path = path.strip_prefix("localhost").unwrap_or(path);
+    if !path.starts_with('/') {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut rest = path.as_bytes();
+    while let Some((&b, after)) = rest.split_first() {
+        let hex = |i: usize| after.get(i).and_then(|b| (*b as char).to_digit(16));
+        (out, rest) = match (b, hex(0), hex(1)) {
+            (b'%', Some(a), Some(b)) => (push(out, (a * 16 + b) as u8), &after[2..]),
+            _ => (push(out, b), after),
+        };
+    }
+    Some(std::ffi::OsString::from_vec(out).into())
+}
+
+fn push(mut to: Vec<u8>, b: u8) -> Vec<u8> {
+    to.push(b);
+    to
+}
+
+#[cfg(test)]
+pub mod tests;

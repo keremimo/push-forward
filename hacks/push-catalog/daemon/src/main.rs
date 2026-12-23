@@ -2,7 +2,10 @@
 //! and three commands for an update of the system: -repair, -suspend, -resume.
 #![forbid(unsafe_code)]
 
+mod archive;
+mod catalog;
 mod config;
+mod fetch;
 mod file;
 mod flags;
 mod hack_json;
@@ -91,18 +94,24 @@ fn run(args: &[OsString]) -> i32 {
         }
     };
     let mut places = Places::from_env();
-    if !config.registry.is_empty() {
-        let registry = config.registry.clone();
-        places.env.push(("PUSH_CATALOG_REGISTRY", registry));
+    let mut registry = config.registry;
+    if registry.is_empty() {
+        registry = std::env::var("PUSH_CATALOG_REGISTRY").unwrap_or_default();
+    } else {
+        places.env.push(("PUSH_CATALOG_REGISTRY", registry.clone()));
     }
-    remember(&places.push_hack, |say| store::remember(&places, say));
+    remember(&places.push_hack, |say| {
+        if let Err(e) = store::install::clean(&places) {
+            log::line(&format!("catalog-tmp: {e}"));
+        }
+        store::remember(&places, say)
+    });
     let addr = addr.unwrap_or_else(|| format!(":{}", config.port));
     let end = web::listen(&addr).and_then(|listener| {
         log::line(&format!(
-            "push-catalog listening on {addr} (registry: {})",
-            config.registry
+            "push-catalog listening on {addr} (registry: {registry})"
         ));
-        web::serve(listener, Store::new(places))
+        web::serve(listener, Store::new(places, registry))
     });
     if let Err(e) = end {
         log::line(&format!("listen {addr}: {e}"));

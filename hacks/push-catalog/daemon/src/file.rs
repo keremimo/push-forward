@@ -41,6 +41,20 @@ pub fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
+/// A folder, not through a link in its place.
+pub fn open_folder(path: &Path) -> io::Result<File> {
+    with(path, OFlags::DIRECTORY | OFlags::NOFOLLOW)
+}
+
+/// All that was written on the disk of this file or folder is on it.
+pub fn sync_disk(on: &File) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    rustix::fs::syncfs(on)?;
+    #[cfg(not(target_os = "linux"))]
+    on.sync_all()?; // tests on a Mac
+    Ok(())
+}
+
 /// What was made, renamed or deleted in it is on disk.
 pub fn sync_folder(path: &Path) -> io::Result<()> {
     #[cfg(test)]
@@ -81,6 +95,17 @@ pub mod tests {
         // swapped after the first look
         soon(move || assert!(open_now(&fifo).is_err()));
         assert!(open_now(Path::new("/dev/null")).is_err());
+    }
+
+    #[test]
+    fn a_folder_is_opened_a_link_to_one_is_not() {
+        let t = Folder::new();
+        let link = t.0.join("link");
+        std::os::unix::fs::symlink(&t.0, &link).unwrap();
+        sync_disk(&open_folder(&t.0).unwrap()).unwrap();
+        assert!(open_folder(&link).is_err());
+        fs::write(t.0.join("file"), "").unwrap();
+        assert!(open_folder(&t.0.join("file")).is_err());
     }
 
     #[test]

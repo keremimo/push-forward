@@ -1,10 +1,12 @@
 //! routes. thin: each request goes to blocking code on its own thread, which goes on when the
 //! browser has closed the page.
 
+use crate::catalog;
 use crate::lock::{self, LockError};
 use crate::log;
 use crate::origin::cross_site;
 use crate::places::Places;
+use crate::store::install::Shared;
 use crate::store::{self, valid_id};
 use axum::Router;
 use axum::extract::{Query, Request};
@@ -30,7 +32,7 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::sleep;
 
@@ -40,6 +42,8 @@ const HEADER_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 
 const END_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 4 });
 /// Open at the same time, far below the number of files a program may open.
 const CONNECTIONS: usize = 40;
+/// To send the rest of an answer, for one that must make room.
+const ROOM_WAIT: Duration = Duration::from_secs(1);
 /// Blocking code at the same time.
 const THREADS: usize = 32;
 /// Actions that run or wait for the lock, and loading catalogs: so many of each. The other
@@ -64,6 +68,7 @@ pub type Act = fn(&Store, &str, Say) -> Result<(), ()>;
 /// What the routes do, one function for each.
 pub struct Store {
     pub places: Places,
+    pub shared: Shared,
     pub lock_wait: Duration,
     pub catalog: Read,
     pub installed: Read,
@@ -75,29 +80,25 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn new(places: Places) -> Store {
-        let read: Read = |_| Err("error: not yet".into());
+    /// registry: address of the catalog.
+    pub fn new(places: Places, registry: String) -> Store {
         Store {
             places,
+            shared: Shared::new(registry),
             lock_wait: LOCK_WAIT,
-            catalog: read,
+            catalog: |s| catalog::show(&s.places, &s.shared.registry),
             installed: |s| {
                 let all = store::installed(&s.places).into_iter();
                 let all = all.map(|(id, on)| serde_json::json!({"id": id, "enabled": on}));
                 Ok(all.collect())
             },
-            progress: read,
-            install: |_, _, say| not_yet(say),
+            progress: |s| Ok(s.shared.progress()),
+            install: |s, id, say| store::install::install(&s.places, &s.shared, id, say),
             remove: |s, id, say| store::remove(&s.places, id, say),
             disable: |s, id, say| store::disable(&s.places, id, say),
             enable: |s, id, say| store::enable(&s.places, id, say),
         }
     }
-}
-
-fn not_yet(say: Say) -> Result<(), ()> {
-    say("error: not yet");
-    Err(())
 }
 
 /// ":7702", "127.0.0.1:7702", "[::1]:7702", "localhost:7702". No host: IPv6 and IPv4.
@@ -172,7 +173,8 @@ fn serve_until(
     let ended = runtime.block_on(async {
         let actions = Arc::new(Semaphore::new(PLACES));
         let listener = tokio::net::TcpListener::from_std(listener)?;
-        accept(listener, router(Arc::new(store), actions.clone()), stop).await;
+        let store = Arc::new(store);
+        accept(listener, router(store.clone(), actions.clone()), stop).await;
         // a cut action leaves a hack half done: let it end, start no other
         actions.close();
         let start = Instant::now();
@@ -185,6 +187,8 @@ fn serve_until(
                 sleep(Duration::from_millis(50)).await; // its answer goes out
             }
         }
+        // files that go over old ones: to their end, however long. Never given back: no other begins
+        std::mem::forget(store.shared.placing.lock());
         Ok(())
     });
     runtime.shutdown_background(); // drop would wait for all blocking work
@@ -194,12 +198,14 @@ fn serve_until(
 struct Connection {
     task: JoinHandle<()>,
     busy: Arc<AtomicBool>, // a request is being worked on
+    leave: Arc<Notify>,    // send the rest of the answer, then end
 }
 
 /// One task for each connection, until `stop`.
 async fn accept(listener: tokio::net::TcpListener, routes: Router, stop: impl Future<Output = ()>) {
     let mut stop = pin!(stop);
     let mut open: Vec<Connection> = Vec::new(); // oldest first
+    let mut leaving: Vec<JoinHandle<()>> = Vec::new(); // the same
     loop {
         let next = poll_fn(|cx| match stop.as_mut().poll(cx) {
             Poll::Ready(()) => Poll::Ready(None),
@@ -214,20 +220,34 @@ async fn accept(listener: tokio::net::TcpListener, routes: Router, stop: impl Fu
             None => return,
         };
         open.retain(|c| !c.task.is_finished());
+        leaving.retain(|task| !task.is_finished());
         if open.len() >= CONNECTIONS {
             // oldest that only waits makes room. all work: new one is closed
             match open.iter().position(|c| !c.busy.load(Ordering::Relaxed)) {
-                Some(i) => open.remove(i).task.abort(),
+                Some(i) => {
+                    let Connection { task, leave, .. } = open.remove(i);
+                    leave.notify_one();
+                    let end = task.abort_handle();
+                    tokio::spawn(async move {
+                        sleep(ROOM_WAIT).await;
+                        end.abort();
+                    });
+                    leaving.push(task);
+                    if leaving.len() > CONNECTIONS {
+                        leaving.remove(0).abort(); // too many files open
+                    }
+                }
                 None => continue,
             }
         }
-        let busy = Arc::new(AtomicBool::new(false));
-        let task = tokio::spawn(connection(stream, routes.clone(), busy.clone()));
-        open.push(Connection { task, busy });
+        let (busy, leave) = (Arc::new(AtomicBool::new(false)), Arc::new(Notify::new()));
+        let work = connection(stream, routes.clone(), busy.clone(), leave.clone());
+        let task = tokio::spawn(work);
+        open.push(Connection { task, busy, leave });
     }
 }
 
-async fn connection(stream: TcpStream, routes: Router, busy: Arc<AtomicBool>) {
+async fn connection(stream: TcpStream, routes: Router, busy: Arc<AtomicBool>, leave: Arc<Notify>) {
     let _ = stream.set_nodelay(true);
     // finds a phone that is gone. no read timeout: answer of a long install must arrive
     let alive = TcpKeepalive::new()
@@ -244,11 +264,20 @@ async fn connection(stream: TcpStream, routes: Router, busy: Arc<AtomicBool>) {
             answer
         }
     });
-    let _ = http1::Builder::new()
+    let served = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_WAIT)
-        .serve_connection(TokioIo::new(stream), service)
-        .await; // Err: client went away or was too slow
+        .serve_connection(TokioIo::new(stream), service);
+    let (mut served, mut leave) = (pin!(served), pin!(leave.notified()));
+    let mut asked = false;
+    let _ = poll_fn(|cx| {
+        if !asked && leave.as_mut().poll(cx).is_ready() {
+            asked = true;
+            served.as_mut().graceful_shutdown();
+        }
+        served.as_mut().poll(cx)
+    })
+    .await; // Err: client went away or was too slow
 }
 
 fn router(store: Arc<Store>, actions: Arc<Semaphore>) -> Router {
@@ -427,6 +456,8 @@ fn text(status: StatusCode, text: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::archive::tests::{archive, file};
+    use crate::fetch::tests::Site;
     use crate::lock::tests::Folder;
     use crate::places::tests::below;
     use serde_json::json;
@@ -494,6 +525,7 @@ mod tests {
     fn marking(t: &Folder) -> Store {
         Store {
             places: at(&t.0),
+            shared: Shared::default(),
             lock_wait: Duration::from_millis(200),
             catalog: |s| {
                 mark(s, "catalog");
@@ -750,7 +782,10 @@ mod tests {
         let t = Folder::new();
         let file = t.0.join("file");
         fs::write(&file, "").unwrap();
-        let a = post(start_store(Store::new(at(&file))), "/api/enable?id=x");
+        let a = post(
+            start_store(Store::new(at(&file), String::new())),
+            "/api/enable?id=x",
+        );
         let file = file.to_str().unwrap();
         let answer: Value = serde_json::from_str(&a.body).unwrap();
         assert_eq!((a.status, &answer["ok"]), (200, &json!(false)));
@@ -883,25 +918,40 @@ mod tests {
     }
 
     #[test]
-    fn what_comes_later_says_so() {
+    fn catalog_install_and_progress() {
         let t = Folder::new();
-        let to = start_store(Store::new(at(&t.0)));
-        for (path, status) in [("/api/catalog", 502), ("/api/progress", 500)] {
-            let a = ask(to, "GET", path, &[]);
-            assert_eq!(
-                (a.status, a.body.as_str()),
-                (status, "error: not yet\n"),
-                "{path}"
-            );
-        }
-        let a = post(to, "/api/install?id=x");
-        assert_eq!(a.body, r#"{"ok":false,"output":"error: not yet\n"}"#);
+        let site = Site::new();
+        let to = |registry: &str| start_store(Store::new(at(&t.0), registry.into()));
+        let none = ask(to(""), "GET", "/api/catalog", &[]);
+        let why = "error: no registry configured — set settings.registry in hack.json (or export PUSH_CATALOG_REGISTRY)\n";
+        assert_eq!((none.status, none.body.as_str()), (502, why));
+        let to = to(&site.url("/catalog.json"));
+        let progress = || ask(to, "GET", "/api/progress", &[]).body;
+        assert_eq!(progress(), r#"{"done":0,"total":0}"#);
+
+        let data = archive(&[file("a/hack.json", "{}")]);
+        site.put("/a.tar.gz", &data);
+        let release = json!({"version": "1", "download_url": site.url("/a.tar.gz")});
+        site.put("/a.json", release.to_string().as_bytes());
+        let hacks = json!([{"id": "a", "release_url": site.url("/a.json")}]);
+        let catalog = json!({"catalog_version": 2, "hacks": hacks});
+        site.put("/catalog.json", catalog.to_string().as_bytes());
+        let a = post(to, "/api/install?id=a");
+        let output = ">> checking release for a\n>> fetching a v1\n>> no binary — nothing to run\n>> installed a v1\n";
+        let answer: Value = serde_json::from_str(&a.body).unwrap();
+        assert_eq!(answer, json!({"ok": true, "output": output}));
+        let all = format!(r#"{{"done":{0},"total":{0}}}"#, data.len());
+        assert_eq!(progress(), all);
+        let a = ask(to, "GET", "/api/catalog", &[]);
+        let answer: Value = serde_json::from_str(&a.body).unwrap();
+        assert_eq!((a.status, &answer[0]["version"]), (200, &json!("1")));
+        assert_eq!(progress(), all, "a page that loads changes nothing");
     }
 
     #[test]
     fn routes_of_the_store() {
         let t = Folder::new();
-        let to = start_store(Store::new(at(&t.0)));
+        let to = start_store(Store::new(at(&t.0), String::new()));
         let installed = || ask(to, "GET", "/api/installed", &[]);
         assert_eq!((installed().status, installed().body.as_str()), (200, "[]"));
         fs::create_dir_all(t.0.join("hacks/a")).unwrap();
@@ -962,7 +1012,7 @@ mod tests {
         lock::take(&t.0, Duration::from_secs(5)).expect("lock is free again");
         assert_eq!(post(to, "/api/enable?id=x").status, 200);
 
-        let mut store = Store::new(at(&t.0));
+        let mut store = Store::new(at(&t.0), String::new());
         store.catalog = |_| panic!("asked for");
         assert_eq!(
             ask(start_store(store), "GET", "/api/catalog", &[]).status,
@@ -1081,7 +1131,85 @@ mod tests {
         assert_eq!(ask(to, "GET", "/", &[]).status, 200);
     }
 
+    // a big catalog on a slow phone
+    #[test]
+    fn making_room_does_not_cut_an_answer() {
+        let t = Folder::new();
+        let mut store = marking(&t);
+        const BIG: usize = 20 << 20;
+        store.catalog = |s| {
+            mark(s, "catalog");
+            Ok("x".repeat(BIG).into())
+        };
+        let to = start_store(store);
+        let mut slow = send(to, "GET /api/catalog HTTP/1.1\r\nHost: a\r\n\r\n");
+        until(|| ran(&t) == "catalog\n");
+        let mut first = [0; 1000];
+        slow.read_exact(&mut first).unwrap(); // the answer has begun
+        let _others: Vec<_> = (0..CONNECTIONS).map(|_| send(to, "GET /")).collect();
+        assert_eq!(ask(to, "GET", "/api/installed", &[]).status, 200);
+        let mut rest = Vec::new();
+        slow.read_to_end(&mut rest).unwrap();
+        assert!(first.len() + rest.len() > BIG, "cut after {}", rest.len());
+    }
+
+    // one that never reads
+    #[test]
+    fn who_must_go_is_gone_after_a_second() {
+        let t = Folder::new();
+        let mut store = marking(&t);
+        store.catalog = |_| Ok("x".repeat(20 << 20).into());
+        let to = start_store(store);
+        let mut slow = send(to, "GET /api/catalog HTTP/1.1\r\nHost: a\r\n\r\n");
+        slow.read_exact(&mut [0; 1000]).unwrap();
+        let _others: Vec<_> = (0..CONNECTIONS).map(|_| send(to, "GET /")).collect();
+        assert_eq!(ask(to, "GET", "/", &[]).status, 200);
+        sleep(ROOM_WAIT * 2);
+        let mut rest = Vec::new();
+        let _ = slow.read_to_end(&mut rest); // a reset is fine too
+        assert!(rest.len() < 19 << 20, "was not cut");
+    }
+
+    // each one keeps a file open
+    #[test]
+    fn only_so_many_have_a_second_to_go() {
+        let to = start_store(marking(&Folder::new()));
+        let start = Instant::now();
+        let all: Vec<_> = (0..CONNECTIONS * 2 + 5)
+            .map(|_| send(to, "GET /"))
+            .collect();
+        let slow = start.elapsed() > ROOM_WAIT / 2; // this computer: then it proves nothing
+        assert!(all[..5].iter().all(closed));
+        assert!(slow || start.elapsed() < ROOM_WAIT, "they had their second");
+    }
+
     // --- TERM ---
+
+    #[test]
+    fn waits_for_files_that_go_over_old_ones_and_starts_no_more() {
+        let t = Folder::new();
+        let mut store = marking(&t);
+        store.install = |s, id, _| {
+            for part in ["first", "second"] {
+                sleep(Duration::from_millis(100)); // its own download, with the second
+                let _placing = s.shared.placing.lock().unwrap();
+                mark(s, &format!("{id} {part}"));
+                sleep(END_WAIT * 2);
+                mark(s, &format!("{id} {part} is done"));
+            }
+            Ok(())
+        };
+        let server = Server::new(store);
+        let _page = send(
+            server.addr,
+            "POST /api/install?id=a HTTP/1.1\r\nHost: a\r\n\r\n",
+        );
+        until(|| ran(&t) == "a first\n");
+        let took = server.end();
+        assert!(took > END_WAIT * 3 / 2 && took < END_WAIT * 3, "{took:?}");
+        sleep(END_WAIT / 2);
+        assert_eq!(ran(&t), "a first\na first is done\n");
+    }
 
     #[test]
     fn ends_at_once_without_an_action() {

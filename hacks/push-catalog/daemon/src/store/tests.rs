@@ -14,6 +14,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
+mod install;
+
 const SLEEPS: &str = "#!/bin/sh\nexec sleep 60\n";
 const ENDS: &str = "#!/bin/sh\nexit 0\n";
 const SLOW: &str = "#!/bin/sh\ntrap 'sleep 2; exit 0' TERM\nwhile :; do sleep 0.1; done\n";

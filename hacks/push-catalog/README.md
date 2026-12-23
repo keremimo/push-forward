@@ -95,3 +95,17 @@ bash push-catalog.sh list                                          # needs PUSH_
 it into `src/` so `go:embed` bakes it into the binary as a single
 self-contained artifact. Edit the root copy; `make build`/`build-local`
 re-embed it automatically.
+
+`daemon/` is the same program in Rust. It is not shipped yet. All of these need Docker, except
+`measure.py`, which needs Linux:
+
+```bash
+make rust                                      # build/push-catalog-rust
+make test-rust                                 # its tests, on this computer and on Linux
+make test-compare NEW=build/push-catalog-rust  # same cases for the Go and the Rust program
+test/measure.py PROGRAM                        # time, memory and processor use, 13 minutes
+```
+
+Wanted differences between the two are in `test/compare/wanted.txt`, each with a `W` number from
+`plans/2026-12-23-rust-push-catalog.md`. For `make test-compare`, build with
+`PUSH_HACK_VERSION=0.2.1-alpha`, the version of the saved Go program.

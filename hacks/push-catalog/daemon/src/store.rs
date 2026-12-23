@@ -10,12 +10,15 @@ use crate::live_devices;
 use crate::places::Places;
 use crate::service::{self, Group};
 use crate::web::Say;
+use serde_json::Value;
 use std::collections::VecDeque;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
+
+pub mod install;
 
 pub type Done = Result<(), ()>;
 
@@ -491,12 +494,8 @@ pub fn remove(p: &Places, id: &str, say: Say) -> Done {
 
 /// install_path, a Remote Script. Any other folder could be named there, and we are root.
 fn remove_payload(p: &Places, hack: &HackJson, say: Say) -> Done {
-    use serde_json::Value;
-    let path = match hack.get("install_path") {
-        None | Some(Value::Null) => return Ok(()),
-        Some(Value::String(s)) if s.is_empty() => return Ok(()),
-        Some(Value::String(s)) => s.clone(),
-        Some(other) => other.to_string(),
+    let Some(path) = install_path(hack) else {
+        return Ok(());
     };
     match own_folder(p, Path::new(&path)) {
         Some(name) => delete(&p.remote_scripts.join(name), say),
@@ -507,6 +506,14 @@ fn remove_payload(p: &Places, hack: &HackJson, say: Say) -> Done {
             ));
             Ok(())
         }
+    }
+}
+
+fn install_path(hack: &HackJson) -> Option<String> {
+    match hack.get("install_path")? {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()).filter(|s| !s.is_empty()),
+        other => Some(other.to_string()),
     }
 }
 
@@ -534,4 +541,4 @@ fn delete(path: &Path, say: Say) -> Done {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

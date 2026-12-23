@@ -1133,7 +1133,7 @@ def _(t):
     big = [entry("a/first", "2"), entry("a/big", b"x" * (30 << 20)), entry("a/last", "2")]
     publish(t, "a", archive(*parts("a", "2", extra=big)), "2")
     t.act("install", "a", ok=False)
-    shutil.rmtree(t.base + "/hacks/a")
+    shutil.rmtree(t.base + "/hacks/a", ignore_errors=True)  # half of it, or nothing
     publish(t, "a")
     t.act("install", "a", ok=True)
     publish(t, "a", archive(*parts("a", "2", extra=big)), "2")
