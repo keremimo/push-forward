@@ -109,6 +109,12 @@ func actionHandler(registry, verb string) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
+		if err != nil {
+			log.Printf("%s %s: %v", verb, id, err)
+			if out == "" { // no lock, no bash: the error is all there is to show
+				out = err.Error()
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": err == nil, "output": out})
 	}

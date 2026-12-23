@@ -38,9 +38,16 @@ func lockStore(wait time.Duration) (unlock func(), err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "push-catalog.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	path := filepath.Join(dir, "push-catalog.lock")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
-		return nil, err
+		// read-only /data: flock works on a read-only file too, so -resume
+		// and -repair still run.
+		ro, roErr := os.Open(path)
+		if roErr != nil {
+			return nil, err
+		}
+		f = ro
 	}
 	for end := time.Now().Add(wait); ; time.Sleep(50 * time.Millisecond) {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)

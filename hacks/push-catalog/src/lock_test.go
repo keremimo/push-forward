@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -133,5 +135,56 @@ func TestRememberAtStartSkipsQuietly(t *testing.T) {
 	remember("", t.Logf)
 	if ran() != "remember\n" {
 		t.Errorf("free: ran %q", ran())
+	}
+}
+
+// No lock to be had (read-only /data, full disk): say why, on page and in log.
+func TestLockFailureIsShownAndLogged(t *testing.T) {
+	ran := fakeStore(t, "")
+	notDir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notDir, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PUSH_HACK_DIR", notDir)
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+
+	w := httptest.NewRecorder()
+	actionHandler("", "enable")(w, httptest.NewRequest(http.MethodPost, "/api/enable?id=x", nil))
+	var r struct {
+		OK     bool
+		Output string
+	}
+	if err := json.NewDecoder(w.Result().Body).Decode(&r); err != nil {
+		t.Fatal(err)
+	}
+	if r.OK || !strings.Contains(r.Output, notDir) {
+		t.Errorf("ok %v, output %q: want the reason", r.OK, r.Output)
+	}
+	if got := logged.String(); !strings.Contains(got, "enable x: ") || !strings.Contains(got, notDir) {
+		t.Errorf("logged %q", got)
+	}
+	if ran() != "" {
+		t.Errorf("script ran without the lock: %q", ran())
+	}
+}
+
+// A lock file that cannot be opened for writing still locks, so -resume and
+// -repair run on a read-only /data. (chmod stands in for the mount; no-op as root)
+func TestReadOnlyLockFileStillLocks(t *testing.T) {
+	ran := fakeStore(t, "")
+	hold(t)() // makes the file
+	path := filepath.Join(os.Getenv("PUSH_HACK_DIR"), "push-catalog.lock")
+	if err := os.Chmod(path, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut strings.Builder
+	if rc := runOnce("resume", &out, &errOut); rc != 0 || ran() != "resume\n" {
+		t.Errorf("resume: rc %d, ran %q, %s", rc, ran(), errOut.String())
+	}
+	defer hold(t)()
+	if _, err := runStore("", "repair"); !errors.Is(err, errBusy) {
+		t.Errorf("second one: %v, want errBusy", err)
 	}
 }
