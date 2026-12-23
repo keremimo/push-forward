@@ -31,7 +31,10 @@ top = glob.glob(r + "/x/*")[0]
 inside = json.load(open(top + "/manifest.json"))
 loose = json.load(open(r + "/dist/manifest.json"))
 if inside["files"] != loose["files"]: fail("two manifests list other files")
-if loose["needs_reinstall"] is not True: fail("needs_reinstall is not true")
+want = json.load(open(repo + "/releasemeta.json"))["layout"]
+for m in (inside, loose):
+    if type(m.get("layout")) is not int or m["layout"] != want or want < 1: fail("layout is %r" % m.get("layout"))
+    if "needs_reinstall" in m: fail("needs_reinstall is still there")
 files = {f["path"]: f for f in inside["files"]}
 for name, mode in (("known-os", 0o644), ("guard-watch", 0o755), ("start-guard", 0o755)):
     path = "push-display/" + name
@@ -64,6 +67,18 @@ sleep 1 # another built_at
 [ "$(number)" = "$FIRST" ] || fail "second build has another number"
 echo >>"$R/hacks/push-display/known-os"
 [ "$(number)" != "$FIRST" ] || fail "other file, same number"
+
+# --- no layout number, no release ---
+cp "$R/releasemeta.json" "$R/meta"
+for META in '{}' '{"needs_reinstall": false}' '{"layout": 0}' '{"layout": -1}' '{"layout": "1"}' '{"layout": 1.5}' '{"layout": true}'; do
+    echo "$META" >"$R/releasemeta.json"
+    rm -rf "$R/dist"
+    bash "$R/scripts/package-release.sh" >"$R/out" 2>&1 && fail "$META: exit 0"
+    grep -q "layout" "$R/out" || fail "$META: does not say why"
+    [ -z "$(ls "$R"/dist/*.tar.gz 2>/dev/null)" ] || fail "$META: made a release"
+done
+cp "$R/meta" "$R/releasemeta.json"
+number >/dev/null
 
 # --- the archive does not say who made it ---
 tar -tvzf "$R"/dist/*.tar.gz | grep -F "$(id -un)" && fail "user name in the archive"

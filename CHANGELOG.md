@@ -31,12 +31,13 @@ between minor versions).
 - The screen hook in Rust (not shipped yet) shows the **Plugins** category without a change of Ableton's code: it sets one value in the running Push app. See "The Plugins category" in `hacks/push-display/README.md`.
 - Push Manager no longer asks the original project for updates, and offers none that it found before. An update of the original could put its programs over ours. The System page and the System tab on the Push say "This build has no update address". To update, run `./scripts/install.sh`.
 - `install.sh` stops before it touches the Push if `brand.env` has no catalog address.
+- A release says which layout of our files in `/etc` it needs, with a number (`layout` in `releasemeta.json`, in place of `needs_reinstall`). `install.sh` and `--repair` write the number into our three service scripts. If the number on the Push is too small, the yellow bar says "This version needs the installer on a computer" and has no button to install.
 - `push-manager -release-keys` prints the numbers of the keys that updates must be signed with.
 - Releases are built and signed on the owner's Mac with `scripts/sign-release.sh`. The workflow at GitHub runs the tests, builds the same commit and shows its number to compare. It no longer publishes anything.
 - The same source gives the same programs on every computer. The Go version is in `.go-version`, now 1.27.5. `package-release.sh` prints one number for the files in a release.
 - `install.sh` installs the program in the hack's folder, never an old copy in `build/`. It stops on a bench build unless you give `--bench`.
 - The product's name and addresses are in one file, `brand.env`. `push-manager -product` prints the name. The scripts show the name in plain text, not in drawn letters.
-- Run `./scripts/install.sh` once for this release. The update from Push Manager refuses it, because the line in `/etc/init.d/push3` changes.
+- Run `./scripts/install.sh` once for this release. The update from Push Manager refuses it, because the line in `/etc/init.d/push3` changes. After that, later updates work from Push Manager, unless one needs the installer again.
 - `install.sh` restarts Live and the Push app once, not three times. It says so if the screen stays off: after **Prepare for update**, after several crashes, or if the Push has no `timeout` program.
 - `uninstall.sh` says "Uninstall complete" only when no running Push app has Push Hack's screen. Otherwise it says what to do. With `--hack` it no longer says that the Push is clean.
 - The `push-display` service never restarts the Push app at boot.

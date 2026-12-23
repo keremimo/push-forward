@@ -15,6 +15,13 @@ eq() { [ "$2" = "$3" ] || fail "$1: want '$3', got '$2'"; }
 has() { grep -qF -- "$1" "$R/out"; }
 # What happened to the Push app
 app() { grep -E '^(stop|start:)' "$LOG" | tr '\n' ' '; }
+# Numbers in the three service scripts, as "1 1 1 ". Same lines as InstalledLayout in Go
+layouts() {
+    for P in push-manager push-catalog push-display; do
+        echo "$(sed -n 's/^# push-hack-layout: \([0-9][0-9]*\)$/\1/p' "$R/etc/init.d/push-hack-$P" 2>/dev/null)"
+    done | tr '\n' ' '
+}
+LAYOUT=$(sed -n 's/^ *"layout": *\([0-9]*\),*$/\1/p' "$REPO/releasemeta.json")
 run() { : >"$LOG"; bash "$REPO/$1" "${@:2}" >"$R/out" 2>&1; }
 
 # --- stubs ---

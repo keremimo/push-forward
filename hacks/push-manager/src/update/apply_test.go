@@ -49,6 +49,8 @@ type rel struct {
 	tarGets   int // downloads of the tarball
 }
 
+func layoutOne() int { return 1 }
+
 func newRel(t *testing.T) *rel {
 	t.Helper()
 	r := &rel{t: t, dir: t.TempDir(), inst: t.TempDir()}
@@ -67,7 +69,7 @@ func newRel(t *testing.T) *rel {
 // build makes the manifest and tarball from r.files and starts the server.
 func (r *rel) build(version string) {
 	r.t.Helper()
-	r.man = Manifest{Version: version, ShmProtocol: 1}
+	r.man = Manifest{Version: version, ShmProtocol: 1, Layout: 1}
 	for p, b := range r.files {
 		r.man.Files = append(r.man.Files, ManifestFile{Path: p, SHA256: sum(b), Size: int64(len(b))})
 	}
@@ -115,12 +117,13 @@ func (r *rel) serve(version string) {
 		{Name: r.man.Tarball.Name, URL: r.srv.URL + "/" + r.man.Tarball.Name},
 		{Name: sigName, URL: r.srv.URL + "/" + sigName},
 	}}
-	r.chk = New(Config{Installed: "0.1.10-alpha", URL: r.srv.URL, Keys: testKeys(r.t, "release"), AllowedPrefixes: []string{r.srv.URL + "/"}})
+	r.chk = New(Config{Installed: "0.1.10-alpha", URL: r.srv.URL, Keys: testKeys(r.t, "release"), AllowedPrefixes: []string{r.srv.URL + "/"}, Layout: layoutOne})
 	r.app = NewApplier(ApplyConfig{
 		Dir: r.dir, Targets: r.targets, Dirs: r.dirs, Installed: "0.1.10-alpha",
 		ExecFiles:       map[string]bool{pMgr: true, pCat: true},
 		AllowedPrefixes: []string{r.srv.URL + "/"},
 		Vet:             r.chk.Vet,
+		Layout:          layoutOne,
 		LoadedShm:       r.shm,
 		RunVersion: func(b string) (string, error) {
 			if r.run != nil {
@@ -207,7 +210,7 @@ func TestApplyRefusals(t *testing.T) {
 		setup func(r *rel)
 		want  error
 	}{
-		"needs reinstall": {func(r *rel) { r.build("0.1.11-alpha"); r.man.NeedsReinstall = true }, ErrNeedsReinstall},
+		"needs installer": {func(r *rel) { r.build("0.1.11-alpha"); r.man.Layout = 2 }, ErrNeedsInstaller},
 		"hook mismatch":   {func(r *rel) { r.shm = func() (uint32, bool) { return 2, true } }, ErrHookMismatch},
 	}
 	for name, c := range cases {

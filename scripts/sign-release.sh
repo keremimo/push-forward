@@ -25,7 +25,13 @@ for KEY in "$@"; do
     [[ "$KEY" == /* ]] || KEY="$PWD/$KEY" # before cd
     KEYS+=("$KEY")
 done
+if [[ -n "${MINISIGN_CONFIG_DIR:-}" && "$MINISIGN_CONFIG_DIR" != /* ]]; then
+    export MINISIGN_CONFIG_DIR="$PWD/$MINISIGN_CONFIG_DIR" # minisign runs in another folder
+fi
 [[ $# -gt 0 ]] || KEYS=("${MINISIGN_CONFIG_DIR:-$HOME/.minisign}/minisign.key")
+# GIT_DIR and the like: git would work in another repo than this folder
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 ROOT="$(pwd -P)"
 
@@ -71,21 +77,39 @@ TAG="v$VERSION"
 COMMIT="$(git rev-parse -q --verify "refs/tags/$TAG^{commit}")" || die "no tag $TAG, but VERSION is $VERSION."
 [[ "$COMMIT" == "$HEAD" ]] || die "tag $TAG is on another commit: $COMMIT"
 
+# A Push with the higher number would take this release, but its files in /etc are for a later one.
+# Releases before the number, and tags without releasemeta.json, count as 0.
+layout_of() { # <commit>
+    { git show "$1:releasemeta.json" 2>/dev/null || echo '{}'; } | python3 -Ic '
+import json, sys
+n = json.load(sys.stdin).get("layout", 0)
+print(n if type(n) is int and n >= 0 else sys.exit(1))' 2>/dev/null
+}
+LAYOUT="$(layout_of "$COMMIT")" && [[ "$LAYOUT" -gt 0 ]] || die "releasemeta.json has no good layout number."
+TAGS="$(git tag -l 'v*')"
+for OLD in $TAGS; do
+    [[ "$OLD" != "$TAG" ]] || continue
+    N="$(layout_of "refs/tags/$OLD")" || die "cannot read the layout number of $OLD."
+    [[ "$LAYOUT" -ge "$N" ]] || die "layout $LAYOUT is smaller than the $N of $OLD. The number in releasemeta.json never goes down."
+done
+
 # --- a private copy of the tag --------------------------------------------------
 
 DONE=false
 WORK=
 cleanup() {
+    trap '' HUP INT TERM # one more Ctrl-C must not stop this
     cd /
-    [[ -z "$WORK" ]] || rm -rf "$WORK"
     [[ "$DONE" == true ]] || rm -f "${ROOT:?}"/dist/manifest.json.*.minisig
+    [[ -z "$WORK" ]] || rm -rf "$WORK"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/sign-release.XXXXXX")" # only we can read it
-git clone -q --no-checkout --no-hardlinks "$ROOT" "$WORK/src"
+# No hooks of the user in the copy: they could change a file. In its own config, so for all git there.
+git clone -q --no-checkout --no-hardlinks --template= -c core.hooksPath=/dev/null "$ROOT" "$WORK/src"
 cd "$WORK/src"
 git checkout -q --detach "$COMMIT"
 [[ "$(git rev-parse HEAD)" == "$COMMIT" ]] || die "the copy is not commit $COMMIT"

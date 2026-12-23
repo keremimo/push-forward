@@ -120,7 +120,7 @@ Open the System tab. In the card **Push Hack update**:
 ### When the update is not possible
 
 - **The release is not signed by us, or is older than one your Push has seen.** Push Manager does not offer it. The card on the System tab says why. Nothing was changed. `install.sh` can still install any version.
-- **The release changes system files.** No bar shows. The card on the System tab tells you to run `install.sh` from a computer. This is so for the next version of Push Hack and, for now, for every version after it.
+- **"This version needs the installer on a computer".** The new version changes files that only the installer can write. The yellow bar shows this text and has no button to install. Get the new version on your computer and run `./scripts/install.sh`.
 - **The release has a new display hook.** The update refuses until you restart Push. Push Manager never restarts Push itself, because that ends your Live session.
 - **The display hook file changes.** Push Manager puts the new file in place. Push loads it at the next restart.
 

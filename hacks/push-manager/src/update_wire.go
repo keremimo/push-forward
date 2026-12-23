@@ -90,6 +90,7 @@ func startUpdateChecker(configPath string, mux *http.ServeMux) {
 		AllowedPrefixes:   prefixes,
 		Targets:           targets,
 		Dirs:              dirs,
+		Layout:            installedLayout,
 	})
 	updateChecker = checker // the Shadow UI bar reads it (ui_update.go)
 
@@ -101,6 +102,7 @@ func startUpdateChecker(configPath string, mux *http.ServeMux) {
 		AllowedPrefixes: prefixes,
 		Installed:       buildVersion,
 		Vet:             checker.Vet,
+		Layout:          installedLayout,
 		LoadedShm:       loadedHookShmVersion,
 		StartHelper:     func(binary string) (<-chan error, error) { return startUpdateHelper(binary, dir, logDir) },
 		Logf:            log.Printf,
@@ -119,6 +121,15 @@ var errUpdateRuns = errors.New("Push Hack is being updated. Try again when it is
 
 // var: tests
 var updateRunningFn = func() bool { return updateApplier != nil && updateApplier.Busy() }
+
+// installedLayout: number in our three service scripts, written by install.sh.
+func installedLayout() int {
+	var scripts []string
+	for _, id := range []string{"push-manager", "push-catalog", "push-display"} {
+		scripts = append(scripts, filepath.Join(initdDir, "push-hack-"+id))
+	}
+	return update.InstalledLayout(scripts...)
+}
 
 // guardUpdate: an update restarts push-manager, so not in the middle of a
 // plugin job or while we have Live stopped. The other way round: pluginsBlocked.

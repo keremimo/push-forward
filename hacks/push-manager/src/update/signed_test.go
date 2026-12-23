@@ -26,14 +26,16 @@ type flow struct {
 	now   time.Time
 	keys  []string
 	have  string // installed version
-	mux   *http.ServeMux
-	c     *Checker
-	a     *Applier
+	// number in the service scripts
+	layout int
+	mux    *http.ServeMux
+	c      *Checker
+	a      *Applier
 }
 
 func newFlow(t *testing.T, installed string) *flow {
 	f := &flow{t: t, r: newRel(t), dir: t.TempDir(), files: map[string][]byte{}, keys: []string{"release", "spare"},
-		have: installed, now: time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)}
+		have: installed, layout: 1, now: time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		f.gets = append(f.gets, q.URL.Path)
 		if f.fail != "" && strings.HasSuffix(q.URL.Path, f.fail) {
@@ -61,8 +63,9 @@ func (f *flow) start() {
 	prefixes := []string{f.srv.URL + "/"}
 	f.c = New(Config{Installed: f.have, URL: f.srv.URL + "/list", StatePath: filepath.Join(f.dir, "release-state.json"),
 		Now: func() time.Time { return f.now }, Keys: testKeys(f.t, f.keys...), AllowedPrefixes: prefixes,
-		Targets: f.r.targets, Dirs: f.r.dirs})
+		Targets: f.r.targets, Dirs: f.r.dirs, Layout: func() int { return f.layout }})
 	f.a = NewApplier(ApplyConfig{Dir: f.r.dir, Targets: f.r.targets, Installed: f.have, AllowedPrefixes: prefixes, Vet: f.c.Vet,
+		Layout:      func() int { return f.layout },
 		ExecFiles:   map[string]bool{pMgr: true, pCat: true},
 		RunVersion:  func(string) (string, error) { return f.r.man.Version, nil },
 		FreeBytes:   func(string) (uint64, error) { return 1 << 30, nil },
@@ -115,7 +118,9 @@ func (f *flow) offered(want string) {
 // refused: not offered, says why, and an install by any way changes nothing.
 func (f *flow) refused(rel Release, want error) {
 	f.t.Helper()
-	f.offered("")
+	if want != ErrNeedsInstaller { // has a bar
+		f.offered("")
+	}
 	if s := f.c.Status(); s.Refused != want.Error() {
 		f.t.Errorf("status says %q, want %q", s.Refused, want)
 	}
@@ -319,15 +324,6 @@ func TestSavedOfferNeedsAKeyOfThisBuild(t *testing.T) {
 	f.keys = []string{"release", "spare"}
 	f.editState(func(m map[string]any) { delete(m, "verdict") })
 	f.offered("")
-}
-
-func TestNeedsReinstallIsNotOffered(t *testing.T) {
-	f := newFlow(t, "1.0.0")
-	f.r.build("1.2.0")
-	f.r.man.NeedsReinstall = true
-	rel := f.addManifest("1.2.0", "release")
-	f.check()
-	f.refused(rel, ErrNeedsReinstall)
 }
 
 func TestUnknownFileIsNotOffered(t *testing.T) {

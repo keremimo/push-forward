@@ -83,6 +83,9 @@ func checkFiles(dist string, manifest []byte, number string) ([]byte, error) {
 	if m.Version != buildVersion {
 		return nil, fmt.Errorf("manifest.json is for version %q, not %s", m.Version, buildVersion)
 	}
+	if m.Layout < 1 {
+		return nil, update.ErrNoLayout
+	}
 	if m.Tarball.Name == "" || filepath.Base(m.Tarball.Name) != m.Tarball.Name {
 		return nil, fmt.Errorf("bad name of the archive: %q", m.Tarball.Name)
 	}

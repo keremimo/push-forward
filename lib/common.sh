@@ -358,12 +358,22 @@ service_status() {
     fi
 }
 
+# Number for what we put in /etc. From releasemeta.json, so the scripts on the Push and the
+# manifest of the release have the same. Push Manager compares them (update/layout.go).
+layout_number() {
+    local number
+    number=$(hack_json_field "$(dirname "${BASH_SOURCE[0]}")/../releasemeta.json" "layout" 2>/dev/null)
+    [[ "${number}" =~ ^[1-9][0-9]{0,8}$ ]] || die "releasemeta.json has no good layout number. Nothing was changed."
+    echo "${number}"
+}
+
 # Fill in a hack's own init.d template, write to tmp file, return path
 render_initd_template() {
     local template="$1"
     local hack_id="$2"
     local port="$3"
-    local tmp
+    local tmp layout
+    layout=$(layout_number)
     tmp=$(mktemp)
     sed \
         -e "s|{{HACK_ID}}|${hack_id}|g" \
@@ -371,6 +381,7 @@ render_initd_template() {
         -e "s|{{HACK_DIR}}|${PUSH_HACK_REMOTE_DIR}/hacks/${hack_id}|g" \
         -e "s|{{LOG_DIR}}|${PUSH_HACK_REMOTE_DIR}/logs|g" \
         -e "s|{{PORT}}|${port}|g" \
+        -e "s|{{LAYOUT}}|${layout}|g" \
         "${template}" > "${tmp}"
     echo "${tmp}"
 }
@@ -384,7 +395,8 @@ generate_initd_script() {
     local svc_name
     svc_name=$(service_name "${hack_id}")
 
-    local tmp
+    local tmp layout
+    layout=$(layout_number)
     tmp=$(mktemp /tmp/push-hack-initd-XXXXXX)
 
     cat > "${tmp}" <<EOF
@@ -447,6 +459,8 @@ case "\$1" in
         exit 1
         ;;
 esac
+
+# push-hack-layout: ${layout}
 EOF
 
     echo "${tmp}"

@@ -46,11 +46,23 @@ eq last "$(cat "$G/last")" on
 eq "boot links" "$(ls "$R/etc/rc5.d" | tr '\n' ' ')" "S20push-hack-push-catalog S20push-hack-push-display S20push-hack-push-manager "
 has "a: on" || fail "lines of push-catalog not shown"
 has "Repair complete" || fail "text"
+[ -n "$LAYOUT" ] || fail "no layout in releasemeta.json"
+eq layouts "$(layouts)" "$LAYOUT $LAYOUT $LAYOUT "
 
 CASE="copies only the guard and the service scripts"
 eq scp "$(grep '^scp' "$LOG" | sed "s|.*: $R||; s|\.new\$||" | sort | tr '\n' ' ')" \
     "/data/push-hack/hacks/push-display/guard-watch /data/push-hack/hacks/push-display/known-os /data/push-hack/hacks/push-display/start-guard /etc/init.d/push-hack-push-catalog /etc/init.d/push-hack-push-display /etc/init.d/push-hack-push-manager "
 eq "hook as it was" "$(cat "$D/push_hook.so")" hook
+
+CASE="layout number: the update took it away, --repair brings it back"
+updated 3.23
+eq "after the update" "$(layouts)" "   "
+repair || fail "exit $?"
+sed -i.bak 's/^# push-hack-layout: .*/# push-hack-layout: 0/' "$R/etc/init.d/push-hack-push-catalog"
+rm "$R/etc/init.d/push-hack-push-display"
+repair || fail "again: exit $?"
+eq "after --repair" "$(layouts)" "$LAYOUT $LAYOUT $LAYOUT "
+eq "one line each" "$(cat "$R/etc/init.d/push-hack-push-"{manager,catalog,display} | grep -c push-hack-layout:)" 3
 
 CASE="no timeout program on the Push: all but the screen"
 updated 3.23
@@ -202,7 +214,7 @@ done
 CASE="end that nobody planned: exit 1"
 updated 3.23
 mkdir -p "$R/repo/scripts"
-ln -s "$REPO/lib" "$REPO/hacks" "$REPO/remote-script" "$R/repo/"
+ln -s "$REPO/lib" "$REPO/hacks" "$REPO/remote-script" "$REPO/releasemeta.json" "$R/repo/"
 sed 's/^    info "Bringing back your hacks.*/    exit 0/' "$REPO/scripts/install.sh" >"$R/repo/scripts/install.sh"
 : >"$LOG"
 bash "$R/repo/scripts/install.sh" --repair </dev/null >"$R/out" 2>&1 && fail "exit 0"

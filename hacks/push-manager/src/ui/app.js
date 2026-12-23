@@ -2769,10 +2769,10 @@ function renderUpdate() {
   const show = !!u.visible && !!u.latest;
   bar.style.display = show ? '' : 'none';
   document.body.classList.toggle('has-update-bar', show);
-  if (show) $('update-bar-msg').textContent = 'Push Hack ' + u.latest.version + ' is available (you have ' + u.installed + ')';
+  if (show) $('update-bar-msg').textContent = 'Push Hack ' + u.latest.version + ' is available (you have ' + u.installed + ')' + (u.needs_installer ? '. ' + u.refused + '.' : '');
 
   const busy = !!u.apply && u.apply.phase !== '' && u.apply.phase !== 'failed';
-  $('upd-bar-install').style.display = busy ? 'none' : '';
+  $('upd-bar-install').style.display = (u.available && !busy) ? '' : 'none';
   $('upd-install').style.display = (u.available && !busy) ? '' : 'none';
   $('upd-check').disabled = busy;
   // no update address: the reason, in place of the button and the switches
@@ -2800,8 +2800,9 @@ function renderUpdate() {
   if (busy) msg.textContent = 'Updating: ' + u.apply.phase + '...';
   else if (u.apply && u.apply.phase === 'failed') { msg.textContent = 'Update failed: ' + u.apply.error; msg.classList.add('err'); }
   else if (u.disabled) msg.textContent = u.disabled + '.';
-  else if (u.last_error) msg.textContent = 'Last check failed: ' + u.last_error + (u.available ? '. Showing the last known release.' : '');
+  else if (u.last_error) msg.textContent = 'Last check failed: ' + u.last_error + (u.available || u.needs_installer ? '. Showing the last known release.' : '');
   else if (u.available) msg.textContent = 'An update is available.';
+  else if (u.needs_installer) msg.textContent = u.refused + ': run install.sh there.';
   else if (u.refused) msg.textContent = u.refused.replace(/\.?$/, '.');
   else if (u.latest) msg.textContent = 'You are up to date.';
   else msg.textContent = u.last_check ? 'No release found.' : 'Not checked yet.';

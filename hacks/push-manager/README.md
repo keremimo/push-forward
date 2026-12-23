@@ -23,7 +23,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/rename` | Rename/move. JSON body: `{"old": "/abs/path", "new": "/abs/path"}` |
 | `POST` | `/api/copy` | Copy file or directory tree. JSON body: `{"src": "/abs/path", "dst": "/abs/path"}`. Both paths must be within allowed roots. Destination must not already exist. Chowns result to match destination directory owner. |
 | `POST` | `/api/unmount?path=<path>` | Unmount a removable drive. Path must be directly under `/run/media/`. Calls `syscall.Unmount` then removes the udev lock file (`/tmp/.automount-<name>`) so the drive can be re-mounted on next plug. |
-| `GET` | `/api/update/status` | Push Hack update state: `installed`, `latest`, `available`, `visible` (show the bar), `dismissed`, `refused` (why a newer release is not offered, or empty), `last_check`, `next_check`, `last_error`, `auto_check`, `include_prerelease`, `apply` (an update in progress or its failure), `result` (how the last update ended). Makes no request. |
+| `GET` | `/api/update/status` | Push Hack update state: `installed`, `latest`, `available`, `visible` (show the bar), `dismissed`, `refused` (why a newer release is not offered, or empty), `needs_installer` (refused, because only `install.sh` can bring it; the bar shows then too), `last_check`, `next_check`, `last_error`, `auto_check`, `include_prerelease`, `apply` (an update in progress or its failure), `result` (how the last update ended). Makes no request. |
 | `POST` | `/api/update/check` | Check GitHub now. Returns the new status. `429` if the last try was under a minute ago. A failed request is `200` with `last_error` set. |
 | `POST` | `/api/update/apply` | Body `{"version":"0.1.11-alpha"}`. Must be the newest known release. `202` and the status; `409` if not allowed (reason in the body), also while a plugin job runs or Live restarts; `429` if an update already runs. Progress is `apply.phase` in the status. |
 | `POST` | `/api/update/ack` | Forget how the last update ended. |
@@ -606,7 +606,7 @@ Push Manager can tell you that a newer Push Hack release exists, and can install
 - The address of the release list is `UPDATE_URL` in `brand.env`, stamped in at the build. It is empty now. Then Push Manager makes no request and offers nothing. `/api/update/check` and `/api/update/apply` answer 409. The System page and the System tab on the Push say "This build has no update address". On the page this stands in place of **Check now** and the two switches.
 - With an address, Push Manager asks there for the list of releases, once a day. It asks once more if you change the switch for alpha and beta releases and the newest release is then another one. The first check comes 1 to 11 minutes after the start. It never calls ableton.com.
 - GitHub sends an ETag with the list. An unchanged list then costs nothing against the limit of GitHub.
-- If the newest release is newer than yours, Push Manager also gets its `manifest.json` and the signatures. It offers the release only if one of our keys signed it, if it is not older than the newest signed release this Push has seen, and if it can be installed from the Push. Otherwise the System page and the System tab on the Push say why. No bar shows then.
+- If the newest release is newer than yours, Push Manager also gets its `manifest.json` and the signatures. It offers the release only if one of our keys signed it, if it is not older than the newest signed release this Push has seen, and if it can be installed from the Push. Otherwise the System page and the System tab on the Push say why. No bar shows then, with one exception: a release that needs `install.sh`, see "Layout number" below.
 - A failed check (no internet, rate limit) is quiet. The next try comes after 1 hour, then 2, 4, 8 and 16 hours, and then every 24 hours.
 - Alpha, beta and rc releases count by default. The order follows semver: `0.1.9-alpha` is older than `0.1.10-alpha`, and `0.1.15-alpha` is older than `0.1.15`.
 - A `dev` build (a plain `go build`) never offers an update.
@@ -643,6 +643,14 @@ Start the install with **Update now**, the bar's **Update**, or UPDATE then OK o
 - The reason for a refusal is saved with the version of Push Manager that found it. After Push Manager was replaced, it looks at the release again.
 - If `highest` is missing or damaged, only the installed version counts. The signature is checked all the same.
 
+**Layout number**
+
+- An update cannot write to `/etc`. So each release says which layout of our files in `/etc` it needs: `layout` in the signed `manifest.json`, from `releasemeta.json`.
+- `install.sh` and `install.sh --repair` write the number into our three service scripts, as the last line: `# push-hack-layout: 1`. An AbletonOS update removes the scripts, and the number with them.
+- Push Manager takes the lowest number of `/etc/init.d/push-hack-push-manager`, `-push-catalog` and `-push-display`. A script that is missing, has no such line, has two, or has a damaged one counts as 0.
+- If this number is smaller than the one in the manifest, the bar says "This version needs the installer on a computer". It has no button to install. The archive is not downloaded. Push Manager reads the scripts again every 2 seconds while it shows this, and once more at the install. So after `install.sh --repair` of the new version the normal bar comes by itself.
+- A release without a number is refused, and no bar shows.
+
 **What the update changes**
 
 - Only these files under `/data/push-hack/hacks/`, and the one folder `Remote Scripts/PushHack` in Live's User Library:
@@ -654,7 +662,6 @@ Start the install with **Update now**, the bar's **Update**, or UPDATE then OK o
 - A `guard-watch` that runs keeps its old file until it ends. The new start check works from the next start of the Push app.
 - Live reads a Remote Script only when it starts. After an update that changes `PushHack`, restart Live to load the new one. Push Manager never restarts Live.
 - It never changes `/etc`, `hack.json`, a hack from the catalog, or Push3. A hack that is not installed is skipped.
-- If `manifest.json` has `needs_reinstall: true`, no bar shows, and the System page asks for `install.sh`. The current releases have it.
 - If the `shm_protocol` of the release differs from the hook that Push3 has loaded, the update refuses until Push restarts.
 - A new `push_hook.so` loads at the next restart of Push3. The updater never restarts Push3.
 
@@ -679,7 +686,7 @@ PUSH_HACK_VERSION=0.2.2-bench make -C hacks/push-manager
 ```
 
 1. Install that build on the Push: `./scripts/install.sh --hack push-manager --bench`. Without `--bench` the script stops. `push-manager -release-keys` on the Push prints `B633F52318D5418D`.
-2. Make a release with a higher version, for example `PUSH_HACK_VERSION=0.2.3-bench scripts/package-release.sh`. For this test, set `needs_reinstall` to `false` in `dist/manifest.json` before you sign.
+2. Make a release with a higher version, for example `PUSH_HACK_VERSION=0.2.3-bench scripts/package-release.sh`. The Push must have the layout number of this release, so install all three parts from the same repo first.
 3. Sign it: `minisign -S -W -s $K.key -m dist/manifest.json -x dist/manifest.json.B633F52318D5418D.minisig`.
 4. Serve the files and a GitHub-style release list at the address. The files must be on the same host as the list.
 5. Afterwards remove all bench builds. `build/` has copies too, and git does not show them:

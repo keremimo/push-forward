@@ -32,6 +32,13 @@ if [[ -n "${1:-}" && "$1" != "v${VERSION}" ]]; then
     exit 1
 fi
 
+# Number that the service scripts on the Push must have (install.sh writes it). The update
+# from the Push refuses a release without it.
+python3 -c '
+import json, sys
+n = json.load(open("releasemeta.json")).get("layout")
+sys.exit(type(n) is not int or n < 1)' || { echo "error: releasemeta.json has no good layout number" >&2; exit 1; }
+
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
 make -C hacks/push-manager
@@ -92,7 +99,7 @@ manifest = {
     "version": version,
     "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "shm_protocol": shm,
-    "needs_reinstall": bool(meta.get("needs_reinstall", False)),
+    "layout": meta["layout"],
     **({"remote_script_version": script} if script else {}),
     "files": files,
 }

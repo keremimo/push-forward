@@ -14,6 +14,7 @@
 #   apply    put lines in, restart Push3 once if it run. Exit 4: it does not run
 #   patch    put lines in, nothing else
 # No "timeout" on this Push: lines go out, no restart, exit 5.
+# Number in last line: Push Manager reads it (update/layout.go). Must stay last: file cut in copy = no number.
 HACK_DIR="{{HACK_DIR}}"
 LOG_DIR="{{LOG_DIR}}"
 HOOK_SO="$HACK_DIR/push_hook.so"
@@ -179,3 +180,5 @@ case "$1" in
         exit 1
         ;;
 esac
+
+# push-hack-layout: {{LAYOUT}}

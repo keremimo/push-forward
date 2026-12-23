@@ -80,6 +80,8 @@ type verdict struct {
 	Installed string `json:"installed"`
 	Key       string `json:"key"`     // number of the key that signed it
 	Refused   string `json:"refused"` // why it is not offered, or empty
+	// Number it needs. Compared each time we show it: install.sh --repair changes ours.
+	Layout int `json:"layout"`
 }
 
 const (
@@ -104,6 +106,7 @@ type Config struct {
 	Keys            []PublicKey       // a release needs a signature by one of these. None: all are refused
 	AllowedPrefixes []string          // addresses of manifest and signatures start with one of these
 	Targets, Dirs   map[string]string // what this build can install, as in ApplyConfig
+	Layout          func() int        // as in ApplyConfig
 }
 
 // Checker holds the state and runs checks. Safe for concurrent use.
@@ -113,6 +116,9 @@ type Checker struct {
 	mu      sync.Mutex
 	st      state
 	lastLog string
+
+	layout   int // layoutLocked
+	layoutAt time.Time
 }
 
 // New loads saved state (a missing or broken file is ignored).
@@ -146,17 +152,19 @@ type Status struct {
 	Latest    *Release // newest release by the pre-release switch; nil if none known
 	Available bool     // Latest is newer than Installed, signed, and fits
 	Refused   string   // Latest is newer, but not offered: why
-	Dismissed string
-	LastCheck time.Time
-	NextCheck time.Time
-	LastError string
-	Releases  []Release
+	// Refused is ErrNeedsInstaller: the bar shows all the same, and says so
+	NeedsInstaller bool
+	Dismissed      string
+	LastCheck      time.Time
+	NextCheck      time.Time
+	LastError      string
+	Releases       []Release
 }
 
-// Visible reports whether the bar should show: an update exists and the
-// user has not dismissed that version.
+// Visible reports whether the bar should show: an update exists, maybe one for
+// the installer only, and the user has not dismissed that version.
 func (s Status) Visible() bool {
-	return s.Available && s.Latest != nil && s.Latest.Version != s.Dismissed
+	return (s.Available || s.NeedsInstaller) && s.Latest != nil && s.Latest.Version != s.Dismissed
 }
 
 // Status returns the current picture. It never makes a request.
@@ -174,6 +182,7 @@ func (c *Checker) Status() Status {
 	}
 	s.Latest = c.pick(c.st.Releases)
 	s.Available, s.Refused = c.offerLocked(s.Latest)
+	s.NeedsInstaller = s.Refused == ErrNeedsInstaller.Error()
 	return s
 }
 
@@ -201,12 +210,16 @@ func (c *Checker) offerLocked(r *Release) (ok bool, refused string) {
 		return false, ""
 	case v.Version != r.Version || v.Installed != c.cfg.Installed:
 		return false, notChecked
+	case v.Key == "" && v.Refused != "": // no good signature
+		return false, v.Refused
+	case !c.knows(v.Key) || v.Layout < 1:
+		return false, notChecked
+	case v.Layout > c.layoutLocked():
+		return false, ErrNeedsInstaller.Error()
 	case v.Refused != "":
 		return false, v.Refused
-	case c.knows(v.Key):
-		return true, ""
 	}
-	return false, notChecked
+	return true, ""
 }
 
 // knows: is this the number of a key of this build? An older build may have had others.
@@ -308,21 +321,25 @@ func (c *Checker) judge(ctx context.Context, r *Release, last verdict) (verdict,
 	if r == nil || !c.newer(r.Version) {
 		return verdict{}, nil
 	}
-	if last.Version == r.Version && last.Installed == c.cfg.Installed && last.Refused == "" && c.knows(last.Key) {
+	if last.Version == r.Version && last.Installed == c.cfg.Installed && last.Refused == "" && last.Layout > 0 && c.knows(last.Key) {
 		return last, nil
 	}
+	v := verdict{Version: r.Version, Installed: c.cfg.Installed}
 	m, key, err := c.vet(ctx, *r)
 	if err == nil {
-		err = fits(m, c.cfg.Targets, c.cfg.Dirs)
+		err = fits(m, m.Layout, c.cfg.Targets, c.cfg.Dirs) // our own number: offerLocked
+		if !errors.Is(err, ErrNoLayout) {
+			v.Key, v.Layout = key, m.Layout
+		}
 	}
 	var down *fetchError
 	if errors.As(err, &down) {
 		return verdict{}, err
 	}
 	if err != nil {
-		return verdict{Version: r.Version, Installed: c.cfg.Installed, Refused: err.Error()}, nil
+		v.Refused = err.Error()
 	}
-	return verdict{Version: r.Version, Installed: c.cfg.Installed, Key: key}, nil
+	return v, nil
 }
 
 // Vet fetches the manifest of rel and returns it only if a key of this build

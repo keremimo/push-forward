@@ -140,7 +140,7 @@ The manifest holds these fields:
 
 - `version`.
 - `shm_protocol`, from `SHM_VERSION` in `push_hook.c`.
-- `needs_reinstall`, from `releasemeta.json`.
+- `layout`, from `releasemeta.json`.
 - The SHA-256, size and path of each file.
 - The name, size and SHA-256 of the tarball.
 
@@ -148,7 +148,7 @@ The script does not sign anything. The tarball has no user name, no `._` files a
 
 For a test build with another version, set `PUSH_HACK_VERSION=0.1.99-alpha`. The Makefiles also read this variable. Never use it for a real release.
 
-Set `needs_reinstall` to `true` in `releasemeta.json` when a release changes anything under `/etc`. The update on the device then refuses and asks for `install.sh`. It is `true` now. Keep it `true` while Push Hack installs without the start check line can exist: the updater reads only the newest release.
+`layout` is a number for what our scripts put in `/etc`. `install.sh`, `install.sh --repair` and `deploy.sh` write the same number into the service scripts on the Push. Raise it by one in `releasemeta.json` when a release needs something new under `/etc`. A Push with a smaller number then does not install the update by itself and asks for the installer. Never make it smaller. Without a good number, `package-release.sh`, `install.sh` and `deploy.sh` stop before they do anything.
 
 `make test-scripts` tests this script on a copy of the repo, with stand-in programs. It also runs these tests:
 
@@ -166,7 +166,9 @@ EXPECT=<number from GitHub> scripts/sign-release.sh
 
 Without an argument, minisign signs with its own Ed25519 key, `~/.minisign/minisign.key`. You can give one or more private key files instead. Then there is one signature by each. Use this while we change from one key to another. Keep private keys outside the repo.
 
-The script clones the tagged commit into a private folder in the temp folder. It builds, checks and signs there, and copies the finished files to `dist/` at the end. So a commit, a changed file or another build in your folder meanwhile does not get into the release. The private folder is removed at every end, also after an error or Ctrl-C.
+The script clones the tagged commit into a private folder in the temp folder. It builds, checks and signs there, and copies the finished files to `dist/` at the end. So a commit, a changed file or another build in your folder meanwhile does not get into the release. The private folder is removed at every end, also after an error or Ctrl-C, also if you press Ctrl-C twice.
+
+Your git hooks do not run in the private folder. Git variables in the environment, such as `GIT_DIR`, are ignored. `MINISIGN_CONFIG_DIR` can be a path from the current folder.
 
 At the start, the script removes the signatures of an older release from `dist/`. So if it stops, `dist/` has no signed release.
 
@@ -178,6 +180,7 @@ The script stops before the build if:
 - something is not committed.
 - a private key is missing or is inside the repo, or any other `*.key` file is there, also one that git ignores. Only the test keys may be there.
 - the tag `v<version>` is missing or is on another commit.
+- `layout` in `releasemeta.json` is missing, or is smaller than in any other `v*` tag of the repo. A release from before the number counts as 0.
 
 It stops after the build, and before minisign asks for a password, if:
 

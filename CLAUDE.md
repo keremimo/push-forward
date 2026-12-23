@@ -159,8 +159,9 @@ must not break:
 
 push-manager can install a newer Push Hack release (`hacks/push-manager/src/update/`, flow in the push-manager README, "Push Hack update"). Rules that must not break:
 
-- It writes only `push-manager`, `push-catalog`, `push_hook.so` and the start check (`push-display/start-guard`, `guard-watch`, `known-os`) under `/data/push-hack/hacks/<id>/`, the one folder `Remote Scripts/PushHack` in Live's User Library (the PushHack Remote Script, swapped as a whole, old copy kept in `/data/push-hack/update/remote-script.prev`), and its own files under `/data/push-hack/update/`. Never `/etc`, never a catalog hack, never `hack.json`, never another folder in the User Library (an old `PushHackBrowser` is only reported, never removed, unless the user presses Remove). A change that needs `/etc` sets `needs_reinstall` in `releasemeta.json`.
-- `needs_reinstall` is **not remembered from release to release**: the updater reads only the newest release. So it stays `true` while a Push with an older layout (no start-guard line in `push3`) can still be updated.
+- It writes only `push-manager`, `push-catalog`, `push_hook.so` and the start check (`push-display/start-guard`, `guard-watch`, `known-os`) under `/data/push-hack/hacks/<id>/`, the one folder `Remote Scripts/PushHack` in Live's User Library (the PushHack Remote Script, swapped as a whole, old copy kept in `/data/push-hack/update/remote-script.prev`), and its own files under `/data/push-hack/update/`. Never `/etc`, never a catalog hack, never `hack.json`, never another folder in the User Library (an old `PushHackBrowser` is only reported, never removed, unless the user presses Remove). A change that needs `/etc` needs a higher layout number, see the next point.
+- **The layout number** (`"layout"` in `releasemeta.json`, the one place) stands for what our scripts put in `/etc`. `install.sh`, `--repair` and `deploy.sh` write it as the last line of our three service scripts (`# push-hack-layout: 1`), `package-release.sh` into the signed manifest. The Push takes the lowest number of its three scripts; a missing script, no line or a damaged line is 0 (`update/layout.go`). Smaller than the manifest's: the bar says "This version needs the installer on a computer", and nothing is installed. A manifest without the number is refused.
+- Raise the number by one only when a release needs something new in `/etc`. It never goes down: `sign-release.sh` compares it with all earlier release tags. New service scripts must still run the programs of the release before, because `--repair` copies no programs. The line stays the last one in the script, so a script that was cut while it was copied has no number.
 - Without an update address (`UPDATE_URL` in `brand.env` is empty) it makes no request, and offers and installs nothing, not even a release from the `state.json` of another build. Nothing in `settings.json` replaces it: user `ableton` can write that file.
 - **Only signed releases.** `update/sign.go` checks the signature of `manifest.json` before the JSON is read, with keys built in from `keys/*.pub`. `Checker.Vet` is the one way to a manifest, for the bar and for the install, and the install asks it again. No setting, header, empty key list or parse error may skip it: every doubt is a refusal. Without keys (now) every update is refused. Never a private key in the repo, but for the `test-only-*` ones in `update/testdata/sign/`, which normal builds refuse.
 - The saved verdict on a release counts only for the version of Push Manager that made it. Another version looks again.
@@ -427,11 +428,11 @@ publishes:
    tag with `-` in it is a pre-release.
 
 Push Manager refuses a release that is not signed with a key from `keys/`. No script
-and no workflow may publish, or read a password. Set `releasemeta.json`
-`needs_reinstall` to `true` when a release changes anything under `/etc`
+and no workflow may publish, or read a password. Raise `layout` in
+`releasemeta.json` when a release needs something new under `/etc`
 (init.d scripts, udev rules, the `push3` patch): the on-device update then
-refuses and asks for `install.sh`. It is `true` now, and stays `true` while
-older layouts are supported (see "Push Hack self-update").
+asks for `install.sh` on every Push that has an older layout (see "Push Hack
+self-update").
 
 ## Reference Docs
 

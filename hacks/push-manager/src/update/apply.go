@@ -42,18 +42,19 @@ const (
 
 // Refusals the user should read. Anything else is a failure.
 var (
-	ErrNeedsReinstall = errors.New("this release changes system files: run install.sh from a computer")
+	ErrNeedsInstaller = errors.New("This version needs the installer on a computer")
+	ErrNoLayout       = errors.New("This version does not say which layout it needs, so it was not installed. Nothing was changed.")
 	ErrHookMismatch   = errors.New("this release needs a new display hook: restart Push first, then update")
 	ErrBusy           = errors.New("an update is already running")
 )
 
 // Manifest is manifest.json from the release.
 type Manifest struct {
-	Version        string         `json:"version"`
-	ShmProtocol    uint32         `json:"shm_protocol"`
-	NeedsReinstall bool           `json:"needs_reinstall"`
-	Files          []ManifestFile `json:"files"`
-	Tarball        struct {
+	Version     string         `json:"version"`
+	ShmProtocol uint32         `json:"shm_protocol"`
+	Layout      int            `json:"layout"` // number the service scripts must have at least (layout.go)
+	Files       []ManifestFile `json:"files"`
+	Tarball     struct {
 		Name   string `json:"name"`
 		SHA256 string `json:"sha256"`
 		Size   int64  `json:"size"`
@@ -121,7 +122,10 @@ type ApplyConfig struct {
 	Installed       string
 	// Vet returns the manifest of a release if its signature is good: Checker.Vet.
 	// Nil: every release is refused.
-	Vet        func(ctx context.Context, rel Release) (Manifest, error)
+	Vet func(ctx context.Context, rel Release) (Manifest, error)
+	// Layout is the number of the installed service scripts. Nil: 0, so every
+	// release needs the installer.
+	Layout     func() int
 	Client     *http.Client
 	MaxTarball int64
 
@@ -238,7 +242,7 @@ func (a *Applier) Run(rel Release) error {
 	if err != nil {
 		return err
 	}
-	if err := fits(m, c.Targets, c.Dirs); err != nil {
+	if err := fits(m, layoutNow(c.Layout), c.Targets, c.Dirs); err != nil {
 		return err
 	}
 	if c.LoadedShm != nil {
@@ -364,10 +368,15 @@ func checkShell(file, name string) error {
 	return nil
 }
 
-// fits: can this build install the release? Signature is checked already.
-func fits(m Manifest, targets, dirs map[string]string) error {
-	if m.NeedsReinstall {
-		return ErrNeedsReinstall
+// fits: can this build install the release on this Push? Signature is checked
+// already. have: InstalledLayout. Layout first: a new one can come with files that
+// we do not know, and then install.sh is the answer.
+func fits(m Manifest, have int, targets, dirs map[string]string) error {
+	if m.Layout < 1 {
+		return ErrNoLayout
+	}
+	if have < m.Layout {
+		return ErrNeedsInstaller
 	}
 	return checkManifestFiles(m, targets, dirs)
 }

@@ -56,6 +56,8 @@ if [[ "${REPAIR}" == false && -z "${CATALOG_URL:-}" && ( -z "${SPECIFIC_HACK}" |
     die "No catalog address: CATALOG_URL in brand.env is empty. Nothing was changed."
 fi
 
+layout_number >/dev/null # stops if it is not good
+
 # Which file goes on the Push: the one in the hack's folder. A Makefile copies it there from
 # build/, which git ignores, so that one can be old, or a bench build. With --build: the
 # newer one, make has just written it.

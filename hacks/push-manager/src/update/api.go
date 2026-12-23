@@ -99,8 +99,9 @@ type statusJSON struct {
 	Installed         string       `json:"installed"`
 	Latest            *releaseJSON `json:"latest"`
 	Available         bool         `json:"available"`
-	Refused           string       `json:"refused"` // latest is newer, but not offered: why
-	Visible           bool         `json:"visible"` // show the bar: available and not dismissed
+	Refused           string       `json:"refused"`         // latest is newer, but not offered: why
+	NeedsInstaller    bool         `json:"needs_installer"` // refused, because only install.sh can bring it
+	Visible           bool         `json:"visible"`         // show the bar: available or needs_installer, and not dismissed
 	Dismissed         string       `json:"dismissed"`
 	LastCheck         *time.Time   `json:"last_check"`
 	NextCheck         *time.Time   `json:"next_check"`
@@ -115,7 +116,7 @@ func (a *API) snapshot() statusJSON {
 	s := a.C.Status()
 	set := a.S.Get()
 	out := statusJSON{
-		Installed: s.Installed, Available: s.Available, Refused: s.Refused, Visible: s.Visible(),
+		Installed: s.Installed, Available: s.Available, Refused: s.Refused, NeedsInstaller: s.NeedsInstaller, Visible: s.Visible(),
 		Dismissed: s.Dismissed, LastError: s.LastError,
 		AutoCheck: set.AutoCheck, IncludePrerelease: set.IncludePrerelease,
 	}

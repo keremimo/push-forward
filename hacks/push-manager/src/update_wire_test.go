@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/federico-pepe/ableton-push-hack/core/gfx/widgets"
 
 	"push-manager/brand"
 )
@@ -148,5 +151,68 @@ func TestOldCacheIsNeverShown(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(updateDir, file)); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+// Number of the three service scripts, and only of these.
+func TestInstalledLayoutReadsOurScripts(t *testing.T) {
+	was := initdDir
+	t.Cleanup(func() { initdDir = was })
+	initdDir = t.TempDir()
+	write := func(id string, n int) {
+		text := fmt.Sprintf("#!/bin/sh\n# push-hack-layout: %d\n", n)
+		if err := os.WriteFile(filepath.Join(initdDir, "push-hack-"+id), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("another-hack", 1)
+	for _, id := range []string{"push-manager", "push-catalog", "push-display"} {
+		if n := installedLayout(); n != 0 {
+			t.Errorf("without %s: %d", id, n)
+		}
+		write(id, 7)
+	}
+	if n := installedLayout(); n != 7 {
+		t.Errorf("all: %d", n)
+	}
+	for _, id := range []string{"push-manager", "push-catalog", "push-display"} {
+		write(id, 6)
+		if n := installedLayout(); n != 6 {
+			t.Errorf("%s has 6: %d", id, n)
+		}
+		write(id, 7)
+	}
+}
+
+// Needs install.sh: the bar says so, and no button installs.
+func TestBarNamesTheInstaller(t *testing.T) {
+	bar := func(version string, ok bool) bool {
+		was, wasPending := updateNeedsInstaller, updatePending
+		defer func() { updateNeedsInstaller, updatePending = was, wasPending }()
+		updateNeedsInstaller = func() (string, bool) { return version, ok }
+		updatePending = func() (string, bool) { return "", false }
+		if b, _ := updateStrip([8]widgets.SoftButton{}, ""); b[7].Label != "" {
+			t.Errorf("button %q", b[7].Label)
+		}
+		if updateCC(CCScreenBot8, 127) {
+			t.Error("the button is taken from the panel")
+		}
+		img := image.NewNRGBA(image.Rect(0, 0, suiW, 160))
+		drawUpdate(img)
+		dark := 0
+		for x := 0; x < suiW; x++ {
+			for y := suiContentBot - updBarH; y < suiContentBot; y++ {
+				if img.NRGBAAt(x, y) == updDark {
+					dark++
+				}
+			}
+		}
+		return img.NRGBAAt(0, suiContentBot-1) == updYellow && dark > 100 // bar with text
+	}
+	if !bar("1.2.0", true) {
+		t.Error("no bar")
+	}
+	if bar("", false) {
+		t.Error("bar without a reason")
 	}
 }

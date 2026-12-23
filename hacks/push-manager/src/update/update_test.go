@@ -45,7 +45,7 @@ func newFixture(t *testing.T, installed string) *fixture {
 	f := &fixture{body: twoReleases, code: 200, etag: `"e1"`, now: time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if version, file, ok := strings.Cut(r.URL.Path[1:], "/"); ok {
-			b := []byte(`{"version":"` + version + `"}`)
+			b := []byte(`{"version":"` + version + `","layout":1}`)
 			if file == "minisig" {
 				b = testSign(t, "release", b)
 			}
@@ -81,6 +81,7 @@ func newFixture(t *testing.T, installed string) *fixture {
 		Logf:              func(string, ...any) {},
 		Keys:              testKeys(t, "release"),
 		AllowedPrefixes:   []string{f.srv.URL + "/"},
+		Layout:            layoutOne,
 	})
 	return f
 }

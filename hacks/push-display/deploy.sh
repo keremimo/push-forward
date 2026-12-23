@@ -41,6 +41,7 @@ for arg in "$@"; do
     esac
 done
 
+layout_number >/dev/null # stops if it is not good
 check_host_key
 
 # ── Remove mode ──────────────────────────────────────────────────────────────

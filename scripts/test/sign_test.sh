@@ -7,6 +7,7 @@ REPO=$(cd "$(dirname "$0")/../.." && pwd)
 R=$(cd "$(mktemp -d)" && pwd)
 trap 'rm -rf "$R"' EXIT
 unset PUSH_HACK_VERSION PUSH_HACK_RELEASE_KEYS PUSH_HACK_UPDATE_URL EXPECT
+unset $(git rev-parse --local-env-vars)
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t.invalid
 C=$R/repo
@@ -90,6 +91,7 @@ cp "$R/second.pub" keys/spare.pub
 programs
 commit
 tag
+TAGGED=$(git rev-parse HEAD)
 
 CASE="good"
 sign || fail "exit $?"
@@ -163,7 +165,7 @@ git update-index --no-skip-worktree hacks/push-display/known-os
 git checkout -q .
 
 CASE="files changed in the private folder"
-for CHANGE in "sed -i.bak 's/\"needs_reinstall\": true/\"needs_reinstall\": false/' dist/manifest.json" \
+for CHANGE in "sed -i.bak 's/\"layout\": /\"layout\": 9/' dist/manifest.json" \
     'echo >>"$(echo dist/*.tar.gz)"' \
     'echo 9.99 >>hacks/push-display/known-os; bash scripts/package-release.sh >/dev/null 2>&1'; do
     trick minisign <<<"$CHANGE"
@@ -180,6 +182,78 @@ for SIGNAL in INT TERM HUP; do
     [ -z "$(ls dist/*.minisig 2>/dev/null)" ] || fail "$SIGNAL: signature left behind"
 done
 TRICKS=
+
+CASE="Ctrl-C once more while it cleans up"
+trick cp <<<"" # makes the folder empty
+cat >"$R/trick/cp" <<END
+#!/bin/bash
+"$(command -v cp)" "\$@" || exit 1
+case "\$*" in *.minisig*"$C/dist/") touch "$R/trick/done"; kill -INT \$PPID; sleep 1 ;; esac
+END
+# The terminal sends it to both: script and rm
+cat >"$R/trick/rm" <<END
+#!/bin/bash
+[ ! -e "$R/trick/done" ] || kill -INT \$PPID \$\$
+exec "$(command -v rm)" "\$@"
+END
+chmod +x "$R/trick/"*
+sign && fail "exit 0"
+[ -e "$R/trick/done" ] || fail "trick did not run"
+[ -z "$(ls dist/*.minisig 2>/dev/null)" ] || fail "signature left behind"
+TRICKS=
+
+CASE="git hooks of the user"
+mkdir -p "$R/hooks" "$R/template/hooks"
+printf '#!/bin/sh\ntouch "%s/hooked"\n[ ! -e hacks/push-display/known-os ] || echo 9.99 >>hacks/push-display/known-os\n' "$R" >"$R/hooks/post-checkout"
+chmod +x "$R/hooks/post-checkout"
+for HOOK in post-index-change reference-transaction; do cp "$R/hooks/post-checkout" "$R/hooks/$HOOK"; done
+cp "$R/hooks/"* "$R/template/hooks/"
+for SET in "core.hooksPath $R/hooks" "init.templateDir $R/template"; do
+    git config --file "$R/gitconfig" ${SET% *} "${SET#* }"
+    GIT_CONFIG_GLOBAL=$R/gitconfig sign || fail "$SET: exit $?"
+    tagged
+    # git status in our folder may run them, that is not the release
+    rm -f "$R/gitconfig" "$R/hooked"
+    git checkout -q .
+done
+
+CASE="git variables in the environment"
+git init -q "$R/elsewhere" || fail init
+for DIR in "$C/.git" "$R/elsewhere/.git"; do
+    GIT_DIR=$DIR GIT_INDEX_FILE=$R/index GIT_WORK_TREE=$R/elsewhere sign || fail "$DIR: exit $?"
+    tagged
+    git symbolic-ref -q HEAD >/dev/null || fail "$DIR: HEAD of the repo is detached"
+done
+
+CASE="MINISIGN_CONFIG_DIR without the full path"
+(cd "$R" && MINISIGN_CONFIG_DIR=keys bash "$C/scripts/sign-release.sh") >"$R/out" 2>&1 </dev/null || fail "exit $?"
+tagged
+(cd "$R" && MINISIGN_CONFIG_DIR=none bash "$C/scripts/sign-release.sh") >"$R/out" 2>&1 </dev/null && fail "none: exit 0"
+has "no private key at $R/none/minisign.key" || fail "none: text"
+
+CASE="layout number"
+# release LAYOUT TAG: a commit with this number (or this text), and its tag
+layout() {
+    printf '%s\n' "$1" >releasemeta.json
+    git commit -qam "$1" && git tag -f "$2" >/dev/null || fail "commit"
+}
+layout '{"layout": 3}' v7.8.7
+layout '{"needs_reinstall": true}' v7.8.6 # as the old releases
+git tag not-a-release
+layout '{"layout": 2}' "v$V"
+early "layout 2 is smaller than the 3 of v7.8.7"
+for BAD in '{}' '{"layout": 0}' '{"layout": "3"}' '{"layout": true}' '{'; do
+    layout "$BAD" "v$V"
+    early "no good layout number"
+done
+layout '{"layout": 3}' "v$V"
+sign || fail "same number: exit $?"
+grep -q '"layout": 3' dist/manifest.json || fail "not in the manifest"
+layout '{"layout": 10}' "v$V"
+sign || fail "higher number: exit $?"
+git tag -d v7.8.7 v7.8.6 not-a-release >/dev/null
+git reset -q --hard "$TAGGED"
+tag
 
 CASE="EXPECT"
 EXPECT=$SHA sign || fail "same number: exit $?"

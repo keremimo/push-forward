@@ -16,6 +16,13 @@ has "is new to Push Hack" && fail "known version called new"
 cmp "$REPO/hacks/push-display/push_hook.so" "$D/push_hook.so" || fail "hook"
 cmp "$REPO/hacks/push-display/known-os" "$D/known-os" || fail "known-os"
 [ -x "$D/start-guard" ] && [ -x "$D/guard-watch" ] || fail "guard scripts"
+[ -n "$LAYOUT" ] || fail "no layout in releasemeta.json"
+eq layouts "$(layouts)" "$LAYOUT $LAYOUT $LAYOUT "
+for P in push-manager push-catalog push-display; do
+    sh -n "$R/etc/init.d/push-hack-$P" || fail "$P: service script"
+    # cut while it is copied: number is gone too
+    eq "$P: last line" "$(tail -n 1 "$R/etc/init.d/push-hack-$P")" "# push-hack-layout: $LAYOUT"
+done
 eq "no leftovers" "$(find "$D" -name '*.new')" ""
 
 CASE="install again: one restart, hook is a new file"
@@ -52,12 +59,13 @@ cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
 CASE="another hack: no restart"
 run scripts/install.sh --yes --hack push-catalog || fail "exit $?"
 eq app "$(app)" ""
+eq "layout only where it was written" "$(layouts)" " $LAYOUT  "
 
 CASE="no catalog address: stops before it touches the Push"
 OURS=$REPO
 REPO=$R/repo
 mkdir "$REPO"
-cp -r "$OURS/lib" "$OURS/scripts" "$OURS/hacks" "$OURS/remote-script" "$REPO/"
+cp -r "$OURS/lib" "$OURS/scripts" "$OURS/hacks" "$OURS/remote-script" "$OURS/releasemeta.json" "$REPO/"
 for LINE in 'CATALOG_URL=""' ''; do
     sed "s|^CATALOG_URL=.*|$LINE|" "$OURS/brand.env" >"$REPO/brand.env"
     for HACK in "" "--hack push-catalog" "--dry-run"; do
@@ -70,13 +78,28 @@ for LINE in 'CATALOG_URL=""' ''; do
     unset CATALOG_URL
     run scripts/install.sh --yes --hack push-display || fail "'$LINE' push-display: exit $?"
 done
+
+CASE="layout number missing or damaged: stops before it touches the Push"
+cp "$OURS/brand.env" "$REPO/"
+for META in '' '{' '{\n  "layout": 0\n}' '{\n  "layout": "x"\n}' '{\n  "layout": 1.5\n}' '{\n  "needs_reinstall": true\n}'; do
+    printf "$META" >"$REPO/releasemeta.json"
+    for HOW in "" "--repair" "--hack push-display"; do
+        # shellcheck disable=SC2086
+        run scripts/install.sh --yes $HOW && fail "'$META' $HOW: exit 0"
+        has "releasemeta.json has no good layout number. Nothing was changed." || fail "'$META' $HOW: text"
+        eq "contact with the Push" "$(cat "$LOG")" ""
+    done
+done
+printf '{\n  "layout": 23,\n  "include_remote_script": true\n}\n' >"$REPO/releasemeta.json"
+run scripts/install.sh --yes || fail "23: exit $?"
+eq "from releasemeta.json" "$(layouts)" "23 23 23 "
 REPO=$OURS
 rm -rf "$R/repo"
 
 CASE="which program goes on the Push"
 REPO=$R/repo
 mkdir -p "$REPO"
-cp -r "$OURS/lib" "$OURS/scripts" "$OURS/hacks" "$OURS/remote-script" "$OURS/brand.env" "$OURS/VERSION" "$REPO/"
+cp -r "$OURS/lib" "$OURS/scripts" "$OURS/hacks" "$OURS/remote-script" "$OURS/brand.env" "$OURS/VERSION" "$OURS/releasemeta.json" "$REPO/"
 P=$REPO/hacks/push-display
 mkdir -p "$P/build"
 echo stale >"$P/build/push_hook.so"
@@ -311,6 +334,7 @@ eq "no: app" "$(app)" ""
 eq "no: line" "$(grep -c push_hook "$PUSH3")" 1
 echo y | run hacks/push-display/deploy.sh --no-build || fail "yes: exit $?"
 eq "yes: app" "$(app)" "stop start:$D/push_hook.so "
+eq "layout" "$(layouts)" "  $LAYOUT "
 [ -e "$R/etc/rc5.d/S20push-hack-push-display" ] || fail "no boot link"
 touch "$PUSH3.push-hack.123"
 run hacks/push-display/deploy.sh --remove || fail "remove: exit $?"

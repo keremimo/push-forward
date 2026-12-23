@@ -241,7 +241,7 @@ func TestGuardFilesRefused(t *testing.T) {
 		"dots":               {nil, entry("push-display/guard/../start-guard"), "does not know", false},
 		"absolute":           {nil, entry("/etc/init.d/push3"), "does not know", false},
 		"twice":              {nil, entry(pGuard), "is bad", false},
-		"needs reinstall":    {nil, func(r *rel) { r.man.NeedsReinstall = true }, ErrNeedsReinstall.Error(), false},
+		"needs installer":    {nil, func(r *rel) { r.man.Layout = 2 }, ErrNeedsInstaller.Error(), false},
 		"dots in the script": {func(r *rel) {
 			r.dirs = map[string]string{pScript: filepath.Join(r.inst, "PushHack")}
 			r.files[pScript+"/__init__.py"] = []byte("x")

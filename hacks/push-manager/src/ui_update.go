@@ -7,6 +7,7 @@ package main
 // release is known and not dismissed. The 8th under-screen button is UPDATE.
 // It opens a prompt: button 7 is OK, button 8 is CANCEL. The opening button
 // cancels, so a double tap never installs. The prompt shuts itself after 15 s.
+// A release that needs install.sh gets the bar with that text, and no button.
 //
 // Text here reaches the screen: ASCII only (see CLAUDE.md).
 
@@ -57,6 +58,15 @@ var updatePending = func() (string, bool) { // var: tests
 		return "", false
 	}
 	return updateChecker.Pending()
+}
+
+// updateNeedsInstaller is the version that only install.sh can bring, if any. It
+// gets the bar, but no button.
+var updateNeedsInstaller = func() (string, bool) { // var: tests
+	if updateChecker == nil {
+		return "", false
+	}
+	return updateChecker.NeedsInstaller()
 }
 
 // updateInstall runs when the user presses OK.
@@ -202,7 +212,11 @@ func drawUpdate(img *image.NRGBA) {
 	now := time.Now()
 	if !pending {
 		// After a good update nothing is pending, but its result still shows.
-		if msg := updateResultLine(now); msg != "" {
+		msg := updateResultLine(now)
+		if v, ok := updateNeedsInstaller(); ok && msg == "" {
+			msg = asciiLine("Push Hack "+v+" is available. "+update.ErrNeedsInstaller.Error(), 120)
+		}
+		if msg != "" {
 			y := suiContentBot - updBarH
 			fillRect(img, 0, y, suiW, updBarH, updYellow)
 			drawText(img, 8, y+updBarH-3, msg, updDark)

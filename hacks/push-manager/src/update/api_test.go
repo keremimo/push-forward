@@ -1,6 +1,7 @@
 package update
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -173,7 +174,18 @@ func TestAPIResultAndAck(t *testing.T) {
 func TestAPIInstallGuard(t *testing.T) {
 	f := newFixture(t, "0.1.10-alpha")
 	a, h := newAPI(t, f)
-	a.A = NewApplier(ApplyConfig{Dir: f.dir, Installed: "0.1.10-alpha"})
+	// The update runs on after the answer. Hold it while we look, and wait for its
+	// end: it writes in f.dir, which goes away with the test.
+	hold, ended := make(chan struct{}), make(chan struct{})
+	a.A = NewApplier(ApplyConfig{Dir: f.dir, Installed: "0.1.10-alpha",
+		Vet:  func(context.Context, Release) (Manifest, error) { <-hold; return Manifest{}, ErrNotSigned },
+		Logf: func(string, ...any) { close(ended) }}) // called when Run is over
+	t.Cleanup(func() {
+		close(hold)
+		if a.A.State().Phase != "" {
+			<-ended
+		}
+	})
 	do(h, "POST", "/api/update/check", "")
 	busy, inside := errors.New("A plugin job is running."), false
 	a.Guard = func(start func() error) error {
