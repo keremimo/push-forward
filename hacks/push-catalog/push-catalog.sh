@@ -9,6 +9,8 @@
 #   push-catalog installed            # what's installed now (id + running state)
 #   push-catalog remember             # write the list of hacks that are on, if none yet
 #   push-catalog repair               # after a system update: services back, listed hacks on
+#   push-catalog suspend              # before a system update: all hacks off, list kept
+#   push-catalog resume               # listed hacks on again
 #   push-catalog --self-test          # offline checks (runs anywhere)
 #
 # Mirrors the framework's install.sh, but runs ON the Push. Needs root for the
@@ -566,6 +568,43 @@ cmd_repair() {
   return "$failed"
 }
 
+# Prepare for update: every hack that is on goes off (stop, no start link).
+# List stays, so resume or repair bring the same ones back.
+cmd_suspend() {
+  cmd_remember
+  local id svc failed=0
+  for id in $(catalog_hacks); do
+    has_link "$id" || continue
+    [ -f "$ENABLED_FILE" ] || die "cannot write down which hacks are on (bad hack.json?): nothing stopped"
+    svc="push-hack-$id"
+    # stop failed: keep the link, so a second suspend tries again
+    { [ ! -f "$INITD_DIR/$svc" ] || as_root "$INITD_DIR/$svc" stop; } &&
+      unlink_service "$svc" && ! has_link "$id" ||
+      { info "$id: could not be turned off"; failed=1; continue; }
+    info "$id: off"
+  done
+  return "$failed"
+}
+
+cmd_resume() {
+  [ -f "$ENABLED_FILE" ] || { info "no list of hacks that were on — nothing to turn on"; return 0; }
+  local id dir bin failed=0
+  for id in $(catalog_hacks); do
+    grep -qxF "$id" "$ENABLED_FILE" || continue
+    dir="$PUSH_HACK_DIR/hacks/$id"
+    if [ ! -f "$INITD_DIR/push-hack-$id" ]; then # listed, but never had a service
+      [ -f "$dir/hack.json" ] || continue
+      bin="$(hack_binary "$dir")" || { info "$id: cannot read hack.json"; failed=1; continue; }
+      [ -n "$bin" ] || continue
+      make_service "$id" "$dir" "$bin" || { info "$id: could not make its service"; failed=1; continue; }
+    fi
+    start_service "$id"
+    if has_link "$id"; then info "$id: on"
+    else info "$id: could not be turned on"; failed=1; fi
+  done
+  return "$failed"
+}
+
 # write_init_script <out> <svc> <id> <dir> <binary> <log>
 #
 # stop() WAITS for the hack to exit (SIGKILL after 5 s). It used to send
@@ -810,7 +849,8 @@ EOF
     printf '{"id":"%s","version":"1","binary":"%s"}\n' "$1" "${2:-}" > "$t/data/hacks/$1/hack.json"
     if [ -n "${2:-}" ]; then printf '#!/bin/sh\nexit 0\n' > "$t/data/hacks/$1/$2"; chmod +x "$t/data/hacks/$1/$2"; fi
   }
-  script() { echo '#!/bin/sh' > "$t/initd/push-hack-$1"; chmod +x "$t/initd/push-hack-$1"; }
+  # stub service: says what it was asked
+  script() { printf '#!/bin/sh\necho "$1 push-hack-%s"\n' "$1" > "$t/initd/push-hack-$1"; chmod +x "$t/initd/push-hack-$1"; }
   link() { ln -sf "$t/initd/push-hack-$1" "$t/etc/rc2.d/S99push-hack-$1"; }
   linked() { ls "$t"/etc/rc*.d/S*"push-hack-$1" >/dev/null 2>&1; }
   list_is() { # <ids, space separated> <what>
@@ -951,6 +991,63 @@ EOF
       start)  linked a || die "self-test: failed start lost the link of a" ;;
     esac
   done
+
+  # suspend (Prepare for update): all on hacks off, list kept, core untouched
+  setup_abc() { # a, b on; c off; a core hack on
+    fresh; hack a run; hack b run; hack c run; script a; link a; script b; link b; script c
+    script push-manager; link push-manager
+  }
+  setup_abc
+  out="$(pc suspend)" || die "self-test: suspend failed: $out"
+  linked a || linked b && die "self-test: suspend left a hack on"
+  linked push-manager || die "self-test: suspend touched a core hack"
+  echo "$out" | grep -q "^stop push-hack-a$" && echo "$out" | grep -q "^stop push-hack-b$" \
+    || die "self-test: suspend did not stop: $out"
+  echo "$out" | grep -Eq "push-hack-(c|push-manager)" && die "self-test: suspend stopped c or a core hack"
+  [ -x "$t/initd/push-hack-a" ] || die "self-test: suspend removed a script"
+  list_is "a b" "suspend makes a missing list"
+  out="$(pc suspend)" || die "self-test: second suspend failed: $out"
+  # the daemon runs remember at each start: all off must not become the list
+  pc remember >/dev/null || die "self-test: remember failed"
+  list_is "a b" "remember while suspended"
+  out="$(pc resume)" || die "self-test: resume failed: $out"
+  linked a && linked b || die "self-test: resume did not turn a and b on"
+  linked c && die "self-test: resume turned c on"
+  echo "$out" | grep -q "push-hack-push-manager" && die "self-test: resume touched a core hack"
+  list_is "a b" "resume keeps the list"
+  out="$(pc resume)" || die "self-test: resume without suspend failed: $out"
+  # a listed hack that never had a service (counted as on) gets one
+  fresh; hack dev run; echo dev > "$t/data/enabled-hacks"
+  out="$(pc resume)" || die "self-test: resume of a hack without service failed: $out"
+  linked dev || die "self-test: resume left a listed hack without service off"
+
+  # one hack that fails does not stop the others
+  for what in stop unlink link; do
+    setup_abc
+    case "$what" in
+      stop)   fail='*initd/push-hack-a?stop' ;;
+      unlink) fail='rm?*S99push-hack-a*' ;;
+      link)   fail='ln?*S99push-hack-a'; pc suspend >/dev/null || die "self-test: suspend failed" ;;
+    esac
+    printf '%s' "$fail" > "$t/fail"
+    rc=0
+    if [ "$what" = link ]; then
+      out="$(pc resume)" || rc=$?
+      linked b && [ "$rc" != 0 ] && echo "$out" | grep -q "a: could not be turned on" \
+        || die "self-test: failed link in resume ($rc): $out"
+    else
+      out="$(pc suspend)" || rc=$?
+      linked b && die "self-test: failed $what of a left b on: $out"
+      linked a && [ "$rc" != 0 ] && echo "$out" | grep -q "a: could not be turned off" \
+        || die "self-test: failed $what not reported ($rc): $out"
+    fi
+  done
+
+  # what is on cannot be written down: stop nothing
+  fresh; hack a run; hack b run; script a; link a; echo broken > "$t/data/hacks/b/hack.json"
+  out="$(pc suspend)" && die "self-test: suspend without a list went on: $out"
+  linked a || die "self-test: suspend stopped a hack it cannot bring back"
+  unset -f setup_abc
 
   [ ! -e "$t/used-update-rc" ] || die "self-test: update-rc.d used on made-up folders"
   unset -f pc fresh hack script link linked list_is
@@ -1197,6 +1294,8 @@ case "${1:---help}" in
   installed)  cmd_installed ;;
   remember)   cmd_remember ;;
   repair)     cmd_repair ;;
+  suspend)    cmd_suspend ;;
+  resume)     cmd_resume ;;
   --self-test) self_test ;;
-  *) sed -n '2,12p' "$0" ;;
+  *) sed -n '2,14p' "$0" ;;
 esac

@@ -60,16 +60,21 @@ func main() {
 	addr := flag.String("addr", "", "override listen address (default :<port from config>)")
 	showVersion := flag.Bool("version", false, "print the Push Hack release this binary is from and exit")
 	repair := flag.Bool("repair", false, "after a system update: bring back the hacks' services and exit (run as root)")
+	suspend := flag.Bool("suspend", false, "before a system update: turn off the hacks, keep the list, and exit (run as root)")
+	resume := flag.Bool("resume", false, "turn the listed hacks on again and exit (run as root)")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(buildVersion)
 		return
 	}
-	if *repair {
-		out, err := runStore("", "repair")
+	for verb, on := range map[string]*bool{"repair": repair, "suspend": suspend, "resume": resume} {
+		if !*on {
+			continue
+		}
+		out, err := runStore("", verb)
 		fmt.Print(out)
 		if err != nil {
-			log.Fatalf("repair: %v", err)
+			log.Fatalf("%s: %v", verb, err)
 		}
 		return
 	}

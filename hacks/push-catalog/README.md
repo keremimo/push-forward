@@ -37,6 +37,14 @@ Push Catalog writes the hacks that are on to `/data/push-hack/enabled-hacks` (on
 
 `push-catalog -repair` (as root) makes the service of every installed hack again, and turns on the hacks in the list. With no list, it turns on all of them and names them. It does not touch the three core hacks or hacks without a program. If one hack fails, it says so, goes on with the others and exits with an error. A hack with an unreadable `hack.json` is named and skipped. It needs no network and no running Push Catalog.
 
+## Off and on for a system update
+
+These are for "Prepare for update". Run them as root: `push-catalog -suspend` and `push-catalog -resume`.
+
+`suspend` stops every hack that is on and removes its start at boot. It leaves `enabled-hacks` as it is, and makes the file first if it is missing. If it cannot make it, it stops nothing. `resume` turns on the hacks in the list.
+
+Both leave the three core hacks alone. If one hack fails, they say so, go on with the others and exit with an error. Running either twice does no harm.
+
 ## Version and updates
 
 `push-catalog -version` prints the Push Hack release this binary comes from (the `VERSION` file at the repo root).
