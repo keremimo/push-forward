@@ -101,7 +101,7 @@ fn run(args: &[OsString]) -> i32 {
         places.env.push(("PUSH_CATALOG_REGISTRY", registry.clone()));
     }
     remember(&places.push_hack, |say| {
-        if let Err(e) = store::install::clean(&places) {
+        if let Err(e) = store::install::clean(&places, say) {
             log::line(&format!("catalog-tmp: {e}"));
         }
         store::remember(&places, say)

@@ -674,9 +674,9 @@ fn over_the_old_version() {
     fs::remove_file(old.join("run")).unwrap();
     symlink(t.0.join("victim/x"), old.join("run")).unwrap();
     fs::set_permissions(new.join("ui"), Permissions::from_mode(0o700)).unwrap();
-    place(&new, &old).unwrap();
+    place(&new, &old, &|| ()).unwrap();
     assert_eq!(text(old.join("hack.json")), "1");
-    finish(&new, &old).unwrap();
+    finish(&new, &old, &|| ()).unwrap();
     for (name, want) in [
         ("hack.json", "2"),
         ("run", "2"),
@@ -701,16 +701,16 @@ fn a_first_version_and_one_that_is_a_link() {
     let t = Folder::new();
     let (new, to) = (t.0.join("new"), t.0.join("a"));
     tree(&new, &[("hack.json", "1")]);
-    place(&new, &to).unwrap();
-    finish(&new, &to).unwrap();
+    place(&new, &to, &|| ()).unwrap();
+    finish(&new, &to, &|| ()).unwrap();
     assert_eq!(text(to.join("hack.json")), "1");
     assert!(!new.exists());
     let away = t.0.join("away");
     fs::rename(&to, &away).unwrap();
     symlink(&away, &to).unwrap();
     tree(&new, &[("hack.json", "2")]);
-    place(&new, &to).unwrap();
-    finish(&new, &to).unwrap();
+    place(&new, &to, &|| ()).unwrap();
+    finish(&new, &to, &|| ()).unwrap();
     assert_eq!(
         (text(to.join("hack.json")), text(away.join("hack.json"))),
         ("2".into(), "1".into())
@@ -726,7 +726,7 @@ fn a_folder_in_the_way_changes_nothing() {
         &old,
         &[("hack.json", "1"), ("a", "1"), ("ui/lib/mine", "1")],
     );
-    let why = place(&new, &old).unwrap_err();
+    let why = place(&new, &old, &|| ()).unwrap_err();
     let want = "a/ui/lib is a folder, and a file in the new version. Nothing was changed";
     assert_eq!((why.why.as_str(), why.changed), (want, false));
     assert_eq!(text(old.join("a")), "1");
@@ -742,7 +742,7 @@ fn an_error_says_if_something_is_new() {
         tree(&new, &[("hack.json", "2"), ("a/y", "2"), ("x/y", "2")]);
         tree(&old, &[("hack.json", "1"), ("a/y", "1"), ("x/y", "1")]);
         fs::set_permissions(old.join(locked), Permissions::from_mode(0o555)).unwrap();
-        if let Err(not) = place(&new, &old) {
+        if let Err(not) = place(&new, &old, &|| ()) {
             assert_eq!(not.changed, changed, "{locked}");
         }
         assert_eq!(text(old.join("hack.json")), "1");

@@ -361,10 +361,12 @@ pub fn repair(p: &Places, say: Say) -> Done {
 }
 
 /// Before a system update: each hack that is on goes off. The list stays, for resume and repair.
+/// A half one has no link, but its old program can still run.
 pub fn suspend(p: &Places, say: Say) -> Done {
     remember(p, say)?;
     let mut on = hacks(p);
-    on.retain(|id| service::has_link(p, id));
+    let runs = |id: &str| service::alive(p, id) == Some(true);
+    on.retain(|id| service::has_link(p, id) || is_half(p, id) && runs(id));
     if on.is_empty() {
         return Ok(());
     }
@@ -373,7 +375,7 @@ pub fn suspend(p: &Places, say: Say) -> Done {
         return fail(say, why);
     };
     // on but not listed: list it first, or it stays off. listed but off stays
-    ids.extend_from_slice(&on);
+    ids.extend(on.iter().filter(|id| service::has_link(p, id)).cloned());
     write_list(p, ids, say)?;
     let mut done = Ok(());
     for id in on {

@@ -311,6 +311,10 @@ impl Install<'_> {
         let mut changed = false;
         let mut swap = |say: Say| -> Result<(), String> {
             mark_half(p, id, true, say).map_err(|()| "cannot write that it begins")?;
+            if before.folder && before.linked {
+                // on, maybe not listed: after a cut only the list knows it
+                note(p, id, true, say).map_err(|()| "cannot write down that it is on")?;
+            }
             service::unlink(p, id).map_err(|e| e.to_string())?;
             let service = |say: Say| match hack.binary() {
                 Binary::Is(binary) => {
@@ -328,7 +332,7 @@ impl Install<'_> {
                 None => Ok(()),
             };
             let mut files = || {
-                let placed = archive::place(new, &p.hack(id));
+                let placed = archive::place(new, &p.hack(id), &file::cut_here);
                 placed.map_err(|not| {
                     changed |= not.changed;
                     not.why
@@ -345,7 +349,7 @@ impl Install<'_> {
             payload()?;
             service(say)?;
             self.give(id, say);
-            archive::finish(new, &p.hack(id)).map_err(|e| e.to_string())
+            archive::finish(new, &p.hack(id), &file::cut_here).map_err(|e| e.to_string())
         };
         if let Err(why) = swap(say) {
             if changed {
@@ -479,8 +483,9 @@ fn work_folder(p: &Places) -> PathBuf {
     p.push_hack.join("catalog-tmp")
 }
 
-/// Of an install that was cut.
-pub fn clean(p: &Places) -> io::Result<()> {
+/// After an install that was cut. The Remote Script goes back now: Live needs one.
+pub fn clean(p: &Places, say: Say) -> io::Result<()> {
+    payload::mend(p, say);
     clear(&work_folder(p))
 }
 

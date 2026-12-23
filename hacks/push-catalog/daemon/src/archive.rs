@@ -326,13 +326,14 @@ pub struct NotPlaced {
 /// Moves the finished tree over the old one, file by file, all on disk at the end. hack.json waits
 /// for `finish`: until then the hack says that it is the old version. No folder there yet: all in
 /// one step, hack.json too. What is only in the old one stays. A link there is replaced, never
-/// followed: folders are open while we work in them, so nobody can swap one.
-pub fn place(from: &Path, to: &Path) -> Result<(), NotPlaced> {
+/// followed: folders are open while we work in them, so nobody can swap one. step: called between
+/// two changes.
+pub fn place(from: &Path, to: &Path, step: &dyn Fn()) -> Result<(), NotPlaced> {
     let mut changed = false;
-    place_in(from, to, &mut changed).map_err(|why| NotPlaced { why, changed })
+    place_in(from, to, &mut changed, step).map_err(|why| NotPlaced { why, changed })
 }
 
-fn place_in(from: &Path, to: &Path, changed: &mut bool) -> Result<(), String> {
+fn place_in(from: &Path, to: &Path, changed: &mut bool, step: &dyn Fn()) -> Result<(), String> {
     let show = |e: io::Error| format!("{}: {e}", to.display());
     let (dir, name) = above(to).map_err(show)?;
     if let Some(at) = in_the_way(from, &dir, name).map_err(show)? {
@@ -345,23 +346,23 @@ fn place_in(from: &Path, to: &Path, changed: &mut bool) -> Result<(), String> {
         && kind(&dir, name).map_err(|e| show(e.into()))? == Some(FileType::Directory)
     {
         let sub = folder(&dir, name).map_err(|e| show(e.into()))?;
-        return merge_into(from, sub, Some(JSON), changed).map_err(show);
+        return merge_into(from, sub, Some(JSON), changed, step).map_err(show);
     }
-    merge(from, &dir, name, changed)
-        .and_then(|()| sync(&dir))
+    merge(from, &dir, name, changed, step)
+        .and_then(|()| sync(&dir, step))
         .map_err(show)
 }
 
 /// The last step: hack.json. Nothing to do if there was no folder before.
-pub fn finish(from: &Path, to: &Path) -> io::Result<()> {
+pub fn finish(from: &Path, to: &Path, step: &dyn Fn()) -> io::Result<()> {
     let from = from.join(JSON);
     if !from.exists() {
         return Ok(());
     }
     let (dir, name) = above(to)?;
     let sub = folder(&dir, name)?;
-    merge(&from, &sub, OsStr::new(JSON), &mut false)?;
-    sync(&sub)
+    merge(&from, &sub, OsStr::new(JSON), &mut false, step)?;
+    sync(&sub, step)
 }
 
 const JSON: &str = "hack.json";
@@ -373,8 +374,8 @@ fn above(at: &Path) -> io::Result<(OwnedFd, &OsStr)> {
     Ok((rustix::fs::open(dir, FOLDER, Mode::empty())?, name))
 }
 
-fn sync(dir: &OwnedFd) -> io::Result<()> {
-    crate::file::cut_here();
+fn sync(dir: &OwnedFd, step: &dyn Fn()) -> io::Result<()> {
+    step();
     Ok(rustix::fs::fsync(dir)?)
 }
 
@@ -412,11 +413,17 @@ fn in_the_way(from: &Path, dir: &OwnedFd, name: &OsStr) -> io::Result<Option<Pat
     Ok(None)
 }
 
-fn merge(from: &Path, dir: &OwnedFd, name: &OsStr, changed: &mut bool) -> io::Result<()> {
+fn merge(
+    from: &Path,
+    dir: &OwnedFd,
+    name: &OsStr,
+    changed: &mut bool,
+    step: &dyn Fn(),
+) -> io::Result<()> {
     let there = kind(dir, name)?;
     if real_folder(from) {
         if there == Some(FileType::Directory) {
-            return merge_into(from, folder(dir, name)?, None, changed);
+            return merge_into(from, folder(dir, name)?, None, changed, step);
         }
         if there.is_some() {
             *changed = true;
@@ -425,21 +432,27 @@ fn merge(from: &Path, dir: &OwnedFd, name: &OsStr, changed: &mut bool) -> io::Re
     }
     rustix::fs::renameat(CWD, from, dir, name)?;
     *changed = true;
-    crate::file::cut_here();
+    step();
     Ok(())
 }
 
 /// All but one.
-fn merge_into(from: &Path, to: OwnedFd, but: Option<&str>, changed: &mut bool) -> io::Result<()> {
+fn merge_into(
+    from: &Path,
+    to: OwnedFd,
+    but: Option<&str>,
+    changed: &mut bool,
+    step: &dyn Fn(),
+) -> io::Result<()> {
     for inner in names(from)? {
         if but.is_none_or(|but| inner != but) {
-            merge(&from.join(&inner), &to, &inner, changed)?;
+            merge(&from.join(&inner), &to, &inner, changed, step)?;
         }
     }
     let new = fs::metadata(from)?;
     rustix::fs::fchmod(&to, Mode::from_raw_mode(new.permissions().mode() as _))?;
     *changed = true;
-    sync(&to)
+    sync(&to, step)
 }
 
 fn names(dir: &Path) -> io::Result<Vec<OsString>> {

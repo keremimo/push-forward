@@ -47,7 +47,7 @@ These are for "Prepare for update". Run them as root: `push-catalog -suspend` an
 
 `suspend` stops every hack that is on and removes its start at boot. It leaves `enabled-hacks` as it is, and makes the file first if it is missing. If it cannot make it, it stops nothing. `resume` turns on the hacks in the list.
 
-`suspend` first adds to the list any hack that is on but not in it. A hack that does not stop (still running after `kill -9`) stays on. Give one of `-repair`, `-suspend` and `-resume` at a time.
+`suspend` first adds to the list any hack that is on but not in it. It also stops a hack whose install was cut and whose old program still runs. A hack that does not stop (still running after `kill -9`) stays on. Give one of `-repair`, `-suspend` and `-resume` at a time.
 
 Both leave the three core hacks alone. If one hack fails or does not start, they say so, go on with the others and exit with an error. Running either twice does no harm.
 
@@ -100,10 +100,10 @@ re-embed it automatically.
 
 Its install goes in this order. Everything is downloaded, unpacked and checked in
 `/data/push-hack/catalog-tmp` first. An error up to here changes nothing. It stops if less than 1 GiB or 10,000 files would be
-free on the disk: before the download, every 8 MiB while it unpacks, and before it copies a Remote
-Script. Then:
+free on the disk: before the download, every 8 MiB and every 256 files or folders while it
+unpacks, and before and while it copies a Remote Script. Then:
 
-1. The id goes into `/data/push-hack/half-installed`, and the start links of the hack are removed.
+1. The id goes into `/data/push-hack/half-installed`, and the start links of the hack are removed. A hack that was on is in `enabled-hacks` before that.
 2. The new files replace the old ones, but not `hack.json`. Then the Remote Script (the old one
    keeps a hidden name until the end), the init script and `enabled-hacks`.
 3. `hack.json` is replaced. All is on the disk now.
@@ -112,6 +112,7 @@ Script. Then:
 A first install does step 2 in another order: the folder of the hack comes last, in one step. A hack
 that is in `half-installed` and has no start link was cut in the middle. `-repair`, `-resume` and
 **Enable** do not turn it on, and the page offers **Update** or **Install**. That repairs all of it.
+If the cut left no Remote Script for Live, the next start of Push Catalog puts the old one back.
 
 All of these need Docker, except
 `measure.py`, which needs Linux:

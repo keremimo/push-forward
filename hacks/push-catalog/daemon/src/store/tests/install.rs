@@ -426,6 +426,7 @@ struct Before {
     name: &'static str,
     there: bool,
     on: bool,
+    listed: bool,         // only with on
     binary: &'static str, // of version 2
 }
 
@@ -471,6 +472,9 @@ fn cut_at(n: usize, before: &Before) -> bool {
         if !before.on {
             s.t.good(s.t.act(disable, "a"));
         }
+        if !before.listed {
+            s.t.enabled("");
+        }
         assert!(complete(&s, "1", "run"));
     }
     let two = archive(&version(&s, "2", before.binary));
@@ -501,10 +505,12 @@ fn cut_at(n: usize, before: &Before) -> bool {
     let new = complete(&s, "2", before.binary);
     let old = before.there && complete(&s, "1", "run");
     assert!(!on || old || new, "{what}: a mix starts");
-    if before.there && before.on && !before.binary.is_empty() {
+    // listed, or no link was touched yet
+    if before.there && before.on && !before.binary.is_empty() && (before.listed || !on) {
         s.t.list_is("a\n");
     }
-    clean(&s.t.p).unwrap();
+    clean(&s.t.p, &mut |_| ()).unwrap();
+    assert!(!before.there || whole("Fixture"), "{what}: none for Live");
     s.t.good(s.t.all(remember));
     // the page: only a finished one is called done
     let page = crate::catalog::show(&s.t.p, &s.shared.registry).unwrap();
@@ -571,6 +577,7 @@ const UPDATE: Before = Before {
     name: "update",
     there: true,
     on: true,
+    listed: true,
     binary: "run",
 };
 
@@ -604,6 +611,40 @@ fn a_cut_update_of_a_hack_that_is_off() {
         on: false,
         ..UPDATE
     });
+}
+
+#[test]
+fn a_cut_update_of_a_hack_that_is_on_but_not_listed() {
+    cut_everywhere(Before {
+        name: "not listed",
+        listed: false,
+        ..UPDATE
+    });
+}
+
+/// Its old program goes on until then.
+#[test]
+fn suspend_stops_a_half_one_too() {
+    let s = {
+        let mut s = Shop::new();
+        for id in ["a", "off"] {
+            s.simple(id, "1", json!({}));
+            s.t.good(s.install(id));
+        }
+        s
+    };
+    for id in ["a", "off"] {
+        service::unlink(&s.t.p, id).unwrap();
+    }
+    s.t.enabled("a\n");
+    fs::write(s.t.p.half(), "a\noff\n").unwrap();
+    let said = s.t.good(s.t.all(suspend));
+    has(&said, &[">> a: off", ">> off: off"]);
+    for id in ["a", "off"] {
+        assert_ne!(service::alive(&s.t.p, id), Some(true));
+    }
+    s.t.list_is("a\n"); // the other one was off
+    assert_eq!(s.t.good(s.t.all(suspend)), "");
 }
 
 // W21
@@ -703,10 +744,10 @@ fn a_link_in_the_place_of_the_work_folder() {
     s.simple("a", "1", json!({}));
     s.t.good(s.install("a"));
     fs::create_dir_all(work.join("new/a")).unwrap(); // of an install that was cut
-    clean(&s.t.p).unwrap();
+    clean(&s.t.p, &mut |_| ()).unwrap();
     assert!(!work.exists());
     symlink(&victim, &work).unwrap();
-    clean(&s.t.p).unwrap();
+    clean(&s.t.p, &mut |_| ()).unwrap();
     assert!(fs::symlink_metadata(&work).is_err());
     assert_eq!(fs::read_dir(&victim).unwrap().count(), 1);
 }
