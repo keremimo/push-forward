@@ -2775,6 +2775,8 @@ function renderUpdate() {
   $('upd-bar-install').style.display = busy ? 'none' : '';
   $('upd-install').style.display = (u.available && !busy) ? '' : 'none';
   $('upd-check').disabled = busy;
+  // no update address: the reason, in place of the button and the switches
+  for (const el of document.querySelectorAll('#update-card .upd-net')) el.style.display = u.disabled ? 'none' : '';
   if (busy) {
     $('update-bar-msg').textContent = 'Updating Push Hack to ' + u.apply.version + ': ' + u.apply.phase + '...';
     bar.style.display = '';
@@ -2797,6 +2799,7 @@ function renderUpdate() {
   msg.classList.toggle('err', !!u.last_error && !u.available);
   if (busy) msg.textContent = 'Updating: ' + u.apply.phase + '...';
   else if (u.apply && u.apply.phase === 'failed') { msg.textContent = 'Update failed: ' + u.apply.error; msg.classList.add('err'); }
+  else if (u.disabled) msg.textContent = u.disabled + '.';
   else if (u.last_error) msg.textContent = 'Last check failed: ' + u.last_error + (u.available ? '. Showing the last known release.' : '');
   else if (u.available) msg.textContent = 'An update is available.';
   else if (u.latest) msg.textContent = 'You are up to date.';

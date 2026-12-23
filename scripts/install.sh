@@ -62,7 +62,7 @@ check_disclaimer() {
     echo "  ║                                                                ║"
     echo "  ║                        !!! WARNING !!!                         ║"
     echo "  ║                                                                ║"
-    echo "  ║  Push Hack is an UNOFFICIAL, UNSUPPORTED project.              ║"
+    box_line "${NAME} is an UNOFFICIAL, UNSUPPORTED project."
     echo "  ║  It is NOT endorsed by or affiliated with Ableton.             ║"
     echo "  ║                                                                ║"
     echo "  ║  Installing this software modifies your Push 3 device.         ║"
@@ -87,7 +87,7 @@ check_disclaimer() {
 ssh_wizard() {
     echo -e "${BOLD}── SSH Key Setup ──────────────────────────────────────────────────${NC}"
     echo ""
-    echo "  push-hack connects to Push 3 over SSH. Let's set that up."
+    echo "  ${SLUG} connects to Push 3 over SSH. Let's set that up."
     echo ""
 
     # Step 1: locate or generate key
@@ -271,8 +271,11 @@ deploy_hack() {
         printf '  "_hack_dir": "%s",\n' "${remote_hack_dir}"
         tail -n +2 "${hack_json}"
     } > "${tmp_json}"
-    # Resolve allowed_roots placeholder: ${USER_DATA} -> detected user data dir
-    sed "s|\${USER_DATA}|${PUSH_HACK_REMOTE_DIR%/push-hack}|g" "${tmp_json}" > "${tmp_json2}"
+    # Resolve placeholders: ${USER_DATA} -> detected user data dir,
+    # ${CATALOG_URL} -> brand.env
+    sed -e "s|\${USER_DATA}|${PUSH_HACK_REMOTE_DIR%/push-hack}|g" \
+        -e "s|\${CATALOG_URL}|$(sed 's/[&|]/\\&/g' <<<"${CATALOG_URL}")|g" \
+        "${tmp_json}" > "${tmp_json2}"
     maybe push_copy "${tmp_json2}" "${remote_hack_dir}/hack.json"
     rm -f "${tmp_json}" "${tmp_json2}"
 
@@ -391,7 +394,7 @@ check_service() {
 # ── Push's screen: the line in push3, and the one restart ─────────────────────
 apply_display() {
     echo ""
-    info "Adding Push Hack's screen. Live and the Push app restart now, once."
+    info "Adding ${NAME}'s screen. Live and the Push app restart now, once."
     local rc=0
     maybe push_exec_root "/etc/init.d/$(service_name push-display) apply" || rc=$?
     case "${rc}" in
@@ -402,10 +405,10 @@ apply_display() {
             die "The Push app does not run. Turn your Push off and on with its power button."
             ;;
         5)
-            warn "Your Push has no 'timeout' program, so the start check is not safe. Push Hack's screen is off after the next start. Turn your Push off and on with its power button. Before an AbletonOS update, use uninstall.sh."
+            warn "Your Push has no 'timeout' program, so the start check is not safe. ${NAME}'s screen is off after the next start. Turn your Push off and on with its power button. Before an AbletonOS update, use uninstall.sh."
             return 0
             ;;
-        *) die "Push Hack's screen could not be set up. If Live does not run, turn your Push off and on with its power button." ;;
+        *) die "${NAME}'s screen could not be set up. If Live does not run, turn your Push off and on with its power button." ;;
     esac
     check_service push-display
 }
@@ -414,8 +417,8 @@ apply_display() {
 say_screen_off() {
     [[ "${DRY_RUN}" == false ]] || return 0
     case "$(push_exec_root "cat '${PUSH_HACK_REMOTE_DIR}/hacks/push-display/guard/off' 2>/dev/null" || true)" in
-        update) warn "You pressed Prepare for update before, so Push Hack's screen and your hacks are still off. To bring them back, run ./scripts/install.sh --repair." ;;
-        crashes) warn "Live or the Push app stopped several times, so Push Hack's screen stays off. To turn it on, use Try again in Push Manager." ;;
+        update) warn "You pressed Prepare for update before, so ${NAME}'s screen and your hacks are still off. To bring them back, run ./scripts/install.sh --repair." ;;
+        crashes) warn "Live or the Push app stopped several times, so ${NAME}'s screen stays off. To turn it on, use Try again in Push Manager." ;;
     esac
 }
 
@@ -434,9 +437,9 @@ os_is_known() {
 say_new_version() {
     if [[ -z "$1" ]]; then
         # Push Manager can not turn it on then
-        warn "The version of AbletonOS cannot be read, so Push Hack's screen stays off."
+        warn "The version of AbletonOS cannot be read, so ${NAME}'s screen stays off."
     else
-        warn "AbletonOS $1 is new to Push Hack. $2 stays off until you turn it on in Push Manager."
+        warn "AbletonOS $1 is new to ${NAME}. $2 stays off until you turn it on in Push Manager."
     fi
 }
 
@@ -444,7 +447,7 @@ check_os_version() {
     local version
     version=$(push_os_version)
     os_is_known "${version}" && return 0
-    say_new_version "${version}" "Everything is installed, but Push Hack's screen"
+    say_new_version "${version}" "Everything is installed, but ${NAME}'s screen"
 }
 
 # ── PushHack Remote Script ────────────────────────────────────────────────────
@@ -486,7 +489,7 @@ install_remote_script() {
 # look and ask first, change after that, the one restart last.
 check_core_files() {
     local result
-    info "Checking Push Hack's files on your Push..."
+    info "Checking ${NAME}'s files on your Push..."
     result=$(push_exec_root "
         bad=
         cd '${PUSH_HACK_REMOTE_DIR}/hacks' 2>/dev/null || { echo 'checked: push-manager push-catalog push-display'; exit 0; }
@@ -500,7 +503,7 @@ check_core_files() {
     case "${result}" in
         "checked:") ;;
         "checked:"*) die "Missing or damaged on your Push:${result#checked:}. Nothing was changed. Run ./scripts/install.sh for a full install." ;;
-        *) die "Push Hack's files on your Push could not be checked. Nothing was changed." ;;
+        *) die "${NAME}'s files on your Push could not be checked. Nothing was changed." ;;
     esac
 }
 
@@ -520,14 +523,14 @@ repair() {
     if ! os_is_known "${version}"; then
         # --yes is no yes to this. The version goes into a command: plain text only.
         if [[ "${YES}" == false && "${version}" =~ ^[0-9A-Za-z._-]+$ ]]; then
-            echo -n "  AbletonOS ${version} is new to Push Hack. Turn Push Hack's screen on anyway? [y/N] "
+            echo -n "  AbletonOS ${version} is new to ${NAME}. Turn ${NAME}'s screen on anyway? [y/N] "
             read -r answer || true
             echo ""
         fi
         if [[ "${answer}" =~ ^[Yy]$ ]]; then
             allow="${version}"
         else
-            say_new_version "${version}" "Push Hack's screen"
+            say_new_version "${version}" "${NAME}'s screen"
         fi
     fi
 
@@ -593,7 +596,7 @@ main() {
     fi
 
     echo ""
-    echo -e "${BOLD}=== push-hack installer ===${NC}"
+    echo -e "${BOLD}=== ${SLUG} installer ===${NC}"
     echo ""
 
     check_connection

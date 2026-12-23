@@ -1,0 +1,10 @@
+# Where "Push Hack" may stay outside comments. name_test.sh reads this.
+# FILE (shell pattern) | text in the line | reason
+brand.env | NAME= | today's name, until the new one is chosen
+LICENSE | * | credit, a fact
+catalog/catalog.json | "description" | the hack's own words
+core/livedevice/* | Push Hack | default maker of Live devices: Sets and hacks have it
+core/pmclient/* | Push Hack | hacks carry their own copy of core
+README.md | <!-- brand --> | marked line: make brand writes the name
+MANUAL.md | <!-- brand --> | marked line: make brand writes the name
+README.md | Based on Push Hack by | credit

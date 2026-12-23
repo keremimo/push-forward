@@ -44,7 +44,7 @@ confirm() {
         echo "  ╔════════════════════════════════════════════════════════════════╗"
         echo "  ║                    !!! --purge WARNING !!!                     ║"
         echo "  ║                                                                ║"
-        echo "  ║  This will permanently delete ALL push-hack data on Push:      ║"
+        box_line "This will permanently delete ALL ${SLUG} data on Push:"
         echo "  ║  binaries, configs, logs, and any hack-specific files.         ║"
         echo "  ║  This action CANNOT be undone.                                 ║"
         echo "  ║                                                                ║"
@@ -53,7 +53,7 @@ confirm() {
         echo "  ╚════════════════════════════════════════════════════════════════╝"
         echo -e "${NC}"
     fi
-    read -rp "  Remove push-hack from ${PUSH_HOST}? [y/N] " ans
+    read -rp "  Remove ${SLUG} from ${PUSH_HOST}? [y/N] " ans
     [[ "${ans}" =~ ^[Yy]$ ]] || { info "Aborted."; exit 0; }
 }
 
@@ -91,7 +91,7 @@ check_push3() {
     state=$(push_exec_root "
         [ -e /etc/init.d/push3 ] && grep -qE '# push-hack: push-display|export LD_PRELOAD.*push_hook' /etc/init.d/push3 || echo clean
     ") || true
-    [[ "${state}" == "clean" ]] || die "Push Hack's lines are still in /etc/init.d/push3. Your Push starts without Push Hack's screen. Run PUSH_HOST=${PUSH_HOST} hacks/push-display/deploy.sh --remove, then this script again."
+    [[ "${state}" == "clean" ]] || die "${NAME}'s lines are still in /etc/init.d/push3. Your Push starts without ${NAME}'s screen. Run PUSH_HOST=${PUSH_HOST} hacks/push-display/deploy.sh --remove, then this script again."
     remove_push3_copies
 }
 
@@ -101,8 +101,8 @@ check_screen_gone() {
     local rest="Do not start an AbletonOS update now. Turn your Push off and on with its power button first. Then run this script again."
     case "$(screen_in_push3)" in
         none) ;;
-        hook) die "Push Hack's files are removed, but its screen still runs in the Push app. ${rest}" ;;
-        *) die "Push Hack's files are removed, but this script cannot check if its screen still runs. ${rest}" ;;
+        hook) die "${NAME}'s files are removed, but its screen still runs in the Push app. ${rest}" ;;
+        *) die "${NAME}'s files are removed, but this script cannot check if its screen still runs. ${rest}" ;;
     esac
 }
 
@@ -155,7 +155,7 @@ save_replaced_plugins() {
 # ── Entry point ───────────────────────────────────────────────────────────────
 main() {
     print_banner
-    echo -e "${BOLD}=== push-hack uninstaller ===${NC}"
+    echo -e "${BOLD}=== ${SLUG} uninstaller ===${NC}"
     echo ""
 
     check_connection
@@ -169,7 +169,7 @@ main() {
 
     # Check push-hack is installed
     if ! push_exec "test -d '${PUSH_HACK_REMOTE_DIR}'" 2>/dev/null; then
-        warn "push-hack does not appear to be installed (${PUSH_HACK_REMOTE_DIR} not found)"
+        warn "${SLUG} does not appear to be installed (${PUSH_HACK_REMOTE_DIR} not found)"
         check_push3
         check_screen_gone
         success "Uninstall complete. Push is clean."
@@ -224,9 +224,9 @@ main() {
 
     echo ""
     [[ -n "${SPECIFIC_HACK}" && "${SPECIFIC_HACK}" != "push-display" ]] || check_screen_gone
-    [[ "${DISPLAY_STOP_RC}" -eq 0 ]] || die "Push Hack is removed, but the Push app did not restart. Turn your Push off and on with its power button."
+    [[ "${DISPLAY_STOP_RC}" -eq 0 ]] || die "${NAME} is removed, but the Push app did not restart. Turn your Push off and on with its power button."
     if [[ -n "${SPECIFIC_HACK}" ]]; then
-        success "${SPECIFIC_HACK} is removed. The rest of Push Hack stays."
+        success "${SPECIFIC_HACK} is removed. The rest of ${NAME} stays."
         echo ""
         return
     fi

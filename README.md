@@ -74,6 +74,8 @@ Before each start, Push Hack checks if its screen is safe to load. If not, your 
 
 ## Update Push Hack
 
+**This version has no update address, so it never looks for updates.** The System page says so. To get a newer version, run `./scripts/install.sh`. The rest of this section is for versions with an update address.
+
 Push Manager checks GitHub once a day for a newer Push Hack release. It includes alpha and beta releases. It makes no other call to the internet for this, and it never calls ableton.com.
 
 When a newer release exists, a yellow bar shows on the Push screen and on the web page. You choose when to install it. The install keeps Live and the audio running. If the new version does not start, Push Manager puts the old version back. Some releases change system files: the update then refuses, and you run `./scripts/install.sh`. For now that is so for every new release.

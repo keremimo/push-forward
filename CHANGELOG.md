@@ -28,6 +28,8 @@ between minor versions).
 
 ### Changed
 
+- Push Manager no longer asks the original project for updates, and offers none that it found before. An update of the original could put its programs over ours. The System page and the System tab on the Push say "This build has no update address". To update, run `./scripts/install.sh`.
+- The product's name and addresses are in one file, `brand.env`. `push-manager -product` prints the name. The scripts show the name in plain text, not in drawn letters.
 - Run `./scripts/install.sh` once for this release. The update from Push Manager refuses it, because the line in `/etc/init.d/push3` changes.
 - `install.sh` restarts Live and the Push app once, not three times. It says so if the screen stays off: after **Prepare for update**, after several crashes, or if the Push has no `timeout` program.
 - `uninstall.sh` says "Uninstall complete" only when no running Push app has Push Hack's screen. Otherwise it says what to do. With `--hack` it no longer says that the Push is clean.

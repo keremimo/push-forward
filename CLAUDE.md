@@ -36,6 +36,8 @@ cd hacks/push-display && make          # cross-compiles push_hook.so via Docker
 
 **Release version:** the `VERSION` file at the repo root (for example `0.1.15-alpha`) is the one source of the repo's release number. The push-manager and push-catalog Makefiles stamp it into the binary (`-X main.buildVersion`). Change `VERSION` in the release commit, rebuild both binaries, and tag `v` + that string.
 
+**Name and addresses:** `brand.env` at the repo root is the one source of the product's name, the update address and the catalog address. Never write one of them anywhere else. The Makefiles stamp the values in, the scripts source the file. After a change, rebuild both binaries. `UPDATE_URL` is empty now: this build never asks for updates. The inner `push-hack` (folders, services, module path) does not come from there and stays: hacks rely on it.
+
 **Committed pre-built binaries:** `hacks/push-manager/push-manager` and
 `hacks/push-catalog/push-catalog` are git-tracked (unlike `hacks/*/build/`,
 which stays gitignored) so `./scripts/install.sh` works with no Go/Docker
@@ -58,6 +60,7 @@ make test    # go test ./core/...
 make vet     # GOOS=linux GOARCH=amd64 go vet ./core/... — off-device, no ALSA/shm coverage
 make test-manager   # push-manager's off-device packages (semver, update, rscript, plugintree, vst3scan, plugins, pluginracks, safestart) and the plugin install's Python helpers
 make test-scripts   # package-release.sh (needs make, python3) and install.sh --repair (Docker)
+bash scripts/test/name_test.sh   # the name is only in brand.env (needs Go, python3). Fails until all visible texts read it
 make -C hacks/push-display test-guard   # start guard, watcher, service, install and uninstall (Docker)
 ```
 
@@ -150,6 +153,7 @@ push-manager can install a newer Push Hack release (`hacks/push-manager/src/upda
 
 - It writes only `push-manager`, `push-catalog`, `push_hook.so` and the start check (`push-display/start-guard`, `guard-watch`, `known-os`) under `/data/push-hack/hacks/<id>/`, the one folder `Remote Scripts/PushHack` in Live's User Library (the PushHack Remote Script, swapped as a whole, old copy kept in `/data/push-hack/update/remote-script.prev`), and its own files under `/data/push-hack/update/`. Never `/etc`, never a catalog hack, never `hack.json`, never another folder in the User Library (an old `PushHackBrowser` is only reported, never removed, unless the user presses Remove). A change that needs `/etc` sets `needs_reinstall` in `releasemeta.json`.
 - `needs_reinstall` is **not remembered from release to release**: the updater reads only the newest release. So it stays `true` while a Push with an older layout (no start-guard line in `push3`) can still be updated.
+- Without an update address (`UPDATE_URL` in `brand.env` is empty) it makes no request, and offers and installs nothing, not even a release from the `state.json` of another build. Only the bench address in `settings.json` replaces it.
 - The order of the swap is fixed in code (`swapOrder` in `apply.go`), never taken from the manifest: a file goes in after the files it reads (hook, `known-os`, `guard-watch`, `start-guard`), and `push-manager` last. The way back is the other way round. Each step is in `pending.json` before it is done, so a power cut at any point ends with all old or all new files, also a cut in the way back.
 - After a cut, the running version decides (`Recover` in `finish.go`): the target version runs = all is new, the old version runs = put the old files back. Any other version = something else was installed since: drop the record, touch no file. Each script that copies files of ours to the Push calls `drop_update_record` (`lib/common.sh`) before the first copy.
 - If an old file cannot be put back, the record stays, and the result says so. A damaged record is renamed to `pending.json.bad`.

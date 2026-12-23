@@ -19,14 +19,11 @@ import (
 	"sync"
 	"time"
 
+	"push-manager/brand"
 	"push-manager/semver"
 )
 
 const (
-	// DefaultURL lists releases, pre-releases too. /releases/latest would hide
-	// -alpha and -beta.
-	DefaultURL = "https://api.github.com/repos/federico-pepe/ableton-push-hack/releases?per_page=20"
-
 	checkEvery     = 24 * time.Hour
 	firstBackoff   = time.Hour
 	manualMinGap   = 60 * time.Second
@@ -39,6 +36,8 @@ var (
 	ErrNotDue = errors.New("update: next check not due yet")
 	// ErrTooSoon means a manual check came less than a minute after the last try.
 	ErrTooSoon = errors.New("update: checked less than a minute ago")
+	// ErrNoAddress means Config.URL is empty. Users see this text.
+	ErrNoAddress = errors.New("This build has no update address")
 )
 
 // Asset is one file attached to a release.
@@ -69,10 +68,12 @@ type state struct {
 	StateFormat int       `json:"format"`
 }
 
-// Config sets up a Checker. Only Installed and StatePath are needed; the rest
-// have defaults.
+// Config sets up a Checker. Only Installed, URL and StatePath are needed; the
+// rest have defaults.
 type Config struct {
-	Installed         string // this binary's release, e.g. "0.1.10-alpha"; "dev" never updates
+	Installed string // this binary's release, e.g. "0.1.10-alpha"; "dev" never updates
+	// URL lists releases, pre-releases too (GitHub's /releases/latest would hide
+	// -alpha and -beta). Empty: no request, no offer, StatePath is not touched.
 	URL               string
 	StatePath         string
 	Timeout           time.Duration
@@ -93,9 +94,6 @@ type Checker struct {
 
 // New loads saved state (a missing or broken file is ignored).
 func New(cfg Config) *Checker {
-	if cfg.URL == "" {
-		cfg.URL = DefaultURL
-	}
 	if cfg.Timeout == 0 {
 		cfg.Timeout = defaultTimeout
 	}
@@ -106,6 +104,9 @@ func New(cfg Config) *Checker {
 		cfg.Logf = func(string, ...any) {}
 	}
 	c := &Checker{cfg: cfg, client: &http.Client{Timeout: cfg.Timeout}}
+	if cfg.URL == "" {
+		return c // the file is from another build: its releases are not ours
+	}
 	if b, err := os.ReadFile(cfg.StatePath); err == nil {
 		var st state
 		if json.Unmarshal(b, &st) == nil {
@@ -117,6 +118,7 @@ func New(cfg Config) *Checker {
 
 // Status is a snapshot for the screen and the web page.
 type Status struct {
+	NoAddress bool // Config.URL is empty: nothing below but Installed
 	Installed string
 	Latest    *Release // newest release by the pre-release switch; nil if none known
 	Available bool     // Latest is newer than Installed
@@ -138,6 +140,7 @@ func (c *Checker) Status() Status {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := Status{
+		NoAddress: c.cfg.URL == "",
 		Installed: c.cfg.Installed,
 		Dismissed: c.st.Dismissed,
 		LastCheck: c.st.LastCheck,
@@ -164,6 +167,9 @@ func (c *Checker) Status() Status {
 
 // Dismiss hides the bar for this version. A newer release shows it again.
 func (c *Checker) Dismiss(version string) {
+	if c.cfg.URL == "" {
+		return
+	}
 	c.mu.Lock()
 	c.st.Dismissed = version
 	c.saveLocked()
@@ -173,7 +179,11 @@ func (c *Checker) Dismiss(version string) {
 // Check asks GitHub. force is a manual check: it skips the schedule but not
 // the one-minute gap. Without force it returns ErrNotDue before the next
 // scheduled time. A failed request is recorded, backed off, and returned.
+// Without an address: ErrNoAddress, and no request.
 func (c *Checker) Check(ctx context.Context, force bool) error {
+	if c.cfg.URL == "" {
+		return ErrNoAddress
+	}
 	c.mu.Lock()
 	now := c.cfg.Now()
 	if force {
@@ -242,7 +252,7 @@ func (c *Checker) fetch(ctx context.Context, etag string) (rels []Release, newET
 		return nil, "", false, time.Time{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "push-hack/"+c.cfg.Installed)
+	req.Header.Set("User-Agent", brand.Slug+"/"+c.cfg.Installed)
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
@@ -307,8 +317,12 @@ func parseReleases(raw []ghRelease) []Release {
 
 // Run checks on schedule until ctx ends. The first look comes after
 // startDelay. It re-reads AutoCheck each round, so the switch takes effect
-// without a restart. A failed or skipped round does no harm.
+// without a restart. A failed or skipped round does no harm. Without an
+// address it returns at once.
 func (c *Checker) Run(ctx context.Context, startDelay time.Duration) {
+	if c.cfg.URL == "" {
+		return
+	}
 	wait := startDelay
 	for {
 		t := time.NewTimer(wait)

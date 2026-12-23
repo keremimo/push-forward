@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"os"
 	"time"
+
+	"push-manager/brand"
 )
 
 const (
@@ -70,7 +72,7 @@ func (s *Store) fetch(ctx context.Context, address, sum string, size int64, file
 	if req.URL.Scheme != "https" {
 		return errNotHTTPS
 	}
-	req.Header.Set("User-Agent", "push-hack")
+	req.Header.Set("User-Agent", brand.Slug)
 	req.Header.Set("Accept-Encoding", "identity") // hash is of the file as it is
 	resp, err := safe.Do(req)
 	if err != nil {

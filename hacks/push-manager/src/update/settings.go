@@ -12,7 +12,7 @@ import (
 type Settings struct {
 	AutoCheck         bool `json:"auto_check"`
 	IncludePrerelease bool `json:"include_prerelease"`
-	// URL replaces the GitHub release list. For tests on a bench only: point
+	// URL replaces the release list of brand.env. For tests on a bench only: point
 	// it at a local server that serves a fake list. Not settable over HTTP.
 	URL string `json:"url,omitempty"`
 }

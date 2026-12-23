@@ -116,12 +116,12 @@ scripts/package-release.sh [v0.1.15-alpha]
 
 The script does these steps:
 
-1. It reads `VERSION`. If you give a tag, the script stops when the tag is not `v` plus `VERSION`.
+1. It reads `VERSION` and `brand.env`. If you give a tag, the script stops when the tag is not `v` plus `VERSION`.
 2. It runs `make` in `hacks/push-manager` and `hacks/push-catalog`.
 3. It takes `hacks/push-display/push_hook.so` as committed. That file builds through Docker.
    It adds the folder `remote-script/PushHack/`, unless `releasemeta.json` has `"include_remote_script": false`. Version 0.1.16-alpha left it out because the 0.1.15 updater cannot install a folder it does not know. Version 0.1.17-alpha and later include it, and `releasemeta.json` no longer sets the key.
    It adds the start check of `push-display`: `known-os`, `guard-watch` and `start-guard`. They have their own entries in the manifest, like every other file.
-4. It writes `dist/push-hack-<version>.tar.gz`.
+4. It writes `dist/<SLUG>-<version>.tar.gz`, with `SLUG` from `brand.env`.
 5. It writes `dist/manifest.json`.
 
 The manifest holds these fields:
@@ -139,3 +139,11 @@ For a test build with another version, set `PUSH_HACK_VERSION=0.1.99-alpha`. The
 Set `needs_reinstall` to `true` in `releasemeta.json` when a release changes anything under `/etc`. The update on the device then refuses and asks for `install.sh`. It is `true` now. Keep it `true` while Push Hack installs without the start check line can exist: the updater reads only the newest release.
 
 `make test-scripts` tests this script on a copy of the repo, with stand-in programs.
+
+## name_test.sh
+
+```bash
+bash scripts/test/name_test.sh
+```
+
+This test checks that the product's name is only in `brand.env`. It builds a copy of the repo with another name, runs `install.sh` there against a made-up Push, and lists every line that still has the old name. Lines that may keep it are in `scripts/test/old-name-allowed.txt`, each with a reason. The test needs Go, `make` and Python 3. It fails for now, because not all visible texts read `brand.env` yet. So `make test-scripts` does not run it.

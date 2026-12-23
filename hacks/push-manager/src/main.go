@@ -15,6 +15,8 @@ import (
 	"syscall"
 
 	"github.com/federico-pepe/ableton-push-hack/core/httpx"
+
+	"push-manager/brand"
 )
 
 //go:embed ui/index.html ui/app.css ui/app.js
@@ -541,12 +543,17 @@ func registerRoutes(mux interface {
 func main() {
 	configPath := flag.String("config", "hack.json", "path to hack.json config file")
 	portOverride := flag.Int("port", 0, "override port from config")
-	showVersion := flag.Bool("version", false, "print the Push Hack release this binary is from and exit")
+	showVersion := flag.Bool("version", false, "print the "+brand.Name+" release this binary is from and exit")
+	showProduct := flag.Bool("product", false, "print the name of the product and exit")
 	finishUpdate := flag.Bool("finish-update", false, "internal: restart services after an update and check them")
 	updateDir := flag.String("update-dir", "", "internal: the update directory, with -finish-update")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(buildVersion)
+		return
+	}
+	if *showProduct { // the original project's program ends with 2: unknown flag
+		fmt.Println(brand.Name)
 		return
 	}
 	if *finishUpdate {
@@ -605,7 +612,7 @@ func main() {
 	handler := webHandler(mux) // origin.go: no changes from other web sites
 
 	addr := fmt.Sprintf(":%d", config.Port)
-	log.Printf("Push Manager %s (Push Hack %s) starting on %s", config.Version, buildVersion, addr)
+	log.Printf("Push Manager %s (%s %s) starting on %s", config.Version, brand.Name, buildVersion, addr)
 	log.Printf("Allowed roots: %s", strings.Join(config.AllowedRoots, ", "))
 
 	srv := httpx.NewServer(addr, handler) // WriteTimeout is long (5min) for large downloads

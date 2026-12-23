@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"push-manager/brand"
 	"push-manager/update"
 )
 
@@ -31,8 +32,6 @@ import (
 // update swaps the one folder PushHack inside it and touches nothing else.
 // A variable only so tests can point it at a temp directory.
 var remoteScriptsRoot = "/data/Music/Ableton/User Library/Remote Scripts"
-
-const releaseDownloadPrefix = "https://github.com/federico-pepe/ableton-push-hack/releases/download/"
 
 var (
 	updateApplier *update.Applier // set by startUpdateChecker
@@ -62,9 +61,13 @@ func startUpdateChecker(configPath string, mux *http.ServeMux) {
 	updateDir = dir
 
 	store := update.OpenStore(filepath.Join(dir, "settings.json"))
+	address, bench := brand.UpdateURL, store.Get().URL
+	if bench != "" {
+		address = bench
+	}
 	checker := update.New(update.Config{
 		Installed:         buildVersion,
-		URL:               store.Get().URL,
+		URL:               address,
 		StatePath:         filepath.Join(dir, "state.json"),
 		AutoCheck:         store.AutoCheck,
 		IncludePrerelease: store.IncludePrerelease,
@@ -72,8 +75,11 @@ func startUpdateChecker(configPath string, mux *http.ServeMux) {
 	})
 	updateChecker = checker // the Shadow UI bar reads it (ui_update.go)
 
-	prefixes := []string{releaseDownloadPrefix}
-	if u, err := url.Parse(store.Get().URL); err == nil && u.Scheme != "" && u.Host != "" {
+	var prefixes []string
+	if brand.Repo != "" {
+		prefixes = append(prefixes, "https://github.com/"+brand.Repo+"/releases/download/")
+	}
+	if u, err := url.Parse(bench); err == nil && u.Scheme != "" && u.Host != "" {
 		prefixes = append(prefixes, u.Scheme+"://"+u.Host+"/") // bench setting: a local release list
 	}
 	updateApplier = update.NewApplier(update.ApplyConfig{

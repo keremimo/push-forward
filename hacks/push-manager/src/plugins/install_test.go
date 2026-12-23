@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"push-manager/brand"
 	"push-manager/pluginracks"
 )
 
@@ -72,7 +73,7 @@ func newShop(t *testing.T) *shop {
 	sh := &shop{env: e, files: map[string][]byte{}}
 	sh.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sh.hits.Add(1)
-		if got := r.Header.Get("User-Agent"); got != "push-hack" {
+		if got := r.Header.Get("User-Agent"); got != brand.Slug {
 			t.Errorf("user agent %q", got)
 		}
 		b, ok := sh.files[r.URL.Path]

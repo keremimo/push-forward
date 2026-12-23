@@ -602,7 +602,8 @@ Push Manager can tell you that a newer Push Hack release exists, and can install
 
 **Check**
 
-- Push Manager asks `api.github.com` for the release list of this repo. It asks at most once a day. The first check comes 1 to 11 minutes after the start. It never calls ableton.com.
+- The address of the release list is `UPDATE_URL` in `brand.env`, stamped in at the build. It is empty now. Then Push Manager makes no request, offers nothing (also no release that an older build left in `state.json`), and does not touch that file. `/api/update/check` and `/api/update/apply` answer 409. The System page and the System tab on the Push say "This build has no update address". On the page this stands in place of **Check now** and the two switches.
+- With an address, Push Manager asks there for the list of releases. It asks at most once a day. The first check comes 1 to 11 minutes after the start. It never calls ableton.com.
 - GitHub sends an ETag with the list. An unchanged list then costs nothing against the limit of GitHub.
 - A failed check (no internet, rate limit) is quiet. The next try comes after 1 hour, then 2, 4, 8 and 16 hours, and then every 24 hours.
 - Alpha, beta and rc releases count by default. The order follows semver: `0.1.9-alpha` is older than `0.1.10-alpha`, and `0.1.15-alpha` is older than `0.1.15`.
@@ -619,7 +620,7 @@ Push Manager can tell you that a newer Push Hack release exists, and can install
 
 Start the install with **Update now**, the bar's **Update**, or UPDATE then OK on the Push. Only the newest known release can be installed. A client cannot give an address.
 
-1. Push Manager downloads `manifest.json` and the tarball. It accepts only addresses that start with `https://github.com/federico-pepe/ableton-push-hack/releases/download/`.
+1. Push Manager downloads `manifest.json` and the tarball. It accepts only addresses that start with `https://github.com/<REPO>/releases/download/`, with `REPO` from `brand.env`. If `REPO` is empty, it accepts none.
 2. It compares the size and the SHA-256 of the tarball, and of each file in it, with the manifest. It refuses any file that the manifest does not list, an empty file, and a manifest with a file that this version does not know.
 3. It runs each new binary with `-version`. The binary must print the target version. It checks the two scripts of the start check (`start-guard`, `guard-watch`) with `sh -n`. If one is broken, the update stops here and nothing is changed.
 4. It replaces the files that differ. It keeps each old file as `<file>.prev`, as a hard link, so a file never goes missing. It writes each step to `pending.json` before it does the step.
@@ -655,7 +656,9 @@ Start the install with **Update now**, the bar's **Update**, or UPDATE then OK o
 
 **Files** in `/data/push-hack/update/`: `settings.json` (the switches), `state.json` (last check, ETag, known releases), `pending.json` (only while an update runs), `last_result.json` (until you press OK), and `staging/` (only while an update runs).
 
-**Bench test without GitHub.** Put `"url": "http://127.0.0.1:8099/releases.json"` in `settings.json`. Serve a GitHub-style release list there, with asset addresses on the same host. HTTP cannot set this key.
+**Bench test without GitHub.** Put `"url": "http://127.0.0.1:8099/releases.json"` in `settings.json`. Serve a GitHub-style release list there, with asset addresses on the same host. This address is used in place of `UPDATE_URL`, also when that is empty. HTTP cannot set this key.
+
+**Name and addresses:** `src/brand/`, set by the Makefile from `brand.env`. `push-manager -product` prints the name.
 
 **Code:** `src/update/` (checker, settings, routes, install, helper), `src/semver/`, `src/ui_update.go` (Shadow UI), and `src/update_wire.go`. Run the tests with `make test-manager`. Plan: `plans/2026-10-20-push-hack-self-update.md`.
 

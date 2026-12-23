@@ -73,6 +73,8 @@ This deletes the folder `/data/push-hack`. Your own plugins that Push Manager re
 
 ## Updating Push Hack
 
+**This version has no update address.** It never looks for updates and offers none. The System tab says "This build has no update address". To get a newer version, run `install.sh` from a computer. The steps below are for versions with an update address.
+
 Push Hack can update itself. This is different from an update of Push's own software (see [Before an AbletonOS update](#before-an-abletonos-update)).
 
 ### How you know that an update exists

@@ -69,6 +69,9 @@ func runScript(registry string, args ...string) (string, error) {
 // sets it from the VERSION file; "dev" means a plain `go build`.
 var buildVersion = "dev"
 
+// brandName is the product's name. The Makefile sets it from brand.env.
+var brandName = "dev"
+
 // pickVerb: which one-shot command the flags ask for, "" for none. Two at once
 // is refused: they undo each other.
 func pickVerb(repair, suspend, resume bool) (string, error) {
@@ -123,7 +126,7 @@ func actionHandler(registry, verb string) http.HandlerFunc {
 func main() {
 	cfgPath := flag.String("config", "hack.json", "path to hack.json")
 	addr := flag.String("addr", "", "override listen address (default :<port from config>)")
-	showVersion := flag.Bool("version", false, "print the Push Hack release this binary is from and exit")
+	showVersion := flag.Bool("version", false, "print the "+brandName+" release this binary is from and exit")
 	repair := flag.Bool("repair", false, "after a system update: bring back the hacks' services and exit (run as root)")
 	suspend := flag.Bool("suspend", false, "before a system update: turn off the hacks, keep the list, and exit (run as root)")
 	resume := flag.Bool("resume", false, "turn the listed hacks on again and exit (run as root)")

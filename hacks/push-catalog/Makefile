@@ -6,7 +6,12 @@ BUILD_DIR := build
 GOOS      := linux
 GOARCH    := amd64
 VERSION   := $(or $(PUSH_HACK_VERSION),$(shell cat ../../VERSION))
-LDFLAGS   := -s -w -X main.buildVersion=$(VERSION)
+# Product name, from brand.env
+NAME      := $(shell . ../../brand.env && printf '%s' "$$NAME")
+ifeq ($(NAME),)
+$(error no NAME in brand.env)
+endif
+LDFLAGS   := -s -w -X main.buildVersion=$(VERSION) -X 'main.brandName=$(NAME)'
 
 # Two builds for test-compare. Another one: make test-compare NEW=build/other
 OLD       := test/compare/reference/push-catalog

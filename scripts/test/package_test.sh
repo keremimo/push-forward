@@ -10,7 +10,7 @@ unset PUSH_HACK_VERSION
 fail() { echo "FAIL: $*"; exit 1; }
 
 copy() { mkdir -p "$R/$(dirname "$1")"; cp -R "$REPO/$1" "$R/$1"; }
-for F in VERSION releasemeta.json remote-script scripts/package-release.sh \
+for F in VERSION brand.env releasemeta.json remote-script scripts/package-release.sh \
     hacks/push-display/{push_hook.so,start-guard,guard-watch,known-os,src/push_hook.c}; do
     copy "$F"
 done

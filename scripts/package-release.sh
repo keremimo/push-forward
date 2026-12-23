@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # scripts/package-release.sh -- build the Push Hack release files into dist/.
 #
-# Makes, from VERSION and the Makefiles:
-#   dist/push-hack-<version>.tar.gz   push-manager, push-catalog, push_hook.so, the start check
+# Makes, from VERSION, brand.env and the Makefiles:
+#   dist/<SLUG>-<version>.tar.gz      push-manager, push-catalog, push_hook.so, the start check
 #                                     of push-display (known-os, guard-watch, start-guard), the
 #                                     PushHack Remote Script (remote-script/PushHack/),
 #                                     manifest.json
@@ -18,6 +18,7 @@
 
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+source ./brand.env
 
 # PUSH_HACK_VERSION overrides VERSION for a bench build only (never for a release).
 VERSION="${PUSH_HACK_VERSION:-$(tr -d '[:space:]' < VERSION)}"
@@ -39,17 +40,17 @@ for f in "${GUARD[@]}"; do
     [[ -s "hacks/push-display/$f" ]] || { echo "error: hacks/push-display/$f missing" >&2; exit 1; }
 done
 
-NAME="push-hack-${VERSION}"
+PKG="${SLUG}-${VERSION}"
 rm -rf dist
-mkdir -p "dist/${NAME}/push-manager" "dist/${NAME}/push-catalog" "dist/${NAME}/push-display"
-cp hacks/push-manager/build/push-manager "dist/${NAME}/push-manager/push-manager"
-cp hacks/push-catalog/build/push-catalog "dist/${NAME}/push-catalog/push-catalog"
-cp "$HOOK" "dist/${NAME}/push-display/push_hook.so"
-for f in "${GUARD[@]}"; do cp "hacks/push-display/$f" "dist/${NAME}/push-display/$f"; done
+mkdir -p "dist/${PKG}/push-manager" "dist/${PKG}/push-catalog" "dist/${PKG}/push-display"
+cp hacks/push-manager/build/push-manager "dist/${PKG}/push-manager/push-manager"
+cp hacks/push-catalog/build/push-catalog "dist/${PKG}/push-catalog/push-catalog"
+cp "$HOOK" "dist/${PKG}/push-display/push_hook.so"
+for f in "${GUARD[@]}"; do cp "hacks/push-display/$f" "dist/${PKG}/push-display/$f"; done
 # Modes as push_guard_files (lib/common.sh) sets them
-chmod 644 "dist/${NAME}/push-display/known-os"
-chmod 755 "dist/${NAME}/push-display/guard-watch" "dist/${NAME}/push-display/start-guard"
-chmod +x "dist/${NAME}/push-manager/push-manager" "dist/${NAME}/push-catalog/push-catalog"
+chmod 644 "dist/${PKG}/push-display/known-os"
+chmod 755 "dist/${PKG}/push-display/guard-watch" "dist/${PKG}/push-display/start-guard"
+chmod +x "dist/${PKG}/push-manager/push-manager" "dist/${PKG}/push-catalog/push-catalog"
 
 # The PushHack Remote Script, without Python caches and Mac metadata. The
 # on-device update swaps this whole folder. releasemeta.json
@@ -58,9 +59,9 @@ chmod +x "dist/${NAME}/push-manager/push-manager" "dist/${NAME}/push-catalog/pus
 INCLUDE_SCRIPT="$(python3 -c 'import json; print(str(json.load(open("releasemeta.json")).get("include_remote_script", True)).lower())')"
 SCRIPT_VERSION=""
 if [[ "$INCLUDE_SCRIPT" == "true" ]]; then
-    mkdir -p "dist/${NAME}/remote-script"
-    (cd remote-script && tar -cf - --exclude='__pycache__' --exclude='*.pyc' --exclude='.DS_Store' --exclude='._*' PushHack) | tar -xf - -C "dist/${NAME}/remote-script"
-    [[ -f "dist/${NAME}/remote-script/PushHack/__init__.py" ]] || { echo "error: remote-script/PushHack/__init__.py missing" >&2; exit 1; }
+    mkdir -p "dist/${PKG}/remote-script"
+    (cd remote-script && tar -cf - --exclude='__pycache__' --exclude='*.pyc' --exclude='.DS_Store' --exclude='._*' PushHack) | tar -xf - -C "dist/${PKG}/remote-script"
+    [[ -f "dist/${PKG}/remote-script/PushHack/__init__.py" ]] || { echo "error: remote-script/PushHack/__init__.py missing" >&2; exit 1; }
     SCRIPT_VERSION="$(sed -n 's/^SCRIPT_VERSION = "\(.*\)"/\1/p' remote-script/PushHack/protocol.py)"
     [[ -n "$SCRIPT_VERSION" ]] || { echo "error: SCRIPT_VERSION not found in protocol.py" >&2; exit 1; }
 fi
@@ -71,10 +72,10 @@ SHM_PROTOCOL="$(sed -n 's/^#define SHM_VERSION \([0-9]*\)u.*/\1/p' hacks/push-di
 [[ -n "$SHM_PROTOCOL" ]] || { echo "error: SHM_VERSION not found in push_hook.c" >&2; exit 1; }
 
 # One line per file: "<sha256>  <path>". Python turns them into JSON.
-(cd "dist/${NAME}" && sha256 push-manager/push-manager push-catalog/push-catalog push-display/push_hook.so \
+(cd "dist/${PKG}" && sha256 push-manager/push-manager push-catalog/push-catalog push-display/push_hook.so \
     "${GUARD[@]/#/push-display/}" \
     $([[ -d remote-script ]] && find remote-script -type f | LC_ALL=C sort)) > dist/files.txt
-python3 - "$VERSION" "$SHM_PROTOCOL" "dist/${NAME}" "$SCRIPT_VERSION" <<'PY'
+python3 - "$VERSION" "$SHM_PROTOCOL" "dist/${PKG}" "$SCRIPT_VERSION" <<'PY'
 import json, os, sys, datetime
 version, shm, root, script = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 meta = json.load(open("releasemeta.json"))
@@ -94,15 +95,15 @@ manifest = {
 json.dump(manifest, open(os.path.join(root, "manifest.json"), "w"), indent=2)
 PY
 rm dist/files.txt
-cp "dist/${NAME}/manifest.json" dist/manifest.json
+cp "dist/${PKG}/manifest.json" dist/manifest.json
 
-COPYFILE_DISABLE=1 tar -czf "dist/${NAME}.tar.gz" -C dist "${NAME}"
-rm -rf "dist/${NAME}"
+COPYFILE_DISABLE=1 tar -czf "dist/${PKG}.tar.gz" -C dist "${PKG}"
+rm -rf "dist/${PKG}"
 
 # The manifest in the tarball cannot hold the tarball's own hash, so the loose
 # copy gets it added.
-TAR_SHA="$(cd dist && sha256 "${NAME}.tar.gz" | cut -d' ' -f1)"
-python3 - "${NAME}.tar.gz" "$TAR_SHA" <<'PY'
+TAR_SHA="$(cd dist && sha256 "${PKG}.tar.gz" | cut -d' ' -f1)"
+python3 - "${PKG}.tar.gz" "$TAR_SHA" <<'PY'
 import json, os, sys
 name, digest = sys.argv[1], sys.argv[2]
 m = json.load(open("dist/manifest.json"))

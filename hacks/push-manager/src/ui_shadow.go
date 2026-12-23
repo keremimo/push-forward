@@ -43,6 +43,7 @@ import (
 	"github.com/federico-pepe/ableton-push-hack/core/push3"
 
 	"push-manager/rscript"
+	"push-manager/update"
 	"push-manager/vst3scan"
 )
 
@@ -1139,6 +1140,9 @@ func (sp *StatsPanel) lines() (left, right []sysLine) {
 	left = append(left, sysLine{"Uptime", fmt.Sprintf("%dh %02dm", int(uptime.Hours()), int(uptime.Minutes())%60)})
 
 	right = append(right, sysLine{"Push Hack", "v" + buildVersion})
+	if updateChecker != nil && updateChecker.Status().NoAddress {
+		right = append(right, sysLine{"Updates", update.ErrNoAddress.Error()})
+	}
 	right = append(right, sysLine{"Script", scriptLine(scr)})
 	for _, ip := range stats.IPAddresses {
 		right = append(right, sysLine{"Network", ip})

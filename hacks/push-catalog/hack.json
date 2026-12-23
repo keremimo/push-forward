@@ -10,7 +10,7 @@
   "web_ui": { "label": "Catalog", "path": "/" },
   "allowed_roots": [],
   "settings": {
-    "_comment": "registry is the ONE place to configure the catalog source. Edit here (redeploy, or edit on-device + restart). Any http(s):// or file:// URL.",
-    "registry": "https://raw.githubusercontent.com/federico-pepe/ableton-push-hack/main/catalog/catalog.json"
+    "_comment": "registry is the ONE place to configure the catalog source. install.sh fills it in from brand.env; on the device, edit it here + restart. Any http(s):// or file:// URL.",
+    "registry": "${CATALOG_URL}"
   }
 }

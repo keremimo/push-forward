@@ -36,6 +36,9 @@ func (a *API) Install(version string) error {
 		return errors.New("install is not available")
 	}
 	s := a.C.Status()
+	if s.NoAddress {
+		return ErrNoAddress
+	}
 	if !s.Available || s.Latest == nil || s.Latest.Version != version {
 		return errors.New("that is not the newest release")
 	}
@@ -89,6 +92,7 @@ type releaseJSON struct {
 }
 
 type statusJSON struct {
+	Disabled          string       `json:"disabled"` // why this build never updates, or empty
 	Installed         string       `json:"installed"`
 	Latest            *releaseJSON `json:"latest"`
 	Available         bool         `json:"available"`
@@ -110,6 +114,9 @@ func (a *API) snapshot() statusJSON {
 		Installed: s.Installed, Available: s.Available, Visible: s.Visible(),
 		Dismissed: s.Dismissed, LastError: s.LastError,
 		AutoCheck: set.AutoCheck, IncludePrerelease: set.IncludePrerelease,
+	}
+	if s.NoAddress {
+		out.Disabled = ErrNoAddress.Error()
 	}
 	if s.Latest != nil {
 		out.Latest = &releaseJSON{Version: s.Latest.Version, Tag: s.Latest.Tag, URL: s.Latest.URL, Prerelease: s.Latest.Prerelease}
@@ -156,7 +163,11 @@ func (a *API) handleCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := a.C.Check(ctx, true); errors.Is(err, ErrTooSoon) {
+	switch err := a.C.Check(ctx, true); {
+	case errors.Is(err, ErrNoAddress):
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	case errors.Is(err, ErrTooSoon):
 		http.Error(w, "checked less than a minute ago", http.StatusTooManyRequests)
 		return
 	}

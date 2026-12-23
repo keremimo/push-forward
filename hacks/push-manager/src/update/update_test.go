@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"push-manager/brand"
 )
 
 const twoReleases = `[
@@ -306,7 +308,7 @@ func TestSendsUserAgentAndAccept(t *testing.T) {
 	defer srv.Close()
 	c := New(Config{Installed: "0.1.10-alpha", URL: srv.URL, StatePath: filepath.Join(t.TempDir(), "s.json"), Logf: func(string, ...any) {}})
 	c.Check(context.Background(), true)
-	if !strings.HasPrefix(ua, "push-hack/0.1.10-alpha") || !strings.Contains(acc, "github") {
+	if !strings.HasPrefix(ua, brand.Slug+"/0.1.10-alpha") || !strings.Contains(acc, "github") {
 		t.Fatalf("ua=%q accept=%q", ua, acc)
 	}
 }

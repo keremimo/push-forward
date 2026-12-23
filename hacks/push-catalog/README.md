@@ -60,7 +60,9 @@ Push Catalog is one of the three core hacks. A Push Hack update from Push Manage
 ## How an install works
 
 1. Read `settings.registry` (this hack's `hack.json`) → fetch
-   `catalog/catalog.json`.
+   `catalog/catalog.json`. In the repo the value is `${CATALOG_URL}`:
+   `install.sh` fills in the address from `brand.env`. If you copy `hack.json`
+   to a Push by hand, write the address in yourself.
 2. Look up the requested hack's `github_repo` (or a `release_url` override,
    used by local/dev catalog entries) and fetch its `release.json`:
    `https://raw.githubusercontent.com/<github_repo>/<default_branch>/release.json`

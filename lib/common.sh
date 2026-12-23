@@ -4,6 +4,9 @@
 
 set -euo pipefail
 
+# NAME, SLUG and the addresses
+source "$(dirname "${BASH_SOURCE[0]}")/../brand.env"
+
 # ── Defaults ──────────────────────────────────────────────────────────────────
 PUSH_HOST="${PUSH_HOST:-push.local}"
 PUSH_USER="${PUSH_USER:-ableton}"
@@ -24,23 +27,18 @@ NC='\033[0m'
 print_banner() {
     clear
     echo ""
-    echo -e "${BLUE}"
-    cat << 'EOF'
-  ____            _       _   _            _    
- |  _ \ _   _ ___| |__   | | | | __ _  ___| | __
- | |_) | | | / __| '_ \  | |_| |/ _` |/ __| |/ /
- |  __/| |_| \__ \ | | | |  _  | (_| | (__|   < 
- |_|    \__,_|___/_| |_| |_| |_|\__,_|\___|_|\_\                                                                                            
-EOF
-    echo -e "${NC}"
+    echo -e "${BLUE}${BOLD} ${NAME}${NC}"
     echo " An UNOFFICIAL extensible hack framework for Ableton Push 3 Standalone"
 }
 
+# A line of a warning box, 62 wide
+box_line() { printf '  ║  %-62s║\n' "$1"; }
+
 # ── Logging ───────────────────────────────────────────────────────────────────
-info()    { echo -e "${BLUE}[push-hack]${NC} $*"; }
-success() { echo -e "${GREEN}[push-hack]${NC} $*"; }
-warn()    { echo -e "${YELLOW}[push-hack]${NC} $*"; }
-error()   { echo -e "${RED}[push-hack]${NC} $*" >&2; }
+info()    { echo -e "${BLUE}[${SLUG}]${NC} $*"; }
+success() { echo -e "${GREEN}[${SLUG}]${NC} $*"; }
+warn()    { echo -e "${YELLOW}[${SLUG}]${NC} $*"; }
+error()   { echo -e "${RED}[${SLUG}]${NC} $*" >&2; }
 die()     { error "$*"; exit 1; }
 
 # ── SSH helpers ───────────────────────────────────────────────────────────────
@@ -104,7 +102,7 @@ drop_update_record() {
     local update="${PUSH_HACK_REMOTE_DIR}/update" found
     found=$(push_exec_root "[ ! -e '${update}/pending.json' ] || echo yes; rm -rf '${update}/pending.json' '${update}/staging'")
     if [[ "${found}" == yes && "$1" != all ]]; then
-        warn "An unfinished Push Hack update was found. Run ./scripts/install.sh, so that all parts have the same version."
+        warn "An unfinished ${NAME} update was found. Run ./scripts/install.sh, so that all parts have the same version."
     fi
 }
 

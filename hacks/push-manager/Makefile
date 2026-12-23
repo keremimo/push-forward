@@ -10,7 +10,16 @@ GOARCH    := amd64
 # CGO_ENABLED=0 below: with gcc around (golang Docker image) Go links
 # dynamically, and Push has no /lib64/ld-linux loader -- "No such file".
 VERSION   := $(or $(PUSH_HACK_VERSION),$(shell cat ../../VERSION))
-LDFLAGS   := -s -w -X main.buildVersion=$(VERSION)
+# Name and addresses, from brand.env
+brand      = $(shell . ../../brand.env && printf '%s' "$$$(1)")
+stamp      = -X 'push-manager/brand.$(1)=$(call brand,$(2))'
+LDFLAGS   := -s -w -X main.buildVersion=$(VERSION) \
+             $(call stamp,Name,NAME) $(call stamp,Slug,SLUG) $(call stamp,Repo,REPO) \
+             $(call stamp,UpdateURL,UPDATE_URL) $(call stamp,CatalogURL,CATALOG_URL) \
+             $(call stamp,HomeURL,HOME_URL) $(call stamp,HelpURL,HELP_URL)
+ifeq ($(call brand,NAME),)
+$(error no NAME in brand.env)
+endif
 
 .PHONY: all build clean fmt vet
 

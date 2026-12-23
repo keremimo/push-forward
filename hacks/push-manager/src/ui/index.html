@@ -167,12 +167,12 @@
       <div id="upd-msg" class="upd-msg"></div>
       <div id="upd-result" class="upd-msg" style="display:none"><span id="upd-result-txt"></span> <button class="upd-btn" onclick="ackUpdateResult()">OK</button></div>
       <div class="upd-actions">
-        <button class="upd-btn" id="upd-check" onclick="checkUpdateNow()">Check now</button>
+        <button class="upd-btn upd-net" id="upd-check" onclick="checkUpdateNow()">Check now</button>
         <button class="upd-btn upd-go" id="upd-install" onclick="installUpdate()" style="display:none">Update now</button>
         <a id="upd-notes" class="upd-link" target="_blank" rel="noopener" style="display:none">Release notes</a>
       </div>
-      <label class="upd-opt"><input type="checkbox" id="upd-auto" onchange="updateSettingsChanged()"> Check for updates automatically (once a day, from GitHub)</label>
-      <label class="upd-opt"><input type="checkbox" id="upd-pre" onchange="updateSettingsChanged()"> Include alpha and beta releases</label>
+      <label class="upd-opt upd-net"><input type="checkbox" id="upd-auto" onchange="updateSettingsChanged()"> Check for updates automatically (once a day, from GitHub)</label>
+      <label class="upd-opt upd-net"><input type="checkbox" id="upd-pre" onchange="updateSettingsChanged()"> Include alpha and beta releases</label>
     </div>
 
     <!-- Before a system update of the Push -->
