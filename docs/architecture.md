@@ -95,7 +95,8 @@ reasoning behind it.
 ## Shared Rust crates (`crates/`)
 
 Push Manager moves from Go to Rust in steps. Its base is ready first, as small
-crates. No shipped program uses the first three yet. Design and decisions:
+crates. No shipped program uses the first three yet. The program that will use
+them is `hacks/push-manager/daemon/` (see "The part in Rust" below). Design and decisions:
 [the plan](../plans/2026-12-23-rust-screen-midi-drawing.md).
 
 `core/` is frozen: hacks pin it by tag, so it stays, but only bug fixes go in.
@@ -178,6 +179,24 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 | `src/surface_io.go` | The device side of Push Hack Home: `helpGesture` (Shift + Help, fired on Shift's release; any other button spoils it; Help alone, fired on Help's release, which takes Home or an app back to Live; and Help held `helpHold` (0.5 s), fired by a timer while Help is still down, which opens Home as Shift + Help does), `surfaceInputCC`/`surfaceInputPad` called from `midi.go`'s input path, one goroutine (`runSurface`) that runs every surface event in order, `deviceIO` (the intercept, the display, Home's LEDs, the Shadow UI for tools, push-catalog's `enable` to start a stopped app), and the routes `/api/surface` and `/api/surface/{session,status,input,leave,open,star}`. The session is server-sent events with a write deadline on each write, so an app that stopped reading ends its session. |
 | `src/hacks_nav.go` | `hackInstalled(id)` (checked live, shared with `ui_shadow.go`'s `panelAvailable`) and `GET /api/hacks/installed` let the web UI mirror the Shadow UI's own install-gating — a feature button whose dependency is not installed (the preset Browser tab needs the PushHack Remote Script) hides itself, polled live every 10s from `app.js`. It also decodes the nav hooks off each installed `hack.json` — `web_ui` and `shadow_ui`, and `surface` (an app of Push Hack Home: `{label, color}`), sharing one `hackUI` shape (`{label, path}`, with the port read from the hack's own `port`) — which `ui_tabs.go` turns into menu-bar links and Shadow UI tabs. `hackEnabled(id)` mirrors push-catalog.sh's own `cmd_installed` semantics: "enabled" means a boot-autostart `rc<N>.d/S<NN><svc>` symlink exists, not that the hack is currently running (a hack with no init.d service, such as a Remote Script, is always enabled). It is computed fresh into each `hackNav.Enabled`, not read off `hack.json`; `ui_tabs.go` uses it to drop a disabled hack's nav entry entirely instead of leaving a dead link. `hacksDir`/`initdDir`/`rcdGlob` are variables only so `hacks_nav_test.go` can point them at a temp directory. |
 | `src/live_log.go` | A support-detection marker. It polls `/proc` for the Live process (`findWatchedPIDs`); when a new Live instance appears, it waits an 8s grace period (Live truncates its `Log.txt` on launch), then appends one native-format line — `...: info: push-hack loaded: <id> v<ver>, ...` — to the newest `/data/.config/Ableton/Live */Log.txt`, listing every deployed hack and version (scanned from `/data/push-hack/hacks/*/hack.json`). It re-marks on each Live restart, and works with push-manager alone, independent of push-display. |
+
+### The part in Rust
+
+`hacks/push-manager/daemon/` is the start of Push Manager in Rust. It is not used yet: no Go
+file embeds it. Go will start it from memory and pass single HTTP connections to it. The messages
+between the two are in [the plan](../plans/2026-12-23-rust-push-manager-files.md), "Interfaces".
+
+| File in `daemon/src/` | Role |
+|---|---|
+| `main.rs`, `web.rs` | Start and end, the server, `work` for blocking code, errors with status and text |
+| `link.rs` | The control link to Go: settings, connections, opened files |
+| `tmp.rs` | The folder `files-tmp`: one Rust part at a time, emptied at the start |
+| `files/`, `system.rs`, `picture.rs` | The slices. No routes yet |
+| `tests.rs`, `tests/go.rs` | The tests. They play Go |
+
+`make rust` (Docker) builds it into `src/rustpart/program`. This file is committed, together with the
+hash of its sources in `program.sources`. Run `make rust` and commit both after a change of
+`daemon/` or of the crates that it uses. `make` alone needs no Rust and no Docker.
 
 ### How plugins are installed
 

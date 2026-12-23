@@ -43,7 +43,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p build/cargo "$TMP/w"
 BOX_USER=root sh "$ROOT/scripts/box.sh" $RUST /w "$ROOT" \
-    "Cargo.toml Cargo.lock crates hacks/push-catalog/daemon hacks/push-display/hook" \
+    "Cargo.toml Cargo.lock crates hacks/push-catalog/daemon hacks/push-manager/daemon hacks/push-display/hook" \
     "--platform linux/amd64 --name push-screen-build-$$ -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -v $PWD/build/cargo:/cargo" \
     sh -ec 'cargo build --release --locked -p push-screen --example hook_side >&2; cat target/release/examples/hook_side' >"$TMP/w/hook_side"
 chmod 755 "$TMP/w/hook_side"

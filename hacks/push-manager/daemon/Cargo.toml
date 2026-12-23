@@ -1,0 +1,19 @@
+[package]
+name = "push-manager"
+version = "0.0.0" # real one comes in hello: program stays the same for a new VERSION
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+axum = { workspace = true, features = ["multipart"] }
+flate2.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+percent-encoding.workspace = true
+png.workspace = true
+push-draw = { path = "../../../crates/push-draw" }
+push-screen = { path = "../../../crates/push-screen" }
+rustix = { workspace = true, features = ["event", "mount", "net", "param", "rand", "stdio", "thread"] }
+serde_json.workspace = true
+tokio.workspace = true

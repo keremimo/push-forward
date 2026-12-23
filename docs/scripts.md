@@ -154,7 +154,7 @@ For a test build with another version, set `PUSH_HACK_VERSION=0.1.99-alpha`. The
 
 - `release_keys_test.sh`: which update keys the Makefile of push-manager builds in.
 - `sign_test.sh`: `sign-release.sh`, see below.
-- `programs_test.sh`: the committed programs have the version in `VERSION`, and are no bench builds.
+- `programs_test.sh`: the committed programs have the version in `VERSION`, and are no bench builds. The part of push-manager in Rust (`src/rustpart/program`) is built from the sources of now.
 
 ## sign-release.sh
 
@@ -201,6 +201,12 @@ Without `EXPECT` it signs too, but says that nothing was compared.
 ## box.sh
 
 This script runs one command in a new Docker container, on a copy of the files. The Makefiles use it for tests and for the build of `push_hook.so`. The files go in as a tar archive, because a mounted folder on a Mac can show old files for a moment after a change. The files belong to root in the container, and the command runs as the user `nobody` (as root with `BOX_USER=root`, for builds). The arguments are at the top of the script.
+
+## rust-program.sh and program-sources.sh
+
+`rust-program.sh` builds a program of the Rust workspace for the Push, in Docker. It can also run the tests of a package there, or clippy. The commands are at the top of the script.
+
+`program-sources.sh` prints the SHA-256 of the sources of push-manager's part in Rust: `hacks/push-manager/daemon` and the crates `push-draw`, `push-screen` and `push-shm`. `make -C hacks/push-manager rust` writes this number beside the program. With `check` the script compares the two. `make` in `hacks/push-manager` then only prints a warning, `programs_test.sh` fails. A changed version of a package in `Cargo.lock` does not change the number. The release check on GitHub finds that, because it builds the program again.
 
 ## name_test.sh
 

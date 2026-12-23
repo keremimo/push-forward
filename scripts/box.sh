@@ -1,7 +1,7 @@
 #!/bin/sh
 # box.sh IMAGE WHERE FOLDER PATHS OPTIONS COMMAND...: run COMMAND in a new container of IMAGE, in
 # the folder WHERE, on a copy of PATHS in FOLDER. PATHS and OPTIONS (for docker run) are one
-# argument each. PATHS "installer": what install.sh needs, FOLDER is the repo.
+# argument each. PATHS "installer": what install.sh needs, FOLDER is the repo. More PATHS can follow.
 # Sent as tar, never mounted: a mounted folder shows old state for a moment after a change on a
 # Mac, also new text cut at the old length. A test could say ok to old files.
 # Files belong to root, COMMAND runs as nobody: it cannot change them. BOX_USER=root: as root, for
@@ -10,8 +10,8 @@ set -eu
 IMAGE=$1 WHERE=$2 FOLDER=$3 PATHS=$4 OPTIONS=$5
 shift 5
 OUT=
-if [ "$PATHS" = installer ]; then
-    PATHS="lib scripts remote-script brand.env releasemeta.json VERSION hacks"
+if [ "${PATHS%% *}" = installer ]; then
+    PATHS="lib scripts remote-script brand.env releasemeta.json VERSION hacks ${PATHS#installer}"
     # Big, not needed, and others write there
     OUT="--exclude=hacks/*/build --exclude=hacks/push-display/hook --exclude=hacks/push-catalog/daemon"
 fi

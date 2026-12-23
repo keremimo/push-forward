@@ -17,11 +17,13 @@ test-remote-script:
 # clone (Go, git; real minisign with MINISIGN=...), the version of the committed programs, then install.sh --repair against a
 # made-up Push. install and uninstall: make -C hacks/push-display test-guard
 BOX = sh scripts/box.sh debian:bookworm-slim /repo . installer ""
+# With the sources of the part in Rust of push-manager
+BOX_RUST = sh scripts/box.sh debian:bookworm-slim /repo . "installer crates/push-draw crates/push-screen crates/push-shm" ""
 test-scripts:
 	sh scripts/test/ok.sh package_test bash scripts/test/package_test.sh
 	sh scripts/test/ok.sh release_keys_test bash scripts/test/release_keys_test.sh
 	sh scripts/test/ok.sh sign_test bash scripts/test/sign_test.sh
-	sh scripts/test/ok.sh programs_test $(BOX) sh /repo/scripts/test/programs_test.sh
+	sh scripts/test/ok.sh programs_test $(BOX_RUST) sh /repo/scripts/test/programs_test.sh
 	sh scripts/test/ok.sh repair_test $(BOX) bash /repo/scripts/test/repair_test.sh
 
 vet:

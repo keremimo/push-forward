@@ -52,11 +52,12 @@ ifneq ($(shell for k in $(KEYS); do echo "$$k" | grep -qE '^RW[A-Za-z0-9+/]{54}$
 $(error not a minisign Ed25519 public key: $(KEYS))
 endif
 
-.PHONY: all build build-local release-check clean fmt vet
+.PHONY: all build build-local release-check rust test-rust clean fmt vet
 
 all: build
 
 build:
+	@../../scripts/program-sources.sh check || true
 	@echo "Building $(BINARY) for $(GOOS)/$(GOARCH)..."
 	@mkdir -p $(BUILD_DIR)
 	cd $(SRC_DIR) && \
@@ -79,6 +80,19 @@ build-local:
 release-check:
 	@mkdir -p $(BUILD_DIR)
 	cd $(SRC_DIR) && $(GO_BUILD) -o ../$(BUILD_DIR)/release-check ./update/releasecheck
+
+# The part in Rust (Docker). It is committed: `make` needs only Go. Neither VERSION nor the name is in it
+RUST_OUT  := $(SRC_DIR)/rustpart/program
+rust:
+	@mkdir -p $(BUILD_DIR)
+	../../scripts/program-sources.sh >$(BUILD_DIR)/program.sources # before: somebody can change a file while it builds
+	env -u PUSH_HACK_VERSION -u PUSH_HACK_NAME ../../scripts/rust-program.sh push-manager $(RUST_OUT)
+	mv $(BUILD_DIR)/program.sources $(RUST_OUT).sources
+
+# Its tests, only on Linux (Docker)
+test-rust:
+	../../scripts/rust-program.sh --clippy push-manager
+	../../scripts/rust-program.sh --test push-manager
 
 fmt:
 	cd $(SRC_DIR) && go fmt ./...

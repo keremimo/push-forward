@@ -52,5 +52,9 @@ jobs:
             echo "On the Mac: \`EXPECT=$NUMBER scripts/sign-release.sh\`"
           } >>"$GITHUB_STEP_SUMMARY"
 
+      # push-manager was built from the committed one
+      - name: The part of push-manager in Rust, built again
+        run: make -C hacks/push-manager rust
+
       - name: The committed programs are the built ones
         run: git diff --exit-code --stat

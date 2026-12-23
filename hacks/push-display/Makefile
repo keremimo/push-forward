@@ -10,7 +10,7 @@ GCC         = $(BOX) gcc:12-bullseye /work . "src test/filter_test.c" "--platfor
 RUST_OUT    = build/push_hook_rust.so
 RUST_PANIC  = build/push_hook_panic.so
 RUST_IMAGE  = rust:1.92.0-bullseye@sha256:c6d501c039204c21e9fa374f234bd41bdc8b36cfd455a407ef145d9bef19f2b7
-RUST_SRC    = Cargo.toml Cargo.lock crates hacks/push-catalog/daemon hacks/push-display/hook \
+RUST_SRC    = Cargo.toml Cargo.lock crates hacks/push-catalog/daemon hacks/push-manager/daemon hacks/push-display/hook \
               hacks/push-display/src/splash.bin hacks/push-display/src/splash_data.h
 
 .PHONY: all splash clean test test-guard test-compare test-compare-self rust test-rust test-plugins bench-rust splash-bin

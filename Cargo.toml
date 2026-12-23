@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/push-draw", "crates/push-midi", "crates/push-screen", "crates/push-shm", "hacks/push-catalog/daemon", "hacks/push-display/hook"]
+members = ["crates/push-draw", "crates/push-midi", "crates/push-screen", "crates/push-shm", "hacks/push-catalog/daemon", "hacks/push-display/hook", "hacks/push-manager/daemon"]
 
 # for the programs. hook has its own few
 [workspace.dependencies]
@@ -8,6 +8,8 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 flate2 = "1"
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["service", "tokio"] }
+percent-encoding = "2"
+png = "0.18"
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 rustls-native-certs = "0.8"
