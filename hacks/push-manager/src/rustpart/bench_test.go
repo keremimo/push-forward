@@ -96,3 +96,19 @@ func cpu(part int) time.Duration {
 	}
 	return time.Duration(all)
 }
+
+// A small body: it goes only when the part asks for it, on a new connection.
+func BenchmarkPost(b *testing.B) {
+	f := newFront("good", nil, func(string, ...any) {})
+	for f.p.State()["files"] != "rust" {
+		time.Sleep(time.Millisecond)
+	}
+	for b.Loop() {
+		a, err := http.Post(f.url+"/upload", "", strings.NewReader("abc"))
+		if err != nil {
+			b.Fatal(err)
+		}
+		io.Copy(io.Discard, a.Body)
+		a.Body.Close()
+	}
+}

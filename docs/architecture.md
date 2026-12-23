@@ -191,14 +191,14 @@ The Go side is `src/rustpart/`. The routes of each slice are in one table, `part
 | File in `src/rustpart/` | Role |
 |---|---|
 | `rustpart.go` | Start, new start after an end, the state for `/api/status`, `Route` |
-| `link.go` | One run of the part: the control link, connections, opened files, `/ping` when an answer takes long |
-| `proxy.go` | One request: private headers, time limits, sending an opened file. Never sends a request twice |
+| `link.go` | One run of the part: the control link, connections, opened files, `/ping` when the part is silent |
+| `proxy.go` | One request: private headers, time limits, sending an opened file. Never sends a request twice, and never lets a 200 out that the part did not give: without a true answer it says 502 or 400, or closes the connection |
 | `start_linux.go` | The program in memory (`go:embed`, `memfd`), socket pairs, descriptors |
 | `goparts.go` | The file `go-parts` |
 | `testpart/` | Plays the Rust part in the tests |
 
 Its tests need Linux: build them with `GOOS=linux CGO_ENABLED=0 go test -c ./rustpart` and run the
-file in a container, as root. `TestRealProgram` needs amd64.
+file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` need amd64.
 
 | File in `daemon/src/` | Role |
 |---|---|

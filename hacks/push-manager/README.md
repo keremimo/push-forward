@@ -387,7 +387,7 @@ Push Manager is moving from Go to Rust, one slice at a time. The Rust program is
 | `starting` | The Rust part starts. Go answers until it is ready |
 | `failed` | The Rust part cannot start, or it ended five times in 10 minutes. Go answers until Push Manager starts again. The log has the reason, in lines with `parts:` |
 
-If the Rust part ends, Push Manager starts it again after 1 second. A request that was running gets 502 `Push Manager restarted this part. Try again.` Push Manager never sends a request twice.
+If the Rust part ends, Push Manager starts it again after 1 second. A request that was running gets 502 `Push Manager restarted this part. Try again.` Push Manager never sends a request twice. An upload that stops for 60 seconds gets 400 `The request was cut off: ...`. If an answer breaks off in the middle, the connection closes, so a download never looks complete when it is not.
 
 **To use the Go code again**, put a text file `go-parts` beside `hack.json` and restart Push Manager. Write one name on each line: `files`, `picture`, or `all`. `#` starts a comment. Installs and updates do not touch this file.
 

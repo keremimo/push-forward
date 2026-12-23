@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/http/httputil"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,14 +24,18 @@ const (
 	batteryHeader = private + "Battery"
 )
 
+// mostConns to the part at once, the rest waits. It may have 1,024 files open, and an upload has some.
+const mostConns = 256
+
 func (r *run) setProxy() {
 	r.transport = &http.Transport{
 		DialContext:         r.dial,
 		DisableCompression:  true,
 		MaxIdleConnsPerHost: 4,
-		IdleConnTimeout:     10 * time.Second,
-		// no body before the part wants it, so a client that asks first is not told to send
-		// a big upload that is refused. The part never forgets: hyper answers when it reads
+		MaxConnsPerHost:     mostConns,
+		IdleConnTimeout:     r.p.lim.idle,
+		// no body before the part wants it, see RoundTrip. It never forgets: hyper answers
+		// when it reads
 		ExpectContinueTimeout: 24 * time.Hour,
 	}
 	r.proxy = &httputil.ReverseProxy{
@@ -44,7 +49,26 @@ func (r *run) setProxy() {
 }
 
 func (r *run) RoundTrip(out *http.Request) (*http.Response, error) {
-	defer r.watch()()
+	res, err := r.begin(out)
+	if err == nil && res.ContentLength != 0 {
+		res.Body = watched{res.Body, r}
+	}
+	return res, err
+}
+
+// watched: the body of an answer. The part can hang in the middle of it too.
+type watched struct {
+	io.ReadCloser
+	r *run
+}
+
+func (w watched) Read(p []byte) (int, error) {
+	defer w.r.watch(w.r.p.lim.still)()
+	return w.ReadCloser.Read(p)
+}
+
+func (r *run) begin(out *http.Request) (*http.Response, error) {
+	defer r.watch(r.p.lim.silent)()
 	b, _ := out.Body.(*body)
 	if b == nil {
 		return r.transport.RoundTrip(out)
@@ -60,6 +84,11 @@ func (r *run) RoundTrip(out *http.Request) (*http.Response, error) {
 			}
 		},
 	}))
+	// The part asks for the body when it reads it. So nothing is on its way when it refuses at
+	// once, and the client's connection stays whole. Not used again: hyper closes a connection
+	// with a rest, and the next request could be on it already
+	out.Header.Set("Expect", "100-continue")
+	out.Close = true
 	res, err := r.transport.RoundTrip(out)
 	if c := used.Load(); c != nil {
 		c.sends(nil)
@@ -135,6 +164,7 @@ func plainQuery(q string) string {
 type answer struct {
 	http.ResponseWriter
 	r      *http.Request
+	ctx    context.Context // ends when the client is gone. Not that of r: see body
 	run    *run
 	own    http.HandlerFunc
 	body   *body // nil: none
@@ -144,19 +174,27 @@ type answer struct {
 }
 
 func (r *run) serve(w http.ResponseWriter, in *http.Request, own http.HandlerFunc) {
-	a := &answer{ResponseWriter: w, r: in, run: r, own: own, header: http.Header{}, rc: http.NewResponseController(w)}
+	if in.Context().Err() != nil {
+		panic(http.ErrAbortHandler) // see fail
+	}
+	a := &answer{ResponseWriter: w, r: in, ctx: in.Context(), run: r, own: own, header: http.Header{}, rc: http.NewResponseController(w)}
+	// for what the server still has to write
+	defer func() { _ = a.rc.SetWriteDeadline(time.Now().Add(r.p.lim.stall)) }()
 	pass := in.WithContext(in.Context())
 	if in.ContentLength != 0 && in.Body != nil {
 		a.body = &body{from: in.Body, rc: a.rc, stall: r.p.lim.stall, over: make(chan struct{})}
 		defer a.body.release()
-		// halt makes the server think that the client has gone
+		// After any error of a Read, also the one that halt makes, the server thinks that the
+		// client has gone: this context ends, and that of each later request on the connection.
+		// So the connection must end too, see last
 		ctx, cancel := context.WithCancel(context.WithoutCancel(in.Context()))
 		defer cancel()
 		defer context.AfterFunc(in.Context(), func() {
-			if _, stopped, _ := a.body.look(); !stopped {
+			if a.body.gone() {
 				cancel()
 			}
 		})()
+		a.ctx = ctx
 		pass = in.WithContext(ctx)
 		pass.Body = a.body
 	}
@@ -174,9 +212,15 @@ func (a *answer) WriteHeader(code int) {
 	if code < 200 {
 		return // 100: the server sends it when we read the body
 	}
-	a.move()
 	a.copyHeader()
 	a.ResponseWriter.WriteHeader(code)
+}
+
+// last: a connection with a rest of a body takes no other request.
+func (a *answer) last() {
+	if a.body != nil && !a.body.ended() {
+		a.ResponseWriter.Header().Set("Connection", "close")
+	}
 }
 
 func (a *answer) copyHeader() {
@@ -186,6 +230,7 @@ func (a *answer) copyHeader() {
 			to[name] = v
 		}
 	}
+	a.last()
 }
 
 func (a *answer) Write(p []byte) (int, error) {
@@ -201,10 +246,11 @@ func (a *answer) move() {
 	}
 }
 
-// fail: ReverseProxy has no answer for the client. Nothing is sent yet.
+// fail: ReverseProxy has no answer for the client. Nothing is sent yet. To return
+// without an answer is wrong: the server makes a 200 of it.
 func (a *answer) fail(err error) {
 	var file *fileAnswer
-	used, stopped, cut := a.body.look()
+	used, cut := a.body.look()
 	switch {
 	case errors.As(err, &file):
 		a.sendFile(file)
@@ -213,11 +259,11 @@ func (a *answer) fail(err error) {
 		a.own(a.ResponseWriter, a.r)
 		return
 	case cut != nil:
-		a.move()
+		a.last()
 		http.Error(a.ResponseWriter, fmt.Sprintf("The request was cut off: %v", cut), http.StatusBadRequest)
 		return
-	case !stopped && a.r.Context().Err() != nil:
-		return // client is gone
+	case a.ctx.Err() != nil: // client is gone. If not: it must see that this is no answer
+		panic(http.ErrAbortHandler)
 	}
 	soon := time.NewTimer(200 * time.Millisecond)
 	defer soon.Stop()
@@ -226,7 +272,7 @@ func (a *answer) fail(err error) {
 	case <-soon.C:
 		a.run.p.c.Logf("parts: %s %s: %v", a.r.Method, a.r.URL.Path, err)
 	}
-	a.move()
+	a.last()
 	http.Error(a.ResponseWriter, "Push Manager restarted this part. Try again.", http.StatusBadGateway)
 }
 
@@ -251,7 +297,7 @@ func findFile(res *http.Response) error {
 }
 
 func (a *answer) sendFile(from *fileAnswer) {
-	f, err := a.run.file(a.r.Context(), from.n)
+	f, err := a.run.file(a.ctx, from.n)
 	if err != nil {
 		a.fail(err)
 		return
@@ -276,13 +322,14 @@ func fileName(h http.Header) string {
 	return strings.TrimSuffix(name, `"`)
 }
 
-// slow sends in pieces, so that a big file has no limit but each piece has.
+// slow sends in pieces, so that the limit is for a piece and not for the file.
+// A piece may take longer, as long as some of it goes out.
 type slow struct{ a *answer }
 
 const piece = 256 << 10
 
 func (s slow) Header() http.Header         { return s.a.ResponseWriter.Header() }
-func (s slow) WriteHeader(code int)        { s.a.move(); s.a.ResponseWriter.WriteHeader(code) }
+func (s slow) WriteHeader(code int)        { s.a.ResponseWriter.WriteHeader(code) }
 func (s slow) Write(p []byte) (int, error) { return s.a.Write(p) }
 
 func (s slow) ReadFrom(from io.Reader) (n int64, err error) {
@@ -291,18 +338,25 @@ func (s slow) ReadFrom(from io.Reader) (n int64, err error) {
 	if limited { // sendfile needs the file itself below one limit
 		from, left = lr.R, lr.N
 	}
+	s.a.move()
+	if err := s.a.rc.Flush(); err != nil && !errors.Is(err, errors.ErrUnsupported) {
+		return 0, err // here: the server's ReadFrom goes on without the header
+	}
 	for left != 0 {
 		part := &io.LimitedReader{R: from, N: piece}
 		if left > 0 {
 			part.N = min(left, piece)
 		}
 		want := part.N
-		s.a.move()
+		_ = s.a.rc.SetWriteDeadline(time.Now().Add(s.a.run.p.lim.stall))
 		done, err := io.Copy(s.a.ResponseWriter, part)
 		n += done
 		if limited {
 			left -= done
 			lr.N = left
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) && done > 0 {
+			continue
 		}
 		if err != nil || done < want {
 			return n, err
@@ -337,6 +391,10 @@ func (b *body) Read(p []byte) (int, error) {
 		b.mu.Unlock()
 		<-b.over
 		return 0, errHalted
+	}
+	if b.eof { // Transport asks again. A limit now would hit the server's own Read
+		b.mu.Unlock()
+		return 0, io.EOF
 	}
 	b.used = true
 	back := make(chan struct{})
@@ -406,14 +464,33 @@ func (b *body) release() {
 	}
 }
 
-// look: did anybody read, did we stop a Read, did the client fail.
-func (b *body) look() (used, stopped bool, err error) {
+// look: did anybody read, did the client fail.
+func (b *body) look() (used bool, err error) {
 	if b == nil {
-		return false, false, nil
+		return false, nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.used, b.stopped, b.err
+	return b.used, b.err
+}
+
+func (b *body) ended() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.eof
+}
+
+// gone: the server says that the client has gone. Not if halt did it. A Read that
+// failed comes back first: it has the reason.
+func (b *body) gone() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if back := b.reading; back != nil {
+		b.mu.Unlock()
+		<-back
+		b.mu.Lock()
+	}
+	return !b.stopped
 }
 
 var pool = sync.Pool{New: func() any { return new([32 << 10]byte) }}

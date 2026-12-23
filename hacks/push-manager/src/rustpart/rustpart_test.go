@@ -165,7 +165,7 @@ func (f *front) ask(method, path string, body io.Reader, header ...string) (int,
 	for i := 0; i < len(header); i += 2 {
 		r.Header[header[i]] = append(r.Header[header[i]], header[i+1])
 	}
-	c := http.Client{Transport: &http.Transport{DisableCompression: true, DisableKeepAlives: true}}
+	c := http.Client{Timeout: 3 * time.Minute, Transport: &http.Transport{DisableCompression: true, DisableKeepAlives: true}}
 	a, err := c.Do(r)
 	if err != nil {
 		return 0, err.Error(), nil
@@ -196,11 +196,12 @@ func (f *front) seen(method, path string, body io.Reader, header ...string) test
 	return s
 }
 
-// numbers of the part: requests to /cut, broken ones, waiting ones, body bytes.
-func (f *front) numbers() (n [4]int64) {
+// numbers of the part: requests to /cut, broken ones, waiting ones, body bytes,
+// requests to /ping, most of them at once.
+func (f *front) numbers() (n [6]int64) {
 	f.Helper()
 	_, text, _ := f.ask("GET", "/numbers", nil)
-	fmt.Sscan(text, &n[0], &n[1], &n[2], &n[3])
+	fmt.Sscan(text, &n[0], &n[1], &n[2], &n[3], &n[4], &n[5])
 	return n
 }
 
@@ -695,10 +696,13 @@ func TestBodyNotRead(t *testing.T) {
 	if line, _ := r.ReadString('\n'); line != "HTTP/1.1 403 Forbidden\r\n" || time.Since(start) > time.Second {
 		t.Errorf("%q after %v", line, time.Since(start))
 	}
-	// small: the connection lives on
-	_, r = f.raw("POST /refuse HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nabcGET /ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-	if a, _ := io.ReadAll(r); !bytes.HasSuffix(a, []byte("ok\n")) {
-		t.Errorf("next: %q", a)
+	// small: the connection ends soon, it does not wait 30 s for the rest
+	with(t, func(l *times) { l.stall = 2 * time.Second })
+	f = good(t)
+	start = time.Now()
+	_, r = f.raw("POST /refuse HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\nabc")
+	if a, err := io.ReadAll(r); err != nil || !bytes.HasPrefix(a, []byte("HTTP/1.1 403")) || time.Since(start) > 10*time.Second {
+		t.Errorf("%q, %v after %v", a, err, time.Since(start))
 	}
 }
 
@@ -1145,6 +1149,9 @@ func TestFrontIdle(t *testing.T) {
 	time.Sleep(20 * time.Second)
 	n := status(pid, "voluntary_ctxt_switches") - before
 	t.Logf("woken up %d times in 20 s, %d before, open %q", n, before, files)
+	if socks := slices.DeleteFunc(files, func(l string) bool { return !strings.HasPrefix(l, "socket:") }); len(socks) != 2 {
+		t.Errorf("open: %q, not only listener and link", socks)
+	}
 	if n > 5 {
 		t.Errorf("woken up %d times in 20 s", n)
 	}

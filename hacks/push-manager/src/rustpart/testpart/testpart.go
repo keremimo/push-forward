@@ -6,12 +6,14 @@
 package testpart
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -44,6 +46,10 @@ type part struct {
 	gone   atomic.Int64 // clients that left /wait, bodies that were cut
 	inWait atomic.Int64
 	got    atomic.Int64 // body bytes
+	pings  atomic.Int64
+	inPing atomic.Int64
+	most   atomic.Int64 // of /ping at once
+	name   string
 }
 
 func (p *part) Accept() (net.Conn, error) {
@@ -73,7 +79,7 @@ func Main() {
 	if key != "hello" || json.Unmarshal(value, &hello) != nil {
 		os.Exit(1)
 	}
-	p.hello = value
+	p.hello, p.name = value, hello.Name
 	p.quiet.Store(hello.Quiet)
 	ready := `{"ready":["files","picture"]}`
 	if _, err := os.Stat(hello.Dir + "/stop"); err == nil { // Go gives up
@@ -111,9 +117,16 @@ func Main() {
 			case key == "":
 				os.Exit(0)
 			case key == "conn" && len(with) == 1:
+				if p.name == "child" { // it has the connections too, and lives on
+					cmd := exec.Command("/bin/sleep", "8")
+					cmd.ExtraFiles = with
+					_ = cmd.Start()
+				}
 				c, err := net.FileConn(with[0])
 				with[0].Close()
-				if err == nil {
+				if err == nil && p.name == "hyper" {
+					go p.asHyper(c)
+				} else if err == nil {
 					p.conns <- c
 				}
 			case key == "quiet":
@@ -123,6 +136,36 @@ func Main() {
 	}()
 	_ = (&http.Server{Handler: p.routes()}).Serve(p)
 	select {}
+}
+
+// asHyper: a request as hyper has it with a body that is not read to its end. It asks for the
+// body (100) when the handler reads, answers, and closes at once with all that is unread. A Go
+// server reads a rest first and closes slowly.
+func (p *part) asHyper(c net.Conn) {
+	defer c.Close()
+	in := bufio.NewReaderSize(c, 16)
+	for {
+		r, err := http.ReadRequest(in)
+		if err != nil {
+			return
+		}
+		read := func(n int64) (got int64) {
+			if n != 0 && r.Header.Get("Expect") != "" {
+				io.WriteString(c, "HTTP/1.1 100 Continue\r\n\r\n")
+			}
+			got, _ = io.CopyN(io.Discard, r.Body, n)
+			return got
+		}
+		if r.ContentLength == 0 {
+			io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nok\n")
+			continue
+		}
+		n, _ := strconv.ParseInt(r.URL.Query().Get("read"), 10, 64)
+		read(n)
+		text := fmt.Sprintf("too big after %d", n)
+		fmt.Fprintf(c, "HTTP/1.1 413 Payload Too Large\r\nContent-Length: %d\r\n\r\n%s", len(text), text)
+		return
+	}
 }
 
 // noise: messages that Go must throw away, with their descriptors.
@@ -185,7 +228,23 @@ func (p *part) hand(path string) uint64 {
 
 func (p *part) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/ping", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
+	mux.HandleFunc("/ping", func(w http.ResponseWriter, _ *http.Request) {
+		p.pings.Add(1)
+		if n := p.inPing.Add(1); n > p.most.Load() {
+			p.most.Store(n)
+		}
+		defer p.inPing.Add(-1)
+		switch p.name {
+		case "slow ping":
+			time.Sleep(300 * time.Millisecond)
+		case "bad ping":
+			http.Error(w, "broken", http.StatusInternalServerError)
+			return
+		case "drops ping":
+			panic(http.ErrAbortHandler)
+		}
+		io.WriteString(w, "ok\n")
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		n, err := io.Copy(io.Discard, r.Body)
 		if err != nil {
@@ -198,7 +257,7 @@ func (p *part) routes() http.Handler {
 		_ = json.NewEncoder(w).Encode(Seen{r.Method, r.RequestURI, r.Host, r.Header, n, r.TransferEncoding, os.Getpid(), os.Environ(), dir, string(comm), p.hello, p.quiet.Load()})
 	})
 	mux.HandleFunc("/numbers", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, p.count.Load(), p.gone.Load(), p.inWait.Load(), p.got.Load())
+		fmt.Fprint(w, p.count.Load(), p.gone.Load(), p.inWait.Load(), p.got.Load(), p.pings.Load(), p.most.Load())
 	})
 	mux.HandleFunc("/headers", func(w http.ResponseWriter, _ *http.Request) {
 		h := w.Header()
@@ -210,6 +269,11 @@ func (p *part) routes() http.Handler {
 		w.WriteHeader(http.StatusTeapot)
 	})
 	mux.HandleFunc("/refuse", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "read-only mode", http.StatusForbidden) })
+	// refuses in the middle: a Go server then reads a small rest
+	mux.HandleFunc("/some", func(w http.ResponseWriter, r *http.Request) {
+		io.CopyN(io.Discard, r.Body, 1000)
+		http.Error(w, "too big", http.StatusRequestEntityTooLarge)
+	})
 	mux.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
 		buf := make([]byte, 64<<10)
 		var n int64
@@ -258,6 +322,18 @@ func (p *part) routes() http.Handler {
 		_ = http.NewResponseController(w).Flush()
 		time.Sleep(50 * time.Millisecond)
 		panic(http.ErrAbortHandler)
+	})
+	// begins, then for= nothing, or it hangs as a whole
+	mux.HandleFunc("/begins", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "begun")
+		_ = http.NewResponseController(w).Flush()
+		if d, err := time.ParseDuration(r.URL.Query().Get("for")); err == nil {
+			time.Sleep(d)
+			return
+		}
+		time.Sleep(50 * time.Millisecond) // it is out
+		_ = syscall.Kill(os.Getpid(), syscall.SIGSTOP)
+		time.Sleep(time.Hour)
 	})
 	mux.HandleFunc("/much", func(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.ParseInt(r.URL.Query().Get("n"), 10, 64)

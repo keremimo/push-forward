@@ -98,12 +98,16 @@ func (r *run) over() bool {
 
 // lost: stop, because the link does not work. Most often the part has ended.
 func (r *run) lost(err error) {
-	for _, gone := range []error{io.EOF, syscall.ECONNRESET, syscall.EPIPE} {
-		if errors.Is(err, gone) {
-			r.stop("ended")
-		}
+	if closed(err) {
+		r.stop("ended")
 	}
 	r.stop(fmt.Sprintf("control link: %v", err))
+}
+
+// closed: by the other side.
+func closed(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
 }
 
 // send waits when the link is full. With an error the part hangs or is gone.
@@ -248,8 +252,10 @@ func (r *run) file(ctx context.Context, n uint64) (*os.File, error) {
 // conn is an HTTP connection to the part. stop closes it.
 type conn struct {
 	net.Conn
-	r    *run
-	body atomic.Pointer[body] // goes over it now
+	r     *run
+	body  atomic.Pointer[body] // goes over it now
+	ended chan struct{}        // closed: no more to read
+	once  sync.Once
 }
 
 // sends: b nil when its answer is here.
@@ -263,11 +269,23 @@ func (c *conn) Read(p []byte) (int, error) {
 			b.halt()
 			b.release()
 		}
+		c.once.Do(func() { close(c.ended) })
+	}
+	return n, err
+}
+
+// Write keeps an error back until all is read. The part can refuse a body, answer and close while
+// we still write. Transport would take our error, not the answer.
+func (c *conn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if err != nil {
+		<-c.ended
 	}
 	return n, err
 }
 
 func (c *conn) Close() error {
+	c.once.Do(func() { close(c.ended) })
 	c.r.mu.Lock()
 	delete(c.r.conns, c)
 	c.r.mu.Unlock()
@@ -278,12 +296,20 @@ func (c *conn) Close() error {
 var errNotSent = errors.New("no connection to the part")
 
 func (r *run) dial(context.Context, string, string) (net.Conn, error) {
+	c, err := r.connect()
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func (r *run) connect() (*conn, error) {
 	ours, theirs, err := pair()
 	if err != nil { // too much open here, the part can be fine
 		return nil, fmt.Errorf("%w: %w", errNotSent, err)
 	}
 	defer theirs.Close()
-	c := &conn{Conn: ours, r: r}
+	c := &conn{Conn: ours, r: r, ended: make(chan struct{})}
 	r.mu.Lock()
 	r.conns[c] = struct{}{}
 	r.mu.Unlock()
@@ -295,20 +321,20 @@ func (r *run) dial(context.Context, string, string) (net.Conn, error) {
 	return c, nil
 }
 
-// watch looks after the part while an answer does not begin. Only then: nothing
-// runs while nobody asks. The answer calls what it returns.
-func (r *run) watch() (begun func()) {
+// watch looks after the part while somebody waits for it: /ping after each d.
+// Only then: nothing runs while nobody asks. What it returns ends it.
+func (r *run) watch(d time.Duration) (came func()) {
 	var mu sync.Mutex
 	var t *time.Timer
 	done := false
 	mu.Lock()
 	defer mu.Unlock()
-	t = time.AfterFunc(r.p.lim.silent, func() {
+	t = time.AfterFunc(d, func() {
 		r.ping()
 		mu.Lock()
 		defer mu.Unlock()
 		if !done && !r.over() {
-			t.Reset(r.p.lim.silent)
+			t.Reset(d)
 		}
 	})
 	return func() {
@@ -319,7 +345,7 @@ func (r *run) watch() (begun func()) {
 	}
 }
 
-// ping stops a part that hangs. One at a time.
+// ping stops a part that hangs: no answer in time, or a wrong one. One at a time.
 func (r *run) ping() {
 	r.mu.Lock()
 	busy := r.pinging
@@ -333,20 +359,25 @@ func (r *run) ping() {
 		r.pinging = false
 		r.mu.Unlock()
 	}()
-	c, err := r.dial(context.Background(), "", "")
+	c, err := r.connect()
 	if err != nil {
 		return // dial has stopped it, or we have too much open
 	}
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(r.p.lim.ping))
-	_, err = io.WriteString(c, "GET /ping HTTP/1.1\r\nHost: part\r\nConnection: close\r\n\r\n")
+	link := c.Conn // conn.Write would wait for a Read
+	_ = link.SetDeadline(time.Now().Add(r.p.lim.ping))
+	_, err = io.WriteString(link, "GET /ping HTTP/1.1\r\nHost: part\r\nConnection: close\r\n\r\n")
 	if err == nil {
 		var a *http.Response
-		if a, err = http.ReadResponse(bufio.NewReader(c), nil); err == nil && a.StatusCode != http.StatusOK {
+		if a, err = http.ReadResponse(bufio.NewReader(link), nil); err == nil && a.StatusCode != http.StatusOK {
 			err = errors.New(a.Status)
 		}
 	}
-	if err != nil {
+	switch {
+	case err == nil:
+	case closed(err): // has too much open: it lives. If it has ended, the link says so
+		r.p.c.Logf("parts: /ping: connection closed: %v", err)
+	default:
 		r.stop(fmt.Sprintf("hangs, /ping: %v", err))
 	}
 }

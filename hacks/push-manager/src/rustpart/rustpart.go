@@ -28,7 +28,9 @@ var limits = times{
 	pause: time.Second,
 	ends:  5, within: 10 * time.Minute,
 	silent: 10 * time.Second, ping: 5 * time.Second,
+	still:   time.Minute,
 	stall:   time.Minute,
+	idle:    10 * time.Second,
 	comes:   time.Second,
 	fetched: 5 * time.Second,
 	wait:    3 * time.Second,
@@ -40,7 +42,9 @@ type times struct {
 	ends         int           // so many ends
 	within       time.Duration // in this time: no new start
 	silent, ping time.Duration // no answer for so long: ask /ping, which has so long
+	still        time.Duration // answer has begun, then no byte for so long: the same
 	stall        time.Duration // client: without one byte
+	idle         time.Duration // a connection to the part without a request
 	comes        time.Duration // a file for its answer
 	fetched      time.Duration // a file that no answer names is closed
 	wait         time.Duration // a slice without Go code: for the next start
