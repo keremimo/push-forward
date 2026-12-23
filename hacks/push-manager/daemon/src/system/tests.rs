@@ -1,0 +1,780 @@
+//! The routes, seen from Go, with made-up /proc and /sys. Real drives: the test that is ignored, and
+//! test/compare.
+
+use super::*;
+use crate::tests::go::{Folder, Go, answer, get_on, hello, until};
+use crate::{log, web};
+use rustix::fs::{CWD, FileType, Mode, OFlags, mknodat};
+use rustix::mount::{MountFlags, UnmountFlags, mount, unmount};
+use serde_json::{Value, json};
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
+use std::os::unix::process::CommandExt;
+use std::process::Command;
+use std::sync::mpsc::{Receiver, channel};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+/// Not a test: the Rust part, started by `System::new`.
+#[test]
+#[ignore = "the others start it"]
+fn started_part() {
+    let e = web::run(&["files"], |app| {
+        let dir = app.hello.config_dir.clone();
+        let at = At {
+            proc: dir.join("proc"),
+            sys: dir.join("sys"),
+            locks: dir.join("tmp"),
+            modprobe: dir.join("modprobe"),
+            unmount: |drive| {
+                let hangs = drive.join("hangs");
+                if hangs.exists() {
+                    fs::write(drive.join("begun"), "").unwrap();
+                }
+                until_gone(&hangs);
+                let _ = fs::remove_file(drive.join("begun"));
+                match drive.file_name().unwrap().to_str() {
+                    Some("BUSY") => Err(io::Error::from_raw_os_error(16)),
+                    Some("NONE\n x") => Err(io::Error::from_raw_os_error(2)),
+                    _ => fs::remove_dir(drive),
+                }
+            },
+            disk: |root| {
+                until_gone(&root.join("hangs"));
+                fs::metadata(root).map(|_| [1000, 300])
+            },
+        };
+        if dir.join("real").exists() {
+            routes(app)
+        } else {
+            routes_at(app, at)
+        }
+    });
+    log::line(&format!("ends: {e}"));
+    std::process::exit(1);
+}
+
+fn until_gone(path: &Path) {
+    while path.exists() {
+        sleep(Duration::from_millis(5));
+    }
+}
+
+/// The part, and a folder with all that it sees.
+struct System {
+    go: Go,
+    dir: Folder,
+}
+
+impl System {
+    fn new() -> System {
+        System::with(|_| (), |hello| hello)
+    }
+
+    fn with(prepare: impl Fn(&Path), change: impl Fn(String) -> String) -> System {
+        let dir = Folder::new();
+        for d in ["proc", "sys", "tmp", "files", "media", "a"] {
+            fs::create_dir(dir.0.join(d)).unwrap();
+        }
+        prepare(&dir.0);
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .arg0("pm-parts")
+            .args(["--exact", "system::tests::started_part"])
+            .args(["--ignored", "--nocapture"]);
+        let go = Go::new(command, &dir.0);
+        let at = dir.0.to_str().unwrap();
+        let hello = hello(&dir.0, false)
+            .replace("\"/data\"", &format!("\"{at}/files\""))
+            .replace("\"/run/media\"", &format!("\"{at}/media\""));
+        go.send(&change(hello), &[]);
+        go.want_ready(r#"{"ready":["files"]}"#);
+        System { go, dir }
+    }
+
+    fn at(&self, path: &str) -> PathBuf {
+        self.dir.0.join(path)
+    }
+
+    #[track_caller]
+    fn write(&self, path: &str, text: impl AsRef<[u8]>) {
+        let path = self.at(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    /// Sends one request, without waiting for the answer.
+    fn ask(&self, head: &str, body: &str) -> std::os::unix::net::UnixStream {
+        let mut stream = self.go.connect();
+        write!(
+            stream,
+            "{head} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        stream
+    }
+
+    #[track_caller]
+    fn json(&self, path: &str) -> Value {
+        let (status, body) = self.go.get(path);
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str(&body).unwrap()
+    }
+
+    #[track_caller]
+    fn usbhid(&self, body: &str) -> (u16, String) {
+        answer(&mut self.ask("POST /api/input/usbhid", body))
+    }
+
+    fn modprobe(&self, script: &str) {
+        self.write("new", format!("#!/bin/sh\n{script}\n"));
+        fs::set_permissions(self.at("new"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::rename(self.at("new"), self.at("modprobe")).unwrap();
+    }
+
+    /// A program, with this processor time (half of it in the system).
+    fn program(&self, pid: u32, command: &str, comm: &str, ticks: u32) {
+        self.write(&format!("proc/{pid}/cmdline"), command);
+        let (user, system) = (ticks - ticks / 2, ticks / 2);
+        let stat = format!("{pid} ({comm}) S 1 1 1 0 -1 4194304 9 9 9 9 {user} {system} 7 7 20 0");
+        self.write(&format!("proc/{pid}/stat"), stat);
+    }
+
+    fn hack(&self, id: &str, text: &str) {
+        self.write(&format!("files/push-hack/hacks/{id}/hack.json"), text);
+    }
+
+    /// A new pipe as /proc/stat.
+    fn pipe(&self) {
+        let new = self.at("pipe");
+        mknodat(CWD, &new, FileType::Fifo, Mode::from(0o600), 0).unwrap();
+        fs::rename(new, self.at("proc/stat")).unwrap();
+    }
+
+    /// Opened once the part has it open too.
+    #[track_caller]
+    fn read_by_the_part(&self) -> fs::File {
+        let mut open = fs::File::options();
+        open.write(true)
+            .custom_flags(OFlags::NONBLOCK.bits() as i32);
+        let file = std::cell::OnceCell::new(); // kept: its one read waits for a text
+        until("/proc/stat is read", || {
+            open.open(self.at("proc/stat"))
+                .is_ok_and(|f| file.set(f).is_ok())
+        });
+        file.into_inner().unwrap()
+    }
+
+    /// /api/stats. `cpu` is the first line of /proc/stat, for each of the two looks. `between` runs
+    /// after all of the first look and before the second one has read anything of a process.
+    #[track_caller]
+    fn stats(&self, cpu: [&str; 2], between: impl FnOnce()) -> Value {
+        let rest = "\ncpu0 9 9 9 9 9 9 9 9\nintr 5\n";
+        self.pipe();
+        let mut stream = self.ask("GET /api/stats", "");
+        let first = self.read_by_the_part();
+        self.pipe();
+        // no reader for a moment: its open was interrupted. happens on an emulated processor
+        let say = |to: fs::File, line: &str| {
+            let text = format!("{line}{rest}");
+            until("a reader", || (&to).write_all(text.as_bytes()).is_ok())
+        };
+        say(first, cpu[0]);
+        let second = self.read_by_the_part();
+        between();
+        say(second, cpu[1]);
+        let (status, body) = answer(&mut stream);
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str(&body).unwrap()
+    }
+}
+
+/// 1,000 ticks, 250 of them at work.
+const LOOKS: [&str; 2] = [
+    "cpu  100 0 100 1000 50 5 5 0 0 0",
+    "cpu  200 50 150 1700 100 35 25 9 9 9",
+];
+
+#[test]
+fn stats_of_programs() {
+    let s = System::new();
+    let ours = s.go.child.id();
+    s.hack(
+        "push-manager",
+        r#"{"name": "Push Manager", "binary": "push-manager"}"#,
+    );
+    s.hack("b", r#"{"binary": "hack-b"}"#);
+    s.hack("B2", r#"{"NAME": "Capital", "Binary": "hack-g"}"#);
+    s.hack("none", r#"{"name": "No program"}"#);
+    s.hack("bad", "{broken");
+    s.hack("wrong", r#"{"name": 5, "binary": "hack-w"}"#);
+    s.hack("off", r#"{"name": "Not running", "binary": "hack-off"}"#);
+    s.hack("ends", r#"{"name": "Ends", "binary": "hack-ends"}"#);
+    s.hack("z", r#"{"name": "hack-b", "binary": "hack-z"}"#); // same label: same program
+    fs::create_dir(s.at("files/push-hack/hacks/empty")).unwrap();
+
+    s.program(
+        std::process::id(),
+        "/x/push-manager\0-config\0x",
+        "push-manager",
+        10,
+    );
+    s.program(ours, "pm-parts\0", "pm-parts", 1000);
+    s.program(30, "/opt/push3/Ableton\0Index\0", "x y) S 1 2 (z", 10);
+    s.program(9, "hack-b", "b", 10);
+    s.program(10, "hack-b", "b", 10); // before 9: order of the names, as Go
+    s.program(11, "hack-g", "g", 50);
+    s.program(12, "hack-ends", "e", 10);
+    s.program(13, "hack-w", "w", 10);
+    s.program(14, "", "kworker/0:1", 10);
+    s.write(
+        "proc/meminfo",
+        "MemTotal: 1000 kB\nMemFree: 1 kB\nMemAvailable:  400 kB\nHugePages_Total: 0\n",
+    );
+    s.write("proc/uptime", "1234.56 99.0\n");
+
+    let got = s.stats(LOOKS, || {
+        s.program(std::process::id(), "", "push-manager", 20);
+        s.program(ours, "", "pm-parts", 1005);
+        s.program(30, "", "x y) S 1 2 (z", 110);
+        s.program(9, "", "b", 910);
+        s.program(10, "", "b", 11);
+        s.program(11, "", "g", 40); // less: another program has the number now
+        fs::remove_dir_all(s.at("proc/12")).unwrap();
+    });
+    let want = json!([
+        {"name": "Ableton Index", "cpu": 10.0},
+        {"name": "hack-b", "cpu": 0.1},
+        {"name": "Push Manager", "cpu": 1.5}, // both programs
+        {"name": "hack-b", "cpu": 0.1},
+    ]);
+    assert_eq!(got["top_procs"], want);
+    assert_eq!(got["cpu_percent"], json!(25.0));
+    assert_eq!(
+        got["memory"],
+        json!({"total": 1_024_000, "used": 614_400, "free": 409_600})
+    );
+    assert_eq!(
+        got["disk"],
+        json!({"total": 1000, "used": 700, "free": 300})
+    );
+    assert_eq!(got["uptime_seconds"], json!(1234.56));
+    let names: Vec<_> = got.as_object().unwrap().keys().collect();
+    let all = [
+        "cpu_percent",
+        "top_procs",
+        "memory",
+        "disk",
+        "ip_addresses",
+        "uptime_seconds",
+    ];
+    assert_eq!(names, all);
+}
+
+#[test]
+fn stats_with_nothing_to_read() {
+    let s = System::with(|_| (), |hello| hello.replace("/a\"", "/none\""));
+    let got = s.json("/api/stats");
+    let names: Vec<_> = got.as_object().unwrap().keys().collect();
+    assert_eq!(names, ["cpu_percent", "ip_addresses", "uptime_seconds"]);
+    assert_eq!(
+        (&got["cpu_percent"], &got["uptime_seconds"]),
+        (&json!(0.0), &json!(0.0))
+    );
+}
+
+// the kernel can take waiting time back
+#[test]
+fn the_processor_time_can_go_back() {
+    let s = System::new();
+    for (second, want) in [
+        ("cpu  200 0 100 1100 40 5 5", 47.6), // 200 of 210, 100 idle, 10 back
+        ("cpu  100 0 100 1000 50 5 5", 0.0),
+        ("cpu  100 0 100 900 50 5 5", 0.0),
+        ("cpu  100 0", 0.0),
+    ] {
+        let got = s.stats([LOOKS[0], second], || ());
+        let percent = got["cpu_percent"].as_f64().unwrap();
+        assert!((0.0..=100.0).contains(&percent), "{second}: {percent}");
+        if want == 0.0 {
+            assert_eq!(percent, 0.0, "{second}");
+        }
+    }
+}
+
+#[test]
+fn battery_comes_with_the_request() {
+    let s = System::new();
+    for (header, want) in [
+        (
+            "80;Plugged in",
+            json!({"percent": 80, "status": "Plugged in"}),
+        ),
+        ("-5;Charging", json!({"percent": -5, "status": "Charging"})),
+        ("7;", json!({"percent": 7, "status": ""})),
+        ("x;Charging", Value::Null),
+        ("80", Value::Null),
+    ] {
+        let mut stream = s.ask(
+            &format!("GET /api/stats HTTP/1.1\r\nPush-Part-Battery: {header}\r\nX:"),
+            "",
+        );
+        let (_, body) = answer(&mut stream);
+        let got: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(got["battery"], want, "{header}");
+    }
+    assert!(s.json("/api/stats").get("battery").is_none());
+}
+
+#[test]
+fn hotspot_password() {
+    let s = System::new();
+    let prefs = |version: &str, text: &str| {
+        s.write(
+            &format!("files/.config/Ableton/{version}/PushPreferences.json"),
+            text,
+        );
+        s.json("/api/stats")["hotspot_password"].clone()
+    };
+    assert_eq!(
+        prefs("Other 1", r#"{"hotspot_password": "no"}"#),
+        Value::Null
+    );
+    assert_eq!(prefs("Live 11.0", "{broken"), Value::Null);
+    assert_eq!(
+        prefs("Live 11.1", r#"{"hotspot_password": ""}"#),
+        Value::Null
+    );
+    assert_eq!(
+        prefs("Live 11.2", r#"{"hotspot_password": 5}"#),
+        Value::Null
+    );
+    assert_eq!(
+        prefs(
+            "Live 12.0",
+            r#"{"hotspot_password": "pass \"word\" \u00e4", "x": 1}"#
+        ),
+        "pass \"word\" ä"
+    );
+    assert_eq!(
+        prefs("Live 11.3", r#"{"HOTSPOT_password": "capital"}"#),
+        "capital"
+    );
+    assert!(!s.go.log().contains("capital") && !s.go.log().contains("word"));
+}
+
+#[test]
+fn many_stats_at_once_hold_no_threads() {
+    let s = System::new();
+    let start = Instant::now();
+    let mut all: Vec<_> = (0..400).map(|_| s.ask("GET /api/stats", "")).collect();
+    for stream in &mut all {
+        assert_eq!(answer(stream).0, 200);
+    }
+    let took = start.elapsed();
+    println!("{took:?}");
+    let threads = Duration::from_millis(250) * (400 / 24); // if each held one of `work`
+    assert!(
+        took >= Duration::from_millis(250) && took < threads,
+        "{took:?}"
+    );
+}
+
+#[test]
+fn addresses_of_this_computer() {
+    let s = System::new();
+    let said = Command::new("hostname").arg("-I").output().unwrap().stdout;
+    let said = String::from_utf8(said).unwrap();
+    let want: Vec<_> = said
+        .split_whitespace()
+        .filter(|ip| !ip.contains(':'))
+        .collect();
+    let got = s.json("/api/stats")["ip_addresses"].clone();
+    println!("{got}");
+    if want.is_empty() {
+        return assert_eq!(got, Value::Null);
+    }
+    let got: Vec<_> = got
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().split_once(": ").unwrap())
+        .collect();
+    assert_eq!(got.iter().map(|(_, ip)| *ip).collect::<Vec<_>>(), want);
+    for (name, _) in got {
+        assert!(Path::new("/sys/class/net").join(name).exists(), "{name}");
+    }
+}
+
+#[test]
+fn a_disk_that_hangs_stops_only_stats() {
+    let s = System::new();
+    s.write("a/hangs", "");
+    let done = answers(&s, 30, "GET /api/stats");
+    let busy: Vec<_> = done.iter().take(30 - PLACES).collect();
+    assert_eq!(busy, [503; 30 - PLACES]);
+    others_answer(&s);
+    fs::remove_file(s.at("a/hangs")).unwrap();
+    assert_eq!(done.iter().collect::<Vec<_>>(), [200; PLACES]);
+    assert_eq!(s.go.get("/api/stats").0, 200);
+}
+
+/// Asks so often at once. The states, as they come.
+fn answers(s: &System, n: usize, head: &str) -> Receiver<u16> {
+    let (say, said) = channel();
+    for _ in 0..n {
+        let (mut stream, say) = (s.ask(head, ""), say.clone());
+        thread::spawn(move || say.send(answer(&mut stream).0));
+    }
+    said
+}
+
+#[track_caller]
+fn others_answer(s: &System) {
+    let start = Instant::now();
+    for path in ["/ping", "/api/roots", "/api/input/usbhid/status"] {
+        assert_eq!(s.go.get(path).0, 200, "{path}");
+    }
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn roots() {
+    let s = System::with(
+        |_| (),
+        |hello| {
+            let at = hello.find("\"media\":").unwrap();
+            let hello = format!("{}\"media\":\"/\"}}}}", &hello[..at]);
+            hello.replace("\"roots\":[", "\"roots\":[\"/\",") // its drives: /proc and others
+        },
+    );
+    let got = s.json("/api/roots");
+    let list = got.as_array().unwrap();
+    let find = |path: &str| list.iter().find(|r| r["path"] == path).cloned();
+    assert_eq!(
+        find("/proc"),
+        Some(json!({"path": "/proc", "name": "proc", "exists": true, "removable": true}))
+    );
+    assert_eq!(find("/etc"), None);
+    let (a, b) = (
+        s.at("a").display().to_string(),
+        s.at("b").display().to_string(),
+    );
+    assert_eq!(
+        list[list.len() - 2],
+        json!({"path": a, "name": "a", "exists": true})
+    );
+    assert_eq!(
+        list[list.len() - 1],
+        json!({"path": b, "name": "b", "exists": false})
+    );
+    let names: Vec<_> = list[..list.len() - 2]
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    assert!(names.is_sorted(), "{names:?}");
+    let more = s.json("/api/roots?advanced=1&advanced=2");
+    let files = s.at("files").display().to_string();
+    assert_eq!(
+        more[list.len()],
+        json!({"path": files, "name": "data (read-only)", "exists": true})
+    );
+    for no in [
+        "advanced=2&advanced=1",
+        "advanced=%311%",
+        "advanced=1;x",
+        "advanced",
+        "Advanced=1",
+    ] {
+        assert_eq!(s.json(&format!("/api/roots?{no}")), got, "{no}");
+    }
+    assert_eq!(s.json("/api/roots?x=%&%61dvanced=%31"), more);
+}
+
+#[test]
+fn no_roots_is_an_empty_list() {
+    let s = System::with(
+        |_| (),
+        |hello| {
+            let (from, to) = (hello.find('[').unwrap(), hello.find(']').unwrap());
+            format!("{}null{}", &hello[..from], &hello[to + 1..])
+        },
+    );
+    assert_eq!(s.go.get("/api/roots"), (200, "[]\n".into()));
+    let head = s.ask("GET /api/roots HTTP/1.1\r\nConnection: close\r\nX:", "");
+    let all = std::io::read_to_string(head).unwrap().to_lowercase();
+    assert!(
+        all.contains("content-type: application/json\r\n") && !all.contains("access-control"),
+        "{all}"
+    );
+}
+
+#[test]
+fn unmount_only_drives() {
+    let s = System::new();
+    let media = s.at("media").display().to_string();
+    let only = (403, "only /run/media/* paths allowed\n".to_string());
+    let off = |path: &str| s.go.get(&format!("/api/unmount?path={path}"));
+    for no in ["", ".", "/", "/data", "STICK", "%00"] {
+        assert_eq!(off(no), only, "{no}");
+    }
+    for no in ["", "/", "/..", "/a/b", "2/x", "/x/..", "/../x"] {
+        assert_eq!(off(&format!("{media}{no}")), only, "{no}");
+    }
+    assert_eq!(s.go.get("/api/unmount"), only);
+    for (asked, name) in [
+        ("/STICK", "STICK"),
+        ("//x/.././My+drive%20%C3%A4/", "My drive ä"),
+        ("/..x", "..x"),
+    ] {
+        fs::create_dir(s.at("media").join(name)).unwrap();
+        s.write(&format!("tmp/.automount-{name}"), "");
+        s.write("tmp/.automount-other", "");
+        let (status, body) = off(&format!("{media}{asked}"));
+        assert_eq!(status, 200, "{body}");
+        let got: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(got, json!({"unmounted": format!("{media}/{name}")}));
+        assert!(!s.at(&format!("tmp/.automount-{name}")).exists());
+        assert!(s.at("tmp/.automount-other").exists());
+    }
+    s.write("tmp/.automount-BUSY", "");
+    assert_eq!(
+        off(&format!("{media}/BUSY")),
+        (500, "BUSY: device or resource busy\n".into())
+    );
+    assert!(s.at("tmp/.automount-BUSY").exists(), "still mounted");
+    assert_eq!(
+        off(&format!("{media}/NONE%0A%20x")),
+        (500, "NONE  x: No such file or directory\n".into())
+    );
+}
+
+#[test]
+fn a_drive_that_hangs_stops_nothing_else() {
+    let s = System::new();
+    s.write("media/HANGS/hangs", "");
+    let media = s.at("media").display().to_string();
+    let done = answers(&s, 30, &format!("POST /api/unmount?path={media}/HANGS"));
+    let busy: Vec<_> = done.iter().take(30 - PLACES).collect();
+    assert_eq!(busy, [503; 30 - PLACES]);
+    others_answer(&s);
+    assert_eq!(s.go.get("/api/stats").0, 200);
+    fs::remove_file(s.at("media/HANGS/hangs")).unwrap();
+    let mut last: Vec<_> = done.iter().collect();
+    last.sort();
+    assert_eq!(last, [200, 500, 500, 500]); // off only once
+}
+
+#[test]
+fn a_gone_client_does_not_stop_an_unmount() {
+    let s = System::new();
+    s.write("media/HANGS/hangs", "");
+    s.write("tmp/.automount-HANGS", "");
+    let media = s.at("media").display().to_string();
+    let stream = s.ask(&format!("POST /api/unmount?path={media}/HANGS"), "");
+    until("begun", || s.at("media/HANGS/begun").exists());
+    drop(stream);
+    sleep(Duration::from_millis(100));
+    fs::remove_file(s.at("media/HANGS/hangs")).unwrap();
+    until("off", || {
+        !s.at("media/HANGS").exists() && !s.at("tmp/.automount-HANGS").exists()
+    });
+}
+
+#[test]
+fn usbhid() {
+    let s = System::new();
+    let state = |on: bool| (200, format!("{{\n  \"enabled\": {on}\n}}\n"));
+    assert_eq!(
+        s.go.get("/api/input/usbhid"),
+        (405, "POST required\n".into())
+    );
+    s.modprobe(r#"d=$(dirname "$0"); echo "$*" >>$d/said
+        case "$*" in "-r usbhid") rm -r $d/sys/module/usbhid ;; usbhid) mkdir -p $d/sys/module/usbhid ;; *) exit 9 ;; esac"#);
+    let bad = (400, "bad JSON\n".to_string());
+    let long = format!("{{\"enabled\": true, \"x\": \"{}\"}}", "x".repeat(64 << 10));
+    for body in [
+        "",
+        "{",
+        "[]",
+        "true",
+        r#"{"enabled": 1}"#,
+        r#"{"enabled": "true"}"#,
+        r#"{"enabled": true} x"#,
+        r#"{"Enabled": true}"#,
+        &long,
+    ] {
+        assert_eq!(s.usbhid(body), bad, "{body:.40}");
+    }
+    assert!(!s.at("said").exists());
+    assert_eq!(s.go.get("/api/input/usbhid/status"), state(false));
+    assert_eq!(s.usbhid(r#"{"x": {}, "enabled": true}"#), state(true));
+    assert_eq!(s.go.get("/api/input/usbhid/status"), state(true));
+    assert_eq!(s.usbhid(r#"{"enabled": false}"#), state(false));
+    assert_eq!(
+        fs::read_to_string(s.at("said")).unwrap(),
+        "usbhid\n-r usbhid\n"
+    );
+    s.modprobe("exit 0"); // says yes, does nothing. no key is false, as in Go
+    for body in ["{}", "null", r#"{"enabled": null}"#, r#"{"enabled": true}"#] {
+        assert_eq!(s.usbhid(body), state(false), "{body}");
+    }
+}
+
+#[test]
+fn modprobe_that_fails() {
+    let s = System::new();
+    let on = || s.usbhid(r#"{"enabled": true}"#);
+    assert_eq!(on(), (500, "modprobe: No such file or directory\n".into()));
+    s.modprobe("echo out; echo 'modprobe: in use.' >&2; echo more; exit 1");
+    assert_eq!(
+        on(),
+        (
+            500,
+            "out\nmodprobe: in use.\nmore\nmodprobe: exit status: 1\n".into()
+        )
+    );
+    s.modprobe("kill -9 $$");
+    assert_eq!(on(), (500, "modprobe: signal: 9 (SIGKILL)\n".into()));
+    s.modprobe("head -c 120000 /dev/zero | tr '\\0' x; exit 3");
+    let (status, text) = on();
+    assert!(
+        status == 500 && text.len() < 70_000 && text.ends_with("modprobe: exit status: 3\n"),
+        "{status} {}",
+        text.len()
+    );
+}
+
+#[test]
+fn modprobe_gets_nothing_of_ours() {
+    let s = System::new();
+    let _more = s.go.connect();
+    s.modprobe("env | grep -v '^PWD=\\|^_=\\|^SHLVL='; ls -l /proc/self/fd >&2; exit 1");
+    let (_, text) = s.usbhid(r#"{"enabled": true}"#);
+    let mut env: Vec<_> = text
+        .lines()
+        .take_while(|l| !l.starts_with("total"))
+        .collect();
+    env.sort();
+    assert!(env.len() == 2 && env[0] == "PATH=/usr/bin:/bin", "{text}"); // TMPDIR: of go.rs
+    assert!(text.contains(" 0 -> /dev/null\n"), "{text}");
+    assert_eq!(text.matches("-> pipe:").count(), 2, "{text}");
+    for ours in ["socket:", "anon_inode", "files-tmp", "log", "memfd"] {
+        assert!(!text.contains(ours), "{text}"); // an emulated processor adds files of its own
+    }
+}
+
+#[test]
+fn modprobe_that_hangs_is_stopped() {
+    let s = System::new();
+    s.modprobe(
+        "echo $$ >$(dirname $0)/pid; echo begun; sleep 1000 & echo $! >$(dirname $0)/pid2; wait",
+    );
+    let start = Instant::now();
+    let mut held = s.ask("POST /api/input/usbhid", r#"{"enabled": true}"#);
+    until("begun", || s.at("pid2").exists());
+    others_answer(&s);
+    let (status, text) = answer(&mut held);
+    println!("{:?} {text}", start.elapsed());
+    assert_eq!(
+        (status, text.as_str()),
+        (500, "begun\nmodprobe: stopped after 3 s\n")
+    );
+    for file in ["pid", "pid2"] {
+        let pid = fs::read_to_string(s.at(file)).unwrap();
+        until("gone, and reaped", || {
+            !Path::new("/proc").join(pid.trim()).join("exe").exists()
+        });
+    }
+    let task = format!("/proc/{0}/task/{0}/children", s.go.child.id());
+    until("no child", || {
+        fs::read_to_string(&task).is_ok_and(|all| all.is_empty())
+    });
+    s.modprobe("exec yes"); // never stops talking
+    let (status, text) = s.usbhid(r#"{"enabled": true}"#);
+    assert!(status == 500 && text.ends_with("modprobe: stopped after 3 s\n"));
+    s.modprobe("exec >/dev/null 2>&1; sleep 1000"); // closes its output
+    assert_eq!(
+        s.usbhid(r#"{"enabled": true}"#),
+        (500, "modprobe: stopped after 3 s\n".into())
+    );
+    s.modprobe("exit 0");
+    assert_eq!(s.usbhid(r#"{"enabled": true}"#).0, 200);
+}
+
+/// With CAP_SYS_ADMIN, in a container only: --ignored --exact system::tests::real_drives
+#[test]
+#[ignore = "mounts: only in a container that may"]
+fn real_drives() {
+    let s = System::with(
+        |dir| fs::write(dir.join("real"), "").unwrap(),
+        |hello| hello.replace("/b\"", "/media\""),
+    );
+    let media = s.at("media");
+    let disk = |name: &str| {
+        let at = media.join(name);
+        fs::create_dir_all(&at).unwrap();
+        mount("t", &at, "tmpfs", MountFlags::empty(), None).unwrap();
+        at
+    };
+    let stick = disk("STICK");
+    let swap = disk("swap1");
+    let other = s.at("other");
+    fs::create_dir(&other).unwrap();
+    mount("t", &other, "tmpfs", MountFlags::empty(), None).unwrap();
+    symlink(&other, media.join("LINK")).unwrap();
+    fs::create_dir(media.join("not mounted")).unwrap();
+    let list = s.json("/api/roots");
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 2, "{list:?}");
+    assert_eq!(
+        list[1],
+        json!({"path": stick, "name": "STICK", "exists": true, "removable": true})
+    );
+    let off = |name: &str| {
+        s.go.get(&format!("/api/unmount?path={}/{name}", media.display()))
+    };
+    assert_eq!(off("LINK"), (500, "LINK: Invalid argument\n".into()));
+    assert!(
+        fs::metadata(&other).unwrap().permissions().mode() & 0o1000 != 0,
+        "unmounted through a link"
+    );
+    let open = fs::File::create(stick.join("song")).unwrap();
+    assert_eq!(
+        off("STICK"),
+        (500, "STICK: device or resource busy\n".into())
+    );
+    drop(open);
+    assert_eq!(off("STICK").0, 200);
+    assert_eq!(off("STICK"), (500, "STICK: Invalid argument\n".into()));
+    for at in [swap, other] {
+        unmount(&at, UnmountFlags::empty()).unwrap();
+    }
+}
+
+#[test]
+fn real_places() {
+    let s = System::with(
+        |dir| fs::write(dir.join("real"), "").unwrap(),
+        |hello| hello,
+    );
+    let got = s.json("/api/stats");
+    println!("{got:#}");
+    let total = |what: &str| got[what]["total"].as_u64().unwrap();
+    assert!(total("memory") > 100 << 20 && total("disk") > 1 << 20);
+    assert_eq!(
+        got["disk"]["used"].as_u64().unwrap() + got["disk"]["free"].as_u64().unwrap(),
+        total("disk")
+    );
+    assert!(got["uptime_seconds"].as_f64().unwrap() > 1.0);
+    let mut one = s.go.connect();
+    for _ in 0..2 {
+        assert_eq!(get_on(&mut one, "/api/stats").0, 200); // the connection lives on
+    }
+}
