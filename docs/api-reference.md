@@ -31,6 +31,9 @@ destinations; in a quiet start `ports` is `[]` and the header `X-Push-Hack-Note`
   `/api/surface/session` also act on `GET`. A `GET` or `HEAD` to them from a browser gets 403.
 - A client that is not a browser (a hack, `curl`) is accepted. It sends no `Origin` and no
   `Sec-Fetch-Site` header.
+- `/api/roots`, `/api/list`, `/api/download` and `/api/stats` answer only to pages of the same
+  host (any port, so the page of a hack too). A page of another host gets 403. These routes
+  send the page's own origin in `Access-Control-Allow-Origin`, never `*`.
 - Other `GET` routes stay open to every page.
 
 ### Plugin racks
