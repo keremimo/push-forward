@@ -243,7 +243,7 @@ Manager's page. Requests without `Origin` and `Sec-Fetch-Site` pass: Push
 Manager, the servers of hacks, `curl`. The four action routes answer 405 to
 every method but `POST`.
 
-`remove` and `disable` refuse `push-manager`, `push-display` and `push-catalog`:
+`install`, `remove` and `disable` refuse `push-manager`, `push-display` and `push-catalog`:
 `ok` is false, and `output` says why. `enable` refuses only `push-catalog`, with
 `error: 'push-catalog' is running already`, because the restart would stop the
 program that answers.

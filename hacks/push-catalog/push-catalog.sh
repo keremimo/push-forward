@@ -249,6 +249,7 @@ cmd_installed() {
 cmd_install() {
   local id="$1"; [ -n "$id" ] || die "usage: push-catalog install <id>"
   check_id "$id"
+  refuse_core_install "$id" # before any request
   local reg; reg="$(load_registry)"
   install_with_deps "$id" "$reg" " "
   rm -f "$reg"
@@ -258,6 +259,11 @@ cmd_install() {
 # install, never entries in the catalog — a `requires` naming one of them
 # just means "the base install", not something this daemon could fetch.
 is_core_hack() { case "$1" in push-manager|push-display|push-catalog) return 0 ;; *) return 1 ;; esac; }
+
+# Install would unpack over the running program and replace its service.
+refuse_core_install() { # <id>
+  ! is_core_hack "$1" || die "'$1' is part of the base install — use scripts/install.sh to install it"
+}
 
 # Resolves $1's `requires` (installing any that are themselves catalog
 # entries and aren't installed yet, recursively) before installing $1
@@ -279,11 +285,11 @@ install_with_deps() {
     for ((i=0; i<reqn; i++)); do
       dep="$(q "$reg" field "$id" "requires[$i]")"
       echo "$installed_now" | grep -qx "$dep" && continue
-      if q "$reg" has "$dep" 2>/dev/null; then
+      if is_core_hack "$dep"; then # first: never from the catalog, even if listed
+        info "WARNING: '$id' requires '$dep', part of the base install — deploy it with ./scripts/install.sh if missing"
+      elif q "$reg" has "$dep" 2>/dev/null; then
         info "installing dependency: $dep (required by $id)"
         install_with_deps "$dep" "$reg" "$chain"
-      elif is_core_hack "$dep"; then
-        info "WARNING: '$id' requires '$dep', part of the base install — deploy it with ./scripts/install.sh if missing"
       else
         info "WARNING: '$id' requires '$dep', which isn't installed and isn't in the catalog — install it separately"
       fi
@@ -336,6 +342,7 @@ PY
 # see install_with_deps).
 install_one() {
   local id="$1" reg="$2"
+  refuse_core_install "$id"
   local github_repo branch override
   github_repo="$(q "$reg" field "$id" 'github_repo' 2>/dev/null || echo "")"
   branch="$(q "$reg" field "$id" 'default_branch' 2>/dev/null || echo "main")"
@@ -950,6 +957,32 @@ EOF
     done
   done
   [ -f "$t/data/canary" ] || die "self-test: a bad id removed files"
+
+  # install refuses the core hacks before it asks any address (no catalog here),
+  # and when the catalog lists them
+  fresh; rm -rf "$t/data/hacks/push-manager"; mv "$t/reg.json" "$t/reg.keep"
+  local round
+  for round in "no catalog" "in the catalog"; do
+    for core in push-manager push-display push-catalog; do
+      out="$(pc install "$core")" && die "self-test: install took $core ($round)"
+      [ "$out" = "error: '$core' is part of the base install — use scripts/install.sh to install it" ] \
+        || die "self-test: install $core ($round): $out"
+      out="$( (install_one "$core" "$t/reg.json") 2>&1)" && die "self-test: install_one took $core"
+      echo "$out" | grep -q "is part of the base install" || die "self-test: install_one $core: $out"
+      [ ! -e "$t/data/hacks/$core" ] && [ ! -e "$t/initd/push-hack-$core" ] && ! linked "$core" \
+        || die "self-test: install changed $core ($round)"
+    done
+    regs="{\"id\":\"a\",\"release_url\":\"file://$t/a.release.json\",\"requires\":[\"push-manager\",\"push-display\",\"push-catalog\"]}"
+    for core in push-manager push-display push-catalog; do
+      regs="$regs,{\"id\":\"$core\",\"release_url\":\"file://$t/b.release.json\"}"
+    done
+    printf '{"catalog_version":2,"hacks":[%s]}\n' "$regs" > "$t/reg.json"
+  done
+  # named in requires: only a warning, also when the catalog lists them
+  out="$(pc install a)" || die "self-test: install of a hack that needs core hacks failed: $out"
+  linked a && [ "$(echo "$out" | grep -c "WARNING: 'a' requires 'push-.*', part of the base install")" = 3 ] \
+    || die "self-test: core hacks in requires: $out"
+  mv "$t/reg.keep" "$t/reg.json"
 
   # remember: makes a missing list from the rc links
   fresh; hack a run; hack b run; hack c; script a; script b; link a
