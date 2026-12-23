@@ -566,6 +566,7 @@ func main() {
 	fileOps = NewFileOps(config.AllowedRoots, config.Settings.ShowHidden)
 
 	// Screen and MIDI: not when a system update comes next (safestart_http.go)
+	watchShm()
 	chooseStart()
 	startScreen()
 

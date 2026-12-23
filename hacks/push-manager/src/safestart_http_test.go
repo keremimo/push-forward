@@ -110,7 +110,7 @@ func TestSafeStartErrors(t *testing.T) {
 		t.Errorf("%d %v", code, a)
 	}
 	// old install
-	if err := errors.Join(os.RemoveAll(dir), os.Remove(filepath.Join(filepath.Dir(dir), "start-guard"))); err != nil {
+	if err := errors.Join(os.WriteFile(safeStart.Init, []byte("export LD_PRELOAD="+filepath.Dir(dir)+"/push_hook.so\n"), 0o755), os.RemoveAll(dir), os.Remove(filepath.Join(filepath.Dir(dir), "start-guard"))); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"/api/safestart/prepare", "/api/safestart/on"} {
@@ -457,5 +457,32 @@ func TestQuietEndsWhenTheHookComes(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if len(started) != 1 {
 		t.Error("started twice")
+	}
+}
+
+// The way from quiet to normal, from the call in startDevices. The web server
+// is up by then: an app may have the surface already, and requests read shm.
+func TestStartDevicesEndsQuiet(t *testing.T) {
+	taken := stale(t, useSafeStart(t, "exit 0"))
+	procDir = fakeProc(t, "Push3", "/opt/push3/Push3", mapsHook)
+	oldScreen, oldDevices, oldConnect := screenWorkers, openDevices, shm.OnConnect
+	screens, devices := make(chan struct{}, 9), make(chan struct{}, 9)
+	screenWorkers = func() { screens <- struct{}{} }
+	openDevices = func() { devices <- struct{}{} }
+	kept := false
+	shm.OnConnect = func(uint32) { kept = true }
+	t.Cleanup(func() { screenWorkers, openDevices, shm.OnConnect = oldScreen, oldDevices, oldConnect })
+
+	quietStart.Store(true)
+	startDevices()
+	until(t, "devices", func() bool { return len(devices) == 1 })
+	if len(screens) != 1 || quietStart.Load() {
+		t.Errorf("screen %d, quiet %v", len(screens), quietStart.Load())
+	}
+	if buttons, _ := taken(); buttons == 0 {
+		t.Error("took the buttons from the app that has them")
+	}
+	if shm.OnConnect(0); !kept {
+		t.Error("OnConnect was set again")
 	}
 }

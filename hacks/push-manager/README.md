@@ -280,9 +280,9 @@ At each start of the Push app, the script `start-guard` of [push-display](../pus
 2. It writes the note `suspended`: hacks may be off. The note goes away when `push-catalog -resume` has ended well.
 3. It runs `push-catalog -suspend`. This stops the catalog hacks and removes their start at boot. The list of hacks that were on stays.
 4. If one hack cannot be turned off, it runs `push-catalog -resume` and answers with the names. The Push is then not ready.
-5. It writes the file `off` last. After a power cut in the middle, the screen is still there. The reason is then `suspended`, and **Turn it back on** turns the hacks on.
+5. It writes the file `off` last. After a power cut in the middle, the screen is still there. The reason is then `suspended`, and `POST /api/safestart/on` turns the hacks on.
 
-**Turn it back on** (`POST /api/safestart/on`) sets the count of failed starts to 0, removes `off`, and then turns the hacks on again if the note `suspended` is there. For the reason `version` it also allows this one AbletonOS version. If a file cannot be written, it stops before the hacks: a prepared Push stays ready. If one hack does not start, the screen still comes back, and the answer names the hack.
+**Turn it back on** (`POST /api/safestart/on`) sets the count of failed starts to 0, removes `off`, and then turns the hacks on again if the note `suspended` is there. For the reason `version` it also allows this one AbletonOS version. If a file cannot be written, it stops before the hacks: a prepared Push stays ready. If one hack does not start, the screen still comes back, and the answer names the hack. The reason is then `suspended` until all hacks are on.
 
 If `push-catalog -resume` needs more than 2 minutes, it goes on by itself. Until it ends, both routes answer 409. They also answer 409 when Push Catalog is doing something else.
 
@@ -294,7 +294,7 @@ Nothing here restarts Live or the Push app. The user turns the Push off and on.
 
 **Quiet start:** when Push Manager starts, the Push is prepared, and no running Push app has `push_hook.so` loaded, it runs its web page only. First it gives the buttons and the screen back to Live in the files `midiflt` and `framebuf`, if an app had them. It does not open the display memory, a MIDI port or Push Hack Home, and it does not update the plugin racks. Routes that need the screen answer 503 (`/api/display/direct`: 409). `/api/midi/ports` answers with an empty list, and the header `X-Push-Hack-Note` says why. After **Turn it back on**, this lasts until the next start of Push Manager.
 
-If the Push app has the hook, the power cycle has not come yet, and Push Manager starts as always. In a quiet start it looks every 2 seconds if a Push app with the hook comes, for example because another installer put its old line back. Then it goes on as in a normal start.
+If the Push app has the hook, the power cycle has not come yet, and Push Manager starts as always. In a quiet start it looks every 5 seconds if a Push app with the hook comes, for example because another installer put its old line back. Then it goes on as in a normal start, but does not touch the buttons and the screen: an app may have them already.
 
 **Our own restarts** do not count as failed starts. Before each stop and each start of the Push app, `vst3scan.Ctl` runs `start-guard planned`. If this fails, the restart goes on.
 

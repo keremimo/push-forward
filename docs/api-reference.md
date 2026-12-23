@@ -57,7 +57,8 @@ Tells if Push Hack's screen is on, and turns it off before a system update of th
 
 - `screen`: `on` or `off`, what the last start did. `next`: the same for the next start.
 - `reason`: why the next start leaves the screen off. If the next start turns it on, why it is
-  off now. `""` means there is nothing to tell.
+  off now, or `suspended`. `""` means there is nothing to tell. If `/etc/init.d/push3` loads the
+  screen without the start check, `next` is always `on`.
 - `os`: the AbletonOS version at the last start. `newest_plugins`: the names of the plugins that
   the last **Restart Live** put in.
 - `prepare` and `on` need no body. They answer `{"ok": true, "state": {...}}`, with the new state,
@@ -65,7 +66,6 @@ Tells if Push Hack's screen is on, and turns it off before a system update of th
 - 409: a plugin job, a restart of Live or an update of Push Hack runs, Push Catalog is busy, hacks
   are still being turned on, or something else is being changed. 501: `/etc/init.d/push3` does not
   ask the start check, or loads the screen without it ("Run install.sh once from a computer.").
-  `next` is then never `off`.
   500: it did not work. If one hack cannot be turned off, `prepare` turns the others on again.
 
 | `reason` | Meaning |
@@ -75,8 +75,8 @@ Tells if Push Hack's screen is on, and turns it off before a system update of th
 | `version` | This AbletonOS version is new to Push Hack. `on` allows this one version |
 | `watcher` | The file `guard-watch` is missing or broken. `on` cannot repair it |
 | `state` | The start check could not write its answer, for example because the disk is full |
-| `guard` | The file `start-guard` is missing. `on` cannot repair it |
-| `suspended` | `prepare` or `on` did not end, so hacks may be off. `on` turns them on. The screen is not affected |
+| `guard` | The file `start-guard` is missing, or `/etc/init.d/push3` has no line for the screen. `on` cannot repair it |
+| `suspended` | `prepare` or `on` did not end well, so some or all hacks may be off. `on` turns them on. The next start turns the screen on. `screen` can still be `off` |
 | another word | From a newer start check. Show it as it is |
 
 ### Plugins page

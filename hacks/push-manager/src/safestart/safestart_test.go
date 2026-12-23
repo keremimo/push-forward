@@ -158,6 +158,9 @@ func TestStateReasons(t *testing.T) {
 				c.drop = []string{""}
 			}
 			p.drop(c.drop...)
+			if name == "old install" || name == "nothing there" {
+				p.init(p.oldLine())
+			}
 			p.is(name, c.screen, c.reason, c.next)
 		})
 	}
@@ -423,7 +426,7 @@ func TestScreenOnTrouble(t *testing.T) {
 	if err := p.ScreenOn(); err == nil || !strings.Contains(err.Error(), "a: could not be turned on") || strings.Contains(err.Error(), "b: on") {
 		t.Errorf("%v", err)
 	}
-	p.is("screen all the same", "off", "update", "on")
+	p.is("screen all the same", "off", "suspended", "on")
 	p.put("guard/last", "on\n") // power cycle
 	p.is("way back", "on", "suspended", "on")
 	p.catalog(`:`, `:`)
@@ -530,19 +533,19 @@ func TestPrepareAsksTheStartScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct {
-		lines func(p *push) []string
-		ok    bool
+		lines   func(p *push) []string
+		ok, old bool
 	}{
-		"new":              {func(p *push) []string { return []string{p.newLine("timeout 3 ")} }, true},
-		"new, no timeout":  {func(p *push) []string { return []string{p.newLine("")} }, true},
-		"old in a comment": {func(p *push) []string { return []string{"# " + p.oldLine(), p.newLine("")} }, true},
-		"old":              {func(p *push) []string { return []string{p.oldLine()} }, false},
-		"old, one command": {func(p *push) []string { return []string{"LD_PRELOAD=" + p.dir + "/push_hook.so start-it"} }, false},
-		"none":             {func(p *push) []string { return nil }, false},
-		"new in a comment": {func(p *push) []string { return []string{"  #" + p.newLine("")} }, false},
-		"both":             {func(p *push) []string { return []string{p.oldLine(), p.newLine("")} }, false},
-		"both, new first":  {func(p *push) []string { return []string{p.newLine(""), p.oldLine()} }, false},
-		"only planned":     {func(p *push) []string { return []string{"sh " + p.dir + "/start-guard planned"} }, false},
+		"new":              {func(p *push) []string { return []string{p.newLine("timeout 3 ")} }, true, false},
+		"new, no timeout":  {func(p *push) []string { return []string{p.newLine("")} }, true, false},
+		"old in a comment": {func(p *push) []string { return []string{"# " + p.oldLine(), p.newLine("")} }, true, false},
+		"old":              {func(p *push) []string { return []string{p.oldLine()} }, false, true},
+		"old, one command": {func(p *push) []string { return []string{"LD_PRELOAD=" + p.dir + "/push_hook.so start-it"} }, false, true},
+		"none":             {func(p *push) []string { return nil }, false, false},
+		"new in a comment": {func(p *push) []string { return []string{"  #" + p.newLine("")} }, false, false},
+		"both":             {func(p *push) []string { return []string{p.oldLine(), p.newLine("")} }, false, true},
+		"both, new first":  {func(p *push) []string { return []string{p.newLine(""), p.oldLine()} }, false, true},
+		"only planned":     {func(p *push) []string { return []string{"sh " + p.dir + "/start-guard planned"} }, false, false},
 	} {
 		p := newPush(t, map[string]string{"start-guard": string(script)})
 		p.drop("guard")
@@ -561,10 +564,20 @@ func TestPrepareAsksTheStartScript(t *testing.T) {
 		if !errors.Is(err, ErrNoGuard) || len(p.calls()) != 0 || p.file("guard/off") != "-" || p.file("guard/suspended") != "-" {
 			t.Errorf("%s: %v, calls %q", name, err, p.calls())
 		}
-		// also when "off" is there: nobody reads it
+		// Old line: hook is always loaded, "off" or not. No line: never.
+		if c.old {
+			p.is(name, "on", "", "on")
+			p.put("guard/off", "update\n")
+			p.is(name+", off", "on", "", "on")
+			continue
+		}
+		p.is(name, "on", "guard", "off")
+		p.put("guard/last", "crashes\n")
+		p.is(name+", now off", "off", "guard", "off")
 		p.put("guard/off", "update\n")
-		if s := p.State(); s.Next != "on" {
-			t.Errorf("%s: %+v", name, s)
+		p.is(name+", another reason", "off", "update", "off")
+		if err := p.ScreenOn(); !errors.Is(err, ErrNoGuard) {
+			t.Errorf("%s: on: %v", name, err)
 		}
 	}
 	p := newPush(t, nil)
@@ -591,6 +604,12 @@ func TestPrepareCutShort(t *testing.T) {
 	p.put("guard/suspended", "hacks\n")
 	p.put("guard/off", "crashes\n")
 	p.is("crashes", "on", "crashes", "off")
+	// screen still off from the last start, back at the next: hacks are the news
+	p.drop("guard/off")
+	for _, last := range []string{"update", "crashes", "version"} {
+		p.put("guard/last", last+"\n")
+		p.is("still off, "+last, "off", "suspended", "on")
+	}
 
 	// the note is there before the first hack goes off, and no bar meanwhile
 	p = newPush(t, nil)
@@ -686,4 +705,25 @@ func TestCatalogIsBusy(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 	p.is("still ready", "on", "update", "off")
+}
+
+// After the power cycle the user takes it back, and the hacks do not come.
+func TestScreenOnLeavesHacksOff(t *testing.T) {
+	for name, resume := range map[string]string{"busy": "exit 75", "a hack fails": `echo ">> a: did not start"; exit 1`} {
+		p := newPush(t, nil)
+		if err := p.Prepare(); err != nil {
+			t.Fatal(err)
+		}
+		p.put("guard/last", "update\n")
+		p.catalog(":", resume)
+		if err := p.ScreenOn(); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+		p.is(name, "off", "suspended", "on")
+		p.catalog(":", ":")
+		if err := p.ScreenOn(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		p.is(name+", again", "off", "update", "on")
+	}
 }

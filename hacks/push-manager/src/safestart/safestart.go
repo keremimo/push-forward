@@ -198,7 +198,9 @@ func (g *Guard) asked() (asked, old bool) {
 // State reads the files. Cheap.
 func (g *Guard) State() State {
 	st := g.screen()
-	if _, there := g.read(suspended); st.Reason == "" && there && !g.Running() {
+	// Before why the screen is off now, when it comes back by itself: the hacks
+	// do not.
+	if _, there := g.read(suspended); there && !g.Running() && (st.Reason == "" || st.Next == "on") {
 		st.Reason = suspended
 	}
 	return st
@@ -206,9 +208,6 @@ func (g *Guard) State() State {
 
 func (g *Guard) screen() State {
 	st := State{Screen: "on", Next: "on", NewestPlugins: []string{}}
-	if g.old() {
-		return st
-	}
 	st.OS, _ = g.read("os")
 	if text, _ := g.read("newest-plugins"); text != "" {
 		st.NewestPlugins = strings.Split(text, "\n")
@@ -218,9 +217,9 @@ func (g *Guard) screen() State {
 		return st // hook is loaded, whatever our files say
 	}
 	last := g.last()
-	next := ""
-	if asked { // else nobody reads "off": do not say that the screen goes off
-		next = g.next(last)
+	next := g.next(last)
+	if next == "" && !asked {
+		next = guard // no line for the hook at all
 	}
 	if last != "" {
 		st.Screen = "off"

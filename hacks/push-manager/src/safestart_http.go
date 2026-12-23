@@ -136,7 +136,7 @@ func keepNewest(s *plugins.Store, before plugins.State) {
 
 var (
 	procDir   = "/proc"         // var: tests
-	quietTick = 2 * time.Second // var: tests
+	quietTick = 5 * time.Second // var: tests
 )
 
 // chooseStart: quiet when an update is prepared and Push3 has no hook. Push3
@@ -217,13 +217,17 @@ func startScreen() {
 		return
 	}
 	// Connect to push-display shared memory (non-fatal if hook not running)
-	initDisplayShm()
+	shm.Ensure()
 
 	// Nobody holds the surface at start (release.go).
 	clearStaleSurface()
-	go runSurface() // Push Hack Home: Shift + Help (surface.go)
+	screenWorkers()
+}
 
-	// Start OSD goroutine (uses display shm; safe if hook not loaded)
+// screenWorkers: Push Hack Home (Shift + Help, surface.go) and the OSD. Both
+// are safe without the hook. var: tests
+var screenWorkers = func() {
+	go runSurface()
 	startOSD()
 }
 
@@ -232,9 +236,20 @@ func startScreen() {
 func startDevices() {
 	if quietStart.Load() {
 		proc := procDir
-		go endQuiet(func() bool { return hookInPush3(proc) }, func() { startScreen(); startDevices() })
+		go endQuiet(func() bool { return hookInPush3(proc) }, func() {
+			// No clearStaleSurface: the quiet start did it, and an app may have
+			// the surface by now.
+			shm.Ensure()
+			screenWorkers()
+			startDevices()
+		})
 		return
 	}
+	openDevices()
+}
+
+// openDevices. var: tests
+var openDevices = func() {
 	// Defer ALSA seq init (LED output fd + reader) past the early boot window.
 	// Opening /dev/snd during the USB-A port's enumeration window after a COLD
 	// boot can wedge that port — a USB-Audio device plugged into USB-A fails to

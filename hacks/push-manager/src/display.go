@@ -62,12 +62,12 @@ var (
 	startupSplashOnce sync.Once
 )
 
-func initDisplayShm() {
+// watchShm: once, in main, before the web server: requests read OnConnect.
+func watchShm() {
 	shm.OnConnect = func(seq uint32) {
 		// Startup splash fires once per push-manager process (sync.Once).
 		go scheduleStartupSplash()
 	}
-	shm.Ensure()
 }
 
 // ensureShm reconnects if disconnected, rate-limited to once per 5 s.
@@ -415,7 +415,7 @@ type OSDRequest struct {
 // osdCh is the send channel for OSD requests. Buffered to avoid blocking callers.
 var osdCh = make(chan OSDRequest, 8)
 
-// startOSD launches the OSD worker goroutine. Call once from main after initDisplayShm.
+// startOSD launches the OSD worker goroutine. Call once.
 func startOSD() {
 	go osdWorker()
 }

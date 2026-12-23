@@ -3015,7 +3015,7 @@ const SAFE_WHY = new Map([
   ['state',     ["Push Hack's screen is off: its state could not be saved. Check in Files if the storage is full.", 'Try again']],
   ['watcher',   [SAFE_BROKEN, '']],
   ['guard',     [SAFE_BROKEN, '']],
-  ['suspended', ['Preparing for the update was interrupted, and your hacks are off.', 'Turn hacks back on']],
+  ['suspended', ['Preparing for the update was interrupted, and some or all of your hacks are off.', 'Turn hacks back on']],
 ]);
 
 const safePrepared = s => !!s && s.reason === 'update' && s.next === 'off';
@@ -3029,7 +3029,7 @@ function safeWhy() {
     return ["Your Push is ready for the AbletonOS update. Turn it off and on with its power button, then start the update in Push's settings.", 'Cancel'];
   }
   // comes back at the next start. "state" says that also before a press
-  if (s.screen === 'off' && s.next === 'on' && (SAFE.pressed || s.reason !== 'state')) return [SAFE_POWER, ''];
+  if (s.screen === 'off' && s.next === 'on' && s.reason !== 'suspended' && (SAFE.pressed || s.reason !== 'state')) return [SAFE_POWER, ''];
   const [text, button] = SAFE_WHY.get(s.reason) || ["Push Hack's screen is off (?).", 'Try again'];
   const when = s.screen === 'on' && s.next === 'off' ? text.replace('is off', 'will be off after the next start') : text;
   return [when.replace('(?)', () => `(${s.reason})`), button]; // the word last, and as it is
