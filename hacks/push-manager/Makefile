@@ -52,7 +52,7 @@ ifneq ($(shell for k in $(KEYS); do echo "$$k" | grep -qE '^RW[A-Za-z0-9+/]{54}$
 $(error not a minisign Ed25519 public key: $(KEYS))
 endif
 
-.PHONY: all build build-local release-check rust test-rust clean fmt vet
+.PHONY: all build build-local release-check rust test-rust test-drives clean fmt vet
 
 all: build
 
@@ -94,6 +94,16 @@ rust:
 test-rust:
 	../../scripts/rust-program.sh --clippy push-manager
 	../../scripts/rust-program.sh --test push-manager
+
+# Files on made-up USB drives (FAT, ext4): pulled out after the answer, full, mounted in a folder. Docker.
+# --privileged: loop devices and mounts, only there
+DRIVES    = BOX_USER=root sh ../../scripts/box.sh
+DRIVE_OPT = --network none --privileged --tmpfs /small:size=4m -e PUSH_TEST_SMALL=/small -e PUSH_TEST_MOUNTS=1
+test-drives:
+	@mkdir -p $(BUILD_DIR)
+	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$$(go env GOHOSTARCH) go test -c -o ../$(BUILD_DIR)/drives.test .
+	$(DRIVES) busybox:1.36 /t $(BUILD_DIR) drives.test "$(DRIVE_OPT) -e PUSH_TEST_DRIVE=vfat" ./drives.test -test.run 'Pulled|Drive|Disk'
+	$(DRIVES) debian:bookworm-slim /t $(BUILD_DIR) drives.test "$(DRIVE_OPT) -e PUSH_TEST_DRIVE=ext4" ./drives.test -test.run 'Pulled|Drive|Disk'
 
 fmt:
 	cd $(SRC_DIR) && go fmt ./...

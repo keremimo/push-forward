@@ -325,7 +325,8 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
 - **Read-only mode:** set `"read_only": true` in `hack.json` to disable all write operations.
 - **Root protection:** cannot delete or rename an allowed root directory itself, or a folder that contains one. Each folder directly under `/run/media` counts as a root: a USB drive cannot be deleted or renamed, but the files and folders on it can. The Files tab on the Push has the same rule.
 - **Never into another disk:** before a folder is deleted, Push Manager looks at everything in it. If another disk is mounted there, the answer is 409 and `Another disk is mounted in this folder. Nothing was deleted.` This includes a folder of the same disk that is mounted a second time (bind mount). A kernel older than 5.8 cannot tell that one apart; the Push has 5.15. A disk that somebody mounts between the look and the delete is not seen. Rename moves a mounted disk along with its folder, and copy only reads it.
-- **Atomic uploads:** a file is written under a random name (`.push-upload-...`) in the target folder and then renamed. The same for copies. This prevents partial files. If it replaces a file, it is first written out to the disk (`fsync`), so a power cut leaves the old or the new file. If the power fails during a write, this file can stay in the folder.
+- **Atomic uploads:** a file is written under a random name (`.push-upload-...`) in the target folder and then renamed. The same for copies. This prevents partial files. If it replaces a file, it is first written out to the disk (`fsync`), so a power cut leaves the old or the new file.
+- **USB drives:** the answer to an upload, copy, rename or delete comes only when the change is saved on the drive. After it you can pull the drive out. So these actions take longer on a slow drive. Do not pull the drive out before the answer. If the drive reports an error while it saves, the answer is 500 and `The drive reported an error while saving. The change may be lost or not complete`, with the reason. On the Push's own disk Push Manager does not wait: nobody pulls it out, and Live records there. A power cut in the first 30 seconds or so can lose a new file there, but never the old version of a file that was replaced. Code: `saver` in `src/files.go`. Tests: `make -C hacks/push-manager test-drives` (Docker). If the power fails during a write, this file can stay in the folder.
 - **File ownership:** push-manager runs as root. All created/uploaded/copied files and directories are `chown`-ed to match the destination parent directory's owner (new folders too: they get the owner of the deepest folder that was there before). A copied folder keeps its mode, but not the setuid bit. The setgid bit comes from the folder above. This ensures files copied to `/data/Music/` are owned by `ableton:users` and are visible in Push's Live UI.
 - **Unmount scope:** `/api/unmount` only accepts paths directly under `/run/media/` — one level deep, no traversal.
 
@@ -563,7 +564,7 @@ Notes:
 ### Upload
 - Single "Upload ↑" button → dropdown: "Files" or "Folder"
 - **Files:** standard multi-file picker
-- **Folder:** `webkitdirectory` input; preserves full directory structure via `webkitRelativePath` → `UploadWithRelPath()` server-side creates intermediate directories
+- **Folder:** `webkitdirectory` input; preserves full directory structure via `webkitRelativePath` → `FileOps.Upload()` on the Push creates intermediate directories
 - FileList captured as `Array.from()` before input is cleared (prevents live-collection invalidation bug)
 
 ### Sort

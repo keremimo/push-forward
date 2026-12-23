@@ -97,7 +97,8 @@ var (
 // drive, rel the path below it, without links.
 type place struct {
 	*os.Root
-	rel string
+	rel   string
+	drive bool // can be pulled out: see saver
 }
 
 // look finds a path and follows its links. last=false: not the last name, for
@@ -136,14 +137,14 @@ func (f *FileOps) lookReal(path string, last, advanced bool) (*place, error) {
 			// Each drive is its own root: a link swapped in cannot lead to another one.
 			if drive, rest, in := strings.Cut(rel, "/"); in && root == mediaRoot {
 				if r, err := os.OpenRoot(filepath.Join(dir, drive)); err == nil {
-					return &place{r, rest}, nil
+					return &place{Root: r, rel: rest}, nil
 				}
 			}
 			r, err := os.OpenRoot(dir)
 			if err != nil {
 				return nil, err
 			}
-			return &place{r, rel}, nil
+			return &place{Root: r, rel: rel}, nil
 		}
 	}
 	return nil, refused
@@ -329,23 +330,22 @@ func (p *place) put(rel string, from io.Reader, o fileOwner, replace bool) error
 		return err
 	}
 	defer root.Close()
-	dir := &place{root, filepath.Base(rel)}
+	dir := &place{Root: root, rel: filepath.Base(rel)}
 	tmp := ".push-upload-" + rand.Text()
 	file, err := dir.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	_, err = io.Copy(file, from)
+	old := false
 	if err == nil {
 		o.give(file, 0o644)
 		// Power cut after the rename: old or new file, not an empty one. New files
 		// have nothing to lose, and a sync costs time.
 		if _, e := dir.Lstat(dir.rel); e == nil && replace {
+			old = true
 			err = syncFile(file)
 		}
-	}
-	if e := file.Close(); err == nil {
-		err = e
 	}
 	if err == nil && replace {
 		err = dir.Rename(tmp, dir.rel)
@@ -354,8 +354,68 @@ func (p *place) put(rel string, from io.Reader, o fileOwner, replace bool) error
 	}
 	if err != nil {
 		_ = dir.Remove(tmp)
+	} else if old && p.drive {
+		// FAT: the name still points to the old data, which is free now. Only a sync of
+		// the moved file writes the new start. Not later: the sync of the next file
+		// would tell the disk that the old data is free, and both files are lost.
+		err = syncFile(file)
+	}
+	if e := file.Close(); err == nil {
+		err = e
 	}
 	return err
+}
+
+// saver: what a request changed on a drive is on the drive before the answer.
+// Holds one opened folder for each disk, opened before the first write: the
+// kernel tells a write error only to who had the disk open.
+// Not for the disk of /data: nobody pulls it out, and Live records there. It is
+// ext4: after a power cut a name has the old or the new file (see put).
+type saver map[uint64]*os.File
+
+// watch comes before the first change in folder rel. What is not there yet
+// will be on the disk of the folder above.
+func (s saver) watch(p *place, rel string) error {
+	dir, err := p.OpenFile(rel, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	for errors.Is(err, fs.ErrNotExist) && rel != "." {
+		rel = filepath.Dir(rel)
+		dir, err = p.OpenFile(rel, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	}
+	if err != nil {
+		return err
+	}
+	var disk, data unix.Stat_t
+	if err := unix.Fstat(int(dir.Fd()), &disk); err != nil {
+		dir.Close()
+		return err
+	}
+	p.drive = unix.Stat(advancedRoot, &data) != nil || data.Dev != disk.Dev
+	if !p.drive || s[uint64(disk.Dev)] != nil {
+		return dir.Close()
+	}
+	s[uint64(disk.Dev)] = dir
+	return nil
+}
+
+// settle ends the request, also one that failed: a part of it can be done.
+func (s saver) settle(err error) error {
+	for _, dir := range s {
+		e := saveDisk(dir)
+		dir.Close()
+		if err == nil && e != nil {
+			err = fmt.Errorf("The drive reported an error while saving. The change may be lost or not complete: %w", e)
+		}
+	}
+	return err
+}
+
+// saveDisk: syncfs for all files, folders and names in one go. It leaves them in
+// the drive's own memory (FAT), fsync empties that. var: tests.
+var saveDisk = func(dir *os.File) error {
+	if err := unix.Syncfs(int(dir.Fd())); err != nil {
+		return os.NewSyscallError("syncfs", err)
+	}
+	return dir.Sync()
 }
 
 // renameNew never replaces. Also from one root to another, so not
@@ -474,16 +534,24 @@ func ownerOf(path string) (uid, gid int) {
 	return int(st.Uid), int(st.Gid)
 }
 
-// Upload saves an uploaded file into the target directory.
-// Returns the final filename.
-func (f *FileOps) Upload(dir string, fh *multipart.FileHeader) (string, error) {
-	return f.UploadWithRelPath(dir, fh, "")
+// Upload saves the files of one form. Gives the names that are stored.
+func (f *FileOps) Upload(dir string, files []*multipart.FileHeader, relPath string) (names []string, err error) {
+	s := saver{}
+	defer func() { err = s.settle(err) }()
+	for _, fh := range files {
+		name, err := f.uploadOne(s, dir, fh, relPath)
+		if err != nil {
+			return names, err
+		}
+		names = append(names, name)
+	}
+	return names, nil
 }
 
-// UploadWithRelPath saves an uploaded file, optionally preserving a relative
+// uploadOne saves an uploaded file, optionally preserving a relative
 // subdirectory path (e.g. "MyProject/Samples/kick.wav" from a folder upload).
 // relPath must be a clean relative path with no ".." components.
-func (f *FileOps) UploadWithRelPath(dir string, fh *multipart.FileHeader, relPath string) (string, error) {
+func (f *FileOps) uploadOne(s saver, dir string, fh *multipart.FileHeader, relPath string) (string, error) {
 	safeDir, err := f.SafePath(dir)
 	if err != nil {
 		return "", err
@@ -511,6 +579,9 @@ func (f *FileOps) UploadWithRelPath(dir string, fh *multipart.FileHeader, relPat
 		return "", fmt.Errorf("destination not allowed: %w", err)
 	}
 	defer p.Close()
+	if err := s.watch(p, filepath.Dir(p.rel)); err != nil {
+		return "", err
+	}
 
 	// Create intermediate directories (needed for folder uploads)
 	o, err := p.mkdirs(filepath.Dir(p.rel))
@@ -550,7 +621,10 @@ func (f *FileOps) remove(path string, tree bool) error {
 	parent, err := p.OpenRoot(filepath.Dir(p.rel))
 	if err == nil {
 		defer parent.Close()
-		err = removeIn(&place{parent, filepath.Base(p.rel)}, path, tree)
+		s, in := saver{}, &place{Root: parent, rel: filepath.Base(p.rel)}
+		if err = s.watch(in, "."); err == nil {
+			err = s.settle(removeIn(in, path, tree))
+		}
 	}
 	if tree && errors.Is(err, fs.ErrNotExist) { // as os.RemoveAll
 		return nil
@@ -644,7 +718,7 @@ func mountOf(dir int, name string) (mount uint64, isDir bool, err error) {
 
 // Copy copies src to dst (both must be within allowed roots).
 // dst must not already exist.
-func (f *FileOps) Copy(srcPath, dstPath string) error {
+func (f *FileOps) Copy(srcPath, dstPath string) (err error) {
 	src, err := f.look(srcPath, true, false)
 	if err != nil {
 		return err
@@ -682,6 +756,11 @@ func (f *FileOps) Copy(srcPath, dstPath string) error {
 		return err
 	}
 
+	s := saver{}
+	defer func() { err = s.settle(err) }()
+	if err := s.watch(dst, filepath.Dir(dst.rel)); err != nil {
+		return err
+	}
 	o, err := dst.mkdirs(filepath.Dir(dst.rel))
 	if err != nil {
 		return err
@@ -722,7 +801,7 @@ func (f *FileOps) copyFile(src *place, rel string, info fs.FileInfo, dst *place,
 }
 
 // Rename moves oldPath to newPath (both must be within allowed roots).
-func (f *FileOps) Rename(oldPath, newPath string) error {
+func (f *FileOps) Rename(oldPath, newPath string) (err error) {
 	from, err := f.look(oldPath, false, false)
 	if err != nil {
 		return err
@@ -739,6 +818,11 @@ func (f *FileOps) Rename(oldPath, newPath string) error {
 	inUse := fmt.Errorf("name already in use: %s", filepath.Base(newPath))
 	if _, err := to.Lstat(to.rel); err == nil {
 		return inUse
+	}
+	s := saver{}
+	defer func() { err = s.settle(err) }()
+	if err := errors.Join(s.watch(from, filepath.Dir(from.rel)), s.watch(to, filepath.Dir(to.rel))); err != nil {
+		return err
 	}
 	err = renameNew(from, from.rel, to, to.rel)
 	if errors.Is(err, fs.ErrExist) {

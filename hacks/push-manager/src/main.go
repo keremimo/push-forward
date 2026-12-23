@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -306,6 +307,12 @@ func (b *movingBody) Read(p []byte) (int, error) {
 	return b.ReadCloser.Read(p)
 }
 
+// giveTime comes before the answer of long work: the server's limit of 5 minutes
+// counts from the start of the request, and a slow drive can need more.
+func giveTime(w http.ResponseWriter) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(filesStall))
+}
+
 // POST /api/upload?path=<dir> — upload file(s) into directory.
 // Each file may include a "relativePath" form field to preserve folder structure
 // (sent by the browser when using webkitdirectory or DataTransferItem traversal).
@@ -322,40 +329,33 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	maxBytes := int64(config.Settings.MaxUploadSizeMB) << 20
-	rc := http.NewResponseController(w)
-	r.Body = http.MaxBytesReader(w, &movingBody{ReadCloser: r.Body, rc: rc}, maxBytes)
-	// the server's limit for the answer counts from the start of the request
-	answer := func() { _ = rc.SetWriteDeadline(time.Now().Add(filesStall)) }
+	r.Body = http.MaxBytesReader(w, &movingBody{ReadCloser: r.Body, rc: http.NewResponseController(w)}, maxBytes)
 
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		answer()
+		giveTime(w)
 		http.Error(w, fmt.Sprintf("parse form: %v", err), http.StatusBadRequest)
 		return
 	}
 
-	var uploaded []string
-	for _, fileHeaders := range r.MultipartForm.File {
-		for _, fh := range fileHeaders {
-			// "relativePath" field carries the folder-relative path when uploading directories
-			relPath := ""
-			if vals, ok := r.MultipartForm.Value["relativePath"]; ok && len(vals) > 0 {
-				relPath = filepath.Clean(vals[0])
-			}
-			name, err := fileOps.UploadWithRelPath(dir, fh, relPath)
-			answer()
-			if errors.Is(err, errLinkOut) {
-				httpError(w, err)
-				return
-			}
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			uploaded = append(uploaded, name)
-		}
+	// "relativePath" field carries the folder-relative path when uploading directories
+	relPath := ""
+	if vals, ok := r.MultipartForm.Value["relativePath"]; ok && len(vals) > 0 {
+		relPath = filepath.Clean(vals[0])
 	}
-
-	answer()
+	var files []*multipart.FileHeader
+	for _, some := range r.MultipartForm.File {
+		files = append(files, some...)
+	}
+	uploaded, err := fileOps.Upload(dir, files, relPath)
+	giveTime(w)
+	if errors.Is(err, errLinkOut) {
+		httpError(w, err)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	jsonResponse(w, map[string]interface{}{
 		"uploaded": uploaded,
 		"count":    len(uploaded),
@@ -381,6 +381,7 @@ func handleDelete(w http.ResponseWriter, r *http.Request) {
 	} else {
 		err = fileOps.Delete(path)
 	}
+	giveTime(w)
 	if err != nil {
 		httpError(w, err)
 		return
@@ -408,7 +409,9 @@ func handleCopy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "src and dst required", http.StatusBadRequest)
 		return
 	}
-	if err := fileOps.Copy(body.Src, body.Dst); err != nil {
+	err := fileOps.Copy(body.Src, body.Dst)
+	giveTime(w)
+	if err != nil {
 		httpError(w, err)
 		return
 	}
@@ -457,7 +460,9 @@ func handleRename(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "old and new required", http.StatusBadRequest)
 		return
 	}
-	if err := fileOps.Rename(body.Old, body.New); err != nil {
+	err := fileOps.Rename(body.Old, body.New)
+	giveTime(w)
+	if err != nil {
 		httpError(w, err)
 		return
 	}
