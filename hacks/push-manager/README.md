@@ -640,6 +640,7 @@ Start the install with **Update now**, the bar's **Update**, or UPDATE then OK o
 - No good signature: "This update is not signed by us, so it was not installed. Nothing was changed."
 - The version in the signed manifest must be the one in the list of releases. So an old release cannot come back under a new number.
 - Push Manager remembers the newest signed version it has seen (`highest` in `release-state.json`). It refuses an older one: "This update is older than one this Push has seen. Nothing was changed." If you looked at alpha and beta releases before, that can be a stable release with a lower number. `install.sh` can always install any version.
+- The reason for a refusal is saved with the version of Push Manager that found it. After Push Manager was replaced, it looks at the release again.
 - If `highest` is missing or damaged, only the installed version counts. The signature is checked all the same.
 
 **What the update changes**
@@ -677,11 +678,19 @@ export PUSH_HACK_RELEASE_KEYS="$(sed -n 2p $K.pub)"
 PUSH_HACK_VERSION=0.2.2-bench make -C hacks/push-manager
 ```
 
-1. Install that build on the Push. `push-manager -release-keys` prints `B633F52318D5418D`.
+1. Install that build on the Push: `./scripts/install.sh --hack push-manager --bench`. Without `--bench` the script stops. `push-manager -release-keys` on the Push prints `B633F52318D5418D`.
 2. Make a release with a higher version, for example `PUSH_HACK_VERSION=0.2.3-bench scripts/package-release.sh`. For this test, set `needs_reinstall` to `false` in `dist/manifest.json` before you sign.
 3. Sign it: `minisign -S -W -s $K.key -m dist/manifest.json -x dist/manifest.json.B633F52318D5418D.minisig`.
 4. Serve the files and a GitHub-style release list at the address. The files must be on the same host as the list.
-5. Afterwards run `git checkout hacks/push-manager/push-manager hacks/push-catalog/push-catalog`. **Never commit or publish a bench build:** everybody has the private half of its key.
+5. Afterwards remove all bench builds. `build/` has copies too, and git does not show them:
+
+   ```bash
+   unset PUSH_HACK_UPDATE_URL PUSH_HACK_RELEASE_KEYS
+   git checkout hacks/push-manager/push-manager hacks/push-catalog/push-catalog
+   rm -rf hacks/push-manager/build hacks/push-catalog/build dist
+   ```
+
+   Then run `./scripts/install.sh` to put the normal programs on the Push again. **Never commit or publish a bench build:** everybody has the private half of its key.
 
 Without `-bench` at the end of the version, `make` refuses the two variables, and the program would not read them. A bench build keeps its state in `release-state-bench.json`. A `url` in `settings.json`, which older versions used for this, is ignored: the user `ableton` can write that file.
 

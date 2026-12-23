@@ -22,7 +22,7 @@ done
 bash "$R/scripts/package-release.sh" >"$R/out" 2>&1 || { cat "$R/out"; fail "package-release.sh"; }
 
 mkdir "$R/x"
-tar -xzf "$R"/dist/push-hack-*.tar.gz -C "$R/x"
+tar -xzf "$R"/dist/*.tar.gz -C "$R/x"
 python3 - "$R" "$REPO" <<'PY'
 import glob, hashlib, json, os, sys
 r, repo = sys.argv[1], sys.argv[2]
@@ -48,4 +48,24 @@ for name, mode in (("known-os", 0o644), ("guard-watch", 0o755), ("start-guard", 
 have = {os.path.relpath(os.path.join(d, n), top) for d, _, ns in os.walk(top) for n in ns}
 if have != set(files) | {"manifest.json"}: fail("tarball and manifest differ: %s" % (have ^ set(files)))
 PY
+
+# --- the number: same files = same number, whenever it is built ---
+number() { bash "$R/scripts/package-release.sh" 2>&1 | tail -n 1; }
+FIRST=$(tail -n 1 "$R/out")
+WANT=$(python3 - "$R" <<'PY'
+import hashlib, json, sys
+files = json.load(open(sys.argv[1] + "/dist/manifest.json"))["files"]
+lines = sorted("%s  %s\n" % (f["sha256"], f["path"]) for f in files)
+print(hashlib.sha256("".join(lines).encode()).hexdigest())
+PY
+)
+[ "$FIRST" = "$WANT" ] || fail "number is '$FIRST', want '$WANT'"
+sleep 1 # another built_at
+[ "$(number)" = "$FIRST" ] || fail "second build has another number"
+echo >>"$R/hacks/push-display/known-os"
+[ "$(number)" != "$FIRST" ] || fail "other file, same number"
+
+# --- the archive does not say who made it ---
+tar -tvzf "$R"/dist/*.tar.gz | grep -F "$(id -un)" && fail "user name in the archive"
+gzip -dc "$R"/dist/*.tar.gz | LC_ALL=C grep -aqE 'xattr|com\.apple' && fail "Mac attributes in the archive"
 echo "package_test: ok"

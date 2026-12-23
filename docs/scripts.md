@@ -7,6 +7,8 @@ This page lists the shell scripts in `scripts/` and `hacks/push-display/`. Use t
 | `./scripts/discover.sh` | Probe Push OS — init system, paths, processes, ports |
 | `./scripts/install.sh` | Build and deploy all hacks, or one hack, and register the service |
 | `./scripts/uninstall.sh` | Remove all hacks and services |
+| `./scripts/package-release.sh` | Build the release files into `dist/` |
+| `./scripts/sign-release.sh` | Build the release of this commit and sign it. Only for the owner |
 | `hacks/push-display/deploy.sh` | Build and deploy `push_hook.so` on its own, without the rest of the framework |
 
 ## A new SSH key
@@ -44,6 +46,7 @@ With `--yes` or `--dry-run` the scripts do not ask. They stop, and you run the s
 | `--key <path>` | Use this SSH key |
 | `--hack <id>` | Deploy only this hack |
 | `--build` | Build from source. Default: deploy the pre-built binary |
+| `--bench` | Allow a bench build, see below. For tests only |
 | `--repair` | Bring Push Hack back after a system update, see below. Not together with `--hack` or `--build` |
 | `--dry-run` | Print the actions without doing them |
 | `--yes` | Skip the confirmation prompt. It is not a yes to a new SSH key or a new AbletonOS version |
@@ -55,6 +58,10 @@ When it deploys `push-manager` (or all hacks), `install.sh` also copies `remote-
 A full install does not turn the screen on again if you pressed **Prepare for update** before, or if Live or the Push app stopped several times. It says so at the end. After **Prepare for update**, `./scripts/install.sh --repair` brings the screen and your hacks back.
 
 It stops before it touches the Push if `CATALOG_URL` in `brand.env` is empty or missing, because the Catalog would have no list. This does not stop `--repair`, or `--hack` with another hack than `push-catalog`.
+
+It installs the program in the hack's own folder, for example `hacks/push-manager/push-manager`. A copy in `build/` counts only if there is no other one, or with `--build` if it is newer.
+
+A bench build has a version that ends in `-bench`. Everybody has the key for its updates. So `install.sh` stops before it touches the Push if a program is a bench build. Give `--bench` to install it all the same.
 
 Before it copies anything, it removes what an interrupted Push Hack update left behind (`/data/push-hack/update/pending.json` and `staging/`). Otherwise Push Manager could put old files over the new ones. `--hack`, `--repair` and `deploy.sh` do the same. They copy only some of the files, so they then ask you to run the full `./scripts/install.sh`.
 
@@ -110,7 +117,7 @@ See [`hacks/push-display/README.md`](../hacks/push-display/README.md) for the fu
 
 ## package-release.sh
 
-This script builds the Push Hack release files into `dist/`. Git does not track `dist/`. The release workflow runs the script. You can also run it on a Mac to see the output.
+This script builds the Push Hack release files into `dist/`. Git does not track `dist/`. The workflow at GitHub and `sign-release.sh` run this script. You can also run it by hand to see the output.
 
 ```bash
 scripts/package-release.sh [v0.1.15-alpha]
@@ -125,6 +132,9 @@ The script does these steps:
    It adds the start check of `push-display`: `known-os`, `guard-watch` and `start-guard`. They have their own entries in the manifest, like every other file.
 4. It writes `dist/<SLUG>-<version>.tar.gz`, with `SLUG` from `brand.env`.
 5. It writes `dist/manifest.json`.
+6. It prints one number as its last line: the SHA-256 of the sorted list of file hashes.
+
+The number is the same for every build of the same source, on a Mac and at GitHub. For that, the Makefiles use the exact Go version in `.go-version`, with `-trimpath -buildvcs=false`. The archive itself differs each time, because it has times in it. The number does not cover the other fields of the manifest.
 
 The manifest holds these fields:
 
@@ -134,13 +144,49 @@ The manifest holds these fields:
 - The SHA-256, size and path of each file.
 - The name, size and SHA-256 of the tarball.
 
-The script does not sign anything. On macOS it sets `COPYFILE_DISABLE`, so the tarball has no `._` files.
+The script does not sign anything. The tarball has no user name, no `._` files and no Mac attributes in it.
 
 For a test build with another version, set `PUSH_HACK_VERSION=0.1.99-alpha`. The Makefiles also read this variable. Never use it for a real release.
 
 Set `needs_reinstall` to `true` in `releasemeta.json` when a release changes anything under `/etc`. The update on the device then refuses and asks for `install.sh`. It is `true` now. Keep it `true` while Push Hack installs without the start check line can exist: the updater reads only the newest release.
 
-`make test-scripts` tests this script on a copy of the repo, with stand-in programs. It also tests which update keys the Makefile of push-manager builds in (`scripts/test/release_keys_test.sh`).
+`make test-scripts` tests this script on a copy of the repo, with stand-in programs. It also runs these tests:
+
+- `release_keys_test.sh`: which update keys the Makefile of push-manager builds in.
+- `sign_test.sh`: `sign-release.sh`, see below.
+- `programs_test.sh`: the committed programs have the version in `VERSION`, and are no bench builds.
+
+## sign-release.sh
+
+This script builds the release of the current commit and signs it. It is for the owner, on the owner's Mac. It needs Go, Python 3 and minisign 2 (`brew install minisign`).
+
+```bash
+EXPECT=<number from GitHub> scripts/sign-release.sh
+```
+
+Without an argument, minisign signs with its own Ed25519 key, `~/.minisign/minisign.key`. You can give one or more private key files instead. Then there is one signature by each. Use this while we change from one key to another.
+
+The script stops before the build if:
+
+- `PUSH_HACK_VERSION`, `PUSH_HACK_RELEASE_KEYS` or `PUSH_HACK_UPDATE_URL` is set, or `VERSION` ends in `-bench`.
+- `UPDATE_URL` in `brand.env` is empty.
+- `CHANGELOG.md` has no part `## [<version>]`.
+- something is not committed, or a file that git ignores is in `remote-script/PushHack`.
+- the tag `v<version>` is missing or is on another commit.
+
+It stops after the build, and before minisign asks for a password, if:
+
+- the committed `push-manager` or `push-catalog` is not what the source makes.
+- the program has no keys built in, or one of the test keys.
+- `EXPECT` is not the number of this build.
+
+After minisign has signed, it checks the signature with the same code and keys as Push Manager. If the key is not built into this version, it deletes the signature and stops.
+
+At the end `dist/` has the archive, `manifest.json` and `manifest.json.<number of the key>.minisig`. The script uploads nothing. It prints the next steps. minisign asks for the password itself. The script never sees it.
+
+Without `EXPECT` it signs too, but says that nothing was compared.
+
+`scripts/test/sign_test.sh` tests all this in a clone, with keys that it makes and throws away. It uses a stand-in for minisign. To test with the real one: `MINISIGN=/path/to/minisign bash scripts/test/sign_test.sh`.
 
 ## name_test.sh
 

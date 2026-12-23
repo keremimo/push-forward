@@ -9,9 +9,13 @@
 #   dist/manifest.json                the manifest plus the tarball's name, size and
 #                                     SHA-256, readable without the tarball
 #
+# Last line: one number for the files in it, the SHA-256 of the sorted lines
+# "<sha256>  <path>". The same source gives the same number on every computer. Not of
+# the archive, that has times in it.
+#
 # push_hook.so is taken from the commit as it is: it builds through Docker
-# and is not rebuilt here. Nothing is signed here yet: Push Manager refuses the
-# release until manifest.json has a signature beside it (keys/README.md).
+# and is not rebuilt here. Nothing is signed here: scripts/sign-release.sh does that,
+# and Push Manager refuses a release without it.
 #
 # Usage: scripts/package-release.sh [expected-tag]
 #   expected-tag  e.g. v0.1.10-alpha. The script stops if it differs from VERSION.
@@ -94,10 +98,17 @@ manifest = {
 }
 json.dump(manifest, open(os.path.join(root, "manifest.json"), "w"), indent=2)
 PY
+NUMBER="$(LC_ALL=C sort dist/files.txt | sha256 | cut -d' ' -f1)"
 rm dist/files.txt
 cp "dist/${PKG}/manifest.json" dist/manifest.json
 
-COPYFILE_DISABLE=1 tar -czf "dist/${PKG}.tar.gz" -C dist "${PKG}"
+# Not who built it, no Mac attributes. Mac's tar and GNU tar say it differently.
+if tar --version | grep -q bsdtar; then
+    PLAIN=(--no-xattrs --uid 0 --gid 0 --uname "" --gname "")
+else
+    PLAIN=(--owner=0 --group=0 --numeric-owner)
+fi
+COPYFILE_DISABLE=1 tar "${PLAIN[@]}" -czf "dist/${PKG}.tar.gz" -C dist "${PKG}"
 rm -rf "dist/${PKG}"
 
 # The manifest in the tarball cannot hold the tarball's own hash, so the loose
@@ -113,3 +124,5 @@ PY
 
 echo "Built:"
 ls -l dist
+echo "Number of the files (the same for every build of this source):"
+echo "$NUMBER"

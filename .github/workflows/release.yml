@@ -1,8 +1,9 @@
-name: Release
+name: Release check
 
-# A v* tag builds the Push Hack release files and publishes a GitHub Release.
-# Push Manager on the device reads that release.
-# Plan: plans/2026-10-20-push-hack-self-update.md
+# A v* tag: run the tests, build the release files, and show their number. Nothing is
+# published or signed here, and there is no key here. The owner builds the same commit on
+# their Mac, compares the number, signs, and publishes by hand: scripts/sign-release.sh.
+# Plan: plans/2026-12-23-own-identity.md, "Signing"
 
 on:
   push:
@@ -10,29 +11,46 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  check:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
+      # Actions by commit: a tag can be moved to other code
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: '1.25'
+          persist-credentials: false
 
-      - name: Build and package
-        run: scripts/package-release.sh "${GITHUB_REF_NAME}"
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          # -alpha, -beta and -rc tags are pre-releases.
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
-            dist/push-hack-*.tar.gz
-            dist/manifest.json
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          go-version-file: .go-version
+          cache: false
+
+      - name: Tests
+        run: |
+          make test vet test-manager test-remote-script
+          (cd hacks/push-manager/src && go vet ./... && go test ./...)
+          (cd hacks/push-catalog/src && go vet ./... && go test ./...)
+
+      - name: Tests of the scripts
+        run: |
+          make test-scripts
+          make -C hacks/push-display test-guard
+
+      - name: Build
+        run: |
+          set -o pipefail
+          scripts/package-release.sh "$GITHUB_REF_NAME" | tee "$RUNNER_TEMP/out"
+          NUMBER=$(tail -n 1 "$RUNNER_TEMP/out")
+          {
+            echo "Number of the files in $GITHUB_REF_NAME:"
+            echo
+            echo "    $NUMBER"
+            echo
+            echo "On the Mac: \`EXPECT=$NUMBER scripts/sign-release.sh\`"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: The committed programs are the built ones
+        run: git diff --exit-code --stat

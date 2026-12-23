@@ -1,3 +1,6 @@
+# The Go of the releases, also for the tests
+export GOTOOLCHAIN := go$(shell cat .go-version)
+
 .PHONY: test test-manager test-remote-script test-scripts vet
 
 test:
@@ -10,11 +13,14 @@ test-manager:
 test-remote-script:
 	cd remote-script && python3 -m unittest discover -s tests
 
-# package-release.sh on a copy of the repo (needs make, python3), the keys in push-manager (Go), then install.sh --repair against a
+# package-release.sh on a copy of the repo (needs make, python3), the keys in push-manager (Go), sign-release.sh in a
+# clone (Go, git; real minisign with MINISIGN=...), the version of the committed programs, then install.sh --repair against a
 # made-up Push. install and uninstall: make -C hacks/push-display test-guard
 test-scripts:
 	sh scripts/test/ok.sh package_test bash scripts/test/package_test.sh
 	sh scripts/test/ok.sh release_keys_test bash scripts/test/release_keys_test.sh
+	sh scripts/test/ok.sh sign_test bash scripts/test/sign_test.sh
+	sh scripts/test/ok.sh programs_test docker run --rm --init --user 65534 -v "$(CURDIR)":/repo:ro debian:bookworm-slim sh /repo/scripts/test/programs_test.sh
 	sh scripts/test/ok.sh repair_test docker run --rm --init --user 65534 -v "$(CURDIR)":/repo:ro debian:bookworm-slim bash /repo/scripts/test/repair_test.sh
 
 vet:

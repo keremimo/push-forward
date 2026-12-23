@@ -7,7 +7,7 @@ the builds of today refuse every update.
 - Here are **public** keys only: one `<name>.pub` file per key, as minisign writes
   it. The second line is the key. There will be two: *release* and *spare*.
 - **Never put a private key (`.key`) or a password here**, or anywhere else in
-  this repo.
+  this repo. Git ignores `*.key`, but that is only a safety net.
 - The keys are minisign keys of the kind **Ed25519**. minisign 2 makes another kind
   if you leave out `-E`: `minisign -G -E`.
 - After a change here, build `push-manager` again and commit it too.
@@ -26,6 +26,9 @@ manifest.json.<number of the key>.minisig
 The number is 16 characters long, as `push-manager -release-keys` prints it. One good
 signature from a key in the program is enough. Only the hashed format of minisign
 (`ED`) counts, which is what minisign makes unless you give it `-l`.
+
+`scripts/sign-release.sh` makes these files, see `docs/scripts.md`. It signs with
+`~/.minisign/minisign.key`, or with the key files you give it.
 
 ## Test keys
 

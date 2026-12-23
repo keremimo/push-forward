@@ -8,6 +8,8 @@
 #   --key  <path>         SSH key path
 #   --hack <id>           Deploy specific hack only (default: all enabled)
 #   --build               Build from source (default: deploy pre-built binaries)
+#   --bench               Allow a bench build (version ends in -bench). For tests only:
+#                         everybody has the key of its updates
 #   --repair              After a system update: bring back Push Hack's startup part.
 #                         Copies no programs, deletes nothing
 #   --dry-run             Print actions without executing
@@ -21,6 +23,7 @@ source "${SCRIPT_DIR}/../lib/common.sh"
 # ── Defaults ──────────────────────────────────────────────────────────────────
 SPECIFIC_HACK=""
 NO_BUILD=true
+BENCH=false
 REPAIR=false
 REPAIR_OPEN=false       # repair changed something and is not done
 HACKS_NOTE=""           # repair: why the hacks are not on
@@ -36,6 +39,7 @@ while [[ $# -gt 0 ]]; do
         --key)       PUSH_SSH_KEY="$2"; shift 2 ;;
         --hack)      SPECIFIC_HACK="$2"; shift 2 ;;
         --build)     NO_BUILD=false; shift ;;
+        --bench)     BENCH=true; shift ;;
         --repair)    REPAIR=true; shift ;;
         --dry-run)   DRY_RUN=true; shift ;;
         --yes)       YES=true; shift ;;
@@ -51,6 +55,37 @@ fi
 if [[ "${REPAIR}" == false && -z "${CATALOG_URL:-}" && ( -z "${SPECIFIC_HACK}" || "${SPECIFIC_HACK}" == "push-catalog" ) ]]; then
     die "No catalog address: CATALOG_URL in brand.env is empty. Nothing was changed."
 fi
+
+# Which file goes on the Push: the one in the hack's folder. A Makefile copies it there from
+# build/, which git ignores, so that one can be old, or a bench build. With --build: the
+# newer one, make has just written it.
+hack_binary() { # <hack folder> <name of the program>
+    local file="$1/$2" built="$1/build/$2"
+    if [[ -f "${built}" ]] && [[ ! -f "${file}" || ( "${NO_BUILD}" == false && "${built}" -nt "${file}" ) ]]; then
+        file="${built}"
+    fi
+    [[ ! -f "${file}" ]] || echo "${file}"
+}
+
+# The program is for the Push, so it cannot run here and say its version: look into it.
+stop_on_bench() {
+    local dir name file
+    local hint="It is for tests only. Nothing was changed. To install it all the same, add --bench."
+    if [[ "${NO_BUILD}" == false ]]; then
+        [[ "${PUSH_HACK_VERSION:-$(cat "${REPO_ROOT}/VERSION")}" != *-bench ]] || die "This is a bench build. ${hint}"
+        return 0
+    fi
+    for dir in "${REPO_ROOT}"/hacks/${SPECIFIC_HACK:-*}; do # no quotes: * must work
+        [[ -f "${dir}/hack.json" ]] || continue
+        name=$(hack_json_field "${dir}/hack.json" "binary")
+        file=$(hack_binary "${dir}" "${name:-none}")
+        [[ -n "${file}" ]] || continue
+        if LC_ALL=C grep -qaE '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)*-bench' "${file}"; then
+            die "${file#"${REPO_ROOT}/"} is a bench build. ${hint}"
+        fi
+    done
+}
+[[ "${REPAIR}" == true || "${BENCH}" == true ]] || stop_on_bench
 
 maybe() {
     if [[ "${DRY_RUN}" == true ]]; then
@@ -197,7 +232,7 @@ deploy_hack() {
     # Find binary (skipped when binary field is empty — e.g. udev-only hacks)
     local binary_path=""
     if [[ -n "${binary_name}" ]]; then
-        binary_path=$(find "${hack_dir}" -maxdepth 2 -name "${binary_name}" -type f 2>/dev/null | head -1)
+        binary_path=$(hack_binary "${hack_dir}" "${binary_name}")
         if [[ -z "${binary_path}" ]]; then
             die "Binary '${binary_name}' not found in ${hack_dir}. Run make first."
         fi

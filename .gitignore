@@ -9,9 +9,8 @@
 *.test
 hacks/*/src/vendor/
 
-# Build output. The `build/` dir is always ignored — install.sh's
-# `find -maxdepth 2` would otherwise pick up a stale copy alongside the
-# root-level binary. The root-level push-manager and push-catalog binaries
+# Build output. install.sh takes the root-level binary, not the copy in `build/`
+# (only with --build the newer one). The root-level push-manager and push-catalog binaries
 # ARE git-tracked (see below): they ship pre-built so install.sh works with
 # no Go/Docker toolchain out of the box. Rebuild + recommit them on release.
 hacks/*/build/
@@ -19,6 +18,10 @@ hacks/*/automation
 hacks/*/src/push-manager
 hacks/*/src/automation
 hacks/*/src/keyboard-visualizer
+
+# Private keys, but for the ones that only tests use
+*.key
+!hacks/push-manager/src/update/testdata/sign/test-only-*.key
 
 # Logs
 *.log

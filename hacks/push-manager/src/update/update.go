@@ -76,8 +76,10 @@ type state struct {
 // again, because user ableton can write this file.
 type verdict struct {
 	Version string `json:"version"`
-	Key     string `json:"key"`     // number of the key that signed it
-	Refused string `json:"refused"` // why it is not offered, or empty
+	// Version of the program that looked. Another one may take what this one refused.
+	Installed string `json:"installed"`
+	Key       string `json:"key"`     // number of the key that signed it
+	Refused   string `json:"refused"` // why it is not offered, or empty
 }
 
 const (
@@ -197,9 +199,11 @@ func (c *Checker) offerLocked(r *Release) (ok bool, refused string) {
 	switch v := c.st.Verdict; {
 	case r == nil || !c.newer(r.Version):
 		return false, ""
-	case v.Version == r.Version && v.Refused != "":
+	case v.Version != r.Version || v.Installed != c.cfg.Installed:
+		return false, notChecked
+	case v.Refused != "":
 		return false, v.Refused
-	case v.Version == r.Version && c.knows(v.Key):
+	case c.knows(v.Key):
 		return true, ""
 	}
 	return false, notChecked
@@ -304,7 +308,7 @@ func (c *Checker) judge(ctx context.Context, r *Release, last verdict) (verdict,
 	if r == nil || !c.newer(r.Version) {
 		return verdict{}, nil
 	}
-	if last.Version == r.Version && last.Refused == "" && c.knows(last.Key) {
+	if last.Version == r.Version && last.Installed == c.cfg.Installed && last.Refused == "" && c.knows(last.Key) {
 		return last, nil
 	}
 	m, key, err := c.vet(ctx, *r)
@@ -316,9 +320,9 @@ func (c *Checker) judge(ctx context.Context, r *Release, last verdict) (verdict,
 		return verdict{}, err
 	}
 	if err != nil {
-		return verdict{Version: r.Version, Refused: err.Error()}, nil
+		return verdict{Version: r.Version, Installed: c.cfg.Installed, Refused: err.Error()}, nil
 	}
-	return verdict{Version: r.Version, Key: key}, nil
+	return verdict{Version: r.Version, Installed: c.cfg.Installed, Key: key}, nil
 }
 
 // Vet fetches the manifest of rel and returns it only if a key of this build

@@ -5,6 +5,16 @@ BUILD_DIR := build
 # Target: Ableton Push 3 Standalone (Intel x86_64 Linux)
 GOOS      := linux
 GOARCH    := amd64
+
+# The exact Go, and nothing of this computer in the program: the same source gives the same
+# bytes everywhere. GitHub reads .go-version too.
+GO_VERSION := $(shell cat ../../.go-version)
+ifeq ($(GO_VERSION),)
+$(error no .go-version)
+endif
+export GOTOOLCHAIN := go$(GO_VERSION)
+GO_BUILD   = go build -trimpath -buildvcs=false -ldflags "$(LDFLAGS)"
+
 VERSION   := $(or $(PUSH_HACK_VERSION),$(shell cat ../../VERSION))
 # Product name, from brand.env
 NAME      := $(shell . ../../brand.env && printf '%s' "$$NAME")
@@ -29,13 +39,13 @@ embed:
 build: embed
 	@echo "Building $(BINARY) for $(GOOS)/$(GOARCH)..."
 	@mkdir -p $(BUILD_DIR)
-	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -ldflags "$(LDFLAGS)" -o ../$(BUILD_DIR)/$(BINARY) .
+	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO_BUILD) -o ../$(BUILD_DIR)/$(BINARY) .
 	@cp $(BUILD_DIR)/$(BINARY) $(BINARY)
 	@echo "Done: $(BINARY)"
 
 build-local: embed
 	@mkdir -p $(BUILD_DIR)
-	cd $(SRC_DIR) && go build -ldflags "$(LDFLAGS)" -o ../$(BUILD_DIR)/$(BINARY)-local .
+	cd $(SRC_DIR) && $(GO_BUILD) -o ../$(BUILD_DIR)/$(BINARY)-local .
 	@echo "Done: $(BUILD_DIR)/$(BINARY)-local"
 
 fmt:

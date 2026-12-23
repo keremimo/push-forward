@@ -31,6 +31,9 @@ between minor versions).
 - Push Manager no longer asks the original project for updates, and offers none that it found before. An update of the original could put its programs over ours. The System page and the System tab on the Push say "This build has no update address". To update, run `./scripts/install.sh`.
 - `install.sh` stops before it touches the Push if `brand.env` has no catalog address.
 - `push-manager -release-keys` prints the numbers of the keys that updates must be signed with.
+- Releases are built and signed on the owner's Mac with `scripts/sign-release.sh`. The workflow at GitHub runs the tests, builds the same commit and shows its number to compare. It no longer publishes anything.
+- The same source gives the same programs on every computer. The Go version is in `.go-version`, now 1.27.5. `package-release.sh` prints one number for the files in a release.
+- `install.sh` installs the program in the hack's folder, never an old copy in `build/`. It stops on a bench build unless you give `--bench`.
 - The product's name and addresses are in one file, `brand.env`. `push-manager -product` prints the name. The scripts show the name in plain text, not in drawn letters.
 - Run `./scripts/install.sh` once for this release. The update from Push Manager refuses it, because the line in `/etc/init.d/push3` changes.
 - `install.sh` restarts Live and the Push app once, not three times. It says so if the screen stays off: after **Prepare for update**, after several crashes, or if the Push has no `timeout` program.
@@ -54,6 +57,7 @@ between minor versions).
 
 ### Fixed
 
+- After Push Manager was replaced, it could show the reason why the version before had refused an update. It now looks again.
 - A button press or release that came right after a SysEx message (for example the battery state) could be lost in Push Manager. The reader in `core/alsaseq` did not skip the bytes that the kernel adds after a SysEx. Found in the code and in tests, not yet seen on a Push.
 - Push Catalog no longer removes `push-manager`, `push-display` or `push-catalog`. These are the base install; use `scripts/uninstall.sh`.
 - Push Catalog no longer installs `push-manager`, `push-display` or `push-catalog`, even if a catalog lists them. It would have written over the base install. Use `scripts/install.sh`.

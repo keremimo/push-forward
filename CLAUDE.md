@@ -36,6 +36,8 @@ cd hacks/push-display && make          # cross-compiles push_hook.so via Docker
 
 **Release version:** the `VERSION` file at the repo root (for example `0.1.15-alpha`) is the one source of the repo's release number. The push-manager and push-catalog Makefiles stamp it into the binary (`-X main.buildVersion`). Change `VERSION` in the release commit, rebuild both binaries, and tag `v` + that string.
 
+**Go version:** `.go-version` at the repo root is the one place for it. The Makefiles pass it on as `GOTOOLCHAIN` (Go downloads that version by itself), and GitHub reads the same file. With `-trimpath -buildvcs=false` the same source gives the same bytes on every computer. Keep both flags. After a change of the version, rebuild both binaries.
+
 **Name and addresses:** `brand.env` at the repo root is the one source of the product's name, the update address and the catalog address. Never write one of them anywhere else. The Makefiles stamp the values in, the scripts source the file. After a change, rebuild both binaries. `UPDATE_URL` is empty now: this build never asks for updates. `install.sh` stops if `CATALOG_URL` is empty. The keys for updates are in `keys/`, not in this file. The inner `push-hack` (folders, services, module path) does not come from there and stays: hacks rely on it.
 
 **Committed pre-built binaries:** `hacks/push-manager/push-manager` and
@@ -59,7 +61,8 @@ installs without `--build`.
 make test    # go test ./core/...
 make vet     # GOOS=linux GOARCH=amd64 go vet ./core/... — off-device, no ALSA/shm coverage
 make test-manager   # push-manager's off-device packages (semver, update, rscript, plugintree, vst3scan, plugins, pluginracks, safestart) and the plugin install's Python helpers
-make test-scripts   # package-release.sh (needs make, python3), the keys built into push-manager (Go) and install.sh --repair (Docker)
+make test-scripts   # package-release.sh (needs make, python3), the keys built into push-manager and sign-release.sh (Go, git), the version of the committed programs and install.sh --repair (Docker)
+MINISIGN=/path/to/minisign bash scripts/test/sign_test.sh   # sign-release.sh with the real minisign 2, not the stand-in
 bash scripts/test/name_test.sh   # the name is only in brand.env (needs Go, python3). Fails until all visible texts read it
 make -C hacks/push-display test-guard   # start guard, watcher, service, install and uninstall (Docker)
 ```
@@ -155,8 +158,9 @@ push-manager can install a newer Push Hack release (`hacks/push-manager/src/upda
 - `needs_reinstall` is **not remembered from release to release**: the updater reads only the newest release. So it stays `true` while a Push with an older layout (no start-guard line in `push3`) can still be updated.
 - Without an update address (`UPDATE_URL` in `brand.env` is empty) it makes no request, and offers and installs nothing, not even a release from the `state.json` of another build. Nothing in `settings.json` replaces it: user `ableton` can write that file.
 - **Only signed releases.** `update/sign.go` checks the signature of `manifest.json` before the JSON is read, with keys built in from `keys/*.pub`. `Checker.Vet` is the one way to a manifest, for the bar and for the install, and the install asks it again. No setting, header, empty key list or parse error may skip it: every doubt is a refusal. Without keys (now) every update is refused. Never a private key in the repo, but for the `test-only-*` ones in `update/testdata/sign/`, which normal builds refuse.
+- The saved verdict on a release counts only for the version of Push Manager that made it. Another version looks again.
 - A signed release must have the version of the list, be newer than the installed one, and not be older than `highest` in `release-state.json`. The old `state.json` is never read.
-- Bench builds (`PUSH_HACK_VERSION` ends in `-bench`) have their own address and key (`PUSH_HACK_UPDATE_URL`, `PUSH_HACK_RELEASE_KEYS`) and their own state file. Bench and normal builds refuse each other's releases. Never commit or publish one.
+- Bench builds (`PUSH_HACK_VERSION` ends in `-bench`) have their own address and key (`PUSH_HACK_UPDATE_URL`, `PUSH_HACK_RELEASE_KEYS`) and their own state file. Bench and normal builds refuse each other's releases. `install.sh` stops on one without `--bench`, and `scripts/test/programs_test.sh` fails if one is committed. Never commit or publish one.
 - The order of the swap is fixed in code (`swapOrder` in `apply.go`), never taken from the manifest: a file goes in after the files it reads (hook, `known-os`, `guard-watch`, `start-guard`), and `push-manager` last. The way back is the other way round. Each step is in `pending.json` before it is done, so a power cut at any point ends with all old or all new files, also a cut in the way back.
 - After a cut, the running version decides (`Recover` in `finish.go`): the target version runs = all is new, the old version runs = put the old files back. Any other version = something else was installed since: drop the record, touch no file. Each script that copies files of ours to the Push calls `drop_update_record` (`lib/common.sh`) before the first copy.
 - If an old file cannot be put back, the record stays, and the result says so. A damaged record is renamed to `pending.json.bad`.
@@ -399,20 +403,25 @@ It is pre-1.0, so expect breaking changes between minor versions:
 `vMAJOR.MINOR.PATCH[-alpha|-beta|-rc.N]`. Current stage: `-alpha`.
 
 Update [CHANGELOG.md](CHANGELOG.md) in the same commit as the tagged code,
-retitling `## [Unreleased]` to the new version and dating it. Cutting a
-release:
+retitling `## [Unreleased]` to the new version and dating it.
 
-```bash
-git tag v0.1.1-alpha
-git push origin v0.1.1-alpha
-```
+A release is built and signed on the owner's Mac. Only the owner tags, signs and
+publishes:
 
-Pushing the tag starts `.github/workflows/release.yml`. It checks the tag
-against `VERSION`, runs `scripts/package-release.sh` (builds push-manager and
-push-catalog, takes the committed `push_hook.so`, writes `manifest.json`), and
-publishes a GitHub Release with the tarball and the manifest. A tag with `-`
-in it is a pre-release. The script does not sign yet, and Push Manager refuses a
-release that is not signed with a key from `keys/`. Set `releasemeta.json`
+1. Tag the release commit with `v` plus `VERSION`, and push the tag to our own repo.
+2. The tag starts `.github/workflows/release.yml`. It runs the tests, builds the
+   release with `scripts/package-release.sh`, and shows one number: the SHA-256 of the
+   sorted list of file hashes. It can only read the repo. It publishes nothing, and no
+   key is at GitHub. Its actions are pinned by commit hash.
+3. `EXPECT=<number> scripts/sign-release.sh` on the Mac builds the same commit, stops
+   if the number differs, and signs `dist/manifest.json` with `minisign`, which asks for
+   the password itself. It uploads nothing and prints the next steps. All it checks:
+   [docs/scripts.md](docs/scripts.md).
+4. The owner makes a draft release in the browser, adds the files, and publishes. A
+   tag with `-` in it is a pre-release.
+
+Push Manager refuses a release that is not signed with a key from `keys/`. No script
+and no workflow may publish, or read a password. Set `releasemeta.json`
 `needs_reinstall` to `true` when a release changes anything under `/etc`
 (init.d scripts, udev rules, the `push3` patch): the on-device update then
 refuses and asks for `install.sh`. It is `true` now, and stays `true` while
@@ -430,7 +439,7 @@ Framework and API (`docs/`):
 - `docs/live-devices.md` — `core/livedevice`: a hack's engines as Live devices (the plugin, the block protocol, banks, MIDI devices, tests, measured Live facts)
 - `docs/pushhack-remote-script.md` — PushHack Remote Script: how a hack connects to Live (JSON over `127.0.0.1:7704` or `/tmp/push-hack.sock`), references, every namespace and topic, error codes
 - `docs/harmony-sync.md` — Push Hack Harmony: how one hack tells others what it plays over MIDI (ports, the SysEx message, timing), and how a follower uses it
-- `docs/scripts.md` — every flag for `discover.sh`, `install.sh`, `uninstall.sh`, `package-release.sh`, and `hacks/push-display/deploy.sh`
+- `docs/scripts.md` — every flag for `discover.sh`, `install.sh`, `uninstall.sh`, `package-release.sh`, `sign-release.sh`, and `hacks/push-display/deploy.sh`
 - `plans/2026-10-20-push-hack-self-update.md` — design, decisions, and device results for the Push Hack self-update
 - `docs/adding-a-hack.md` — full walkthrough for a new hack: folder layout, `hack.json`/`Makefile` examples, port rules, `core/` shared library
 

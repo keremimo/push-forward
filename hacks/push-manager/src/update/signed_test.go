@@ -452,3 +452,40 @@ func TestSwitchAsksForTheOtherRelease(t *testing.T) {
 		t.Fatalf("asks again: %v", err)
 	}
 }
+
+// Reason is of the program that looked. A new program must look again: it may take the release.
+func TestVerdictOfAnotherVersion(t *testing.T) {
+	f := newFlow(t, "1.0.0")
+	f.r.files["later/file"] = []byte("x")
+	f.add("1.2.0", "1.2.0", "release")
+	f.check()
+	if s := f.c.Status(); !strings.Contains(s.Refused, "later/file") {
+		t.Fatalf("says %q", s.Refused)
+	}
+	f.have = "1.1.0"
+	f.start()
+	f.offered("")
+	if s := f.c.Status(); s.Refused != notChecked {
+		t.Errorf("says %q", s.Refused)
+	}
+	delete(f.r.files, "later/file")
+	f.list = nil
+	rel := f.add("1.2.0", "1.2.0", "release")
+	if err := f.c.Check(context.Background(), false); err != nil { // at once, not tomorrow
+		t.Fatal(err)
+	}
+	f.offered("1.2.0")
+	if err := f.a.Run(rel); err != nil {
+		t.Error(err)
+	}
+
+	// also a good one, and one from a build that did not save its version
+	f.have = "1.1.1"
+	f.start()
+	f.offered("")
+	f.have = "1.1.0"
+	f.start()
+	f.offered("1.2.0")
+	f.editState(func(m map[string]any) { delete(m["verdict"].(map[string]any), "installed") })
+	f.offered("")
+}

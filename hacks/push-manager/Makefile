@@ -6,6 +6,15 @@ BUILD_DIR := build
 GOOS      := linux
 GOARCH    := amd64
 
+# The exact Go, and nothing of this computer in the program: the same source gives the same
+# bytes everywhere. GitHub reads .go-version too.
+GO_VERSION := $(shell cat ../../.go-version)
+ifeq ($(GO_VERSION),)
+$(error no .go-version)
+endif
+export GOTOOLCHAIN := go$(GO_VERSION)
+GO_BUILD   = go build -trimpath -buildvcs=false -ldflags "$(LDFLAGS)"
+
 # Build flags: strip debug info to minimise size. Static comes from
 # CGO_ENABLED=0 below: with gcc around (golang Docker image) Go links
 # dynamically, and Push has no /lib64/ld-linux loader -- "No such file".
@@ -43,7 +52,7 @@ ifneq ($(shell for k in $(KEYS); do echo "$$k" | grep -qE '^RW[A-Za-z0-9+/]{54}$
 $(error not a minisign Ed25519 public key: $(KEYS))
 endif
 
-.PHONY: all build clean fmt vet
+.PHONY: all build build-local release-check clean fmt vet
 
 all: build
 
@@ -52,7 +61,7 @@ build:
 	@mkdir -p $(BUILD_DIR)
 	cd $(SRC_DIR) && \
 	  CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) \
-	  go build -ldflags "$(LDFLAGS)" \
+	  $(GO_BUILD) \
 	  -o ../$(BUILD_DIR)/$(BINARY) .
 	@cp $(BUILD_DIR)/$(BINARY) $(BINARY)
 	@echo "Done: $(BINARY)"
@@ -62,9 +71,14 @@ build-local:
 	@echo "Building $(BINARY) for local machine..."
 	@mkdir -p $(BUILD_DIR)
 	cd $(SRC_DIR) && \
-	  go build -ldflags "$(LDFLAGS)" \
+	  $(GO_BUILD) \
 	  -o ../$(BUILD_DIR)/$(BINARY)-local .
 	@echo "Done: $(BUILD_DIR)/$(BINARY)-local"
+
+# For scripts/sign-release.sh: runs here, with the keys of the program
+release-check:
+	@mkdir -p $(BUILD_DIR)
+	cd $(SRC_DIR) && $(GO_BUILD) -o ../$(BUILD_DIR)/release-check ./update/releasecheck
 
 fmt:
 	cd $(SRC_DIR) && go fmt ./...

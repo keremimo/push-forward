@@ -73,6 +73,58 @@ done
 REPO=$OURS
 rm -rf "$R/repo"
 
+CASE="which program goes on the Push"
+REPO=$R/repo
+mkdir -p "$REPO"
+cp -r "$OURS/lib" "$OURS/scripts" "$OURS/hacks" "$OURS/remote-script" "$OURS/brand.env" "$OURS/VERSION" "$REPO/"
+P=$REPO/hacks/push-display
+mkdir -p "$P/build"
+echo stale >"$P/build/push_hook.so"
+touch -d '1 hour ago' "$P/build/push_hook.so"
+run scripts/install.sh --yes --hack push-display || fail "exit $?"
+cmp "$P/push_hook.so" "$D/push_hook.so" || fail "stale file of build/ installed"
+touch "$P/build/push_hook.so" # newer, but nobody asked for a build
+run scripts/install.sh --yes --hack push-display || fail "exit $?"
+cmp "$P/push_hook.so" "$D/push_hook.so" || fail "file of build/ installed without --build"
+touch -d '1 hour ago' "$P/build/push_hook.so" "$P/push_hook.so"
+for OUT in push_hook.so build/push_hook.so; do # --build: what make has just made
+    printf '#!/bin/sh\necho "new %s" >"$2/%s"\n' "$OUT" "$OUT" >"$R/bin/make"
+    chmod +x "$R/bin/make"
+    run scripts/install.sh --yes --hack push-display --build || fail "--build: exit $?"
+    eq "--build" "$(cat "$D/push_hook.so")" "new $OUT"
+    touch -d '1 hour ago' "$P/$OUT"
+done
+rm "$P/push_hook.so"
+run scripts/install.sh --yes --hack push-display || fail "only in build/: exit $?"
+eq "only in build/" "$(cat "$D/push_hook.so")" "new build/push_hook.so"
+rm "$P/build/push_hook.so"
+run scripts/install.sh --yes --hack push-display && fail "no file: exit 0"
+has "Run make first" || fail "no file: text"
+cp "$OURS/hacks/push-display/push_hook.so" "$P/"
+
+CASE="bench build: only with --bench"
+BENCH="is a bench build"
+printf 'x\0000.2.2-bench\000y' >"$REPO/hacks/push-manager/push-manager"
+for MORE in "" "--hack push-manager" "--dry-run"; do
+    # shellcheck disable=SC2086
+    run scripts/install.sh --yes $MORE && fail "$MORE: exit 0"
+    has "$BENCH" || fail "$MORE: text"
+    has "Nothing was changed" || fail "$MORE: text"
+    eq "contact with the Push" "$(cat "$LOG")" ""
+done
+run scripts/install.sh --yes --hack push-manager --bench || fail "--bench: exit $?"
+run scripts/install.sh --yes --hack push-catalog || fail "other hack: exit $?"
+printf '#!/bin/sh\n' >"$R/bin/make"
+export PUSH_HACK_VERSION=0.2.2-bench
+run scripts/install.sh --yes --hack push-catalog --build && fail "--build: exit 0"
+has "$BENCH" || fail "--build: text"
+eq "contact with the Push" "$(cat "$LOG")" ""
+run scripts/install.sh --yes --hack push-catalog --build --bench || fail "--build --bench: exit $?"
+unset PUSH_HACK_VERSION
+rm "$R/bin/make"
+REPO=$OURS
+rm -rf "$R/repo"
+
 CASE="new AbletonOS: says so before copying, goes on, screen off"
 NEW="AbletonOS 3.99 is new to Push Hack. Everything is installed, but Push Hack's screen stays off until you turn it on in Push Manager."
 push 3.99
