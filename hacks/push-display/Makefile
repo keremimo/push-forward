@@ -50,11 +50,10 @@ test-guard:
 	  bash /repo/hacks/push-display/test/install_test.sh
 
 # Two builds of the hook, same input: every output must be the same (Docker, half a minute).
-# C against Rust, or: make test-compare HOOK_A=old.so HOOK_B=new.so. No rebuild here: compare files as they are.
+# C against Rust, built first. Or two files as they are: make test-compare HOOK_A=old.so HOOK_B=new.so
 HOOK_A = $(HOOK_OUT)
 HOOK_B = $(RUST_OUT)
-test-compare:
-	@[ -f "$(HOOK_B)" ] || { echo "No $(HOOK_B). Run: make rust. Or: make test-compare HOOK_A=old.so HOOK_B=new.so"; exit 2; }
+test-compare: $(if $(filter $(RUST_OUT),$(HOOK_B)),rust)
 	test/compare/run.sh "$(HOOK_A)" "$(HOOK_B)"
 
 # One hook against itself: check only the test
@@ -77,10 +76,11 @@ rust:
 	$(call cargo_so,$(RUST_OUT))
 	@echo "Built: $(RUST_OUT)"
 
-# What test-compare cannot do: file from outside, a panic in every function, errno, cancelled threads, 2 GiB
+# What test-compare cannot do: file from outside, a panic in every function, errno, cancelled threads, full disk, 3 GiB
 test-rust: rust
 	$(call cargo_so,$(RUST_PANIC),--features panic-test)
 	sh test/exports_test.sh $(RUST_OUT)
+	! sh test/exports_test.sh $(RUST_PANIC)   # must see that this one is a test build
 	hook/test/run.sh extra $(RUST_OUT)
 	hook/test/run.sh panic $(RUST_PANIC)
 

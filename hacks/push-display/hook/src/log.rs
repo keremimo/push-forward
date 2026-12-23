@@ -29,6 +29,7 @@ fn open() -> Option<OwnedFd> {
 pub fn write(args: fmt::Arguments) {
     let mut line = Line::new();
     let _ = line.write_fmt(args);
+    let _whole = shm::NoCancel::new(); // before the lock: lock goes first at the end
     let mut log = lock(&LOG);
     if log.is_none() {
         *log = open();

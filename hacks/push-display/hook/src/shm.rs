@@ -48,6 +48,32 @@ fn shown(path: &'static str) -> &'static str {
     path.trim_end_matches('\0')
 }
 
+/// no cancel of this thread while it lives. a cancel would unwind through catch_unwind in
+/// exports::guard: Rust aborts, whole Push3 gone. it waits, and comes at the next chance after.
+/// around own file work only, never around the real call. nested is fine.
+pub struct NoCancel(c_int);
+
+unsafe extern "C" {
+    fn pthread_setcancelstate(state: c_int, old: *mut c_int) -> c_int;
+}
+const PTHREAD_CANCEL_DISABLE: c_int = 1;
+
+impl NoCancel {
+    pub fn new() -> Self {
+        let mut old = 0; // = enabled
+        // SAFETY: old has room for the old state. signature as in pthread.h.
+        unsafe { pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &raw mut old) };
+        NoCancel(old)
+    }
+}
+
+impl Drop for NoCancel {
+    fn drop(&mut self) {
+        // SAFETY: state came from the same function. null = old one not wanted.
+        unsafe { pthread_setcancelstate(self.0, ptr::null_mut()) };
+    }
+}
+
 fn stat_of(fd: c_int) -> Option<libc::stat> {
     let mut st = MaybeUninit::uninit();
     // SAFETY: st has room for one stat. any fd number is allowed, bad one gives an error.
@@ -181,21 +207,40 @@ fn map<T>(fd: &OwnedFd, prot: c_int) -> *mut T {
     m.cast()
 }
 
-/// short file grows, everybody may write (push-manager is root, Push3 is not), then map. null = failed, logged.
-fn map_shared<T>(tag: &str, fd: OwnedFd) -> *mut T {
-    let raw = fd.as_raw_fd();
-    let size = size_of::<T>();
-    if stat_of(raw).is_some_and(|st| (st.st_size as usize) < size) {
+/// file has `size` bytes, all with room on disk. a hole on a full disk = SIGBUS at first touch.
+/// bytes that are there stay. false: no room.
+fn make_room(fd: c_int, size: usize) -> bool {
+    let size = size as libc::off_t;
+    if stat_of(fd).is_some_and(|st| st.st_size < size) {
         // SAFETY: no pointers.
-        if unsafe { libc::ftruncate(raw, size as libc::off_t) } < 0 {
-            logf!("{tag}: ftruncate failed\n");
-            return ptr::null_mut();
+        return unsafe { libc::posix_fallocate(fd, 0, size) } == 0;
+    }
+    // long enough, but may have holes. not posix_fallocate: where the disk cannot do it, glibc
+    // writes zeros itself, maybe over what push-manager writes now.
+    // SAFETY: no pointers.
+    if unsafe { libc::fallocate(fd, 0, 0, size) } == 0 {
+        return true;
+    }
+    // SAFETY: errno of this thread.
+    let why = unsafe { *libc::__errno_location() };
+    // not a word about room: go on, as C
+    !matches!(why, libc::ENOSPC | libc::EDQUOT | libc::EIO)
+}
+
+/// file full size, everybody may write (push-manager is root, Push3 is not), then map. null = failed.
+/// `say`: log a failure.
+fn map_shared<T>(tag: &str, fd: OwnedFd, say: bool) -> *mut T {
+    let raw = fd.as_raw_fd();
+    if !make_room(raw, size_of::<T>()) {
+        if say {
+            logf!("{tag}: ftruncate failed\n"); // text as C
         }
+        return ptr::null_mut();
     }
     // SAFETY: no pointers.
     unsafe { libc::fchmod(raw, 0o666 as mode_t) };
     let m = map::<T>(&fd, libc::PROT_READ | libc::PROT_WRITE);
-    if m.is_null() {
+    if m.is_null() && say {
         logf!("{tag}: mmap failed\n");
     }
     m
@@ -205,11 +250,12 @@ fn map_shared<T>(tag: &str, fd: OwnedFd) -> *mut T {
 
 /// picture in, mode off. screen stays Live's until the splash.
 pub fn framebuf_init() {
+    let _whole = NoCancel::new();
     let Some(fd) = open_shared(FRAMEBUF_FILE) else {
         logf!("shm: open failed: {}\n", shown(FRAMEBUF_FILE));
         return;
     };
-    let p = map_shared::<Framebuf>("shm", fd);
+    let p = map_shared::<Framebuf>("shm", fd, true);
     if p.is_null() {
         return;
     }
@@ -252,7 +298,7 @@ fn mode_word() -> Option<&'static AtomicU32> {
 
 /// None: no framebuf.
 pub fn mode() -> Option<u32> {
-    mode_word().map(|m| m.load(Relaxed))
+    mode_word().map(|m| m.load(Acquire)) // picture first, then mode
 }
 
 pub fn set_mode(mode: u32) {
@@ -289,11 +335,12 @@ pub fn copy_picture(out: &mut [u8], offset: usize) -> bool {
 
 /// best effort, one try: no mirror must never cost Push3 anything.
 pub fn mirror_init() {
+    let _whole = NoCancel::new();
     let Some(fd) = open_shared(MIRROR_FILE) else {
         logf!("mirror: open failed: {}\n", shown(MIRROR_FILE));
         return;
     };
-    let p = map_shared::<Mirror>("mirror", fd);
+    let p = map_shared::<Mirror>("mirror", fd, true);
     if p.is_null() {
         return;
     }
@@ -346,6 +393,7 @@ pub fn mirror_piece(data: &[u8], chunk: Chunk) {
 static FILTER_FAILED: AtomicBool = AtomicBool::new(false);
 
 pub fn filter_init() {
+    let _whole = NoCancel::new();
     let Some(fd) = open_shared(FILTER_FILE) else {
         // mostly: root made it 0644 before Push3 came. input path tries again.
         if !FILTER_FAILED.swap(true, Relaxed) {
@@ -356,8 +404,9 @@ pub fn filter_init() {
         }
         return;
     };
-    let p = map_shared::<MidiFilter>("midi_filt", fd);
+    let p = map_shared::<MidiFilter>("midi_filt", fd, !FILTER_FAILED.load(Relaxed));
     if p.is_null() {
+        FILTER_FAILED.store(true, Relaxed); // full disk: not a line every 2 s
         return;
     }
     // SAFETY: p = fresh mapping of a whole MidiFilter, page aligned, read-write. raw access only.
@@ -394,6 +443,7 @@ pub fn filter_on() -> Option<MidiFilter> {
 
 /// map midipass if push-manager made it. too short: not safe to map, later again.
 pub fn pass_init() {
+    let _whole = NoCancel::new();
     let Some(fd) = real_open(c_path(PASS_FILE), O_RDONLY, 0) else {
         return;
     };

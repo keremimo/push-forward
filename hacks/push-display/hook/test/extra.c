@@ -1,6 +1,10 @@
 /* extra.c -- what test/compare does not look at. Program called Push3, hook in LD_PRELOAD.
  *   Push3 errno    a good call leaves errno alone
  *   Push3 cancel   thread cancelled inside the real write and open: thread ends, Push3 lives
+ *   Push3 pending  cancel already waiting when the hook does its own file work: hook part ends whole, then the thread
+ *   Push3 full     no room for the shared files: Push3 lives, frames and events go through
+ *   Push3 submit   first call is libusb_submit_transfer
+ *   Push3 load     nothing
  *   Push3 long     3 GiB of pixels without a new header: C hook writes before mirror, ours must not
  *   Push3 bench    1000 frames each: passthrough, takeover
  * With -DLIB: fake libusb and libasound for it. */
@@ -19,12 +23,18 @@
 
 int libusb_bulk_transfer(void *, unsigned char, unsigned char *, int, int *, unsigned int);
 int snd_seq_event_input(void *seq, void **ev);
+struct libusb_transfer {
+    void *dev; uint8_t flags; unsigned char ep, type; unsigned int timeout;
+    int status, length, actual; void *cb, *user; unsigned char *buf; int iso;
+};
+int libusb_submit_transfer(struct libusb_transfer *);
 
 #ifdef LIB
 int libusb_bulk_transfer(void *h, unsigned char ep, unsigned char *d, int n, int *done, unsigned int ms) {
     (void)h; (void)ep; (void)d; (void)n; (void)done; (void)ms;
     return 0;
 }
+int libusb_submit_transfer(struct libusb_transfer *t) { (void)t; return 5; }
 int snd_seq_event_input(void *seq, void **ev) {
     static unsigned char e[28];
     (void)seq;
@@ -74,6 +84,78 @@ static void cancel(void *(*run)(void *), const char *what) {
     check(end == PTHREAD_CANCELED, what);
 }
 
+/* Each thread asks for its own end first, then calls the hook. */
+static const char *step;
+static int seq_fd, came_back;
+static void *with_pending(void *a) {
+    unsigned char d[28] = { 6 };
+    void *ev = NULL;
+    int old = -1, fd;
+    (void)a;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
+    pthread_cancel(pthread_self());
+    pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);   /* waits for the next cancellation point */
+    if (!strcmp(step, "event")) snd_seq_event_input(NULL, &ev);
+    if (!strcmp(step, "log")) libusb_bulk_transfer(NULL, 0x83, d, 4, NULL, 0);
+    if (!strcmp(step, "write")) write(seq_fd, d, 28);      /* real write ends the thread */
+    came_back = 1;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old);
+    if (old != PTHREAD_CANCEL_ENABLE) came_back = 2;
+    pthread_setcancelstate(old, NULL);
+    pthread_testcancel();
+    return NULL;
+}
+static void pending(const char *which, int back, const char *what) {
+    pthread_t t;
+    void *end = NULL;
+    step = which; came_back = 0;
+    pthread_create(&t, NULL, with_pending, NULL);
+    pthread_join(t, &end);
+    check(end == PTHREAD_CANCELED && came_back == back, what);
+    fflush(stdout);
+}
+static int in_log(const char *text) {
+    static char b[1 << 16];
+    int fd = open("/data/push-hack/logs/push-hook.log", O_RDONLY);
+    ssize_t n = read(fd, b, sizeof b - 1);
+    close(fd);
+    b[n > 0 ? n : 0] = 0;
+    return strstr(b, text) != NULL;
+}
+static void test_pending(void) {   /* run.sh made midiflt a folder: hook could not open it at start */
+    int fd;
+    rmdir(DIR "midiflt");
+    pending("event", 1, "cancel waits, midiflt made");
+    check(in_log("midi_filt: recovered"), "log line of midiflt");
+    unsigned char *filt = map(DIR "midiflt", 16);
+    filt[4] = 1;
+    pending("event", 1, "cancel waits, midipass missing");
+    fd = open(DIR "midipass", O_RDWR | O_CREAT, 0644);
+    check(ftruncate(fd, 16) == 0, "midipass");
+    close(fd);
+    usleep(2100000);   /* hook looks again after 2 s */
+    seq_fd = open("/dev/snd/seq", O_PATH);
+    pending("write", 0, "cancel waits, LED write maps midipass, real write ends the thread");
+    check(in_log("midi_pass: mapped"), "log line of midipass");
+    check(in_log("led_filter: 1 LED"), "log line of the LED write");
+    pending("log", 1, "cancel waits, log line");
+    check(in_log("MIDI    ep=0x83"), "log line whole");
+    unsigned char d[4] = { 9 };
+    libusb_bulk_transfer(NULL, 0x03, d, 4, NULL, 0);
+    check(in_log("MIDI    ep=0x03 OUT"), "other thread can log after that");
+}
+
+static void test_full(void) {
+    static unsigned char head[16] = { 0xFF, 0xCC, 0xAA, 0x88 }, wire[FRAME];
+    void *ev = NULL;
+    for (int i = 0; i < 2; i++) {
+        libusb_bulk_transfer(NULL, 1, head, 16, NULL, 0);
+        libusb_bulk_transfer(NULL, 1, wire, FRAME, NULL, 0);
+    }
+    check(snd_seq_event_input(NULL, &ev) == 1 && ev, "Push3 lives");
+    check(in_log("shm: ftruncate failed") && in_log("mirror: ftruncate failed"), "log says it");
+}
+
 /* Offset goes past 2^31. Only the first half frame may reach mirror, nothing after it is painted. */
 static void test_long(void) {
     static unsigned char head[16] = { 0xFF, 0xCC, 0xAA, 0x88 }, wire[FRAME], first[327680];
@@ -121,9 +203,25 @@ int main(int argc, char **argv) {
     const char *what = argc > 1 ? argv[1] : "";
     if (!strcmp(what, "errno")) test_errno();
     else if (!strcmp(what, "long")) test_long();
+    else if (!strcmp(what, "pending") && argc > 2) {   /* only the log line */
+        pending("log", 1, "cancel waits, log line, alone");
+        unsigned char d[4] = { 9 };
+        libusb_bulk_transfer(NULL, 0x03, d, 4, NULL, 0);
+        check(in_log("MIDI    ep=0x03 OUT"), "other thread can log");
+    }
+    else if (!strcmp(what, "pending")) test_pending();
+    else if (!strcmp(what, "full")) test_full();
+    else if (!strcmp(what, "load")) return 0;
+    else if (!strcmp(what, "submit")) {
+        unsigned char d[4] = { 1, 2, 3, 4 };
+        struct libusb_transfer t = { .ep = 0x83, .length = 4, .buf = d };
+        check(libusb_submit_transfer(&t) == 5, "answer of the real submit");
+    }
     else if (!strcmp(what, "cancel")) {
         if (pipe(pipe_fd) != 0 || (mkfifo("/tmp/fifo", 0600) != 0 && errno != EEXIST)) return 1;
         cancel(stuck_write, "write cancelled");
+        ((unsigned char *)map(DIR "midiflt", 16))[4] = 1;   /* now the hook part runs first */
+        cancel(stuck_write, "write cancelled, filter on");
         cancel(stuck_open, "open cancelled");
     } else if (!strcmp(what, "bench")) {
         volatile uint32_t *fb = map(DIR "framebuf", 16 + FRAME);

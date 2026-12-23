@@ -33,6 +33,7 @@ pub fn active() -> bool {
 // --- start ---
 
 fn is_push3() -> bool {
+    let _whole = shm::NoCancel::new();
     let mut comm = [0u8; 63];
     let Some(fd) = exports::real_open(c"/proc/self/comm", O_RDONLY, 0) else {
         return false;
@@ -68,6 +69,7 @@ pub fn start() {
 /// boot splash, after the quiet time. only if push-manager did not take the screen.
 extern "C" fn splash(_: *mut c_void) -> *mut c_void {
     exports::guard("splash", || {
+        let _whole = shm::NoCancel::new(); // sleep too: nobody has this thread's id anyway
         shm::sleep(BOOT_GRACE_SECS);
         if shm::mode() != Some(MODE_PASS) {
             return;

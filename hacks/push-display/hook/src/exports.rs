@@ -143,6 +143,8 @@ pub fn quiet_panics() {
 }
 
 /// hook part of a call. panic ends here, Push3 goes on. errno as before.
+/// a cancelled thread must not unwind through here (abort): what can be cancelled inside `part`
+/// (open, read, write, close, sleep, syslog ...) runs under shm::NoCancel.
 pub fn guard(name: &str, part: impl FnOnce()) {
     static TOLD: AtomicBool = AtomicBool::new(false);
     // SAFETY: address of this thread's errno, good as long as the thread.
@@ -151,6 +153,7 @@ pub fn guard(name: &str, part: impl FnOnce()) {
     let before = unsafe { *errno };
     let done = panic::catch_unwind(AssertUnwindSafe(|| {
         if cfg!(feature = "panic-test") && name != "start" && name != "splash" {
+            let _put_back = shm::NoCancel::new(); // must come back in a panic too
             panic!("panic-test");
         }
         part();
