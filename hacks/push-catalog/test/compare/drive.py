@@ -200,7 +200,8 @@ def running():
 def settle():
     """Wait for started hacks: ready (cases.py, READY) or ended. While Bash still
     opens file 8 it has more files open for a moment. A process that just becomes
-    another program has no arguments for a moment, so one good look is not enough."""
+    another program has no arguments for a moment, so one good look is not enough.
+    Returns the hacks that did not get there in time."""
     def ready(pid):
         open_now = set(open_files(pid))
         return 8 in open_now and open_now <= {0, 1, 2, 8, 255}
@@ -209,8 +210,18 @@ def settle():
         found = processes()
         good = good + 1 if all(dead or cmd for _, cmd, dead in found) and all(ready(pid) for pid, _ in hack_processes()) else 0
         time.sleep(0.03)
-    if good < 3:
-        print("not settled after 10 s:", hack_processes(), file=sys.stderr)
+    return [] if good == 3 else sorted(cmd for pid, cmd in hack_processes() if not ready(pid)) or ["a process without arguments"]
+
+
+def steady(look, seconds=5):
+    """Wait until `look` gives the same for half a second."""
+    end = time.time() + seconds
+    last, since = look(), time.time()
+    while time.time() - since < 0.5 and time.time() < end:
+        time.sleep(0.05)
+        now = look()
+        if now != last:
+            last, since = now, time.time()
 
 
 def take(f):
@@ -233,7 +244,7 @@ def until(what, seconds=20, name=""):
 
 class Case:
     def __init__(self):
-        self.steps, self.unexpected, self.daemon, self.ends, self.seen = [], [], None, [], {}
+        self.steps, self.unexpected, self.daemon, self.ends, self.seen, self.unsettled = [], [], None, [], {}, []
         self.env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root",
                     "SSL_CERT_FILE": WORK + "/ca.pem"}
         self.config = {"port": PORT, "settings": {"registry": serve.HTTP + "/catalog.json"}}
@@ -258,13 +269,22 @@ class Case:
         except OSError:
             return None
 
+    def settle(self):
+        self.unsettled += settle()
+
+    def not_settled(self):
+        """For a record: what settle() gave up on. Such a record is not reliable."""
+        names, self.unsettled = self.unsettled, []
+        self.expect(not names, "a hack was not ready in time")
+        return {"not settled": names} if names else {}
+
     def changed(self):
         """Files that are not as at the last look: a later step can hide what one did."""
         before, self.seen = self.seen, files()
         return {p: self.seen.get(p, "gone") for p in sorted({*before, *self.seen}) if self.seen.get(p) != before.get(p)}
 
     def add(self, name, record, says=(), lacks=(), look=False, **want):
-        record["enabled-hacks"], record["on"] = self.list(), self.on()
+        record = {**record, "enabled-hacks": self.list(), "on": self.on(), **self.not_settled()}
         self.steps.append(dict(record, step=name))
         body = record.get("body")
         got = dict(record, ok=body.get("ok") if isinstance(body, dict) else None)
@@ -306,12 +326,13 @@ class Case:
         return out
 
     def fastest(self, path):
-        """Of three: a busy computer must not count as waiting."""
+        """Three answers, all compared. The time is the shortest: a busy computer must not count as waiting."""
+        answers, times = [], []
         for _ in range(3):
-            r = self.ask(path, timed=True)
-            if r["waited"] == "under 1 s":
-                break
-        return r
+            begin = time.time()
+            answers.append(self.ask(path))
+            times.append(time.time() - begin)
+        return {"answers": answers, "waited": how_long(min(times))}
 
     def get(self, path, method="GET", headers=None, host="127.0.0.1", **want):
         name = " ".join([method, path, *("%s=%s" % h for h in (headers or {}).items()), *([host] if host != "127.0.0.1" else [])])
@@ -325,7 +346,7 @@ class Case:
     def act(self, verb, id, limit=120, timed=False, **want):
         name, f = self.post(verb, id)
         r = f(limit=limit, timed=timed)
-        settle()
+        self.settle()
         self.add(name, r, look=True, **want)
 
     def asked(self):
@@ -349,7 +370,7 @@ class Case:
 
     def flag(self, *args, raw=False, **want):
         r = self.run(*args, raw=raw)
-        settle()
+        self.settle()
         self.add(" ".join(args), r, look=True, **want)
 
     def start(self, *args, config=True, port=None, **want):
@@ -382,7 +403,7 @@ class Case:
         if r["exit"] is not None:
             self.daemon = None
         want.setdefault("exit", None)
-        self.add(" ".join(["start", *(a for a in args if a != path)]), r, **want)
+        self.add(" ".join(["start", *(a for a in args if a != path)]), r, look=True, **want)
 
     def stop(self):
         """SIGTERM for the daemon. How it ended is compared, but not its exit code: nobody looks at it."""
@@ -403,11 +424,13 @@ class Case:
             self.daemon = None
 
     def power_cut(self):
-        """Everything ends at once. /var/run is empty after a start."""
+        """Everything ends at once. /var/run is empty after a start. What is on the disk then is compared."""
+        steady(files)  # the server has sent it, but it may not be written yet
         kill_all()
         self.daemon.wait()
         self.daemon = None
         clean_run()
+        self.add("power cut", {}, look=True)
 
     @contextlib.contextmanager
     def lock(self):
@@ -433,8 +456,8 @@ class Case:
                 return False
 
     def end(self):
-        settle()
-        out = {"processes": others(self.daemon and self.daemon.pid), "running": running(), "files": files(), "lock": self.lock_free()}
+        self.settle()
+        out = {**self.not_settled(), "processes": others(self.daemon and self.daemon.pid), "running": running(), "files": files(), "lock": self.lock_free()}
         self.stop()
         out["ends of the program"] = self.ends
         # hacks still run: do they keep something of the program?
@@ -562,6 +585,8 @@ def compare(check, *parts):
             name = "%d %s" % (i + 1, sa.get("step") or sb.get("step"))
             found += [(a["case"], name, *d) for d in differences(sa, sb)]
         found += [(a["case"], "end", *d) for d in differences(a["end"], b["end"])]
+        # What the case expects, and only NEW does not do
+        found += [(a["case"], "end", ("unexpected",), ABSENT, u) for u in dict.fromkeys(b["unexpected"]) if u not in a["unexpected"]]
     text = [" | ".join([case, step, json.dumps(".".join(map(str, at)))[1:-1], "old " + json.dumps(o, sort_keys=True),
                         "new " + json.dumps(n, sort_keys=True)]) for case, step, at, o, n in found]
     extra = [x for x in text if x not in wanted]

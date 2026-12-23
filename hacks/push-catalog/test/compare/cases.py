@@ -13,7 +13,7 @@ import threading
 import time
 
 import serve
-from drive import BUSY, COARSE, WORK, hack_processes, processes, settle, until
+from drive import BUSY, COARSE, WORK, hack_processes, processes, until
 
 ALL = []
 PRESETS = "/data/Music/Ableton/User Library/Presets"
@@ -370,7 +370,9 @@ def _(t):
                    *((p, lambda p=p: t.ask(p, timed=COARSE), {"status": 200, "waited": "under 4 s"}) for p in ("/api/catalog", "/api/installed", "/")))
         # alone and more exact. Progress after the catalog: it is a download too
         for p in "/api/catalog", "/api/installed", "/", "/api/progress":
-            t.add("GET %s, the fastest of three" % p, t.fastest(p), status=200, waited="under 1 s")
+            r = t.fastest(p)
+            t.add("GET %s, three times" % p, r, waited="under 1 s")
+            t.expect(all(a["status"] == 200 for a in r["answers"]), "%s: not three times 200" % p)
 
 
 @case("flags", "the lock gets free in time, and a read-only lock file")
@@ -1187,7 +1189,7 @@ def _(t):
     time.sleep(0.5)  # the program sees that it is gone
     serve.go.set()
     until(lambda: t.lock_free() == "free")
-    settle()
+    t.settle()
     t.get("/api/installed", status=200, says='"id": "a"')
     t.expect(t.list() == "a\n", "did not run to its end")
 
