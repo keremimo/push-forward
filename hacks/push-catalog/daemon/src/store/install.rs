@@ -426,7 +426,9 @@ impl Before {
     fn of(p: &Places, id: &str) -> Before {
         let there = |at: &Path| fs::symlink_metadata(at).is_ok();
         let folder = fs::symlink_metadata(p.hack(id)).is_ok_and(|m| m.is_dir());
-        let list = list(p, &mut |_| ()).ok().flatten(); // none: repair turns all on
+        // no list: repair turns all on. There but not readable: nobody can tell, so off stays off
+        let none = !there(&p.list());
+        let list = list(p, &mut |_| ()).ok().flatten();
         let listed = list.as_ref().is_some_and(|l| l.iter().any(|i| i == id));
         let linked = service::has_link(p, id);
         let never = || {
@@ -435,7 +437,7 @@ impl Before {
         };
         Before {
             folder,
-            on: !folder || linked || listed || list.is_none() || never(),
+            on: !folder || linked || listed || none || never(),
             linked,
             listed,
             script: there(&p.script(id)),

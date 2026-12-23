@@ -107,7 +107,7 @@ unpacks, and before and while it copies a Remote Script. Then:
 2. The new files replace the old ones, but not `hack.json`. Then the Remote Script (the old one
    keeps a hidden name until the end), the init script and `enabled-hacks`.
 3. `hack.json` is replaced. All is on the disk now.
-4. The start links come back if the hack was on. A hack that was off stays off after an update. The id leaves `half-installed`. The hack restarts.
+4. The start links come back if the hack was on. A hack that was off stays off after an update, also if `enabled-hacks` cannot be read. The id leaves `half-installed`. The hack restarts.
 
 A first install does step 2 in another order: the folder of the hack comes last, in one step. A hack
 that is in `half-installed` and has no start link was cut in the middle. `-repair`, `-resume` and

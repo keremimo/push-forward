@@ -180,7 +180,8 @@ fn remember(dir: &Path, work: impl FnOnce(Say) -> Result<(), ()>) {
         Err(e) => return log::line(&format!("remember: {e}")),
     };
     let mut said = Vec::new();
-    if careful(work, &mut |line| said.push(line.to_string())).is_err() {
+    let done = careful(work, &mut |line| said.push(line.to_string()));
+    if done.is_err() || !said.is_empty() {
         log::line(&format!("remember: {}", said.join(" | ")));
     }
 }
@@ -282,6 +283,17 @@ mod tests {
             .filter(|l| l.contains(t.0.to_str().unwrap()))
             .collect();
         assert_eq!(mine, [&format!("remember: error: {}", t.0.display())]);
+    }
+
+    #[test]
+    fn remember_at_the_start_logs_what_went_well_too() {
+        let t = Folder::new();
+        remember(&t.0, |say| {
+            say(&format!("error: {}", t.0.display()));
+            Ok(())
+        });
+        let seen = log::SEEN.lock().unwrap();
+        assert!(seen.contains(&format!("remember: error: {}", t.0.display())));
     }
 
     #[test]

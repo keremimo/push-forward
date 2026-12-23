@@ -622,6 +622,27 @@ fn a_cut_update_of_a_hack_that_is_on_but_not_listed() {
     });
 }
 
+/// Only a missing list means that all are on.
+#[test]
+fn an_update_with_a_list_that_cannot_be_read() {
+    let mut s = Shop::new();
+    s.simple("a", "1", json!({}));
+    s.t.good(s.install("a"));
+    s.t.good(s.t.act(disable, "a"));
+    s.simple("a", "2", json!({}));
+    s.t.enabled(&"x".repeat((1 << 20) + 1));
+    s.install("a");
+    assert!(!s.t.linked("a"));
+    assert_ne!(service::alive(&s.t.p, "a"), Some(true));
+    let hack = fs::read_to_string(s.t.p.hack("a").join("hack.json")).unwrap();
+    assert!(hack.contains("\"2\""), "{hack}");
+
+    fs::remove_file(s.t.p.list()).unwrap();
+    fs::create_dir(s.t.p.list()).unwrap(); // no file at all
+    s.install("a");
+    assert!(!s.t.linked("a"));
+}
+
 /// Its old program goes on until then.
 #[test]
 fn suspend_stops_a_half_one_too() {
