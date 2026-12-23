@@ -7,8 +7,10 @@ publish = false
 
 [dependencies]
 axum.workspace = true
+flate2.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+rustix.workspace = true
 serde_json.workspace = true
 socket2.workspace = true
 tokio.workspace = true

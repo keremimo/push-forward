@@ -4,6 +4,8 @@
 use crate::lock::{self, LockError};
 use crate::log;
 use crate::origin::cross_site;
+use crate::places::Places;
+use crate::store::{self, valid_id};
 use axum::Router;
 use axum::extract::{Query, Request};
 use axum::http::header::{CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
@@ -21,7 +23,6 @@ use socket2::{Domain, SockRef, Socket, TcpKeepalive, Type};
 use std::future::poll_fn;
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, ToSocketAddrs};
-use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,7 +63,7 @@ pub type Act = fn(&Store, &str, Say) -> Result<(), ()>;
 
 /// What the routes do, one function for each.
 pub struct Store {
-    pub dir: PathBuf, // /data/push-hack
+    pub places: Places,
     pub lock_wait: Duration,
     pub catalog: Read,
     pub installed: Read,
@@ -74,24 +75,27 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn new(dir: PathBuf) -> Store {
+    pub fn new(places: Places) -> Store {
         let read: Read = |_| Err("error: not yet".into());
-        let act: Act = |_, _, say| not_yet(say);
         Store {
-            dir,
+            places,
             lock_wait: LOCK_WAIT,
             catalog: read,
-            installed: read,
+            installed: |s| {
+                let all = store::installed(&s.places).into_iter();
+                let all = all.map(|(id, on)| serde_json::json!({"id": id, "enabled": on}));
+                Ok(all.collect())
+            },
             progress: read,
-            install: act,
-            remove: act,
-            disable: act,
-            enable: act,
+            install: |_, _, say| not_yet(say),
+            remove: |s, id, say| store::remove(&s.places, id, say),
+            disable: |s, id, say| store::disable(&s.places, id, say),
+            enable: |s, id, say| store::enable(&s.places, id, say),
         }
     }
 }
 
-pub fn not_yet(say: Say) -> Result<(), ()> {
+fn not_yet(say: Say) -> Result<(), ()> {
     say("error: not yet");
     Err(())
 }
@@ -366,7 +370,7 @@ async fn action(
                 why.trim_end().replace('\n', " | ")
             ))
         };
-        let _lock = match lock::take(&store.dir, store.lock_wait) {
+        let _lock = match lock::take(&store.places.push_hack, store.lock_wait) {
             Ok(lock) => lock,
             Err(LockError::Busy) => return Ok(None),
             Err(LockError::Other(why)) => {
@@ -420,20 +424,16 @@ fn text(status: StatusCode, text: &str) -> Response {
         .into_response()
 }
 
-/// ^[a-z0-9][a-z0-9-]{0,63}$
-fn valid_id(id: &str) -> bool {
-    let good = |b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-');
-    (1..=64).contains(&id.len()) && !id.starts_with('-') && id.bytes().all(good)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::lock::tests::Folder;
+    use crate::places::tests::below;
     use serde_json::json;
     use std::fs;
     use std::io::{Read as _, Write as _};
     use std::net::{SocketAddr, TcpStream};
+    use std::path::Path;
     use std::process::{Command, Stdio};
     use std::thread::{JoinHandle, ScopedJoinHandle, sleep};
 
@@ -449,7 +449,7 @@ mod tests {
         let mut f = fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(s.dir.join("ran"))
+            .open(s.places.push_hack.join("ran"))
             .unwrap();
         writeln!(f, "{what}").unwrap();
     }
@@ -471,7 +471,7 @@ mod tests {
             "slow" => {
                 sleep(Duration::from_millis(500));
                 mark(s, "slow has ended");
-                say(&format!("error: {}", s.dir.display()));
+                say(&format!("error: {}", s.places.push_hack.display()));
                 return Err(());
             }
             _ => {}
@@ -484,9 +484,16 @@ mod tests {
         start_store(marking(t))
     }
 
+    /// This is /data/push-hack.
+    fn at(dir: &Path) -> Places {
+        let mut places = below(dir);
+        places.push_hack = dir.into();
+        places
+    }
+
     fn marking(t: &Folder) -> Store {
         Store {
-            dir: t.0.clone(),
+            places: at(&t.0),
             lock_wait: Duration::from_millis(200),
             catalog: |s| {
                 mark(s, "catalog");
@@ -504,7 +511,7 @@ mod tests {
     /// For routes that must wait: until the test makes the file.
     fn wait_for_go(s: &Store) -> Result<Value, String> {
         mark(s, "waits");
-        until(|| s.dir.join("go").exists());
+        until(|| s.places.push_hack.join("go").exists());
         Ok(json!([]))
     }
 
@@ -550,10 +557,10 @@ mod tests {
 
     /// Closed without an answer. A reset is closed too.
     fn closed(mut c: &TcpStream) -> bool {
-        match c.read(&mut [0; 1]) {
-            Ok(n) => n == 0,
-            Err(e) => e.kind() == ErrorKind::ConnectionReset,
-        }
+        // read_exact tries again after a signal, read does not
+        let e = c.read_exact(&mut [0; 1]).map_err(|e| e.kind());
+        use ErrorKind::{ConnectionReset, UnexpectedEof};
+        matches!(e, Err(UnexpectedEof | ConnectionReset))
     }
 
     fn start_store(store: Store) -> SocketAddr {
@@ -743,7 +750,7 @@ mod tests {
         let t = Folder::new();
         let file = t.0.join("file");
         fs::write(&file, "").unwrap();
-        let a = post(start_store(Store::new(file.clone())), "/api/enable?id=x");
+        let a = post(start_store(Store::new(at(&file))), "/api/enable?id=x");
         let file = file.to_str().unwrap();
         let answer: Value = serde_json::from_str(&a.body).unwrap();
         assert_eq!((a.status, &answer["ok"]), (200, &json!(false)));
@@ -878,12 +885,8 @@ mod tests {
     #[test]
     fn what_comes_later_says_so() {
         let t = Folder::new();
-        let to = start_store(Store::new(t.0.clone()));
-        for (path, status) in [
-            ("/api/catalog", 502),
-            ("/api/installed", 500),
-            ("/api/progress", 500),
-        ] {
+        let to = start_store(Store::new(at(&t.0)));
+        for (path, status) in [("/api/catalog", 502), ("/api/progress", 500)] {
             let a = ask(to, "GET", path, &[]);
             assert_eq!(
                 (a.status, a.body.as_str()),
@@ -891,14 +894,37 @@ mod tests {
                 "{path}"
             );
         }
-        for verb in VERBS {
-            let a = post(to, &format!("/api/{verb}?id=x"));
-            assert_eq!(
-                (a.status, a.body.as_str()),
-                (200, r#"{"ok":false,"output":"error: not yet\n"}"#),
-                "{verb}"
-            );
+        let a = post(to, "/api/install?id=x");
+        assert_eq!(a.body, r#"{"ok":false,"output":"error: not yet\n"}"#);
+    }
+
+    #[test]
+    fn routes_of_the_store() {
+        let t = Folder::new();
+        let to = start_store(Store::new(at(&t.0)));
+        let installed = || ask(to, "GET", "/api/installed", &[]);
+        assert_eq!((installed().status, installed().body.as_str()), (200, "[]"));
+        fs::create_dir_all(t.0.join("hacks/a")).unwrap();
+        fs::write(t.0.join("hacks/a/hack.json"), "broken").unwrap();
+        assert_eq!(installed().body, r#"[{"id":"a","enabled":true}]"#);
+        for (verb, ok, output) in [
+            (
+                "disable",
+                false,
+                "error: hack 'a' has no service to disable\n",
+            ),
+            (
+                "enable",
+                false,
+                "error: hack 'a' has no service to enable — was it installed?\n",
+            ),
+            ("remove", true, ">> removed a\n"),
+        ] {
+            let a = post(to, &format!("/api/{verb}?id=a"));
+            let answer: Value = serde_json::from_str(&a.body).unwrap();
+            assert_eq!(answer, json!({"ok": ok, "output": output}), "{verb}");
         }
+        assert_eq!(installed().body, "[]");
     }
 
     // phone closes the page
@@ -936,7 +962,7 @@ mod tests {
         lock::take(&t.0, Duration::from_secs(5)).expect("lock is free again");
         assert_eq!(post(to, "/api/enable?id=x").status, 200);
 
-        let mut store = Store::new(t.0.clone());
+        let mut store = Store::new(at(&t.0));
         store.catalog = |_| panic!("asked for");
         assert_eq!(
             ask(start_store(store), "GET", "/api/catalog", &[]).status,

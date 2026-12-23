@@ -1,0 +1,23 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          @SVC@
+# Required-Start:    $local_fs $network
+# Required-Stop:     $local_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: push-hack: @ID@ (via push-catalog)
+### END INIT INFO
+BIN="@DIR@/@BIN@"; CFG="@DIR@/hack.json"; LOG="@LOG@"; PIDF="${PIDF:-/var/run/@SVC@.pid}"
+start() { echo "starting @SVC@"; mkdir -p "$(dirname "$LOG")"
+  nice -n 19 "$BIN" -config "$CFG" >>"$LOG" 2>&1 &
+  echo $! >"$PIDF"; }
+stop()  { echo "stopping @SVC@"; [ -f "$PIDF" ] || return 0
+  p="$(cat "$PIDF")"; kill "$p" 2>/dev/null; i=0
+  while kill -0 "$p" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+  kill -0 "$p" 2>/dev/null && kill -9 "$p" 2>/dev/null
+  while kill -0 "$p" 2>/dev/null && [ $i -lt 70 ]; do sleep 0.1; i=$((i+1)); done
+  if kill -0 "$p" 2>/dev/null; then echo "@SVC@ still running (pid $p)"; return 1; fi
+  rm -f "$PIDF"; }
+case "$1" in start) start;; stop) stop;; restart) stop && start;;
+  status) [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null && echo active || echo inactive;;
+  *) echo "usage: $0 {start|stop|restart|status}"; exit 1;; esac

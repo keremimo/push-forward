@@ -4,17 +4,23 @@
 
 mod config;
 mod flags;
+mod hack_json;
+mod live_devices;
 mod lock;
 mod log;
 mod origin;
+mod places;
+mod service;
+mod store;
 mod web;
 
 use flags::{Run, Verb};
 use lock::LockError;
+use places::Places;
 use std::ffi::OsString;
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 use web::{Say, Store};
 
@@ -49,11 +55,17 @@ fn run(args: &[OsString]) -> i32 {
             return 0;
         }
         Ok(Run::Once(verb)) => {
+            let work = match verb {
+                Verb::Repair => store::repair,
+                Verb::Suspend => store::suspend,
+                Verb::Resume => store::resume,
+            };
+            let places = Places::from_env();
             return once(
                 verb,
-                &push_hack_dir(),
+                &places.push_hack,
                 web::LOCK_WAIT,
-                web::not_yet,
+                |say| work(&places, say),
                 out,
                 err,
             );
@@ -77,26 +89,25 @@ fn run(args: &[OsString]) -> i32 {
             return 1;
         }
     };
-    let dir = push_hack_dir();
-    remember(&dir, web::not_yet);
+    let mut places = Places::from_env();
+    if !config.registry.is_empty() {
+        let registry = config.registry.clone();
+        places.env.push(("PUSH_CATALOG_REGISTRY", registry));
+    }
+    remember(&places.push_hack, |say| store::remember(&places, say));
     let addr = addr.unwrap_or_else(|| format!(":{}", config.port));
     let end = web::listen(&addr).and_then(|listener| {
         log::line(&format!(
             "push-catalog listening on {addr} (registry: {})",
             config.registry
         ));
-        web::serve(listener, Store::new(dir))
+        web::serve(listener, Store::new(places))
     });
     if let Err(e) = end {
         log::line(&format!("listen {addr}: {e}"));
         return 1;
     }
     0 // TERM
-}
-
-fn push_hack_dir() -> PathBuf {
-    let set = std::env::var_os("PUSH_HACK_DIR").filter(|d| !d.is_empty());
-    set.map_or("/data/push-hack".into(), PathBuf::from)
 }
 
 fn usage() -> String {
