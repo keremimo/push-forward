@@ -515,12 +515,14 @@ cmd_remember() {
   [ ! -f "$ENABLED_FILE" ] && [ -d "$PUSH_HACK_DIR/hacks" ] || return 0
   local id bin on="" bins="" scripts=""
   for id in $(catalog_hacks); do
-    bin="$(hack_binary "$PUSH_HACK_DIR/hacks/$id")" || return 0 # unknown: no list
-    [ -n "$bin" ] || continue
-    bins=1
-    if [ -f "$INITD_DIR/push-hack-$id" ]; then
-      scripts=1
+    if [ -f "$INITD_DIR/push-hack-$id" ]; then # its link says all
+      bins=1 scripts=1
       has_link "$id" || continue
+    else
+      [ -f "$PUSH_HACK_DIR/hacks/$id/hack.json" ] || continue # not a hack
+      bin="$(hack_binary "$PUSH_HACK_DIR/hacks/$id")" || return 0 # unknown: no list
+      [ -n "$bin" ] || continue
+      bins=1
     fi
     on="$on$id"$'\n'
   done
@@ -552,6 +554,7 @@ cmd_repair() {
   fi
   for id in $(catalog_hacks); do
     dir="$PUSH_HACK_DIR/hacks/$id"
+    [ -f "$dir/hack.json" ] || continue # not a hack
     bin="$(hack_binary "$dir")" || { info "$id: skipped, cannot read hack.json"; continue; }
     [ -n "$bin" ] || continue
     make_service "$id" "$dir" "$bin" || { info "$id: could not make its service"; failed=1; continue; }
@@ -882,6 +885,22 @@ EOF
   fresh; hack a run; hack b run; script b; link b; echo broken > "$t/data/hacks/a/hack.json"
   pc remember >/dev/null || die "self-test: remember with a bad hack.json failed"
   [ ! -e "$t/data/enabled-hacks" ] || die "self-test: remember made a list, hack.json unreadable"
+
+  # a folder with neither hack.json nor script is no hack: list still made
+  fresh; hack a run; hack b run; script a; link a; script b; mkdir -p "$t/data/hacks/junk"
+  pc remember >/dev/null || die "self-test: remember with a junk folder failed"
+  list_is "a" "remember with a junk folder"
+  # a turned-off hack with a broken hack.json: its link says enough
+  fresh; hack a run; hack b run; script a; link a; script b; echo broken > "$t/data/hacks/b/hack.json"
+  pc remember >/dev/null || die "self-test: remember with a broken turned-off hack failed"
+  list_is "a" "remember with a broken turned-off hack"
+  out="$(pc repair)" || die "self-test: repair failed: $out"
+  linked b && die "self-test: repair turned on the broken off hack"
+  echo "$out" | grep -q "b: skipped, cannot read hack.json" || die "self-test: broken hack.json not named: $out"
+  # repair says nothing about a folder that is no hack
+  mkdir -p "$t/data/hacks/junk"
+  out="$(pc repair)" || die "self-test: repair with a junk folder failed: $out"
+  echo "$out" | grep -q junk && die "self-test: repair took a folder without hack.json for a hack: $out"
 
   # repair with a list: a and b get scripts, only a is on, c is left alone
   fresh; hack a run; hack b run; hack c
