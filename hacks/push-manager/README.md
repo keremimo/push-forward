@@ -17,11 +17,11 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `GET` | `/api/roots` | List configured allowed root directories |
 | `GET` | `/api/list?path=<dir>` | Directory listing (JSON array of `Entry`) |
 | `GET` | `/api/download?path=<path>` | Download file; if path is a directory, streams a `.zip` |
-| `POST` | `/api/upload?path=<dir>` | Upload file(s) into directory. Multipart form. Optional `relativePath` field preserves folder structure for directory uploads. |
-| `DELETE` | `/api/delete?path=<path>` | Delete file or empty directory |
-| `DELETE` | `/api/delete?path=<path>&recursive=true` | Delete file or directory tree (`os.RemoveAll`) |
+| `POST` | `/api/upload?path=<dir>` | Upload file(s) into directory. Multipart form. Optional `relativePath` field preserves folder structure for directory uploads. An upload may take as long as it needs. It ends after 60 seconds without data. |
+| `DELETE` | `/api/delete?path=<path>` | Delete file or empty directory. A link: only the link |
+| `DELETE` | `/api/delete?path=<path>&recursive=true` | Delete file or directory tree. Links in it are removed, not followed |
 | `POST` | `/api/rename` | Rename/move. JSON body: `{"old": "/abs/path", "new": "/abs/path"}` |
-| `POST` | `/api/copy` | Copy file or directory tree. JSON body: `{"src": "/abs/path", "dst": "/abs/path"}`. Both paths must be within allowed roots. Destination must not already exist. Chowns result to match destination directory owner. |
+| `POST` | `/api/copy` | Copy file or directory tree. JSON body: `{"src": "/abs/path", "dst": "/abs/path"}`. Both paths must be within allowed roots. Destination must not already exist. Chowns result to match destination directory owner. A link to a file in the allowed roots is copied as that file. Any other link stops the copy before anything is written. |
 | `POST` | `/api/unmount?path=<path>` | Unmount a removable drive. Path must be directly under `/run/media/`. Calls `syscall.Unmount` then removes the udev lock file (`/tmp/.automount-<name>`) so the drive can be re-mounted on next plug. |
 | `GET` | `/api/update/status` | Push Hack update state: `installed`, `latest`, `available`, `visible` (show the bar), `dismissed`, `refused` (why a newer release is not offered, or empty), `needs_installer` (refused, because only `install.sh` can bring it; the bar shows then too), `last_check`, `next_check`, `last_error`, `auto_check`, `include_prerelease`, `apply` (an update in progress or its failure), `result` (how the last update ended). Makes no request. |
 | `POST` | `/api/update/check` | Check GitHub now. Returns the new status. `429` if the last try was under a minute ago. A failed request is `200` with `last_error` set. |
@@ -304,7 +304,12 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
 
 ## Security model
 
-- **Path traversal prevention:** every path validated against `allowed_roots` via `filepath.Rel()`. Any path resolving outside the roots is rejected.
+- **Path traversal prevention:** every path is checked twice (`src/files.go`). First the text of the path must be under `allowed_roots`. Then all links in it are followed, and the result must be under the real folder of a root again. If not, the answer is 403 and `This link leads out of the folders that Push Manager may use.`
+  - Links from one allowed root to another work.
+  - After the check, all work goes through `os.Root`. A link that somebody puts in after the check cannot lead out of the root. It can still lead to another folder in the same root.
+  - Delete and rename act on a link itself, never on its target.
+  - A folder ZIP leaves out links to folders, broken links and links that lead out. The log names them.
+  - Only plain files can be read. A pipe or a device gets 403.
 - **Advanced mode:** the checkbox on the home page adds `advanced=1` to `/api/roots`, `/api/list` and `/api/download`. Then `/data` is a root, hidden files show, and any path under `/data` can be listed or downloaded. It is read-only: upload, delete, rename and copy stay on `allowed_roots`, and a folder ZIP is refused outside them. The choice is kept in the browser (`localStorage`).
 - **Other web sites:** only Push Manager's own page can change something from a browser. `src/origin.go` checks every request before its route runs (`http.CrossOriginProtection`: the headers `Sec-Fetch-Site` and `Origin`).
   - A `POST`, `PUT` or `DELETE` from a page on another host or another port gets 403 and `{"ok": false, "error": "This request comes from another web site."}`. This includes the page of a hack on the same Push.
@@ -313,9 +318,9 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
   - The check does not cover reading. A page from another web site can still read `GET` routes, `/api/list` and `/api/download` included.
 - **No auth:** trusted-network model — Push hotspot or local LAN only. Do not expose to internet.
 - **Read-only mode:** set `"read_only": true` in `hack.json` to disable all write operations.
-- **Root protection:** cannot delete or rename an allowed root directory itself.
-- **Atomic uploads:** temp file + `os.Rename()` prevents partial writes.
-- **File ownership:** push-manager runs as root. All created/uploaded/copied files and directories are `chown`-ed to match the destination parent directory's owner (`ownerOf()` reads uid/gid via `syscall.Stat_t`). This ensures files copied to `/data/Music/` are owned by `ableton:users` and are visible in Push's Live UI.
+- **Root protection:** cannot delete or rename an allowed root directory itself, or a folder that contains one. Each name directly under `/run/media` counts as a root: a USB drive cannot be deleted or renamed, but the files and folders on it can. The Files tab on the Push has the same rule.
+- **Atomic uploads:** a file is written under a random name (`.push-upload-...`) in the target folder and then renamed. The same for copies. This prevents partial files. If the power fails during a write, this file can stay in the folder.
+- **File ownership:** push-manager runs as root. All created/uploaded/copied files and directories are `chown`-ed to match the destination parent directory's owner (new folders too: they get the owner of the deepest folder that was there before). This ensures files copied to `/data/Music/` are owned by `ableton:users` and are visible in Push's Live UI.
 - **Unmount scope:** `/api/unmount` only accepts paths directly under `/run/media/` — one level deep, no traversal.
 
 ---

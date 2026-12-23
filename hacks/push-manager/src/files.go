@@ -1,20 +1,28 @@
 package main
 
 import (
+	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"mime/multipart"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // FileOps handles filesystem operations within allowed roots.
-// All paths are validated against allowedRoots before any operation.
+// Path is checked twice: as text (SafePath), then with its links followed
+// (look). After that only os.Root is used: a link put in between cannot lead
+// out of the root.
 type FileOps struct {
 	allowedRoots []string
 	showHidden   bool
@@ -38,7 +46,7 @@ type Entry struct {
 	Extension    string    `json:"extension,omitempty"`
 }
 
-// SafePath resolves and validates a path against allowed roots.
+// SafePath checks the text of a path against allowed roots. Links: look.
 // Returns cleaned absolute path if allowed, error otherwise.
 func (f *FileOps) SafePath(raw string) (string, error) {
 	// Clean and make absolute
@@ -59,8 +67,11 @@ func (f *FileOps) SafePath(raw string) (string, error) {
 	return "", fmt.Errorf("path not allowed: %s (must be under an allowed root)", raw)
 }
 
-// advancedRoot is the tree that Advanced mode can read.
-const advancedRoot = "/data"
+// var: tests
+var (
+	advancedRoot = "/data"      // the tree that Advanced mode can read
+	mediaRoot    = "/run/media" // each name in it is a drive, and counts as a root
+)
 
 // ReadPath is SafePath for read-only calls (list, download). With advanced
 // set, any path under advancedRoot passes. Writes never use it: they stay
@@ -73,6 +84,269 @@ func (f *FileOps) ReadPath(raw string, advanced bool) (string, error) {
 		}
 	}
 	return f.SafePath(raw)
+}
+
+var (
+	errLinkOut  = errors.New("This link leads out of the folders that Push Manager may use.")
+	errNotPlain = errors.New("This is not a plain file.")
+)
+
+// place: one path, found. Root is the real folder of an allowed root, rel the
+// path below it, without links.
+type place struct {
+	*os.Root
+	rel string
+}
+
+// look finds a path and follows its links. last=false: not the last name, for
+// all that acts on the name itself (delete, rename, new file). What is not
+// there yet stays as it is. Caller closes.
+func (f *FileOps) look(raw string, last, advanced bool) (*place, error) {
+	safe, err := f.ReadPath(raw, advanced)
+	if err != nil {
+		return nil, err
+	}
+	return f.lookReal(safe, last || slices.Contains(f.allowedRoots, safe), advanced)
+}
+
+// lookReal is look without the check of the text.
+func (f *FileOps) lookReal(path string, last, advanced bool) (*place, error) {
+	real, err := realPath(path, last)
+	if err != nil {
+		return nil, err
+	}
+	roots := f.allowedRoots
+	if advanced {
+		roots = append(slices.Clone(roots), advancedRoot)
+	}
+	for _, root := range roots {
+		dir, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			continue // not there
+		}
+		if rel, ok := beneath(dir, real); ok {
+			r, err := os.OpenRoot(dir)
+			if err != nil {
+				return nil, err
+			}
+			return &place{r, rel}, nil
+		}
+	}
+	return nil, errLinkOut
+}
+
+func realPath(path string, last bool) (string, error) {
+	if !last {
+		dir, err := realPath(filepath.Dir(path), true)
+		return filepath.Join(dir, filepath.Base(path)), err
+	}
+	for dir, rest := path, ""; ; dir, rest = filepath.Dir(dir), filepath.Join(filepath.Base(dir), rest) {
+		_, err := os.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) && dir != filepath.Dir(dir) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		real, err := filepath.EvalSymlinks(dir)
+		return filepath.Join(real, rest), err
+	}
+}
+
+// beneath: path is dir, or in it.
+func beneath(dir, path string) (rel string, ok bool) {
+	rel, err := filepath.Rel(dir, path)
+	return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+}
+
+// protected: a root, a folder with a root in it, or a drive. Never deleted or
+// renamed: that would empty a whole drive.
+func (f *FileOps) protected(p *place) bool {
+	path := filepath.Join(p.Name(), p.rel)
+	if media, err := filepath.EvalSymlinks(mediaRoot); err == nil && filepath.Dir(path) == media {
+		return true
+	}
+	return slices.ContainsFunc(f.allowedRoots, func(root string) bool {
+		real, err := filepath.EvalSymlinks(root)
+		_, in := beneath(path, real)
+		return err == nil && in
+	})
+}
+
+// openPlain opens a file to read. A pipe would hold us forever.
+func (p *place) openPlain(rel string) (*os.File, error) {
+	file, err := p.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = errNotPlain
+	}
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+// openIn opens a file that walk found. A link to a file in the allowed roots
+// counts as that file.
+func (f *FileOps) openIn(p *place, rel string, info fs.FileInfo) (*os.File, error) {
+	if info.Mode()&fs.ModeSymlink == 0 {
+		return p.openPlain(rel)
+	}
+	to, err := f.lookReal(filepath.Join(p.Name(), rel), true, false)
+	if err != nil {
+		return nil, err
+	}
+	defer to.Close()
+	return to.openPlain(to.rel)
+}
+
+// readDir gives the entries by name.
+func (p *place) readDir(rel string) ([]fs.DirEntry, error) {
+	dir, err := p.OpenFile(rel, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
+	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	return entries, err
+}
+
+// walk is filepath.Walk on a place: folder first, links not followed.
+func (p *place) walk(rel string, visit func(rel string, info fs.FileInfo) error) error {
+	info, err := p.Lstat(rel)
+	if err == nil {
+		err = visit(rel, info)
+	}
+	if err != nil || !info.IsDir() {
+		return err
+	}
+	entries, err := p.readDir(rel)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := p.walk(filepath.Join(rel, e.Name()), visit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fileOwner of new files and folders: that of the folder they go in.
+type fileOwner struct{ uid, gid int }
+
+// give: whatever our umask is. FAT keeps no owner: not worth a line each time.
+func (o fileOwner) give(file *os.File, mode fs.FileMode) {
+	if err := errors.Join(file.Chown(o.uid, o.gid), file.Chmod(mode)); err != nil && !errors.Is(err, fs.ErrPermission) {
+		log.Printf("owner of %s: %v", file.Name(), err)
+	}
+}
+
+// mkdir makes one folder. Owner is set on the opened folder, not by name.
+func (p *place) mkdir(rel string, mode fs.FileMode, o fileOwner) error {
+	if err := p.Mkdir(rel, 0o700); err != nil {
+		return err
+	}
+	dir, err := p.OpenFile(rel, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	o.give(dir, mode)
+	return nil
+}
+
+// mkdirs makes all folders of rel that are not there. Gives the owner of the
+// deepest one that was there, new ones have it too.
+func (p *place) mkdirs(rel string) (o fileOwner, err error) {
+	at := "."
+	for _, name := range append([]string{"."}, strings.Split(rel, "/")...) {
+		at = filepath.Join(at, name)
+		info, err := p.Stat(at)
+		if errors.Is(err, fs.ErrNotExist) {
+			if err = p.mkdir(at, 0o755, o); err == nil {
+				continue
+			}
+			if errors.Is(err, fs.ErrExist) { // another upload was faster
+				info, err = p.Stat(at)
+			}
+		}
+		if err != nil {
+			return o, err
+		}
+		if !info.IsDir() {
+			return o, &fs.PathError{Op: "mkdir", Path: at, Err: syscall.ENOTDIR}
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			o = fileOwner{int(st.Uid), int(st.Gid)}
+		}
+	}
+	return o, nil
+}
+
+// put writes a file: first under a random name beside it, then in its place.
+// The folder stays open: somebody may move it meanwhile.
+func (p *place) put(rel string, from io.Reader, o fileOwner, replace bool) error {
+	root, err := p.OpenRoot(filepath.Dir(rel))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dir := &place{root, filepath.Base(rel)}
+	tmp := ".push-upload-" + rand.Text()
+	file, err := dir.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(file, from)
+	if err == nil {
+		o.give(file, 0o644)
+	}
+	if e := file.Close(); err == nil {
+		err = e
+	}
+	if err == nil && replace {
+		err = dir.Rename(tmp, dir.rel)
+	} else if err == nil {
+		err = renameNew(dir, tmp, dir, dir.rel)
+	}
+	if err != nil {
+		_ = dir.Remove(tmp)
+	}
+	return err
+}
+
+// renameNew never replaces. Also from one root to another, so not
+// os.Root.Rename. Acts on two opened folders and two names.
+func renameNew(p *place, from string, to *place, name string) error {
+	a, err := p.Open(filepath.Dir(from))
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	b, err := to.Open(filepath.Dir(name))
+	if err != nil {
+		return err
+	}
+	defer b.Close()
+	oldFd, oldName, newFd, newName := int(a.Fd()), filepath.Base(from), int(b.Fd()), filepath.Base(name)
+	err = unix.Renameat2(oldFd, oldName, newFd, newName, unix.RENAME_NOREPLACE)
+	if err == unix.EINVAL || err == unix.ENOSYS || err == unix.EOPNOTSUPP { // this disk cannot: look, then rename
+		if _, e := to.Lstat(name); e == nil {
+			err = unix.EEXIST
+		} else {
+			err = unix.Renameat(oldFd, oldName, newFd, newName)
+		}
+	}
+	if err != nil {
+		return &os.LinkError{Op: "rename", Old: filepath.Join(p.Name(), from), New: filepath.Join(to.Name(), name), Err: err}
+	}
+	return nil
 }
 
 // InRoots reports whether path is under an allowed root.
@@ -89,7 +363,13 @@ func (f *FileOps) List(dir string, advanced bool) ([]Entry, error) {
 		return nil, err
 	}
 
-	info, err := os.Stat(safe)
+	p, err := f.look(dir, true, advanced)
+	if err != nil {
+		return nil, err
+	}
+	defer p.Close()
+
+	info, err := p.Stat(p.rel)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +377,7 @@ func (f *FileOps) List(dir string, advanced bool) ([]Entry, error) {
 		return nil, fmt.Errorf("not a directory: %s", dir)
 	}
 
-	dirEntries, err := os.ReadDir(safe)
+	dirEntries, err := p.readDir(p.rel)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +392,7 @@ func (f *FileOps) List(dir string, advanced bool) ([]Entry, error) {
 		}
 
 		// Under /run/media, skip swap partition mounts (e.g. "swap1-nvme0n1p2")
-		if safe == "/run/media" && strings.HasPrefix(name, "swap") {
+		if safe == mediaRoot && strings.HasPrefix(name, "swap") {
 			continue
 		}
 
@@ -148,6 +428,15 @@ func (f *FileOps) List(dir string, advanced bool) ([]Entry, error) {
 	return entries, nil
 }
 
+// ownerOf returns the uid/gid of path's owner, or -1/-1 on error.
+func ownerOf(path string) (uid, gid int) {
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		return -1, -1
+	}
+	return int(st.Uid), int(st.Gid)
+}
+
 // Upload saves an uploaded file into the target directory.
 // Returns the final filename.
 func (f *FileOps) Upload(dir string, fh *multipart.FileHeader) (string, error) {
@@ -180,13 +469,15 @@ func (f *FileOps) UploadWithRelPath(dir string, fh *multipart.FileHeader, relPat
 		destPath = filepath.Join(safeDir, filename)
 	}
 
-	// Double-check destination is still under allowed roots
-	if _, err := f.SafePath(destPath); err != nil {
+	p, err := f.look(destPath, false, false)
+	if err != nil {
 		return "", fmt.Errorf("destination not allowed: %w", err)
 	}
+	defer p.Close()
 
 	// Create intermediate directories (needed for folder uploads)
-	if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
+	o, err := p.mkdirs(filepath.Dir(p.rel))
+	if err != nil {
 		return "", fmt.Errorf("create dir: %w", err)
 	}
 
@@ -196,187 +487,150 @@ func (f *FileOps) UploadWithRelPath(dir string, fh *multipart.FileHeader, relPat
 	}
 	defer src.Close()
 
-	// Atomic write: temp file → rename
-	tmpPath := destPath + ".tmp"
-	dst, err := os.Create(tmpPath)
-	if err != nil {
-		return "", fmt.Errorf("create dest: %w", err)
-	}
-
-	if _, err := io.Copy(dst, src); err != nil {
-		dst.Close()
-		os.Remove(tmpPath)
+	if err := p.put(p.rel, src, o, true); err != nil {
 		return "", fmt.Errorf("write file: %w", err)
 	}
-	dst.Close()
-
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		os.Remove(tmpPath)
-		return "", fmt.Errorf("finalise upload: %w", err)
-	}
-
-	// Chown to match destination directory owner (push-manager runs as root)
-	if uid, gid := ownerOf(filepath.Dir(destPath)); uid >= 0 {
-		if err := os.Chown(destPath, uid, gid); err != nil {
-			log.Printf("chown %s: %v", destPath, err)
-		}
-	}
-
 	return filepath.Base(destPath), nil
 }
 
-// Delete removes a file or an empty directory.
+// Delete removes a file or an empty directory. A link: only the link.
 func (f *FileOps) Delete(path string) error {
-	safe, err := f.SafePath(path)
-	if err != nil {
-		return err
-	}
-
-	// Refuse to delete an allowed root itself
-	for _, root := range f.allowedRoots {
-		if filepath.Clean(safe) == filepath.Clean(root) {
-			return fmt.Errorf("cannot delete an allowed root directory")
-		}
-	}
-
-	info, err := os.Stat(safe)
-	if err != nil {
-		return err
-	}
-
-	if info.IsDir() {
-		// Only remove empty directories for safety
-		entries, err := os.ReadDir(safe)
+	return f.remove(path, func(p *place) error {
+		info, err := p.Lstat(p.rel)
 		if err != nil {
 			return err
 		}
-		if len(entries) > 0 {
-			return fmt.Errorf("directory not empty: %s", path)
+		if info.IsDir() {
+			// Only remove empty directories for safety
+			entries, err := p.readDir(p.rel)
+			if err != nil {
+				return err
+			}
+			if len(entries) > 0 {
+				return fmt.Errorf("directory not empty: %s", path)
+			}
 		}
-		return os.Remove(safe)
-	}
-
-	return os.Remove(safe)
+		return p.Remove(p.rel)
+	})
 }
 
-// DeleteAll removes a file or entire directory tree.
+// DeleteAll removes a file or entire directory tree. Links in it are removed,
+// not followed.
 func (f *FileOps) DeleteAll(path string) error {
-	safe, err := f.SafePath(path)
+	return f.remove(path, func(p *place) error { return p.RemoveAll(p.rel) })
+}
+
+func (f *FileOps) remove(path string, act func(*place) error) error {
+	p, err := f.look(path, false, false)
 	if err != nil {
 		return err
 	}
-	for _, root := range f.allowedRoots {
-		if filepath.Clean(safe) == filepath.Clean(root) {
-			return fmt.Errorf("cannot delete an allowed root directory")
-		}
+	defer p.Close()
+	if f.protected(p) {
+		return fmt.Errorf("cannot delete an allowed root directory or a drive")
 	}
-	return os.RemoveAll(safe)
+	return act(p)
 }
 
 // Copy copies src to dst (both must be within allowed roots).
 // dst must not already exist.
 func (f *FileOps) Copy(srcPath, dstPath string) error {
-	safeSrc, err := f.SafePath(srcPath)
+	src, err := f.look(srcPath, true, false)
 	if err != nil {
 		return err
 	}
-	safeDst, err := f.SafePath(dstPath)
+	defer src.Close()
+	dst, err := f.look(dstPath, false, false)
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(safeDst); err == nil {
-		return fmt.Errorf("destination already exists: %s", filepath.Base(dstPath))
+	defer dst.Close()
+	exists := fmt.Errorf("destination already exists: %s", filepath.Base(dstPath))
+	if _, err := dst.Lstat(dst.rel); err == nil {
+		return exists
 	}
-	info, err := os.Stat(safeSrc)
-	if err != nil {
-		return err
-	}
-	if info.IsDir() {
-		return copyDir(safeSrc, safeDst)
-	}
-	return copyFile(safeSrc, safeDst)
-}
 
-// ownerOf returns the uid/gid of path's owner, or -1/-1 on error.
-func ownerOf(path string) (uid, gid int) {
-	var st syscall.Stat_t
-	if err := syscall.Stat(path, &st); err != nil {
-		return -1, -1
+	// List first: a copy into itself must end, and a link that cannot be
+	// copied stops it before anything is written.
+	type item struct {
+		rel  string
+		info fs.FileInfo
 	}
-	return int(st.Uid), int(st.Gid)
-}
+	var items []item
+	err = src.walk(src.rel, func(rel string, info fs.FileInfo) error {
+		items = append(items, item{rel, info})
+		if info.IsDir() || info.Mode().IsRegular() {
+			return nil
+		}
+		file, err := f.openIn(src, rel, info)
+		if err != nil {
+			return fmt.Errorf("%s: %w", info.Name(), err)
+		}
+		return file.Close()
+	})
+	if err != nil {
+		return err
+	}
 
-func copyFile(src, dst string) error {
-	parentDir := filepath.Dir(dst)
-	if err := os.MkdirAll(parentDir, 0755); err != nil {
-		return err
-	}
-	in, err := os.Open(src)
+	o, err := dst.mkdirs(filepath.Dir(dst.rel))
 	if err != nil {
 		return err
 	}
-	defer in.Close()
-	tmp := dst + ".tmp"
-	out, err := os.Create(tmp)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		os.Remove(tmp)
-		return err
-	}
-	out.Close()
-	if err := os.Rename(tmp, dst); err != nil {
-		return err
-	}
-	// Chown to match destination parent directory owner
-	if uid, gid := ownerOf(parentDir); uid >= 0 {
-		if err := os.Chown(dst, uid, gid); err != nil {
-			log.Printf("chown %s: %v", dst, err)
+	for _, it := range items {
+		sub, err := filepath.Rel(src.rel, it.rel)
+		if err != nil {
+			return err
+		}
+		to, top := filepath.Join(dst.rel, sub), sub == "."
+		if it.info.IsDir() {
+			err = dst.mkdir(to, it.info.Mode().Perm(), o)
+			if !top && errors.Is(err, fs.ErrExist) { // "A" and "a", on FAT
+				err = nil
+			}
+		} else {
+			err = f.copyFile(src, it.rel, it.info, dst, to, o, !top)
+		}
+		if top && errors.Is(err, fs.ErrExist) {
+			return exists
+		}
+		if err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func copyDir(src, dst string) error {
-	return filepath.Walk(src, func(p string, fi os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		if fi.IsDir() {
-			if err := os.MkdirAll(target, fi.Mode()); err != nil {
-				return err
-			}
-			// Chown dir to match its parent's owner
-			if uid, gid := ownerOf(filepath.Dir(target)); uid >= 0 {
-				if err := os.Chown(target, uid, gid); err != nil {
-					log.Printf("chown %s: %v", target, err)
-				}
-			}
-			return nil
-		}
-		return copyFile(p, target)
-	})
+func (f *FileOps) copyFile(src *place, rel string, info fs.FileInfo, dst *place, to string, o fileOwner, replace bool) error {
+	in, err := f.openIn(src, rel, info)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	return dst.put(to, in, o, replace)
 }
 
 // Rename moves oldPath to newPath (both must be within allowed roots).
 func (f *FileOps) Rename(oldPath, newPath string) error {
-	safeOld, err := f.SafePath(oldPath)
+	from, err := f.look(oldPath, false, false)
 	if err != nil {
 		return err
 	}
-	safeNew, err := f.SafePath(newPath)
+	defer from.Close()
+	to, err := f.look(newPath, false, false)
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(safeNew); err == nil {
-		return fmt.Errorf("name already in use: %s", filepath.Base(newPath))
+	defer to.Close()
+	if f.protected(from) {
+		return fmt.Errorf("cannot rename an allowed root directory or a drive")
 	}
-	return os.Rename(safeOld, safeNew)
+	inUse := fmt.Errorf("name already in use: %s", filepath.Base(newPath))
+	if _, err := to.Lstat(to.rel); err == nil {
+		return inUse
+	}
+	err = renameNew(from, from.rel, to, to.rel)
+	if errors.Is(err, fs.ErrExist) {
+		return inUse
+	}
+	return err
 }

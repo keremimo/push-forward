@@ -101,7 +101,7 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 | File | Role |
 |------|------|
 | `src/main.go` | HTTP server, routes, middleware. |
-| `src/files.go` | Filesystem operations, with a path traversal guard. |
+| `src/files.go` | Filesystem operations. Follows the links of each path, checks it against the allowed roots, and then works through `os.Root`. |
 | `src/stats.go` | CPU, memory, disk, uptime, and IP stats, plus top processes. `watchedProcs()` combines a fixed set (Ableton Index, Live, Push3) with every currently installed hack that has a binary, read live off each `hack.json`. An installed or removed hack appears or disappears from the CPU breakdown with no push-manager restart. |
 | `src/presets.go` | The preset index. It scans `.adv`/`.adg` files under Core Library, Factory Packs, and User Library, with an in-memory cache plus `presets.json`. `QueryPresets(PresetFilter)` and `presetFacets()` read it. Metadata (favourites, tags) lives in `preset_meta.json`. |
 | `src/live_bridge.go` | A one-shot JSON client to `127.0.0.1:7704` (the PushHack Remote Script): `bridgeCall(ns, cmd, args)` sends one request and returns the reply's data, with a longer timeout for loads. A load now returns when Live has loaded the item, or why not (`not_found`, `not_loadable`), instead of an enqueue ack. `liveLoad(name, category)` sends `browser.load` with the category as `scope`. `livePlugins()` sends `browser.list_plugins` and `livePluginLoad(plugin, preset)` sends `browser.load_plugin`. Also: `livePlay()`, `liveStop()`, `liveIsPlaying()`, `liveTempo()`, `liveBeat()`. |

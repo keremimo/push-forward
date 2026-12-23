@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"embed"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/federico-pepe/ableton-push-hack/core/httpx"
 
@@ -206,7 +208,17 @@ func handleDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	info, err := os.Stat(safe)
+	p, err := fileOps.look(path, true, advanced)
+	if errors.Is(err, errLinkOut) {
+		httpError(w, err)
+		return
+	}
+	if err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	defer func() { p.Close() }()
+	info, err := p.Stat(p.rel)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
@@ -218,17 +230,35 @@ func handleDownload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "folder download not allowed outside the allowed roots", http.StatusForbidden)
 			return
 		}
+		if advanced { // a link can lead from a root to the rest of /data
+			in, err := fileOps.look(path, true, false)
+			if err != nil {
+				httpError(w, err)
+				return
+			}
+			p.Close()
+			p = in
+		}
 		// Stream directory as zip
 		name := filepath.Base(safe) + ".zip"
 		w.Header().Set("Content-Type", "application/zip")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
 
 		zw := zip.NewWriter(w)
-		err = filepath.Walk(safe, func(p string, fi os.FileInfo, err error) error {
-			if err != nil || fi.IsDir() {
+		err = p.walk(p.rel, func(at string, fi os.FileInfo) error {
+			if fi.IsDir() {
+				return nil
+			}
+			src, err := fileOps.openIn(p, at, fi)
+			if err != nil && (fi.Mode()&os.ModeSymlink != 0 || errors.Is(err, errNotPlain)) {
+				log.Printf("zip of %s: left out %s: %v", safe, at, err)
+				return nil
+			}
+			if err != nil {
 				return err
 			}
-			rel, err := filepath.Rel(safe, p)
+			defer src.Close()
+			rel, err := filepath.Rel(p.rel, at)
 			if err != nil {
 				return err
 			}
@@ -236,11 +266,6 @@ func handleDownload(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			src, err := os.Open(p)
-			if err != nil {
-				return err
-			}
-			defer src.Close()
 			_, err = io.Copy(f, src)
 			return err
 		})
@@ -251,8 +276,34 @@ func handleDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	file, err := p.openPlain(p.rel)
+	if err != nil {
+		httpError(w, err)
+		return
+	}
+	defer file.Close()
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(safe)))
-	http.ServeFile(w, r, safe)
+	http.ServeContent(w, r, filepath.Base(safe), info.ModTime(), file)
+}
+
+// filesStall: an upload may take as long as it needs, but ends after this time
+// without data. var: tests.
+var filesStall = time.Minute
+
+// movingBody moves the server's limit of 30 s for the whole request along while
+// data comes in.
+type movingBody struct {
+	io.ReadCloser
+	rc    *http.ResponseController
+	moved time.Time
+}
+
+func (b *movingBody) Read(p []byte) (int, error) {
+	if now := time.Now(); now.Sub(b.moved) > filesStall/20 {
+		b.moved = now
+		_ = b.rc.SetReadDeadline(now.Add(filesStall))
+	}
+	return b.ReadCloser.Read(p)
 }
 
 // POST /api/upload?path=<dir> — upload file(s) into directory.
@@ -271,9 +322,13 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	maxBytes := int64(config.Settings.MaxUploadSizeMB) << 20
-	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	rc := http.NewResponseController(w)
+	r.Body = http.MaxBytesReader(w, &movingBody{ReadCloser: r.Body, rc: rc}, maxBytes)
+	// the server's limit for the answer counts from the start of the request
+	answer := func() { _ = rc.SetWriteDeadline(time.Now().Add(filesStall)) }
 
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		answer()
 		http.Error(w, fmt.Sprintf("parse form: %v", err), http.StatusBadRequest)
 		return
 	}
@@ -287,6 +342,11 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 				relPath = filepath.Clean(vals[0])
 			}
 			name, err := fileOps.UploadWithRelPath(dir, fh, relPath)
+			answer()
+			if errors.Is(err, errLinkOut) {
+				httpError(w, err)
+				return
+			}
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
@@ -295,6 +355,7 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	answer()
 	jsonResponse(w, map[string]interface{}{
 		"uploaded": uploaded,
 		"count":    len(uploaded),
@@ -450,7 +511,13 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 
 func jsonResponse(w http.ResponseWriter, v interface{}) { httpx.JSON(w, v) }
 
-func httpError(w http.ResponseWriter, err error) { httpx.Error(w, err) }
+func httpError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errLinkOut) || errors.Is(err, errNotPlain) {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	httpx.Error(w, err)
+}
 
 // ── Main ───────────────────────────────────────────────────────────────────
 

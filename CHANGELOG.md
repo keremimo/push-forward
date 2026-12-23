@@ -57,9 +57,15 @@ between minor versions).
 - The scripts never trust a changed SSH key of the Push without your yes. Before, they did not check it. `--yes` and `--dry-run` stop instead.
 - Push Manager: a page from another web site, open in a browser on the same network, could change things on the Push: restart Live (`POST /api/vst3`), or upload, delete and rename files. Every route that changes something now answers 403 to such a page. A web page of a hack is on another port and gets 403 too; its own server must make the call. Hacks and `curl` work as before. See "Security model" in `hacks/push-manager/README.md`.
 - Push Catalog: a page from another web site, open in a browser on the same network, could install, remove or turn off hacks. It now gets 403, with the same rule as in Push Manager. The web page of a hack is on another port and gets 403 too. Push Manager, the servers of hacks and `curl` work as before.
+- Push Manager: a link in the Music folder or on a USB drive could lead Files out of the allowed folders. Files could then read, write and delete there, as root. Such a link now gets 403. Links between the allowed folders work as before. A folder ZIP leaves out links that lead out, links to folders and broken links.
+- Push Manager: an upload or a copy used the temporary name `<name>.tmp`. A link with that name made Push Manager write over the file behind it, and a file of yours with that name was lost. The temporary name is now random.
 
 ### Fixed
 
+- Push Manager: deleting the folder of a USB drive (`/run/media/<drive>`) deleted all files on the drive, on the Files page and in the Files tab on the Push. A drive can no longer be deleted or renamed. The files and folders on it still can.
+- Push Manager: an upload that took more than 30 seconds was cut. It now ends only after 60 seconds without data.
+- Push Manager: new folders from an upload belonged to root, and so did the files in them, so Live could not write there. They now get the owner of the folder they are in. Folders from earlier uploads stay as they are.
+- Push Manager: copying a folder into itself did not end.
 - After Push Manager was replaced, it could show the reason why the version before had refused an update. It now looks again.
 - A button press or release that came right after a SysEx message (for example the battery state) could be lost in Push Manager. The reader in `core/alsaseq` did not skip the bytes that the kernel adds after a SysEx. Found in the code and in tests, not yet seen on a Push.
 - Push Catalog no longer removes `push-manager`, `push-display` or `push-catalog`. These are the base install; use `scripts/uninstall.sh`.
