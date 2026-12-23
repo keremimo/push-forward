@@ -20,6 +20,7 @@ SPECIFIC_HACK=""
 NO_BUILD=true
 DRY_RUN=false
 YES=false
+APPLY_DISPLAY=false     # push-display installed: main does "apply" last
 
 # ── Arg parsing ───────────────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
@@ -201,12 +202,13 @@ deploy_hack() {
     # to its own hack dir.
     maybe push_exec_root "chown 'ableton:users' '${remote_hack_dir}'"
 
-    # Stop service first so running binary isn't locked during copy
+    # Stop service first so running binary isn't locked during copy.
+    # Not push-display: its stop restarts Live, and its files are replaced with mv.
     local svc_name
     svc_name=$(service_name "${hack_id}")
     if [[ "${INIT}" == "systemd" ]]; then
         maybe push_exec_root "systemctl stop '${svc_name}'" 2>/dev/null || true
-    else
+    elif [[ "${hack_id}" != "push-display" ]]; then
         maybe push_exec_root "/etc/init.d/${svc_name} stop" 2>/dev/null || true
     fi
 
@@ -215,11 +217,16 @@ deploy_hack() {
     if [[ -n "${binary_path}" ]]; then
         info "  Copying binary..."
         if [[ "${binary_name}" == *.so ]]; then
-            maybe push_copy_root "${binary_path}" "${remote_hack_dir}/${binary_name}"
+            maybe push_replace_root "${binary_path}" "${remote_hack_dir}/${binary_name}" 755
         else
             maybe push_copy "${binary_path}" "${remote_hack_dir}/${binary_name}"
+            maybe push_exec_root "chmod +x '${remote_hack_dir}/${binary_name}'"
         fi
-        maybe push_exec_root "chmod +x '${remote_hack_dir}/${binary_name}'"
+    fi
+
+    if [[ "${hack_id}" == "push-display" ]]; then
+        info "  Copying start guard..."
+        maybe push_guard_files "${hack_dir}" "${remote_hack_dir}"
     fi
 
     # Copy extra files (e.g. udev .rules files)
@@ -324,17 +331,8 @@ EOF
         local initd_script
         local custom_initd="${hack_dir}/service.initd"
         if [[ -f "${custom_initd}" ]]; then
-            # Hack provides its own init.d template — substitute placeholders
-            local tmp_custom
-            tmp_custom=$(mktemp)
-            sed \
-                -e "s|{{HACK_ID}}|${hack_id}|g" \
-                -e "s|{{SVC_NAME}}|$(service_name "${hack_id}")|g" \
-                -e "s|{{HACK_DIR}}|${remote_hack_dir}|g" \
-                -e "s|{{LOG_DIR}}|${PUSH_HACK_REMOTE_DIR}/logs|g" \
-                -e "s|{{PORT}}|${port}|g" \
-                "${custom_initd}" > "${tmp_custom}"
-            initd_script="${tmp_custom}"
+            # Hack provides its own init.d template
+            initd_script=$(render_initd_template "${custom_initd}" "${hack_id}" "${port}")
         else
             initd_script=$(generate_initd_script \
                 "${hack_id}" \
@@ -359,11 +357,23 @@ EOF
             fi
         "
 
+        # Restarts Live: once, when all else is done
+        if [[ "${hack_id}" == "push-display" ]]; then
+            APPLY_DISPLAY=true
+            return 0
+        fi
+
         maybe push_exec_root "/etc/init.d/$(service_name "${hack_id}") stop 2>/dev/null || true"
         maybe push_exec_root "/etc/init.d/$(service_name "${hack_id}") start"
     fi
 
-    # Verify
+    check_service "${hack_id}"
+}
+
+# ── Verify ────────────────────────────────────────────────────────────────────
+check_service() {
+    local hack_id="$1"
+    local log_path="${PUSH_HACK_REMOTE_DIR}/logs/${hack_id}.log"
     if [[ "${DRY_RUN}" == false ]]; then
         sleep 2
         local status
@@ -374,6 +384,29 @@ EOF
             warn "  Service $(service_name "${hack_id}"): ${status} (check: ${log_path})"
         fi
     fi
+}
+
+# ── Push's screen: the line in push3, and the one restart ─────────────────────
+apply_display() {
+    echo ""
+    info "Turning on Push Hack's screen. Live and the Push app restart now, once."
+    maybe push_exec_root "/etc/init.d/$(service_name push-display) apply" \
+        || die "Push Hack's screen could not be set up. If Live does not run, turn your Push off and on with its power button."
+    check_service push-display
+}
+
+# ── AbletonOS version ─────────────────────────────────────────────────────────
+# Only text: start-guard on the Push decides, by the same list.
+check_os_version() {
+    local version allowed
+    version=$(push_os_version)
+    if [[ -n "${version}" ]]; then
+        grep -qxF -e "${version}" "${REPO_ROOT}/hacks/push-display/known-os" && return 0
+        # User said yes to it in Push Manager
+        allowed=$(push_exec "cat '${PUSH_HACK_REMOTE_DIR}/hacks/push-display/guard/allowed-os' 2>/dev/null") || true
+        [[ "${allowed}" == "${version}" ]] && return 0
+    fi
+    warn "AbletonOS ${version:-(version not found)} is new to Push Hack. Everything is installed, but Push Hack's screen stays off until you turn it on in Push Manager."
 }
 
 # ── PushHack Remote Script ────────────────────────────────────────────────────
@@ -444,6 +477,10 @@ main() {
     PUSH_HACK_REMOTE_DIR="${USER_DATA}/push-hack"
     info "Install target: ${PUSH_HACK_REMOTE_DIR}"
 
+    if [[ -z "${SPECIFIC_HACK}" || "${SPECIFIC_HACK}" == "push-display" ]]; then
+        check_os_version
+    fi
+
     # Create top-level structure. On a freshly factory-reset device the data
     # dir may not yet be writable by the deploy user, so plain mkdir as
     # ableton fails with "Permission denied". Fall back to creating it as
@@ -485,6 +522,8 @@ main() {
     if [[ -z "${SPECIFIC_HACK}" || "${SPECIFIC_HACK}" == "push-manager" ]]; then
         install_remote_script
     fi
+
+    [[ "${APPLY_DISPLAY}" == false ]] || apply_display
 
     echo ""
     success "Installation complete!"

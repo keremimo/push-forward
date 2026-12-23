@@ -63,8 +63,18 @@ remove_hack() {
 
     info "Removing hack: ${hack_id}"
 
+    # Its stop restarts the Push app, once. Say first that it is us.
+    if [[ "${hack_id}" == "push-display" ]]; then
+        push_exec_root "sh '${remote_hack_dir}/start-guard' planned" 2>/dev/null || true
+    fi
+
     # Stop + remove service
     remove_service "${hack_id}" "${INIT:-sysvinit}"
+
+    # Guard's folder is root's, ableton can not delete it
+    if [[ "${hack_id}" == "push-display" ]]; then
+        push_exec_root "rm -rf '${remote_hack_dir}'" 2>/dev/null || true
+    fi
 
     # Remove hack directory from Push
     push_exec "rm -rf '${remote_hack_dir}'" 2>/dev/null || true

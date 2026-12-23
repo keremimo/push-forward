@@ -1,0 +1,33 @@
+#!/bin/sh
+#
+# Called at system startup
+#
+# Start or stop Live and Push3
+
+PIDFILE=/var/lib/push3.pid
+
+PYTHON=/opt/push3/XPython3Exe
+PYTHON_LIB=/opt/push3/third-party/python3/dist/cpython/Lib
+export PYTHONPATH=$PYTHON_LIB
+export PYTHONHOME=$PYTHON_LIB
+
+# Return the descendant processes of $1
+list_descendants()
+{
+  local children=$(ps -o pid= --ppid "$1")
+  for pid in $children; do
+    list_descendants "$pid"
+  done
+
+  echo "$children"
+}
+
+if [ "$1" = "start" ]; then
+    # Set the per-process open file limit
+    ulimit -n 16384
+
+    start-stop-daemon -b --pidfile $PIDFILE -c ableton -m -S -- $PYTHON /opt/push3/push3-launcher.py*
+elif [ "$1" = "stop" ]; then
+    parent=$(cat $PIDFILE)
+    kill -9 $parent $(list_descendants $parent)
+fi

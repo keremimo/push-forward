@@ -31,12 +31,16 @@ $(GEN_SPLASH): gen_splash/main.go gen_splash/go.mod gen_splash/go.sum
 test:
 	$(DOCKER) sh -c 'gcc -D_GNU_SOURCE -Wall -Wno-unused-function -Isrc -o /tmp/filter_test test/filter_test.c -ldl -lpthread && /tmp/filter_test'
 
-# Start guard and watcher, in both shells. Not root: root can write read-only folders.
+# Start guard, watcher and service, in both shells. Then the install scripts. Not root: root can write read-only folders.
 # /opt/push3: test put real programs there.
 GUARD_RUN = docker run --rm --init --user 65534 --tmpfs /opt/push3:exec,mode=1777 -v "$(CURDIR)":/work:ro
 test-guard:
 	$(GUARD_RUN) debian:bookworm-slim sh /work/test/guard_test.sh
 	$(GUARD_RUN) busybox:1.36 sh /work/test/guard_test.sh
+	$(GUARD_RUN) debian:bookworm-slim sh /work/test/service_test.sh
+	$(GUARD_RUN) busybox:1.36 sh /work/test/service_test.sh
+	docker run --rm --init --user 65534 -v "$(CURDIR)/../..":/repo:ro debian:bookworm-slim \
+	  bash /repo/hacks/push-display/test/install_test.sh
 
 clean:
 	rm -f $(HOOK_OUT) $(SPLASH_H) $(GEN_SPLASH)

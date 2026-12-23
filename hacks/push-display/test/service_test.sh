@@ -1,0 +1,297 @@
+#!/bin/sh
+# Test service.initd on a copy of the real push3 script. Run: make test-guard
+SRC=$(cd "$(dirname "$0")/.." && pwd)
+TMP=$(mktemp -d)
+export LOG="$TMP/log" PUSH3_INITD="$TMP/push3" PUSH3_PIDFILE="$TMP/push3.pid"
+export LAUNCHER="$TMP/push3-launcher.py"
+export GUARD_DIR="$TMP/hack" GUARD_PIDFILE="$PUSH3_PIDFILE" GUARD_OS_RELEASE="$TMP/os-release"
+unset RUNLEVEL LD_PRELOAD
+HOOK=$TMP/hack/push_hook.so
+MARKER='# push-hack: push-display'
+
+# --- helpers ---
+
+fail() { echo "FAIL: $CASE: $*"; end_app; exit 1; }
+
+eq() { [ "$2" = "$3" ] || fail "$1: want '$3', got '$2'"; }
+
+log() { tr '\n' ' ' <"$LOG"; }
+
+running() {
+    [ -s "$PUSH3_PIDFILE" ] && [ -n "$(tr '\0' ' ' 2>/dev/null <"/proc/$(cat "$PUSH3_PIDFILE")/cmdline")" ]
+}
+
+end_app() { running && kill -9 "$(cat "$PUSH3_PIDFILE")" 2>/dev/null; rm -f "$PUSH3_PIDFILE"; }
+
+start_app() { "$PUSH3_INITD" start >/dev/null 2>&1; running || fail "stub app does not run"; : >"$LOG"; }
+
+svc() { sh "$TMP/service" "$@" >"$TMP/out" 2>&1; }
+
+lines() { grep -c "$1" "$PUSH3_INITD"; }
+
+same() { cmp -s "$TMP/orig" "$PUSH3_INITD" || fail "push3 is not the original"; }
+
+# Line as old service made it: fixed, no guard
+old_patch() {
+    sed "s|^    start-stop-daemon|$MARKER\\
+export LD_PRELOAD=$HOOK\\
+&|" "$TMP/orig" >"$PUSH3_INITD"
+    [ "$(lines 'export LD_PRELOAD')" = 1 ] || fail "old patch not made"
+}
+
+guard() { cat >"$TMP/hack/start-guard"; }
+
+new() {
+    CASE=$1
+    end_app
+    rm -rf "$TMP/hack" "$TMP/logs"
+    mkdir -p "$TMP/hack"
+    cp "$TMP/orig" "$PUSH3_INITD"
+    chmod 754 "$PUSH3_INITD"
+    : >"$HOOK"
+    : >"$LOG"
+    guard <<END
+[ "\$1" = planned ] && { echo planned >>"$LOG"; exit 0; }
+echo $HOOK
+END
+}
+
+# --- stubs: only launcher start, pid file and ps are not real ---
+
+mkdir "$TMP/bin"
+PATH=$TMP/bin:$PATH
+echo 'while :; do sleep 1; done' >"$LAUNCHER"
+cat >"$TMP/bin/start-stop-daemon" <<'END'
+#!/bin/sh
+echo "start:${LD_PRELOAD:-none}" >>"$LOG"
+unset LD_PRELOAD
+[ -e "$LOG.nostart" ] && { rm "$LOG.nostart"; exit 1; }
+sh "$LAUNCHER" </dev/null >/dev/null 2>&1 &
+echo $! >"$PUSH3_PIDFILE"
+END
+# push3 stop asks ps for children
+printf '#!/bin/sh\necho stop >>"$LOG"\n' >"$TMP/bin/ps"
+chmod +x "$TMP/bin/"*
+sed "s|^PIDFILE=.*|PIDFILE=$PUSH3_PIDFILE|" "$SRC/test/push3.initd" >"$TMP/orig"
+render() {
+    sed -e "s|{{HACK_ID}}|push-display|g" -e "s|{{SVC_NAME}}|push-hack-push-display|g" \
+        -e "s|{{HACK_DIR}}|$1|g" -e "s|{{LOG_DIR}}|$TMP/logs|g" "$SRC/service.initd"
+}
+render "$TMP/hack" >"$TMP/service"
+ONCE="planned stop start:$HOOK "
+
+# --- the line ---
+
+new "exact lines, before start"
+render /data/push-hack/hacks/push-display >"$TMP/real"
+sh "$TMP/real" patch >"$TMP/out" 2>&1 || fail "patch: $(cat "$TMP/out")"
+cat >"$TMP/want" <<'END'
+# push-hack: push-display
+H=$(timeout 3 sh /data/push-hack/hacks/push-display/start-guard 2>/dev/null); [ "$H" = /data/push-hack/hacks/push-display/push_hook.so ] && [ -r "$H" ] && export LD_PRELOAD="$H" # push_hook
+    start-stop-daemon -b --pidfile $PIDFILE -c ableton -m -S -- $PYTHON /opt/push3/push3-launcher.py*
+END
+grep -A2 -F "$MARKER" "$PUSH3_INITD" >"$TMP/got"
+cmp "$TMP/want" "$TMP/got" || fail "$(cat "$TMP/got")"
+
+new "patch twice gives one line"
+svc patch || fail "exit $?"
+cp "$PUSH3_INITD" "$TMP/once"
+INODE=$(ls -i "$PUSH3_INITD")
+svc patch || fail "second: exit $?"
+eq marker "$(lines "$MARKER")" 1
+eq line "$(lines 'export LD_PRELOAD')" 1
+cmp -s "$TMP/once" "$PUSH3_INITD" || fail "second patch changed the file"
+eq "file not written again" "$(ls -i "$PUSH3_INITD")" "$INODE"
+eq "mode kept" "$(ls -l "$PUSH3_INITD" | cut -c1-10)" "-rwxr-xr--"
+eq "nothing started" "$(log)" ""
+eq "no leftovers" "$(ls "$TMP" | grep 'push3\.' | tr '\n' ' ')" ""
+
+new "old fixed line is replaced"
+old_patch
+svc patch || fail "exit $?"
+cmp -s "$TMP/once" "$PUSH3_INITD" || fail "not the same as a fresh patch"
+
+new "patched file passes sh -n"
+svc patch
+sh -n "$PUSH3_INITD" || fail "sh -n"
+
+new "no timeout program: line without it"
+mkdir "$TMP/notimeout"
+printf '#!/bin/sh\nexit 127\n' >"$TMP/notimeout/timeout"
+chmod +x "$TMP/notimeout/timeout"
+PATH=$TMP/notimeout:$PATH svc patch
+grep -qF "H=\$(sh $TMP/hack/start-guard 2>/dev/null); [" "$PUSH3_INITD" || fail "$(grep push_hook "$PUSH3_INITD")"
+start_app
+
+# --- what the launcher gets ---
+
+boot() { : >"$LOG"; "$PUSH3_INITD" start >/dev/null 2>&1; }
+
+new "hook path exported when the guard prints it"
+svc patch
+boot
+eq start "$(log)" "start:$HOOK "
+
+new "hook file not there"
+svc patch
+rm "$HOOK"
+boot
+eq start "$(log)" "start:none "
+
+new "guard missing"
+svc patch
+rm "$TMP/hack/start-guard"
+boot
+eq start "$(log)" "start:none "
+
+new "guard empty"
+svc patch
+guard </dev/null
+boot
+eq start "$(log)" "start:none "
+
+new "guard with syntax error"
+svc patch
+echo 'if then ((' | guard
+boot
+eq start "$(log)" "start:none "
+
+new "guard prints another path"
+svc patch
+: >"$TMP/hack/other.so"
+echo "echo $TMP/hack/other.so" | guard
+boot
+eq start "$(log)" "start:none "
+
+new "guard sleeps 10 s"
+svc patch
+printf 'exec sleep 10\necho %s\n' "$HOOK" | guard
+T0=$(cut -d. -f1 /proc/uptime)
+boot
+T1=$(cut -d. -f1 /proc/uptime)
+eq start "$(log)" "start:none "
+[ $((T1 - T0)) -le 6 ] || fail "start took $((T1 - T0)) s"
+
+# --- trouble with push3 ---
+
+new "push3 without the start line stays as it is"
+echo 'echo other' >"$PUSH3_INITD"
+svc apply && fail "exit 0"
+eq file "$(cat "$PUSH3_INITD")" "echo other"
+
+new "result fails sh -n: file stays, no restart"
+start_app
+{ cat "$TMP/orig"; echo 'if then'; } >"$PUSH3_INITD"
+cp "$PUSH3_INITD" "$TMP/broken"
+svc apply && fail "exit 0"
+cmp -s "$TMP/broken" "$PUSH3_INITD" || fail "file changed"
+eq log "$(log)" ""
+eq "no leftovers" "$(ls "$TMP" | grep 'push3\.push' | tr '\n' ' ')" ""
+
+# --- when it restarts ---
+
+new "start at boot does not restart"
+echo 1 >"$PUSH3_PIDFILE" # number from before the reboot, now another program
+svc start || fail "exit $?"
+eq log "$(log)" ""
+eq line "$(lines "$MARKER")" 1
+
+new "start while running with the same line does not restart"
+svc patch
+start_app
+svc start || fail "exit $?"
+eq log "$(log)" ""
+
+new "stop and start, as the original's installer does"
+svc patch
+start_app
+svc stop || fail "stop: exit $?"
+same
+eq "stop" "$(log)" "planned stop start:none "
+: >"$LOG"
+svc stop
+eq "second stop" "$(log)" ""
+svc start || fail "start: exit $?"
+eq "start" "$(log)" "$ONCE"
+running || fail "app does not run"
+
+new "apply restarts once and writes planned"
+svc patch
+start_app
+svc apply || fail "exit $?"
+eq log "$(log)" "$ONCE"
+running || fail "app does not run"
+svc status || fail "status"
+
+new "restart restarts once"
+start_app
+svc restart || fail "exit $?"
+eq log "$(log)" "$ONCE"
+eq line "$(lines "$MARKER")" 1
+
+new "apply without a running app: patch only"
+svc apply || fail "exit $?"
+eq log "$(log)" ""
+eq line "$(lines "$MARKER")" 1
+
+new "first start fails: try again"
+start_app
+: >"$LOG.nostart"
+svc apply || fail "exit $?"
+eq log "$(log)" "${ONCE}planned start:$HOOK "
+running || fail "app does not run"
+
+new "connection lost between stop and start"
+start_app
+svc apply &
+SVC=$!
+I=0
+until grep -q stop "$LOG"; do I=$((I + 1)); [ $I -lt 100 ] || fail "no stop"; sleep 0.05; done
+for P in /proc/[0-9]*; do
+    case $(tr '\0' ' ' 2>/dev/null <"$P/cmdline") in
+        *"$TMP/service apply"*) kill -HUP "${P#/proc/}"; kill -TERM "${P#/proc/}" ;;
+    esac
+done
+wait $SVC
+running || fail "app does not run"
+
+new "shutdown changes nothing"
+svc patch
+start_app
+RUNLEVEL=0 svc stop || fail "exit $?"
+eq log "$(log)" ""
+eq line "$(lines "$MARKER")" 1
+
+# Guard and service together. Watcher has its own test.
+new "real guard: own restarts are not failed starts"
+cp "$SRC/start-guard" "$TMP/hack/"
+echo 'exit 0' >"$TMP/hack/guard-watch"
+echo 9.9 >"$TMP/hack/known-os"
+echo 'VERSION_ID="push-v9.9"' >"$GUARD_OS_RELEASE"
+start_app
+for I in 1 2 3 4; do svc apply || fail "exit $?"; done
+eq last "$(cat "$TMP/hack/guard/last")" on
+eq starts "$(cat "$TMP/hack/guard/starts")" 1
+eq hook "$(tail -n 1 "$LOG")" "start:$HOOK"
+
+# --- taking it away ---
+
+new "today's uninstall removes the lines completely"
+svc patch
+sed -i "/$MARKER/d" "$PUSH3_INITD"
+sed -i '/export LD_PRELOAD.*push_hook/d' "$PUSH3_INITD"
+same
+
+new "stop gives the original file back byte for byte"
+svc patch
+svc stop || fail "exit $?"
+same
+eq log "$(log)" ""
+old_patch
+svc stop || fail "old line: exit $?"
+same
+svc status && fail "status says running"
+
+end_app
+rm -rf "$TMP"
+echo "service_test: ok"

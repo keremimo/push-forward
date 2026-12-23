@@ -5,89 +5,152 @@
 # Required-Stop:     push3
 # Default-Start:     2 3 4 5
 # Default-Stop:      0 1 6
-# Short-Description: push-hack: inject push_hook.so into Push3 via LD_PRELOAD
+# Short-Description: push-hack: ask start-guard for push_hook.so at each start of Push3
 ### END INIT INFO
 
 # Deployed by push-hack install.sh — do not edit on device
-HOOK_SO="{{HACK_DIR}}/push_hook.so"
-PUSH3_INITD="/etc/init.d/push3"
-LOGFILE="{{LOG_DIR}}/push-display.log"
+#   start    put our lines in push3. Restart Push3 only if it run and lines changed
+#   stop     take lines out. Restart Push3 only if it run and lines were there
+#   apply    put lines in, restart Push3 once if it run
+#   patch    put lines in, nothing else
+HACK_DIR="{{HACK_DIR}}"
+LOG_DIR="{{LOG_DIR}}"
+HOOK_SO="$HACK_DIR/push_hook.so"
+PUSH3_INITD="${PUSH3_INITD:-/etc/init.d/push3}"
+PUSH3_PIDFILE="${PUSH3_PIDFILE:-/var/lib/push3.pid}"
+LOGFILE="$LOG_DIR/push-display.log"
 MARKER="# push-hack: push-display"
 
 log() {
-    echo "$(date '+%Y-%m-%dT%H:%M:%S'): $*" >> "$LOGFILE"
+    echo "$*"
+    echo "$(date '+%Y-%m-%dT%H:%M:%S'): $*" 2>/dev/null >>"$LOGFILE"
+}
+
+# Push3 run as 'ableton'. Root make log file first: Push3 can not write, log go to syslog.
+prepare_logs() {
+    mkdir -p "$LOG_DIR"
+    touch "$LOG_DIR/push-hook.log"
+    chown ableton:users "$LOG_DIR/push-hook.log" 2>/dev/null
+    chmod 664 "$LOG_DIR/push-hook.log"
+}
+
+# Print push3 without our lines, old or new
+clean() {
+    sed -e "/$MARKER/d" -e '/export LD_PRELOAD.*push_hook/d' "$PUSH3_INITD"
+}
+
+# One line, end with "push_hook": old uninstallers find it so.
+# Only the exact path count. Guard missing, broken, slow: no hook, Push start.
+guard_line() {
+    T=
+    timeout 3 true 2>/dev/null && T='timeout 3 '
+    echo "H=\$(${T}sh $HACK_DIR/start-guard 2>/dev/null); [ \"\$H\" = $HOOK_SO ] && [ -r \"\$H\" ] && export LD_PRELOAD=\"\$H\" # push_hook"
+}
+
+# Print push3 with our lines before the launcher start
+patched() {
+    N=$(clean | grep -n '^[^#]*start-stop-daemon.*push3-launcher' | head -n 1 | cut -d: -f1)
+    [ "${N:-0}" -gt 1 ] || return 1
+    clean | sed "$((N - 1))q"
+    echo "$MARKER"
+    guard_line
+    clean | sed "1,$((N - 1))d"
+}
+
+# Make push3 what $1 print (clean or patched). Set CHANGED.
+# Broken push3 = no Live. So: copy, check, mv. Any trouble: old file stay.
+rewrite() {
+    CHANGED=
+    WANT=$("$1") && [ -n "$WANT" ] || {
+        log "ERROR: $PUSH3_INITD not understood, nothing changed"
+        return 1
+    }
+    [ "$(cat "$PUSH3_INITD")" = "$WANT" ] && return
+    NEW=$PUSH3_INITD.push-hack
+    # cp -p: owner and mode. Compare: disk full. sync: power cut.
+    if cp -p "$PUSH3_INITD" "$NEW" && "$1" >"$NEW" && [ "$(cat "$NEW")" = "$WANT" ] &&
+        sh -n "$NEW" && sync && mv -f "$NEW" "$PUSH3_INITD"; then
+        CHANGED=1
+        log "Changed $PUSH3_INITD ($1)"
+        return
+    fi
+    rm -f "$NEW"
+    log "ERROR: new $PUSH3_INITD is not good, nothing changed"
+    return 1
+}
+
+# Same check as start-guard. Pid file outlive a reboot: look at the name too.
+running() {
+    P=$(cat "$PUSH3_PIDFILE" 2>/dev/null)
+    case $P in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    case $(tr '\0' ' ' 2>/dev/null <"/proc/$P/cmdline") in
+        *push3-launcher*) ;;
+        *) return 1 ;;
+    esac
+}
+
+restart_push3() {
+    log "Restarting Push3..."
+    # Connection lost now: go on, else no Live. ":" and not '': Push3 must not inherit it.
+    trap : HUP INT TERM PIPE
+    for TRY in 1 2 3; do
+        sh "$HACK_DIR/start-guard" planned >/dev/null 2>&1
+        [ $TRY -gt 1 ] || "$PUSH3_INITD" stop </dev/null >/dev/null 2>&1
+        sleep 2
+        "$PUSH3_INITD" start </dev/null >/dev/null 2>&1
+        # Pid file can come a moment later
+        for WAIT in 1 2 3; do
+            running && { log "Push3 restarted"; return; }
+            sleep 1
+        done
+    done
+    log "ERROR: Push3 does not start"
+    return 1
 }
 
 start() {
-    echo "Starting {{SVC_NAME}}..."
-    mkdir -p "$(dirname "$LOGFILE")"
-
-    # Pre-create the hook's own log file owned by the Push3 user. Push3 runs as
-    # 'ableton'; without this the file is first created by the root
-    # start-stop-daemon (root:644) and Push3 can never append to it, so all hook
-    # logs spill to syslog. Owning it ableton:users keeps hook logging in its
-    # own file.
-    HOOK_LOG="{{LOG_DIR}}/push-hook.log"
-    touch "$HOOK_LOG"
-    chown ableton:users "$HOOK_LOG" 2>/dev/null || true
-    chmod 664 "$HOOK_LOG"
-
-    if [ ! -f "$HOOK_SO" ]; then
-        echo "ERROR: $HOOK_SO not found"
-        exit 1
-    fi
-
-    # Idempotent: remove any existing patch first, then re-add cleanly
-    sed -i "/$MARKER/d" "$PUSH3_INITD"
-    sed -i '/export LD_PRELOAD.*push_hook/d' "$PUSH3_INITD"
-
-    # Insert LD_PRELOAD export before the start-stop-daemon line
-    sed -i "/start-stop-daemon/i\\
-$MARKER\\
-export LD_PRELOAD=$HOOK_SO" "$PUSH3_INITD"
-
-    log "Patched $PUSH3_INITD with LD_PRELOAD=$HOOK_SO"
-    echo "Restarting push3 to apply hook..."
-    /etc/init.d/push3 stop 2>/dev/null || true
-    sleep 2
-    /etc/init.d/push3 start
-    log "push3 restarted with hook"
-    echo "{{SVC_NAME}} started"
+    prepare_logs
+    rewrite patched || return
+    # At boot Push3 does not run yet: S21push3 start it after us
+    if [ -n "$CHANGED" ] && running; then restart_push3; fi
 }
 
 stop() {
-    echo "Stopping {{SVC_NAME}}..."
+    # Shutdown call us too: no kill and new start of Live then, lines stay
+    case $RUNLEVEL in
+        0 | 6) return ;;
+    esac
+    rewrite clean || return
+    if [ -n "$CHANGED" ] && running; then restart_push3; fi
+}
 
-    # Remove LD_PRELOAD patch
-    sed -i "/$MARKER/d" "$PUSH3_INITD"
-    sed -i '/export LD_PRELOAD.*push_hook/d' "$PUSH3_INITD"
+apply() {
+    prepare_logs
+    rewrite patched || return
+    if running; then restart_push3; fi
+}
 
-    log "Removed LD_PRELOAD patch from $PUSH3_INITD"
-    echo "Restarting push3 without hook..."
-    /etc/init.d/push3 stop 2>/dev/null || true
-    sleep 2
-    /etc/init.d/push3 start
-    log "push3 restarted without hook"
-    echo "{{SVC_NAME}} stopped"
+patch() {
+    prepare_logs
+    rewrite patched
 }
 
 status() {
     if grep -q "$MARKER" "$PUSH3_INITD" 2>/dev/null; then
-        echo "{{SVC_NAME}} is running (LD_PRELOAD active in $PUSH3_INITD)"
-        return 0
+        echo "{{SVC_NAME}} is running (start-guard line in $PUSH3_INITD)"
     else
-        echo "{{SVC_NAME}} is stopped (LD_PRELOAD not in $PUSH3_INITD)"
+        echo "{{SVC_NAME}} is stopped (no start-guard line in $PUSH3_INITD)"
         return 1
     fi
 }
 
 case "$1" in
-    start)   start   ;;
-    stop)    stop    ;;
-    restart) stop; start ;;
-    status)  status  ;;
+    start | stop | apply | patch | status) "$1" ;;
+    restart) apply ;;
     *)
-        echo "Usage: $0 {start|stop|restart|status}"
+        echo "Usage: $0 {start|stop|restart|apply|patch|status}"
         exit 1
         ;;
 esac

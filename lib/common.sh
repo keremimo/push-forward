@@ -88,6 +88,23 @@ push_copy_root() {
     scp $(ssh_opts) -r "${src}" "root@${PUSH_HOST}:${dst}"
 }
 
+# As push_copy_root, for one file, with mode. New file, then mv: a running
+# program (Push3 and push_hook.so, sh and its script) keeps the old one.
+push_replace_root() {
+    local src="$1"
+    local dst="$2"
+    local mode="$3"
+    push_copy_root "${src}" "${dst}.new"
+    push_exec_root "chmod ${mode} '${dst}.new' && mv -f '${dst}.new' '${dst}'"
+}
+
+# Start guard of push-display: <local hack dir> <remote hack dir>
+push_guard_files() {
+    push_replace_root "$1/known-os" "$2/known-os" 644
+    push_replace_root "$1/guard-watch" "$2/guard-watch" 755
+    push_replace_root "$1/start-guard" "$2/start-guard" 755
+}
+
 # Copy file FROM Push
 push_fetch() {
     local src="$1"
@@ -167,6 +184,13 @@ detect_user_data_dir() {
     done
     warn "Could not auto-detect writable data dir. Defaulting to /data"
     echo "/data"
+}
+
+# AbletonOS version, such as 3.23. Same rule as start-guard. Empty: not found.
+push_os_version() {
+    local release
+    release=$(push_exec "cat /etc/os-release 2>/dev/null") || true
+    sed -n "/^VERSION_ID=/{s/[\"']//g;s/.*-v//p;q;}" <<<"${release}"
 }
 
 # Get Push architecture
@@ -302,6 +326,23 @@ service_status() {
             fi
         "
     fi
+}
+
+# Fill in a hack's own init.d template, write to tmp file, return path
+render_initd_template() {
+    local template="$1"
+    local hack_id="$2"
+    local port="$3"
+    local tmp
+    tmp=$(mktemp)
+    sed \
+        -e "s|{{HACK_ID}}|${hack_id}|g" \
+        -e "s|{{SVC_NAME}}|$(service_name "${hack_id}")|g" \
+        -e "s|{{HACK_DIR}}|${PUSH_HACK_REMOTE_DIR}/hacks/${hack_id}|g" \
+        -e "s|{{LOG_DIR}}|${PUSH_HACK_REMOTE_DIR}/logs|g" \
+        -e "s|{{PORT}}|${port}|g" \
+        "${template}" > "${tmp}"
+    echo "${tmp}"
 }
 
 # Generate an init.d script for a hack, write to tmp file, return path
