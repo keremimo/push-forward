@@ -120,10 +120,16 @@ func (f *FileOps) lookReal(path string, last, advanced bool) (*place, error) {
 	if advanced {
 		roots = append(slices.Clone(roots), advancedRoot)
 	}
+	refused := errLinkOut
 	for _, root := range roots {
 		dir, err := filepath.EvalSymlinks(root)
-		if err != nil {
-			continue // not there
+		if err != nil { // not there: then the path is not either, and no link leads out
+			if dir, err := realPath(root, true); err == nil {
+				if _, in := beneath(dir, real); in {
+					refused = &fs.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}
+				}
+			}
+			continue
 		}
 		if rel, ok := beneath(dir, real); ok {
 			// Each drive is its own root: a link swapped in cannot lead to another one.
@@ -139,7 +145,7 @@ func (f *FileOps) lookReal(path string, last, advanced bool) (*place, error) {
 			return &place{r, rel}, nil
 		}
 	}
-	return nil, errLinkOut
+	return nil, refused
 }
 
 func realPath(path string, last bool) (string, error) {
@@ -184,6 +190,9 @@ func (f *FileOps) protected(p *place) bool {
 // openPlain opens a file to read. A pipe would hold us forever.
 func (p *place) openPlain(rel string) (*os.File, error) {
 	file, err := p.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, unix.ENXIO) { // socket
+		return nil, errNotPlain
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +264,8 @@ func (o fileOwner) give(file *os.File, mode fs.FileMode) {
 	}
 }
 
-// mkdir makes one folder. Owner is set on the opened folder, not by name.
+// mkdir makes one folder. Owner is set on the opened folder, not by name. The
+// setgid bit comes from the folder above, and stays.
 func (p *place) mkdir(rel string, mode fs.FileMode, o fileOwner) error {
 	if err := p.Mkdir(rel, 0o700); err != nil {
 		return err
@@ -265,7 +275,11 @@ func (p *place) mkdir(rel string, mode fs.FileMode, o fileOwner) error {
 		return err
 	}
 	defer dir.Close()
-	o.give(dir, mode)
+	info, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	o.give(dir, mode|info.Mode()&fs.ModeSetgid)
 	return nil
 }
 
@@ -672,7 +686,7 @@ func (f *FileOps) Copy(srcPath, dstPath string) error {
 		}
 		to, top := filepath.Join(dst.rel, sub), sub == "."
 		if it.info.IsDir() {
-			err = dst.mkdir(to, it.info.Mode().Perm(), o)
+			err = dst.mkdir(to, it.info.Mode()&(fs.ModePerm|fs.ModeSticky), o)
 			if !top && errors.Is(err, fs.ErrExist) { // "A" and "a", on FAT
 				err = nil
 			}

@@ -69,6 +69,7 @@ between minor versions).
 - Push Manager: an upload that took more than 30 seconds was cut. It now ends only after 60 seconds without data.
 - Push Manager: new folders from an upload belonged to root, and so did the files in them, so Live could not write there. They now get the owner of the folder they are in. Folders from earlier uploads stay as they are.
 - Push Manager: copying a folder into itself did not end.
+- Push Manager: a pipe or a socket in a folder stopped its ZIP download, or cut it short without an error. It is now left out.
 - After Push Manager was replaced, it could show the reason why the version before had refused an update. It now looks again.
 - A button press or release that came right after a SysEx message (for example the battery state) could be lost in Push Manager. The reader in `core/alsaseq` did not skip the bytes that the kernel adds after a SysEx. Found in the code and in tests, not yet seen on a Push.
 - Push Catalog no longer removes `push-manager`, `push-display` or `push-catalog`. These are the base install; use `scripts/uninstall.sh`.

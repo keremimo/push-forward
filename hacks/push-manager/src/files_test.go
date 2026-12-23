@@ -629,3 +629,77 @@ func TestReadOnlyChangesNothing(t *testing.T) {
 	b.has("data/music/set/kick.wav", "kick")
 	b.has("data/music/x", "-")
 }
+
+// A root that is not there is no link that leads out.
+func TestMissingRootIsNotFound(t *testing.T) {
+	b := useFiles(t)
+	config.AllowedRoots = append([]string{b.at("gone/root")}, config.AllowedRoots...)
+	fileOps = NewFileOps(config.AllowedRoots, false)
+	b.link(b.at("gone/root/x"), "data/music/later")
+	b.link(b.at("gone"), "data/music/above")
+	b.link(b.at("outside"), "data/music/out")
+	w := httptest.NewRecorder()
+	handleList(w, httptest.NewRequest("GET", "/api/list", nil))
+	b.code("list without a path", 404)(w.Code, w.Body.String())
+	for _, more := range []string{"", "&advanced=1"} {
+		for _, p := range []string{"gone/root", "gone/root/x/y", "data/music/later", "media/gone", "media/gone/x"} {
+			b.code("list "+p, 404)(b.ask(handleList, p, more, "", ""))
+			b.code("download "+p, 404)(b.ask(handleDownload, p, more, "", ""))
+		}
+		b.code("list out", 403)(b.ask(handleList, "data/music/out/none", more, "", ""))
+	}
+	b.code("copy", 404)(b.copy("gone/root/x", "other/x"))
+	b.code("rename", 404)(b.rename("gone/root/x", "other/x"))
+	if err := os.MkdirAll(b.at("gone"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.code("above a missing root", 403)(b.ask(handleList, "data/music/above", "", "", ""))
+	b.code("list, parent there", 404)(b.ask(handleList, "gone/root/x", "", "", ""))
+	b.same()
+}
+
+func TestSocketIsNoPlainFile(t *testing.T) {
+	b := useFiles(t)
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	t.Chdir(b.at("data/music/set")) // the path of a socket is short
+	if err := unix.Bind(fd, &unix.SockaddrUnix{Name: "a.sock"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := b.ask(handleDownload, "data/music/set/a.sock", "", "", ""); code != 403 || !strings.Contains(body, errNotPlain.Error()) {
+		t.Errorf("%d %s", code, body)
+	}
+	b.code("copy", 403)(b.copy("data/music/set", "data/music/set2"))
+	b.has("data/music/set2/kick.wav", "-")
+	_, body := b.ask(handleDownload, "data/music/set", "", "", "")
+	z, err := zip.NewReader(strings.NewReader(body), int64(len(body)))
+	if err != nil || len(z.File) != 1 || z.File[0].Name != "kick.wav" {
+		t.Errorf("ZIP: %v %+v", err, z)
+	}
+}
+
+func TestFolderBitsStay(t *testing.T) {
+	b := useFiles(t)
+	b.write("data/music/tree/sticky/x", "x")
+	b.write("data/music/tree/suid/x", "x")
+	if err := errors.Join(os.Chmod(b.at("data/music/tree/sticky"), 0o777|os.ModeSticky), os.Chmod(b.at("data/music/tree/suid"), 0o755|os.ModeSetuid),
+		os.Mkdir(b.at("other/group"), 0o755), os.Chmod(b.at("other/group"), 0o755|os.ModeSetgid)); err != nil {
+		t.Fatal(err)
+	}
+	b.code("copy", 200)(b.copy("data/music/tree", "data/music/tree2"))
+	b.code("copy", 200)(b.copy("data/music/tree", "other/group/tree"))
+	b.code("upload", 200)(b.upload("other/group", "x", "one/two/x", "x"))
+	for p, want := range map[string]os.FileMode{"data/music/tree2/sticky": 0o777 | os.ModeSticky, "data/music/tree2/suid": 0o755, "data/music/tree2": 0o755,
+		"other/group/tree/sticky": 0o777 | os.ModeSticky | os.ModeSetgid, "other/group/tree/suid": 0o755 | os.ModeSetgid,
+		"other/group/one": 0o755 | os.ModeSetgid, "other/group/one/two": 0o755 | os.ModeSetgid, "other/group/one/two/x": 0o644} {
+		fi, err := os.Stat(b.at(p))
+		if err != nil {
+			t.Error(err)
+		} else if fi.Mode()&^os.ModeDir != want {
+			t.Errorf("%s: %v, not %v", p, fi.Mode(), want)
+		}
+	}
+}
