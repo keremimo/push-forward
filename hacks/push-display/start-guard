@@ -9,8 +9,9 @@ HOOK=$DIR/push_hook.so
 
 get() { cat "$G/$1" 2>/dev/null; }
 
-# New file, then mv. Empty file = disk full.
+# New file, then mv. Empty file = disk full. Folder there: mv would go into it.
 put() {
+    [ ! -d "$G/$1" ] || return 1
     echo "$2" 2>/dev/null >"$G/$1.guard" && [ -s "$G/$1.guard" ] && mv -f "$G/$1.guard" "$G/$1" 2>/dev/null
 }
 
@@ -52,6 +53,9 @@ mkdir -p "$G" 2>/dev/null || exit 0
 # 2. Old watcher must not see our restart
 OLD=$(get watch.pid)
 runs "$OLD" guard-watch && kill "$OLD" 2>/dev/null
+
+# Failed write below must not leave the old answer
+rm -f "$G/last" 2>/dev/null || exit 0
 
 # 3. Our own restart: start before it did not fail
 N=$(get starts)
@@ -95,9 +99,18 @@ if [ -n "$WHY" ]; then
     exit 0
 fi
 
+# No watcher, no healthy start, and 3 good starts look like crashes. So no hook, no count.
+# sh -n say yes to an empty file.
+if ! { [ -s "$DIR/guard-watch" ] && sh -n "$DIR/guard-watch" 2>/dev/null; }; then
+    put last 'off watcher'
+    exit 0
+fi
+
 # 6. Hook. Watcher must hold no pipe of ours: caller waits for it to close.
 put starts $((N + 1)) || exit 0
-nice -n 10 sh "$DIR/guard-watch" </dev/null >/dev/null 2>&1 &
+NICE=
+command -v nice >/dev/null 2>&1 && NICE='nice -n 10'
+$NICE sh "$DIR/guard-watch" </dev/null >/dev/null 2>&1 &
 if put watch.pid $! && put last on; then
     echo "$HOOK"
 else

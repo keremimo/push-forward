@@ -87,12 +87,16 @@ hook_off() {
 
 # Run the watcher here, no real time. Each sleep is one tick: "$1" gets the tick number.
 watch() {
+    rm -f "$TMP/syncs"
     (
         STEP=$1 TICKS=0
+        sync() { echo "sync, off=$(state off)" >>"$TMP/syncs"; }
         sleep() {
             [ "$1" = 0.05 ] || exit 9
             TICKS=$((TICKS + 1))
             echo "$TICKS" >"$TMP/ticks"
+            # Guard may write the number after the first look
+            [ "$TICKS" != 1 ] || echo $$ >"$G/watch.pid"
             "$STEP" "$TICKS"
         }
         . "$GUARD_DIR/guard-watch"
@@ -231,10 +235,45 @@ foreign_process() {
     [ -n "$(tr '\0' ' ' <"/proc/$F/cmdline")" ] || fail 'killed'
     kill "$F"
 }
+healthy() { [ "$(state starts)" = 0 ]; }
 guard_starts_real_watcher() {
     apps; guard; hook_on
-    healthy() { [ "$(state starts)" = 0 ]; }
     soon 5 healthy || fail "starts is '$(state starts)'"
+}
+
+no_watcher() {
+    eq output "$OUT" ''
+    eq last "$(state last)" 'off watcher'
+    eq starts "$(state starts)" "$1"
+    eq off "$(state off)" ''
+    eq watchers "$(watchers)" ''
+}
+watcher_missing() {
+    rm "$GUARD_DIR/guard-watch"
+    for I in 1 2 3 4; do guard; no_watcher ''; done
+    echo 2 >"$G/starts"; guard; no_watcher 2
+}
+watcher_broken() {
+    echo 'if true; then' >"$GUARD_DIR/guard-watch"; guard; no_watcher ''
+    : >"$GUARD_DIR/guard-watch"; guard; no_watcher ''
+    cp "$SRC/guard-watch" "$GUARD_DIR/"; chmod 000 "$GUARD_DIR/guard-watch"; guard; no_watcher ''
+}
+no_nice() {
+    mkdir -p "$TMP/bin"
+    for C in sh cat cut mkdir tr sed grep mv rm sleep; do ln -sf "$(PATH=/usr/bin:/bin which "$C")" "$TMP/bin/$C"; done
+    PATH_WAS=$PATH PATH=$TMP/bin
+    ! command -v nice >/dev/null || fail 'nice is there'
+    apps; guard; hook_on
+    soon 5 healthy || fail "starts is '$(state starts)'"
+    PATH=$PATH_WAS
+}
+# starts is a folder: put must refuse, and old "on" must not stay
+failed_write() {
+    echo on >"$G/last"; mkdir "$G/starts"
+    guard
+    eq output "$OUT" ''
+    eq last "$(state last)" ''
+    eq 'files in the folder' "$(ls -A "$G/starts")" ''
 }
 
 # --- watcher ---
@@ -279,6 +318,7 @@ w_3_in_300() {
     eq off "$(state off)" crashes
     eq starts "$(state starts)" 0
     eq 'last tick' "$(cat "$TMP/ticks")" 80
+    eq syncs "$(cat "$TMP/syncs")" 'sync, off=crashes'
 }
 s_push3() { case $1 in 2) gone 200; push3 201 ;; 4) gone 201; push3 202 ;; 6) gone 202; push3 203 ;; esac; }
 w_push3() { apps; watch s_push3; eq off "$(state off)" crashes; }
@@ -296,6 +336,73 @@ s_twin() { if [ $(($1 % 2)) = 0 ]; then gone 10; else live 10; fi; }
 w_known_first() { apps; echo 2 >"$G/starts"; watch s_twin; eq off "$(state off)" ''; eq starts "$(state starts)" 0; }
 
 w_keeps_update() { apps; echo update >"$G/off"; watch s_push3; eq off "$(state off)" update; }
+
+s_replaced() { [ "$1" != 7 ] || echo 99999 >"$G/watch.pid"; }
+w_replaced() { apps; watch s_replaced; eq 'last tick' "$(cat "$TMP/ticks")" 7; }
+
+# Our own restarts. Uptime follows the ticks, note as start-guard write it.
+clock() { uptime_is $((500 + $1 * 5)); }
+note() { sh "$GUARD_DIR/start-guard" planned; }
+
+s_noted() {
+    clock "$1"
+    case $1 in 10) note; new_live 100 101 ;; 25) note; new_live 101 102 ;; 40) note; new_live 102 103 ;; esac
+}
+w_planned_live() {
+    apps; watch s_noted
+    eq off "$(state off)" ''
+    eq ticks "$(cat "$TMP/ticks")" 120
+    [ ! -e "$G/planned" ] || fail 'planned stays'
+}
+s_not_noted() { clock "$1"; case $1 in 10) new_live 100 101 ;; 25) new_live 101 102 ;; 40) new_live 102 103 ;; esac; }
+w_same_without_notes() { apps; watch s_not_noted; eq off "$(state off)" crashes; }
+
+# Both restart, Push3 two ticks later. Three times.
+s_both() {
+    clock "$1"
+    case $1 in
+        10) note; gone 200; new_live 100 101 ;; 12) push3 201 ;;
+        25) note; gone 201; new_live 101 102 ;; 27) push3 202 ;;
+        40) note; gone 202; new_live 102 103 ;; 42) push3 203 ;;
+    esac
+}
+w_planned_both() { apps; watch s_both; eq off "$(state off)" ''; }
+
+# New note before the last one is removed: covers again
+s_note_each() { clock "$1"; case $1 in 10 | 11 | 12 | 13) note; new_live $((90 + $1)) $((91 + $1)) ;; esac; }
+w_new_note() { apps; watch s_note_each; eq off "$(state off)" ''; }
+
+# Note covers 10. Then three crashes: at once, or after both are back.
+s_second_at_once() { clock "$1"; case $1 in 10) note; new_live 100 101 ;; 11) new_live 101 102 ;; 12) new_live 102 103 ;; 13) new_live 103 104 ;; esac; }
+s_second_later() { clock "$1"; case $1 in 10) note; new_live 100 101 ;; 14) new_live 101 102 ;; 18) new_live 102 103 ;; 22) new_live 103 104 ;; esac; }
+s_push3_later() { clock "$1"; case $1 in 10) note; new_live 100 101 ;; 14) gone 200; push3 201 ;; 18) gone 201; push3 202 ;; 22) gone 202; push3 203 ;; esac; }
+w_one_note_one_restart() {
+    apps; watch s_second_at_once
+    eq off "$(state off)" crashes; eq 'last tick' "$(cat "$TMP/ticks")" 13
+    for S in s_second_later s_push3_later; do
+        fresh; apps; watch "$S"
+        eq "off, $S" "$(state off)" crashes; eq "last tick, $S" "$(cat "$TMP/ticks")" 22
+    done
+}
+
+# Written at tick 2. Tick 26 is 120 s later, 27 is too old.
+s_at_120() { clock "$1"; case $1 in 2) note ;; 26) new_live 100 101 ;; 28) new_live 101 102 ;; 30) new_live 102 103 ;; esac; }
+s_at_125() { clock "$1"; case $1 in 2) note ;; 27) new_live 100 101 ;; 29) new_live 101 102 ;; 31) new_live 102 103 ;; esac; }
+w_note_age() {
+    apps; watch s_at_120; eq 'off, 120 s' "$(state off)" ''
+    fresh; apps; watch s_at_125; eq 'off, 125 s' "$(state off)" crashes
+    [ ! -e "$G/planned" ] || fail 'old note stays'
+}
+# Bad note: no cover, no crash of the watcher
+s_bad_note() { clock "$1"; case $1 in 10 | 20 | 30) echo "$NOTE_IS" >"$G/planned"; new_live $((99 + $1 / 10)) $((100 + $1 / 10)) ;; esac; }
+w_bad_note() {
+    for NOTE_IS in "other-boot 500" "$BOOT 08" "$BOOT x" "$BOOT" '' "$BOOT 99999"; do
+        fresh; apps; watch s_bad_note; eq "off, note '$NOTE_IS'" "$(state off)" crashes
+    done
+}
+# Guard needs the note: watcher leaves it while the programs are gone
+s_stop() { clock "$1"; case $1 in 3) note; gone 100; gone 200 ;; 8) exit 0 ;; esac; }
+w_note_left_for_guard() { apps; watch s_stop; [ -e "$G/planned" ] || fail 'planned is gone'; }
 
 # --- run ---
 
@@ -322,6 +429,10 @@ run 'returns in under 1 s while the watcher runs' returns_fast
 run 'old watcher ends' old_watcher_ends
 run 'a foreign process in watch.pid is not killed' foreign_process
 run 'watcher from the guard: healthy in real time' guard_starts_real_watcher
+run 'watcher missing: no hook, not counted' watcher_missing
+run 'watcher broken: no hook, not counted' watcher_broken
+run 'no nice: watcher runs' no_nice
+run 'failed write leaves no old last' failed_write
 run 'watcher: 60 s same: starts=0' w_60
 run 'watcher: 59 s: not' w_59
 run 'watcher: Live missing: not healthy' w_no_live
@@ -336,6 +447,15 @@ run 'watcher: 3 new numbers in more than 300 s: no off' w_3_in_305
 run 'watcher: ends after 600 s' w_ends
 run 'watcher: known number first' w_known_first
 run 'watcher: off=update stays' w_keeps_update
+run 'watcher: goes when another one is in watch.pid' w_replaced
+run 'watcher: 3 planned restarts of Live: no off' w_planned_live
+run 'watcher: the same without notes: off=crashes' w_same_without_notes
+run 'watcher: 3 planned restarts of both: no off' w_planned_both
+run 'watcher: a new note covers again' w_new_note
+run 'watcher: one note does not cover a second restart' w_one_note_one_restart
+run 'watcher: note counts for 120 s' w_note_age
+run 'watcher: bad note' w_bad_note
+run 'watcher: note stays for the guard' w_note_left_for_guard
 
 end_watchers
 rm -rf "$TMP"

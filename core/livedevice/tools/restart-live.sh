@@ -46,6 +46,9 @@ lines=$(wc -l < "$LOG")
 
 kill -TERM "$old"
 sleep 6 # SavePrefs takes well under a second; give it room
+# our restart, not a crash: the start watcher must not count it
+GUARD=/data/push-hack/hacks/push-display/start-guard
+[ -f "$GUARD" ] && sh "$GUARD" planned >/dev/null 2>&1
 kill -9 "$old" 2>/dev/null
 
 new=""

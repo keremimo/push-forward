@@ -1,7 +1,7 @@
 #!/bin/sh
 # start-guard run this in background. Look at Live and Push3 every 5 s for 10 min.
 # Same numbers for 60 s: healthy, starts=0. New number 3 times in 300 s: off=crashes.
-# Never restart anything.
+# Our own restart has a note in "planned": not counted. Never restart anything.
 G=${GUARD_DIR:-/data/push-hack/hacks/push-display}/guard
 PROC=${GUARD_PROC:-/proc}
 
@@ -41,21 +41,61 @@ look() {
     done
 }
 
+num() {
+    case $1 in
+        0) ;;
+        '' | *[!0-9]* | 0* | ???????????????????*) return 1 ;;
+    esac
+}
+
+# Note of our own restart into NOTE. Other note than before: covers again.
+# Not this boot, or older than 120 s: remove.
+read_note() {
+    WAS=$NOTE NOTE= BOOT= UP=
+    [ -r "$G/planned" ] && read -r NOTE <"$G/planned"
+    [ "$NOTE" = "$WAS" ] || COVERED=
+    [ -e "$G/planned" ] || return
+    read -r BOOT <"$PROC/sys/kernel/random/boot_id"
+    read -r UP <"$PROC/uptime"
+    UP=${UP%%.*} AT=${NOTE#* }
+    if [ -z "$BOOT" ] || [ "$NOTE" != "$BOOT $AT" ] || ! num "$AT" || ! num "$UP" ||
+        [ "$AT" -gt "$UP" ] || [ $((UP - AT)) -gt 120 ]; then
+        NOTE= COVERED=
+        rm -f "$G/planned"
+    fi
+}
+
+# New number of $1 (L or P) is from our own restart? One note covers each program once.
+ours() {
+    [ -n "$NOTE" ] || return 1
+    case $COVERED in *"$1"*) return 1 ;; esac
+    COVERED=$COVERED$1
+}
+
 # $1 = tick of the new number before the last one. 60 ticks = 300 s.
 check_loop() {
     [ -n "$1" ] && [ $((T - $1)) -le 60 ] || return
     # User prepared an update: keep that reason
     OFF=
     [ -r "$G/off" ] && read -r OFF <"$G/off"
-    [ "$OFF" = update ] || put off crashes
+    # sync: user will cut the power soon
+    [ "$OFF" = update ] || { put off crashes; sync; }
     exit 0
 }
 
 # T = tick now, SAME = tick since both have same number.
 # L1 L2, P1 P2 = ticks of last two new numbers.
-T=0 SAME= HEALTHY= LIVE= PUSH= L1= L2= P1= P2=
+# COVERED = programs that NOTE already covered.
+T=0 SAME= HEALTHY= LIVE= PUSH= L1= L2= P1= P2= NOTE= COVERED=
 while :; do
+    # Other watcher took over? Tick 0: guard has not written our number yet.
+    if [ "$T" -gt 0 ]; then
+        W=
+        [ -r "$G/watch.pid" ] && read -r W <"$G/watch.pid"
+        [ "$W" = $$ ] || exit 0
+    fi
     look
+    read_note
     if [ -z "$NOW_L" ] || [ -z "$NOW_P" ]; then
         SAME=
     elif [ -z "$SAME" ] || [ "$NOW_L" != "$LIVE" ] || [ "$NOW_P" != "$PUSH" ]; then
@@ -65,13 +105,15 @@ while :; do
     fi
     # First number is no restart
     if [ -n "$NOW_L" ] && [ "$NOW_L" != "$LIVE" ]; then
-        [ -n "$LIVE" ] && { check_loop "$L1"; L1=$L2 L2=$T; }
+        [ -n "$LIVE" ] && ! ours L && { check_loop "$L1"; L1=$L2 L2=$T; }
         LIVE=$NOW_L
     fi
     if [ -n "$NOW_P" ] && [ "$NOW_P" != "$PUSH" ]; then
-        [ -n "$PUSH" ] && { check_loop "$P1"; P1=$P2 P2=$T; }
+        [ -n "$PUSH" ] && ! ours P && { check_loop "$P1"; P1=$P2 P2=$T; }
         PUSH=$NOW_P
     fi
+    # Note used, both back and one tick the same: this restart is over
+    [ -n "$COVERED" ] && [ -n "$SAME" ] && [ "$T" -gt "$SAME" ] && rm -f "$G/planned"
     [ "$T" -ge 120 ] && exit 0
     # No sleep: end, not spin
     sleep "${GUARD_TICK:-5}" || exit 0
