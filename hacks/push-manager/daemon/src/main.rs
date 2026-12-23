@@ -11,6 +11,8 @@ mod log;
 #[cfg(target_os = "linux")]
 mod picture;
 #[cfg(target_os = "linux")]
+mod rest;
+#[cfg(target_os = "linux")]
 mod system;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

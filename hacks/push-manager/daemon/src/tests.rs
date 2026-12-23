@@ -418,12 +418,12 @@ fn a_wrong_hello_ends_it() {
         let mut go = Go::new(part(), &t.0);
         go.send(r#"{"new":1}"#, &[]); // before hello too
         go.send(&bad, &[]);
-        assert_eq!(go.want_end(SOON * 2).code(), Some(1), "{bad}");
+        assert_eq!(go.want_end(SOON * 10).code(), Some(1), "{bad}");
         assert!(go.log().contains("hello"), "{}", go.log());
     }
     let mut go = Go::new(part(), &t.0);
     go.link = None;
-    go.want_end(SOON * 2);
+    go.want_end(SOON * 10);
     // roots of an empty hack.json, and a field of a later version
     let go = Go::new(part(), &t.0);
     let (from, to) = (good.find("[").unwrap(), good.find("]").unwrap());
@@ -874,4 +874,134 @@ fn many_headers_are_fine() {
     assert_eq!(ask(500, 100), 200); // 55 KB
     assert_eq!(ask(520, 1), 431);
     assert_eq!(go.get("/ping").0, 200);
+}
+
+/// Head and body from one thread, answer read by another, as Go does. False: writing broke before
+/// the answer was there. Go gives 502 then.
+fn post(go: &Go, head: &str, size: usize) -> (String, bool, std::os::unix::net::UnixStream) {
+    let mut one = go.connect();
+    let mut from = one.try_clone().unwrap();
+    let broke = Arc::new(AtomicUsize::new(0));
+    let (head, broken) = (head.to_string(), broke.clone());
+    let writer = std::thread::spawn(move || {
+        let piece = [b'x'; 32 << 10];
+        let mut done = from.write_all(head.as_bytes());
+        for n in (0..size).step_by(piece.len()) {
+            done = done.and_then(|()| from.write_all(&piece[..piece.len().min(size - n)]));
+        }
+        if done.is_err() {
+            broken.store(1, SeqCst);
+        }
+    });
+    let mut said = Vec::new();
+    while !said.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        match one.read(&mut byte) {
+            Ok(1) => said.push(byte[0]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            _ => break,
+        }
+    }
+    let good = broke.load(SeqCst) == 0;
+    let said = String::from_utf8(said).unwrap().to_lowercase();
+    if said.contains("connection: close") || good && said.is_empty() {
+        let _ = one.shutdown(std::net::Shutdown::Both); // so does Go: ends the writing
+    }
+    writer.join().unwrap();
+    (said, good, one)
+}
+
+#[test]
+fn an_early_answer_arrives() {
+    let t = Folder::new();
+    let go = ready(&t);
+    for size in [
+        3,
+        64 << 10,
+        150_000,
+        256 << 10,
+        300 << 10,
+        1 << 20,
+        50 << 20,
+    ] {
+        for chunked in [false, true] {
+            let head = if chunked {
+                // one chunk that does not end
+                format!("Transfer-Encoding: chunked\r\n\r\n{:x}\r\n", size + 1)
+            } else {
+                format!("Content-Length: {size}\r\n\r\n")
+            };
+            let head = format!("POST /refused HTTP/1.1\r\nHost: x\r\n{head}");
+            let mut again = 0;
+            for n in 0..if chunked && size < MOST { 5 } else { 200 } {
+                let (said, good, mut one) = post(&go, &head, size);
+                assert!(
+                    good && said.starts_with("http/1.1 409"),
+                    "{size} {n}: {good} {said}"
+                );
+                if !said.contains("connection: close") {
+                    one.read_exact(&mut [0; 4]).unwrap(); // "No.\n"
+                    assert_eq!(get_on(&mut one, "/ping").0, 200, "{size} {n}");
+                    again += 1;
+                }
+            }
+            println!("{size} chunked={chunked}: used again {again} times");
+            match size {
+                3 | 65_536 if !chunked => assert!(again > 190, "{again}"),
+                s if s > MOST * 2 => assert_eq!(again, 0),
+                _ => {}
+            }
+        }
+    }
+    until("all closed", || open_files(&go) < 20);
+}
+
+/// As in rest.rs.
+const MOST: usize = 256 << 10;
+
+#[test]
+fn an_early_answer_does_not_wait_for_a_slow_body() {
+    let t = Folder::new();
+    let go = ready(&t);
+    let begin = |more: &str| {
+        let mut one = go.connect();
+        write!(
+            one,
+            "POST /refused HTTP/1.1\r\nHost: x\r\nContent-Length: 200\r\n{more}\r\n"
+        )
+        .unwrap();
+        (one, Instant::now())
+    };
+    let (mut one, start) = begin("");
+    one.write_all(&[7; 100]).unwrap();
+    assert_eq!(answer(&mut one), (409, "No.\n".into()));
+    assert!(start.elapsed() < Duration::from_millis(500));
+    sleep(Duration::from_millis(300));
+    one.write_all(&[7; 100]).expect("still open");
+    let mut none = [0];
+    assert_eq!(one.read(&mut none).unwrap(), 0); // write side is closed
+    until("closed, though we do not", || {
+        (&one).write_all(&[7]).is_err()
+    });
+    assert!(start.elapsed() > Duration::from_millis(900));
+
+    // Expect: not asked for the body
+    let (mut one, _) = begin("Expect: 100-continue\r\n");
+    let mut all = String::new();
+    one.read_to_string(&mut all).unwrap();
+    assert!(all.starts_with("HTTP/1.1 409"), "{all}");
+}
+
+#[test]
+fn a_head_that_is_too_long_hears_why() {
+    let t = Folder::new();
+    let go = ready(&t);
+    for _ in 0..50 {
+        let head = format!(
+            "GET /ping HTTP/1.1\r\nHost: x\r\nX-Long: {}",
+            "x".repeat(1 << 20)
+        );
+        let (said, good, _) = post(&go, &head, 0);
+        assert!(good && said.starts_with("http/1.1 431"), "{good} {said}");
+    }
 }

@@ -191,6 +191,7 @@ between the two are in [the plan](../plans/2026-12-23-rust-push-manager-files.md
 | `main.rs`, `web.rs` | Start and end, the server, `work` for blocking code, errors with status and text |
 | `link.rs` | The control link to Go: settings, connections, opened files |
 | `tmp.rs` | The folder `files-tmp`: one Rust part at a time, emptied at the start. Refused if it belongs to another user or others can write there |
+| `rest.rs` | An answer before the whole body has come (403, 413, 507): lets Go read it before the connection closes |
 | `files/`, `system.rs`, `picture.rs` | The slices. No routes yet |
 | `tests.rs`, `tests/go.rs` | The tests. They play Go |
 

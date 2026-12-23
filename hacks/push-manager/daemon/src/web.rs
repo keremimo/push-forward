@@ -1,7 +1,7 @@
 //! HTTP over the connections that Go sends, and the life of the program. The slices have the routes.
 
 use crate::link::{Hello, Link, Message};
-use crate::{log, tmp};
+use crate::{log, rest, tmp};
 use axum::Router;
 use axum::extract::Request;
 use axum::http::StatusCode;
@@ -303,12 +303,15 @@ async fn serve(routes: Router, mut messages: UnboundedReceiver<Message>, app: &A
             }
         };
         // no time limits here, Go has them. an idle connection stays until Go closes it
-        let served = http1::Builder::new()
+        let mut served = http1::Builder::new()
             .header_read_timeout(None)
             .max_buf_size(BUFFER)
             .max_headers(HEADERS)
             .serve_connection(TokioIo::new(stream), routes.clone());
-        open.spawn(async { _ = served.await }); // Err: client went away
+        open.spawn(async {
+            let _ = (&mut served).await; // Err: client went away, or a bad request, which hyper has answered
+            rest::close(served.into_parts().io.into_inner()).await
+        });
     }
 }
 
@@ -325,7 +328,7 @@ fn around(slices: Router) -> Router {
 
 /// A panic in a route: 500, and the connection lives on.
 async fn catch(request: Request, next: Next) -> Response {
-    let mut answer = pin!(next.run(request));
+    let mut answer = pin!(rest::answer(request, |request| next.run(request)));
     poll_fn(|cx| {
         catch_unwind(AssertUnwindSafe(|| answer.as_mut().poll(cx)))
             .unwrap_or_else(|_| Poll::Ready(bug().into_response()))
