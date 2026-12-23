@@ -387,6 +387,31 @@ fn too_many_events() {
     assert_eq!(listen(&k, NAMED), ["0 16:0", "1000 16:0", "1001 cc 49 0"]);
 }
 
+/// The caller hears of each loss, the log at most each 5 s. The last ones are said too, also when no
+/// loss follows and the connection is a new one.
+#[test]
+fn few_log_lines_in_a_flood() {
+    let k = push(16);
+    let losses = [1000, 1001, 2000, 5999, 6000, 6001, 7000, 14_000, 14_001];
+    for at in losses {
+        k.step(at, |k| (0..201).for_each(|_| k.send(&button(127))));
+    }
+    k.step(14_002, |k| k.plan("read", &[19]));
+    k.step(40_000, |_| {});
+    let mut want = vec!["0 16:0".to_string()];
+    want.extend(losses.map(|at| format!("{at} 16:0")));
+    want.extend(["14002 lost".into(), "19002 16:0".into()]);
+    assert_eq!(listen(&k, NAMED), want);
+    let s = k.state();
+    let lines: Vec<_> = s.log.iter().filter(|l| l.contains("too many")).collect();
+    let text = "In: too many events, some are lost. Times since the last line:";
+    let said = [(1000, 1), (6000, 4), (14_000, 3), (24_002, 1)];
+    assert_eq!(
+        lines,
+        said.map(|(at, n)| format!("{at} {text} {n}")).each_ref()
+    );
+}
+
 /// Nothing waits, and a SysEx finds no room: poll does not wake up. Seen at the next look, before
 /// another event is lost for it.
 #[test]

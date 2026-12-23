@@ -69,6 +69,10 @@ pub trait Kernel: Clone {
     fn list(&self) -> String;
     /// Since some moment.
     fn now(&self) -> Duration;
+    /// One line. Tests keep it.
+    fn log(&self, text: &str) {
+        crate::log(text);
+    }
 }
 
 impl Settled {

@@ -74,6 +74,7 @@ pub struct State {
     pub opens: Option<usize>,
     pub fail: HashMap<String, VecDeque<i32>>,
     pub largest_read: usize,
+    pub log: Vec<String>,
     next_file: i32,
     files: HashMap<i32, Queue>,
     steps: VecDeque<(u64, Step)>,
@@ -182,6 +183,7 @@ impl Fake {
             opens: None,
             fail: HashMap::new(),
             largest_read: 0,
+            log: Vec::new(),
             next_file: 100,
             files: HashMap::new(),
             steps: VecDeque::new(),
@@ -451,5 +453,11 @@ impl Kernel for Fake {
 
     fn now(&self) -> Duration {
         Duration::from_millis(self.state().now)
+    }
+
+    fn log(&self, text: &str) {
+        let mut s = self.state();
+        let line = format!("{} {text}", s.now);
+        s.log.push(line);
     }
 }

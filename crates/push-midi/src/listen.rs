@@ -2,7 +2,7 @@
 //! gets another number, and ends when it is told.
 
 use crate::kernel::{Buffer, Client, Kernel, MIDI_APP, Read, SUBS_WRITE, WRITE, Woken};
-use crate::{Addr, Caps, Event, Settled, Stop, events, find, log, parse_ports, subscribed, sys};
+use crate::{Addr, Caps, Event, Settled, Stop, events, find, parse_ports, subscribed, sys};
 use rustix::io::Errno;
 use std::io;
 use std::time::Duration;
@@ -77,10 +77,10 @@ pub fn listen_on<K: Kernel>(
         Source::Named { or, .. } => or,
         Source::Fixed(a) => Some(a),
     };
-    let mut buf = Buffer::new();
+    let mut kept = Kept::default();
     let mut said = String::new();
     loop {
-        let why = match connection(kernel, me, source, &mut known, stop, &mut buf, &mut on) {
+        let why = match connection(kernel, me, source, &mut known, stop, &mut kept, &mut on) {
             End::Stopped => return,
             End::Moved => continue, // at most each 5 s
             End::Failed(why) => why,
@@ -90,7 +90,7 @@ pub fn listen_on<K: Kernel>(
             }
         };
         if why != said {
-            log(&format!("{}: {why}. New try each 5 s", me.port));
+            kernel.log(&format!("{}: {why}. New try each 5 s", me.port));
             said = why; // the same again: no new line
         }
         let end = kernel.now().saturating_add(PAUSE);
@@ -103,6 +103,41 @@ pub fn listen_on<K: Kernel>(
                 return;
             }
         }
+    }
+}
+
+/// Stays when the connection is a new one.
+struct Kept {
+    buf: Buffer,
+    /// Not in the log yet.
+    losses: u64,
+    /// No line about them before.
+    quiet: Duration,
+}
+
+impl Default for Kept {
+    fn default() -> Self {
+        Self {
+            buf: Buffer::new(),
+            losses: 0,
+            quiet: Duration::ZERO,
+        }
+    }
+}
+
+impl Kept {
+    /// At most each 5 s: a flood must not fill the log.
+    fn say_losses<K: Kernel>(&mut self, kernel: &K, me: Names) {
+        let now = kernel.now();
+        if self.losses == 0 || now < self.quiet {
+            return;
+        }
+        kernel.log(&format!(
+            "{}: too many events, some are lost. Times since the last line: {}",
+            me.port, self.losses
+        ));
+        self.losses = 0;
+        self.quiet = now.saturating_add(PAUSE);
     }
 }
 
@@ -122,7 +157,7 @@ fn connection<K: Kernel>(
     source: Source,
     known: &mut Option<Addr>,
     stop: &Stop,
-    buf: &mut Buffer,
+    kept: &mut Kept,
     on: &mut impl FnMut(Got<'_>),
 ) -> End {
     let found = source.find(&kernel.list());
@@ -136,7 +171,7 @@ fn connection<K: Kernel>(
         Ok(c) => c,
         Err(e) => return End::Failed(format!("{}:{}: {e}", from.client, from.port)),
     };
-    log(&format!("{}: hears {}:{}", me.port, from.client, from.port));
+    kernel.log(&format!("{}: hears {}:{}", me.port, from.client, from.port));
     on(Got::Connected { from });
     let mut link = Link {
         from,
@@ -153,11 +188,12 @@ fn connection<K: Kernel>(
         if left.is_zero() {
             check = kernel.now().saturating_add(PAUSE);
             look = true;
+            kept.say_losses(kernel, me);
             match link.next(&kernel.list(), source) {
                 Next::Stay => {}
                 Next::Again => match client.subscribe(from) {
                     Err(e) if Errno::from_io_error(&e) != Some(Errno::BUSY) => {
-                        log(&format!("{}: subscribe again: {e}. Starts over", me.port));
+                        kernel.log(&format!("{}: subscribe again: {e}. Starts over", me.port));
                         break End::Moved;
                     }
                     _ => on(Got::Connected { from }),
@@ -173,10 +209,11 @@ fn connection<K: Kernel>(
             Woken::Time | Woken::Data => {}
         }
         look = true;
-        match client.read(buf, woken == Woken::Data) {
+        match client.read(&mut kept.buf, woken == Woken::Data) {
             Ok(Read::Bytes(bytes)) => events(bytes).for_each(|e| on(Got::Event(e))),
             Ok(Read::Overrun) => {
-                log(&format!("{}: too many events, some are lost", me.port));
+                kept.losses += 1;
+                kept.say_losses(kernel, me);
                 on(Got::Connected { from });
             }
             Ok(Read::Empty) => look = false,
