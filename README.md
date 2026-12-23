@@ -21,7 +21,7 @@ This project is inspired by the work done for Ableton Move in the [Move Anything
 > This project is <ins>**NOT**</ins> approved, endorsed or supported by Ableton. **Use at your own risk**. Back up important sets, files and samples before installing the hack and familiarize yourself with the [official recovery methods for Push 3 Standalone](https://help.ableton.com/hc/en-us/articles/10726712498076-Recovery-methods-for-Push-3-standalone) in case you need to restore your device.
 
 > [!CAUTION]
-> Never start a software update of your Push while Push Hack's screen is running: the Push can freeze. First [uninstall Push Hack, or press Prepare for update](MANUAL.md#before-an-abletonos-update). After the update, [bring Push Hack back](MANUAL.md#after-an-abletonos-update).
+> Never start a software update of your Push while Push Hack's screen is running: the Push can freeze. First [uninstall Push Hack, or press Prepare for update](MANUAL.md#before-an-abletonos-update), then turn your Push off and on. Start the update only when Push Hack says "Uninstall complete" or "Ready". After the update, [bring Push Hack back](MANUAL.md#after-an-abletonos-update).
 
 --- 
 ## 📺 Demo Video

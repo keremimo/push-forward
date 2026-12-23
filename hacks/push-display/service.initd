@@ -9,10 +9,11 @@
 ### END INIT INFO
 
 # Deployed by push-hack install.sh — do not edit on device
-#   start    put our lines in push3. Restart Push3 only if it run and lines changed
+#   start    same as patch. Boot call it: never restart Push3, a system update can run
 #   stop     take lines out. Restart Push3 only if it run and lines were there
 #   apply    put lines in, restart Push3 once if it run. Exit 4: it does not run
 #   patch    put lines in, nothing else
+# No "timeout" on this Push: lines go out, no restart, exit 5.
 HACK_DIR="{{HACK_DIR}}"
 LOG_DIR="{{LOG_DIR}}"
 HOOK_SO="$HACK_DIR/push_hook.so"
@@ -45,9 +46,7 @@ clean() {
 # Only the exact path count. Guard missing, broken, slow: no hook, Push start.
 # "|| H=": push3 with "set -e" must not end here.
 guard_line() {
-    T=
-    timeout 3 true 2>/dev/null && T='timeout 3 '
-    echo "H=\$(${T}sh $HACK_DIR/start-guard 2>/dev/null) || H=; [ \"\$H\" = $HOOK_SO ] && [ -r \"\$H\" ] && export LD_PRELOAD=\"\$H\" # push_hook"
+    echo "H=\$(timeout 3 sh $HACK_DIR/start-guard 2>/dev/null) || H=; [ \"\$H\" = $HOOK_SO ] && [ -r \"\$H\" ] && export LD_PRELOAD=\"\$H\" # push_hook"
 }
 
 # Print push3 with our lines before the launcher start
@@ -127,12 +126,17 @@ restart_push3() {
     return 3
 }
 
-start() {
+# Guard without time limit can hang, then no Live. So no line, screen stays off.
+put_lines() {
     prepare_logs
-    rewrite patched || return
-    # At boot Push3 does not run yet: S21push3 start it after us
-    if [ -n "$CHANGED" ] && running; then restart_push3; fi
+    timeout 3 true 2>/dev/null && { rewrite patched; return; }
+    rewrite clean || return
+    log "ERROR: no 'timeout' program, start-guard is not safe without it. Push Hack's screen stays off"
+    return 5
 }
+
+# At boot we come after push3 (S99). Changed lines count from the next start of Push3.
+start() { put_lines; }
 
 stop() {
     # Shutdown call us too: no kill and new start of Live then, lines stay
@@ -144,8 +148,7 @@ stop() {
 }
 
 apply() {
-    prepare_logs
-    rewrite patched || return
+    put_lines || return
     if running; then
         restart_push3
     elif launcher_lives; then
@@ -156,10 +159,7 @@ apply() {
     fi
 }
 
-patch() {
-    prepare_logs
-    rewrite patched
-}
+patch() { put_lines; }
 
 status() {
     if grep -q "$MARKER" "$PUSH3_INITD" 2>/dev/null; then

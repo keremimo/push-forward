@@ -9,7 +9,7 @@ run scripts/install.sh --yes || fail "exit $?"
 eq app "$(app)" "stop start:$D/push_hook.so "
 eq lines "$(grep -c push_hook "$PUSH3")" 1
 grep -q 'start-guard 2>/dev/null' "$PUSH3" || fail "no guard line"
-eq "apply is the last thing done" "$(grep -E '^(root|ableton|scp)' "$LOG" | grep -v 'grep -qi' | tail -n 1)" "$APPLY"
+eq "apply is the last thing done" "$(grep -E '^(root|ableton|scp)' "$LOG" | grep -vE 'grep -qi|cat .*guard/off' | tail -n 1)" "$APPLY"
 has "push-hack-push-display: active ✓" || fail "status not checked"
 has "push-hack-push-manager: inactive" || fail "stub that ended is called active"
 has "is new to Push Hack" && fail "known version called new"
@@ -120,6 +120,103 @@ run hacks/push-display/deploy.sh --remove || fail "remove: exit $?"
 run scripts/uninstall.sh --yes --purge || fail "second: exit $?"
 has "Push is clean" || fail "second: text"
 cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
+
+# Programs that look like Push3 to the check. Real /proc: name of the file is comm.
+mkdir -p "$R/x/push_hook.so" "$R/x/plain"
+cp /bin/sleep "$R/x/push_hook.so/Push3" # its path is in maps
+cp /bin/sleep "$R/x/plain/Push3"
+HOOKED="$R/x/push_hook.so/Push3 60"
+PLAIN="$R/x/plain/Push3 60"
+ENV="env LD_PRELOAD=/gone/push_hook.so $PLAIN"                 # starts just now
+OLD_LAUNCHER="env LD_PRELOAD=/gone/push_hook.so sh $R/push3-launcher.py" # starts the next Push3
+NOT_YET="Do not start an AbletonOS update now. Turn your Push off and on with its power button first."
+# $1 = name, $2 = other program that runs, rest: uninstall options. Never clean.
+not_clean() {
+    CASE="uninstall, not clean: $1"
+    $2 2>/dev/null & OTHER=$!
+    /bin/sleep 0.3
+    run scripts/uninstall.sh --yes "${@:3}" && fail "exit 0"
+    kill $OTHER; wait $OTHER 2>/dev/null
+    has "is clean" && fail "says clean"
+    has "Uninstall complete" && fail "says complete"
+    has "$NOT_YET" || fail "text"
+}
+installed() { push 3.23; run scripts/install.sh --yes || fail "install: exit $?"; }
+installed; not_clean "hook in Push3" "$HOOKED"
+not_clean "second run, still there" "$HOOKED"
+CASE="uninstall: again after the power cycle"
+$PLAIN & OTHER=$!
+run scripts/uninstall.sh --yes || fail "exit $?"
+kill $OTHER; wait $OTHER 2>/dev/null
+has "Uninstall complete. Push is clean." || fail "text"
+installed; not_clean "Push3 just started with it" "$ENV"
+installed; not_clean "launcher has it, no Push3 now" "$OLD_LAUNCHER"
+installed; not_clean "only push-display" "$HOOKED" --hack push-display
+installed; not_clean "purge" "$HOOKED" --purge
+not_clean "second run after a purge" "$HOOKED" --purge
+
+CASE="uninstall: pid file is gone, so nothing restarted"
+installed
+rm "$R/var/lib/push3.pid"
+not_clean "no pid file" "$HOOKED"
+eq app "$(app)" ""
+
+CASE="uninstall: Push3 cannot be read"
+installed
+bash -c "$R/x/plain/Push3 0.1 & exec /bin/sleep 60" & OTHER=$! # ended, nobody collects it: maps are empty
+/bin/sleep 0.5
+run scripts/uninstall.sh --yes && fail "exit 0"
+kill $OTHER; wait $OTHER 2>/dev/null
+has "is clean" && fail "says clean"
+has "cannot check if its screen still runs. $NOT_YET" || fail "text"
+
+CASE="uninstall of one hack: not all is clean"
+installed
+$HOOKED & OTHER=$!
+run scripts/uninstall.sh --yes --hack push-catalog || fail "exit $?"
+kill $OTHER; wait $OTHER 2>/dev/null
+has "clean" && fail "says clean"
+has "push-catalog is removed. The rest of Push Hack stays." || fail "text"
+
+CASE="install after Prepare: says what stays off"
+push 3.23
+mkdir -p "$D/guard"
+echo update >"$D/guard/off"
+run scripts/install.sh --yes || fail "exit $?"
+eq app "$(app)" "stop start:none "
+has "You pressed Prepare for update before, so Push Hack's screen and your hacks are still off. To bring them back, run ./scripts/install.sh --repair." || fail "text"
+eq off "$(cat "$D/guard/off")" update
+CASE="install after crashes: says it too"
+echo crashes >"$D/guard/off"
+run scripts/install.sh --yes || fail "exit $?"
+has "Live or the Push app stopped several times, so Push Hack's screen stays off. To turn it on, use Try again in Push Manager." || fail "text"
+CASE="install, nothing holds the screen off"
+rm "$D/guard/off"
+run scripts/install.sh --yes || fail "exit $?"
+has "off" && fail "says off"
+
+CASE="install drops the record of an old update before Push Manager starts"
+U=$R/data/push-hack/update
+mkdir -p "$U/staging/files"
+echo '{}' >"$U/pending.json"; echo keep >"$U/settings.json"
+run scripts/install.sh --yes --hack push-catalog || fail "exit $?"
+[ -e "$U/pending.json" ] || fail "another hack: gone"
+run scripts/install.sh --yes --dry-run || fail "exit $?"
+[ -e "$U/pending.json" ] || fail "dry run: gone"
+run scripts/install.sh --yes || fail "exit $?"
+[ -e "$U/pending.json" ] || [ -e "$U/staging" ] && fail "still there"
+[ -e "$U/settings.json" ] || fail "settings gone"
+[ "$(grep -n 'pending.json' "$LOG" | head -n 1 | cut -d: -f1)" -lt "$(grep -nE '^scp|push-manager start' "$LOG" | head -n 1 | cut -d: -f1)" ] || fail "too late"
+
+CASE="no timeout program on the Push: all but the screen"
+push 3.23
+printf '#!/bin/sh\nexit 127\n' >"$R/bin/timeout"; chmod +x "$R/bin/timeout"
+run scripts/install.sh --yes || fail "exit $?"
+has "Your Push has no 'timeout' program, so the start check is not safe. Push Hack's screen stays off." || fail "text"
+has "Installation complete" || fail "not complete"
+cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
+eq app "$(app)" ""
+rm "$R/bin/timeout"
 
 CASE="deploy.sh"
 push 3.23

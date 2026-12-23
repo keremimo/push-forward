@@ -52,6 +52,18 @@ eq scp "$(grep '^scp' "$LOG" | sed "s|.*: $R||; s|\.new\$||" | sort | tr '\n' ' 
     "/data/push-hack/hacks/push-display/guard-watch /data/push-hack/hacks/push-display/known-os /data/push-hack/hacks/push-display/start-guard /etc/init.d/push-hack-push-catalog /etc/init.d/push-hack-push-display /etc/init.d/push-hack-push-manager "
 eq "hook as it was" "$(cat "$D/push_hook.so")" hook
 
+CASE="no timeout program on the Push: all but the screen"
+updated 3.23
+printf '#!/bin/sh\nexit 127\n' >"$R/bin/timeout"; chmod +x "$R/bin/timeout"
+repair || fail "exit $?"
+rm "$R/bin/timeout"
+has "Your Push has no 'timeout' program, so the start check is not safe. Push Hack's screen stays off." || fail "text"
+has "Repair complete" || fail "not complete"
+cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
+eq app "$(app)" ""
+
+updated 3.23 # as before, for the next case
+repair || fail "exit $?"
 CASE="core file missing or broken: says so, changes nothing"
 broken() { # $1 = name in the text
     SHOT >"$R/before"

@@ -95,6 +95,17 @@ check_push3() {
     remove_push3_copies
 }
 
+# ── Push Hack's screen in the running Push app ────────────────────────────────
+# With it, a system update can freeze the Push. So never "clean" before it is gone.
+check_screen_gone() {
+    local rest="Do not start an AbletonOS update now. Turn your Push off and on with its power button first. Then run this script again."
+    case "$(screen_in_push3)" in
+        none) ;;
+        hook) die "Push Hack's files are removed, but its screen still runs in the Push app. ${rest}" ;;
+        *) die "Push Hack's files are removed, but this script cannot check if its screen still runs. ${rest}" ;;
+    esac
+}
+
 # ── PushHack Remote Script ────────────────────────────────────────────────────
 # Removes only the PushHack folder. Other Remote Scripts, and an old
 # PushHackBrowser or PushHackArrangement, are left alone.
@@ -159,6 +170,9 @@ main() {
     # Check push-hack is installed
     if ! push_exec "test -d '${PUSH_HACK_REMOTE_DIR}'" 2>/dev/null; then
         warn "push-hack does not appear to be installed (${PUSH_HACK_REMOTE_DIR} not found)"
+        check_push3
+        check_screen_gone
+        success "Uninstall complete. Push is clean."
         exit 0
     fi
 
@@ -209,7 +223,13 @@ main() {
     fi
 
     echo ""
+    [[ -n "${SPECIFIC_HACK}" && "${SPECIFIC_HACK}" != "push-display" ]] || check_screen_gone
     [[ "${DISPLAY_STOP_RC}" -eq 0 ]] || die "Push Hack is removed, but the Push app did not restart. Turn your Push off and on with its power button."
+    if [[ -n "${SPECIFIC_HACK}" ]]; then
+        success "${SPECIFIC_HACK} is removed. The rest of Push Hack stays."
+        echo ""
+        return
+    fi
     success "Uninstall complete. Push is clean."
     echo ""
     info "Verify: SSH into Push and run: ls /etc/init.d/ | grep '^push-hack-'"

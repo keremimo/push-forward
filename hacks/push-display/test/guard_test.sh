@@ -286,6 +286,32 @@ guard_timed_out() {
     # Stuck mv must not hold the pipe of the init script
     [ $((B - A)) -lt 300 ] || fail "took $(((B - A) * 10)) ms"
 }
+# Same for each other child: $1 = program, $2 = its arguments that hang
+no_pipe_held() {
+    fresh; apps
+    rm -rf "$TMP/slow"; mkdir -p "$TMP/slow"
+    REAL=$(which "$1")
+    printf '#!/bin/sh\ncase $* in %s) exec sleep 5 ;; esac\nexec %s "$@"\n' "$2" "$REAL" >"$TMP/slow/$1"
+    chmod 755 "$TMP/slow/$1"
+    PATH_WAS=$PATH PATH=$TMP/slow:$PATH
+    A=$(cut -d' ' -f1 /proc/uptime | tr -d .)
+    OUT=$(timeout $ONLY 1 /bin/sh "$GUARD_DIR/start-guard" $3 2>/dev/null)
+    B=$(cut -d' ' -f1 /proc/uptime | tr -d .)
+    PATH=$PATH_WAS
+    rm -rf "$TMP/slow"
+    eq "output, $1 hangs" "$OUT" ''
+    [ $((B - A)) -ge 90 ] || fail "$1 did not hang"
+    [ $((B - A)) -lt 300 ] || fail "$1: took $(((B - A) * 10)) ms"
+}
+children_hold_no_pipe() {
+    ONLY=--foreground
+    timeout --foreground 1 true 2>/dev/null || ONLY=
+    no_pipe_held mkdir '*'
+    no_pipe_held mkdir '*' planned
+    no_pipe_held rm '*'
+    no_pipe_held grep '*known-os*'
+    no_pipe_held sh '-n*'
+}
 # starts is a folder: put must refuse, and old "on" must not stay
 failed_write() {
     echo on >"$G/last"; mkdir "$G/starts"
@@ -454,6 +480,7 @@ run 'planned 121 s old' planned_old
 run 'planned from another boot' planned_other_boot
 run '5 planned restarts keep the hook' planned_5_times
 run 'returns in under 1 s while the watcher runs' returns_fast
+run 'a child that hangs does not hold the pipe' children_hold_no_pipe
 run 'old watcher ends' old_watcher_ends
 run 'a foreign process in watch.pid is not killed' foreign_process
 run 'watcher from the guard: healthy in real time' guard_starts_real_watcher

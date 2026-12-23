@@ -121,13 +121,23 @@ new "patched file passes sh -n"
 svc patch
 sh -n "$PUSH3_INITD" || fail "sh -n"
 
-new "no timeout program: line without it"
 mkdir "$TMP/notimeout"
 printf '#!/bin/sh\nexit 127\n' >"$TMP/notimeout/timeout"
 chmod +x "$TMP/notimeout/timeout"
+for DO in patch start apply restart; do
+    new "no timeout program, $DO: no line, says why, no restart"
+    start_app
+    PATH=$TMP/notimeout:$PATH svc $DO
+    eq exit $? 5
+    same
+    grep -q "no 'timeout' program.*screen stays off" "$TMP/out" || fail "$(cat "$TMP/out")"
+    eq log "$(log)" ""
+done
+new "no timeout program: old line goes"
+old_patch
 PATH=$TMP/notimeout:$PATH svc patch
-grep -qF "H=\$(sh $TMP/hack/start-guard 2>/dev/null) || H=; [" "$PUSH3_INITD" || fail "$(grep push_hook "$PUSH3_INITD")"
-start_app
+eq exit $? 5
+same
 
 # --- what the launcher gets ---
 
@@ -244,11 +254,16 @@ svc start || fail "exit $?"
 eq log "$(log)" ""
 eq line "$(lines "$MARKER")" 1
 
-new "start while running with the same line does not restart"
-svc patch
+new "start never restarts: a system update can be running"
 start_app
 svc start || fail "exit $?"
 eq log "$(log)" ""
+eq line "$(lines "$MARKER")" 1
+running || fail "app does not run"
+old_patch
+svc start || fail "old line: exit $?"
+eq "old line: log" "$(log)" ""
+grep -q 'start-guard 2>/dev/null' "$PUSH3_INITD" || fail "old line stays"
 
 new "stop and start, as the original's installer does"
 svc patch
@@ -260,7 +275,8 @@ eq "stop" "$(log)" "planned stop start:none "
 svc stop
 eq "second stop" "$(log)" ""
 svc start || fail "start: exit $?"
-eq "start" "$(log)" "$ONCE"
+eq "start" "$(log)" ""
+eq line "$(lines "$MARKER")" 1
 running || fail "app does not run"
 
 new "apply restarts once and writes planned"

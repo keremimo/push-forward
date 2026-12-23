@@ -9,7 +9,8 @@ HOOK=$DIR/push_hook.so
 
 get() { cat "$G/$1" 2>/dev/null; }
 
-# rm and mv: no output to our pipe. Stuck on a slow disk they would hold it after timeout.
+# Programs that touch the disk: no output to our pipe. Stuck on a slow disk they
+# would hold it after timeout.
 # New file, then mv. Empty file = disk full. Folder there: mv would go into it.
 put() {
     [ ! -d "$G/$1" ] || return 1
@@ -38,7 +39,7 @@ BOOT=$(cat "$PROC/sys/kernel/random/boot_id" 2>/dev/null)
 UP=$(cut -d. -f1 "$PROC/uptime" 2>/dev/null)
 
 if [ "$1" = planned ]; then
-    mkdir -p "$G" 2>/dev/null
+    mkdir -p "$G" >/dev/null 2>&1
     put planned "$BOOT $UP"
     exit 0
 fi
@@ -49,7 +50,7 @@ if runs "$(cat "${GUARD_PIDFILE:-/var/lib/push3.pid}" 2>/dev/null)" push3-launch
     exit 0
 fi
 
-mkdir -p "$G" 2>/dev/null || exit 0
+mkdir -p "$G" >/dev/null 2>&1 || exit 0
 
 # 2. Old watcher must not see our restart
 OLD=$(get watch.pid)
@@ -79,7 +80,7 @@ put os "$OS" || exit 0
 
 known() {
     [ -n "$OS" ] || return 1
-    grep -qxF -e "$OS" "$DIR/known-os" 2>/dev/null || [ "$(get allowed-os)" = "$OS" ]
+    grep -qxF -e "$OS" "$DIR/known-os" >/dev/null 2>&1 || [ "$(get allowed-os)" = "$OS" ]
 }
 
 OFF=$(get off)
@@ -103,7 +104,7 @@ fi
 
 # No watcher, no healthy start, and 3 good starts look like crashes. So no hook, no count.
 # sh -n say yes to an empty file.
-if ! { [ -s "$DIR/guard-watch" ] && sh -n "$DIR/guard-watch" 2>/dev/null; }; then
+if ! { [ -s "$DIR/guard-watch" ] && sh -n "$DIR/guard-watch" >/dev/null 2>&1; }; then
     put last 'off watcher'
     exit 0
 fi

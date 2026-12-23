@@ -74,7 +74,7 @@ success "Deployed: ${REMOTE_SO}"
 
 # ── Patch /etc/init.d/push3 ──────────────────────────────────────────────────
 info "Patching /etc/init.d/push3..."
-push_exec_root "${SERVICE} patch"
+push_exec_root "${SERVICE} patch" || die "The start-guard line is not in /etc/init.d/push3, see above. Push3 was not restarted."
 
 # ── Restart Push3 ────────────────────────────────────────────────────────────
 

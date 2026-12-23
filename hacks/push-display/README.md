@@ -7,9 +7,9 @@ neutralize MIDI into Live. Not a daemon — it lives inside Push3.
 > **⚠️ No hook during an Ableton OS update.** Push3 flashes co-processor firmware over the same
 > `libusb_bulk_transfer` path this hook interposes; an active hook **freezes the device mid-update**. There
 > is no in-process kill-switch (an `LD_PRELOAD` interposition can't be removed from a running process).
-> Before an update, run `./scripts/uninstall.sh` (the sure way), or press **Prepare for update** and turn
-> the Push off and on (not yet seen with a real update). After the update, run
-> `./scripts/install.sh --repair`. See [MANUAL.md](../../MANUAL.md#before-an-abletonos-update).
+> Before an update, run `./scripts/uninstall.sh` (the sure way), or press **Prepare for update** (not yet
+> seen with a real update). Both ways: then turn the Push off and on. After the update, run
+> `./scripts/install.sh` if you uninstalled, or `./scripts/install.sh --repair` if you used Prepare. See [MANUAL.md](../../MANUAL.md#before-an-abletonos-update).
 
 ## What it does
 
@@ -42,11 +42,15 @@ and then moved in place. The uninstall removes it. The exact text is in
 | `start-guard` | Runs before each start of the Push app. Says if the hook is loaded. Any trouble: no hook. `start-guard planned` notes a restart of our own |
 | `guard-watch` | Started by the guard with the hook. Tells a healthy start from a crash loop. Restarts nothing |
 | `known-os` | AbletonOS versions on which this hook was tested on a real Push |
-| `service.initd` | `start`, `stop`, `apply` (put the line in and restart once), `patch` (line only), `status` |
+| `service.initd` | `start` and `patch` (put the line in, never restart), `apply` and `restart` (put the line in and restart once), `stop` (take the line out, restart once if it was there and the Push app runs), `status` |
 
 The hook is left out after **Prepare for update**, after a crash loop or three starts in a row
 that did not stay up for a minute, on an AbletonOS version that is not known or allowed, and when
 the check itself is broken. The state files are listed in `docs/push3-internals.md`.
+
+The Push must have a `timeout` program. Without it the guard could hold the start of Live. So
+`service.initd` then puts no line in, takes an old one out, and ends with exit code 5. The
+screen stays off, and `install.sh` says why.
 
 **Limit:** the line gives the guard 3 seconds with `timeout`. BusyBox `timeout` ends only the
 guard's shell. A child of it that hangs, for example on a stuck disk, can hold the start longer

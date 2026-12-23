@@ -401,9 +401,22 @@ apply_display() {
             [[ -z "${HACKS_NOTE}" ]] || error "${HACKS_NOTE}"
             die "The Push app does not run. Turn your Push off and on with its power button."
             ;;
+        5)
+            warn "Your Push has no 'timeout' program, so the start check is not safe. Push Hack's screen stays off."
+            return 0
+            ;;
         *) die "Push Hack's screen could not be set up. If Live does not run, turn your Push off and on with its power button." ;;
     esac
     check_service push-display
+}
+
+# What holds the screen off after the apply. The install leaves guard/off alone.
+say_screen_off() {
+    [[ "${DRY_RUN}" == false ]] || return 0
+    case "$(push_exec_root "cat '${PUSH_HACK_REMOTE_DIR}/hacks/push-display/guard/off' 2>/dev/null" || true)" in
+        update) warn "You pressed Prepare for update before, so Push Hack's screen and your hacks are still off. To bring them back, run ./scripts/install.sh --repair." ;;
+        crashes) warn "Live or the Push app stopped several times, so Push Hack's screen stays off. To turn it on, use Try again in Push Manager." ;;
+    esac
 }
 
 # ── AbletonOS version ─────────────────────────────────────────────────────────
@@ -553,9 +566,7 @@ repair() {
 
     apply_display
 
-    if [[ "${DRY_RUN}" == false && "$(push_exec_root "cat '${guard}/off' 2>/dev/null" || true)" == crashes ]]; then
-        warn "Live or the Push app stopped several times, so Push Hack's screen stays off. To turn it on, use Try again in Push Manager."
-    fi
+    say_screen_off
 
     REPAIR_OPEN=false
     echo ""
@@ -636,6 +647,12 @@ main() {
         exit 0
     fi
 
+    # Record of a self-update that was cut. We put newer files over it, so the new
+    # push-manager must not find it.
+    if [[ -z "${SPECIFIC_HACK}" || "${SPECIFIC_HACK}" == "push-manager" ]]; then
+        maybe push_exec_root "rm -rf '${PUSH_HACK_REMOTE_DIR}/update/pending.json' '${PUSH_HACK_REMOTE_DIR}/update/staging'"
+    fi
+
     # Build then deploy each hack
     for hack_id in "${hacks_to_deploy[@]}"; do
         echo ""
@@ -650,7 +667,10 @@ main() {
         install_remote_script
     fi
 
-    [[ "${APPLY_DISPLAY}" == false ]] || apply_display
+    if [[ "${APPLY_DISPLAY}" == true ]]; then
+        apply_display
+        say_screen_off
+    fi
 
     echo ""
     success "Installation complete!"

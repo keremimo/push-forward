@@ -223,62 +223,6 @@ service_name() {
     echo "push-hack-${hack_id}"
 }
 
-# Install service — dispatches to systemd or sysvinit
-install_service() {
-    local hack_id="$1"
-    local unit_file="$2"          # systemd .service file path (local)
-    local init_system="${3:-systemd}"
-
-    case "${init_system}" in
-        systemd) _install_service_systemd "${hack_id}" "${unit_file}" ;;
-        *)       _install_service_initd   "${hack_id}" "${unit_file}" ;;
-    esac
-}
-
-_install_service_systemd() {
-    local hack_id="$1"
-    local unit_file="$2"
-    local svc_name
-    svc_name=$(service_name "${hack_id}")
-
-    info "Installing systemd service ${svc_name}..."
-    push_copy_root "${unit_file}" "${PUSH_SYSTEMD_DIR}/${svc_name}.service"
-    push_exec_root "systemctl daemon-reload"
-    push_exec_root "systemctl enable ${svc_name}"
-    push_exec_root "systemctl stop  ${svc_name} 2>/dev/null || true"
-    push_exec_root "systemctl start ${svc_name}"
-    success "Service ${svc_name} running"
-}
-
-_install_service_initd() {
-    local hack_id="$1"
-    local initd_script="$2"       # local path to generated init.d script
-    local svc_name
-    svc_name=$(service_name "${hack_id}")
-
-    info "Installing init.d service ${svc_name}..."
-    push_copy_root "${initd_script}" "/etc/init.d/${svc_name}"
-    push_exec_root "chmod +x /etc/init.d/${svc_name}"
-
-    # Enable at boot — try update-rc.d, fall back to manual symlinks
-    push_exec_root "
-        if command -v update-rc.d >/dev/null 2>&1; then
-            update-rc.d ${svc_name} defaults 2>/dev/null || true
-        else
-            for n in 2 3 4 5; do
-                ln -sf /etc/init.d/${svc_name} /etc/rc\${n}.d/S99${svc_name} 2>/dev/null || true
-            done
-            for n in 0 1 6; do
-                ln -sf /etc/init.d/${svc_name} /etc/rc\${n}.d/K01${svc_name} 2>/dev/null || true
-            done
-        fi
-    "
-    # Stop if already running, then start
-    push_exec_root "/etc/init.d/${svc_name} stop 2>/dev/null || true"
-    push_exec_root "/etc/init.d/${svc_name} start"
-    success "Service ${svc_name} started"
-}
-
 add_boot_links() {
     local svc_name="$1"
     push_exec_root "
@@ -295,6 +239,45 @@ add_boot_links() {
 # Copies of push3: backup of the old deploy.sh, and of a killed service run
 remove_push3_copies() {
     push_exec_root "rm -f /etc/init.d/push3.push-hack-bak /etc/init.d/push3.push-hack.*" 2>/dev/null || true
+}
+
+# Is Push Hack's screen in the running Push app? Prints none, hook or unknown.
+# The file /etc/init.d/push3 only says what the next start does. Same rule as
+# src/safestart/hook.go in push-manager. Three tries: the app can start just now.
+# A launcher with it gives it to the next Push3.
+screen_in_push3() {
+    local state
+    state=$(push_exec_root '
+        look() {
+            S=none
+            for P in /proc/[0-9]*; do
+                C=$(tr "\0" " " 2>/dev/null <"$P/cmdline")
+                case $(cat "$P/comm" 2>/dev/null):$C in
+                    Push3:* | *:/opt/push3/Push3*) APP=1 ;;
+                    *push3-launcher*) APP= ;;
+                    *) continue ;;
+                esac
+                M=$(cat "$P/maps" 2>/dev/null)
+                E=$(tr "\0" "\n" 2>/dev/null <"$P/environ")
+                case $M$E in */push_hook.so*) S=hook; return ;; esac
+                # Ended meanwhile: fine
+                if [ -n "$APP" ] && [ -d "$P" ]; then
+                    [ -n "$M" ] && [ -n "$E" ] || S=unknown
+                fi
+            done
+        }
+        [ -r /proc/self/maps ] || { echo unknown; exit 0; }
+        for TRY in 1 2 3; do
+            look
+            [ $S != none ] || break
+            sleep 1
+        done
+        echo $S
+    ') || state=""
+    case "${state}" in
+        none | hook) echo "${state}" ;;
+        *) echo unknown ;;
+    esac
 }
 
 remove_boot_links() {

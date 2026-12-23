@@ -40,7 +40,7 @@ while :; do
     esac
 done
 WHO=${1%@*}; shift
-echo "$WHO: $(printf '%s' "$*" | tr '\n' ' ')" >>"$LOG"
+printf '%s\n' "$WHO: $(printf '%s' "$*" | tr '\n' ' ')" >>"$LOG" # echo makes a NUL of \0
 if [ -e "$LOG.newkey" ]; then
     echo "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @" >&2
     # as the real one: "no" goes on with a changed key

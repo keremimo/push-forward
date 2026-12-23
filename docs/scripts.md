@@ -50,7 +50,11 @@ With `--yes` or `--dry-run` the scripts do not ask. They stop, and you run the s
 
 When it deploys `push-manager` (or all hacks), `install.sh` also copies `remote-script/PushHack` to `/data/Music/Ableton/User Library/Remote Scripts/PushHack`. You then pick `PushHack` in a control-surface slot in Live's Preferences (Input and Output: None) and restart Live. If it finds an old `PushHackBrowser` or `PushHackArrangement`, it warns and leaves it alone.
 
-`push-display` is handled by `./scripts/install.sh`. It copies `push_hook.so` and the start check (`start-guard`, `guard-watch`, `known-os`). Its `service.initd` puts the line that asks the start check into Push3's init script, and restarts Push3 once. For a standalone re-deploy of `push-display`, use `deploy.sh` below.
+`push-display` is handled by `./scripts/install.sh`. It copies `push_hook.so` and the start check (`start-guard`, `guard-watch`, `known-os`). Its `service.initd` puts the line that asks the start check into Push3's init script, and restarts Push3 once. If the Push has no `timeout` program, the line is left out, the script says why, and Push Hack's screen stays off. For a standalone re-deploy of `push-display`, use `deploy.sh` below.
+
+A full install does not turn the screen on again if you pressed **Prepare for update** before, or if Live or the Push app stopped several times. It says so at the end. After **Prepare for update**, `./scripts/install.sh --repair` brings the screen and your hacks back.
+
+With `push-manager`, it also removes what an interrupted Push Hack update left behind (`/data/push-hack/update/pending.json` and `staging/`).
 
 ### After a system update: `--repair`
 
@@ -79,6 +83,8 @@ It copies no programs and deletes no hacks. If a hack cannot be turned on, it do
 | `--hack <id>` | Remove only this hack |
 | `--purge` | Also delete the `/data/push-hack/` data directory. Your own plugins that Push Manager replaced are kept, see below |
 | `--yes` | Skip the confirmation prompt. It is not a yes to a new SSH key |
+
+Before an AbletonOS update, the script must end with "Uninstall complete". It says this only when no running Push app has Push Hack's screen. Otherwise it ends with an error and tells you to turn your Push off and on and run it again. With `--hack`, it says only that this one hack is removed.
 
 `uninstall.sh` also removes the `PushHack` folder from Live's User Library (with `--hack push-manager`, or with no `--hack`). It leaves other Remote Scripts alone. Clear the `PushHack` slot in Live's Preferences afterward.
 

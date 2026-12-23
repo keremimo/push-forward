@@ -951,15 +951,17 @@ Not yet tested on a Push. Code: `hacks/push-display/`.
 H=$(timeout 3 sh /data/push-hack/hacks/push-display/start-guard 2>/dev/null) || H=; [ "$H" = /data/push-hack/hacks/push-display/push_hook.so ] && [ -r "$H" ] && export LD_PRELOAD="$H" # push_hook
 ```
 
-Without a `timeout` program the line has no `timeout 3`. The guard prints the hook's path, or
+Without a `timeout` program on the Push, `service.initd` puts no line in and takes an old one
+out: the guard must never run without a time limit. The screen then stays off. The guard prints the hook's path, or
 nothing. It leaves the hook out for one of these, in this order: `update` (the file `off`),
 `crashes` (the file `off`, or 3 or more starts that did not become healthy), `version` (the
 number after `-v` in `VERSION_ID` of `/etc/os-release` is not in `known-os` and not in
 `allowed-os`). It also leaves it out when `guard-watch` is missing or broken, or a state file
 cannot be written.
 
-At boot, `S21push3` runs the line. `S99push-hack-push-display` runs later, finds the line
-there and restarts nothing. A second run while the launcher lives gives the same answer and
+At boot, `S21push3` runs the line. `S99push-hack-push-display` (`service.initd start`) runs
+later. It puts the line back if it is gone, for the next start, and never restarts anything: a
+system update can be running. Only `apply`, `restart` and `stop` restart the Push app. A second run while the launcher lives gives the same answer and
 counts nothing.
 
 With the hook, the guard starts `guard-watch`. Every 5 seconds, for 10 minutes, it looks for
@@ -994,12 +996,30 @@ Beside the folder: `start-guard`, `guard-watch`, `known-os` (one version per lin
 `push_hook.so`. They come from `install.sh`, `deploy.sh` or a Push Hack update.
 Push Catalog keeps the hacks that are on in `/data/push-hack/enabled-hacks`.
 
+### Is the screen really off?
+
+The files say what a start wanted. If the hook is loaded, only the Push app itself knows. Push
+Manager (`src/safestart/hook.go`) and `uninstall.sh` (`screen_in_push3` in `lib/common.sh`) look at
+every running Push3: `push_hook.so` in `/proc/<n>/maps`, or in `LD_PRELOAD` in
+`/proc/<n>/environ` (a Push3 that starts just now has not loaded it yet). If one cannot be read,
+the answer is "unknown", and nobody says "ready" or "clean".
+
+After **Prepare for update** (`off` is `update` and the next start is without the hook):
+
+| Push Manager started quietly | Hook in Push3 | `prepared` | The user reads |
+|---|---|---|---|
+| no | any | `restart` | Not ready yet: turn your Push off and on |
+| yes | yes | `restart` | the same |
+| yes | no Push3 runs | `starting` | Not ready yet: the Push app does not run |
+| yes | cannot be read | `unchecked` | Not ready: do not start the update |
+| yes | no | `ready` | Ready |
+
 ### Open questions
 
 - **Controller mode.** Do Live and the Push app keep running, with the same process numbers,
   when the Push is a controller? If they do not run, no start becomes healthy there, and the
   guard would leave the hook out after three starts.
-- **Which `timeout` the Push has.** BusyBox `timeout` ends only the guard's shell, not a child
+- **Which `timeout` the Push has**, and if it has one. BusyBox `timeout` ends only the guard's shell, not a child
   that hangs: the start can then wait longer than 3 seconds. GNU coreutils `timeout` ends the
   whole process group, the watcher included, if the guard runs into the limit. Check with
   `readlink -f "$(command -v timeout)"`.

@@ -24,7 +24,7 @@ Shared facts for all Push repos (repo map, git identity, `core/` pinning, cross-
 - **Never modify `/boot/`** — bricks Push.
 - **Never modify `/opt/`** — read-only system partition. Contains Push3 app, firmware, assets.
 - **Never modify kernel parameters** — no `sysctl -w`, no `/proc/sys/` writes affecting stability.
-- **Never write to `/etc/`** except: `/etc/udev/rules.d/99-push-hack-*.rules`, `/etc/init.d/push-hack-*`, and the LD_PRELOAD line in `/etc/init.d/push3` (all managed by install/uninstall scripts).
+- **Never write to `/etc/`** except: `/etc/udev/rules.d/99-push-hack-*.rules`, `/etc/init.d/push-hack-*` and their links `/etc/rc*.d/*push-hack-*`, the start-guard line in `/etc/init.d/push3`, and `/etc/init.d/push3.push-hack.*` (temporary, so that `push3` is replaced in one step). All managed by install/uninstall scripts.
 
 ## Commands
 
@@ -96,8 +96,9 @@ update signal appears, Push3 is already the hooked process flashing
 firmware. **The hook must be absent from the Push app that starts the
 update.** Two ways: **Prepare for update**, then a power cycle (recommended,
 not yet seen with a real AbletonOS update), or
-`./scripts/uninstall.sh` (the sure way). After the update:
-`./scripts/install.sh --repair`. See `hacks/push-display/README.md`.
+`./scripts/uninstall.sh` (the sure way), then a power cycle too. After the
+update: `./scripts/install.sh --repair` if you used Prepare,
+`./scripts/install.sh` if you uninstalled. See `hacks/push-display/README.md`.
 
 ## Safe start
 
@@ -109,9 +110,17 @@ must not break:
 
 - Nothing in the startup path may delay or stop Live. The guard is run, never
   sourced, under `timeout`. The watcher holds no pipe of the guard.
-- Every error in the guard means a start without the hook.
+- Every error in the guard means a start without the hook. No `timeout` program
+  on the Push: no line in `push3` at all.
+- **Never a wrong "ready for the update".** "Ready" and "Uninstall complete" are
+  said only after a look at the running Push3 (`/proc/<n>/maps` and `environ`):
+  a file only says what the next start does. "Ready" needs all of: `off=update`,
+  a quiet start, a running Push3, no hook in any Push3. Cannot be read: not ready.
+  One place decides (`prepared` in `safestart.go`), pages only show its word.
 - The line in `push3` stays one line that ends in `# push_hook`, so old
   uninstallers still remove it. Only the exact hook path is accepted.
+- `service.initd start` runs at boot and only changes the file. It never restarts
+  Push3: a system update can be running. Only `apply`, `restart` and `stop` do.
 - `push3` is changed only through `service.initd`, as a whole new file (copy,
   check, `mv`). Never edit it in place, and never from Go.
 - The watcher finds Live and the Push app by their command line. The `comm` of
@@ -125,6 +134,10 @@ must not break:
 - A new AbletonOS version goes into `known-os` only after the checks on a real
   Push were done on that version (design, "Tests", "On the Push"), with the
   watcher finding Live and Push3.
+- **Release gate:** before a release lists a version in `known-os`, that version
+  had four normal power cycles on a real Push, one of them in controller mode,
+  and `guard/starts` was back at 0 after each. 3.23 is listed now, but has not
+  passed this yet.
 - Scripts that run on the Push work in dash and BusyBox sh: no arrays, no
   `[[ ]]`, no `local`. Tests: `make -C hacks/push-display test-guard`,
   `make test-scripts`. Tests never contact a Push.
@@ -135,7 +148,9 @@ push-manager can install a newer Push Hack release (`hacks/push-manager/src/upda
 
 - It writes only `push-manager`, `push-catalog`, `push_hook.so` and the start check (`push-display/start-guard`, `guard-watch`, `known-os`) under `/data/push-hack/hacks/<id>/`, the one folder `Remote Scripts/PushHack` in Live's User Library (the PushHack Remote Script, swapped as a whole, old copy kept in `/data/push-hack/update/remote-script.prev`), and its own files under `/data/push-hack/update/`. Never `/etc`, never a catalog hack, never `hack.json`, never another folder in the User Library (an old `PushHackBrowser` is only reported, never removed, unless the user presses Remove). A change that needs `/etc` sets `needs_reinstall` in `releasemeta.json`.
 - `needs_reinstall` is **not remembered from release to release**: the updater reads only the newest release. So it stays `true` while a Push with an older layout (no start-guard line in `push3`) can still be updated.
-- The order of the swap is fixed in code (`swapOrder` in `apply.go`), never taken from the manifest: a file goes in after the files it reads (hook, `known-os`, `guard-watch`, `start-guard`), and `push-manager` last. The way back is the other way round. Each step is in `pending.json` before it is done, so a power cut at any point ends with all old or all new files.
+- The order of the swap is fixed in code (`swapOrder` in `apply.go`), never taken from the manifest: a file goes in after the files it reads (hook, `known-os`, `guard-watch`, `start-guard`), and `push-manager` last. The way back is the other way round. Each step is in `pending.json` before it is done, so a power cut at any point ends with all old or all new files, also a cut in the way back.
+- After a cut, the running version decides (`Recover` in `finish.go`): the target version runs = all is new, the old version runs = put the old files back. Any other version = something else was installed since: drop the record, touch no file. `install.sh` removes the record before it starts push-manager.
+- If an old file cannot be put back, the record stays, and the result says so. A damaged record is renamed to `pending.json.bad`.
 - An old `start-guard` can run a new `guard-watch`. So a new `guard-watch` must work with the `start-guard` of the release before.
 - `start-guard` and `guard-watch` must pass `sh -n` before anything is swapped. A release has all three start check files or none. The updater never touches `push-display/guard/`.
 - It never restarts Push3 (that ends the Live session). A new `push_hook.so` loads at the next Push3 restart.

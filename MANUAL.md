@@ -133,22 +133,23 @@ You have two ways to get ready.
 
 **The sure way: uninstall first.** We have not seen a real AbletonOS update with **Prepare for update** yet. So this is still the safest way.
 
-1. Run `./scripts/uninstall.sh` (see [Uninstalling](#uninstalling)).
-2. Start the update in Push's settings.
-3. After the update, run `./scripts/install.sh`. It may ask you to trust a new key, see [After an AbletonOS update](#after-an-abletonos-update).
-4. Install your hacks from the Catalog again. The uninstall removes them, and their settings can be lost.
+1. Run `./scripts/uninstall.sh` (see [Uninstalling](#uninstalling)). The script must end with "Uninstall complete". If not, do not start the update. Do what the script says, then run it again.
+2. Turn your Push off and on with its power button.
+3. Start the update in Push's settings.
+4. After the update, run `./scripts/install.sh`. It may ask you to trust a new key, see [After an AbletonOS update](#after-an-abletonos-update).
+5. Install your hacks from the Catalog again. The uninstall removes them, and their settings can be lost.
 
-**The short way: Prepare for update.** It needs no computer before the update. Your hacks stay on the Push.
+**The short way: Prepare for update.** Before the update it needs no Terminal, but you need a phone or a computer with a browser for the check in step 5. Your hacks stay on the Push.
 
 1. Save your work in Live.
 2. In a browser, open Push Manager (`http://push.local:7701`) and go to **System**. In the box **AbletonOS update**, press **Prepare for update**, then **Continue**.
    On the Push you can do the same: press **Shift + Help**, open **System**, and press the first button under the screen (**PREPARE UPDATE**). Press it again within 8 seconds.
 3. Your hacks stop now.
 4. Turn your Push off and on with its power button. **Do not skip this.** Push Hack's screen is still running until you do.
-5. Open Push Manager again. The yellow bar must say: "Ready for an AbletonOS update. Push Hack's screen is off."
+5. On a phone or a computer, open Push Manager in a browser again. The yellow bar must say: "Ready for an AbletonOS update. Push Hack's screen is off." The Push itself cannot show this, because Push Hack's screen is off now.
 6. Start the update in Push's settings.
 
-If you see an error instead, do not start the update. Use the sure way.
+If the bar says "Not ready", or you see an error, do not start the update. Do what the bar says. If it does not change to "Ready", use the sure way.
 
 **You changed your mind.** Before step 4, press **Cancel**. After step 4, press **Turn it back on**, then turn your Push off and on.
 
@@ -202,12 +203,14 @@ Open Push Manager in a browser. A yellow bar at the top says why the screen is o
 | Message | What it means | What to do |
 |---|---|---|
 | "Ready for an AbletonOS update. Push Hack's screen is off." | You pressed **Prepare for update** | Do the update. Or press **Turn it back on** |
-| "Your Push is ready for the AbletonOS update. ..." | You pressed **Prepare for update**, and the screen is still on | Turn the Push off and on. Or press **Cancel** |
+| "Not ready yet: turn your Push off and on with its power button. ..." | You pressed **Prepare for update**, and the Push was not turned off and on since. Push Hack's screen can still be running | Turn the Push off and on. Do not start the update before the bar says "Ready". Or press **Cancel** |
+| "Not ready yet: the Push app does not run. ..." | The Push is still starting | Wait a moment |
+| "Not ready: Push Hack cannot check if its screen is off. ..." | The check failed | Do not start the update. Use the sure way, see [Before an AbletonOS update](#before-an-abletonos-update) |
 | "Live or the Push app stopped several times, so Push Hack's screen is off." | Something kept crashing, or three short starts in a row | Press **Try again**. If the bar names new plugins, you can first remove them on the **Plugins** page |
 | "This AbletonOS version is new to Push Hack, so its screen is off." | Nobody has tested the screen on this version | Wait for a newer Push Hack, or press **Turn on anyway**. It counts for this one version |
 | "Push Hack's screen is off: its state could not be saved. ..." | The check could not write its notes | See in **Files** if the storage is full. Free some space, then press **Try again** |
 | "Push Hack's screen is off: a part of it is missing or broken. ..." | A file of Push Hack is missing or damaged | Run `./scripts/install.sh` from your computer |
-| "Preparing for the update was interrupted, and some or all of your hacks are off." | **Prepare for update** did not finish | Press **Turn hacks back on** |
+| "Some or all of your hacks are still off." | **Prepare for update** did not finish, or not every hack could be turned on again. It can also stand after another message | Press **Turn hacks back on** |
 | "Push Hack's screen is off (a word)." | A reason that this page does not know | Press **Try again** |
 
 If the bar says "will be off after the next start", the screen is still on now.
