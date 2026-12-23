@@ -7,6 +7,7 @@ package testpart
 
 import (
 	"bufio"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -338,12 +339,28 @@ func (p *part) routes() http.Handler {
 	})
 	mux.HandleFunc("/much", func(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.ParseInt(r.URL.Query().Get("n"), 10, 64)
-		buf := make([]byte, 64<<10)
-		for ; n > 0; n -= int64(len(buf)) {
+		buf := make([]byte, 128<<10) // as a ZIP comes from Rust
+		for i := uint64(0); n > 0; n -= int64(len(buf)) {
+			binary.BigEndian.PutUint64(buf, i)
+			i++
 			if _, err := w.Write(buf[:min(n, int64(len(buf)))]); err != nil {
 				p.gone.Add(1)
 				return
 			}
+		}
+	})
+	// much, then a little now and then (or none=), until the client goes
+	mux.HandleFunc("/drips", func(w http.ResponseWriter, r *http.Request) {
+		w.Write(make([]byte, 4<<20))
+		rc := http.NewResponseController(w)
+		if r.URL.Query().Has("none") {
+			_ = rc.Flush()
+			<-r.Context().Done()
+		}
+		for r.Context().Err() == nil {
+			fmt.Fprintf(w, "%20d", time.Now().UnixNano())
+			_ = rc.Flush()
+			time.Sleep(100 * time.Millisecond)
 		}
 	})
 	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {

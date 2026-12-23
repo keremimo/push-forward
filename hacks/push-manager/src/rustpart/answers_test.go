@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -432,6 +434,177 @@ func TestSendfile(t *testing.T) {
 	f.p.Route("files", nil)(w, httptest.NewRequest("GET", "/file?path="+file, nil))
 	if w.Body.Len() != piece+10 || !slices.Equal(w.pieces, []int64{piece, 10}) {
 		t.Errorf("%d bytes, pieces of the file itself %v", w.Body.Len(), w.pieces)
+	}
+}
+
+// steps takes an answer and notes the sizes of the writes.
+type steps struct {
+	*httptest.ResponseRecorder
+	big   int // size of the biggest
+	early int // of those in the first MB
+	n     int
+	wait  func()
+}
+
+func (w *steps) Write(p []byte) (int, error) {
+	if w.n < bigFrom {
+		w.early = max(w.early, len(p))
+	}
+	w.n += len(p)
+	w.big = max(w.big, len(p))
+	if w.wait != nil {
+		w.wait()
+	}
+	return w.ResponseRecorder.Write(p)
+}
+
+func (f *front) take(w http.ResponseWriter, path string) {
+	f.p.Route("files", nil)(w, httptest.NewRequest("GET", path, nil))
+}
+
+func TestBigAnswerInBigPieces(t *testing.T) {
+	f := good(t)
+	for _, size := range []int{1000, bigFrom, 20<<20 + 5} {
+		w := &steps{ResponseRecorder: httptest.NewRecorder()}
+		f.take(w, fmt.Sprint("/much?n=", size))
+		if w.Body.Len() != size || w.early > smallPiece || (w.big > smallPiece) != (size > bigFrom) || w.big > bigPiece {
+			t.Errorf("%d: %d bytes, biggest piece %d, in the first MB %d", size, w.Body.Len(), w.big, w.early)
+		}
+		for i := 0; i+8 <= size; i += 128 << 10 {
+			if n := binary.BigEndian.Uint64(w.Body.Bytes()[i:]); n != uint64(i>>17) {
+				t.Fatalf("%d: wrong bytes at %d: %d", size, i, n)
+			}
+		}
+	}
+	if len(bigs) != 0 {
+		t.Errorf("%d big pieces stay", len(bigs))
+	}
+}
+
+func TestFourBigPieces(t *testing.T) {
+	f := good(t)
+	hold, most := make(chan struct{}), make(chan int, 10)
+	var all sync.WaitGroup
+	var far sync.WaitGroup
+	far.Add(10)
+	for range 10 {
+		all.Go(func() {
+			w := &steps{ResponseRecorder: httptest.NewRecorder()}
+			once := sync.OnceFunc(func() { far.Done(); <-hold })
+			w.wait = func() {
+				if w.n > 5<<20 {
+					once()
+				}
+			}
+			f.take(w, "/much?n=10485760")
+			if w.Body.Len() != 10<<20 {
+				t.Errorf("%d bytes", w.Body.Len())
+			}
+			most <- w.big
+		})
+	}
+	far.Wait() // all in the middle, also those without a big one
+	if len(bigs) != 4 {
+		t.Errorf("%d big pieces", len(bigs))
+	}
+	close(hold)
+	all.Wait()
+	close(most)
+	if len(bigs) != 0 {
+		t.Errorf("%d stay", len(bigs))
+	}
+}
+
+// Broken in the middle by each side.
+func TestBigPieceComesBack(t *testing.T) {
+	f := good(t)
+	pid := f.seen("GET", "/x", nil).Pid
+	for _, end := range []string{"client", "part"} {
+		a, err := http.Get(f.url + "/much?n=1000000000")
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.CopyN(io.Discard, a.Body, 10<<20)
+		eventually(t, "a big piece", func() bool { return len(bigs) == 1 })
+		if end == "client" {
+			a.Body.Close()
+		} else {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			if _, err := io.Copy(io.Discard, a.Body); err == nil {
+				t.Error("a good end")
+			}
+			a.Body.Close()
+		}
+		eventually(t, end+": it is back", func() bool { return len(bigs) == 0 })
+	}
+}
+
+// A slow source needs no big piece, and all still comes at once.
+func TestDripsNeedNoBigPiece(t *testing.T) {
+	f := good(t)
+	a, err := http.Get(f.url + "/drips")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Body.Close()
+	if _, err := io.CopyN(io.Discard, a.Body, 4<<20); err != nil {
+		t.Fatal(err)
+	}
+	b := make([]byte, 20)
+	for i := range 10 {
+		if _, err := io.ReadFull(a.Body, b); err != nil {
+			t.Fatal(err)
+		}
+		at, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+		if late := time.Since(time.Unix(0, at)); late > time.Second || i > 3 && len(bigs) != 0 {
+			t.Errorf("%d after %v, %d big pieces", i, late, len(bigs))
+		}
+	}
+}
+
+// A stream that brings much and then nothing: the client has all of it.
+func TestNothingIsHeldBack(t *testing.T) {
+	f := good(t)
+	c, r := f.raw("GET /drips?none=1 HTTP/1.1\r\nHost: x\r\n\r\n")
+	a, err := http.ReadResponse(r, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if n, err := io.CopyN(io.Discard, a.Body, 4<<20); err != nil {
+		t.Errorf("%d bytes, %v", n, err)
+	}
+}
+
+func TestMemoryAfterBigAnswers(t *testing.T) {
+	cmd, f := process(t)
+	pid := cmd.Process.Pid
+	four := func() {
+		var all sync.WaitGroup
+		for range 4 {
+			all.Go(func() {
+				a, err := http.Get(f.url + "/much?n=10485760")
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer a.Body.Close()
+				if n, err := io.Copy(io.Discard, a.Body); n != 10<<20 {
+					t.Errorf("%d bytes, %v", n, err)
+				}
+			})
+		}
+		all.Wait()
+	}
+	four()
+	resident, before := memory(pid, "RssAnon"), memory(pid, "VmData")
+	for range 40 { // pieces that stay would be 80 MB
+		four()
+	}
+	after := memory(pid, "VmData")
+	t.Logf("VmData %d kB -> %d kB, RssAnon %d kB -> %d kB", before, after, resident, memory(pid, "RssAnon"))
+	if after-before > 40<<10 {
+		t.Error("big pieces stay")
 	}
 }
 

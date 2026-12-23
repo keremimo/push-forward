@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -64,6 +65,7 @@ func (r *run) RoundTrip(out *http.Request) (*http.Response, error) {
 		res.Body.Close()
 		return nil, errors.New("the part answers 101")
 	}
+	out.Context().Value(answerKey{}).(*answer).from = res.Body
 	return res, nil
 }
 
@@ -211,7 +213,12 @@ type answer struct {
 	body   *body // nil: none
 	header http.Header
 	rc     *http.ResponseController
+	from   io.Reader // body of the part's answer
+	sent   int64
 }
+
+// answerKey: where RoundTrip finds the answer of its request.
+type answerKey struct{}
 
 func (r *run) serve(w http.ResponseWriter, in *http.Request, own http.HandlerFunc) {
 	if in.Context().Err() != nil {
@@ -220,14 +227,14 @@ func (r *run) serve(w http.ResponseWriter, in *http.Request, own http.HandlerFun
 	a := &answer{ResponseWriter: w, r: in, ctx: in.Context(), run: r, own: own, header: http.Header{}, rc: http.NewResponseController(w)}
 	// for what the server still has to write
 	defer a.move()
-	pass := in.WithContext(in.Context())
+	pass := in.WithContext(context.WithValue(in.Context(), answerKey{}, a))
 	if in.ContentLength != 0 && in.Body != nil {
 		a.body = &body{from: in.Body, rc: a.rc, stall: r.p.lim.stall, over: make(chan struct{})}
 		defer a.body.release()
 		// After any error of a Read, also the one that halt makes, the server thinks that the
 		// client has gone: this context ends, and that of each later request on the connection.
 		// So the connection must end too, see last
-		ctx, cancel := context.WithCancel(context.WithoutCancel(in.Context()))
+		ctx, cancel := context.WithCancel(context.WithoutCancel(pass.Context()))
 		defer cancel()
 		defer context.AfterFunc(in.Context(), func() {
 			if a.body.gone() {
@@ -275,7 +282,56 @@ func (a *answer) copyHeader() {
 
 func (a *answer) Write(p []byte) (int, error) {
 	a.move()
-	return a.ResponseWriter.Write(p)
+	n, err := a.ResponseWriter.Write(p)
+	if a.sent += int64(n); err == nil && a.sent > bigFrom && len(p) == smallPiece {
+		err = a.fast()
+	}
+	return n, err
+}
+
+// Pieces in which an answer goes through us. Big ones cost less processor time, but 256 of them
+// at once would be 128 MB. So only a few, and only for answers that have shown that they are big.
+const (
+	smallPiece = 32 << 10
+	bigPiece   = 512 << 10
+	bigFrom    = 1 << 20
+)
+
+// bigs: one in it for each big piece in use.
+var bigs = make(chan struct{}, 4)
+
+// fast passes on what comes, in big pieces, as long as it comes fast. The first
+// error of from comes again at the next Read: ReverseProxy sees it.
+func (a *answer) fast() error {
+	select {
+	case bigs <- struct{}{}:
+		defer func() { <-bigs }()
+	default:
+		return nil
+	}
+	// not from Go's memory: that would keep it for minutes
+	p, err := syscall.Mmap(-1, 0, bigPiece, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_ANON|syscall.MAP_PRIVATE)
+	if err != nil {
+		return nil
+	}
+	defer syscall.Munmap(p)
+	for {
+		n, end := a.from.Read(p)
+		if n > 0 {
+			a.move()
+			if _, err := a.ResponseWriter.Write(p[:n]); err != nil {
+				return err
+			}
+		}
+		if end != nil {
+			return nil
+		}
+		// no flush before: the server keeps back only what is below 4 KB. ReverseProxy flushes
+		// after us, if it is a stream
+		if n < smallPiece {
+			return nil
+		}
+	}
 }
 
 // move: the server's limit counts from the start of the request. Here each step has its own.
@@ -534,12 +590,12 @@ func (b *body) gone() bool {
 	return !b.stopped
 }
 
-var pool = sync.Pool{New: func() any { return new([32 << 10]byte) }}
+var pool = sync.Pool{New: func() any { return new([smallPiece]byte) }}
 
 type buffers struct{}
 
-func (buffers) Get() []byte  { return pool.Get().(*[32 << 10]byte)[:] }
-func (buffers) Put(b []byte) { pool.Put((*[32 << 10]byte)(b)) }
+func (buffers) Get() []byte  { return pool.Get().(*[smallPiece]byte)[:] }
+func (buffers) Put(b []byte) { pool.Put((*[smallPiece]byte)(b)) }
 
 // lines: an io.Writer for a log function.
 type lines func(string, ...any)

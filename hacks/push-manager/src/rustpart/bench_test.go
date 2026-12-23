@@ -3,11 +3,13 @@
 package rustpart
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -95,6 +97,37 @@ func cpu(part int) time.Duration {
 		}
 	}
 	return time.Duration(all)
+}
+
+// What a big stream, as a ZIP, costs us alone: the front is its own process.
+func BenchmarkStream(b *testing.B) {
+	cmd := exec.Command("/proc/self/exe")
+	cmd.Env = append(os.Environ(), "RUSTPART_FRONT=good")
+	out, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		b.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	addr, _ := bufio.NewReader(out).ReadString('\n')
+	url := "http://" + strings.TrimSpace(addr) + "/much?n="
+	get := func(n int64) int64 {
+		a, err := http.Get(url + strconv.FormatInt(n, 10))
+		if err != nil {
+			b.Fatal(err)
+		}
+		defer a.Body.Close()
+		got, _ := io.Copy(io.Discard, a.Body)
+		return got
+	}
+	for get(1000) != 1000 { // Go's own code answers until the part is there
+		time.Sleep(time.Millisecond)
+	}
+	us := func() time.Duration { return cpu(cmd.Process.Pid) - cpu(0) }
+	before := us()
+	for b.Loop() {
+		get(500 << 20)
+	}
+	b.ReportMetric(float64(us()-before)/float64(b.N)/1e6, "ms-cpu-front/op")
 }
 
 // A small body: it goes only when the part asks for it, on a new connection.

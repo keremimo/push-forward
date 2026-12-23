@@ -1101,9 +1101,12 @@ func status(pid int, field string) (n int) {
 	return n
 }
 
-func anon(pid int) int {
+func anon(pid int) int { return memory(pid, "RssAnon") }
+
+// memory in kB.
+func memory(pid int, field string) int {
 	b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
-	_, rest, _ := strings.Cut(string(b), "RssAnon:")
+	_, rest, _ := strings.Cut(string(b), field+":")
 	n, _ := strconv.Atoi(strings.Fields(rest)[0])
 	return n
 }
