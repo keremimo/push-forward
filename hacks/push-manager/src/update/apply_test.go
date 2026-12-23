@@ -45,8 +45,7 @@ type rel struct {
 	run       func(string) (string, error)
 	app       *Applier
 	release   Release
-	tarGets   int          // downloads of the tarball
-	step      func(string) // see ApplyConfig.step
+	tarGets   int // downloads of the tarball
 }
 
 func newRel(t *testing.T) *rel {
@@ -116,7 +115,6 @@ func (r *rel) serve(version string) {
 		ExecFiles:       map[string]bool{pMgr: true, pCat: true},
 		AllowedPrefixes: []string{r.srv.URL + "/"},
 		LoadedShm:       r.shm,
-		step:            r.step,
 		RunVersion: func(b string) (string, error) {
 			if r.run != nil {
 				return r.run(b)

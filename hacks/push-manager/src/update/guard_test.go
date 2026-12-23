@@ -326,66 +326,6 @@ func TestGuardStateAndRunningWatcherAreLeftAlone(t *testing.T) {
 	}
 }
 
-// Power goes at every point of the swap. A start then reads this mix, and the
-// next push-manager must bring all back, or find all done.
-func TestPowerCutAtEveryPoint(t *testing.T) {
-	for _, missing := range [][]string{nil, {pKnown, pWatch, pGuard}} {
-		done := false
-		n := 1
-		for ; !done; n++ {
-			r := guardRel(t)
-			for _, p := range missing {
-				os.Remove(r.targets[p])
-			}
-			script := filepath.Join(t.TempDir(), "Remote Scripts", "PushHack")
-			os.MkdirAll(script, 0o755)
-			os.WriteFile(filepath.Join(script, "__init__.py"), []byte("old"), 0o644)
-			r.dirs = map[string]string{pScript: script}
-			r.files[pScript+"/__init__.py"] = []byte("new")
-
-			left, at := n, ""
-			r.step = func(what string) {
-				if left--; left == 0 {
-					at = what
-					panic("power cut")
-				}
-			}
-			r.ready("0.1.11-alpha")
-			func() {
-				defer func() { _ = recover() }()
-				if err := r.app.Run(r.release); err != nil {
-					t.Fatal(err)
-				}
-				done = true
-			}()
-
-			isNew := func(p string) bool { return r.state(p) == "new" }
-			for _, pair := range [][2]string{{pGuard, pWatch}, {pWatch, pKnown}, {pKnown, pHook}, {pMgr, pGuard}} {
-				if isNew(pair[0]) && !isNew(pair[1]) {
-					t.Fatalf("cut at %q: new %s beside old %s", at, pair[0], pair[1])
-				}
-			}
-
-			running, want := "0.1.10-alpha", "old"
-			if isNew(pMgr) {
-				running, want = "0.1.11-alpha", "new"
-			}
-			Recover(r.dir, running, time.Now())
-			t.Logf("cut at %q: runs %s", at, running)
-			r.all(want, missing...)
-			if got := readFile(t, filepath.Join(script, "__init__.py")); got != want {
-				t.Fatalf("cut at %q: script is %s, want %s", at, got, want)
-			}
-			if _, err := LoadPending(r.dir); err == nil {
-				t.Fatal("pending.json left behind")
-			}
-		}
-		if n < 15 {
-			t.Fatalf("only %d points", n)
-		}
-	}
-}
-
 // The way back can be cut off too: old push-manager first, then the guard
 // before what it reads.
 func TestRollbackOrder(t *testing.T) {

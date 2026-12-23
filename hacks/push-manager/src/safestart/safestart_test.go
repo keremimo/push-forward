@@ -42,6 +42,7 @@ func newPush(t *testing.T, files map[string]string) *push {
 	}
 	p.Guard = New(p.dir)
 	p.Init = filepath.Join(top, "push3")
+	p.Proc = t.TempDir() // no Push3: "last" says it
 	p.init(p.newLine("timeout 3 "))
 	p.catalog(`echo ">> a: off"`, `echo ">> a: on"`)
 	return p
@@ -169,7 +170,7 @@ func TestStateReasons(t *testing.T) {
 func TestStateJSON(t *testing.T) {
 	p := newPush(t, nil)
 	data, err := json.Marshal(p.State())
-	if want := `{"screen":"on","reason":"","next":"on","os":"3.23","newest_plugins":[]}`; err != nil || string(data) != want {
+	if want := `{"screen":"on","reason":"","next":"on","os":"3.23","newest_plugins":[],"hacks_off":false,"quiet":false,"prepared":""}`; err != nil || string(data) != want {
 		t.Errorf("%s %v", data, err)
 	}
 	if err := p.SetNewest([]string{"Vital", "Two\nlines"}); err != nil {

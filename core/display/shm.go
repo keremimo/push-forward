@@ -52,7 +52,11 @@ const (
 // Shm is a connection to push_hook.so's shared-memory framebuf. Zero value
 // is a valid, disconnected Shm.
 type Shm struct {
+	// Path is the file to map; "" = File. Tests set it, before the first Ensure.
+	Path string
+
 	mu          sync.Mutex
+	keepMode    bool   // see KeepMode
 	buf         []byte // mmap'd bytes; nil if unavailable
 	lastAttempt time.Time
 
@@ -65,7 +69,11 @@ type Shm struct {
 
 // tryOpen attempts to mmap File. Caller must hold mu.
 func (s *Shm) tryOpen() {
-	f, err := os.OpenFile(File, os.O_RDWR, 0664)
+	path := s.Path
+	if path == "" {
+		path = File
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0664)
 	if err != nil {
 		return // hook not running yet — silent
 	}
@@ -89,7 +97,7 @@ func (s *Shm) tryOpen() {
 	seq := binary.LittleEndian.Uint32(data[offFrameSeq:])
 	if seq > 0 {
 		// We were running before this connect; reset any stale takeover.
-		if binary.LittleEndian.Uint32(data[offMode:]) == ModeTakeover {
+		if binary.LittleEndian.Uint32(data[offMode:]) == ModeTakeover && !s.keepMode {
 			binary.LittleEndian.PutUint32(data[offMode:], ModePassthrough)
 			log.Printf("display shm reconnected: cleared stale mode=2 (seq=%d)", seq)
 		} else {
@@ -116,6 +124,14 @@ func (s *Shm) Ensure() {
 	}
 	s.lastAttempt = time.Now()
 	s.tryOpen()
+}
+
+// KeepMode: the next connects leave the mode alone. For a caller that comes
+// late: a mode of 2 is then no leftover, somebody draws on the screen now.
+func (s *Shm) KeepMode() {
+	s.mu.Lock()
+	s.keepMode = true
+	s.mu.Unlock()
 }
 
 // Connected reports whether the shm is currently mapped.

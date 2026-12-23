@@ -282,19 +282,21 @@ At each start of the Push app, the script `start-guard` of [push-display](../pus
 4. If one hack cannot be turned off, it runs `push-catalog -resume` and answers with the names. The Push is then not ready.
 5. It writes the file `off` last. After a power cut in the middle, the screen is still there. The reason is then `suspended`, and `POST /api/safestart/on` turns the hacks on.
 
-**Turn it back on** (`POST /api/safestart/on`) sets the count of failed starts to 0, removes `off`, and then turns the hacks on again if the note `suspended` is there. For the reason `version` it also allows this one AbletonOS version. If a file cannot be written, it stops before the hacks: a prepared Push stays ready. If one hack does not start, the screen still comes back, and the answer names the hack. The reason is then `suspended` until all hacks are on.
+**Turn it back on** (`POST /api/safestart/on`) sets the count of failed starts to 0, removes `off`, and then turns the hacks on again if the note `suspended` is there. For the reason `version` it also allows this one AbletonOS version. If a file cannot be written, it stops before the hacks: a prepared Push stays ready. If one hack does not start, the screen still comes back, and the answer names the hack. The reason is then `suspended` until all hacks are on. If the screen cannot come back (reason `guard` or `watcher`), the same call still turns the hacks on.
+
+**Is the Push ready for the update?** Push Manager looks at the running Push app, not only at its files. It says "Ready" only if the Push is prepared, this is a quiet start, and a Push app runs without the hook. In all other cases it says "Not ready", also when the Push app cannot be read. The table is in [docs/push3-internals.md](../../docs/push3-internals.md), "Safe start". Code: `safestart/hook.go` and `prepared` in `safestart/safestart.go`.
 
 If `push-catalog -resume` needs more than 2 minutes, it goes on by itself. Until it ends, both routes answer 409. They also answer 409 when Push Catalog is doing something else.
 
 Nothing here restarts Live or the Push app. The user turns the Push off and on.
 
-**On the web page:** a yellow bar on every page tells why the screen is off (or that the hacks are still off, reason `suspended`), with one button. It reads the state when the page loads, when the tab comes back to the front, and when you open System. After a press it says what to do next. An error stays in the bar until you press **Dismiss** or the state changes. For the reason `crashes` it names the newest plugins. The System page has the card **AbletonOS update** with the button **Prepare for update**. It asks once.
+**On the web page:** a yellow bar on every page tells why the screen is off (or that the hacks are still off, reason `suspended`), with one button. It reads the state when the page loads, when the tab comes back to the front, and when you open System. While the Push is prepared, it also reads it every 5 seconds. After a press it says what to do next. An error stays in the bar until you press **Dismiss** or the state changes. For the reason `crashes` it names the newest plugins. The System page has the card **AbletonOS update** with the button **Prepare for update**. It asks once.
 
-**On the Push screen:** the SYSTEM tab has `PREPARE UPDATE` on button 1. The first press asks. Press button 1 again within 8 seconds to confirm. Any other key cancels. Another tab, a knob, or closing the Shadow UI cancels too (the same for the VST3 switch). For half a second after a run, button 1 does nothing. When the Push is prepared, the tab says so and button 1 is `CANCEL` (one press). The other reasons show only on the web page. Code: `ui_safestart.go`.
+**On the Push screen:** the SYSTEM tab has `PREPARE UPDATE` on button 1. The first press asks. Press button 1 again within 8 seconds to confirm. Any other key cancels. Another tab, a knob, or closing the Shadow UI cancels too (the same for the VST3 switch). For half a second after a run, button 1 does nothing. When the Push is prepared, the tab says if the update may start, and button 1 is `CANCEL` (one press). The other reasons show only on the web page. Code: `ui_safestart.go`.
 
 **Quiet start:** when Push Manager starts, the Push is prepared, and no running Push app has `push_hook.so` loaded, it runs its web page only. First it gives the buttons and the screen back to Live in the files `midiflt` and `framebuf`, if an app had them. It does not open the display memory, a MIDI port or Push Hack Home, and it does not update the plugin racks. Routes that need the screen answer 503 (`/api/display/direct`: 409). `/api/midi/ports` answers with an empty list, and the header `X-Push-Hack-Note` says why. After **Turn it back on**, this lasts until the next start of Push Manager.
 
-If the Push app has the hook, the power cycle has not come yet, and Push Manager starts as always. In a quiet start it looks every 5 seconds if a Push app with the hook comes, for example because another installer put its old line back. Then it goes on as in a normal start, but does not touch the buttons and the screen: an app may have them already.
+If the Push app has the hook, the power cycle has not come yet, and Push Manager starts as always. In a quiet start it looks every 5 seconds if a Push app with the hook comes, for example because another installer put its old line back. Then it goes on as in a normal start, but does not touch the buttons and the screen, and shows no splash: an app may have them already.
 
 **Our own restarts** do not count as failed starts. Before each stop and each start of the Push app, `vst3scan.Ctl` runs `start-guard planned`. If this fails, the restart goes on.
 
@@ -646,7 +648,10 @@ Start the install with **Update now**, the bar's **Update**, or UPDATE then OK o
 
 - The screen goes dark for a few seconds. Live and the audio keep running. Apps that hold the Push surface go back to Live.
 - The bar and the System card show how the update ended: "Push Hack updated to ..." or "failed and was rolled back: ...". The message stays on the web page until you press OK.
-- If the power fails during an update, the next start of push-manager settles it with `pending.json`. `push-manager` is replaced last. So if the new version runs, all files are in place. If the old version runs, it puts all old files back and removes the files that were not there before. It records the result.
+- If the power fails during an update, the next start of push-manager settles it with `pending.json`. `push-manager` is replaced last. So if the new version runs, all files are in place. If the old version runs, it puts all old files back and removes the files that were not there before. It records the result, and removes the half-copied files and `staging/`. This also holds if the power fails while the old files go back.
+- If any other version runs, somebody installed Push Hack from a computer since. Push Manager then drops the record and changes no file. `install.sh` removes the record too.
+- If an old file cannot be put back, the message says so. `pending.json` stays, and the next start of push-manager tries again.
+- A `pending.json` that cannot be read is renamed to `pending.json.bad`, and nothing else changes.
 
 **Files** in `/data/push-hack/update/`: `settings.json` (the switches), `state.json` (last check, ETag, known releases), `pending.json` (only while an update runs), `last_result.json` (until you press OK), and `staging/` (only while an update runs).
 

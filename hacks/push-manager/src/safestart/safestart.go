@@ -25,7 +25,7 @@ import (
 
 // State of the screen hook.
 type State struct {
-	Screen string `json:"screen"` // on | off: what the last start did
+	Screen string `json:"screen"` // on | off: what the Push app has now
 	// Reason: why the next start leaves it out, or else why it is off now.
 	// "" = nothing to tell. update | crashes | version | watcher | state |
 	// guard | suspended, or a word of a newer guard.
@@ -33,6 +33,11 @@ type State struct {
 	Next          string   `json:"next"` // on | off: what the next start will do
 	OS            string   `json:"os"`
 	NewestPlugins []string `json:"newest_plugins"` // put in at the last Restart Live
+	HacksOff      bool     `json:"hacks_off"`      // note "suspended": some or all hacks can be off
+	Quiet         bool     `json:"quiet"`          // Push Manager runs its web page only
+	// Prepared: may the user start the system update? "" = not prepared. Only
+	// "ready" is a yes: restart | starting | unchecked | ready.
+	Prepared string `json:"prepared"`
 }
 
 const (
@@ -45,6 +50,14 @@ const (
 	// the note that says so. There while prepared too.
 	suspended = "suspended"
 	state     = "state" // guard could not write its answer, so no hook
+)
+
+// State.Prepared. Pages have the texts.
+const (
+	Restart   = "restart"   // power cycle has not come yet
+	Starting  = "starting"  // it came, no Push3 yet. The next one can still have the hook
+	Unchecked = "unchecked" // Push3 cannot be read
+	Ready     = "ready"
 )
 
 // ErrNoGuard: an install from before the guard, or half of one.
@@ -74,6 +87,8 @@ type Guard struct {
 	Limit   time.Duration
 	// Init is the script that starts the Push app. Only read.
 	Init    string
+	Proc    string      // /proc
+	Quiet   func() bool // is this a quiet start? nil = no
 	mu      sync.Mutex  // one Prepare or ScreenOn at a time
 	running atomic.Bool // one of them runs
 	late    atomic.Bool // a -resume runs past its limit
@@ -81,7 +96,7 @@ type Guard struct {
 
 // New: dir is the push-display folder.
 func New(dir string) *Guard {
-	return &Guard{dir: dir, Catalog: filepath.Join(filepath.Dir(dir), "push-catalog", "push-catalog"), Limit: 2 * time.Minute, Init: "/etc/init.d/push3"}
+	return &Guard{dir: dir, Catalog: filepath.Join(filepath.Dir(dir), "push-catalog", "push-catalog"), Limit: 2 * time.Minute, Init: "/etc/init.d/push3", Proc: "/proc"}
 }
 
 // ── files ──────────────────────────────────────────────────────────────────
@@ -195,43 +210,66 @@ func (g *Guard) asked() (asked, old bool) {
 
 // ── state ──────────────────────────────────────────────────────────────────
 
-// State reads the files. Cheap.
+// State reads the files and the running Push app. Cheap.
 func (g *Guard) State() State {
-	st := g.screen()
+	hook := HookIn(g.Proc)
+	st := g.screen(hook)
+	st.Quiet = g.Quiet != nil && g.Quiet()
+	st.Prepared = prepared(st, hook)
+	_, there := g.read(suspended)
+	st.HacksOff = there && !g.Running()
 	// Before why the screen is off now, when it comes back by itself: the hacks
 	// do not.
-	if _, there := g.read(suspended); there && !g.Running() && (st.Reason == "" || st.Next == "on") {
+	if st.HacksOff && (st.Reason == "" || st.Next == "on") {
 		st.Reason = suspended
 	}
 	return st
 }
 
-func (g *Guard) screen() State {
+// prepared: a wrong "ready" freezes the Push in the update. So one way only:
+// off=update holds for the next start, we are quiet, and a Push3 runs that has
+// no hook. Not quiet = we still have screen and MIDI open.
+func prepared(st State, hook Hook) string {
+	switch {
+	case st.Reason != update || st.Next != "off":
+		return ""
+	case !st.Quiet || hook == HookYes: // yes and quiet: quiet ends in some seconds
+		return Restart
+	case hook == HookNo:
+		return Ready
+	case hook == HookGone:
+		return Starting
+	}
+	return Unchecked
+}
+
+// screen: Push3 itself says if the hook is loaded. Not known: "last" does.
+func (g *Guard) screen(hook Hook) State {
 	st := State{Screen: "on", Next: "on", NewestPlugins: []string{}}
 	st.OS, _ = g.read("os")
 	if text, _ := g.read("newest-plugins"); text != "" {
 		st.NewestPlugins = strings.Split(text, "\n")
 	}
 	asked, old := g.asked()
-	if old {
-		return st // hook is loaded, whatever our files say
-	}
 	last := g.last()
+	if hook == HookNo || hook != HookYes && last != "" && !old {
+		st.Screen = "off"
+	}
+	if old {
+		return st // each start loads the hook, whatever our files say
+	}
 	next := g.next(last)
 	if next == "" && !asked {
 		next = guard // no line for the hook at all
-	}
-	if last != "" {
-		st.Screen = "off"
 	}
 	if next != "" {
 		st.Next = "off"
 	}
 	st.Reason = next
-	if next == "" {
+	if next == "" && st.Screen == "off" {
 		st.Reason = last
 	}
-	if _, off := g.read("off"); next == crashes && !off && last == "" {
+	if _, off := g.read("off"); next == crashes && !off && st.Screen == "on" {
 		st.Reason = "" // first minute of a third start: the watcher will tell
 	}
 	return st
@@ -406,7 +444,7 @@ func (g *Guard) ScreenOn() error {
 	if g.old() {
 		return ErrNoGuard
 	}
-	st := g.screen()
+	st := g.screen(HookIn(g.Proc))
 	if st.Reason == version && st.OS == "" {
 		return errors.New("The version of AbletonOS cannot be read, so the screen stays off.")
 	}
@@ -431,6 +469,9 @@ func (g *Guard) ScreenOn() error {
 	if hacks {
 		if err := g.resume(); err != nil {
 			return fmt.Errorf("Push Hack's screen is not held back any more, but not every hack could be turned on: %w", err)
+		}
+		if st.Reason == guard || st.Reason == watcher {
+			return nil // hacks are all that was asked for. State has the rest
 		}
 	}
 	asked, old := g.asked()

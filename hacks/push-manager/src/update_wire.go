@@ -58,7 +58,7 @@ func startUpdateChecker(configPath string, mux *http.ServeMux) {
 	}
 	logDir := filepath.Join(filepath.Dir(hacks), "logs")
 
-	update.Recover(dir, buildVersion, time.Now()) // an update cut off by a power loss
+	update.Recover(dir, update.Targets(hacks), buildVersion, time.Now(), log.Printf) // an update cut off by a power loss
 	updateDir = dir
 
 	store := update.OpenStore(filepath.Join(dir, "settings.json"))

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"push-manager/safestart"
+	coredisplay "github.com/federico-pepe/ableton-push-hack/core/display"
 )
 
 // useSafeStart: a made-up push-display folder, and a push-catalog that runs sh.
@@ -38,7 +38,8 @@ func useSafeStart(t *testing.T, catalog string) (guardDir string) {
 		}
 	}
 	old := safeStart
-	safeStart = safestart.New(dir)
+	safeStart = newSafeStart(dir)
+	safeStart.Proc = t.TempDir() // no Push3
 	safeStart.Catalog = program
 	safeStart.Init = filepath.Join(top, "push3")
 	t.Cleanup(func() { safeStart = old })
@@ -337,7 +338,8 @@ func fakeProc(t *testing.T, comm, cmdline, maps string) string {
 		return dir
 	}
 	p := filepath.Join(dir, "77")
-	if err := errors.Join(os.MkdirAll(p, 0o755), os.WriteFile(filepath.Join(p, "comm"), []byte(comm+"\n"), 0o644), os.WriteFile(filepath.Join(p, "cmdline"), []byte(cmdline+"\x00"), 0o644)); err != nil {
+	if err := errors.Join(os.MkdirAll(p, 0o755), os.WriteFile(filepath.Join(p, "comm"), []byte(comm+"\n"), 0o644), os.WriteFile(filepath.Join(p, "cmdline"), []byte(cmdline+"\x00"), 0o644),
+		os.WriteFile(filepath.Join(p, "environ"), []byte("HOME=/x\x00"), 0o644)); err != nil {
 		t.Fatal(err)
 	}
 	if maps == "unreadable" {
@@ -366,7 +368,7 @@ func stale(t *testing.T, guardDir string) (taken func() (buttons, screen byte)) 
 	if err := errors.Join(os.WriteFile(flt, fl, 0o666), os.WriteFile(buf, fb, 0o666)); err != nil {
 		t.Fatal(err)
 	}
-	oldFile, oldDir, oldProc, oldTick := midiFiltFile, pushDisplayDir, procDir, quietTick
+	oldFile, oldDir, oldTick := midiFiltFile, pushDisplayDir, quietTick
 	midiFiltFile, pushDisplayDir, quietTick = flt, dir, 5*time.Millisecond
 	midiFiltMu.Lock()
 	oldTry := midiFiltLastAttempt
@@ -377,7 +379,7 @@ func stale(t *testing.T, guardDir string) (taken func() (buttons, screen byte)) 
 		midiFiltMu.Lock()
 		midiFiltData, midiFiltLastAttempt = nil, oldTry
 		midiFiltMu.Unlock()
-		midiFiltFile, pushDisplayDir, procDir, quietTick = oldFile, oldDir, oldProc, oldTick
+		midiFiltFile, pushDisplayDir, quietTick = oldFile, oldDir, oldTick
 		restoreLEDsAtStart = false
 		ledsCleared.Store(false)
 	})
@@ -395,20 +397,21 @@ func TestQuietOnlyWithoutTheHook(t *testing.T) {
 	for name, c := range map[string]struct {
 		comm, cmdline, maps string
 		prepared, quiet     bool
+		word                string
 	}{
-		"hook mapped":      {"Push3", "/opt/push3/Push3", mapsHook, true, false},
-		"hook replaced":    {"Push3", "/opt/push3/Push3", mapsOld, true, false},
-		"other name":       {"MainThread", "/opt/push3/Push3", mapsHook, true, false},
-		"not mapped":       {"Push3", "/opt/push3/Push3", mapsPlain, true, true},
-		"boot, no Push3":   {"", "", "", true, true},
-		"only Live has it": {"MainThread", "/opt/push3/Live", mapsHook, true, true},
-		"not readable":     {"Push3", "/opt/push3/Push3", "unreadable", true, true},
-		"not prepared":     {"Push3", "/opt/push3/Push3", mapsPlain, false, false},
+		"hook mapped":      {"Push3", "/opt/push3/Push3", mapsHook, true, false, "restart"},
+		"hook replaced":    {"Push3", "/opt/push3/Push3", mapsOld, true, false, "restart"},
+		"other name":       {"MainThread", "/opt/push3/Push3", mapsHook, true, false, "restart"},
+		"not mapped":       {"Push3", "/opt/push3/Push3", mapsPlain, true, true, "ready"},
+		"boot, no Push3":   {"", "", "", true, true, "starting"},
+		"only Live has it": {"MainThread", "/opt/push3/Live", mapsHook, true, true, "starting"},
+		"not readable":     {"Push3", "/opt/push3/Push3", "unreadable", true, true, "unchecked"},
+		"not prepared":     {"Push3", "/opt/push3/Push3", mapsPlain, false, false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := useSafeStart(t, "exit 0")
 			taken := stale(t, dir)
-			procDir = fakeProc(t, c.comm, c.cmdline, c.maps)
+			safeStart.Proc = fakeProc(t, c.comm, c.cmdline, c.maps)
 			if c.prepared {
 				if err := os.WriteFile(filepath.Join(dir, "off"), []byte("update\n"), 0o644); err != nil {
 					t.Fatal(err)
@@ -427,6 +430,9 @@ func TestQuietOnlyWithoutTheHook(t *testing.T) {
 			}
 			if c.quiet && midiFiltData != nil {
 				t.Error("mapped")
+			}
+			if st := safeStart.State(); st.Quiet != c.quiet || st.Prepared != c.word {
+				t.Errorf("state %+v, want %q", st, c.word)
 			}
 		})
 	}
@@ -463,15 +469,26 @@ func TestQuietEndsWhenTheHookComes(t *testing.T) {
 // The way from quiet to normal, from the call in startDevices. The web server
 // is up by then: an app may have the surface already, and requests read shm.
 func TestStartDevicesEndsQuiet(t *testing.T) {
-	taken := stale(t, useSafeStart(t, "exit 0"))
-	procDir = fakeProc(t, "Push3", "/opt/push3/Push3", mapsHook)
+	stale(t, useSafeStart(t, "exit 0"))
+	// real size: Ensure maps it
+	buf := filepath.Join(pushDisplayDir, "framebuf")
+	if err := os.Truncate(buf, 16+dispBytes); err != nil {
+		t.Fatal(err)
+	}
+	oldShm := shm
+	shm = &coredisplay.Shm{Path: buf}
+	startupSplashOnce = sync.Once{}
+	safeStart.Proc = fakeProc(t, "Push3", "/opt/push3/Push3", mapsHook)
 	oldScreen, oldDevices, oldConnect := screenWorkers, openDevices, shm.OnConnect
 	screens, devices := make(chan struct{}, 9), make(chan struct{}, 9)
 	screenWorkers = func() { screens <- struct{}{} }
 	openDevices = func() { devices <- struct{}{} }
 	kept := false
 	shm.OnConnect = func(uint32) { kept = true }
-	t.Cleanup(func() { screenWorkers, openDevices, shm.OnConnect = oldScreen, oldDevices, oldConnect })
+	t.Cleanup(func() {
+		screenWorkers, openDevices, shm = oldScreen, oldDevices, oldShm
+		shm.OnConnect = oldConnect
+	})
 
 	quietStart.Store(true)
 	startDevices()
@@ -479,8 +496,15 @@ func TestStartDevicesEndsQuiet(t *testing.T) {
 	if len(screens) != 1 || quietStart.Load() {
 		t.Errorf("screen %d, quiet %v", len(screens), quietStart.Load())
 	}
-	if buttons, _ := taken(); buttons == 0 {
-		t.Error("took the buttons from the app that has them")
+	if a, err := os.ReadFile(midiFiltFile); err != nil || a[4] == 0 {
+		t.Errorf("took the buttons from the app that has them: %v %v", a, err)
+	}
+	if !shm.Connected() || shm.Mode() != ModeTakeover {
+		t.Errorf("connected %v, mode %d: took the screen from the app that has it", shm.Connected(), shm.Mode())
+	}
+	splash := true
+	if startupSplashOnce.Do(func() { splash = false }); !splash {
+		t.Error("the splash can still come, over the app")
 	}
 	if shm.OnConnect(0); !kept {
 		t.Error("OnConnect was set again")

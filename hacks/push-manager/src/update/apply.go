@@ -129,7 +129,6 @@ type ApplyConfig struct {
 	// channel gets the helper's exit if it ends while this process still runs.
 	StartHelper func(binary string) (<-chan error, error)
 	Logf        func(format string, args ...any)
-	step        func(what string) // tests: called at each point where the power can go
 }
 
 // ApplyState is what the screen and the page show.
@@ -216,7 +215,7 @@ func (a *Applier) Run(rel Release) error {
 		return fmt.Errorf("%s is not newer than %s", rel.Version, c.Installed)
 	}
 
-	stage := filepath.Join(c.Dir, "staging")
+	stage := filepath.Join(c.Dir, stagingDir)
 	defer os.RemoveAll(stage) // the files are moved out or not wanted; the tarball is 6 MB
 	if err := os.RemoveAll(stage); err != nil {
 		return err
@@ -295,8 +294,7 @@ func (a *Applier) Run(rel Release) error {
 	a.set("installing", rel.Version, "")
 	p := Pending{Target: rel.Version, From: c.Installed, StartedAt: time.Now()}
 	if err := a.install(&p, m, files); err != nil {
-		a.rollback(p)
-		return err
+		return a.undo(p, err)
 	}
 	if len(p.Swapped) == 0 && len(p.Dirs) == 0 {
 		return fmt.Errorf("every file is already the one in %s: nothing to install", rel.Version)
@@ -306,8 +304,7 @@ func (a *Applier) Run(rel Release) error {
 	// they do not come up.
 	a.set("restarting", rel.Version, "")
 	if c.StartHelper == nil {
-		a.rollback(p)
-		return errors.New("no helper to start")
+		return a.undo(p, errors.New("no helper to start"))
 	}
 	// The helper is the OLD push-manager, kept as .prev: it is known to work,
 	// and it is the code that knows how to put the old files back. The new
@@ -318,8 +315,7 @@ func (a *Applier) Run(rel Release) error {
 	}
 	done, err := c.StartHelper(helper)
 	if err != nil {
-		a.rollback(p)
-		return fmt.Errorf("helper: %v", err)
+		return a.undo(p, fmt.Errorf("helper: %v", err))
 	}
 	go a.watchHelper(done, p, rel.Version)
 	return nil
@@ -338,15 +334,21 @@ func (a *Applier) watchHelper(done <-chan error, p Pending, version string) {
 		}
 		return
 	}
-	if _, perr := LoadPending(a.cfg.Dir); perr == nil { // it died before cleaning up
-		a.rollback(p)
+	var back error
+	if _, perr := LoadPending(a.cfg.Dir); !errors.Is(perr, os.ErrNotExist) { // it died before cleaning up
+		back = a.rollback(p)
 	}
 	msg := "the update helper stopped before it finished"
 	if err != nil {
 		msg += ": " + err.Error()
 	}
+	if back != nil {
+		msg += notBack(back)
+	} else {
+		msg += ". The old version was put back."
+	}
 	a.cfg.Logf("update to %s: %s", version, msg)
-	a.set("failed", version, msg+". The old version was put back.")
+	a.set("failed", version, msg)
 }
 
 // checkShell: does sh read this script? known-os is no script, and a release
@@ -630,11 +632,8 @@ func (a *Applier) install(p *Pending, m Manifest, files string) error {
 // record writes p before the step it tells about, so Recover knows of it.
 func (a *Applier) record(p *Pending) error { return savePending(a.cfg.Dir, *p) }
 
-func (a *Applier) at(what string) {
-	if a.cfg.step != nil {
-		a.cfg.step(what)
-	}
-}
+// cutPoint is called where the power can go. var: tests
+var cutPoint = func(what string) {}
 
 // installFile puts one file in place. The new file is renamed to <dest>.new
 // first, the old one is hard-linked to <dest>.prev, and a rename then puts the
@@ -680,7 +679,7 @@ func (a *Applier) installFile(p *Pending, mf ManifestFile, files string) error {
 			return fmt.Errorf("keep old %s: %v", mf.Path, err)
 		}
 	}
-	a.at("before the record of " + mf.Path)
+	cutPoint("before the record of " + mf.Path)
 	p.Swapped = append(p.Swapped, Swapped{Dest: dest, HadPrev: hadOld})
 	switch mf.Path {
 	case managerFile:
@@ -693,11 +692,11 @@ func (a *Applier) installFile(p *Pending, mf ManifestFile, files string) error {
 	if err := a.record(p); err != nil {
 		return err
 	}
-	a.at("before the swap of " + mf.Path)
+	cutPoint("before the swap of " + mf.Path)
 	if err := os.Rename(tmp, dest); err != nil {
 		return fmt.Errorf("replace %s: %v", mf.Path, err)
 	}
-	a.at("after the swap of " + mf.Path)
+	cutPoint("after the swap of " + mf.Path)
 	return nil
 }
 
@@ -759,22 +758,23 @@ func (a *Applier) installDir(p *Pending, prefix, dest, files string, m Manifest)
 	if _, err := os.Stat(dest); err == nil {
 		d.HadPrev = true
 	}
+	cutPoint("before the record of " + prefix)
 	p.Dirs = append(p.Dirs, d)
 	p.ScriptChanged = true
 	if err := a.record(p); err != nil {
 		return err
 	}
-	a.at("before the swap of " + prefix)
+	cutPoint("before the swap of " + prefix)
 	if d.HadPrev {
 		if err := os.Rename(dest, d.Prev); err != nil {
 			return fmt.Errorf("keep old %s: %v (staging must be on the same disk as the install)", prefix, err)
 		}
-		a.at("in the swap of " + prefix)
+		cutPoint("in the swap of " + prefix)
 	}
 	if err := os.Rename(src, dest); err != nil {
 		return fmt.Errorf("replace %s: %v", prefix, err)
 	}
-	a.at("after the swap of " + prefix)
+	cutPoint("after the swap of " + prefix)
 	return nil
 }
 
@@ -813,20 +813,44 @@ func dirMatches(dir string, want map[string]string) bool {
 	return err == nil && ok && n == len(want)
 }
 
-// rollback puts the old files back and ends the record. Best effort; used
-// before the helper starts, or when it died. The helper has its own copy
-// (finish.go).
-func (a *Applier) rollback(p Pending) {
-	restoreFiles(p, a.cfg.Logf)
+// rollback puts the old files back and ends the record. Used before the helper
+// starts, or when it died. The helper has its own copy (finish.go). Error: the
+// record stays, and the next start of push-manager goes on from it.
+func (a *Applier) rollback(p Pending) error {
+	if err := restoreFiles(p, a.cfg.Logf); err != nil {
+		return err
+	}
 	_ = os.Remove(filepath.Join(a.cfg.Dir, pendingFile))
+	return nil
 }
 
-// restoreFiles: last file in is first out (see swapOrder). The record can name
-// a swap that did not happen, and a cut-off way back is done again: no .prev =
-// the old one is in place.
-func restoreFiles(p Pending, logf func(string, ...any)) {
+// undo: rollback after err. The answer has both errors.
+func (a *Applier) undo(p Pending, err error) error {
+	if back := a.rollback(p); back != nil {
+		return fmt.Errorf("%w%s", err, notBack(back))
+	}
+	return err
+}
+
+func notBack(err error) string {
+	return fmt.Sprintf(". Not every old file could be put back: %v", err)
+}
+
+// restoreFiles: last file in is first out, so push-manager goes back first. Cut
+// before it: new one runs, all is new. Cut after it: old one runs, and Recover
+// does the rest. So running == Target or From is always true.
+// Error is like a cut: stop there, all behind it stays.
+//
+// The record can name a swap that did not happen, and a cut-off way back is
+// done again: no .prev = the old one is in place.
+func restoreFiles(p Pending, logf func(string, ...any)) error {
+	fail := func(dest string, err error) error {
+		logf("rollback %s: %v", dest, err)
+		return err // names the file
+	}
 	for i := len(p.Swapped) - 1; i >= 0; i-- {
 		s := p.Swapped[i]
+		cutPoint("before the way back of " + s.Dest)
 		var err error
 		if s.HadPrev {
 			err = os.Rename(s.Dest+".prev", s.Dest)
@@ -834,23 +858,26 @@ func restoreFiles(p Pending, logf func(string, ...any)) {
 			err = os.Remove(s.Dest) // was not there before
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			logf("rollback %s: %v", s.Dest, err)
+			return fail(s.Dest, err)
 		}
+		cutPoint("after the way back of " + s.Dest)
 	}
 	for _, d := range p.Dirs {
-		if _, err := os.Stat(d.Prev); d.HadPrev && err != nil {
+		if _, err := os.Stat(d.Prev); d.HadPrev && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err := os.RemoveAll(d.Dest); err != nil {
-			logf("rollback %s: %v", d.Dest, err)
-			continue
+			return fail(d.Dest, err)
 		}
+		cutPoint("in the way back of " + d.Dest)
 		if d.HadPrev {
 			if err := os.Rename(d.Prev, d.Dest); err != nil {
-				logf("rollback %s: %v", d.Dest, err)
+				return fail(d.Dest, err)
 			}
 		}
+		cutPoint("after the way back of " + d.Dest)
 	}
+	return nil
 }
 
 func fileSHA(p string) (string, error) {
@@ -866,7 +893,20 @@ func fileSHA(p string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-const pendingFile = "pending.json"
+const (
+	pendingFile = "pending.json"
+	stagingDir  = "staging"
+)
+
+// syncDir makes a rename in dir last. var: tests
+var syncDir = func(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
 
 func savePending(dir string, p Pending) error {
 	b, err := json.MarshalIndent(p, "", "  ")
@@ -888,7 +928,10 @@ func savePending(dir string, p Pending) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, filepath.Join(dir, pendingFile))
+	if err := os.Rename(tmp, filepath.Join(dir, pendingFile)); err != nil {
+		return err
+	}
+	return syncDir(dir) // the name too
 }
 
 // LoadPending reads the swap record, if one exists.

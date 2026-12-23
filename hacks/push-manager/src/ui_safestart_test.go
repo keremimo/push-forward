@@ -12,6 +12,7 @@ import (
 
 	"github.com/federico-pepe/ableton-push-hack/core/gfx/widgets"
 
+	"push-manager/safestart"
 	"push-manager/vst3scan"
 )
 
@@ -43,6 +44,9 @@ func settle(t *testing.T, sp *StatsPanel) {
 	t.Fatal("still busy")
 }
 
+// prepRestart: what the tab says before the power cycle.
+var prepRestart = prepTexts[safestart.Restart]
+
 func said(sp *StatsPanel) string { return strings.Join(sp.prep.lines(time.Now()), " ") }
 
 func TestPrepareNeedsTwoPresses(t *testing.T) {
@@ -63,11 +67,11 @@ func TestPrepareNeedsTwoPresses(t *testing.T) {
 	}
 	sp.HandleCC(CCScreenBot1, 127)
 	settle(t, sp)
-	if !there(off) || sp.label() != "CANCEL" || said(sp) != prepReady {
+	if !there(off) || sp.label() != "CANCEL" || said(sp) != prepRestart {
 		t.Fatalf("prepared: %q %q", sp.label(), said(sp))
 	}
 	// a new panel, or the web page prepared it: the same
-	if sp := sysPanel(t); sp.label() != "CANCEL" || said(sp) != prepReady {
+	if sp := sysPanel(t); sp.label() != "CANCEL" || said(sp) != prepRestart {
 		t.Errorf("read: %q %q", sp.label(), said(sp))
 	}
 	// one press takes it back
@@ -168,7 +172,7 @@ func TestPrepareTrouble(t *testing.T) {
 	sp.HandleCC(CCScreenBot1, 127)
 	settle(t, sp)
 	updateRunningFn = was
-	if said(sp) != errUpdateRuns.Error()+" "+prepReady || sp.label() != "CANCEL" {
+	if said(sp) != errUpdateRuns.Error()+" "+prepRestart || sp.label() != "CANCEL" {
 		t.Errorf("%q %q", sp.label(), said(sp))
 	}
 	if err := errors.Join(os.RemoveAll(dir), os.Remove(filepath.Join(filepath.Dir(dir), "start-guard"))); err != nil {
@@ -188,7 +192,7 @@ func TestPrepareTextFits(t *testing.T) {
 		t.Errorf("long text: %d lines, %q", len(long), long)
 	}
 	all := append(append([]string{}, prepAsk...), long...)
-	for _, s := range []string{prepReady, errUpdateRuns.Error()} {
+	for _, s := range []string{prepTexts[safestart.Restart], prepTexts[safestart.Starting], prepTexts[safestart.Unchecked], prepTexts[safestart.Ready], errUpdateRuns.Error()} {
 		all = append(all, prepLines(s)...)
 	}
 	for _, s := range all {
@@ -206,8 +210,10 @@ func TestPrepareTextFits(t *testing.T) {
 			t.Errorf("button too wide: %q", s)
 		}
 	}
-	if y := prepBandTop(len(prepLines(prepReady))); y < suiContentY+4+5*16 {
-		t.Errorf("ready text covers the 5 lines of facts: y=%d", y)
+	for word, s := range prepTexts {
+		if y := prepBandTop(len(prepLines(s))); y < suiContentY+4+5*16 {
+			t.Errorf("%s: text covers the 5 lines of facts: y=%d", word, y)
+		}
 	}
 }
 
@@ -245,7 +251,11 @@ func TestPrepareDraws(t *testing.T) {
 	shot("ask")
 	sp.HandleCC(CCScreenBot1, 127)
 	settle(t, sp)
-	shot("ready")
+	shot("not-ready-yet")
+	for _, word := range []string{safestart.Starting, safestart.Unchecked, safestart.Ready} {
+		sp.prep.state.Prepared = word
+		shot(word)
+	}
 	sp.HandleCC(CCScreenBot1, 127)
 	settle(t, sp)
 	shot("cancelled")
@@ -373,5 +383,79 @@ func TestPrepareErrorSaysHacksStayOff(t *testing.T) {
 	settle(t, sp)
 	if got := said(sp); !strings.Contains(got, "Not every hack could be turned on again") {
 		t.Errorf("%q", got)
+	}
+}
+
+// Only "ready" may tell the user to start the update now.
+func TestPreparedTextsOnThePush(t *testing.T) {
+	usePlugins(t)
+	dir := useSafeStart(t, "exit 0")
+	if err := os.WriteFile(filepath.Join(dir, "off"), []byte("update\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { quietStart.Store(false) })
+	const (
+		restart   = "Not ready yet: turn your Push off and on with its power button. Then start the update in Push's settings."
+		starting  = "Not ready yet: the Push app does not run. Wait until your Push has started."
+		unchecked = "Not ready: Push Hack cannot check if its screen is off. Do not start the update. Run uninstall.sh from a computer first."
+		ready     = "Ready for an AbletonOS update. Start the update in Push's settings."
+	)
+	for name, c := range map[string]struct {
+		maps  string
+		quiet bool
+		want  string
+	}{
+		"hook, before the power cycle":  {mapsHook, false, restart},
+		"no hook, not quiet":            {mapsPlain, false, restart},
+		"cannot be read, not quiet":     {"unreadable", false, restart},
+		"quiet, but the hook came":      {mapsHook, true, restart},
+		"quiet, cannot be read":         {"unreadable", true, unchecked},
+		"quiet, Push3 not there":        {"", true, starting},
+		"quiet and no hook: only ready": {mapsPlain, true, ready},
+	} {
+		comm := "Push3"
+		if c.maps == "" {
+			comm = ""
+		}
+		safeStart.Proc = fakeProc(t, comm, "/opt/push3/Push3", c.maps)
+		quietStart.Store(c.quiet)
+		sp := sysPanel(t)
+		if said(sp) != c.want || sp.label() != "CANCEL" {
+			t.Errorf("%s: %q %q", name, said(sp), sp.label())
+		}
+	}
+	sp := sysPanel(t)
+	sp.prep.state.Prepared = "word of tomorrow"
+	if said(sp) != unchecked {
+		t.Errorf("unknown word: %q", said(sp))
+	}
+	// the web page says the same
+	page, err := os.ReadFile("ui/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{restart, starting, unchecked} {
+		if !strings.Contains(string(page), `"`+s+`"`) {
+			t.Errorf("not in app.js: %s", s)
+		}
+	}
+}
+
+// The state on the tab changes when only the word changes.
+func TestPreparedWordIsRefreshed(t *testing.T) {
+	usePlugins(t)
+	dir := useSafeStart(t, "exit 0")
+	sp := sysPanel(t)
+	os.WriteFile(filepath.Join(dir, "off"), []byte("update\n"), 0o644)
+	sp.prep.refresh()
+	if said(sp) != prepTexts[safestart.Restart] {
+		t.Errorf("%q", said(sp))
+	}
+	safeStart.Proc = fakeProc(t, "Push3", "/opt/push3/Push3", mapsPlain)
+	quietStart.Store(true)
+	defer quietStart.Store(false)
+	sp.prep.refresh()
+	if said(sp) != prepTexts[safestart.Ready] {
+		t.Errorf("%q", said(sp))
 	}
 }

@@ -13,8 +13,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -23,7 +21,13 @@ import (
 	"push-manager/safestart"
 )
 
-var safeStart = safestart.New(pushDisplayDir)
+var safeStart = newSafeStart(pushDisplayDir)
+
+func newSafeStart(dir string) *safestart.Guard {
+	g := safestart.New(dir)
+	g.Quiet = quietStart.Load
+	return g
+}
 
 // quietStart: the user prepared a system update before this start. The update
 // flashes the screen and MIDI hardware, so we touch neither: web page only.
@@ -134,43 +138,22 @@ func keepNewest(s *plugins.Store, before plugins.State) {
 
 // ── start ──────────────────────────────────────────────────────────────────
 
-var (
-	procDir   = "/proc"         // var: tests
-	quietTick = 5 * time.Second // var: tests
-)
+var quietTick = 5 * time.Second // var: tests
 
 // chooseStart: quiet when an update is prepared and Push3 has no hook. Push3
 // not there yet (boot) is quiet too. With the hook in Push3 the power cycle
 // has not come yet, and Live needs us to give the surface back.
 func chooseStart() {
-	quiet := safeStart.Updating() && !hookInPush3(procDir)
+	quiet := safeStart.Updating() && !hookInPush3(safeStart.Proc)
 	quietStart.Store(quiet)
 	if quiet {
 		clearStaleFiles()
 	}
 }
 
-// hookInPush3: has a running Push3 push_hook.so mapped? Not readable: no.
-func hookInPush3(proc string) bool {
-	dirs, _ := os.ReadDir(proc)
-	for _, d := range dirs {
-		if _, err := strconv.Atoi(d.Name()); err != nil {
-			continue
-		}
-		p := filepath.Join(proc, d.Name())
-		comm, _ := os.ReadFile(filepath.Join(p, "comm"))
-		if strings.TrimSpace(string(comm)) != "Push3" {
-			cmd, _ := os.ReadFile(filepath.Join(p, "cmdline"))
-			if !strings.Contains(string(cmd), "/opt/push3/Push3") {
-				continue
-			}
-		}
-		if maps, _ := os.ReadFile(filepath.Join(p, "maps")); strings.Contains(string(maps), "/push_hook.so") {
-			return true
-		}
-	}
-	return false
-}
+// hookInPush3: yes only when seen. Cannot be read: no, and then State never
+// says "ready".
+func hookInPush3(proc string) bool { return safestart.HookIn(proc) == safestart.HookYes }
 
 // clearStaleFiles is clearStaleSurface for a quiet start: some bytes in files
 // that are there, nothing mapped or made. Should a hook read them after all
@@ -235,10 +218,12 @@ var screenWorkers = func() {
 // startScreen.
 func startDevices() {
 	if quietStart.Load() {
-		proc := procDir
+		proc := safeStart.Proc
 		go endQuiet(func() bool { return hookInPush3(proc) }, func() {
 			// No clearStaleSurface: the quiet start did it, and an app may have
-			// the surface by now.
+			// the surface by now. So no mode reset and no splash over it.
+			startupSplashOnce.Do(func() {})
+			shm.KeepMode()
 			shm.Ensure()
 			screenWorkers()
 			startDevices()

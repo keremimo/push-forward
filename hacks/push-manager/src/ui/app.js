@@ -3004,9 +3004,16 @@ const SAFE = {
   shown: -1000,    // time of the last answer: a double click must not press the next button
 };
 const SAFE_POWER = 'Turn your Push off and on with its power button.';
-const SAFE_THEN_UPDATE = "Turn your Push off and on. Then start the update in Push's settings.";
+// Prepared for an update, by the word in "prepared". Only "ready" says that the
+// update may start. Same texts on the Push: ui_safestart.go
+const SAFE_NOT_READY = new Map([
+  ['restart',   "Not ready yet: turn your Push off and on with its power button. Then start the update in Push's settings."],
+  ['starting',  "Not ready yet: the Push app does not run. Wait until your Push has started."],
+  ['unchecked', "Not ready: Push Hack cannot check if its screen is off. Do not start the update. Run uninstall.sh from a computer first."],
+]);
 const SAFE_BUSY = 'Something else is running (a plugin install, a restart or an update). Try again when it is done.';
 const SAFE_BROKEN = "Push Hack's screen is off: a part of it is missing or broken. Run install.sh from a computer.";
+const SAFE_HACKS_OFF = 'Some or all of your hacks are still off.', SAFE_HACKS_ON = 'Turn hacks back on';
 // Map, not an object: the word comes from a file
 const SAFE_WHY = new Map([
   ['update',    ["Ready for an AbletonOS update. Push Hack's screen is off.", 'Turn it back on']],
@@ -3015,24 +3022,27 @@ const SAFE_WHY = new Map([
   ['state',     ["Push Hack's screen is off: its state could not be saved. Check in Files if the storage is full.", 'Try again']],
   ['watcher',   [SAFE_BROKEN, '']],
   ['guard',     [SAFE_BROKEN, '']],
-  ['suspended', ['Preparing for the update was interrupted, and some or all of your hacks are off.', 'Turn hacks back on']],
+  ['suspended', [SAFE_HACKS_OFF, SAFE_HACKS_ON]],
 ]);
 
-const safePrepared = s => !!s && s.reason === 'update' && s.next === 'off';
+const safePrepared = s => !!s && !!s.prepared;
 
 // [text, button]
 function safeWhy() {
   const s = SAFE.state;
-  if (!s || !s.reason) return ['', ''];
+  if (!s) return ['', ''];
+  if (!s.reason) return [s.screen === 'off' && s.next === 'on' ? SAFE_POWER : '', '']; // Push app was started without it
   if (s.reason === 'suspended' && SAFE.busy === 'prepare') return ['', '']; // not cut short: it runs
-  if (safePrepared(s) && s.screen === 'on') {
-    return ["Your Push is ready for the AbletonOS update. Turn it off and on with its power button, then start the update in Push's settings.", 'Cancel'];
-  }
+  if (safePrepared(s) && s.prepared !== 'ready') return [SAFE_NOT_READY.get(s.prepared) || SAFE_NOT_READY.get('unchecked'), 'Cancel'];
   // comes back at the next start. "state" says that also before a press
   if (s.screen === 'off' && s.next === 'on' && s.reason !== 'suspended' && (SAFE.pressed || s.reason !== 'state')) return [SAFE_POWER, ''];
   const [text, button] = SAFE_WHY.get(s.reason) || ["Push Hack's screen is off (?).", 'Try again'];
-  const when = s.screen === 'on' && s.next === 'off' ? text.replace('is off', 'will be off after the next start') : text;
-  return [when.replace('(?)', () => `(${s.reason})`), button]; // the word last, and as it is
+  const soon = s.screen === 'on' && s.next === 'off';
+  let why = soon ? text.replace('is off', 'will be off after the next start') : text;
+  if (soon && s.reason === 'crashes') why += ' ' + SAFE_POWER; // Live can still be crashing
+  why = why.replace('(?)', () => `(${s.reason})`); // the word last, and as it is
+  if (!button && s.hacks_off) return [why + ' ' + SAFE_HACKS_OFF, SAFE_HACKS_ON]; // the screen cannot come back here, hacks can
+  return [why, button];
 }
 
 function safeRender() {
@@ -3052,7 +3062,7 @@ function safeRender() {
   plugText('safe-os', s && s.os || '-');
   plugText('safe-msg', SAFE.busy === 'prepare' ? 'Working...'
     : !safePrepared(s) ? 'Recommended before you update AbletonOS.'
-    : s.screen === 'on' || SAFE.pressed ? SAFE_THEN_UPDATE : "Ready. Start the update in Push's settings.");
+    : s.prepared === 'ready' ? "Ready. Start the update in Push's settings." : why);
   $('safe-prepare').setAttribute('aria-disabled', String(!s || !!SAFE.busy || safePrepared(s)));
 }
 
@@ -3067,6 +3077,10 @@ async function safeLoad(after = false) {
   SAFE.state = s;
   safeRender();
 }
+
+// Prepared: the power cycle and the start of the Push app change what the bar
+// must say, so look again until it is over.
+setInterval(() => { if (safePrepared(SAFE.state) && !document.hidden) safeLoad(); }, 5000);
 
 async function safePost(what) {
   if (SAFE.busy) return;
@@ -3087,12 +3101,10 @@ async function safePost(what) {
   SAFE.busy = '';
   const s = SAFE.state;
   if (bad) SAFE.note = bad;
-  else if (what === 'prepare') {
-    SAFE.pressed = true;
-    if (s.screen === 'off') SAFE.note = SAFE_THEN_UPDATE; // the bar's own text does not say it then
-  } else if (s.next === 'on' && s.screen === 'on') {
-    SAFE.note = safePrepared(was) ? 'Cancelled. Nothing else to do.' : 'Nothing else to do.';
-  } else SAFE.pressed = s.next === 'on';
+  else if (what === 'on') { // after prepare the bar says it all
+    if (s.next === 'on' && s.screen === 'on') SAFE.note = safePrepared(was) ? 'Cancelled. Nothing else to do.' : 'Nothing else to do.';
+    else SAFE.pressed = s.next === 'on';
+  }
   SAFE.shown = performance.now();
   safeRender();
   const bar = $('safe-bar'), at = document.activeElement;

@@ -227,7 +227,7 @@ func TestRecover(t *testing.T) {
 	p, _ := LoadPending(f.dir)
 	p.HelperPID = 99999999
 	savePending(f.dir, p)
-	Recover(f.dir, "0.1.11-alpha", f.now)
+	Recover(f.dir, nil, "0.1.11-alpha", f.now, t.Logf)
 	if r, ok := LoadResult(f.dir); !ok || !r.OK {
 		t.Fatalf("result = %+v", r)
 	}
@@ -240,7 +240,7 @@ func TestRecover(t *testing.T) {
 	p, _ = LoadPending(f2.dir)
 	p.HelperPID = 99999999
 	savePending(f2.dir, p)
-	Recover(f2.dir, "0.1.10-alpha", f2.now)
+	Recover(f2.dir, nil, "0.1.10-alpha", f2.now, t.Logf)
 	if r, _ := LoadResult(f2.dir); r.OK || r.Error == "" {
 		t.Fatalf("result = %+v", r)
 	}
@@ -253,7 +253,8 @@ func TestRecover(t *testing.T) {
 	p, _ = LoadPending(f3.dir)
 	p.HelperPID = os.Getpid()
 	savePending(f3.dir, p)
-	Recover(f3.dir, "0.1.11-alpha", f3.now)
+	helperIs(t, os.Getpid(), "/x/push-manager.prev\x00-finish-update\x00-update-dir\x00/x\x00")
+	Recover(f3.dir, nil, "0.1.11-alpha", f3.now, t.Logf)
 	if _, err := LoadPending(f3.dir); err != nil {
 		t.Fatal("touched a live helper's file")
 	}
@@ -262,7 +263,7 @@ func TestRecover(t *testing.T) {
 	}
 
 	// Nothing pending: nothing happens.
-	Recover(t.TempDir(), "0.1.11-alpha", f.now)
+	Recover(t.TempDir(), nil, "0.1.11-alpha", f.now, t.Logf)
 }
 
 func TestResultClear(t *testing.T) {

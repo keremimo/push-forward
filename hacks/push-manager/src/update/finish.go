@@ -9,11 +9,13 @@ package update
 // it ends.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -88,17 +90,20 @@ func Finish(c FinishConfig) error {
 	err = c.restartAndCheck(p, p.Target)
 	if err == nil {
 		c.Logf("update to %s works", p.Target)
-		return c.finishWith(p, Result{OK: true, Version: p.Target, From: p.From, At: c.Now()})
+		return c.finishWith(p, Result{OK: true, Version: p.Target, From: p.From, At: c.Now()}, true)
 	}
 	c.Logf("update to %s failed: %v. Putting %s back.", p.Target, err, p.From)
-	restoreFiles(p, c.Logf)
+	back := restoreFiles(p, c.Logf)
 	rerr := c.restartAndCheck(p, p.From)
 	msg := err.Error()
+	if back != nil {
+		msg += notBack(back)
+	}
 	if rerr != nil {
 		msg += "; the old version did not come back either: " + rerr.Error()
 		c.Logf("ROLLBACK FAILED: %v", rerr)
 	}
-	_ = c.finishWith(p, Result{OK: false, Version: p.Target, From: p.From, Error: msg, At: c.Now()})
+	_ = c.finishWith(p, Result{OK: false, Version: p.Target, From: p.From, Error: msg, At: c.Now()}, back == nil)
 	return err
 }
 
@@ -178,13 +183,19 @@ func (c *FinishConfig) waitHealthy(url, want, svc string) (string, error) {
 	}
 }
 
-func (c *FinishConfig) finishWith(p Pending, r Result) error {
+// finishWith writes the result. done false: old files are not all back, so the
+// record stays for Recover.
+func (c *FinishConfig) finishWith(p Pending, r Result, done bool) error {
 	r.ScriptChanged = r.OK && p.ScriptChanged
-	b, _ := json.MarshalIndent(r, "", "  ")
-	if err := os.WriteFile(filepath.Join(c.Dir, resultFile), b, 0o644); err != nil {
+	if err := saveResult(c.Dir, r); err != nil || !done {
 		return err
 	}
 	return os.Remove(filepath.Join(c.Dir, pendingFile))
+}
+
+func saveResult(dir string, r Result) error {
+	b, _ := json.MarshalIndent(r, "", "  ")
+	return os.WriteFile(filepath.Join(dir, resultFile), b, 0o644)
 }
 
 // LoadResult reads how the last update ended, if it did.
@@ -202,13 +213,30 @@ func ClearResult(dir string) { _ = os.Remove(filepath.Join(dir, resultFile)) }
 
 // Recover runs at push-manager start. A pending.json whose helper is gone is
 // an update that was cut off (power loss, kill). The running version says how
-// it ended. A live helper owns the file: leave it alone.
-func Recover(dir, running string, now time.Time) {
+// it ended (see restoreFiles). A live helper owns the file: leave it alone.
+// targets: as in ApplyConfig.
+func Recover(dir string, targets map[string]string, running string, now time.Time, logf func(string, ...any)) {
+	record := filepath.Join(dir, pendingFile)
 	p, err := LoadPending(dir)
-	if err != nil {
+	switch {
+	case errors.Is(err, os.ErrNotExist): // cut before the first swap, or no update
+		if _, err := os.Stat(filepath.Join(dir, stagingDir)); err == nil {
+			sweep(dir, targets)
+		}
 		return
-	}
-	if p.HelperPID > 0 && processAlive(p.HelperPID) {
+	case err != nil: // no names in it, so nothing to put back
+		logf("update: %s cannot be read: %v. Kept as %s.bad", pendingFile, err, pendingFile)
+		if os.Rename(record, record+".bad") != nil {
+			_ = os.Remove(record)
+		}
+		return
+	case helperAlive(p.HelperPID):
+		logf("update to %s: the helper (pid %d) still works on it", p.Target, p.HelperPID)
+		return
+	case running != p.From && running != p.Target:
+		// install.sh was here. Its files are newer than our .prev
+		logf("update: old record of %s to %s dropped, %q runs", p.From, p.Target, running)
+		_ = os.Remove(record)
 		return
 	}
 	r := Result{Version: p.Target, From: p.From, At: now}
@@ -216,14 +244,37 @@ func Recover(dir, running string, now time.Time) {
 		r.OK = true
 	} else {
 		r.Error = "the update was cut off; push-manager runs " + running
-		restoreFiles(p, func(string, ...any) {}) // best effort: files back to the old version
+		if back := restoreFiles(p, logf); back != nil {
+			r.Error += notBack(back)
+			_ = saveResult(dir, r)
+			return // record stays: next start tries again
+		}
 	}
-	b, _ := json.MarshalIndent(r, "", "  ")
-	_ = os.WriteFile(filepath.Join(dir, resultFile), b, 0o644)
-	_ = os.Remove(filepath.Join(dir, pendingFile))
+	_ = saveResult(dir, r)
+	_ = os.Remove(record)
+	sweep(dir, targets)
 }
 
-func processAlive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+// sweep removes what a cut-off swap leaves. staging last: it says that the
+// rest may be there.
+func sweep(dir string, targets map[string]string) {
+	for _, dest := range targets {
+		_ = os.Remove(dest + ".new")
+	}
+	_ = os.RemoveAll(filepath.Join(dir, stagingDir))
+}
+
+var procDir = "/proc" // var: tests
+
+// helperAlive: a number alone is not enough, after a reboot somebody else has
+// it. Command line cannot be read: say yes, do not work against a helper.
+func helperAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+		return false
+	}
+	cmd, err := os.ReadFile(filepath.Join(procDir, strconv.Itoa(pid), "cmdline"))
+	return err != nil || bytes.Contains(cmd, []byte("-finish-update"))
 }

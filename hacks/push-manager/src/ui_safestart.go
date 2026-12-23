@@ -27,9 +27,15 @@ const (
 	prepRowH      = 16
 	prepLineLen   = (suiW - 16) / 7 // font is 7 px wide
 	prepMaxLines  = 4
-
-	prepReady = "Your Push is ready for the AbletonOS update. Turn it off and on with its power button, then start the update in Push's settings."
 )
+
+// prepTexts by State.Prepared. The first three also in ui/app.js.
+var prepTexts = map[string]string{
+	safestart.Restart:   "Not ready yet: turn your Push off and on with its power button. Then start the update in Push's settings.",
+	safestart.Starting:  "Not ready yet: the Push app does not run. Wait until your Push has started.",
+	safestart.Unchecked: "Not ready: Push Hack cannot check if its screen is off. Do not start the update. Run uninstall.sh from a computer first.",
+	safestart.Ready:     "Ready for an AbletonOS update. Start the update in Push's settings.",
+}
 
 var prepAsk = []string{
 	"Prepare for update?",
@@ -51,8 +57,9 @@ type updatePrep struct {
 	noteUntil time.Time
 }
 
-// ready: prepared, and the next start leaves the screen off. Caller holds u.mu.
-func (u *updatePrep) ready() bool { return u.state.Reason == "update" && u.state.Next == "off" }
+// prepared: the next start leaves the screen off. Not yet "ready": prepTexts
+// says that. Caller holds u.mu.
+func (u *updatePrep) prepared() bool { return u.state.Prepared != "" }
 
 // refresh reads the state. File reads: never from the frame loop.
 func (u *updatePrep) refresh() {
@@ -63,8 +70,8 @@ func (u *updatePrep) refresh() {
 	u.mu.Lock()
 	changed := false
 	if !u.busy && runs == u.runs {
-		was := u.ready()
-		changed = !u.loaded || was != (st.Reason == "update" && st.Next == "off")
+		was := u.prepared()
+		changed = !u.loaded || was != (st.Prepared != "")
 		u.state, u.loaded = st, true
 		if changed {
 			u.prompt.Cancel() // it asked about the old state
@@ -108,7 +115,7 @@ func (u *updatePrep) press() {
 		return
 	}
 	u.note = ""
-	cancel := u.ready()
+	cancel := u.prepared()
 	run := cancel || u.prompt.Press(time.Now())
 	u.busy = run
 	u.mu.Unlock()
@@ -151,7 +158,7 @@ func (u *updatePrep) button() (b widgets.SoftButton, led uint8) {
 		return b, 0
 	case u.busy:
 		return widgets.SoftButton{Label: prepBusyLabel}, 0
-	case u.ready():
+	case u.prepared():
 		return widgets.SoftButton{Label: "CANCEL"}, suiBotWhite
 	case u.prompt.Active(time.Now()):
 		return widgets.SoftButton{Label: "CONFIRM?", State: widgets.SoftConfirm}, suiBotGreen
@@ -169,8 +176,12 @@ func (u *updatePrep) lines(now time.Time) (out []string) {
 	if u.note != "" && now.Before(u.noteUntil) {
 		out = prepLines(u.note)
 	}
-	if u.ready() {
-		out = append(out, prepLines(prepReady)...)
+	if u.prepared() {
+		text, ok := prepTexts[u.state.Prepared]
+		if !ok {
+			text = prepTexts[safestart.Unchecked]
+		}
+		out = append(out, prepLines(text)...)
 	}
 	return out
 }
@@ -205,7 +216,7 @@ func prepBandTop(lines int) int { return suiContentBot - updBarH - lines*prepRow
 func (u *updatePrep) draw(img *image.NRGBA) {
 	now := time.Now()
 	u.mu.Lock()
-	asks := !u.busy && !u.ready() && u.prompt.Active(now)
+	asks := !u.busy && !u.prepared() && u.prompt.Active(now)
 	u.mu.Unlock()
 	if asks {
 		fillRect(img, 0, suiContentY, suiW, suiContentH, suiBlack)

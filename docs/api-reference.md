@@ -51,11 +51,17 @@ Tells if Push Hack's screen is on, and turns it off before a system update of th
 
 | Method | Path | Answer |
 |---|---|---|
-| GET | `/api/safestart` | `{screen, reason, next, os, newest_plugins}`, always 200 |
+| GET | `/api/safestart` | `{screen, reason, next, os, newest_plugins, hacks_off, quiet, prepared}`, always 200 |
 | POST | `/api/safestart/prepare` | Turns the catalog hacks off now, and the screen off from the next start |
 | POST | `/api/safestart/on` | Turns the screen on from the next start, and the hacks on now if `prepare` turned them off |
 
-- `screen`: `on` or `off`, what the last start did. `next`: the same for the next start.
+- `prepared`: may the user start the system update now? Only `ready` is a yes. `""`: not prepared.
+  `restart`: turn the Push off and on first. `starting`: the Push app does not run yet.
+  `unchecked`: the Push app cannot be read. Treat a word that you do not know as `unchecked`.
+- `screen`: `on` or `off`, what the running Push app has. If that cannot be seen, what the last
+  start did. `next`: the same for the next start.
+- `quiet`: Push Manager runs its web page only. `hacks_off`: some or all hacks can still be off
+  after `prepare`, also when `reason` is another word. `on` turns them on.
 - `reason`: why the next start leaves the screen off. If the next start turns it on, why it is
   off now, or `suspended`. `""` means there is nothing to tell. If `/etc/init.d/push3` loads the
   screen without the start check, `next` is always `on`.
@@ -73,9 +79,9 @@ Tells if Push Hack's screen is on, and turns it off before a system update of th
 | `update` | `prepare` was used |
 | `crashes` | Live or the Push app stopped several times |
 | `version` | This AbletonOS version is new to Push Hack. `on` allows this one version |
-| `watcher` | The file `guard-watch` is missing or broken. `on` cannot repair it |
+| `watcher` | The file `guard-watch` is missing or broken. `on` cannot repair it, but turns hacks on that `prepare` turned off |
 | `state` | The start check could not write its answer, for example because the disk is full |
-| `guard` | The file `start-guard` is missing, or `/etc/init.d/push3` has no line for the screen. `on` cannot repair it |
+| `guard` | The file `start-guard` is missing, or `/etc/init.d/push3` has no line for the screen. The same for `on` |
 | `suspended` | `prepare` or `on` did not end well, so some or all hacks may be off. `on` turns them on. The next start turns the screen on. `screen` can still be `off` |
 | another word | From a newer start check. Show it as it is |
 
