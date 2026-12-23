@@ -158,9 +158,9 @@ screens.txt: 328 cases
   Remote: 7
   Update: 9
 
-surface.txt: 34 cases
+surface.txt: 35 cases
   chord: 3
-  Shadow UI: 13
+  Shadow UI: 14
   Home: 7
   watchInterceptOff: 1
   splash: 2
@@ -180,7 +180,7 @@ tables.txt: 11 cases
   ClampInt: 1
   font: 1
 
-Go blocks that draw, send or store: 1934, reached 1678. Not reached (unreached.txt):
+Go blocks that draw, send or store: 1934, reached 1677. Not reached (unreached.txt):
   core/alsaseq/client.go Client.Unsubscribe: not moved, only hacks use it
   core/alsaseq/midi.go *: not moved, only hacks use it
   core/display/mirror.go Mirror.path: the real file on the Push
@@ -198,6 +198,7 @@ Go blocks that draw, send or store: 1934, reached 1678. Not reached (unreached.t
   hacks/push-manager/src/catalog_panel.go CatalogPanel.Render: asks another program, draws nothing
   hacks/push-manager/src/catalog_panel.go CatalogPanel.Render: asks another program, draws nothing
   hacks/push-manager/src/plugins_panel.go PluginsPanel.Render: asks Live, draws nothing
+  hacks/push-manager/src/remote_panel.go RemotePanel.Render: asks another program, draws nothing
   hacks/push-manager/src/ui_shadow.go ShadowUI.renderFrame: not active, or no tabs: draws nothing
   hacks/push-manager/src/ui_shadow.go drawIcon: nobody calls it
   hacks/push-manager/src/display.go renderOSDFrame: the small picture has no see-through pixels
@@ -205,7 +206,7 @@ Go blocks that draw, send or store: 1934, reached 1678. Not reached (unreached.t
   hacks/push-manager/src/display.go shmWritePixels: needs the screen on USB
   hacks/push-manager/src/display.go shmWriteFrame: needs the screen on USB
   hacks/push-manager/src/display.go watchShm: starts the splash: connected is in files.txt, the splash in screens.txt
-  hacks/push-manager/src/display.go scheduleStartupSplash: when the splash starts, from the age of the Push app in /proc. What it draws is in screens.txt
+  hacks/push-manager/src/display.go scheduleStartupSplash: no recording has this order: wait for the Push app (its age in /proc), write the first frame, set mode 2, wait again, play the splash, give mode 0 back if it is still 2. Rust needs its own test for it. The drawing is in screens.txt, the playing in surface.txt
   hacks/push-manager/src/midi.go handleMidiLed: answer of the page, sends nothing
   hacks/push-manager/src/midi.go handleMidiLedStates: answer of the page, sends nothing
   hacks/push-manager/src/midi.go handleMidiLedStates: answer of the page, sends nothing

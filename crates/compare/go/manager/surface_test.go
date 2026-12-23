@@ -223,6 +223,14 @@ func TestSurface(t *testing.T) {
 		shadow(CCScreenTop2, 127) // out of the monitor
 		stop()
 	})
+	flow("Shadow UI/monitor, another tab and back", func(t *testing.T) {
+		start()
+		for _, cc := range []uint8{CCScreenTop2, CCScreenBot3, CCScreenTop1, CCScreenTop2, CCScreenBot1} { // the last one: intercept, no filter
+			shadow(cc, 127)
+			shadow(cc, 0)
+		}
+		stop()
+	})
 	bare("Shadow UI/MIDI tab, no files", func(t *testing.T, dir string) {
 		recDo("the folder is not there")
 		midiFiltFile = filepath.Join(dir, "later", "midiflt")
@@ -304,8 +312,8 @@ func TestSurface(t *testing.T) {
 	})
 	flow("Shadow UI/a question is open", func(t *testing.T) {
 		start()
-		ask := &recAsker{}
-		recDo("a tab that asks", "its button is 25")
+		ask := &recAsker{RemotePanel: RemotePanel{last: time.Now().Add(time.Hour)}} // asks no hack
+		recDo("a tab that asks", "its button is 25", ask.Label(), "a hack's tab: no title, no status, no rows")
 		shadowUI.mu.Lock()
 		shadowUI.panels[1] = ask
 		shadowUI.mu.Unlock()
@@ -583,7 +591,6 @@ func TestSurface(t *testing.T) {
 		ask(handleMidiPalette, "GET", "/api/midi/palette", "", "")
 	})
 	rec.Stop()
-
 }
 
 // recAsker is a tab with a question on its sixth button.
@@ -592,5 +599,6 @@ type recAsker struct {
 	asks bool
 }
 
+func (a *recAsker) Label() string    { return "ASK" }
 func (a *recAsker) askButton() uint8 { return CCScreenBot6 }
 func (a *recAsker) cancelAsk() bool  { was := a.asks; a.asks = false; return was }

@@ -317,11 +317,11 @@ func TestSends(t *testing.T) {
 	out("lights/that move", func(t *testing.T) {
 		for _, kind := range []string{"", LEDAnimOneShot, LEDAnimPulse, LEDAnimBlink, "?"} {
 			for _, speed := range []string{LEDAnimSpeed24th, LEDAnimSpeed16th, LEDAnimSpeed8th, LEDAnimSpeedQuarter, LEDAnimSpeedHalf, ""} {
-				rec.Line("do", "sendLEDAnim", kind, speed)
+				do("sendLEDAnim", 85, kind, speed, 9, 127)
 				sendLEDAnim(85, LEDConfig{AnimType: kind, AnimSpeed: speed, AnimColor: 9}, 127)
 			}
 		}
-		do("sendLEDAnim, off", LEDAnimBlink, LEDAnimSpeedHalf)
+		do("sendLEDAnim", 85, LEDAnimBlink, LEDAnimSpeedHalf, 9, 0)
 		sendLEDAnim(85, LEDConfig{AnimType: LEDAnimBlink, AnimSpeed: LEDAnimSpeedHalf, AnimColor: 9}, 0)
 	})
 	out("lights/bottom buttons", func(t *testing.T) { do("updateBotLEDs", "MidiPanel"); updateBotLEDs(newMidiPanel()) })

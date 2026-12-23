@@ -17,6 +17,7 @@ core/gfx/widgets/theme.go | paletteColor | panic( | a name that is not in the pa
 hacks/push-manager/src/catalog_panel.go | CatalogPanel.Render | p.lastRefresh | asks another program, draws nothing
 hacks/push-manager/src/catalog_panel.go | CatalogPanel.Render | p.lastProg | asks another program, draws nothing
 hacks/push-manager/src/plugins_panel.go | PluginsPanel.Render | p.lastRefresh | asks Live, draws nothing
+hacks/push-manager/src/remote_panel.go | RemotePanel.Render | p.last | asks another program, draws nothing
 hacks/push-manager/src/ui_shadow.go | ShadowUI.renderFrame | s.mu.Unlock() | not active, or no tabs: draws nothing
 hacks/push-manager/src/ui_shadow.go | drawIcon | * | nobody calls it
 hacks/push-manager/src/display.go | renderOSDFrame | continue | the small picture has no see-through pixels
@@ -24,7 +25,7 @@ hacks/push-manager/src/display.go | renderOSDFrameLines | continue | no text wit
 hacks/push-manager/src/display.go | shmWritePixels | usbDisp | needs the screen on USB
 hacks/push-manager/src/display.go | shmWriteFrame | both := | needs the screen on USB
 hacks/push-manager/src/display.go | watchShm | * | starts the splash: connected is in files.txt, the splash in screens.txt
-hacks/push-manager/src/display.go | scheduleStartupSplash | * | when the splash starts, from the age of the Push app in /proc. What it draws is in screens.txt
+hacks/push-manager/src/display.go | scheduleStartupSplash | * | no recording has this order: wait for the Push app (its age in /proc), write the first frame, set mode 2, wait again, play the splash, give mode 0 back if it is still 2. Rust needs its own test for it. The drawing is in screens.txt, the playing in surface.txt
 hacks/push-manager/src/midi.go | handleMidiLed | http.Error | answer of the page, sends nothing
 hacks/push-manager/src/midi.go | handleMidiLedStates | ledToggleMu | answer of the page, sends nothing
 hacks/push-manager/src/midi.go | handleMidiLedStates | snapshot | answer of the page, sends nothing

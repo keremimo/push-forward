@@ -10,6 +10,7 @@ crates/compare/record.sh --check          # record again, name each case that di
 crates/compare/record.sh --show Home/star # the lines and the pictures of one case
 crates/compare/prove.sh                   # put mistakes into copies of the Go code: the check must see each
 crates/compare/bench.sh [RUST_PROGRAM]    # time and memory of one list screen, 10,000 times
+crates/compare/fonts.sh [--check]         # write or check the letters for Rust: crates/push-draw/src/fonts.bin
 ```
 
 All need Go and Docker. None contacts a Push, and none opens a real MIDI device.
@@ -96,6 +97,7 @@ To test Rust, make the canvas, do the calls in this order, set the `pixels`, and
 | `["writes", [BYTES, ...]]` | All writes of one moment, sorted: Go sends them from several threads, in any order. They come after the other lines of that moment |
 | `["fixed", TYPE, SOURCE, BYTES]`, `["bytes", TYPE, SOURCE, BYTES]` | The events it gives: 12 data bytes, or SysEx |
 | `["do", ...]` | What the case does next |
+| `["do", "sendLEDAnim", BUTTON, KIND, SPEED, SECOND COLOR, COLOR]` | A light that moves between two colors |
 | `["differs", ...]` | **Rust must not do here what Go does.** See below |
 
 The stand-in for the kernel reads like this (`snd_seq_read` and `snd_seq_event_dup` in Linux 5.15):
@@ -111,6 +113,7 @@ The stand-in for the kernel reads like this (`snd_seq_read` and `snd_seq_event_d
 | Line | Meaning |
 |---|---|
 | `["put", NAME, SIZE, FIRST, FILL, LAST]` | The case makes this file, always a new one. FIRST and LAST are bytes. Between them, byte `i` of the file is `(i*3 + FILL) mod 256`, or 0 if FILL is `null` |
+| `["folder", MODE, USER, GROUP]` | The folder of the files, from now on. New files get its owner. Without the line it belongs to 0 and 0 |
 | `["do", "remove", NAME]` | The case removes it |
 | `["do", "wait", MS]` | Time goes on |
 | `["do", "WriteFrame", LENGTH]`, `["do", "WritePixels", LENGTH]` | Byte `i` of what is written is `(i*11 + i/256) mod 256`. The same for `POST /api/display/frame` |
@@ -136,6 +139,9 @@ The stand-in for the kernel reads like this (`snd_seq_read` and `snd_seq_event_d
   cannot happen: all that can wait has at most 5600 bytes. The case uses a pool of 2000 cells.
 - **JPEG.** `request/JPEG` has the picture as Go unpacks it. Another program for JPEG may give slightly other
   colors. This is no mistake.
+- **Stars of the splash.** After the first frame they may fly in another way, because Rust has other random numbers.
+  In `splash/moves` compare the first picture, the times and the number of pictures. The case `stars` in
+  `screens.txt` has the random numbers for its own frames.
 
 The stand-in fills bytes that the kernel does not set with old bytes, not with zeros, as the kernel does.
 Code that trusts them fails here.

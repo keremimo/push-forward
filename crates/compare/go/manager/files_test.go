@@ -78,6 +78,7 @@ func TestManagerFiles(t *testing.T) {
 			if err := errors.Join(os.Chmod(dir, 0o755), os.Chown(dir, 1000, 1001)); err != nil {
 				t.Fatal(err)
 			}
+			rec.Line("folder", 0o755, 1000, 1001)
 			recFiles(t, dir)
 			fallocate = func(fd int, mode uint32, off, n int64) error {
 				err := real(fd, mode, off, n)
@@ -124,8 +125,10 @@ func TestManagerFiles(t *testing.T) {
 		step("intercept off")
 		intercept(d, true, 44, 100)
 		step("intercept on")
+		recDo("releaseSurface")
 		rec.Line("releaseSurface", releaseSurface())
 		step("release")
+		recDo("releaseSurface")
 		rec.Line("releaseSurface", releaseSurface())
 		recDo("intercept byte is 1", "clearStaleSurface")
 		midiFiltData[4] = 1
@@ -164,6 +167,7 @@ func TestManagerFiles(t *testing.T) {
 		if err := os.Mkdir(filepath.Join(dir, "later"), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		rec.Line("folder", 0o755, 0, 0)
 		recWait(4999 * time.Millisecond)
 		a, b = both()
 		step("after 4999 ms", a, b)
@@ -278,6 +282,10 @@ func TestManagerFiles(t *testing.T) {
 		recDo("takeDisplay")
 		takeDisplay()
 		step("take it again", shm.Mode(), shm.FrameSeq())
+		// The first messages came over mode 0, this one over Home's: mode 2 must stay
+		say("late message", OSDRequest{Text: "Three", Duration: time.Second, OnComplete: func() { rec.Line("complete") }})
+		recWait(1100 * time.Millisecond)
+		step("late message is over", shm.Mode(), shm.FrameSeq())
 		close(osdCh)
 	})
 	rec.Stop()

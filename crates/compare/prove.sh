@@ -92,6 +92,15 @@ prove "buttons stay ours after a load" hacks/push-manager/src/ui_shadow.go \
     'filt[4] = 0' 'filt[4] = 1' "surface.txt: Shadow UI/after a load, messages wait: false"
 prove "splash at double speed" hacks/push-manager/src/splash_stars.go \
     'int(time.Since(start) / time.Millisecond)' 'int(2 * time.Since(start) / time.Millisecond)' "surface.txt: splash/moves"
+prove "a late message gives back an old mode" hacks/push-manager/src/display.go \
+    '			hasActive = false
+			mu.Unlock()
+			if err := shmSetMode(restoreMode)' '			mu.Unlock()
+			if err := shmSetMode(restoreMode)' "manager_files.txt: messages and modes"
+prove "the monitor stays open behind another tab" hacks/push-manager/src/ui_shadow.go \
+    '			} else {
+				mp.monitor = false
+			}' '			}' "surface.txt: Shadow UI/monitor, another tab and back"
 
 # A new way to change a shared file: nothing can be recorded, so it must stop (exit 2) and show the line
 copy
