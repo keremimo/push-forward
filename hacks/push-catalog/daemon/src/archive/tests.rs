@@ -96,12 +96,14 @@ const LIMITS: Limits = Limits {
     entries: 100,
 };
 
+const ROOM: &dyn Fn() -> io::Result<()> = &|| Ok(());
+
 fn try_unpack(entries: &[Entry]) -> (Folder, Result<Unpacked, String>) {
     let t = Folder::new();
     let into = t.0.join("into");
     fs::create_dir(&into).unwrap();
     fs::write(t.0.join("outside"), "mine").unwrap();
-    let done = unpack(&archive(entries)[..], "a", &into, LIMITS);
+    let done = unpack(&archive(entries)[..], "a", &into, LIMITS, ROOM);
     assert_eq!(
         all(&t.0).iter().filter(|p| !p.starts_with("into")).count(),
         1,
@@ -336,7 +338,7 @@ fn limits() {
     let into = Folder::new();
     let with = |data: &[u8], limits| {
         let t = Folder::new();
-        unpack(data, "a", &t.0, limits)
+        unpack(data, "a", &t.0, limits, ROOM)
     };
     // zeros: small file, big content
     let bomb = [file("a/x", &"\0".repeat(2 << 20))];
@@ -402,7 +404,7 @@ fn a_file_with_holes_is_refused() {
             let end = tar(&good()).len() - 1024; // the end comes later
             data.drain(end..end + 1024);
             let data = gzip(&data, 6);
-            let done = soon(move || unpack(&data[..], "a", &Folder::new().0, LIMITS));
+            let done = soon(move || unpack(&data[..], "a", &Folder::new().0, LIMITS, ROOM));
             let why = format!("{name}: a file with holes");
             assert_eq!(done, Err(why), "{size} {pax}");
         }
@@ -416,8 +418,40 @@ fn a_big_file_is_no_big_header() {
         bytes: 1 << 24,
         entries: 9,
     };
-    let done = unpack(&data[..], "a", &Folder::new().0, big).unwrap();
+    let done = unpack(&data[..], "a", &Folder::new().0, big, ROOM).unwrap();
     assert_eq!(done.bytes, 3 * HEADERS);
+}
+
+// W22
+#[test]
+fn it_asks_for_space_again_and_again() {
+    let big = Limits {
+        bytes: 1 << 30,
+        entries: 2000,
+    };
+    let part = "\0".repeat(ROOM_BYTES as usize / 4 + 1);
+    let small: Vec<_> = (0..9).map(|n| file(&format!("a/{n}"), &part)).collect();
+    let many: Vec<_> = (0..1025).map(|n| file(&format!("a/{n}"), "")).collect();
+    for (what, entries, times) in [
+        ("one big file", vec![file("a/x", &part.repeat(17))], 4),
+        ("small ones", small, 2),
+        ("empty ones", many, 4),
+        ("beside", vec![file("b/x", &part.repeat(9))], 2),
+    ] {
+        let data = archive(&entries);
+        let asked = Cell::new(0);
+        let room = || {
+            asked.set(asked.get() + 1);
+            Ok(())
+        };
+        let t = Folder::new();
+        unpack(&data[..], "a", &t.0, big, &room).unwrap();
+        assert_eq!(asked.get(), times, "{what}");
+        let t = Folder::new();
+        let full = || Err(io::Error::other("full"));
+        let why = unpack(&data[..], "a", &t.0, big, &full).unwrap_err();
+        assert!(why.contains("full"), "{why}");
+    }
 }
 
 #[test]
@@ -429,7 +463,7 @@ fn a_folder_that_comes_twice() {
         file("a/d/sub/x", "x"),
         dir("a/d").mode(0),
     ]);
-    unpack(&archive(&all)[..], "a", &t.0, LIMITS).unwrap();
+    unpack(&archive(&all)[..], "a", &t.0, LIMITS, ROOM).unwrap();
     let d = t.0.join("a/d");
     assert_eq!(fs::metadata(&d).unwrap().mode() & 0o777, 0);
     fs::set_permissions(&d, Permissions::from_mode(0o755)).unwrap();
@@ -463,14 +497,14 @@ fn broken_files() {
         b"<html>",
     ] {
         let t = Folder::new();
-        let why = unpack(bad, "a", &t.0, LIMITS).unwrap_err();
+        let why = unpack(bad, "a", &t.0, LIMITS, ROOM).unwrap_err();
         assert!(
             why.starts_with("it is broken (") || why.starts_with("a/"),
             "{why}"
         );
     }
     let t = Folder::new();
-    unpack(&whole[..], "a", &t.0, LIMITS).unwrap();
+    unpack(&whole[..], "a", &t.0, LIMITS, ROOM).unwrap();
 }
 
 /// Each one gives an error or a tree that stays in its folder.
@@ -532,7 +566,7 @@ fn changed_ones(count: usize, seed: u64) {
             gzip(&data, 0)
         };
         fs::create_dir(&into).unwrap();
-        fine += usize::from(unpack(&data[..], "a", &into, LIMITS).is_ok());
+        fine += usize::from(unpack(&data[..], "a", &into, LIMITS, ROOM).is_ok());
         assert_eq!(fs::read_dir(&t.0).unwrap().count(), 1, "{n}");
         look(&into, &into);
         fs::remove_dir_all(&into).unwrap();

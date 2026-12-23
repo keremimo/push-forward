@@ -31,6 +31,9 @@ pub struct Unpacked {
 
 /// Between two entries: headers and long names. The tar crate keeps names in memory.
 const HEADERS: u64 = 1 << 20;
+/// So often it asks if there is space.
+const ROOM_BYTES: u64 = 8 << 20;
+const ROOM_ENTRIES: usize = 256;
 /// Folders in folders. Each open one needs a file number.
 const DEEP: usize = 40;
 
@@ -56,8 +59,14 @@ impl<R: Read> Read for Counted<R> {
 }
 
 /// Writes the folder `top` of the archive, only below `into`, which is new and empty. Err: why, and
-/// a part of it may be there.
-pub fn unpack(body: impl Read, top: &str, into: &Path, limits: Limits) -> Result<Unpacked, String> {
+/// a part of it may be there. room: is there still space for more?
+pub fn unpack(
+    body: impl Read,
+    top: &str,
+    into: &Path,
+    limits: Limits,
+    room: &dyn Fn() -> io::Result<()>,
+) -> Result<Unpacked, String> {
     let (all, headers) = (
         Rc::new(Cell::new(limits.bytes)),
         Rc::new(Cell::new(HEADERS)),
@@ -73,6 +82,7 @@ pub fn unpack(body: impl Read, top: &str, into: &Path, limits: Limits) -> Result
         folders: BTreeMap::new(),
         bytes: 0,
         most: limits.bytes,
+        room,
     };
     let broken = |e: io::Error| format!("it is broken ({e})");
     let (mut skipped, mut count) = (0, 0);
@@ -85,6 +95,9 @@ pub fn unpack(body: impl Read, top: &str, into: &Path, limits: Limits) -> Result
         count += 1;
         if count > limits.entries {
             return Err(format!("it has more than {} entries", limits.entries));
+        }
+        if count % ROOM_ENTRIES == 0 {
+            room().map_err(|e| e.to_string())?;
         }
         // text of a whole archive, not a file
         if entry.header().entry_type() != EntryType::XGlobalHeader {
@@ -111,17 +124,25 @@ struct Target<'a> {
     folders: BTreeMap<PathBuf, (u32, SystemTime)>, // mode and time go on last
     bytes: u64,                                    // read from all entries
     most: u64,
+    room: &'a dyn Fn() -> io::Result<()>,
 }
 
 impl Target<'_> {
     fn bytes(&mut self, from: impl Read, to: &mut impl io::Write) -> Result<(), String> {
-        let left = self.most - self.bytes;
-        let n = io::copy(&mut from.take(left.saturating_add(1)), to);
-        self.bytes += n.map_err(|e| e.to_string())?;
-        if self.bytes > self.most {
-            return Err("it unpacks to too much".into());
+        let mut from = from.take((self.most - self.bytes).saturating_add(1));
+        loop {
+            // to the next round number, so that small files count too
+            let part = ROOM_BYTES - self.bytes % ROOM_BYTES;
+            let n = io::copy(&mut from.by_ref().take(part), to).map_err(|e| e.to_string())?;
+            self.bytes += n;
+            if self.bytes > self.most {
+                return Err("it unpacks to too much".into());
+            }
+            if n < part {
+                return Ok(());
+            }
+            (self.room)().map_err(|e| e.to_string())?;
         }
-        Ok(())
     }
 
     /// Ok(false): beside the folder of the hack, left out.

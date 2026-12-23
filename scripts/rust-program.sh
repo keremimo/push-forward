@@ -20,11 +20,13 @@ CACHE=$PWD/build/cargo
 mkdir -p "$CACHE"
 
 # Sources in as tar, result out on stdout: a shared folder can show an old state for a moment.
+# /small: a disk that tests can fill.
 # Same for /cargo: right after rm -r build it can be missing, so wait until it can be written.
 # RUSTUP_TOOLCHAIN: no download because of rust-toolchain.toml.
 in_box() { # <commands>
     tar -C "$ROOT" --no-xattrs -cf - "${SRC[@]}" | docker run --rm -i --platform linux/amd64 \
         -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -e CC_x86_64_unknown_linux_musl=gcc \
+        --tmpfs /small:size=64m,exec,mode=1777 \
         -e PUSH_HACK_VERSION -e PUSH_HACK_NAME -v "$CACHE":/cargo "$IMAGE" \
         sh -ec "for i in 1 2 3 4 5; do touch /cargo/.new && break; sleep 1; done
             mkdir /w; cd /w; tar -xf -; rustup target add $TARGET >&2; $1"

@@ -3,7 +3,9 @@
 use super::*;
 use crate::archive::tests::{Entry, archive, dir, file, hard};
 use crate::fetch::tests::Site;
-use crate::store::install::{Shared, clean, install};
+use crate::file::Reserve;
+use crate::store::install::{Private, Shared, clean, install};
+use crate::store::payload::Payload;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -488,6 +490,12 @@ fn cut_at(n: usize, before: &Before) -> bool {
     let said = fs::read_to_string(s.t.t.0.join("said")).unwrap_or_default();
     assert!(cut || ended.success(), "{what}: {ended}\n{said}");
 
+    let scripts = &s.t.p.remote_scripts;
+    let whole = |name: &str| scripts.join(name).join("x.py").exists();
+    assert!(
+        !before.there || whole("Fixture") || whole(".Fixture.push-catalog-old"),
+        "{what}: no Remote Script at all"
+    );
     // the next start of the Push: never a mix
     let on = s.t.linked("a");
     let new = complete(&s, "2", before.binary);
@@ -777,6 +785,21 @@ fn a_done_one_does_not_become_a_half_one() {
     }
 }
 
+#[test]
+fn a_remote_script_that_cannot_go_in() {
+    let t = Push::new();
+    let old = t.p.remote_scripts.join("A/x");
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::write(&old, "old").unwrap();
+    let work = Private::new(&t.t.0.join("work")).unwrap();
+    let nothing = (Reserve::default(), 0);
+    let mut new = Payload::new(&t.p, "A", &work, nothing, |to| fs::create_dir(to)).unwrap();
+    fs::remove_dir(work.path().join("payload")).unwrap();
+    new.swap().unwrap_err();
+    assert_eq!(fs::read_to_string(&old).unwrap(), "old");
+    assert_eq!(fs::read_dir(&t.p.remote_scripts).unwrap().count(), 1);
+}
+
 /// Cut between its two renames, or before the old one was deleted.
 #[test]
 fn an_old_remote_script_that_is_left() {
@@ -810,28 +833,129 @@ fn an_old_remote_script_that_is_left() {
     }
 }
 
+const MIB: u64 = 1 << 20;
+
+// W22
+#[test]
+fn space_stays_free() {
+    let mut s = Shop::new();
+    let mut all = hack("a", "1", json!({}));
+    all.push(file("a/noise", &"x".repeat(3 << 20)));
+    let data = archive(&all);
+    s.publish("a", "1", &data, json!({}));
+    let reserve = s.shared.reserve;
+    assert_eq!((reserve.bytes, reserve.files), (1024 * MIB, 10_000));
+    let before = snapshot(&s.t.t.0);
+    s.shared.reserve.bytes = 1 << 60;
+    let said = s.t.bad(s.install("a"));
+    let need = (1_u64 << 40) + 1; // with the archive
+    let why = format!("\nerror: a was not installed: not enough space: {need} MiB must be free, ");
+    assert!(said.contains(&why), "{said}");
+    assert_eq!(s.shared.progress()["done"], 0);
+    s.shared.reserve = Reserve {
+        bytes: 0,
+        files: 1 << 60,
+    };
+    if rustix::fs::statvfs(&s.t.t.0).unwrap().f_files > 0 {
+        let said = s.t.bad(s.install("a"));
+        let why = "not enough space: 1152921504606846976 more files must be possible, ";
+        assert!(said.contains(why), "{said}");
+    }
+    let mut after = snapshot(&s.t.t.0);
+    after.retain(|line| !line.contains("/logs "));
+    assert_eq!(after, before);
+    s.shared.reserve = Reserve::default();
+    s.t.good(s.install("a"));
+}
+
+/// Own folder on the disk of 64 MB that scripts/rust-program.sh gives the tests.
+#[cfg(target_os = "linux")]
+struct SmallDisk(PathBuf);
+
+#[cfg(target_os = "linux")]
+impl SmallDisk {
+    fn new(name: &str) -> SmallDisk {
+        let disk = SmallDisk(Path::new("/small").join(name));
+        fs::create_dir(&disk.0).expect("run it with scripts/rust-program.sh");
+        assert!(disk.free() < 100 * MIB, "tests nothing");
+        disk
+    }
+
+    fn free(&self) -> u64 {
+        let disk = rustix::fs::statvfs(&self.0).unwrap();
+        disk.f_bavail * disk.f_frsize
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for SmallDisk {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// W22, and with no reserve W4: the disk gets full while it writes. Then the copy of the Remote
+/// Script does not fit.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_disk_that_gets_full() {
+    let mut s = Shop::new();
+    let disk = SmallDisk::new("push-catalog-full");
+    fs::create_dir(disk.0.join("hacks")).unwrap();
+    s.t.p.push_hack = disk.0.clone();
+    s.t.p.remote_scripts = disk.0.join("scripts");
+    s.shared.reserve = Reserve::default();
+    s.simple("a", "1", json!({}));
+    s.t.good(s.install("a"));
+    let (runs, before) = (pid(&s.t.p, "a"), snapshot(&disk.0));
+    s.shared.reserve.files = 1 << 40;
+    let said = s.t.bad(s.install("a"));
+    assert!(said.contains(" more files must be possible, "), "{said}");
+    s.shared.reserve.files = 0;
+    let room = disk.free();
+    let big = |name: &str, bytes: u64| {
+        let more = json!({"install_path": s.t.p.remote_scripts.join("A")});
+        let mut all = hack("a", "2", more);
+        all.push(file("a/remote-script/x", ""));
+        all.push(file(name, &"\0".repeat(bytes as usize)));
+        archive(&all)
+    };
+    let whole = big("a/big", room + 8 * MIB);
+    let twice = big("a/remote-script/big", room * 2 / 3);
+    for (data, reserve, why) in [
+        (&whole, 0, "a/big: No space left on device"),
+        (&whole, room / 2, "a/big: not enough space: "),
+        (&twice, 0, "a was not installed: not enough space: "),
+    ] {
+        s.publish("a", "2", data, json!({}));
+        s.shared.reserve.bytes = reserve;
+        let said = s.t.bad(s.install("a"));
+        assert!(said.contains(why), "{why}: {said}");
+        assert_eq!(snapshot(&disk.0), before);
+        assert!(lives(runs) && s.t.linked("a"));
+    }
+}
+
 /// Live's folder can be a link to another disk: no rename leads there.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_remote_script_on_another_disk() {
-    use std::os::unix::fs::MetadataExt;
     let mut s = Shop::new();
-    let disk = PathBuf::from(format!("/dev/shm/push-catalog-{}", std::process::id()));
-    fs::create_dir(&disk).unwrap();
-    let dev = |at: &Path| fs::metadata(at).unwrap().dev();
-    assert_ne!(dev(&disk), dev(&s.t.t.0), "tests nothing");
+    let disk = SmallDisk::new("push-catalog-scripts");
     fs::create_dir_all(s.t.p.remote_scripts.parent().unwrap()).unwrap();
-    symlink(&disk, &s.t.p.remote_scripts).unwrap();
+    symlink(&disk.0, &s.t.p.remote_scripts).unwrap();
     for n in ["1", "2"] {
         let data = archive(&version(&s, n, "run"));
         s.publish("a", n, &data, json!({}));
-        let done = s.install("a");
-        let whole = complete(&s, n, "run");
-        let left = fs::read_dir(&disk).unwrap().count();
-        if !done.0 || !whole || left != 1 {
-            fs::remove_dir_all(&disk).unwrap();
-            panic!("{} {whole} {left}", done.1);
-        }
+        s.shared.reserve.bytes = 1024 * MIB; // looks at that disk too
+        let said = s.t.bad(s.install("a"));
+        assert!(
+            said.contains("a was not installed: not enough space: "),
+            "{said}"
+        );
+        s.shared.reserve.bytes = 0;
+        s.t.good(s.install("a"));
+        assert!(complete(&s, n, "run"));
+        assert_eq!(fs::read_dir(&disk.0).unwrap().count(), 1);
     }
-    fs::remove_dir_all(&disk).unwrap();
 }

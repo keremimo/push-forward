@@ -99,7 +99,9 @@ re-embed it automatically.
 `daemon/` is the same program in Rust. It is not shipped yet.
 
 Its install goes in this order. Everything is downloaded, unpacked and checked in
-`/data/push-hack/catalog-tmp` first. An error up to here changes nothing. Then:
+`/data/push-hack/catalog-tmp` first. An error up to here changes nothing. It stops if less than 1 GiB or 10,000 files would be
+free on the disk: before the download, every 8 MiB while it unpacks, and before it copies a Remote
+Script. Then:
 
 1. The id goes into `/data/push-hack/half-installed`, and the start links of the hack are removed.
 2. The new files replace the old ones, but not `hack.json`. Then the Remote Script (the old one

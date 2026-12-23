@@ -4,6 +4,7 @@ use super::*;
 use crate::archive::{self, Limits, Unpacked};
 use crate::catalog::{self, Release};
 use crate::fetch::{Body, Client, one_line};
+use crate::file::Reserve;
 use payload::Payload;
 use serde_json::json;
 use std::fs::{DirBuilder, File};
@@ -17,6 +18,11 @@ const LIMITS: Limits = Limits {
     bytes: 4 << 30,
     entries: 50_000,
 };
+/// A song must still be saved, and /data is the disk of all.
+const RESERVE: Reserve = Reserve {
+    bytes: 1 << 30,
+    files: 10_000,
+};
 /// 7701 to 7710 are for the base install.
 const FIRST_PORT: u64 = 7711;
 
@@ -27,6 +33,7 @@ pub struct Shared {
     done: AtomicU64,      // bytes of the archive
     total: AtomicU64,     // 0: not known
     pub limits: Limits,   // of an archive
+    pub reserve: Reserve, // only tests change it
     /// Held while new files go over old ones. TERM waits for it.
     pub placing: Mutex<()>,
 }
@@ -36,6 +43,7 @@ impl Shared {
         Shared {
             registry,
             limits: LIMITS,
+            reserve: RESERVE,
             ..Shared::default()
         }
     }
@@ -184,6 +192,12 @@ impl Install<'_> {
         say: Say,
     ) -> Result<(PathBuf, u64), ()> {
         let (length, body) = or_say(self.client.open(&release.archive), say)?;
+        let room = |more| work.room(self.shared.reserve, more);
+        let first = room(length.unwrap_or(0));
+        or_say(
+            first.map_err(|e| format!("{id} was not installed: {e}")),
+            say,
+        )?;
         self.shared.starts(length.unwrap_or(0));
         let mut body = Download {
             from: body,
@@ -192,7 +206,8 @@ impl Install<'_> {
         };
         let into = work.path().join("new");
         let made = fs::create_dir(&into).map_err(|e| e.to_string());
-        let done = made.and_then(|()| archive::unpack(&mut body, id, &into, self.shared.limits));
+        let done = made
+            .and_then(|()| archive::unpack(&mut body, id, &into, self.shared.limits, &|| room(0)));
         // also when it could be unpacked: the first part of a gzip file can look like all of it
         let done = match body.failed.take().or(body.from.cut.take()) {
             Some(why) => Err(why),
@@ -241,12 +256,18 @@ impl Install<'_> {
                 ));
             }
             // a file with many names is there once, its copy many times
-            let mut left = self.shared.limits.bytes - bytes;
+            let copied = size(&from).map_err(io)?;
+            if copied > self.shared.limits.bytes - bytes {
+                return Err(not("its remote-script/ is too big"));
+            }
             let fill = |to: &Path| {
-                copy(&from, to, &mut left)?;
+                copy(&from, to)?;
                 archive::give(to, owner.uid(), owner.gid())
             };
-            payload = Some(Payload::new(self.p, name, work, fill).map_err(io)?);
+            payload = Some(
+                Payload::new(self.p, name, work, (self.shared.reserve, copied), fill)
+                    .map_err(io)?,
+            );
         }
         if hack.needs_port() {
             let port = self.port(id);
@@ -502,6 +523,10 @@ impl Private {
         self.at.clone()
     }
 
+    pub fn room(&self, reserve: Reserve, more: u64) -> io::Result<()> {
+        reserve.allows(&self.dir, more)
+    }
+
     pub fn sync(&self) -> io::Result<()> {
         file::sync_disk(&self.dir)
     }
@@ -515,21 +540,32 @@ impl Drop for Private {
     }
 }
 
-/// Folder with all in it. Links stay links. left: bytes that it may still have.
-fn copy(from: &Path, to: &Path, left: &mut u64) -> io::Result<()> {
+/// Of all files below.
+fn size(at: &Path) -> io::Result<u64> {
+    let is = fs::symlink_metadata(at)?;
+    if !is.is_dir() {
+        return Ok(if is.is_file() { is.len() } else { 0 });
+    }
+    let mut all = 0;
+    for entry in fs::read_dir(at)? {
+        all += size(&entry?.path())?;
+    }
+    Ok(all)
+}
+
+/// Folder with all in it. Links stay links.
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
     let is = fs::symlink_metadata(from)?;
     if is.is_symlink() {
         return symlink(fs::read_link(from)?, to);
     }
     if is.is_file() {
-        let less = left.checked_sub(is.len());
-        *left = less.ok_or_else(|| io::Error::other("its remote-script/ is too big"))?;
         return fs::copy(from, to).map(|_| ());
     }
     fs::create_dir(to)?;
     for entry in fs::read_dir(from)? {
         let name = entry?.file_name();
-        copy(&from.join(&name), &to.join(&name), left)?;
+        copy(&from.join(&name), &to.join(&name))?;
     }
     fs::set_permissions(to, is.permissions())
 }

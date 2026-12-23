@@ -46,6 +46,34 @@ pub fn open_folder(path: &Path) -> io::Result<File> {
     with(path, OFlags::DIRECTORY | OFlags::NOFOLLOW)
 }
 
+/// Stays free on a disk, for Live and all else.
+#[derive(Clone, Copy, Default)]
+pub struct Reserve {
+    pub bytes: u64,
+    pub files: u64,
+}
+
+impl Reserve {
+    /// Ok: there is space for this much more on the disk of `on`.
+    pub fn allows(self, on: &File, more: u64) -> io::Result<()> {
+        let disk = rustix::fs::fstatvfs(on)?;
+        let free = disk.f_bavail.saturating_mul(disk.f_frsize);
+        let need = self.bytes.saturating_add(more);
+        if free < need {
+            let [need, free] = [need.div_ceil(1 << 20), free >> 20];
+            let why = format!("not enough space: {need} MiB must be free, {free} MiB are");
+            return Err(io::Error::other(why));
+        }
+        // some disks do not count files: 0 in all
+        if disk.f_files > 0 && disk.f_favail < self.files {
+            let (need, free) = (self.files, disk.f_favail);
+            let why = format!("not enough space: {need} more files must be possible, {free} are");
+            return Err(io::Error::other(why));
+        }
+        Ok(())
+    }
+}
+
 /// Between two changes. Tests: the n-th one ends the program, as a power cut.
 pub fn cut_here() {
     #[cfg(test)]
