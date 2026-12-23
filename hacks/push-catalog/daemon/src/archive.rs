@@ -33,7 +33,7 @@ pub struct Unpacked {
 const HEADERS: u64 = 1 << 20;
 /// So often it asks if there is space.
 const ROOM_BYTES: u64 = 8 << 20;
-const ROOM_ENTRIES: usize = 256;
+pub const ROOM_ENTRIES: usize = 256;
 /// Folders in folders. Each open one needs a file number.
 const DEEP: usize = 40;
 
@@ -81,24 +81,19 @@ pub fn unpack(
         into,
         folders: BTreeMap::new(),
         bytes: 0,
-        most: limits.bytes,
+        count: 0,
+        most: limits,
         room,
     };
     let broken = |e: io::Error| format!("it is broken ({e})");
-    let (mut skipped, mut count) = (0, 0);
+    let mut skipped = 0;
     let mut entries = archive.entries().map_err(broken)?;
     loop {
         headers.set(HEADERS);
         let Some(entry) = entries.next() else { break };
         let mut entry = entry.map_err(broken)?;
         headers.set(u64::MAX);
-        count += 1;
-        if count > limits.entries {
-            return Err(format!("it has more than {} entries", limits.entries));
-        }
-        if count % ROOM_ENTRIES == 0 {
-            room().map_err(|e| e.to_string())?;
-        }
+        to.one_more()?;
         // text of a whole archive, not a file
         if entry.header().entry_type() != EntryType::XGlobalHeader {
             let name = entry.path_bytes().into_owned();
@@ -107,8 +102,7 @@ pub fn unpack(
             skipped += usize::from(!taken.map_err(|why| format!("{}: {why}", shown()))?);
         }
         // more than came out of the gzip file? Files with holes are refused, this is a second guard
-        to.bytes(&mut entry, &mut io::sink())
-            .map_err(|why| format!("it is broken ({why})"))?;
+        to.bytes(&mut entry, &mut io::sink(), broken)?;
     }
     // to the end of the file: its check runs, and a cut download is seen
     headers.set(u64::MAX);
@@ -123,19 +117,36 @@ struct Target<'a> {
     into: &'a Path,
     folders: BTreeMap<PathBuf, (u32, SystemTime)>, // mode and time go on last
     bytes: u64,                                    // read from all entries
-    most: u64,
+    count: usize,                                  // entries, and folders that none names
+    most: Limits,
     room: &'a dyn Fn() -> io::Result<()>,
 }
 
 impl Target<'_> {
-    fn bytes(&mut self, from: impl Read, to: &mut impl io::Write) -> Result<(), String> {
-        let mut from = from.take((self.most - self.bytes).saturating_add(1));
+    fn one_more(&mut self) -> Result<(), String> {
+        self.count += 1;
+        if self.count > self.most.entries {
+            return Err(format!("it has more than {} entries", self.most.entries));
+        }
+        if self.count.is_multiple_of(ROOM_ENTRIES) {
+            (self.room)().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn bytes(
+        &mut self,
+        from: impl Read,
+        to: &mut impl io::Write,
+        failed: impl Fn(io::Error) -> String,
+    ) -> Result<(), String> {
+        let mut from = from.take((self.most.bytes - self.bytes).saturating_add(1));
         loop {
             // to the next round number, so that small files count too
             let part = ROOM_BYTES - self.bytes % ROOM_BYTES;
-            let n = io::copy(&mut from.by_ref().take(part), to).map_err(|e| e.to_string())?;
+            let n = io::copy(&mut from.by_ref().take(part), to).map_err(&failed)?;
             self.bytes += n;
-            if self.bytes > self.most {
+            if self.bytes > self.most.bytes {
                 return Err("it unpacks to too much".into());
             }
             if n < part {
@@ -206,7 +217,7 @@ impl Target<'_> {
             let mut open = OpenOptions::new();
             let file = open.write(true).create_new(true).mode(0o600).open(&at);
             let mut file = file.map_err(io)?;
-            self.bytes(entry, &mut file)?;
+            self.bytes(entry, &mut file, io)?;
             file.set_permissions(Permissions::from_mode(mode))
                 .map_err(io)?;
             let _ = file.set_modified(time); // a strange time is no reason to refuse
@@ -215,7 +226,7 @@ impl Target<'_> {
     }
 
     /// The folder it goes into, made if missing. Never through a link.
-    fn parent(&self, parts: &[&OsStr]) -> Result<PathBuf, String> {
+    fn parent(&mut self, parts: &[&OsStr]) -> Result<PathBuf, String> {
         let mut at = self.into.to_path_buf();
         for part in &parts[..parts.len() - 1] {
             at.push(part);
@@ -225,7 +236,10 @@ impl Target<'_> {
                     return Err("its path goes through a link".into());
                 }
                 Ok(_) => return Err("its path goes through a file".into()),
-                Err(_) => new_folder(&at).map_err(|e| e.to_string())?,
+                Err(_) => {
+                    self.one_more()?;
+                    new_folder(&at).map_err(|e| e.to_string())?;
+                }
             }
         }
         Ok(at)

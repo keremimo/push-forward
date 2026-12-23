@@ -793,7 +793,7 @@ fn a_remote_script_that_cannot_go_in() {
     fs::write(&old, "old").unwrap();
     let work = Private::new(&t.t.0.join("work")).unwrap();
     let nothing = (Reserve::default(), 0);
-    let mut new = Payload::new(&t.p, "A", &work, nothing, |to| fs::create_dir(to)).unwrap();
+    let mut new = Payload::new(&t.p, "A", &work, nothing, |to, _| fs::create_dir(to)).unwrap();
     fs::remove_dir(work.path().join("payload")).unwrap();
     new.swap().unwrap_err();
     assert_eq!(fs::read_to_string(&old).unwrap(), "old");
@@ -911,6 +911,19 @@ fn a_disk_that_gets_full() {
     s.shared.reserve.files = 1 << 40;
     let said = s.t.bad(s.install("a"));
     assert!(said.contains(" more files must be possible, "), "{said}");
+    s.shared.reserve.files = 0;
+    // the copy of a Remote Script with many files, and unpacking them was still fine
+    let mut many = hack(
+        "a",
+        "2",
+        json!({"install_path": s.t.p.remote_scripts.join("A")}),
+    );
+    many.extend((0..600).map(|n| file(&format!("a/remote-script/{n}"), "")));
+    s.publish("a", "2", &archive(&many), json!({}));
+    s.shared.reserve.files = rustix::fs::statvfs(&disk.0).unwrap().f_favail - 1000;
+    let said = s.t.bad(s.install("a"));
+    assert!(said.contains("not installed: not enough space: "), "{said}");
+    assert_eq!(snapshot(&disk.0), before);
     s.shared.reserve.files = 0;
     let room = disk.free();
     let big = |name: &str, bytes: u64| {

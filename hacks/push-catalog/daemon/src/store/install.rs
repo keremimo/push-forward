@@ -260,8 +260,8 @@ impl Install<'_> {
             if copied > self.shared.limits.bytes - bytes {
                 return Err(not("its remote-script/ is too big"));
             }
-            let fill = |to: &Path| {
-                copy(&from, to)?;
+            let fill = |to: &Path, room: &dyn Fn() -> io::Result<()>| {
+                copy(&from, to, &mut 0, room)?;
                 archive::give(to, owner.uid(), owner.gid())
             };
             payload = Some(
@@ -553,8 +553,17 @@ fn size(at: &Path) -> io::Result<u64> {
     Ok(all)
 }
 
-/// Folder with all in it. Links stay links.
-fn copy(from: &Path, to: &Path) -> io::Result<()> {
+/// Folder with all in it. Links stay links. count: files and folders so far.
+fn copy(
+    from: &Path,
+    to: &Path,
+    count: &mut usize,
+    room: &dyn Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    *count += 1;
+    if count.is_multiple_of(archive::ROOM_ENTRIES) {
+        room()?;
+    }
     let is = fs::symlink_metadata(from)?;
     if is.is_symlink() {
         return symlink(fs::read_link(from)?, to);
@@ -565,7 +574,7 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir(to)?;
     for entry in fs::read_dir(from)? {
         let name = entry?.file_name();
-        copy(&from.join(&name), &to.join(&name))?;
+        copy(&from.join(&name), &to.join(&name), count, room)?;
     }
     fs::set_permissions(to, is.permissions())
 }

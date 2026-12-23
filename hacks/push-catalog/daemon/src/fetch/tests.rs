@@ -26,6 +26,7 @@ struct Page {
     stays: bool,     // does not close after it
     slow: bool,      // then a byte each 300 ms
     drops: usize,    // so often no answer, only closed
+    after: Duration, // that comes so late
 }
 
 impl Site {
@@ -107,10 +108,13 @@ impl Site {
             stays: false,
             slow: false,
             drops: 0,
+            after: Duration::ZERO,
         });
         if page.drops > 0 {
             let mut pages = self.0.pages.lock().unwrap();
             pages.get_mut(&path).unwrap().drops -= 1;
+            drop(pages);
+            sleep(page.after);
             return Ok(());
         }
         stream.get_mut().write_all(&page.answer)?;
@@ -152,6 +156,7 @@ impl Site {
             stays,
             slow,
             drops: 0,
+            after: Duration::ZERO,
         };
         self.0.pages.lock().unwrap().insert(path.into(), page);
     }
@@ -274,6 +279,14 @@ fn a_connection_that_ends_without_an_answer() {
     let why = body(&c, &site.url("/a")).unwrap_err();
     assert!(why.contains("disconnected"), "{why}");
     assert_eq!(site.asked().len(), 3);
+    // all tries together have the time of one
+    let late = Duration::from_millis(800);
+    site.0.pages.lock().unwrap().get_mut("/a").unwrap().after = late;
+    let (start, limit) = (Instant::now(), Duration::from_secs(1));
+    c.json(&site.url("/a"), limit, MOST).unwrap_err();
+    let took = start.elapsed();
+    assert!(took >= late && took < late * 2, "{took:?}");
+    assert_eq!(site.asked().len(), 2);
 }
 
 #[test]

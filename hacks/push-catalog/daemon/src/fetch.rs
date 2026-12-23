@@ -134,7 +134,8 @@ impl Client {
             let left = time.saturating_sub(start.elapsed());
             let request = self.agent.get(url).config().timeout_global(Some(left));
             match request.build().call() {
-                // a kept connection that the server closes in this moment: no answer has begun
+                // mostly a kept connection that the server closes in this moment. Can ask again after a
+                // redirect or a part of the headers too: nothing changes there by a GET
                 Err(ureq::Error::Io(e)) if again > 0 && closed(&e) => again -= 1,
                 done => break done?,
             }

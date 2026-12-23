@@ -450,8 +450,40 @@ fn it_asks_for_space_again_and_again() {
         let t = Folder::new();
         let full = || Err(io::Error::other("full"));
         let why = unpack(&data[..], "a", &t.0, big, &full).unwrap_err();
-        assert!(why.contains("full"), "{why}");
+        assert!(why.contains("full") && !why.contains("broken"), "{why}");
     }
+}
+
+/// A folder counts too, also one that only the name of a file asks for.
+#[test]
+fn folders_that_no_entry_names() {
+    let deep = |n| file(&format!("a/{n}/{}x", "d/".repeat(8)), "");
+    for (files, fits) in [(10, true), (11, false)] {
+        // each: 9 folders and itself. The first one makes "a" too
+        let entries: Vec<_> = (0..files).map(deep).collect();
+        let most = Limits {
+            entries: 101,
+            ..LIMITS
+        };
+        let (t, asked) = (Folder::new(), Cell::new(0));
+        let room = || {
+            asked.set(asked.get() + 1);
+            Ok(())
+        };
+        let done = unpack(&archive(&entries)[..], "a", &t.0, most, &room);
+        match fits {
+            true => assert_eq!(all(&t.0).len(), 101),
+            false => assert!(done.unwrap_err().ends_with("it has more than 101 entries")),
+        }
+    }
+    let entries: Vec<_> = (0..60).map(deep).collect();
+    let many = Limits {
+        entries: 1000,
+        ..LIMITS
+    };
+    let full = || Err(io::Error::other("full"));
+    let why = unpack(&archive(&entries)[..], "a", &Folder::new().0, many, &full).unwrap_err();
+    assert!(why.ends_with("full"), "{why}");
 }
 
 #[test]
