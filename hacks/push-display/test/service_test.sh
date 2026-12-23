@@ -75,7 +75,8 @@ chmod +x "$TMP/bin/"*
 sed "s|^PIDFILE=.*|PIDFILE=$PUSH3_PIDFILE|" "$SRC/test/push3.initd" >"$TMP/orig"
 render() {
     sed -e "s|{{HACK_ID}}|push-display|g" -e "s|{{SVC_NAME}}|push-hack-push-display|g" \
-        -e "s|{{HACK_DIR}}|$1|g" -e "s|{{LOG_DIR}}|$TMP/logs|g" "$SRC/service.initd"
+        -e "s|{{HACK_DIR}}|$1|g" -e "s|{{LOG_DIR}}|$TMP/logs|g" \
+        -e 's/sleep 2$/sleep 0.5/' "$SRC/service.initd"
 }
 render "$TMP/hack" >"$TMP/service"
 ONCE="planned stop start:$HOOK "
