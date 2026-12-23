@@ -1,0 +1,13 @@
+[package]
+name = "push-draw"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+push-shm = { path = "../push-shm" }
+
+# reads the recordings of the Go code
+[dev-dependencies]
+serde_json.workspace = true

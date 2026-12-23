@@ -85,6 +85,9 @@ python3 -B "$HERE/compare.py" coverage "$TMP/new.work/src" "$TMP/new" || BAD=1
 rm -f "$TMP/new/"*.cover
 SIZE=$(cat "$TMP/new/"*.txt | wc -c | tr -d ' ')
 [ "$SIZE" -lt 7000000 ] || { echo "$SIZE bytes: more than 7 MB"; BAD=1; }
+# The letters, for crates/push-draw. Not for other Go code: the file is only for the repo's
+# shellcheck disable=SC2046
+[ "$FROM" != "$ROOT" ] || sh "$HERE/fonts.sh" $([ $DO = record ] || echo --check) || BAD=1
 if [ $DO = check ]; then
     python3 -B "$HERE/compare.py" diff "$HERE/rec" "$TMP/new" || BAD=1
     [ $BAD = 1 ] || cmp "$HERE/rec/coverage.txt" "$TMP/new/coverage.txt" || BAD=1
