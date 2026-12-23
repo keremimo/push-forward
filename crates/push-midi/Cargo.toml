@@ -1,0 +1,17 @@
+[package]
+name = "push-midi"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+rustix = { workspace = true, features = ["event"] }
+
+# reads the recordings of the Go code
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints.rust]
+unsafe_code = "deny" # allowed in sys.rs, and in the counting allocator of tests/memory.rs
+unsafe_op_in_unsafe_fn = "deny"

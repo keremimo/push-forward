@@ -67,6 +67,7 @@ bash scripts/test/name_test.sh   # the name is only in brand.env (needs Go, pyth
 make -C hacks/push-display test-guard   # start guard, watcher, service, install and uninstall (Docker)
 make -C hacks/push-display test-rust test-compare   # Rust hook, its Plugins script, and C against Rust (Docker, python3.11)
 cargo test -p push-draw   # drawing in Rust: must give the pixels recorded from Go. In Docker, as built for the Push: scripts/rust-program.sh --test push-draw
+cargo test -p push-midi   # MIDI in Rust: must send and read the bytes recorded from Go. On a Push, `examples/seqcheck.rs` asks the real kernel
 crates/compare/fonts.sh --check    # crates/push-draw/src/fonts.bin is still what Go draws (Go, Docker). After a change of a font: fonts.sh
 crates/compare/record.sh --check   # what the Go code draws, sends and stores is still what crates/compare/rec/ says (Go, Docker). After a wanted change: record.sh
 ```

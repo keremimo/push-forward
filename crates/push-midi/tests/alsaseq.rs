@@ -1,0 +1,373 @@
+//! The tests of core/alsaseq, and the new rules of the plan.
+
+mod fake;
+
+use fake::Fake;
+use push_midi::kernel::{Client, Request, listen_on};
+use push_midi::{
+    Addr, Caps, Event, Got, Names, Source, Stop, events, find, kind, parse_ports, raw, subscribed,
+};
+
+const LIVE: &str = "Ableton Push 3 Live Port";
+const LIVE_PORT: Addr = Addr {
+    client: 16,
+    port: 0,
+};
+
+fn fixed(kind: u8, cc: u8, value: u8) -> Vec<u8> {
+    let mut e = vec![0; 28];
+    (e[0], e[12], e[20], e[24]) = (kind, 16, cc, value);
+    e
+}
+
+fn payload(n: usize) -> Vec<u8> {
+    let mut p = vec![0x11; n];
+    (p[0], p[n - 1]) = (0xF0, 0xF7);
+    p
+}
+
+/// As it is sent: no filling.
+fn sysex(p: &[u8]) -> Vec<u8> {
+    let mut e = fixed(kind::SYSEX, 0, 0);
+    e[1] = 4;
+    e[16..20].copy_from_slice(&(p.len() as u32).to_le_bytes());
+    e.extend(p);
+    e
+}
+
+fn ccs(buf: &[u8]) -> Vec<u8> {
+    events(buf)
+        .filter_map(|e| match e {
+            Event::Fixed { data, .. } => Some(data[4]),
+            Event::SysEx { .. } => None,
+        })
+        .collect()
+}
+
+#[test]
+fn types_are_those_of_the_kernel() {
+    use kind::*;
+    let have = [
+        NOTE_ON,
+        NOTE_OFF,
+        KEY_PRESS,
+        CONTROLLER,
+        PROGRAM,
+        CHANNEL_PRESS,
+        PITCH_BEND,
+        SONG_POS,
+        START,
+        CONTINUE,
+        STOP,
+        CLOCK,
+        SENSING,
+        SYSEX,
+    ];
+    let want = [6, 7, 8, 10, 11, 12, 13, 20, 30, 31, 32, 36, 42, 130];
+    assert_eq!(have, want);
+}
+
+#[test]
+fn request_numbers_fit_the_sizes() {
+    let ioc = |dir: u32, nr: u32, size: u32| dir << 30 | size << 16 | u32::from(b'S') << 8 | nr;
+    let (r, w) = (2, 1);
+    for (request, want) in [
+        (Request::ClientId, ioc(r, 0x01, 4)),
+        (Request::GetClientInfo, ioc(r | w, 0x10, 188)),
+        (Request::SetClientInfo, ioc(w, 0x11, 188)),
+        (Request::CreatePort, ioc(r | w, 0x20, 168)),
+        (Request::SubscribePort, ioc(w, 0x30, 80)),
+    ] {
+        assert_eq!(request.number(), want);
+    }
+}
+
+/// The kernel leaves old bytes in the filling. Buttons behind it must arrive.
+#[test]
+fn events_behind_a_sysex() {
+    for n in [10, 28, 29] {
+        for fill in [0, 0xFF] {
+            let mut b = sysex(&payload(n));
+            b.resize(b.len().next_multiple_of(28), fill);
+            b.extend(fixed(kind::CONTROLLER, 49, 0));
+            b.extend(fixed(kind::CONTROLLER, 85, 127));
+            assert_eq!(ccs(&b), [49, 85], "{n} bytes, filling {fill}");
+            let first = events(&b).next();
+            let from = LIVE_PORT;
+            assert_eq!(
+                first,
+                Some(Event::SysEx {
+                    from,
+                    bytes: &payload(n)
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn sysex_at_the_end() {
+    let b = sysex(&payload(10));
+    assert_eq!(events(&b).count(), 1); // without filling
+    assert_eq!(events(&b[..b.len() - 1]).count(), 0); // cut
+}
+
+/// Old bytes stand where the type has no field.
+#[test]
+fn only_fields_of_the_type_count() {
+    let mut d = [0xEE; 12];
+    d[0] = 0;
+    d[8..].copy_from_slice(&5_i32.to_le_bytes());
+    assert_eq!(&*raw(kind::PROGRAM, &d).unwrap(), [0xC0, 5]);
+    assert_eq!(&*raw(kind::CHANNEL_PRESS, &d).unwrap(), [0xD0, 5]);
+    assert_eq!(&*raw(kind::PITCH_BEND, &d).unwrap(), [0xE0, 5, 64]);
+    d[1..3].copy_from_slice(&[60, 99]);
+    assert_eq!(&*raw(kind::NOTE_ON, &d).unwrap(), [0x90, 60, 99]);
+}
+
+/// Bytes from outside: no panic, whatever they are.
+#[test]
+fn random_input() {
+    let mut seed = 20_261_223_u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut count = 0;
+    for _ in 0..100_000 {
+        let mut b: Vec<u8> = (0..next() % 300).map(|_| next() as u8).collect();
+        for at in (16..b.len().saturating_sub(4)).step_by(28) {
+            if next() % 2 == 0 {
+                b[at + 1..at + 4].fill(0); // a length that can fit
+            }
+        }
+        for e in events(&b) {
+            count += 1;
+            if let Event::Fixed { kind, data, .. } = e {
+                assert!(raw(kind, &data).is_none_or(|r| (1..=3).contains(&r.len())));
+            }
+        }
+    }
+    println!("{count} events");
+    let words = [
+        "Client ",
+        "Port ",
+        "16",
+        "300",
+        "-1",
+        " : ",
+        "\"",
+        "(",
+        ")",
+        "RWe",
+        "\n",
+        "Connecting To:",
+        "16:0",
+        ",",
+        "[",
+        "é",
+        " ",
+        "99999999999999999999",
+    ];
+    for _ in 0..20_000 {
+        let text: String = (0..next() % 40)
+            .map(|_| words[next() as usize % words.len()])
+            .collect();
+        parse_ports(&text);
+        subscribed(&text, LIVE_PORT, LIVE_PORT);
+    }
+}
+
+#[test]
+fn names_need_the_right_way() {
+    let ports = parse_ports("Client 5 : \"C\"\n Port 0 : \"In\" (-We-)\n Port 1 : \"In\" (RWe-)\n");
+    let at = |read, write| find(&ports, "In", Caps { read, write }).map(|p| p.addr.port);
+    assert_eq!((at(false, false), at(false, true)), (Some(0), Some(0)));
+    assert_eq!((at(true, false), at(true, true)), (Some(1), Some(1)));
+}
+
+/// Lines without a number, tried with Go: the number before them stays.
+#[test]
+fn odd_numbers_in_a_list() {
+    for (head, want) in [
+        ("Client 16 : \"P\"\nClient x\nPort 0", true),
+        ("Client 16\nPort 0\nPort x", true),
+        ("Client +16x\nPort  0y", true),
+        ("Client 16\nPort 0\nClient - 5", false),
+        ("Client 1616\nPort 0", false),
+    ] {
+        let to = Addr { client: 5, port: 1 };
+        let text = format!("{head}\nConnecting To: 5:1");
+        assert_eq!(subscribed(&text, LIVE_PORT, to), want, "{head}");
+    }
+}
+
+/// The kernel's list, seen from us: 129:0.
+fn list(live: Option<u8>, connected: bool) -> String {
+    let to = if connected {
+        "    Connecting To: 129:0\n"
+    } else {
+        ""
+    };
+    live.map_or(String::new(), |c| {
+        format!("Client {c} : \"Push\" [Kernel]\n  Port   0 : \"{LIVE}\" (RWeX)\n{to}")
+    })
+}
+
+const ME: Names = Names {
+    client: None,
+    port: "In",
+};
+
+/// What the caller gets, with the time.
+fn listen(k: &Fake, source: Source) -> Vec<String> {
+    let mut got = Vec::new();
+    listen_on(k, ME, source, &Stop::new().unwrap(), |g| {
+        let now = k.state().now;
+        got.push(match g {
+            Got::Connected { from } => format!("{now} {}:{}", from.client, from.port),
+            Got::Event(Event::Fixed { data, .. }) => format!("{now} cc {} {}", data[4], data[8]),
+            Got::Event(Event::SysEx { bytes, .. }) => format!("{now} sysex {}", bytes.len()),
+            Got::Lost => format!("{now} lost"),
+        });
+    });
+    got
+}
+
+const NAMED: Source = Source::Named {
+    name: LIVE,
+    or: Some(LIVE_PORT),
+};
+
+fn sets(k: &Fake, at: u64, text: String) {
+    k.step(at, move |k| k.state().list = text);
+}
+
+#[test]
+fn error_while_reading() {
+    let k = Fake::new();
+    k.state().list = list(Some(16), true);
+    k.step(1000, |k| k.plan("read", &[28, 4, 19]));
+    k.step(7000, |k| k.send(&fixed(kind::CONTROLLER, 49, 0)));
+    assert_eq!(
+        listen(&k, NAMED),
+        ["0 16:0", "1000 lost", "6000 16:0", "7000 cc 49 0"]
+    );
+}
+
+/// M3: the Live Port comes back with the same number, but nobody listens to it.
+#[test]
+fn same_number_without_connection() {
+    let k = Fake::new();
+    k.state().list = list(Some(16), true);
+    sets(&k, 6000, list(Some(16), false));
+    k.step(10_000, |k| k.plan("SUBSCRIBE_PORT", &[16]));
+    sets(&k, 11_000, list(Some(16), true));
+    k.step(30_000, |_| {});
+    assert_eq!(listen(&k, NAMED), ["0 16:0", "10000 16:0"]);
+}
+
+#[test]
+fn other_number() {
+    let k = Fake::new();
+    k.state().list = list(Some(16), true);
+    sets(&k, 1000, list(Some(20), false));
+    k.step(6000, |_| {});
+    assert_eq!(listen(&k, NAMED), ["0 16:0", "5000 lost", "5000 20:0"]);
+}
+
+/// Gone, and no connection to the last known address. Then back.
+#[test]
+fn gone_and_back() {
+    let k = Fake::new();
+    k.state().list = list(Some(20), true);
+    sets(&k, 1000, list(None, false));
+    k.step(1000, |k| k.plan("SUBSCRIBE_PORT", &[6, 6]));
+    sets(&k, 16_000, list(Some(24), false));
+    k.step(21_000, |_| {});
+    assert_eq!(listen(&k, NAMED), ["0 20:0", "10000 lost", "20000 24:0"]);
+    let tried: Vec<_> = (k.state().trace.iter())
+        .filter(|l| l[2] == "40505330")
+        .map(|l| l[3].as_str().unwrap()[..4].to_string())
+        .collect();
+    assert_eq!(tried, ["1400", "1400", "1400", "1800"]); // the last known one, not 16:0
+}
+
+/// Connected without the list: a list that still says nothing is no reason to start over, that
+/// would lose what comes in between.
+#[test]
+fn never_in_the_list() {
+    for source in [NAMED, Source::Fixed(LIVE_PORT)] {
+        let k = Fake::new();
+        k.step(30_000, |k| k.send(&fixed(kind::CONTROLLER, 49, 0)));
+        assert_eq!(listen(&k, source), ["0 16:0", "30000 cc 49 0"]);
+    }
+}
+
+/// A port that the user chose stays, also if Push 3 has another one.
+#[test]
+fn chosen_port() {
+    let k = Fake::new();
+    k.state().list = list(Some(16), false)
+        + "Client 24 : \"Keys\"\n Port 1 : \"K\" (RWeX)\n Connecting To: 129:0\n";
+    sets(&k, 6000, list(Some(16), false));
+    k.step(16_000, |_| {});
+    let chosen = Addr {
+        client: 24,
+        port: 1,
+    };
+    assert_eq!(
+        listen(&k, Source::Fixed(chosen)),
+        ["0 24:1", "15000 lost", "15000 24:1"]
+    );
+}
+
+/// The queue ran over: what waits is gone, what comes later arrives.
+#[test]
+fn too_many_events() {
+    let k = Fake::new();
+    k.step(1000, |k| {
+        (0..201).for_each(|_| k.send(&fixed(kind::CONTROLLER, 1, 1)))
+    });
+    k.step(1001, |k| k.send(&fixed(kind::CONTROLLER, 49, 0)));
+    assert_eq!(listen(&k, NAMED), ["0 16:0", "1001 cc 49 0"]);
+}
+
+/// Larger than any buffer up to 64 KB: the kernel never has so much. Start over, do not spin.
+#[test]
+fn sysex_too_large() {
+    let k = Fake::new();
+    k.state().pool = 100_000;
+    k.step(1, |k| k.send(&sysex(&payload(40_000))));
+    k.step(2, |k| k.send(&sysex(&payload(70_000))));
+    k.step(6000, |k| k.send(&fixed(kind::CONTROLLER, 49, 0)));
+    let want = [
+        "0 16:0",
+        "1 sysex 40000",
+        "2 lost",
+        "5002 16:0",
+        "6000 cc 49 0",
+    ];
+    assert_eq!(listen(&k, NAMED), want);
+}
+
+#[test]
+fn stopped_while_events_wait() {
+    let k = Fake::new();
+    k.step(1000, |k| {
+        k.send(&fixed(kind::CONTROLLER, 49, 0));
+        k.stop();
+    });
+    assert_eq!(listen(&k, NAMED), ["0 16:0"]);
+    assert_eq!(k.state().trace.last().unwrap()[0], "close");
+}
+
+#[test]
+fn no_device_here() {
+    let k = Fake::new();
+    k.plan("open", &[2]);
+    let e = Client::open(k).err().unwrap();
+    assert_eq!(e.raw_os_error(), Some(2));
+}

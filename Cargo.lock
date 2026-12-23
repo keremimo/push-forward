@@ -507,6 +507,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "push-midi"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde_json",
+]
+
+[[package]]
 name = "push-shm"
 version = "0.1.0"
 
