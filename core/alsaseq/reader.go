@@ -29,6 +29,11 @@ type Handler interface {
 // Walk decodes zero or more snd_seq_event records from buf, calling the
 // appropriate Handler method for each. An incomplete trailing variable-
 // length event (rare; shouldn't happen with proper seq reads) is dropped.
+//
+// buf must be as kernel read gives it: payload filled up to multiple of
+// EventSize (snd_seq_read). ext.len does not count filling, and filling is not
+// zeroed, holds old bytes. Skip it, else events behind are lost. Written
+// events (SendSysEx) have no filling: do not feed them here.
 func Walk(buf []byte, h Handler) {
 	for off := 0; off+EventSize <= len(buf); {
 		evType := buf[off+EventOffType]
@@ -44,7 +49,8 @@ func Walk(buf []byte, h Handler) {
 				break // incomplete; shouldn't happen with proper seq reads
 			}
 			h.VarLen(evType, src, buf[off+EventSize:end])
-			off = end
+			filled := (varLen + EventSize - 1) / EventSize * EventSize
+			off += EventSize + filled // past buf end = last event, loop stops
 		} else {
 			h.Fixed(evType, src, data)
 			off += EventSize

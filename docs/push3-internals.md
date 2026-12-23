@@ -483,7 +483,7 @@ push-manager auto-detects Push 3 by scanning `/proc/asound/seq/clients` for "Abl
 
 **snd_seq_event layout (28 bytes):**
 ```
-offset  0: uint8  type       (6=NoteOn, 7=NoteOff, 8=PolyPress, 10=CC, 11=PgmChange, 12=ChanPress, 13=PitchBend, 40=ActiveSensing, 130=SysEx)
+offset  0: uint8  type       (6=NoteOn, 7=NoteOff, 8=PolyPress, 10=CC, 11=PgmChange, 12=ChanPress, 13=PitchBend, 42=ActiveSensing, 130=SysEx)
 offset  1: uint8  flags      (bit 2 set = variable-length / SysEx)
 offset  2: uint8  tag
 offset  3: uint8  queue
@@ -493,7 +493,9 @@ offset 14: uint16 dst addr   (client, port)
 offset 16: [12]uint8 data    (for fixed events: note[0]=ch, [1]=note, [2]=vel; CC: [0]=ch, [1]=param, [2]=value)
 ```
 
-For SysEx (`flags & 0x04` set): the 28-byte header is followed by a variable-length block whose length is `data[4..7]` as a uint32 LE pointer-sized field; Go reads the extra bytes off the socket in a second `read()`.
+For SysEx (`flags & 0x04` set): the length of the message is in `data[0..3]` (uint32 LE). The message follows the 28-byte header in the same `read()`.
+
+The kernel fills the message up to a multiple of 28 bytes (`snd_seq_read` in `sound/core/seq/seq_clientmgr.c`). The length does not count this filling. The filling is not set to zero: it holds old bytes of your buffer. The next event starts after the filling. Example: a 10-byte SysEx takes 28 + 28 bytes. When you **write** a SysEx, there is no filling.
 
 #### Sending MIDI into Live, and clock out of Live (2026-10-16)
 
@@ -889,7 +891,7 @@ typedef struct __attribute__((packed)) {
 
 #### MIDI event neutralization via `snd_seq_event_input` hook
 
-`push_hook.so` also intercepts `snd_seq_event_input` from `libasound.so`. This function is called by RtMidi inside Push3's process each time a sequencer event arrives. When `midiflt->enabled`, the hook overwrites the event's `type` byte with `0` (`SND_SEQ_EVENT_NONE`) before returning to the caller — Live sees no input. The event is not dropped; overwriting `type` instead avoids blocking or timing disruption to Push3's MIDI processing loop. SysEx (`type 0x82`) and Active Sensing (`type 0x28`) always pass through unchanged.
+`push_hook.so` also intercepts `snd_seq_event_input` from `libasound.so`. This function is called by RtMidi inside Push3's process each time a sequencer event arrives. When `midiflt->enabled`, the hook overwrites the event's `type` byte with `0` (`SND_SEQ_EVENT_NONE`) before returning to the caller — Live sees no input. The event is not dropped; overwriting `type` instead avoids blocking or timing disruption to Push3's MIDI processing loop. SysEx (`type 0x82`) and Active Sensing (`type 0x2A`) always pass through unchanged.
 
 Our ALSA sequencer subscription in `src/midi.go` is a separate subscriber at the kernel level — it receives events directly from client 16 before they reach any application, so all events appear in the MIDI monitor regardless of filter state.
 

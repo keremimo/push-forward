@@ -50,6 +50,7 @@ between minor versions).
 
 ### Fixed
 
+- A button press or release that came right after a SysEx message (for example the battery state) could be lost in Push Manager. The reader in `core/alsaseq` did not skip the bytes that the kernel adds after a SysEx. Found in the code and in tests, not yet seen on a Push.
 - Push Catalog no longer removes `push-manager`, `push-display` or `push-catalog`. These are the base install; use `scripts/uninstall.sh`.
 - Push Catalog no longer installs `push-manager`, `push-display` or `push-catalog`, even if a catalog lists them. It would have written over the base install. Use `scripts/install.sh`.
 - Push Catalog no longer turns itself off when it is asked to turn itself on (`POST /api/enable?id=push-catalog`). It answers that it is running already.

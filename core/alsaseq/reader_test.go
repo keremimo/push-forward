@@ -1,6 +1,8 @@
 package alsaseq
 
 import (
+	"bytes"
+	"slices"
 	"testing"
 )
 
@@ -23,8 +25,11 @@ func fixedEvent(evType uint8) []byte {
 	return ev
 }
 
+// sysExEvent: SysEx as kernel gives it on read. Payload filled with zeros up
+// to multiple of 28. ext.len = payload only, no filling.
 func sysExEvent(payload []byte) []byte {
-	ev := make([]byte, EventSize+len(payload))
+	filled := (len(payload) + EventSize - 1) / EventSize * EventSize
+	ev := make([]byte, EventSize+filled)
 	ev[EventOffType] = EvSysEx
 	ev[EventOffFlags] = FlagVarLen
 	n := uint32(len(payload))
@@ -65,6 +70,61 @@ func TestWalkFixedVarlenFixed(t *testing.T) {
 	}
 }
 
+func sysExPayload(n int) []byte {
+	p := bytes.Repeat([]byte{0x11}, n)
+	p[0], p[n-1] = 0xF0, 0xF7
+	return p
+}
+
+// Buttons right behind SysEx in one read must arrive. Kernel does not
+// write the filling, old bytes of last read stay there: try zeros and junk.
+func TestWalkEventsBehindSysEx(t *testing.T) {
+	for _, n := range []int{10, 28, 29} {
+		for _, fill := range []byte{0, 0xFF} {
+			payload := sysExPayload(n)
+			buf := sysExEvent(payload)
+			for i := EventSize + n; i < len(buf); i++ {
+				buf[i] = fill
+			}
+			for _, cc := range []byte{49, 85} {
+				ev := fixedEvent(EvController)
+				ev[EventOffData+4] = cc
+				buf = append(buf, ev...)
+			}
+
+			var ccs []byte
+			var got [][]byte
+			Walk(buf, &funcHandler{
+				fixed: func(evType uint8, src Addr, data []byte) {
+					if evType != EvController {
+						t.Errorf("SysEx %d, filling %#x: made-up event type %d", n, fill, evType)
+					}
+					ccs = append(ccs, data[4])
+				},
+				varlen: func(evType uint8, src Addr, p []byte) { got = append(got, p) },
+			})
+			if !slices.Equal(ccs, []byte{49, 85}) {
+				t.Errorf("SysEx %d, filling %#x: controllers = %v, want [49 85]", n, fill, ccs)
+			}
+			if len(got) != 1 || !bytes.Equal(got[0], payload) {
+				t.Errorf("SysEx %d, filling %#x: payloads = %x, want only %x", n, fill, got, payload)
+			}
+		}
+	}
+}
+
+// Kernel always fills. If filling is missing at buffer end: still delivered.
+func TestWalkLastSysExWithoutFilling(t *testing.T) {
+	payload := sysExPayload(10)
+	buf := append(fixedEvent(EvController), sysExEvent(payload)[:EventSize+len(payload)]...)
+
+	var got [][]byte
+	Walk(buf, &funcHandler{varlen: func(evType uint8, src Addr, p []byte) { got = append(got, p) }})
+	if len(got) != 1 || !bytes.Equal(got[0], payload) {
+		t.Errorf("payloads = %x, want only %x", got, payload)
+	}
+}
+
 func TestWalkSrcAddrPassedThrough(t *testing.T) {
 	ev := fixedEvent(EvNoteOn)
 	ev[EventOffSrcClient] = 16
@@ -82,7 +142,7 @@ func TestWalkSrcAddrPassedThrough(t *testing.T) {
 
 func TestWalkIncompleteVarLenDropped(t *testing.T) {
 	full := sysExEvent([]byte{0xF0, 0xF7})
-	truncated := full[:len(full)-1] // missing last payload byte
+	truncated := full[:EventSize+1] // missing last payload byte
 
 	h := &recordingHandler{}
 	Walk(truncated, h)
