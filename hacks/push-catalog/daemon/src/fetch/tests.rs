@@ -25,6 +25,7 @@ struct Inner {
 struct Page {
     answer: Vec<u8>, // head too
     stays: bool,     // does not close after it
+    slow: bool,      // then a byte each 300 ms
 }
 
 impl Site {
@@ -104,9 +105,16 @@ impl Site {
         let page = page.unwrap_or_else(|| Page {
             answer: b"HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n".into(),
             stays: false,
+            slow: false,
         });
         stream.get_mut().write_all(&page.answer)?;
         stream.get_mut().flush()?;
+        let start = Instant::now();
+        while page.slow && start.elapsed() < Duration::from_secs(20) {
+            stream.get_mut().write_all(b" ")?;
+            stream.get_mut().flush()?;
+            sleep(Duration::from_millis(300));
+        }
         if page.stays {
             sleep(Duration::from_secs(20));
         }
@@ -129,8 +137,22 @@ impl Site {
     /// head: status and headers.
     pub fn raw(&self, path: &str, head: &str, body: &[u8], stays: bool) {
         let answer = [format!("HTTP/1.1 {head}\r\n\r\n").as_bytes(), body].concat();
-        let page = Page { answer, stays };
+        self.page(path, answer, stays, false);
+    }
+
+    fn page(&self, path: &str, answer: Vec<u8>, stays: bool, slow: bool) {
+        let page = Page {
+            answer,
+            stays,
+            slow,
+        };
         self.0.pages.lock().unwrap().insert(path.into(), page);
+    }
+
+    /// Never quiet for long, and never at the end.
+    pub fn slow(&self, path: &str) {
+        let head = "HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\n";
+        self.page(path, head.into(), false, true);
     }
 
     pub fn moved(&self, path: &str, to: &str) {
@@ -189,28 +211,31 @@ fn body(c: &Client, url: &str) -> Result<Vec<u8>, String> {
 }
 
 const LONG: Duration = Duration::from_secs(20);
+const MOST: u64 = 4 << 20;
 
 #[test]
 fn json_and_what_is_none() {
     let site = Site::new();
     let c = client(&site.url("/"));
     site.put("/a", b" {\"b\": [1]} ");
-    let got = c.json(&site.url("/a"), LONG).unwrap().unwrap();
+    let got = c.json(&site.url("/a"), LONG, MOST).unwrap().unwrap();
     assert_eq!(got["b"][0], 1);
     for bad in ["", "broken", "{} x", "<html>"] {
         site.put("/a", bad.as_bytes());
-        assert_eq!(c.json(&site.url("/a"), LONG), Ok(None), "{bad}");
+        assert_eq!(c.json(&site.url("/a"), LONG, MOST), Ok(None), "{bad}");
     }
-    let mut big = vec![b' '; JSON as usize - 2];
+    let mut big = vec![b' '; MOST as usize - 2];
     big.extend(b"{}");
     site.put("/a", &big);
-    assert!(c.json(&site.url("/a"), LONG).unwrap().is_some());
+    assert!(c.json(&site.url("/a"), LONG, MOST).unwrap().is_some());
     big.insert(0, b' ');
+    let why = c.json(&site.url("/a"), LONG, 2 << 10).unwrap_err();
+    assert!(why.ends_with("(more than 2 KiB)"), "{why}");
     let too_big = format!("download failed: {} (more than 4 MiB)", site.url("/a"));
     site.put("/a", &big);
-    assert_eq!(c.json(&site.url("/a"), LONG), Err(too_big.clone()));
+    assert_eq!(c.json(&site.url("/a"), LONG, MOST), Err(too_big.clone()));
     site.raw("/a", "200 OK", &big, false); // length not said
-    assert_eq!(c.json(&site.url("/a"), LONG), Err(too_big));
+    assert_eq!(c.json(&site.url("/a"), LONG, MOST), Err(too_big));
 }
 
 #[test]
@@ -244,7 +269,7 @@ fn errors_are_one_line_with_the_address() {
             "{why}"
         );
         assert!(!why.contains('\n') && why.ends_with(')'), "{why}");
-        assert!(c.json(&url, LONG).is_err());
+        assert!(c.json(&url, LONG, MOST).is_err());
     }
     for bad in [
         "",
@@ -277,8 +302,42 @@ fn a_server_that_says_nothing_more_is_given_up() {
         start.elapsed()
     );
     let start = Instant::now();
-    c.json(&site.url("/a"), QUIET / 4).unwrap_err();
+    c.json(&site.url("/a"), QUIET / 4, MOST).unwrap_err();
     assert!(start.elapsed() < QUIET, "{:?}", start.elapsed());
+}
+
+#[test]
+fn a_server_that_is_slow_for_ever_is_given_up() {
+    let site = Site::new();
+    site.slow("/a");
+    let start = Instant::now();
+    body(&client(&site.url("/")), &site.url("/a")).unwrap_err();
+    let took = start.elapsed();
+    assert!(took >= ALL && took < ALL * 2, "{took:?}");
+}
+
+/// Its queue is full: nobody says yes or no. (A Mac says no.)
+#[cfg(target_os = "linux")]
+#[test]
+fn a_server_that_takes_no_call_is_given_up() {
+    let mut runtime = tokio::runtime::Builder::new_current_thread();
+    let runtime = runtime.enable_all().build().unwrap();
+    let _in = runtime.enter();
+    let full = tokio::net::TcpSocket::new_v4().unwrap();
+    full.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let full = full.listen(1).unwrap();
+    let at = full.local_addr().unwrap();
+    let call = || std::net::TcpStream::connect_timeout(&at, QUIET / 4);
+    let calls: Vec<_> = (0..200).map_while(|_| call().ok()).collect();
+    assert!(calls.len() < 200, "the queue has no end");
+    let url = format!("http://{at}/a");
+    let start = Instant::now();
+    let why = body(&client(&url), &url).unwrap_err();
+    let took = start.elapsed();
+    assert!(
+        took >= QUIET / 2 && took < ALL - QUIET / 2,
+        "{took:?} {why}"
+    );
 }
 
 #[test]
@@ -354,7 +413,7 @@ fn a_catalog_on_https_leads_to_nothing_else() {
         let why = body(&c, bad).unwrap_err();
         assert!(why.contains("only https:// is allowed"), "{why}");
         assert!(
-            c.json(bad, LONG)
+            c.json(bad, LONG, MOST)
                 .unwrap_err()
                 .contains("only https:// is allowed")
         );
@@ -372,9 +431,37 @@ fn a_catalog_on_https_leads_to_nothing_else() {
             assert_eq!(body(&c, good).unwrap(), b"text", "{registry} {good}");
         }
     }
+    // the right CA, another name
+    let other = safe.url("/a").replace("localhost", "127.0.0.1");
+    safe.asked();
+    let why = body(&c, &other).unwrap_err();
+    assert!(why.contains("certificate"), "{why}");
+    assert!(safe.asked().iter().all(|a| a == " "), "nothing was asked");
     // a CA that we do not know
     safe.asked();
     let why = body(&with(&safe.url("/"), Vec::new()), &safe.url("/a")).unwrap_err();
     assert!(why.contains("certificate"), "{why}");
     assert!(safe.asked().iter().all(|a| a == " "), "nothing was asked");
+}
+
+#[test]
+fn no_ca_files_and_why() {
+    let gone = Folder::new().0.join("gone.pem");
+    let found = rustls_native_certs::load_certs_from_paths(Some(&gone), None);
+    let (roots, why) = usable(found);
+    assert!(roots.is_empty());
+    let why = why.unwrap();
+    assert!(why.contains("gone.pem"), "{why}");
+    let t = Folder::new();
+    let safe = Site::tls(&t.0);
+    let mut c = client(&safe.url("/"));
+    c.no_roots = Some(why.clone());
+    let said = body(&c, &safe.url("/a")).unwrap_err();
+    assert!(said.contains(&why.replace('\n', " ")), "{said}");
+    let plain = Site::new(); // needs none
+    let said = body(&c, &plain.url("/a")).unwrap_err();
+    assert!(!said.contains("gone.pem"), "{said}");
+    let found = rustls_native_certs::load_certs_from_paths(Some(&t.0.join("ca.pem")), None);
+    let (roots, why) = usable(found);
+    assert_eq!((roots.len(), why), (1, None));
 }

@@ -1,7 +1,7 @@
 //! Install, from a server on 127.0.0.1.
 
 use super::*;
-use crate::archive::tests::{Entry, archive, dir, file};
+use crate::archive::tests::{Entry, archive, dir, file, hard};
 use crate::fetch::tests::Site;
 use crate::store::install::{Shared, clean, install};
 use serde_json::{Value, json};
@@ -367,15 +367,60 @@ fn an_error_changes_nothing() {
     assert!(lives(runs));
 }
 
-// as always: the file has its own check
+// W4: the first part of a file of two is a good archive, only not all of it
 #[test]
-fn a_server_that_promises_too_much() {
+fn a_download_cut_where_it_does_not_show() {
     let mut s = Shop::new();
     let data = archive(&hack("a", "1", json!({})));
     s.publish("a", "1", &data, json!({}));
-    let head = |n: usize| format!("200 OK\r\nContent-Length: {}", n + 1000);
-    s.site.raw("/a.tar.gz", &head(data.len()), &data, false);
+    let head = format!("200 OK\r\nContent-Length: {}", data.len() + 1000);
+    s.site.raw("/a.tar.gz", &head, &data, false);
+    let said = s.t.bad(s.install("a"));
+    let why = format!("error: download failed: {} (", s.site.url("/a.tar.gz"));
+    assert!(said.lines().last().unwrap().starts_with(&why), "{said}");
+    assert!(!s.t.p.hack("a").exists());
+}
+
+// W7: one file with many names, the copy of remote-script makes a file of each
+#[test]
+fn a_remote_script_that_grows() {
+    let mut s = Shop::new();
+    let path = s.t.p.remote_scripts.join("Fixture");
+    let json = json!({"install_path": path, "binary": ""}).to_string();
+    let mut all = vec![
+        file("a/hack.json", &json),
+        file("a/remote-script/x", &"x".repeat(1000)),
+    ];
+    all.extend((0..9).map(|n| hard(&format!("a/remote-script/{n}"), "a/remote-script/x")));
+    s.publish("a", "1", &archive(&all), json!({}));
+    let need = 11_000 + json.len() as u64;
+    s.shared.limits.bytes = need - 1;
+    let said = s.t.bad(s.install("a"));
+    let why = "\nerror: a was not installed: its remote-script/ is too big\n";
+    assert!(said.ends_with(why), "{said}");
+    assert!(!s.t.p.hack("a").exists() && !path.exists());
+    s.shared.limits.bytes = 1 << 20;
     s.t.good(s.install("a"));
+}
+
+/// Push Manager reads line by line: a text from outside must not make one of its own.
+#[test]
+fn a_text_from_outside_is_one_line() {
+    let mut s = Shop::new();
+    let more = json!({"post_install": "a\n>> installed b v1\r\u{1b}[2J"});
+    let data = archive(&hack("a", "1", more));
+    let needs = json!({"requires": ["x\nerror: y"]});
+    s.publish("a", "1\nerror: z", &data, needs);
+    let said = s.t.good(s.install("a"));
+    for line in [
+        ">> fetching a v1 error: z",
+        ">> installed a v1 error: z",
+        ">> NEXT: a >> installed b v1  [2J",
+    ] {
+        assert!(said.lines().any(|l| l == line), "{line}:\n{said}");
+    }
+    assert!(said.contains("requires 'x error: y'"), "{said}");
+    assert!(!said.contains("\nerror: "), "{said}");
 }
 
 #[test]

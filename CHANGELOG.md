@@ -28,7 +28,7 @@ between minor versions).
 
 ### Changed
 
-- Push Catalog in Rust (not shipped yet) does all that the shipped one does. An install changes nothing until the new version is complete and checked: a cut download or a bad archive leaves the old version as it was. An archive can write only into the folder of its own hack. If the catalog address is `https://`, all downloads must be too.
+- Push Catalog in Rust (not shipped yet) does all that the shipped one does. An install changes nothing until the new version is complete and checked: a cut download or a bad archive leaves the old version as it was. An archive can write only into the folder of its own hack. An archive with a sparse file (a file with holes), or a `release.json` of more than 256 KiB, is refused. If the catalog address is `https://`, all downloads must be too.
 - The screen hook in Rust (not shipped yet) shows the **Plugins** category without a change of Ableton's code: it sets one value in the running Push app. See "The Plugins category" in `hacks/push-display/README.md`.
 - Push Manager no longer asks the original project for updates, and offers none that it found before. An update of the original could put its programs over ours. The System page and the System tab on the Push say "This build has no update address". To update, run `./scripts/install.sh`.
 - `install.sh` stops before it touches the Push if `brand.env` has no catalog address.

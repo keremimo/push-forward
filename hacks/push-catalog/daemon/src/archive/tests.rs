@@ -1,5 +1,5 @@
 use super::*;
-use crate::lock::tests::{Folder, pipe};
+use crate::lock::tests::{Folder, pipe, soon};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use std::io::Write;
@@ -20,7 +20,7 @@ fn link(name: &str, to: &str) -> Entry {
     Entry(name.into(), b'2', to.into(), 0o777)
 }
 
-fn hard(name: &str, to: &str) -> Entry {
+pub fn hard(name: &str, to: &str) -> Entry {
     Entry(name.into(), b'1', to.into(), 0o644)
 }
 
@@ -149,7 +149,7 @@ fn a_good_one() {
         file("a/two words\n\"'", "x"),
         file(&format!("a/{}", "n".repeat(200)), "long"),
     ]));
-    assert_eq!(done, Ok(Unpacked { skipped: 0 }));
+    assert_eq!(done.unwrap().skipped, 0);
     let a = t.0.join("into/a");
     assert_eq!(fs::read(a.join("bin/deep/up")).unwrap(), b"x");
     assert_eq!(fs::read(a.join("bin/up")).unwrap(), b"run");
@@ -188,7 +188,7 @@ fn modes_times_and_names() {
         file("a/now", "a file"),
         dir("a/now"),
     ]);
-    assert_eq!(done, Ok(Unpacked { skipped: 0 }));
+    assert_eq!(done.unwrap().skipped, 0);
     let a = t.0.join("into/a");
     let meta = |name: &str| fs::symlink_metadata(a.join(name)).unwrap();
     for (name, mode) in [
@@ -224,7 +224,7 @@ fn what_is_beside_the_hack_is_left_out() {
         other("pax_global_header", b'g', b"19 comment=whatever\n"),
         file("a/last", "x"),
     ]));
-    assert_eq!(done, Ok(Unpacked { skipped: 5 }));
+    assert_eq!(done.unwrap().skipped, 5);
     assert_eq!(
         all(&t.0.join("into")),
         ["a", "a/hack.json", "a/last", "a/run"]
@@ -364,32 +364,76 @@ fn limits() {
     drop(into);
 }
 
-/// A file with holes: 512 bytes in the archive, more on the disk.
-#[test]
-fn a_file_with_holes() {
-    for (size, fits) in [(LIMITS.bytes, true), (LIMITS.bytes + 1, false)] {
-        let mut header = tar::Header::new_gnu();
-        header.set_path("a/holes").unwrap();
+/// 512 bytes in the archive, `size` when it is read. pax: the newer kinds, a header before a file.
+fn holes(name: &str, size: u64, pax: bool) -> Vec<u8> {
+    let mut header = tar::Header::new_gnu();
+    header.set_path(name).unwrap();
+    header.set_size(512);
+    header.set_mode(0o644);
+    let mut out = Vec::new();
+    if pax {
+        let line = " GNU.sparse.realsize=512\n";
+        let line = format!("{}{line}", line.len() + 2);
+        out.extend(block(b"pax", b'x', line.len(), b"", 0o644));
+        out.extend(line.as_bytes());
+        out.resize(1024, 0);
+    } else {
         header.set_entry_type(EntryType::GNUSparse);
-        header.set_size(512);
-        header.set_mode(0o644);
         let gnu = header.as_gnu_mut().unwrap();
         gnu.set_real_size(size);
         gnu.sparse[0].set_offset(0);
         gnu.sparse[0].set_length(512);
         gnu.sparse[1].set_offset(size);
         gnu.sparse[1].set_length(0);
-        header.set_cksum();
-        let data = [&header.as_bytes()[..], &[b'x'; 512], &[0; 1024]].concat();
-        let t = Folder::new();
-        let done = unpack(&gzip(&data, 6)[..], "a", &t.0, LIMITS);
-        if fits {
-            assert_eq!(done, Ok(Unpacked { skipped: 0 }));
-            assert_eq!(fs::metadata(t.0.join("a/holes")).unwrap().len(), size);
-        } else {
-            assert_eq!(done.unwrap_err(), "a/holes: it unpacks to too much");
+    }
+    header.set_cksum();
+    out.extend(header.as_bytes());
+    out.extend([b'x'; 512]);
+    out
+}
+
+// W3
+#[test]
+fn a_file_with_holes_is_refused() {
+    for name in ["a/holes", "b/holes"] {
+        for (size, pax) in [(4096, false), (1 << 62, false), (0, true)] {
+            let data = [tar(&good()), holes(name, size, pax), vec![0; 1024]];
+            let mut data = data.concat();
+            let end = tar(&good()).len() - 1024; // the end comes later
+            data.drain(end..end + 1024);
+            let data = gzip(&data, 6);
+            let done = soon(move || unpack(&data[..], "a", &Folder::new().0, LIMITS));
+            let why = format!("{name}: a file with holes");
+            assert_eq!(done, Err(why), "{size} {pax}");
         }
     }
+}
+
+#[test]
+fn a_big_file_is_no_big_header() {
+    let data = archive(&[file("a/x", &"\0".repeat(3 * HEADERS as usize))]);
+    let big = Limits {
+        bytes: 1 << 24,
+        entries: 9,
+    };
+    let done = unpack(&data[..], "a", &Folder::new().0, big).unwrap();
+    assert_eq!(done.bytes, 3 * HEADERS);
+}
+
+#[test]
+fn a_folder_that_comes_twice() {
+    let t = Folder::new();
+    let all = and(vec![
+        dir("a/d").mode(0o700),
+        dir("a/d/sub").mode(0o711),
+        file("a/d/sub/x", "x"),
+        dir("a/d").mode(0),
+    ]);
+    unpack(&archive(&all)[..], "a", &t.0, LIMITS).unwrap();
+    let d = t.0.join("a/d");
+    assert_eq!(fs::metadata(&d).unwrap().mode() & 0o777, 0);
+    fs::set_permissions(&d, Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(fs::metadata(d.join("sub")).unwrap().mode() & 0o777, 0o711);
 }
 
 // swapped after we looked

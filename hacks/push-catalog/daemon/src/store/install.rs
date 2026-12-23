@@ -1,9 +1,9 @@
 //! Install. All that can go wrong comes before the old version is touched.
 
 use super::*;
-use crate::archive::{self, Limits};
+use crate::archive::{self, Limits, Unpacked};
 use crate::catalog::{self, Release};
-use crate::fetch::{Body, Client};
+use crate::fetch::{Body, Client, one_line};
 use serde_json::json;
 use std::fs::{DirBuilder, File};
 use std::io::{self, Read};
@@ -25,6 +25,7 @@ pub struct Shared {
     pub registry: String, // address of the catalog
     done: AtomicU64,      // bytes of the archive
     total: AtomicU64,     // 0: not known
+    pub limits: Limits,   // of an archive
     /// Held while new files go over old ones. TERM waits for it.
     pub placing: Mutex<()>,
 }
@@ -33,6 +34,7 @@ impl Shared {
     pub fn new(registry: String) -> Shared {
         Shared {
             registry,
+            limits: LIMITS,
             ..Shared::default()
         }
     }
@@ -50,6 +52,8 @@ impl Shared {
 }
 
 pub fn install(p: &Places, shared: &Shared, id: &str, say: Say) -> Done {
+    // versions, names and reasons come from anybody
+    let say: Say = &mut |line| say(&one_line(line));
     check(id, say)?;
     if is_core(id) {
         let why =
@@ -135,8 +139,8 @@ impl Install<'_> {
         say(&format!(">> fetching {id} v{}", release.version));
         let work = Work::new(p).map_err(|e| format!("{}: {e}", work_folder(p).display()));
         let work = or_say(work, say)?;
-        let new = self.unpack(id, &release, &work, say)?;
-        let (hack, payload) = or_say(self.ready(id, &new, &work, say), say)?;
+        let (new, bytes) = self.unpack(id, &release, &work, say)?;
+        let (hack, payload) = or_say(self.ready(id, &new, bytes, &work, say), say)?;
         self.place(id, &new, &work, say)?;
 
         if let Binary::Is(binary) = hack.binary() {
@@ -175,8 +179,14 @@ impl Install<'_> {
         Ok(())
     }
 
-    /// Download and unpack in one go. Gives the folder of the hack.
-    fn unpack(&self, id: &str, release: &Release, work: &Work, say: Say) -> Result<PathBuf, ()> {
+    /// Download and unpack in one go. Gives the folder of the hack, and the bytes in it.
+    fn unpack(
+        &self,
+        id: &str,
+        release: &Release,
+        work: &Work,
+        say: Say,
+    ) -> Result<(PathBuf, u64), ()> {
         let (length, body) = or_say(self.client.open(&release.archive), say)?;
         self.shared.starts(length.unwrap_or(0));
         let mut body = Download {
@@ -186,17 +196,17 @@ impl Install<'_> {
         };
         let into = work.path().join("new");
         let made = fs::create_dir(&into).map_err(|e| e.to_string());
-        let done = made.and_then(|()| archive::unpack(&mut body, id, &into, LIMITS));
-        let done = done.map_err(|why| {
-            let archive = || format!("the archive of {id} cannot be unpacked: {why}");
-            let download = body.failed.take().or(body.from.cut.take());
-            download.unwrap_or_else(archive)
-        });
-        let skipped = or_say(done, say)?.skipped;
+        let done = made.and_then(|()| archive::unpack(&mut body, id, &into, self.shared.limits));
+        // also when it could be unpacked: the first part of a gzip file can look like all of it
+        let done = match body.failed.take().or(body.from.cut.take()) {
+            Some(why) => Err(why),
+            None => done.map_err(|why| format!("the archive of {id} cannot be unpacked: {why}")),
+        };
+        let Unpacked { skipped, bytes } = or_say(done, say)?;
         if skipped > 0 {
             say(&format!(">> skipped {skipped} entries outside {id}/"));
         }
-        Ok(into.join(id))
+        Ok((into.join(id), bytes))
     }
 
     /// Looks at the new version and makes it complete. Gives the name of its Remote Script too.
@@ -204,6 +214,7 @@ impl Install<'_> {
         &self,
         id: &str,
         new: &Path,
+        bytes: u64, // in it
         work: &Work,
         say: Say,
     ) -> Result<(HackJson, Option<String>), String> {
@@ -233,7 +244,9 @@ impl Install<'_> {
                     "hack '{id}' declares install_path but has no remote-script/ payload"
                 ));
             }
-            copy(&from, &to).map_err(io)?;
+            // a file with many names is there once, its copy many times
+            let mut left = self.shared.limits.bytes - bytes;
+            copy(&from, &to, &mut left).map_err(io)?;
             archive::give(&to, owner.uid(), owner.gid()).map_err(io)?;
             payload = Some(name.into());
         }
@@ -370,19 +383,21 @@ impl Drop for Work<'_> {
     }
 }
 
-/// Folder with all in it. Links stay links.
-fn copy(from: &Path, to: &Path) -> io::Result<()> {
+/// Folder with all in it. Links stay links. left: bytes that it may still have.
+fn copy(from: &Path, to: &Path, left: &mut u64) -> io::Result<()> {
     let is = fs::symlink_metadata(from)?;
     if is.is_symlink() {
         return symlink(fs::read_link(from)?, to);
     }
     if is.is_file() {
+        let less = left.checked_sub(is.len());
+        *left = less.ok_or_else(|| io::Error::other("its remote-script/ is too big"))?;
         return fs::copy(from, to).map(|_| ());
     }
     fs::create_dir(to)?;
     for entry in fs::read_dir(from)? {
         let name = entry?.file_name();
-        copy(&from.join(&name), &to.join(&name))?;
+        copy(&from.join(&name), &to.join(&name), left)?;
     }
     fs::set_permissions(to, is.permissions())
 }

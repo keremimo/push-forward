@@ -85,7 +85,8 @@ impl Plan {
         }
         for folder in &self.folders {
             if fs::remove_dir(folder).is_ok() {
-                say(&format!(">> removed browser entries {}", folder.display()));
+                let line = format!(">> removed browser entries {}", folder.display());
+                say(&crate::fetch::one_line(&line)); // named in hack.json
             }
         }
         let all = [&self.files, &self.infos, &self.folders];

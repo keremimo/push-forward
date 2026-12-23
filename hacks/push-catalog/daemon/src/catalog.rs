@@ -14,6 +14,9 @@ use std::time::Duration;
 const WAIT: Duration = Duration::from_secs(60);
 /// For each release.json when the page wants all: Push Manager gives up after 5 s.
 const EACH: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+/// Size of the catalog, and of each release.json: many of them are in memory at the same time.
+const CATALOG: u64 = 4 << 20;
+const RELEASE: u64 = 256 << 10;
 /// Asked at the same time.
 const TOGETHER: usize = 8;
 
@@ -27,7 +30,7 @@ pub fn load(client: &Client, registry: &str) -> Result<Vec<Value>, String> {
     if registry.is_empty() {
         return Err("no registry configured — set settings.registry in hack.json (or export PUSH_CATALOG_REGISTRY)".into());
     }
-    let mut all = client.json(registry, WAIT)?.unwrap_or_default();
+    let mut all = client.json(registry, WAIT, CATALOG)?.unwrap_or_default();
     if ![json!(2), json!("2")].contains(&all["catalog_version"]) {
         return Err("unsupported catalog_version".into());
     }
@@ -47,7 +50,7 @@ pub struct Release {
 }
 
 pub fn release(client: &Client, url: &str) -> Result<Release, String> {
-    let all = client.json(url, WAIT)?.unwrap_or_default();
+    let all = client.json(url, WAIT, RELEASE)?.unwrap_or_default();
     let text = |key| match &all[key] {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
@@ -89,8 +92,9 @@ pub fn show(p: &Places, registry: &str) -> Result<Value, String> {
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(hack) = hacks.get(i) else { return };
-            let release = address(hack).and_then(|url| client.whole_json(&url, EACH).ok()?);
-            let _ = releases[i].set(release.unwrap_or_default());
+            let release = address(hack);
+            let release = release.and_then(|url| client.whole_json(&url, EACH, RELEASE).ok()?);
+            let _ = releases[i].set(shown(release.unwrap_or_default()));
         }
     };
     std::thread::scope(|s| {
@@ -101,11 +105,21 @@ pub fn show(p: &Places, registry: &str) -> Result<Value, String> {
         ask();
     });
     let all = hacks.iter().zip(releases);
-    let all = all.map(|(hack, release)| row(p, hack, &release.into_inner().unwrap_or_default()));
+    let all = all.map(|(hack, release)| row(p, hack, release.into_inner().unwrap_or_default()));
     Ok(all.collect())
 }
 
-fn row(p: &Places, hack: &Value, release: &Value) -> Value {
+/// Of a release.json for the page: version, released_at. A list or an object is neither.
+fn shown(mut release: Value) -> [Value; 2] {
+    ["version", "released_at"].map(|key| {
+        let value = release.get_mut(key).map(Value::take).unwrap_or_default();
+        Some(value)
+            .filter(|v| !v.is_array() && !v.is_object())
+            .unwrap_or_default()
+    })
+}
+
+fn row(p: &Places, hack: &Value, [version, released_at]: [Value; 2]) -> Value {
     let mut row = json!({});
     for key in [
         "id",
@@ -118,9 +132,6 @@ fn row(p: &Places, hack: &Value, release: &Value) -> Value {
     ] {
         row[key] = hack[key].clone();
     }
-    for key in ["version", "released_at"] {
-        row[key] = release[key].clone();
-    }
     let id = hack["id"].as_str().filter(|id| valid_id(id));
     let here = id.and_then(|id| HackJson::load(&p.hack(id)));
     let here = |key| {
@@ -129,8 +140,11 @@ fn row(p: &Places, hack: &Value, release: &Value) -> Value {
             .cloned()
             .unwrap_or_default()
     };
-    let (old, new) = (here("version"), &release["version"]);
-    row["update_available"] = (truthy(Some(&old)) && truthy(Some(new)) && old != *new).into();
+    let old = here("version");
+    let new = truthy(Some(&old)) && truthy(Some(&version)) && old != version;
+    row["update_available"] = new.into();
+    row["version"] = version;
+    row["released_at"] = released_at;
     row["installed_version"] = old;
     row["port"] = here("port");
     row["web_ui"] = here("web_ui");
@@ -349,6 +363,50 @@ mod tests {
         );
         let why = show(&p, &site.url("/none")).unwrap_err();
         assert!(why.starts_with("error: download failed: "), "{why}");
+    }
+
+    #[test]
+    fn a_slow_one_does_not_hold_up_the_page() {
+        let (t, site) = (Folder::new(), Site::new());
+        site.slow("/r");
+        let registry = serve(&site, json!([{"id": "a", "release_url": site.url("/r")}]));
+        let start = Instant::now();
+        assert_eq!(
+            show(&below(&t.0), &registry).unwrap()[0]["version"],
+            Value::Null
+        );
+        assert!(start.elapsed() < EACH * 5, "{:?}", start.elapsed());
+    }
+
+    // W7
+    #[test]
+    fn a_release_that_is_too_big() {
+        let (t, site) = (Folder::new(), Site::new());
+        let (c, url) = (client(&site.url("/")), site.url("/r"));
+        let registry = serve(&site, json!([{"id": "a", "release_url": url}]));
+        let page = || show(&below(&t.0), &registry).unwrap()[0]["version"].clone();
+        let mut text = br#"{"version":"1","download_url":"x"}"#.to_vec();
+        text.resize(RELEASE as usize, b' ');
+        site.put("/r", &text);
+        assert_eq!(release(&c, &url).unwrap().version, "1");
+        assert_eq!(page(), "1");
+        text.push(b' ');
+        site.put("/r", &text);
+        let why = release(&c, &url).err().unwrap();
+        assert_eq!(why, format!("download failed: {url} (more than 256 KiB)"));
+        assert_eq!(page(), Value::Null);
+    }
+
+    /// Of each release.json only what the page shows stays in memory.
+    #[test]
+    fn what_stays_of_a_release() {
+        let all = json!({"version": "1", "released_at": 5, "more": [0, 0], "download_url": "x"});
+        assert_eq!(shown(all), [json!("1"), json!(5)]);
+        assert_eq!(
+            shown(json!({"version": [0, 0]})),
+            [Value::Null, Value::Null]
+        );
+        assert_eq!(shown(json!([])), [Value::Null, Value::Null]);
     }
 
     // W14

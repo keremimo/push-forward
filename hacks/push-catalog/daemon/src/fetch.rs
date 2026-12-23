@@ -10,7 +10,6 @@ use std::time::Duration;
 use ureq::Agent;
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
 
-const JSON: u64 = 4 << 20;
 const ARCHIVE: u64 = 1 << 30;
 /// For a whole archive. Push Manager waits as long.
 const ALL: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 30 * 60 });
@@ -25,16 +24,19 @@ pub struct Client {
     agent: Agent,
     https_only: bool,
     open_file: OpenFile,
+    no_roots: Option<String>, // why there are no CA files
 }
 
 impl Client {
     /// registry: address of the catalog. If it is https://, all that follows must be too.
     /// name: User-Agent.
     pub fn new(registry: &str, name: &str, open_file: OpenFile) -> Client {
-        // CA files of the system, or SSL_CERT_FILE. None: each https:// fails and says so
-        let roots = rustls_native_certs::load_native_certs().certs;
-        let roots = roots.iter().map(|c| Certificate::from_der(c).to_owned());
-        Client::with(registry, name, open_file, roots.collect())
+        // CA files of the system, or SSL_CERT_FILE. None: each https:// fails and says why
+        let (roots, no_roots) = usable(rustls_native_certs::load_native_certs());
+        Client {
+            no_roots,
+            ..Client::with(registry, name, open_file, roots)
+        }
     }
 
     fn with(
@@ -58,20 +60,26 @@ impl Client {
             agent: config.build().new_agent(),
             https_only,
             open_file,
+            no_roots: None,
         }
     }
 
-    /// limit: for all of it. None: it came, but it is no JSON.
-    pub fn json(&self, url: &str, limit: Duration) -> Result<Option<Value>, String> {
-        match self.json_or_cut(url, limit)? {
+    /// limit: for all of it. most: bytes. None: it came, but it is no JSON.
+    pub fn json(&self, url: &str, limit: Duration, most: u64) -> Result<Option<Value>, String> {
+        match self.json_or_cut(url, limit, most)? {
             (None, Some(why)) => Err(why),
             (json, _) => Ok(json),
         }
     }
 
     /// The same, but it must be as long as the server has promised.
-    pub fn whole_json(&self, url: &str, limit: Duration) -> Result<Option<Value>, String> {
-        let (json, cut) = self.json_or_cut(url, limit)?;
+    pub fn whole_json(
+        &self,
+        url: &str,
+        limit: Duration,
+        most: u64,
+    ) -> Result<Option<Value>, String> {
+        let (json, cut) = self.json_or_cut(url, limit, most)?;
         cut.map_or(Ok(json), Err)
     }
 
@@ -79,8 +87,9 @@ impl Client {
         &self,
         url: &str,
         limit: Duration,
+        most: u64,
     ) -> Result<(Option<Value>, Option<String>), String> {
-        let (_, mut body) = self.start(url, limit, JSON)?;
+        let (_, mut body) = self.start(url, limit, most)?;
         let mut text = Vec::new();
         body.read_to_end(&mut text).map_err(|e| e.to_string())?;
         Ok((serde_json::from_slice(&text).ok(), body.cut))
@@ -95,9 +104,9 @@ impl Client {
     fn start(&self, url: &str, time: Duration, most: u64) -> Result<(Option<u64>, Body), String> {
         let failed = |why: &str| failed(url, why);
         let (length, from): (_, Box<dyn Read>) = match scheme(url).as_str() {
-            "https" => self.ask(url, time).map_err(|e| failed(&reason(&e)))?,
+            "https" => self.ask(url, time).map_err(|e| failed(&self.reason(&e)))?,
             _ if self.https_only => return Err(failed("only https:// is allowed here")),
-            "http" => self.ask(url, time).map_err(|e| failed(&reason(&e)))?,
+            "http" => self.ask(url, time).map_err(|e| failed(&self.reason(&e)))?,
             "file" => {
                 let path = local(url).ok_or_else(|| failed("not an address of a file"))?;
                 let file = (self.open_file)(&path).map_err(|e| failed(&e.to_string()))?;
@@ -123,6 +132,19 @@ impl Client {
         let request = self.agent.get(url).config().timeout_global(Some(time));
         let body = request.build().call()?.into_body();
         Ok((body.content_length(), Box::new(body.into_reader())))
+    }
+
+    fn reason(&self, e: &ureq::Error) -> String {
+        match (e, &self.no_roots) {
+            (ureq::Error::RequireHttpsOnly(to), _) => {
+                format!("it leads to {to}, only https:// is allowed")
+            }
+            // the words for it differ, so also with an error that has another reason
+            (ureq::Error::Tls(_) | ureq::Error::Rustls(_) | ureq::Error::Io(_), Some(why)) => {
+                format!("{e}, no CA files: {why}")
+            }
+            _ => e.to_string(),
+        }
     }
 }
 
@@ -157,19 +179,33 @@ impl Read for Body {
 }
 
 fn too_big(most: u64) -> String {
-    format!("more than {} MiB", most >> 20)
+    match most >> 20 {
+        0 => format!("more than {} KiB", most >> 10),
+        mib => format!("more than {mib} MiB"),
+    }
 }
 
 fn failed(url: &str, why: &str) -> String {
-    let line = |text: &str| text.replace(|c: char| c.is_control(), " ");
-    format!("download failed: {} ({})", line(url), line(why))
+    one_line(&format!("download failed: {url} ({why})"))
 }
 
-fn reason(e: &ureq::Error) -> String {
-    match e {
-        ureq::Error::RequireHttpsOnly(to) => format!("it leads to {to}, only https:// is allowed"),
-        e => e.to_string(),
-    }
+/// A text from outside must not make lines of its own.
+pub fn one_line(text: &str) -> String {
+    text.replace(|c: char| c.is_control(), " ")
+}
+
+/// The CA files, or why there is none.
+fn usable(
+    found: rustls_native_certs::CertificateResult,
+) -> (Vec<Certificate<'static>>, Option<String>) {
+    let roots = found.certs.iter();
+    let roots: Vec<_> = roots.map(|c| Certificate::from_der(c).to_owned()).collect();
+    let why = || match found.errors.first() {
+        Some(e) => e.to_string(),
+        None => "none found".into(),
+    };
+    let why = roots.is_empty().then(why);
+    (roots, why)
 }
 
 fn scheme(url: &str) -> String {

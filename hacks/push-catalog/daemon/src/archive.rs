@@ -5,6 +5,7 @@ use flate2::read::MultiGzDecoder;
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, FileTimes, OpenOptions, Permissions};
 use std::io::{self, Read};
@@ -16,6 +17,7 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tar::EntryType;
 
+#[derive(Clone, Copy, Default)]
 pub struct Limits {
     pub bytes: u64, // unpacked
     pub entries: usize,
@@ -24,6 +26,7 @@ pub struct Limits {
 #[derive(Debug, PartialEq)]
 pub struct Unpacked {
     pub skipped: usize, // entries beside the folder of the hack
+    pub bytes: u64,     // in its files
 }
 
 /// Between two entries: headers and long names. The tar crate keeps names in memory.
@@ -67,8 +70,9 @@ pub fn unpack(body: impl Read, top: &str, into: &Path, limits: Limits) -> Result
     let mut to = Target {
         top,
         into,
-        folders: Vec::new(),
-        left: limits.bytes,
+        folders: BTreeMap::new(),
+        bytes: 0,
+        most: limits.bytes,
     };
     let broken = |e: io::Error| format!("it is broken ({e})");
     let (mut skipped, mut count) = (0, 0);
@@ -89,30 +93,48 @@ pub fn unpack(body: impl Read, top: &str, into: &Path, limits: Limits) -> Result
             let taken = to.take(&name, &mut entry);
             skipped += usize::from(!taken.map_err(|why| format!("{}: {why}", shown()))?);
         }
-        io::copy(&mut entry, &mut io::sink()).map_err(broken)?;
+        // more than came out of the gzip file? Files with holes are refused, this is a second guard
+        to.bytes(&mut entry, &mut io::sink())
+            .map_err(|why| format!("it is broken ({why})"))?;
     }
     // to the end of the file: its check runs, and a cut download is seen
     headers.set(u64::MAX);
     io::copy(&mut archive.into_inner(), &mut io::sink()).map_err(broken)?;
     to.finish().map_err(|e| e.to_string())?;
-    Ok(Unpacked { skipped })
+    let bytes = to.bytes;
+    Ok(Unpacked { skipped, bytes })
 }
 
 struct Target<'a> {
     top: &'a str,
     into: &'a Path,
-    folders: Vec<(PathBuf, u32, SystemTime)>, // mode and time go on last
-    left: u64,
+    folders: BTreeMap<PathBuf, (u32, SystemTime)>, // mode and time go on last
+    bytes: u64,                                    // read from all entries
+    most: u64,
 }
 
 impl Target<'_> {
+    fn bytes(&mut self, from: impl Read, to: &mut impl io::Write) -> Result<(), String> {
+        let left = self.most - self.bytes;
+        let n = io::copy(&mut from.take(left.saturating_add(1)), to);
+        self.bytes += n.map_err(|e| e.to_string())?;
+        if self.bytes > self.most {
+            return Err("it unpacks to too much".into());
+        }
+        Ok(())
+    }
+
     /// Ok(false): beside the folder of the hack, left out.
     fn take(&mut self, name: &[u8], entry: &mut tar::Entry<impl Read>) -> Result<bool, String> {
         let parts = parts(name)?;
         let kind = entry.header().entry_type();
         // old archives: a folder is a file with / at the end
         let folder = kind.is_dir() || kind.is_file() && name.ends_with(b"/");
-        let file = kind.is_file() || kind.is_contiguous() || kind.is_gnu_sparse();
+        let file = kind.is_file() || kind.is_contiguous();
+        // few bytes can be a file without end
+        if kind.is_gnu_sparse() || pax_sparse(entry) {
+            return Err("a file with holes".into());
+        }
         if !(folder || file || kind.is_symlink() || kind.is_hard_link()) {
             return Err("not a file, folder or link".into());
         }
@@ -134,7 +156,7 @@ impl Target<'_> {
                 clear(&at)?;
                 new_folder(&at).map_err(io)?;
             }
-            self.folders.push((at, mode, time));
+            self.folders.insert(at, (mode, time));
         } else if kind.is_symlink() {
             stays_inside(&target, parts.len() - 1)?;
             clear(&at)?;
@@ -163,11 +185,7 @@ impl Target<'_> {
             let mut open = OpenOptions::new();
             let file = open.write(true).create_new(true).mode(0o600).open(&at);
             let mut file = file.map_err(io)?;
-            // a sparse file has more bytes than came out of the gzip file
-            let n =
-                io::copy(&mut entry.take(self.left.saturating_add(1)), &mut file).map_err(io)?;
-            let left = self.left.checked_sub(n);
-            self.left = left.ok_or("it unpacks to too much")?;
+            self.bytes(entry, &mut file)?;
             file.set_permissions(Permissions::from_mode(mode))
                 .map_err(io)?;
             let _ = file.set_modified(time); // a strange time is no reason to refuse
@@ -194,13 +212,20 @@ impl Target<'_> {
 
     fn finish(&self) -> io::Result<()> {
         // last first: a folder comes before what is in it
-        for (at, mode, time) in self.folders.iter().rev().filter(|f| real_folder(&f.0)) {
+        for (at, (mode, time)) in self.folders.iter().rev().filter(|f| real_folder(f.0)) {
             let folder = File::open(at)?;
             let _ = folder.set_times(FileTimes::new().set_modified(*time));
             folder.set_permissions(Permissions::from_mode(*mode))?;
         }
         Ok(())
     }
+}
+
+/// The newer kinds of a file with holes: a plain one, a header before it says so.
+fn pax_sparse(entry: &mut tar::Entry<impl Read>) -> bool {
+    let more = entry.pax_extensions().ok().flatten();
+    let mut more = more.into_iter().flatten().flatten();
+    more.any(|m| m.key_bytes().starts_with(b"GNU.sparse."))
 }
 
 /// a/b/c, without "." and empty ones.
