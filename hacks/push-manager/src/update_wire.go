@@ -77,12 +77,8 @@ func startUpdateChecker(configPath string, mux *http.ServeMux) {
 		prefixes = append(prefixes, u.Scheme+"://"+u.Host+"/") // bench setting: a local release list
 	}
 	updateApplier = update.NewApplier(update.ApplyConfig{
-		Dir: dir,
-		Targets: map[string]string{
-			"push-manager/push-manager": filepath.Join(hacks, "push-manager", "push-manager"),
-			"push-catalog/push-catalog": filepath.Join(hacks, "push-catalog", "push-catalog"),
-			"push-display/push_hook.so": filepath.Join(hacks, "push-display", "push_hook.so"),
-		},
+		Dir:             dir,
+		Targets:         update.Targets(hacks),
 		Dirs:            map[string]string{"remote-script/PushHack": filepath.Join(remoteScriptsRoot, "PushHack")},
 		ExecFiles:       map[string]bool{"push-manager/push-manager": true, "push-catalog/push-catalog": true},
 		AllowedPrefixes: prefixes,

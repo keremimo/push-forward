@@ -13,7 +13,7 @@ between minor versions).
 - **Prepare for update**, on Push Manager's System page and on the Push (System tab): turns the hacks off, and the screen off from the next start, before an AbletonOS update. Not yet seen with a real update.
 - `./scripts/install.sh --repair` brings Push Hack and the hacks that were on back after an AbletonOS update. It copies no programs and deletes nothing.
 - Push Catalog remembers which hacks are on. New commands: `push-catalog -repair`, `-suspend` and `-resume`.
-- Releases carry the start check (`start-guard`, `guard-watch`, `known-os`).
+- Releases carry the start check (`start-guard`, `guard-watch`, `known-os`), and the Push Hack update replaces it together with the other files. Both scripts are checked first.
 - Push Manager has a **Plugins** page. **Install** downloads a VST3 plugin from its maker's site, checks it, converts its presets and puts both on the Push. Press **Restart Live** once, and the plugin and its presets are in **Add Device > Plugins**. First plugins: Vital 1.5.5 and Surge XT 1.3.4. Live restarts only when you press the button. See `docs/vst3-on-push3.md`.
 - Plugins page: **Add...** (or drop files on the page) takes your own Linux plugins (`.vst3` folder, `.zip`, `.deb`, `.tar.gz`, `.tar.xz`) and presets for Vital (`.vital`, `.vitalbank`), Surge XT (`.fxp`), Diva (`.h2p`) and any installed plugin (`.vstpreset`). Presets need no restart. A preset you have already is not added twice. A Windows or Mac plugin is refused with a reason.
 - Plugins page: **Remove** takes a plugin away at the next **Restart Live**, with the presets that came with it. Files you changed and presets you added stay. **Manage** lets Push Manager take over a plugin you copied by hand; your copy goes to `/data/push-hack/plugins/replaced/`.
@@ -46,6 +46,7 @@ between minor versions).
 ### Fixed
 
 - `install.sh` could report a stopped service as active.
+- Push Hack update: a power cut in the middle of the file swap could leave new and old files mixed. The next start of Push Manager now puts all old files back.
 - Plugin racks: a newly scanned plugin gets its rack and encoders within seconds. Live writes a new scan to the `-wal` file of its plugin database, and Push Manager watched only the main file.
 - Plugin racks: a plugin whose class ID contains a zero byte (for example Vital) got a rack without parameters. The ID was cut at the zero byte.
 - The VST3 scan switch works with Live 12.4. Live 12.4 has 3 fields in its `Vst3Preferences` block, not 4, so Push Manager said "unexpected Preferences.cfg layout" and could not turn scanning on.

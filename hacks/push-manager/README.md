@@ -618,21 +618,27 @@ Push Manager can tell you that a newer Push Hack release exists, and can install
 Start the install with **Update now**, the bar's **Update**, or UPDATE then OK on the Push. Only the newest known release can be installed. A client cannot give an address.
 
 1. Push Manager downloads `manifest.json` and the tarball. It accepts only addresses that start with `https://github.com/federico-pepe/ableton-push-hack/releases/download/`.
-2. It compares the size and the SHA-256 of the tarball, and of each file in it, with the manifest. It refuses any file that the manifest does not list.
-3. It runs each new binary with `-version`. The binary must print the target version.
-4. It replaces the files that differ. It keeps each old file as `<file>.prev`, as a hard link, so a file never goes missing.
+2. It compares the size and the SHA-256 of the tarball, and of each file in it, with the manifest. It refuses any file that the manifest does not list, an empty file, and a manifest with a file that this version does not know.
+3. It runs each new binary with `-version`. The binary must print the target version. It checks the two scripts of the start check (`start-guard`, `guard-watch`) with `sh -n`. If one is broken, the update stops here and nothing is changed.
+4. It replaces the files that differ. It keeps each old file as `<file>.prev`, as a hard link, so a file never goes missing. It writes each step to `pending.json` before it does the step.
    It also replaces the whole folder `remote-script/PushHack` (the PushHack Remote Script) in Live's User Library, in one step, so a file that a release drops does not stay behind. The old folder goes to `/data/push-hack/update/remote-script.prev`, not into the User Library, because Live lists every folder in `Remote Scripts`. If the folder is already the same, or the User Library is not on the Push, the step does nothing.
 5. It starts a detached helper. The helper is the old push-manager (`push-manager.prev -finish-update`), in its own session.
 6. The helper restarts push-catalog and then push-manager. For each one it stops the service, waits until the process is gone, and starts it.
 7. The helper waits for the new push-manager to answer `/api/status` with the target `hack_version`. It must still answer 5 seconds later.
-8. If a service dies right after it starts, the update fails within 2 seconds. On any failure the helper puts the `.prev` files back, restarts the services, and records the failure. The log is `/data/push-hack/logs/update.log`.
+8. If a service dies right after it starts, the update fails within 2 seconds. On any failure the helper puts the `.prev` files back, removes the files that were not there before, restarts the services, and records the failure. The log is `/data/push-hack/logs/update.log`.
 
 **What the update changes**
 
-- Only `push-manager`, `push-catalog` and `push_hook.so`, under `/data/push-hack/hacks/`, and the one folder `Remote Scripts/PushHack` in Live's User Library.
+- Only these files under `/data/push-hack/hacks/`, and the one folder `Remote Scripts/PushHack` in Live's User Library:
+  - `push-manager/push-manager` and `push-catalog/push-catalog`
+  - `push-display/push_hook.so`
+  - the start check: `push-display/known-os` (mode 0644), `push-display/guard-watch` and `push-display/start-guard` (mode 0755). An older release without them still installs. A release with only some of them is refused. If the Push does not have them yet, the update makes them.
+- It never touches `push-display/guard/`, the state of the start check. See [Safe start](#safe-start).
+- The order is fixed: the PushHack folder, `push-catalog`, `push_hook.so`, `known-os`, `guard-watch`, `start-guard`, `push-manager`. The way back is the other way round. The Push app can start in the middle of an update, so each file goes in after the files that it reads: a new `start-guard` never runs an old `guard-watch`, and a new `known-os` never stands beside an old hook. An old `start-guard` can run a new `guard-watch`, so a new `guard-watch` must work with the `start-guard` of the release before.
+- A `guard-watch` that runs keeps its old file until it ends. The new start check works from the next start of the Push app.
 - Live reads a Remote Script only when it starts. After an update that changes `PushHack`, restart Live to load the new one. Push Manager never restarts Live.
 - It never changes `/etc`, `hack.json`, a hack from the catalog, or Push3. A hack that is not installed is skipped.
-- If `manifest.json` has `needs_reinstall: true`, the update refuses and asks for `install.sh`.
+- If `manifest.json` has `needs_reinstall: true`, the update refuses and asks for `install.sh`. It does this before it downloads the tarball. The current releases have it.
 - If the `shm_protocol` of the release differs from the hook that Push3 has loaded, the update refuses until Push restarts.
 - A new `push_hook.so` loads at the next restart of Push3. The updater never restarts Push3.
 
@@ -640,7 +646,7 @@ Start the install with **Update now**, the bar's **Update**, or UPDATE then OK o
 
 - The screen goes dark for a few seconds. Live and the audio keep running. Apps that hold the Push surface go back to Live.
 - The bar and the System card show how the update ended: "Push Hack updated to ..." or "failed and was rolled back: ...". The message stays on the web page until you press OK.
-- If the power fails during an update, the next start of push-manager settles it with `pending.json`. It records the result. It puts the `.prev` files back if the new version does not run.
+- If the power fails during an update, the next start of push-manager settles it with `pending.json`. `push-manager` is replaced last. So if the new version runs, all files are in place. If the old version runs, it puts all old files back and removes the files that were not there before. It records the result.
 
 **Files** in `/data/push-hack/update/`: `settings.json` (the switches), `state.json` (last check, ETag, known releases), `pending.json` (only while an update runs), `last_result.json` (until you press OK), and `staging/` (only while an update runs).
 

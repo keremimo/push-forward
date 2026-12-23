@@ -45,6 +45,8 @@ type rel struct {
 	run       func(string) (string, error)
 	app       *Applier
 	release   Release
+	tarGets   int          // downloads of the tarball
+	step      func(string) // see ApplyConfig.step
 }
 
 func newRel(t *testing.T) *rel {
@@ -98,6 +100,7 @@ func (r *rel) serve(version string) {
 		case strings.HasSuffix(q.URL.Path, "manifest.json"):
 			w.Write(mj)
 		case strings.HasSuffix(q.URL.Path, ".tar.gz"):
+			r.tarGets++
 			w.Write(r.tarGz)
 		default:
 			w.WriteHeader(404)
@@ -113,6 +116,7 @@ func (r *rel) serve(version string) {
 		ExecFiles:       map[string]bool{pMgr: true, pCat: true},
 		AllowedPrefixes: []string{r.srv.URL + "/"},
 		LoadedShm:       r.shm,
+		step:            r.step,
 		RunVersion: func(b string) (string, error) {
 			if r.run != nil {
 				return r.run(b)

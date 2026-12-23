@@ -142,9 +142,9 @@ Log: `/data/push-hack/logs/push-hook.log`.
 
 ## Update
 
-A Push Hack update from Push Manager replaces `push_hook.so` and the start check files (`start-guard`, `guard-watch`, `known-os`) on disk when the release has different files. A release with `needs_reinstall` is not installed this way, and the current releases have it.
+A Push Hack update from Push Manager replaces `push_hook.so` and the start check files (`start-guard`, `guard-watch`, `known-os`) on disk when the release has different files. A release with `needs_reinstall` is not installed this way, and the current releases have it. The scripts are checked with `sh -n` first, and the folder `guard/` is not touched. Order and way back: push-manager README, "Push Hack update".
 
-The update replaces `push_hook.so` on disk when the release has a different file. The running Push3 keeps the old hook until Push3 restarts. The updater never restarts Push3.
+A new `guard-watch` must work with the `start-guard` of the release before: the Push app can start in the middle of an update. The running Push3 keeps the old hook until Push3 restarts. The updater never restarts Push3.
 
 Each release lists the `SHM_VERSION` of its hook in `manifest.json` (`shm_protocol`). If that number differs from the hook that Push3 has loaded now, the update refuses. Restart Push first, then update. Change `SHM_VERSION` in `push_hook.c` when you change the shared-memory layout.
 

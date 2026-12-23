@@ -3,7 +3,8 @@ package update
 // apply.go -- download a release, check it, and put it in place.
 //
 // Steps: manifest, then tarball, then hash and extract, then a trial run of
-// each new binary, then an atomic swap that keeps the old file as <file>.prev.
+// each new binary and sh -n for the start check, then an atomic swap that
+// keeps the old file as <file>.prev.
 // Nothing here restarts anything: the swap ends by starting a detached helper
 // (finish.go) that restarts the services and rolls back if they do not come up.
 //
@@ -13,6 +14,7 @@ package update
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -63,6 +66,46 @@ type ManifestFile struct {
 	Size   int64  `json:"size"`
 }
 
+// swapOrder: all files an update can write, in the order they go in. The way
+// back is the other way round.
+//
+// Push app can start in the middle. start-guard reads known-os, runs
+// guard-watch, then hook gets loaded. So reader goes in after what it reads:
+//   - hook before known-os: new list never vouches for old hook.
+//   - guard-watch before start-guard: new guard never runs old watcher. Old
+//     guard with new watcher can happen, so a new guard-watch must work with
+//     the start-guard of the release before. If it does not: no healthy start,
+//     and the guard's own count leaves the hook out.
+//
+// push-manager last: it runs after a power cut = all others are in (Recover).
+var swapOrder = []string{
+	"push-catalog/push-catalog",
+	"push-display/push_hook.so",
+	"push-display/known-os",
+	"push-display/guard-watch",
+	"push-display/start-guard",
+	managerFile,
+}
+
+const managerFile = "push-manager/push-manager"
+
+// startCheck: files of the start check, with mode. Release has all or none
+// (releases before the start check).
+var startCheck = map[string]os.FileMode{
+	"push-display/known-os":    0o644,
+	"push-display/guard-watch": 0o755,
+	"push-display/start-guard": 0o755,
+}
+
+// Targets: where each file goes. hacks is /data/push-hack/hacks.
+func Targets(hacks string) map[string]string {
+	t := map[string]string{}
+	for _, p := range swapOrder {
+		t[p] = filepath.Join(hacks, filepath.FromSlash(p))
+	}
+	return t
+}
+
 // ApplyConfig sets up an Applier.
 type ApplyConfig struct {
 	Dir     string            // update dir, e.g. /data/push-hack/update
@@ -86,6 +129,7 @@ type ApplyConfig struct {
 	// channel gets the helper's exit if it ends while this process still runs.
 	StartHelper func(binary string) (<-chan error, error)
 	Logf        func(format string, args ...any)
+	step        func(what string) // tests: called at each point where the power can go
 }
 
 // ApplyState is what the screen and the page show.
@@ -241,16 +285,19 @@ func (a *Applier) Run(rel Release) error {
 			return fmt.Errorf("%s reports version %q, not %s", p, got, rel.Version)
 		}
 	}
+	for f := range startCheck {
+		if err := checkShell(filepath.Join(files, filepath.FromSlash(f)), f); err != nil {
+			return err
+		}
+	}
 
 	// 4. Swap in the files that differ.
 	a.set("installing", rel.Version, "")
-	p, err := a.install(m, files)
-	if err != nil {
+	p := Pending{Target: rel.Version, From: c.Installed, StartedAt: time.Now()}
+	if err := a.install(&p, m, files); err != nil {
+		a.rollback(p)
 		return err
 	}
-	p.Target, p.From, p.StartedAt = rel.Version, c.Installed, time.Now()
-	p.ManagerChanged = p.changed(c.Targets["push-manager/push-manager"])
-	p.ScriptChanged = len(p.Dirs) > 0
 	if len(p.Swapped) == 0 && len(p.Dirs) == 0 {
 		return fmt.Errorf("every file is already the one in %s: nothing to install", rel.Version)
 	}
@@ -259,23 +306,19 @@ func (a *Applier) Run(rel Release) error {
 	// they do not come up.
 	a.set("restarting", rel.Version, "")
 	if c.StartHelper == nil {
-		return errors.New("no helper to start")
-	}
-	if err := savePending(c.Dir, p); err != nil {
 		a.rollback(p)
-		return err
+		return errors.New("no helper to start")
 	}
 	// The helper is the OLD push-manager, kept as .prev: it is known to work,
 	// and it is the code that knows how to put the old files back. The new
 	// binary only passed "-version", which proves little.
-	helper := c.Targets["push-manager/push-manager"]
+	helper := c.Targets[managerFile]
 	if p.ManagerChanged {
 		helper += ".prev"
 	}
 	done, err := c.StartHelper(helper)
 	if err != nil {
 		a.rollback(p)
-		_ = os.Remove(filepath.Join(c.Dir, pendingFile))
 		return fmt.Errorf("helper: %v", err)
 	}
 	go a.watchHelper(done, p, rel.Version)
@@ -296,8 +339,7 @@ func (a *Applier) watchHelper(done <-chan error, p Pending, version string) {
 		return
 	}
 	if _, perr := LoadPending(a.cfg.Dir); perr == nil { // it died before cleaning up
-		restoreFiles(p, a.cfg.Logf)
-		_ = os.Remove(filepath.Join(a.cfg.Dir, pendingFile))
+		a.rollback(p)
 	}
 	msg := "the update helper stopped before it finished"
 	if err != nil {
@@ -307,13 +349,35 @@ func (a *Applier) watchHelper(done <-chan error, p Pending, version string) {
 	a.set("failed", version, msg+". The old version was put back.")
 }
 
-// checkManifestFiles: every file must map to an install path, and the three
-// we run must be listed. A file we do not know is a release we do not trust.
+// checkShell: does sh read this script? known-os is no script, and a release
+// can come without the start check.
+func checkShell(file, name string) error {
+	if startCheck[name]&0o111 == 0 {
+		return nil
+	}
+	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/bin/sh", "-n", file).CombinedOutput()
+	if err != nil {
+		msg, _, _ := strings.Cut(strings.TrimSpace(strings.ReplaceAll(string(out), file, name)), "\n")
+		return fmt.Errorf("%s is broken in this release, nothing was changed (sh -n: %v: %s)", name, err, msg)
+	}
+	return nil
+}
+
+// checkManifestFiles: every file must map to an install path, and the ones we
+// run must be listed. A file we do not know is a release we do not trust.
 func checkManifestFiles(m Manifest, targets, dirs map[string]string) error {
 	seen := map[string]bool{}
 	inDir := map[string]int{}
 	for _, f := range m.Files {
-		if len(f.SHA256) != 64 || f.Size <= 0 || seen[f.Path] {
+		if f.Size == 0 { // sh -n says yes to an empty script
+			return fmt.Errorf("%q is empty in this release", f.Path)
+		}
+		if len(f.SHA256) != 64 || f.Size < 0 || seen[f.Path] {
 			return fmt.Errorf("manifest entry for %q is bad", f.Path)
 		}
 		seen[f.Path] = true
@@ -325,7 +389,14 @@ func checkManifestFiles(m Manifest, targets, dirs map[string]string) error {
 			return fmt.Errorf("manifest lists %q, which this version does not know", f.Path)
 		}
 	}
+	guard := false
+	for p := range startCheck {
+		guard = guard || seen[p]
+	}
 	for p := range targets {
+		if _, ok := startCheck[p]; ok && !guard {
+			continue
+		}
 		if !seen[p] {
 			return fmt.Errorf("manifest has no entry for %q", p)
 		}
@@ -480,6 +551,9 @@ func extract(tarPath, dst string, m Manifest) error {
 		}
 		hh := sha256.New()
 		_, err = io.Copy(io.MultiWriter(of, hh), io.LimitReader(tr, mf.Size))
+		if serr := of.Sync(); err == nil { // power cut after the swap: no empty file
+			err = serr
+		}
 		if cerr := of.Close(); err == nil {
 			err = cerr
 		}
@@ -526,105 +600,120 @@ type DirSwap struct {
 	HadPrev bool   `json:"had_prev"`
 }
 
-func (p Pending) changed(dest string) bool {
-	for _, s := range p.Swapped {
-		if s.Dest == dest {
-			return true
-		}
-	}
-	return false
-}
-
-// install swaps each changed file in place. The new file is renamed to
-// <dest>.new first, the old one is hard-linked to <dest>.prev, and a rename
-// then puts the new one over <dest>. At no moment is <dest> missing.
-func (a *Applier) install(m Manifest, files string) (Pending, error) {
-	var p Pending
-	for _, mf := range m.Files {
-		if _, isDir := dirOf(mf.Path, a.cfg.Dirs); isDir {
-			continue // swapped as a whole, below
-		}
-		dest := a.cfg.Targets[mf.Path]
-		src := filepath.Join(files, filepath.FromSlash(mf.Path))
-		if _, err := os.Stat(filepath.Dir(dest)); err != nil {
-			continue // that hack is not installed here
-		}
-		if cur, err := fileSHA(dest); err == nil && cur == strings.ToLower(mf.SHA256) {
-			continue // already the same file
-		}
-		mode, uid, gid, hadOld := os.FileMode(0o755), -1, -1, false
-		if st, err := os.Stat(dest); err == nil {
-			hadOld = true
-			mode = st.Mode().Perm()
-			if sys, ok := st.Sys().(*syscall.Stat_t); ok {
-				uid, gid = int(sys.Uid), int(sys.Gid)
-			}
-		}
-		if a.cfg.ExecFiles[mf.Path] {
-			mode |= 0o111
-		}
-		tmp := dest + ".new"
-		_ = os.Remove(tmp)
-		if err := os.Rename(src, tmp); err != nil {
-			a.rollback(p)
-			return p, fmt.Errorf("move %s: %v (staging must be on the same disk as the install)", mf.Path, err)
-		}
-		if err := os.Chmod(tmp, mode); err != nil {
-			a.rollback(p)
-			return p, err
-		}
-		if uid >= 0 {
-			_ = os.Chown(tmp, uid, gid) // best effort: only root can
-		}
-		prev := dest + ".prev"
-		if hadOld {
-			_ = os.Remove(prev)
-			if err := os.Link(dest, prev); err != nil {
-				a.rollback(p)
-				return p, fmt.Errorf("keep old %s: %v", mf.Path, err)
-			}
-		}
-		if err := os.Rename(tmp, dest); err != nil {
-			a.rollback(p)
-			return p, fmt.Errorf("replace %s: %v", mf.Path, err)
-		}
-		p.Swapped = append(p.Swapped, Swapped{Dest: dest, HadPrev: hadOld})
-		switch mf.Path {
-		case "push-catalog/push-catalog":
-			p.CatalogChanged = true
-		case "push-display/push_hook.so":
-			p.HookChanged = true
-		}
-	}
+// install swaps what differs. Error or power cut in the middle: p, and
+// pending.json, name all that can be changed. Caller rolls back.
+func (a *Applier) install(p *Pending, m Manifest, files string) error {
 	for prefix, dest := range a.cfg.Dirs {
 		if !hasDirFiles(m, prefix) {
 			continue // this release does not carry it: leave the installed one alone
 		}
-		d, err := a.installDir(prefix, dest, files, m)
-		if err != nil {
-			a.rollback(p)
-			return p, err
-		}
-		if d != nil {
-			p.Dirs = append(p.Dirs, *d)
+		if err := a.installDir(p, prefix, dest, files, m); err != nil {
+			return err
 		}
 	}
-	return p, nil
+	entries := map[string]ManifestFile{}
+	for _, mf := range m.Files {
+		entries[mf.Path] = mf
+	}
+	for _, name := range swapOrder { // ours, not the manifest's
+		mf, ok := entries[name]
+		if !ok {
+			continue
+		}
+		if err := a.installFile(p, mf, files); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// record writes p before the step it tells about, so Recover knows of it.
+func (a *Applier) record(p *Pending) error { return savePending(a.cfg.Dir, *p) }
+
+func (a *Applier) at(what string) {
+	if a.cfg.step != nil {
+		a.cfg.step(what)
+	}
+}
+
+// installFile puts one file in place. The new file is renamed to <dest>.new
+// first, the old one is hard-linked to <dest>.prev, and a rename then puts the
+// new one over <dest>. At no moment is <dest> missing, and a running
+// guard-watch keeps its old file.
+func (a *Applier) installFile(p *Pending, mf ManifestFile, files string) error {
+	dest := a.cfg.Targets[mf.Path]
+	if _, err := os.Stat(filepath.Dir(dest)); err != nil {
+		return nil // that hack is not installed here
+	}
+	if cur, err := fileSHA(dest); err == nil && cur == strings.ToLower(mf.SHA256) {
+		return nil // already the same file
+	}
+	mode, uid, gid, hadOld := os.FileMode(0o755), -1, -1, false
+	if st, err := os.Stat(dest); err == nil {
+		hadOld = true
+		mode = st.Mode().Perm()
+		if sys, ok := st.Sys().(*syscall.Stat_t); ok {
+			uid, gid = int(sys.Uid), int(sys.Gid)
+		}
+	}
+	if a.cfg.ExecFiles[mf.Path] {
+		mode |= 0o111
+	}
+	if fixed, ok := startCheck[mf.Path]; ok {
+		mode = fixed
+	}
+	tmp, prev := dest+".new", dest+".prev"
+	_ = os.Remove(tmp)
+	defer os.Remove(tmp) // gone already if all went well
+	if err := os.Rename(filepath.Join(files, filepath.FromSlash(mf.Path)), tmp); err != nil {
+		return fmt.Errorf("move %s: %v (staging must be on the same disk as the install)", mf.Path, err)
+	}
+	if uid >= 0 {
+		_ = os.Chown(tmp, uid, gid) // best effort: only root can
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		return err
+	}
+	if hadOld {
+		_ = os.Remove(prev)
+		if err := os.Link(dest, prev); err != nil {
+			return fmt.Errorf("keep old %s: %v", mf.Path, err)
+		}
+	}
+	a.at("before the record of " + mf.Path)
+	p.Swapped = append(p.Swapped, Swapped{Dest: dest, HadPrev: hadOld})
+	switch mf.Path {
+	case managerFile:
+		p.ManagerChanged = true
+	case "push-catalog/push-catalog":
+		p.CatalogChanged = true
+	case "push-display/push_hook.so":
+		p.HookChanged = true
+	}
+	if err := a.record(p); err != nil {
+		return err
+	}
+	a.at("before the swap of " + mf.Path)
+	if err := os.Rename(tmp, dest); err != nil {
+		return fmt.Errorf("replace %s: %v", mf.Path, err)
+	}
+	a.at("after the swap of " + mf.Path)
+	return nil
 }
 
 // installDir puts the staged directory at dest. The old one goes to
 // Dir/remote-script.prev, not next to dest: Live lists every folder with an
 // __init__.py in Remote Scripts, so a backup there would show in its menu.
-// It returns nil when nothing needs doing: the User Library is not on this
-// Push, or the installed copy is already the same.
-func (a *Applier) installDir(prefix, dest, files string, m Manifest) (*DirSwap, error) {
+// It does nothing when the User Library is not on this Push, or the installed
+// copy is already the same.
+func (a *Applier) installDir(p *Pending, prefix, dest, files string, m Manifest) error {
 	parent := filepath.Dir(dest)
 	if _, err := os.Stat(parent); err != nil {
 		if _, err := os.Stat(filepath.Dir(parent)); err != nil {
-			return nil, nil // no User Library here: not ours to create
+			return nil // no User Library here: not ours to create
 		}
 		if err := os.MkdirAll(parent, 0o755); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	want := map[string]string{} // path relative to the directory -> sha256
@@ -634,7 +723,7 @@ func (a *Applier) installDir(prefix, dest, files string, m Manifest) (*DirSwap, 
 		}
 	}
 	if dirMatches(dest, want) {
-		return nil, nil
+		return nil
 	}
 	src := filepath.Join(files, filepath.FromSlash(prefix))
 	uid, gid := -1, -1
@@ -643,7 +732,7 @@ func (a *Applier) installDir(prefix, dest, files string, m Manifest) (*DirSwap, 
 			uid, gid = int(sys.Uid), int(sys.Gid)
 		}
 	}
-	err := filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
+	err := filepath.Walk(src, func(f string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -651,32 +740,42 @@ func (a *Applier) installDir(prefix, dest, files string, m Manifest) (*DirSwap, 
 		if info.IsDir() {
 			mode = 0o755
 		}
-		if err := os.Chmod(p, mode); err != nil {
+		if err := os.Chmod(f, mode); err != nil {
 			return err
 		}
 		if uid >= 0 {
-			_ = os.Chown(p, uid, gid) // best effort: only root can
+			_ = os.Chown(f, uid, gid) // best effort: only root can
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	d := &DirSwap{Dest: dest, Prev: filepath.Join(a.cfg.Dir, "remote-script.prev")}
+	d := DirSwap{Dest: dest, Prev: filepath.Join(a.cfg.Dir, "remote-script.prev")}
+	// Older copy goes before the record: a Prev that is there is from this swap.
+	if err := os.RemoveAll(d.Prev); err != nil {
+		return err
+	}
 	if _, err := os.Stat(dest); err == nil {
 		d.HadPrev = true
-		_ = os.RemoveAll(d.Prev)
+	}
+	p.Dirs = append(p.Dirs, d)
+	p.ScriptChanged = true
+	if err := a.record(p); err != nil {
+		return err
+	}
+	a.at("before the swap of " + prefix)
+	if d.HadPrev {
 		if err := os.Rename(dest, d.Prev); err != nil {
-			return nil, fmt.Errorf("keep old %s: %v (staging must be on the same disk as the install)", prefix, err)
+			return fmt.Errorf("keep old %s: %v (staging must be on the same disk as the install)", prefix, err)
 		}
+		a.at("in the swap of " + prefix)
 	}
 	if err := os.Rename(src, dest); err != nil {
-		if d.HadPrev {
-			_ = os.Rename(d.Prev, dest)
-		}
-		return nil, fmt.Errorf("replace %s: %v", prefix, err)
+		return fmt.Errorf("replace %s: %v", prefix, err)
 	}
-	return d, nil
+	a.at("after the swap of " + prefix)
+	return nil
 }
 
 func hasDirFiles(m Manifest, prefix string) bool {
@@ -714,12 +813,34 @@ func dirMatches(dir string, want map[string]string) bool {
 	return err == nil && ok && n == len(want)
 }
 
-// rollback puts the .prev files back. Best effort; used when a swap fails
-// before the helper starts. The helper has its own copy (finish.go).
-func (a *Applier) rollback(p Pending) { restoreFiles(p, a.cfg.Logf) }
+// rollback puts the old files back and ends the record. Best effort; used
+// before the helper starts, or when it died. The helper has its own copy
+// (finish.go).
+func (a *Applier) rollback(p Pending) {
+	restoreFiles(p, a.cfg.Logf)
+	_ = os.Remove(filepath.Join(a.cfg.Dir, pendingFile))
+}
 
+// restoreFiles: last file in is first out (see swapOrder). The record can name
+// a swap that did not happen, and a cut-off way back is done again: no .prev =
+// the old one is in place.
 func restoreFiles(p Pending, logf func(string, ...any)) {
+	for i := len(p.Swapped) - 1; i >= 0; i-- {
+		s := p.Swapped[i]
+		var err error
+		if s.HadPrev {
+			err = os.Rename(s.Dest+".prev", s.Dest)
+		} else {
+			err = os.Remove(s.Dest) // was not there before
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			logf("rollback %s: %v", s.Dest, err)
+		}
+	}
 	for _, d := range p.Dirs {
+		if _, err := os.Stat(d.Prev); d.HadPrev && err != nil {
+			continue
+		}
 		if err := os.RemoveAll(d.Dest); err != nil {
 			logf("rollback %s: %v", d.Dest, err)
 			continue
@@ -728,14 +849,6 @@ func restoreFiles(p Pending, logf func(string, ...any)) {
 			if err := os.Rename(d.Prev, d.Dest); err != nil {
 				logf("rollback %s: %v", d.Dest, err)
 			}
-		}
-	}
-	for _, s := range p.Swapped {
-		if !s.HadPrev {
-			continue
-		}
-		if err := os.Rename(s.Dest+".prev", s.Dest); err != nil {
-			logf("rollback %s: %v", s.Dest, err)
 		}
 	}
 }
@@ -761,7 +874,18 @@ func savePending(dir string, p Pending) error {
 		return err
 	}
 	tmp := filepath.Join(dir, pendingFile+".tmp")
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if serr := f.Sync(); err == nil { // on disk before the swap it tells about
+		err = serr
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return err
 	}
 	return os.Rename(tmp, filepath.Join(dir, pendingFile))
