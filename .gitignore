@@ -49,3 +49,6 @@ __pycache__/
 # livedevice plugin build: the VST3 SDK (fetched) and the CMake tree
 core/livedevice/vst3/.sdk/
 core/livedevice/vst3/.build/
+
+# Rust build output
+target/

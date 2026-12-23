@@ -1,0 +1,248 @@
+//! display frames: header, pieces, bar, takeover. pixels on wire = BGR565 XOR shape.
+#![forbid(unsafe_code)]
+
+use push_shm::{FRAME_BYTES, TOTAL_BYTES};
+
+// XOR shape, follows byte position in frame
+const XOR: [u8; 4] = [0xE7, 0xF3, 0xE7, 0xFF];
+// bar = rows 0..20. orange #FF5500 as BGR565 = 0x02BF
+const BAR_END: usize = 20 * 2048;
+const BAR: [u8; 2] = [0xBF, 0x02];
+
+/// 16 bytes FF CC AA 88 ... = new frame.
+pub fn is_header(data: &[u8]) -> bool {
+    data.len() == 16 && data.starts_with(&[0xFF, 0xCC, 0xAA, 0x88])
+}
+
+/// paint bar into piece that starts at `offset` of the frame.
+pub fn overlay_bar(buf: &mut [u8], offset: usize) {
+    let n = buf.len().min(BAR_END.saturating_sub(offset));
+    for (i, px) in buf[..n].chunks_exact_mut(2).enumerate() {
+        let at = offset + 2 * i; // < BAR_END
+        px[0] = BAR[0] ^ XOR[at & 3];
+        px[1] = BAR[1] ^ XOR[(at + 1) & 3];
+    }
+}
+
+/// copy `pixels` (whole framebuf) over piece at `offset`, XOR on. past end: untouched.
+pub fn takeover(buf: &mut [u8], pixels: &[u8], offset: usize) {
+    let end = pixels.len().min(TOTAL_BYTES);
+    let Some(src) = pixels[..end].get(offset..) else {
+        return;
+    };
+    for (i, (d, s)) in buf.iter_mut().zip(src).enumerate() {
+        *d = s ^ XOR[(offset + i) & 3]; // offset + i < end
+    }
+}
+
+/// what one piece sent to the screen is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chunk {
+    /// new frame. mirror: seq to odd.
+    Header,
+    /// pixels at `offset`. first `mirror` bytes go to mirror at `offset`. `done`: mirror whole, seq to even.
+    Pixels {
+        offset: usize,
+        mirror: usize,
+        done: bool,
+    },
+    /// not ours. frame over.
+    Other,
+}
+
+/// where we are in the frame.
+#[derive(Debug, Default)]
+pub struct Frame {
+    offset: usize,
+    open: bool,
+}
+
+impl Frame {
+    pub const fn new() -> Self {
+        Self {
+            offset: 0,
+            open: false,
+        }
+    }
+
+    /// bytes seen since last header (log line shows it).
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+
+    /// caller skips empty pieces, as C.
+    pub fn next(&mut self, data: &[u8]) -> Chunk {
+        if is_header(data) {
+            self.offset = 0;
+            self.open = true;
+            Chunk::Header
+        } else if self.open && data.len() > 16 {
+            let offset = self.offset;
+            let mirror = data.len().min(FRAME_BYTES.saturating_sub(offset));
+            let done = mirror > 0 && offset + mirror == FRAME_BYTES;
+            self.offset = offset.saturating_add(data.len());
+            Chunk::Pixels {
+                offset,
+                mirror,
+                done,
+            }
+        } else {
+            self.open = false;
+            Chunk::Other
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HDR: [u8; 16] = [0xFF, 0xCC, 0xAA, 0x88, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    #[test]
+    fn header() {
+        assert!(is_header(&HDR));
+        assert!(!is_header(&HDR[..15]));
+        assert!(!is_header(&[0xFF; 16]));
+        assert!(!is_header(&[
+            0xFF, 0xCC, 0xAA, 0x88, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        ]));
+        assert!(!is_header(&[]));
+    }
+
+    // what the caller does with a Chunk
+    fn feed(frame: &mut Frame, data: &[u8], pixels: &mut [u8], seq: &mut u32) {
+        match frame.next(data) {
+            Chunk::Header if *seq & 1 == 0 => *seq += 1,
+            Chunk::Pixels {
+                offset,
+                mirror,
+                done,
+            } => {
+                if mirror > 0 {
+                    pixels[offset..offset + mirror].copy_from_slice(&data[..mirror]);
+                }
+                *seq += u32::from(done);
+            }
+            _ => {}
+        }
+    }
+
+    // filter_test.c mirror_test: 2 frames in 4 pieces, mirror = first half, seq ends even
+    #[test]
+    fn mirror() {
+        let wire: Vec<u8> = (0..TOTAL_BYTES).map(|i| (i * 31 + 5) as u8).collect();
+        let mut pixels = vec![0u8; FRAME_BYTES];
+        let mut seq = 0;
+        let mut frame = Frame::new();
+        for f in 0..2 {
+            feed(&mut frame, &HDR, &mut pixels, &mut seq);
+            assert_eq!(seq & 1, 1, "seq not odd mid-frame");
+            for piece in wire.chunks(TOTAL_BYTES / 4) {
+                feed(&mut frame, piece, &mut pixels, &mut seq);
+            }
+            assert_eq!(seq, 2 * (f + 1), "seq after frame {f}");
+        }
+        assert!(pixels == wire[..FRAME_BYTES], "mirror pixels differ");
+    }
+
+    #[test]
+    fn pieces() {
+        let mut f = Frame::new();
+        // no header yet
+        assert_eq!(f.next(&[0; 17]), Chunk::Other);
+        assert_eq!(f.next(&HDR), Chunk::Header);
+        assert_eq!(
+            f.next(&[0; 17]),
+            Chunk::Pixels {
+                offset: 0,
+                mirror: 17,
+                done: false
+            }
+        );
+        let big = vec![0; FRAME_BYTES];
+        assert_eq!(
+            f.next(&big),
+            Chunk::Pixels {
+                offset: 17,
+                mirror: FRAME_BYTES - 17,
+                done: true
+            }
+        );
+        // past first half: nothing for mirror, never done again
+        assert_eq!(
+            f.next(&big),
+            Chunk::Pixels {
+                offset: FRAME_BYTES + 17,
+                mirror: 0,
+                done: false
+            }
+        );
+        // short piece ends the frame
+        assert_eq!(f.next(&[0; 16]), Chunk::Other);
+        assert_eq!(f.next(&[0; 17]), Chunk::Other);
+    }
+
+    #[test]
+    fn bar() {
+        let mut b = vec![0u8; 8];
+        overlay_bar(&mut b, 0);
+        assert_eq!(
+            b,
+            [
+                0xBF ^ 0xE7,
+                0x02 ^ 0xF3,
+                0xBF ^ 0xE7,
+                0x02 ^ 0xFF,
+                0xBF ^ 0xE7,
+                0x02 ^ 0xF3,
+                0xBF ^ 0xE7,
+                0x02 ^ 0xFF
+            ]
+        );
+        // ends at row 20; odd tail stays
+        let mut b = vec![0u8; 8];
+        overlay_bar(&mut b, 40960 - 5);
+        assert!(b[..4].iter().all(|&x| x != 0));
+        assert_eq!(b[4..], [0; 4]);
+        // odd offset: pairs start at offset, XOR follows position, as C
+        let mut b = vec![0u8; 3];
+        overlay_bar(&mut b, 1);
+        assert_eq!(b, [0xBF ^ 0xF3, 0x02 ^ 0xE7, 0]);
+        for off in [40959, 40960, TOTAL_BYTES, usize::MAX] {
+            let mut b = vec![0u8; 8];
+            overlay_bar(&mut b, off);
+            assert_eq!(b, [0; 8], "offset {off}");
+        }
+    }
+
+    #[test]
+    fn takeover_edges() {
+        let src: Vec<u8> = (0..TOTAL_BYTES).map(|i| (i % 251) as u8).collect();
+        let mut b = [0x11u8; 4];
+        takeover(&mut b, &src, 655359);
+        assert_eq!(b, [src[655359] ^ 0xFF, 0x11, 0x11, 0x11]);
+        for off in [655360, usize::MAX] {
+            let mut b = [0x11u8; 4];
+            takeover(&mut b, &src, off);
+            assert_eq!(b, [0x11; 4], "offset {off}");
+        }
+        let mut b = [0u8; 6];
+        takeover(&mut b, &src, 2);
+        assert_eq!(
+            b,
+            [2 ^ 0xE7, 3 ^ 0xFF, 4 ^ 0xE7, 5 ^ 0xF3, 6 ^ 0xE7, 7 ^ 0xFF]
+        );
+        // short source: copy what is there
+        let mut b = [0x11u8; 4];
+        takeover(&mut b, &src[..2], 1);
+        assert_eq!(b, [1 ^ 0xF3, 0x11, 0x11, 0x11]);
+        takeover(&mut b, &src[..2], 3);
+        assert_eq!(b, [1 ^ 0xF3, 0x11, 0x11, 0x11]);
+        // long source: still stops at TOTAL_BYTES
+        let long = vec![0u8; TOTAL_BYTES + 8];
+        let mut b = [0x11u8; 4];
+        takeover(&mut b, &long, TOTAL_BYTES - 1);
+        assert_eq!(b, [0xFF, 0x11, 0x11, 0x11]);
+    }
+}

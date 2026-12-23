@@ -1,0 +1,126 @@
+//! random buffers, fixed seed, through every entry that eats outside data. no panic, no stray write.
+
+use crate::{frame, midi};
+use push_shm::{FRAME_BYTES, TOTAL_BYTES};
+
+const PAD: usize = 64;
+
+struct Rng(u64);
+
+impl Rng {
+    // xorshift64
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+    fn pick<T: Copy>(&mut self, of: &[T]) -> T {
+        of[self.below(of.len())]
+    }
+    fn fill(&mut self, b: &mut [u8]) {
+        for x in b {
+            *x = self.next() as u8;
+        }
+    }
+    // offset near the places that matter
+    fn offset(&mut self) -> usize {
+        let base = self.pick(&[
+            0,
+            40960,
+            FRAME_BYTES,
+            TOTAL_BYTES,
+            usize::MAX,
+            1 << 31,
+            1 << 32,
+        ]);
+        base.wrapping_add(self.below(128)).wrapping_sub(64)
+    }
+}
+
+// random bytes, shaped so that the walk goes deep
+fn events(r: &mut Rng, b: &mut [u8]) {
+    r.fill(b);
+    let mut at = 0;
+    while at + 28 <= b.len() {
+        b[at] = r.pick(&[0, 6, 7, 8, 9, 10, 11, 12, 13, 130, 255]);
+        if r.below(3) > 0 {
+            let len = r.pick(&[
+                0,
+                1,
+                6,
+                28,
+                100,
+                0x7FFF_FFFF,
+                0xFFFF_FFE3,
+                0xFFFF_FFE4,
+                0xFFFF_FFE5,
+                u32::MAX,
+            ]);
+            b[at + 16..at + 20].copy_from_slice(&len.to_ne_bytes());
+        }
+        if r.below(2) > 0 {
+            b[at + 20..at + 24].copy_from_slice(&(r.below(140) as u32).to_ne_bytes());
+        }
+        at += 28 + r.pick(&[0, 1, 6]);
+    }
+}
+
+#[test]
+fn random_buffers() {
+    let mut r = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut pixels = vec![0u8; TOTAL_BYTES];
+    r.fill(&mut pixels);
+    let mut stream = frame::Frame::new();
+    for _ in 0..20_000 {
+        let len = r.below(600);
+        let mut all = vec![0u8; len + 2 * PAD];
+        r.fill(&mut all);
+        events(&mut r, &mut all[PAD..PAD + len]);
+        if r.below(8) == 0 && len >= 4 {
+            all[PAD..PAD + 4].copy_from_slice(&[0xFF, 0xCC, 0xAA, 0x88]);
+        }
+        let before = all.clone();
+        let inside = PAD..PAD + len;
+        let outside_same = |after: &[u8]| {
+            after[..PAD] == before[..PAD] && after[PAD + len..] == before[PAD + len..]
+        };
+
+        let mut p = midi::Pass {
+            cc: [0; 11],
+            hi: [0; 5],
+            pads: r.below(2) == 1,
+        };
+        r.fill(&mut p.cc);
+        r.fill(&mut p.hi);
+        let mut b = all.clone();
+        let held = midi::filter_write(&p, &mut b[inside.clone()]);
+        let changed: Vec<_> = b.iter().zip(&before).filter(|(a, z)| a != z).collect();
+        assert_eq!(changed.len(), held);
+        assert!(changed.iter().all(|&(&a, _)| a == 0));
+        assert!(outside_same(&b));
+
+        let off = r.offset();
+        let mut b = all.clone();
+        frame::takeover(&mut b[inside.clone()], &pixels, off);
+        assert!(outside_same(&b));
+        let mut b = all.clone();
+        frame::overlay_bar(&mut b[inside.clone()], off);
+        assert!(outside_same(&b));
+
+        let data = &all[inside.clone()];
+        frame::is_header(data);
+        if let frame::Chunk::Pixels { offset, mirror, .. } = stream.next(data) {
+            assert!(mirror <= data.len());
+            assert!(mirror == 0 || offset + mirror <= FRAME_BYTES);
+        }
+
+        if let Some(e) = data.first_chunk::<28>() {
+            midi::input_passes(&p, e);
+        }
+        midi::cc_passes(&p, r.next() as u32);
+    }
+}

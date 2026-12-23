@@ -1,0 +1,7 @@
+[workspace]
+resolver = "3"
+members = ["crates/push-shm", "hacks/push-display/hook"]
+
+# panic unwinds: hook catches it, Push3 lives
+[profile.release]
+panic = "unwind"

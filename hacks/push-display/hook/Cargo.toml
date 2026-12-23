@@ -1,0 +1,9 @@
+[package]
+name = "push-hook"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+push-shm = { path = "../../../crates/push-shm" }
