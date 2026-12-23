@@ -236,6 +236,16 @@ in Push Catalog.` when another change runs for more than 5 seconds: one of these
 routes, or `push-catalog -repair`, `-suspend` or `-resume` (those exit with code
 75 then). Other answers are JSON `{"ok", "output"}`. The GET routes never wait.
 
+A request that is not `GET`, `HEAD` or `OPTIONS` and comes from a page of another
+web site gets 403 with the plain text `This request comes from another web site.`
+Another port is another site, so this includes the page of a hack and Push
+Manager's page. Requests without `Origin` and `Sec-Fetch-Site` pass: Push
+Manager, the servers of hacks, `curl`. The four action routes answer 405 to
+every method but `POST`.
+
+`remove` and `disable` refuse `push-manager`, `push-display` and `push-catalog`:
+`ok` is false, and `output` says why.
+
 `GET /api/progress` returns `{"done": <bytes>, "total": <bytes>}` for the
 newest download. `total` is 0 when the server did not send a size. The
 values stay after a download ends, so read them only while an install runs.

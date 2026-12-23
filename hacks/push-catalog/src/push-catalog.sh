@@ -77,6 +77,7 @@ elif op=="catalog":
     # web_ui, so callers can flag update_available and render an "Open" link
     # for the hack's own web UI without a second round-trip.
     import urllib.request, os
+    ua={"User-Agent":"push-catalog/"+os.environ.get("PUSH_CATALOG_VERSION","dev")} # as in fetch
     hacks_dir=a[0] if a else None
     out=[]
     for h in D["hacks"]:
@@ -87,7 +88,7 @@ elif op=="catalog":
         version=None; released_at=None
         if rel_url:
             try:
-                with urllib.request.urlopen(rel_url, timeout=10) as r:
+                with urllib.request.urlopen(urllib.request.Request(rel_url, headers=ua), timeout=10) as r:
                     rel=json.load(r)
                 version=rel.get("version")
                 released_at=rel.get("released_at")
@@ -145,7 +146,9 @@ fetch() {
   python3 - "$1" "$2" "$PROGRESS_FILE" <<'PY' || die "download failed: $1"
 import os,sys,urllib.request
 prog = sys.argv[3]
-with urllib.request.urlopen(sys.argv[1], timeout=60) as r, open(sys.argv[2],"wb") as f:
+# own name: some sites answer 403 to Python's. Version comes from main.go
+ua = {"User-Agent": "push-catalog/" + os.environ.get("PUSH_CATALOG_VERSION", "dev")}
+with urllib.request.urlopen(urllib.request.Request(sys.argv[1], headers=ua), timeout=60) as r, open(sys.argv[2],"wb") as f:
     total, done = int(r.headers.get("Content-Length") or 0), 0
     while chunk := r.read(1 << 20):
         f.write(chunk); done += len(chunk)
@@ -765,6 +768,7 @@ remove_listed() {
 cmd_remove() {
   local id="$1"; [ -n "$id" ] || die "usage: push-catalog remove <id>"
   check_id "$id"
+  is_core_hack "$id" && die "'$id' is part of the base install — use scripts/uninstall.sh to remove it"
   local svc="push-hack-$id" dir="$PUSH_HACK_DIR/hacks/$id"
   as_root "$INITD_DIR/$svc" stop 2>/dev/null || true
   unlink_service "$svc"
@@ -877,7 +881,7 @@ EOF
   }
 
   # install, enable, disable, remove change the list
-  local id regs=""
+  local id out regs=""
   for id in a b; do
     mkdir -p "$t/pkg/$id"
     printf '{"id":"%s","version":"1","binary":"run"}\n' "$id" > "$t/pkg/$id/hack.json"
@@ -903,11 +907,23 @@ EOF
   script push-manager
   pc enable push-manager >/dev/null || die "self-test: enable core failed"
   list_is "a" "enable of a core hack"
+  # remove and disable refuse them, and touch nothing
+  local core
+  for core in push-manager push-display push-catalog; do
+    hack "$core" "$core"; script "$core"; link "$core"
+    out="$(pc remove "$core")" && die "self-test: remove took $core"
+    [ "$out" = "error: '$core' is part of the base install — use scripts/uninstall.sh to remove it" ] \
+      || die "self-test: remove $core: $out"
+    out="$(pc disable "$core")" && die "self-test: disable took $core"
+    linked "$core" && [ -x "$t/initd/push-hack-$core" ] && [ -f "$t/data/hacks/$core/hack.json" ] \
+      || die "self-test: remove or disable touched $core"
+  done
+  list_is "a" "remove of a core hack"
 
   # a restart that fails does not lose the record of an enable
   pc disable a >/dev/null || die "self-test: disable failed"
   printf '%s' '*initd/push-hack-a?restart' > "$t/fail"
-  local out; out="$(pc enable a)" || die "self-test: enable with a failed start: $out"
+  out="$(pc enable a)" || die "self-test: enable with a failed start: $out"
   rm "$t/fail"
   list_is "a" "enable with a failed start"
 
@@ -1160,6 +1176,44 @@ self_test() {
   echo "$catjson" | grep -q '"update_available": true' || die "self-test: update_available not flagged"
   echo "$catjson" | grep -q '"port": 7799' || die "self-test: catalog missing installed port"
   echo "$catjson" | grep -q '"label": "Fixture"' || die "self-test: catalog missing installed web_ui"
+
+  # 3b1. every request names program and version, also after a redirect: some
+  #      sites answer 403 to Python's own name (pung.live). Local server only.
+  local uadir; uadir="$(mktemp -d)"
+  python3 - "$uadir" <<'PY' &
+import http.server, os, sys
+d = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with open(d + "/seen", "a") as f: f.write(f"{self.path} {self.headers.get('User-Agent')}\n")
+        base = f"http://127.0.0.1:{self.server.server_port}"
+        body = {"/reg": '{"catalog_version":2,"hacks":[{"id":"x","release_url":"%s/rel"}]}' % base,
+                "/rel": '{"version":"1","download_url":"%s/moved"}' % base}.get(self.path, "archive").encode()
+        self.send_response(302 if self.path == "/moved" else 200)
+        if self.path == "/moved": self.send_header("Location", base + "/archive")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+with open(d + "/port.tmp", "w") as f: f.write(str(s.server_port))
+os.rename(d + "/port.tmp", d + "/port")
+s.serve_forever()
+PY
+  local uapid=$! uabase _
+  for _ in $(seq 50); do [ -f "$uadir/port" ] && break; sleep 0.1; done
+  uabase="http://127.0.0.1:$(cat "$uadir/port")" || { kill "$uapid"; die "self-test: local server did not start"; }
+  (
+    export PUSH_CATALOG_VERSION=1.2.3
+    fetch "$uabase/reg" "$uadir/reg"
+    q "$uadir/reg" catalog >/dev/null
+    IFS=$'\t' read -r _ dl_url < <(fetch_release "" "" "$uabase/rel")
+    fetch "$dl_url" "$uadir/archive"
+  ) || { kill "$uapid"; die "self-test: download from the local server failed"; }
+  kill "$uapid"; wait "$uapid" 2>/dev/null || true
+  [ "$(cat "$uadir/seen")" = "$(printf '%s push-catalog/1.2.3\n' /reg /rel /rel /moved /archive)" ] \
+    || die "self-test: wrong User-Agent: $(cat "$uadir/seen")"
+  rm -rf "$uadir"
 
   # 3b2. the generated init.d script: stop returns only once the hack has
   #      exited. The dummy hack takes 1.5 s to exit on SIGTERM (as a hack

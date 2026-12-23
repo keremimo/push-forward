@@ -44,9 +44,12 @@ between minor versions).
 
 - The scripts never trust a changed SSH key of the Push without your yes. Before, they did not check it. `--yes` and `--dry-run` stop instead.
 - Push Manager: a page from another web site, open in a browser on the same network, could change things on the Push: restart Live (`POST /api/vst3`), or upload, delete and rename files. Every route that changes something now answers 403 to such a page. A web page of a hack is on another port and gets 403 too; its own server must make the call. Hacks and `curl` work as before. See "Security model" in `hacks/push-manager/README.md`.
+- Push Catalog: a page from another web site, open in a browser on the same network, could install, remove or turn off hacks. It now gets 403, with the same rule as in Push Manager. The web page of a hack is on another port and gets 403 too. Push Manager, the servers of hacks and `curl` work as before.
 
 ### Fixed
 
+- Push Catalog no longer removes `push-manager`, `push-display` or `push-catalog`. These are the base install; use `scripts/uninstall.sh`.
+- Push Catalog could not install a hack from a site that refuses Python's own name (Pung, from `pung.live`). All its requests now say `User-Agent: push-catalog/<version>`.
 - Push Manager could stop when the storage was full, or when it started in the same moment as the Push app: it used a shared file (`framebuf`, `midiflt`, `midipass`) that was still too short or had no space on the disk. It now waits and tries again.
 - Push Hack's screens and the button filter work again by themselves after `uninstall.sh --hack push-display` and `install.sh --hack push-display`. Push Manager kept using the deleted shared files until it was restarted. It now looks every 5 seconds if the files are new, connects again, and gives the screen and the buttons back to Live.
 - Push Manager connects by itself to a Push Display that is installed while it runs. Before, it connected only when something asked for the display.

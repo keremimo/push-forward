@@ -22,7 +22,7 @@ for how to get your own hack into the catalog.
 | `/api/catalog` | GET | The catalog as JSON: `id`, `name`, `description`, `author`, `homepage`, `requires` from the catalog entry, plus `version` and `released_at` fetched live from each hack's own `release.json` (`null` if that hack's repo is unreachable — degrades per-entry, never fails the whole listing). Also `installed_version` (read from that hack's locally installed `hack.json`, `null` if not installed) and `update_available` (`true` when `installed_version` differs from the live `version`). |
 | `/api/installed` | GET | JSON array of `{id, enabled}` for every hack currently present under `/data/push-hack/hacks/` — `enabled` reflects the init.d service's actual running state (`true` for a binary-less hack, which has nothing to disable). |
 | `/api/install?id=<id>` | POST | Fetches the hack's `release.json`, downloads + extracts its release tarball, registers and starts its init.d service. Returns `{ok, output}` (the shell output, for the log pane). |
-| `/api/remove?id=<id>` | POST | Stops the service, removes it from init.d, deletes the hack's directory. A hack with `live_devices` in its `hack.json` also loses its entries in Push's browser; its plugin bundle stays (see `catalog/schema.md`). |
+| `/api/remove?id=<id>` | POST | Stops the service, removes it from init.d, deletes the hack's directory. A hack with `live_devices` in its `hack.json` also loses its entries in Push's browser; its plugin bundle stays (see `catalog/schema.md`). Refuses `push-manager`, `push-display` and `push-catalog`: use `scripts/uninstall.sh`. |
 | `/api/disable?id=<id>` | POST | Stops the service and removes its boot-autostart links, but keeps the installed files — reversible via `/api/enable`, unlike remove. For saving CPU/RAM on a hack you want to keep around but aren't using right now. |
 | `/api/enable?id=<id>` | POST | Re-adds boot-autostart links and restarts the service — the inverse of disable. |
 
@@ -30,6 +30,8 @@ Only one action that changes something runs at a time: the four POST routes, `-r
 
 `id` is validated against `^[a-z0-9][a-z0-9-]{0,63}$` before it ever reaches
 the shell.
+
+**Other web sites:** only Push Catalog's own page can change something from a browser. `src/origin.go` checks every request that is not `GET`, `HEAD` or `OPTIONS`, with the same rule as Push Manager. A page on another host or another port gets 403 and `This request comes from another web site.` This includes the page of a hack on the same Push. Push Manager, the servers of hacks and `curl` do not send `Origin` or `Sec-Fetch-Site`, so they work as before. The check does not cover reading. There is no login: use it only in a network you trust.
 
 ## Repair after a system update
 
@@ -63,6 +65,8 @@ Push Catalog is one of the three core hacks. A Push Hack update from Push Manage
    used by local/dev catalog entries) and fetch its `release.json`:
    `https://raw.githubusercontent.com/<github_repo>/<default_branch>/release.json`
    → `{version, download_url, released_at}`.
+   Every request says `User-Agent: push-catalog/<version>`. Some sites refuse
+   Python's own name.
 3. Download the tarball at `download_url`; `tar -xzf` it straight into
    `/data/push-hack/hacks/` (the tarball's own `<id>/` top-level dir lands
    correctly).

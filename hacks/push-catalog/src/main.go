@@ -57,7 +57,7 @@ func runStore(registry string, args ...string) (string, error) {
 func runScript(registry string, args ...string) (string, error) {
 	cmd := exec.Command("bash", append([]string{"-s", "--"}, args...)...)
 	cmd.Stdin = strings.NewReader(storeScript)
-	cmd.Env = os.Environ()
+	cmd.Env = append(os.Environ(), "PUSH_CATALOG_VERSION="+buildVersion) // for the User-Agent
 	if registry != "" {
 		cmd.Env = append(cmd.Env, "PUSH_CATALOG_REGISTRY="+registry)
 	}
@@ -152,6 +152,16 @@ func main() {
 
 	remember(registry, log.Printf)
 
+	listen := *addr
+	if listen == "" {
+		listen = ":" + strconv.Itoa(cfg.Port)
+	}
+	log.Printf("push-catalog listening on %s (registry: %s)", listen, registry)
+	log.Fatal(http.ListenAndServe(listen, webHandler(registry)))
+}
+
+// webHandler: all routes, behind the gate of origin.go.
+func webHandler(registry string) http.Handler {
 	writeJSON := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(v)
@@ -218,11 +228,5 @@ func main() {
 	mux.HandleFunc("/api/remove", actionHandler(registry, "remove"))
 	mux.HandleFunc("/api/disable", actionHandler(registry, "disable"))
 	mux.HandleFunc("/api/enable", actionHandler(registry, "enable"))
-
-	listen := *addr
-	if listen == "" {
-		listen = ":" + strconv.Itoa(cfg.Port)
-	}
-	log.Printf("push-catalog listening on %s (registry: %s)", listen, registry)
-	log.Fatal(http.ListenAndServe(listen, mux))
+	return refuseCrossSite(mux)
 }
