@@ -10,8 +10,8 @@
 #                                     SHA-256, readable without the tarball
 #
 # push_hook.so is taken from the commit as it is: it builds through Docker
-# and is not rebuilt here. Nothing is signed; the SHA-256 only catches a
-# broken download. Trust is HTTPS and the GitHub repo, as for the catalog.
+# and is not rebuilt here. Nothing is signed here yet: Push Manager refuses the
+# release until manifest.json has a signature beside it (keys/README.md).
 #
 # Usage: scripts/package-release.sh [expected-tag]
 #   expected-tag  e.g. v0.1.10-alpha. The script stops if it differs from VERSION.

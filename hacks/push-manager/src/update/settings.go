@@ -12,9 +12,8 @@ import (
 type Settings struct {
 	AutoCheck         bool `json:"auto_check"`
 	IncludePrerelease bool `json:"include_prerelease"`
-	// URL replaces the release list of brand.env. For tests on a bench only: point
-	// it at a local server that serves a fake list. Not settable over HTTP.
-	URL string `json:"url,omitempty"`
+	// No address here: user ableton can write this file. Bench builds have theirs
+	// built in.
 }
 
 // Store keeps Settings in one JSON file.
@@ -47,7 +46,7 @@ func (st *Store) Get() Settings {
 func (st *Store) AutoCheck() bool         { return st.Get().AutoCheck }
 func (st *Store) IncludePrerelease() bool { return st.Get().IncludePrerelease }
 
-// Set changes the two switches and saves. URL is kept as it was.
+// Set changes the two switches and saves.
 func (st *Store) Set(auto, pre bool) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()

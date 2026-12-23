@@ -54,6 +54,8 @@ When it deploys `push-manager` (or all hacks), `install.sh` also copies `remote-
 
 A full install does not turn the screen on again if you pressed **Prepare for update** before, or if Live or the Push app stopped several times. It says so at the end. After **Prepare for update**, `./scripts/install.sh --repair` brings the screen and your hacks back.
 
+It stops before it touches the Push if `CATALOG_URL` in `brand.env` is empty or missing, because the Catalog would have no list. This does not stop `--repair`, or `--hack` with another hack than `push-catalog`.
+
 Before it copies anything, it removes what an interrupted Push Hack update left behind (`/data/push-hack/update/pending.json` and `staging/`). Otherwise Push Manager could put old files over the new ones. `--hack`, `--repair` and `deploy.sh` do the same. They copy only some of the files, so they then ask you to run the full `./scripts/install.sh`.
 
 ### After a system update: `--repair`
@@ -138,7 +140,7 @@ For a test build with another version, set `PUSH_HACK_VERSION=0.1.99-alpha`. The
 
 Set `needs_reinstall` to `true` in `releasemeta.json` when a release changes anything under `/etc`. The update on the device then refuses and asks for `install.sh`. It is `true` now. Keep it `true` while Push Hack installs without the start check line can exist: the updater reads only the newest release.
 
-`make test-scripts` tests this script on a copy of the repo, with stand-in programs.
+`make test-scripts` tests this script on a copy of the repo, with stand-in programs. It also tests which update keys the Makefile of push-manager builds in (`scripts/test/release_keys_test.sh`).
 
 ## name_test.sh
 

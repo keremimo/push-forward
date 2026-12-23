@@ -17,6 +17,13 @@ import (
 // the original project's build. settings: content of settings.json, or "".
 func wireUpdates(t *testing.T, settings string) *http.ServeMux {
 	t.Helper()
+	return wireUpdatesAs(t, "0.2.1-alpha", settings)
+}
+
+const oldState = `{"format":1,"releases":[{"tag":"v9.9.9","version":"9.9.9","url":"https://github.com/x"}]}`
+
+func wireUpdatesAs(t *testing.T, as, settings string) *http.ServeMux {
+	t.Helper()
 	root := t.TempDir()
 	dir := filepath.Join(root, "update")
 	hack := filepath.Join(root, "hacks", "push-manager")
@@ -25,7 +32,7 @@ func wireUpdates(t *testing.T, settings string) *http.ServeMux {
 			t.Fatal(err)
 		}
 	}
-	files := map[string]string{"state.json": `{"format":1,"releases":[{"tag":"v9.9.9","version":"9.9.9","url":"https://github.com/x"}]}`}
+	files := map[string]string{"state.json": oldState}
 	if settings != "" {
 		files["settings.json"] = settings
 	}
@@ -38,7 +45,7 @@ func wireUpdates(t *testing.T, settings string) *http.ServeMux {
 	t.Cleanup(func() {
 		buildVersion, updateChecker, updateApplier, updateAPI, updateDir = version, checker, applier, api, was
 	})
-	buildVersion = "0.2.1-alpha"
+	buildVersion = as
 	mux := http.NewServeMux()
 	startUpdateChecker(filepath.Join(hack, "hack.json"), mux)
 	return mux
@@ -71,21 +78,75 @@ func TestNoUpdateAddress(t *testing.T) {
 	}
 }
 
-// README, "Bench test without GitHub"
-func TestBenchAddressInSettings(t *testing.T) {
-	var hits atomic.Int32
+// releaseList serves the list, and counts how often it is asked for.
+func releaseList(t *testing.T, list string) (string, *atomic.Int32) {
+	hits := new(atomic.Int32)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		fmt.Fprintf(w, `[{"tag_name":"v9.9.8","html_url":"http://%s/page"}]`, r.Host)
+		fmt.Fprint(w, strings.ReplaceAll(list, "HOST", r.Host))
 	}))
-	defer srv.Close()
-	mux := wireUpdates(t, `{"auto_check":true,"include_prerelease":true,"url":"`+srv.URL+`/releases.json"}`)
-	code, body := ask(mux, "POST", "/api/update/check", "")
-	if code != 200 || hits.Load() != 1 || !strings.Contains(body, `"version":"9.9.8"`) || !strings.Contains(body, `"visible":true`) {
-		t.Errorf("check: %d, %d requests, %s", code, hits.Load(), body)
+	t.Cleanup(srv.Close)
+	return srv.URL + "/releases.json", hits
+}
+
+func setAddress(t *testing.T, address string) {
+	was := brand.UpdateURL
+	t.Cleanup(func() { brand.UpdateURL = was })
+	brand.UpdateURL = address
+}
+
+const notSignedList = `[{"tag_name":"v9.9.8","html_url":"http://HOST/page","assets":[{"name":"manifest.json","browser_download_url":"http://HOST/manifest.json"}]}]`
+
+// Older builds took another address from settings.json. User ableton can write that file.
+func TestAddressInSettingsIsIgnored(t *testing.T) {
+	address, hits := releaseList(t, notSignedList)
+	for _, version := range []string{"0.2.1-alpha", "0.2.1-bench"} {
+		mux := wireUpdatesAs(t, version, `{"auto_check":true,"include_prerelease":true,"url":"`+address+`"}`)
+		if code, body := ask(mux, "POST", "/api/update/check", ""); code != http.StatusConflict {
+			t.Errorf("%s: check: %d %s", version, code, body)
+		}
 	}
-	sp := &StatsPanel{loaded: true, busy: true}
-	if _, right := sp.lines(); strings.Contains(fmt.Sprint(right), "no update address") {
-		t.Errorf("System tab: %v", right)
+	if hits.Load() != 0 {
+		t.Errorf("%d requests to it", hits.Load())
+	}
+}
+
+// state.json is from the original or an old build of ours. With an address too,
+// its release never shows, and this build has no keys: new ones neither.
+func TestOldCacheIsNeverShown(t *testing.T) {
+	for version, file := range map[string]string{"0.2.1-alpha": "release-state.json", "0.2.1-bench": "release-state-bench.json"} {
+		address, hits := releaseList(t, notSignedList)
+		setAddress(t, address)
+		mux := wireUpdatesAs(t, version, "")
+		nothing := func(when string) {
+			t.Helper()
+			_, body := ask(mux, "GET", "/api/update/status", "")
+			if strings.Contains(body, "9.9.9") || !strings.Contains(body, `"available":false`) || !strings.Contains(body, `"visible":false`) {
+				t.Errorf("%s, %s: %s", version, when, body)
+			}
+			if v, ok := updatePending(); ok {
+				t.Errorf("%s, %s: the screen offers %s", version, when, v)
+			}
+			for _, v := range []string{"9.9.9", "9.9.8"} {
+				if code, body := ask(mux, "POST", "/api/update/apply", `{"version":"`+v+`"}`); code != http.StatusConflict {
+					t.Errorf("%s, %s: apply %s: %d %s", version, when, v, code, body)
+				}
+			}
+		}
+		nothing("at the start")
+		if code, body := ask(mux, "POST", "/api/update/check", ""); code != 200 || hits.Load() != 1 || !strings.Contains(body, "not signed by us") {
+			t.Errorf("%s: check: %d, %d requests, %s", version, code, hits.Load(), body)
+		}
+		nothing("after a check")
+		sp := &StatsPanel{loaded: true, busy: true}
+		if _, right := sp.lines(); !strings.Contains(fmt.Sprint(right), "not signed by us") {
+			t.Errorf("System tab: %v", right)
+		}
+		if b, _ := os.ReadFile(filepath.Join(updateDir, "state.json")); string(b) != oldState {
+			t.Errorf("state.json changed: %s", b)
+		}
+		if _, err := os.Stat(filepath.Join(updateDir, file)); err != nil {
+			t.Error(err)
+		}
 	}
 }

@@ -15,10 +15,32 @@ brand      = $(shell . ../../brand.env && printf '%s' "$$$(1)")
 stamp      = -X 'push-manager/brand.$(1)=$(call brand,$(2))'
 LDFLAGS   := -s -w -X main.buildVersion=$(VERSION) \
              $(call stamp,Name,NAME) $(call stamp,Slug,SLUG) $(call stamp,Repo,REPO) \
-             $(call stamp,UpdateURL,UPDATE_URL) $(call stamp,CatalogURL,CATALOG_URL) \
-             $(call stamp,HomeURL,HOME_URL) $(call stamp,HelpURL,HELP_URL)
+             $(call stamp,CatalogURL,CATALOG_URL) $(call stamp,HomeURL,HOME_URL) $(call stamp,HelpURL,HELP_URL)
 ifeq ($(call brand,NAME),)
 $(error no NAME in brand.env)
+endif
+
+# Update address, and the keys that updates must be signed with: second line of
+# each keys/*.pub. A bench build has its own from the environment, never ours:
+# PUSH_HACK_UPDATE_URL, PUSH_HACK_RELEASE_KEYS (space between keys). Those can be
+# the public test keys, so only with a version that ends in -bench.
+ifneq ($(filter %-bench,$(VERSION)),)
+KEYS      := $(PUSH_HACK_RELEASE_KEYS)
+LDFLAGS   += -X 'push-manager/update.benchKeys=$(KEYS)' -X 'push-manager/brand.UpdateURL=$(PUSH_HACK_UPDATE_URL)'
+else
+ifneq ($(strip $(PUSH_HACK_RELEASE_KEYS)$(PUSH_HACK_UPDATE_URL)),)
+$(error PUSH_HACK_RELEASE_KEYS and PUSH_HACK_UPDATE_URL need a PUSH_HACK_VERSION that ends in -bench, not $(VERSION))
+endif
+KEY_FILES := $(wildcard ../../keys/*.pub)
+KEYS      := $(if $(KEY_FILES),$(shell awk 'FNR == 2' $(KEY_FILES)))
+ifneq ($(words $(KEYS)),$(words $(KEY_FILES)))
+$(error a file in keys/ has no key in its second line)
+endif
+LDFLAGS   += -X 'push-manager/update.releaseKeys=$(KEYS)' $(call stamp,UpdateURL,UPDATE_URL)
+endif
+# A bad key would mean no updates at all. Ed25519: 56 characters, RW first.
+ifneq ($(shell for k in $(KEYS); do echo "$$k" | grep -qE '^RW[A-Za-z0-9+/]{54}$$' || echo bad; done),)
+$(error not a minisign Ed25519 public key: $(KEYS))
 endif
 
 .PHONY: all build clean fmt vet

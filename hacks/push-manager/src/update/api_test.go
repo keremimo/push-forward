@@ -99,16 +99,20 @@ func TestAPIMethodsAndBadBodies(t *testing.T) {
 	}
 }
 
-func TestStoreKeepsURLAndDefaults(t *testing.T) {
+func TestStoreDefaultsAndReload(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "s.json")
 	if s := OpenStore(p).Get(); !s.AutoCheck || !s.IncludePrerelease {
 		t.Fatalf("defaults = %+v", s)
 	}
-	st := OpenStore(p)
-	st.s.URL = "http://bench"
-	st.Set(false, true)
-	if s := OpenStore(p).Get(); s.URL != "http://bench" || s.AutoCheck {
+	OpenStore(p).Set(false, true)
+	if s := OpenStore(p).Get(); s.AutoCheck || !s.IncludePrerelease {
 		t.Fatalf("reload = %+v", s)
+	}
+	// "url" of older builds: another address could come in with it
+	os.WriteFile(p, []byte(`{"auto_check":true,"include_prerelease":true,"url":"http://bench"}`), 0o644)
+	OpenStore(p).Set(true, false)
+	if b, _ := os.ReadFile(p); strings.Contains(string(b), "bench") {
+		t.Fatalf("url stays: %s", b)
 	}
 }
 
@@ -116,9 +120,12 @@ func TestAPIInstallOnlyTheNewestRelease(t *testing.T) {
 	f := newFixture(t, "0.1.10-alpha")
 	r := newRel(t)
 	r.ready("0.1.11-alpha")
-	f.body = `[{"tag_name":"v0.1.11-alpha","prerelease":true,"draft":false,"html_url":"https://x","assets":[` +
-		`{"name":"manifest.json","browser_download_url":"` + r.release.Assets[0].URL + `","size":1},` +
-		`{"name":"` + r.release.Assets[1].Name + `","browser_download_url":"` + r.release.Assets[1].URL + `","size":1}]}]`
+	var assets []string
+	for _, a := range r.release.Assets {
+		assets = append(assets, `{"name":"`+a.Name+`","browser_download_url":"`+a.URL+`","size":1}`)
+	}
+	f.body = `[{"tag_name":"v0.1.11-alpha","prerelease":true,"draft":false,"html_url":"https://x","assets":[` + strings.Join(assets, ",") + `]}]`
+	f.c.cfg.AllowedPrefixes, f.c.cfg.Targets = []string{r.srv.URL + "/"}, r.targets
 	store := OpenStore(filepath.Join(f.dir, "settings.json"))
 	f.c.cfg.IncludePrerelease = store.IncludePrerelease
 	api := &API{C: f.c, S: store, A: r.app, Dir: r.dir}

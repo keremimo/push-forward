@@ -17,6 +17,7 @@ import (
 	"github.com/federico-pepe/ableton-push-hack/core/httpx"
 
 	"push-manager/brand"
+	"push-manager/update"
 )
 
 //go:embed ui/index.html ui/app.css ui/app.js
@@ -545,6 +546,7 @@ func main() {
 	portOverride := flag.Int("port", 0, "override port from config")
 	showVersion := flag.Bool("version", false, "print the "+brand.Name+" release this binary is from and exit")
 	showProduct := flag.Bool("product", false, "print the name of the product and exit")
+	showKeys := flag.Bool("release-keys", false, "print the numbers of the keys that updates must be signed with, one per line, and exit")
 	finishUpdate := flag.Bool("finish-update", false, "internal: restart services after an update and check them")
 	updateDir := flag.String("update-dir", "", "internal: the update directory, with -finish-update")
 	flag.Parse()
@@ -554,6 +556,16 @@ func main() {
 	}
 	if *showProduct { // the original project's program ends with 2: unknown flag
 		fmt.Println(brand.Name)
+		return
+	}
+	if *showKeys {
+		keys, err := update.BuiltInKeys(buildVersion)
+		if err != nil {
+			log.Fatal(err)
+		}
+		for _, k := range keys {
+			fmt.Println(update.KeyNumber(k))
+		}
 		return
 	}
 	if *finishUpdate {

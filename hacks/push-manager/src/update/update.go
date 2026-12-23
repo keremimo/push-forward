@@ -1,8 +1,9 @@
 // Package update asks GitHub whether a newer Push Hack release exists.
 //
-// It only looks. Nothing here downloads or installs. State lives in one JSON
-// file so a restart does not ask again. A check is one small request a day,
-// with an ETag, so a "no change" answer costs nothing against GitHub's limit.
+// It only looks. Nothing here installs. Newest release: its manifest and
+// signatures are fetched and checked at once, so only what is signed (sign.go)
+// and fits is offered. State lives in one JSON file so a restart does not ask
+// again. A check is one small request a day, with an ETag.
 package update
 
 import (
@@ -66,7 +67,23 @@ type state struct {
 	Dismissed   string    `json:"dismissed"`
 	Releases    []Release `json:"releases"`
 	StateFormat int       `json:"format"`
+	// Newest version with a good signature that was ever here. Older is refused.
+	Highest string  `json:"highest"`
+	Verdict verdict `json:"verdict"`
 }
+
+// verdict on the newest release. For the bar and the page only: Applier checks
+// again, because user ableton can write this file.
+type verdict struct {
+	Version string `json:"version"`
+	Key     string `json:"key"`     // number of the key that signed it
+	Refused string `json:"refused"` // why it is not offered, or empty
+}
+
+const (
+	maxManifest = 1 << 20
+	notChecked  = "This release was not checked yet"
+)
 
 // Config sets up a Checker. Only Installed, URL and StatePath are needed; the
 // rest have defaults.
@@ -81,6 +98,10 @@ type Config struct {
 	AutoCheck         func() bool // nil = on
 	IncludePrerelease func() bool // nil = include
 	Logf              func(format string, args ...any)
+
+	Keys            []PublicKey       // a release needs a signature by one of these. None: all are refused
+	AllowedPrefixes []string          // addresses of manifest and signatures start with one of these
+	Targets, Dirs   map[string]string // what this build can install, as in ApplyConfig
 }
 
 // Checker holds the state and runs checks. Safe for concurrent use.
@@ -121,7 +142,8 @@ type Status struct {
 	NoAddress bool // Config.URL is empty: nothing below but Installed
 	Installed string
 	Latest    *Release // newest release by the pre-release switch; nil if none known
-	Available bool     // Latest is newer than Installed
+	Available bool     // Latest is newer than Installed, signed, and fits
+	Refused   string   // Latest is newer, but not offered: why
 	Dismissed string
 	LastCheck time.Time
 	NextCheck time.Time
@@ -148,21 +170,49 @@ func (c *Checker) Status() Status {
 		LastError: c.st.LastError,
 		Releases:  append([]Release(nil), c.st.Releases...),
 	}
-	include := c.cfg.IncludePrerelease == nil || c.cfg.IncludePrerelease()
-	for i := range c.st.Releases { // sorted newest first
-		r := c.st.Releases[i]
-		if r.Prerelease && !include {
-			continue
-		}
-		s.Latest = &r
-		break
-	}
-	if s.Latest != nil {
-		cur, cerr := semver.Parse(c.cfg.Installed)
-		lat, lerr := semver.Parse(s.Latest.Version)
-		s.Available = cerr == nil && lerr == nil && lat.Compare(cur) > 0
-	}
+	s.Latest = c.pick(c.st.Releases)
+	s.Available, s.Refused = c.offerLocked(s.Latest)
 	return s
+}
+
+// pick returns the newest release by the pre-release switch. rels: newest first.
+func (c *Checker) pick(rels []Release) *Release {
+	include := c.cfg.IncludePrerelease == nil || c.cfg.IncludePrerelease()
+	for _, r := range rels {
+		if !r.Prerelease || include {
+			return &r
+		}
+	}
+	return nil
+}
+
+func (c *Checker) newer(version string) bool {
+	cur, cerr := semver.Parse(c.cfg.Installed)
+	v, err := semver.Parse(version)
+	return cerr == nil && err == nil && v.Compare(cur) > 0
+}
+
+// offerLocked: may the bar show r? If not, and r is newer: why.
+func (c *Checker) offerLocked(r *Release) (ok bool, refused string) {
+	switch v := c.st.Verdict; {
+	case r == nil || !c.newer(r.Version):
+		return false, ""
+	case v.Version == r.Version && v.Refused != "":
+		return false, v.Refused
+	case v.Version == r.Version && c.knows(v.Key):
+		return true, ""
+	}
+	return false, notChecked
+}
+
+// knows: is this the number of a key of this build? An older build may have had others.
+func (c *Checker) knows(number string) bool {
+	for _, k := range c.cfg.Keys {
+		if KeyNumber(k) == number {
+			return true
+		}
+	}
+	return false
 }
 
 // Dismiss hides the bar for this version. A newer release shows it again.
@@ -178,7 +228,9 @@ func (c *Checker) Dismiss(version string) {
 
 // Check asks GitHub. force is a manual check: it skips the schedule but not
 // the one-minute gap. Without force it returns ErrNotDue before the next
-// scheduled time. A failed request is recorded, backed off, and returned.
+// scheduled time, but looks at once at a newest release it has no verdict on
+// (pre-release switch). A failed request is recorded, backed off, and returned.
+// A refused release is no failure: see Status.Refused.
 // Without an address: ErrNoAddress, and no request.
 func (c *Checker) Check(ctx context.Context, force bool) error {
 	if c.cfg.URL == "" {
@@ -192,14 +244,26 @@ func (c *Checker) Check(ctx context.Context, force bool) error {
 			return ErrTooSoon
 		}
 	} else if now.Before(c.st.NextCheck) {
-		c.mu.Unlock()
-		return ErrNotDue
+		_, why := c.offerLocked(c.pick(c.st.Releases))
+		if why != notChecked || c.st.Failures > 0 {
+			c.mu.Unlock()
+			return ErrNotDue
+		}
 	}
-	etag := c.st.ETag
+	etag, known, last := c.st.ETag, c.st.Releases, c.st.Verdict
 	c.st.LastTry = now
 	c.mu.Unlock()
 
 	rels, newETag, notModified, retryAt, err := c.fetch(ctx, etag)
+	if notModified {
+		rels, newETag = known, etag
+	} else {
+		last = verdict{}
+	}
+	var judged verdict
+	if err == nil {
+		judged, err = c.judge(ctx, c.pick(rels), last)
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -226,12 +290,149 @@ func (c *Checker) Check(ctx context.Context, force bool) error {
 	c.st.LastError = ""
 	c.st.LastCheck = now
 	c.st.NextCheck = now.Add(checkEvery)
-	if !notModified {
-		c.st.Releases = rels
-		c.st.ETag = newETag
+	c.st.Releases, c.st.ETag, c.st.Verdict = rels, newETag, judged
+	if judged.Refused != "" {
+		c.logOnce("release " + judged.Version + " refused: " + judged.Refused)
 	}
 	c.saveLocked()
 	return nil
+}
+
+// judge says if r may be offered. last: verdict on the same list, a good one
+// stays. Error: not reachable, so no verdict.
+func (c *Checker) judge(ctx context.Context, r *Release, last verdict) (verdict, error) {
+	if r == nil || !c.newer(r.Version) {
+		return verdict{}, nil
+	}
+	if last.Version == r.Version && last.Refused == "" && c.knows(last.Key) {
+		return last, nil
+	}
+	m, key, err := c.vet(ctx, *r)
+	if err == nil {
+		err = fits(m, c.cfg.Targets, c.cfg.Dirs)
+	}
+	var down *fetchError
+	if errors.As(err, &down) {
+		return verdict{}, err
+	}
+	if err != nil {
+		return verdict{Version: r.Version, Refused: err.Error()}, nil
+	}
+	return verdict{Version: r.Version, Key: key}, nil
+}
+
+// Vet fetches the manifest of rel and returns it only if a key of this build
+// signed it, it is for the version the list says, and it is not older than the
+// newest signed one seen here. The one way to a Manifest, for Applier too.
+func (c *Checker) Vet(ctx context.Context, rel Release) (Manifest, error) {
+	m, _, err := c.vet(ctx, rel)
+	return m, err
+}
+
+func (c *Checker) vet(ctx context.Context, rel Release) (Manifest, string, error) {
+	no := func(err error) (Manifest, string, error) { return Manifest{}, "", err }
+	if c.cfg.URL == "" {
+		return no(ErrNoAddress)
+	}
+	var sigs [][]byte
+	notSigned := ErrNotSigned
+	for _, k := range c.cfg.Keys {
+		name := signatureAsset(k)
+		u, ok := findAsset(rel, name)
+		if !ok {
+			continue
+		}
+		b, err := c.get(ctx, u, maxSignature)
+		if err != nil { // other signature can still be good
+			notSigned = fmt.Errorf("%s: %w", name, err)
+			continue
+		}
+		sigs = append(sigs, b)
+	}
+	if len(sigs) == 0 {
+		return no(notSigned)
+	}
+	u, ok := findAsset(rel, manifestAsset)
+	if !ok {
+		return no(fmt.Errorf("release has no %s", manifestAsset))
+	}
+	body, err := c.get(ctx, u, maxManifest)
+	if err != nil {
+		return no(fmt.Errorf("manifest: %w", err))
+	}
+	key, err := Verify(body, sigs, c.cfg.Keys)
+	if err != nil {
+		return no(notSigned)
+	}
+
+	// Signed. From here on we can believe what it says.
+	var m Manifest
+	if err := json.Unmarshal(body, &m); err != nil {
+		return no(fmt.Errorf("manifest: %v", err))
+	}
+	v, err := semver.Parse(m.Version)
+	if err != nil {
+		return no(fmt.Errorf("manifest: %v", err))
+	}
+	if Bench(v.String()) != Bench(c.cfg.Installed) {
+		return no(fmt.Errorf("%s does not go over %s: only one of them is a bench build", v, c.cfg.Installed))
+	}
+	older := c.seen(v)
+	if want, err := semver.Parse(rel.Version); err != nil || v.Compare(want) != 0 {
+		return no(fmt.Errorf("manifest is for %q, not %s", m.Version, rel.Version))
+	}
+	if older {
+		return no(ErrOlder)
+	}
+	if !c.newer(m.Version) {
+		return no(fmt.Errorf("%s is not newer than %s", m.Version, c.cfg.Installed))
+	}
+	return m, key, nil
+}
+
+// seen keeps the newest signed version, and says if v is older than it.
+// Missing or damaged number: only the installed version counts.
+func (c *Checker) seen(v semver.Version) (older bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if high, err := semver.Parse(c.st.Highest); err == nil && v.Compare(high) <= 0 {
+		return v.Compare(high) < 0
+	}
+	c.st.Highest = v.String()
+	c.saveLocked()
+	return false
+}
+
+// fetchError: no good answer from the server. Can be better later.
+type fetchError struct{ err error }
+
+func (e *fetchError) Error() string { return e.err.Error() }
+
+func (c *Checker) get(ctx context.Context, url string, max int64) ([]byte, error) {
+	if !allowed(c.cfg.AllowedPrefixes, url) {
+		return nil, notAllowed(url)
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", brand.Slug+"/"+c.cfg.Installed)
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, &fetchError{err}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, &fetchError{fmt.Errorf("answered %s", resp.Status)}
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
+	if err != nil {
+		return nil, &fetchError{err}
+	}
+	if int64(len(b)) > max {
+		return nil, errors.New("answer is too big")
+	}
+	return b, nil
 }
 
 type ghRelease struct {
@@ -362,10 +563,7 @@ func (c *Checker) saveLocked() {
 		err = os.MkdirAll(filepath.Dir(c.cfg.StatePath), 0o755)
 	}
 	if err == nil {
-		tmp := c.cfg.StatePath + ".tmp"
-		if err = os.WriteFile(tmp, b, 0o644); err == nil {
-			err = os.Rename(tmp, c.cfg.StatePath)
-		}
+		err = writeSynced(c.cfg.StatePath, b)
 	}
 	if err != nil {
 		c.logOnce("update state not saved: " + err.Error())
@@ -377,21 +575,9 @@ func (c *Checker) saveLocked() {
 func (c *Checker) Pending() (version string, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	include := c.cfg.IncludePrerelease == nil || c.cfg.IncludePrerelease()
-	cur, err := semver.Parse(c.cfg.Installed)
-	if err != nil {
+	r := c.pick(c.st.Releases)
+	if ok, _ := c.offerLocked(r); !ok || r.Version == c.st.Dismissed {
 		return "", false
 	}
-	for i := range c.st.Releases { // newest first
-		r := &c.st.Releases[i]
-		if r.Prerelease && !include {
-			continue
-		}
-		lat, err := semver.Parse(r.Version)
-		if err != nil || lat.Compare(cur) <= 0 || r.Version == c.st.Dismissed {
-			return "", false
-		}
-		return r.Version, true
-	}
-	return "", false
+	return r.Version, true
 }

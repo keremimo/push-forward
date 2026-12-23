@@ -30,7 +30,7 @@ func (a *API) Register(mux *http.ServeMux) {
 }
 
 // Install starts the update to version. It must be the newest release the
-// checker knows, and newer than what runs. Nothing else is ever installed.
+// checker knows, signed, and newer than what runs. Nothing else is ever installed.
 func (a *API) Install(version string) error {
 	if a.A == nil {
 		return errors.New("install is not available")
@@ -38,6 +38,9 @@ func (a *API) Install(version string) error {
 	s := a.C.Status()
 	if s.NoAddress {
 		return ErrNoAddress
+	}
+	if s.Refused != "" && s.Latest.Version == version {
+		return errors.New(s.Refused)
 	}
 	if !s.Available || s.Latest == nil || s.Latest.Version != version {
 		return errors.New("that is not the newest release")
@@ -96,6 +99,7 @@ type statusJSON struct {
 	Installed         string       `json:"installed"`
 	Latest            *releaseJSON `json:"latest"`
 	Available         bool         `json:"available"`
+	Refused           string       `json:"refused"` // latest is newer, but not offered: why
 	Visible           bool         `json:"visible"` // show the bar: available and not dismissed
 	Dismissed         string       `json:"dismissed"`
 	LastCheck         *time.Time   `json:"last_check"`
@@ -111,7 +115,7 @@ func (a *API) snapshot() statusJSON {
 	s := a.C.Status()
 	set := a.S.Get()
 	out := statusJSON{
-		Installed: s.Installed, Available: s.Available, Visible: s.Visible(),
+		Installed: s.Installed, Available: s.Available, Refused: s.Refused, Visible: s.Visible(),
 		Dismissed: s.Dismissed, LastError: s.LastError,
 		AutoCheck: set.AutoCheck, IncludePrerelease: set.IncludePrerelease,
 	}

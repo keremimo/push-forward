@@ -44,6 +44,7 @@ type rel struct {
 	shm       func() (uint32, bool)
 	run       func(string) (string, error)
 	app       *Applier
+	chk       *Checker
 	release   Release
 	tarGets   int // downloads of the tarball
 }
@@ -94,10 +95,13 @@ func (r *rel) build(version string) {
 func (r *rel) serve(version string) {
 	r.t.Helper()
 	mj, _ := json.Marshal(r.man)
+	sig, sigName := testSign(r.t, "release", mj), "manifest.json.B633F52318D5418D.minisig"
 	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		switch {
 		case strings.HasSuffix(q.URL.Path, "manifest.json"):
 			w.Write(mj)
+		case strings.HasSuffix(q.URL.Path, ".minisig"):
+			w.Write(sig)
 		case strings.HasSuffix(q.URL.Path, ".tar.gz"):
 			r.tarGets++
 			w.Write(r.tarGz)
@@ -109,11 +113,14 @@ func (r *rel) serve(version string) {
 	r.release = Release{Tag: "v" + version, Version: version, Assets: []Asset{
 		{Name: "manifest.json", URL: r.srv.URL + "/manifest.json"},
 		{Name: r.man.Tarball.Name, URL: r.srv.URL + "/" + r.man.Tarball.Name},
+		{Name: sigName, URL: r.srv.URL + "/" + sigName},
 	}}
+	r.chk = New(Config{Installed: "0.1.10-alpha", URL: r.srv.URL, Keys: testKeys(r.t, "release"), AllowedPrefixes: []string{r.srv.URL + "/"}})
 	r.app = NewApplier(ApplyConfig{
 		Dir: r.dir, Targets: r.targets, Dirs: r.dirs, Installed: "0.1.10-alpha",
 		ExecFiles:       map[string]bool{pMgr: true, pCat: true},
 		AllowedPrefixes: []string{r.srv.URL + "/"},
+		Vet:             r.chk.Vet,
 		LoadedShm:       r.shm,
 		RunVersion: func(b string) (string, error) {
 			if r.run != nil {

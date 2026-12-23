@@ -2796,12 +2796,13 @@ function renderUpdate() {
   $('upd-latest').textContent = u.latest ? u.latest.version + (u.latest.prerelease ? ' (pre-release)' : '') : 'unknown';
   $('upd-last').textContent = updFmt(u.last_check);
   const msg = $('upd-msg');
-  msg.classList.toggle('err', !!u.last_error && !u.available);
+  msg.classList.toggle('err', (!!u.last_error || !!u.refused) && !u.available);
   if (busy) msg.textContent = 'Updating: ' + u.apply.phase + '...';
   else if (u.apply && u.apply.phase === 'failed') { msg.textContent = 'Update failed: ' + u.apply.error; msg.classList.add('err'); }
   else if (u.disabled) msg.textContent = u.disabled + '.';
   else if (u.last_error) msg.textContent = 'Last check failed: ' + u.last_error + (u.available ? '. Showing the last known release.' : '');
   else if (u.available) msg.textContent = 'An update is available.';
+  else if (u.refused) msg.textContent = u.refused.replace(/\.?$/, '.');
   else if (u.latest) msg.textContent = 'You are up to date.';
   else msg.textContent = u.last_check ? 'No release found.' : 'Not checked yet.';
   const notes = $('upd-notes');

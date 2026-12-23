@@ -33,6 +33,10 @@ func TestNoAddressNoRequestAndNoOffer(t *testing.T) {
 	c := New(Config{Installed: "0.2.1-alpha", StatePath: file})
 	c.client.Transport = noNet{t}
 	r.app.cfg.Client = &http.Client{Transport: noNet{t}}
+	r.app.cfg.Vet = c.Vet
+	if err := r.app.Run(r.release); !errors.Is(err, ErrNoAddress) {
+		t.Errorf("Run = %v", err)
+	}
 
 	for _, force := range []bool{true, false} {
 		if err := c.Check(context.Background(), force); !errors.Is(err, ErrNoAddress) {

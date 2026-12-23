@@ -60,35 +60,47 @@ func startUpdateChecker(configPath string, mux *http.ServeMux) {
 	update.Recover(dir, update.Targets(hacks), buildVersion, time.Now(), log.Printf) // an update cut off by a power loss
 	updateDir = dir
 
-	store := update.OpenStore(filepath.Join(dir, "settings.json"))
-	address, bench := brand.UpdateURL, store.Get().URL
-	if bench != "" {
-		address = bench
+	keys, err := update.BuiltInKeys(buildVersion)
+	if err != nil {
+		log.Printf("no update can be installed: %v", err)
 	}
+	// Signature decides, not the address: repo can get a new name.
+	prefixes := []string{"https://github.com/"}
+	// state.json is from the original and our old builds: never read, their releases
+	// are not ours. Bench has its own file: its versions are not newest seen for others.
+	state := "release-state.json"
+	if update.Bench(buildVersion) {
+		state = "release-state-bench.json"
+		if u, err := url.Parse(brand.UpdateURL); err == nil && u.Scheme != "" && u.Host != "" {
+			prefixes = append(prefixes, u.Scheme+"://"+u.Host+"/")
+		}
+	}
+	targets := update.Targets(hacks)
+	dirs := map[string]string{"remote-script/PushHack": filepath.Join(remoteScriptsRoot, "PushHack")}
+
+	store := update.OpenStore(filepath.Join(dir, "settings.json"))
 	checker := update.New(update.Config{
 		Installed:         buildVersion,
-		URL:               address,
-		StatePath:         filepath.Join(dir, "state.json"),
+		URL:               brand.UpdateURL,
+		StatePath:         filepath.Join(dir, state),
 		AutoCheck:         store.AutoCheck,
 		IncludePrerelease: store.IncludePrerelease,
 		Logf:              log.Printf,
+		Keys:              keys,
+		AllowedPrefixes:   prefixes,
+		Targets:           targets,
+		Dirs:              dirs,
 	})
 	updateChecker = checker // the Shadow UI bar reads it (ui_update.go)
 
-	var prefixes []string
-	if brand.Repo != "" {
-		prefixes = append(prefixes, "https://github.com/"+brand.Repo+"/releases/download/")
-	}
-	if u, err := url.Parse(bench); err == nil && u.Scheme != "" && u.Host != "" {
-		prefixes = append(prefixes, u.Scheme+"://"+u.Host+"/") // bench setting: a local release list
-	}
 	updateApplier = update.NewApplier(update.ApplyConfig{
 		Dir:             dir,
-		Targets:         update.Targets(hacks),
-		Dirs:            map[string]string{"remote-script/PushHack": filepath.Join(remoteScriptsRoot, "PushHack")},
+		Targets:         targets,
+		Dirs:            dirs,
 		ExecFiles:       map[string]bool{"push-manager/push-manager": true, "push-catalog/push-catalog": true},
 		AllowedPrefixes: prefixes,
 		Installed:       buildVersion,
+		Vet:             checker.Vet,
 		LoadedShm:       loadedHookShmVersion,
 		StartHelper:     func(binary string) (<-chan error, error) { return startUpdateHelper(binary, dir, logDir) },
 		Logf:            log.Printf,

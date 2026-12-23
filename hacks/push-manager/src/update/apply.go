@@ -2,14 +2,15 @@ package update
 
 // apply.go -- download a release, check it, and put it in place.
 //
-// Steps: manifest, then tarball, then hash and extract, then a trial run of
+// Steps: signed manifest, then tarball, then hash and extract, then a trial run of
 // each new binary and sh -n for the start check, then an atomic swap that
 // keeps the old file as <file>.prev.
 // Nothing here restarts anything: the swap ends by starting a detached helper
 // (finish.go) that restarts the services and rolls back if they do not come up.
 //
 // Every file in the tarball must be named in the manifest, and its SHA-256
-// must match. Plan: plans/2026-10-20-push-hack-self-update.md.
+// must match. The manifest must be signed by us (sign.go).
+// Plan: plans/2026-10-20-push-hack-self-update.md.
 
 import (
 	"archive/tar"
@@ -118,8 +119,11 @@ type ApplyConfig struct {
 	ExecFiles       map[string]bool // manifest paths that must be executable
 	AllowedPrefixes []string        // a download URL must start with one of these
 	Installed       string
-	Client          *http.Client
-	MaxTarball      int64
+	// Vet returns the manifest of a release if its signature is good: Checker.Vet.
+	// Nil: every release is refused.
+	Vet        func(ctx context.Context, rel Release) (Manifest, error)
+	Client     *http.Client
+	MaxTarball int64
 
 	// Hooks, so tests need no device. Nil means the real thing.
 	RunVersion func(binary string) (string, error)
@@ -224,33 +228,23 @@ func (a *Applier) Run(rel Release) error {
 		return err
 	}
 
-	// 1. The manifest says what the release holds and whether it may apply.
+	// 1. The manifest says what the release holds and whether it may apply. The
+	// checker saw it before the bar did, but the answer can be another one now.
 	a.set("downloading", rel.Version, "")
-	mURL, ok := findAsset(rel, manifestAsset)
-	if !ok {
-		return fmt.Errorf("release has no %s", manifestAsset)
+	if c.Vet == nil {
+		return ErrNotSigned
 	}
-	var m Manifest
-	body, err := a.get(mURL, 1<<20)
+	m, err := c.Vet(context.Background(), rel)
 	if err != nil {
-		return fmt.Errorf("manifest: %v", err)
+		return err
 	}
-	if err := json.Unmarshal(body, &m); err != nil {
-		return fmt.Errorf("manifest: %v", err)
-	}
-	if mv, err := semver.Parse(m.Version); err != nil || mv.Compare(tgt) != 0 {
-		return fmt.Errorf("manifest is for %q, not %s", m.Version, rel.Version)
-	}
-	if m.NeedsReinstall {
-		return ErrNeedsReinstall
+	if err := fits(m, c.Targets, c.Dirs); err != nil {
+		return err
 	}
 	if c.LoadedShm != nil {
 		if have, ok := c.LoadedShm(); ok && have != m.ShmProtocol {
 			return ErrHookMismatch
 		}
-	}
-	if err := checkManifestFiles(m, c.Targets, c.Dirs); err != nil {
-		return err
 	}
 	if m.Tarball.Size <= 0 || m.Tarball.Size > c.MaxTarball {
 		return fmt.Errorf("tarball size %d is not acceptable", m.Tarball.Size)
@@ -370,6 +364,14 @@ func checkShell(file, name string) error {
 	return nil
 }
 
+// fits: can this build install the release? Signature is checked already.
+func fits(m Manifest, targets, dirs map[string]string) error {
+	if m.NeedsReinstall {
+		return ErrNeedsReinstall
+	}
+	return checkManifestFiles(m, targets, dirs)
+}
+
 // checkManifestFiles: every file must map to an install path, and the ones we
 // run must be listed. A file we do not know is a release we do not trust.
 func checkManifestFiles(m Manifest, targets, dirs map[string]string) error {
@@ -432,8 +434,8 @@ func findAsset(rel Release, name string) (string, bool) {
 	return "", false
 }
 
-func (a *Applier) allowed(url string) bool {
-	for _, p := range a.cfg.AllowedPrefixes {
+func allowed(prefixes []string, url string) bool {
+	for _, p := range prefixes {
 		if strings.HasPrefix(url, p) {
 			return true
 		}
@@ -441,31 +443,11 @@ func (a *Applier) allowed(url string) bool {
 	return false
 }
 
-func (a *Applier) get(url string, max int64) ([]byte, error) {
-	if !a.allowed(url) {
-		return nil, fmt.Errorf("%s is not an allowed download address", url)
-	}
-	resp, err := a.cfg.Client.Get(url)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("answered %s", resp.Status)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(b)) > max {
-		return nil, errors.New("answer is too big")
-	}
-	return b, nil
-}
+func notAllowed(url string) error { return fmt.Errorf("%s is not an allowed download address", url) }
 
 func (a *Applier) download(url, dst, wantSHA string, wantSize int64) error {
-	if !a.allowed(url) {
-		return fmt.Errorf("%s is not an allowed download address", url)
+	if !allowed(a.cfg.AllowedPrefixes, url) {
+		return notAllowed(url)
 	}
 	resp, err := a.cfg.Client.Get(url)
 	if err != nil {
@@ -913,13 +895,21 @@ func savePending(dir string, p Pending) error {
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, pendingFile+".tmp")
+	if err := writeSynced(filepath.Join(dir, pendingFile), b); err != nil { // on disk before the swap it tells about
+		return err
+	}
+	return syncDir(dir) // the name too
+}
+
+// writeSynced: after a power cut, file has all of b or all of the old text.
+func writeSynced(file string, b []byte) error {
+	tmp := file + ".tmp"
 	f, err := os.Create(tmp)
 	if err != nil {
 		return err
 	}
 	_, err = f.Write(b)
-	if serr := f.Sync(); err == nil { // on disk before the swap it tells about
+	if serr := f.Sync(); err == nil {
 		err = serr
 	}
 	if cerr := f.Close(); err == nil {
@@ -928,10 +918,7 @@ func savePending(dir string, p Pending) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, filepath.Join(dir, pendingFile)); err != nil {
-		return err
-	}
-	return syncDir(dir) // the name too
+	return os.Rename(tmp, file)
 }
 
 // LoadPending reads the swap record, if one exists.

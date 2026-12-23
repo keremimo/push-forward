@@ -15,6 +15,7 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+unset CATALOG_URL # only the one in brand.env counts
 source "${SCRIPT_DIR}/../lib/common.sh"
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -44,6 +45,11 @@ done
 
 if [[ "${REPAIR}" == true ]] && [[ -n "${SPECIFIC_HACK}" || "${NO_BUILD}" == false ]]; then
     die "--repair does not go together with --hack or --build."
+fi
+
+# It goes into push-catalog's hack.json. Without it the Catalog has no list.
+if [[ "${REPAIR}" == false && -z "${CATALOG_URL:-}" && ( -z "${SPECIFIC_HACK}" || "${SPECIFIC_HACK}" == "push-catalog" ) ]]; then
+    die "No catalog address: CATALOG_URL in brand.env is empty. Nothing was changed."
 fi
 
 maybe() {

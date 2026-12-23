@@ -78,7 +78,7 @@ Before each start, Push Hack checks if its screen is safe to load. If not, your 
 
 Push Manager checks GitHub once a day for a newer Push Hack release. It includes alpha and beta releases. It makes no other call to the internet for this, and it never calls ableton.com.
 
-When a newer release exists, a yellow bar shows on the Push screen and on the web page. You choose when to install it. The install keeps Live and the audio running. If the new version does not start, Push Manager puts the old version back. Some releases change system files: the update then refuses, and you run `./scripts/install.sh`. For now that is so for every new release.
+Push Manager offers and installs only releases that we signed. When a newer one exists, a yellow bar shows on the Push screen and on the web page. You choose when to install it. The install keeps Live and the audio running. If the new version does not start, Push Manager puts the old version back. Some releases change system files: the update then refuses, and you run `./scripts/install.sh`. For now that is so for every new release.
 
 You can switch the automatic check off on the System page of the web app. Read [the manual](MANUAL.md#updating-push-hack) for the steps.
 

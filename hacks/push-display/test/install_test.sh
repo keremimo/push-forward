@@ -53,6 +53,26 @@ CASE="another hack: no restart"
 run scripts/install.sh --yes --hack push-catalog || fail "exit $?"
 eq app "$(app)" ""
 
+CASE="no catalog address: stops before it touches the Push"
+OURS=$REPO
+REPO=$R/repo
+mkdir "$REPO"
+cp -r "$OURS/lib" "$OURS/scripts" "$OURS/hacks" "$OURS/remote-script" "$REPO/"
+for LINE in 'CATALOG_URL=""' ''; do
+    sed "s|^CATALOG_URL=.*|$LINE|" "$OURS/brand.env" >"$REPO/brand.env"
+    for HACK in "" "--hack push-catalog" "--dry-run"; do
+        export CATALOG_URL=http://from.the.shell.invalid # only brand.env counts
+        # shellcheck disable=SC2086
+        run scripts/install.sh --yes $HACK && fail "'$LINE' $HACK: exit 0"
+        has "No catalog address: CATALOG_URL in brand.env is empty. Nothing was changed." || fail "'$LINE' $HACK: text"
+        eq "contact with the Push" "$(cat "$LOG")" ""
+    done
+    unset CATALOG_URL
+    run scripts/install.sh --yes --hack push-display || fail "'$LINE' push-display: exit $?"
+done
+REPO=$OURS
+rm -rf "$R/repo"
+
 CASE="new AbletonOS: says so before copying, goes on, screen off"
 NEW="AbletonOS 3.99 is new to Push Hack. Everything is installed, but Push Hack's screen stays off until you turn it on in Push Manager."
 push 3.99

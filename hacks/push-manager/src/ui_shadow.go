@@ -1140,8 +1140,12 @@ func (sp *StatsPanel) lines() (left, right []sysLine) {
 	left = append(left, sysLine{"Uptime", fmt.Sprintf("%dh %02dm", int(uptime.Hours()), int(uptime.Minutes())%60)})
 
 	right = append(right, sysLine{"Push Hack", "v" + buildVersion})
-	if updateChecker != nil && updateChecker.Status().NoAddress {
-		right = append(right, sysLine{"Updates", update.ErrNoAddress.Error()})
+	if updateChecker != nil {
+		if s := updateChecker.Status(); s.NoAddress {
+			right = append(right, sysLine{"Updates", update.ErrNoAddress.Error()})
+		} else if s.Refused != "" {
+			right = append(right, sysLine{"Updates", asciiLine(s.Refused, 120)})
+		}
 	}
 	right = append(right, sysLine{"Script", scriptLine(scr)})
 	for _, ip := range stats.IPAddresses {

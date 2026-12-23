@@ -29,6 +29,8 @@ between minor versions).
 ### Changed
 
 - Push Manager no longer asks the original project for updates, and offers none that it found before. An update of the original could put its programs over ours. The System page and the System tab on the Push say "This build has no update address". To update, run `./scripts/install.sh`.
+- `install.sh` stops before it touches the Push if `brand.env` has no catalog address.
+- `push-manager -release-keys` prints the numbers of the keys that updates must be signed with.
 - The product's name and addresses are in one file, `brand.env`. `push-manager -product` prints the name. The scripts show the name in plain text, not in drawn letters.
 - Run `./scripts/install.sh` once for this release. The update from Push Manager refuses it, because the line in `/etc/init.d/push3` changes.
 - `install.sh` restarts Live and the Push app once, not three times. It says so if the screen stays off: after **Prepare for update**, after several crashes, or if the Push has no `timeout` program.
@@ -44,6 +46,8 @@ between minor versions).
 
 ### Security
 
+- Push Manager installs only updates that are signed with one of our keys. The keys are built in. It shows no bar for any other release, and the System page says why. It also refuses a signed release that is older than one this Push has seen, or that the list calls by another number. This build has no keys yet, so it refuses every update. See "Signature" in `hacks/push-manager/README.md`.
+- A `url` in `/data/push-hack/update/settings.json` no longer replaces the update address. Tests on a bench need a bench build.
 - The scripts never trust a changed SSH key of the Push without your yes. Before, they did not check it. `--yes` and `--dry-run` stop instead.
 - Push Manager: a page from another web site, open in a browser on the same network, could change things on the Push: restart Live (`POST /api/vst3`), or upload, delete and rename files. Every route that changes something now answers 403 to such a page. A web page of a hack is on another port and gets 403 too; its own server must make the call. Hacks and `curl` work as before. See "Security model" in `hacks/push-manager/README.md`.
 - Push Catalog: a page from another web site, open in a browser on the same network, could install, remove or turn off hacks. It now gets 403, with the same rule as in Push Manager. The web page of a hack is on another port and gets 403 too. Push Manager, the servers of hacks and `curl` work as before.

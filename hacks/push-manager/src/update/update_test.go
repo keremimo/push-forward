@@ -16,12 +16,16 @@ import (
 	"push-manager/brand"
 )
 
+// SRV: address of the test server. It has a signed manifest for every version.
 const twoReleases = `[
- {"tag_name":"v0.1.11-alpha","prerelease":true,"draft":false,"html_url":"https://x/11","assets":[{"name":"push-hack-0.1.11-alpha.tar.gz","browser_download_url":"https://x/a.tgz","size":123}]},
+ {"tag_name":"v0.1.11-alpha","prerelease":true,"draft":false,"html_url":"https://x/11","assets":[` + signed11 + `,{"name":"push-hack-0.1.11-alpha.tar.gz","browser_download_url":"https://x/a.tgz","size":123}]},
  {"tag_name":"v0.1.10","prerelease":false,"draft":false,"html_url":"https://x/10","assets":[]},
  {"tag_name":"v0.1.12-alpha","prerelease":true,"draft":true,"html_url":"https://x/12","assets":[]},
  {"tag_name":"not-a-version","prerelease":false,"draft":false,"html_url":"https://x/n","assets":[]}
 ]`
+
+const signed11 = `{"name":"manifest.json","browser_download_url":"SRV/0.1.11-alpha/manifest.json","size":1},` +
+	`{"name":"manifest.json.B633F52318D5418D.minisig","browser_download_url":"SRV/0.1.11-alpha/minisig","size":1}`
 
 type fixture struct {
 	srv   *httptest.Server
@@ -40,6 +44,14 @@ func newFixture(t *testing.T, installed string) *fixture {
 	t.Helper()
 	f := &fixture{body: twoReleases, code: 200, etag: `"e1"`, now: time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if version, file, ok := strings.Cut(r.URL.Path[1:], "/"); ok {
+			b := []byte(`{"version":"` + version + `"}`)
+			if file == "minisig" {
+				b = testSign(t, "release", b)
+			}
+			w.Write(b)
+			return
+		}
 		f.hits.Add(1)
 		f.gotIN = r.Header.Get("If-None-Match")
 		for k, v := range f.hdr {
@@ -54,7 +66,7 @@ func newFixture(t *testing.T, installed string) *fixture {
 		}
 		w.WriteHeader(f.code)
 		if f.code == 200 {
-			w.Write([]byte(f.body))
+			w.Write([]byte(strings.ReplaceAll(f.body, "SRV", f.srv.URL)))
 		}
 	}))
 	t.Cleanup(f.srv.Close)
@@ -67,6 +79,8 @@ func newFixture(t *testing.T, installed string) *fixture {
 		IncludePrerelease: func() bool { return true },
 		Timeout:           500 * time.Millisecond,
 		Logf:              func(string, ...any) {},
+		Keys:              testKeys(t, "release"),
+		AllowedPrefixes:   []string{f.srv.URL + "/"},
 	})
 	return f
 }
@@ -80,7 +94,7 @@ func TestCheckFindsNewestIncludingPrerelease(t *testing.T) {
 	if s.Latest == nil || s.Latest.Tag != "v0.1.11-alpha" || !s.Available {
 		t.Fatalf("status = %+v", s)
 	}
-	if len(s.Latest.Assets) != 1 || s.Latest.Assets[0].Size != 123 {
+	if len(s.Latest.Assets) != 3 || s.Latest.Assets[2].Size != 123 {
 		t.Fatalf("assets = %+v", s.Latest.Assets)
 	}
 	if !s.LastCheck.Equal(f.now) || s.LastError != "" {
@@ -290,7 +304,7 @@ func TestDismissHidesUntilNewer(t *testing.T) {
 	if f.c.Status().Visible() {
 		t.Fatal("still visible after dismiss")
 	}
-	f.body = strings.Replace(twoReleases, `[`, `[{"tag_name":"v0.1.12-alpha","prerelease":true,"draft":false,"html_url":"https://x/12","assets":[]},`, 1)
+	f.body = strings.Replace(twoReleases, `[`, `[{"tag_name":"v0.1.12-alpha","prerelease":true,"draft":false,"html_url":"https://x/12","assets":[`+strings.ReplaceAll(signed11, "/0.1.11", "/0.1.12")+`]},`, 1)
 	f.etag = `"e3"`
 	f.now = f.now.Add(25 * time.Hour)
 	f.c.Check(context.Background(), false)
