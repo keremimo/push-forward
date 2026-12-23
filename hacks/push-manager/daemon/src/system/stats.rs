@@ -1,8 +1,8 @@
 //! /api/stats: two looks at the processor time, 250 ms apart, and the rest with the second one.
 //! Every file of /proc is read once for each look, into one buffer.
 
-use super::{At, PLACES, System, addresses, json_answer, look, names, text};
-use crate::web::{Refused, work};
+use super::{At, System, addresses, json_answer, look, names, text};
+use crate::web::Refused;
 use axum::http::HeaderMap;
 use axum::response::Response;
 use rustix::fs::{CWD, Mode, OFlags, RawDir, openat, statfs};
@@ -17,23 +17,24 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Semaphore;
 use tokio::time::sleep;
 
 const BETWEEN: Duration = Duration::from_millis(250);
 
 /// The hotspot password is in the answer: never log it.
 pub async fn answer(s: Arc<System>, headers: &HeaderMap) -> Result<Response, Refused> {
-    static THREADS: Semaphore = Semaphore::const_new(PLACES);
     let battery = headers
         .get("push-part-battery")
         .and_then(|v| battery(v.as_bytes()));
     let first = {
         let s = s.clone();
-        work(move || Ok(First::look(&s.at, &s.app.hello.files))).await?
+        look(s.stats.clone(), move || {
+            First::look(&s.at, &s.app.hello.files)
+        })
+        .await?
     };
     sleep(BETWEEN).await;
-    let all = look(&THREADS, move || all(&s, first, battery));
+    let all = look(s.stats.clone(), move || all(&s, first, battery));
     Ok(json_answer(&all.await?))
 }
 
@@ -331,7 +332,7 @@ fn hotspot_password(files: &Path) -> Option<String> {
 /// These texts of a JSON file, "" for one that is not there. As Go reads it: keys in capitals count
 /// too, and another type is an error.
 fn strings<const N: usize>(path: &Path, keys: [&str; N]) -> Option<[String; N]> {
-    let file = text(&fs::read(path).ok()?);
+    let file = short_numbers(&text(&fs::read(path).ok()?));
     let mut out = [const { String::new() }; N];
     let all = match serde_json::from_str(&file).ok()? {
         Value::Object(all) => all,
@@ -349,4 +350,22 @@ fn strings<const N: usize>(path: &Path, keys: [&str; N]) -> Option<[String; N]> 
         }
     }
     Some(out)
+}
+
+/// Two digits of each number in a JSON text. No number counts here, and serde_json refuses the whole
+/// file for one that is too big, like 1e999. Go does not.
+fn short_numbers(json: &str) -> String {
+    let (mut in_text, mut escaped, mut digits) = (false, false, 0);
+    let mut out = json.to_string();
+    out.retain(|c| {
+        if in_text {
+            in_text = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+            return true;
+        }
+        in_text = c == '"';
+        digits = if c.is_ascii_digit() { digits + 1 } else { 0 };
+        digits <= 2
+    });
+    out
 }

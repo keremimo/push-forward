@@ -225,7 +225,7 @@ fn stats_of_programs() {
     s.program(30, "/opt/push3/Ableton\0Index\0", "x y) S 1 2 (z", 10);
     s.program(9, "hack-b", "b", 10);
     s.program(10, "hack-b", "b", 10); // before 9: order of the names, as Go
-    s.program(11, "hack-g", "g", 50);
+    s.program(11, &("x".repeat(20_000) + "hack-g"), "g", 50); // is found all the same
     s.program(12, "hack-ends", "e", 10);
     s.program(13, "hack-w", "w", 10);
     s.program(14, "", "kworker/0:1", 10);
@@ -273,6 +273,33 @@ fn stats_of_programs() {
     assert_eq!(names, all);
 }
 
+/// Go does not look at the value of a number that it does not need.
+#[test]
+fn a_huge_number_spoils_no_file() {
+    let s = System::new();
+    let huge = format!(
+        r#""a": [1e999, -1.5E+4000, {}, 12.5], "b": "1e999 \\\" 123""#,
+        "9".repeat(400)
+    );
+    s.hack(
+        "a",
+        &format!(r#"{{{huge}, "name": "Hack 1234", "binary": "hack-1234"}}"#),
+    );
+    s.hack(
+        "b",
+        r#"{"a": 01e999, "name": "Bad", "binary": "hack-1234"}"#,
+    );
+    s.hack("c", r#"{"name": 1e999, "binary": "hack-1234"}"#);
+    s.program(20, "/x/hack-1234", "h", 10);
+    s.write(
+        "files/.config/Ableton/Live 12.0/PushPreferences.json",
+        format!(r#"{{{huge}, "hotspot_password": "a\"98765"}}"#),
+    );
+    let got = s.stats(LOOKS, || ());
+    assert_eq!(got["top_procs"], json!([{"name": "Hack 1234", "cpu": 0.0}]));
+    assert_eq!(got["hotspot_password"], "a\"98765");
+}
+
 #[test]
 fn stats_with_nothing_to_read() {
     let s = System::with(|_| (), |hello| hello.replace("/a\"", "/none\""));
@@ -289,18 +316,20 @@ fn stats_with_nothing_to_read() {
 #[test]
 fn the_processor_time_can_go_back() {
     let s = System::new();
+    s.write(
+        "proc/meminfo",
+        "MemTotal: 5368709120 kB\nMemAvailable: 1 kB\n",
+    ); // 5 TB
     for (second, want) in [
-        ("cpu  200 0 100 1100 40 5 5", 47.6), // 200 of 210, 100 idle, 10 back
+        ("cpu  200 0 100 1100 40 5 5", 52.6), // 190 in all, 100 idle, 10 back: 100 of 190
+        ("cpu  300 0 100 950 50 5 5", 100.0), // 150 in all, 50 back: more than all
         ("cpu  100 0 100 1000 50 5 5", 0.0),
         ("cpu  100 0 100 900 50 5 5", 0.0),
         ("cpu  100 0", 0.0),
     ] {
         let got = s.stats([LOOKS[0], second], || ());
-        let percent = got["cpu_percent"].as_f64().unwrap();
-        assert!((0.0..=100.0).contains(&percent), "{second}: {percent}");
-        if want == 0.0 {
-            assert_eq!(percent, 0.0, "{second}");
-        }
+        assert_eq!(got["cpu_percent"], json!(want), "{second}");
+        assert_eq!(got["memory"]["total"], json!(5_u64 << 40));
     }
 }
 
@@ -419,6 +448,45 @@ fn a_disk_that_hangs_stops_only_stats() {
     fs::remove_file(s.at("a/hangs")).unwrap();
     assert_eq!(done.iter().collect::<Vec<_>>(), [200; PLACES]);
     assert_eq!(s.go.get("/api/stats").0, 200);
+}
+
+// a process that is stuck can hold its command line, and a hack.json can be a pipe
+#[test]
+fn a_first_look_that_hangs_stops_only_stats() {
+    for file in [
+        "proc/stat",
+        "proc/5/cmdline",
+        "files/push-hack/hacks/x/hack.json",
+    ] {
+        let s = System::new();
+        s.write(file, "");
+        fs::remove_file(s.at(file)).unwrap();
+        mknodat(CWD, s.at(file), FileType::Fifo, Mode::from(0o600), 0).unwrap();
+        let done = answers(&s, 30, "GET /api/stats");
+        let busy: Vec<_> = done.iter().take(30 - PLACES).collect();
+        assert_eq!(busy, [503; 30 - PLACES], "{file}");
+        others_answer(&s);
+        s.write("media/GOOD/x", "");
+        fs::remove_file(s.at("media/GOOD/x")).unwrap();
+        let good = format!("/api/unmount?path={}", s.at("media/GOOD").display());
+        assert_eq!(s.go.get(&good).0, 200, "{file}");
+        fs::rename(s.at(file), s.at("pipe")).unwrap(); // later looks find nothing
+        let mut open = fs::File::options();
+        open.write(true)
+            .custom_flags(OFlags::NONBLOCK.bits() as i32);
+        let mut last = Vec::new();
+        let start = Instant::now();
+        while last.len() < PLACES {
+            let _ = open.open(s.at("pipe")); // and at once closed: its readers see the end
+            last.extend(done.try_iter());
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "{file}: {last:?}"
+            );
+            sleep(Duration::from_millis(5));
+        }
+        assert_eq!(last, [200; PLACES], "{file}");
+    }
 }
 
 /// Asks so often at once. The states, as they come.
@@ -559,16 +627,24 @@ fn unmount_only_drives() {
 fn a_drive_that_hangs_stops_nothing_else() {
     let s = System::new();
     s.write("media/HANGS/hangs", "");
+    fs::create_dir(s.at("media/GOOD")).unwrap();
     let media = s.at("media").display().to_string();
     let done = answers(&s, 30, &format!("POST /api/unmount?path={media}/HANGS"));
-    let busy: Vec<_> = done.iter().take(30 - PLACES).collect();
-    assert_eq!(busy, [503; 30 - PLACES]);
+    until("begun", || s.at("media/HANGS/begun").exists());
+    let start = Instant::now();
+    assert_eq!(s.go.get(&format!("/api/unmount?path={media}/GOOD")).0, 200);
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(done.iter().take(29).collect::<Vec<_>>(), [503; 29]); // one runs
     others_answer(&s);
     assert_eq!(s.go.get("/api/stats").0, 200);
     fs::remove_file(s.at("media/HANGS/hangs")).unwrap();
-    let mut last: Vec<_> = done.iter().collect();
-    last.sort();
-    assert_eq!(last, [200, 500, 500, 500]); // off only once
+    assert_eq!(done.iter().collect::<Vec<_>>(), [200]);
+    let again = s.go.get(&format!("/api/unmount?path={media}/HANGS"));
+    assert_eq!(again, (500, "HANGS: No such file or directory\n".into()));
 }
 
 #[test]
@@ -673,42 +749,108 @@ fn modprobe_gets_nothing_of_ours() {
 #[test]
 fn modprobe_that_hangs_is_stopped() {
     let s = System::new();
-    s.modprobe(
-        "echo $$ >$(dirname $0)/pid; echo begun; sleep 1000 & echo $! >$(dirname $0)/pid2; wait",
-    );
-    let start = Instant::now();
-    let mut held = s.ask("POST /api/input/usbhid", r#"{"enabled": true}"#);
+    let limit = "modprobe: stopped after 3 s\n";
+    s.modprobe(HANGS);
+    let mut held = s.ask("POST /api/input/usbhid", ON);
     until("begun", || s.at("pid2").exists());
     others_answer(&s);
-    let (status, text) = answer(&mut held);
-    println!("{:?} {text}", start.elapsed());
-    assert_eq!(
-        (status, text.as_str()),
-        (500, "begun\nmodprobe: stopped after 3 s\n")
+    assert_eq!(answer(&mut held), (500, format!("begun\n{limit}")));
+    s.want_ended();
+    until("reaped", || !s.process("pid").exists());
+    assert!(
+        s.go.log()
+            .contains("parts: modprobe usbhid: stopped after 3 s\n")
     );
-    for file in ["pid", "pid2"] {
-        let pid = fs::read_to_string(s.at(file)).unwrap();
-        until("gone, and reaped", || {
-            !Path::new("/proc").join(pid.trim()).join("exe").exists()
-        });
-    }
-    let task = format!("/proc/{0}/task/{0}/children", s.go.child.id());
-    until("no child", || {
-        fs::read_to_string(&task).is_ok_and(|all| all.is_empty())
-    });
     s.modprobe("exec yes"); // never stops talking
-    let (status, text) = s.usbhid(r#"{"enabled": true}"#);
-    assert!(status == 500 && text.ends_with("modprobe: stopped after 3 s\n"));
+    let (status, text) = s.usbhid(ON);
+    assert!(status == 500 && text.ends_with(limit));
     s.modprobe("exec >/dev/null 2>&1; sleep 1000"); // closes its output
-    assert_eq!(
-        s.usbhid(r#"{"enabled": true}"#),
-        (500, "modprobe: stopped after 3 s\n".into())
-    );
+    assert_eq!(s.usbhid(ON), (500, limit.into()));
     s.modprobe("exit 0");
-    assert_eq!(s.usbhid(r#"{"enabled": true}"#).0, 200);
+    assert_eq!(s.usbhid(ON).0, 200);
 }
 
-/// With CAP_SYS_ADMIN, in a container only: --ignored --exact system::tests::real_drives
+const ON: &str = r#"{"enabled": true}"#;
+/// It and its child do not care for TERM.
+const HANGS: &str = "trap '' TERM; cd $(dirname $0); echo begun; sleep 1000 & echo $$ >pid; echo $! >new2; mv new2 pid2; wait";
+
+impl System {
+    /// Of a process of HANGS.
+    fn process(&self, file: &str) -> PathBuf {
+        let pid = fs::read_to_string(self.at(file)).unwrap();
+        Path::new("/proc").join(pid.trim())
+    }
+
+    /// modprobe and its child. The entry in /proc can stay until init looks.
+    #[track_caller]
+    fn want_ended(&self) {
+        let all = ["pid", "pid2"].map(|file| self.process(file).join("exe"));
+        until("ended", || !all.iter().any(|exe| exe.exists()));
+    }
+}
+
+#[test]
+fn modprobe_ends_with_us() {
+    let mut s = System::new();
+    s.modprobe(HANGS);
+    let _held = s.ask("POST /api/input/usbhid", ON);
+    until("begun", || s.at("pid2").exists());
+    s.go.link = None;
+    s.go.want_end(Duration::from_secs(1));
+    let start = Instant::now();
+    s.want_ended();
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "only by the limit"
+    );
+}
+
+// what it leaves running can keep its output open
+#[test]
+fn only_modprobe_itself_counts() {
+    let s = System::new();
+    let start = Instant::now();
+    s.modprobe("sleep 30 & exit 0");
+    assert_eq!(s.usbhid(ON).0, 200);
+    s.modprobe("sleep 30 & echo out; exit 1");
+    assert_eq!(
+        s.usbhid(ON),
+        (500, "out\nmodprobe: exit status: 1\n".into())
+    );
+    s.modprobe("yes & sleep 0.1; exit 1");
+    assert_eq!(s.usbhid(ON).0, 500);
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn the_last_wish_for_usbhid_counts() {
+    let s = System::new();
+    s.modprobe(
+        r#"d=$(dirname "$0"); echo "$*" >>$d/said
+        case "$*" in usbhid) sleep 0.3; mkdir -p $d/sys/module/usbhid ;; *) rm -r $d/sys/module/usbhid ;; esac"#,
+    );
+    let mut all = Vec::new();
+    for on in [true, false, true, false] {
+        all.push((
+            s.ask("POST /api/input/usbhid", &format!(r#"{{"enabled": {on}}}"#)),
+            on,
+        ));
+        sleep(Duration::from_millis(50));
+    }
+    for (mut stream, on) in all {
+        let state = format!("{{\n  \"enabled\": {on}\n}}\n");
+        assert_eq!(answer(&mut stream), (200, state));
+    }
+    let said = fs::read_to_string(s.at("said")).unwrap();
+    assert_eq!(said, "usbhid\n-r usbhid\n".repeat(2));
+    assert!(!s.at("sys/module/usbhid").exists());
+}
+
+/// `make test-rust` runs it in a container that may mount.
 #[test]
 #[ignore = "mounts: only in a container that may"]
 fn real_drives() {
@@ -751,7 +893,10 @@ fn real_drives() {
         (500, "STICK: device or resource busy\n".into())
     );
     drop(open);
+    let lock = Path::new("/tmp/.automount-STICK");
+    fs::write(lock, "").unwrap();
     assert_eq!(off("STICK").0, 200);
+    assert!(!lock.exists());
     assert_eq!(off("STICK"), (500, "STICK: Invalid argument\n".into()));
     for at in [swap, other] {
         unmount(&at, UnmountFlags::empty()).unwrap();
@@ -772,6 +917,15 @@ fn real_places() {
         got["disk"]["used"].as_u64().unwrap() + got["disk"]["free"].as_u64().unwrap(),
         total("disk")
     );
+    let root = s.at("a").display().to_string();
+    let said = Command::new("stat")
+        .args(["-f", "-c", "%a %S", &root])
+        .output();
+    let said = String::from_utf8(said.unwrap().stdout).unwrap();
+    let (blocks, size) = said.trim().split_once(' ').unwrap();
+    let free = blocks.parse::<u64>().unwrap() * size.parse::<u64>().unwrap();
+    let near = got["disk"]["free"].as_u64().unwrap().abs_diff(free);
+    assert!(near < 1 << 30, "not what others may use: {near}"); // somebody else writes too
     assert!(got["uptime_seconds"].as_f64().unwrap() > 1.0);
     let mut one = s.go.connect();
     for _ in 0..2 {

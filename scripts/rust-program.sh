@@ -6,6 +6,7 @@
 #   scripts/rust-program.sh --clippy PACKAGE clippy there, for what only builds on Linux
 #
 # PUSH_HACK_VERSION and PUSH_HACK_NAME go into the program (the Makefiles set them).
+# With --test: BOX_OPTIONS for docker run, TEST_ARGS for cargo test.
 # Cargo's downloads stay in build/cargo of the folder it is called from.
 set -euo pipefail
 
@@ -26,7 +27,8 @@ mkdir -p "$CACHE"
 # Same for /cargo: right after rm -r build it can be missing, so wait until it can be written.
 # RUSTUP_TOOLCHAIN: no download because of rust-toolchain.toml.
 in_box() { # <commands>
-    tar -C "$ROOT" --no-xattrs -cf - "${SRC[@]}" | docker run --rm -i --platform linux/amd64 \
+    # shellcheck disable=SC2086
+    tar -C "$ROOT" --no-xattrs -cf - "${SRC[@]}" | docker run --rm -i --platform linux/amd64 ${BOX_OPTIONS:-} \
         -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -e CC_x86_64_unknown_linux_musl=gcc \
         --tmpfs /small:size=64m,exec,mode=1777 \
         -e PUSH_HACK_VERSION -e PUSH_HACK_NAME -v "$CACHE":/cargo "$IMAGE" \
@@ -35,7 +37,7 @@ in_box() { # <commands>
 }
 
 if [ "$1" = --test ]; then
-    in_box "cargo test --locked -p $2 --target $TARGET"
+    in_box "cargo test --locked -p $2 --target $TARGET ${TEST_ARGS:-}"
 elif [ "$1" = --clippy ]; then
     in_box "rustup component add clippy >&2; cargo clippy --locked -p $2 --all-targets --target $TARGET -- -D warnings"
 else

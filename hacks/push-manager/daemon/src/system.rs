@@ -19,22 +19,23 @@ use percent_encoding::percent_decode;
 use rustix::io::Errno;
 use rustix::mount::{UnmountFlags, unmount};
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
-use tokio::sync::{Semaphore, SemaphorePermit, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::time::timeout;
 
 /// All routes are here. false: Go answers them.
 pub const READY: bool = true;
 
-/// Threads of each route, for what can hang.
+/// Threads of `web::work` for roots, and as many for stats: a broken drive or process can hold them.
 const PLACES: usize = 4;
 /// For one of them, then 503.
 const PLACE_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
@@ -54,6 +55,10 @@ struct At {
 struct System {
     app: Arc<App>,
     at: At,
+    roots: Arc<Semaphore>,
+    stats: Arc<Semaphore>,
+    usbhid: Arc<Semaphore>, // one: the last wish must win
+    drives: Mutex<HashMap<OsString, Weak<Semaphore>>>, // that somebody takes off now
 }
 
 pub fn routes(app: Arc<App>) -> Router {
@@ -70,7 +75,14 @@ pub fn routes(app: Arc<App>) -> Router {
 }
 
 fn routes_at(app: Arc<App>, at: At) -> Router {
-    let s = Arc::new(System { app, at });
+    let s = Arc::new(System {
+        app,
+        at,
+        roots: Arc::new(Semaphore::new(PLACES)),
+        stats: Arc::new(Semaphore::new(PLACES)),
+        usbhid: Arc::new(Semaphore::new(1)),
+        drives: Mutex::default(),
+    });
     let (stats, off, hid, state) = (s.clone(), s.clone(), s.clone(), s.clone());
     Router::new()
         .route(
@@ -95,9 +107,9 @@ fn routes_at(app: Arc<App>, at: At) -> Router {
         )
 }
 
-/// One of the few places of a route. None free for 10 s: 503.
-async fn place(places: &'static Semaphore) -> Result<SemaphorePermit<'static>, Refused> {
-    let place = timeout(PLACE_WAIT, places.acquire()).await;
+/// First come, first served. None free for 10 s: 503.
+async fn place(places: Arc<Semaphore>) -> Result<OwnedSemaphorePermit, Refused> {
+    let place = timeout(PLACE_WAIT, places.acquire_owned()).await;
     place.ok().and_then(Result::ok).ok_or_else(busy)
 }
 
@@ -109,7 +121,7 @@ fn busy() -> Refused {
 /// `web::work` for a look at a drive. Short, but a broken drive can hang: it holds `PLACES` of the
 /// threads at most, also when the clients have gone.
 async fn look<T: Send + 'static>(
-    places: &'static Semaphore,
+    places: Arc<Semaphore>,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Refused> {
     let place = place(places).await?;
@@ -123,7 +135,7 @@ async fn look<T: Send + 'static>(
 /// What can take long: on a thread of its own, none of `web::work`. `f` runs to its end, also when
 /// the client has gone or has its answer. For rare things: a new thread is dear.
 async fn apart<T: Send + 'static>(
-    places: &'static Semaphore,
+    places: Arc<Semaphore>,
     f: impl FnOnce(oneshot::Sender<T>) + Send + 'static,
 ) -> Result<T, Refused> {
     let place = place(places).await?;
@@ -170,9 +182,8 @@ fn value_of(query: Option<&str>, name: &str) -> Vec<u8> {
 }
 
 async fn roots(s: Arc<System>, query: Option<String>) -> Result<Response, Refused> {
-    static THREADS: Semaphore = Semaphore::const_new(PLACES);
     let advanced = value_of(query.as_deref(), "advanced") == b"1";
-    let all = look(&THREADS, move || all_roots(&s.app, advanced));
+    let all = look(s.roots.clone(), move || all_roots(&s.app, advanced));
     Ok(json_answer(&all.await?))
 }
 
@@ -233,13 +244,12 @@ fn names(folder: &Path) -> Vec<(OsString, bool)> {
 }
 
 async fn eject(s: Arc<System>, query: Option<String>) -> Result<Response, Refused> {
-    static THREADS: Semaphore = Semaphore::const_new(PLACES);
     let path = PathBuf::from(OsString::from_vec(value_of(query.as_deref(), "path")));
     let Some(name) = drive_name(&s.app.hello.media, &path) else {
         let text = "only /run/media/* paths allowed";
         return Err(Refused::new(StatusCode::FORBIDDEN, text));
     };
-    let done = apart(&THREADS, move |say| {
+    let done = apart(s.drive(&name), move |say| {
         let drive = s.app.hello.media.join(&name);
         let done = (s.at.unmount)(&drive)
             .map_err(|e| refused(&name, &e))
@@ -289,6 +299,17 @@ fn refused(name: &OsStr, e: &io::Error) -> Refused {
 }
 
 impl System {
+    /// One place for each drive: one that hangs stops no other.
+    fn drive(&self, name: &OsStr) -> Arc<Semaphore> {
+        let mut drives = self.drives.lock().unwrap();
+        drives.retain(|_, place| place.strong_count() > 0);
+        drives.get(name).and_then(Weak::upgrade).unwrap_or_else(|| {
+            let place = Arc::new(Semaphore::new(1));
+            drives.insert(name.into(), Arc::downgrade(&place));
+            place
+        })
+    }
+
     /// Loaded: a USB keyboard or mouse works.
     fn usbhid_state(&self) -> Response {
         let on = fs::metadata(self.at.sys.join("module/usbhid")).is_ok();
@@ -297,7 +318,6 @@ impl System {
 }
 
 async fn usbhid(s: Arc<System>, method: Method, body: Body) -> Result<Response, Refused> {
-    static THREADS: Semaphore = Semaphore::const_new(PLACES);
     if method != Method::POST {
         let text = "POST required";
         return Err(Refused::new(StatusCode::METHOD_NOT_ALLOWED, text));
@@ -306,11 +326,14 @@ async fn usbhid(s: Arc<System>, method: Method, body: Body) -> Result<Response, 
     let Some(on) = body.and_then(|body| enabled(&body)) else {
         return Err(Refused::new(StatusCode::BAD_REQUEST, "bad JSON"));
     };
-    let program = s.at.modprobe.clone();
     // -r takes usbkbd and usbmouse too. a device that is in use: an error, no harm
     let args: &[&str] = if on { &["usbhid"] } else { &["-r", "usbhid"] };
-    apart(&THREADS, move |say| modprobe::run(&program, args, say)).await??;
-    Ok(s.usbhid_state())
+    let done = apart(s.usbhid.clone(), move |say| {
+        modprobe::run(&s.app, &s.at.modprobe, args, |done| {
+            let _ = say.send(done.map(|()| s.usbhid_state())); // before the next one begins
+        });
+    });
+    done.await?
 }
 
 /// No key: false, as Go. But never for a key that is only written in another way.

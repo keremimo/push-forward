@@ -94,6 +94,10 @@ rust:
 test-rust:
 	../../scripts/rust-program.sh --clippy push-manager
 	../../scripts/rust-program.sh --test push-manager
+	@# with real drives, in a container of its own: only this one may mount
+	BOX_OPTIONS="--cap-add SYS_ADMIN --security-opt apparmor=unconfined" \
+	  TEST_ARGS="--bin push-manager -- --ignored --exact system::tests::real_drives" \
+	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "1 passed" >/dev/null
 
 # Files on made-up USB drives (FAT, ext4): pulled out after the answer, full, mounted in a folder. Docker.
 # --privileged: loop devices and mounts, only there
