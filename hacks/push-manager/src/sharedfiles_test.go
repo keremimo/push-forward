@@ -75,6 +75,39 @@ func TestFilterFollowsANewFile(t *testing.T) {
 	filt[4], pass[midiPassPads] = 0, 0 // somebody still has the old ones: no crash
 }
 
+// push-manager runs, Push Display is installed later.
+func TestWatchConnectsLater(t *testing.T) {
+	dir := t.TempDir()
+	useFiltFiles(t, dir)
+	oldShm := shm
+	t.Cleanup(func() { shm = oldShm; quietStart.Store(false) })
+	path := filepath.Join(dir, "framebuf")
+	gave := func() { t.Error("gave the surface back: nobody had these files") }
+
+	shm = &coredisplay.Shm{Path: path}
+	if recheckSharedFiles(gave); shm.Connected() {
+		t.Fatal("connected to nothing")
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("made framebuf: that is the hook's work")
+	}
+
+	fb := make([]byte, 16+dispBytes)
+	copy(fb, "HSUP\x01")
+	if err := os.WriteFile(path, fb, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	shm = &coredisplay.Shm{Path: path} // the 5 s of the first try are over
+	quietStart.Store(true)
+	if recheckSharedFiles(gave); shm.Connected() {
+		t.Error("connected in a quiet start")
+	}
+	quietStart.Store(false)
+	if recheckSharedFiles(gave); !shm.Connected() {
+		t.Error("not connected")
+	}
+}
+
 // All files, and the surface goes back to Live once.
 func TestWatchSharedFiles(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "push-display")

@@ -40,13 +40,14 @@ test:
 
 # Start guard, watcher and service, in both shells. Then the install scripts. Not root: root can write read-only folders.
 # /opt/push3: test put real programs there.
+OK = sh ../../scripts/test/ok.sh
 GUARD_RUN = docker run --rm --init --user 65534 --tmpfs /opt/push3:exec,mode=1777 -v "$(CURDIR)":/work:ro
 test-guard:
-	$(GUARD_RUN) debian:bookworm-slim sh /work/test/guard_test.sh
-	$(GUARD_RUN) busybox:1.36 sh /work/test/guard_test.sh
-	$(GUARD_RUN) debian:bookworm-slim sh /work/test/service_test.sh
-	$(GUARD_RUN) busybox:1.36 sh /work/test/service_test.sh
-	docker run --rm --init --user 65534 -v "$(CURDIR)/../..":/repo:ro debian:bookworm-slim \
+	$(OK) guard_test $(GUARD_RUN) debian:bookworm-slim sh /work/test/guard_test.sh
+	$(OK) guard_test $(GUARD_RUN) busybox:1.36 sh /work/test/guard_test.sh
+	$(OK) service_test $(GUARD_RUN) debian:bookworm-slim sh /work/test/service_test.sh
+	$(OK) service_test $(GUARD_RUN) busybox:1.36 sh /work/test/service_test.sh
+	$(OK) install_test docker run --rm --init --user 65534 -v "$(CURDIR)/../..":/repo:ro debian:bookworm-slim \
 	  bash /repo/hacks/push-display/test/install_test.sh
 
 # Two builds of the hook, same input: every output must be the same (Docker, half a minute).

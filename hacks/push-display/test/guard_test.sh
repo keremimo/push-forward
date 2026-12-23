@@ -517,4 +517,4 @@ run 'watcher: note stays for the guard' w_note_left_for_guard
 
 end_watchers
 rm -rf "$TMP"
-echo 'all passed'
+echo 'guard_test: ok'

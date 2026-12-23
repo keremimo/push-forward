@@ -13,8 +13,8 @@ test-remote-script:
 # package-release.sh on a copy of the repo (needs make, python3), then install.sh --repair against a
 # made-up Push. install and uninstall: make -C hacks/push-display test-guard
 test-scripts:
-	bash scripts/test/package_test.sh
-	docker run --rm --init --user 65534 -v "$(CURDIR)":/repo:ro debian:bookworm-slim bash /repo/scripts/test/repair_test.sh
+	sh scripts/test/ok.sh package_test bash scripts/test/package_test.sh
+	sh scripts/test/ok.sh repair_test docker run --rm --init --user 65534 -v "$(CURDIR)":/repo:ro debian:bookworm-slim bash /repo/scripts/test/repair_test.sh
 
 vet:
 	cd core && GOOS=linux GOARCH=amd64 go vet ./...

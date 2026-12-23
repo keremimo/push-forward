@@ -21,7 +21,9 @@ func watchSharedFiles() {
 
 // recheckSharedFiles calls toLive if the hook has new files: Home or an app had
 // the old ones, and the new Push app never heard of it.
+// Never connected (Push Display installed later): connect, nobody had anything.
 func recheckSharedFiles(toLive func()) {
+	ensureShm()
 	screen, midi := shm.Recheck(), recheckMidiFiles()
 	mirrorSrc.Recheck()
 	if screen || midi {
