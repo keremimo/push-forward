@@ -13,6 +13,7 @@ use flags::{Run, Verb};
 use lock::LockError;
 use std::ffi::OsString;
 use std::io::Write;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use web::{Say, Store};
@@ -88,8 +89,9 @@ fn run(args: &[OsString]) -> i32 {
     });
     if let Err(e) = end {
         log::line(&format!("listen {addr}: {e}"));
+        return 1;
     }
-    1
+    0 // TERM
 }
 
 fn push_hack_dir() -> PathBuf {
@@ -130,10 +132,22 @@ fn once(
             return 1;
         }
     };
-    let done = work(&mut |line| {
+    let mut say = |line: &str| {
         let _ = writeln!(out, "{line}");
-    });
-    if done.is_err() { 1 } else { 0 }
+    };
+    if careful(work, &mut say).is_err() {
+        1
+    } else {
+        0
+    }
+}
+
+/// A panic is one more failure with an `error:` line.
+fn careful(work: impl FnOnce(Say) -> Result<(), ()>, say: Say) -> Result<(), ()> {
+    catch_unwind(AssertUnwindSafe(|| work(&mut *say))).unwrap_or_else(|_| {
+        say(web::BUG);
+        Err(())
+    })
 }
 
 /// At the start of the daemon: no list of hacks that are on yet: make it now, before a system
@@ -145,7 +159,7 @@ fn remember(dir: &Path, work: impl FnOnce(Say) -> Result<(), ()>) {
         Err(e) => return log::line(&format!("remember: {e}")),
     };
     let mut said = Vec::new();
-    if work(&mut |line| said.push(line.to_string())).is_err() {
+    if careful(work, &mut |line| said.push(line.to_string())).is_err() {
         log::line(&format!("remember: {}", said.join(" | ")));
     }
 }
@@ -247,6 +261,24 @@ mod tests {
             .filter(|l| l.contains(t.0.to_str().unwrap()))
             .collect();
         assert_eq!(mine, [&format!("remember: error: {}", t.0.display())]);
+    }
+
+    #[test]
+    fn a_panic_ends_with_1() {
+        let t = Folder::new();
+        let mut out = Vec::new();
+        let work = |say: Say| -> Result<(), ()> {
+            say(">> a: on");
+            panic!("asked for")
+        };
+        assert_eq!(
+            once(Verb::Repair, &t.0, SHORT, work, &mut out, &mut Vec::new()),
+            1
+        );
+        let bug = "error: Push Catalog has a bug here, see its log\n";
+        assert_eq!(String::from_utf8(out).unwrap(), format!(">> a: on\n{bug}"));
+        remember(&t.0, |_| panic!("asked for")); // daemon goes on
+        lock::take(&t.0, Duration::from_secs(5)).expect("lock is free again");
     }
 
     #[test]

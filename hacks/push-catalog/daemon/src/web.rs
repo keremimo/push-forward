@@ -11,16 +11,44 @@ use axum::http::{Method, StatusCode};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
-use axum::serve::ListenerExt;
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::{Service, service_fn};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::service::TowerToHyperService;
 use serde_json::Value;
+use socket2::{Domain, SockRef, Socket, TcpKeepalive, Type};
+use std::future::poll_fn;
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, ToSocketAddrs};
 use std::path::PathBuf;
+use std::pin::pin;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::task::spawn_blocking;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
+use std::time::{Duration, Instant};
+use tokio::net::TcpStream;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::Semaphore;
+use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::time::sleep;
+
+/// To send a request, also for the next one on the same connection.
+const HEADER_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+/// After TERM, for running actions. The init script kills after about 5 s.
+const END_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 4 });
+/// Open at the same time, far below the number of files a program may open.
+const CONNECTIONS: usize = 40;
+/// Blocking code at the same time.
+const THREADS: usize = 32;
+/// Actions that run or wait for the lock, and loading catalogs: so many of each. The other
+/// threads stay free for short reading.
+const PLACES: usize = 8;
 
 const PAGE: &[u8] = include_bytes!("../../src/index.html");
+
+/// Answer after a panic.
+pub const BUG: &str = "error: Push Catalog has a bug here, see its log";
 
 /// How long an action waits for another one.
 pub const LOCK_WAIT: Duration = Duration::from_secs(5);
@@ -79,35 +107,147 @@ pub fn listen(addr: &str) -> io::Result<TcpListener> {
         None => host,
     };
     if host.is_empty() || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_unspecified()) {
-        return match TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)) {
-            Err(e) if e.kind() != ErrorKind::AddrInUse => {
-                TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))
-            } // IPv6 is off
-            both => both,
-        };
+        return listen_all(Ipv6Addr::UNSPECIFIED, port);
     }
     let mut found: Vec<SocketAddr> = (host, port).to_socket_addrs()?.collect();
     found.sort_by_key(SocketAddr::is_ipv6); // a name: IPv4 first, as Go
-    TcpListener::bind(&found[..])
+    let mut last = wrong();
+    for at in found {
+        match bind(at) {
+            Ok(listener) => return Ok(listener),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
-/// Ends only with an error.
+/// IPv6 and IPv4 on one socket. six: tests give an address that cannot work.
+fn listen_all(six: Ipv6Addr, port: u16) -> io::Result<TcpListener> {
+    match bind((six, port).into()) {
+        // IPv6 is off
+        Err(e) if e.kind() != ErrorKind::AddrInUse => bind((Ipv4Addr::UNSPECIFIED, port).into()),
+        both => both,
+    }
+}
+
+// not TcpListener::bind: that leaves it to the system if [::] takes IPv4
+fn bind(at: SocketAddr) -> io::Result<TcpListener> {
+    let socket = Socket::new(Domain::for_address(at), Type::STREAM, None)?; // close-on-exec
+    if at.is_ipv6() {
+        socket.set_only_v6(false)?;
+    }
+    socket.set_reuse_address(true)?;
+    socket.bind(&at.into())?;
+    socket.listen(128)?;
+    Ok(socket.into())
+}
+
+/// Until TERM, or an error.
 pub fn serve(listener: TcpListener, store: Store) -> io::Result<()> {
-    listener.set_nonblocking(true)?;
-    let mut runtime = tokio::runtime::Builder::new_current_thread();
-    runtime
-        .enable_all()
-        .max_blocking_threads(32)
-        .build()?
-        .block_on(async {
-            let listener = tokio::net::TcpListener::from_std(listener)?.tap_io(|c| {
-                let _ = c.set_nodelay(true);
-            });
-            axum::serve(listener, router(Arc::new(store))).await
-        })
+    serve_until(listener, store, async {
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => _ = term.recv().await,
+            Err(e) => {
+                log::line(&format!("TERM will not wait for actions: {e}"));
+                std::future::pending().await
+            }
+        }
+    })
 }
 
-fn router(store: Arc<Store>) -> Router {
+fn serve_until(
+    listener: TcpListener,
+    store: Store,
+    stop: impl Future<Output = ()>,
+) -> io::Result<()> {
+    listener.set_nonblocking(true)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(THREADS)
+        .build()?;
+    let ended = runtime.block_on(async {
+        let actions = Arc::new(Semaphore::new(PLACES));
+        let listener = tokio::net::TcpListener::from_std(listener)?;
+        accept(listener, router(Arc::new(store), actions.clone()), stop).await;
+        // a cut action leaves a hack half done: let it end, start no other
+        actions.close();
+        let start = Instant::now();
+        let running = || actions.available_permits() < PLACES;
+        if running() {
+            while running() && start.elapsed() < END_WAIT {
+                sleep(Duration::from_millis(20)).await;
+            }
+            if !running() {
+                sleep(Duration::from_millis(50)).await; // its answer goes out
+            }
+        }
+        Ok(())
+    });
+    runtime.shutdown_background(); // drop would wait for all blocking work
+    ended
+}
+
+struct Connection {
+    task: JoinHandle<()>,
+    busy: Arc<AtomicBool>, // a request is being worked on
+}
+
+/// One task for each connection, until `stop`.
+async fn accept(listener: tokio::net::TcpListener, routes: Router, stop: impl Future<Output = ()>) {
+    let mut stop = pin!(stop);
+    let mut open: Vec<Connection> = Vec::new(); // oldest first
+    loop {
+        let next = poll_fn(|cx| match stop.as_mut().poll(cx) {
+            Poll::Ready(()) => Poll::Ready(None),
+            Poll::Pending => listener.poll_accept(cx).map(Some),
+        });
+        let stream = match next.await {
+            Some(Ok((stream, _))) => stream,
+            Some(Err(_)) => {
+                sleep(Duration::from_millis(100)).await; // client gone, or no more files: old ones end
+                continue;
+            }
+            None => return,
+        };
+        open.retain(|c| !c.task.is_finished());
+        if open.len() >= CONNECTIONS {
+            // oldest that only waits makes room. all work: new one is closed
+            match open.iter().position(|c| !c.busy.load(Ordering::Relaxed)) {
+                Some(i) => open.remove(i).task.abort(),
+                None => continue,
+            }
+        }
+        let busy = Arc::new(AtomicBool::new(false));
+        let task = tokio::spawn(connection(stream, routes.clone(), busy.clone()));
+        open.push(Connection { task, busy });
+    }
+}
+
+async fn connection(stream: TcpStream, routes: Router, busy: Arc<AtomicBool>) {
+    let _ = stream.set_nodelay(true);
+    // finds a phone that is gone. no read timeout: answer of a long install must arrive
+    let alive = TcpKeepalive::new()
+        .with_time(Duration::from_secs(15))
+        .with_interval(Duration::from_secs(15));
+    let _ = SockRef::from(&stream).set_tcp_keepalive(&alive);
+    let routes = TowerToHyperService::new(routes);
+    let service = service_fn(move |request: Request<Incoming>| {
+        busy.store(true, Ordering::Relaxed);
+        let (answer, busy) = (routes.call(request), busy.clone());
+        async move {
+            let answer = answer.await;
+            busy.store(false, Ordering::Relaxed);
+            answer
+        }
+    });
+    let _ = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEADER_WAIT)
+        .serve_connection(TokioIo::new(stream), service)
+        .await; // Err: client went away or was too slow
+}
+
+fn router(store: Arc<Store>, actions: Arc<Semaphore>) -> Router {
     let html = [(CONTENT_TYPE, "text/html; charset=utf-8")];
     let mut routes = Router::new().route("/", any(async move || (html, PAGE)));
     for (path, read, failed) in [
@@ -124,9 +264,23 @@ fn router(store: Arc<Store>) -> Router {
         ),
     ] {
         let store = store.clone();
-        let answer = async move || match work(path, move || read(&store)).await {
-            Ok(value) => json(&value),
-            Err(why) => text(failed, &why),
+        let places = (path == "/api/catalog").then(|| Arc::new(Semaphore::new(PLACES)));
+        let answer = async move || {
+            let place = places.map(Semaphore::try_acquire_owned).transpose();
+            let Ok(place) = place else {
+                return text(
+                    failed,
+                    "error: the catalog is loading too many times at once",
+                );
+            };
+            let done = work(path, move || {
+                let _place = place;
+                read(&store)
+            });
+            match done.await {
+                Ok(value) => json(&value),
+                Err(why) => text(failed, &why),
+            }
         };
         routes = routes.route(path, any(answer));
     }
@@ -136,9 +290,9 @@ fn router(store: Arc<Store>) -> Router {
         ("disable", store.disable),
         ("enable", store.enable),
     ] {
-        let store = store.clone();
+        let (store, places) = (store.clone(), actions.clone());
         let answer = async move |method: Method, Query(query): Query<Vec<(String, String)>>| {
-            action(store, verb, act, method, query).await
+            action(store, places, verb, act, method, query).await
         };
         routes = routes.route(&format!("/api/{verb}"), any(answer));
     }
@@ -181,6 +335,7 @@ fn foreign(request: &Request) -> bool {
 /// install, remove, disable, enable: one at a time, lines go to the page.
 async fn action(
     store: Arc<Store>,
+    places: Arc<Semaphore>,
     verb: &'static str,
     act: Act,
     method: Method,
@@ -196,9 +351,14 @@ async fn action(
     if !valid_id(&id) {
         return text(StatusCode::BAD_REQUEST, "invalid id");
     }
+    let busy = || text(StatusCode::CONFLICT, &LockError::Busy.to_string());
+    let Ok(place) = places.clone().try_acquire_owned() else {
+        return busy();
+    };
     let name = format!("{verb} {id}");
     let logged = name.clone();
     let done = work(&name, move || {
+        let _place = place;
         // in here, not after the await: nobody comes back when the page is closed
         let log = |why: &str| {
             log::line(&format!(
@@ -214,6 +374,9 @@ async fn action(
                 return Err(why);
             }
         };
+        if places.is_closed() {
+            return Ok(None); // program ends
+        }
         let mut output = String::new();
         let ok = act(&store, &id, &mut |line| output.extend([line, "\n"])).is_ok();
         if !ok {
@@ -222,7 +385,7 @@ async fn action(
         Ok(Some((ok, output)))
     });
     let (ok, output) = match done.await {
-        Ok(None) => return text(StatusCode::CONFLICT, &LockError::Busy.to_string()),
+        Ok(None) => return busy(),
         Ok(Some(done)) => done,
         Err(why) => (false, why),
     };
@@ -237,7 +400,7 @@ async fn work<T: Send + 'static>(
 ) -> Result<T, String> {
     spawn_blocking(f).await.unwrap_or_else(|e| {
         log::line(&format!("{name}: {e}"));
-        Err("error: Push Catalog has a bug here, see its log".into())
+        Err(BUG.into())
     })
 }
 
@@ -272,8 +435,7 @@ mod tests {
     use std::io::{Read as _, Write as _};
     use std::net::{SocketAddr, TcpStream};
     use std::process::{Command, Stdio};
-    use std::thread::sleep;
-    use std::time::Instant;
+    use std::thread::{JoinHandle, ScopedJoinHandle, sleep};
 
     const VERBS: [&str; 4] = ["install", "remove", "disable", "enable"];
     const BUSY: &str = "Something else is running in Push Catalog.\n";
@@ -302,6 +464,10 @@ mod tests {
                 return Err(());
             }
             "panic" => panic!("asked for"),
+            "long" => {
+                sleep(HEADER_WAIT * 3 / 2); // END_WAIT is as long
+                mark(s, "long has ended");
+            }
             "slow" => {
                 sleep(Duration::from_millis(500));
                 mark(s, "slow has ended");
@@ -315,7 +481,11 @@ mod tests {
 
     /// Address of a server that runs until the tests end.
     fn start(t: &Folder) -> SocketAddr {
-        start_store(Store {
+        start_store(marking(t))
+    }
+
+    fn marking(t: &Folder) -> Store {
+        Store {
             dir: t.0.clone(),
             lock_wait: Duration::from_millis(200),
             catalog: |s| {
@@ -328,7 +498,62 @@ mod tests {
             remove: |s, id, say| act(s, "remove", id, say),
             disable: |s, id, say| act(s, "disable", id, say),
             enable: |s, id, say| act(s, "enable", id, say),
-        })
+        }
+    }
+
+    /// For routes that must wait: until the test makes the file.
+    fn wait_for_go(s: &Store) -> Result<Value, String> {
+        mark(s, "waits");
+        until(|| s.dir.join("go").exists());
+        Ok(json!([]))
+    }
+
+    /// A server that a test can end as TERM does.
+    struct Server {
+        addr: SocketAddr,
+        stop: Arc<AtomicBool>,
+        thread: JoinHandle<io::Result<()>>,
+    }
+
+    impl Server {
+        fn new(store: Store) -> Server {
+            let listener = listen("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let seen = stop.clone();
+            let stopped = async move {
+                while !seen.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            let thread = std::thread::spawn(move || serve_until(listener, store, stopped));
+            Server { addr, stop, thread }
+        }
+
+        /// How long it took to end.
+        fn end(self) -> Duration {
+            let start = Instant::now();
+            self.stop.store(true, Ordering::Relaxed);
+            until(|| self.thread.is_finished());
+            self.thread.join().unwrap().unwrap();
+            start.elapsed()
+        }
+    }
+
+    /// Sends this and leaves the connection open.
+    fn send(to: SocketAddr, text: &str) -> TcpStream {
+        let mut c = TcpStream::connect(to).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        c.write_all(text.as_bytes()).unwrap();
+        c
+    }
+
+    /// Closed without an answer. A reset is closed too.
+    fn closed(mut c: &TcpStream) -> bool {
+        match c.read(&mut [0; 1]) {
+            Ok(n) => n == 0,
+            Err(e) => e.kind() == ErrorKind::ConnectionReset,
+        }
     }
 
     fn start_store(store: Store) -> SocketAddr {
@@ -717,6 +942,178 @@ mod tests {
             ask(start_store(store), "GET", "/api/catalog", &[]).status,
             502
         );
+    }
+
+    // --- limits ---
+
+    #[test]
+    fn half_requests_do_not_keep_others_out() {
+        let t = Folder::new();
+        let to = start(&t);
+        let half: Vec<_> = (0..100)
+            .map(|_| send(to, "GET / HTTP/1.1\r\nHost:"))
+            .collect();
+        let start = Instant::now();
+        assert_eq!(ask(to, "GET", "/", &[]).status, 200);
+        assert!(start.elapsed() < HEADER_WAIT / 2, "{:?}", start.elapsed());
+        assert!(half.iter().all(closed)); // each one after HEADER_WAIT at the latest
+        assert!(start.elapsed() < HEADER_WAIT * 4, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn an_idle_connection_ends_a_waiting_one_does_not() {
+        let t = Folder::new();
+        let to = start(&t);
+        for path in ["/api/installed", "/api/install?id=long"] {
+            let mut c = send(to, &format!("POST {path} HTTP/1.1\r\nHost: a\r\n\r\n"));
+            let mut all = String::new();
+            c.read_to_string(&mut all).unwrap(); // to its end: server has closed it
+            assert!(all.starts_with("HTTP/1.1 200 "), "{path} {all}");
+        }
+        assert_eq!(ran(&t), "install long\nlong has ended\n");
+    }
+
+    #[test]
+    fn waiting_actions_leave_room_for_reading() {
+        let t = Folder::new();
+        let mut store = marking(&t);
+        store.lock_wait = Duration::from_secs(20);
+        store.catalog = wait_for_go;
+        let to = start_store(store);
+        let held = lock::take(&t.0, Duration::ZERO).unwrap();
+        std::thread::scope(|s| {
+            let ask_many = |method, path| {
+                (0..20)
+                    .map(|_| s.spawn(move || ask(to, method, path, &[])))
+                    .collect::<Vec<_>>()
+            };
+            let actions = ask_many("POST", "/api/enable?id=x");
+            let catalogs = ask_many("GET", "/api/catalog");
+            let done =
+                |all: &[ScopedJoinHandle<Answer>]| all.iter().filter(|a| a.is_finished()).count();
+            // 8 of each wait, the others have their answer at once
+            until(|| done(&actions) == 12 && done(&catalogs) == 12);
+            let start = Instant::now();
+            for path in ["/api/installed", "/api/progress"] {
+                assert_eq!(ask(to, "GET", path, &[]).status, 200);
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(1),
+                "{:?}",
+                start.elapsed()
+            );
+            drop(held);
+            fs::write(t.0.join("go"), "").unwrap();
+            let answers = |all: Vec<ScopedJoinHandle<Answer>>, good, bad, why: &str| {
+                let all: Vec<Answer> = all.into_iter().map(|a| a.join().unwrap()).collect();
+                assert_eq!(all.iter().filter(|a| a.status == good).count(), 8);
+                assert_eq!(
+                    all.iter()
+                        .filter(|a| a.status == bad && a.body == why)
+                        .count(),
+                    12
+                );
+            };
+            answers(actions, 200, 409, BUSY);
+            answers(
+                catalogs,
+                200,
+                502,
+                "error: the catalog is loading too many times at once\n",
+            );
+        });
+        assert_eq!(
+            post(to, "/api/enable?id=x").status,
+            200,
+            "all places are free again"
+        );
+    }
+
+    #[test]
+    fn when_all_connections_work_a_new_one_is_closed() {
+        let t = Folder::new();
+        let mut store = marking(&t);
+        store.installed = wait_for_go;
+        let to = start_store(store);
+        let mut busy: Vec<_> = (0..CONNECTIONS)
+            .map(|_| {
+                send(
+                    to,
+                    "GET /api/installed HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+                )
+            })
+            .collect();
+        until(|| ran(&t).lines().count() == THREADS);
+        assert!(closed(&send(to, "")));
+        fs::write(t.0.join("go"), "").unwrap();
+        for c in &mut busy {
+            let mut all = String::new();
+            c.read_to_string(&mut all).unwrap();
+            assert!(all.starts_with("HTTP/1.1 200 "), "{all}");
+        }
+        assert_eq!(ask(to, "GET", "/", &[]).status, 200);
+    }
+
+    // --- TERM ---
+
+    #[test]
+    fn ends_at_once_without_an_action() {
+        let t = Folder::new();
+        let server = Server::new(marking(&t));
+        let addr = server.addr;
+        assert_eq!(ask(addr, "GET", "/", &[]).status, 200);
+        let _idle = send(addr, "GET / HTTP/1.1\r\n");
+        let took = server.end();
+        assert!(took < Duration::from_millis(500), "{took:?}");
+        assert!(TcpStream::connect(addr).is_err());
+    }
+
+    #[test]
+    fn ends_after_the_running_action_and_starts_no_other() {
+        let t = Folder::new();
+        let mut store = marking(&t);
+        store.lock_wait = Duration::from_secs(5);
+        let server = Server::new(store);
+        let addr = server.addr;
+        std::thread::scope(|s| {
+            let first = s.spawn(move || post(addr, "/api/install?id=slow"));
+            until(|| ran(&t) == "install slow\n");
+            let second = s.spawn(move || post(addr, "/api/enable?id=x"));
+            sleep(Duration::from_millis(100));
+            let took = server.end();
+            assert!(took < END_WAIT, "{took:?}");
+            assert!(first.join().unwrap().body.contains("install slow"));
+            assert_eq!(second.join().unwrap().status, 409);
+        });
+        assert_eq!(ran(&t), "install slow\nslow has ended\n");
+    }
+
+    #[test]
+    fn does_not_wait_for_ever_for_an_action() {
+        let t = Folder::new();
+        let server = Server::new(marking(&t));
+        let _page = send(
+            server.addr,
+            "POST /api/install?id=long HTTP/1.1\r\nHost: a\r\n\r\n",
+        );
+        until(|| ran(&t) == "install long\n");
+        let took = server.end();
+        assert!(took >= END_WAIT && took < END_WAIT * 5 / 4, "{took:?}");
+        assert_eq!(ran(&t), "install long\n");
+    }
+
+    // --- listening ---
+
+    #[test]
+    fn without_ipv6_it_takes_ipv4() {
+        // no machine has this address, so it fails as with IPv6 off
+        let l = listen_all("2001:db8::1".parse().unwrap(), 0).unwrap();
+        assert_eq!(l.local_addr().unwrap().ip(), Ipv4Addr::UNSPECIFIED);
+        // a port in use is no reason for IPv4 alone
+        let taken = listen(":0").unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let e = listen_all(Ipv6Addr::UNSPECIFIED, port).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::AddrInUse);
     }
 
     #[test]

@@ -5,8 +5,11 @@ members = ["crates/push-shm", "hacks/push-catalog/daemon", "hacks/push-display/h
 # for the programs. hook has its own few
 [workspace.dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query"] }
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["service", "tokio"] }
 serde_json = { version = "1", default-features = false, features = ["std", "preserve_order"] }
-tokio = { version = "1", default-features = false, features = ["rt", "net", "signal", "time"] }
+socket2 = "0.6"
+tokio = { version = "1", default-features = false, features = ["rt", "net", "signal", "sync", "time"] }
 
 # panic unwinds: hook catches it, Push3 lives
 [profile.release]
