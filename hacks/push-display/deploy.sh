@@ -66,6 +66,7 @@ fi
 # ── Deploy .so ────────────────────────────────────────────────────────────────
 info "Deploying push_hook.so..."
 push_exec_root "mkdir -p '${REMOTE_DIR}'"
+drop_update_record push-display
 push_replace_root "${HOOK_SO}" "${REMOTE_SO}" 755
 push_guard_files "${SCRIPT_DIR}" "${REMOTE_DIR}"
 copy_service

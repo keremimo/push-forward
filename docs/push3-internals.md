@@ -952,17 +952,19 @@ H=$(timeout 3 sh /data/push-hack/hacks/push-display/start-guard 2>/dev/null) || 
 ```
 
 Without a `timeout` program on the Push, `service.initd` puts no line in and takes an old one
-out: the guard must never run without a time limit. The screen then stays off. The guard prints the hook's path, or
-nothing. It leaves the hook out for one of these, in this order: `update` (the file `off`),
-`crashes` (the file `off`, or 3 or more starts that did not become healthy), `version` (the
+out: the guard must never run without a time limit. The screen is then off from the next start.
+A Push app that already runs keeps an old hook until the Push is turned off and on.
+
+The guard prints the hook's path, or nothing. It leaves the hook out for one of these, in this
+order: `update` (the file `off`), `crashes` (the file `off`, or 3 or more starts that did not become healthy), `version` (the
 number after `-v` in `VERSION_ID` of `/etc/os-release` is not in `known-os` and not in
 `allowed-os`). It also leaves it out when `guard-watch` is missing or broken, or a state file
 cannot be written.
 
 At boot, `S21push3` runs the line. `S99push-hack-push-display` (`service.initd start`) runs
 later. It puts the line back if it is gone, for the next start, and never restarts anything: a
-system update can be running. Only `apply`, `restart` and `stop` restart the Push app. A second run while the launcher lives gives the same answer and
-counts nothing.
+system update can be running. Only `apply`, `restart` and `stop` restart the Push app. A second
+run while the launcher lives gives the same answer and counts nothing.
 
 With the hook, the guard starts `guard-watch`. Every 5 seconds, for 10 minutes, it looks for
 `/opt/push3/Live` and `/opt/push3/Push3` in `/proc/<n>/cmdline`. The `comm` of Live is
@@ -1013,6 +1015,10 @@ After **Prepare for update** (`off` is `update` and the next start is without th
 | yes | no Push3 runs | `starting` | Not ready yet: the Push app does not run |
 | yes | cannot be read | `unchecked` | Not ready: do not start the update |
 | yes | no | `ready` | Ready |
+
+The web page says "Ready" only from an answer that is less than 10 seconds old. It asks every 5
+seconds. While it has no such answer, or while **Turn it back on** runs, it says not to start
+the update.
 
 ### Open questions
 

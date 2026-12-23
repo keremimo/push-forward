@@ -199,20 +199,34 @@ CASE="install drops the record of an old update before Push Manager starts"
 U=$R/data/push-hack/update
 mkdir -p "$U/staging/files"
 echo '{}' >"$U/pending.json"; echo keep >"$U/settings.json"
-run scripts/install.sh --yes --hack push-catalog || fail "exit $?"
-[ -e "$U/pending.json" ] || fail "another hack: gone"
 run scripts/install.sh --yes --dry-run || fail "exit $?"
 [ -e "$U/pending.json" ] || fail "dry run: gone"
-run scripts/install.sh --yes || fail "exit $?"
-[ -e "$U/pending.json" ] || [ -e "$U/staging" ] && fail "still there"
-[ -e "$U/settings.json" ] || fail "settings gone"
-[ "$(grep -n 'pending.json' "$LOG" | head -n 1 | cut -d: -f1)" -lt "$(grep -nE '^scp|push-manager start' "$LOG" | head -n 1 | cut -d: -f1)" ] || fail "too late"
+REST="An unfinished Push Hack update was found. Run ./scripts/install.sh, so that all parts have the same version."
+# Before the first new file. Rest: the command
+dropped() {
+    CASE="record of an old update: $*"
+    mkdir -p "$U/staging/files"; echo '{}' >"$U/pending.json"
+    echo y | run "$@" || fail "exit $?"
+    [ -e "$U/pending.json" ] || [ -e "$U/staging" ] && fail "still there"
+    [ -e "$U/settings.json" ] || fail "settings gone"
+    [ "$(grep -n 'pending.json' "$LOG" | head -n 1 | cut -d: -f1)" -lt "$(grep -nE '^scp|push-manager start' "$LOG" | head -n 1 | cut -d: -f1)" ] || fail "too late"
+}
+dropped scripts/install.sh --yes
+has "$REST" && fail "full install asks for a full install"
+for ONE in push-display push-catalog push-manager; do
+    dropped scripts/install.sh --yes --hack $ONE
+    has "$REST" || fail "text"
+done
+dropped hacks/push-display/deploy.sh --no-build
+has "$REST" || fail "text"
+run scripts/install.sh --yes --hack push-catalog || fail "exit $?"
+has "$REST" && fail "no record, but says so"
 
 CASE="no timeout program on the Push: all but the screen"
 push 3.23
 printf '#!/bin/sh\nexit 127\n' >"$R/bin/timeout"; chmod +x "$R/bin/timeout"
 run scripts/install.sh --yes || fail "exit $?"
-has "Your Push has no 'timeout' program, so the start check is not safe. Push Hack's screen stays off." || fail "text"
+has "Your Push has no 'timeout' program, so the start check is not safe. Push Hack's screen is off after the next start. Turn your Push off and on with its power button. Before an AbletonOS update, use uninstall.sh." || fail "text"
 has "Installation complete" || fail "not complete"
 cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
 eq app "$(app)" ""

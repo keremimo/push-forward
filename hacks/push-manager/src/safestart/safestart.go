@@ -63,6 +63,24 @@ const (
 // ErrNoGuard: an install from before the guard, or half of one.
 var ErrNoGuard = errors.New("Run install.sh once from a computer.")
 
+// ErrNoTimeout is an ErrNoGuard too, but install.sh cannot help: it leaves the
+// line out on such a Push. The Push app that runs can still have an old hook.
+var ErrNoTimeout error = noTimeout{}
+
+type noTimeout struct{}
+
+func (noTimeout) Error() string {
+	return "Your Push has no 'timeout' program, so Push Hack's screen cannot be used here. Before an AbletonOS update, run uninstall.sh from a computer."
+}
+func (noTimeout) Unwrap() error { return ErrNoGuard }
+
+func (g *Guard) noGuard() error {
+	if !g.HasTimeout() {
+		return ErrNoTimeout
+	}
+	return ErrNoGuard
+}
+
 // The files of the guard are damaged: nothing here can repair them.
 var errDamaged = errors.New("Run install.sh from a computer.")
 
@@ -86,17 +104,21 @@ type Guard struct {
 	Catalog string
 	Limit   time.Duration
 	// Init is the script that starts the Push app. Only read.
-	Init    string
-	Proc    string      // /proc
-	Quiet   func() bool // is this a quiet start? nil = no
-	mu      sync.Mutex  // one Prepare or ScreenOn at a time
-	running atomic.Bool // one of them runs
-	late    atomic.Bool // a -resume runs past its limit
+	Init  string
+	Proc  string      // /proc
+	Quiet func() bool // is this a quiet start? nil = no
+	// HasTimeout: does the Push have the program that the line in push3 needs?
+	HasTimeout func() bool
+	mu         sync.Mutex  // one Prepare or ScreenOn at a time
+	running    atomic.Bool // one of them runs
+	late       atomic.Bool // a -resume runs past its limit
 }
 
 // New: dir is the push-display folder.
 func New(dir string) *Guard {
-	return &Guard{dir: dir, Catalog: filepath.Join(filepath.Dir(dir), "push-catalog", "push-catalog"), Limit: 2 * time.Minute, Init: "/etc/init.d/push3", Proc: "/proc"}
+	g := &Guard{dir: dir, Catalog: filepath.Join(filepath.Dir(dir), "push-catalog", "push-catalog"), Limit: 2 * time.Minute, Init: "/etc/init.d/push3", Proc: "/proc"}
+	g.HasTimeout = func() bool { return g.sh(nil, "-c", "timeout 3 true") == nil } // as service.initd
+	return g
 }
 
 // ── files ──────────────────────────────────────────────────────────────────
@@ -383,7 +405,7 @@ func (g *Guard) Prepare() error {
 	}
 	defer end()
 	if asked, _ := g.asked(); !asked || !g.has("start-guard") || !g.hasFolder() {
-		return ErrNoGuard
+		return g.noGuard()
 	}
 	_, noted := g.read(suspended)
 	early := notReady
@@ -442,7 +464,7 @@ func (g *Guard) ScreenOn() error {
 	}
 	defer end()
 	if g.old() {
-		return ErrNoGuard
+		return g.noGuard()
 	}
 	st := g.screen(HookIn(g.Proc))
 	if st.Reason == version && st.OS == "" {
@@ -479,7 +501,7 @@ func (g *Guard) ScreenOn() error {
 		return nil // hook is always loaded
 	}
 	if !asked {
-		return ErrNoGuard
+		return g.noGuard()
 	}
 	switch g.next(g.last()) {
 	case "", update, crashes, version: // a new question, State has it

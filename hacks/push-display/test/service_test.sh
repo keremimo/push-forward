@@ -130,7 +130,7 @@ for DO in patch start apply restart; do
     PATH=$TMP/notimeout:$PATH svc $DO
     eq exit $? 5
     same
-    grep -q "no 'timeout' program.*screen stays off" "$TMP/out" || fail "$(cat "$TMP/out")"
+    grep -q "no 'timeout' program.*screen is off after the next start.*uninstall.sh" "$TMP/out" || fail "$(cat "$TMP/out")"
     eq log "$(log)" ""
 done
 new "no timeout program: old line goes"

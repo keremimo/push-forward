@@ -239,3 +239,39 @@ func TestHacksComeBackWithABrokenGuard(t *testing.T) {
 		}
 	}
 }
+
+// No timeout program: install.sh leaves the line out, so it is no way out. But
+// the old Push3 can still have the hook.
+func TestPrepareWithoutTimeoutProgram(t *testing.T) {
+	const want = "Your Push has no 'timeout' program, so Push Hack's screen cannot be used here. Before an AbletonOS update, run uninstall.sh from a computer."
+	p := newPush(t, nil)
+	p.init()
+	p.Proc = procs(t, push3(mapsHook, envHook))
+	p.HasTimeout = func() bool { return false }
+	for name, do := range map[string]func() error{"prepare": p.Prepare, "on": p.ScreenOn} {
+		err := do()
+		if !errors.Is(err, ErrNoGuard) || err.Error() != want {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if len(p.calls()) != 0 || p.file("guard/off") != "-" || p.State().Prepared != "" {
+		t.Errorf("changed something: %q %+v", p.calls(), p.State())
+	}
+	p.init(p.oldLine())
+	if err := p.Prepare(); err == nil || err.Error() != want {
+		t.Errorf("old line: %v", err)
+	}
+}
+
+func TestHasTimeout(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":/bin:/usr/bin")
+	for body, want := range map[string]bool{"exit 127": false, "[ \"$1\" = 3 ] && shift && exec \"$@\"": true} {
+		if err := os.WriteFile(filepath.Join(bin, "timeout"), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := New(t.TempDir()).HasTimeout(); got != want {
+			t.Errorf("%s: %v", body, got)
+		}
+	}
+}

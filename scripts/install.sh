@@ -402,7 +402,7 @@ apply_display() {
             die "The Push app does not run. Turn your Push off and on with its power button."
             ;;
         5)
-            warn "Your Push has no 'timeout' program, so the start check is not safe. Push Hack's screen stays off."
+            warn "Your Push has no 'timeout' program, so the start check is not safe. Push Hack's screen is off after the next start. Turn your Push off and on with its power button. Before an AbletonOS update, use uninstall.sh."
             return 0
             ;;
         *) die "Push Hack's screen could not be set up. If Live does not run, turn your Push off and on with its power button." ;;
@@ -535,6 +535,8 @@ repair() {
     REPAIR_OPEN=true
     trap repair_end EXIT
 
+    maybe drop_update_record repair
+
     info "Copying start guard..."
     maybe push_exec_root "mkdir -p '${PUSH_HACK_REMOTE_DIR}/logs' '${guard}'"
     maybe push_guard_files "${REPO_ROOT}/hacks/push-display" "${PUSH_HACK_REMOTE_DIR}/hacks/push-display"
@@ -647,11 +649,7 @@ main() {
         exit 0
     fi
 
-    # Record of a self-update that was cut. We put newer files over it, so the new
-    # push-manager must not find it.
-    if [[ -z "${SPECIFIC_HACK}" || "${SPECIFIC_HACK}" == "push-manager" ]]; then
-        maybe push_exec_root "rm -rf '${PUSH_HACK_REMOTE_DIR}/update/pending.json' '${PUSH_HACK_REMOTE_DIR}/update/staging'"
-    fi
+    maybe drop_update_record "${SPECIFIC_HACK:-all}"
 
     # Build then deploy each hack
     for hack_id in "${hacks_to_deploy[@]}"; do

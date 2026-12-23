@@ -57,10 +57,21 @@ updated 3.23
 printf '#!/bin/sh\nexit 127\n' >"$R/bin/timeout"; chmod +x "$R/bin/timeout"
 repair || fail "exit $?"
 rm "$R/bin/timeout"
-has "Your Push has no 'timeout' program, so the start check is not safe. Push Hack's screen stays off." || fail "text"
+has "Your Push has no 'timeout' program, so the start check is not safe. Push Hack's screen is off after the next start. Turn your Push off and on with its power button. Before an AbletonOS update, use uninstall.sh." || fail "text"
 has "Repair complete" || fail "not complete"
 cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
 eq app "$(app)" ""
+
+CASE="record of an old update goes before the new files come"
+updated 3.23
+U=$R/data/push-hack/update
+mkdir -p "$U/staging"; echo '{}' >"$U/pending.json"
+repair --dry-run || fail "dry run: exit $?"
+[ -e "$U/pending.json" ] || fail "dry run: gone"
+repair || fail "exit $?"
+[ -e "$U/pending.json" ] || [ -e "$U/staging" ] && fail "still there"
+[ "$(grep -n 'pending.json' "$LOG" | head -n 1 | cut -d: -f1)" -lt "$(grep -nE '^scp|push-manager start' "$LOG" | head -n 1 | cut -d: -f1)" ] || fail "too late"
+has "An unfinished Push Hack update was found. Run ./scripts/install.sh" || fail "text"
 
 updated 3.23 # as before, for the next case
 repair || fail "exit $?"

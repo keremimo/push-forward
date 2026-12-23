@@ -43,6 +43,7 @@ func newPush(t *testing.T, files map[string]string) *push {
 	p.Guard = New(p.dir)
 	p.Init = filepath.Join(top, "push3")
 	p.Proc = t.TempDir() // no Push3: "last" says it
+	p.HasTimeout = func() bool { return true }
 	p.init(p.newLine("timeout 3 "))
 	p.catalog(`echo ">> a: off"`, `echo ">> a: on"`)
 	return p

@@ -71,7 +71,8 @@ Tells if Push Hack's screen is on, and turns it off before a system update of th
   or `{"ok": false, "error": "<sentence>"}`. They can take some seconds, 4 minutes at most.
 - 409: a plugin job, a restart of Live or an update of Push Hack runs, Push Catalog is busy, hacks
   are still being turned on, or something else is being changed. 501: `/etc/init.d/push3` does not
-  ask the start check, or loads the screen without it ("Run install.sh once from a computer.").
+  ask the start check, or loads the screen without it ("Run install.sh once from a computer."), or
+  the Push has no `timeout` program (the error then names `uninstall.sh`).
   500: it did not work. If one hack cannot be turned off, `prepare` turns the others on again.
 
 | `reason` | Meaning |

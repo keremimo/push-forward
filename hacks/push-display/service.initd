@@ -131,7 +131,7 @@ put_lines() {
     prepare_logs
     timeout 3 true 2>/dev/null && { rewrite patched; return; }
     rewrite clean || return
-    log "ERROR: no 'timeout' program, start-guard is not safe without it. Push Hack's screen stays off"
+    log "ERROR: no 'timeout' program, start-guard is not safe without it. Push Hack's screen is off after the next start. Turn your Push off and on with its power button. Before an AbletonOS update, use uninstall.sh."
     return 5
 }
 

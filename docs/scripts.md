@@ -50,11 +50,11 @@ With `--yes` or `--dry-run` the scripts do not ask. They stop, and you run the s
 
 When it deploys `push-manager` (or all hacks), `install.sh` also copies `remote-script/PushHack` to `/data/Music/Ableton/User Library/Remote Scripts/PushHack`. You then pick `PushHack` in a control-surface slot in Live's Preferences (Input and Output: None) and restart Live. If it finds an old `PushHackBrowser` or `PushHackArrangement`, it warns and leaves it alone.
 
-`push-display` is handled by `./scripts/install.sh`. It copies `push_hook.so` and the start check (`start-guard`, `guard-watch`, `known-os`). Its `service.initd` puts the line that asks the start check into Push3's init script, and restarts Push3 once. If the Push has no `timeout` program, the line is left out, the script says why, and Push Hack's screen stays off. For a standalone re-deploy of `push-display`, use `deploy.sh` below.
+`push-display` is handled by `./scripts/install.sh`. It copies `push_hook.so` and the start check (`start-guard`, `guard-watch`, `known-os`). Its `service.initd` puts the line that asks the start check into Push3's init script, and restarts Push3 once. If the Push has no `timeout` program, the line is left out, and Push Hack's screen is off after the next start. The script says so: turn the Push off and on, and use `uninstall.sh` before an AbletonOS update. For a standalone re-deploy of `push-display`, use `deploy.sh` below.
 
 A full install does not turn the screen on again if you pressed **Prepare for update** before, or if Live or the Push app stopped several times. It says so at the end. After **Prepare for update**, `./scripts/install.sh --repair` brings the screen and your hacks back.
 
-With `push-manager`, it also removes what an interrupted Push Hack update left behind (`/data/push-hack/update/pending.json` and `staging/`).
+Before it copies anything, it removes what an interrupted Push Hack update left behind (`/data/push-hack/update/pending.json` and `staging/`). Otherwise Push Manager could put old files over the new ones. `--hack`, `--repair` and `deploy.sh` do the same. They copy only some of the files, so they then ask you to run the full `./scripts/install.sh`.
 
 ### After a system update: `--repair`
 

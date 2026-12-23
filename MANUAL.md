@@ -149,7 +149,7 @@ You have two ways to get ready.
 5. On a phone or a computer, open Push Manager in a browser again. The yellow bar must say: "Ready for an AbletonOS update. Push Hack's screen is off." The Push itself cannot show this, because Push Hack's screen is off now.
 6. Start the update in Push's settings.
 
-If the bar says "Not ready", or you see an error, do not start the update. Do what the bar says. If it does not change to "Ready", use the sure way.
+If the bar says "Push Manager does not answer", wait: the page asks again by itself. Do not start the update until it says "Ready". If the bar says "Not ready", or you see an error, do not start the update. Do what the bar says. If it does not change to "Ready", use the sure way.
 
 **You changed your mind.** Before step 4, press **Cancel**. After step 4, press **Turn it back on**, then turn your Push off and on.
 

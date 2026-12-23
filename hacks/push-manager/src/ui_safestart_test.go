@@ -192,7 +192,7 @@ func TestPrepareTextFits(t *testing.T) {
 		t.Errorf("long text: %d lines, %q", len(long), long)
 	}
 	all := append(append([]string{}, prepAsk...), long...)
-	for _, s := range []string{prepTexts[safestart.Restart], prepTexts[safestart.Starting], prepTexts[safestart.Unchecked], prepTexts[safestart.Ready], errUpdateRuns.Error()} {
+	for _, s := range []string{prepTexts[safestart.Restart], prepTexts[safestart.Starting], prepTexts[safestart.Unchecked], prepTexts[safestart.Ready], errUpdateRuns.Error(), safestart.ErrNoTimeout.Error()} {
 		all = append(all, prepLines(s)...)
 	}
 	for _, s := range all {

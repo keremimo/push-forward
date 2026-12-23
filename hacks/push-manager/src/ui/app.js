@@ -3000,9 +3000,15 @@ const SAFE = {
   pressed: false,  // a press worked, the user must turn the Push off and on
   busy: '',        // 'prepare' or 'on' while it runs
   asking: false,
-  seq: 0,
+  seq: 0,          // number of the last request. Only its answer counts
+  at: 0,           // when state was asked for. 0 = old, ask again
+  lost: false,     // last request failed or took too long
   shown: -1000,    // time of the last answer: a double click must not press the next button
 };
+// ms. on: server gives push-catalog -resume 2 minutes. prepare: -suspend and
+// then maybe -resume, 2 minutes each
+const SAFE_LIMIT = {state: 4000, on: 130e3, prepare: 250e3};
+const SAFE_EVERY = 5000, SAFE_FRESH = 10e3; // poll + limit fit in
 const SAFE_POWER = 'Turn your Push off and on with its power button.';
 // Prepared for an update, by the word in "prepared". Only "ready" says that the
 // update may start. Same texts on the Push: ui_safestart.go
@@ -3011,6 +3017,9 @@ const SAFE_NOT_READY = new Map([
   ['starting',  "Not ready yet: the Push app does not run. Wait until your Push has started."],
   ['unchecked', "Not ready: Push Hack cannot check if its screen is off. Do not start the update. Run uninstall.sh from a computer first."],
 ]);
+const SAFE_LOST = 'Push Manager does not answer. Do not start the update until this page says Ready.';
+const SAFE_CHECK = 'Checking if your Push is ready for the update. Wait a moment.';
+const SAFE_BACK = "Do not start the update. Push Hack's screen is being turned back on.";
 const SAFE_BUSY = 'Something else is running (a plugin install, a restart or an update). Try again when it is done.';
 const SAFE_BROKEN = "Push Hack's screen is off: a part of it is missing or broken. Run install.sh from a computer.";
 const SAFE_HACKS_OFF = 'Some or all of your hacks are still off.', SAFE_HACKS_ON = 'Turn hacks back on';
@@ -3026,6 +3035,12 @@ const SAFE_WHY = new Map([
 ]);
 
 const safePrepared = s => !!s && !!s.prepared;
+// "Ready" only from an answer that is fresh. A wrong one can freeze the Push.
+// Date, not performance: it goes on while the computer sleeps.
+function safeReady() {
+  const age = Date.now() - SAFE.at;
+  return !!SAFE.state && SAFE.state.prepared === 'ready' && !SAFE.busy && !SAFE.lost && age >= 0 && age < SAFE_FRESH;
+}
 
 // [text, button]
 function safeWhy() {
@@ -3033,7 +3048,12 @@ function safeWhy() {
   if (!s) return ['', ''];
   if (!s.reason) return [s.screen === 'off' && s.next === 'on' ? SAFE_POWER : '', '']; // Push app was started without it
   if (s.reason === 'suspended' && SAFE.busy === 'prepare') return ['', '']; // not cut short: it runs
-  if (safePrepared(s) && s.prepared !== 'ready') return [SAFE_NOT_READY.get(s.prepared) || SAFE_NOT_READY.get('unchecked'), 'Cancel'];
+  if (safePrepared(s)) {
+    if (SAFE.busy === 'on') return [SAFE_BACK, 'Cancel'];
+    if (SAFE.lost) return [SAFE_LOST, ''];
+    if (s.prepared !== 'ready') return [SAFE_NOT_READY.get(s.prepared) || SAFE_NOT_READY.get('unchecked'), 'Cancel'];
+    if (!safeReady()) return [SAFE_CHECK, 'Turn it back on'];
+  }
   // comes back at the next start. "state" says that also before a press
   if (s.screen === 'off' && s.next === 'on' && s.reason !== 'suspended' && (SAFE.pressed || s.reason !== 'state')) return [SAFE_POWER, ''];
   const [text, button] = SAFE_WHY.get(s.reason) || ["Push Hack's screen is off (?).", 'Try again'];
@@ -3062,16 +3082,32 @@ function safeRender() {
   plugText('safe-os', s && s.os || '-');
   plugText('safe-msg', SAFE.busy === 'prepare' ? 'Working...'
     : !safePrepared(s) ? 'Recommended before you update AbletonOS.'
-    : s.prepared === 'ready' ? "Ready. Start the update in Push's settings." : why);
+    : safeReady() ? "Ready. Start the update in Push's settings." : why);
   $('safe-prepare').setAttribute('aria-disabled', String(!s || !!SAFE.busy || safePrepared(s)));
+}
+
+// fetch with a time limit, over the whole answer. Gives [response, JSON or null].
+async function safeFetch(method, path, ms) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms);
+  try {
+    const res = await fetch('/api/safestart' + path, {method, signal: stop.signal, cache: 'no-store'});
+    const out = await res.json().catch(e => { if (stop.signal.aborted) throw e; return null; });
+    return [res, out];
+  } finally { clearTimeout(timer); }
 }
 
 async function safeLoad(after = false) {
   if (SAFE.busy && !after) return; // a press loads by itself
-  const seq = ++SAFE.seq;
-  let s;
-  try { s = await api('GET', '/api/safestart'); } catch (e) { return; }
-  if (seq !== SAFE.seq) return;
+  const seq = ++SAFE.seq, at = Date.now();
+  let s = null;
+  try {
+    const [res, out] = await safeFetch('GET', '', SAFE_LIMIT.state);
+    if (res.ok && out && typeof out.screen === 'string') s = out;
+  } catch (e) {}
+  if (seq !== SAFE.seq) return; // a newer one is on its way, or was here
+  SAFE.lost = !s;
+  if (!s) { safeRender(); return; }
+  SAFE.at = document.hidden ? 0 : at;
   // new state, for example after a start: our words are old
   if (JSON.stringify(s) !== JSON.stringify(SAFE.state)) { SAFE.note = ''; SAFE.pressed = false; }
   SAFE.state = s;
@@ -3079,8 +3115,12 @@ async function safeLoad(after = false) {
 }
 
 // Prepared: the power cycle and the start of the Push app change what the bar
-// must say, so look again until it is over.
-setInterval(() => { if (safePrepared(SAFE.state) && !document.hidden) safeLoad(); }, 5000);
+// must say, so look again until it is over. Also until we know the state.
+setInterval(() => {
+  if (document.hidden || !(SAFE.lost || safePrepared(SAFE.state))) return;
+  safeRender(); // "Ready" can be too old by now
+  safeLoad();
+}, SAFE_EVERY);
 
 async function safePost(what) {
   if (SAFE.busy) return;
@@ -3089,12 +3129,12 @@ async function safePost(what) {
   SAFE.note = '';
   SAFE.pressed = false;
   SAFE.seq++; // a GET on its way is old
+  const asked = Date.now();
   safeRender();
   let bad = '';
   try {
-    const res = await fetch('/api/safestart/' + what, {method: 'POST'});
-    const out = await res.json().catch(() => ({}));
-    if (res.ok && out.state) SAFE.state = out.state;
+    const [res, answer] = await safeFetch('POST', '/' + what, SAFE_LIMIT[what]), out = answer || {};
+    if (res.ok && out.state) { SAFE.state = out.state; SAFE.at = asked; SAFE.lost = false; }
     else bad = out.error || (res.status === 409 ? SAFE_BUSY : 'That did not work (error ' + res.status + ').');
   } catch (e) { bad = PLUG_LOST; }
   if (bad) await safeLoad(true); // clears note and pressed, so our words come after it
@@ -3107,6 +3147,7 @@ async function safePost(what) {
   }
   SAFE.shown = performance.now();
   safeRender();
+  if (safePrepared(s)) safeLoad(); // a slow answer is old already
   const bar = $('safe-bar'), at = document.activeElement;
   if (bar.hidden || at !== from && at !== document.body) return; // the user went on
   bar.scrollIntoView({block: 'nearest'});
@@ -3130,6 +3171,10 @@ function safeDismiss() { // its button goes away: keyboard goes on at the bar, o
   ($('safe-bar').hidden ? $('btn-stats') : $('safe-bar')).focus({preventScroll: true});
 }
 
-document.addEventListener('visibilitychange', () => { if (!document.hidden) safeLoad(); });
+document.addEventListener('visibilitychange', () => {
+  SAFE.at = 0; // going: the page can come back hours later. Coming: ask first
+  safeRender();
+  if (!document.hidden) safeLoad();
+});
 safeRender();
 safeLoad();

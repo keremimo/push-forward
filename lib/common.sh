@@ -98,6 +98,16 @@ push_replace_root() {
     push_exec_root "chmod ${mode} '${dst}.new' && mv -f '${dst}.new' '${dst}'"
 }
 
+# Record of a self-update that was cut. push-manager would put its old files over
+# the ones we copy now. So: call before the first copy. $1 = all, or what we copy.
+drop_update_record() {
+    local update="${PUSH_HACK_REMOTE_DIR}/update" found
+    found=$(push_exec_root "[ ! -e '${update}/pending.json' ] || echo yes; rm -rf '${update}/pending.json' '${update}/staging'")
+    if [[ "${found}" == yes && "$1" != all ]]; then
+        warn "An unfinished Push Hack update was found. Run ./scripts/install.sh, so that all parts have the same version."
+    fi
+}
+
 # Start guard of push-display: <local hack dir> <remote hack dir>
 push_guard_files() {
     push_replace_root "$1/known-os" "$2/known-os" 644

@@ -50,7 +50,8 @@ the check itself is broken. The state files are listed in `docs/push3-internals.
 
 The Push must have a `timeout` program. Without it the guard could hold the start of Live. So
 `service.initd` then puts no line in, takes an old one out, and ends with exit code 5. The
-screen stays off, and `install.sh` says why.
+screen is off after the next start, and `install.sh` says why. Before an AbletonOS update, use
+`uninstall.sh` on such a Push.
 
 **Limit:** the line gives the guard 3 seconds with `timeout`. BusyBox `timeout` ends only the
 guard's shell. A child of it that hangs, for example on a stuck disk, can hold the start longer
