@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -264,8 +265,12 @@ func (o fileOwner) give(file *os.File, mode fs.FileMode) {
 	}
 }
 
+// newFolders: a folder is there for a moment before it has its owner and mode.
+// Who makes folders waits, so sees finished ones only. Never held for data.
+var newFolders sync.Mutex
+
 // mkdir makes one folder. Owner is set on the opened folder, not by name. The
-// setgid bit comes from the folder above, and stays.
+// setgid bit comes from the folder above, and stays. Caller holds newFolders.
 func (p *place) mkdir(rel string, mode fs.FileMode, o fileOwner) error {
 	if err := p.Mkdir(rel, 0o700); err != nil {
 		return err
@@ -286,6 +291,8 @@ func (p *place) mkdir(rel string, mode fs.FileMode, o fileOwner) error {
 // mkdirs makes all folders of rel that are not there. Gives the owner of the
 // deepest one that was there, new ones have it too.
 func (p *place) mkdirs(rel string) (o fileOwner, err error) {
+	newFolders.Lock()
+	defer newFolders.Unlock()
 	at := "."
 	for _, name := range append([]string{"."}, strings.Split(rel, "/")...) {
 		at = filepath.Join(at, name)
@@ -294,7 +301,7 @@ func (p *place) mkdirs(rel string) (o fileOwner, err error) {
 			if err = p.mkdir(at, 0o755, o); err == nil {
 				continue
 			}
-			if errors.Is(err, fs.ErrExist) { // another upload was faster
+			if errors.Is(err, fs.ErrExist) { // another program was faster
 				info, err = p.Stat(at)
 			}
 		}
@@ -686,7 +693,9 @@ func (f *FileOps) Copy(srcPath, dstPath string) error {
 		}
 		to, top := filepath.Join(dst.rel, sub), sub == "."
 		if it.info.IsDir() {
+			newFolders.Lock()
 			err = dst.mkdir(to, it.info.Mode()&(fs.ModePerm|fs.ModeSticky), o)
+			newFolders.Unlock()
 			if !top && errors.Is(err, fs.ErrExist) { // "A" and "a", on FAT
 				err = nil
 			}

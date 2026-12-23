@@ -68,6 +68,7 @@ between minor versions).
 - Push Manager: a power cut right after an upload that replaced a file could lose the old and the new file. The new file is now written out to the disk before it replaces the old one.
 - Push Manager: an upload that took more than 30 seconds was cut. It now ends only after 60 seconds without data.
 - Push Manager: new folders from an upload belonged to root, and so did the files in them, so Live could not write there. They now get the owner of the folder they are in. Folders from earlier uploads stay as they are.
+- Push Manager: two uploads or copies that made the same new folder at the same moment could leave files in it that belong to root. Folders are now made one after the other.
 - Push Manager: copying a folder into itself did not end.
 - Push Manager: a pipe or a socket in a folder stopped its ZIP download, or cut it short without an error. It is now left out.
 - After Push Manager was replaced, it could show the reason why the version before had refused an update. It now looks again.

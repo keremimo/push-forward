@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -702,4 +703,50 @@ func TestFolderBitsStay(t *testing.T) {
 			t.Errorf("%s: %v, not %v", p, fi.Mode(), want)
 		}
 	}
+}
+
+// Many make the same new folders at once: each one is seen finished only.
+// Owner needs root: run in a container.
+func TestSameNewFoldersAtOnce(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("not root")
+	}
+	b := useFiles(t)
+	if err := errors.Join(os.Chown(b.at("data/music/set"), 1234, 1235), os.Chmod(b.at("data/music/set"), 0o755|os.ModeSetgid)); err != nil {
+		t.Fatal(err)
+	}
+	b.write("other/tree/in/f", "f")
+	for round := range 300 {
+		top := fmt.Sprintf("data/music/set/%d", round)
+		var all sync.WaitGroup
+		for client := range 4 {
+			all.Go(func() {
+				b.code("upload", 200)(b.upload("data/music/set", "x", fmt.Sprintf("%d/up/deep/x%d", round, client), "x"))
+			})
+			all.Go(func() {
+				b.code("copy", 200)(b.copy("data/music/a.txt", fmt.Sprintf("%s/up/deep/c%d", top, client)))
+			})
+		}
+		// the top folder of a copy, and an upload into it
+		all.Go(func() { b.copy("other/tree", top+"/tree") }) // 500 if the upload was first
+		all.Go(func() { b.code("upload", 200)(b.upload(top+"/tree", "x", "in/x", "x")) })
+		all.Wait()
+		err := filepath.Walk(b.at(top), func(p string, fi os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			want := os.FileMode(0o644)
+			if fi.IsDir() {
+				want = 0o755 | os.ModeDir | os.ModeSetgid
+			}
+			if st := fi.Sys().(*syscall.Stat_t); st.Uid != 1234 || st.Gid != 1235 || fi.Mode() != want {
+				return fmt.Errorf("%s: %d:%d %v", p, st.Uid, st.Gid, fi.Mode())
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+	}
+	b.same()
 }
