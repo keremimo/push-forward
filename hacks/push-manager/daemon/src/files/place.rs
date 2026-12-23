@@ -8,8 +8,8 @@ use crate::web::Refused;
 use axum::http::StatusCode;
 use rustix::fs::{
     AtFlags, CWD, Dir, FileType, Gid, Mode, OFlags, RenameFlags, Stat, StatxFlags, Uid, fchmod,
-    fchown, fcntl_setfl, fstat, makedev, mkdirat, openat, renameat, renameat_with, stat, statat,
-    statx, unlinkat,
+    fchown, fcntl_setfl, fstat, fstatfs, makedev, mkdirat, openat, renameat, renameat_with, stat,
+    statat, statx, unlinkat,
 };
 use rustix::io::Errno;
 use rustix::rand::{GetRandomFlags, getrandom};
@@ -19,11 +19,18 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Component, Path, PathBuf};
+use std::vec::IntoIter;
 
 pub const LINK_OUT: &str = "This link leads out of the folders that Push Manager may use.";
 pub const NOT_PLAIN: &str = "This is not a plain file.";
 const MOUNTED: &str = "Another disk is mounted in this folder. Nothing was deleted.";
 const CHANGED: &str = "Somebody changed this folder just now. Try again.";
+const TOO_DEEP: &str =
+    "There are more than 200 folders inside each other here. Nothing was changed.";
+/// Levels of folders that we copy, delete or pack, the first one too.
+const DEEP: usize = 200;
+/// Disks that give a file another number when they like. Its number says nothing there.
+const NO_NUMBERS: [u64; 2] = [0x4d44, 0x2011_bab0]; // FAT, exFAT
 const NO_DRIVE: &str = "This drive is not plugged in.";
 /// Temporary names in folders of the user, and in files-tmp. Go's code has the same.
 const TEMPORARY: &str = ".push-upload-";
@@ -121,6 +128,14 @@ pub fn relative(text: &OsStr) -> Result<Option<OsString>, Refused> {
         return Err(failed(format!("invalid relative path: {}", path.display())));
     }
     Ok((path != Path::new(".")).then(|| path.into_os_string()))
+}
+
+/// Two names that are one on FAT and exFAT.
+pub fn twice(name: &OsStr) -> String {
+    format!(
+        "{}: this disk does not tell small and capital letters apart, and the name is there twice",
+        shown(name)
+    )
 }
 
 /// Single line, always UTF-8.
@@ -240,7 +255,10 @@ impl Roots {
     /// Follows links and opens where it ends. `last`: also a link at the last name.
     fn find(&self, path: &Path, last: bool, advanced: bool) -> Result<Place, Refused> {
         let shown = path.file_name().unwrap_or(path.as_os_str());
-        let (there, mut rest) = real(path, last).map_err(|e| fault(shown, e))?;
+        let (there, mut rest) = real(path, last).map_err(|e| match e {
+            Errno::STALE => changed(),
+            e => fault(shown, e),
+        })?;
         let full = rest.iter().fold(there.clone(), |p, name| p.join(name));
         let mut refused = link_out();
         for root in self.allowed.iter().chain(advanced.then_some(&self.files)) {
@@ -297,7 +315,8 @@ impl Roots {
     }
 }
 
-/// The deepest part that is there, without links, and the names after it.
+/// The deepest part that is there, without links, and the names after it. STALE: it changed
+/// meanwhile.
 fn real(path: &Path, last: bool) -> Result<(PathBuf, Vec<OsString>), Errno> {
     let mut at = path;
     let mut rest = Vec::new();
@@ -319,7 +338,10 @@ fn real(path: &Path, last: bool) -> Result<(PathBuf, Vec<OsString>), Errno> {
             Err(e) => return Err(e),
         }
     }
-    let there = fs::canonicalize(at).map_err(errno)?;
+    let there = fs::canonicalize(at).map_err(|e| match errno(e) {
+        Errno::INVAL => Errno::STALE, // glibc: a link that is none any more. musl looks only once
+        e => e,
+    })?;
     rest.reverse();
     Ok((there, rest))
 }
@@ -439,15 +461,15 @@ impl Place {
         Ok(())
     }
 
-    /// Opens the folder of the name. Those that are missing are made, all or none. Gives the names
-    /// that are new too.
-    pub fn make_folders(&self) -> Result<Made, Refused> {
+    /// Opens the folder of the name. Those that are missing are made, all or none. `hidden`: ours, on
+    /// the same disk, new ones lie there until they are finished.
+    pub fn make_folders(&self, hidden: &Folder) -> Result<Made, Refused> {
         let mut made = Made {
-            folder: self.folder.again().map_err(|e| fault(&self.name, e))?,
+            walk: Walk::new(self.folder.again().map_err(|e| fault(&self.name, e))?),
             new: Vec::new(),
         };
         for name in &self.missing {
-            match made.next(name) {
+            match made.next(name, hidden) {
                 Ok(()) => {}
                 Err(e) => {
                     made.take_back();
@@ -461,34 +483,33 @@ impl Place {
 
 /// Folders on the way to a new file.
 pub struct Made {
-    pub folder: Folder,
-    new: Vec<(Folder, OsString)>, // the folder above, and its name
+    walk: Walk,
+    new: Vec<Option<OsString>>, // one for each level. None: it was there
 }
 
 impl Made {
-    fn next(&mut self, name: &OsStr) -> Result<(), Errno> {
-        let next = match self.folder.open(name) {
-            Err(Errno::NOENT) => {
-                let owner = self.folder.owner()?;
-                match self.folder.make_folder(name, 0o755, owner) {
-                    Ok(folder) => {
-                        self.new.push((self.folder.again()?, name.to_owned()));
-                        folder
-                    }
-                    Err(Errno::EXIST) => self.folder.open(name)?, // somebody was faster
-                    Err(e) => return Err(e),
-                }
-            }
-            there => there?,
+    pub fn folder(&self) -> &Folder {
+        self.walk.folder()
+    }
+
+    fn next(&mut self, name: &OsStr, hidden: &Folder) -> Result<(), Errno> {
+        let at = self.walk.folder();
+        let (next, new) = match at.open(name) {
+            Err(Errno::NOENT) => match at.make_folder(name, 0o755, at.owner()?, hidden) {
+                Ok(folder) => (folder, Some(name.to_owned())),
+                Err(Errno::EXIST) => (at.open(name)?, None), // somebody was faster
+                Err(e) => return Err(e),
+            },
+            there => (there?, None),
         };
-        self.folder = next;
-        Ok(())
+        self.new.push(new);
+        self.walk.enter(next)
     }
 
     /// The file did not come. Only empty ones go: another one can have used them already.
     pub fn take_back(&mut self) {
-        while let Some((above, name)) = self.new.pop() {
-            if above.unlink_folder(&name).is_err() {
+        while let Some(Some(name)) = self.new.pop() {
+            if self.walk.leave().is_err() || self.walk.folder().unlink_folder(&name).is_err() {
                 break;
             }
         }
@@ -550,6 +571,16 @@ impl Folder {
         Folder::of(&self.0)
     }
 
+    /// The same, opened anew. The kernel tells a write error once to each opening, and `again` is no
+    /// new one: then only the first who asks would hear of it.
+    pub fn anew(&self) -> Result<Folder, Errno> {
+        self.open(OsStr::new("."))
+    }
+
+    fn has_numbers(&self) -> bool {
+        fstatfs(&self.0).is_ok_and(|s| !NO_NUMBERS.contains(&(s.f_type as u64)))
+    }
+
     pub fn look(&self, name: &OsStr) -> Result<Stat, Errno> {
         statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)
     }
@@ -603,13 +634,18 @@ impl Folder {
         if kind(&self.look(name).map_err(own)?) != Kind::File {
             return Err(not_plain());
         }
-        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let file = openat(&self.0, name, flags, Mode::empty()).map_err(own)?;
+        let file = self.open_file(name).map_err(own)?;
         if kind(&fstat(&file).map_err(own)?) != Kind::File {
             return Err(not_plain());
         }
         fcntl_setfl(&file, OFlags::empty()).map_err(own)?; // Go gets it
         Ok(file.into())
+    }
+
+    /// Not through a link. LOOP: it is one.
+    fn open_file(&self, name: &OsStr) -> Result<OwnedFd, Errno> {
+        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        openat(&self.0, name, flags, Mode::empty())
     }
 
     /// A new file, only ours until it has its owner.
@@ -619,25 +655,37 @@ impl Folder {
     }
 
     /// One that `new_file` has made, to go on with it.
-    pub fn same_file(&self, name: &OsStr, number: u64) -> Result<File, Errno> {
+    pub fn same_file(&self, name: &OsStr, number: u64, size: u64) -> Result<File, Errno> {
         let flags = OFlags::RDWR | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let file = openat(&self.0, name, flags, Mode::empty())?;
-        let same = fstat(&file)?.st_ino == number;
-        same.then(|| file.into()).ok_or(Errno::NOENT)
+        let s = fstat(&file)?;
+        let same = s.st_ino == number || !self.has_numbers();
+        (same && s.st_size as u64 == size)
+            .then(|| file.into())
+            .ok_or(Errno::NOENT)
     }
 
-    /// A new folder. Has its owner and mode when others can see it. EXIST: there is something.
-    pub fn make_folder(&self, name: &OsStr, mode: u32, owner: Owner) -> Result<Folder, Errno> {
-        self.look(name).map_or_else(
-            |e| if e == Errno::NOENT { Ok(()) } else { Err(e) },
-            |_| Err(Errno::EXIST),
-        )?;
-        let hidden = temporary();
-        let folder = self.make_hidden(&hidden, mode, owner)?;
-        match rename_new(self, &hidden, self, name) {
+    /// One of ours, to sync it.
+    pub fn open_new(&self, name: &OsStr) -> Result<File, Errno> {
+        self.open_file(name).map(File::from)
+    }
+
+    /// A new folder. Has its owner and mode when others can see it: until then it lies in `hidden`.
+    /// EXIST: there is something.
+    pub fn make_folder(
+        &self,
+        name: &OsStr,
+        mode: u32,
+        owner: Owner,
+        hidden: &Folder,
+    ) -> Result<Folder, Errno> {
+        free(self.look(name))?;
+        let new = temporary();
+        let folder = hidden.make_hidden(&new, mode, owner)?;
+        match rename_new(hidden, &new, self, name) {
             Ok(()) => Ok(folder),
             Err(e) => {
-                let _ = self.unlink_folder(&hidden);
+                let _ = hidden.unlink_folder(&new);
                 Err(e)
             }
         }
@@ -682,62 +730,175 @@ impl Folder {
     }
 
     /// Removes a name and all below it. Before anything goes, it looks at all: another disk in it
-    /// stops it. Links go, never their targets.
+    /// stops it, and too many levels. Links go, never their targets.
     pub fn remove_tree(&self, name: &OsStr) -> Result<(), Refused> {
-        let mounted = || Refused::new(StatusCode::CONFLICT, MOUNTED);
-        let mount = self.mount().map_err(|e| fault(name, e))?;
-        match self.one_mount(name, mount) {
-            Ok(true) => {}
-            Ok(false) => return Err(mounted()),
-            Err((name, e)) => return Err(fault(&name, e)),
-        }
+        let own = |e| missed(name, e);
+        let mount = self.mount().map_err(own)?;
+        self.one_mount(name, mount)?;
         self.remove(name, mount)
-            .map_err(|(name, e)| fault(&name, e))
+            .map_err(|(name, e)| missed(&name, e))
     }
 
-    fn one_mount(&self, name: &OsStr, mount: u64) -> Result<bool, (OsString, Errno)> {
-        let named = |e| (name.to_owned(), e);
-        let (this, kind) = self.mount_of(name).map_err(named)?;
+    fn one_mount(&self, name: &OsStr, mount: u64) -> Result<(), Refused> {
+        let mounted = || Refused::new(StatusCode::CONFLICT, MOUNTED);
+        let own = |e| missed(name, e);
+        let (this, kind) = self.mount_of(name).map_err(own)?;
         if this != mount {
-            return Ok(false);
+            return Err(mounted());
         }
         if kind != Kind::Folder {
-            return Ok(true);
+            return Ok(());
         }
-        let folder = self.open(name).map_err(named)?;
-        for (name, _) in folder.names().map_err(named)? {
-            match folder.one_mount(&name, mount) {
-                Ok(true) | Err((_, Errno::NOENT)) => {}
-                other => return other,
+        walk(self.open(name).map_err(own)?, Wanted::All, |seen| {
+            let (name, this) = match seen {
+                Seen::Entry(folder, name, _) => (name, folder.mount_of(name).map(|m| m.0)),
+                Seen::Into(name, folder) => (name, folder.mount()),
+                Seen::Out => return Ok(()),
+            };
+            match this {
+                Ok(this) if this != mount => Err(mounted()),
+                Ok(_) | Err(Errno::NOENT) => Ok(()),
+                Err(e) => Err(missed(name, e)),
             }
-        }
-        Ok(true)
+        })
     }
 
     /// What comes into a folder meanwhile stays, and the folder with it.
     fn remove(&self, name: &OsStr, mount: u64) -> Result<(), (OsString, Errno)> {
-        let named = |e| (name.to_owned(), e);
-        let gone = |done: Result<(), Errno>| match done {
+        let gone = |name: &OsStr, done: Result<(), Errno>| match done {
             Err(Errno::NOENT) => Ok(()),
-            done => done.map_err(named),
+            done => done.map_err(|e| (name.to_owned(), e)),
         };
-        let is_folder = match self.look(name) {
-            Ok(s) => kind(&s) == Kind::Folder,
-            Err(e) => return gone(Err(e)),
-        };
-        if !is_folder {
-            return gone(self.unlink(name));
+        let mut at = Walk::new(self.again().map_err(|e| (name.to_owned(), e))?);
+        let mut open: Vec<(OsString, IntoIter<(OsString, Kind)>)> = Vec::new();
+        let mut next = Some(name.to_owned());
+        loop {
+            if let Some(name) = next.take() {
+                let is_folder = at.folder().look(&name).map(|s| kind(&s) == Kind::Folder);
+                match is_folder {
+                    Ok(true) => {
+                        // a disk that came after the look: XDEV
+                        let into = at.folder().open_on_mount(&name, mount).and_then(|folder| {
+                            let names = folder.names()?;
+                            at.enter(folder)?;
+                            open.push((name.clone(), names.into_iter()));
+                            Ok(())
+                        });
+                        gone(&name, into)?;
+                    }
+                    Ok(false) => gone(&name, at.folder().unlink(&name))?,
+                    Err(e) => gone(&name, Err(e))?,
+                }
+            }
+            let Some((_, names)) = open.last_mut() else {
+                return Ok(());
+            };
+            next = names.next().map(|n| n.0);
+            if next.is_none()
+                && let Some((name, _)) = open.pop()
+            {
+                at.leave().map_err(|e| (name.clone(), e))?;
+                gone(&name, at.folder().unlink_folder(&name))?;
+            }
         }
-        // a disk that came after the look: XDEV
-        let folder = match self.open_on_mount(name, mount) {
-            Ok(folder) => folder,
-            Err(e) => return gone(Err(e)),
-        };
-        for (name, _) in folder.names().map_err(named)? {
-            folder.remove(&name, mount)?;
-        }
-        gone(self.unlink_folder(name))
     }
+}
+
+/// Goes into folders and out again. One of them is open, however deep it is.
+pub struct Walk {
+    at: Folder,
+    above: Vec<(u64, u64)>, // disk and number, to know them again
+}
+
+impl Walk {
+    pub fn new(top: Folder) -> Walk {
+        Walk {
+            at: top,
+            above: Vec::new(),
+        }
+    }
+
+    pub fn folder(&self) -> &Folder {
+        &self.at
+    }
+
+    pub fn is_top(&self) -> bool {
+        self.above.is_empty()
+    }
+
+    /// `next`: opened in this one.
+    pub fn enter(&mut self, next: Folder) -> Result<(), Errno> {
+        let s = self.at.stat()?;
+        self.above.push((s.st_dev, s.st_ino));
+        self.at = next;
+        Ok(())
+    }
+
+    /// LOOP: somebody has moved the folder away.
+    pub fn leave(&mut self) -> Result<(), Errno> {
+        let above = self.at.open(OsStr::new(".."))?;
+        let s = above.stat()?;
+        if self.above.pop() != Some((s.st_dev, s.st_ino)) {
+            return Err(Errno::LOOP);
+        }
+        self.at = above;
+        Ok(())
+    }
+}
+
+pub enum Seen<'a> {
+    /// Anything but a folder, and the folder that it is in.
+    Entry(&'a Folder, &'a OsStr, Kind),
+    Into(&'a OsStr, &'a Folder),
+    Out,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Wanted {
+    /// To delete it: what is gone meanwhile is good.
+    All,
+    /// To read it: without our temporary files.
+    Users,
+}
+
+/// Shows all below a folder. More than `DEEP` levels are refused: so it comes before any change.
+pub fn walk(
+    top: Folder,
+    wanted: Wanted,
+    mut each: impl FnMut(Seen) -> Result<(), Refused>,
+) -> Result<(), Refused> {
+    let names = top.names().map_err(|e| missed(OsStr::new("folder"), e))?;
+    let mut lists = vec![names.into_iter()];
+    let mut at = Walk::new(top);
+    while let Some(list) = lists.last_mut() {
+        let Some((name, kind)) = list.next() else {
+            lists.pop();
+            if !lists.is_empty() {
+                at.leave().map_err(|e| missed(OsStr::new("folder"), e))?;
+                each(Seen::Out)?;
+            }
+            continue;
+        };
+        if wanted == Wanted::Users && is_temporary(&name) {
+            continue;
+        }
+        if kind != Kind::Folder {
+            each(Seen::Entry(at.folder(), &name, kind))?;
+            continue;
+        }
+        if lists.len() == DEEP {
+            return Err(Refused::new(StatusCode::CONFLICT, TOO_DEEP));
+        }
+        let next = at.folder().open(&name).and_then(|f| Ok((f.names()?, f)));
+        let (names, next) = match next {
+            Err(Errno::NOENT) if wanted == Wanted::All => continue,
+            next => next.map_err(|e| missed(&name, e))?,
+        };
+        each(Seen::Into(&name, &next))?;
+        at.enter(next).map_err(|e| missed(&name, e))?;
+        lists.push(names.into_iter());
+    }
+    Ok(())
 }
 
 impl Owner {
@@ -757,12 +918,23 @@ impl Owner {
 /// Never replaces: EXIST. Also from one root to another.
 pub fn rename_new(from: &Folder, old: &OsStr, to: &Folder, new: &OsStr) -> Result<(), Errno> {
     match renameat_with(from, old, to, new, RenameFlags::NOREPLACE) {
-        // this disk cannot: look, then rename
-        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => match to.look(new) {
-            Ok(_) => Err(Errno::EXIST),
-            Err(_) => renameat(from, old, to, new),
-        },
+        // this disk cannot
+        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => look_and_rename(from, old, to, new),
         done => done,
+    }
+}
+
+fn look_and_rename(from: &Folder, old: &OsStr, to: &Folder, new: &OsStr) -> Result<(), Errno> {
+    free(to.look(new))?;
+    renameat(from, old, to, new)
+}
+
+/// Only "not there" is free. Any other error: we do not know.
+fn free(found: Result<Stat, Errno>) -> Result<(), Errno> {
+    match found {
+        Ok(_) => Err(Errno::EXIST),
+        Err(Errno::NOENT) => Ok(()),
+        Err(e) => Err(e),
     }
 }
 

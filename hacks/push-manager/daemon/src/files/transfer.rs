@@ -3,12 +3,12 @@
 
 use super::form::{Form, Piece};
 use super::place::{
-    Asked, Folder, Kind, LINK_OUT, Owner, base, failed, fault, kind, relative, rename_new,
-    rename_over, shown,
+    Asked, Folder, Kind, LINK_OUT, Owner, Place, base, changed, failed, fault, kind, relative,
+    rename_new, rename_over, shown, twice,
 };
 use super::shelf::Shelf;
 use super::zip::Zip;
-use super::{Files, Query, json, next, text, wrong};
+use super::{Files, Query, Turn, json, next, text, wrong};
 use crate::log;
 use crate::web::{Refused, work};
 use axum::body::{Body, Bytes, HttpBody};
@@ -18,15 +18,17 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use hyper::body::Frame;
 use rustix::io::Errno;
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll, ready};
+use std::vec::IntoIter;
 
 /// Of a ZIP, made at once. One waits for the network, no more.
 const ZIP_PIECE: usize = 128 << 10;
@@ -34,6 +36,8 @@ const ZIP_PIECE: usize = 128 << 10;
 const PIECE: usize = 256 << 10;
 /// A longer path cannot be.
 const RELATIVE: usize = 64 << 10;
+/// Read at once from one disk for another.
+const MOVED: u64 = 2 << 20;
 
 enum Found {
     File(u64),
@@ -181,6 +185,8 @@ pub async fn upload(files: Arc<Files>, request: Request) -> Result<Response, Ref
         field: None,
         relative: None,
         new: Vec::new(),
+        moving: None,
+        old: None,
     });
     let done = receive(request.into_body(), form, most, &mut upload).await;
     if done.is_err()
@@ -249,30 +255,65 @@ async fn receive(
                 }
             }
         }
-        let Some(mut now) = upload.take() else {
-            return Err(broken("it was cut off"));
-        };
         let whole = form.ended();
-        // no thread is held while it waits for its turn
-        let turn = now.files.turn.clone().lock_owned().await;
-        let (now, done) = work(move || {
-            let _turn = turn;
-            let mut done = pieces
-                .into_iter()
-                .try_for_each(|p| now.take(p))
-                .map(|()| None);
-            if done.is_ok() && whole {
-                done = now.place().map(Some);
+        let begins = pieces.iter().any(|p| matches!(p, Piece::File(_)));
+        if begins && upload.as_ref().is_some_and(|u| u.shelf.is_none()) {
+            with(upload, None, Upload::first).await?;
+        }
+        let done = with(upload, turn(upload).await, move |now| {
+            pieces.into_iter().try_for_each(|p| now.take(p))?;
+            if whole { now.place() } else { Ok(Placed::Not) }
+        });
+        match done.await? {
+            Placed::Not => {}
+            Placed::Names(names) => return Ok(names),
+            Placed::Elsewhere => {
+                with(upload, None, Upload::go_there).await?;
+                while let Some(data) = with(upload, None, Upload::fetch).await? {
+                    with(upload, turn(upload).await, |now| now.store(data)).await?;
+                }
+                let done = with(upload, turn(upload).await, Upload::place);
+                if let Placed::Names(names) = done.await? {
+                    return Ok(names);
+                }
+                return Err(changed());
             }
-            Ok((now, done))
-        })
-        .await?;
-        *upload = Some(now);
-        if let Some(names) = done? {
-            return Ok(names);
         }
     }
     Err(broken("it was cut off"))
+}
+
+/// Of the disk that the files lie on. Without a thread, and before `with` has one.
+async fn turn(upload: &Option<Upload>) -> Option<Turn> {
+    let upload = upload.as_ref()?;
+    let (files, disk) = (upload.files.clone(), upload.shelf.as_ref()?.disk());
+    Some(files.turn(disk).await)
+}
+
+/// `f` on a thread, and the upload is there again after it.
+async fn with<T: Send + 'static>(
+    upload: &mut Option<Upload>,
+    turn: Option<Turn>,
+    f: impl FnOnce(&mut Upload) -> Result<T, Refused> + Send + 'static,
+) -> Result<T, Refused> {
+    let Some(mut now) = upload.take() else {
+        return Err(failed("the upload has ended"));
+    };
+    let (now, done) = work(move || {
+        let _turn = turn;
+        let done = f(&mut now);
+        Ok((now, done))
+    })
+    .await?;
+    *upload = Some(now);
+    done
+}
+
+enum Placed {
+    Not,
+    Names(Vec<OsString>),
+    /// They go to another disk, through a link or a disk below the folder. That is known only now.
+    Elsewhere,
 }
 
 struct Upload {
@@ -280,11 +321,14 @@ struct Upload {
     path: OsString,
     promised: u64,
     shelf: Option<Arc<Shelf>>,
-    file: Option<(File, New)>,
+    file: Option<(File, (OsString, OsString))>, // name from the client, name on the shelf
     field: Option<(Vec<u8>, Vec<u8>)>,
     /// Comes after the file. One counts for all files, the first.
     relative: Option<Vec<u8>>,
     new: Vec<New>,
+    moving: Option<Moving>,
+    /// Before it moved.
+    old: Option<Arc<Shelf>>,
 }
 
 /// A file that is whole, on the shelf.
@@ -292,13 +336,24 @@ struct New {
     name: OsString,   // from the client
     hidden: OsString, // on the shelf
     number: u64,      // to know it again
+    size: u64,
+    /// Only of the last one, many would be too many. It knows all write errors of its file.
+    open: Option<File>,
+}
+
+/// To a shelf on another disk. Reads without the turn, so that a disk that hangs stops no other.
+struct Moving {
+    shelf: Arc<Shelf>,
+    left: IntoIter<New>,
+    now: Option<(New, File, Option<File>, u64)>, // from, to, and bytes left
+    done: Vec<New>,
 }
 
 /// Where it goes.
 struct Target {
-    shelf: Arc<Shelf>,
+    /// It is the only one: a sync of it is enough.
+    only: Option<File>,
     hidden: OsString,
-    number: u64,
     folder: Rc<Folder>,
     name: OsString,
     there: bool,
@@ -324,36 +379,27 @@ impl Upload {
     fn take(&mut self, piece: Piece) -> Result<(), Refused> {
         match piece {
             Piece::File(name) => {
-                if self.shelf.is_none() {
-                    self.shelf = Some(Arc::new(self.first()?));
-                }
-                let Some(shelf) = &self.shelf else {
-                    return Ok(());
-                };
+                let shelf = self.shelf()?;
                 let name = OsString::from_vec(name);
                 let own = |e| fault(&name, e);
                 self.files.steps.one_more(&name, shelf.folder())?;
                 let hidden = shelf.name();
                 let file = shelf.folder().new_file(&hidden).map_err(own)?;
-                let number = file.metadata().map_err(|_| own(Errno::IO))?.ino();
-                let new = New {
-                    name,
-                    hidden,
-                    number,
-                };
-                self.file = Some((file, new));
+                self.file = Some((file, (name, hidden)));
             }
             Piece::Field(name) => self.field = Some((name, Vec::new())),
             Piece::Data(data) => {
-                if let Some((file, new)) = &self.file {
-                    self.files.steps.write(&new.name, file, &data)?;
+                if let Some((file, (name, _))) = &self.file {
+                    self.files.steps.write(name, file, &data)?;
                 } else if let Some((_, value)) = &mut self.field {
                     let left = RELATIVE - value.len();
                     value.extend(&data[..data.len().min(left)]);
                 }
             }
             Piece::End => {
-                self.new.extend(self.file.take().map(|(_, new)| new));
+                if let Some((file, (name, hidden))) = self.file.take() {
+                    keep(&mut self.new, New::of(name, hidden, file)?);
+                }
                 if let Some((name, value)) = self.field.take()
                     && name == b"relativePath"
                     && self.relative.is_none()
@@ -365,38 +411,132 @@ impl Upload {
         Ok(())
     }
 
+    fn shelf(&self) -> Result<Arc<Shelf>, Refused> {
+        self.shelf.clone().ok_or_else(changed)
+    }
+
     /// Before the first byte: is the folder allowed, and is there space?
-    fn first(&self) -> Result<Shelf, Refused> {
+    fn first(&mut self) -> Result<(), Refused> {
         let folder = self.files.roots.ask(&self.path, false)?;
         let own = |e| not_allowed(folder.name(), e);
         let inside = folder.below(OsStr::new("x")).map_err(own)?;
         let place = inside.to_make().map_err(own)?;
         self.files.steps.room(&place.folder, self.promised)?;
-        Shelf::for_target(&self.files, &place.folder)
+        self.shelf = Some(Arc::new(Shelf::for_target(&self.files, &place.folder)?));
+        Ok(())
     }
 
-    /// All is there: each file gets its place, or none does.
-    fn place(&mut self) -> Result<Vec<OsString>, Refused> {
-        if self.new.is_empty() {
-            return Ok(Vec::new());
-        }
-        let folder = self.files.roots.ask(&self.path, false)?;
-        let relative = match &self.relative {
-            Some(text) => relative(OsStr::from_bytes(text))?,
-            None => None,
+    fn relative(&self) -> Result<Option<OsString>, Refused> {
+        let text = self.relative.as_ref();
+        text.map_or(Ok(None), |text| relative(OsStr::from_bytes(text)))
+    }
+
+    /// All is there: each file gets its place. An error before the first rename: none does. After it:
+    /// some have it, and each name has its old file or the new one, whole.
+    fn place(&mut self) -> Result<Placed, Refused> {
+        let Some(first) = self.new.first() else {
+            return Ok(Placed::Names(Vec::new()));
         };
+        let folder = self.files.roots.ask(&self.path, false)?;
+        let relative = self.relative()?;
+        // all go to one folder: a form has one relative path
+        let place = place_of(&folder, &relative, first)?.1;
+        let shelf = self.shelf()?;
+        if !shelf.reaches(&place.folder) {
+            return Ok(Placed::Elsewhere);
+        }
         let mut made = Vec::new();
         let mut names = Vec::new();
         let done = self
             .targets(&folder, relative, &mut made, &mut names)
-            .and_then(|targets| self.put(targets));
-        if let Err(e) = done {
+            .and_then(|targets| self.put(&targets));
+        if done.is_err() {
             made.iter_mut()
                 .rev()
                 .for_each(super::place::Made::take_back);
-            return Err(e);
         }
-        Ok(names)
+        let safe = self.files.steps.land(shelf.folder());
+        done.and(safe)?;
+        Ok(Placed::Names(names))
+    }
+
+    /// Makes a shelf on the disk that they go to.
+    fn go_there(&mut self) -> Result<(), Refused> {
+        let folder = self.files.roots.ask(&self.path, false)?;
+        let new = std::mem::take(&mut self.new);
+        let Some(first) = new.first() else {
+            return Err(changed());
+        };
+        let place = place_of(&folder, &self.relative()?, first)?.1;
+        let size = new.iter().map(|n| n.size).sum();
+        self.files.steps.room(&place.folder, size)?;
+        let there = Arc::new(Shelf::for_target(&self.files, &place.folder)?);
+        // the turn is that of the other disk from now on
+        self.old = self.shelf.replace(there.clone());
+        self.moving = Some(Moving {
+            shelf: there,
+            left: new.into_iter(),
+            now: None,
+            done: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// The next bytes. None: all are there.
+    fn fetch(&mut self) -> Result<Option<Vec<u8>>, Refused> {
+        let (Some(moving), Some(old)) = (&mut self.moving, &self.old) else {
+            return Err(changed());
+        };
+        if moving.now.is_none() {
+            let Some(new) = moving.left.next() else {
+                self.new = std::mem::take(&mut moving.done);
+                self.moving = None;
+                old.clear();
+                self.old = None;
+                return Ok(None);
+            };
+            let from = old.folder().same_file(&new.hidden, new.number, new.size);
+            let from = from.map_err(|e| fault(&new.name, e))?;
+            let size = new.size;
+            moving.now = Some((new, from, None, size));
+        }
+        let mut data = Vec::new();
+        if let Some((new, from, _, left)) = &mut moving.now {
+            let want = MOVED.min(*left);
+            let got = (&*from).take(want).read_to_end(&mut data);
+            if got.ok() != Some(want as usize) {
+                return Err(fault(&new.name, Errno::IO));
+            }
+            *left -= want;
+        }
+        Ok(Some(data))
+    }
+
+    fn store(&mut self, data: Vec<u8>) -> Result<(), Refused> {
+        let Some(moving) = &mut self.moving else {
+            return Err(changed());
+        };
+        let Some((mut new, from, to, left)) = moving.now.take() else {
+            return Err(changed());
+        };
+        let to = match to {
+            Some(to) => to,
+            None => {
+                self.files
+                    .steps
+                    .one_more(&new.name, moving.shelf.folder())?;
+                new.hidden = moving.shelf.name();
+                let to = moving.shelf.folder().new_file(&new.hidden);
+                to.map_err(|e| fault(&new.name, e))?
+            }
+        };
+        self.files.steps.write(&new.name, &to, &data)?;
+        if left == 0 {
+            keep(&mut moving.done, New::of(new.name, new.hidden, to)?);
+        } else {
+            moving.now = Some((new, from, Some(to), left));
+        }
+        Ok(())
     }
 
     fn targets(
@@ -409,21 +549,18 @@ impl Upload {
         let mut targets = Vec::new();
         // most have the same folder: opened once
         let mut last: Option<(std::path::PathBuf, Rc<Folder>, Owner)> = None;
+        let shelf = self.shelf()?;
+        let mut lower: HashMap<String, OsString> = HashMap::new();
         for new in &self.new {
-            let below = match &relative {
-                Some(path) => path.clone(),
-                None => base(&new.name).ok_or_else(|| failed("invalid filename"))?,
-            };
-            let asked = folder.below(&below).map_err(|e| not_allowed(&below, e))?;
+            let (asked, place) = place_of(folder, &relative, new)?;
             let own = |e| not_allowed(asked.name(), e);
-            let place = asked.to_make().map_err(own)?;
             let at = place.real.parent().unwrap_or(&place.real);
             let (folder, owner) = match &last {
                 Some((path, folder, owner)) if path == at => (folder.clone(), *owner),
                 _ => {
-                    let now = place.make_folders().map_err(own)?;
+                    let now = place.make_folders(shelf.folder()).map_err(own)?;
                     let sys = |e| own(fault(asked.name(), e));
-                    let folder = Rc::new(now.folder.again().map_err(sys)?);
+                    let folder = Rc::new(now.folder().again().map_err(sys)?);
                     made.push(now);
                     let owner = folder.owner().map_err(sys)?;
                     last = Some((at.into(), folder.clone(), owner));
@@ -438,97 +575,109 @@ impl Upload {
                 }
                 Ok(_) => true,
             };
-            targets.push(self.target(new, folder, owner, place.name, there)?);
+            // the same name again is wanted, the last one counts. On FAT others can be the same too
+            let small = place.name.to_string_lossy().to_lowercase();
+            let other = lower.insert(small, place.name.clone());
+            if other.is_some_and(|o| o != place.name) && shelf.is_one_name(&new.hidden) {
+                let text = format!("{}. Nothing was saved.", twice(&place.name));
+                return Err(failed(text));
+            }
+            if !shelf.reaches(&folder) {
+                return Err(changed());
+            }
+            let file = shelf.folder().same_file(&new.hidden, new.number, new.size);
+            let file = file.map_err(|e| fault(&new.name, e))?;
+            owner.give(&file, 0o644);
+            targets.push(Target {
+                only: new
+                    .open
+                    .as_ref()
+                    .filter(|_| self.new.len() == 1)
+                    .and_then(|f| f.try_clone().ok()),
+                hidden: new.hidden.clone(),
+                folder,
+                name: place.name,
+                there,
+            });
             names.push(asked.name().to_owned());
         }
         Ok(targets)
     }
 
-    /// Gives the file its owner. On another disk than the shelf: copies it there first.
-    fn target(
-        &self,
-        new: &New,
-        folder: Rc<Folder>,
-        owner: Owner,
-        name: OsString,
-        there: bool,
-    ) -> Result<Target, Refused> {
-        let own = |e| fault(&new.name, e);
-        let shelf = self.shelf.as_ref().ok_or_else(|| own(Errno::NOENT))?;
-        let file = shelf.folder().same_file(&new.hidden, new.number);
-        let mut file = file.map_err(own)?;
-        let mut target = Target {
-            shelf: shelf.clone(),
-            hidden: new.hidden.clone(),
-            number: new.number,
-            folder,
-            name,
-            there,
-        };
-        if !shelf.reaches(&target.folder) {
-            let steps = &self.files.steps;
-            let size = file.metadata().map_or(0, |m| m.len());
-            steps.room(&*target.folder, size)?;
-            target.shelf = Arc::new(Shelf::for_target(&self.files, &target.folder)?);
-            target.hidden = target.shelf.name();
-            let copy = target.shelf.folder().new_file(&target.hidden);
-            let copy = copy.map_err(own)?;
-            if steps.copy(&new.name, &file, &copy, u64::MAX)? != size {
-                return Err(own(Errno::IO));
-            }
-            target.number = copy.metadata().map_err(|_| own(Errno::IO))?.ino();
-            file = copy;
-        }
-        owner.give(&file, 0o644);
-        Ok(target)
-    }
-
     /// Power cut after a rename: the old file or the new one, never an empty one. New files have
     /// nothing to lose, and a sync costs time: one for all that replace something.
-    fn put(&self, targets: Vec<Target>) -> Result<(), Refused> {
-        let steps = &self.files.steps;
-        let mut synced = Vec::new();
-        let replace: Vec<_> = targets.iter().filter(|t| t.there).collect();
-        for t in &replace {
-            let disk = t.shelf.folder().stat().map_or(0, |s| s.st_dev);
-            if replace.len() == 1 {
-                let file = t.shelf.folder().same_file(&t.hidden, t.number);
-                steps.settle(
-                    t.shelf.folder(),
-                    Some(&file.map_err(|e| fault(&t.name, e))?),
-                )?;
-            } else if !synced.contains(&disk) {
-                steps.settle(t.shelf.folder(), None)?;
-                synced.push(disk);
-            }
+    fn put(&self, targets: &[Target]) -> Result<(), Refused> {
+        let (steps, shelf) = (&self.files.steps, self.shelf()?);
+        let from = shelf.folder();
+        if targets.iter().any(|t| t.there) {
+            steps.settle(from, targets.first().and_then(|t| t.only.as_ref()))?;
         }
         for t in targets {
             let own = |e| fault(&t.name, e);
-            let from = t.shelf.folder();
             let mut there = t.there;
             if !there {
                 match rename_new(from, &t.hidden, &t.folder, &t.name) {
                     Err(Errno::EXIST) => {
-                        // came just now: the same care
-                        let file = from.same_file(&t.hidden, t.number).map_err(own)?;
-                        steps.settle(from, Some(&file))?;
+                        steps.settle(from, t.only.as_ref())?; // came just now: the same care
                         there = true;
                     }
                     done => done.map_err(own)?,
                 }
             }
             if there {
+                let on_drive = steps.drive(&t.folder).is_some();
+                let file = on_drive.then(|| from.open_new(&t.hidden)).transpose();
+                let file = file.map_err(own)?;
                 rename_over(from, &t.hidden, &t.folder, &t.name).map_err(own)?;
+                shelf.placed(&t.hidden);
+                if let Some(file) = file {
+                    steps.moved(&t.folder, &file)?;
+                }
             }
-            t.shelf.placed(&t.hidden);
+            shelf.placed(&t.hidden);
         }
         Ok(())
     }
 
     fn clear(self) {
-        drop(self.file);
-        if let Some(shelf) = self.shelf {
+        drop((self.file, self.moving));
+        for shelf in [self.shelf, self.old].into_iter().flatten() {
             shelf.clear();
         }
     }
+}
+
+impl New {
+    fn of(name: OsString, hidden: OsString, file: File) -> Result<New, Refused> {
+        let found = file.metadata().map_err(|_| fault(&name, Errno::IO))?;
+        Ok(New {
+            name,
+            hidden,
+            number: found.ino(),
+            size: found.len(),
+            open: Some(file),
+        })
+    }
+}
+
+fn keep(all: &mut Vec<New>, new: New) {
+    if let Some(last) = all.last_mut() {
+        last.open = None;
+    }
+    all.push(new);
+}
+
+/// Where a file of the form goes.
+fn place_of<'a>(
+    folder: &Asked<'a>,
+    relative: &Option<OsString>,
+    new: &New,
+) -> Result<(Asked<'a>, Place), Refused> {
+    let below = match relative {
+        Some(path) => path.clone(),
+        None => base(&new.name).ok_or_else(|| failed("invalid filename"))?,
+    };
+    let asked = folder.below(&below).map_err(|e| not_allowed(&below, e))?;
+    let place = asked.to_make().map_err(|e| not_allowed(asked.name(), e))?;
+    Ok((asked, place))
 }

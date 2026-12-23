@@ -98,6 +98,9 @@ test-rust:
 	BOX_OPTIONS="--cap-add SYS_ADMIN --security-opt apparmor=unconfined" \
 	  TEST_ARGS="--bin push-manager -- --ignored --exact system::tests::real_drives" \
 	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "1 passed" >/dev/null
+	@# drives that are pulled out, full, mounted in a folder: loop devices need --privileged
+	BOX_OPTIONS=--privileged TEST_ARGS="--bin push-manager -- --ignored real_disks" \
+	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "[1-9] passed; 0 failed" >/dev/null
 
 # Files on made-up USB drives (FAT, ext4): pulled out after the answer, full, mounted in a folder. Docker.
 # --privileged: loop devices and mounts, only there

@@ -1,9 +1,12 @@
 //! ZIP as it is written: sizes and sums come after the data. Level 1: sound does not get much
 //! smaller, and the processor belongs to Live.
 
-use super::place::{Folder, Kind, Roots, changed, fault, missed, shown};
+use super::place::{
+    Folder, Kind, Roots, Seen, Walk, Wanted, changed, fault, is_temporary, missed, shown, walk,
+};
 use crate::log;
 use crate::web::Refused;
+use axum::http::StatusCode;
 use flate2::{Compress, Compression, Crc, FlushCompress, Status};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -19,6 +22,9 @@ const LONG: u64 = 0xf000_0000;
 const PIECE: usize = 64 << 10;
 /// Pieces that go in as they are after one that hardly got smaller: sound is like that.
 const PLAIN: u32 = 128;
+
+/// Name in a ZIP, with the folders above it.
+const LONGEST: usize = if cfg!(test) { 1000 } else { 0xffff };
 
 /// The format.
 pub struct Writer {
@@ -43,6 +49,14 @@ struct Entry {
 fn put(out: &mut Vec<u8>, short: &[u16], long: &[u32]) {
     short.iter().for_each(|n| out.extend(n.to_le_bytes()));
     long.iter().for_each(|n| out.extend(n.to_le_bytes()));
+}
+
+fn too_long(name: &OsStr) -> Refused {
+    let text = format!(
+        "{}: the folders above it make its name too long for a ZIP.",
+        shown(name)
+    );
+    Refused::new(StatusCode::CONFLICT, text)
 }
 
 fn cut(n: u64) -> u32 {
@@ -220,13 +234,13 @@ impl Writer {
 /// A folder as ZIP, piece by piece.
 pub struct Zip {
     writer: Writer,
+    at: Walk,
     open: Vec<Level>,
     file: Option<Reading>,
     ended: bool,
 }
 
 struct Level {
-    folder: Folder,
     left: IntoIter<(OsString, Kind)>,
     name: Vec<u8>, // in the ZIP, "" or with / at the end
     real: PathBuf, // to follow links
@@ -239,10 +253,9 @@ struct Reading {
 }
 
 impl Level {
-    fn new(folder: Folder, name: Vec<u8>, real: PathBuf) -> Result<Level, Refused> {
+    fn new(folder: &Folder, name: Vec<u8>, real: PathBuf) -> Result<Level, Refused> {
         let left = folder.names().map_err(|e| fault(real.as_os_str(), e))?;
         Ok(Level {
-            folder,
             left: left.into_iter(),
             name,
             real,
@@ -251,10 +264,26 @@ impl Level {
 }
 
 impl Zip {
+    /// Looks at all names first: later we can only break off.
     pub fn new(folder: Folder, real: PathBuf) -> Result<Zip, Refused> {
+        let own = |e| fault(real.as_os_str(), e);
+        let mut long = vec![0];
+        walk(folder.again().map_err(own)?, Wanted::Users, |seen| {
+            let above = *long.last().unwrap_or(&0);
+            match seen {
+                Seen::Into(name, _) => long.push(above + name.len() + 1),
+                Seen::Entry(_, name, _) if above + name.len() > LONGEST => {
+                    return Err(too_long(name));
+                }
+                Seen::Entry(..) => {}
+                Seen::Out => _ = long.pop(),
+            }
+            Ok(())
+        })?;
         Ok(Zip {
             writer: Writer::new(),
-            open: vec![Level::new(folder, Vec::new(), real)?],
+            open: vec![Level::new(&folder, Vec::new(), real)?],
+            at: Walk::new(folder),
             file: None,
             ended: false,
         })
@@ -291,18 +320,31 @@ impl Zip {
             };
             let Some((name, kind)) = level.left.next() else {
                 self.open.pop();
+                if !self.open.is_empty() {
+                    let left = self.at.leave();
+                    left.map_err(|e| missed(OsStr::new("folder"), e))?;
+                }
                 continue;
             };
+            if is_temporary(&name) {
+                continue; // half a file, of an upload that runs
+            }
+            let folder = self.at.folder();
             let real = level.real.join(&name);
             let in_zip = [&level.name, name.as_bytes()].concat();
+            if in_zip.len() > LONGEST {
+                return Err(too_long(&name));
+            }
             let file = match kind {
                 Kind::Folder => {
-                    let folder = level.folder.open(&name).map_err(|e| missed(&name, e))?;
-                    let next = Level::new(folder, [&in_zip, &b"/"[..]].concat(), real)?;
-                    self.open.push(next);
+                    let own = |e| missed(&name, e);
+                    let next = folder.open(&name).map_err(own)?;
+                    let level = Level::new(&next, [&in_zip, &b"/"[..]].concat(), real)?;
+                    self.at.enter(next).map_err(own)?;
+                    self.open.push(level);
                     continue;
                 }
-                Kind::File => level.folder.plain(&name)?, // another kind now: an error too
+                Kind::File => folder.plain(&name)?, // another kind now: an error too
                 Kind::Link => match roots.follow(&real) {
                     Ok(file) => file,
                     Err(why) => {

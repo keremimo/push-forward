@@ -9,16 +9,20 @@ use axum::http::StatusCode;
 use std::ffi::{OsStr, OsString};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Left there by a power cut, and older: removed.
 const OLD: Duration = Duration::from_secs(24 * 3600);
+/// `sweep` looks at a folder again after this.
+const AGAIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 3600 });
 /// Folders that `sweep` remembers.
 const SWEPT: usize = 64;
 
 pub struct Shelf {
+    /// Opened for this shelf alone: so it hears of each write error since then.
     folder: Arc<Folder>,
     mount: u64,
+    disk: u64,
     names: Arc<Mutex<Vec<OsString>>>,
     /// files-tmp needs none: the next start empties it.
     at_end: Option<AtEnd>,
@@ -30,22 +34,26 @@ impl Shelf {
         let own = |e| fault(OsStr::new("temporary file"), e);
         let mount = target.mount().map_err(own)?;
         let names = Arc::new(Mutex::new(Vec::new()));
-        let ours = Folder::of(files.app.tmp()).map_err(own)?;
+        let ours = Folder::of(files.app.tmp()).and_then(|f| f.anew());
+        let ours = ours.map_err(own)?;
+        let disk = target.stat().map_err(own)?.st_dev;
         if ours.mount().map_err(own)? == mount {
             return Ok(Shelf {
                 folder: Arc::new(ours),
                 mount,
+                disk,
                 names,
                 at_end: None,
             });
         }
-        let folder = Arc::new(target.again().map_err(own)?);
+        let folder = Arc::new(target.anew().map_err(own)?);
         sweep(files, &folder);
         let (at, all) = (folder.clone(), names.clone());
         let at_end = files.app.at_end(move || clear(&at, &all));
         Ok(Shelf {
             folder,
             mount,
+            disk,
             names,
             at_end: Some(at_end),
         })
@@ -55,9 +63,19 @@ impl Shelf {
         &self.folder
     }
 
+    /// Who writes to it takes the turn of this disk.
+    pub fn disk(&self) -> u64 {
+        self.disk
+    }
+
     /// Can go to `target` with a rename.
     pub fn reaches(&self, target: &Folder) -> bool {
         target.mount() == Ok(self.mount)
+    }
+
+    /// `hidden` lies here with capital letters. true: here are small and capital letters the same.
+    pub fn is_one_name(&self, hidden: &OsStr) -> bool {
+        self.folder.look(&hidden.to_ascii_lowercase()).is_ok()
     }
 
     /// A name for one more. It is removed in the end if it is not `placed`.
@@ -107,20 +125,21 @@ fn clear(folder: &Folder, names: &Mutex<Vec<OsString>>) {
     }
 }
 
-/// Removes what a power cut has left in a folder. Once for each folder: it can be a big one.
+/// Removes what a power cut or a pulled drive has left in a folder. Not each time: it can be a big one.
 fn sweep(files: &Files, folder: &Folder) {
     let Ok(this) = folder.stat().map(|s| (s.st_dev, s.st_ino)) else {
         return;
     };
     {
         let mut swept = files.swept.lock().unwrap();
-        if swept.contains(&this) {
+        swept.retain(|(_, when)| when.elapsed() < AGAIN);
+        if swept.iter().any(|(folder, _)| *folder == this) {
             return;
         }
         if swept.len() == SWEPT {
             swept.remove(0);
         }
-        swept.push(this);
+        swept.push((this, Instant::now()));
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let before = now.unwrap_or_default().saturating_sub(OLD).as_secs() as i64;

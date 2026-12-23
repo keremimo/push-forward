@@ -6,8 +6,7 @@ use std::fs::{self, File, Permissions};
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -15,7 +14,14 @@ use std::time::{Duration, Instant};
 #[test]
 #[ignore = "the others start it"]
 fn files_part() {
-    let e = crate::web::run(&["files"], routes);
+    let e = crate::web::run(&["files"], |app| {
+        let top = app.hello.config_dir.parent().unwrap().to_owned();
+        if top.join("on-sync").exists() {
+            let steps = steps::tests::with_script(app.tmp(), top);
+            return routes_with(app, steps);
+        }
+        routes(app)
+    });
     crate::log::line(&format!("ends: {e}"));
     std::process::exit(1);
 }
@@ -66,16 +72,29 @@ impl Push {
 
     /// `more`: settings that count instead of the usual ones.
     fn with(more: &str) -> Push {
+        Push::on(Temp::new(), more)
+    }
+
+    /// `script` runs before and after each sync, see `steps::tests::with_script`.
+    fn watched(script: &str, drives: bool, more: &str) -> Push {
         let top = Temp::new();
-        for name in ["config", "data/music", "other", "media"] {
-            fs::create_dir_all(top.0.join(name)).unwrap();
+        fs::write(top.0.join("on-sync"), script).unwrap();
+        if drives {
+            fs::write(top.0.join("drives"), "").unwrap();
         }
         Push::on(top, more)
     }
 
     fn on(top: Temp, more: &str) -> Push {
-        let mut command = Command::new(std::env::current_exe().unwrap());
-        command.arg0("pm-files").args([
+        for name in ["config", "data/music", "other", "media"] {
+            fs::create_dir_all(top.0.join(name)).unwrap();
+        }
+        let few = fs::exists(top.0.join("few")).unwrap();
+        let limit = if few { "ulimit -n 64;" } else { "" };
+        let mut command = Command::new("sh");
+        command.args(["-c", &format!("{limit} exec \"$0\" \"$@\"")]);
+        command.arg(std::env::current_exe().unwrap());
+        command.args([
             "--exact",
             "files::tests::files_part",
             "--ignored",
@@ -195,10 +214,6 @@ fn answer(mut from: UnixStream) -> Answer {
         body,
         broken,
     }
-}
-
-fn mounts() -> bool {
-    std::env::var_os("PUSH_TEST_MOUNTS").is_some()
 }
 
 struct Mounted(PathBuf);
@@ -683,10 +698,8 @@ fn read_only() {
 }
 
 #[test]
-fn a_drive() {
-    if !mounts() {
-        return;
-    }
+#[ignore = "mounts: make test-rust"]
+fn real_disks_full_and_gone() {
     let p = Push::new();
     let refused = p.upload("media/stick", &form(&[file("x", b"x")]));
     refused.want(409, "This drive is not plugged in.");
@@ -699,18 +712,25 @@ fn a_drive() {
     fs::write(&fresh, "").unwrap();
     p.write("media/stick/.push-upload-notes", "mine");
     let day = std::time::SystemTime::now() - Duration::from_secs(25 * 3600);
+    let age = |f: &PathBuf, time| {
+        let file = File::options().write(true).open(f).unwrap();
+        file.set_modified(time).unwrap();
+    };
     for f in [&old, &p.at("media/stick/.push-upload-notes")] {
-        File::options()
-            .write(true)
-            .open(f)
-            .unwrap()
-            .set_modified(day)
-            .unwrap();
+        age(f, day);
     }
+    age(&fresh, day + Duration::from_secs(2 * 3600));
     p.upload("media/stick", &form(&[file("x", b"x")]))
         .want(200, r#"{"uploaded":["x"],"count":1}"#);
     assert!(!old.exists() && fresh.exists());
-    fs::remove_file(&fresh).unwrap();
+    // it gets old while we run: a later upload removes it
+    age(&fresh, day);
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(
+        p.upload("media/stick", &form(&[file("x", b"x")])).status,
+        200
+    );
+    assert!(!fresh.exists());
     let names = "x .push-upload-notes"
         .split(' ')
         .rev()
@@ -766,3 +786,304 @@ fn a_drive() {
     );
     drop(stick);
 }
+
+/// What the script has written.
+fn seen(p: &Push) -> Vec<String> {
+    let text = fs::read_to_string(p.at("seen")).unwrap_or_default();
+    let _ = fs::remove_file(p.at("seen"));
+    text.lines().map(Into::into).collect()
+}
+
+const LOOKS: &str = r#"[ $1 = after ] || echo "$2 $(cat other/a) $(cat other/b)" >>seen"#;
+
+fn two(a: &str, b: &str) -> Vec<u8> {
+    form(&[file("a", a.as_bytes()), file("b", b.as_bytes())])
+}
+
+/// The data is on the disk before a name leads to it, in one sync.
+#[test]
+fn replaced_files_are_synced_first() {
+    let p = Push::watched(LOOKS, false, "");
+    assert_eq!(p.upload("other", &two("1", "1")).status, 200);
+    assert_eq!(seen(&p), [""; 0]); // nothing to lose
+    assert_eq!(p.upload("other", &two("2", "2")).status, 200);
+    assert_eq!(seen(&p), ["Disk 1 1"]);
+    assert_eq!(p.upload("other", &form(&[file("a", b"3")])).status, 200);
+    assert_eq!(seen(&p), ["File 2 2"]);
+    p.has("other/a", "3");
+}
+
+/// On a drive, FAT most of all: after each rename a sync of that file, and all before the answer.
+#[test]
+fn a_drive_can_be_pulled_after_the_answer() {
+    let p = Push::watched(LOOKS, true, "");
+    assert_eq!(p.upload("other", &two("1", "1")).status, 200);
+    assert_eq!(seen(&p), ["Disk 1 1", "File 1 1"]);
+    assert_eq!(p.upload("other", &two("2", "2")).status, 200);
+    let want = ["Disk 1 1", "File 2 1", "File 2 2", "Disk 2 2", "File 2 2"];
+    assert_eq!(seen(&p), want);
+}
+
+/// A name that is there only when we rename.
+#[test]
+fn a_target_that_comes_just_now() {
+    let script = r#"[ $1 = after ] || { echo "$2 $(cat other/b)" >>seen; [ -e other/b ] || echo -n theirs >other/b; }"#;
+    let p = Push::watched(script, false, "");
+    p.write("other/a", "1");
+    assert_eq!(p.upload("other", &two("2", "2")).status, 200);
+    assert_eq!(seen(&p), ["Disk ", "Disk theirs"]); // not without a sync
+    p.has("other/b", "2");
+    // a copy never replaces
+    fs::remove_file(p.at("other/b")).unwrap();
+    let copy = r#"{"src":"TOP/other/a","dst":"TOP/other/b"}"#;
+    p.json("/api/copy", copy)
+        .want(500, "destination already exists: b");
+    assert_eq!(seen(&p), ["Disk "]);
+    p.has("other/b", "theirs");
+    assert_eq!(p.names("other"), "a b");
+}
+
+type Act = (&'static str, fn(&Push) -> Answer);
+
+const CHANGES: [Act; 5] = [
+    ("form", |p| p.upload("other", &two("1", "1"))),
+    ("copy", |p| {
+        p.json(
+            "/api/copy",
+            r#"{"src":"TOP/other/tree","dst":"TOP/other/tree2"}"#,
+        )
+    }),
+    ("rename", |p| {
+        p.json(
+            "/api/rename",
+            r#"{"old":"TOP/other/o","new":"TOP/other/o2"}"#,
+        )
+    }),
+    ("delete", |p| p.get("/api/delete?path=TOP/other/o")),
+    ("delete tree", |p| {
+        p.get("/api/delete?path=TOP/other/tree&recursive=true")
+    }),
+];
+
+fn fresh(p: &Push) {
+    fs::remove_dir_all(p.at("other")).unwrap();
+    for name in ["o", "tree/1", "tree/in/2"] {
+        p.write(&format!("other/{name}"), "x");
+    }
+}
+
+/// `on-sync` counts. On the disk of /data only a copy waits for the disk, before it has its name.
+#[test]
+fn how_many_syncs() {
+    for (drives, want) in [(false, [0, 1, 0, 0, 0]), (true, [1, 2, 1, 1, 1])] {
+        let p = Push::watched("[ $1$2 != beforeDisk ] || echo x >>seen", drives, "");
+        for ((what, act), want) in CHANGES.iter().zip(want) {
+            fresh(&p);
+            assert_eq!(act(&p).status, 200, "{what}");
+            assert_eq!(seen(&p).len(), want, "{what}, drives: {drives}");
+        }
+    }
+}
+
+#[test]
+fn a_drive_that_fails_is_told() {
+    let p = Push::watched("[ $1 = before ] || [ $2 = Disk ] || exit 1", true, "");
+    for (what, act) in CHANGES {
+        fresh(&p);
+        let a = act(&p);
+        a.want(500, "The drive reported an error while saving. The change may be lost or not complete: Input/output error");
+        assert!(!p.names("other").contains(".push"), "{what}");
+    }
+    // the disk says it, and the sync of the folder after that is fine
+    fs::write(
+        p.at("on-sync"),
+        "[ $1 = before ] || [ $2 = File ] || exit 1",
+    )
+    .unwrap();
+    for (what, act) in &CHANGES[2..] {
+        fresh(&p);
+        assert_eq!(act(&p).status, 500, "{what}");
+    }
+    // before the rename: nothing has changed
+    fs::write(p.at("on-sync"), "exit 1").unwrap();
+    fresh(&p);
+    p.write("other/a", "old");
+    p.upload("other", &two("1", "1"))
+        .want(500, "disk: Input/output error");
+    p.has("other/a", "old");
+    assert_eq!(CHANGES[1].1(&p).status, 500);
+    assert_eq!(p.names("other"), "a o tree");
+}
+
+/// /small is another disk (scripts/rust-program.sh), here a folder of it as `media`.
+fn on_two_disks(script: &str) -> Option<(Push, Temp, steps::tests::Small)> {
+    let one = steps::tests::small()?;
+    let small = Temp(one.path().join(place::temporary()));
+    fs::create_dir(&small.0).unwrap();
+    let top = Temp::new();
+    let roots = serde_json::json!({ "roots": [top.0.join("other"), &small.0] });
+    let disk = fs::metadata(&small.0).unwrap().dev();
+    fs::write(top.0.join("on-sync"), format!("small={disk}\n{script}")).unwrap();
+    let p = Push::on(top, &roots.to_string());
+    symlink(&small.0, p.at("other/small")).unwrap();
+    Some((p, small, one))
+}
+
+/// A drive that hangs: many wait for it, and all else works.
+#[test]
+fn a_disk_that_hangs_stops_only_itself() {
+    let script = "[ $3 != $small ] || while [ -e hangs ]; do echo x >>seen; sleep 0.1; done";
+    let Some((p, small, _one)) = on_two_disks(script) else {
+        return;
+    };
+    let put = |folder: &str, data: &str| p.upload(folder, &two(data, data));
+    assert_eq!(put("other/small", "old").status, 200);
+    p.write("other/small/set/x", "x");
+    fs::write(p.at("hangs"), "").unwrap();
+    std::thread::scope(|s| {
+        // more than there are threads
+        let slow: Vec<_> = (0..30)
+            .map(|_| s.spawn(|| put("other/small", "new")))
+            .collect();
+        until("one hangs", || p.at("seen").exists());
+        std::thread::sleep(Duration::from_millis(500));
+        let start = Instant::now();
+        for data in ["1", "2"] {
+            assert_eq!(put("other", data).status, 200);
+        }
+        let copy = r#"{"src":"TOP/other/small/set","dst":"TOP/other/set"}"#;
+        assert_eq!(p.json("/api/copy", copy).status, 200);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(slow.iter().all(|s| !s.is_finished()));
+        fs::remove_file(p.at("hangs")).unwrap();
+        for s in slow {
+            assert_eq!(s.join().unwrap().status, 200);
+        }
+    });
+    assert_eq!(fs::read_to_string(small.0.join("a")).unwrap(), "new");
+}
+
+/// The relative path comes after the files, and can lead to another disk.
+#[test]
+fn an_upload_that_moves_to_another_disk() {
+    let Some((p, small, _one)) =
+        on_two_disks("[ ! -e cut ] || for f in config/files-tmp/.push*; do : >$f; done")
+    else {
+        return;
+    };
+    let to = |path: &str, data: &[u8]| {
+        p.upload(
+            "other",
+            &form(&[file("x", data), field("relativePath", path)]),
+        )
+    };
+    let left = || {
+        let all = fs::read_dir(&small.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name());
+        all.filter(|n| place::is_temporary(n)).count()
+    };
+    let data: Vec<u8> = (0..20_000_000u32).map(|n| (n / 7) as u8).collect();
+    to("small/new/x", &data).want(200, r#"{"uploaded":["x"],"count":1}"#);
+    assert!(fs::read(small.0.join("new/x")).unwrap() == data);
+    assert_eq!(to("small/new/x", b"").status, 200);
+    assert_eq!(fs::metadata(small.0.join("new/x")).unwrap().len(), 0);
+    // it gets shorter on the way: not taken
+    fs::write(p.at("cut"), "").unwrap();
+    assert_eq!(to("small/new/x", &vec![1; 25 << 20]).status, 500);
+    assert_eq!(fs::metadata(small.0.join("new/x")).unwrap().len(), 0);
+    assert_eq!((p.names("other"), left()), ("small".into(), 0));
+}
+
+/// Its name is "." for us: links in it are still found where they are.
+#[test]
+fn copy_a_whole_root() {
+    let p = Push::with("");
+    p.write("other/set/sub/k", "right");
+    p.write("other/k", "top");
+    symlink("sub/k", p.at("other/set/link")).unwrap();
+    symlink("k", p.at("other/link")).unwrap();
+    for wrong in ["set/sub/k", "k"] {
+        p.write(wrong, "wrong");
+    }
+    let copy = r#"{"src":"TOP/other","dst":"TOP/data/music/all"}"#;
+    assert_eq!(p.json("/api/copy", copy).status, 200);
+    p.has("data/music/all/set/link", "right");
+    p.has("data/music/all/link", "top");
+}
+
+/// 200 levels work, with 64 open files. One more: refused, and nothing has changed.
+#[test]
+fn very_deep_folders() {
+    let top = Temp::new();
+    fs::write(top.0.join("few"), "").unwrap();
+    let p = Push::on(top, "");
+    let deep = |n: usize| ["d"; 200][..n].join("/");
+    let ask = |what: &str, folder: &str| match what {
+        "copy" => p.json(
+            "/api/copy",
+            &format!(r#"{{"src":"TOP/other/{folder}","dst":"TOP/data/music/{folder}"}}"#),
+        ),
+        "zip" => p.get(&format!("/api/download?path=TOP/other/{folder}")),
+        _ => p.get(&format!(
+            "/api/delete?path=TOP/other/{folder}&recursive=true"
+        )),
+    };
+    p.write(&format!("other/good/{}/x", deep(199)), "x");
+    p.write(&format!("other/bad/{}/x", deep(200)), "x");
+    for what in ["copy", "zip", "delete"] {
+        let text = "There are more than 200 folders inside each other here. Nothing was changed.";
+        ask(what, "bad").want(409, text);
+        let good = ask(what, "good");
+        assert!(good.status == 200 && !good.broken, "{what}");
+        if what == "copy" {
+            p.has(&format!("data/music/good/{}/x", deep(199)), "x");
+        }
+    }
+    p.has(&format!("other/bad/{}/x", deep(200)), "x");
+    assert_eq!(p.names("other"), "bad");
+    assert_eq!(p.names("data/music"), "good");
+    // a new folder that is deep
+    p.upload(
+        "other",
+        &form(&[
+            file("x", b"x"),
+            field("relativePath", &format!("new/{}/x", deep(150))),
+        ]),
+    )
+    .want(200, r#"{"uploaded":["x"],"count":1}"#);
+}
+
+/// Half a file of an upload that runs is nothing for the user.
+#[test]
+fn temporary_files_are_not_copied() {
+    let p = Push::new();
+    p.write("other/set/x", "x");
+    for name in [place::temporary(), place::temporary()] {
+        let name = name.into_string().unwrap();
+        p.write(&format!("other/set/{name}"), "half");
+        p.write(&format!("other/set/in/{name}/x"), "half");
+    }
+    let copy = r#"{"src":"TOP/other/set","dst":"TOP/other/copy"}"#;
+    assert_eq!(p.json("/api/copy", copy).status, 200);
+    assert_eq!(p.names("other/copy"), "in x");
+    assert_eq!(p.names("other/copy/in"), "");
+    let zip = p.get("/api/download?path=TOP/other/set").body;
+    assert!(!zip.windows(12).any(|w| w == b".push-upload"));
+}
+
+#[test]
+fn a_file_that_changes_while_it_is_copied() {
+    let copy = r#"{"src":"TOP/other/x","dst":"TOP/other/y"}"#;
+    let p = Push::watched("[ $1$2 != beforeData ] || echo new >>other/x", false, "");
+    p.write("other/x", vec![1; 40 << 20]);
+    assert_eq!(p.json("/api/copy", copy).status, 200); // a recording: as long as it was
+    assert!(fs::read(p.at("other/y")).unwrap() == vec![1; 40 << 20]);
+    fs::remove_file(p.at("other/y")).unwrap();
+    fs::write(p.at("on-sync"), "[ $1$2 != beforeData ] || : >other/x").unwrap();
+    p.json("/api/copy", copy)
+        .want(409, "x: This file got shorter meanwhile. Try again.");
+    assert_eq!(p.names("other"), "x");
+}
+
+mod drives;

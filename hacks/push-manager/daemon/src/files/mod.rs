@@ -9,7 +9,7 @@ mod steps;
 mod transfer;
 mod zip;
 
-use crate::web::{App, Refused};
+use crate::web::{App, Refused, work};
 use axum::Router;
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::Request;
@@ -17,13 +17,16 @@ use axum::http::header::CONTENT_TYPE;
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
-use place::Roots;
+use place::{Folder, Roots};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::future::poll_fn;
 use std::os::unix::ffi::OsStringExt;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use steps::Steps;
+use tokio::sync::OwnedMutexGuard;
 
 /// All routes are here. false: Go answers them.
 pub const READY: bool = true;
@@ -33,17 +36,24 @@ struct Files {
     app: Arc<App>,
     roots: Roots,
     steps: Steps,
-    /// Who writes. Held for one piece only, so that nobody waits long.
-    turn: Arc<tokio::sync::Mutex<()>>,
-    /// Folders without old temporary files, see shelf.rs.
-    swept: Mutex<Vec<(u64, u64)>>,
+    /// Who writes, for each disk. See `turn`.
+    turns: Mutex<HashMap<u64, Arc<tokio::sync::Mutex<()>>>>,
+    /// Folders without old temporary files, and when we looked, see shelf.rs.
+    swept: Mutex<Vec<((u64, u64), Instant)>>,
 }
 
+type Turn = OwnedMutexGuard<()>;
+
 pub fn routes(app: Arc<App>) -> Router {
+    let steps = Steps::new(app.tmp());
+    routes_with(app, steps)
+}
+
+fn routes_with(app: Arc<App>, steps: Steps) -> Router {
     let files = Arc::new(Files {
         roots: Roots::new(&app.hello),
-        steps: Steps::new(app.tmp()),
-        turn: Arc::default(),
+        steps,
+        turns: Mutex::default(),
         swept: Mutex::default(),
         app,
     });
@@ -68,6 +78,30 @@ impl Files {
             return Err(Refused::new(StatusCode::FORBIDDEN, "read-only mode"));
         }
         Ok(())
+    }
+
+    /// Waits for a disk, without a thread. Held for one piece only, so that nobody waits long. Who
+    /// has one touches no other disk and takes no second one: a disk that hangs stops only itself.
+    async fn turn(&self, disk: u64) -> Turn {
+        let turn = {
+            let mut all = self.turns.lock().unwrap();
+            all.retain(|_, turn| Arc::strong_count(turn) > 1);
+            all.entry(disk).or_default().clone()
+        };
+        turn.lock_owned().await
+    }
+
+    /// The end of a request that changed something on the disk of `on`, see `Steps::land`.
+    async fn land(self: &Arc<Files>, on: Folder) -> Result<(), Refused> {
+        let Some(disk) = self.steps.drive(&on) else {
+            return Ok(());
+        };
+        let (files, turn) = (self.clone(), self.turn(disk).await);
+        work(move || {
+            let _turn = turn;
+            files.steps.land(&on)
+        })
+        .await
     }
 }
 

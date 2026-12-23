@@ -1,7 +1,8 @@
 //! /api/delete, /api/copy, /api/rename
 
 use super::place::{
-    Folder, Kind, Owner, Place, Roots, failed, fault, kind, missed, rename_new, shown,
+    Folder, Kind, Owner, Place, Roots, Seen, Walk, Wanted, failed, fault, kind, missed, rename_new,
+    shown, twice, walk,
 };
 use super::shelf::Shelf;
 use super::{Files, Query, done, next, wrong};
@@ -9,11 +10,14 @@ use crate::web::{Refused, work};
 use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::response::Response;
+use rustix::fs::fstat;
 use rustix::io::Errno;
+use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
+use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::vec::IntoIter;
 
@@ -22,22 +26,29 @@ const BODY: usize = 64 << 10;
 /// Of a copy, in one turn. Others can write between two.
 const BYTES: u64 = 16 << 20;
 const ENTRIES: usize = 256;
+/// Of a copy, read before its turn.
+const READ: u64 = 2 << 20;
+/// Up to here a file is read before the turn too: cheaper than to keep it open.
+const SMALL: u64 = 64 << 10;
 
 pub async fn delete(files: Arc<Files>, request: Request) -> Result<Response, Refused> {
     files.may_write()?;
     let query = Query::new(request.uri());
     let path = query.want_path()?;
     let tree = query.get("recursive") == b"true";
-    work(move || {
+    let all = files.clone();
+    let answer = done("deleted", path.as_bytes());
+    let (gone, on) = work(move || {
         let place = files.roots.ask(&path, false)?.to_write()?;
         place.may_go("delete")?;
-        match remove(&place, &path, tree) {
-            Err(e) if tree && e.status == StatusCode::NOT_FOUND => {} // gone is gone
-            done => done?,
-        }
-        Ok(done("deleted", path.as_bytes()))
+        Ok(match remove(&place, &path, tree) {
+            Err(e) if tree && e.status == StatusCode::NOT_FOUND => (Ok(()), place.folder), // gone is gone
+            gone => (gone, place.folder),
+        })
     })
-    .await
+    .await?;
+    let safe = all.land(on).await; // also after an error: a part can be gone
+    gone.and(safe).map(|()| answer)
 }
 
 fn remove(place: &Place, path: &OsStr, tree: bool) -> Result<(), Refused> {
@@ -61,7 +72,9 @@ fn remove(place: &Place, path: &OsStr, tree: bool) -> Result<(), Refused> {
 pub async fn rename(files: Arc<Files>, request: Request) -> Result<Response, Refused> {
     files.may_write()?;
     let [old, new] = two_paths(request, ["old", "new"]).await?;
-    work(move || {
+    let all = files.clone();
+    let answer = done("renamed", new.as_bytes());
+    let (moved, on) = work(move || {
         let asked = files.roots.ask(OsStr::new(&new), false);
         let from = files.roots.ask(OsStr::new(&old), false)?.to_write()?;
         let asked = asked?;
@@ -73,13 +86,16 @@ pub async fn rename(files: Arc<Files>, request: Request) -> Result<Response, Ref
         }
         from.want_folder()?;
         to.want_folder()?;
-        match rename_new(&from.folder, &from.name, &to.folder, &to.name) {
-            Err(Errno::EXIST) => return Err(in_use()),
-            done => done.map_err(|e| fault(&from.name, e))?,
-        }
-        Ok(done("renamed", new.as_bytes()))
+        let moved = rename_new(&from.folder, &from.name, &to.folder, &to.name);
+        let moved = moved.map_err(|e| match e {
+            Errno::EXIST => in_use(),
+            e => fault(&from.name, e),
+        });
+        Ok((moved, to.folder)) // both on one disk, else it did not move
     })
-    .await
+    .await?;
+    moved?;
+    all.land(on).await.map(|()| answer)
 }
 
 /// `{"src": "/a", "dst": "/b"}`
@@ -118,12 +134,13 @@ pub async fn copy(files: Arc<Files>, request: Request) -> Result<Response, Refus
         let all = files.clone();
         let mut copy = work(move || Copy::new(all, &src, &dst)).await?;
         loop {
+            // without the turn: where we read from can be another disk, and hang
+            copy = work(move || copy.step(Copy::read).map(|(copy, ())| copy)).await?;
             // no thread is held while it waits for its turn
-            let turn = files.turn.clone().lock_owned().await;
+            let turn = files.turn(copy.shelf.disk()).await;
             let step = work(move || {
                 let _turn = turn;
-                let more = copy.step()?;
-                Ok((copy, more))
+                copy.step(Copy::write)
             });
             let more;
             (copy, more) = step.await?;
@@ -148,6 +165,25 @@ enum Item {
     Leave,
 }
 
+/// Read already, and written in the next turn.
+enum Ready {
+    Enter(OsString, u32),
+    File(Source),
+    Leave,
+}
+
+/// A file that is copied.
+struct Source {
+    name: OsString,
+    /// None: all is in `data`. So a small one is not open while it waits.
+    from: Option<File>,
+    /// On the disk that we write to: the kernel copies it.
+    same_disk: bool,
+    data: Vec<u8>,
+    /// What comes after `data`. What a recording adds from now on is not in it.
+    left: u64,
+}
+
 /// Grows on the shelf, and gets its name when all is there.
 struct Copy {
     files: Arc<Files>,
@@ -156,20 +192,17 @@ struct Copy {
     owner: Owner,
     exists: String,
     items: IntoIter<Item>,
-    /// Folders that it is in: here and in the copy.
-    open: Vec<(Folder, Folder)>,
-    /// The real path of the last one, to follow links.
-    real: std::path::PathBuf,
-    now: Option<Now>,
+    /// All items are read.
+    ended: bool,
+    ready: VecDeque<Ready>,
+    /// Where it reads, and where it writes.
+    from: Walk,
+    made: Walk,
+    /// The real path of `from`, to follow links.
+    real: PathBuf,
+    now: Option<(Source, File)>,
     shelf: Shelf,
     hidden: OsString,
-}
-
-struct Now {
-    name: OsString,
-    from: File,
-    to: File,
-    left: u64,
 }
 
 /// An error in the middle of a folder says where.
@@ -192,6 +225,46 @@ fn size(file: &File) -> u64 {
     file.metadata().map_or(0, |m| m.len())
 }
 
+fn shorter(name: &OsStr) -> Refused {
+    let text = format!(
+        "{}: This file got shorter meanwhile. Try again.",
+        shown(name)
+    );
+    Refused::new(StatusCode::CONFLICT, text)
+}
+
+impl Source {
+    fn new(name: OsString, from: File, disk: u64) -> Result<Source, Refused> {
+        let found = fstat(&from).map_err(|e| fault(&name, e))?;
+        Ok(Source {
+            left: found.st_size as u64,
+            same_disk: found.st_dev == disk,
+            from: Some(from),
+            data: Vec::new(),
+            name,
+        })
+    }
+
+    /// Up to `most` bytes into `data`.
+    fn read(&mut self, most: u64) -> Result<(), Refused> {
+        self.data.clear();
+        if let Some(from) = &self.from {
+            let want = self.left.min(most);
+            let got = from.take(want).read_to_end(&mut self.data);
+            let got =
+                got.map_err(|e| fault(&self.name, Errno::from_io_error(&e).unwrap_or(Errno::IO)));
+            if got? as u64 != want {
+                return Err(shorter(&self.name));
+            }
+            self.left -= want;
+        }
+        if self.left == 0 {
+            self.from = None;
+        }
+        Ok(())
+    }
+}
+
 impl Copy {
     /// Lists all first: a copy into itself must end, and what cannot be copied stops it before
     /// anything is written.
@@ -212,8 +285,7 @@ impl Copy {
                 let folder = from.folder.open(&from.name);
                 let folder = folder.map_err(|e| missed(&from.name, e))?;
                 items.push(Item::Enter(from.name.clone(), found.st_mode));
-                list(&files.roots, &folder, &from.real, &mut items, &mut bytes)?;
-                items.push(Item::Leave);
+                list(&files.roots, folder, &from.real, &mut items, &mut bytes)?;
             }
             _ => {
                 let file = from.folder.plain(&from.name);
@@ -226,170 +298,212 @@ impl Copy {
         }
         files.steps.room(&to.folder, bytes)?;
         let shelf = Shelf::for_target(&files, &to.folder)?;
-        let real = from.real.parent().unwrap_or(&from.real).to_owned();
         Ok(Copy {
             owner: to.folder.owner().map_err(own)?,
-            open: vec![(from.folder, shelf.folder().again().map_err(own)?)],
+            made: Walk::new(shelf.folder().again().map_err(own)?),
+            from: Walk::new(from.folder),
             hidden: shelf.name(),
             shelf,
-            real,
+            real: from.real,
             to,
             exists,
             items: items.into_iter(),
+            ended: false,
+            ready: VecDeque::new(),
             now: None,
             files,
         })
     }
 
-    /// false: all is done.
-    fn step(&mut self) -> Result<bool, Refused> {
-        let done = self.some();
-        if done.is_err() {
-            self.now = None;
-            self.shelf.clear(); // space is free again when the user reads the answer
-        }
-        done
-    }
-
-    fn some(&mut self) -> Result<bool, Refused> {
-        let (mut bytes, mut entries) = (0, 0);
-        while bytes < BYTES && entries < ENTRIES {
-            if let Some(now) = &mut self.now {
-                let steps = &self.files.steps;
-                // what a recording adds from now on is not in it
-                let most = now.left.min(BYTES - bytes);
-                let n = steps.copy(&now.name, &now.from, &now.to, most)?;
-                bytes += n;
-                now.left -= n;
-                if n < most || now.left == 0 {
-                    self.owner.give(&now.to, 0o644);
-                    self.now = None;
-                }
-                continue;
+    fn step<T>(
+        mut self,
+        f: impl FnOnce(&mut Copy) -> Result<T, Refused>,
+    ) -> Result<(Copy, T), Refused> {
+        match f(&mut self) {
+            Ok(done) => Ok((self, done)),
+            Err(e) => {
+                self.now = None;
+                self.shelf.clear(); // space is free again when the user reads the answer
+                Err(e)
             }
-            entries += 1;
-            let Some(item) = self.items.next() else {
-                self.place()?;
-                return Ok(false);
-            };
-            self.begin(item)?;
         }
-        Ok(true)
     }
 
-    fn begin(&mut self, item: Item) -> Result<(), Refused> {
-        let Some((from, to)) = self.open.last() else {
-            return Ok(());
-        };
-        // the first one has its name in the end only
-        let first = self.open.len() == 1;
-        let new = |name: &OsString| {
-            if first {
-                self.hidden.clone()
+    /// Opens and reads what comes next. At most one file stays open.
+    fn read(&mut self) -> Result<(), Refused> {
+        if let Some((now, _)) = &mut self.now {
+            return if now.same_disk {
+                Ok(())
             } else {
-                name.clone()
+                now.read(READ)
+            };
+        }
+        let mut room = READ;
+        while room > 0 && self.ready.len() < ENTRIES {
+            let Some(item) = self.items.next() else {
+                self.ended = true;
+                break;
+            };
+            let from = self.from.folder();
+            let (name, file) = match item {
+                Item::Leave => {
+                    self.from
+                        .leave()
+                        .map_err(|e| missed(OsStr::new("folder"), e))?;
+                    self.real.pop();
+                    self.ready.push_back(Ready::Leave);
+                    continue;
+                }
+                Item::Enter(name, mode) => {
+                    let own = |e| missed(&name, e);
+                    let next = from.open(&name).map_err(own)?;
+                    if !self.from.is_top() {
+                        self.real.push(&name); // of the first one it is there: a root has the name "."
+                    }
+                    self.from.enter(next).map_err(own)?;
+                    self.ready.push_back(Ready::Enter(name, mode));
+                    continue;
+                }
+                Item::File(name) => {
+                    let file = from.plain(&name)?;
+                    (name, file)
+                }
+                Item::Link(name) => {
+                    let file = follow(&self.files.roots, &self.real, &name)?;
+                    (name, file)
+                }
+            };
+            let mut source = Source::new(name, file, self.shelf.disk())?;
+            if !source.same_disk || source.left <= SMALL {
+                source.read(room)?;
+                room -= source.data.len() as u64;
             }
-        };
+            let open = source.from.is_some();
+            self.ready.push_back(Ready::File(source));
+            if open {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// false: all is done.
+    fn write(&mut self) -> Result<bool, Refused> {
+        let mut bytes = 0;
+        loop {
+            if let Some((now, to)) = &mut self.now {
+                let steps = &self.files.steps;
+                steps.write(&now.name, to, &now.data)?;
+                now.data.clear();
+                while let Some(from) = now.from.as_ref().filter(|_| now.same_disk)
+                    && now.left > 0
+                    && bytes < BYTES
+                {
+                    let most = now.left.min(BYTES - bytes);
+                    let n = steps.copy(&now.name, from, to, most)?;
+                    if n < most {
+                        return Err(shorter(&now.name));
+                    }
+                    bytes += n;
+                    now.left -= n;
+                }
+                if now.left > 0 {
+                    return Ok(true);
+                }
+                self.owner.give(&*to, 0o644);
+                self.now = None;
+            }
+            match self.ready.pop_front() {
+                Some(ready) => self.begin(ready)?,
+                None if self.ended => return self.place().map(|()| false),
+                None => return Ok(true),
+            }
+        }
+    }
+
+    fn begin(&mut self, ready: Ready) -> Result<(), Refused> {
+        let to = self.made.folder();
+        // the first one has its name in the end only
+        let hidden = self.made.is_top().then_some(&*self.hidden);
         let own = |name: &OsStr, e| match e {
             // it would become one file, and the other is lost
-            Errno::EXIST => failed(format!(
-                "{}: this disk does not tell small and capital letters apart, and the name is there twice. Nothing was copied.",
-                shown(name)
-            )),
-            e => fault(name, e),
+            Errno::EXIST => failed(format!("{}. Nothing was copied.", twice(name))),
+            e => missed(name, e),
         };
-        let (name, file) = match item {
-            Item::Leave => {
-                self.open.pop();
-                self.real.pop();
-                return Ok(());
-            }
-            Item::Enter(name, mode) => {
-                let next = from.open(&name).map_err(|e| missed(&name, e))?;
+        match ready {
+            Ready::Leave => self
+                .made
+                .leave()
+                .map_err(|e| missed(OsStr::new("folder"), e)),
+            Ready::Enter(name, mode) => {
                 self.files.steps.one_more(&name, to)?;
-                let made = to.make_hidden(&new(&name), mode, self.owner);
+                let made = to.make_hidden(hidden.unwrap_or(&name), mode, self.owner);
                 let made = made.map_err(|e| own(&name, e))?;
-                self.real.push(&name);
-                self.open.push((next, made));
-                return Ok(());
+                self.made.enter(made).map_err(|e| missed(&name, e))
             }
-            Item::File(name) => {
-                let file = from.plain(&name)?;
-                (name, file)
+            Ready::File(source) => {
+                let name = &source.name;
+                self.files.steps.one_more(name, to)?;
+                let made = to.new_file(hidden.unwrap_or(name));
+                let made = made.map_err(|e| own(name, e))?;
+                self.now = Some((source, made));
+                Ok(())
             }
-            Item::Link(name) => {
-                let file = follow(&self.files.roots, &self.real, &name)?;
-                (name, file)
-            }
-        };
-        self.files.steps.one_more(&name, to)?;
-        let made = to.new_file(&new(&name)).map_err(|e| own(&name, e))?;
-        self.now = Some(Now {
-            left: size(&file),
-            name,
-            from: file,
-            to: made,
-        });
-        Ok(())
+        }
     }
 
     /// Whole, and on the disk: only now it can be seen.
     fn place(&mut self) -> Result<(), Refused> {
-        self.files.steps.settle(self.shelf.folder(), None)?;
-        let mut made = self.to.make_folders()?;
-        let done = rename_new(
-            self.shelf.folder(),
-            &self.hidden,
-            &made.folder,
-            &self.to.name,
-        );
-        match done {
-            Ok(()) => {
-                self.shelf.placed(&self.hidden);
-                Ok(())
-            }
-            Err(e) => {
-                made.take_back();
-                Err(match e {
-                    Errno::EXIST => failed(self.exists.clone()),
-                    e => fault(&self.to.name, e),
-                })
-            }
+        let (steps, hidden) = (&self.files.steps, self.shelf.folder());
+        steps.settle(hidden, None)?;
+        let mut made = self.to.make_folders(hidden)?;
+        let done = rename_new(hidden, &self.hidden, made.folder(), &self.to.name);
+        if let Err(e) = done {
+            made.take_back();
+            let _ = steps.land(hidden); // the folders are gone again
+            return Err(match e {
+                Errno::EXIST => failed(self.exists.clone()),
+                e => fault(&self.to.name, e),
+            });
         }
+        self.shelf.placed(&self.hidden);
+        steps.land(hidden)
     }
 }
 
+/// All that is below `folder`, without a last `Leave`. Err: something in it cannot be copied.
 fn list(
     roots: &Roots,
-    folder: &Folder,
+    folder: Folder,
     real: &Path,
     items: &mut Vec<Item>,
     bytes: &mut u64,
 ) -> Result<(), Refused> {
-    for (name, kind) in folder.names().map_err(|e| fault(real.as_os_str(), e))? {
-        match kind {
-            Kind::Folder => {
-                let next = folder.open(&name).map_err(|e| missed(&name, e))?;
-                let mode = next.stat().map_err(|e| fault(&name, e))?.st_mode;
-                let real = real.join(&name);
-                items.push(Item::Enter(name, mode));
-                list(roots, &next, &real, items, bytes)?;
-                items.push(Item::Leave);
+    let mut real = real.to_owned();
+    walk(folder, Wanted::Users, |seen| {
+        items.push(match seen {
+            Seen::Into(name, next) => {
+                real.push(name);
+                let mode = next.stat().map_err(|e| fault(name, e))?.st_mode;
+                Item::Enter(name.into(), mode)
             }
-            Kind::File => {
-                let found = folder.look(&name).map_err(|e| fault(&name, e))?;
-                *bytes += found.st_size as u64;
-                items.push(Item::File(name));
+            Seen::Out => {
+                real.pop();
+                Item::Leave
             }
-            Kind::Link => {
-                *bytes += size(&follow(roots, real, &name)?);
-                items.push(Item::Link(name));
+            Seen::Entry(folder, name, Kind::File) => {
+                *bytes += folder.look(name).map_err(|e| fault(name, e))?.st_size as u64;
+                Item::File(name.into())
             }
-            Kind::Else => {
-                let text = format!("{}: {}", shown(&name), super::place::NOT_PLAIN);
+            Seen::Entry(_, name, Kind::Link) => {
+                *bytes += size(&follow(roots, &real, name)?);
+                Item::Link(name.into())
+            }
+            Seen::Entry(_, name, _) => {
+                let text = format!("{}: {}", shown(name), super::place::NOT_PLAIN);
                 return Err(Refused::new(StatusCode::FORBIDDEN, text));
             }
-        }
-    }
-    Ok(())
+        });
+        Ok(())
+    })
 }

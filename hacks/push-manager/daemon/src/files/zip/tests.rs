@@ -166,6 +166,43 @@ fn long_numbers() {
     unzip(&t.0.join("y.zip"));
 }
 
+/// 65,535 is the number that says: look at the long one.
+#[test]
+fn how_many_files_need_long_numbers() {
+    for (n, long) in [(65_534, false), (65_535, true)] {
+        let (mut writer, mut out) = (Writer::new(), Vec::new());
+        for i in 0..n {
+            writer.file(format!("{i}").into(), 0, &mut out);
+            writer.end(&mut out).unwrap();
+        }
+        writer.finish(&mut out);
+        let end = &out[out.len() - 98..];
+        assert_eq!(end.windows(4).any(|w| w == b"PK\x06\x06"), long, "{n}");
+        let t = Temp::new();
+        fs::write(t.0.join("x.zip"), &out).unwrap();
+        assert!(python(&t.0.join("x.zip")).starts_with(&format!("None {n} 0\n")));
+    }
+}
+
+/// Names have 16 bits for their length. Refused before the first byte. Here the limit is 1000.
+#[test]
+fn a_name_that_is_too_long() {
+    let t = Temp::new();
+    let deep = |last: usize| [&vec!["x".repeat(200); 4].join("/"), "/", &"y".repeat(last)].concat();
+    let set = t.0.join("set");
+    fs::create_dir_all(set.join(deep(196)).parent().unwrap()).unwrap();
+    fs::write(set.join(deep(196)), "").unwrap();
+    zip(&set, &t.0.join("x.zip")).unwrap();
+    fs::write(set.join(deep(197)), "").unwrap();
+    let e = Zip::new(folder(&set), set.clone()).err().unwrap();
+    assert_eq!(e.status.as_u16(), 409);
+    assert!(
+        e.text.ends_with("make its name too long for a ZIP."),
+        "{}",
+        e.text
+    );
+}
+
 /// A file that begins after 4 GB of the ZIP, and the list too. Python only: the numbers are right.
 #[test]
 fn far_behind() {

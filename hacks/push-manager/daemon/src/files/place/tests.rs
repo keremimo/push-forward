@@ -62,6 +62,10 @@ impl Box {
         assert_eq!(fs::read_dir(self.at("outside/folder")).unwrap().count(), 1);
     }
 
+    fn folder(&self, p: &str) -> Folder {
+        open_below(Path::new("/"), &fs::canonicalize(self.at(p)).unwrap()).unwrap()
+    }
+
     fn ask(&self, p: &str) -> Result<Asked<'_>, Refused> {
         self.roots.ask(self.at(p).as_os_str(), false)
     }
@@ -368,14 +372,14 @@ fn new_folders_have_owner_and_mode() {
         .unwrap()
         .to_write()
         .unwrap();
-    let made = place.make_folders().unwrap();
+    let made = place.make_folders(&b.folder("data")).unwrap();
     for p in ["one", "one/two"] {
         let m = fs::metadata(set.join(p)).unwrap();
         let got = (m.uid(), m.gid(), m.mode() & 0o7777);
         assert_eq!(got, (1234, 1235, 0o2755), "{p}");
     }
     assert_eq!(
-        made.folder.stat().unwrap().st_ino,
+        made.folder().stat().unwrap().st_ino,
         fs::metadata(set.join("one/two")).unwrap().ino()
     );
     // and away again, but not when somebody uses them
@@ -392,6 +396,7 @@ fn new_folders_have_owner_and_mode() {
 fn a_new_folder_is_seen_finished_only() {
     let b = Box::new();
     chown(b.at("other"), Some(1234), Some(1235)).unwrap();
+    let hidden = b.folder("data");
     let stop = AtomicBool::new(false);
     thread::scope(|s| {
         let _stop = Stop(&stop); // also when we fail
@@ -399,9 +404,7 @@ fn a_new_folder_is_seen_finished_only() {
             let mut seen = 0;
             while !stop.load(Ordering::Relaxed) {
                 for e in fs::read_dir(b.at("other")).unwrap().flatten() {
-                    if is_temporary(&e.file_name()) {
-                        continue;
-                    }
+                    assert!(!is_temporary(&e.file_name()));
                     let Ok(m) = fs::symlink_metadata(e.path()) else {
                         continue;
                     };
@@ -419,7 +422,7 @@ fn a_new_folder_is_seen_finished_only() {
                 s.spawn(|| {
                     for n in 0..300 {
                         let place = b.ask(&format!("other/{n}/deep/x")).unwrap().to_write();
-                        place.unwrap().make_folders().unwrap();
+                        place.unwrap().make_folders(&hidden).unwrap();
                     }
                 })
             })
@@ -430,7 +433,7 @@ fn a_new_folder_is_seen_finished_only() {
         stop.store(true, Ordering::Relaxed);
         assert!(looks.join().unwrap() > 0);
     });
-    let left = fs::read_dir(b.at("other")).unwrap().flatten();
+    let left = fs::read_dir(b.at("data")).unwrap().flatten();
     assert_eq!(left.filter(|e| is_temporary(&e.file_name())).count(), 0);
 }
 
@@ -448,7 +451,7 @@ fn a_rename_never_replaces() {
     assert_eq!(done, Err(Errno::EXIST));
     assert_eq!(
         to.folder
-            .make_folder(OsStr::new("l"), 0o755, owner(0, 0))
+            .make_folder(OsStr::new("l"), 0o755, owner(0, 0), &to.folder)
             .err(),
         Some(Errno::EXIST)
     );
@@ -514,9 +517,9 @@ fn a_link_that_comes_meanwhile_leads_nowhere() {
                 }
             }
             if let Ok(place) = b.ask("data/music/swap/new/x").unwrap().to_write()
-                && let Ok(made) = place.make_folders()
+                && let Ok(made) = place.make_folders(&b.folder("data"))
             {
-                made.folder.new_file(&temporary()).unwrap();
+                made.folder().new_file(&temporary()).unwrap();
                 good += 1;
             }
             let _ = b.remove("data/music/swap/new");
@@ -553,10 +556,77 @@ fn a_folder_that_became_a_link_is_409() {
         403
     );
     b.link("a.txt", "data/music/l2");
-    assert!(folder.same_file(OsStr::new("l2"), 1).is_err());
+    assert!(folder.same_file(OsStr::new("l2"), 1, 1).is_err());
+    // a link that comes after the look
+    for l in ["l", "l2"] {
+        let got = folder.open_file(OsStr::new(l)).err();
+        assert_eq!(got, Some(Errno::LOOP));
+        assert!(folder.open_new(OsStr::new(l)).is_err());
+    }
 }
 
-/// Needs the right to mount: PUSH_TEST_MOUNTS=1, in a container only.
+/// Our file on the shelf: another one, or one that is not whole, is not taken.
+#[test]
+fn a_file_is_known_again() {
+    let b = Box::new();
+    let folder = b.folder("data/music");
+    let number = fs::metadata(b.at("data/music/a.txt")).unwrap().ino();
+    let same = |number, size| {
+        folder
+            .same_file(OsStr::new("a.txt"), number, size)
+            .map(drop)
+    };
+    same(number, 1).unwrap();
+    assert_eq!(same(number + 1, 1), Err(Errno::NOENT));
+    assert_eq!(same(number, 2), Err(Errno::NOENT));
+}
+
+/// For a disk that has no rename that never replaces.
+#[test]
+fn look_and_then_rename() {
+    let b = Box::new();
+    let (from, to) = (b.folder("data/music"), b.folder("other"));
+    let rename = |new: &str| look_and_rename(&from, OsStr::new("a.txt"), &to, OsStr::new(new));
+    assert_eq!(rename("o.txt"), Err(Errno::EXIST));
+    b.has("other/o.txt", "o");
+    b.has("data/music/a.txt", "a");
+    assert_eq!(free(Err(Errno::IO)), Err(Errno::IO)); // the look says nothing: no rename
+    rename("new").unwrap();
+    b.has("other/new", "a");
+}
+
+#[test]
+fn opened_anew_is_not_the_same_opening() {
+    let b = Box::new();
+    let folder = b.folder("other");
+    fcntl_setfl(&folder, OFlags::NONBLOCK).unwrap();
+    let has = |f: Folder| {
+        rustix::fs::fcntl_getfl(&f)
+            .unwrap()
+            .contains(OFlags::NONBLOCK)
+    };
+    assert!(has(folder.again().unwrap()) && !has(folder.anew().unwrap()));
+    let same = |f: Folder| f.stat().unwrap().st_ino;
+    assert_eq!(same(folder.anew().unwrap()), same(folder));
+}
+
+/// A folder that is moved while we are in it: we do not go on somewhere else.
+#[test]
+fn a_folder_that_moves_is_409() {
+    let b = Box::new();
+    b.write("other/a/in/x", "x");
+    b.write("other/a/y", "y");
+    let seen = walk(b.folder("other/a"), Wanted::Users, |seen| {
+        if let Seen::Into(..) = seen {
+            fs::rename(b.at("other/a/in"), b.at("data/in")).unwrap();
+        }
+        assert!(!matches!(seen, Seen::Out));
+        Ok(())
+    });
+    assert_eq!(seen.map_err(said), Err((409, CHANGED.into())));
+}
+
+/// Needs the right to mount, in a container only.
 struct Mounted(PathBuf);
 
 impl Mounted {
@@ -582,15 +652,9 @@ impl Drop for Mounted {
     }
 }
 
-fn may_mount() -> bool {
-    std::env::var("PUSH_TEST_MOUNTS").as_deref() == Ok("1")
-}
-
 #[test]
-fn a_disk_in_a_folder_stays() {
-    if !may_mount() {
-        return;
-    }
+#[ignore = "mounts: make test-rust"]
+fn real_disks_in_a_folder_stay() {
     for from in [None, Some("elsewhere"), Some("elsewhere/x")] {
         let b = Box::new();
         b.write("elsewhere/x", "x");
@@ -628,13 +692,19 @@ fn a_disk_in_a_folder_stays() {
         b.write("data/music/usb/d/x", "x");
         b.remove("data/music/usb/d").unwrap();
     }
+    // an empty disk has no file that gives it away
+    let b = Box::new();
+    b.write("data/music/f/a", "a");
+    b.write("data/music/f/z", "z");
+    let _empty = Mounted::new(&b, None, "data/music/f/m");
+    assert_eq!(b.remove("data/music/f"), Err((409, MOUNTED.into())));
+    b.has("data/music/f/a", "a");
+    b.has("data/music/f/z", "z");
 }
 
 #[test]
-fn a_drive_must_be_there_for_something_new() {
-    if !may_mount() {
-        return;
-    }
+#[ignore = "mounts: make test-rust"]
+fn real_disks_must_be_there_for_something_new() {
     let b = Box::new();
     let _drive = Mounted::new(&b, None, "media/real");
     b.write("media/beside", "x");

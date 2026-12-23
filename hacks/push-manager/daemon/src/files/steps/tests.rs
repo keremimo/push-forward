@@ -18,6 +18,31 @@ pub fn watched(
     }
 }
 
+/// Runs `top`/on-sync before and after each sync, with: before or after, what, number of the disk.
+/// It fails: the sync does. With a file `top`/drives also the disk of /data is a drive.
+pub fn with_script(ours: impl AsFd, top: std::path::PathBuf) -> Steps {
+    let ours = match top.join("drives").exists() {
+        true => 0,
+        false => fstat(ours).unwrap().st_dev,
+    };
+    Steps {
+        ours,
+        ..watched(move |on, what| {
+            let run = |when: &str| {
+                let done = std::process::Command::new("sh")
+                    .args(["on-sync", when, &format!("{what:?}")])
+                    .arg(fstat(on).unwrap().st_dev.to_string())
+                    .current_dir(&top)
+                    .status();
+                done.unwrap().success().then_some(()).ok_or(Errno::IO)
+            };
+            run("before")?;
+            really(on, what)?;
+            run("after")
+        })
+    }
+}
+
 fn name() -> &'static OsStr {
     OsStr::new("x")
 }
@@ -25,9 +50,19 @@ fn name() -> &'static OsStr {
 const MB: usize = 1 << 20;
 
 /// `/small` has 64 MB (scripts/rust-program.sh). None: not in that container.
-fn small() -> Option<&'static str> {
+pub fn small() -> Option<Small> {
+    static ONE: Mutex<()> = Mutex::new(());
     let there = fs::metadata("/small").is_ok_and(|m| m.dev() != fs::metadata("/").unwrap().dev());
-    there.then_some("/small")
+    there.then(|| Small(ONE.lock().unwrap_or_else(|e| e.into_inner())))
+}
+
+/// For one test at a time: some fill it.
+pub struct Small(#[allow(dead_code)] MutexGuard<'static, ()>);
+
+impl Small {
+    pub fn path(&self) -> &'static std::path::Path {
+        std::path::Path::new("/small")
+    }
 }
 
 #[test]
@@ -144,7 +179,7 @@ fn space_is_kept_free() {
     );
     let Some(small) = small() else { return };
     // another disk: only its own limit
-    let drive = File::open(small).unwrap();
+    let drive = File::open(small.path()).unwrap();
     steps.room(&drive, 0).unwrap();
     assert_eq!(
         steps.room(&drive, 65 << 20).unwrap_err().status.as_u16(),
@@ -155,7 +190,7 @@ fn space_is_kept_free() {
 #[test]
 fn a_full_disk_is_507() {
     let Some(small) = small() else { return };
-    let path = std::path::Path::new(small).join(super::super::place::temporary());
+    let path = small.path().join(super::super::place::temporary());
     let steps = watched(|_, _| Ok(()));
     let file = File::create(&path).unwrap();
     let e = steps.write(name(), &file, &vec![0; 70 * MB]).map(|_| ());

@@ -5,13 +5,14 @@ use crate::web::Refused;
 use axum::http::StatusCode;
 use rustix::fs::{fdatasync, fstat, fstatvfs, fsync, syncfs};
 use rustix::io::Errno;
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 
-/// Written and not on the disk yet, at most, by all that we do.
+/// Written and not on the disk yet, at most, on each disk by all that we do.
 const WAITS: u64 = 16 << 20;
 /// A small file or a folder counts as that much.
 const BLOCK: u64 = 4096;
@@ -33,13 +34,14 @@ type SyncFn = Box<dyn Fn(BorrowedFd, Sync) -> Result<(), Errno> + Send + std::ma
 pub struct Steps {
     ours: u64, // number of the disk with the reserve
     reserve: u64,
-    waits: Mutex<Vec<Waits>>,
+    /// One lock for each disk: one that hangs must not stop the others.
+    waits: Mutex<HashMap<u64, Arc<Mutex<Waits>>>>,
     sync: SyncFn,
 }
 
 /// Of one disk.
+#[derive(Default)]
 struct Waits {
-    disk: u64,
     bytes: u64,
     /// All of it is in this file. None: in more than one.
     only: Option<u64>,
@@ -51,6 +53,10 @@ fn really(on: BorrowedFd, what: Sync) -> Result<(), Errno> {
         Sync::File => fsync(on),
         Sync::Disk => syncfs(on),
     }
+}
+
+fn lock(waits: &Mutex<Waits>) -> MutexGuard<'_, Waits> {
+    waits.lock().unwrap()
 }
 
 fn errno(e: &io::Error) -> Errno {
@@ -66,6 +72,13 @@ impl Steps {
             waits: Mutex::default(),
             sync: Box::new(really),
         }
+    }
+
+    fn waits(&self, disk: u64) -> Arc<Mutex<Waits>> {
+        let mut all = self.waits.lock().unwrap();
+        // nobody has it and nothing waits there: a drive that went, maybe
+        all.retain(|_, w| Arc::strong_count(w) > 1 || lock(w).bytes > 0);
+        all.entry(disk).or_default().clone()
     }
 
     /// `more` bytes fit on this disk, and the reserve stays.
@@ -125,7 +138,8 @@ impl Steps {
         self.step(name, on, |_| Ok(BLOCK)).map(drop)
     }
 
-    /// `write` gets how much may come now. All in one lock, so that nobody writes beside it.
+    /// `write` gets how much may come now. In one lock, so that nobody of us
+    /// writes to this disk beside it.
     fn step(
         &self,
         name: &OsStr,
@@ -134,18 +148,11 @@ impl Steps {
     ) -> Result<u64, Refused> {
         let own = |e| fault(name, e);
         let file = fstat(&to).map_err(own)?;
-        let mut all = self.waits.lock().unwrap();
-        let at = all.iter().position(|w| w.disk == file.st_dev);
-        let at = at.unwrap_or_else(|| {
-            all.push(Waits {
-                disk: file.st_dev,
-                bytes: 0,
-                only: Some(file.st_ino),
-            });
-            all.len() - 1
-        });
-        let waits = &mut all[at];
-        if waits.only != Some(file.st_ino) {
+        let waits = self.waits(file.st_dev);
+        let mut waits = lock(&waits);
+        if waits.bytes == 0 {
+            waits.only = Some(file.st_ino);
+        } else if waits.only != Some(file.st_ino) {
             waits.only = None;
         }
         // an error: we do not know how much came. The next step syncs sooner
@@ -158,9 +165,9 @@ impl Steps {
         })?;
         if waits.bytes >= WAITS {
             let what = waits.only.map_or(Sync::Disk, |_| Sync::Data);
-            all.remove(at);
+            waits.bytes = 0;
             (self.sync)(to.as_fd(), what).map_err(own)?;
-            drop(all);
+            drop(waits);
             self.room(&to, 0)?;
         }
         Ok(n)
@@ -173,10 +180,44 @@ impl Steps {
         if let Some(file) = only {
             return (self.sync)(file.as_fd(), Sync::File).map_err(own);
         }
-        let mut all = self.waits.lock().unwrap();
-        let disk = on.stat().map_err(own)?.st_dev;
-        all.retain(|w| w.disk != disk);
+        let waits = self.waits(on.stat().map_err(own)?.st_dev);
+        let mut waits = lock(&waits);
+        waits.bytes = 0;
         (self.sync)(on.as_fd(), Sync::Disk).map_err(own)
+    }
+
+    /// Number of its disk, if it is a drive that can be pulled out. The disk of /data is none: it is
+    /// ext4, after a power cut a name has the old or the new file.
+    pub fn drive(&self, on: &Folder) -> Option<u64> {
+        let disk = on.stat().map_or(0, |s| s.st_dev);
+        (disk != self.ours).then_some(disk)
+    }
+
+    /// After a rename over an old file. FAT: the name still points to the old data, which is free now.
+    /// Only a sync of the moved file writes the new start. Not later: the sync of the next one would
+    /// tell the disk that the old data is free, and both files are lost.
+    pub fn moved(&self, to: &Folder, file: &File) -> Result<(), Refused> {
+        self.drive(to)
+            .map_or(Ok(()), |_| self.saved(file, Sync::File))
+    }
+
+    /// Ends a request, also one that failed: what it changed on a drive is there before the answer.
+    /// `on`: opened before the first change.
+    pub fn land(&self, on: &Folder) -> Result<(), Refused> {
+        let Some(disk) = self.drive(on) else {
+            return Ok(());
+        };
+        let waits = self.waits(disk);
+        let mut waits = lock(&waits);
+        waits.bytes = 0;
+        self.saved(on, Sync::Disk)?;
+        self.saved(on, Sync::File) // syncfs leaves it in the drive's own memory (FAT)
+    }
+
+    fn saved(&self, on: impl AsFd, what: Sync) -> Result<(), Refused> {
+        (self.sync)(on.as_fd(), what).map_err(|e| {
+            failed(format!("The drive reported an error while saving. The change may be lost or not complete: {}", reason(e)))
+        })
     }
 }
 
