@@ -78,6 +78,11 @@ func (s *Shm) tryOpen() {
 		return // hook not running yet — silent
 	}
 	defer f.Close()
+	// Disk full, or the hook has made the file and not grown it yet. A read
+	// behind its end is SIGBUS and ends the program.
+	if st, err := f.Stat(); err != nil || st.Size() < totalSize {
+		return // as no file: try again
+	}
 
 	data, err := syscall.Mmap(int(f.Fd()), 0, totalSize,
 		syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)

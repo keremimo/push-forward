@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 )
 
 const (
@@ -36,6 +37,7 @@ const (
 var (
 	midiPassMu   sync.Mutex
 	midiPassData []byte
+	midiPassLast time.Time // last try: once per 5 s, as midiflt
 )
 
 func midiPassFile() string { return filepath.Join(filepath.Dir(midiFiltFile), "midipass") }
@@ -51,6 +53,10 @@ func ensureMidiPass() []byte {
 	if midiPassData != nil {
 		return midiPassData
 	}
+	if time.Since(midiPassLast) < 5*time.Second {
+		return nil
+	}
+	midiPassLast = time.Now()
 	path := midiPassFile()
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0666)
 	if err != nil {
@@ -62,11 +68,9 @@ func ensureMidiPass() []byte {
 	if uid, gid := ownerOf(filepath.Dir(path)); uid >= 0 {
 		f.Chown(uid, gid) //nolint:errcheck
 	}
-	if st, err := f.Stat(); err == nil && st.Size() < midiPassSize {
-		if err := f.Truncate(midiPassSize); err != nil { // grow only
-			log.Printf("midi_pass: grow: %v", err)
-			return nil
-		}
+	if err := reserve(f, midiPassSize); err != nil {
+		log.Printf("midi_pass: no space, no pass list for now: %v", err)
+		return nil
 	}
 	data, err := syscall.Mmap(int(f.Fd()), 0, midiPassSize, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
 	if err != nil {

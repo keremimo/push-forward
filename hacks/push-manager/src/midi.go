@@ -1688,8 +1688,8 @@ func ensureMidiFilt() []byte {
 			log.Printf("midi_filt: chown: %v", err)
 		}
 	}
-	if err := f.Truncate(midiFiltSize); err != nil {
-		log.Printf("midi_filt: truncate: %v", err)
+	if err := reserve(f, midiFiltSize); err != nil {
+		log.Printf("midi_filt: no space, no filter for now: %v", err)
 		return nil
 	}
 	data, err := syscall.Mmap(int(f.Fd()), 0, midiFiltSize,
