@@ -402,6 +402,18 @@ func TestClientPauses(t *testing.T) {
 	}
 }
 
+// The limit is for a step, also when an answer goes on in big pieces.
+func TestLongDownload(t *testing.T) {
+	with(t, func(l *times) { l.send = 2 * time.Second })
+	f := begin(t, "good", smallBuffer)
+	f.until("rust")
+	start := time.Now()
+	f.slowly("/much?n=12582912", 12<<20, 256<<10, 125*time.Millisecond, false)
+	if d := time.Since(start); d < 5*time.Second {
+		t.Errorf("only %v", d)
+	}
+}
+
 func smallBuffer(_ *Config, s *http.Server) {
 	s.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
 		_ = c.(*net.TCPConn).SetWriteBuffer(8 << 10)
@@ -597,13 +609,13 @@ func TestMemoryAfterBigAnswers(t *testing.T) {
 		all.Wait()
 	}
 	four()
-	resident, before := memory(pid, "RssAnon"), memory(pid, "VmData")
-	for range 40 { // pieces that stay would be 80 MB
+	before := anon(pid)
+	for range 40 { // pieces that stay would be over 20 MB
 		four()
 	}
-	after := memory(pid, "VmData")
-	t.Logf("VmData %d kB -> %d kB, RssAnon %d kB -> %d kB", before, after, resident, memory(pid, "RssAnon"))
-	if after-before > 40<<10 {
+	after := anon(pid)
+	t.Logf("RssAnon %d kB -> %d kB", before, after)
+	if after-before > 8<<10 { // seen: 5 MB, for the connections
 		t.Error("big pieces stay")
 	}
 }

@@ -41,11 +41,20 @@ func TestMain(m *testing.M) {
 		testpart.Main()
 	}
 	real = program
-	self, err := os.ReadFile("/proc/self/exe")
+	// mapped: on the heap it would be most of the memory that the tests see
+	self, err := os.Open("/proc/self/exe")
 	if err != nil {
 		panic(err)
 	}
-	program = self
+	st, err := self.Stat()
+	if err != nil {
+		panic(err)
+	}
+	program, err = syscall.Mmap(int(self.Fd()), 0, int(st.Size()), syscall.PROT_READ, syscall.MAP_PRIVATE)
+	if err != nil {
+		panic(err)
+	}
+	self.Close()
 	if dir := os.Getenv("RUSTPART_REAL"); dir != "" {
 		program = real
 		fmt.Println(realFront(dir))
@@ -1101,12 +1110,9 @@ func status(pid int, field string) (n int) {
 	return n
 }
 
-func anon(pid int) int { return memory(pid, "RssAnon") }
-
-// memory in kB.
-func memory(pid int, field string) int {
+func anon(pid int) int {
 	b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
-	_, rest, _ := strings.Cut(string(b), field+":")
+	_, rest, _ := strings.Cut(string(b), "RssAnon:")
 	n, _ := strconv.Atoi(strings.Fields(rest)[0])
 	return n
 }
@@ -1136,7 +1142,7 @@ func TestFrontMemory(t *testing.T) {
 	close(stop)
 	<-done
 	t.Logf("RssAnon %d kB -> %d kB at most", before, most)
-	if most-before > 8<<10 {
+	if most-before > 4<<10 { // seen: 1.5 MB
 		t.Errorf("grew by %d kB", most-before)
 	}
 }
