@@ -1070,6 +1070,7 @@ mod tests {
             })
             .collect();
         until(|| ran(&t).lines().count() == THREADS);
+        sleep(Duration::from_millis(300)); // the other 8 are read too, they only have no thread
         assert!(closed(&send(to, "")));
         fs::write(t.0.join("go"), "").unwrap();
         for c in &mut busy {
@@ -1091,7 +1092,8 @@ mod tests {
         let _idle = send(addr, "GET / HTTP/1.1\r\n");
         let took = server.end();
         assert!(took < Duration::from_millis(500), "{took:?}");
-        assert!(TcpStream::connect(addr).is_err());
+        // a process that a test beside this one starts has a copy of the socket for a moment
+        until(|| TcpStream::connect(addr).is_err());
     }
 
     #[test]

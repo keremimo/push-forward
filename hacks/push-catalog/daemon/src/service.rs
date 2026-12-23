@@ -228,7 +228,7 @@ pub fn link(p: &Places, id: &str) {
     for n in (2..=5).filter(|_| ours) {
         let dir = p.rc.join(format!("rc{n}.d"));
         // one per folder, whatever its number: two start the hack twice
-        let mut there = names(&dir, "S", &service(id));
+        let mut there = starts(&dir, id);
         there.retain(|at| leads(at, &script));
         there.sort();
         for second in there.iter().skip(1) {
@@ -280,29 +280,34 @@ fn leads(link: &Path, script: &Path) -> bool {
         || real(link).is_some_and(|to| real(script) == Some(to))
 }
 
-/// rc*.d/S*push-hack-<id>
 fn links(p: &Places, id: &str) -> Vec<PathBuf> {
     let folders = rc_folders(p);
-    let links = folders.iter().map(|d| names(d, "S", &service(id)));
-    links.flatten().collect()
+    folders.iter().flat_map(|d| starts(d, id)).collect()
+}
+
+/// S<number>push-hack-<id>. Only a number: another hack can be named push-hack-<id>.
+fn starts(dir: &Path, id: &str) -> Vec<PathBuf> {
+    let service = service(id);
+    names(dir, |name| {
+        let rest = name
+            .strip_prefix('S')
+            .and_then(|n| n.strip_suffix(&service));
+        rest.is_some_and(|number| number.bytes().all(|b| b.is_ascii_digit()))
+    })
 }
 
 fn rc_folders(p: &Places) -> Vec<PathBuf> {
-    let mut all = names(&p.rc, "rc", ".d");
+    let mut all = names(&p.rc, |n| n.starts_with("rc") && n.ends_with(".d"));
     all.retain(|dir| dir.is_dir());
     all
 }
 
 /// What is in the folder with such a name.
-fn names(dir: &Path, starts: &str, ends: &str) -> Vec<PathBuf> {
+fn names(dir: &Path, fits: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     let all = fs::read_dir(dir).into_iter().flatten().flatten();
-    all.filter(|e| {
-        let name = e.file_name();
-        let rest = name.to_str().and_then(|n| n.strip_prefix(starts));
-        rest.is_some_and(|r| r.ends_with(ends))
-    })
-    .map(|e| e.path())
-    .collect()
+    all.filter(|e| e.file_name().to_str().is_some_and(&fits))
+        .map(|e| e.path())
+        .collect()
 }
 
 #[cfg(test)]
@@ -575,7 +580,7 @@ pub mod tests {
         for _ in 0..2 {
             link(&p, "a");
             for n in 2..=5 {
-                let all = names(&at(&format!("rc{n}.d")), "S", "push-hack-a");
+                let all = starts(&at(&format!("rc{n}.d")), "a");
                 let ours = all.iter().filter_map(|l| fs::canonicalize(l).ok());
                 let script = fs::canonicalize(p.script("a")).unwrap();
                 assert_eq!(ours.filter(|to| *to == script).count(), 1, "rc{n}: {all:?}");
@@ -615,5 +620,20 @@ pub mod tests {
         assert!(fs::symlink_metadata(p.rc.join("rc0.d/K01push-hack-a")).is_ok());
         fs::create_dir(p.rc.join("rc2.d/S99push-hack-a")).unwrap();
         assert!(unlink(&p, "a").is_err() && has_link(&p, "a"));
+    }
+
+    #[test]
+    fn a_hack_whose_name_ends_the_same_is_another_one() {
+        let t = Folder::new();
+        let p = places(&t);
+        fs::create_dir(p.rc.join("rc2.d")).unwrap();
+        for name in ["push-hack-a", "x-a"] {
+            symlink("/nowhere", p.rc.join(format!("rc2.d/S20{}", service(name)))).unwrap();
+        }
+        assert!(!has_link(&p, "a"));
+        unlink(&p, "a").unwrap();
+        assert!(has_link(&p, "push-hack-a") && has_link(&p, "x-a"));
+        symlink("/nowhere", p.rc.join("rc2.d/Spush-hack-a")).unwrap();
+        assert!(has_link(&p, "a"));
     }
 }

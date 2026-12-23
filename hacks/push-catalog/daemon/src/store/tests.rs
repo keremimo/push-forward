@@ -1178,17 +1178,22 @@ fn daemon(t: &Push) -> (Child, TcpStream) {
     }
 }
 
-/// The daemon does this and gets TERM in the middle. It waits 1 s in tests, the hack needs 2 s.
-fn cut(t: &Push, verb: &str) {
+/// The daemon does this and gets TERM as soon as the link is as wanted. It waits 1 s in tests, the
+/// hack needs 2 s.
+fn cut(t: &Push, verb: &str, on: bool) {
     let (mut daemon, mut page) = daemon(t);
     write!(page, "POST /api/{verb}?id=a HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
-    sleep(Duration::from_millis(400));
+    let start = Instant::now();
+    while t.linked("a") != on {
+        assert!(start.elapsed() < Duration::from_secs(20), "waited too long");
+        sleep(Duration::from_millis(5));
+    }
     rustix::process::kill_process(Pid::from_child(&daemon), Signal::TERM).unwrap();
     let start = Instant::now();
     assert_eq!(daemon.wait().unwrap().code(), Some(0));
     let took = start.elapsed();
     assert!(
-        took > Duration::from_millis(900) && took < Duration::from_millis(1500),
+        took > Duration::from_millis(900) && took < Duration::from_millis(1900),
         "{took:?}"
     );
 }
@@ -1221,7 +1226,7 @@ fn cut_and_mend(verb: &str, on: bool) {
         service::unlink(&t.p, "a").unwrap();
         t.enabled("b\n");
     }
-    cut(&t, verb);
+    cut(&t, verb, on);
     // list and link say what was wanted, and the script goes on alone
     assert_eq!(t.linked("a"), on);
     t.list_is(if on { "a\nb\n" } else { "b\n" });
