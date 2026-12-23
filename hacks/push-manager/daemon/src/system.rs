@@ -26,6 +26,7 @@ use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use std::pin::pin;
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
@@ -132,20 +133,31 @@ async fn look<T: Send + 'static>(
     done.await
 }
 
-/// What can take long: on a thread of its own, none of `web::work`. `f` runs to its end, also when
-/// the client has gone or has its answer. For rare things: a new thread is dear.
+/// A change that can take long: on a thread of its own, none of `web::work`. It is made also when the
+/// client goes while it waits or runs, as in Go. The 503 is only for a client that hears it. At the
+/// end of the program nobody asks for what still waits. For rare things: a new thread is dear.
 async fn apart<T: Send + 'static>(
     places: Arc<Semaphore>,
     f: impl FnOnce(oneshot::Sender<T>) + Send + 'static,
 ) -> Result<T, Refused> {
-    let place = place(places).await?;
-    let (say, said) = oneshot::channel();
-    let begun = thread::Builder::new().spawn(move || {
-        let _place = place;
-        f(say)
+    let (client, _here) = oneshot::channel::<()>(); // closed when we are dropped
+    let done = tokio::spawn(async move {
+        let mut place = pin!(places.acquire_owned()); // keeps its turn
+        let place = match timeout(PLACE_WAIT, place.as_mut()).await {
+            Err(_) if client.is_closed() => place.await,
+            Err(_) => return Err(busy()),
+            Ok(place) => place,
+        };
+        let place = place.map_err(|_| busy())?;
+        let (say, said) = oneshot::channel();
+        let begun = thread::Builder::new().spawn(move || {
+            let _place = place;
+            f(say)
+        });
+        begun.map_err(|_| busy())?;
+        Ok(said.await.expect("the thread has a bug, logged"))
     });
-    begun.map_err(|_| busy())?;
-    Ok(said.await.expect("the thread has a bug, logged")) // 500, see web::catch
+    done.await.expect("logged") // 500, see web::catch
 }
 
 /// Go's httpx.JSON.

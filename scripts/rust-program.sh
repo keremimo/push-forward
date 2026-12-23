@@ -6,7 +6,7 @@
 #   scripts/rust-program.sh --clippy PACKAGE clippy there, for what only builds on Linux
 #
 # PUSH_HACK_VERSION and PUSH_HACK_NAME go into the program (the Makefiles set them).
-# With --test: BOX_OPTIONS for docker run, TEST_ARGS for cargo test.
+# BOX_OPTIONS: more options for docker run, in all three. TEST_ARGS: for cargo test, only --test.
 # Cargo's downloads stay in build/cargo of the folder it is called from.
 set -euo pipefail
 

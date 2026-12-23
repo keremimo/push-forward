@@ -28,6 +28,10 @@ fn started_part() {
             locks: dir.join("tmp"),
             modprobe: dir.join("modprobe"),
             unmount: |drive| {
+                let mut calls = fs::File::options();
+                let calls = calls.append(true).create(true);
+                let mut calls = calls.open(drive.with_file_name("calls"))?;
+                calls.write_all(b"x")?;
                 let hangs = drive.join("hangs");
                 if hangs.exists() {
                     fs::write(drive.join("begun"), "").unwrap();
@@ -647,6 +651,54 @@ fn a_drive_that_hangs_stops_nothing_else() {
     assert_eq!(again, (500, "HANGS: No such file or directory\n".into()));
 }
 
+/// Asks and goes away, when the part has it.
+fn ask_and_leave(s: &System, head: &str, body: &str) {
+    let _stream = s.ask(head, body);
+    assert_eq!(s.go.get("/ping").0, 200);
+    sleep(Duration::from_millis(100));
+}
+
+#[test]
+fn a_gone_client_does_not_stop_a_waiting_unmount() {
+    let s = System::new();
+    s.write("media/HANGS/hangs", "");
+    let head = format!("POST /api/unmount?path={}/HANGS", s.at("media").display());
+    let mut first = s.ask(&head, "");
+    until("begun", || s.at("media/HANGS/begun").exists());
+    ask_and_leave(&s, &head, "");
+    let calls = || fs::read_to_string(s.at("media/calls")).unwrap();
+    assert_eq!(calls(), "x");
+    fs::remove_file(s.at("media/HANGS/hangs")).unwrap();
+    assert_eq!(answer(&mut first).0, 200);
+    until("the second one", || calls() == "xx");
+}
+
+#[test]
+fn a_gone_client_does_not_stop_a_waiting_modprobe() {
+    let s = System::new();
+    s.modprobe(r#"echo "$*" >>$(dirname "$0")/said; [ "$1" = -r ] || exec sleep 1000"#);
+    let head = "POST /api/input/usbhid";
+    ask_and_leave(&s, head, ON);
+    ask_and_leave(&s, head, ON);
+    ask_and_leave(&s, head, r#"{"enabled": false}"#); // waits longer than PLACE_WAIT
+    let said = || fs::read_to_string(s.at("said")).unwrap_or_default();
+    until("all three", || said() == "usbhid\nusbhid\n-r usbhid\n");
+}
+
+#[test]
+fn a_waiting_change_does_not_hold_up_the_end() {
+    let mut s = System::new();
+    s.modprobe(&format!("echo \"$*\" >>$(dirname $0)/said; {HANGS}"));
+    let _held = s.ask("POST /api/input/usbhid", ON);
+    until("begun", || s.at("pid2").exists());
+    ask_and_leave(&s, "POST /api/input/usbhid", r#"{"enabled": false}"#);
+    s.go.link = None;
+    s.go.want_end(Duration::from_secs(1));
+    s.want_ended();
+    sleep(Duration::from_millis(200));
+    assert_eq!(fs::read_to_string(s.at("said")).unwrap(), "usbhid\n");
+}
+
 #[test]
 fn a_gone_client_does_not_stop_an_unmount() {
     let s = System::new();
@@ -810,8 +862,13 @@ fn modprobe_ends_with_us() {
 fn only_modprobe_itself_counts() {
     let s = System::new();
     let start = Instant::now();
-    s.modprobe("sleep 30 & exit 0");
+    s.modprobe("sleep 30 & echo $! >$(dirname $0)/pid2; exit 0");
     assert_eq!(s.usbhid(ON).0, 200);
+    sleep(Duration::from_millis(100));
+    assert!(
+        s.process("pid2").join("exe").exists(),
+        "what it leaves running lives on"
+    );
     s.modprobe("sleep 30 & echo out; exit 1");
     assert_eq!(
         s.usbhid(ON),
