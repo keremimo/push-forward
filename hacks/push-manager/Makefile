@@ -112,8 +112,9 @@ test-drives:
 	$(DRIVES) busybox:1.36 /t $(BUILD_DIR) drives.test "$(DRIVE_OPT) -e PUSH_TEST_DRIVE=vfat" ./drives.test -test.run 'Pulled|Drive|Disk'
 	$(DRIVES) debian:bookworm-slim /t $(BUILD_DIR) drives.test "$(DRIVE_OPT) -e PUSH_TEST_DRIVE=ext4" ./drives.test -test.run 'Pulled|Drive|Disk'
 
-# Two builds with the same requests: same answers, same files? 4 minutes, needs Docker.
-# OLD, NEW: a program, with :go its Go code answers. Exit codes: test/README.md
+# Two builds with the same requests: same answers, same files? 6 minutes, needs Docker.
+# OLD, NEW: a program, with :go its Go code answers. NEW without :go must be Rust,
+# else it fails: a build without the Rust part needs NEW=...:go. More: test/README.md
 OLD ?= $(BINARY):go
 NEW ?= $(BINARY)
 test-compare:

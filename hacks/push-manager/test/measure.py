@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
-"""What Push Manager costs: memory, processor, time. Linux only, as root. Takes 25 minutes.
+"""What Push Manager costs: memory, processor, time. Linux only, as root.
 
-  measure.py PROGRAM[:go] [FOLDER]   :go: with a file go-parts that says "all"
-                                     FOLDER: where the test files go, default /data
+  measure.py [OPTIONS] OLD[:go] [NEW[:go]]   compares two programs. :go: with a file go-parts that says "all"
+    --folder F      where the test files go, default /data
+    --only TEXT     only lines with this text in their name
+    --nobody-plays  Live runs, and we cannot ask it: you say that no Set plays or records
 
-Runs a second Push Manager beside the installed one, on its own port. It sees other disks: its
-/data and /run/media are a new folder in FOLDER, /dev/snd is empty, /tmp is a new one of the same
-kind. So it touches no file of Live, of the hook or of the installed one, and the folder is removed
-at the end. IDLE=seconds (default 600) and SCALE=0.1 (default 1: the sizes of the plan) make it
-shorter, to try this script.
+Each line gets a new start of each program, ROUNDS times (default 3), in alternating order: old new,
+new old, old new. Shown: the middle, and from the smallest to the largest. WORSE only if the smallest
+of NEW is above the largest of OLD. Takes about 1 hour for two programs.
+
+The programs run beside the installed one, on their own ports. They see other disks: /data and
+/run/media are a new folder in F, /dev/snd is empty, /tmp is a new one of the same kind. So they touch
+no file of Live, of the hook or of the installed one, and the folder is removed at the end. We write
+at most 200 MB/s. (A copy by the program itself is as fast as the program is: that is measured.)
+REST=s after each line (60), IDLE=s for the idle line (600), SCALE=0.1 (1: the sizes of the plan):
+shorter, to try this script. Such numbers are good for nothing else.
 """
+import argparse
 import contextlib
 import ctypes
 import http.client
@@ -19,6 +27,7 @@ import os
 import shutil
 import signal
 import socket
+import statistics
 import struct
 import subprocess
 import sys
@@ -28,9 +37,12 @@ import time
 import urllib.parse
 
 TICK = os.sysconf("SC_CLK_TCK")
-IDLE = int(os.environ.get("IDLE", "600"))
+REST = float(os.environ.get("REST", "60"))
+IDLE = float(os.environ.get("IDLE", "600"))
+ROUNDS = int(os.environ.get("ROUNDS", "3"))
 SCALE = float(os.environ.get("SCALE", "1"))
 MB = 1 << 20
+SPEED = 200 * MB  # a second: more could make Live wait
 MUSIC = "/data/Music"  # as the program sees it
 FRAME = 327680
 
@@ -43,8 +55,33 @@ def count(n):
     return max(20, int(n * SCALE))
 
 
-def show(what, value, unit):
-    print("%-62s %9.2f %s" % (what, value, unit), flush=True)
+def mb_free(where):
+    s = os.statvfs(where)
+    return s.f_bavail * s.f_frsize // MB
+
+
+def live_runs():
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        with contextlib.suppress(OSError):
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                if f.read().startswith((b"/opt/push3/Live", b"/opt/push3/Push3")):
+                    return True
+    return False
+
+
+def nobody_plays(sure):
+    """Ends the script if a Set plays or records (recording is playing too). The installed Push Manager knows."""
+    if not live_runs():
+        return
+    answer = {}
+    with contextlib.suppress(OSError, ValueError, http.client.HTTPException):
+        c = http.client.HTTPConnection("127.0.0.1", 7701, timeout=5)
+        c.request("GET", "/api/live/playing")
+        answer = json.loads(c.getresponse().read())
+    if answer.get("playing") is True:
+        sys.exit("Live plays or records. Stop it first.")
+    if answer.get("playing") is not False and not sure:
+        sys.exit("Live runs, and does not say if it plays. If it does not: --nobody-plays")
 
 
 def own_disks(folder):
@@ -84,17 +121,13 @@ class Manager:
     def __init__(self, program, where="/data"):
         self.go = program.endswith(":go")
         self.program = os.path.abspath(program[:-3] if self.go else program)
-        self.where, self.process = where, None
+        self.where, self.process, self.log = where, None, None
 
     def __enter__(self):
         if sys.platform != "linux" or os.getuid():
             sys.exit("only on Linux, as root")
         if not os.access(self.program, os.X_OK):
             sys.exit("no program: " + self.program)
-        free = os.statvfs(self.where)
-        need = size(2048) * 2 + size(512) * 2 + 1500 * MB
-        if free.f_bavail * free.f_frsize < need:
-            sys.exit("%s: %d MB must be free" % (self.where, need // MB))
         for sig in signal.SIGTERM, signal.SIGHUP:  # so that the folder goes too
             signal.signal(sig, lambda *_: sys.exit(1))
         self.folder = tempfile.mkdtemp(prefix="push-manager-measure-", dir=self.where)
@@ -121,8 +154,11 @@ class Manager:
             with open(ours + "/go-parts", "w") as f:
                 f.write("all\n")
         self.draw(0)
-        # its file may be hidden by our /data: opened here, started by its number
-        program = os.open(self.program, os.O_RDONLY)
+        # An own copy: Pss would share the pages of a file with the installed one, and look too small.
+        # Our /data can hide it: opened here, started by its number
+        shutil.copyfile(self.program, self.folder + "/program")
+        os.chmod(self.folder + "/program", 0o755)
+        program = os.open(self.folder + "/program", os.O_RDONLY)
         self.log = open(self.folder + "/log", "w+")
         begin = time.monotonic()
         try:
@@ -142,16 +178,27 @@ class Manager:
                 sys.exit("does not answer:\n" + self.log.read())
             time.sleep(0.002)
         self.first = time.monotonic() - begin
+        until = time.monotonic() + 15  # Go answers before the Rust part is there
+        while "starting" in self.parts().values() and time.monotonic() < until:
+            time.sleep(0.05)
+
+    def parts(self):
+        return json.loads(self.ask("/api/status")[1]).get("parts") or {}
 
     def __exit__(self, *_):
-        if self.process and self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(10)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
         if self.process:
+            all = self.pids()
+            if self.process.poll() is None:
+                self.process.terminate()
+                try:
+                    self.process.wait(10)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+                    self.process.wait()
+            end = time.monotonic() + 3  # the Rust part may write for 1 s more
+            while any(os.path.exists("/proc/%d" % p) for p in all) and time.monotonic() < end:
+                time.sleep(0.05)
+        if self.log:
             self.log.close()
         shutil.rmtree(self.folder)
 
@@ -179,8 +226,10 @@ class Manager:
             if body is not None:
                 c.putheader("Content-Length", str(sum(map(len, pieces))))
             c.endheaders()
+            pace = Pace()
             for p in pieces:
                 c.send(p)
+                pace.wait(len(p))
             r = c.getresponse()
             n, last, room = 0, b"", bytearray(MB)
             while True:
@@ -213,12 +262,21 @@ class Manager:
     # -- files, made here and not by the program --
 
     def file(self, name, bytes_):
+        """Large ones: in steps, on the disk when we are done, and not in memory."""
         path = self.music + "/" + name
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:
-            piece = os.urandom(min(MB, bytes_) or 1)
-            for _ in range(bytes_ // len(piece)):
+            piece, pace = os.urandom(min(MB, bytes_) or 1), Pace()
+            for n in range(bytes_ // len(piece)):
                 f.write(piece)
+                if n % 16 == 15:
+                    f.flush()
+                    os.fdatasync(f.fileno())
+                pace.wait(len(piece))
+            if bytes_ >= MB:  # never sync(): that would write what Live has waiting too
+                f.flush()
+                os.fdatasync(f.fileno())
+                os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
 
     # -- costs --
 
@@ -234,42 +292,54 @@ class Manager:
             out += below.get(pid, [])
         return out
 
+    def each(self, read):
+        """read(pid) of all. One that has just ended is left out, any other error ends us: no false 0."""
+        out = []
+        for pid in self.pids():
+            try:
+                out.append(read(pid))
+            except (OSError, IndexError, ValueError, StopIteration) as e:
+                time.sleep(0.01)
+                if pid == self.process.pid or os.path.exists("/proc/%d" % pid):
+                    sys.exit("cannot measure process %d: %r" % (pid, e))
+        return out
+
     def memory(self):
         """Pss of all in MB: what the kernel can drop and share does not count twice."""
-        kb = 0
-        for pid in self.pids():
-            with contextlib.suppress(OSError):
-                with open("/proc/%d/smaps_rollup" % pid) as f:
-                    kb += next((int(x.split()[1]) for x in f if x.startswith("Pss:")), 0)
-        return kb / 1024
+        def read(pid):
+            with open("/proc/%d/smaps_rollup" % pid) as f:
+                return next(int(x.split()[1]) for x in f if x.startswith("Pss:"))
+        return sum(self.each(read)) / 1024
 
     def used(self):
         """Processor time in ms, with children that have ended."""
-        ticks = 0
-        for pid in self.pids():
-            with contextlib.suppress(OSError):
-                with open("/proc/%d/stat" % pid) as f:
-                    ticks += sum(map(int, f.read().rpartition(")")[2].split()[11:15]))
-        return ticks * 1000 / TICK
+        def read(pid):
+            with open("/proc/%d/stat" % pid) as f:
+                return sum(map(int, f.read().rpartition(")")[2].split()[11:15]))
+        return sum(self.each(read)) * 1000 / TICK
 
     def wakes(self):
-        """How often a thread went to sleep: {program: times}."""
-        out = {}
-        for pid in self.pids():
-            for t in glob_tasks(pid):
-                with contextlib.suppress(OSError, StopIteration):
-                    with open(t + "/status") as f:
-                        lines = f.read().splitlines()
-                    with open("/proc/%d/comm" % pid) as f:
-                        name = "the Rust part" if f.read().strip() == "pm-parts" else "Go"
-                    out[name] = out.get(name, 0) + next(int(x.split()[1]) for x in lines if x.startswith("voluntary_ctxt"))
-        return out
+        """How often a thread went to sleep: (Go, the Rust part)."""
+        def read(pid):
+            n = 0
+            for t in os.listdir("/proc/%d/task" % pid):
+                with contextlib.suppress(FileNotFoundError):
+                    with open("/proc/%d/task/%s/status" % (pid, t)) as f:
+                        n += next(int(x.split()[1]) for x in f if x.startswith("voluntary_ctxt"))
+            return n if pid == self.process.pid else 0, n if pid != self.process.pid else 0
+        return tuple(map(sum, zip(*self.each(read))))
 
 
-def glob_tasks(pid):
-    with contextlib.suppress(OSError):
-        return ["/proc/%d/task/%s" % (pid, t) for t in os.listdir("/proc/%d/task" % pid)]
-    return []
+class Pace:
+    """At most SPEED."""
+
+    def __init__(self):
+        self.begin, self.n = time.monotonic(), 0
+
+    def wait(self, n):
+        self.n += n
+        if self.n > 4 * MB:
+            time.sleep(max(0, self.begin + self.n / SPEED - time.monotonic()))
 
 
 class Peak(threading.Thread):
@@ -277,23 +347,28 @@ class Peak(threading.Thread):
 
     def __init__(self, look, gap=0.1):
         super().__init__(daemon=True)
-        self.look, self.gap, self.top, self.done = look, gap, look(), threading.Event()
+        self.look, self.gap, self.top, self.done, self.error = look, gap, look(), threading.Event(), None
         self.start()
 
     def run(self):
-        while not self.done.wait(self.gap):
-            self.top = max(self.top, self.look())
+        try:
+            while not self.done.wait(self.gap):
+                self.top = max(self.top, self.look())
+        except SystemExit as e:
+            self.error = e
 
     def stop(self):
         self.done.set()
         self.join()
+        if self.error:
+            raise self.error
         return self.top
 
 
 def lines(m):
-    """(what, how to prepare, what to do): the lines of the plan."""
+    """(what, how to prepare, what to do): the lines of the plan. m None: only the names."""
     def many(n, f):
-        return lambda: [f(i) for i in range(n)]
+        return "%d times" % n, lambda: [f(i) for i in range(n)]
 
     def page(_):  # what the page asks when it opens
         for p in "/", "/app.css", "/app.js", "/api/roots", "/api/list?path=" + MUSIC + "/small", "/api/stats", "/api/status", "/api/display/status", "/api/ui/tabs", "/api/hacks/installed", "/api/live/script", "/api/update/status", "/api/safestart":
@@ -306,50 +381,121 @@ def lines(m):
             m.ask("/api/display/mirror/frame?since=%d" % since, good=(200, 204))
             since, n = 2 * n + 2, n + 1
             time.sleep(0.016)
+
+    def small():
+        for i in range(10):
+            m.file("small/%d.wav" % i, 10)
+
+    def line(what, prepare, times):
+        return "%s, %s" % (what, times[0]), prepare, times[1]
     nothing = lambda: None
-    yield "/api/stats 100 times", nothing, many(count(100), lambda i: m.ask("/api/stats"))
-    yield "list of 1,000 files, 100 times", lambda: [m.file("list/%04d.wav" % i, 10) for i in range(1000)], many(count(100), lambda i: m.ask("/api/list?path=" + MUSIC + "/list"))
-    yield "roots 1,000 times", nothing, many(count(1000), lambda i: m.ask("/api/roots"))
-    yield "a small folder 1,000 times", lambda: [m.file("small/%d.wav" % i, 10) for i in range(10)], many(count(1000), lambda i: m.ask("/api/list?path=" + MUSIC + "/small"))
-    yield "the page opened 100 times", nothing, many(count(100), page)
+    yield line("/api/stats", nothing, many(count(100), lambda i: m.ask("/api/stats")))
+    yield line("list of 1,000 files", lambda: [m.file("list/%04d.wav" % i, 10) for i in range(1000)], many(count(100), lambda i: m.ask("/api/list?path=" + MUSIC + "/list")))
+    yield line("roots", nothing, many(count(1000), lambda i: m.ask("/api/roots")))
+    yield line("a small folder", small, many(count(1000), lambda i: m.ask("/api/list?path=" + MUSIC + "/small")))
+    yield line("the page opened", small, many(count(100), page))
     yield "%d MB up" % (size(512) // MB), nothing, lambda: m.upload(MUSIC, "up", size(512) // MB)
-    yield "%d MB down" % (size(512) // MB), nothing, lambda: m.download("up")
+    yield "%d MB down" % (size(512) // MB), lambda: m.file("down", size(512)), lambda: m.download("down")
     yield "ZIP of %d MB" % (size(500) // MB), lambda: [m.file("zip/%d" % i, size(500) // 10) for i in range(10)], lambda: m.download("zip")
-    yield "copy of %d MB" % (size(2048) // MB), lambda: (m.delete("zip"), m.delete("up"), [m.file("big/%d" % i, size(2048) // 4) for i in range(4)]), lambda: m.json("copy", {"src": MUSIC + "/big", "dst": MUSIC + "/big2"})
-    yield "delete of it", nothing, lambda: (m.delete("big"), m.delete("big2"))
+    yield "copy of %d MB" % (size(2048) // MB), lambda: [m.file("big/%d" % i, size(2048) // 4) for i in range(4)], lambda: m.json("copy", {"src": MUSIC + "/big", "dst": MUSIC + "/big2"})
     yield "picture of the screen, one viewer for %d s" % max(3, 60 * SCALE), nothing, viewer
 
 
-def main(program, where="/data"):
-    rest = min(60, IDLE)
-    with Manager(program, where) as m:
-        show("time to the first answer", m.first * 1000, "ms")
-        with contextlib.suppress(ValueError):  # Go answers before the Rust part is there
-            until = time.monotonic() + 15
-            while "starting" in (json.loads(m.ask("/api/status")[1]).get("parts") or {}).values() and time.monotonic() < until:
-                time.sleep(0.05)
-        print("who answers: %s" % (json.loads(m.ask("/api/status")[1]).get("parts") or "Go, no Rust part"), flush=True)
-        time.sleep(rest)
-        show("memory %d s after the start" % rest, m.memory(), "MB")
-        for what, prepare, do in lines(m):
-            prepare()
-            before, peak, begin = m.used(), Peak(m.memory), time.monotonic()
-            do()
-            took = time.monotonic() - begin
-            time.sleep(0.3)  # what is left to do after the answer
-            show(what, took * 1000, "ms")
-            show("   processor time", m.used() - before, "ms")
-            show("   memory at its peak", peak.stop(), "MB")
-            time.sleep(rest)
-            show("   memory %d s after it" % rest, m.memory(), "MB")
-        before, wakes = m.used(), m.wakes()
+def idle(where, programs):
+    """All at the same time: they do nothing, so they do not disturb each other."""
+    with contextlib.ExitStack() as stack:
+        all = []
+        for n in range(ROUNDS):
+            for i in range(len(programs))[::-1 if n % 2 else 1]:
+                all.append((i, stack.enter_context(Manager(programs[i], where))))
+        time.sleep(REST)
+        begin = [(m.memory(), m.used(), m.wakes()) for _, m in all]
         time.sleep(IDLE)
-        show("processor time of %d s idle" % IDLE, m.used() - before, "ms")
-        for name, n in m.wakes().items():
-            show("   %s wakes up" % name, n - wakes.get(name, 0), "times")
+        out = [{} for _ in programs]
+        for (i, m), (memory, used, wakes) in zip(all, begin):
+            now = m.wakes()
+            for what, v in (("time to the first answer, ms", m.first * 1000), ("memory %g s after the start, MB" % REST, memory), ("processor time of %g s idle, ms" % IDLE, m.used() - used),
+                            ("   Go wakes up, times", now[0] - wakes[0]), ("   the Rust part wakes up, times", now[1] - wakes[1])):
+                out[i].setdefault(what, []).append(v)
+    return out
+
+
+def one(program, where, number):
+    """One line, once, with a new start."""
+    with Manager(program, where) as m:
+        what, prepare, do = list(lines(m))[number]
+        prepare()
+        time.sleep(1)
+        before, peak, begin = m.used(), Peak(m.memory), time.monotonic()
+        do()
+        took = time.monotonic() - begin
+        time.sleep(0.3)  # what is left to do after the answer
+        out = {what + ", ms": took * 1000, "   processor time, ms": m.used() - before, "   memory at its peak, MB": peak.stop()}
+        time.sleep(REST)
+        out["   memory %g s after it, MB" % REST] = m.memory()
+        return out
+
+
+def middle(v):
+    return "%9.1f (%.1f to %.1f)" % (statistics.median(v), min(v), max(v))
+
+
+def verdict(old, new):
+    more = statistics.median(new) - statistics.median(old)
+    if min(new) > max(old):
+        return "WORSE by %.1f" % more
+    return "better" if max(new) < min(old) else "no difference to see"
+
+
+def table(results):
+    for what in results[0]:
+        all = [r[what] for r in results]
+        print("%-52s %s" % (what, "".join("%-34s" % middle(v) for v in all) + (verdict(*all) if len(all) == 2 else "")), flush=True)
+
+
+def options(text, more=()):
+    p = argparse.ArgumentParser(usage=text, add_help=False)
+    p.add_argument("programs", nargs="+")
+    p.add_argument("--folder", default="/data")
+    p.add_argument("--nobody-plays", action="store_true")
+    for name, how in more:
+        p.add_argument(name, **how)
+    return p.parse_args()
+
+
+def room(where, need):
+    if mb_free(where) < need:
+        sys.exit("%s: %d MB must be free, %d are" % (where, need, mb_free(where)))
+
+
+def main():
+    o = options(__doc__, [("--only", {"default": ""})])
+    if len(o.programs) > 2:
+        sys.exit(__doc__)
+    names = [x[0] for x in lines(None)]
+    # The largest: both folders of the copy. 1 GiB stays free, Live may need it
+    room(o.folder, 1024 + 2 * size(2048) // MB + 40)
+    with open("/proc/meminfo") as f:
+        if next(int(x.split()[1]) for x in f if x.startswith("MemAvailable:")) < 1500 * 1024:
+            sys.exit("1500 MB of memory must be free")
+    nobody_plays(o.nobody_plays)
+    for p in o.programs:
+        with Manager(p, o.folder) as m:
+            print("%s: %s" % (p, m.parts() or "Go, no Rust part"))
+    print("%-52s %s" % ("%d rounds: middle (smallest to largest)" % ROUNDS, "".join("%-34s" % ("  " + x[-30:]) for x in o.programs)), flush=True)
+    if o.only in "idle":
+        table(idle(o.folder, o.programs))
+    for number, name in enumerate(names):
+        if o.only not in name:
+            continue
+        results = [{} for _ in o.programs]
+        for n in range(ROUNDS):
+            for i in range(len(o.programs))[::-1 if n % 2 else 1]:
+                nobody_plays(o.nobody_plays)  # somebody may have started meanwhile
+                for what, v in one(o.programs[i], o.folder, number).items():
+                    results[i].setdefault(what, []).append(v)
+        table(results)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3) or sys.argv[1].startswith("-"):
-        sys.exit(__doc__)
-    main(*sys.argv[1:])
+    main()

@@ -1,7 +1,8 @@
 """Comparison test, the part in the container. run.sh starts it:
-drive.py run SIDE GO GROUP.I.N  does the I. of N parts of the cases with /box/SIDE, writes what happened
-                                as JSON. GO "go": with a file go-parts that says "all"
-drive.py compare PART...        compares out/old-PART.json and out/new-PART.json
+drive.py run SIDE GO RUST GROUP.I.N  does the I. of N parts of the cases with /box/SIDE, writes what
+                                     happened as JSON. GO "go": with a file go-parts that says "all".
+                                     RUST: slices that the Rust part must answer, -ROUTE: not this one
+drive.py compare PART...             compares out/old-PART.json and out/new-PART.json
 """
 import concurrent.futures
 import contextlib
@@ -38,6 +39,11 @@ OLD_TIME = 1750000000123456789  # of all files the cases make
 SHELF = "files-tmp"  # work folder of the Rust part. Itself not compared, what lies in it is
 # Say nothing about the answer, or differ for the same JSON
 PLAIN = {"date", "content-length", "transfer-encoding", "connection"}
+# Numbers in WANTED: "Wanted differences" and "Faults found in Go" of the plan
+NUMBERS = {"F%d" % n for n in range(1, 19)} | {"G%d" % n for n in range(1, 13)}
+GROUPS = "web", "read", "write", "links", "full", "system", "picture"
+# Other places where a program could leave something. By name, size and time only
+ELSEWHERE = "/", "/dev/shm", "/etc", "/home", "/mnt", "/opt", "/root", "/run", "/srv", "/var"
 REASONS = {os.strerror(n).lower() for n in errno.errorcode}
 
 
@@ -52,7 +58,7 @@ def only_in_box():
 # --- cleaning before comparing. Nothing else is cleaned ---
 
 def moment(ns, began):
-    return "now" if ns >= began * 1e9 - 2e9 else ns
+    return "now" if began * 1e9 - 2e9 <= ns <= time.time_ns() + 2e9 else ns
 
 
 def parse_time(text):
@@ -76,11 +82,15 @@ def same_value(v, began):
     return int(v) if isinstance(v, float) and v.is_integer() else v
 
 
-def error_text(text):
-    """System errors count by their status only."""
+def error_text(text, strict=False):
+    """System errors count by their status only. strict, the Rust part: "<name>: <reason>", no path,
+    no temporary name, no number."""
     reason = re.sub(r" \(os error \d+\)$", "", text.strip()).rpartition(": ")
+    if reason[1] and reason[2].lower() in REASONS:
+        good = text.strip() == "".join(reason) and not re.search(r"[/\n]|: |\.push-upload-", reason[0]) and reason[0]
+        return "(system error)" if good or not strict else "(system error) not as <name>: <reason>: " + short(text)
     # the port of a client is chance
-    return "(system error)" if reason[1] and reason[2].lower() in REASONS else short(re.sub(r"->127\.0\.0\.1:\d+", "->client", text))
+    return short(re.sub(r"->127\.0\.0\.1:\d+", "->client", text))
 
 
 def short(v):
@@ -94,8 +104,18 @@ def in_range(what, good, value):
     return "there" if good else "%s out of range: %r" % (what, value)
 
 
-def clean_stats(v):
-    """Numbers that change all the time: there, and sensible."""
+def meminfo(name):
+    with open("/proc/meminfo") as f:
+        return next(int(x.split()[1]) * 1024 for x in f if x.startswith(name + ":"))
+
+
+def disk_of(path):
+    s = os.statvfs(path)
+    return s.f_blocks * s.f_frsize, s.f_bavail * s.f_frsize
+
+
+def clean_stats(v, before):
+    """Numbers that change all the time: there, and right. before: MemAvailable before the request."""
     def number(x):
         return isinstance(x, (int, float)) and not isinstance(x, bool)
     out = dict(v)
@@ -107,6 +127,14 @@ def clean_stats(v):
         m = v.get(k)
         if isinstance(m, dict) and all(number(m.get(x)) for x in ("total", "used", "free")):
             good = 0 <= m["used"] <= m["total"] and m["used"] + m["free"] == m["total"]
+            if k == "memory":  # other containers use it too
+                now = meminfo("MemAvailable")
+                good = good and min(before, now) - (400 << 20) <= m["free"] <= max(before, now) + (400 << 20)
+            else:
+                same = [p for p in (*ROOTS, *(d for d in mounted() if d.startswith(MEDIA + "/")), "/") if disk_of(p)[0] == m["total"]]
+                good = good and any(abs(disk_of(p)[1] - m["free"]) < (4 << 30 if p == "/" else 1 << 20) for p in same)
+                if same == ["/"]:
+                    m = dict(m, total="disk of the container")  # it grows and shrinks on a Mac
             out[k] = dict(m, used=in_range("used", good, m), free=in_range("free", good, m))
     if "uptime_seconds" in v:
         now = float(open("/proc/uptime").read().split()[0])
@@ -274,6 +302,19 @@ def processes():
     return out
 
 
+def is_part(p):
+    """The Rust part. Its short name is the number of a file until it sets it."""
+    return p[2] == "pm-parts" or p[3].split(" ")[0] == "pm-parts" or " pm-parts" in p[3][:200]
+
+
+def threads_stopped(pid):
+    states = []
+    for t in os.listdir("/proc/%d/task" % pid):
+        with contextlib.suppress(FileNotFoundError):
+            states.append(open("/proc/%d/task/%s/stat" % (pid, t)).read().rpartition(")")[2].split()[0])
+    return set(states) == {"T"}
+
+
 def open_files(top):
     """What the program and all below it keep open under ROOTS."""
     pids, all, out = [top], processes(), []
@@ -283,9 +324,41 @@ def open_files(top):
             for n in os.listdir("/proc/%d/fd" % pid):
                 with contextlib.suppress(OSError):
                     f = os.readlink("/proc/%d/fd/%s" % (pid, n))
-                    if f.startswith(tuple(r + "/" for r in ROOTS) + ROOTS) and f != OURS + "/" + SHELF:
+                    # rosetta: the emulation on a Mac
+                    if f.startswith(tuple(r + "/" for r in ROOTS) + ROOTS) and not f.startswith("/tmp/rosetta.") and f != OURS + "/" + SHELF:
                         out.append(f)
     return sorted(out)
+
+
+def descriptors(top):
+    """All that the program and all below it have open: {kind: number}."""
+    pids, all, out = [top], processes(), {}
+    for pid in pids:
+        pids += [x[0] for x in all if x[1] == pid]
+        with contextlib.suppress(OSError):
+            for n in os.listdir("/proc/%d/fd" % pid):
+                with contextlib.suppress(OSError):
+                    f = re.sub(r"\d+", "N", os.readlink("/proc/%d/fd/%s" % (pid, n)).partition(":")[0])
+                    if "rosetta" not in f:
+                        out[f] = out.get(f, 0) + 1
+    return out
+
+
+def elsewhere():
+    """Files in other places, not in ROOTS."""
+    out, todo, never = {}, list(ELSEWHERE), {*ROOTS, *SYS, BOX, FAKE, "/proc", "/sys", "/dev", "/usr", "/run/media"}
+    while todo:
+        path = todo.pop()
+        with contextlib.suppress(OSError):
+            for e in os.scandir(path):
+                if e.path not in never:
+                    with contextlib.suppress(OSError):
+                        s = e.stat(follow_symlinks=False)
+                        is_dir = e.is_dir(follow_symlinks=False)
+                        out[e.path] = "dir" if is_dir else (s.st_size, s.st_mtime_ns)
+                        if is_dir and path != "/":
+                            todo.append(e.path)
+    return out
 
 
 def until(what, seconds=20, name=""):
@@ -298,11 +371,89 @@ def until(what, seconds=20, name=""):
 
 # --- doing ---
 
+class Wire:
+    """One connection with one buffer. http.client makes a new buffer for each answer: it would
+    swallow the start of the next one."""
+
+    def __init__(self, s):
+        self.s, self.buffer = s, s.makefile("rb", 1 << 16)
+
+    def __getattr__(self, name):
+        return getattr(self.s, name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.buffer.close()
+        self.s.close()
+
+    def recv(self, n):
+        return self.buffer.read1(n)
+
+    def recv_into(self, view):
+        return self.buffer.readinto1(view)
+
+    def makefile(self, *_):
+        return Shared(self.buffer)
+
+
+class Shared(io.BufferedIOBase):
+    """For one answer: its close() leaves the connection open."""
+
+    def __init__(self, buffer):
+        self.b = buffer
+
+    def readable(self):
+        return True
+
+    def read(self, n=-1):
+        return self.b.read(n)
+
+    def read1(self, n=-1):
+        return self.b.read1(n)
+
+    def readinto(self, view):
+        return self.b.readinto(view)
+
+    def readline(self, n=-1):
+        return self.b.readline(n)
+
+    def peek(self, n=0):
+        return self.b.peek(n)
+
+
+ZIP = "?path=%s/probe" % MUSIC
+# (slice, route, method, query, body): asked while the Rust part is stopped. They change nothing,
+# also when it answers them later
+PROBES = [("files", "roots", "GET", "", None), ("files", "list", "GET", "", None), ("files", "download", "GET", "?path=%s/probe/a" % MUSIC, None),
+          ("files", "download", "GET", ZIP, None), ("files", "upload", "POST", "?path=/none", b"x"), ("files", "delete", "DELETE", "?path=/none", None),
+          ("files", "rename", "POST", "", b"{}"), ("files", "copy", "POST", "", b"{}"), ("files", "unmount", "POST", "?path=/none", None),
+          ("files", "stats", "GET", "", None), ("files", "input/usbhid", "POST", "", b"x"), ("files", "input/usbhid/status", "GET", "", None),
+          ("picture", "display/screenshot", "GET", "", None), ("picture", "display/mirror", "GET", "", None), ("picture", "display/mirror/frame", "GET", "", None)]
+
+
+def probe():
+    """Before the cases, once in each container: which routes are Go's, though they must be Rust's?"""
+    c = Case()
+    c.write(MUSIC + "/probe/a", "a")
+    c.start()
+    if not c.daemon:
+        return ["the program does not start"]
+    try:
+        with concurrent.futures.ThreadPoolExecutor(5) as pool:  # else silence would prove nothing
+            silent = [x[1] for x, r in zip(PROBES, pool.map(lambda x: c.ask("/api/" + x[1] + x[3], x[2], x[4], raw=True), PROBES)) if r == "no answer"]
+        return ["%s: no answer at all" % x for x in silent] or c.go_routes(RUST, 2)
+    finally:
+        c.stop()
+
+
 class Case:
     def __init__(self):
         self.began = time.time()
         self.steps, self.unexpected, self.notes, self.daemon, self.seen, self.ends = [], [], [], None, {}, []
-        self.parts, self.part_pid, self.part_ends = {}, None, []
+        self.parts, self.part_pid, self.part_ends, self.tired = {}, None, [], False
+        self.other = elsewhere()
         self.config = {"id": "push-manager", "name": "Push Manager", "version": "0.1.0", "port": PORT, "binary": "push-manager",
                        "allowed_roots": [MUSIC, MEDIA],
                        "settings": {"max_upload_size_mb": 512, "show_hidden_files": False, "read_only": False}}
@@ -349,10 +500,18 @@ class Case:
 
     def must(self, what, good, detail="", part=None):
         """A rule that holds however the times fall. The old program may break it, the new one never.
-        part: a rule that only the Rust part keeps. Go breaks it by chance, so it is a note there."""
+        part: a route or slice. Only the Rust part keeps this rule there. Go breaks it by chance: a note."""
         if not good:
             self.notes.append("%s: NO %s" % (what, detail))
-        self.steps.append({"step": "must: " + what, "holds": "yes" if good or part and self.parts.get(part) != "rust" else "no"})
+        self.steps.append({"step": "must: " + what, "holds": "yes" if good or part and not self.rust(part) else "no"})
+
+    def rust(self, what):
+        """Does the Rust part answer this route, or all of this slice? For NEW as asked with --rust, not
+        as the program says."""
+        slices = {x[1]: x[0] for x in PROBES}
+        part = slices.get(what, what)
+        stay = [r for r in RUST["go"] if r == what or what == part and slices.get(r) == part]
+        return not GO and not stay and (part in RUST if NEW else self.parts.get(part) == "rust")
 
     def changed(self):
         """Files that are not as at the last look."""
@@ -366,9 +525,14 @@ class Case:
     def calm(self):
         """Wait until the program has closed and removed what belongs to an answer. A handed over file
         that nobody fetched closes after 5 s."""
-        end = time.time() + 7
-        while time.time() < end and self.daemon and self.daemon.poll() is None and (
-                open_files(self.daemon.pid) or any(n.startswith("multipart-") for n in os.listdir("/tmp")) or self.shelf()):
+        def busy():
+            return self.daemon and self.daemon.poll() is None and (
+                open_files(self.daemon.pid) or any(n.startswith("multipart-") for n in os.listdir("/tmp")) or self.shelf())
+        end = time.time() + (0.2 if self.tired else 7)  # a leak: do not wait again at each step
+        while busy():
+            if time.time() > end:
+                self.tired = True
+                return
             time.sleep(0.02)
 
     def shelf(self):
@@ -403,7 +567,7 @@ class Case:
     def connect(self, limit=20):
         if not self.daemon:
             self.start()
-        return socket.create_connection(("127.0.0.1", PORT), limit)
+        return Wire(socket.create_connection(("127.0.0.1", PORT), limit))
 
     def head(self, path, method="GET", headers=None, length=None):
         lines = {"Host": "push.local:%d" % PORT, **({} if length is None else {"Content-Length": length}), **(headers or {})}
@@ -412,6 +576,7 @@ class Case:
 
     def answer(self, s, method="GET", path="", raw=False):
         """Read one answer. raw: (status, headers, bytes) and nothing cleaned."""
+        memory = meminfo("MemAvailable") if "/api/stats" in str(path) else 0
         end = time.time() + 100
         try:
             r = http.client.HTTPResponse(s, method=method)
@@ -451,7 +616,7 @@ class Case:
         elif kind.startswith("application/json"):
             try:
                 v = json.loads(data)
-                out["body"] = same_value(clean_stats(v) if "/api/stats" in str(path) and isinstance(v, dict) else v, self.began)
+                out["body"] = same_value(clean_stats(v, memory) if "/api/stats" in str(path) and isinstance(v, dict) else v, self.began)
                 if len(json.dumps(out["body"])) > 3000:
                     out["body"] = short(out["body"])
             except ValueError:
@@ -461,7 +626,8 @@ class Case:
         elif kind == "image/png" and data and "/api/display" in str(path):
             out["body"] = picture(data)
         elif kind.startswith("text/plain") and r.status >= 400:
-            out["body"] = error_text(data.decode("utf-8", "replace"))
+            route = re.search(r"/api/([\w/]+)", str(path))
+            out["body"] = error_text(data.decode("utf-8", "replace"), self.rust(route[1] if route and route[1] in [x[1] for x in PROBES] else "files"))
         elif size > 2000 or b"\0" in data:
             out["body"] = "%d bytes, sum %08x" % (size, sum)
         else:
@@ -493,7 +659,7 @@ class Case:
 
     # -- the program --
 
-    def start(self, wait=True, text=None):
+    def start(self, text=None, umask=-1):
         """text: hack.json as it is."""
         self.stop()
         self.folder(OURS)
@@ -504,7 +670,7 @@ class Case:
                 f.write("all\n")
         with open(LOG, "a") as log:
             self.daemon = subprocess.Popen([PROGRAM, "-config", OURS + "/hack.json"], env=self.env, cwd="/", stdin=subprocess.DEVNULL,
-                                           stdout=log, stderr=log, start_new_session=True)
+                                           stdout=log, stderr=log, start_new_session=True, preexec_fn=lambda: os.umask(umask) if umask >= 0 else None)
 
         def ready():
             if self.daemon.poll() is not None:
@@ -528,14 +694,14 @@ class Case:
 
     def which(self):
         """Who answers: field `parts` of /api/status. {}: a program without a Rust part."""
-        with socket.create_connection(("127.0.0.1", PORT), 10) as s:
+        with self.connect(10) as s:
             s.sendall(self.head("/api/status", headers={"Connection": "close"}))
             r = self.answer(s, raw=True)
         parts = json.loads(r[2]).get("parts") if r[0] == 200 and r[2] else None
         return parts if isinstance(parts, dict) else {}
 
     def part(self):
-        return sorted(p[0] for p in processes() if p[1] == self.daemon.pid and p[2] == "pm-parts")
+        return sorted(p[0] for p in processes() if p[1] == self.daemon.pid and is_part(p))
 
     def part_state(self):
         """The Rust part must live all the time: after its end Go answers, and nobody would see it."""
@@ -546,7 +712,32 @@ class Case:
             return "THE RUST PART ENDED in the middle of the case"
         if {"starting", "failed"} & set(now.values()):
             return "THE RUST PART DID NOT START"
+        if NEW and self.go_routes(RUST, 0.4, ("roots", "display/screenshot")):  # not only its own word
+            return "GO ANSWERS, not the Rust part"
         return "as asked"
+
+    def go_routes(self, slices, limit, only=None):
+        """Routes of these slices that Go answers: the Rust part is stopped, so it cannot. The program's
+        own word (`parts`) does not count here."""
+        routes = [x for x in PROBES if x[0] in slices and x[1] not in slices["go"] and (only is None or x[1] in only)]
+
+        def ask(x):
+            try:
+                with self.connect(limit) as s:
+                    s.sendall(self.head("/api/" + x[1] + x[3], x[2], {"Connection": "close", "Content-Type": "application/json"}, None if x[4] is None else len(x[4])) + (x[4] or b""))
+                    return x if s.recv(1) else None
+            except OSError:
+                return None
+        pids = self.part()
+        try:
+            for p in pids:
+                os.kill(p, signal.SIGSTOP)
+            until(lambda: all(threads_stopped(p) for p in pids), 5, "for the Rust part to stop")
+            with concurrent.futures.ThreadPoolExecutor(len(routes) or 1) as pool:
+                return [x[1] + (" (ZIP)" if x[3] == ZIP else "") for x in pool.map(ask, routes) if x]
+        finally:
+            for p in pids:
+                os.kill(p, signal.SIGCONT)
 
     def stop(self):
         if self.daemon:
@@ -575,7 +766,7 @@ class Case:
                 self.ends.append("PART OF THE PROGRAM STILL RUNS")
 
     def part_left(self):
-        return [p for p in processes() if p[2] == "pm-parts" and not p[4]]
+        return [p for p in processes() if is_part(p) and not p[4]]
 
     def end(self):
         self.calm()
@@ -583,6 +774,8 @@ class Case:
         self.stop()
         out["who answered"], out["ends of the program"] = self.part_ends, self.ends
         out["files changed by the end"] = self.changed()
+        now = elsewhere()
+        out["files elsewhere"] = sorted(p for p in {*self.other, *now} if self.other.get(p) != now.get(p))
         out["panics"] = len(re.findall(r"panic|SIGSEGV|DATA RACE", open(LOG, errors="replace").read()))
         return out
 
@@ -644,14 +837,22 @@ def network():
         fcntl.ioctl(s, 0x8914, struct.pack("16sH14x", b"box0", 1))
 
 
-def run(side, go, part):
-    global PROGRAM, GO
+def run(side, go, rust, part):
+    global PROGRAM, GO, RUST, NEW
     only_in_box()
-    PROGRAM, GO = "%s/%s/push-manager" % (BOX, side), go == "go"
+    PROGRAM, GO, NEW = "%s/%s/push-manager" % (BOX, side), go == "go", side == "new"
+    names = rust.split(",")
+    RUST = {**{x: True for x in names if x[0] != "-"}, "go": [x[1:] for x in names if x[0] == "-"]}
+    unknown = {*RUST["go"]} - {x[1] for x in PROBES}
+    if unknown:
+        sys.exit("--rust: no such route: " + ", ".join(sorted(unknown)))
     import cases
     os.umask(0o022)
     network()
-    out = []
+    out, go_routes = [], []
+    if NEW and not GO:
+        fresh("1500m")
+        go_routes = probe()
     wanted, i, n = part.split(".")
     for group, name, data, todo in [c for c in cases.ALL if c[0] == wanted][int(i) - 1::int(n)]:
         began = time.time()
@@ -666,7 +867,7 @@ def run(side, go, part):
                 c.stop()
             end = {STOPPED: "after step %d %s: %r" % (len(c.steps), c.steps[-1]["step"] if c.steps else "(none)", e)}
         out.append({"case": "%s: %s" % (group, name), "steps": c.steps, "end": end, "unexpected": c.unexpected, "notes": c.notes,
-                    "parts": c.parts, "seconds": round(time.time() - began, 1)})
+                    "parts": c.parts, "go routes": go_routes, "seconds": round(time.time() - began, 1)})
     fresh("1m")
     json.dump(out, sys.stdout, indent=1)
 
@@ -705,18 +906,21 @@ def compare(*parts):
         print("the test itself failed with OLD:", *bad, sep="\n")
         return 2
     print("OLD answers by %s\nNEW answers by %s" % (who(old), who(new)))
+    go_routes = sorted({x for c in new for x in c["go routes"]})
+    if go_routes:
+        print("GO ANSWERS, not the Rust part: " + ", ".join(go_routes))
     wanted, groups = {}, {p.split(".")[0] for p in parts}
     for x in open(BOX + "/out/wanted", encoding="utf-8"):
         x = x.rstrip("\n")
         if not x.strip() or x.startswith("#"):
             continue
         number, _, line = x.partition(" ")
-        if not re.fullmatch(r"[FG]\d+", number) or not re.match(r"\w+: ", line):
-            print("WANTED: not a line of the test with an F or G number in front: " + x)
+        if number not in NUMBERS or line.split(": ")[0] not in GROUPS:
+            print("WANTED: no known number (%s) or group in front: %s" % ("F1 to F18, G1 to G12", x))
             return 2
         if line.split(":")[0] in groups:  # --only: lines of other groups do not count
             wanted[line] = number
-    found, steps = [], 0
+    found, steps, alarms = [], 0, []
     for a, b in zip(old, new):
         steps += len(a["steps"])
         # A case can stop early on one side only: missing steps are differences too
@@ -729,12 +933,14 @@ def compare(*parts):
         found += [(a["case"], "end", *d) for d in differences(a["end"], b["end"])]
         # What the case expects, and only NEW does not do
         found += [(a["case"], "end", ("unexpected",), ABSENT, u) for u in dict.fromkeys(b["unexpected"])]
-        # Both sides the same is no excuse
+        # Both sides the same is no excuse, nor is a line in WANTED
         for c, n in (a, "OLD"), (b, "NEW"):
             alarm = [x for x in c["end"].get("who answered", []) + c["end"].get("ends of the program", []) if re.search("[A-Z]{4}", x)]
-            if alarm and (n == "OLD" or a["end"] == b["end"]):
-                print("%s %s | %s" % (n, c["case"], "; ".join(alarm)))
+            if alarm and n == "OLD":
+                print("%s %s | %s" % (n, c["case"], "; ".join(dict.fromkeys(alarm))))
                 return 2
+            if alarm:
+                alarms.append("ALARM %s | %s" % (c["case"], "; ".join(dict.fromkeys(alarm))))
     text = [" | ".join([case, step, json.dumps(".".join(map(str, at)))[1:-1], "old " + json.dumps(o, sort_keys=True),
                         "new " + json.dumps(n, sort_keys=True)]) for case, step, at, o, n in found]
     for n, side in ("OLD", old), ("NEW", new):
@@ -747,9 +953,12 @@ def compare(*parts):
         print("DIFFERENT " + x)
     for x in missing:
         print("WANTED, BUT NOT SEEN " + x)
+    for x in dict.fromkeys(alarms):
+        print(x)
+    bad = extra or missing or alarms or go_routes
     print("%s: %d cases, %d steps, %d wanted differences, %d others, %d wanted but not seen" % (
-        "FAIL" if extra or missing else "PASS", len(old), steps, len(text) - len(extra), len(extra), len(missing)))
-    return 1 if extra or missing else 0
+        "FAIL" if bad else "PASS", len(old), steps, len(text) - len(extra), len(extra), len(missing)))
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":

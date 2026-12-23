@@ -3,6 +3,7 @@ Expectations (status=, says= ...) are only what every good program does: they pr
 tests what its name says. All else is recorded, not demanded: faults of Go are repaired one by one."""
 import contextlib
 import ctypes
+import glob
 import json
 import mmap
 import os
@@ -17,7 +18,7 @@ import time
 import urllib.parse
 import zlib
 
-from drive import FAKE, HACKS, MEDIA, MUSIC, OURS, OUTSIDE, SCREEN, mount, only_in_box, open_files, png, until
+from drive import FAKE, HACKS, MEDIA, MUSIC, OURS, OUTSIDE, SCREEN, descriptors, meminfo, mount, only_in_box, open_files, png, processes, until
 
 only_in_box()
 ALL = []
@@ -251,6 +252,100 @@ def _(t):
         t.add("an upload without a length", t.answer(s, "POST", "/api/upload"), status=200)
 
 
+def go_on(t, s):
+    """20 more requests on this connection. None: each was truly answered, or the connection was closed."""
+    for i in range(20):
+        a, b = "%s/more%d" % (M, i), "%s/more%d-2" % (M, i)
+        for f in a, b:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(f)
+        with open(a, "w") as f:
+            f.write("x")
+        route, method, body = (("delete?path=" + a, "DELETE", None), ("roots", "GET", None), ("copy", "POST", json.dumps({"src": a, "dst": b}).encode()),
+                               ("list?path=" + M, "GET", None))[i % 4]
+        try:
+            s.sendall(t.head("/api/" + route, method, JSON if body else {}, None if body is None else len(body)) + (body or b""))
+        except OSError:
+            return None
+        got = t.answer(s, method, "/api/" + route)
+        if got["status"] == "connection closed":
+            return None
+        said = got.get("body")
+        done = got["status"] == 200 and (not os.path.exists(a) if i % 4 == 0 else os.path.exists(b) if i % 4 == 2 else said and said != "[]" and not str(said).startswith("bad JSON"))
+        if not done:
+            return "%d. request after it, %s: %s %r, but not done" % (i + 1, route.partition("?")[0], got["status"], said)
+    return None
+
+
+def sizes(*n):
+    return [("%d bytes" % x, noise(x, x)) for x in n]
+
+
+def refused():
+    """(name, head, body) of requests that are refused, or whose body nobody needs."""
+    def up(where, data, how="file"):
+        return ("/api/upload?path=" + where, "POST"), *form((how, "f", data))[::-1]
+    for n, data in sizes(10, 5000, 10000, 50000, 200000, 900000):
+        yield "upload to a wrong place, " + n, *up("/etc", data)
+    for n, data in sizes(1200000, 3000000):
+        yield "upload too big, " + n, *up(M, data)
+    for n, data in sizes(5000, 200000):
+        body, headers = form(("file", "f", data))
+        yield "upload without a boundary, " + n, ("/api/upload?path=" + M, "POST"), {"Content-Type": "multipart/form-data"}, body
+        yield "upload without its end, " + n, ("/api/upload?path=" + M, "POST"), headers, body[:-20]
+        for route, method in ("list?path=" + M, "GET"), ("list?path=/etc", "GET"), ("delete?path=/etc/x", "DELETE"), ("unmount?path=/etc", "POST"), ("download?path=/etc/passwd", "GET"), ("display/screenshot", "POST"):
+            yield "%s %s with a body, %s" % (method, route, n), ("/api/" + route, method), {}, data
+        for route in "copy", "rename", "input/usbhid":
+            yield "%s: no JSON, %s" % (route, n), ("/api/" + route, "POST"), JSON, data
+    for route in "copy", "rename", "input/usbhid":
+        yield "%s: wrong JSON" % route, ("/api/" + route, "POST"), JSON, b'{"src": 5, "old": 5, "enabled": 5}'
+        yield "%s: text behind the JSON" % route, ("/api/" + route, "POST"), JSON, b'{"src": "/etc/a", "dst": "/etc/b", "old": "/etc/a", "new": "/etc/b", "enabled": 5}' + b" " * 5000
+
+
+def one_refused(t, name, what, headers, body, cut, wait, chunked):
+    """One connection: the request, its last bytes after a pause, then 20 more. What is wrong, or None."""
+    with t.connect(10) as s:
+        head = t.head(*what, {**headers, **({"Transfer-Encoding": "chunked"} if chunked else {})}, None if chunked else len(body))
+        if chunked:
+            body = b"%x\r\n%s\r\n0\r\n\r\n" % (len(body), body)
+        with contextlib.suppress(OSError):
+            s.sendall(head + body[:-cut])
+            time.sleep(wait)
+            s.sendall(body[-cut:])
+        first = t.answer(s, what[1], what[0])
+        bad = None if first["status"] == "connection closed" else go_on(t, s)
+        return first["status"], bad
+
+
+@case("web", "after a refused request the connection is good, or closed")
+def _(t):
+    """A client connection that still answers must still act: 200 for a delete that nobody did is the worst fault."""
+    import concurrent.futures
+    modprobe(t)
+    t.config["settings"]["max_upload_size_mb"] = 1
+    for read_only in False, True:
+        t.config["settings"]["read_only"] = read_only
+        t.start()
+        for name, what, headers, body in refused():
+            if read_only and not name.startswith(("upload to", "upload too")):
+                continue
+            seen, faults = set(), []
+            for n in range(6):  # n odd: the last bytes come later
+                status, bad = one_refused(t, name, what, headers, body, min(97, len(body) - 1), 0.04 * (n % 2), n > 3)
+                if read_only and bad and ("delete" in bad or "copy" in bad) and ": 403 " in bad:
+                    bad = None
+                seen.add(status)
+                faults += [bad] if bad else []
+            name += " (read-only)" if read_only else ""
+            t.must(name + ": then each request is done, or the connection is closed", not faults, "%d of 6, first: %s" % (len(faults), faults[:1]))
+            t.must(name + ": a real answer", all(x == "connection closed" or isinstance(x, int) and x not in (502, 504) for x in seen), str(seen))
+            t.steps.append({"step": name, "status": sorted(x for x in seen if isinstance(x, int))})
+    for path in glob.glob(M + "/more*"):
+        os.remove(path)
+    t.calm()
+    t.changed()
+
+
 @case("web", "200 requests at the same time")
 def _(t):
     import concurrent.futures
@@ -471,15 +566,25 @@ def _(t):
         head = b""
         while b"\r\n\r\n" not in head:
             head += s.recv(1)
-        size, marks, zero, view = 0, [], bytes(1 << 20), memoryview(bytearray(1 << 20))
+        size, wrong, zero, view = 0, [], bytes(1 << 20), memoryview(bytearray(1 << 20))
         while True:
             n = s.recv_into(view)
             if not n:
                 break
-            if view[:n] != zero[:n]:
-                marks.append((size, zlib.crc32(bytes(view[:n]).replace(b"\0", b""))))
+            want = zero[:n]
+            for at in 0, 2**31 - 5, 3 * 2**30 - 10:
+                if at < size + n and at + 10 > size:
+                    piece = bytearray(want)
+                    for i in range(10):
+                        if 0 <= at + i - size < n:
+                            piece[at + i - size] = 48 + i
+                    want = bytes(piece)
+            if view[:n] != want:
+                wrong.append(size)
             size += n
-    t.add("3 GB whole", {"size": size, "with content": len(marks) > 2}, size=3 * 2**30)
+    lines = head.partition(b"\r\n\r\n")[0].decode().split("\r\n")
+    t.add("3 GB whole", {"head": [lines[0], *sorted(x for x in lines[1:] if not re.match("(?i)date|connection", x))], "size": size, "wrong from": wrong[:3]}, size=3 * 2**30)
+    t.expect(not wrong, "another content came")
     for n in range(5):
         with t.connect() as s:
             s.sendall(t.head("/api/download?path=" + f))
@@ -533,6 +638,54 @@ def _(t):
     t.add("ZIP with a pipe", t.ask("/api/download?path=%s/pipe" % M, limit=3))
     with contextlib.suppress(OSError):
         os.close(os.open(M + "/pipe/m", os.O_WRONLY | os.O_NONBLOCK))
+
+
+@case("read", "ZIP and download: a file changes while it is read")
+def _(t):
+    """F3: a ZIP that is not whole must not look whole. The first file fills all buffers, so the program waits for us in the middle of it."""
+    def slow(name, path, change, whole):
+        with t.connect(30) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 300000)
+            s.sendall(t.head("/api/download?path=" + q(path), headers={"Connection": "close"}))
+            time.sleep(0.5)
+            change()
+            r = t.answer(s, "GET", "/api/download", raw=True)
+        if r == "no answer":
+            what, good = r, False
+        elif r[2] is None:
+            what, good = "breaks off", True
+        else:
+            good = whole(r[2])
+            what = "whole" if good else "LOOKS GOOD, but is not"
+        t.must(name + ": whole, or it breaks off", good, what, part="download")
+        t.add(name, {"status": r[0] if r != "no answer" else r, "whole, or it breaks off": "yes" if good else "no"})
+    big, last = noise(60 << 20), "z" * 5000
+
+    def folder():
+        subprocess.run(["rm", "-rf", M + "/f"], check=True)
+        t.write(M + "/f/a", big)
+        t.write(M + "/f/m/x", "x" * 5000)
+        t.write(M + "/f/z", last)
+
+    def whole(data):
+        import io
+        import zipfile
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                return z.read("a") == big and z.read("m/x") == b"x" * 5000 and z.read("z") == last.encode()
+        except (KeyError, OSError, zipfile.BadZipFile, zlib.error):
+            return False
+
+    def to_folder():
+        os.remove(M + "/f/z")
+        os.mkdir(M + "/f/z")
+    for name, change in (("a later file is gone", lambda: os.remove(M + "/f/z")), ("a later folder is gone", lambda: subprocess.run(["rm", "-r", M + "/f/m"], check=True)),
+                         ("a later file is a folder now", to_folder), ("the file that is read gets short", lambda: os.truncate(M + "/f/a", 50 << 20)), ("nothing changes", lambda: None)):
+        folder()
+        t.changed()
+        slow("ZIP: " + name, M + "/f", change, whole)
+    folder()
+    slow("download: the file gets short", M + "/f/a", lambda: os.truncate(M + "/f/a", 50 << 20), lambda data: data == big)
 
 
 # --- write ---
@@ -721,7 +874,19 @@ def _(t):
             s.sendall(b"GET /api/roots HTTP/1.1\r\nHost: x\r\n")
             begin = time.time()
             return dict(t.answer(s), after="under 25 s" if time.time() - begin < 25 else "25 to 45 s")
-    t.together(("one piece every 2 s", slow), ("silent in the middle of the body", silent), ("silent in the middle of the head", no_head))
+
+    def stops_and_goes_on():
+        body, headers = form(("file", "stops.wav", noise(4000)))
+        with t.connect(80) as s:
+            s.sendall(t.head("/api/upload?path=" + M, "POST", headers, len(body)) + body[:2000])
+            time.sleep(63)
+            with contextlib.suppress(OSError):
+                s.sendall(body[2000:])
+            first = t.answer(s, "POST", "/api/upload")["status"]
+            return {"fault": None if first == "connection closed" else go_on(t, s)}
+    t.together(("one piece every 2 s", slow), ("silent in the middle of the body", silent), ("silent in the middle of the head", no_head),
+               ("63 s silent, then it goes on, and 20 more requests", stops_and_goes_on))
+    t.must("after 63 s of silence: each request is done, or the connection is closed", not t.steps[-1]["fault"], str(t.steps[-1]["fault"]))
 
 
 @case("write", "a slow reader gets the whole file")
@@ -874,6 +1039,211 @@ def _(t):
     delete(t, M + "/many", "&recursive=true", status=200)
 
 
+@case("write", "advanced=1 gives no right to write")
+def _(t):
+    file = "/data/else/f/a"
+    t.write(file, "a")
+    t.write("/data/else/b", "b")
+    t.write(M + "/in", "in")
+    t.drive("STICK")
+    before = t.changed() and {p: v for p, v in t.seen.items() if p.startswith("/data/else")}
+    for more in "&advanced=1", "&advanced=1&recursive=true", "&recursive=true&advanced=1", "&advanced=true&recursive=true":
+        for p in "/data/else/b", file, "/data/else/f", "/data/else/none", "/data/else":
+            delete(t, p, more)
+            t.do("/api/delete?" + more[1:] + "&path=" + p, "POST")
+    for route, a, b in ("copy", "src", "dst"), ("rename", "old", "new"):
+        for x, y in (file, M + "/out"), ("/data/else/f", M + "/out folder"), (M + "/in", "/data/else/in"), (M + "/in", "/data/else/new/in"), ("/data/else/b", "/data/else/c"):
+            t.do("/api/%s?advanced=1" % route, "POST", {a: x, b: y})
+            t.do("/api/%s" % route, "POST", {a: x, b: y, "advanced": True})
+            t.do("/api/%s" % route, "POST", {a: x, b: y, "advanced": 1})
+    body, headers = form(("file", "u", "new"))
+    more, _ = form(("advanced", "1"), ("file", "u", "new"))
+    for path in "/data/else", "/data/else/f", "/data/else/new", "/data":
+        t.do("/api/upload?advanced=1&path=" + path, "POST", body, headers)
+        t.do("/api/upload?path=" + path, "POST", more, headers, name="upload to %s with a field advanced" % path)
+    for path in "/data/else", "/data", M, MEDIA, "/tmp":
+        t.do("/api/unmount?advanced=1&path=" + path, "POST")
+    t.changed()
+    now = {p: v for p, v in t.seen.items() if p.startswith("/data/else")}
+    t.must("nothing outside the roots changes", now == before, str(sorted(p for p in {*before, *now} if before.get(p) != now.get(p))[:3]))
+    t.expect(os.path.exists(M + "/in"), "the file in the root is gone")
+
+
+def at_once(t, *requests):
+    """All at the same moment: each lacks only its last byte, then these come one right after the other."""
+    links = [t.connect() for _ in requests]
+    try:
+        whole = []
+        for s, (path, method, body, headers) in zip(links, requests):
+            if isinstance(body, dict):
+                body = json.dumps(body).encode()
+            text = t.head(path, method, {"Connection": "close", **(headers or {})}, None if body is None else len(body)) + (body or b"")
+            s.sendall(text[:-1])
+            whole.append(text)
+        time.sleep(0.002)
+        for s, text in zip(links, whole):
+            s.sendall(text[-1:])
+        return [t.answer(s, r[1], r[0])["status"] for s, r in zip(links, requests)]
+    finally:
+        for s in links:
+            s.__exit__()
+
+
+def read(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError as e:
+        return type(e).__name__
+
+
+@case("write", "two clients, one target")
+def _(t):
+    """No file is lost, none is mixed, and who is told 200 has it."""
+    a, b, there = noise(70000, 1), noise(90000, 2), b"this was there"
+    t.start()
+    wrong = {}
+
+    def rule(what, good, detail=""):
+        wrong.setdefault(what, [])
+        if not good:
+            wrong[what].append(str(detail))
+
+    def rename_to(src, dst):
+        return "/api/rename", "POST", {"old": src, "new": dst}, JSON
+
+    def copy_to(src, dst):
+        return "/api/copy", "POST", {"src": src, "dst": dst}, JSON
+
+    def upload_to(folder, name, data, rel=None):
+        body, headers = form(("file", name, data), *([("relativePath", rel)] if rel else []))
+        return "/api/upload?path=" + folder, "POST", body, headers
+    d = M + "/d"
+    for n in range(120):
+        subprocess.run(["rm", "-rf", d], check=True)
+        t.write(d + "/a", a)
+        t.write(d + "/b", b)
+        for name, one, two in ("rename and rename", rename_to, rename_to), ("copy and copy", copy_to, copy_to), ("copy and rename", copy_to, rename_to):
+            for f, data in (d + "/a", a), (d + "/b", b):
+                t.write(f, data)
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(d + "/x")
+            got = at_once(t, one(d + "/a", d + "/x"), two(d + "/b", d + "/x"))
+            rule(name + ": one has it, the other is refused", sorted(got) in ([200, 409], [200, 500]), got)
+            if got.count(200) == 1:
+                rule(name + ": the winner's content", read(d + "/x") == (a, b)[got.index(200)], got)
+                rule(name + ": the loser's file is still there", read((d + "/a", d + "/b")[got.index(500 if 500 in got else 409)]) == (a, b)[1 - got.index(200)], got)
+        t.write(d + "/x", there)
+        t.write(d + "/a", a)
+        t.write(d + "/b", b)
+        got = at_once(t, rename_to(d + "/a", d + "/x"), copy_to(d + "/b", d + "/x"))
+        rule("an existing file is never replaced", 200 not in got and [read(d + "/" + x) for x in "xab"] == [there, a, b], got)
+        got = at_once(t, upload_to(d, "x", a), upload_to(d, "x", b))
+        rule("upload and upload: one of the two, whole", got == [200, 200] and read(d + "/x") in (a, b), got)
+        os.remove(d + "/x")
+        got = at_once(t, rename_to(d + "/a", d + "/x"), upload_to(d, "x", b))
+        rule("rename and upload: nothing lost", got[1] == 200 and read(d + "/x") in (a, b) and (got[0] == 200 or read(d + "/a") == a and read(d + "/x") == b), got)
+        got = at_once(t, upload_to(d, "f", a, "new/deep/one"), upload_to(d, "f", b, "new/deep/two"), copy_to(d + "/b", d + "/new/deep/three"), copy_to(d + "/b", d + "/new2/x/four"), copy_to(d + "/b", d + "/new2/x/five"))
+        rule("new folders on the way: all are there", got == [200] * 5 and [read(d + p) for p in ("/new/deep/one", "/new/deep/two", "/new/deep/three", "/new2/x/four", "/new2/x/five")] == [a, b, b, b, b], got)
+        now = {p: os.stat(d + p) for p in ("/new", "/new/deep", "/new/deep/one", "/new/deep/two", "/new2", "/new2/x", "/new2/x/four", "/new2/x/five") if os.path.exists(d + p)}
+        foreign = ["%s %o %d:%d" % (p, x.st_mode & 0o7777, x.st_uid, x.st_gid) for p, x in now.items() if (x.st_uid, x.st_gid, x.st_mode & 0o7777) != (1000, 100, 0o755 if x.st_mode & 0o40000 else 0o644)]
+        rule("new folders on the way: owner and mode", not foreign, foreign)
+        left = [x for x in os.listdir(d) if x not in ("a", "b", "x", "new", "new2")]
+        rule("no temporary file is left", not left, left)
+    for what, faults in wrong.items():
+        t.must(what, not faults, "%d of %d, first %s" % (len(faults), n + 1, faults[:1]))
+    subprocess.run(["rm", "-rf", d], check=True)
+    t.calm()
+    t.changed()
+
+
+@case("write", "somebody else makes the target while a copy runs")
+def _(t):
+    """Live saves a Set under the name that a copy is about to get."""
+    import concurrent.futures
+    t.write(M + "/big", noise(1 << 20) * 200)
+    t.folder(M + "/to")
+    t.start()
+    ours, wrong = 0, []
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        for n in range(12):
+            job = pool.submit(t.ask, "/api/copy", "POST", {"src": M + "/big", "dst": M + "/to/x"})
+            while not job.done() and not os.listdir(M + "/to") and not t.shelf():
+                pass
+            try:
+                with open(M + "/to/x", "x") as f:
+                    f.write("the Set")
+                ours += 1
+                got = job.result()["status"]
+                if got == 200 or read(M + "/to/x") != b"the Set":
+                    wrong.append(got)
+            except FileExistsError:
+                job.result()
+            subprocess.run(["rm", "-rf", M + "/to/x"], check=True)
+    t.expect(ours >= 3, "came in time only %d times" % ours)
+    t.must("the new file stays, and the copy is refused", not wrong, "%d of %d: %s" % (len(wrong), ours, wrong[:3]))
+    t.calm()
+    t.changed()
+
+
+@case("write", "umask 077")
+def _(t):
+    t.start(umask=0o077)
+    tree(t, M + "/set")
+    t.changed()
+    upload(t, M, ("file", "f.wav", "sound"), ("relativePath", "a/b/f.wav"), status=200)
+    copy(t, M + "/set", M + "/set2", status=200)
+    copy(t, M + "/a/b/f.wav", M + "/new/f.wav", status=200)
+
+
+@case("write", "nothing stays open after many actions")
+def _(t):
+    modprobe(t)
+    hook_files(t)
+    t.write(M + "/f/a", noise(3000000))
+    t.write(M + "/f/b", "b")
+    body, headers = form(("file", "u", noise(200000)))
+    t.start()
+
+    def cut(path, method="GET", data=b"", more=None):
+        with t.connect() as s:
+            s.sendall(t.head(path, method, more, len(data) or None) + data[:len(data) // 2])
+            if not data:
+                s.recv(1000)
+
+    def round():
+        for path in "roots", "list", "stats", "input/usbhid/status", "display/screenshot", "display/mirror", "display/mirror/frame", "download?path=%s/f/a" % M, "download?path=%s/f" % M, "download?path=%s/none" % M, "download?path=/etc/passwd":
+            t.ask("/api/" + path, raw=True)
+        t.ask("/api/upload?path=" + M, "POST", body, headers)
+        t.ask("/api/upload?path=/etc", "POST", body, headers)
+        t.ask("/api/copy", "POST", {"src": M + "/f", "dst": M + "/g"})
+        t.ask("/api/copy", "POST", {"src": M + "/f", "dst": M + "/g"})
+        t.ask("/api/rename", "POST", {"old": M + "/g", "new": M + "/h"})
+        t.ask("/api/delete?recursive=true&path=%s/h" % M, "DELETE")
+        t.ask("/api/unmount?path=%s/none" % MEDIA, "POST")
+        t.ask("/api/input/usbhid", "POST", {"enabled": True})
+        cut("/api/download?path=%s/f/a" % M)
+        cut("/api/download?path=%s/f" % M)
+        cut("/api/upload?path=" + M, "POST", body, headers)
+    round()
+    t.calm()
+    before = descriptors(t.daemon.pid)
+    for _ in range(25):
+        round()
+    t.calm()
+    more = {}
+
+    def back():
+        now = descriptors(t.daemon.pid)
+        more.clear()
+        more.update({k: "%d -> %d" % (before.get(k, 0), n) for k, n in now.items() if n > before.get(k, 0) + 6})
+        return not more
+    with contextlib.suppress(RuntimeError):
+        until(back, 14)  # idle connections between the two halves live 10 s
+    t.must("no more open than after the first round", not more, str(more))
+    t.add("after 25 rounds", {})
+
+
 @case("write", "read-only mode")
 def _(t):
     t.config["settings"]["read_only"] = True
@@ -892,6 +1262,8 @@ def _(t):
     download(t, M + "/f", status=200)
     t.do("/api/status", says="")
     t.do("/api/unmount?path=" + stick, "POST", status=200)
+    modprobe(t)
+    t.post("input/usbhid", {"enabled": True}, status=200)
 
 
 @case("write", "many at the same time")
@@ -1237,6 +1609,11 @@ def named(path, name="x"):
     subprocess.Popen([path, "-c", code], executable="/usr/bin/python3", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True).stdout.readline()
 
 
+def busy(path):
+    """As named(), but it works all the time."""
+    subprocess.Popen([path, "-c", "while True: pass"], executable="/usr/bin/python3", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
+
+
 def stats(t, name, **want):
     return t.do("/api/stats", name=name, **want)
 
@@ -1279,6 +1656,36 @@ def _(t):
     for version, text in ("11.0", "{broken"), ("11.1", '{"hotspot_password": ""}'), ("12.0", '{"hotspot_password": "pass \\"word\\" \\u00e4", "x": 1}'), ("11.2", '{"hotspot_password": 5}'), ("11.3", '{"HOTSPOT_password": "capital"}'):
         t.write("/data/.config/Ableton/Live %s/PushPreferences.json" % version, text)
         stats(t, "with Live " + version)
+
+
+@case("system", "stats: the numbers are right")
+def _(t):
+    """Memory and disk are checked in each answer (clean_stats). Here they are far from what a mistake would give."""
+    t.write(HACKS + "/busy/hack.json", '{"name": "Busy", "binary": "hack-busy"}')
+    t.write(HACKS + "/idle/hack.json", '{"name": "Idle", "binary": "hack-idle"}')
+    busy(HACKS + "/busy/hack-busy")
+    named(HACKS + "/idle/hack-idle", "hack-idle")
+    t.write(M + "/200 MB", bytes(200 << 20))
+    cache = "/box/cache"
+    try:
+        with open(cache, "wb") as f:  # memory that is used, but can be had
+            for _ in range(1200):
+                if meminfo("MemAvailable") - meminfo("MemFree") > 1000 << 20:
+                    break
+                f.write(bytes(1 << 20))
+            f.flush()
+            os.fsync(f.fileno())
+        t.expect(meminfo("MemAvailable") - meminfo("MemFree") > 800 << 20, "free and available memory are too much alike")
+        t.start()
+        stats(t, "first", status=200)
+        got = [json.loads(t.ask("/api/stats", raw=True)[2]) for _ in range(6)]
+    finally:
+        os.remove(cache)
+    cpu = {n: sorted(p["cpu"] for g in got for p in g["top_procs"] if p["name"] == n) for n in ("Busy", "Idle")}
+    whole = 100 / os.cpu_count()
+    t.must("a program that works has a number", cpu["Busy"][3] > whole / 4 and cpu["Busy"][-1] < whole * 2, str(cpu))
+    t.must("one that sleeps has none", cpu["Idle"][3] < whole / 10, str(cpu))
+    t.must("the processor is not idle", sorted(g["cpu_percent"] for g in got)[3] >= whole / 2, str([g["cpu_percent"] for g in got]))
 
 
 @case("system", "stats: the disk is the first root")
@@ -1330,6 +1737,8 @@ def _(t):
     """Limit of the plan: 30 s, then 500. Go waits for ever."""
     modprobe(t, "exec sleep 1000")
     t.post("input/usbhid", {"enabled": True}, limit=40)
+    left = [p for p in processes() if p[3] == "sleep 1000"]
+    t.must("the modprobe that hangs is gone", not left, str(left), part="input/usbhid")
     t.do("/api/roots", status=200)
 
 
@@ -1612,9 +2021,10 @@ def _(t):
     t.changed()
 
 
-def writer(name):
-    """The hook or Push Manager: a new flat picture every 2 ms, 8 times as fast as the screen.
-    A pause between two is needed: without one nobody could ever see a whole frame."""
+def writer(name, gaps=(0.002,)):
+    """The hook or Push Manager: a new flat picture after each gap, 8 times as fast as the screen.
+    A pause between two is needed: without one nobody could ever see a whole frame. Short ones: the
+    next frame begins while the last one is copied."""
     frames = [(flat(n), wire(flat(n))) for n in range(1, 60)]
     pid = os.fork()
     if not pid:
@@ -1633,7 +2043,10 @@ def writer(name):
                     m[16 + FRAME:16 + 2 * FRAME] = plain
                     m[12:16] = struct.pack("<I", n + 2)
                 n += 2
-                time.sleep(0.002)
+                end = time.perf_counter() + gaps[n // 2 % len(gaps)]
+                while time.perf_counter() < end:  # sleep() is too coarse
+                    if end - time.perf_counter() > 0.001:
+                        time.sleep(0.0005)
         finally:
             os._exit(1)
     return lambda: (os.kill(pid, signal.SIGKILL), os.waitpid(pid, 0))
@@ -1661,12 +2074,32 @@ for name, path in ("framebuf", "screenshot"), ("mirror", "mirror/frame"):
             stop()
         t.expect(good + torn > 20 and len(colours) > 3, "too few pictures: %d, %d colours" % (good + torn, len(colours)))
         # today's screenshot is safe only because reader and writer are one program
-        t.must("no torn picture", not torn, "%d of %d" % (torn, good + torn), part="picture" if name == "framebuf" else None)
+        t.must("no torn picture", not torn, "%d of %d" % (torn, good + torn), part="display/screenshot" if name == "framebuf" else None)
         t.must("200, or 503 when it is not lucky", statuses <= {200, 503}, str(statuses))
         t.steps.append({"step": "fast writer", "mode": open(SCREEN + "/framebuf", "rb").read(12)[8]})
         framebuf(flat(1))
         mirror(flat(1))
         t.changed()
+
+
+@case("picture", "a mirror writer that is nearly always in the middle of a frame")
+def _(t):
+    mirror(flat(1))
+    t.start()
+    stop, end = writer("mirror", (0.00005, 0.0001, 0.0002, 0.0003, 0.0005)), time.time() + 12
+    good = torn = 0
+    try:
+        while time.time() < end:
+            r = t.ask("/api/display/mirror/frame", raw=True)
+            if r[0] == 200:
+                rows = png(r[2])[2]
+                whole = len(set(rows)) == 1 and rows[0] == rows[0][:3] * (len(rows[0]) // 3)
+                good, torn = good + whole, torn + (not whole)
+    finally:
+        stop()
+    t.must("no torn picture", not torn, "%d of %d" % (torn, good + torn))
+    mirror(flat(1))
+    t.changed()
 
 
 @case("picture", "ten viewers at the same time")
@@ -1697,3 +2130,25 @@ def _(t):
     listed(t, M, status=200)
     upload(t, M, ("file", "b", "b"), status=200)
     stats(t, "quiet", status=200)
+
+
+@case("picture", "a quiet start ends when Push3 has the hook all the same")
+def _(t):
+    framebuf(pattern(1))
+    mirror(pattern(2))
+    t.write(SCREEN + "/guard/off", "update\n")
+    t.start()
+    shot(t, "quiet", status=503)
+    seen(t, "quiet", status=503)
+    code = "import ctypes, time; ctypes.CDLL(None).prctl(15, b'Push3'); print(1, flush=True); time.sleep(1000)"
+    subprocess.Popen(["/opt/push3/Push3", "-c", code], executable="/usr/bin/python3", env={"MADE_UP": "/x/push_hook.so"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True).stdout.readline()
+    until(lambda: '"quiet": false' in json.dumps(t.ask("/api/safestart")["body"]), 15, "for the end of the quiet start")
+    good = [False, False]
+    with contextlib.suppress(RuntimeError):
+        def both():
+            good[:] = [t.ask("/api/display/" + p, raw=True)[0] == 200 for p in ("screenshot", "mirror/frame")]
+            return all(good)
+        until(both, 8)
+    t.must("screenshot and mirror come back", all(good), str(good))
+    right(t, seen(t, "awake", status=200), rgb(pattern(2), 2), "awake")
+    shot(t, "awake", status=200)

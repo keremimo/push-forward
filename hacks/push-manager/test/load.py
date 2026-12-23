@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""What Live feels while Push Manager writes. Linux only, as root. Takes 15 minutes.
+"""What Live feels while Push Manager writes. Linux only, as root. Takes 15 minutes a program.
 
-  load.py PROGRAM[:go] [FOLDER]   as measure.py, with the same second Push Manager
+  load.py [OPTIONS] OLD[:go] [NEW[:go]]   as measure.py, with the same second Push Manager
+    --folder F        where the test files go, default /data
+    --nobody-plays    Live runs, and we cannot ask it: you say that no Set plays or records
+    --test-set-plays  a Set made for this test plays and records: look for dropouts. Never with a real Set
 
 A second writer stands for a recording Set: 6 MB/s in small pieces, fsync once a second. For each
 action of Push Manager: its longest write() and fsync(), and the most data that waited for the disk
 (`Dirty`). A long write() is where Live would drop out. Also counts new XRUN lines in Live's own logs,
-only by reading them: on a Push with a playing Set.
-SCALE=0.1: smaller files. ROUNDS=3: each action so often, the longest counts.
+only by reading them.
+ROUNDS (default 3): each action so often, in alternating order (old new, new old), each with a new
+start. Shown as in measure.py. SCALE=0.1: smaller files, only to try this script.
 """
 import glob
 import os
@@ -16,9 +20,8 @@ import threading
 import time
 
 sys.dont_write_bytecode = True
-from measure import MB, MUSIC, SCALE, Manager, Peak, count, show, size  # noqa: E402
+from measure import MB, MUSIC, ROUNDS, SCALE, Manager, Peak, count, nobody_plays, options, room, size, table  # noqa: E402
 
-ROUNDS = int(os.environ.get("ROUNDS", "3"))
 RATE = 6 * MB
 PIECE = 64 * 1024
 LIMIT = 256 * MB  # then from the start again: the disk must not fill
@@ -85,55 +88,56 @@ def xruns():
 
 
 def actions(m):
-    """(what, prepare, do, clean up). Preparing does not count."""
+    """(what, prepare, do). Preparing does not count."""
     nothing = lambda: None
     many, folders = count(2000), count(4000)
-    yield "nothing", nothing, lambda: time.sleep(max(3, 30 * SCALE)), nothing
-    yield "%d MB up" % (size(512) // MB), nothing, lambda: m.upload(MUSIC, "up", size(512) // MB), lambda: m.delete("up")
-    yield "%d MB down" % (size(512) // MB), lambda: m.file("down", size(512)), lambda: m.download("down"), lambda: m.delete("down")
-    yield "copy of %d MB" % (size(2048) // MB), lambda: [m.file("big/%d" % i, size(2048) // 4) for i in range(4)], lambda: m.json("copy", {"src": MUSIC + "/big", "dst": MUSIC + "/big2"}), lambda: (m.delete("big"), m.delete("big2"))
-    yield "ZIP of %d MB" % (size(500) // MB), lambda: [m.file("zip/%d" % i, size(500) // 10) for i in range(10)], lambda: m.download("zip"), lambda: m.delete("zip")
-    yield "%d small files up" % many, nothing, lambda: [m.upload(MUSIC + "/many", "%d" % i, b"x" * 20000) for i in range(many)], lambda: m.delete("many")
-    yield "delete of %d folders" % folders, lambda: [m.file("tree/%d/%d/f" % (i % 60, i), 100) for i in range(folders)], lambda: m.delete("tree"), nothing
+    yield "nothing", nothing, lambda: time.sleep(max(3, 30 * SCALE))
+    yield "%d MB up" % (size(512) // MB), nothing, lambda: m.upload(MUSIC, "up", size(512) // MB)
+    yield "%d MB down" % (size(512) // MB), lambda: m.file("down", size(512)), lambda: m.download("down")
+    yield "copy of %d MB" % (size(2048) // MB), lambda: [m.file("big/%d" % i, size(2048) // 4) for i in range(4)], lambda: m.json("copy", {"src": MUSIC + "/big", "dst": MUSIC + "/big2"})
+    yield "ZIP of %d MB" % (size(500) // MB), lambda: [m.file("zip/%d" % i, size(500) // 10) for i in range(10)], lambda: m.download("zip")
+    yield "%d small files up" % many, nothing, lambda: [m.upload(MUSIC + "/many", "%d" % i, b"x" * 20000) for i in range(many)]
+    yield "delete of %d folders" % folders, lambda: [m.file("tree/%d/%d/f" % (i % 60, i), 100) for i in range(folders)], lambda: m.delete("tree")
 
 
-def calm():
-    """What was prepared must be on the disk before the next action."""
-    os.sync()
-    time.sleep(1)
-
-
-def main(program, where="/data"):
+def one(program, where, number):
     before = xruns()
     with Manager(program, where) as m:
-        for what, prepare, do, clean in actions(m):
-            longest = sync = most = took = 0
-            for _ in range(ROUNDS):
-                prepare()
-                calm()
-                writer = Writer(m.folder + "/recording")
-                try:
-                    time.sleep(1)
-                    writer.reset()
-                    peak, begin = Peak(dirty, 0.05), time.monotonic()
-                    do()
-                    took = max(took, time.monotonic() - begin)
-                    time.sleep(2)  # the disk is still busy with it
-                    most = max(most, peak.stop())
-                finally:
-                    writer.stop()
-                if writer.error:
-                    sys.exit("the second writer: %s" % writer.error)
-                longest, sync = max(longest, writer.write), max(sync, writer.sync)
-                clean()
-            show(what, took * 1000, "ms")
-            show("   longest write() of the second writer", longest * 1000, "ms")
-            show("   longest fsync() of it", sync * 1000, "ms")
-            show("   most data that waited for the disk", most, "MB")
-    show("new XRUN lines in Live's logs", xruns() - before, "")
+        what, prepare, do = list(actions(m))[number]
+        prepare()  # large files are on the disk after it, small ones are nothing
+        writer = Writer(m.folder + "/recording")
+        try:
+            time.sleep(2)
+            writer.reset()
+            peak, begin = Peak(dirty, 0.05), time.monotonic()
+            do()
+            took = time.monotonic() - begin
+            time.sleep(2)  # the disk is still busy with it
+            most = peak.stop()
+        finally:
+            writer.stop()
+        if writer.error:
+            sys.exit("the second writer: %s" % writer.error)
+        return {what + ", ms": took * 1000, "   longest write() of the second writer, ms": writer.write * 1000, "   longest fsync() of it, ms": writer.sync * 1000,
+                "   most data that waited for the disk, MB": most, "   new XRUN lines in Live's logs": xruns() - before}
+
+
+def main():
+    o = options(__doc__, [("--test-set-plays", {"action": "store_true"})])
+    if len(o.programs) > 2:
+        sys.exit(__doc__)
+    room(o.folder, 1024 + 2 * size(2048) // MB + LIMIT // MB + 40)
+    print("%-52s %s" % ("%d rounds: middle (smallest to largest)" % ROUNDS, "".join("%-34s" % ("  " + x[-30:]) for x in o.programs)), flush=True)
+    for number in range(len(list(actions(None)))):
+        results = [{} for _ in o.programs]
+        for n in range(ROUNDS):
+            for i in range(len(o.programs))[::-1 if n % 2 else 1]:
+                if not o.test_set_plays:
+                    nobody_plays(o.nobody_plays)
+                for what, v in one(o.programs[i], o.folder, number).items():
+                    results[i].setdefault(what, []).append(v)
+        table(results)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3) or sys.argv[1].startswith("-"):
-        sys.exit(__doc__)
-    main(*sys.argv[1:])
+    main()

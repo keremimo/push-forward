@@ -1,6 +1,9 @@
 #!/bin/bash
-# Compare two builds of Push Manager. Run: run.sh [--only GROUP] OLD NEW [WANTED]
+# Compare two builds of Push Manager. Run: run.sh [--only GROUP] [--rust SLICES] OLD NEW [WANTED]
 # OLD, NEW: PROGRAM or PROGRAM:go (with a file go-parts that says "all": Go answers).
+# NEW without :go must be answered by Rust: SLICES says which slices are ready, default
+# files,picture. "-ROUTE" more (files,-roots): this route stays in Go. drive.py proves it with the
+# Rust part stopped, so a Go answer cannot pass for a Rust one.
 # Same cases for both, in containers, at most JOBS at the same time (default 4).
 # Exit 0: differences are exactly those in WANTED (default: none). 1: they are not.
 # 2: test could not run.
@@ -12,11 +15,16 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../../.." && pwd)
 
 GROUPS_ALL="web read write links full system picture"
-usage() { echo "Usage: run.sh [--only GROUP] OLD[:go] NEW[:go] [WANTED]   (groups: $GROUPS_ALL)"; exit 2; }
-ASKED=$GROUPS_ALL
-if [ "${1:-}" = --only ]; then
-    case "${2:-}" in web|read|write|links|full|system|picture) ASKED=$2; shift 2 ;; *) usage ;; esac
-fi
+usage() { echo "Usage: run.sh [--only GROUP] [--rust SLICES] OLD[:go] NEW[:go] [WANTED]   (groups: $GROUPS_ALL)"; exit 2; }
+ASKED=$GROUPS_ALL RUST=files,picture
+while :; do
+    case "${1:-} ${2:-}" in
+        "--only "web|"--only "read|"--only "write|"--only "links|"--only "full|"--only "system|"--only "picture) ASKED=$2; shift 2 ;;
+        "--rust files"|"--rust picture"|"--rust files,"*|"--rust picture,"*) RUST=$2; shift 2 ;;
+        --*) usage ;;
+        *) break ;;
+    esac
+done
 [ $# -eq 2 ] || [ $# -eq 3 ] || usage
 for f in "${1%:go}" "${2%:go}" ${3+"$3"}; do [ -f "$f" ] || { echo "no such file: $f"; exit 2; }; done
 go() { case $1 in *:go) echo go ;; *) echo no ;; esac; }
@@ -55,15 +63,15 @@ echo "NEW: $2  sha256 $(sum "$TMP/new/push-manager")"
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull -q --platform linux/amd64 "$IMAGE" >/dev/null || { echo "no image"; exit 2; }
 
 cat >"$TMP/one" <<'EOF'
-# one SIDE GO PART: all cases of a part, in a container that may mount
+# one SIDE GO RUST PART: all cases of a part, in a container that may mount
 [ ! -e "$TMP/stop" ] || exit 1
-BOX=$NAME-$1-$(echo "$3" | tr . -)
+BOX=$NAME-$1-$(echo "$4" | tr . -)
 BOX_USER=root sh "$TMP/box.sh" "$IMAGE" /box "$TMP" "test $1" \
-    "--name $NAME-$1-$3 --hostname $BOX -e MANAGER_COMPARE_BOX=$BOX --network none --platform linux/amd64 --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt apparmor=unconfined" \
-    timeout 900 python3 -B /box/test/drive.py run "$1" "$2" "$3" >"$TMP/out/$1-$3.json"
+    "--name $NAME-$1-$4 --hostname $BOX -e MANAGER_COMPARE_BOX=$BOX --network none --platform linux/amd64 --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt apparmor=unconfined" \
+    timeout 900 python3 -B /box/test/drive.py run "$1" "$2" "$3" "$4" >"$TMP/out/$1-$4.json"
 EOF
 export TMP NAME IMAGE
-for p in $PARTS; do echo "old $OLD_GO $p"; echo "new $NEW_GO $p"; done |
+for p in $PARTS; do echo "old $OLD_GO $RUST $p"; echo "new $NEW_GO $RUST $p"; done |
     xargs -P "${JOBS:-4}" -L 1 sh "$TMP/one" &
 WORK=$!
 BAD=0

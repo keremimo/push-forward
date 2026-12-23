@@ -11,3 +11,4 @@
 #   F11      times are compared as moments
 #   F12      both sides sort by bytes since bab2f97
 # A folder with another disk in it: both sides 409 since b6fc874.
+# A number that the plan does not have, or an unknown group, is an error (exit code 2).
