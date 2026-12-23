@@ -6,7 +6,7 @@ DOCKER      = docker run --rm --platform linux/amd64 \
                 -v "$(CURDIR)":/work -w /work \
                 gcc:12-bullseye
 
-.PHONY: all splash clean test test-guard
+.PHONY: all splash clean test test-guard test-compare
 
 all: $(HOOK_OUT)
 
@@ -41,6 +41,13 @@ test-guard:
 	$(GUARD_RUN) busybox:1.36 sh /work/test/service_test.sh
 	docker run --rm --init --user 65534 -v "$(CURDIR)/../..":/repo:ro debian:bookworm-slim \
 	  bash /repo/hacks/push-display/test/install_test.sh
+
+# Two builds of the hook, same input: every output must be the same (Docker, half a minute).
+# make test-compare HOOK_A=old.so HOOK_B=new.so. No rebuild here: compare files as they are.
+HOOK_A = $(HOOK_OUT)
+HOOK_B = $(HOOK_OUT)
+test-compare:
+	test/compare/run.sh $(HOOK_A) $(HOOK_B)
 
 clean:
 	rm -f $(HOOK_OUT) $(SPLASH_H) $(GEN_SPLASH)
