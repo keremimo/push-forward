@@ -45,7 +45,10 @@ done
 if [[ "${REMOVE}" == true ]]; then
     info "Removing push-display hook..."
     copy_service
-    push_exec_root "${SERVICE} stop && rm -f /etc/init.d/push3.push-hack-bak"
+    # Else the next boot adds the line again
+    remove_boot_links "$(service_name push-display)"
+    push_exec_root "${SERVICE} stop" || die "The hook could not be removed, or Push3 did not restart: see above. If Live does not run, turn your Push off and on with its power button."
+    push_exec_root "rm -f /etc/init.d/push3.push-hack-bak"
     success "Hook removed"
     exit 0
 fi

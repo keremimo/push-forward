@@ -1,87 +1,6 @@
 #!/bin/bash
 # Test install.sh, uninstall.sh and deploy.sh against a made-up Push. Run: make test-guard
-# ssh and scp are stubs: they work in a temp folder, never on a Push, never in /etc or /data.
-REPO=$(cd "$(dirname "$0")/../../.." && pwd)
-R=$(mktemp -d)
-export R LOG="$R/log" TERM=xterm HOME="$R/home" PUSH_HOST=stub.invalid
-unset PUSH_USER PUSH_SSH_KEY PUSH_HACK_REMOTE_DIR RUNLEVEL LD_PRELOAD
-D=$R/data/push-hack/hacks/push-display
-PUSH3=$R/etc/init.d/push3
-APPLY='root: /etc/init.d/push-hack-push-display apply'
-
-end_app() { [ -s "$R/var/lib/push3.pid" ] && kill -9 "$(cat "$R/var/lib/push3.pid")" 2>/dev/null; }
-fail() { echo "FAIL: $CASE: $*"; tail -n 40 "$R/out"; end_app; exit 1; }
-eq() { [ "$2" = "$3" ] || fail "$1: want '$3', got '$2'"; }
-has() { grep -qF -- "$1" "$R/out"; }
-# What happened to the Push app
-app() { grep -E '^(stop|start:)' "$LOG" | tr '\n' ' '; }
-run() { : >"$LOG"; bash "$REPO/$1" "${@:2}" >"$R/out" 2>&1; }
-
-# --- stubs ---
-
-mkdir -p "$R/bin" "$R/home"
-PATH=$R/bin:$PATH
-# Paths of the Push -> paths in our folder
-cat >"$R/bin/there" <<'END'
-#!/bin/sh
-exec sed -E "s#(^|[^A-Za-z0-9_/.])/(etc|data|var)/#\1$R/\2/#g; s#(^|[^A-Za-z0-9_/.])/data([^A-Za-z0-9_-]|\$)#\1$R/data\2#g"
-END
-cat >"$R/bin/ssh" <<'END'
-#!/bin/sh
-while :; do
-    case $1 in
-        -n) shift ;;
-        -o | -i) shift 2 ;;
-        *) break ;;
-    esac
-done
-WHO=${1%@*}; shift
-echo "$WHO: $(printf '%s' "$*" | tr '\n' ' ')" >>"$LOG"
-exec sh -c "$(printf '%s\n' "$*" | there)"
-END
-cat >"$R/bin/scp" <<'END'
-#!/bin/sh
-while :; do
-    case $1 in
-        -r) shift ;;
-        -o | -i) shift 2 ;;
-        *) break ;;
-    esac
-done
-TO=$R${2#*:}
-echo "scp ${2%@*}: $TO" >>"$LOG"
-case $TO in
-    */push-manager | */push-catalog) [ -d "$1" ] || { printf '#!/bin/sh\n' >"$TO"; exit; } ;;
-    */init.d/* | */start-guard* | */guard-watch*) there <"$1" >"$TO"; exit ;;
-esac
-exec cp -r "$1" "$TO"
-END
-cat >"$R/bin/start-stop-daemon" <<'END'
-#!/bin/sh
-echo "start:${LD_PRELOAD:-none}" >>"$LOG"
-unset LD_PRELOAD
-sh "$R/push3-launcher.py" </dev/null >/dev/null 2>&1 &
-echo $! >"$R/var/lib/push3.pid"
-END
-printf '#!/bin/sh\necho stop >>"$LOG"\n' >"$R/bin/ps" # push3 stop asks ps for children
-printf '#!/bin/sh\nexec /bin/sleep 0.1\n' >"$R/bin/sleep"
-for STUB in chown update-rc.d sync; do printf '#!/bin/sh\n' >"$R/bin/$STUB"; done
-echo 'while :; do /bin/sleep 1; done' >"$R/push3-launcher.py"
-chmod +x "$R/bin/"*
-there <"$REPO/hacks/push-display/test/push3.initd" >"$R/orig"
-
-# $1 = AbletonOS version
-push() {
-    end_app
-    rm -rf "$R/etc" "$R/data" "$R/var"
-    mkdir -p "$R/etc/init.d" "$R/data" "$R/var/lib" "$R/var/run"
-    echo "VERSION_ID=\"push-v$1\"" >"$R/etc/os-release"
-    cp "$R/orig" "$PUSH3"
-    chmod 755 "$PUSH3"
-    "$PUSH3" start >/dev/null 2>&1
-}
-
-# --- cases ---
+. "$(dirname "$0")/../../../scripts/test/push_stub.sh"
 
 CASE="install over the old fixed line: one restart"
 push 3.23
@@ -91,7 +10,8 @@ eq app "$(app)" "stop start:$D/push_hook.so "
 eq lines "$(grep -c push_hook "$PUSH3")" 1
 grep -q 'start-guard 2>/dev/null' "$PUSH3" || fail "no guard line"
 eq "apply is the last thing done" "$(grep -E '^(root|ableton|scp)' "$LOG" | grep -v 'grep -qi' | tail -n 1)" "$APPLY"
-has "active ✓" || fail "status not checked"
+has "push-hack-push-display: active ✓" || fail "status not checked"
+has "push-hack-push-manager: inactive" || fail "stub that ended is called active"
 has "is new to Push Hack" && fail "known version called new"
 cmp "$REPO/hacks/push-display/push_hook.so" "$D/push_hook.so" || fail "hook"
 cmp "$REPO/hacks/push-display/known-os" "$D/known-os" || fail "known-os"
@@ -152,14 +72,49 @@ eq app "$(app)" ""
 eq push3 "$(cat "$PUSH3")" "echo other"
 has "could not be set up" || fail "text"
 
+CASE="Push app does not start: no success"
+push 3.23
+touch "$LOG.nostart"
+run scripts/install.sh --yes && fail "exit 0"
+eq starts "$(app)" "stop start:$D/push_hook.so start:$D/push_hook.so start:$D/push_hook.so "
+has "The Push app does not run. Turn your Push off and on with its power button." || fail "text"
+has "Installation complete" && fail "says complete"
+rm "$LOG.nostart"
+"$PUSH3" start >/dev/null 2>&1
+touch "$LOG.nostart"
+run scripts/uninstall.sh --yes && fail "uninstall: exit 0"
+has "Turn your Push off and on with its power button." || fail "uninstall: text"
+has "Uninstall complete" && fail "uninstall: says complete"
+cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
+rm "$LOG.nostart"
+
+CASE="uninstall: lines stay in push3"
+push 3.23
+run scripts/install.sh --yes || fail "exit $?"
+cp "$PUSH3" "$R/good"
+echo 'if then' >>"$PUSH3"
+run scripts/uninstall.sh --yes --purge && fail "exit 0"
+has "Push is clean" && fail "says clean"
+has "ERROR: new" || fail "error of stop hidden"
+has "deploy.sh --remove" || fail "does not say what to do"
+[ -d "$R/data/push-hack" ] || fail "purged: second run would find nothing"
+cp "$R/good" "$PUSH3"
+run hacks/push-display/deploy.sh --remove || fail "remove: exit $?"
+run scripts/uninstall.sh --yes --purge || fail "second: exit $?"
+has "Push is clean" || fail "second: text"
+cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
+
 CASE="deploy.sh"
 push 3.23
+mkdir -p "$R/etc/rc5.d"
+ln -s ../init.d/push-hack-push-display "$R/etc/rc5.d/S20push-hack-push-display"
 echo n | run hacks/push-display/deploy.sh --no-build || fail "no: exit $?"
 eq "no: app" "$(app)" ""
 eq "no: line" "$(grep -c push_hook "$PUSH3")" 1
 echo y | run hacks/push-display/deploy.sh --no-build || fail "yes: exit $?"
 eq "yes: app" "$(app)" "stop start:$D/push_hook.so "
 run hacks/push-display/deploy.sh --remove || fail "remove: exit $?"
+ls "$R/etc/rc5.d/"*push-display 2>/dev/null && fail "boot link stays"
 eq "remove: app" "$(app)" "stop start:none "
 cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
 

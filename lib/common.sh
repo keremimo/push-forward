@@ -266,6 +266,17 @@ _install_service_initd() {
     success "Service ${svc_name} started"
 }
 
+remove_boot_links() {
+    local svc_name="$1"
+    push_exec_root "
+        if command -v update-rc.d >/dev/null 2>&1; then
+            update-rc.d -f ${svc_name} remove 2>/dev/null || true
+        else
+            rm -f /etc/rc*.d/*${svc_name} 2>/dev/null || true
+        fi
+    "
+}
+
 # Remove service — dispatches to systemd or sysvinit
 remove_service() {
     local hack_id="$1"
@@ -290,20 +301,17 @@ _remove_service_systemd() {
     success "Service ${svc_name} removed"
 }
 
+# Sets SERVICE_STOP_RC: exit code of the service's stop
 _remove_service_initd() {
     local hack_id="$1"
     local svc_name
     svc_name=$(service_name "${hack_id}")
 
     info "Removing init.d service ${svc_name}..."
-    push_exec_root "/etc/init.d/${svc_name} stop 2>/dev/null || true"
-    push_exec_root "
-        if command -v update-rc.d >/dev/null 2>&1; then
-            update-rc.d -f ${svc_name} remove 2>/dev/null || true
-        else
-            rm -f /etc/rc*.d/*${svc_name} 2>/dev/null || true
-        fi
-    "
+    SERVICE_STOP_RC=0
+    push_exec_root "[ ! -x /etc/init.d/${svc_name} ] || /etc/init.d/${svc_name} stop" || SERVICE_STOP_RC=$?
+    [[ "${SERVICE_STOP_RC}" -eq 0 ]] || warn "${svc_name}: stop failed (exit ${SERVICE_STOP_RC})"
+    remove_boot_links "${svc_name}"
     push_exec_root "rm -f /etc/init.d/${svc_name}"
     success "Service ${svc_name} removed"
 }
@@ -320,7 +328,7 @@ service_status() {
     else
         push_exec_root "
             if [ -f /etc/init.d/${svc_name} ]; then
-                /etc/init.d/${svc_name} status 2>/dev/null | grep -qi 'running' && echo active || echo inactive
+                /etc/init.d/${svc_name} status 2>/dev/null | grep -v 'not running' | grep -qi 'running' && echo active || echo inactive
             else
                 echo inactive
             fi

@@ -21,9 +21,11 @@ PUSH3_PIDFILE="${PUSH3_PIDFILE:-/var/lib/push3.pid}"
 LOGFILE="$LOG_DIR/push-display.log"
 MARKER="# push-hack: push-display"
 
+# Log can fail (disk full, folder gone). Must not stop our work.
 log() {
     echo "$*"
     echo "$(date '+%Y-%m-%dT%H:%M:%S'): $*" 2>/dev/null >>"$LOGFILE"
+    return 0
 }
 
 # Push3 run as 'ableton'. Root make log file first: Push3 can not write, log go to syslog.
@@ -41,10 +43,11 @@ clean() {
 
 # One line, end with "push_hook": old uninstallers find it so.
 # Only the exact path count. Guard missing, broken, slow: no hook, Push start.
+# "|| H=": push3 with "set -e" must not end here.
 guard_line() {
     T=
     timeout 3 true 2>/dev/null && T='timeout 3 '
-    echo "H=\$(${T}sh $HACK_DIR/start-guard 2>/dev/null); [ \"\$H\" = $HOOK_SO ] && [ -r \"\$H\" ] && export LD_PRELOAD=\"\$H\" # push_hook"
+    echo "H=\$(${T}sh $HACK_DIR/start-guard 2>/dev/null) || H=; [ \"\$H\" = $HOOK_SO ] && [ -r \"\$H\" ] && export LD_PRELOAD=\"\$H\" # push_hook"
 }
 
 # Print push3 with our lines before the launcher start
@@ -65,17 +68,24 @@ rewrite() {
         log "ERROR: $PUSH3_INITD not understood, nothing changed"
         return 1
     }
-    [ "$(cat "$PUSH3_INITD")" = "$WANT" ] && return
-    NEW=$PUSH3_INITD.push-hack
-    # cp -p: owner and mode. Compare: disk full. sync: power cut.
+    [ "$(cat "$PUSH3_INITD")" = "$WANT" ] && return 0
+    NEW=$PUSH3_INITD.push-hack.$$ # two of us at once
+    # cp -p: owner and mode. Compare: disk full. -x: boot can run it. sync: power cut.
     if cp -p "$PUSH3_INITD" "$NEW" && "$1" >"$NEW" && [ "$(cat "$NEW")" = "$WANT" ] &&
-        sh -n "$NEW" && sync && mv -f "$NEW" "$PUSH3_INITD"; then
+        sh -n "$NEW" && [ -x "$NEW" ] && sync && mv -f "$NEW" "$PUSH3_INITD"; then
         CHANGED=1
         log "Changed $PUSH3_INITD ($1)"
-        return
+        return 0
     fi
     rm -f "$NEW"
     log "ERROR: new $PUSH3_INITD is not good, nothing changed"
+    return 1
+}
+
+is_launcher() {
+    case $(tr '\0' ' ' 2>/dev/null <"/proc/$1/cmdline") in
+        *push3-launcher*) return 0 ;;
+    esac
     return 1
 }
 
@@ -85,12 +95,18 @@ running() {
     case $P in
         '' | *[!0-9]*) return 1 ;;
     esac
-    case $(tr '\0' ' ' 2>/dev/null <"/proc/$P/cmdline") in
-        *push3-launcher*) ;;
-        *) return 1 ;;
-    esac
+    is_launcher "$P"
 }
 
+# Pid file can be missing (disk full) while the launcher live
+launcher_lives() {
+    for D in /proc/[0-9]*; do
+        is_launcher "${D#/proc/}" && return 0
+    done
+    return 1
+}
+
+# Return 3: Push3 does not run
 restart_push3() {
     log "Restarting Push3..."
     # Connection lost now: go on, else no Live. ":" and not '': Push3 must not inherit it.
@@ -102,12 +118,14 @@ restart_push3() {
         "$PUSH3_INITD" start </dev/null >/dev/null 2>&1
         # Pid file can come a moment later
         for WAIT in 1 2 3; do
-            running && { log "Push3 restarted"; return; }
+            running && { log "Push3 restarted"; return 0; }
             sleep 1
         done
+        # Never a second Live
+        launcher_lives && { log "Push3 restarted, but no $PUSH3_PIDFILE"; return 0; }
     done
     log "ERROR: Push3 does not start"
-    return 1
+    return 3
 }
 
 start() {
@@ -120,7 +138,7 @@ start() {
 stop() {
     # Shutdown call us too: no kill and new start of Live then, lines stay
     case $RUNLEVEL in
-        0 | 6) return ;;
+        0 | 6) return 0 ;;
     esac
     rewrite clean || return
     if [ -n "$CHANGED" ] && running; then restart_push3; fi

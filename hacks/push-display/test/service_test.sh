@@ -21,7 +21,8 @@ running() {
     [ -s "$PUSH3_PIDFILE" ] && [ -n "$(tr '\0' ' ' 2>/dev/null <"/proc/$(cat "$PUSH3_PIDFILE")/cmdline")" ]
 }
 
-end_app() { running && kill -9 "$(cat "$PUSH3_PIDFILE")" 2>/dev/null; rm -f "$PUSH3_PIDFILE"; }
+# All launchers we ever started, pid file or not
+end_app() { [ -e "$LOG.pids" ] && kill -9 $(cat "$LOG.pids") 2>/dev/null; rm -f "$PUSH3_PIDFILE" "$LOG.pids"; }
 
 start_app() { "$PUSH3_INITD" start >/dev/null 2>&1; running || fail "stub app does not run"; : >"$LOG"; }
 
@@ -66,8 +67,10 @@ cat >"$TMP/bin/start-stop-daemon" <<'END'
 echo "start:${LD_PRELOAD:-none}" >>"$LOG"
 unset LD_PRELOAD
 [ -e "$LOG.nostart" ] && { rm "$LOG.nostart"; exit 1; }
+[ -e "$LOG.neverstart" ] && exit 1
 sh "$LAUNCHER" </dev/null >/dev/null 2>&1 &
-echo $! >"$PUSH3_PIDFILE"
+echo $! >>"$LOG.pids"
+[ -e "$LOG.nopid" ] || echo $! >"$PUSH3_PIDFILE"
 END
 # push3 stop asks ps for children
 printf '#!/bin/sh\necho stop >>"$LOG"\n' >"$TMP/bin/ps"
@@ -76,7 +79,7 @@ sed "s|^PIDFILE=.*|PIDFILE=$PUSH3_PIDFILE|" "$SRC/test/push3.initd" >"$TMP/orig"
 render() {
     sed -e "s|{{HACK_ID}}|push-display|g" -e "s|{{SVC_NAME}}|push-hack-push-display|g" \
         -e "s|{{HACK_DIR}}|$1|g" -e "s|{{LOG_DIR}}|$TMP/logs|g" \
-        -e 's/sleep 2$/sleep 0.5/' "$SRC/service.initd"
+        -e 's/sleep 2$/sleep 0.5/; s/sleep 1$/sleep 0.2/' "$SRC/service.initd"
 }
 render "$TMP/hack" >"$TMP/service"
 ONCE="planned stop start:$HOOK "
@@ -88,7 +91,7 @@ render /data/push-hack/hacks/push-display >"$TMP/real"
 sh "$TMP/real" patch >"$TMP/out" 2>&1 || fail "patch: $(cat "$TMP/out")"
 cat >"$TMP/want" <<'END'
 # push-hack: push-display
-H=$(timeout 3 sh /data/push-hack/hacks/push-display/start-guard 2>/dev/null); [ "$H" = /data/push-hack/hacks/push-display/push_hook.so ] && [ -r "$H" ] && export LD_PRELOAD="$H" # push_hook
+H=$(timeout 3 sh /data/push-hack/hacks/push-display/start-guard 2>/dev/null) || H=; [ "$H" = /data/push-hack/hacks/push-display/push_hook.so ] && [ -r "$H" ] && export LD_PRELOAD="$H" # push_hook
     start-stop-daemon -b --pidfile $PIDFILE -c ableton -m -S -- $PYTHON /opt/push3/push3-launcher.py*
 END
 grep -A2 -F "$MARKER" "$PUSH3_INITD" >"$TMP/got"
@@ -121,7 +124,7 @@ mkdir "$TMP/notimeout"
 printf '#!/bin/sh\nexit 127\n' >"$TMP/notimeout/timeout"
 chmod +x "$TMP/notimeout/timeout"
 PATH=$TMP/notimeout:$PATH svc patch
-grep -qF "H=\$(sh $TMP/hack/start-guard 2>/dev/null); [" "$PUSH3_INITD" || fail "$(grep push_hook "$PUSH3_INITD")"
+grep -qF "H=\$(sh $TMP/hack/start-guard 2>/dev/null) || H=; [" "$PUSH3_INITD" || fail "$(grep push_hook "$PUSH3_INITD")"
 start_app
 
 # --- what the launcher gets ---
@@ -173,7 +176,49 @@ T1=$(cut -d. -f1 /proc/uptime)
 eq start "$(log)" "start:none "
 [ $((T1 - T0)) -le 6 ] || fail "start took $((T1 - T0)) s"
 
+# A later push3 may be strict
+strict() { sed '1a\
+set -eu' "$TMP/orig" >"$PUSH3_INITD"; svc patch || fail "patch: exit $?"; }
+
+new "set -eu in push3: guard says yes"
+strict
+boot
+eq start "$(log)" "start:$HOOK "
+
+new "set -eu in push3: guard missing"
+strict
+rm "$TMP/hack/start-guard"
+boot
+eq start "$(log)" "start:none "
+
+new "set -eu in push3: guard fails"
+strict
+printf 'echo %s\nexit 1\n' "$HOOK" | guard
+boot
+eq start "$(log)" "start:none "
+
+new "set -eu in push3: guard timed out"
+strict
+echo 'exec sleep 10' | guard
+boot
+eq start "$(log)" "start:none "
+
 # --- trouble with push3 ---
+
+new "push3 that nobody can run stays as it is"
+chmod 644 "$PUSH3_INITD"
+svc patch && fail "exit 0"
+same
+
+new "many at once"
+for I in 1 2 3 4 5 6; do
+    sh "$TMP/service" patch >/dev/null 2>&1 &
+    sh "$TMP/service" stop >/dev/null 2>&1 &
+done
+wait
+[ -x "$PUSH3_INITD" ] || fail "cannot be run"
+cmp -s "$TMP/orig" "$PUSH3_INITD" || cmp -s "$TMP/once" "$PUSH3_INITD" || fail "mixed file"
+eq "no leftovers" "$(ls "$TMP" | grep 'push3\.push' | tr '\n' ' ')" ""
 
 new "push3 without the start line stays as it is"
 echo 'echo other' >"$PUSH3_INITD"
@@ -242,6 +287,41 @@ svc apply || fail "exit $?"
 eq log "$(log)" "${ONCE}planned start:$HOOK "
 running || fail "app does not run"
 
+new "logs folder missing"
+svc patch
+start_app
+rm -rf "$TMP/logs"
+svc stop || fail "stop: exit $?"
+eq stop "$(log)" "planned stop start:none "
+echo file >"$TMP/logs" # cannot be made
+: >"$LOG"
+svc apply || fail "apply: exit $?"
+eq apply "$(log)" "$ONCE"
+
+new "log not writable"
+mkdir -p "$TMP/logs/push-display.log" # a folder: root cannot write it either
+start_app
+svc apply || fail "apply: exit $?"
+eq apply "$(log)" "$ONCE"
+: >"$LOG"
+svc stop || fail "stop: exit $?"
+eq stop "$(log)" "planned stop start:none "
+
+new "Push3 runs but pid file cannot be written: started once"
+start_app
+: >"$LOG.nopid"
+svc apply || fail "exit $?"
+rm "$LOG.nopid"
+eq log "$(log)" "$ONCE"
+
+new "Push3 does not start: three tries, exit 3"
+start_app
+: >"$LOG.neverstart"
+svc apply
+eq exit $? 3
+rm "$LOG.neverstart"
+eq starts "$(grep -c start: "$LOG")" 3
+
 new "connection lost between stop and start"
 start_app
 svc apply &
@@ -292,6 +372,12 @@ old_patch
 svc stop || fail "old line: exit $?"
 same
 svc status && fail "status says running"
+sed "s|^    start-stop-daemon|$MARKER\\
+H=\$(sh $TMP/hack/start-guard 2>/dev/null); [ \"\$H\" = $HOOK ] \\&\\& export LD_PRELOAD=\"\$H\" # push_hook\\
+&|" "$TMP/orig" >"$PUSH3_INITD"
+eq "line of the first version" "$(lines '); \[.*export LD_PRELOAD')" 1
+svc stop || fail "first version: exit $?"
+same
 
 end_app
 rm -rf "$TMP"

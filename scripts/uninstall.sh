@@ -18,6 +18,7 @@ source "${SCRIPT_DIR}/../lib/common.sh"
 SPECIFIC_HACK=""
 PURGE=false
 YES=false
+DISPLAY_STOP_RC=0       # exit code of push-display's stop
 
 # ── Arg parsing ───────────────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
@@ -73,12 +74,24 @@ remove_hack() {
 
     # Guard's folder is root's, ableton can not delete it
     if [[ "${hack_id}" == "push-display" ]]; then
+        DISPLAY_STOP_RC="${SERVICE_STOP_RC:-0}"
         push_exec_root "rm -rf '${remote_hack_dir}'" 2>/dev/null || true
     fi
 
     # Remove hack directory from Push
     push_exec "rm -rf '${remote_hack_dir}'" 2>/dev/null || true
     success "Removed: ${hack_id}"
+}
+
+# ── Our lines in push3 ────────────────────────────────────────────────────────
+# Before a purge: a second run needs the folder. Lines left are safe: no guard,
+# so Push starts without the hook.
+check_push3() {
+    local state
+    state=$(push_exec_root "
+        [ -e /etc/init.d/push3 ] && grep -qE '# push-hack: push-display|export LD_PRELOAD.*push_hook' /etc/init.d/push3 || echo clean
+    ") || true
+    [[ "${state}" == "clean" ]] || die "Push Hack's lines are still in /etc/init.d/push3. Your Push starts without Push Hack's screen. Run PUSH_HOST=${PUSH_HOST} hacks/push-display/deploy.sh --remove, then this script again."
 }
 
 # ── PushHack Remote Script ────────────────────────────────────────────────────
@@ -153,7 +166,8 @@ main() {
     if [[ -n "${SPECIFIC_HACK}" ]]; then
         # Remove specific hack
         remove_hack "${SPECIFIC_HACK}"
-        [[ "${SPECIFIC_HACK}" == "push-manager" ]] && remove_remote_script
+        [[ "${SPECIFIC_HACK}" != "push-manager" ]] || remove_remote_script
+        [[ "${SPECIFIC_HACK}" != "push-display" ]] || check_push3
     else
         [[ "${PURGE}" == true ]] && save_replaced_plugins
 
@@ -176,10 +190,11 @@ main() {
             warn "No push-hack services found on Push"
         fi
 
+        check_push3
         remove_remote_script
 
-        # Clean up deploy.sh legacy backup (not a service, just a file)
-        push_exec_root "rm -f /etc/init.d/push3.push-hack-bak" 2>/dev/null || true
+        # Clean up deploy.sh legacy backup, and copies of a killed service run
+        push_exec_root "rm -f /etc/init.d/push3.push-hack-bak /etc/init.d/push3.push-hack.*" 2>/dev/null || true
 
         # Remove top-level dirs (but not UserData content)
         if [[ "${PURGE}" == true ]]; then
@@ -196,6 +211,7 @@ main() {
     fi
 
     echo ""
+    [[ "${DISPLAY_STOP_RC}" -eq 0 ]] || die "Push Hack is removed, but the Push app did not restart. Turn your Push off and on with its power button."
     success "Uninstall complete. Push is clean."
     echo ""
     info "Verify: SSH into Push and run: ls /etc/init.d/ | grep '^push-hack-'"

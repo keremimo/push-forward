@@ -389,9 +389,14 @@ check_service() {
 # ── Push's screen: the line in push3, and the one restart ─────────────────────
 apply_display() {
     echo ""
-    info "Turning on Push Hack's screen. Live and the Push app restart now, once."
-    maybe push_exec_root "/etc/init.d/$(service_name push-display) apply" \
-        || die "Push Hack's screen could not be set up. If Live does not run, turn your Push off and on with its power button."
+    info "Adding Push Hack's screen. Live and the Push app restart now, once."
+    local rc=0
+    maybe push_exec_root "/etc/init.d/$(service_name push-display) apply" || rc=$?
+    case "${rc}" in
+        0) ;;
+        3) die "The Push app does not run. Turn your Push off and on with its power button." ;;
+        *) die "Push Hack's screen could not be set up. If Live does not run, turn your Push off and on with its power button." ;;
+    esac
     check_service push-display
 }
 
