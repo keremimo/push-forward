@@ -1,0 +1,50 @@
+# What the cases do not reach: path | function, * = all | text of the line, * = all | why.
+# record.sh stops at a line that is not here, and at a line here that is reached.
+core/alsaseq/client.go | Client.Unsubscribe | * | not moved, only hacks use it
+core/alsaseq/midi.go | * | * | not moved, only hacks use it
+core/display/mirror.go | Mirror.path | return MirrorFile | the real file on the Push
+core/display/mirror.go | Mirror.Read | panic( | a mistake in the program, not a state
+core/display/shm.go | Shm.path | return File | the real file on the Push
+core/display/usb.go | * | * | needs the screen on USB. ToWire, the bytes it sends, is in draw.txt
+core/gfx/text/face.go | * | * | not moved: fonts for hacks
+core/gfx/text/text.go | DrawWith | * | not moved: fonts for hacks
+core/gfx/text/text.go | WidthWith | * | not moved: fonts for hacks
+core/gfx/text/text.go | face7x13 | panic(err) | the font is in the program
+core/gfx/text/text.go | goDrawScaled | return | a font without height: there is none
+core/gfx/widgets/primitives.go | drawArcSpanWidth | sweepAngle = 2 | callers keep it at one turn or less
+core/gfx/widgets/softbutton.go | groupColors | panic( | a name that is not in the palette: seen at start
+core/gfx/widgets/theme.go | paletteColor | panic( | a name that is not in the palette: seen at start
+hacks/push-manager/src/catalog_panel.go | CatalogPanel.Render | p.lastRefresh | asks another program, draws nothing
+hacks/push-manager/src/catalog_panel.go | CatalogPanel.Render | p.lastProg | asks another program, draws nothing
+hacks/push-manager/src/plugins_panel.go | PluginsPanel.Render | p.lastRefresh | asks Live, draws nothing
+hacks/push-manager/src/remote_panel.go | RemotePanel.Render | p.last | asks the hack, draws nothing
+hacks/push-manager/src/ui_shadow.go | ShadowUI.renderFrame | s.mu.Unlock() | not active, or no tabs: draws nothing
+hacks/push-manager/src/ui_shadow.go | drawIcon | * | nobody calls it
+hacks/push-manager/src/display.go | renderOSDFrame | continue | the small picture has no see-through pixels
+hacks/push-manager/src/display.go | renderOSDFrameLines | continue | no text without width, no see-through pixels
+hacks/push-manager/src/display.go | shmWritePixels | usbDisp | needs the screen on USB
+hacks/push-manager/src/display.go | shmWriteFrame | both := | needs the screen on USB
+hacks/push-manager/src/display.go | watchShm | * | starts the splash: connected is in files.txt, the splash in screens.txt
+hacks/push-manager/src/display.go | scheduleStartupSplash | * | when the splash starts, from the age of the Push app in /proc. What it draws is in screens.txt
+hacks/push-manager/src/display.go | shmReadFrame | * | one call of ReadFrame, which is in files.txt
+hacks/push-manager/src/display.go | bgr565ToImage | * | one call of FromBGR565, which is in draw.txt
+hacks/push-manager/src/midi.go | handleMidiLed | http.Error | answer of the page, sends nothing
+hacks/push-manager/src/midi.go | handleMidiLedStates | ledToggleMu | answer of the page, sends nothing
+hacks/push-manager/src/midi.go | handleMidiLedStates | snapshot | answer of the page, sends nothing
+hacks/push-manager/src/midi.go | handleMidiLedStates | http.Error | answer of the page, sends nothing
+hacks/push-manager/src/midi.go | handleMidiFilter | http.Error | answer of the page, stores nothing
+hacks/push-manager/src/midi.go | midiSeqHandler.VarLen | PowerPress | who has the surface: surface.go, not moved here
+hacks/push-manager/src/midi.go | midiSeqHandler.VarLen | default: | nobody reads the answers: they are dropped
+hacks/push-manager/src/midi.go | processFixedEvent | shadowUIHandleCC | what a press does in the tabs, draws nothing
+hacks/push-manager/src/midi.go | enumMidiPorts | return nil | no list of ports: in ports.txt
+hacks/push-manager/src/midi.go | openMidiFilt | log.Printf | a file that belongs to another user: the cases run as root, as Push Manager does
+hacks/push-manager/src/midi.go | openMidiFilt | return nil | fstat of an open file fails: cannot be made
+hacks/push-manager/src/midipass.go | openMidiPass | return nil | fstat of an open file fails: cannot be made
+hacks/push-manager/src/reserve.go | reserve | return err | fstat of an open file fails: cannot be made
+hacks/push-manager/src/remap.go | sendSeqCCTo | return fmt | no output: the same as sendSeqCC
+hacks/push-manager/src/remap.go | sendSeqNoteTo | return fmt | no output: the same as sendSeqNote
+hacks/push-manager/src/safestart_http.go | clearStaleFiles | * | two calls of clearStale, which is in manager_files.txt
+hacks/push-manager/src/safestart_http.go | startScreen | * | order of the start, draws nothing
+hacks/push-manager/src/safestart_http.go | startDevices | * | order of the start, draws nothing
+hacks/push-manager/src/ui_shadow.go | BrowserPanel.HandleCC | bp. | what a press does in the tab, draws nothing
+hacks/push-manager/src/ui_shadow.go | BrowserPanel.HandleCC | RefreshPresets | what a press does in the tab, draws nothing

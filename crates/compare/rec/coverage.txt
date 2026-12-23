@@ -1,0 +1,222 @@
+Made by record.sh: which case covers what
+
+Functions of core/gfx and core/push3 (cases of their own; screens that call them)
+  gfx.DrawIcon: 211; no screen
+  gfx.FillRect: 219; Browser 18, Catalog 11, Files 9, Home 23, Midi 14, Plugins 15, Remote 7, System 19, Tabs 9, Update 9
+  text.Draw: 311; Browser 18, Catalog 11, Files 9, Home 23, Midi 14, Plugins 15, Remote 7, System 19, Tabs 9, Update 9
+  text.DrawScaled: 217; Home 22
+  text.Truncate: 1; no screen
+  text.Width: 1; no screen
+  text.WidthScaled: 1; no screen
+  text.DrawWith: stays in Go, no case
+  text.NewFace: stays in Go, no case
+  text.WidthWith: stays in Go, no case
+  widgets.DimImage: 208; no screen
+  widgets.DrawArc: 218; no screen
+  widgets.DrawBorder: 215; no screen
+  widgets.DrawBotStrip: 208; Browser 18, Catalog 11, Files 9, Midi 14, Plugins 15, Remote 7, System 19, Tabs 9, Update 9
+  widgets.DrawBreadcrumbBar: 213; no screen
+  widgets.DrawEnvelope: 208; no screen
+  widgets.DrawFader: 216; no screen
+  widgets.DrawHLine: 215; no screen
+  widgets.DrawHeader: 207; no screen
+  widgets.DrawKVRows: 205; Midi 4
+  widgets.DrawKnob: 218; no screen
+  widgets.DrawKnobArc: 218; no screen
+  widgets.DrawKnobFull: 218; no screen
+  widgets.DrawListCols: 206; no screen
+  widgets.DrawListRows: 208; no screen
+  widgets.DrawMeter: 225; Catalog 1
+  widgets.DrawMeterV: 225; no screen
+  widgets.DrawOnOffBox: 213; no screen
+  widgets.DrawPadGrid: 205; no screen
+  widgets.DrawScrollbar: 206; no screen
+  widgets.DrawScrollbarH: 206; no screen
+  widgets.DrawStatusBar: 213; no screen
+  widgets.DrawTouchHeader: 207; no screen
+  widgets.DrawVLine: 215; no screen
+  widgets.RenderList: 205; Browser 15, Catalog 11, Files 9, Plugins 15, Remote 7, Tabs 9, Update 9
+  widgets.RenderListH: 205; no screen
+  layout.ColSpan: 1; no screen
+  layout.ColWidth: 1; no screen
+  layout.Content: 1; no screen
+  push3.CCEncoderN: 1; no screen
+  push3.CCScreenBotN: 1; no screen
+  push3.CCScreenTopN: 1; no screen
+  push3.ClampInt: 1; no screen
+  push3.ColorByName: 1; no screen
+  push3.ColorForIndex: 1; no screen
+  push3.DecodeRel: 1; no screen
+  push3.IsEncoderCC: 1; no screen
+  push3.IsPadNote: 1; no screen
+  push3.IsRGBButton: 1; no screen
+  push3.NoteEncoderTouchN: 1; no screen
+  push3.PadCoord: 1; no screen
+  push3.PadNote: 1; no screen
+  push3.ScaleVal: 1; no screen
+
+files.txt: 24 cases
+  framebuf: 13
+  mirror: 11
+
+manager_files.txt: 21 cases
+  make: 1
+  midiflt is there, short: 1
+  midipass is there, short: 1
+  midiflt is there, empty: 1
+  midipass is there, empty: 1
+  midiflt is there, half: 1
+  midipass is there, half: 1
+  midiflt is there, wrong magic: 1
+  midipass is there, wrong magic: 1
+  midiflt is there, in use: 1
+  midipass is there, in use: 1
+  midiflt is there, longer: 1
+  midipass is there, longer: 1
+  no folder: 1
+  quiet start, bytes in files that are there: 1
+  quiet start: 1
+  full disk: 1
+  fallocate is interrupted, then not supported: 1
+  mapping refused: 1
+  new files: 1
+  messages and modes: 1
+
+manager_out.txt: 56 cases
+  start: 3
+  reader: 9
+  boot: 5
+  send: 2
+  palette: 4
+  lights: 12
+  taps: 4
+  remap: 1
+  requests: 2
+  surface: 6
+  Device View: 8
+
+midi_in.txt: 566 cases
+  empty: 1
+  every type: 1
+  notes: 3
+  values: 14
+  flags: 8
+  SysEx: 19
+  cut: 112
+  random events: 200
+  random bytes: 200
+  loop: 8
+
+midi_out.txt: 40 cases
+  open: 10
+  port: 12
+  client name: 9
+  subscribe: 4
+  send: 5
+
+monitor.txt: 558 cases
+  empty: 1
+  every type: 1
+  notes: 3
+  values: 14
+  flags: 8
+  SysEx: 19
+  cut: 112
+  random events: 200
+  random bytes: 200
+
+ports.txt: 96 cases
+  empty: 1
+  no file: 1
+  real: 3
+  Push 3 moves, then is gone: 1
+  cut: 40
+  changed: 40
+  odd: 10
+
+screens.txt: 328 cases
+  icon: 16
+  Home: 23
+  stars: 1
+  splash: 8
+  message: 14
+  test picture: 1
+  drawStar: 50
+  drawRing: 50
+  blend: 50
+  paletteRGB: 1
+  prepLines: 1
+  asciiLine: 1
+  font of the messages: 1
+  Tabs: 9
+  Files: 9
+  System: 19
+  Midi: 14
+  Browser: 18
+  Plugins: 15
+  Catalog: 11
+  Remote: 7
+  Update: 9
+
+tables.txt: 11 cases
+  ColorForIndex: 1
+  ColorByName: 1
+  Palette: 1
+  button numbers: 1
+  LEDButtons: 1
+  numbers in a row: 1
+  each byte: 1
+  PadNote: 1
+  ScaleVal: 1
+  ClampInt: 1
+  font: 1
+
+Go blocks that draw, send or store: 1507, reached 1306. Not reached (unreached.txt):
+  core/alsaseq/client.go Client.Unsubscribe: not moved, only hacks use it
+  core/alsaseq/midi.go *: not moved, only hacks use it
+  core/display/mirror.go Mirror.path: the real file on the Push
+  core/display/mirror.go Mirror.Read: a mistake in the program, not a state
+  core/display/shm.go Shm.path: the real file on the Push
+  core/display/usb.go *: needs the screen on USB. ToWire, the bytes it sends, is in draw.txt
+  core/gfx/text/face.go *: not moved: fonts for hacks
+  core/gfx/text/text.go DrawWith: not moved: fonts for hacks
+  core/gfx/text/text.go WidthWith: not moved: fonts for hacks
+  core/gfx/text/text.go face7x13: the font is in the program
+  core/gfx/text/text.go goDrawScaled: a font without height: there is none
+  core/gfx/widgets/primitives.go drawArcSpanWidth: callers keep it at one turn or less
+  core/gfx/widgets/softbutton.go groupColors: a name that is not in the palette: seen at start
+  core/gfx/widgets/theme.go paletteColor: a name that is not in the palette: seen at start
+  hacks/push-manager/src/catalog_panel.go CatalogPanel.Render: asks another program, draws nothing
+  hacks/push-manager/src/catalog_panel.go CatalogPanel.Render: asks another program, draws nothing
+  hacks/push-manager/src/plugins_panel.go PluginsPanel.Render: asks Live, draws nothing
+  hacks/push-manager/src/remote_panel.go RemotePanel.Render: asks the hack, draws nothing
+  hacks/push-manager/src/ui_shadow.go ShadowUI.renderFrame: not active, or no tabs: draws nothing
+  hacks/push-manager/src/ui_shadow.go drawIcon: nobody calls it
+  hacks/push-manager/src/display.go renderOSDFrame: the small picture has no see-through pixels
+  hacks/push-manager/src/display.go renderOSDFrameLines: no text without width, no see-through pixels
+  hacks/push-manager/src/display.go shmWritePixels: needs the screen on USB
+  hacks/push-manager/src/display.go shmWriteFrame: needs the screen on USB
+  hacks/push-manager/src/display.go watchShm: starts the splash: connected is in files.txt, the splash in screens.txt
+  hacks/push-manager/src/display.go scheduleStartupSplash: when the splash starts, from the age of the Push app in /proc. What it draws is in screens.txt
+  hacks/push-manager/src/display.go shmReadFrame: one call of ReadFrame, which is in files.txt
+  hacks/push-manager/src/display.go bgr565ToImage: one call of FromBGR565, which is in draw.txt
+  hacks/push-manager/src/midi.go handleMidiLed: answer of the page, sends nothing
+  hacks/push-manager/src/midi.go handleMidiLedStates: answer of the page, sends nothing
+  hacks/push-manager/src/midi.go handleMidiLedStates: answer of the page, sends nothing
+  hacks/push-manager/src/midi.go handleMidiLedStates: answer of the page, sends nothing
+  hacks/push-manager/src/midi.go handleMidiFilter: answer of the page, stores nothing
+  hacks/push-manager/src/midi.go midiSeqHandler.VarLen: who has the surface: surface.go, not moved here
+  hacks/push-manager/src/midi.go midiSeqHandler.VarLen: nobody reads the answers: they are dropped
+  hacks/push-manager/src/midi.go processFixedEvent: what a press does in the tabs, draws nothing
+  hacks/push-manager/src/midi.go enumMidiPorts: no list of ports: in ports.txt
+  hacks/push-manager/src/midi.go openMidiFilt: a file that belongs to another user: the cases run as root, as Push Manager does
+  hacks/push-manager/src/midi.go openMidiFilt: fstat of an open file fails: cannot be made
+  hacks/push-manager/src/midipass.go openMidiPass: fstat of an open file fails: cannot be made
+  hacks/push-manager/src/reserve.go reserve: fstat of an open file fails: cannot be made
+  hacks/push-manager/src/remap.go sendSeqCCTo: no output: the same as sendSeqCC
+  hacks/push-manager/src/remap.go sendSeqNoteTo: no output: the same as sendSeqNote
+  hacks/push-manager/src/safestart_http.go clearStaleFiles: two calls of clearStale, which is in manager_files.txt
+  hacks/push-manager/src/safestart_http.go startScreen: order of the start, draws nothing
+  hacks/push-manager/src/safestart_http.go startDevices: order of the start, draws nothing
+  hacks/push-manager/src/ui_shadow.go BrowserPanel.HandleCC: what a press does in the tab, draws nothing
+  hacks/push-manager/src/ui_shadow.go BrowserPanel.HandleCC: what a press does in the tab, draws nothing

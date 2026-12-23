@@ -66,6 +66,7 @@ MINISIGN=/path/to/minisign bash scripts/test/sign_test.sh   # sign-release.sh wi
 bash scripts/test/name_test.sh   # the name is only in brand.env (needs Go, python3). Fails until all visible texts read it
 make -C hacks/push-display test-guard   # start guard, watcher, service, install and uninstall (Docker)
 make -C hacks/push-display test-rust test-compare   # Rust hook, its Plugins script, and C against Rust (Docker, python3.11)
+crates/compare/record.sh --check   # what the Go code draws, sends and stores is still what crates/compare/rec/ says (Go, Docker). After a wanted change: record.sh
 ```
 
 Tests and builds in Docker get their files as a copy (`scripts/box.sh`, tar on stdin), never from a
