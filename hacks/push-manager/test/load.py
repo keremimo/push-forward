@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What Live feels while Push Manager writes. Linux only, as root. Takes 15 minutes a program.
+"""What Live feels while Push Manager writes. Linux only, as root. Takes 25 minutes a program.
 
   load.py [OPTIONS] OLD[:go] [NEW[:go]]   as measure.py, with the same second Push Manager
     --folder F        where the test files go, default /data
@@ -10,7 +10,7 @@ A second writer stands for a recording Set: 6 MB/s in small pieces, fsync once a
 action of Push Manager: its longest write() and fsync(), and the most data that waited for the disk
 (`Dirty`). A long write() is where Live would drop out. Also counts new XRUN lines in Live's own logs,
 only by reading them.
-ROUNDS (default 3): each action so often, in alternating order (old new, new old), each with a new
+ROUNDS (default 5): each action so often, in alternating order (old new, new old), each with a new
 start. Shown as in measure.py. SCALE=0.1: smaller files, only to try this script.
 """
 import glob
@@ -20,7 +20,7 @@ import threading
 import time
 
 sys.dont_write_bytecode = True
-from measure import MB, MUSIC, ROUNDS, SCALE, Manager, Peak, count, nobody_plays, options, room, size, table  # noqa: E402
+from measure import MB, MUSIC, ROUNDS, SCALE, Manager, Peak, Watch, count, leftovers, options, room, rounds, size, start, table  # noqa: E402
 
 RATE = 6 * MB
 PIECE = 64 * 1024
@@ -127,17 +127,13 @@ def main():
     if len(o.programs) > 2:
         sys.exit(__doc__)
     room(o.folder, 1024 + 2 * size(2048) // MB + LIMIT // MB + 40)
+    leftovers(o.folder)
+    if not o.test_set_plays:
+        Watch(o.nobody_plays)
     print("%-52s %s" % ("%d rounds: middle (smallest to largest)" % ROUNDS, "".join("%-34s" % ("  " + x[-30:]) for x in o.programs)), flush=True)
     for number in range(len(list(actions(None)))):
-        results = [{} for _ in o.programs]
-        for n in range(ROUNDS):
-            for i in range(len(o.programs))[::-1 if n % 2 else 1]:
-                if not o.test_set_plays:
-                    nobody_plays(o.nobody_plays)
-                for what, v in one(o.programs[i], o.folder, number).items():
-                    results[i].setdefault(what, []).append(v)
-        table(results)
+        table(lambda: rounds(o.programs, lambda p: one(p, o.folder, number)))
 
 
 if __name__ == "__main__":
-    main()
+    start(main)

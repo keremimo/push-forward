@@ -41,7 +41,7 @@ Two kinds of rules do not depend on the comparison:
 - `expect`: what every good program does. If `OLD` does not do it, the case tests nothing, so the exit code is 2.
 - `must`: what must be true however the times fall, for example "nothing outside changes" while links are swapped. It counts for `NEW` even if `OLD` breaks it too. Some of these rules hold only for the Rust part. With Go they are printed as a `NOTE`.
 
-**Who answers:** the test does not believe the program. It stops the Rust part (SIGSTOP) and asks each route once. A route that still answers is Go's. During the cases it does the same with one route of each part. No line in the wanted list can excuse this.
+**Who answers:** the test does not believe the program. It stops the Rust part (SIGSTOP) and asks each route, with bad requests and with good ones: a real upload, copy, rename and delete, on a drive too. A route that still answers is Go's. One container waits 20 s for that, longer than Go waits for a silent part. After each start of the program the test asks all routes again, for 0.4 s. No line in the wanted list can excuse this.
 
 **Only in containers:** the cases delete, mount and fill disks. `drive.py` ends at once if it does not run as root in a container that `run.sh` made.
 
@@ -55,22 +55,23 @@ Two kinds of rules do not depend on the comparison:
 | `GET /api/download` (file) | ranges and conditions, hard names, not there, not allowed, pipe, device, socket, 3 GB, client that leaves, slow reader, links |
 | `GET /api/download` (ZIP) | nested, empty, many and large files, links, pipe, files that go away or get short while they are read |
 | `POST /api/upload` | none to many files, names, `relativePath`, places, owner and mode, replacing, limit, client that leaves, 80 MB with a look half way, bad forms, slow and silent clients, full disk, `umask` 077 |
-| `POST /api/copy` | files, folders, into itself, links, pipe, other disk inside, 3,000 folders, bad JSON, hard names, full disk |
+| `POST /api/copy` | files, folders, into itself, links, pipe, other disk inside, 3,000 folders, 250 levels, bad JSON, hard names, full disk |
 | `POST /api/rename` | files, folders, drives, to another disk, other disk inside, bad JSON, hard names, links |
 | `DELETE /api/delete` | files, folders, trees, roots, drives, other disk and bind mount inside, links, hard names |
 | all file routes | `advanced=1` gives no right to write; two clients with the same target; a folder and a link change places all the time; a drive can be ejected after each action |
-| `POST /api/unmount` | good, busy, not a drive, twice, wrong paths |
+| `POST /api/unmount` | good, busy, not a drive, twice, wrong paths, links |
+| `POST /api/upload`, `/api/copy` into `/run/media` itself | with and without `relativePath` |
 | `GET /api/stats` | battery, programs, passwords, the disk of the first root, right numbers for processor, memory and disk |
 | `GET /api/status` | all fields |
-| `GET /api/input/usbhid/status`, `POST /api/input/usbhid` | `modprobe` works, fails, says something, hangs; bad JSON |
+| `GET /api/input/usbhid/status`, `POST /api/input/usbhid` | `modprobe` works, fails, says something, hangs; bad JSON, capitals in the key |
 | `GET /api/display/screenshot` | each mode, colours, halves, broken and missing file, new file after the start, fast writer, ten viewers, start and end of a quiet start |
-| `GET /api/display/mirror`, `/mirror/frame` | numbers, `since`, broken and missing file, 66 ms rule, a writer that is nearly always in the middle of a frame, ten viewers, start and end of a quiet start |
+| `GET /api/display/mirror`, `/mirror/frame` | numbers, `since`, nothing new, open once, broken and missing file, 66 ms rule, a writer that is nearly always in the middle of a frame, ten viewers, start and end of a quiet start |
 | `hack.json` | broken, empty, missing values |
 | all other `GET` routes | only status and headers |
 
 **Not covered:**
 
-- real drives with FAT, exFAT or NTFS, and pulling out a drive during an action
+- real drives with FAT, exFAT or NTFS, and pulling out a drive during an action. So F23 (two names that differ only in capitals) is not covered: a disk of that kind needs more rights than these containers have
 - the battery value that comes over MIDI
 - limits of 5 minutes (a very slow download)
 - several form fields with different names (Go gives them in random order)
@@ -87,17 +88,19 @@ Two kinds of rules do not depend on the comparison:
 Both scripts run on Linux as root, on a Push or in a container with `SYS_ADMIN`:
 
 ```sh
-python3 measure.py ./push-manager:go ./push-manager   # about 1 hour. With :go the Go code answers
-python3 load.py ./push-manager:go ./push-manager      # 15 minutes for each program
+python3 measure.py ./push-manager:go ./push-manager   # about 1 3/4 hours. With :go the Go code answers
+python3 load.py ./push-manager:go ./push-manager      # 25 minutes for each program
 ```
 
-They start a second Push Manager on its own port. It has its own view of the disks: `/data`, `/run/media` and `/tmp` are new folders, and `/dev/snd` is empty. So it cannot touch files of Live or of the installed Push Manager. All files are in one folder, `/data/push-manager-measure-...`, which is removed at the end. After `kill -9` the folder stays, and you must delete it.
+They start a second Push Manager on its own port. It has its own view of the disks: `/data`, `/run/media` and `/tmp` are new folders, and `/dev/snd` is empty. So it cannot touch files of Live or of the installed Push Manager. All files are in one folder, `/data/push-manager-measure-...`, which is removed at the end. Ctrl-C, pressed as often as you like, leaves nothing. After `kill -9` or a power cut the folder stays. The next start names it, and you must delete it.
 
-**Several rounds:** each line gets a new start of each program, three times, in alternating order. You see the middle value, the smallest and the largest. `WORSE` means that the smallest value of the second program is above the largest of the first. Otherwise the difference can be chance.
+**Several rounds:** each line gets a new start of each program, five times, in alternating order. You see the middle value, the smallest and the largest. `WORSE` means two things: the smallest value of the second program is above the largest of the first, and the middle rises enough. Enough is 3 MB for memory. For time it is 5 %, and at least 10 ms (2 ms for a single write). Such a line is measured again, five times for each program. It says `WORSE` only if both measurements do. With about 70 lines, one or the other is always apart by chance. `better` means that there is a gap of at least this size between the two programs.
+
+`sees +N` is the smallest rise that this line could show. If N is too big for your question, use more rounds or a quieter machine. `limit` compares with the plan: 20 MB more memory, 50 ms for a write, 64 MB that wait for the disk. `BROKEN, by OLD too`: something else can be the reason. The number of MB that wait counts all programs of the machine.
 
 **Live comes first:**
 
-- The scripts stop if Live plays or records. They ask the installed Push Manager before each line. If Live runs and there is no answer, you must give `--nobody-plays`.
+- The scripts stop if Live plays or records. They ask the installed Push Manager once a second. When a Set starts to play, they stop at once and remove all they made. If Live runs and there is no answer, you must give `--nobody-plays`.
 - They write test files at 200 MB/s at most, and never call `sync` for all disks. A copy by the program itself is as fast as the program is.
 - They stop if there is not enough free space. At least 1 GB stays free.
 - `load.py --test-set-plays` counts dropouts in a Set that plays and records. Use a Set made for the test only.
@@ -106,6 +109,6 @@ More options:
 
 - `--folder F` is another place for the folder. It must be on the disk that you want to measure.
 - `--only TEXT` measures only the lines with this text (`measure.py`).
-- `ROUNDS=5` changes the number of rounds.
+- `ROUNDS=9` changes the number of rounds.
 - `REST=1 IDLE=3 SCALE=0.05` makes both scripts short. Use this only to try them.
 - Compare only values from the same machine. On a Mac the containers are emulated, so memory and time there are not those of a Push.

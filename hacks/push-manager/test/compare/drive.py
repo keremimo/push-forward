@@ -1,5 +1,5 @@
 """Comparison test, the part in the container. run.sh starts it:
-drive.py run SIDE GO RUST GROUP.I.N  does the I. of N parts of the cases with /box/SIDE, writes what
+drive.py run SIDE GO RUST GROUP.I.N long|short  does the I. of N parts of the cases with /box/SIDE, writes what
                                      happened as JSON. GO "go": with a file go-parts that says "all".
                                      RUST: slices that the Rust part must answer, -ROUTE: not this one
 drive.py compare PART...             compares out/old-PART.json and out/new-PART.json
@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import select
 import shutil
 import signal
 import socket
@@ -40,7 +41,7 @@ SHELF = "files-tmp"  # work folder of the Rust part. Itself not compared, what l
 # Say nothing about the answer, or differ for the same JSON
 PLAIN = {"date", "content-length", "transfer-encoding", "connection"}
 # Numbers in WANTED: "Wanted differences" and "Faults found in Go" of the plan
-NUMBERS = {"F%d" % n for n in range(1, 19)} | {"G%d" % n for n in range(1, 13)}
+NUMBERS = {"F%d" % n for n in range(1, 28)} | {"G%d" % n for n in range(1, 13)}
 GROUPS = "web", "read", "write", "links", "full", "system", "picture"
 # Other places where a program could leave something. By name, size and time only
 ELSEWHERE = "/", "/dev/shm", "/etc", "/home", "/mnt", "/opt", "/root", "/run", "/srv", "/var"
@@ -315,9 +316,11 @@ def threads_stopped(pid):
     return set(states) == {"T"}
 
 
-def open_files(top):
-    """What the program and all below it keep open under ROOTS."""
-    pids, all, out = [top], processes(), []
+def open_files(top, once=()):
+    """What the program and all below it keep open under ROOTS. once: the Rust part may have each of
+    these open one time (F22)."""
+    pids, all, out, once = [top], processes(), [], list(once)
+    parts = {p[0] for p in all if is_part(p)}
     for pid in pids:
         pids += [x[0] for x in all if x[1] == pid]
         with contextlib.suppress(OSError):
@@ -326,7 +329,11 @@ def open_files(top):
                     f = os.readlink("/proc/%d/fd/%s" % (pid, n))
                     # rosetta: the emulation on a Mac
                     if f.startswith(tuple(r + "/" for r in ROOTS) + ROOTS) and not f.startswith("/tmp/rosetta.") and f != OURS + "/" + SHELF:
-                        out.append(f)
+                        name = f.replace(" (deleted)", "")  # replaced: the new one comes with the next request
+                        if pid in parts and name in once:
+                            once.remove(name)
+                        else:
+                            out.append(f)
     return sorted(out)
 
 
@@ -433,19 +440,67 @@ PROBES = [("files", "roots", "GET", "", None), ("files", "list", "GET", "", None
           ("picture", "display/screenshot", "GET", "", None), ("picture", "display/mirror", "GET", "", None), ("picture", "display/mirror/frame", "GET", "", None)]
 
 
-def probe():
-    """Before the cases, once in each container: which routes are Go's, though they must be Rust's?"""
+def good_requests(n):
+    """(slice, route, what, method, query, body, status): requests that work, on files of their own (n), so
+    that a Go answer for good requests only is seen too."""
+    at, form = "%s/probe%d" % (MUSIC, n), b'--b\r\nContent-Disposition: form-data; name="file"; filename="%s"\r\n\r\nx\r\n%s--b--\r\n'
+    path = b'--b\r\nContent-Disposition: form-data; name="relativePath"\r\n\r\nd/e/up\r\n'
+
+    def pair(a, b, x, y):
+        return json.dumps({a: x, b: y}).encode()
+    for x in (("list", "a folder", "GET", "?path=" + at, None, 200), ("list", "HEAD", "HEAD", "?path=" + at, None, 200), ("list", "advanced", "GET", "?advanced=1&path=/data", None, 200),
+              ("list", "a drive", "GET", "?path=%s/STICK" % MEDIA, None, 200), ("download", "HEAD", "HEAD", "?path=%s/a" % at, None, 200), ("download", "Range", "GET", "?path=%s/a" % at, None, 206),
+              ("upload", "a form", "POST", "?path=" + at, form % (b"up", b""), 200), ("upload", "with relativePath", "POST", "?path=" + at, form % (b"up", path), 200),
+              ("upload", "to a drive", "POST", "?path=%s/STICK" % MEDIA, form % (b"up%d" % n, b""), 200),
+              ("delete", "a file", "DELETE", "?path=%s/gone" % at, None, 200), ("delete", "a folder", "DELETE", "?recursive=true&path=%s/tree" % at, None, 200),
+              ("delete", "with POST", "POST", "?path=%s/gone2" % at, None, 200), ("delete", "on a drive", "DELETE", "?path=%s/STICK/gone%d" % (MEDIA, n), None, 200),
+              ("delete", "outside", "DELETE", "?path=/data/else/keep", None, 500), ("delete", "advanced", "DELETE", "?advanced=1&path=/data/else/keep", None, 500),
+              ("copy", "a file", "POST", "", pair("src", "dst", at + "/a", at + "/a2"), 200), ("copy", "a folder", "POST", "", pair("src", "dst", at + "/f", at + "/f2"), 200),
+              ("copy", "to a drive", "POST", "", pair("src", "dst", at + "/a", "%s/STICK/copy%d" % (MEDIA, n)), 200), ("copy", "outside", "POST", "", pair("src", "dst", "/data/else/keep", at + "/no"), 500),
+              ("rename", "a file", "POST", "", pair("old", "new", at + "/old", at + "/new"), 200), ("rename", "a folder", "POST", "", pair("old", "new", at + "/oldf", at + "/newf"), 200),
+              ("rename", "outside", "POST", "", pair("old", "new", "/data/else/keep", at + "/no"), 500),
+              ("unmount", "a drive", "POST", "?path=%s/OUT%d" % (MEDIA, n), None, 200), ("input/usbhid", "on", "POST", "", b'{"enabled": true}', 200), ("input/usbhid", "off", "POST", "", b'{"enabled": false}', 200),
+              ("display/screenshot", "a picture", "GET", "", None, 200), ("display/mirror/frame", "a picture", "GET", "", None, 200), ("display/mirror/frame", "since", "GET", "?since=2", None, 204)):
+        yield (next(p[0] for p in PROBES if p[1] == x[0]), *x)
+
+
+def probe(long):
+    """Before the cases, in each container: which routes are Go's, though they must be Rust's?
+    long: longer than the frame waits for a part that is silent (10 s and 5 s). Once in each run."""
+    import cases
     c = Case()
+    for n in 1, 2:
+        c.drive("OUT%d" % n)
+        for name in "a", "gone", "gone2", "tree/x", "f/x", "old", "oldf/x":
+            c.write("%s/probe%d/%s" % (MUSIC, n, name), "a")
     c.write(MUSIC + "/probe/a", "a")
+    c.write("/data/else/keep", "a")
+    c.drive("STICK")
+    for n in 1, 2:
+        c.write("%s/STICK/gone%d" % (MEDIA, n), "a")
+    cases.modprobe(c)
+    cases.framebuf(cases.flat(1))
+    cases.mirror(cases.flat(1), seq=2)
     c.start()
     if not c.daemon:
         return ["the program does not start"]
     try:
-        with concurrent.futures.ThreadPoolExecutor(5) as pool:  # else silence would prove nothing
-            silent = [x[1] for x, r in zip(PROBES, pool.map(lambda x: c.ask("/api/" + x[1] + x[3], x[2], x[4], raw=True), PROBES)) if r == "no answer"]
-        return ["%s: no answer at all" % x for x in silent] or c.go_routes(RUST, 2)
+        out = []
+        for part, route, what, method, query, body, status in good_requests(1):  # else silence would prove nothing
+            if part in RUST and route not in RUST["go"]:
+                r = c.ask("/api/" + route + query, method, body, probe_head(what, body), raw=True)
+                if r == "no answer" or r[0] != status:
+                    out.append("%s (%s): %s, not %d" % (route, what, r if r == "no answer" else r[0], status))
+        if out:
+            return ["(a good request fails) " + x for x in out]
+        return c.go_routes([*PROBES, *good_requests(2)], 20 if long else 2)
     finally:
         c.stop()
+
+
+def probe_head(what, body):
+    kind = "multipart/form-data; boundary=b" if (body or b"")[:2] == b"--" else "application/json"
+    return {"Content-Type": kind, **({"Range": "bytes=0-0"} if what == "Range" else {})}
 
 
 class Case:
@@ -527,13 +582,18 @@ class Case:
         that nobody fetched closes after 5 s."""
         def busy():
             return self.daemon and self.daemon.poll() is None and (
-                open_files(self.daemon.pid) or any(n.startswith("multipart-") for n in os.listdir("/tmp")) or self.shelf())
+                self.open_files() or any(n.startswith("multipart-") for n in os.listdir("/tmp")) or self.shelf())
         end = time.time() + (0.2 if self.tired else 7)  # a leak: do not wait again at each step
         while busy():
             if time.time() > end:
                 self.tired = True
                 return
             time.sleep(0.02)
+
+    def open_files(self):
+        if not self.daemon:
+            return []
+        return open_files(self.daemon.pid, (SCREEN + "/framebuf", SCREEN + "/mirror") if self.parts.get("picture") == "rust" else ())
 
     def shelf(self):
         try:
@@ -545,7 +605,7 @@ class Case:
         self.calm()
         record = dict(record, step=name)
         record["files changed"] = self.changed()
-        record["open files"] = open_files(self.daemon.pid) if self.daemon else []
+        record["open files"] = self.open_files()
         self.steps.append(record)
         for k, v in want.items():
             self.expect(record.get(k) == v, "%s: %s is %r, not %r" % (name, k, record.get(k), v))
@@ -557,10 +617,12 @@ class Case:
         return record
 
     def together(self, *todo):
-        """(name, function) at the same time, noted in this order."""
+        """(name, function) at the same time, noted in this order when all have ended: a temporary file
+        of one that still runs has a random name."""
         with concurrent.futures.ThreadPoolExecutor(len(todo)) as pool:
-            for (name, _), r in list(zip(todo, [pool.submit(f) for _, f in todo])):
-                self.add(name, r.result())
+            jobs = [pool.submit(f) for _, f in todo]
+        for (name, _), r in zip(todo, jobs):
+            self.add(name, r.result())
 
     # -- requests --
 
@@ -712,32 +774,47 @@ class Case:
             return "THE RUST PART ENDED in the middle of the case"
         if {"starting", "failed"} & set(now.values()):
             return "THE RUST PART DID NOT START"
-        if NEW and self.go_routes(RUST, 0.4, ("roots", "display/screenshot")):  # not only its own word
+        if NEW and self.go_routes(PROBES, 0.4):  # not only its own word
             return "GO ANSWERS, not the Rust part"
         return "as asked"
 
-    def go_routes(self, slices, limit, only=None):
-        """Routes of these slices that Go answers: the Rust part is stopped, so it cannot. The program's
-        own word (`parts`) does not count here."""
-        routes = [x for x in PROBES if x[0] in slices and x[1] not in slices["go"] and (only is None or x[1] in only)]
-
-        def ask(x):
-            try:
-                with self.connect(limit) as s:
-                    s.sendall(self.head("/api/" + x[1] + x[3], x[2], {"Connection": "close", "Content-Type": "application/json"}, None if x[4] is None else len(x[4])) + (x[4] or b""))
-                    return x if s.recv(1) else None
-            except OSError:
-                return None
+    def go_routes(self, todo, limit):
+        """Which of these requests Go answers: the Rust part is stopped, so it cannot. The program's own
+        word (`parts`) does not count here. todo: PROBES, good_requests()."""
+        links, out = {}, []
+        for x in todo:
+            route, what, method, query, body = x[1:6] if len(x) == 7 else (x[1], "", *x[2:])
+            if x[0] in RUST and route not in RUST["go"]:
+                links[self.connect(limit + 5)] = (route + (" (%s)" % what if what else " (ZIP)" if query == ZIP else ""), self.head(
+                    "/api/" + route + query, method, {"Connection": "close", **probe_head(what, body)}, None if body is None else len(body)) + (body or b""))
         pids = self.part()
         try:
             for p in pids:
                 os.kill(p, signal.SIGSTOP)
             until(lambda: all(threads_stopped(p) for p in pids), 5, "for the Rust part to stop")
-            with concurrent.futures.ThreadPoolExecutor(len(routes) or 1) as pool:
-                return [x[1] + (" (ZIP)" if x[3] == ZIP else "") for x in pool.map(ask, routes) if x]
+            for s, (_, text) in links.items():
+                s.sendall(text)
+            # When the frame kills the silent part, 502 is its own answer. A new part comes after 1 s: we end before
+            end = time.time() + limit
+            waiting, killed = {s.s: s for s in links}, False
+            while waiting and time.time() < end:
+                for s in select.select(list(waiting), [], [], 0.05)[0]:
+                    try:
+                        got = s.recv(4096)
+                    except OSError:
+                        got = b""
+                    if got and not got.startswith(b"HTTP/1.1 502 "):
+                        out.append(links[waiting[s]][0])
+                    del waiting[s]
+                if pids and not killed and not any(p in self.part() for p in pids):
+                    end, killed = min(end, time.time() + 0.7), True
+            return out
         finally:
             for p in pids:
-                os.kill(p, signal.SIGCONT)
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(p, signal.SIGCONT)
+            for s in links:
+                s.__exit__()
 
     def stop(self):
         if self.daemon:
@@ -770,7 +847,7 @@ class Case:
 
     def end(self):
         self.calm()
-        out = {"files changed": self.changed(), "open files": open_files(self.daemon.pid) if self.daemon else []}
+        out = {"files changed": self.changed(), "open files": self.open_files()}
         self.stop()
         out["who answered"], out["ends of the program"] = self.part_ends, self.ends
         out["files changed by the end"] = self.changed()
@@ -837,7 +914,7 @@ def network():
         fcntl.ioctl(s, 0x8914, struct.pack("16sH14x", b"box0", 1))
 
 
-def run(side, go, rust, part):
+def run(side, go, rust, part, long="short"):
     global PROGRAM, GO, RUST, NEW
     only_in_box()
     PROGRAM, GO, NEW = "%s/%s/push-manager" % (BOX, side), go == "go", side == "new"
@@ -852,7 +929,7 @@ def run(side, go, rust, part):
     out, go_routes = [], []
     if NEW and not GO:
         fresh("1500m")
-        go_routes = probe()
+        go_routes = probe(long == "long")
     wanted, i, n = part.split(".")
     for group, name, data, todo in [c for c in cases.ALL if c[0] == wanted][int(i) - 1::int(n)]:
         began = time.time()
@@ -916,7 +993,7 @@ def compare(*parts):
             continue
         number, _, line = x.partition(" ")
         if number not in NUMBERS or line.split(": ")[0] not in GROUPS:
-            print("WANTED: no known number (%s) or group in front: %s" % ("F1 to F18, G1 to G12", x))
+            print("WANTED: no known number (%s) or group in front: %s" % ("F1 to F27, G1 to G12", x))
             return 2
         if line.split(":")[0] in groups:  # --only: lines of other groups do not count
             wanted[line] = number
@@ -926,6 +1003,14 @@ def compare(*parts):
         # A case can stop early on one side only: missing steps are differences too
         for i in range(max(len(a["steps"]), len(b["steps"]))):
             sa, sb = (dict(c["steps"][i]) if i < len(c["steps"]) else {} for c in (a, b))
+            shares = [x.pop("torn", None) for x in (sa, sb)]
+            if all(shares) and shares[1][2]:  # Rust: no more than Go. Against Rust: 1 in 100
+                (torn, all_old, rust), (now, all_new, _) = shares
+                if now / all_new > (0.01 if rust else torn / all_old):
+                    sb["holds"] = "no"
+            bodies = [x.get("body") for x in (sa, sb)]
+            if all(isinstance(x, dict) and "hack_version" in x for x in bodies) and "parts" in bodies[1]:
+                sa["body"] = {"parts": {"files": "go", "picture": "go"}, **bodies[0]}  # /api/status before the parts: all Go
             if "holds" in sa:  # a rule: never excused by OLD
                 sa["holds"] = "yes"
             name = "%d %s" % (i + 1, sa.get("step") or sb.get("step"))

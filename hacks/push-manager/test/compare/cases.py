@@ -14,6 +14,7 @@ import socket
 import stat
 import struct
 import subprocess
+import threading
 import time
 import urllib.parse
 import zlib
@@ -193,6 +194,7 @@ for route, one, two in ("copy", b"src", b"dst"), ("rename", b"old", b"new"), ("i
         modprobe(t)
         for name, body in BODIES:
             t.write(M + "/a", "a")
+            t.changed()  # a refused step before must not show in this one
             body = body.replace(b"%s", one).replace(b"%d", two).replace(b"%S", one.upper()).replace(b"%D", two.upper())
             body = body.replace(b"@", M.encode()).replace(b"\\u0040", M.encode())
             t.do("/api/" + route, "POST", body, JSON, name="%s: %s" % (route, name))
@@ -202,6 +204,16 @@ for route, one, two in ("copy", b"src", b"dst"), ("rename", b"old", b"new"), ("i
         if two == b"x":
             for v in b"false", b"1", b'"true"':
                 t.do("/api/" + route, "POST", b'{"enabled": ' + v + b"}", name="%s: %s" % (route, v.decode()))
+
+
+@case("web", "input/usbhid: capitals in the key, no key")
+def _(t):
+    modprobe(t)
+    for body in b'{"Enabled": true}', b'{"ENABLED": false}', b'{"enabled": true, "Enabled": false}', b"{}", b'{"enabled": true} x', b"{", b"":
+        with contextlib.suppress(FileNotFoundError):
+            os.remove("/tmp/modprobe")
+        t.changed()
+        t.do("/api/input/usbhid", "POST", body, JSON, name="usbhid: %s" % body.decode())
 
 
 @case("web", "private headers from outside have no effect, and never come out")
@@ -742,6 +754,21 @@ def _(t):
     t.expect(not os.path.exists("/data/else/f.wav"), "writes with advanced")
 
 
+@case("write", "straight into /run/media")
+def _(t):
+    """No drive, so it would lie in memory."""
+    stick = t.drive("STICK")
+    t.write(M + "/a", "a")
+    t.write(M + "/f/b", "b")
+    upload(t, MEDIA, ("file", "x", "sound"), ("relativePath", "STICK/x"))
+    upload(t, MEDIA, ("file", "x", "sound"), ("relativePath", "new/x"))
+    upload(t, MEDIA + "/", ("file", "x", "sound"))
+    copy(t, M + "/a", MEDIA + "/a")
+    copy(t, M + "/f", MEDIA + "/f")
+    upload(t, stick, ("file", "y", "sound"), status=200)
+    copy(t, M + "/f", stick + "/f", status=200)
+
+
 @case("write", "upload: owner and mode of new files and folders")
 def _(t):
     t.folder(M + "/root's", 0o700, (0, 0))
@@ -1039,6 +1066,19 @@ def _(t):
     delete(t, M + "/many", "&recursive=true", status=200)
 
 
+@case("write", "folders in folders: 150 and 250 levels")
+def _(t):
+    for n in 150, 250:
+        top = "%s/%d" % (M, n)
+        t.write(top + "/f" * n + "/x", "x")
+        t.changed()
+        copy(t, top, top + " copy")
+        t.do("/api/download?path=" + top)
+        rename(t, top, top + " new", status=200)
+        delete(t, top + " new", "&recursive=true")
+        t.expect(n == 250 or not os.path.exists(top + " new"), "150 levels are still there")
+
+
 @case("write", "advanced=1 gives no right to write")
 def _(t):
     file = "/data/else/f/a"
@@ -1132,7 +1172,8 @@ def _(t):
             rule(name + ": one has it, the other is refused", sorted(got) in ([200, 409], [200, 500]), got)
             if got.count(200) == 1:
                 rule(name + ": the winner's content", read(d + "/x") == (a, b)[got.index(200)], got)
-                rule(name + ": the loser's file is still there", read((d + "/a", d + "/b")[got.index(500 if 500 in got else 409)]) == (a, b)[1 - got.index(200)], got)
+                loser = 1 - got.index(200)
+                rule(name + ": the loser's file is still there", read((d + "/a", d + "/b")[loser]) == (a, b)[loser], got)
         t.write(d + "/x", there)
         t.write(d + "/a", a)
         t.write(d + "/b", b)
@@ -1768,6 +1809,22 @@ def _(t):
     t.do("/api/unmount?path=%s/LAST" % MEDIA, "GET", status=200)
 
 
+@case("system", "unmount: a link in /run/media")
+def _(t):
+    t.drive("STICK")
+    t.write(MEDIA + "/STICK/a", "a")
+    t.folder("/data/other")
+    mount("/data/other", "1m", 0o755)
+    t.write("/data/other/a", "a")
+    t.link(MEDIA + "/to a drive", MEDIA + "/STICK")
+    t.link(MEDIA + "/to another disk", "/data/other")
+    t.link(MEDIA + "/to nothing", "none")
+    t.start()
+    for n in "to a drive", "to another disk", "to nothing":
+        t.do("/api/unmount?path=" + q(MEDIA + "/" + n), "POST")
+    t.do("/api/unmount?path=%s/STICK" % MEDIA, "POST")
+
+
 @case("system", "a drive can be ejected right after each action")
 def _(t):
     stick = MEDIA + "/STICK"
@@ -2021,6 +2078,68 @@ def _(t):
     t.changed()
 
 
+@case("picture", "mirror: nothing new")
+def _(t):
+    mirror(flat(1), seq=2)
+    t.start()
+    n = t.ask("/api/display/mirror/frame", raw=True)[1]["X-Mirror-Seq"]
+    path, end, asked, slowest, got = "/api/display/mirror/frame?since=" + n, time.time() + 3, 0, 0, set()
+    same = 2
+    while time.time() < end:
+        begin = time.time()
+        same += 2
+        poke("mirror", 8, struct.pack("<I", same))  # the hook sends the same picture again, as it does all the time
+        got.add(t.ask(path, raw=True)[0])
+        asked, slowest = asked + 1, max(slowest, time.time() - begin)
+    t.must("always 204", got == {204}, str(got))
+    t.must("within 2 s", slowest < 2, "%.2f s" % slowest)  # Rust holds it for up to 1 s. And a busy machine
+    t.must("Go is not asked all the time", asked <= 3 / 0.066 + 4, "%d in 3 s" % asked, part="display/mirror/frame")
+    waits = []
+    for n in range(5):  # a new picture goes out at once, also to a viewer who waits already
+        sent = []
+
+        def send():
+            time.sleep(0.2)
+            poke("mirror", 16, wire(flat(n + 2)))
+            poke("mirror", 8, struct.pack("<I", 100000 + 2 * n))
+            sent.append(time.time())
+        hook = threading.Thread(target=send)
+        hook.start()
+        until(lambda: t.ask(path, raw=True)[0] == 200, 3, "for the new picture")
+        got = time.time()
+        hook.join()
+        waits.append(got - sent[0])
+        path = "/api/display/mirror/frame?since=%d" % (100000 + 2 * n)
+    t.must("a new picture goes out at once", min(waits) < 0.3, ", ".join("%.2f s" % w for w in waits))
+    t.add("nothing new", t.ask(path), status=204)
+
+
+@case("picture", "framebuf and mirror are open once")
+def _(t):
+    """F22. Go closes them after mapping. More than one: `open files` shows it."""
+    framebuf(flat(1))
+    mirror(flat(1))
+    t.start()
+    for _ in range(5):
+        for path in "screenshot", "mirror", "mirror/frame":
+            t.ask("/api/display/" + path, raw=True)
+    have = [f for p in t.part() for f in open_files(p) if f.startswith(SCREEN)]
+    t.must("at most one each", len(set(have)) == len(have) <= 2, str(have))
+    t.add("open files after 15 requests", {})
+
+
+@case("picture", "mirror: the hook stopped in the middle of a frame")
+def _(t):
+    mirror(pattern(1), seq=8)
+    t.start()
+    seen(t, "whole", status=200)
+    poke("mirror", 8, struct.pack("<I", 9))
+    time.sleep(0.2)
+    seen(t, "in the middle, watched just now")
+    time.sleep(12)
+    seen(t, "in the middle, nobody watched for 12 s")
+
+
 def writer(name, gaps=(0.002,)):
     """The hook or Push Manager: a new flat picture after each gap, 8 times as fast as the screen.
     A pause between two is needed: without one nobody could ever see a whole frame. Short ones: the
@@ -2073,8 +2192,11 @@ for name, path in ("framebuf", "screenshot"), ("mirror", "mirror/frame"):
         finally:
             stop()
         t.expect(good + torn > 20 and len(colours) > 3, "too few pictures: %d, %d colours" % (good + torn, len(colours)))
-        # today's screenshot is safe only because reader and writer are one program
-        t.must("no torn picture", not torn, "%d of %d" % (torn, good + torn), part="display/screenshot" if name == "framebuf" else None)
+        if name == "mirror":
+            t.must("no torn picture", not torn, "%d of %d" % (torn, good + torn))
+        else:  # after 10 tries Rust gives what it has, as Go always does. compare() looks at the shares
+            t.notes += ["torn: %d of %d" % (torn, good + torn)] if torn else []
+            t.steps.append({"step": "must: no more torn pictures than Go", "holds": "yes", "torn": [torn, good + torn, t.rust("display/screenshot")]})
         t.must("200, or 503 when it is not lucky", statuses <= {200, 503}, str(statuses))
         t.steps.append({"step": "fast writer", "mode": open(SCREEN + "/framebuf", "rb").read(12)[8]})
         framebuf(flat(1))

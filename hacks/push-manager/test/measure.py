@@ -6,20 +6,25 @@
     --only TEXT     only lines with this text in their name
     --nobody-plays  Live runs, and we cannot ask it: you say that no Set plays or records
 
-Each line gets a new start of each program, ROUNDS times (default 3), in alternating order: old new,
+Each line gets a new start of each program, ROUNDS times (default 5), in alternating order: old new,
 new old, old new. Shown: the middle, and from the smallest to the largest. WORSE only if the smallest
-of NEW is above the largest of OLD. Takes about 1 hour for two programs.
+of NEW is above the largest of OLD, and the middle rises enough: memory 3 MB, all else 5 % and 10 ms.
+Such a line is measured a second time, and must say the same again: one of 70 is apart by chance.
+"sees +N": a smaller rise than N would not be seen. Takes about 1 3/4 hours for two programs.
+As soon as a Set plays or records, all stops. Ctrl-C leaves nothing behind.
 
 The programs run beside the installed one, on their own ports. They see other disks: /data and
 /run/media are a new folder in F, /dev/snd is empty, /tmp is a new one of the same kind. So they touch
 no file of Live, of the hook or of the installed one, and the folder is removed at the end. We write
 at most 200 MB/s. (A copy by the program itself is as fast as the program is: that is measured.)
-REST=s after each line (60), IDLE=s for the idle line (600), SCALE=0.1 (1: the sizes of the plan):
+REST=s after each large line (60, small ones a sixth), IDLE=s for the idle line (600), SCALE=0.1 (1: the sizes of the plan):
 shorter, to try this script. Such numbers are good for nothing else.
 """
 import argparse
 import contextlib
 import ctypes
+import fcntl
+import glob
 import http.client
 import json
 import mmap
@@ -29,9 +34,9 @@ import signal
 import socket
 import statistics
 import struct
+import secrets
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.parse
@@ -39,12 +44,14 @@ import urllib.parse
 TICK = os.sysconf("SC_CLK_TCK")
 REST = float(os.environ.get("REST", "60"))
 IDLE = float(os.environ.get("IDLE", "600"))
-ROUNDS = int(os.environ.get("ROUNDS", "3"))
+ROUNDS = int(os.environ.get("ROUNDS", "5"))
 SCALE = float(os.environ.get("SCALE", "1"))
 MB = 1 << 20
 SPEED = 200 * MB  # a second: more could make Live wait
 MUSIC = "/data/Music"  # as the program sees it
 FRAME = 327680
+PREFIX = "push-manager-measure-"
+BOUNDARY = b"----WebKitFormBoundary7MA4YWxkTrZu0gW3"  # as long as a browser's: a short one is dear to find
 
 
 def size(mb):
@@ -69,19 +76,86 @@ def live_runs():
     return False
 
 
-def nobody_plays(sure):
-    """Ends the script if a Set plays or records (recording is playing too). The installed Push Manager knows."""
+def live_plays():
+    """True, False, or None: Live runs, and nobody can say it. Recording is playing too. The installed Push Manager knows."""
     if not live_runs():
-        return
-    answer = {}
-    with contextlib.suppress(OSError, ValueError, http.client.HTTPException):
+        return False
+    with contextlib.suppress(OSError, ValueError, AttributeError, http.client.HTTPException):
         c = http.client.HTTPConnection("127.0.0.1", 7701, timeout=5)
-        c.request("GET", "/api/live/playing")
-        answer = json.loads(c.getresponse().read())
-    if answer.get("playing") is True:
-        sys.exit("Live plays or records. Stop it first.")
-    if answer.get("playing") is not False and not sure:
-        sys.exit("Live runs, and does not say if it plays. If it does not: --nobody-plays")
+        try:
+            c.request("GET", "/api/live/playing")
+            return json.loads(c.getresponse().read()).get("playing")
+        finally:
+            c.close()
+    return None
+
+
+PLAYS = "Live plays or records. Stop it first."
+UNKNOWN = "Live runs, and does not say if it plays. If it does not: --nobody-plays"
+
+
+class Watch(threading.Thread):
+    """Asks once a second. As soon as a Set plays or records, all of ours is killed."""
+
+    def __init__(self, sure):
+        super().__init__(daemon=True)
+        self.sure, now = sure, live_plays()
+        if now or now is None and not sure:
+            sys.exit(PLAYS if now else UNKNOWN)
+        self.start()
+
+    def run(self):
+        silent = 0
+        while not End.why:
+            time.sleep(1)
+            now = live_plays()
+            silent = silent + 1 if now is None and not self.sure else 0
+            if now or silent > 4:  # one lost answer is no reason
+                End.why = "Live began to play or record. Stopped, nothing is left." if now else UNKNOWN
+                for m in list(Manager.all):
+                    m.kill()
+                os.kill(os.getpid(), signal.SIGTERM)
+
+
+class End:
+    """Ctrl-C, TERM, HUP: the first one ends us, all others are too late to disturb the cleaning."""
+    begun, why = False, None
+
+    @classmethod
+    def signal(cls, *_):
+        if not cls.begun:
+            cls.begun = True
+            raise SystemExit(cls.why or 1)
+
+
+def leftovers(where):
+    """Folders of an earlier start that was killed with -9, or lost its power. Only named: they are yours."""
+    for path in glob.glob(glob.escape(where) + "/" + PREFIX + "*"):
+        with contextlib.suppress(OSError):
+            f = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)  # its script runs: it is locked
+                print("Left by an earlier start, you can delete it: " + path, flush=True)
+            except BlockingIOError:
+                pass
+            finally:
+                os.close(f)
+
+
+def start(main):
+    """Runs main(). Whatever happens, no program and no folder of ours stays."""
+    for sig in signal.SIGINT, signal.SIGTERM, signal.SIGHUP:
+        signal.signal(sig, End.signal)
+    try:
+        main()
+    except (Exception, SystemExit):
+        if End.why:  # the rest only follows from it
+            sys.exit(End.why)
+        raise
+    finally:
+        End.begun = True
+        for m in list(Manager.all):
+            m.close()
 
 
 def own_disks(folder):
@@ -117,24 +191,27 @@ def own_disks(folder):
 
 class Manager:
     """A second Push Manager. with Manager(program, folder) as m"""
+    all = set()
 
     def __init__(self, program, where="/data"):
         self.go = program.endswith(":go")
         self.program = os.path.abspath(program[:-3] if self.go else program)
-        self.where, self.process, self.log = where, None, None
+        self.process, self.log, self.lock = None, None, None
+        self.folder = where + "/" + PREFIX + secrets.token_hex(4)
 
     def __enter__(self):
         if sys.platform != "linux" or os.getuid():
             sys.exit("only on Linux, as root")
         if not os.access(self.program, os.X_OK):
             sys.exit("no program: " + self.program)
-        for sig in signal.SIGTERM, signal.SIGHUP:  # so that the folder goes too
-            signal.signal(sig, lambda *_: sys.exit(1))
-        self.folder = tempfile.mkdtemp(prefix="push-manager-measure-", dir=self.where)
+        Manager.all.add(self)  # before anything is there
         try:
+            os.mkdir(self.folder, 0o700)
+            self.lock = os.open(self.folder, os.O_RDONLY)
+            fcntl.flock(self.lock, fcntl.LOCK_EX)
             self.start()
         except BaseException:
-            self.__exit__()
+            self.close()
             raise
         return self
 
@@ -186,21 +263,38 @@ class Manager:
         return json.loads(self.ask("/api/status")[1]).get("parts") or {}
 
     def __exit__(self, *_):
+        self.close()
+
+    def kill(self):
+        if self.process:
+            with contextlib.suppress(OSError):
+                for pid in self.pids():
+                    os.kill(pid, signal.SIGKILL)
+
+    def close(self):
+        """Can be called again, also when it was stopped in the middle."""
         if self.process:
             all = self.pids()
+            if End.begun:
+                self.kill()
             if self.process.poll() is None:
                 self.process.terminate()
                 try:
                     self.process.wait(10)
                 except subprocess.TimeoutExpired:
-                    self.process.kill()
+                    self.kill()
                     self.process.wait()
             end = time.monotonic() + 3  # the Rust part may write for 1 s more
             while any(os.path.exists("/proc/%d" % p) for p in all) and time.monotonic() < end:
                 time.sleep(0.05)
         if self.log:
             self.log.close()
-        shutil.rmtree(self.folder)
+        if os.path.isdir(self.folder):
+            shutil.rmtree(self.folder)
+        if self.lock is not None:
+            os.close(self.lock)
+            self.lock = None
+        Manager.all.discard(self)
 
     def draw(self, n):
         """The hook's file with the picture of the screen, made up: a part changes."""
@@ -250,8 +344,8 @@ class Manager:
         """mb: bytes, or a number of MB."""
         piece = os.urandom(MB)
         data = [mb] if isinstance(mb, bytes) else [piece] * mb
-        head = b'--b\r\nContent-Disposition: form-data; name="file"; filename="%s"\r\n\r\n' % name.encode()
-        self.ask("/api/upload?path=" + urllib.parse.quote(folder), "POST", [head, *data, b"\r\n--b--\r\n"], {"Content-Type": "multipart/form-data; boundary=b"})
+        head = b'--%s\r\nContent-Disposition: form-data; name="file"; filename="%s"\r\n\r\n' % (BOUNDARY, name.encode())
+        self.ask("/api/upload?path=" + urllib.parse.quote(folder), "POST", [head, *data, b"\r\n--%s--\r\n" % BOUNDARY], {"Content-Type": "multipart/form-data; boundary=" + BOUNDARY.decode()})
 
     def download(self, name):
         return self.ask("/api/download?path=" + urllib.parse.quote(MUSIC + "/" + name))[0]
@@ -375,7 +469,7 @@ def lines(m):
             m.ask(p)
 
     def viewer():
-        end, n, since = time.monotonic() + max(3, 60 * SCALE), 1, 0
+        end, n, since = time.monotonic() + max(3, 20 * SCALE), 1, 0
         while time.monotonic() < end:
             m.draw(n)
             m.ask("/api/display/mirror/frame?since=%d" % since, good=(200, 204))
@@ -398,7 +492,7 @@ def lines(m):
     yield "%d MB down" % (size(512) // MB), lambda: m.file("down", size(512)), lambda: m.download("down")
     yield "ZIP of %d MB" % (size(500) // MB), lambda: [m.file("zip/%d" % i, size(500) // 10) for i in range(10)], lambda: m.download("zip")
     yield "copy of %d MB" % (size(2048) // MB), lambda: [m.file("big/%d" % i, size(2048) // 4) for i in range(4)], lambda: m.json("copy", {"src": MUSIC + "/big", "dst": MUSIC + "/big2"})
-    yield "picture of the screen, one viewer for %d s" % max(3, 60 * SCALE), nothing, viewer
+    yield "picture of the screen, one viewer for %d s" % max(3, 20 * SCALE), nothing, viewer
 
 
 def idle(where, programs):
@@ -431,8 +525,9 @@ def one(program, where, number):
         took = time.monotonic() - begin
         time.sleep(0.3)  # what is left to do after the answer
         out = {what + ", ms": took * 1000, "   processor time, ms": m.used() - before, "   memory at its peak, MB": peak.stop()}
-        time.sleep(REST)
-        out["   memory %g s after it, MB" % REST] = m.memory()
+        rest = round(REST / 6, 1) if " times" in what else REST  # small requests leave nothing big behind
+        time.sleep(rest)
+        out["   memory %g s after it, MB" % rest] = m.memory()
         return out
 
 
@@ -440,17 +535,55 @@ def middle(v):
     return "%9.1f (%.1f to %.1f)" % (statistics.median(v), min(v), max(v))
 
 
-def verdict(old, new):
-    more = statistics.median(new) - statistics.median(old)
-    if min(new) > max(old):
-        return "WORSE by %.1f" % more
-    return "better" if max(new) < min(old) else "no difference to see"
+def least(what, old):
+    """The smallest difference that counts, above what chance does with one program on both sides."""
+    if "XRUN" in what:
+        return 1
+    if "memory" in what:
+        return 3  # Go's garbage collection
+    return max(statistics.median(old) * 0.05, 8 if "waited" in what else 2 if "write()" in what or "fsync()" in what else 10)
 
 
-def table(results):
+def worse(what, old, new):
+    """In each set of ROUNDS: all values of NEW above all of OLD, and the middle rises by least()."""
+    sets = [(old[i:i + ROUNDS], new[i:i + ROUNDS]) for i in range(0, len(old), ROUNDS)]
+    return all(min(n) > max(o) and statistics.median(n) - statistics.median(o) >= least(what, o) for o, n in sets)
+
+
+def verdict(what, old, new):
+    a, b = statistics.median(old), statistics.median(new)
+    out = "WORSE by %.1f" % (b - a) if worse(what, old, new) else "better" if min(old) - max(new) >= least(what, old) else "same"
+    # With this spread, the middle must rise by so much before we would say WORSE
+    out += ", sees +%.1f" % max(least(what, old), max(old) - a + b - min(new))
+    if "memory" in what:
+        out += ", limit +20: " + ("kept" if b - a <= 20 else "BROKEN")
+    if "write()" in what:
+        out += ", limit 50: " + ("kept" if max(new) <= 50 else "BROKEN" if max(old) <= 50 else "BROKEN, by OLD too")
+    if "waited" in what:
+        out += ", limit 64: " + ("kept" if max(new) <= 64 else "BROKEN" if max(old) <= 64 else "BROKEN, by OLD too")
+    return out
+
+
+def table(measure):
+    """measure() gives {line: values} for each program. A line that looks worse is measured once more:
+    of about 70 lines, one is often apart by chance. Not twice."""
+    results = measure()
+    if len(results) == 2 and any(worse(what, *(r[what] for r in results)) for what in results[0]):
+        for r, more in zip(results, measure()):
+            for what, values in more.items():
+                r[what] += values
     for what in results[0]:
         all = [r[what] for r in results]
-        print("%-52s %s" % (what, "".join("%-34s" % middle(v) for v in all) + (verdict(*all) if len(all) == 2 else "")), flush=True)
+        print("%-52s %s" % (what, "".join("%-34s" % middle(v) for v in all) + (verdict(what, *all) if len(all) == 2 else "")), flush=True)
+
+
+def rounds(programs, one):
+    results = [{} for _ in programs]
+    for n in range(ROUNDS):
+        for i in range(len(programs))[::-1 if n % 2 else 1]:
+            for what, v in one(programs[i]).items():
+                results[i].setdefault(what, []).append(v)
+    return results
 
 
 def options(text, more=()):
@@ -478,24 +611,19 @@ def main():
     with open("/proc/meminfo") as f:
         if next(int(x.split()[1]) for x in f if x.startswith("MemAvailable:")) < 1500 * 1024:
             sys.exit("1500 MB of memory must be free")
-    nobody_plays(o.nobody_plays)
+    leftovers(o.folder)
+    Watch(o.nobody_plays)
     for p in o.programs:
         with Manager(p, o.folder) as m:
             print("%s: %s" % (p, m.parts() or "Go, no Rust part"))
     print("%-52s %s" % ("%d rounds: middle (smallest to largest)" % ROUNDS, "".join("%-34s" % ("  " + x[-30:]) for x in o.programs)), flush=True)
     if o.only in "idle":
-        table(idle(o.folder, o.programs))
+        table(lambda: idle(o.folder, o.programs))
     for number, name in enumerate(names):
         if o.only not in name:
             continue
-        results = [{} for _ in o.programs]
-        for n in range(ROUNDS):
-            for i in range(len(o.programs))[::-1 if n % 2 else 1]:
-                nobody_plays(o.nobody_plays)  # somebody may have started meanwhile
-                for what, v in one(o.programs[i], o.folder, number).items():
-                    results[i].setdefault(what, []).append(v)
-        table(results)
+        table(lambda: rounds(o.programs, lambda p: one(p, o.folder, number)))
 
 
 if __name__ == "__main__":
-    main()
+    start(main)

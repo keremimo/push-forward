@@ -8,7 +8,449 @@
 #   F1       a link: both sides 403. The race is a rule in cases.py, not a line here
 #   F3       links in a ZIP: both sides leave them out. Only the read error in the middle is left
 #   F8, F13  both sides do it since bab2f97
+#   F9       names and reasons of the system are made equal before
 #   F11      times are compared as moments
 #   F12      both sides sort by bytes since bab2f97
+#   F14      the load of a program is chance: only its limits are tested
+#   F21      time only: rules in cases.py
+#   F22      drive.py allows it: one framebuf and one mirror, no more
+#   F23      not tested: needs a disk that these containers may not have
+# Screenshots beside a writer that never pauses can be torn. drive.py counts them on both sides.
 # A folder with another disk in it: both sides 409 since b6fc874.
 # A number that the plan does not have, or an unknown group, is an error (exit code 2).
+
+F2 write: upload: 80 MB, where it lies half way | 1 half way | something lies in /tmp | old true | new false
+
+F3 read: ZIP and download: a file changes while it is read | 2 ZIP: a later file is gone | whole, or it breaks off | old "no" | new "yes"
+F3 read: ZIP and download: a file changes while it is read | 4 ZIP: a later folder is gone | whole, or it breaks off | old "no" | new "yes"
+F3 read: ZIP and download: a file changes while it is read | 6 ZIP: a later file is a folder now | whole, or it breaks off | old "no" | new "yes"
+F3 read: ZIP and download: a file changes while it is read | 8 ZIP: the file that is read gets short | whole, or it breaks off | old "no" | new "yes"
+
+F4 full: a drive of 24 MB: upload | 2 upload to /run/media/SMALL: file=there | status | old 500 | new 507
+F4 full: a drive of 24 MB: upload | 2 upload to /run/media/SMALL: file=there | body | old "(system error)" | new "Not enough space: 21 MB must be free, 13 MB are.\n"
+F4 full: a drive of 24 MB: upload | 3 upload to /run/media/SMALL/new/folder: file=big | status | old 500 | new 507
+F4 full: a drive of 24 MB: upload | 3 upload to /run/media/SMALL/new/folder: file=big | body | old "(system error)" | new "Not enough space: 21 MB must be free, 13 MB are.\n"
+F4 full: a drive of 24 MB: upload | 3 upload to /run/media/SMALL/new/folder: file=big | files changed./run/media/SMALL/new | old "dir 755 0:0" | new "(nothing)"
+F4 full: a drive of 24 MB: upload | 3 upload to /run/media/SMALL/new/folder: file=big | files changed./run/media/SMALL/new/folder | old "dir 755 0:0" | new "(nothing)"
+F4 full: a drive of 24 MB: upload | 4 upload to /run/media/SMALL: file=one, file=two | status | old 500 | new 507
+F4 full: a drive of 24 MB: upload | 4 upload to /run/media/SMALL: file=one, file=two | body | old "(system error)" | new "Not enough space: 17 MB must be free, 13 MB are.\n"
+F4 full: a drive of 24 MB: upload | 4 upload to /run/media/SMALL: file=one, file=two | files changed./run/media/SMALL/one | old "file 644 0:0 6291456 bytes time now sha256 41fe69d4bf3f38b343a85fbe3e095809423a634e3395b944356ef88714466ed2" | new "(nothing)"
+F4 full: a drive of 24 MB: upload | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/new | old "gone" | new "(nothing)"
+F4 full: a drive of 24 MB: upload | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/new/folder | old "gone" | new "(nothing)"
+F4 full: a drive of 24 MB: upload | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/one | old "gone" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 1 POST /api/copy {"src": "/data/Music/big", "dst": "/run/media/SMALL/big"} | status | old 500 | new 507
+F4 full: a drive of 24 MB: copy and rename | 1 POST /api/copy {"src": "/data/Music/big", "dst": "/run/media/SMALL/big"} | body | old "(system error)" | new "Not enough space: 30 MB must be free, 24 MB are.\n"
+F4 full: a drive of 24 MB: copy and rename | 2 POST /api/copy {"src": "/data/Music/set", "dst": "/run/media/SMALL/set"} | status | old 500 | new 507
+F4 full: a drive of 24 MB: copy and rename | 2 POST /api/copy {"src": "/data/Music/set", "dst": "/run/media/SMALL/set"} | body | old "(system error)" | new "Not enough space: 30 MB must be free, 24 MB are.\n"
+F4 full: a drive of 24 MB: copy and rename | 2 POST /api/copy {"src": "/data/Music/set", "dst": "/run/media/SMALL/set"} | files changed./run/media/SMALL/set | old "dir 755 0:0" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 2 POST /api/copy {"src": "/data/Music/set", "dst": "/run/media/SMALL/set"} | files changed./run/media/SMALL/set/a | old "file 644 0:0 10485760 bytes time now sha256 9b22da2b235f8dd7f8fc8b953c0d511823f4c4b04d262f6ef6fcb52c97cc86fa" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 2 POST /api/copy {"src": "/data/Music/set", "dst": "/run/media/SMALL/set"} | files changed./run/media/SMALL/set/b | old "dir 755 0:0" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 2 POST /api/copy {"src": "/data/Music/set", "dst": "/run/media/SMALL/set"} | files changed./run/media/SMALL/set/b/b | old "file 644 0:0 10485760 bytes time now sha256 78f9393b9245c0ff74c1bb9b869b01a04020ec86de05d1f866602894c2d481c5" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 3 POST /api/copy {"src": "/data/Music/set/a", "dst": "/run/media/SMALL/a"} | status | old 500 | new 200
+F4 full: a drive of 24 MB: copy and rename | 3 POST /api/copy {"src": "/data/Music/set/a", "dst": "/run/media/SMALL/a"} | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F4 full: a drive of 24 MB: copy and rename | 3 POST /api/copy {"src": "/data/Music/set/a", "dst": "/run/media/SMALL/a"} | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 3 POST /api/copy {"src": "/data/Music/set/a", "dst": "/run/media/SMALL/a"} | body | old "(system error)" | new {"copied": "/run/media/SMALL/a"}
+F4 full: a drive of 24 MB: copy and rename | 3 POST /api/copy {"src": "/data/Music/set/a", "dst": "/run/media/SMALL/a"} | files changed./run/media/SMALL/a | old "(nothing)" | new "file 644 0:0 10485760 bytes time now sha256 9b22da2b235f8dd7f8fc8b953c0d511823f4c4b04d262f6ef6fcb52c97cc86fa"
+F4 full: a drive of 24 MB: copy and rename | 5 POST /api/copy {"src": "/run/media/SMALL/a", "dst": "/run/media/SMALL/a2"} | status | old 404 | new 200
+F4 full: a drive of 24 MB: copy and rename | 5 POST /api/copy {"src": "/run/media/SMALL/a", "dst": "/run/media/SMALL/a2"} | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F4 full: a drive of 24 MB: copy and rename | 5 POST /api/copy {"src": "/run/media/SMALL/a", "dst": "/run/media/SMALL/a2"} | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 5 POST /api/copy {"src": "/run/media/SMALL/a", "dst": "/run/media/SMALL/a2"} | body | old "not found\n" | new {"copied": "/run/media/SMALL/a2"}
+F4 full: a drive of 24 MB: copy and rename | 5 POST /api/copy {"src": "/run/media/SMALL/a", "dst": "/run/media/SMALL/a2"} | files changed./run/media/SMALL/a2 | old "(nothing)" | new "file 644 0:0 10485760 bytes time now sha256 9b22da2b235f8dd7f8fc8b953c0d511823f4c4b04d262f6ef6fcb52c97cc86fa"
+F4 full: a drive of 24 MB: copy and rename | 6 POST /api/copy {"src": "/run/media/SMALL/a", "dst": "/run/media/SMALL/a3"} | status | old 404 | new 507
+F4 full: a drive of 24 MB: copy and rename | 6 POST /api/copy {"src": "/run/media/SMALL/a", "dst": "/run/media/SMALL/a3"} | body | old "not found\n" | new "Not enough space: 10 MB must be free, 4 MB are.\n"
+F4 full: a drive of 24 MB: copy and rename | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/set | old "gone" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/set/a | old "gone" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/set/b | old "gone" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/set/b/b | old "gone" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/a | old "(nothing)" | new "gone"
+F4 full: a drive of 24 MB: copy and rename | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/a2 | old "(nothing)" | new "gone"
+F4 full: less than 1 GiB free on /data | 1 upload to /data/Music: file=small | status | old 200 | new 507
+F4 full: less than 1 GiB free on /data | 1 upload to /data/Music: file=small | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F4 full: less than 1 GiB free on /data | 1 upload to /data/Music: file=small | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F4 full: less than 1 GiB free on /data | 1 upload to /data/Music: file=small | body | old {"count": 1, "uploaded": ["small"]} | new "Not enough space: 1025 MB must be free, 298 MB are.\n"
+F4 full: less than 1 GiB free on /data | 1 upload to /data/Music: file=small | files changed./data/Music/small | old "file 644 1000:100 5 bytes time now sha256 ae0bd9087e565ae30cedb7054ea974ff4639f48528fe52e42640facf73e8b444 b'small'" | new "(nothing)"
+F4 full: less than 1 GiB free on /data | 2 upload to /data/Music/new: file=two | status | old 200 | new 507
+F4 full: less than 1 GiB free on /data | 2 upload to /data/Music/new: file=two | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F4 full: less than 1 GiB free on /data | 2 upload to /data/Music/new: file=two | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F4 full: less than 1 GiB free on /data | 2 upload to /data/Music/new: file=two | body | old {"count": 1, "uploaded": ["two"]} | new "Not enough space: 1027 MB must be free, 298 MB are.\n"
+F4 full: less than 1 GiB free on /data | 2 upload to /data/Music/new: file=two | files changed./data/Music/new | old "dir 755 1000:100" | new "(nothing)"
+F4 full: less than 1 GiB free on /data | 2 upload to /data/Music/new: file=two | files changed./data/Music/new/two | old "file 644 1000:100 2097152 bytes time now sha256 7a5ccb772098200c4545c4dab5bccc4398364b4d3c6f354cebb06b2fae436912" | new "(nothing)"
+F4 full: less than 1 GiB free on /data | 3 POST /api/copy {"src": "/data/Music/a", "dst": "/data/Music/b"} | status | old 200 | new 507
+F4 full: less than 1 GiB free on /data | 3 POST /api/copy {"src": "/data/Music/a", "dst": "/data/Music/b"} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F4 full: less than 1 GiB free on /data | 3 POST /api/copy {"src": "/data/Music/a", "dst": "/data/Music/b"} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F4 full: less than 1 GiB free on /data | 3 POST /api/copy {"src": "/data/Music/a", "dst": "/data/Music/b"} | body | old {"copied": "/data/Music/b"} | new "Not enough space: 1025 MB must be free, 298 MB are.\n"
+F4 full: less than 1 GiB free on /data | 3 POST /api/copy {"src": "/data/Music/a", "dst": "/data/Music/b"} | files changed./data/Music/b | old "file 644 1000:100 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F4 full: less than 1 GiB free on /data | 4 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | status | old 200 | new 507
+F4 full: less than 1 GiB free on /data | 4 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F4 full: less than 1 GiB free on /data | 4 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F4 full: less than 1 GiB free on /data | 4 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | body | old {"copied": "/data/Music/g"} | new "Not enough space: 1025 MB must be free, 298 MB are.\n"
+F4 full: less than 1 GiB free on /data | 4 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | files changed./data/Music/g | old "dir 755 1000:100" | new "(nothing)"
+F4 full: less than 1 GiB free on /data | 4 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | files changed./data/Music/g/a | old "file 644 1000:100 1048576 bytes time now sha256 cad0b0e2be6ac2ca3873c747f543e902f1a9e0c3996c71c79a0af56e7c98e10f" | new "(nothing)"
+F4 full: /data is full | 1 upload to /data/Music: file=there | status | old 500 | new 507
+F4 full: /data is full | 1 upload to /data/Music: file=there | body | old "(system error)" | new "Not enough space: 1045 MB must be free, 13 MB are.\n"
+F4 full: /data is full | 2 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | status | old 200 | new 507
+F4 full: /data is full | 2 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F4 full: /data is full | 2 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F4 full: /data is full | 2 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | body | old {"copied": "/data/Music/g"} | new "Not enough space: 1034 MB must be free, 13 MB are.\n"
+F4 full: /data is full | 2 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | files changed./data/Music/g | old "dir 755 1000:100" | new "(nothing)"
+F4 full: /data is full | 2 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | files changed./data/Music/g/a | old "file 644 1000:100 5242880 bytes time now sha256 4741179fe197401593548f0ba70dbaab8822253a52c9d9608f34a83fc9dd7125" | new "(nothing)"
+F4 full: /data is full | 2 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | files changed./data/Music/g/b | old "file 644 1000:100 5242880 bytes time now sha256 8ecda12131e3d808dbd9c1b101335df9cfba588bfe5cdce1064046b0fdc6b921" | new "(nothing)"
+F4 full: /data is full | 3 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/h"} | status | old 500 | new 507
+F4 full: /data is full | 3 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/h"} | body | old "(system error)" | new "Not enough space: 1034 MB must be free, 13 MB are.\n"
+F4 full: /data is full | 3 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/h"} | files changed./data/Music/h | old "dir 755 1000:100" | new "(nothing)"
+
+F5 write: upload: places | 6 upload to /run/media/pulled out: file=f.wav | status | old 200 | new 409
+F5 write: upload: places | 6 upload to /run/media/pulled out: file=f.wav | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F5 write: upload: places | 6 upload to /run/media/pulled out: file=f.wav | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F5 write: upload: places | 6 upload to /run/media/pulled out: file=f.wav | body | old {"count": 1, "uploaded": ["f.wav"]} | new "This drive is not plugged in.\n"
+F5 write: upload: places | 6 upload to /run/media/pulled out: file=f.wav | files changed./run/media/pulled out/f.wav | old "file 644 1000:100 5 bytes time now sha256 598037c75e45db0cfe570ca558519539710d28b099fd564aef98324fd4d5e920 b'sound'" | new "(nothing)"
+F5 write: upload: places | 7 upload to /run/media/none: file=f.wav | status | old 200 | new 409
+F5 write: upload: places | 7 upload to /run/media/none: file=f.wav | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F5 write: upload: places | 7 upload to /run/media/none: file=f.wav | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F5 write: upload: places | 7 upload to /run/media/none: file=f.wav | body | old {"count": 1, "uploaded": ["f.wav"]} | new "This drive is not plugged in.\n"
+F5 write: upload: places | 7 upload to /run/media/none: file=f.wav | files changed./run/media/none | old "dir 755 0:0" | new "(nothing)"
+F5 write: upload: places | 7 upload to /run/media/none: file=f.wav | files changed./run/media/none/f.wav | old "file 644 0:0 5 bytes time now sha256 598037c75e45db0cfe570ca558519539710d28b099fd564aef98324fd4d5e920 b'sound'" | new "(nothing)"
+F5 write: copy: files and folders | 21 POST /api/copy {"src": "/data/Music/set/a.wav", "dst": "/run/media/none/x"} | status | old 200 | new 409
+F5 write: copy: files and folders | 21 POST /api/copy {"src": "/data/Music/set/a.wav", "dst": "/run/media/none/x"} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F5 write: copy: files and folders | 21 POST /api/copy {"src": "/data/Music/set/a.wav", "dst": "/run/media/none/x"} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F5 write: copy: files and folders | 21 POST /api/copy {"src": "/data/Music/set/a.wav", "dst": "/run/media/none/x"} | body | old {"copied": "/run/media/none/x"} | new "This drive is not plugged in.\n"
+F5 write: copy: files and folders | 21 POST /api/copy {"src": "/data/Music/set/a.wav", "dst": "/run/media/none/x"} | files changed./run/media/none | old "dir 755 0:0" | new "(nothing)"
+F5 write: copy: files and folders | 21 POST /api/copy {"src": "/data/Music/set/a.wav", "dst": "/run/media/none/x"} | files changed./run/media/none/x | old "file 644 0:0 200000 bytes time now sha256 6fb5176792f4a2caf522c00f9726616c07b08a7c35ec538f4987a4c6fc09c46e" | new "(nothing)"
+
+F6 read: names that are hard: list and download | 55 GET /api/download?path=/data/Music/... | status | old 403 | new 200
+F6 read: names that are hard: list and download | 55 GET /api/download?path=/data/Music/... | headers.accept-ranges | old "(nothing)" | new "bytes"
+F6 read: names that are hard: list and download | 55 GET /api/download?path=/data/Music/... | headers.content-disposition | old "(nothing)" | new "attachment; filename=\"...\""
+F6 read: names that are hard: list and download | 55 GET /api/download?path=/data/Music/... | headers.content-length | old "(nothing)" | new "8"
+F6 read: names that are hard: list and download | 55 GET /api/download?path=/data/Music/... | headers.last-modified | old "(nothing)" | new 1750000000000000000
+F6 read: names that are hard: list and download | 55 GET /api/download?path=/data/Music/... | body | old "path not allowed: /data/Music/... (must be under an allowed root)\n" | new "I am ..."
+F6 read: names that are hard: list and download | 58 GET /api/download?path=/data/Music/..x | status | old 403 | new 200
+F6 read: names that are hard: list and download | 58 GET /api/download?path=/data/Music/..x | headers.accept-ranges | old "(nothing)" | new "bytes"
+F6 read: names that are hard: list and download | 58 GET /api/download?path=/data/Music/..x | headers.content-disposition | old "(nothing)" | new "attachment; filename=\"..x\""
+F6 read: names that are hard: list and download | 58 GET /api/download?path=/data/Music/..x | headers.content-length | old "(nothing)" | new "8"
+F6 read: names that are hard: list and download | 58 GET /api/download?path=/data/Music/..x | headers.last-modified | old "(nothing)" | new 1750000000000000000
+F6 read: names that are hard: list and download | 58 GET /api/download?path=/data/Music/..x | body | old "path not allowed: /data/Music/..x (must be under an allowed root)\n" | new "I am ..x"
+F6 write: upload: names | 13 upload to /data/Music: file=..x | status | old 500 | new 200
+F6 write: upload: names | 13 upload to /data/Music: file=..x | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: upload: names | 13 upload to /data/Music: file=..x | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: upload: names | 13 upload to /data/Music: file=..x | body | old "destination not allowed: path not allowed: /data/Music/..x (must be under an allowed root)\n" | new {"count": 1, "uploaded": ["..x"]}
+F6 write: upload: names | 13 upload to /data/Music: file=..x | files changed./data/Music/..x | old "(nothing)" | new "file 644 1000:100 9 bytes time now sha256 ba773bf7a8599c33f8d4aee1dd6fed3e3735614eff9b023945bc1eef4f511ca6 b'I am here'"
+F6 write: names that are hard: all actions | 46 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..."} | status | old 500 | new 200
+F6 write: names that are hard: all actions | 46 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..."} | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 46 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..."} | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 46 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..."} | body | old "path not allowed: /data/Music/... (must be under an allowed root)\n" | new {"copied": "/data/Music/..."}
+F6 write: names that are hard: all actions | 46 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..."} | files changed./data/Music/... | old "(nothing)" | new "file 644 1000:100 1 bytes time now sha256 67fd677a8bdb8fd618737346ba973ce75c579fea40f28a126b99ef776071f408 b's'"
+F6 write: names that are hard: all actions | 47 POST /api/rename {"old": "/data/Music/...", "new": "/data/Music/2..."} | status | old 500 | new 200
+F6 write: names that are hard: all actions | 47 POST /api/rename {"old": "/data/Music/...", "new": "/data/Music/2..."} | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 47 POST /api/rename {"old": "/data/Music/...", "new": "/data/Music/2..."} | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 47 POST /api/rename {"old": "/data/Music/...", "new": "/data/Music/2..."} | body | old "path not allowed: /data/Music/... (must be under an allowed root)\n" | new {"renamed": "/data/Music/2..."}
+F6 write: names that are hard: all actions | 47 POST /api/rename {"old": "/data/Music/...", "new": "/data/Music/2..."} | files changed./data/Music/... | old "(nothing)" | new "gone"
+F6 write: names that are hard: all actions | 47 POST /api/rename {"old": "/data/Music/...", "new": "/data/Music/2..."} | files changed./data/Music/2... | old "(nothing)" | new "file 644 1000:100 1 bytes time now sha256 67fd677a8bdb8fd618737346ba973ce75c579fea40f28a126b99ef776071f408 b's'"
+F6 write: names that are hard: all actions | 48 DELETE /api/delete?path=/data/Music/2... | status | old 404 | new 200
+F6 write: names that are hard: all actions | 48 DELETE /api/delete?path=/data/Music/2... | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 48 DELETE /api/delete?path=/data/Music/2... | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 48 DELETE /api/delete?path=/data/Music/2... | body | old "not found\n" | new {"deleted": "/data/Music/2..."}
+F6 write: names that are hard: all actions | 48 DELETE /api/delete?path=/data/Music/2... | files changed./data/Music/2... | old "(nothing)" | new "gone"
+F6 write: names that are hard: all actions | 49 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..x"} | status | old 500 | new 200
+F6 write: names that are hard: all actions | 49 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..x"} | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 49 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..x"} | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 49 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..x"} | body | old "path not allowed: /data/Music/..x (must be under an allowed root)\n" | new {"copied": "/data/Music/..x"}
+F6 write: names that are hard: all actions | 49 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..x"} | files changed./data/Music/..x | old "(nothing)" | new "file 644 1000:100 1 bytes time now sha256 67fd677a8bdb8fd618737346ba973ce75c579fea40f28a126b99ef776071f408 b's'"
+F6 write: names that are hard: all actions | 50 POST /api/rename {"old": "/data/Music/..x", "new": "/data/Music/2..x"} | status | old 500 | new 200
+F6 write: names that are hard: all actions | 50 POST /api/rename {"old": "/data/Music/..x", "new": "/data/Music/2..x"} | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 50 POST /api/rename {"old": "/data/Music/..x", "new": "/data/Music/2..x"} | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 50 POST /api/rename {"old": "/data/Music/..x", "new": "/data/Music/2..x"} | body | old "path not allowed: /data/Music/..x (must be under an allowed root)\n" | new {"renamed": "/data/Music/2..x"}
+F6 write: names that are hard: all actions | 50 POST /api/rename {"old": "/data/Music/..x", "new": "/data/Music/2..x"} | files changed./data/Music/..x | old "(nothing)" | new "gone"
+F6 write: names that are hard: all actions | 50 POST /api/rename {"old": "/data/Music/..x", "new": "/data/Music/2..x"} | files changed./data/Music/2..x | old "(nothing)" | new "file 644 1000:100 1 bytes time now sha256 67fd677a8bdb8fd618737346ba973ce75c579fea40f28a126b99ef776071f408 b's'"
+F6 write: names that are hard: all actions | 51 DELETE /api/delete?path=/data/Music/2..x | status | old 404 | new 200
+F6 write: names that are hard: all actions | 51 DELETE /api/delete?path=/data/Music/2..x | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 51 DELETE /api/delete?path=/data/Music/2..x | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 51 DELETE /api/delete?path=/data/Music/2..x | body | old "not found\n" | new {"deleted": "/data/Music/2..x"}
+F6 write: names that are hard: all actions | 51 DELETE /api/delete?path=/data/Music/2..x | files changed./data/Music/2..x | old "(nothing)" | new "gone"
+F6 write: names that are hard: all actions | 96 DELETE /api/delete?path=/data/Music/... | status | old 500 | new 200
+F6 write: names that are hard: all actions | 96 DELETE /api/delete?path=/data/Music/... | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 96 DELETE /api/delete?path=/data/Music/... | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 96 DELETE /api/delete?path=/data/Music/... | body | old "path not allowed: /data/Music/... (must be under an allowed root)\n" | new {"deleted": "/data/Music/..."}
+F6 write: names that are hard: all actions | 96 DELETE /api/delete?path=/data/Music/... | files changed./data/Music/... | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 25df7d148802e07eff9316fd9da39d4a3080262af69f69d889a44b91102867fc b'x'" | new "(nothing)"
+F6 write: names that are hard: all actions | 97 DELETE /api/delete?path=/data/Music/..x | status | old 500 | new 200
+F6 write: names that are hard: all actions | 97 DELETE /api/delete?path=/data/Music/..x | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 97 DELETE /api/delete?path=/data/Music/..x | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 97 DELETE /api/delete?path=/data/Music/..x | body | old "path not allowed: /data/Music/..x (must be under an allowed root)\n" | new {"deleted": "/data/Music/..x"}
+F6 write: names that are hard: all actions | 97 DELETE /api/delete?path=/data/Music/..x | files changed./data/Music/..x | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 25df7d148802e07eff9316fd9da39d4a3080262af69f69d889a44b91102867fc b'x'" | new "(nothing)"
+F6 write: upload: relativePath | 13 upload to /data/Music: file=f.wav, relativePath=..x/f.wav | status | old 500 | new 200
+F6 write: upload: relativePath | 13 upload to /data/Music: file=f.wav, relativePath=..x/f.wav | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: upload: relativePath | 13 upload to /data/Music: file=f.wav, relativePath=..x/f.wav | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: upload: relativePath | 13 upload to /data/Music: file=f.wav, relativePath=..x/f.wav | body | old "invalid relative path: ..x/f.wav\n" | new {"count": 1, "uploaded": ["f.wav"]}
+F6 write: upload: relativePath | 13 upload to /data/Music: file=f.wav, relativePath=..x/f.wav | files changed./data/Music/..x | old "(nothing)" | new "dir 755 1000:100"
+F6 write: upload: relativePath | 13 upload to /data/Music: file=f.wav, relativePath=..x/f.wav | files changed./data/Music/..x/f.wav | old "(nothing)" | new "file 644 1000:100 5 bytes time now sha256 598037c75e45db0cfe570ca558519539710d28b099fd564aef98324fd4d5e920 b'sound'"
+
+F7 web: after a refused request the connection is good, or closed | 21 upload too big, 1200000 bytes | status | old [400] | new [413]
+F7 web: after a refused request the connection is good, or closed | 24 upload too big, 3000000 bytes | status | old [400] | new [413]
+F7 write: upload: the limit | 2 limit and 1 bytes | status | old 400 | new 413
+F7 write: upload: the limit | 2 limit and 1 bytes | body | old "parse form: multipart: NextPart: http: request body too large\n" | new "The upload is too big: 1 MB at most.\n"
+F7 write: upload: the limit | 4 limit and 5000 bytes | status | old 400 | new 413
+F7 write: upload: the limit | 4 limit and 5000 bytes | body | old "parse form: http: request body too large\n" | new "The upload is too big: 1 MB at most.\n"
+F7 write: upload: the limit | 5 more than the limit is promised | status | old 400 | new 413
+F7 write: upload: the limit | 5 more than the limit is promised | body | old "parse form: http: request body too large\n" | new "The upload is too big: 1 MB at most.\n"
+F7 write: upload: the limit | 6 too big, without a length | status | old 400 | new 413
+F7 write: upload: the limit | 6 too big, without a length | body | old "parse form: http: request body too large\n" | new "The upload is too big: 1 MB at most.\n"
+F7 write: upload: the limit | 8 upload to /data/Music: file=limit -1 | status | old 400 | new 413
+F7 write: upload: the limit | 8 upload to /data/Music: file=limit -1 | body | old "parse form: multipart: NextPart: http: request body too large\n" | new "The upload is too big: 0 MB at most.\n"
+
+F10 web: copy: bodies that are a little wrong | 8 copy: keys in capitals | status | old 200 | new 400
+F10 web: copy: bodies that are a little wrong | 8 copy: keys in capitals | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: copy: bodies that are a little wrong | 8 copy: keys in capitals | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: copy: bodies that are a little wrong | 8 copy: keys in capitals | body | old {"copied": "/data/Music/caps"} | new "src and dst required\n"
+F10 web: copy: bodies that are a little wrong | 8 copy: keys in capitals | files changed./data/Music/caps | old "file 644 1000:100 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: copy: bodies that are a little wrong | 11 copy: text behind it | status | old 200 | new 400
+F10 web: copy: bodies that are a little wrong | 11 copy: text behind it | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: copy: bodies that are a little wrong | 11 copy: text behind it | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: copy: bodies that are a little wrong | 11 copy: text behind it | body | old {"copied": "/data/Music/behind"} | new "invalid request body\n"
+F10 web: copy: bodies that are a little wrong | 11 copy: text behind it | files changed./data/Music/behind | old "file 644 1000:100 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: copy: bodies that are a little wrong | 12 copy: a second one behind it | status | old 200 | new 400
+F10 web: copy: bodies that are a little wrong | 12 copy: a second one behind it | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: copy: bodies that are a little wrong | 12 copy: a second one behind it | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: copy: bodies that are a little wrong | 12 copy: a second one behind it | body | old {"copied": "/data/Music/second"} | new "invalid request body\n"
+F10 web: copy: bodies that are a little wrong | 12 copy: a second one behind it | files changed./data/Music/second | old "file 644 1000:100 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: copy: bodies that are a little wrong | 21 copy: 64 KiB and more | status | old 200 | new 400
+F10 web: copy: bodies that are a little wrong | 21 copy: 64 KiB and more | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: copy: bodies that are a little wrong | 21 copy: 64 KiB and more | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: copy: bodies that are a little wrong | 21 copy: 64 KiB and more | body | old {"copied": "/data/Music/big"} | new "invalid request body\n"
+F10 web: copy: bodies that are a little wrong | 21 copy: 64 KiB and more | files changed./data/Music/big | old "file 644 1000:100 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 8 rename: keys in capitals | status | old 200 | new 400
+F10 web: rename: bodies that are a little wrong | 8 rename: keys in capitals | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: rename: bodies that are a little wrong | 8 rename: keys in capitals | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: rename: bodies that are a little wrong | 8 rename: keys in capitals | body | old {"renamed": "/data/Music/caps"} | new "old and new required\n"
+F10 web: rename: bodies that are a little wrong | 8 rename: keys in capitals | files changed./data/Music/a | old "gone" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 8 rename: keys in capitals | files changed./data/Music/caps | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 11 rename: text behind it | status | old 200 | new 400
+F10 web: rename: bodies that are a little wrong | 11 rename: text behind it | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: rename: bodies that are a little wrong | 11 rename: text behind it | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: rename: bodies that are a little wrong | 11 rename: text behind it | body | old {"renamed": "/data/Music/behind"} | new "invalid request body\n"
+F10 web: rename: bodies that are a little wrong | 11 rename: text behind it | files changed./data/Music/a | old "gone" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 11 rename: text behind it | files changed./data/Music/behind | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 12 rename: a second one behind it | status | old 200 | new 400
+F10 web: rename: bodies that are a little wrong | 12 rename: a second one behind it | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: rename: bodies that are a little wrong | 12 rename: a second one behind it | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: rename: bodies that are a little wrong | 12 rename: a second one behind it | body | old {"renamed": "/data/Music/second"} | new "invalid request body\n"
+F10 web: rename: bodies that are a little wrong | 12 rename: a second one behind it | files changed./data/Music/a | old "gone" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 12 rename: a second one behind it | files changed./data/Music/second | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 21 rename: 64 KiB and more | status | old 200 | new 400
+F10 web: rename: bodies that are a little wrong | 21 rename: 64 KiB and more | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: rename: bodies that are a little wrong | 21 rename: 64 KiB and more | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: rename: bodies that are a little wrong | 21 rename: 64 KiB and more | body | old {"renamed": "/data/Music/big"} | new "invalid request body\n"
+F10 web: rename: bodies that are a little wrong | 21 rename: 64 KiB and more | files changed./data/Music/a | old "gone" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 21 rename: 64 KiB and more | files changed./data/Music/big | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: input/usbhid: capitals in the key, no key | 1 usbhid: {"Enabled": true} | status | old 200 | new 400
+F10 web: input/usbhid: capitals in the key, no key | 1 usbhid: {"Enabled": true} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: input/usbhid: capitals in the key, no key | 1 usbhid: {"Enabled": true} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: input/usbhid: capitals in the key, no key | 1 usbhid: {"Enabled": true} | body | old {"enabled": false} | new "bad JSON\n"
+F10 web: input/usbhid: capitals in the key, no key | 1 usbhid: {"Enabled": true} | files changed./tmp/modprobe | old "file 644 0:0 7 bytes time now sha256 01107faeb023895622c847affc85542f4e258b7e5096e30c9cf8ec5a57006bdd b'usbhid\\n'" | new "(nothing)"
+F10 web: input/usbhid: capitals in the key, no key | 2 usbhid: {"ENABLED": false} | status | old 200 | new 400
+F10 web: input/usbhid: capitals in the key, no key | 2 usbhid: {"ENABLED": false} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: input/usbhid: capitals in the key, no key | 2 usbhid: {"ENABLED": false} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: input/usbhid: capitals in the key, no key | 2 usbhid: {"ENABLED": false} | body | old {"enabled": false} | new "bad JSON\n"
+F10 web: input/usbhid: capitals in the key, no key | 2 usbhid: {"ENABLED": false} | files changed./tmp/modprobe | old "file 644 0:0 10 bytes time now sha256 de2716eb452271c43dfd53b2d14bfbcca7fa33d656b13602fc47721719bc74e7 b'-r usbhid\\n'" | new "(nothing)"
+F10 web: input/usbhid: capitals in the key, no key | 3 usbhid: {"enabled": true, "Enabled": false} | status | old 200 | new 400
+F10 web: input/usbhid: capitals in the key, no key | 3 usbhid: {"enabled": true, "Enabled": false} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: input/usbhid: capitals in the key, no key | 3 usbhid: {"enabled": true, "Enabled": false} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: input/usbhid: capitals in the key, no key | 3 usbhid: {"enabled": true, "Enabled": false} | body | old {"enabled": false} | new "bad JSON\n"
+F10 web: input/usbhid: capitals in the key, no key | 3 usbhid: {"enabled": true, "Enabled": false} | files changed./tmp/modprobe | old "file 644 0:0 10 bytes time now sha256 de2716eb452271c43dfd53b2d14bfbcca7fa33d656b13602fc47721719bc74e7 b'-r usbhid\\n'" | new "(nothing)"
+F10 web: input/usbhid: capitals in the key, no key | 5 usbhid: {"enabled": true} x | status | old 200 | new 400
+F10 web: input/usbhid: capitals in the key, no key | 5 usbhid: {"enabled": true} x | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: input/usbhid: capitals in the key, no key | 5 usbhid: {"enabled": true} x | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: input/usbhid: capitals in the key, no key | 5 usbhid: {"enabled": true} x | body | old {"enabled": false} | new "bad JSON\n"
+F10 web: input/usbhid: capitals in the key, no key | 5 usbhid: {"enabled": true} x | files changed./tmp/modprobe | old "file 644 0:0 7 bytes time now sha256 01107faeb023895622c847affc85542f4e258b7e5096e30c9cf8ec5a57006bdd b'usbhid\\n'" | new "(nothing)"
+
+F15 read: roots: other roots in hack.json | 5 ['/data/none', '/data/else/', '/data/file', '/data/Music']: /api/status | body.parts.files | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 5 ['/data/none', '/data/else/', '/data/file', '/data/Music']: /api/status | body.parts.picture | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 11 ['/run/media']: /api/status | body.parts.files | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 11 ['/run/media']: /api/status | body.parts.picture | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 17 []: /api/status | body.parts.files | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 17 []: /api/status | body.parts.picture | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 23 ['/data']: /api/status | body.parts.files | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 23 ['/data']: /api/status | body.parts.picture | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 29 ['/']: /api/status | body.parts.files | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 29 ['/']: /api/status | body.parts.picture | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 35 None: /api/status | body.parts.files | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 35 None: /api/status | body.parts.picture | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 41 ['/data/Music/../else', '/run/media/']: /api/status | body.parts.files | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 41 ['/data/Music/../else', '/run/media/']: /api/status | body.parts.picture | old "go" | new "rust"
+F15 system: hack.json: broken, empty, missing values | 9 GET /api/status | body.parts.files | old "go" | new "rust"
+F15 system: hack.json: broken, empty, missing values | 9 GET /api/status | body.parts.picture | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 2 GET /api/status | body.parts.files | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 2 GET /api/status | body.parts.picture | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 4 GET /api/status | body.parts.files | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 4 GET /api/status | body.parts.picture | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 6 GET /api/status | body.parts.files | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 6 GET /api/status | body.parts.picture | old "go" | new "rust"
+F15 web: each reading route with each method | 25 GET /api/status | body.parts.files | old "go" | new "rust"
+F15 web: each reading route with each method | 25 GET /api/status | body.parts.picture | old "go" | new "rust"
+F15 web: each reading route with each method | 26 POST /api/status | body.parts.files | old "go" | new "rust"
+F15 web: each reading route with each method | 26 POST /api/status | body.parts.picture | old "go" | new "rust"
+F15 web: each reading route with each method | 27 DELETE /api/status | body.parts.files | old "go" | new "rust"
+F15 web: each reading route with each method | 27 DELETE /api/status | body.parts.picture | old "go" | new "rust"
+F15 web: each reading route with each method | 30 PUT /api/status | body.parts.files | old "go" | new "rust"
+F15 web: each reading route with each method | 30 PUT /api/status | body.parts.picture | old "go" | new "rust"
+F15 web: private headers from outside have no effect, and never come out | 5 GET /api/status Push-Part-File=1 Push-Part-Battery=50;Charging Push-Part-Else=x push-part-file=2 | body.parts.files | old "go" | new "rust"
+F15 web: private headers from outside have no effect, and never come out | 5 GET /api/status Push-Part-File=1 Push-Part-Battery=50;Charging Push-Part-Else=x push-part-file=2 | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 73 GET /api/status Origin=http://else.test | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 73 GET /api/status Origin=http://else.test | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 74 GET /api/status Origin=http://else.test:7701 Sec-Fetch-Site=cross-site | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 74 GET /api/status Origin=http://else.test:7701 Sec-Fetch-Site=cross-site | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 75 GET /api/status Origin=http://push.local:7701 | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 75 GET /api/status Origin=http://push.local:7701 | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 76 GET /api/status Origin=http://push.local:7711 | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 76 GET /api/status Origin=http://push.local:7711 | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 77 GET /api/status Origin=https://PUSH.local | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 77 GET /api/status Origin=https://PUSH.local | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 78 GET /api/status Origin=http://push.local.else.test | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 78 GET /api/status Origin=http://push.local.else.test | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 79 GET /api/status Origin=null | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 79 GET /api/status Origin=null | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 80 GET /api/status Origin=file://push.local | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 80 GET /api/status Origin=file://push.local | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 81 GET /api/status Origin=x | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 81 GET /api/status Origin=x | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 82 GET /api/status Origin= | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 82 GET /api/status Origin= | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 83 GET /api/status Sec-Fetch-Site=cross-site | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 83 GET /api/status Sec-Fetch-Site=cross-site | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 84 GET /api/status Sec-Fetch-Site=same-site | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 84 GET /api/status Sec-Fetch-Site=same-site | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 85 GET /api/status Sec-Fetch-Site=same-origin | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 85 GET /api/status Sec-Fetch-Site=same-origin | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 86 GET /api/status Referer=http://else.test/ | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 86 GET /api/status Referer=http://else.test/ | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 87 GET /api/status Host=192.0.2.7:7701 Origin=http://192.0.2.7 | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 87 GET /api/status Host=192.0.2.7:7701 Origin=http://192.0.2.7 | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 88 GET /api/status Host=[::1]:7701 Origin=http://[::1]:80 | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 88 GET /api/status Host=[::1]:7701 Origin=http://[::1]:80 | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 89 GET /api/status Host= Origin=http:// | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 89 GET /api/status Host= Origin=http:// | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 90 GET /api/status User-Agent=Mozilla/5.0 Accept-Encoding=gzip, br | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 90 GET /api/status User-Agent=Mozilla/5.0 Accept-Encoding=gzip, br | body.parts.picture | old "go" | new "rust"
+F15 write: read-only mode | 13 GET /api/status | body.parts.files | old "go" | new "rust"
+F15 write: read-only mode | 13 GET /api/status | body.parts.picture | old "go" | new "rust"
+
+F16 system: usbhid: modprobe hangs | 1 POST /api/input/usbhid {"enabled": true} | status | old "no answer in 40 s" | new 500
+F16 system: usbhid: modprobe hangs | 1 POST /api/input/usbhid {"enabled": true} | headers | old "(nothing)" | new {"access-control-allow-headers": "Content-Type", "access-control-allow-methods": "GET, POST, DELETE, OPTIONS", "access-control-allow-origin": "*", "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff"}
+F16 system: usbhid: modprobe hangs | 1 POST /api/input/usbhid {"enabled": true} | body | old "(nothing)" | new "modprobe: stopped after 30 s\n"
+
+F17 web: values that are missing, empty, double or badly escaped | 106 POST /api/upload?x=%zz&path=/data/Music/none 146 bytes Content-Type=multipart/form-data; boundary=xXxBoundaryxXx | body | old "parse form: invalid URL escape \"%zz\"\n" | new "The upload is broken: its address cannot be read.\n"
+F17 write: upload: names | 24 upload to /data/Music: file=b'zero\x00byte' | body | old "parse form: malformed MIME header line: \"Content-Disposition: form-data; name=\\\"file\\\"; filename=\\\"zero\\x00byte\\\"\"\n" | new "The upload is broken: a name in it has control characters.\n"
+F17 write: upload: bad forms | 1 no body | body | old "parse form: request Content-Type isn't multipart/form-data\n" | new "The upload is broken: it is no form.\n"
+F17 write: upload: bad forms | 2 no Content-Type | body | old "parse form: request Content-Type isn't multipart/form-data\n" | new "The upload is broken: it is no form.\n"
+F17 write: upload: bad forms | 3 no boundary | body | old "parse form: no multipart boundary param in Content-Type\n" | new "The upload is broken: its Content-Type has no boundary.\n"
+F17 write: upload: bad forms | 4 another boundary | body | old "parse form: multipart: NextPart: EOF\n" | new "The upload is broken: it ends too early.\n"
+F17 write: upload: bad forms | 5 a plain form | body | old "parse form: request Content-Type isn't multipart/form-data\n" | new "The upload is broken: it is no form.\n"
+F17 write: upload: bad forms | 6 no end | body | old "parse form: unexpected EOF\n" | new "The upload is broken: it ends too early.\n"
+F17 write: slow clients: a steady one for 40 s, silent ones | 2 silent in the middle of the body | body | old "parse form: read tcp 127.0.0.1:7701->client: i/o timeout\n" | new "The request was cut off: read tcp 127.0.0.1:7701->client: i/o timeout\n"
+
+F18 system: usbhid: modprobe works, fails, says something | 4 POST /api/input/usbhid {"enabled": true} | body | old "mkdir: cannot create directory '/sys/module/usbhid': File exists\nexit status 1\n" | new "mkdir: cannot create directory '/sys/module/usbhid': File exists\nmodprobe: exit status: 1\n"
+F18 system: usbhid: modprobe works, fails, says something | 8 POST /api/input/usbhid {"enabled": false} | body | old "rm: cannot remove '/sys/module/usbhid': No such file or directory\nexit status 1\n" | new "rm: cannot remove '/sys/module/usbhid': No such file or directory\nmodprobe: exit status: 1\n"
+F18 system: usbhid: modprobe works, fails, says something | 9 POST /api/input/usbhid {"enabled": false} | body | old "out\nmodprobe: FATAL: Module usbhid is in use.\nexit status 1\n" | new "out\nmodprobe: FATAL: Module usbhid is in use.\nmodprobe: exit status: 1\n"
+F18 system: usbhid: modprobe works, fails, says something | 11 POST /api/input/usbhid {"enabled": true} | body | old "signal: killed\n" | new "modprobe: signal: 9 (SIGKILL)\n"
+F18 system: usbhid: modprobe works, fails, says something | 12 POST /api/input/usbhid {"enabled": true} | body | old "/fake:/usr/sbin:/usr/bin:/sbin:/bin\n0\n/\nexit status 3\n" | new "/fake:/usr/sbin:/usr/bin:/sbin:/bin\n0\n/\nmodprobe: exit status: 3\n"
+
+F19 read: names that are hard: list and download | 70 GET /api/download?path=/data/Music/%7F%01 | headers.content-disposition | old "attachment; filename=\"\u007f\u0001\"" | new "attachment; filename=\"  \""
+F19 read: names that are hard: list and download | 72 GET /api/download?path=/data/Music/dirs/%7F%01 | headers.content-disposition | old "attachment; filename=\"\u007f\u0001.zip\"" | new "attachment; filename=\"  .zip\""
+
+F20 links: in /run/media, and roots that are links | 6 POST /api/unmount?path=/run/media/mnt | status | old 200 | new 500
+F20 links: in /run/media, and roots that are links | 6 POST /api/unmount?path=/run/media/mnt | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F20 links: in /run/media, and roots that are links | 6 POST /api/unmount?path=/run/media/mnt | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F20 links: in /run/media, and roots that are links | 6 POST /api/unmount?path=/run/media/mnt | body | old {"unmounted": "/run/media/mnt"} | new "(system error)"
+F20 links: in /run/media, and roots that are links | 6 POST /api/unmount?path=/run/media/mnt | files changed./data/Music/mnt | old "dir 755 1000:100" | new "(nothing)"
+F20 links: in /run/media, and roots that are links | 9 POST /api/unmount?path=/run/media/again | status | old 200 | new 500
+F20 links: in /run/media, and roots that are links | 9 POST /api/unmount?path=/run/media/again | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F20 links: in /run/media, and roots that are links | 9 POST /api/unmount?path=/run/media/again | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F20 links: in /run/media, and roots that are links | 9 POST /api/unmount?path=/run/media/again | body | old {"unmounted": "/run/media/again"} | new "(system error)"
+F20 links: in /run/media, and roots that are links | 9 POST /api/unmount?path=/run/media/again | files changed./run/media/STICK | old "dir 755 0:0" | new "(nothing)"
+F20 links: in /run/media, and roots that are links | 9 POST /api/unmount?path=/run/media/again | files changed./run/media/STICK/a | old "gone" | new "(nothing)"
+F20 system: unmount: a link in /run/media | 1 POST /api/unmount?path=/run/media/to%20a%20drive | status | old 200 | new 500
+F20 system: unmount: a link in /run/media | 1 POST /api/unmount?path=/run/media/to%20a%20drive | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F20 system: unmount: a link in /run/media | 1 POST /api/unmount?path=/run/media/to%20a%20drive | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F20 system: unmount: a link in /run/media | 1 POST /api/unmount?path=/run/media/to%20a%20drive | body | old {"unmounted": "/run/media/to a drive"} | new "(system error)"
+F20 system: unmount: a link in /run/media | 1 POST /api/unmount?path=/run/media/to%20a%20drive | files changed./run/media/STICK | old "dir 755 0:0" | new "(nothing)"
+F20 system: unmount: a link in /run/media | 1 POST /api/unmount?path=/run/media/to%20a%20drive | files changed./run/media/STICK/a | old "gone" | new "(nothing)"
+F20 system: unmount: a link in /run/media | 2 POST /api/unmount?path=/run/media/to%20another%20disk | status | old 200 | new 500
+F20 system: unmount: a link in /run/media | 2 POST /api/unmount?path=/run/media/to%20another%20disk | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F20 system: unmount: a link in /run/media | 2 POST /api/unmount?path=/run/media/to%20another%20disk | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F20 system: unmount: a link in /run/media | 2 POST /api/unmount?path=/run/media/to%20another%20disk | body | old {"unmounted": "/run/media/to another disk"} | new "(system error)"
+F20 system: unmount: a link in /run/media | 2 POST /api/unmount?path=/run/media/to%20another%20disk | files changed./data/other | old "dir 755 1000:100" | new "(nothing)"
+F20 system: unmount: a link in /run/media | 2 POST /api/unmount?path=/run/media/to%20another%20disk | files changed./data/other/a | old "gone" | new "(nothing)"
+F20 system: unmount: a link in /run/media | 4 POST /api/unmount?path=/run/media/STICK | status | old 500 | new 200
+F20 system: unmount: a link in /run/media | 4 POST /api/unmount?path=/run/media/STICK | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F20 system: unmount: a link in /run/media | 4 POST /api/unmount?path=/run/media/STICK | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F20 system: unmount: a link in /run/media | 4 POST /api/unmount?path=/run/media/STICK | body | old "(system error)" | new {"unmounted": "/run/media/STICK"}
+F20 system: unmount: a link in /run/media | 4 POST /api/unmount?path=/run/media/STICK | files changed./run/media/STICK | old "(nothing)" | new "dir 755 0:0"
+F20 system: unmount: a link in /run/media | 4 POST /api/unmount?path=/run/media/STICK | files changed./run/media/STICK/a | old "(nothing)" | new "gone"
+
+F24 write: upload: places | 8 upload to /run/media: file=f.wav | status | old 200 | new 409
+F24 write: upload: places | 8 upload to /run/media: file=f.wav | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F24 write: upload: places | 8 upload to /run/media: file=f.wav | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F24 write: upload: places | 8 upload to /run/media: file=f.wav | body | old {"count": 1, "uploaded": ["f.wav"]} | new "This drive is not plugged in.\n"
+F24 write: upload: places | 8 upload to /run/media: file=f.wav | files changed./run/media/f.wav | old "file 644 0:0 5 bytes time now sha256 598037c75e45db0cfe570ca558519539710d28b099fd564aef98324fd4d5e920 b'sound'" | new "(nothing)"
+F24 write: straight into /run/media | 1 upload to /run/media: file=x, relativePath=STICK/x | status | old 200 | new 409
+F24 write: straight into /run/media | 1 upload to /run/media: file=x, relativePath=STICK/x | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F24 write: straight into /run/media | 1 upload to /run/media: file=x, relativePath=STICK/x | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F24 write: straight into /run/media | 1 upload to /run/media: file=x, relativePath=STICK/x | body | old {"count": 1, "uploaded": ["x"]} | new "This drive is not plugged in.\n"
+F24 write: straight into /run/media | 1 upload to /run/media: file=x, relativePath=STICK/x | files changed./run/media/STICK/x | old "file 644 0:0 5 bytes time now sha256 598037c75e45db0cfe570ca558519539710d28b099fd564aef98324fd4d5e920 b'sound'" | new "(nothing)"
+F24 write: straight into /run/media | 2 upload to /run/media: file=x, relativePath=new/x | status | old 200 | new 409
+F24 write: straight into /run/media | 2 upload to /run/media: file=x, relativePath=new/x | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F24 write: straight into /run/media | 2 upload to /run/media: file=x, relativePath=new/x | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F24 write: straight into /run/media | 2 upload to /run/media: file=x, relativePath=new/x | body | old {"count": 1, "uploaded": ["x"]} | new "This drive is not plugged in.\n"
+F24 write: straight into /run/media | 2 upload to /run/media: file=x, relativePath=new/x | files changed./run/media/new | old "dir 755 0:0" | new "(nothing)"
+F24 write: straight into /run/media | 2 upload to /run/media: file=x, relativePath=new/x | files changed./run/media/new/x | old "file 644 0:0 5 bytes time now sha256 598037c75e45db0cfe570ca558519539710d28b099fd564aef98324fd4d5e920 b'sound'" | new "(nothing)"
+F24 write: straight into /run/media | 3 upload to /run/media/: file=x | status | old 200 | new 409
+F24 write: straight into /run/media | 3 upload to /run/media/: file=x | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F24 write: straight into /run/media | 3 upload to /run/media/: file=x | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F24 write: straight into /run/media | 3 upload to /run/media/: file=x | body | old {"count": 1, "uploaded": ["x"]} | new "This drive is not plugged in.\n"
+F24 write: straight into /run/media | 3 upload to /run/media/: file=x | files changed./run/media/x | old "file 644 0:0 5 bytes time now sha256 598037c75e45db0cfe570ca558519539710d28b099fd564aef98324fd4d5e920 b'sound'" | new "(nothing)"
+F24 write: straight into /run/media | 4 POST /api/copy {"src": "/data/Music/a", "dst": "/run/media/a"} | status | old 200 | new 409
+F24 write: straight into /run/media | 4 POST /api/copy {"src": "/data/Music/a", "dst": "/run/media/a"} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F24 write: straight into /run/media | 4 POST /api/copy {"src": "/data/Music/a", "dst": "/run/media/a"} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F24 write: straight into /run/media | 4 POST /api/copy {"src": "/data/Music/a", "dst": "/run/media/a"} | body | old {"copied": "/run/media/a"} | new "This drive is not plugged in.\n"
+F24 write: straight into /run/media | 4 POST /api/copy {"src": "/data/Music/a", "dst": "/run/media/a"} | files changed./run/media/a | old "file 644 0:0 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F24 write: straight into /run/media | 5 POST /api/copy {"src": "/data/Music/f", "dst": "/run/media/f"} | status | old 200 | new 409
+F24 write: straight into /run/media | 5 POST /api/copy {"src": "/data/Music/f", "dst": "/run/media/f"} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F24 write: straight into /run/media | 5 POST /api/copy {"src": "/data/Music/f", "dst": "/run/media/f"} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F24 write: straight into /run/media | 5 POST /api/copy {"src": "/data/Music/f", "dst": "/run/media/f"} | body | old {"copied": "/run/media/f"} | new "This drive is not plugged in.\n"
+F24 write: straight into /run/media | 5 POST /api/copy {"src": "/data/Music/f", "dst": "/run/media/f"} | files changed./run/media/f | old "dir 755 0:0" | new "(nothing)"
+F24 write: straight into /run/media | 5 POST /api/copy {"src": "/data/Music/f", "dst": "/run/media/f"} | files changed./run/media/f/b | old "file 644 0:0 1 bytes time now sha256 840fca4400459d46b0291c3d476851da6b42334e9f12acedc467ca4aa49f697d b'b'" | new "(nothing)"
+
+F25 write: upload: bad forms | 7 cut in the head of a part | status | old 200 | new 400
+F25 write: upload: bad forms | 7 cut in the head of a part | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F25 write: upload: bad forms | 7 cut in the head of a part | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F25 write: upload: bad forms | 7 cut in the head of a part | body | old {"count": 0, "uploaded": null} | new "The upload is broken: it ends too early.\n"
+
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | status | old 200 | new 409
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | body | old {"copied": "/data/Music/250 copy"} | new "There are more than 200 folders inside each other here. Nothing was changed.\n"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | files changed.252 paths | old "sha256 0f6fd46f4761b70b91b13a4afc5b52ccebc532b4de085e0b112457b6c6aa4401" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | files changed./data/Music/250 copy | old "dir 755 1000:100" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | files changed./data/Music/250 copy/f | old "dir 755 1000:100" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | files changed./data/Music/250 copy/f/f | old "dir 755 1000:100" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | files changed./data/Music/250 copy/f/f/f | old "dir 755 1000:100" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | files changed./data/Music/250 copy/f/f/f/f | old "dir 755 1000:100" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 6 GET /api/download?path=/data/Music/250 | status | old 200 | new 409
+F26 write: folders in folders: 150 and 250 levels | 6 GET /api/download?path=/data/Music/250 | headers.content-disposition | old "attachment; filename=\"250.zip\"" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 6 GET /api/download?path=/data/Music/250 | headers.content-type | old "application/zip" | new "text/plain; charset=utf-8"
+F26 write: folders in folders: 150 and 250 levels | 6 GET /api/download?path=/data/Music/250 | body | old {"zip": ["f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/x 1 8cdc1683"]} | new "There are more than 200 folders inside each other here. Nothing was changed.\n"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | status | old 200 | new 409
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | body | old {"deleted": "/data/Music/250 new"} | new "There are more than 200 folders inside each other here. Nothing was changed.\n"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | files changed.252 paths | old "sha256 731e78d990538dcbeb4192fd60124afbe63fbdb486a125b42bc435ff5e91edea" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | files changed./data/Music/250 new | old "gone" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | files changed./data/Music/250 new/f | old "gone" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | files changed./data/Music/250 new/f/f | old "gone" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | files changed./data/Music/250 new/f/f/f | old "gone" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | files changed./data/Music/250 new/f/f/f/f | old "gone" | new "(nothing)"
+
+F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | status | old 200 | new 503
+F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | headers.cache-control | old "no-store" | new "(nothing)"
+F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | headers.content-type | old "image/png" | new "text/plain; charset=utf-8"
+F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | headers.x-mirror-seq | old "8" | new "(nothing)"
+F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | body | old {"picture": "1920x320", "pixels": "378cc213e31eac0316d5e62bbe415d4147e474dfbf23b4404b1bebd26cd78643"} | new "no mirror frame yet\n"

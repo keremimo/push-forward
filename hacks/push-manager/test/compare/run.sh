@@ -63,15 +63,16 @@ echo "NEW: $2  sha256 $(sum "$TMP/new/push-manager")"
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull -q --platform linux/amd64 "$IMAGE" >/dev/null || { echo "no image"; exit 2; }
 
 cat >"$TMP/one" <<'EOF'
-# one SIDE GO RUST PART: all cases of a part, in a container that may mount
+# one SIDE GO RUST PART long|short: all cases of a part, in a container that may mount
 [ ! -e "$TMP/stop" ] || exit 1
 BOX=$NAME-$1-$(echo "$4" | tr . -)
 BOX_USER=root sh "$TMP/box.sh" "$IMAGE" /box "$TMP" "test $1" \
     "--name $NAME-$1-$4 --hostname $BOX -e MANAGER_COMPARE_BOX=$BOX --network none --platform linux/amd64 --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt apparmor=unconfined" \
-    timeout 900 python3 -B /box/test/drive.py run "$1" "$2" "$3" "$4" >"$TMP/out/$1-$4.json"
+    timeout 900 python3 -B /box/test/drive.py run "$1" "$2" "$3" "$4" "${5:-short}" >"$TMP/out/$1-$4.json"
 EOF
 export TMP NAME IMAGE
-for p in $PARTS; do echo "old $OLD_GO $RUST $p"; echo "new $NEW_GO $RUST $p"; done |
+LONG=long   # one container waits longer than all limits of the frame: does Go answer late?
+for p in $PARTS; do echo "old $OLD_GO $RUST $p"; echo "new $NEW_GO $RUST $p $LONG"; LONG=short; done |
     xargs -P "${JOBS:-4}" -L 1 sh "$TMP/one" &
 WORK=$!
 BAD=0
