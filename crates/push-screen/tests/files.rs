@@ -616,6 +616,29 @@ fn a_watch_only_reads() {
     assert!(fs::read(&path).unwrap() == bytes);
 }
 
+// Opening a pipe to read it waits for a writer, and nobody comes.
+#[test]
+fn a_pipe_is_no_file_of_the_hook() {
+    let dir = Folder::new();
+    let path = dir.0.join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&path).status();
+    assert!(made.unwrap().success());
+    let (send, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (watch, mirror, screen) = (Screen::watch(&path), Mirror::at(&path), Screen::at(&path));
+        watch.ensure();
+        send.send(watch.connected()).unwrap();
+        mirror.ensure();
+        send.send(mirror.connected()).unwrap();
+        screen.ensure();
+        send.send(screen.connected()).unwrap();
+    });
+    for name in ["watch", "mirror", "screen"] {
+        let connected = done.recv_timeout(Duration::from_secs(5));
+        assert_eq!(connected, Ok(false), "{name}");
+    }
+}
+
 #[test]
 fn a_watch_follows_a_new_file() {
     let dir = Folder::new();

@@ -71,8 +71,7 @@ pub(crate) fn from_wire(f: &mut Frame) {
 }
 
 fn open(path: &Path) -> Option<Map> {
-    let file = std::fs::File::open(path).ok()?;
-    let m = Map::new(file, size_of::<File>(), Access::Read)?;
+    let m = Map::open(path, size_of::<File>(), Access::Read)?;
     let ready = m.load(offset_of!(File, magic)) == MIRROR_MAGIC
         && m.load(offset_of!(File, version)) == MIRROR_VERSION;
     ready.then_some(m)

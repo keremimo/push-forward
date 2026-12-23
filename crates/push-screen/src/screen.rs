@@ -7,7 +7,6 @@ use crate::map::{Access, Id, Map};
 use push_draw::Frame;
 use push_shm::{FRAME_BYTES, Framebuf, MODE_PASS, MODE_TAKEOVER, SHM_MAGIC};
 use std::fmt;
-use std::fs::OpenOptions;
 use std::mem::{offset_of, size_of};
 use std::path::Path;
 use std::sync::Mutex;
@@ -236,8 +235,6 @@ const _: () = assert!(FRAME_BYTES.is_multiple_of(4096));
 
 // None: not there or not ready. No create, see above.
 fn open(path: &Path, access: Access) -> Option<Map> {
-    let write = access == Access::Write;
-    let file = OpenOptions::new().read(true).write(write).open(path).ok()?;
-    let m = Map::new(file, size_of::<Framebuf>(), access)?;
+    let m = Map::open(path, size_of::<Framebuf>(), access)?;
     (m.load(offset_of!(Framebuf, magic)) == SHM_MAGIC).then_some(m)
 }
