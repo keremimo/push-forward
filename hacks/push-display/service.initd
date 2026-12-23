@@ -11,7 +11,7 @@
 # Deployed by push-hack install.sh — do not edit on device
 #   start    put our lines in push3. Restart Push3 only if it run and lines changed
 #   stop     take lines out. Restart Push3 only if it run and lines were there
-#   apply    put lines in, restart Push3 once if it run
+#   apply    put lines in, restart Push3 once if it run. Exit 4: it does not run
 #   patch    put lines in, nothing else
 HACK_DIR="{{HACK_DIR}}"
 LOG_DIR="{{LOG_DIR}}"
@@ -82,26 +82,25 @@ rewrite() {
     return 1
 }
 
-is_launcher() {
-    case $(tr '\0' ' ' 2>/dev/null <"/proc/$1/cmdline") in
-        *push3-launcher*) return 0 ;;
-    esac
-    return 1
-}
-
 # Same check as start-guard. Pid file outlive a reboot: look at the name too.
 running() {
     P=$(cat "$PUSH3_PIDFILE" 2>/dev/null)
     case $P in
         '' | *[!0-9]*) return 1 ;;
     esac
-    is_launcher "$P"
+    case $(tr '\0' ' ' 2>/dev/null <"/proc/$P/cmdline") in
+        *push3-launcher*) return 0 ;;
+    esac
+    return 1
 }
 
-# Pid file can be missing (disk full) while the launcher live
+# Pid file can be missing (disk full) while the launcher live.
+# With its interpreter: "tail push3-launcher.log" is no launcher.
 launcher_lives() {
     for D in /proc/[0-9]*; do
-        is_launcher "${D#/proc/}" && return 0
+        case $(tr '\0' ' ' 2>/dev/null <"$D/cmdline") in
+            "/opt/push3/XPython3Exe /opt/push3/push3-launcher"*) return 0 ;;
+        esac
     done
     return 1
 }
@@ -147,7 +146,14 @@ stop() {
 apply() {
     prepare_logs
     rewrite patched || return
-    if running; then restart_push3; fi
+    if running; then
+        restart_push3
+    elif launcher_lives; then
+        log "No $PUSH3_PIDFILE: Push3 not restarted. Turn Push off and on"
+    else
+        log "ERROR: Push3 does not run"
+        return 4
+    fi
 }
 
 patch() {

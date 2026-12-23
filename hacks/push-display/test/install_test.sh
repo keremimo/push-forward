@@ -43,7 +43,9 @@ CASE="only push-display"
 push 3.23
 run scripts/install.sh --yes --hack push-display || fail "exit $?"
 eq app "$(app)" "stop start:$D/push_hook.so "
+touch "$PUSH3.push-hack.123" # from a killed run
 run scripts/uninstall.sh --yes --hack push-display || fail "uninstall: exit $?"
+[ -e "$PUSH3.push-hack.123" ] && fail "copy of push3 stays"
 eq "uninstall app" "$(app)" "stop start:none "
 cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
 
@@ -88,6 +90,21 @@ has "Uninstall complete" && fail "uninstall: says complete"
 cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
 rm "$LOG.nostart"
 
+CASE="Push app does not run at all: no success"
+push 3.23
+end_app
+run scripts/install.sh --yes && fail "exit 0"
+eq app "$(app)" ""
+eq line "$(grep -c push_hook "$PUSH3")" 1
+has "The Push app does not run. Turn your Push off and on with its power button." || fail "text"
+
+CASE="AbletonOS version not readable"
+push 3.23
+echo 'NAME=other' >"$R/etc/os-release"
+run scripts/install.sh --yes || fail "exit $?"
+has "The version of AbletonOS cannot be read, so Push Hack's screen stays off." || fail "text"
+has "until you turn it on" && fail "Push Manager refuses that"
+
 CASE="uninstall: lines stay in push3"
 push 3.23
 run scripts/install.sh --yes || fail "exit $?"
@@ -106,14 +123,15 @@ cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
 
 CASE="deploy.sh"
 push 3.23
-mkdir -p "$R/etc/rc5.d"
-ln -s ../init.d/push-hack-push-display "$R/etc/rc5.d/S20push-hack-push-display"
 echo n | run hacks/push-display/deploy.sh --no-build || fail "no: exit $?"
 eq "no: app" "$(app)" ""
 eq "no: line" "$(grep -c push_hook "$PUSH3")" 1
 echo y | run hacks/push-display/deploy.sh --no-build || fail "yes: exit $?"
 eq "yes: app" "$(app)" "stop start:$D/push_hook.so "
+[ -e "$R/etc/rc5.d/S20push-hack-push-display" ] || fail "no boot link"
+touch "$PUSH3.push-hack.123"
 run hacks/push-display/deploy.sh --remove || fail "remove: exit $?"
+[ -e "$PUSH3.push-hack.123" ] && fail "copy of push3 stays"
 ls "$R/etc/rc5.d/"*push-display 2>/dev/null && fail "boot link stays"
 eq "remove: app" "$(app)" "stop start:none "
 cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"

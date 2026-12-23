@@ -115,14 +115,17 @@ echo 'NAME=other' >"$R/etc/os-release"
 run scripts/install.sh --repair <<<y || fail "exit $?"
 has "anyway?" && fail "asked"
 [ -e "$G/allowed-os" ] && fail "allowed-os written"
-has "stays off" || fail "text"
+has "The version of AbletonOS cannot be read, so Push Hack's screen stays off." || fail "text"
+has "until you turn it on" && fail "Push Manager refuses that"
 
 CASE="off=update is removed, before Push Manager starts"
 updated 3.23
 echo update >"$G/off"
 echo 3 >"$G/starts"
+echo hacks >"$G/suspended"
 repair || fail "exit $?"
 [ -e "$G/off" ] && fail "still there"
+[ -e "$G/suspended" ] && fail "page still says that the hacks are off"
 grep "sees off" "$LOG" && fail "too late"
 eq app "$(app)" "stop start:$D/push_hook.so "
 
@@ -136,6 +139,7 @@ has "Live or the Push app stopped several times, so Push Hack's screen stays off
 
 CASE="a hack cannot be turned on: rest goes on, exit not 0"
 updated 3.23
+echo hacks >"$G/suspended"
 echo 1 >"$LOG.badhack"
 repair && fail "exit 0"
 eq steps "$(steps)" "$STEPS"
@@ -143,6 +147,10 @@ eq app "$(app)" "stop start:$D/push_hook.so "
 has "b: could not be turned on" || fail "line not shown"
 has "Not every hack could be turned on" || fail "text"
 has "Repair complete" && fail "says complete"
+[ -e "$G/suspended" ] || fail "note is gone, hack is off"
+echo 75 >"$LOG.badhack"
+repair && fail "busy: exit 0"
+has "Push Catalog was busy, so your hacks were not turned on. Run --repair again. All else is repaired." || fail "busy: text"
 echo 2 >"$LOG.badhack" # does not know -repair
 repair && fail "too old: exit 0"
 rm "$LOG.badhack"
@@ -154,6 +162,39 @@ touch "$LOG.nostart"
 repair && fail "exit 0"
 rm "$LOG.nostart"
 has "The Push app does not run" || fail "text"
+has "Repair complete" && fail "says complete"
+repair && fail "second: exit 0" # not even an old one to restart
+has "The Push app does not run" || fail "second: text"
+
+CASE="connection lost"
+AGAIN="Run --repair again. It is safe to repeat."
+for CUT in "guard-watch.new' &&" "chmod +x /etc/init.d/push-hack-push-catalog" "-repair" "push-display apply" "push-display status"; do
+    updated 3.23
+    echo "$CUT" >"$LOG.cut"
+    repair && fail "$CUT: exit 0"
+    eq "$CUT: last line" "$(tail -n 1 "$R/out" | grep -cF "$AGAIN")" 1
+    has "Repair complete" && fail "$CUT: says complete"
+    rm "$LOG.cut"
+    repair || fail "$CUT: again: exit $?"
+    has "$AGAIN" && fail "$CUT: again: text"
+    has "Repair complete!" || fail "$CUT: again: not complete"
+done
+
+CASE="new SSH key after the update"
+updated 3.23
+touch "$LOG.newkey"
+SHOT >"$R/before"
+repair && fail "no answer: exit 0"
+SHOT >"$R/after"
+cmp "$R/before" "$R/after" || fail "changed something"
+[ -e "$LOG.newkey" ] || fail "old key removed without a yes"
+has "SSH Key Setup" && fail "wizard"
+has "Trust the new key? [y/N]" || fail "not asked"
+run scripts/install.sh --repair <<<y || fail "exit $?"
+has "SSH Key Setup" && fail "wizard after the yes"
+grep -qF "ssh-keygen -R stub.invalid" "$LOG" || fail "old key stays"
+has "Repair complete!" || fail "not complete"
+rm "$LOG.nokey"
 
 CASE="dry run changes nothing"
 updated 3.99
@@ -163,6 +204,7 @@ SHOT >"$R/after"
 cmp "$R/before" "$R/after" || fail "changed something"
 eq app "$(app)" ""
 has "push-hack-push-display apply" || fail "no apply"
+has "Repair complete" && fail "says complete"
 
 CASE="not together with --hack or --build"
 repair --hack push-manager && fail "--hack: exit 0"

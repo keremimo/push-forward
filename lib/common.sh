@@ -266,6 +266,24 @@ _install_service_initd() {
     success "Service ${svc_name} started"
 }
 
+add_boot_links() {
+    local svc_name="$1"
+    push_exec_root "
+        if command -v update-rc.d >/dev/null 2>&1; then
+            update-rc.d ${svc_name} defaults 2>/dev/null || true
+        else
+            for n in 2 3 4 5; do
+                ln -sf /etc/init.d/${svc_name} /etc/rc\${n}.d/S99${svc_name} 2>/dev/null || true
+            done
+        fi
+    "
+}
+
+# Copies of push3: backup of the old deploy.sh, and of a killed service run
+remove_push3_copies() {
+    push_exec_root "rm -f /etc/init.d/push3.push-hack-bak /etc/init.d/push3.push-hack.*" 2>/dev/null || true
+}
+
 remove_boot_links() {
     local svc_name="$1"
     push_exec_root "

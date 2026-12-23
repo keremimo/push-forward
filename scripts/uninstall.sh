@@ -92,6 +92,7 @@ check_push3() {
         [ -e /etc/init.d/push3 ] && grep -qE '# push-hack: push-display|export LD_PRELOAD.*push_hook' /etc/init.d/push3 || echo clean
     ") || true
     [[ "${state}" == "clean" ]] || die "Push Hack's lines are still in /etc/init.d/push3. Your Push starts without Push Hack's screen. Run PUSH_HOST=${PUSH_HOST} hacks/push-display/deploy.sh --remove, then this script again."
+    remove_push3_copies
 }
 
 # ── PushHack Remote Script ────────────────────────────────────────────────────
@@ -192,9 +193,6 @@ main() {
 
         check_push3
         remove_remote_script
-
-        # Clean up deploy.sh legacy backup, and copies of a killed service run
-        push_exec_root "rm -f /etc/init.d/push3.push-hack-bak /etc/init.d/push3.push-hack.*" 2>/dev/null || true
 
         # Remove top-level dirs (but not UserData content)
         if [[ "${PURGE}" == true ]]; then

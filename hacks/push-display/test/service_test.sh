@@ -3,7 +3,6 @@
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d)
 export LOG="$TMP/log" PUSH3_INITD="$TMP/push3" PUSH3_PIDFILE="$TMP/push3.pid"
-export LAUNCHER="$TMP/push3-launcher.py"
 export GUARD_DIR="$TMP/hack" GUARD_PIDFILE="$PUSH3_PIDFILE" GUARD_OS_RELEASE="$TMP/os-release"
 unset RUNLEVEL LD_PRELOAD
 HOOK=$TMP/hack/push_hook.so
@@ -61,14 +60,17 @@ END
 
 mkdir "$TMP/bin"
 PATH=$TMP/bin:$PATH
-echo 'while :; do sleep 1; done' >"$LAUNCHER"
+# Real names, /opt/push3 is a tmpfs. docker-init: small program that run its argument.
+cp /sbin/docker-init /opt/push3/XPython3Exe || exit 1
+printf '#!/bin/sh\nexec sleep 60\n' >/opt/push3/push3-launcher.pyc
+chmod +x /opt/push3/*
 cat >"$TMP/bin/start-stop-daemon" <<'END'
 #!/bin/sh
 echo "start:${LD_PRELOAD:-none}" >>"$LOG"
 unset LD_PRELOAD
 [ -e "$LOG.nostart" ] && { rm "$LOG.nostart"; exit 1; }
 [ -e "$LOG.neverstart" ] && exit 1
-sh "$LAUNCHER" </dev/null >/dev/null 2>&1 &
+/opt/push3/XPython3Exe /opt/push3/push3-launcher.pyc </dev/null >/dev/null 2>&1 &
 echo $! >>"$LOG.pids"
 [ -e "$LOG.nopid" ] || echo $! >"$PUSH3_PIDFILE"
 END
@@ -275,8 +277,9 @@ svc restart || fail "exit $?"
 eq log "$(log)" "$ONCE"
 eq line "$(lines "$MARKER")" 1
 
-new "apply without a running app: patch only"
-svc apply || fail "exit $?"
+new "apply without a running app: patch only, exit 4"
+svc apply
+eq exit $? 4
 eq log "$(log)" ""
 eq line "$(lines "$MARKER")" 1
 
@@ -317,6 +320,9 @@ eq log "$(log)" "$ONCE"
 new "Push3 does not start: three tries, exit 3"
 start_app
 : >"$LOG.neverstart"
+echo 'sleep 60' >"$TMP/push3-launcher.pyc" # somebody else with that name in the arguments
+sh "$TMP/push3-launcher.pyc" &
+echo $! >>"$LOG.pids"
 svc apply
 eq exit $? 3
 rm "$LOG.neverstart"

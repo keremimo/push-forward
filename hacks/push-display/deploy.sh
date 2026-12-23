@@ -48,7 +48,7 @@ if [[ "${REMOVE}" == true ]]; then
     # Else the next boot adds the line again
     remove_boot_links "$(service_name push-display)"
     push_exec_root "${SERVICE} stop" || die "The hook could not be removed, or Push3 did not restart: see above. If Live does not run, turn your Push off and on with its power button."
-    push_exec_root "rm -f /etc/init.d/push3.push-hack-bak"
+    remove_push3_copies
     success "Hook removed"
     exit 0
 fi
@@ -67,6 +67,7 @@ push_exec_root "mkdir -p '${REMOTE_DIR}'"
 push_replace_root "${HOOK_SO}" "${REMOTE_SO}" 755
 push_guard_files "${SCRIPT_DIR}" "${REMOTE_DIR}"
 copy_service
+add_boot_links "$(service_name push-display)"
 success "Deployed: ${REMOTE_SO}"
 
 # ── Patch /etc/init.d/push3 ──────────────────────────────────────────────────
@@ -81,7 +82,7 @@ read -r -p "Continue? [y/N] " confirm
 [[ "${confirm}" == [yY] ]] || { info "Aborted — hook deployed but Push3 not restarted yet."; exit 0; }
 
 info "Restarting Push3..."
-push_exec_root "${SERVICE} apply"
+push_exec_root "${SERVICE} apply" || die "Push3 did not restart, see above. Turn your Push off and on with its power button."
 sleep 5
 
 # ── Verify ───────────────────────────────────────────────────────────────────

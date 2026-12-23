@@ -56,7 +56,9 @@ An AbletonOS update removes Push Hack's startup files and leaves `/data`. `./scr
 4. It puts back the services of Push Manager, the Catalog and `push-display`, and turns on the hacks that were on.
 5. It restarts Live and the Push app once.
 
-It copies no programs and deletes no hacks. If a hack cannot be turned on, it does the rest, says so at the end, and exits with an error. If Live or the Push app stopped several times before, the screen stays off, and it says so.
+It copies no programs and deletes no hacks. If a hack cannot be turned on, it does the rest, says so at the end, and exits with an error. If Live or the Push app stopped several times before, the screen stays off, and it says so. If the connection is lost, run it again: it is safe to repeat.
+
+After an update the Push can have a new SSH key. `install.sh` then asks "Trust the new key? [y/N]" before it removes the old one.
 
 ## uninstall.sh
 

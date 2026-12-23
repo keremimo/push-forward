@@ -21,6 +21,7 @@ source "${SCRIPT_DIR}/../lib/common.sh"
 SPECIFIC_HACK=""
 NO_BUILD=true
 REPAIR=false
+REPAIR_OPEN=false       # repair changed something and is not done
 DRY_RUN=false
 YES=false
 APPLY_DISPLAY=false     # push-display installed: main does "apply" last
@@ -355,15 +356,7 @@ EOF
         maybe push_exec_root "chmod +x /etc/init.d/$(service_name "${hack_id}")"
 
         # Enable at boot
-        maybe push_exec_root "
-            if command -v update-rc.d >/dev/null 2>&1; then
-                update-rc.d $(service_name "${hack_id}") defaults 2>/dev/null || true
-            else
-                for n in 2 3 4 5; do
-                    ln -sf /etc/init.d/$(service_name "${hack_id}") /etc/rc\${n}.d/S99$(service_name "${hack_id}") 2>/dev/null || true
-                done
-            fi
-        "
+        maybe add_boot_links "$(service_name "${hack_id}")"
 
         # Restarts Live: once, when all else is done
         if [[ "${hack_id}" == "push-display" ]]; then
@@ -402,7 +395,10 @@ apply_display() {
     maybe push_exec_root "/etc/init.d/$(service_name push-display) apply" || rc=$?
     case "${rc}" in
         0) ;;
-        3) die "The Push app does not run. Turn your Push off and on with its power button." ;;
+        3 | 4)
+            REPAIR_OPEN=false
+            die "The Push app does not run. Turn your Push off and on with its power button."
+            ;;
         *) die "Push Hack's screen could not be set up. If Live does not run, turn your Push off and on with its power button." ;;
     esac
     check_service push-display
@@ -419,11 +415,21 @@ os_is_known() {
     [[ "${allowed}" == "${version}" ]]
 }
 
+# $1 = version, $2 = what to say of the rest
+say_new_version() {
+    if [[ -z "$1" ]]; then
+        # Push Manager can not turn it on then
+        warn "The version of AbletonOS cannot be read, so Push Hack's screen stays off."
+    else
+        warn "AbletonOS $1 is new to Push Hack. $2 stays off until you turn it on in Push Manager."
+    fi
+}
+
 check_os_version() {
     local version
     version=$(push_os_version)
     os_is_known "${version}" && return 0
-    warn "AbletonOS ${version:-(version not found)} is new to Push Hack. Everything is installed, but Push Hack's screen stays off until you turn it on in Push Manager."
+    say_new_version "${version}" "Everything is installed, but Push Hack's screen"
 }
 
 # ── PushHack Remote Script ────────────────────────────────────────────────────
@@ -483,6 +489,10 @@ check_core_files() {
     esac
 }
 
+repair_end() {
+    [[ "${REPAIR_OPEN}" == false || "${DRY_RUN}" == true ]] || warn "Run --repair again. It is safe to repeat."
+}
+
 repair() {
     local version allow="" answer="" hacks_rc=0 hack_id
     local guard="${PUSH_HACK_REMOTE_DIR}/hacks/push-display/guard"
@@ -500,9 +510,13 @@ repair() {
         if [[ "${answer}" =~ ^[Yy]$ ]]; then
             allow="${version}"
         else
-            warn "AbletonOS ${version:-(version not found)} is new to Push Hack. Push Hack's screen stays off until you turn it on in Push Manager."
+            say_new_version "${version}" "Push Hack's screen"
         fi
     fi
+
+    # From here on it can stop in the middle: connection lost, Ctrl-C
+    REPAIR_OPEN=true
+    trap repair_end EXIT
 
     info "Copying start guard..."
     maybe push_exec_root "mkdir -p '${PUSH_HACK_REMOTE_DIR}/logs' '${guard}'"
@@ -523,6 +537,11 @@ repair() {
 
     info "Bringing back your hacks..."
     maybe push_exec_root "'${PUSH_HACK_REMOTE_DIR}/hacks/push-catalog/push-catalog' -repair" || hacks_rc=$?
+    case "${hacks_rc}" in
+        # Push Manager's note "your hacks are off"
+        0) maybe push_exec_root "rm -f '${guard}/suspended'" ;;
+        255) die "The connection to your Push was lost." ;;
+    esac
 
     apply_display
 
@@ -530,14 +549,47 @@ repair() {
         warn "Live or the Push app stopped several times, so Push Hack's screen stays off. To turn it on, use Try again in Push Manager."
     fi
 
+    REPAIR_OPEN=false
     echo ""
     case "${hacks_rc}" in
-        0) success "Repair complete!" ;;
+        0)
+            if [[ "${DRY_RUN}" == true ]]; then
+                info "Dry run: nothing was changed."
+            else
+                success "Repair complete!"
+            fi
+            ;;
+        75) die "Push Catalog was busy, so your hacks were not turned on. Run --repair again. All else is repaired." ;;
         # Go's flag package: does not know -repair
         2) die "The Catalog on your Push is too old to bring back your hacks. Run ./scripts/install.sh, then this again. All else is repaired." ;;
         *) die "Not every hack could be turned on, see above. All else is repaired." ;;
     esac
     echo ""
+}
+
+# ── New SSH host key ──────────────────────────────────────────────────────────
+# An AbletonOS update can give the Push a new one. ssh refuses it, and that is
+# no reason for the key wizard. The user decides, before the old one goes.
+probe_ssh() {
+    # accept-new: a first key is fine, a changed one is not
+    ssh -n -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+        ${PUSH_SSH_KEY:+-i "${PUSH_SSH_KEY}"} \
+        "${PUSH_USER}@${PUSH_HOST}" exit 0 2>&1
+}
+
+check_ssh() {
+    local out answer=""
+    out=$(probe_ssh) && return 0
+    if [[ "${out}" == *"REMOTE HOST IDENTIFICATION HAS CHANGED"* ]]; then
+        warn "${PUSH_HOST} has another SSH key than the last time. This is normal after an AbletonOS update or a reset. If you did neither, another device may be using this name."
+        echo -n "  Trust the new key? [y/N] "
+        read -r answer || true
+        echo ""
+        [[ "${answer}" =~ ^[Yy]$ ]] || die "The new key is not trusted. Nothing was changed."
+        clear_host_key
+        out=$(probe_ssh) && return 0
+    fi
+    ssh_wizard
 }
 
 # ── Entry point ───────────────────────────────────────────────────────────────
@@ -547,11 +599,7 @@ main() {
 
     # If SSH isn't working yet, walk the user through key setup
     if [[ "${DRY_RUN}" == false && "${YES}" == false ]]; then
-        if ! ssh -o ConnectTimeout=5 -o BatchMode=yes \
-               ${PUSH_SSH_KEY:+-i "${PUSH_SSH_KEY}"} \
-               "${PUSH_USER:-ableton}@${PUSH_HOST:-push.local}" exit 0 2>/dev/null; then
-            ssh_wizard
-        fi
+        check_ssh
     fi
 
     echo ""

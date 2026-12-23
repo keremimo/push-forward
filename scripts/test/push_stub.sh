@@ -26,17 +26,30 @@ cat >"$R/bin/there" <<'END'
 #!/bin/sh
 exec sed -E "s#(^|[^A-Za-z0-9_/.])/(etc|data|var)/#\1$R/\2/#g; s#(^|[^A-Za-z0-9_/.])/data([^A-Za-z0-9_-]|\$)#\1$R/data\2#g"
 END
+# $LOG.newkey: the Push has a new host key. $LOG.cut: connection is lost at the command
+# with this text.
 cat >"$R/bin/ssh" <<'END'
 #!/bin/sh
+KEYS=ask
 while :; do
     case $1 in
         -n) shift ;;
-        -o | -i) shift 2 ;;
+        -o) case $2 in StrictHostKeyChecking=*) KEYS=${2#*=} ;; esac; shift 2 ;;
+        -i) shift 2 ;;
         *) break ;;
     esac
 done
 WHO=${1%@*}; shift
 echo "$WHO: $(printf '%s' "$*" | tr '\n' ' ')" >>"$LOG"
+if [ -e "$LOG.newkey" ]; then
+    echo "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @" >&2
+    [ "$KEYS" = no ] || { echo "Host key verification failed." >&2; exit 255; }
+elif [ -e "$LOG.nokey" ] && [ "$KEYS" = ask ]; then
+    echo "Host key verification failed." >&2; exit 255
+fi
+if [ -e "$LOG.cut" ]; then
+    case $* in *"$(cat "$LOG.cut")"*) echo "Connection closed" >&2; exit 255 ;; esac
+fi
 exec sh -c "$(printf '%s\n' "$*" | there)"
 END
 cat >"$R/bin/scp" <<'END'
@@ -64,6 +77,8 @@ unset LD_PRELOAD
 sh "$R/push3-launcher.py" </dev/null >/dev/null 2>&1 &
 echo $! >"$R/var/lib/push3.pid"
 END
+# Old key gone = no key known
+printf '#!/bin/sh\necho "ssh-keygen $*" >>"$LOG"\n[ "$1" != -R ] || mv "$LOG.newkey" "$LOG.nokey"\n' >"$R/bin/ssh-keygen"
 printf '#!/bin/sh\necho stop >>"$LOG"\n' >"$R/bin/ps" # push3 stop asks ps for children
 printf '#!/bin/sh\nexec /bin/sleep 0.1\n' >"$R/bin/sleep"
 for STUB in chown sync; do printf '#!/bin/sh\n' >"$R/bin/$STUB"; done
