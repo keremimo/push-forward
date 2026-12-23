@@ -27,6 +27,7 @@ This page lists the shell scripts in `scripts/` and `hacks/push-display/`. Use t
 ```bash
 ./scripts/install.sh
 ./scripts/install.sh --hack push-manager --build
+./scripts/install.sh --repair
 ./scripts/install.sh --dry-run
 ```
 
@@ -37,12 +38,25 @@ This page lists the shell scripts in `scripts/` and `hacks/push-display/`. Use t
 | `--key <path>` | Use this SSH key |
 | `--hack <id>` | Deploy only this hack |
 | `--build` | Build from source. Default: deploy the pre-built binary |
+| `--repair` | Bring Push Hack back after a system update, see below. Not together with `--hack` or `--build` |
 | `--dry-run` | Print the actions without doing them |
 | `--yes` | Skip the confirmation prompt |
 
 When it deploys `push-manager` (or all hacks), `install.sh` also copies `remote-script/PushHack` to `/data/Music/Ableton/User Library/Remote Scripts/PushHack`. You then pick `PushHack` in a control-surface slot in Live's Preferences (Input and Output: None) and restart Live. If it finds an old `PushHackBrowser` or `PushHackArrangement`, it warns and leaves it alone.
 
 `push-display` is handled by `./scripts/install.sh`. Its `service.initd` copies `push_hook.so`, patches the `LD_PRELOAD` line into Push3's init script, and restarts Push3. For a standalone re-deploy of `push-display`, use `deploy.sh` below.
+
+### After a system update: `--repair`
+
+An AbletonOS update removes Push Hack's startup files and leaves `/data`. `./scripts/install.sh --repair` brings them back:
+
+1. It checks that Push Manager, the Catalog and `push_hook.so` are on the Push and work. If not, it names them, changes nothing, and asks for a full install.
+2. If the AbletonOS version is new to Push Hack, it asks "Turn Push Hack's screen on anyway? [y/N]". Without a yes, everything else is repaired and the screen stays off. `--yes` is not a yes to this question.
+3. It copies the start guard and the list of known versions, and ends **Prepare for update**.
+4. It puts back the services of Push Manager, the Catalog and `push-display`, and turns on the hacks that were on.
+5. It restarts Live and the Push app once.
+
+It copies no programs and deletes no hacks. If a hack cannot be turned on, it does the rest, says so at the end, and exits with an error. If Live or the Push app stopped several times before, the screen stays off, and it says so.
 
 ## uninstall.sh
 

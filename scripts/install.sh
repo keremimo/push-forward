@@ -8,6 +8,8 @@
 #   --key  <path>         SSH key path
 #   --hack <id>           Deploy specific hack only (default: all enabled)
 #   --build               Build from source (default: deploy pre-built binaries)
+#   --repair              After a system update: bring back Push Hack's startup part.
+#                         Copies no programs, deletes nothing
 #   --dry-run             Print actions without executing
 #   --yes                 Skip disclaimer and SSH wizard (for scripted use)
 
@@ -18,6 +20,7 @@ source "${SCRIPT_DIR}/../lib/common.sh"
 # ── Defaults ──────────────────────────────────────────────────────────────────
 SPECIFIC_HACK=""
 NO_BUILD=true
+REPAIR=false
 DRY_RUN=false
 YES=false
 APPLY_DISPLAY=false     # push-display installed: main does "apply" last
@@ -30,11 +33,16 @@ while [[ $# -gt 0 ]]; do
         --key)       PUSH_SSH_KEY="$2"; shift 2 ;;
         --hack)      SPECIFIC_HACK="$2"; shift 2 ;;
         --build)     NO_BUILD=false; shift ;;
+        --repair)    REPAIR=true; shift ;;
         --dry-run)   DRY_RUN=true; shift ;;
         --yes)       YES=true; shift ;;
         *) die "Unknown option: $1" ;;
     esac
 done
+
+if [[ "${REPAIR}" == true ]] && [[ -n "${SPECIFIC_HACK}" || "${NO_BUILD}" == false ]]; then
+    die "--repair does not go together with --hack or --build."
+fi
 
 maybe() {
     if [[ "${DRY_RUN}" == true ]]; then
@@ -401,16 +409,20 @@ apply_display() {
 }
 
 # ── AbletonOS version ─────────────────────────────────────────────────────────
-# Only text: start-guard on the Push decides, by the same list.
+# start-guard on the Push decides, by the same list.
+os_is_known() {
+    local version="$1" allowed
+    [[ -n "${version}" ]] || return 1
+    grep -qxF -e "${version}" "${REPO_ROOT}/hacks/push-display/known-os" && return 0
+    # User said yes to it before
+    allowed=$(push_exec "cat '${PUSH_HACK_REMOTE_DIR}/hacks/push-display/guard/allowed-os' 2>/dev/null") || true
+    [[ "${allowed}" == "${version}" ]]
+}
+
 check_os_version() {
-    local version allowed
+    local version
     version=$(push_os_version)
-    if [[ -n "${version}" ]]; then
-        grep -qxF -e "${version}" "${REPO_ROOT}/hacks/push-display/known-os" && return 0
-        # User said yes to it in Push Manager
-        allowed=$(push_exec "cat '${PUSH_HACK_REMOTE_DIR}/hacks/push-display/guard/allowed-os' 2>/dev/null") || true
-        [[ "${allowed}" == "${version}" ]] && return 0
-    fi
+    os_is_known "${version}" && return 0
     warn "AbletonOS ${version:-(version not found)} is new to Push Hack. Everything is installed, but Push Hack's screen stays off until you turn it on in Push Manager."
 }
 
@@ -448,10 +460,90 @@ install_remote_script() {
     info "In Live: Preferences > Link, Tempo & MIDI > pick PushHack in a free control-surface slot (Input and Output: None), then restart Live."
 }
 
+# ── Repair ────────────────────────────────────────────────────────────────────
+# A system update removes our files in /etc and leaves /data. Order matters:
+# look and ask first, change after that, the one restart last.
+check_core_files() {
+    local result
+    info "Checking Push Hack's files on your Push..."
+    result=$(push_exec_root "
+        bad=
+        cd '${PUSH_HACK_REMOTE_DIR}/hacks' 2>/dev/null || { echo 'checked: push-manager push-catalog push-display'; exit 0; }
+        for h in push-manager push-catalog; do
+            [ -s \$h/hack.json ] || bad=\"\$bad \$h/hack.json\"
+            v=\$(\$h/\$h -version 2>/dev/null) && [ -n \"\$v\" ] || bad=\"\$bad \$h/\$h\"
+        done
+        [ -s push-display/push_hook.so ] || bad=\"\$bad push-display/push_hook.so\"
+        echo \"checked:\$bad\"
+    ") || true
+    case "${result}" in
+        "checked:") ;;
+        "checked:"*) die "Missing or damaged on your Push:${result#checked:}. Nothing was changed. Run ./scripts/install.sh for a full install." ;;
+        *) die "Push Hack's files on your Push could not be checked. Nothing was changed." ;;
+    esac
+}
+
+repair() {
+    local version allow="" answer="" hacks_rc=0 hack_id
+    local guard="${PUSH_HACK_REMOTE_DIR}/hacks/push-display/guard"
+
+    check_core_files
+
+    version=$(push_os_version)
+    if ! os_is_known "${version}"; then
+        # --yes is no yes to this. The version goes into a command: plain text only.
+        if [[ "${YES}" == false && "${version}" =~ ^[0-9A-Za-z._-]+$ ]]; then
+            echo -n "  AbletonOS ${version} is new to Push Hack. Turn Push Hack's screen on anyway? [y/N] "
+            read -r answer || true
+            echo ""
+        fi
+        if [[ "${answer}" =~ ^[Yy]$ ]]; then
+            allow="${version}"
+        else
+            warn "AbletonOS ${version:-(version not found)} is new to Push Hack. Push Hack's screen stays off until you turn it on in Push Manager."
+        fi
+    fi
+
+    info "Copying start guard..."
+    maybe push_exec_root "mkdir -p '${PUSH_HACK_REMOTE_DIR}/logs' '${guard}'"
+    maybe push_guard_files "${REPO_ROOT}/hacks/push-display" "${PUSH_HACK_REMOTE_DIR}/hacks/push-display"
+    if [[ -n "${allow}" ]]; then
+        maybe push_exec_root "echo '${allow}' > '${guard}/allowed-os.new' && mv -f '${guard}/allowed-os.new' '${guard}/allowed-os'"
+    fi
+    # The update is over. Before Push Manager starts: it reads this then.
+    maybe push_exec_root "if [ \"\$(cat '${guard}/off' 2>/dev/null)\" = update ]; then rm -f '${guard}/starts' '${guard}/off'; fi"
+
+    for hack_id in push-manager push-catalog push-display; do
+        info "Service: ${hack_id}"
+        install_hack_service "${hack_id}" "${REPO_ROOT}/hacks/${hack_id}" \
+            "${PUSH_HACK_REMOTE_DIR}/hacks/${hack_id}" \
+            "$(hack_json_field "${REPO_ROOT}/hacks/${hack_id}/hack.json" "binary")" \
+            "$(hack_json_field "${REPO_ROOT}/hacks/${hack_id}/hack.json" "port")"
+    done
+
+    info "Bringing back your hacks..."
+    maybe push_exec_root "'${PUSH_HACK_REMOTE_DIR}/hacks/push-catalog/push-catalog' -repair" || hacks_rc=$?
+
+    apply_display
+
+    if [[ "${DRY_RUN}" == false && "$(push_exec_root "cat '${guard}/off' 2>/dev/null" || true)" == crashes ]]; then
+        warn "Live or the Push app stopped several times, so Push Hack's screen stays off. To turn it on, use Try again in Push Manager."
+    fi
+
+    echo ""
+    case "${hacks_rc}" in
+        0) success "Repair complete!" ;;
+        # Go's flag package: does not know -repair
+        2) die "The Catalog on your Push is too old to bring back your hacks. Run ./scripts/install.sh, then this again. All else is repaired." ;;
+        *) die "Not every hack could be turned on, see above. All else is repaired." ;;
+    esac
+    echo ""
+}
+
 # ── Entry point ───────────────────────────────────────────────────────────────
 main() {
     print_banner
-    check_disclaimer
+    [[ "${REPAIR}" == true ]] || check_disclaimer # accepted at the install
 
     # If SSH isn't working yet, walk the user through key setup
     if [[ "${DRY_RUN}" == false && "${YES}" == false ]]; then
@@ -481,6 +573,11 @@ main() {
     USER_DATA=$(detect_user_data_dir)
     PUSH_HACK_REMOTE_DIR="${USER_DATA}/push-hack"
     info "Install target: ${PUSH_HACK_REMOTE_DIR}"
+
+    if [[ "${REPAIR}" == true ]]; then
+        repair
+        return
+    fi
 
     if [[ -z "${SPECIFIC_HACK}" || "${SPECIFIC_HACK}" == "push-display" ]]; then
         check_os_version

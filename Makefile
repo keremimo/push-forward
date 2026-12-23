@@ -1,4 +1,4 @@
-.PHONY: test test-manager test-remote-script vet
+.PHONY: test test-manager test-remote-script test-scripts vet
 
 test:
 	cd core && go test ./...
@@ -9,6 +9,10 @@ test-manager:
 
 test-remote-script:
 	cd remote-script && python3 -m unittest discover -s tests
+
+# install.sh --repair against a made-up Push. install and uninstall: make -C hacks/push-display test-guard
+test-scripts:
+	docker run --rm --init --user 65534 -v "$(CURDIR)":/repo:ro debian:bookworm-slim bash /repo/scripts/test/repair_test.sh
 
 vet:
 	cd core && GOOS=linux GOARCH=amd64 go vet ./...
