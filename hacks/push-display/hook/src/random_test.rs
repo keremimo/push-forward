@@ -75,7 +75,8 @@ fn random_buffers() {
     let mut pixels = vec![0u8; TOTAL_BYTES];
     r.fill(&mut pixels);
     let mut stream = frame::Frame::new();
-    for _ in 0..20_000 {
+    // miri: 100 x slower
+    for _ in 0..if cfg!(miri) { 300 } else { 20_000 } {
         let len = r.below(600);
         let mut all = vec![0u8; len + 2 * PAD];
         r.fill(&mut all);

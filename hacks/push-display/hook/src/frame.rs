@@ -196,6 +196,28 @@ mod tests {
         assert_eq!(f.next(&[0; 17]), Chunk::Other);
     }
 
+    // C: int offset goes negative after 2 GiB, then a write before mirror
+    #[test]
+    fn no_header_for_ever() {
+        for start in [FRAME_BYTES, (1 << 31) - 1, usize::MAX - 1] {
+            let mut f = Frame {
+                offset: start,
+                open: true,
+            };
+            for _ in 0..3 {
+                let Chunk::Pixels {
+                    offset,
+                    mirror: 0,
+                    done: false,
+                } = f.next(&[0; 40])
+                else {
+                    panic!("start {start}: mirror written");
+                };
+                assert!(offset >= start && f.offset() >= offset);
+            }
+        }
+    }
+
     #[test]
     fn bar() {
         let mut b = vec![0u8; 8];

@@ -1,0 +1,139 @@
+/* extra.c -- what test/compare does not look at. Program called Push3, hook in LD_PRELOAD.
+ *   Push3 errno    a good call leaves errno alone
+ *   Push3 cancel   thread cancelled inside the real write and open: thread ends, Push3 lives
+ *   Push3 long     3 GiB of pixels without a new header: C hook writes before mirror, ours must not
+ *   Push3 bench    1000 frames each: passthrough, takeover
+ * With -DLIB: fake libusb and libasound for it. */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+int libusb_bulk_transfer(void *, unsigned char, unsigned char *, int, int *, unsigned int);
+int snd_seq_event_input(void *seq, void **ev);
+
+#ifdef LIB
+int libusb_bulk_transfer(void *h, unsigned char ep, unsigned char *d, int n, int *done, unsigned int ms) {
+    (void)h; (void)ep; (void)d; (void)n; (void)done; (void)ms;
+    return 0;
+}
+int snd_seq_event_input(void *seq, void **ev) {
+    static unsigned char e[28];
+    (void)seq;
+    memset(e, 0, sizeof e);
+    e[0] = 6;
+    *ev = e;
+    return 1;
+}
+#else
+
+#define DIR "/data/push-hack/hacks/push-display/"
+#define FRAME 655360
+static int bad;
+static void check(int ok, const char *what) { printf("%s: %s\n", ok ? "ok" : "FAIL", what); if (!ok) bad = 1; }
+
+static void *map(const char *path, size_t n) {
+    int fd = open(path, O_RDWR);
+    void *m = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (fd < 0 || m == MAP_FAILED) { perror(path); exit(1); }
+    close(fd);
+    return m;
+}
+
+static void test_errno(void) {
+    unsigned char *filt = map(DIR "midiflt", 16), note[28] = { 6 };
+    void *ev = NULL;
+    int fd = open("/tmp/plain", O_RDWR | O_CREAT, 0600);
+    filt[4] = 1;   /* on, and no midipass: hook tries to open it and fails inside */
+    errno = 77;
+    int r = snd_seq_event_input(NULL, &ev);
+    check(r == 1 && ev && *(unsigned char *)ev == 0, "event held");
+    check(errno == 77, "errno after a good event");
+    errno = 77;
+    check(write(fd, note, 28) == 28 && errno == 77, "errno after a good write");
+}
+
+static int pipe_fd[2];
+static void *stuck_write(void *a) { static char b[1 << 20]; (void)a; for (;;) if (write(pipe_fd[1], b, sizeof b) < 0) return NULL; }
+static void *stuck_open(void *a) { (void)a; open("/tmp/fifo", O_RDONLY); return NULL; }
+static void cancel(void *(*run)(void *), const char *what) {
+    pthread_t t;
+    void *end = NULL;
+    pthread_create(&t, NULL, run, NULL);
+    usleep(300000);
+    pthread_cancel(t);
+    pthread_join(t, &end);
+    check(end == PTHREAD_CANCELED, what);
+}
+
+/* Offset goes past 2^31. Only the first half frame may reach mirror, nothing after it is painted. */
+static void test_long(void) {
+    static unsigned char head[16] = { 0xFF, 0xCC, 0xAA, 0x88 }, wire[FRAME], first[327680];
+    volatile uint32_t *fb = map(DIR "framebuf", 16 + FRAME);
+    unsigned char *mir = map(DIR "mirror", 16 + 327680);
+    int same = 1;
+    fb[2] = 3;
+    sleep(9);
+    fb[2] = 2;
+    libusb_bulk_transfer(NULL, 1, head, 16, NULL, 0);
+    memset(wire, 0x5A, FRAME);
+    libusb_bulk_transfer(NULL, 1, wire, FRAME, NULL, 0);
+    memcpy(first, mir + 16, sizeof first);
+    memset(wire, 0x5A, FRAME);
+    for (long sent = FRAME; sent < 3L << 30; sent += FRAME) libusb_bulk_transfer(NULL, 1, wire, FRAME, NULL, 0);
+    for (int i = 0; i < FRAME; i++) same &= wire[i] == 0x5A;
+    check(same, "3 GiB without header: pieces left alone");
+    check(memcmp(first, mir + 16, sizeof first) == 0 && ((uint32_t *)mir)[2] == 2, "3 GiB without header: mirror left alone");
+    memset(wire, 0x5A, FRAME);
+    libusb_bulk_transfer(NULL, 1, head, 16, NULL, 0);
+    libusb_bulk_transfer(NULL, 1, wire, FRAME, NULL, 0);
+    check(memcmp(first, mir + 16, sizeof first) == 0 && ((uint32_t *)mir)[2] == 4, "next frame right again");
+}
+
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+
+/* Best of 5 rounds: other work on the machine only makes it slower. */
+static void bench(volatile uint32_t *fb, uint32_t mode, int piece, const char *what) {
+    static unsigned char head[16] = { 0xFF, 0xCC, 0xAA, 0x88 }, wire[FRAME];
+    double best = 1e9;
+    for (int round = 0; round < 5; round++) {
+        fb[2] = mode;
+        double t = now();
+        for (int f = 0; f < 1000; f++) {
+            libusb_bulk_transfer(NULL, 1, head, 16, NULL, 0);
+            for (int off = 0; off < FRAME; off += piece) libusb_bulk_transfer(NULL, 1, wire + off, piece, NULL, 0);
+        }
+        t = now() - t;
+        if (t < best) best = t;
+    }
+    printf("%s, pieces of %d: %.2f ms for 1000 frames\n", what, piece, best * 1e3);
+}
+
+int main(int argc, char **argv) {
+    const char *what = argc > 1 ? argv[1] : "";
+    if (!strcmp(what, "errno")) test_errno();
+    else if (!strcmp(what, "long")) test_long();
+    else if (!strcmp(what, "cancel")) {
+        if (pipe(pipe_fd) != 0 || (mkfifo("/tmp/fifo", 0600) != 0 && errno != EEXIST)) return 1;
+        cancel(stuck_write, "write cancelled");
+        cancel(stuck_open, "open cancelled");
+    } else if (!strcmp(what, "bench")) {
+        volatile uint32_t *fb = map(DIR "framebuf", 16 + FRAME);
+        fb[2] = 3;   /* no splash */
+        sleep(9);    /* grace over */
+        for (int piece = 16384; piece <= FRAME; piece *= 40) {
+            bench(fb, 0, piece, "passthrough");
+            bench(fb, 2, piece, "takeover");
+        }
+    } else return 1;
+    return bad;
+}
+#endif

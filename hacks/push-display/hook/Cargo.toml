@@ -5,5 +5,17 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+# tests only: panic in every exported function. never in a release.
+panic-test = []
+
 [dependencies]
+libc = "0.2"
 push-shm = { path = "../../../crates/push-shm" }
+
+[lints.rust]
+unsafe_code = "deny" # allowed in exports.rs and shm.rs only
+unsafe_op_in_unsafe_fn = "deny"

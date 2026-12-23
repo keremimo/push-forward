@@ -6,7 +6,14 @@ DOCKER      = docker run --rm --platform linux/amd64 \
                 -v "$(CURDIR)":/work -w /work \
                 gcc:12-bullseye
 
-.PHONY: all splash clean test test-guard test-compare
+# Hook in Rust. Not the shipped one yet: `all` stays the C hook.
+RUST_OUT    = build/push_hook_rust.so
+RUST_PANIC  = build/push_hook_panic.so
+RUST_IMAGE  = rust:1.92.0-bullseye@sha256:c6d501c039204c21e9fa374f234bd41bdc8b36cfd455a407ef145d9bef19f2b7
+RUST_SRC    = Cargo.toml Cargo.lock crates hacks/push-display/hook \
+              hacks/push-display/src/splash.bin hacks/push-display/src/splash_data.h
+
+.PHONY: all splash clean test test-guard test-compare rust test-rust bench-rust splash-bin
 
 all: $(HOOK_OUT)
 
@@ -43,11 +50,43 @@ test-guard:
 	  bash /repo/hacks/push-display/test/install_test.sh
 
 # Two builds of the hook, same input: every output must be the same (Docker, half a minute).
-# make test-compare HOOK_A=old.so HOOK_B=new.so. No rebuild here: compare files as they are.
+# C against Rust, or: make test-compare HOOK_A=old.so HOOK_B=new.so. No rebuild here: compare files as they are.
 HOOK_A = $(HOOK_OUT)
-HOOK_B = $(HOOK_OUT)
+HOOK_B = $(RUST_OUT)
 test-compare:
 	test/compare/run.sh $(HOOK_A) $(HOOK_B)
+
+# $(call cargo_so,out,cargo arguments). Sources in as tar, result out on stdout: a shared folder can show
+# an old state for a moment. RUSTUP_TOOLCHAIN: no download because of rust-toolchain.toml.
+define cargo_so
+	mkdir -p build/cargo
+	tar -C ../.. --no-xattrs -cf - $(RUST_SRC) | docker run --rm -i --platform linux/amd64 \
+	  -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -v "$(CURDIR)/build/cargo":/cargo $(RUST_IMAGE) \
+	  sh -ec 'mkdir /w; cd /w; tar -xf -; cargo build --release --locked -p push-hook $(2) >&2; \
+	    cat target/release/libpush_hook.so' >$(1).new
+	chmod 755 $(1).new
+	mv $(1).new $(1)
+endef
+
+rust:
+	$(call cargo_so,$(RUST_OUT))
+	@echo "Built: $(RUST_OUT)"
+
+# What test-compare cannot do: file from outside, a panic in every function, errno, cancelled threads, 2 GiB
+test-rust: rust
+	$(call cargo_so,$(RUST_PANIC),--features panic-test)
+	sh test/exports_test.sh $(RUST_OUT)
+	hook/test/run.sh extra $(RUST_OUT)
+	hook/test/run.sh panic $(RUST_PANIC)
+
+# C, then Rust, same container. Emulated on a Mac: only the relation counts.
+bench-rust:
+	hook/test/run.sh bench $(HOOK_OUT) $(RUST_OUT)
+
+# After make splash. cargo test tells when splash.bin is old
+splash-bin:
+	sed -n '/splash_pixels\[/,$$p' $(SPLASH_H) | grep -o '0x[0-9A-Fa-f][0-9A-Fa-f]' | cut -c3- | head -n 327680 \
+	  | xxd -r -p >src/splash.bin
 
 clean:
 	rm -f $(HOOK_OUT) $(SPLASH_H) $(GEN_SPLASH)
