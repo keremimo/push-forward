@@ -9,10 +9,11 @@ HOOK=$DIR/push_hook.so
 
 get() { cat "$G/$1" 2>/dev/null; }
 
+# rm and mv: no output to our pipe. Stuck on a slow disk they would hold it after timeout.
 # New file, then mv. Empty file = disk full. Folder there: mv would go into it.
 put() {
     [ ! -d "$G/$1" ] || return 1
-    echo "$2" 2>/dev/null >"$G/$1.guard" && [ -s "$G/$1.guard" ] && mv -f "$G/$1.guard" "$G/$1" 2>/dev/null
+    echo "$2" 2>/dev/null >"$G/$1.guard" && [ -s "$G/$1.guard" ] && mv -f "$G/$1.guard" "$G/$1" >/dev/null 2>&1
 }
 
 # Plain number? Leading 0 or too long break shell math.
@@ -54,8 +55,9 @@ mkdir -p "$G" 2>/dev/null || exit 0
 OLD=$(get watch.pid)
 runs "$OLD" guard-watch && kill "$OLD" 2>/dev/null
 
-# Failed write below must not leave the old answer
-rm -f "$G/last" 2>/dev/null || exit 0
+# Failed write below must not leave the old answer. Old number in watch.pid
+# end the new watcher, if timeout end us before the new number is there.
+rm -f "$G/last" "$G/watch.pid" >/dev/null 2>&1 || exit 0
 
 # 3. Our own restart: start before it did not fail
 N=$(get starts)
@@ -68,7 +70,7 @@ if [ -e "$G/planned" ]; then
         N=$((N - 1))
         put starts "$N" || exit 0
     fi
-    rm -f "$G/planned" 2>/dev/null || exit 0
+    rm -f "$G/planned" >/dev/null 2>&1 || exit 0
 fi
 
 # 4. Reason to leave hook out? No "-v" in VERSION_ID: no version.

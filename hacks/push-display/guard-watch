@@ -88,12 +88,12 @@ check_loop() {
 # COVERED = programs that NOTE already covered.
 T=0 SAME= HEALTHY= LIVE= PUSH= L1= L2= P1= P2= NOTE= COVERED=
 while :; do
-    # Other watcher took over? Tick 0: guard has not written our number yet.
-    if [ "$T" -gt 0 ]; then
-        W=
-        [ -r "$G/watch.pid" ] && read -r W <"$G/watch.pid"
-        [ "$W" = $$ ] || exit 0
-    fi
+    # Uninstalled?
+    [ -d "$G" ] || exit 0
+    # Other watcher took over? No number: guard was ended before it wrote ours, go on.
+    W=
+    [ -r "$G/watch.pid" ] && read -r W <"$G/watch.pid"
+    [ "${W:-$$}" = $$ ] || exit 0
     look
     read_note
     if [ -z "$NOW_L" ] || [ -z "$NOW_P" ]; then

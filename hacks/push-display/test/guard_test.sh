@@ -87,6 +87,7 @@ hook_off() {
 
 # Run the watcher here, no real time. Each sleep is one tick: "$1" gets the tick number.
 watch() {
+    echo $$ >"$G/watch.pid"
     rm -f "$TMP/syncs"
     (
         STEP=$1 TICKS=0
@@ -95,8 +96,6 @@ watch() {
             [ "$1" = 0.05 ] || exit 9
             TICKS=$((TICKS + 1))
             echo "$TICKS" >"$TMP/ticks"
-            # Guard may write the number after the first look
-            [ "$TICKS" != 1 ] || echo $$ >"$G/watch.pid"
             "$STEP" "$TICKS"
         }
         . "$GUARD_DIR/guard-watch"
@@ -267,6 +266,26 @@ no_nice() {
     soon 5 healthy || fail "starts is '$(state starts)'"
     PATH=$PATH_WAS
 }
+# Slow boot: timeout end the guard while it write watch.pid. BusyBox timeout end only
+# the guard, not the watcher; the other timeout do that with --foreground.
+guard_timed_out() {
+    apps; echo 99999 >"$G/watch.pid"
+    mkdir -p "$TMP/slow"
+    printf '#!/bin/sh\ncase $* in *watch.pid) exec sleep 5 ;; esac\nexec /bin/mv "$@"\n' >"$TMP/slow/mv"
+    chmod 755 "$TMP/slow/mv"
+    ONLY=--foreground
+    timeout --foreground 1 true 2>/dev/null || ONLY=
+    PATH_WAS=$PATH PATH=$TMP/slow:$PATH
+    A=$(cut -d' ' -f1 /proc/uptime | tr -d .)
+    OUT=$(timeout $ONLY 1 sh "$GUARD_DIR/start-guard" 2>/dev/null)
+    B=$(cut -d' ' -f1 /proc/uptime | tr -d .)
+    PATH=$PATH_WAS
+    eq output "$OUT" ''
+    eq watch.pid "$(state watch.pid)" ''
+    soon 5 healthy || fail "starts is '$(state starts)'"
+    # Stuck mv must not hold the pipe of the init script
+    [ $((B - A)) -lt 300 ] || fail "took $(((B - A) * 10)) ms"
+}
 # starts is a folder: put must refuse, and old "on" must not stay
 failed_write() {
     echo on >"$G/last"; mkdir "$G/starts"
@@ -339,6 +358,15 @@ w_keeps_update() { apps; echo update >"$G/off"; watch s_push3; eq off "$(state o
 
 s_replaced() { [ "$1" != 7 ] || echo 99999 >"$G/watch.pid"; }
 w_replaced() { apps; watch s_replaced; eq 'last tick' "$(cat "$TMP/ticks")" 7; }
+
+s_no_number() { case $1 in 1) rm "$G/watch.pid" ;; 20) : >"$G/watch.pid" ;; esac; }
+w_no_number() {
+    apps; echo 2 >"$G/starts"; watch s_no_number
+    eq starts "$(state starts)" 0
+    eq ticks "$(cat "$TMP/ticks")" 120
+}
+s_uninstall() { [ "$1" != 7 ] || rm -r "$G"; }
+w_folder_gone() { apps; watch s_uninstall; eq 'last tick' "$(cat "$TMP/ticks")" 7; [ ! -e "$G" ] || fail 'folder is back'; }
 
 # Our own restarts. Uptime follows the ticks, note as start-guard write it.
 clock() { uptime_is $((500 + $1 * 5)); }
@@ -432,6 +460,7 @@ run 'watcher from the guard: healthy in real time' guard_starts_real_watcher
 run 'watcher missing: no hook, not counted' watcher_missing
 run 'watcher broken: no hook, not counted' watcher_broken
 run 'no nice: watcher runs' no_nice
+run 'guard ended by timeout before watch.pid: watcher goes on' guard_timed_out
 run 'failed write leaves no old last' failed_write
 run 'watcher: 60 s same: starts=0' w_60
 run 'watcher: 59 s: not' w_59
@@ -448,6 +477,8 @@ run 'watcher: ends after 600 s' w_ends
 run 'watcher: known number first' w_known_first
 run 'watcher: off=update stays' w_keeps_update
 run 'watcher: goes when another one is in watch.pid' w_replaced
+run 'watcher: goes on when watch.pid is missing or empty' w_no_number
+run 'watcher: goes when the folder is gone' w_folder_gone
 run 'watcher: 3 planned restarts of Live: no off' w_planned_live
 run 'watcher: the same without notes: off=crashes' w_same_without_notes
 run 'watcher: 3 planned restarts of both: no off' w_planned_both
