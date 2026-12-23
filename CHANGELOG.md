@@ -49,6 +49,7 @@ between minor versions).
 ### Fixed
 
 - Push Catalog no longer removes `push-manager`, `push-display` or `push-catalog`. These are the base install; use `scripts/uninstall.sh`.
+- Push Catalog no longer turns itself off when it is asked to turn itself on (`POST /api/enable?id=push-catalog`). It answers that it is running already.
 - Push Catalog could not install a hack from a site that refuses Python's own name (Pung, from `pung.live`). All its requests now say `User-Agent: push-catalog/<version>`.
 - Push Manager could stop when the storage was full, or when it started in the same moment as the Push app: it used a shared file (`framebuf`, `midiflt`, `midipass`) that was still too short or had no space on the disk. It now waits and tries again.
 - Push Hack's screens and the button filter work again by themselves after `uninstall.sh --hack push-display` and `install.sh --hack push-display`. Push Manager kept using the deleted shared files until it was restarted. It now looks every 5 seconds if the files are new, connects again, and gives the screen and the buttons back to Live.

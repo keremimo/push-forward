@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -55,5 +58,25 @@ func TestRequestsNameProgramAndVersion(t *testing.T) {
 		default:
 			t.Errorf("no request, want %q", want)
 		}
+	}
+}
+
+// Its restart would stop the daemon that answers, and not start it again.
+func TestEnableOfItselfChangesNothing(t *testing.T) {
+	dir := t.TempDir()
+	mark := filepath.Join(dir, "ran")
+	t.Setenv("PUSH_HACK_DIR", dir)
+	t.Setenv("PUSH_HACK_INITD_DIR", dir)
+	t.Setenv("PUSH_HACK_RC_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, "push-hack-push-catalog"), []byte("#!/bin/sh\ntouch '"+mark+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, body := send("POST", "push.local:7702", "/api/enable?id=push-catalog", nil)
+	want := `{"ok":false,"output":"error: 'push-catalog' is running already\n"}`
+	if code != http.StatusOK || strings.TrimSpace(body) != want {
+		t.Errorf("%d %s, want %s", code, body, want)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Error("its service was called")
 	}
 }

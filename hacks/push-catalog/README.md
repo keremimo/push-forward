@@ -24,7 +24,7 @@ for how to get your own hack into the catalog.
 | `/api/install?id=<id>` | POST | Fetches the hack's `release.json`, downloads + extracts its release tarball, registers and starts its init.d service. Returns `{ok, output}` (the shell output, for the log pane). |
 | `/api/remove?id=<id>` | POST | Stops the service, removes it from init.d, deletes the hack's directory. A hack with `live_devices` in its `hack.json` also loses its entries in Push's browser; its plugin bundle stays (see `catalog/schema.md`). Refuses `push-manager`, `push-display` and `push-catalog`: use `scripts/uninstall.sh`. |
 | `/api/disable?id=<id>` | POST | Stops the service and removes its boot-autostart links, but keeps the installed files — reversible via `/api/enable`, unlike remove. For saving CPU/RAM on a hack you want to keep around but aren't using right now. |
-| `/api/enable?id=<id>` | POST | Re-adds boot-autostart links and restarts the service — the inverse of disable. |
+| `/api/enable?id=<id>` | POST | Re-adds boot-autostart links and restarts the service — the inverse of disable. Refuses `push-catalog`, which is running already. |
 
 Only one action that changes something runs at a time: the four POST routes, `-repair`, `-suspend`, `-resume`, and the list made at start. Each holds a lock on `/data/push-hack/push-catalog.lock`. Another one waits up to 5 seconds, then stops with "Something else is running in Push Catalog.": the routes answer 409 with that text, the flags exit with code 75 (other failures: 1). The list made at start is skipped instead. Reading never waits. `scripts/install.sh` does not use the lock.
 

@@ -824,6 +824,9 @@ cmd_disable() {
 cmd_enable() {
   local id="$1"; [ -n "$id" ] || die "usage: push-catalog enable <id>"
   check_id "$id"
+  # its restart kills the daemon that runs this script, then the script too:
+  # stopped for good. The other two core hacks stay allowed, a way back.
+  [ "$id" != push-catalog ] || die "'push-catalog' is running already"
   [ -f "$INITD_DIR/push-hack-$id" ] || die "hack '$id' has no service to enable — was it installed?"
   # restart, not start: the generated init.d's start() has no already-running
   # guard, so calling it on an idempotent/already-enabled hack would spawn a
@@ -919,6 +922,16 @@ EOF
       || die "self-test: remove or disable touched $core"
   done
   list_is "a" "remove of a core hack"
+  # enable takes them back, but not push-catalog: the restart kills the daemon
+  # that runs it, and itself with it
+  rm "$t"/etc/rc2.d/S99push-hack-push-*
+  for core in push-manager push-display; do
+    out="$(pc enable "$core")" || die "self-test: enable $core failed: $out"
+    linked "$core" && echo "$out" | grep -q "^restart push-hack-$core$" || die "self-test: enable $core: $out"
+  done
+  out="$(pc enable push-catalog)" && die "self-test: enable took push-catalog: $out"
+  [ "$out" = "error: 'push-catalog' is running already" ] || die "self-test: enable push-catalog: $out"
+  linked push-catalog && die "self-test: enable changed push-catalog"
 
   # a restart that fails does not lose the record of an enable
   pc disable a >/dev/null || die "self-test: disable failed"

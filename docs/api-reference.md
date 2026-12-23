@@ -244,7 +244,9 @@ Manager, the servers of hacks, `curl`. The four action routes answer 405 to
 every method but `POST`.
 
 `remove` and `disable` refuse `push-manager`, `push-display` and `push-catalog`:
-`ok` is false, and `output` says why.
+`ok` is false, and `output` says why. `enable` refuses only `push-catalog`, with
+`error: 'push-catalog' is running already`, because the restart would stop the
+program that answers.
 
 `GET /api/progress` returns `{"done": <bytes>, "total": <bytes>}` for the
 newest download. `total` is 0 when the server did not send a size. The
