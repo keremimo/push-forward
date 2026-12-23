@@ -1,8 +1,8 @@
 //! our folder for temporary files, files-tmp beside hack.json. only one Rust part has it.
 
 use crate::log;
-use rustix::fs::OFlags;
-use rustix::process::geteuid;
+use rustix::fs::{OFlags, fchown};
+use rustix::process::{getegid, geteuid};
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
 use std::io::{self, ErrorKind};
@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 
 const NAME: &str = "files-tmp";
 
-/// Makes the folder if needed and waits for the Rust part before us. Lock is gone with the file.
+/// Makes the folder if needed, puts its owner and mode right, and waits for the Rust part
+/// before us. Lock is gone with the file.
 /// Second: names that the one before left there.
 pub fn take(config_dir: &Path, wait: Duration) -> io::Result<(File, Vec<OsString>)> {
     let path = config_dir.join(NAME);
@@ -27,13 +28,12 @@ pub fn take(config_dir: &Path, wait: Duration) -> io::Result<(File, Vec<OsString
     open.read(true)
         .custom_flags((OFlags::DIRECTORY | OFlags::NOFOLLOW).bits() as i32);
     let folder = open.open(&path).map_err(named)?;
-    // folder above can belong to user ableton, who could make this one first
+    // folder above can belong to user ableton, who could make this one first. or a backup came back
+    // with other rights. owner first: then nobody else can take the mode back
+    let (user, group) = (geteuid(), getegid());
     let found = folder.metadata().map_err(named)?;
-    if found.uid() != geteuid().as_raw() {
-        return Err(named(io::Error::other("belongs to another user")));
-    }
-    if found.mode() & 0o022 != 0 {
-        return Err(named(io::Error::other("others can write there")));
+    if (found.uid(), found.gid()) != (user.as_raw(), group.as_raw()) {
+        fchown(&folder, Some(user), Some(group)).map_err(|e| named(e.into()))?;
     }
     folder
         .set_permissions(Permissions::from_mode(0o700))

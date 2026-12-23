@@ -326,12 +326,15 @@ fn around(slices: Router) -> Router {
         .layer(from_fn(catch))
 }
 
-/// A panic in a route: 500, and the connection lives on.
+/// A panic in a route: 500, and the connection lives on if the body has ended.
 async fn catch(request: Request, next: Next) -> Response {
-    let mut answer = pin!(rest::answer(request, |request| next.run(request)));
-    poll_fn(|cx| {
-        catch_unwind(AssertUnwindSafe(|| answer.as_mut().poll(cx)))
-            .unwrap_or_else(|_| Poll::Ready(bug().into_response()))
+    rest::answer(request, async |request| {
+        let mut answer = pin!(next.run(request));
+        poll_fn(|cx| {
+            catch_unwind(AssertUnwindSafe(|| answer.as_mut().poll(cx)))
+                .unwrap_or_else(|_| Poll::Ready(bug().into_response()))
+        })
+        .await
     })
     .await
 }

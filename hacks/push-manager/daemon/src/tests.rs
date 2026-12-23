@@ -16,7 +16,7 @@ use rustix::process::{Pid, Resource, Signal, kill_process};
 use std::fs::{self, DirBuilder, File};
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, chown, symlink};
 use std::os::unix::process::CommandExt;
 use std::pin::{Pin, pin};
 use std::process::Command;
@@ -798,23 +798,54 @@ fn new_files_are_no_leftovers() {
 }
 
 #[test]
-fn a_folder_of_others_is_refused() {
+fn a_folder_with_wrong_rights_is_repaired() {
     let t = Folder::new();
     let tmp = t.0.join("files-tmp");
-    let refused = |why: &str| {
-        let mut go = Go::start(part(), &t.0);
-        assert_eq!(go.want_end(SOON).code(), Some(1), "{why}");
+    fs::create_dir(&tmp).unwrap();
+    for (owner, mode) in [(0, 0o777), (1000, 0o700), (1000, 0o2775), (1000, 0)] {
+        fs::write(tmp.join("old"), "").unwrap();
+        chown(&tmp, Some(owner), Some(owner)).expect("needs root");
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(mode)).unwrap();
+        let go = ready(&t);
+        let now = fs::metadata(&tmp).unwrap();
+        assert_eq!(
+            (now.uid(), now.gid(), now.mode() & 0o7777),
+            (0, 0, 0o700),
+            "{owner} {mode:o}"
+        );
+        until("empty", || !tmp.join("old").exists());
+        assert_eq!(go.get("/ping").0, 200);
+    }
+}
+
+#[test]
+fn what_is_no_folder_of_ours_is_refused() {
+    let t = Folder::new();
+    let (tmp, other) = (t.0.join("files-tmp"), t.0.join("other"));
+    let refused = |command: Command, why: &str| {
+        let mut go = Go::start(command, &t.0);
+        assert_eq!(go.want_end(SOON * 10).code(), Some(1), "{why}");
         let log = go.log();
         assert!(log.contains("files-tmp") && log.contains(why), "{log}");
     };
-    fs::create_dir(&tmp).unwrap();
-    for mode in [0o770, 0o707, 0o777] {
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(mode)).unwrap();
-        refused("others can write");
-    }
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
-    std::os::unix::fs::chown(&tmp, Some(1000), None).expect("needs root");
-    refused("another user");
+    fs::write(&tmp, "").unwrap();
+    refused(part(), "Not a directory");
+    fs::remove_file(&tmp).unwrap();
+
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("keep"), "").unwrap();
+    chown(&other, Some(1000), None).unwrap();
+    symlink(&other, &tmp).unwrap();
+    refused(part(), "Not a directory");
+    assert!(other.join("keep").exists());
+    assert_eq!(fs::metadata(&other).unwrap().uid(), 1000);
+    fs::remove_file(&tmp).unwrap();
+
+    // cannot be put right: not root, folder of root
+    DirBuilder::new().mode(0o755).create(&tmp).unwrap();
+    let mut command = part();
+    command.uid(1000);
+    refused(command, "not permitted");
 }
 
 #[test]
@@ -990,6 +1021,23 @@ fn an_early_answer_does_not_wait_for_a_slow_body() {
     let mut all = String::new();
     one.read_to_string(&mut all).unwrap();
     assert!(all.starts_with("HTTP/1.1 409"), "{all}");
+}
+
+#[test]
+fn a_panic_before_the_end_of_the_body_closes() {
+    let t = Folder::new();
+    let go = ready(&t);
+    for (size, again) in [(3, true), (1 << 20, false)] {
+        let head = format!("POST /panic HTTP/1.1\r\nHost: x\r\nContent-Length: {size}\r\n\r\n");
+        for _ in 0..50 {
+            let (said, good, _one) = post(&go, &head, size);
+            assert!(
+                good && said.starts_with("http/1.1 500"),
+                "{size}: {good} {said}"
+            );
+            assert_eq!(!said.contains("connection: close"), again, "{size}: {said}");
+        }
+    }
 }
 
 #[test]
