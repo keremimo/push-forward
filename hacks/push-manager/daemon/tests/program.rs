@@ -35,7 +35,8 @@ fn runs_from_memory() {
     assert_eq!(comm, "pm-parts\n");
     go.link = None;
     assert_eq!(go.want_end(Duration::from_secs(1)).code(), Some(0));
-    assert_eq!(go.log().lines().count(), 1, "{}", go.log());
+    let lines = usize::from(text != r#"{"ready":[]}"#); // nothing to say then
+    assert_eq!(go.log().lines().count(), lines, "{}", go.log());
 }
 
 #[test]

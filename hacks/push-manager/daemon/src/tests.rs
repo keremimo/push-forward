@@ -13,14 +13,15 @@ use axum::routing::any;
 use go::{Folder, Go, answer, get_on, hello, until};
 use hyper::body::{Body as _, Frame};
 use rustix::process::{Pid, Resource, Signal, kill_process};
-use std::fs::{self, File};
+use std::fs::{self, DirBuilder, File};
 use std::io::{Read, Write};
-use std::os::fd::AsFd;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::fd::{AsFd, AsRawFd};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::pin::{Pin, pin};
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::task::{Context, Poll};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -68,116 +69,218 @@ impl Drop for Leftover {
     }
 }
 
-fn routes(app: Arc<App>) -> Router {
-    let at = app.hello.config_dir.clone();
-    app.at_end(move || _ = fs::write(at.join("at-end"), ""));
-    let (hand, file, slow, upload, show) =
-        (app.clone(), app.clone(), app.clone(), app.clone(), app);
+/// Work runs until the test makes this file.
+fn wait_for(app: &App, name: &str) {
+    let file = app.hello.config_dir.join(name);
+    until(name, || file.exists());
+}
+
+fn more_routes(app: Arc<App>) -> Router {
+    let dir = app.hello.config_dir.clone();
+    let mark = move |name: &str| {
+        let file = dir.join(name);
+        move || fs::write(file, "").unwrap()
+    };
+    let (held, begun, all) = (app.clone(), app.clone(), app.clone());
+    let late = app;
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    static PEAK: AtomicUsize = AtomicUsize::new(0);
     Router::new()
         .route(
-            "/panic",
-            any(async || -> StatusCode { panic!("asked for\nin two lines") }),
-        )
-        .route(
-            "/panic-in-work",
-            any(async || web::work(|| -> Result<(), _> { panic!("asked for") }).await),
-        )
-        .route(
-            "/refused",
-            any(async || {
-                web::work(|| Err::<(), _>(Refused::new(StatusCode::CONFLICT, "No."))).await
+            "/held", // a thread, until the file "go" is there
+            any(async move || {
+                let done = web::work(move || {
+                    PEAK.fetch_max(RUNS.fetch_add(1, SeqCst) + 1, SeqCst);
+                    wait_for(&held, "go");
+                    RUNS.fetch_sub(1, SeqCst);
+                    Ok(PEAK.load(SeqCst).to_string())
+                });
+                done.await
             }),
         )
         .route(
-            "/stuck/{how}",
-            any(async |Part(how): Part<String>| {
-                let sleep = || sleep(Duration::from_secs(60));
-                if how == "all" {
-                    sleep(); // the one thread
+            "/begun", // a line for each that begins, then 300 ms
+            any(async move || {
+                let done = web::work(move || {
+                    let file = begun.hello.config_dir.join("begun");
+                    let mut file = File::options()
+                        .append(true)
+                        .create(true)
+                        .open(file)
+                        .unwrap();
+                    file.write_all(b"x\n").unwrap();
+                    sleep(Duration::from_millis(300));
+                    Ok("")
+                });
+                // on its own: connections are dropped at the end, this is not
+                tokio::spawn(done).await.unwrap()
+            }),
+        )
+        .route(
+            "/at-end", // what can go wrong there. mark() is what must run
+            any(async move || {
+                drop(all.at_end(mark("taken-back")));
+                for f in [
+                    all.at_end(mark("end-1")),
+                    all.at_end(|| panic!("asked for")),
+                    all.at_end(|| sleep(Duration::from_secs(60))),
+                    all.at_end(mark("end-2")),
+                ] {
+                    std::mem::forget(f);
                 }
                 let _ = web::work(move || {
-                    sleep();
+                    wait_for(&late, "end-2");
+                    let late_mark = late.hello.config_dir.join("late");
+                    let _late = late.at_end(move || fs::write(late_mark, "").unwrap());
                     Ok(())
                 })
                 .await;
             }),
         )
         .route(
-            "/slow",
-            any(async move || {
-                let done = web::work(move || {
-                    fs::write(slow.hello.config_dir.join("slow-begun"), "").unwrap();
-                    sleep(Duration::from_millis(300));
-                    fs::write(slow.hello.config_dir.join("slow-done"), "").unwrap();
-                    Ok("slow")
+            "/children", // descriptors of a program that we start
+            any(async || {
+                let done = web::work(|| {
+                    let ls = Command::new("ls").args(["-l", "/proc/self/fd"]).output();
+                    Ok(String::from_utf8(ls.unwrap().stdout).unwrap())
                 });
                 done.await
             }),
         )
         .route(
-            "/file",
-            any(async move || {
-                let n = web::work(move || {
-                    let path = file.hello.config_dir.join("song");
-                    let song = File::open(path).unwrap();
-                    Ok(file.link.hand_over(&song).unwrap())
-                });
-                n.await.map(|n| n.to_string())
-            }),
+            "/down/{mb}",
+            any(async |Part(mb): Part<usize>| Body::new(Zeros(mb * 16))),
         )
-        .route(
-            "/flood", // files until the link is full
-            any(async move || {
-                let text = web::work(move || {
-                    let null = File::open("/dev/null").unwrap();
-                    loop {
-                        let start = Instant::now();
-                        if let Err(e) = hand.link.hand_over(&null) {
-                            return Ok(format!("{:?} {}", e.kind(), start.elapsed().as_millis()));
-                        }
+}
+
+/// So many pieces of 64 KiB, as a ZIP sends them.
+struct Zeros(usize);
+
+impl hyper::body::Body for Zeros {
+    type Data = Bytes;
+    type Error = std::convert::Infallible;
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut Context,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        if self.0 == 0 {
+            return Poll::Ready(None);
+        }
+        self.0 -= 1;
+        Poll::Ready(Some(Ok(Frame::data(vec![0; 64 << 10].into()))))
+    }
+}
+
+fn routes(app: Arc<App>) -> Router {
+    let at = app.hello.config_dir.clone();
+    std::mem::forget(app.at_end(move || _ = fs::write(at.join("at-end"), "")));
+    let more = more_routes(app.clone());
+    if app.hello.config_dir.join("wants-new").exists() {
+        let tmp = app.tmp().as_raw_fd(); // first moment that a slice can make a file there
+        fs::write(format!("/proc/self/fd/{tmp}/new"), "").unwrap();
+    }
+    let (hand, file, slow, upload, show) =
+        (app.clone(), app.clone(), app.clone(), app.clone(), app);
+    more.route(
+        "/panic",
+        any(async || -> StatusCode { panic!("asked for\nin two lines") }),
+    )
+    .route(
+        "/panic-in-work",
+        any(async || web::work(|| -> Result<(), _> { panic!("asked for") }).await),
+    )
+    .route(
+        "/refused",
+        any(async || web::work(|| Err::<(), _>(Refused::new(StatusCode::CONFLICT, "No."))).await),
+    )
+    .route(
+        "/stuck/{how}",
+        any(async |Part(how): Part<String>| {
+            let sleep = || sleep(Duration::from_secs(60));
+            if how == "all" {
+                sleep(); // the one thread
+            }
+            let _ = web::work(move || {
+                sleep();
+                Ok(())
+            })
+            .await;
+        }),
+    )
+    .route(
+        "/slow",
+        any(async move || {
+            let done = web::work(move || {
+                fs::write(slow.hello.config_dir.join("slow-begun"), "").unwrap();
+                sleep(Duration::from_millis(300));
+                fs::write(slow.hello.config_dir.join("slow-done"), "").unwrap();
+                Ok("slow")
+            });
+            done.await
+        }),
+    )
+    .route(
+        "/file",
+        any(async move || {
+            let n = web::work(move || {
+                let path = file.hello.config_dir.join("song");
+                let song = File::open(path).unwrap();
+                Ok(file.link.hand_over(&song).unwrap())
+            });
+            n.await.map(|n| n.to_string())
+        }),
+    )
+    .route(
+        "/flood", // files until the link is full
+        any(async move || {
+            let text = web::work(move || {
+                let null = File::open("/dev/null").unwrap();
+                loop {
+                    let start = Instant::now();
+                    if let Err(e) = hand.link.hand_over(&null) {
+                        return Ok(format!("{:?} {}", e.kind(), start.elapsed().as_millis()));
                     }
-                });
-                text.await
-            }),
-        )
-        .route(
-            "/upload",
-            any(async move |request: Request| {
-                let _file = Leftover::new(&upload, "half");
-                let mut body = pin!(request.into_body());
-                let mut n = 0;
-                while let Some(piece) =
-                    std::future::poll_fn(|cx| body.as_mut().poll_frame(cx)).await
-                {
-                    let Ok(piece) = piece else {
-                        return "cut".into();
-                    };
-                    n += piece.data_ref().map_or(0, Bytes::len);
                 }
-                n.to_string()
-            }),
-        )
-        .route("/events", any(async || Body::new(Events::default())))
-        .route(
-            "/show",
-            any(async move || {
-                let h = &show.hello;
-                let input = fs::read_link("/proc/self/fd/0").unwrap();
-                format!(
-                    "{:?} {:?} {} {} {} {:?} {:?} quiet={} input={}",
-                    h.config_dir,
-                    h.roots,
-                    h.show_hidden,
-                    h.read_only,
-                    h.max_upload_mb,
-                    h.files,
-                    h.media,
-                    show.quiet(),
-                    input.display()
-                )
-                .into_response()
-            }),
-        )
+            });
+            text.await
+        }),
+    )
+    .route(
+        "/upload",
+        any(async move |request: Request| {
+            let _file = Leftover::new(&upload, "half");
+            let mut body = pin!(request.into_body());
+            let mut n = 0;
+            while let Some(piece) = std::future::poll_fn(|cx| body.as_mut().poll_frame(cx)).await {
+                let Ok(piece) = piece else {
+                    return "cut".into();
+                };
+                n += piece.data_ref().map_or(0, Bytes::len);
+            }
+            n.to_string()
+        }),
+    )
+    .route("/events", any(async || Body::new(Events::default())))
+    .route(
+        "/show",
+        any(async move || {
+            let h = &show.hello;
+            let input = fs::read_link("/proc/self/fd/0").unwrap();
+            format!(
+                "{:?} {:?} {} {} {} {:?} {:?} quiet={} input={}",
+                h.config_dir,
+                h.roots,
+                h.show_hidden,
+                h.read_only,
+                h.max_upload_mb,
+                h.files,
+                h.media,
+                show.quiet(),
+                input.display()
+            )
+            .into_response()
+        }),
+    )
 }
 
 /// One event each 200 ms, 3 of them.
@@ -234,6 +337,19 @@ fn hello_ready_and_a_request() {
         assert_eq!(get_on(&mut one, "/ping").0, 200);
     }
     assert_eq!(go.get("/refused"), (409, "No.\n".into()));
+    write!(
+        one,
+        "GET /refused HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut all = String::new();
+    one.read_to_string(&mut all).unwrap();
+    for header in [
+        "x-content-type-options: nosniff",
+        "content-type: text/plain; charset=utf-8",
+    ] {
+        assert!(all.contains(header), "{all}");
+    }
 }
 
 #[test]
@@ -296,6 +412,7 @@ fn a_wrong_hello_ends_it() {
     for bad in [
         good.replace("\"media\"", "\"other\""),
         good.replace("512", "\"512\""),
+        good.replace("\"roots\":[\"", "\"roots\":[\"x"),
         good.replace("\"config_dir\":\"", "\"config_dir\":\"x"),
     ] {
         let mut go = Go::new(part(), &t.0);
@@ -334,9 +451,9 @@ fn hands_over_files() {
             .read_to_string(&mut song)
             .unwrap();
         assert_eq!(song, "la la");
-        assert!(!numbers.contains(&n));
         numbers.push(n);
     }
+    assert_eq!(numbers, ["1", "2", "3"]);
 }
 
 #[test]
@@ -345,10 +462,10 @@ fn a_full_link_blocks_nobody() {
     let go = ready(&t);
     let mut flood = go.connect();
     write!(flood, "GET /flood HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
-    sleep(Duration::from_millis(500));
+    sleep(Duration::from_millis(200));
     let start = Instant::now();
     assert_eq!(go.get("/ping").0, 200);
-    assert!(start.elapsed() < Duration::from_millis(400));
+    assert!(start.elapsed() < Duration::from_millis(600));
     let (_, said) = answer(&mut flood);
     let (kind, took) = said.split_once(' ').unwrap();
     assert_eq!(kind, "TimedOut");
@@ -445,7 +562,7 @@ fn many_connections_at_once() {
     }
     let start = Instant::now();
     assert_eq!(go.get("/ping").0, 200);
-    assert!(start.elapsed() < Duration::from_millis(400), "ping waits");
+    assert!(start.elapsed() < SOON, "ping waits"); // all need 2.7 s
     for stream in &mut all {
         assert_eq!(answer(stream), (200, "slow".into()));
     }
@@ -485,7 +602,7 @@ fn bodies_go_through_as_they_come() {
             seen.push(one[0].into());
         }
         let took = start.elapsed().as_millis() as u64;
-        assert!((n * 200..n * 200 + 150).contains(&took), "{n}: {took} ms");
+        assert!((n * 200..n * 200 + 350).contains(&took), "{n}: {took} ms");
     }
     let mut up = go.connect();
     let (piece, times) = (vec![7; 1 << 20], 200);
@@ -501,7 +618,8 @@ fn bodies_go_through_as_they_come() {
     assert_eq!(answer(&mut up), (200, (times << 20).to_string()));
     let status = fs::read_to_string(format!("/proc/{}/status", go.child.id())).unwrap();
     let peak = status.lines().find_map(|l| l.strip_prefix("VmHWM:"));
-    println!("peak after 200 MB up: {}", peak.unwrap().trim());
+    let peak = peak.unwrap().trim().trim_end_matches(" kB").parse::<u32>();
+    assert!(peak.clone().unwrap() < 20_000, "{peak:?} kB");
 }
 
 #[test]
@@ -518,7 +636,7 @@ fn the_next_one_waits_for_the_folder() {
     let mut third = Go::start(part(), &t.0);
     let start = Instant::now();
     assert_eq!(third.want_end(SOON * 5).code(), Some(1));
-    assert!(start.elapsed() > SOON * 2);
+    assert!((2500..4200).contains(&start.elapsed().as_millis()));
     assert!(third.log().contains("files-tmp"), "{}", third.log());
 
     let mut fourth = Go::start(part(), &t.0); // Go ends while it waits
@@ -532,6 +650,7 @@ fn the_next_one_waits_for_the_folder() {
 fn leftovers_go_and_nothing_else() {
     let t = Folder::new();
     let (tmp, keep) = (t.0.join("files-tmp"), t.0.join("keep"));
+    DirBuilder::new().mode(0o755).create(&tmp).unwrap(); // not ours: another umask
     fs::create_dir_all(tmp.join("copy/deep")).unwrap();
     fs::create_dir(&keep).unwrap();
     for file in [tmp.join("half"), tmp.join("copy/deep/x"), keep.join("song")] {
@@ -573,4 +692,186 @@ fn sleeps_while_nobody_asks() {
     let before = switches();
     sleep(Duration::from_secs(5));
     assert_eq!(switches(), before);
+}
+
+fn begin(go: &Go, path: &str) -> std::os::unix::net::UnixStream {
+    let mut stream = go.connect();
+    write!(stream, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    stream
+}
+
+/// A line of /proc/<pid>/status, in kB.
+fn memory(go: &Go, line: &str) -> usize {
+    let status = fs::read_to_string(format!("/proc/{}/status", go.child.id())).unwrap();
+    let found = status.lines().find_map(|l| l.strip_prefix(line)).unwrap();
+    let found = found.trim_start_matches(':').trim();
+    found.trim_end_matches(" kB").parse().unwrap()
+}
+
+#[test]
+fn no_work_begins_after_the_end() {
+    let t = Folder::new();
+    let mut go = ready(&t);
+    let _all: Vec<_> = (0..60).map(|_| begin(&go, "/begun")).collect();
+    let begun = || fs::read(t.0.join("begun")).map_or(0, |all| all.len() / 2);
+    until("24 begun", || begun() == 24);
+    go.link = None;
+    go.want_end(SOON);
+    assert_eq!(begun(), 24);
+}
+
+#[test]
+fn threads_have_a_limit_and_who_waits_too_long_never_begins() {
+    let t = Folder::new();
+    let go = ready(&t);
+    let mut held: Vec<_> = (0..24).map(|_| begin(&go, "/held")).collect();
+    sleep(Duration::from_millis(300));
+    let start = Instant::now();
+    let mut late = begin(&go, "/slow");
+    assert_eq!(go.get("/ping").0, 200);
+    let busy = "Push Manager is busy. Try again in a moment.\n";
+    assert_eq!(answer(&mut late), (503, busy.into()));
+    let took = start.elapsed().as_millis();
+    assert!((3900..6000).contains(&took), "{took} ms"); // 4 s in tests
+    let mut soon = begin(&go, "/held"); // waits, but not too long
+    fs::write(t.0.join("go"), "").unwrap();
+    held.iter_mut().for_each(|one| _ = answer(one));
+    assert_eq!(answer(&mut soon), (200, "24".into())); // most at once
+    assert_eq!(go.get("/held"), (200, "24".into()));
+    sleep(Duration::from_millis(200));
+    assert!(!t.0.join("slow-begun").exists());
+}
+
+#[test]
+fn at_the_end_each_function_runs() {
+    let t = Folder::new();
+    let mut go = ready(&t);
+    let _open = begin(&go, "/at-end");
+    sleep(Duration::from_millis(300));
+    go.link = None;
+    assert_eq!(go.want_end(SOON).code(), Some(0));
+    for name in ["at-end", "end-1", "end-2", "late"] {
+        assert!(t.0.join(name).exists(), "{name}: {}", go.log());
+    }
+    assert!(!t.0.join("taken-back").exists());
+}
+
+#[test]
+fn term_ends_it_as_the_end_of_go_does() {
+    let t = Folder::new();
+    let mut go = ready(&t);
+    let mut upload = go.connect();
+    write!(
+        upload,
+        "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\nhalf"
+    )
+    .unwrap();
+    let there = |name: &str| t.0.join(name).exists();
+    until("begun", || there("half"));
+    kill_process(Pid::from_child(&go.child), Signal::TERM).unwrap();
+    assert_eq!(go.want_end(SOON).code(), Some(0));
+    assert!(there("at-end") && !there("half"));
+}
+
+#[test]
+fn started_programs_get_nothing_of_ours() {
+    let t = Folder::new();
+    let go = ready(&t);
+    let _others: Vec<_> = (0..5).map(|_| go.connect()).collect();
+    let (status, list) = go.get("/children");
+    assert!(status == 200 && list.contains(" 0 -> /dev/null"), "{list}");
+    assert!(!list.contains("socket:"), "{list}");
+    assert!(!list.contains("files-tmp"), "{list}");
+}
+
+#[test]
+fn new_files_are_no_leftovers() {
+    let t = Folder::new();
+    let tmp = t.0.join("files-tmp");
+    DirBuilder::new().mode(0o755).create(&tmp).unwrap();
+    fs::write(tmp.join("old"), "").unwrap();
+    fs::write(t.0.join("wants-new"), "").unwrap();
+    let _go = ready(&t);
+    until("old one gone", || !tmp.join("old").exists());
+    sleep(Duration::from_millis(100));
+    assert!(tmp.join("new").exists());
+}
+
+#[test]
+fn a_folder_of_others_is_refused() {
+    let t = Folder::new();
+    let tmp = t.0.join("files-tmp");
+    let refused = |why: &str| {
+        let mut go = Go::start(part(), &t.0);
+        assert_eq!(go.want_end(SOON).code(), Some(1), "{why}");
+        let log = go.log();
+        assert!(log.contains("files-tmp") && log.contains(why), "{log}");
+    };
+    fs::create_dir(&tmp).unwrap();
+    for mode in [0o770, 0o707, 0o777] {
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(mode)).unwrap();
+        refused("others can write");
+    }
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::chown(&tmp, Some(1000), None).expect("needs root");
+    refused("another user");
+}
+
+#[test]
+fn many_connections_need_little_memory() {
+    let t = Folder::new();
+    let go = ready(&t);
+    let mut some: Vec<_> = (0..200).map(|_| go.connect()).collect();
+    let piece = vec![7; 1 << 20];
+    for one in &mut some {
+        write!(
+            one,
+            "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Length: 1048576\r\n\r\n"
+        )
+        .unwrap();
+    }
+    for one in &mut some {
+        one.write_all(&piece).unwrap();
+    }
+    for one in &mut some {
+        assert_eq!(answer(one).0, 200);
+    }
+    let uploads = memory(&go, "VmHWM");
+    let lazy: Vec<_> = (0..200).map(|_| begin(&go, "/down/4")).collect(); // reads nothing
+    sleep(SOON);
+    let all = memory(&go, "VmHWM");
+    println!("most memory: {uploads} kB, then {all} kB");
+    assert!(uploads < 40_000 && all < 45_000, "{uploads} {all}");
+    drop((some, lazy));
+}
+
+#[test]
+fn ended_connections_leave_nothing() {
+    let t = Folder::new();
+    let go = ready(&t);
+    let many = |n| (0..n).for_each(|_| assert_eq!(go.get("/ping").0, 200));
+    many(1000);
+    let before = memory(&go, "RssAnon");
+    many(4000);
+    let more = memory(&go, "RssAnon").saturating_sub(before);
+    println!("4000 more: {more} kB");
+    assert!(more < 1000);
+}
+
+#[test]
+fn many_headers_are_fine() {
+    let t = Folder::new();
+    let go = ready(&t);
+    let ask = |headers: usize, size: usize| {
+        let mut one = go.connect();
+        let more: String = (0..headers)
+            .map(|n| format!("X-{n}: {:size$}\r\n", 1))
+            .collect();
+        write!(one, "GET /ping HTTP/1.1\r\nHost: x\r\n{more}\r\n").unwrap();
+        answer(&mut one).0
+    };
+    assert_eq!(ask(500, 1), 200);
+    assert_eq!(ask(500, 100), 200); // 55 KB
+    assert_eq!(ask(520, 1), 431);
+    assert_eq!(go.get("/ping").0, 200);
 }

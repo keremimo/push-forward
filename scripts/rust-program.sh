@@ -39,7 +39,8 @@ if [ "$1" = --test ]; then
 elif [ "$1" = --clippy ]; then
     in_box "rustup component add clippy >&2; cargo clippy --locked -p $2 --all-targets --target $TARGET -- -D warnings"
 else
-    trap 'rm -f "$2.new"' EXIT
+    OUT=$2 # in the trap, $2 can be the one of in_box
+    trap 'rm -f "$OUT.new"' EXIT
     in_box "cargo build --profile service --locked -p $1 --target $TARGET >&2; cat target/$TARGET/service/$1" >"$2.new"
     chmod 755 "$2.new"
     mv "$2.new" "$2"

@@ -206,7 +206,9 @@ This script runs one command in a new Docker container, on a copy of the files. 
 
 `rust-program.sh` builds a program of the Rust workspace for the Push, in Docker. It can also run the tests of a package there, or clippy. The commands are at the top of the script.
 
-`program-sources.sh` prints the SHA-256 of the sources of push-manager's part in Rust: `hacks/push-manager/daemon` and the crates `push-draw`, `push-screen` and `push-shm`. `make -C hacks/push-manager rust` writes this number beside the program. With `check` the script compares the two. `make` in `hacks/push-manager` then only prints a warning, `programs_test.sh` fails. A changed version of a package in `Cargo.lock` does not change the number. The release check on GitHub finds that, because it builds the program again.
+`program-sources.sh` prints the SHA-256 of all that push-manager's part in Rust is built from: `hacks/push-manager/daemon`, the crates `push-draw`, `push-screen` and `push-shm`, the root `Cargo.toml` and `Cargo.lock`, and `rust-program.sh`. `make -C hacks/push-manager rust` writes this number and the SHA-256 of the program itself into `src/rustpart/program.sources`. With `check` the script compares both. If one differs, `make` in `hacks/push-manager` only prints a warning, and `programs_test.sh` fails. This also happens after a change in `Cargo.toml` or `Cargo.lock` for another program. Then run `make -C hacks/push-manager rust` and commit both files.
+
+The release check on GitHub builds the program again before it builds the release. If the result is not the committed program, it stops and shows no number.
 
 ## name_test.sh
 

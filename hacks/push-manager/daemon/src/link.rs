@@ -66,7 +66,7 @@ impl Link {
         rustix::io::ioctl_fionbio(&link.socket, false)?;
         let mut space = vec![0; MOST];
         loop {
-            let Some((key, value, with)) = link.receive(&mut space) else {
+            let Some((key, value, with)) = link.receive(&mut space)? else {
                 return Err(io::Error::other("closed before hello"));
             };
             if key == "hello" && with.is_empty() {
@@ -92,10 +92,15 @@ impl Link {
         Ok(n)
     }
 
-    /// Each good message, until Go closes the link.
-    pub fn listen(&self, mut take: impl FnMut(Message)) {
+    /// As if Go had closed it.
+    pub fn close(&self) {
+        let _ = rustix::net::shutdown(&self.socket, rustix::net::Shutdown::Both);
+    }
+
+    /// Each good message, until Go closes the link. Err: it broke.
+    pub fn listen(&self, mut take: impl FnMut(Message)) -> io::Result<()> {
         let mut space = vec![0; MOST];
-        while let Some((key, value, mut with)) = self.receive(&mut space) {
+        while let Some((key, value, mut with)) = self.receive(&mut space)? {
             let message = match (key.as_str(), &value, with.pop()) {
                 ("conn", Value::Bool(true), Some(fd)) if with.is_empty() => {
                     stream(fd).map(Message::Conn)
@@ -109,10 +114,11 @@ impl Link {
                 Err(why) => log::line(&format!("control link: {key} ignored: {why}")),
             }
         }
+        Ok(())
     }
 
     /// Next message with one key. None: closed.
-    fn receive(&self, space: &mut [u8]) -> Option<(String, Value, Vec<OwnedFd>)> {
+    fn receive(&self, space: &mut [u8]) -> io::Result<Option<(String, Value, Vec<OwnedFd>)>> {
         loop {
             // room for more than one: else a wrong message could look like a good one
             let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(4))];
@@ -121,11 +127,8 @@ impl Link {
             let got = match recvmsg(&self.socket, into, &mut control, RecvFlags::CMSG_CLOEXEC) {
                 Ok(got) => got,
                 Err(Errno::INTR) => continue,
-                Err(Errno::CONNRESET) => return None, // Go ended and had not read all
-                Err(e) => {
-                    log::line(&format!("control link: {e}"));
-                    return None;
-                }
+                Err(Errno::CONNRESET) => return Ok(None), // Go ended and had not read all
+                Err(e) => return Err(e.into()),
             };
             let mut with = Vec::new();
             for message in control.drain() {
@@ -134,7 +137,7 @@ impl Link {
                 }
             }
             if got.bytes == 0 && with.is_empty() {
-                return None;
+                return Ok(None);
             }
             let why = if got.flags.contains(ReturnFlags::TRUNC) {
                 "too long"
@@ -143,8 +146,8 @@ impl Link {
             } else {
                 match serde_json::from_slice::<Map<_, _>>(&space[..got.bytes]) {
                     Ok(object) if object.len() == 1 => {
-                        let (key, value) = object.into_iter().next()?;
-                        return Some((key, value, with));
+                        let one = object.into_iter().next();
+                        return Ok(one.map(|(key, value)| (key, value, with)));
                     }
                     _ => "not a JSON object with one key",
                 }

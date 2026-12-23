@@ -2,11 +2,12 @@
 
 use crate::log;
 use rustix::fs::OFlags;
+use rustix::process::geteuid;
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
 use std::io::{self, ErrorKind};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -14,7 +15,8 @@ use std::time::{Duration, Instant};
 const NAME: &str = "files-tmp";
 
 /// Makes the folder if needed and waits for the Rust part before us. Lock is gone with the file.
-pub fn take(config_dir: &Path, wait: Duration) -> io::Result<File> {
+/// Second: names that the one before left there.
+pub fn take(config_dir: &Path, wait: Duration) -> io::Result<(File, Vec<OsString>)> {
     let path = config_dir.join(NAME);
     let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
     match DirBuilder::new().mode(0o700).create(&path) {
@@ -25,13 +27,25 @@ pub fn take(config_dir: &Path, wait: Duration) -> io::Result<File> {
     open.read(true)
         .custom_flags((OFlags::DIRECTORY | OFlags::NOFOLLOW).bits() as i32);
     let folder = open.open(&path).map_err(named)?;
+    // folder above can belong to user ableton, who could make this one first
+    let found = folder.metadata().map_err(named)?;
+    if found.uid() != geteuid().as_raw() {
+        return Err(named(io::Error::other("belongs to another user")));
+    }
+    if found.mode() & 0o022 != 0 {
+        return Err(named(io::Error::other("others can write there")));
+    }
     folder
         .set_permissions(Permissions::from_mode(0o700))
         .map_err(named)?;
     let start = Instant::now();
     loop {
         match folder.try_lock() {
-            Ok(()) => return Ok(folder),
+            Ok(()) => {
+                let old = fs::read_dir(inside(&folder)).map_err(named)?;
+                let old = old.flatten().map(|e| e.file_name()).collect();
+                return Ok((folder, old));
+            }
             Err(TryLockError::Error(e)) if e.kind() != ErrorKind::Interrupted => {
                 return Err(named(e));
             }
@@ -42,13 +56,6 @@ pub fn take(config_dir: &Path, wait: Duration) -> io::Result<File> {
             Err(_) => sleep(Duration::from_millis(20)),
         }
     }
-}
-
-/// What the one before left there. Call it before anything new is in it.
-pub fn leftovers(folder: &File) -> Vec<OsString> {
-    fs::read_dir(inside(folder)).map_or(Vec::new(), |all| {
-        all.flatten().map(|e| e.file_name()).collect()
-    })
 }
 
 /// Links in it go, never their targets.

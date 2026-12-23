@@ -190,13 +190,13 @@ between the two are in [the plan](../plans/2026-12-23-rust-push-manager-files.md
 |---|---|
 | `main.rs`, `web.rs` | Start and end, the server, `work` for blocking code, errors with status and text |
 | `link.rs` | The control link to Go: settings, connections, opened files |
-| `tmp.rs` | The folder `files-tmp`: one Rust part at a time, emptied at the start |
+| `tmp.rs` | The folder `files-tmp`: one Rust part at a time, emptied at the start. Refused if it belongs to another user or others can write there |
 | `files/`, `system.rs`, `picture.rs` | The slices. No routes yet |
 | `tests.rs`, `tests/go.rs` | The tests. They play Go |
 
 `make rust` (Docker) builds it into `src/rustpart/program`. This file is committed, together with the
-hash of its sources in `program.sources`. Run `make rust` and commit both after a change of
-`daemon/` or of the crates that it uses. `make` alone needs no Rust and no Docker.
+hashes of its sources and of itself in `program.sources`. Run `make rust` and commit both after a
+change of `daemon/`, of the crates that it uses, or of the root `Cargo.toml` and `Cargo.lock`. `make` alone needs no Rust and no Docker.
 
 ### How plugins are installed
 

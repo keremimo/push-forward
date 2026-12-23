@@ -87,6 +87,7 @@ rust:
 	@mkdir -p $(BUILD_DIR)
 	../../scripts/program-sources.sh >$(BUILD_DIR)/program.sources # before: somebody can change a file while it builds
 	env -u PUSH_HACK_VERSION -u PUSH_HACK_NAME ../../scripts/rust-program.sh push-manager $(RUST_OUT)
+	../../scripts/program-sources.sh program >>$(BUILD_DIR)/program.sources
 	mv $(BUILD_DIR)/program.sources $(RUST_OUT).sources
 
 # Its tests, only on Linux (Docker)
