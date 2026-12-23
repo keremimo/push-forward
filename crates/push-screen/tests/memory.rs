@@ -53,9 +53,11 @@ fn no_new_memory() {
     file("mirror", [MIRROR_MAGIC, MIRROR_VERSION, 2, 0], FRAME_BYTES);
     let s = Screen::at(&dir.join("framebuf"));
     let (m, f) = (Mirror::at(&dir.join("mirror")), Filter::at(&dir));
+    let w = Screen::watch(&dir.join("framebuf"));
     s.ensure();
     m.ensure();
-    assert!(f.ensure() && s.connected() && m.connected());
+    w.ensure();
+    assert!(f.ensure() && s.connected() && m.connected() && w.connected());
     let mut frame = new_frame();
     let before = COUNT.get();
     assert!(before > 0, "nothing is counted");
@@ -64,6 +66,7 @@ fn no_new_memory() {
         s.swap_mode(MODE_PASS, MODE_TAKEOVER);
         s.set_mode(MODE_PASS).unwrap();
         assert_eq!(s.read(&mut frame), Some(MODE_PASS));
+        assert_eq!(w.read_whole(&mut frame), Some(MODE_PASS));
         assert_eq!(m.read(&mut frame), Some(2));
         let pass = Pass { ccs: i, pads: true };
         f.set(i % 2 == 0, pass);
