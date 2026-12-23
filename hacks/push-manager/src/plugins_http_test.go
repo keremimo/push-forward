@@ -21,6 +21,7 @@ import (
 
 	"push-manager/pluginracks"
 	"push-manager/plugins"
+	"push-manager/safestart"
 )
 
 const vitalClass = "56535456697461766974616C00000000"
@@ -114,6 +115,9 @@ func usePlugins(t *testing.T) *fakePush {
 	pluginsStartErr = func() string { f.mu.Lock(); defer f.mu.Unlock(); return f.startErr }
 	o1, o2, o3, o4, o5, o6, o7, ro := pushDisplayDir, pluginsRecipes, pluginsRestartFn, pluginsBusyFn, pluginsScanFn, pluginsDBTimeFn, pluginsListFn, config.Settings.ReadOnly
 	pushDisplayDir = filepath.Join(top, "push-display")
+	oldSafe := safeStart
+	safeStart = safestart.New(pushDisplayDir)
+	t.Cleanup(func() { safeStart = oldSafe })
 	pluginsRecipes = func() []plugins.Recipe { return []plugins.Recipe{recipe} }
 	pluginsRestartFn = func(scan bool, work func() error) error {
 		f.mu.Lock()

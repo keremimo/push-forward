@@ -53,7 +53,7 @@ var pluginsState struct {
 	store  *plugins.Store // nil: err says why
 	err    error
 	ready  bool // CleanUp is done
-	held   bool // a removal is going on, or the rest of a restart
+	held   bool // a removal is going on, the rest of a restart, or Prepare for update
 	job    pluginJob
 	cancel context.CancelFunc
 	// Live's plugin database at the last look
@@ -169,7 +169,7 @@ func pluginsBlocked() (code int, err error) {
 	case pluginsBusyFn():
 		return http.StatusConflict, errors.New("Live is restarting.")
 	case st.held:
-		return http.StatusConflict, errors.New("Something is being removed. Try again in a moment.")
+		return http.StatusConflict, errHeld
 	}
 	return 0, nil
 }

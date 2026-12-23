@@ -18,6 +18,7 @@ import (
 func (c *Ctl) start() error {
 	var err error
 	for range 3 {
+		c.planned() // each start uses the note up
 		if err = c.stack("start"); err == nil {
 			break
 		}

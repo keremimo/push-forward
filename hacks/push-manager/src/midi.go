@@ -1648,6 +1648,9 @@ var (
 // one-shot cache would make that failure permanent for the process's
 // lifetime. Same retry pattern as core/display.Shm.Ensure.
 func ensureMidiFilt() []byte {
+	if quietStart { // safestart_http.go
+		return nil
+	}
 	midiFiltMu.Lock()
 	defer midiFiltMu.Unlock()
 	if midiFiltData != nil {

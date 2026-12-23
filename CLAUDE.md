@@ -56,7 +56,7 @@ installs without `--build`.
 ```bash
 make test    # go test ./core/...
 make vet     # GOOS=linux GOARCH=amd64 go vet ./core/... — off-device, no ALSA/shm coverage
-make test-manager   # push-manager's off-device packages (semver, update, rscript, plugintree, vst3scan, plugins, pluginracks) and the plugin install's Python helpers
+make test-manager   # push-manager's off-device packages (semver, update, rscript, plugintree, vst3scan, plugins, pluginracks, safestart) and the plugin install's Python helpers
 ```
 
 The rest of push-manager builds for Linux only. Check it with

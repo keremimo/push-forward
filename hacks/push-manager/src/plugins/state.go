@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 )
 
@@ -81,6 +82,20 @@ type State struct {
 type stateFile struct {
 	Version int `json:"version"`
 	State
+}
+
+// PutIn: names of the plugins that waited for a restart of Live before, and
+// are in place after it.
+func PutIn(before, after State) (names []string) {
+	for _, p := range before.Plugins {
+		if p.Phase == phaseReady || p.Phase == phaseRemoving {
+			continue
+		}
+		if i := slices.IndexFunc(after.Plugins, func(q Plugin) bool { return q.ID == p.ID }); i >= 0 && after.Plugins[i].Phase == phaseReady {
+			names = append(names, after.Plugins[i].Name)
+		}
+	}
+	return names
 }
 
 // NotFound: the user asks for something that is not in the state.

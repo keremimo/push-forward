@@ -9,7 +9,7 @@ own README has full request/response detail for every route below.
 **Routes:**
 
 `/api/list`, `/api/download` (and `/api/roots`) accept `?advanced=1`: any path under `/data`, read-only; `/api/upload`, `/api/delete`, `/api/rename`,
-`/api/copy`, `/api/unmount`, `/api/stats`, `/api/vst3` (GET: VST3 scan state; POST `{enabled}`: change it and restart the Push stack; 409 while a restart, a plugin job or an update of Push Hack runs), `/api/update/{status,check,dismiss,settings,apply,ack}`
+`/api/copy`, `/api/unmount`, `/api/stats`, `/api/vst3` (GET: VST3 scan state; POST `{enabled}`: change it and restart the Push stack; 409 while a restart, a plugin job or an update of Push Hack runs), `/api/safestart` (GET) and `/api/safestart/{prepare,on}` (POST, see "Safe start" below), `/api/update/{status,check,dismiss,settings,apply,ack}`
 (see push-manager's README, "Push Hack update"; `/api/status` also returns `hack_version`), `/api/assets/<path>`,
 `/api/display/{status,mode,image,screenshot,direct}` (`screenshot` is a GET
 `/api/display/{status,mode,image,frame,screenshot}` (`frame` takes one raw
@@ -44,6 +44,37 @@ or removes every file it wrote (`false`): the racks and the default parameter li
 (`Default.appc`). `POST /api/pluginracks/rebuild`
 starts a sync. Both answer 409 while a run is going; `rebuild` also answers 409 when the
 switch is off.
+
+### Safe start
+
+Tells if Push Hack's screen is on, and turns it off before a system update of the Push.
+
+| Method | Path | Answer |
+|---|---|---|
+| GET | `/api/safestart` | `{screen, reason, next, os, newest_plugins}`, always 200 |
+| POST | `/api/safestart/prepare` | Turns the catalog hacks off now, and the screen off from the next start |
+| POST | `/api/safestart/on` | Turns the screen on from the next start, and the hacks on now if `prepare` turned them off |
+
+- `screen`: `on` or `off`, what the last start did. `next`: the same for the next start.
+- `reason`: why the next start leaves the screen off. If the next start turns it on, why it is
+  off now. `""` means there is nothing to tell.
+- `os`: the AbletonOS version at the last start. `newest_plugins`: the names of the plugins that
+  the last **Restart Live** put in.
+- `prepare` and `on` need no body. They answer `{"ok": true, "state": {...}}`, with the new state,
+  or `{"ok": false, "error": "<sentence>"}`. They can take some seconds, 4 minutes at most.
+- 409: a plugin job, a restart of Live or an update of Push Hack runs, or something else is being
+  changed. 501: this install has no start check ("Run install.sh once from a computer.").
+  500: it did not work. If one hack cannot be turned off, `prepare` turns the others on again.
+
+| `reason` | Meaning |
+|---|---|
+| `update` | `prepare` was used |
+| `crashes` | Live or the Push app stopped several times |
+| `version` | This AbletonOS version is new to Push Hack. `on` allows this one version |
+| `watcher` | The file `guard-watch` is missing or broken. `on` cannot repair it |
+| `state` | The start check could not write its answer, for example because the disk is full |
+| `guard` | The file `start-guard` is missing. `on` cannot repair it |
+| another word | From a newer start check. Show it as it is |
 
 ### Plugins page
 

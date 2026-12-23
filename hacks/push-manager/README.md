@@ -32,6 +32,9 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `GET` | `/api/stats` | System stats: CPU %, memory, disk, IP addresses, battery, uptime, hotspot password |
 | `GET` | `/api/vst3` | VST3 scanning: `{state, file, plugins, busy, error}`. `state` is `on`, `off` or `unknown` (the `Preferences.cfg` layout is not the expected one). `plugins` counts `.vst3` folders in `/data/.vst3`. |
 | `POST` | `/api/vst3` | Body `{"enabled": bool}`. Sets the flag `AreSystemPathsEnabled` and restarts the Push stack (`restarting: true`). If the flag has this value already, nothing happens. 409 while a restart runs, while a job of the [Plugins page](#plugins-page) runs, while a plugin or preset set is being removed, or while Push Hack updates itself. 422 when the file is missing or its layout is wrong. **The Live session ends.** |
+| `GET` | `/api/safestart` | Is Push Hack's screen on, why not, and what the next start does. See [Safe start](#safe-start). |
+| `POST` | `/api/safestart/prepare` | Prepare for a system update: the hacks go off now, the screen from the next start. |
+| `POST` | `/api/safestart/on` | Turns the screen on again, from the next start. |
 | `GET` | `/api/plugins` | The Plugins page: every row, the job, and if Live must restart. See [Plugins page](#plugins-page). |
 | `POST` | `/api/plugins/install` | `{"id"}`. Starts a job that installs a plugin from a recipe with its presets, or gets what is missing. |
 | `POST` | `/api/plugins/add` | Multipart. Starts a job that adds the user's own plugins and presets. |
@@ -247,7 +250,7 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
 | 404 | `install`, `remove`, `pack/remove` | No such recipe, no such managed plugin, no such set |
 | 405 | all | Wrong method |
 | 408 | `add` | The upload took more than 1 hour |
-| 409 | all POST routes but `cancel` | A job runs, Live restarts, something is being removed, Push Hack updates itself, or Push Manager is still starting |
+| 409 | all POST routes but `cancel` | A job runs, Live restarts, something else is being changed (a removal, or Prepare for update), Push Hack updates itself, or Push Manager is still starting |
 | 409 | `cancel` | No job runs |
 | 413 | `add` | More than 2 GB or more than 20,000 files |
 | 422 | `restart` | VST3 scanning must go on, and `Preferences.cfg` is missing or has an unknown layout. Live is not restarted |
@@ -263,7 +266,29 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
 curl -F 'relativePath=Lead.vital' -F 'file=@Lead.vital' http://push.local:7701/api/plugins/add
 ```
 
+**The question before Restart Live** names each plugin that goes away. Push Manager does not know if the open Set uses it: the PushHack Remote Script has no call that lists the devices of a whole Set.
+
 **A restart** stops Live, puts plugins in and takes them out (20 seconds at most), and starts Live again. Then, with Live back, it deletes the old plugins and the presets that came with a removed plugin. If scanning is off and a managed plugin needs it, the same restart turns it on. The start is tried 3 times. While Live is stopped, the file `/data/push-hack/plugins/live-stopped` exists. If push-manager dies in that time, its next start finds the file and starts Live.
+
+## Safe start
+
+At each start of the Push app, the script `start-guard` of [push-display](../push-display/README.md) decides if Push Hack's screen is loaded. Push Manager reads its answer and can change it. Code: `safestart_http.go` (routes, quiet start) and `safestart/` (the work, tested off the device). The fields and reasons are in [docs/api-reference.md](../../docs/api-reference.md), "Safe start".
+
+**Prepare for update** (`POST /api/safestart/prepare`):
+
+1. It runs `push-catalog -suspend`. This stops the catalog hacks and removes their start at boot. The list of hacks that were on stays.
+2. If one hack cannot be turned off, it runs `push-catalog -resume` and answers with the names. The Push is then not ready.
+3. It writes the file `off` last. After a power cut in the middle, the screen is still there and you can press again.
+
+**Turn it back on** (`POST /api/safestart/on`) turns the hacks on again, sets the count of failed starts to 0, and removes `off`. For the reason `version` it also allows this one AbletonOS version. If one hack does not start, the screen still comes back, and the answer names the hack.
+
+Nothing here restarts Live or the Push app. The user turns the Push off and on.
+
+**Quiet start:** when Push Manager starts and the Push is prepared, it runs its web page only. It does not open the display memory, a MIDI port or Push Hack Home, and it does not update the plugin racks. Routes that need the screen answer 503 (`/api/display/direct`: 409). After **Turn it back on**, this lasts until the next start of Push Manager.
+
+**Our own restarts** do not count as failed starts. Before each stop and each start of the Push app, `vst3scan.Ctl` runs `start-guard planned`. If this fails, the restart goes on.
+
+**Newest plugins:** each **Restart Live** writes the names of the plugins it put in to `guard/newest-plugins`. If Live then crashes, the page can name them.
 
 ## Security model
 

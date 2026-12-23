@@ -171,6 +171,9 @@ type Ctl struct {
 	pause      time.Duration
 	// BeforeStop runs once the change is accepted, before Live stops. Optional.
 	BeforeStop func()
+	// Planned runs before each stop and start: they are ours, no failed starts.
+	// Its error is logged only. Optional.
+	Planned func() error
 	// Running: does Live run, or what starts it? Set it before use. nil: not known.
 	Running  func() bool
 	marker   string        // file, there while we have Live stopped. "" = none
@@ -306,6 +309,7 @@ func (c *Ctl) restart(steps ...func() error) error {
 	if err := c.mark(); err != nil {
 		log.Printf("vst3: marker: %v", err) // no reason to refuse
 	}
+	c.planned()
 	err := c.stack("stop")
 	stopped := err == nil
 	if !stopped {
@@ -323,6 +327,16 @@ func (c *Ctl) restart(steps ...func() error) error {
 		}
 	}
 	return errors.Join(err, c.start())
+}
+
+// planned: a restart is never held back for the note.
+func (c *Ctl) planned() {
+	if c.Planned == nil {
+		return
+	}
+	if err := guard(c.Planned); err != nil {
+		log.Printf("vst3: note of a planned restart: %v", err)
+	}
 }
 
 func guard(step func() error) (err error) {

@@ -2576,16 +2576,16 @@ const PLUG_ACTS = {
   },
   async restart() {
     // the page may be old: another browser can have removed a plugin
-    for (let warned = null; ;) {
+    for (let told = null; ;) {
       const d = await plugFresh('Restart Live when it is done.');
       if (!d) return;
       if (!d.restart_needed) { plugFail('Live needs no restart any more.', 'info'); return; }
-      const removed = d.rows.some(r => r.phase === 'removing');
-      if (warned !== null && (warned || !removed)) break; // answered, and nothing new to tell
+      const going = d.rows.filter(r => r.phase === 'removing');
+      if (told && going.every(r => told.has(r.id))) break; // answered, and nothing new to tell
       if (!await plugAsk('Restart Live now? The open Set closes, so save it first. The screen comes back after about 30 seconds.', 'Restart Live',
-        removed ? 'If Live asks to recover your work, choose No. Live can crash if the Set used the removed plugin.'
+        going.length ? `${plugAnd(going.map(r => r.name))} ${going.length === 1 ? 'goes' : 'go'} away. If the open Set uses one of these, load another Set first. If Live asks to recover your work, choose No.`
           : 'Live may then ask to recover your work. If you saved, choose No.')) return;
-      warned = removed;
+      told = new Set(going.map(r => r.id));
     }
     if (await plugDo('restart')) plugReveal('plug-bar');
   },

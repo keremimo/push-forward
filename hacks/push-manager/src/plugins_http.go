@@ -215,6 +215,7 @@ func handlePluginsRestart(w http.ResponseWriter, r *http.Request) {
 			st.Unlock()
 			go pluginsAfterRestart(s, pluginsBusyFn)
 		}()
+		defer keepNewest(s, state) // safestart_http.go
 		return s.ApplyWhileStopped()
 	})
 	switch {

@@ -28,6 +28,7 @@ var vst3 = newVst3()
 func newVst3() *vst3scan.Ctl {
 	c := vst3scan.New()
 	c.Running = liveRunning
+	c.Planned = func() error { return safeStart.Planned() }
 	c.BeforeStop = func() {
 		if filt := ensureMidiFilt(); filt != nil {
 			filt[4] = 0
@@ -36,6 +37,9 @@ func newVst3() *vst3scan.Ctl {
 	}
 	return c
 }
+
+// errHeld: a removal, the rest of a restart, or Prepare for update
+var errHeld = errors.New("Something else is being changed. Try again in a moment.")
 
 var errPluginJob = errors.New("A plugin job is running. Try again when it is done.")
 

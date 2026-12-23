@@ -71,7 +71,11 @@ func initDisplayShm() {
 }
 
 // ensureShm reconnects if disconnected, rate-limited to once per 5 s.
-func ensureShm() { shm.Ensure() }
+func ensureShm() {
+	if !quietStart {
+		shm.Ensure()
+	}
+}
 
 func shmGetMode() uint32 { return shm.Mode() }
 
@@ -124,6 +128,9 @@ func setDirectDisplay(on bool) error {
 		usbDisp = nil
 		log.Printf("display: direct USB off")
 		return nil
+	}
+	if quietStart {
+		return errQuiet
 	}
 	u, err := coredisplay.OpenUSB()
 	if err != nil {

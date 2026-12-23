@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/federico-pepe/ableton-push-hack/core/httpx"
 )
@@ -456,90 +455,11 @@ func httpError(w http.ResponseWriter, err error) { httpx.Error(w, err) }
 // sets it from the VERSION file; "dev" means a plain `go build`.
 var buildVersion = "dev"
 
-func main() {
-	configPath := flag.String("config", "hack.json", "path to hack.json config file")
-	portOverride := flag.Int("port", 0, "override port from config")
-	showVersion := flag.Bool("version", false, "print the Push Hack release this binary is from and exit")
-	finishUpdate := flag.Bool("finish-update", false, "internal: restart services after an update and check them")
-	updateDir := flag.String("update-dir", "", "internal: the update directory, with -finish-update")
-	flag.Parse()
-	if *showVersion {
-		fmt.Println(buildVersion)
-		return
-	}
-	if *finishUpdate {
-		os.Exit(runFinishUpdate(*updateDir))
-	}
-
-	// Load config
-	if err := loadConfig(*configPath); err != nil {
-		log.Fatalf("load config: %v", err)
-	}
-
-	if *portOverride != 0 {
-		config.Port = *portOverride
-	}
-
-	// Init file operations with allowed roots
-	fileOps = NewFileOps(config.AllowedRoots, config.Settings.ShowHidden)
-
-	// Connect to push-display shared memory (non-fatal if hook not running)
-	initDisplayShm()
-
-	// Nobody holds the surface at start (release.go).
-	clearStaleSurface()
-	go runSurface() // Push Hack Home: Shift + Help (surface.go)
-
-	// Mark Live's own Log.txt once Live is up so support can confirm push-hack is
-	// installed straight from the standard Live log. See live_log.go.
-	go startLiveLogMarker()
-
-	// Start OSD goroutine (uses display shm; safe if hook not loaded)
-	startOSD()
-
-	// Set MIDI config persistence path (same directory as hack.json)
-	midiConfigPath = filepath.Join(filepath.Dir(*configPath), "midi.json")
-	loadMidiPersist()
-
-	// Register MIDI chord bindings (in-memory; no device access)
-	initMidiChords()
-
-	// Shadow UI tab order + web/shadow visibility switches (see ui_tabs.go)
-	uiTabsPath = filepath.Join(filepath.Dir(*configPath), "ui_tabs.json")
-	loadUITabs()
-
-	// Preset index — filesystem scan, off Live's audio thread.
-	// Warm-load the cache for an instant UI, then rescan fresh in the background.
-	presetIndexPath = filepath.Join(filepath.Dir(*configPath), "presets.json")
-	presetMetaPath = filepath.Join(filepath.Dir(*configPath), "preset_meta.json")
-	loadPresetMeta()
-	loadPresetIndex()
-	go buildPresetIndex()
-
-	go startPlugins() // ends plugin work that a power cut stopped (plugins_http.go)
-
-	// Defer ALSA seq init (LED output fd + reader) past the early boot window.
-	// Opening /dev/snd during the USB-A port's enumeration window after a COLD
-	// boot can wedge that port — a USB-Audio device plugged into USB-A fails to
-	// enumerate and the port stays dead until a power cycle. Run in a goroutine
-	// so the HTTP server comes up immediately. No delay on a manual restart of
-	// an already-running system (uptime already past the threshold).
-	go func() {
-		waitForBootSettle()
-		initMidiOut()
-		startMidiReader()
-		go watchInterceptOff()
-		startDeviceView() // an app's view in place of Push's device view (devview.go)
-		startPluginracks() // plugin racks for Push's browser, when switched on
-		if restoreLEDsAtStart {
-			time.Sleep(ledRestoreDelay)
-			restorePushLEDs()
-		}
-	}()
-
-	// Routes
-	mux := http.NewServeMux()
-	startUpdateChecker(*configPath, mux)
+// registerRoutes: all but /api/update/*. mux is an interface for the test
+// that asks every route.
+func registerRoutes(mux interface {
+	HandleFunc(string, func(http.ResponseWriter, *http.Request))
+}) {
 	mux.HandleFunc("/", handleUI)
 	mux.HandleFunc("/api/roots", handleRoots)
 	mux.HandleFunc("/api/list", handleList)
@@ -561,6 +481,9 @@ func main() {
 	mux.HandleFunc("/api/unmount", handleUnmount)
 	mux.HandleFunc("/api/stats", handleStats)
 	mux.HandleFunc("/api/vst3", handleVst3)
+	mux.HandleFunc("/api/safestart", handleSafeStart)
+	mux.HandleFunc("/api/safestart/prepare", handleSafeStartPrepare)
+	mux.HandleFunc("/api/safestart/on", handleSafeStartOn)
 	mux.HandleFunc("/api/assets/", handleAssets)
 	mux.HandleFunc("/api/display/status", handleDisplayStatus)
 	mux.HandleFunc("/api/display/mode", handleDisplayMode)
@@ -613,6 +536,70 @@ func main() {
 	mux.HandleFunc("/api/live/stop", handleLiveStop)
 	mux.HandleFunc("/api/input/usbhid", handleUsbHid)
 	mux.HandleFunc("/api/input/usbhid/status", handleUsbHidStatus)
+}
+
+func main() {
+	configPath := flag.String("config", "hack.json", "path to hack.json config file")
+	portOverride := flag.Int("port", 0, "override port from config")
+	showVersion := flag.Bool("version", false, "print the Push Hack release this binary is from and exit")
+	finishUpdate := flag.Bool("finish-update", false, "internal: restart services after an update and check them")
+	updateDir := flag.String("update-dir", "", "internal: the update directory, with -finish-update")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println(buildVersion)
+		return
+	}
+	if *finishUpdate {
+		os.Exit(runFinishUpdate(*updateDir))
+	}
+
+	// Load config
+	if err := loadConfig(*configPath); err != nil {
+		log.Fatalf("load config: %v", err)
+	}
+
+	if *portOverride != 0 {
+		config.Port = *portOverride
+	}
+
+	// Init file operations with allowed roots
+	fileOps = NewFileOps(config.AllowedRoots, config.Settings.ShowHidden)
+
+	// Screen and MIDI: not when a system update comes next (safestart_http.go)
+	quietStart = safeStart.Updating()
+	startScreen()
+
+	// Mark Live's own Log.txt once Live is up so support can confirm push-hack is
+	// installed straight from the standard Live log. See live_log.go.
+	go startLiveLogMarker()
+
+	// Set MIDI config persistence path (same directory as hack.json)
+	midiConfigPath = filepath.Join(filepath.Dir(*configPath), "midi.json")
+	loadMidiPersist()
+
+	// Register MIDI chord bindings (in-memory; no device access)
+	initMidiChords()
+
+	// Shadow UI tab order + web/shadow visibility switches (see ui_tabs.go)
+	uiTabsPath = filepath.Join(filepath.Dir(*configPath), "ui_tabs.json")
+	loadUITabs()
+
+	// Preset index — filesystem scan, off Live's audio thread.
+	// Warm-load the cache for an instant UI, then rescan fresh in the background.
+	presetIndexPath = filepath.Join(filepath.Dir(*configPath), "presets.json")
+	presetMetaPath = filepath.Join(filepath.Dir(*configPath), "preset_meta.json")
+	loadPresetMeta()
+	loadPresetIndex()
+	go buildPresetIndex()
+
+	go startPlugins() // ends plugin work that a power cut stopped (plugins_http.go)
+
+	startDevices() // /dev/snd, after the early boot window
+
+	// Routes
+	mux := http.NewServeMux()
+	startUpdateChecker(*configPath, mux)
+	registerRoutes(mux)
 
 	handler := webHandler(mux) // origin.go: no changes from other web sites
 

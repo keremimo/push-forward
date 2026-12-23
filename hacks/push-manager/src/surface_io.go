@@ -510,6 +510,10 @@ func isApp(id string) bool {
 // ({"input": true}), blur, and a comment line every second. The deadline
 // on each write ends a session whose app stopped reading.
 func handleSurfaceSession(w http.ResponseWriter, r *http.Request) {
+	if quietStart {
+		http.Error(w, errQuiet.Error(), http.StatusServiceUnavailable)
+		return
+	}
 	app := r.URL.Query().Get("app")
 	if !isApp(app) {
 		http.Error(w, fmt.Sprintf("no app %q: an installed, enabled hack with \"surface\" in its hack.json", app), http.StatusNotFound)
@@ -640,6 +644,10 @@ func handleSurfaceLeave(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/surface/open {"id"}
 func handleSurfaceOpen(w http.ResponseWriter, r *http.Request) {
+	if quietStart {
+		http.Error(w, errQuiet.Error(), http.StatusServiceUnavailable)
+		return
+	}
 	var b struct{ ID string }
 	if decode(w, r, &b) {
 		surfaceReply(w, surface.Open(b.ID))
