@@ -253,7 +253,10 @@ pub fn draw_knob_full(c: &mut Canvas, t: &Theme, cx: i32, cy: i32, r: i32, k: &K
             cy - (far * cos(angle)).round() as i64,
         ]
     };
-    line(c, point(0.25), point(0.9), STROKE, k.fill(t));
+    // no number: Go's pointer is far outside
+    if !angle.is_nan() {
+        line(c, point(0.25), point(0.9), STROKE, k.fill(t));
+    }
     let base = cy + r + 12 * i64::from(k.scale());
     k.number(c, t, Middle::Of(cx), base);
     k.name(c, t, Middle::Of(cx), base + 12);

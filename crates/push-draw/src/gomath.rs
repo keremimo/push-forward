@@ -4,7 +4,7 @@
 //!
 //! From Go, src/math/{sin,atan,atan2}.go and hypot_amd64.s:
 //!
-//! Copyright 2009 The Go Authors.
+//! Copyright 2009, 2010 (hypot), 2011 (sin) The Go Authors.
 //!
 //! Redistribution and use in source and binary forms, with or without modification, are permitted
 //! provided that the following conditions are met:

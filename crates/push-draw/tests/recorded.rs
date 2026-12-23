@@ -453,6 +453,8 @@ struct Seen {
     cases: usize,
     pictures: usize,
     frames: usize,
+    /// Go's usual theme, compared with ours
+    themes: usize,
     functions: BTreeSet<String>,
     /// no line of the case is about drawing
     other: BTreeSet<String>,
@@ -470,7 +472,12 @@ fn replay(file: &str) -> Seen {
         // before the word "case": these belong to the file
         match word {
             "theme" => {
-                known.themes.insert(str(&line[1]).into(), theme(&line[2]));
+                let t = theme(&line[2]);
+                if line[1] == "default" {
+                    assert_eq!(t, Theme::DEFAULT);
+                    seen.themes += 1;
+                }
+                known.themes.insert(str(&line[1]).into(), t);
                 continue;
             }
             "icon" => {
@@ -562,11 +569,9 @@ fn replay(file: &str) -> Seen {
                 );
             }
             "paletteRGB" => {
-                // Push Manager's own function: what a hack writes as a colour. Here: the names in it
-                let got = palette::index(str(&line[1])).map(palette::rgb);
-                if let Some(got) = got {
-                    assert_eq!(got, colour(&line[2]), "{line:?}");
-                }
+                // Push Manager's own function: a name that is not there gives gray_blue
+                let n = palette::index(str(&line[1])).or(palette::index("gray_blue"));
+                assert_eq!(n.map(palette::rgb), Some(colour(&line[2])), "{line:?}");
             }
             _ => {
                 let args = list(&line[1]);
@@ -600,6 +605,7 @@ fn replay(file: &str) -> Seen {
         seen.bad.len(),
         seen.bad[..seen.bad.len().min(30)].join("\n")
     );
+    assert_eq!(seen.themes, 1);
     let count = |w: &str| lines.iter().filter(|l| l[0] == w).count();
     assert_eq!(seen.cases, count("case"));
     assert_eq!(
@@ -772,4 +778,27 @@ fn tables() {
             ("Tamzen", 69)
         ]
     );
+}
+
+/// Small letters of Tamzen are in fonts.bin, but nothing draws them: Go makes capitals too. So the
+/// file is compared as a whole. Other fonts on purpose: fonts.sh, then the new number here.
+#[test]
+fn letters() {
+    for small in 'a'..='z' {
+        let [mut a, mut b] = [(); 2].map(|()| Canvas::new(7, 13));
+        text::draw(&mut a, 0, 11, &small.to_string(), WHITE);
+        text::draw(
+            &mut b,
+            0,
+            11,
+            &small.to_ascii_uppercase().to_string(),
+            WHITE,
+        );
+        assert!(
+            a.pixels() == b.pixels() && a.pixels().contains(&WHITE),
+            "{small}"
+        );
+    }
+    let file = include_bytes!("../src/fonts.bin");
+    assert_eq!(Fnv::new().add(*file).text(), "b8a4ed5e81d0bfd0");
 }

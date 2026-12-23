@@ -404,15 +404,7 @@ fn black_on_the_wire() {
 #[test]
 fn pictures_of_other_sizes() {
     let mut frame = new_frame();
-    for (w, h) in [
-        (0, 0),
-        (0, 9),
-        (9, 0),
-        (1, 1),
-        (961, 160),
-        (960, 161),
-        (usize::MAX, 2),
-    ] {
+    for (w, h) in [(0, 0), (0, 9), (9, 0), (1, 1), (961, 160), (960, 161)] {
         let mut c = Canvas::new(w, h);
         c.fill(0, 0, i32::MAX, i32::MAX, WHITE);
         encode(&c, &mut frame);
@@ -420,6 +412,69 @@ fn pictures_of_other_sizes() {
         assert_eq!(frame[0] == 255, !c.pixels().is_empty());
         decode(&frame, &mut c);
     }
+}
+
+#[test]
+fn a_canvas_has_a_largest_size() {
+    const MOST: usize = Canvas::MAX_PIXELS;
+    let size = |w, h| {
+        let c = Canvas::new(w, h);
+        assert_eq!(c.pixels().len(), c.width() * c.height());
+        (c.width(), c.height())
+    };
+    assert_eq!(size(MOST, 1), (MOST, 1));
+    assert_eq!(size(8192, MOST / 8192), (8192, MOST / 8192));
+    for (w, h) in [
+        (MOST + 1, 1),
+        (1, MOST + 1),
+        (8192, MOST / 8192 + 1),
+        (1 << 31, 1 << 31),
+        (usize::MAX, 1),
+        (usize::MAX, 2),
+        (0, usize::MAX),
+        (usize::MAX, 0),
+    ] {
+        assert_eq!(size(w, h), (0, 0), "{w} x {h}");
+    }
+}
+
+// ---- what no recording has. The expected pictures follow from Go's source
+
+#[test]
+fn breadcrumb_has_120_letters() {
+    let (mut a, mut b) = (screen(), screen());
+    draw_breadcrumb_bar(&mut a, &T, 0, 960, &"H".repeat(121), "");
+    b.fill(0, 0, 960, 13, T.crumb_bg);
+    draw(&mut b, 4, 11, &("H".repeat(117) + "..."), T.crumb_col);
+    assert!(a.pixels() == b.pixels());
+}
+
+#[test]
+fn no_number_is_a_full_ring_and_no_pointer() {
+    let ring = |frac| {
+        let mut c = Canvas::new(60, 60);
+        draw_arc(&mut c, 30, 30, 20, frac, WHITE);
+        c
+    };
+    assert_eq!(ring(f64::NAN).pixels(), ring(1.0).pixels());
+    let mut c = Canvas::new(60, 60);
+    draw_knob_full(&mut c, &T, 30, 30, 20, &knob(f64::NAN, 100.0));
+    assert!(!c.pixels().contains(&T.select));
+    assert_eq!((c.get(30, 30), c.get(30, 10)), (NONE, T.dark_gray));
+}
+
+#[test]
+fn far_away_as_in_go() {
+    // text comes in again after 2^26 px
+    let (mut a, mut b) = (Canvas::new(40, 20), Canvas::new(40, 20));
+    draw(&mut a, (1 << 26) + 3, 12 - (1 << 26), "Far", WHITE);
+    draw(&mut b, 3, 12, "Far", WHITE);
+    assert_eq!(a.pixels(), b.pixels());
+    assert!(!is_empty(&a));
+    // a rectangle ends 10^9 px after its start
+    let mut c = Canvas::new(10, 1);
+    c.fill(5 - 1_000_000_000, 0, i32::MAX, 1, WHITE);
+    assert_eq!((c.get(4, 0), c.get(5, 0)), (WHITE, NONE));
 }
 
 // ---- never a panic. A debug build also stops at a sum that is too large

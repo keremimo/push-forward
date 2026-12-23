@@ -73,14 +73,15 @@ pub struct Canvas {
 }
 
 impl Canvas {
-    /// All pixels not set.
+    /// Pixels in one canvas, at most: 128 MB. Push Manager takes uploads of 32 MB and counts no
+    /// pixels; this is one for each byte of the largest one.
+    pub const MAX_PIXELS: usize = 32 << 20;
+
+    /// All pixels not set. More than [`Self::MAX_PIXELS`], also in one direction alone: an empty
+    /// canvas, 0 x 0. A caller with a size from a file asks first.
     pub fn new(w: usize, h: usize) -> Self {
-        // too large to count: no pixels
-        let (w, h) = if w.checked_mul(h).is_some() {
-            (w, h)
-        } else {
-            (0, 0)
-        };
+        let fits = w.max(h) <= Self::MAX_PIXELS && w.saturating_mul(h) <= Self::MAX_PIXELS;
+        let (w, h) = if fits { (w, h) } else { (0, 0) };
         Self {
             w,
             h,
@@ -143,6 +144,8 @@ impl Canvas {
 
     /// For sums of i32: they fit here, so no edge case.
     pub(crate) fn rect(&mut self, x: i64, y: i64, w: i64, h: i64, c: Rgba) {
+        // a colour in Go has an end: 10^9 px from the start
+        let (w, h) = (w.min(1_000_000_000), h.min(1_000_000_000));
         // Go turns the colour into 16 bits and back
         self.block(x, y, w, h, Rgba::narrow(c.wide()));
     }
