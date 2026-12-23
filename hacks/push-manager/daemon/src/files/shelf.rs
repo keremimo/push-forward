@@ -1,8 +1,8 @@
 //! where new files lie until they are whole: in files-tmp, or on another disk beside their target,
 //! because a rename needs the same disk. what has no place in the end is removed.
 
-use super::Files;
 use super::place::{Folder, fault, is_temporary, shown, temporary};
+use super::{Files, lock};
 use crate::log;
 use crate::web::{AtEnd, Refused};
 use axum::http::StatusCode;
@@ -73,20 +73,15 @@ impl Shelf {
         target.mount() == Ok(self.mount)
     }
 
-    /// `hidden` lies here with capital letters. true: here are small and capital letters the same.
-    pub fn is_one_name(&self, hidden: &OsStr) -> bool {
-        self.folder.look(&hidden.to_ascii_lowercase()).is_ok()
-    }
-
     /// A name for one more. It is removed in the end if it is not `placed`.
     pub fn name(&self) -> OsString {
         let name = temporary();
-        self.names.lock().unwrap().push(name.clone());
+        lock(&self.names).push(name.clone());
         name
     }
 
     pub fn placed(&self, name: &OsStr) {
-        self.names.lock().unwrap().retain(|n| n != name);
+        lock(&self.names).retain(|n| n != name);
     }
 
     /// Removes all that has no place. So the space is free again when the user reads the answer.
@@ -98,7 +93,7 @@ impl Shelf {
 impl Drop for Shelf {
     /// The client has gone. This can be the one thread of the server, and a drive can hang.
     fn drop(&mut self) {
-        if self.names.lock().unwrap().is_empty() {
+        if lock(&self.names).is_empty() {
             return;
         }
         let (folder, names) = (self.folder.clone(), self.names.clone());
@@ -114,14 +109,14 @@ impl Drop for Shelf {
 }
 
 fn clear(folder: &Folder, names: &Mutex<Vec<OsString>>) {
-    let all = names.lock().unwrap().clone();
+    let all = lock(names).clone();
     for name in all {
         if let Err(e) = folder.remove_tree(&name)
             && e.status != StatusCode::NOT_FOUND
         {
             log::line(&format!("temporary file is left: {}", e.text));
         }
-        names.lock().unwrap().retain(|n| *n != name);
+        lock(names).retain(|n| *n != name);
     }
 }
 
@@ -131,7 +126,7 @@ fn sweep(files: &Files, folder: &Folder) {
         return;
     };
     {
-        let mut swept = files.swept.lock().unwrap();
+        let mut swept = lock(&files.swept);
         swept.retain(|(_, when)| when.elapsed() < AGAIN);
         if swept.iter().any(|(folder, _)| *folder == this) {
             return;

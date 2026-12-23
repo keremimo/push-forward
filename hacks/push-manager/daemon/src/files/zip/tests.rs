@@ -4,7 +4,7 @@ use crate::tests::go::Folder as Temp;
 use std::fs;
 use std::io::{Seek, Write};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
 
@@ -145,7 +145,7 @@ fn a_good_link_is_never_left_out() {
     for e in [Errno::IO, Errno::MFILE, Errno::ACCESS, Errno::NOMEM] {
         assert!(!means_nothing(name, &fault(name, e)), "{e}");
     }
-    assert!(!means_nothing(name, &changed()));
+    assert!(!means_nothing(name, &super::super::place::changed()));
 }
 
 /// Noise is not packed, and the silence in it is.
@@ -469,12 +469,19 @@ fn a_full_room() {
 fn a_file_that_is_written_to() {
     const SIZE: usize = 8 << 20;
     type Change = (&'static str, bool, fn(&Path));
-    let changes: [Change; 5] = [
+    let changes: [Change; 8] = [
         ("nothing", true, |_| {}),
         ("a recording goes on", true, |a| {
             let mut a = File::options().append(true).open(a).unwrap();
             a.write_all(&[7; 5000]).unwrap();
         }),
+        ("another name", true, |a| {
+            fs::rename(a, a.with_extension("old")).unwrap()
+        }),
+        ("another mode", true, |a| {
+            fs::set_permissions(a, fs::Permissions::from_mode(0o600)).unwrap()
+        }),
+        ("deleted", true, |a| fs::remove_file(a).unwrap()),
         ("other bytes, same size", false, |a| {
             fs::write(a, vec![9; SIZE]).unwrap()
         }),
@@ -505,7 +512,8 @@ fn a_file_that_is_written_to() {
                 Ok(piece) if piece.data.is_empty() => break true,
                 Ok(piece) => out.extend(&piece.data),
                 Err(e) => {
-                    assert_eq!(e.status.as_u16(), 409, "{what}: {}", e.text);
+                    assert_eq!(e.status.as_u16(), 409, "{what}");
+                    assert_eq!(e.text, "a: This file was changed while we read it.");
                     break false;
                 }
             }

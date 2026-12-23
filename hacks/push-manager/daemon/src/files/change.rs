@@ -36,19 +36,32 @@ pub async fn delete(files: Arc<Files>, request: Request) -> Result<Response, Ref
     let query = Query::new(request.uri());
     let path = query.want_path()?;
     let tree = query.get("recursive") == b"true";
-    let all = files.clone();
     let answer = done("deleted", path.as_bytes());
-    let (gone, on) = work(move || {
-        let place = files.roots.ask(&path, false)?.to_write()?;
-        place.may_go("delete")?;
-        Ok(match remove(&place, &path, tree) {
-            Err(e) if tree && e.status == StatusCode::NOT_FOUND => (Ok(()), place.folder), // gone is gone
-            gone => (gone, place.folder),
-        })
+    let all = files.clone();
+    let (path, place, disk) = work(move || {
+        let place = all.roots.ask(&path, false)?.to_write()?;
+        let disk = disk(&place)?;
+        Ok((path, place, disk))
     })
     .await?;
-    let safe = all.land(on).await; // also after an error: a part can be gone
-    gone.and(safe).map(|()| answer)
+    let turn = files.turn(disk).await;
+    work(move || {
+        let _turn = turn;
+        place.may_go("delete")?;
+        let gone = match remove(&place, &path, tree) {
+            Err(e) if tree && e.status == StatusCode::NOT_FOUND => Ok(()), // gone is gone
+            gone => gone,
+        };
+        let safe = files.steps.land(&place.folder); // also after an error: a part can be gone
+        gone.and(safe)
+    })
+    .await
+    .map(|()| answer)
+}
+
+fn disk(place: &Place) -> Result<u64, Refused> {
+    let found = place.folder.stat().map_err(|e| fault(&place.name, e))?;
+    Ok(found.st_dev)
 }
 
 fn remove(place: &Place, path: &OsStr, tree: bool) -> Result<(), Refused> {
@@ -72,30 +85,42 @@ fn remove(place: &Place, path: &OsStr, tree: bool) -> Result<(), Refused> {
 pub async fn rename(files: Arc<Files>, request: Request) -> Result<Response, Refused> {
     files.may_write()?;
     let [old, new] = two_paths(request, ["old", "new"]).await?;
-    let all = files.clone();
     let answer = done("renamed", new.as_bytes());
-    let (moved, on) = work(move || {
-        let asked = files.roots.ask(OsStr::new(&new), false);
-        let from = files.roots.ask(OsStr::new(&old), false)?.to_write()?;
+    let all = files.clone();
+    let (from, to, in_use, disks) = work(move || {
+        let asked = all.roots.ask(OsStr::new(&new), false);
+        let from = all.roots.ask(OsStr::new(&old), false)?.to_write()?;
         let asked = asked?;
         let to = asked.to_move()?;
+        let in_use = format!("name already in use: {}", shown(asked.name()));
+        let disks = (disk(&from)?, disk(&to)?);
+        Ok((from, to, in_use, disks))
+    })
+    .await?;
+    // from one disk to another the kernel refuses at once and changes nothing. To wait for both
+    // would let a drive that hangs stop the other disk too
+    let turn = match disks {
+        (from, to) if from == to => Some(files.turn(to).await),
+        _ => None,
+    };
+    work(move || {
+        let _turn = turn;
+        let in_use = || failed(in_use.clone());
         from.may_go("rename")?;
-        let in_use = || failed(format!("name already in use: {}", shown(asked.name())));
         if to.look().is_ok() {
             return Err(in_use());
         }
         from.want_folder()?;
         to.want_folder()?;
         let moved = rename_new(&from.folder, &from.name, &to.folder, &to.name);
-        let moved = moved.map_err(|e| match e {
+        moved.map_err(|e| match e {
             Errno::EXIST => in_use(),
             e => fault(&from.name, e),
-        });
-        Ok((moved, to.folder)) // both on one disk, else it did not move
+        })?;
+        files.steps.land(&to.folder)
     })
-    .await?;
-    moved?;
-    all.land(on).await.map(|()| answer)
+    .await
+    .map(|()| answer)
 }
 
 /// `{"src": "/a", "dst": "/b"}`

@@ -824,23 +824,45 @@ fn a_drive_can_be_pulled_after_the_answer() {
     assert_eq!(seen(&p), want);
 }
 
-/// A name that is there only when we rename.
+/// A name that is there only when we rename: nothing is saved, and what came stays.
 #[test]
 fn a_target_that_comes_just_now() {
-    let script = r#"[ $1 = after ] || { echo "$2 $(cat other/b)" >>seen; [ -e other/b ] || echo -n theirs >other/b; }"#;
+    let script = r#"[ $1 = after ] || { echo "$2 $(cat other/c)" >>seen; [ -e other/c ] || echo -n theirs >other/c; }"#;
     let p = Push::watched(script, false, "");
     p.write("other/a", "1");
-    assert_eq!(p.upload("other", &two("2", "2")).status, 200);
-    assert_eq!(seen(&p), ["Disk ", "Disk theirs"]); // not without a sync
-    p.has("other/b", "2");
-    // a copy never replaces
-    fs::remove_file(p.at("other/b")).unwrap();
-    let copy = r#"{"src":"TOP/other/a","dst":"TOP/other/b"}"#;
-    p.json("/api/copy", copy)
-        .want(500, "destination already exists: b");
+    let all = ["a", "b", "new", "c"].map(|n| file(n, b"2"));
+    let relative = form(&[file("x", b"2"), field("relativePath", "one/two/x")]);
+    p.upload("other", &form(&all)).want(409, "c: something with this name has come just now, or it is the same name as another one of the upload on this disk. Nothing was saved.");
     assert_eq!(seen(&p), ["Disk "]);
-    p.has("other/b", "theirs");
-    assert_eq!(p.names("other"), "a b");
+    p.has("other/a", "1");
+    p.has("other/c", "theirs");
+    assert_eq!(p.names("other"), "a c");
+    assert_eq!(p.names("config/files-tmp"), "");
+    assert_eq!(p.upload("other", &relative).status, 200);
+    // a copy never replaces
+    fs::remove_file(p.at("other/c")).unwrap();
+    let copy = r#"{"src":"TOP/other/a","dst":"TOP/other/c"}"#;
+    p.json("/api/copy", copy)
+        .want(500, "destination already exists: c");
+    assert_eq!(seen(&p), ["Disk "]);
+    p.has("other/c", "theirs");
+    assert_eq!(p.names("other"), "a c one");
+}
+
+/// Two hard links are two files for a rename, and the same name twice is wanted: the last one counts.
+#[test]
+fn names_that_are_not_one() {
+    let p = Push::new();
+    p.write("other/a", "old");
+    fs::hard_link(p.at("other/a"), p.at("other/b")).unwrap();
+    let all = [("a", "1"), ("b", "2"), ("a", "3"), ("n", "4"), ("n", "5")];
+    let body = form(&all.map(|(name, data)| file(name, data.as_bytes())));
+    p.upload("other", &body)
+        .want(200, r#"{"uploaded":["a","b","a","n","n"],"count":5}"#);
+    for (name, data) in [("a", "3"), ("b", "2"), ("n", "5")] {
+        p.has(&format!("other/{name}"), data);
+    }
+    assert_eq!(p.names("config/files-tmp"), "");
 }
 
 type Act = (&'static str, fn(&Push) -> Answer);
@@ -915,6 +937,20 @@ fn a_drive_that_fails_is_told() {
     assert_eq!(p.names("other"), "a o tree");
 }
 
+/// An error in the middle of a form: what has changed until then is on the drive before the answer.
+#[test]
+fn an_error_in_the_middle_lands_too() {
+    let script = r#"[ $1 = after ] || echo $2 >>seen; [ $1$2 != beforeFile ] || [ -e was ] || { : >was; exit 1; }"#;
+    let p = Push::watched(script, true, "");
+    for name in ["a", "b"] {
+        p.write(&format!("other/{name}"), "1");
+    }
+    p.upload("other", &two("2", "2")).want(500, "The drive reported an error while saving. The change may be lost or not complete: Input/output error");
+    assert_eq!(seen(&p), ["Disk", "File", "Disk", "File"]); // all, a, and the end
+    p.has("other/a", "2");
+    p.has("other/b", "1");
+}
+
 /// /small is another disk (scripts/rust-program.sh), here a folder of it as `media`.
 fn on_two_disks(script: &str) -> Option<(Push, Temp, steps::tests::Small)> {
     let one = steps::tests::small()?;
@@ -961,6 +997,61 @@ fn a_disk_that_hangs_stops_only_itself() {
         }
     });
     assert_eq!(fs::read_to_string(small.0.join("a")).unwrap(), "new");
+}
+
+/// While another request writes to a disk: what changes it waits, what only reads for it does not.
+#[test]
+fn each_change_waits_for_its_turn() {
+    let script = "[ $3 != $small ] || while [ -e hangs ]; do echo x >>seen; sleep 0.1; done";
+    let Some((p, small, _one)) = on_two_disks(script) else {
+        return;
+    };
+    p.write("other/source/x", "x");
+    for name in ["gone", "old", "tree/x"] {
+        p.write(&format!("other/small/{name}"), "x");
+    }
+    fs::write(p.at("hangs"), "").unwrap();
+    let json = |route: &str, body: &str| p.json(route, body).status;
+    std::thread::scope(|s| {
+        let slow = s.spawn(|| p.upload("other/small", &two("1", "1")).status);
+        until("it hangs", || p.at("seen").exists());
+        let waits = [
+            s.spawn(|| p.get("/api/delete?path=TOP/other/small/gone").status),
+            s.spawn(|| {
+                p.get("/api/delete?path=TOP/other/small/tree&recursive=true")
+                    .status
+            }),
+            s.spawn(|| {
+                json(
+                    "/api/rename",
+                    r#"{"old":"TOP/other/small/old","new":"TOP/other/small/new"}"#,
+                )
+            }),
+            s.spawn(|| {
+                json(
+                    "/api/copy",
+                    r#"{"src":"TOP/other/source","dst":"TOP/other/small/copy"}"#,
+                )
+            }),
+        ];
+        std::thread::sleep(Duration::from_millis(700));
+        // from one disk to another: refused, and waits for none
+        let start = Instant::now();
+        let away = r#"{"old":"TOP/other/small/old","new":"TOP/other/away"}"#;
+        p.json("/api/rename", away)
+            .want(500, "old: Invalid cross-device link");
+        assert!(start.elapsed() < Duration::from_secs(2));
+        for name in ["gone", "tree/x", "old"] {
+            assert!(small.0.join(name).exists(), "{name}");
+        }
+        // the copy has read it already
+        fs::remove_dir_all(p.at("other/source")).unwrap();
+        fs::remove_file(p.at("hangs")).unwrap();
+        assert_eq!(slow.join().unwrap(), 200);
+        assert_eq!(waits.map(|w| w.join().unwrap()), [200; 4]);
+    });
+    assert_eq!(p.names("other/small"), "a b copy new");
+    p.has("other/small/copy/x", "x");
 }
 
 /// The relative path comes after the files, and can lead to another disk.

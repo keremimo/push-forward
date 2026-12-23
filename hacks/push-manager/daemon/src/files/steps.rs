@@ -56,7 +56,13 @@ fn really(on: BorrowedFd, what: Sync) -> Result<(), Errno> {
 }
 
 fn lock(waits: &Mutex<Waits>) -> MutexGuard<'_, Waits> {
-    waits.lock().unwrap()
+    waits.lock().unwrap_or_else(|panicked| {
+        waits.clear_poison();
+        let mut waits = panicked.into_inner();
+        waits.bytes = WAITS - 1; // we do not know how much came. The next step syncs sooner
+        waits.only = None;
+        waits
+    })
 }
 
 fn errno(e: &io::Error) -> Errno {
@@ -75,7 +81,7 @@ impl Steps {
     }
 
     fn waits(&self, disk: u64) -> Arc<Mutex<Waits>> {
-        let mut all = self.waits.lock().unwrap();
+        let mut all = super::lock(&self.waits);
         // nobody has it and nothing waits there: a drive that went, maybe
         all.retain(|_, w| Arc::strong_count(w) > 1 || lock(w).bytes > 0);
         all.entry(disk).or_default().clone()

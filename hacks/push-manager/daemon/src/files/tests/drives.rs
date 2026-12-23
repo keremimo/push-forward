@@ -268,68 +268,126 @@ fn real_disks_pulled_after_the_answer() {
 }
 
 /// Pulled at each sync of a request, before and after it: so also between two renames. Each name has
-/// its old file or the new one, whole.
+/// its old file or the new one, whole. On FAT one can be broken for a moment, never two: from its
+/// rename to its sync it still has the place of the old data, and the kernel can write out at any time
+/// that this place is free. `sync` of the device makes it do so each time.
 #[test]
 #[ignore = "mounts: make test-rust"]
 fn real_disks_pulled_at_every_step() {
-    for (kind, body) in [
-        ("vfat", eight()),
-        ("ext4", eight()),
-        ("vfat", form(&[file("old3", many("n").as_bytes())])),
+    let one = || form(&[file("old3", many("n").as_bytes())]);
+    for (kind, body, renames, worst) in [
+        ("vfat", eight(), 8, false),
+        ("vfat", eight(), 8, true),
+        ("ext4", eight(), 8, false),
+        ("vfat", one(), 1, false),
     ] {
-        let d = Drive::new(
-            kind,
-            "n=$(ls pulls | wc -l); cp img pulls/$(printf %03d $n)",
-        );
+        // two copies that are the same: nothing was written while we read
+        let script = "n=pulls/$(printf %03d $(ls pulls | wc -l))
+[ -z \"$FLUSH\" ] || sync $(findmnt -no SOURCE media/stick)
+cp img $n; until cmp -s img $n; do cp img $n; done";
+        let flush = if worst { "FLUSH=1\n" } else { "" };
+        let d = Drive::new(kind, &format!("{flush}{script}"));
         d.fill();
         fs::create_dir(d.p.at("pulls")).unwrap();
         assert_eq!(d.p.upload("media/stick", &body).status, 200);
-        let mut pulls: Vec<_> = fs::read_dir(d.p.at("pulls"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        pulls.sort();
+        let pulls = d.p.names("pulls");
+        let pulls: Vec<_> = pulls.split(' ').collect();
         // one before all, one for each rename, two at the end
-        assert_eq!(
-            pulls.len(),
-            if body.len() > 100_000 {
-                2 * (1 + 8 + 2)
-            } else {
-                2 * (1 + 1 + 2)
-            }
-        );
-        let mut news = Vec::new();
-        for pull in &pulls {
-            let all = d.read(&format!("pulls/{}", pull.to_str().unwrap()));
-            let mut new = 0;
-            for i in 0..8 {
-                let text = &all[&format!("old{i}")];
-                assert!(
-                    *text == many("o") || *text == many("n"),
-                    "{kind} {pull:?} old{i}: {text:.9}"
-                );
-                new += usize::from(*text == many("n"));
-            }
+        assert_eq!(pulls.len(), 2 * (1 + renames + 2));
+        let (mut news, mut broken) = (Vec::new(), 0);
+        for (n, pull) in pulls.iter().enumerate() {
+            let all = d.read(&format!("pulls/{pull}"));
+            let count = |text: &str| {
+                (0..8)
+                    .filter(|i| all[&format!("old{i}")] == many(text))
+                    .count()
+            };
+            let (old, new) = (count("o"), count("n"));
+            // the sync of this file has not come yet
+            let may_break = kind == "vfat" && n % 2 == 0 && (1..=renames).contains(&(n / 2));
+            let bad = 8 - old - new;
+            assert!(
+                bad == 0 || bad == 1 && may_break,
+                "{kind} {pull}: {old} old, {new} new"
+            );
+            broken += bad;
             news.push(new);
         }
         assert!(news[0] == 0 && news.is_sorted(), "{news:?}");
+        assert!(
+            !worst || broken > 0,
+            "the test does not show the moment that it is about"
+        );
         d.same("in the end");
     }
 }
 
-/// `A.wav` and `a.wav` are one file there, the other would be lost.
+/// Moved to another folder, many times: after the answer it has its new name only.
 #[test]
 #[ignore = "mounts: make test-rust"]
-fn real_disks_small_and_capital_letters() {
+fn real_disks_pulled_after_a_move() {
+    for kind in ["vfat", "ext4"] {
+        let d = Drive::new(kind, "");
+        d.fill();
+        for n in 0..if kind == "ext4" { 60 } else { 10 } {
+            let (from, to) = [("old3", "set/deep/moved"), ("set/deep/moved", "old3")][n % 2];
+            let body =
+                format!(r#"{{"old":"TOP/media/stick/{from}","new":"TOP/media/stick/{to}"}}"#);
+            assert_eq!(d.p.json("/api/rename", &body).status, 200);
+            d.same(&format!("move {n}"));
+        }
+    }
+}
+
+/// Names that are one file there: the other would be lost. The disk says it, not we.
+#[test]
+#[ignore = "mounts: make test-rust"]
+fn real_disks_with_two_names_for_a_file() {
     let d = Drive::new("vfat", "");
+    let p = &d.p;
+    p.write("media/stick/there", "old");
+    d.flush();
+    let two = |a: &str, b: &str| {
+        form(&[
+            file("new", b"0"),
+            file("there", b"0"),
+            file(a, b"1"),
+            file(b, b"2"),
+        ])
+    };
+    let pairs = [
+        ("A.wav", "a.wav"),
+        ("a.wav", "a.wav."),
+        ("longfilename.wav", "LONGFI~1.WAV"),
+    ];
+    for (a, b) in pairs {
+        let text = "something with this name has come just now, or it is the same name as another one of the upload on this disk. Nothing was saved.";
+        let e = p.upload("media/stick", &two(a, b));
+        assert_eq!(e.status, 409, "{a} {b}");
+        assert!(String::from_utf8_lossy(&e.body).contains(text));
+        assert_eq!(p.names("media/stick"), "there", "{a} {b}");
+        p.has("media/stick/there", "old");
+        d.same("refused");
+        // it is there already
+        p.write(&format!("media/stick/{a}"), "old");
+        assert_eq!(p.upload("media/stick", &two(a, b)).status, 409, "{a} {b}");
+        p.has(&format!("media/stick/{a}"), "old");
+        fs::remove_file(p.at("media/stick").join(a)).unwrap();
+        d.flush();
+        assert_eq!(p.names("media/stick"), "there");
+    }
+    // the long one comes later: the disk gives it another short name
+    let other = two("LONGFI~1.WAV", "longfilename.wav");
+    assert_eq!(p.upload("media/stick", &other).status, 200);
+    p.has("media/stick/LONGFI~1.WAV", "1");
+    p.has("media/stick/longfilename.wav", "2");
     let both = form(&[file("A.wav", b"1"), file("a.wav", b"2")]);
-    d.p.upload("media/stick", &both).want(500, "a.wav: this disk does not tell small and capital letters apart, and the name is there twice. Nothing was saved.");
-    assert_eq!(d.p.names("media/stick"), "");
-    assert_eq!(d.p.upload("other", &both).status, 200);
-    assert_eq!(d.p.names("other"), "A.wav a.wav");
+    assert_eq!(p.upload("other", &both).status, 200);
+    assert_eq!(p.names("other"), "A.wav a.wav");
     let same = form(&[file("a.wav", b"1"), file("a.wav", b"2")]);
-    assert_eq!(d.p.upload("media/stick", &same).status, 200);
-    d.p.has("media/stick/a.wav", "2");
+    assert_eq!(p.upload("media/stick", &same).status, 200);
+    p.has("media/stick/a.wav", "2");
+    d.same("the one that came first is not left on it");
 }
 
 /// The disk of /data fails while two forms are on the way. Both hear of it, also the second.

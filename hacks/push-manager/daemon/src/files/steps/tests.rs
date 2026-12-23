@@ -153,6 +153,30 @@ fn a_sync_that_fails_is_an_error() {
     assert!(steps.settle(&folder, None).is_err());
 }
 
+/// It fails that request, and no other one.
+#[test]
+fn a_panic_does_not_stop_the_next_one() {
+    let t = Temp::new();
+    let steps = watched(|_, _| Ok(()));
+    let file = File::create(t.0.join("f")).unwrap();
+    let broken = thread::scope(|s| {
+        s.spawn(|| steps.step(name(), &file, |_| panic!("test")))
+            .join()
+    });
+    assert!(broken.is_err());
+    steps.write(name(), &file, &vec![0; 17 * MB]).unwrap();
+    let broken = thread::scope(|s| {
+        let all = || {
+            let _all = steps.waits.lock().unwrap();
+            panic!("test");
+        };
+        s.spawn(all).join()
+    });
+    assert!(broken.is_err());
+    steps.write(name(), &file, b"x").unwrap();
+    assert_eq!(file.metadata().unwrap().len(), 17 * MB as u64 + 1);
+}
+
 #[test]
 fn space_is_kept_free() {
     let t = Temp::new();

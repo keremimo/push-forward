@@ -9,7 +9,7 @@ mod steps;
 mod transfer;
 mod zip;
 
-use crate::web::{App, Refused, work};
+use crate::web::{App, Refused};
 use axum::Router;
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::Request;
@@ -17,13 +17,13 @@ use axum::http::header::CONTENT_TYPE;
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
-use place::{Folder, Roots};
+use place::Roots;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::future::poll_fn;
 use std::os::unix::ffi::OsStringExt;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 use steps::Steps;
 use tokio::sync::OwnedMutexGuard;
@@ -80,29 +80,22 @@ impl Files {
         Ok(())
     }
 
-    /// Waits for a disk, without a thread. Held for one piece only, so that nobody waits long. Who
-    /// has one touches no other disk and takes no second one: a disk that hangs stops only itself.
+    /// Waits for a disk, without a thread. Of a file, held for one piece only, so that nobody waits
+    /// long. Who has one changes no other disk and takes no second one: a disk that hangs stops only
+    /// itself.
     async fn turn(&self, disk: u64) -> Turn {
         let turn = {
-            let mut all = self.turns.lock().unwrap();
+            let mut all = lock(&self.turns);
             all.retain(|_, turn| Arc::strong_count(turn) > 1);
             all.entry(disk).or_default().clone()
         };
         turn.lock_owned().await
     }
+}
 
-    /// The end of a request that changed something on the disk of `on`, see `Steps::land`.
-    async fn land(self: &Arc<Files>, on: Folder) -> Result<(), Refused> {
-        let Some(disk) = self.steps.drive(&on) else {
-            return Ok(());
-        };
-        let (files, turn) = (self.clone(), self.turn(disk).await);
-        work(move || {
-            let _turn = turn;
-            files.steps.land(&on)
-        })
-        .await
-    }
+/// Also after a panic of another request: that one has failed, and the next must not fail with it.
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn wrong(text: impl Into<String>) -> Refused {

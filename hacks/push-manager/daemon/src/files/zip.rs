@@ -4,8 +4,8 @@
 mod sound;
 
 use super::place::{
-    Folder, Kind, LINK_OUT, NOT_PLAIN, Roots, Seen, Walk, Wanted, changed, fault, is_temporary,
-    missed, shown, walk,
+    Folder, Kind, LINK_OUT, NOT_PLAIN, Roots, Seen, Walk, Wanted, fault, is_temporary, missed,
+    shown, walk,
 };
 use crate::log;
 use crate::web::Refused;
@@ -72,6 +72,12 @@ fn too_long(name: &OsStr) -> Refused {
         "{}: the folders above it make its name too long for a ZIP.",
         shown(name)
     );
+    Refused::new(StatusCode::CONFLICT, text)
+}
+
+/// The log gets it: which file was it?
+fn spoiled(name: &OsStr) -> Refused {
+    let text = format!("{}: This file was changed while we read it.", shown(name));
     Refused::new(StatusCode::CONFLICT, text)
 }
 
@@ -395,10 +401,11 @@ struct Reading {
 
 impl Reading {
     /// Something wrote to it since we began. Longer now: a recording that goes on, what we have is
-    /// its beginning. A file that is written over with a longer one looks the same: accepted.
+    /// its beginning. A file that is written over with a longer one looks the same: accepted. Not
+    /// ctime: a new name, a new mode or a delete leaves what we read as it is.
     fn is_spoiled(&self) -> io::Result<bool> {
         let (was, is) = (&self.was, self.file.metadata()?);
-        let times = |m: &Metadata| (m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
+        let times = |m: &Metadata| (m.mtime(), m.mtime_nsec());
         Ok(is.len() < was.len() || is.len() == was.len() && times(&is) != times(was))
     }
 }
@@ -465,7 +472,7 @@ impl Zip {
                 let part = now.left.min(BLOCK as u64) as usize;
                 if part == 0 {
                     if now.is_spoiled().map_err(own)? {
-                        return Err(changed());
+                        return Err(spoiled(&now.name));
                     }
                     self.writer.end(out).map_err(own)?;
                     self.file = None;
@@ -473,7 +480,7 @@ impl Zip {
                 }
                 let block = &mut self.space[..part];
                 now.file.read_exact(block).map_err(|e| match e.kind() {
-                    io::ErrorKind::UnexpectedEof => changed(), // got shorter
+                    io::ErrorKind::UnexpectedEof => spoiled(&now.name), // got shorter
                     _ => own(e),
                 })?;
                 now.left -= part as u64;

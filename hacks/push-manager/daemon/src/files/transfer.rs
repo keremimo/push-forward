@@ -3,8 +3,8 @@
 
 use super::form::{Form, Piece};
 use super::place::{
-    Asked, Folder, Kind, LINK_OUT, Owner, Place, base, changed, failed, fault, kind, relative,
-    rename_new, rename_over, shown, twice,
+    Asked, Folder, Kind, LINK_OUT, Owner, Place, base, changed, failed, fault, kind, reason,
+    relative, rename_new, rename_over, shown,
 };
 use super::shelf::Shelf;
 use super::zip::Zip;
@@ -18,12 +18,13 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use hyper::body::Frame;
 use rustix::io::Errno;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -354,9 +355,21 @@ struct Target {
     /// It is the only one: a sync of it is enough.
     only: Option<File>,
     hidden: OsString,
+    number: u64,
+    size: u64,
     folder: Rc<Folder>,
     name: OsString,
     there: bool,
+}
+
+/// Another program was faster. Or two names of the form are one for the disk: FAT does not tell small
+/// and capital letters apart, takes dots at the end away, and gives long names a short one too.
+fn taken(name: &OsStr) -> Refused {
+    let text = format!(
+        "{}: something with this name has come just now, or it is the same name as another one of the upload on this disk. Nothing was saved.",
+        shown(name)
+    );
+    Refused::new(StatusCode::CONFLICT, text)
 }
 
 /// Go answers 500 for all errors of the system here.
@@ -432,7 +445,8 @@ impl Upload {
     }
 
     /// All is there: each file gets its place. An error before the first rename: none does. After it:
-    /// some have it, and each name has its old file or the new one, whole.
+    /// some have it, and each name has its old file or the new one, whole. An error while new names are
+    /// made takes them back: old files come after them.
     fn place(&mut self) -> Result<Placed, Refused> {
         let Some(first) = self.new.first() else {
             return Ok(Placed::Names(Vec::new()));
@@ -455,6 +469,7 @@ impl Upload {
                 .rev()
                 .for_each(super::place::Made::take_back);
         }
+        shelf.clear(); // what did not come, or came twice: gone before the drive can be
         let safe = self.files.steps.land(shelf.folder());
         done.and(safe)?;
         Ok(Placed::Names(names))
@@ -548,9 +563,10 @@ impl Upload {
     ) -> Result<Vec<Target>, Refused> {
         let mut targets = Vec::new();
         // most have the same folder: opened once
-        let mut last: Option<(std::path::PathBuf, Rc<Folder>, Owner)> = None;
+        let mut last: Option<(PathBuf, Rc<Folder>, Owner)> = None;
         let shelf = self.shelf()?;
-        let mut lower: HashMap<String, OsString> = HashMap::new();
+        let mut last_of: HashMap<PathBuf, usize> = HashMap::new();
+        let mut replaced = HashSet::new();
         for new in &self.new {
             let (asked, place) = place_of(folder, &relative, new)?;
             let own = |e| not_allowed(asked.name(), e);
@@ -567,38 +583,46 @@ impl Upload {
                     (folder, owner)
                 }
             };
+            let again = last_of.get(&place.real).copied();
             let there = match folder.look(&place.name) {
                 Err(Errno::NOENT) => false,
                 Err(e) => return Err(own(fault(asked.name(), e))),
                 Ok(s) if kind(&s) == Kind::Folder => {
                     return Err(fault(asked.name(), Errno::ISDIR));
                 }
+                // one file with two names. Not a hard link: those are two for a rename
+                Ok(s) if again.is_none() && !replaced.insert(s.st_ino) && s.st_nlink == 1 => {
+                    return Err(taken(&place.name));
+                }
                 Ok(_) => true,
             };
-            // the same name again is wanted, the last one counts. On FAT others can be the same too
-            let small = place.name.to_string_lossy().to_lowercase();
-            let other = lower.insert(small, place.name.clone());
-            if other.is_some_and(|o| o != place.name) && shelf.is_one_name(&new.hidden) {
-                let text = format!("{}. Nothing was saved.", twice(&place.name));
-                return Err(failed(text));
-            }
             if !shelf.reaches(&folder) {
                 return Err(changed());
             }
             let file = shelf.folder().same_file(&new.hidden, new.number, new.size);
             let file = file.map_err(|e| fault(&new.name, e))?;
             owner.give(&file, 0o644);
-            targets.push(Target {
+            let target = Target {
                 only: new
                     .open
                     .as_ref()
                     .filter(|_| self.new.len() == 1)
                     .and_then(|f| f.try_clone().ok()),
                 hidden: new.hidden.clone(),
+                number: new.number,
+                size: new.size,
                 folder,
                 name: place.name,
                 there,
-            });
+            };
+            // the same name again: the last one counts
+            match again {
+                Some(n) => targets[n] = target,
+                None => {
+                    last_of.insert(place.real, targets.len());
+                    targets.push(target);
+                }
+            }
             names.push(asked.name().to_owned());
         }
         Ok(targets)
@@ -606,35 +630,40 @@ impl Upload {
 
     /// Power cut after a rename: the old file or the new one, never an empty one. New files have
     /// nothing to lose, and a sync costs time: one for all that replace something.
+    ///
+    /// What can be lost: the disk of /data fails when a new file is written back, before or after our
+    /// answer. The answer is 200, and the file has zeros. To ask for known errors,
+    /// `sync_file_range` with WAIT_BEFORE alone would do: it waits only for pages of this file that
+    /// are on their way already. But only `unsafe` code can call it. A sync would write now, and hold
+    /// up what Live records.
     fn put(&self, targets: &[Target]) -> Result<(), Refused> {
         let (steps, shelf) = (&self.files.steps, self.shelf()?);
         let from = shelf.folder();
         if targets.iter().any(|t| t.there) {
             steps.settle(from, targets.first().and_then(|t| t.only.as_ref()))?;
         }
-        for t in targets {
+        let new: Vec<_> = targets.iter().filter(|t| !t.there).collect();
+        for (n, t) in new.iter().enumerate() {
+            let done = rename_new(from, &t.hidden, &t.folder, &t.name);
+            done.map_err(|e| {
+                new[..n].iter().rev().for_each(|t| take_back(&shelf, t));
+                match e {
+                    Errno::EXIST => taken(&t.name),
+                    e => fault(&t.name, e),
+                }
+            })?;
+        }
+        new.iter().for_each(|t| shelf.placed(&t.hidden));
+        for t in targets.iter().filter(|t| t.there) {
             let own = |e| fault(&t.name, e);
-            let mut there = t.there;
-            if !there {
-                match rename_new(from, &t.hidden, &t.folder, &t.name) {
-                    Err(Errno::EXIST) => {
-                        steps.settle(from, t.only.as_ref())?; // came just now: the same care
-                        there = true;
-                    }
-                    done => done.map_err(own)?,
-                }
-            }
-            if there {
-                let on_drive = steps.drive(&t.folder).is_some();
-                let file = on_drive.then(|| from.open_new(&t.hidden)).transpose();
-                let file = file.map_err(own)?;
-                rename_over(from, &t.hidden, &t.folder, &t.name).map_err(own)?;
-                shelf.placed(&t.hidden);
-                if let Some(file) = file {
-                    steps.moved(&t.folder, &file)?;
-                }
-            }
+            let on_drive = steps.drive(&t.folder).is_some();
+            let file = on_drive.then(|| from.open_new(&t.hidden)).transpose();
+            let file = file.map_err(own)?;
+            rename_over(from, &t.hidden, &t.folder, &t.name).map_err(own)?;
             shelf.placed(&t.hidden);
+            if let Some(file) = file {
+                steps.moved(&t.folder, &file)?;
+            }
         }
         Ok(())
     }
@@ -644,6 +673,26 @@ impl Upload {
         for shelf in [self.shelf, self.old].into_iter().flatten() {
             shelf.clear();
         }
+    }
+}
+
+/// A new file goes back to the shelf, which removes it. If the name has another file by now, that one
+/// gets its name again.
+fn take_back(shelf: &Shelf, t: &Target) {
+    let on = shelf.folder();
+    let mut done = rename_new(&t.folder, &t.name, on, &t.hidden);
+    if done.is_ok() && on.same_file(&t.hidden, t.number, t.size).is_err() {
+        shelf.placed(&t.hidden); // not ours: never removed
+        done = rename_new(on, &t.hidden, &t.folder, &t.name);
+    }
+    if let Err(e) = done
+        && e != Errno::NOENT
+    {
+        let (name, hidden) = (shown(&t.name), shown(&t.hidden));
+        log::line(&format!(
+            "cannot take back {name} ({hidden}): {}",
+            reason(e)
+        ));
     }
 }
 
