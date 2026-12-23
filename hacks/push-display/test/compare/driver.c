@@ -132,8 +132,11 @@ static void usb(int async, unsigned char ep, const void *data, int len) {
     fake_want = p;
     no++;
     if (async) {
-        struct libusb_transfer t = { (void *)0x1234, (uint8_t)no, ep, 2, no, 3, len, 9, (void *)0x77, (void *)(uintptr_t)no, p, 5 };
-        struct libusb_transfer was = t;
+        struct libusb_transfer t, was;
+        memset(&t, 0, sizeof t);   /* holes between fields too: memcmp below read them */
+        t.dev = (void *)0x1234; t.flags = (uint8_t)no; t.ep = ep; t.type = 2; t.timeout = no; t.status = 3;
+        t.length = len; t.actual = 9; t.cb = (void *)0x77; t.user = (void *)(uintptr_t)no; t.buf = p; t.iso = 5;
+        memcpy(&was, &t, sizeof t);
         b.ret = libusb_submit_transfer(&t);
         b.actual = memcmp(&t, &was, sizeof t) == 0;   /* hook must leave struct alone */
     } else {
@@ -245,6 +248,7 @@ static void scene_splash(void) {
     until(8.7); say("splash on screen"); rec_mode(); frame(0, 16384, FRAME); rec_mirror();
     until(10.7); say("splash still there"); rec_mode(); frame(1, FRAME, FRAME); by(11.05);
     until(11.8); say("splash over"); rec_mode(); frame(0, 16384, FRAME); rec_mirror(); rec_threads();
+    by(25);   /* nothing changes any more: only the 30 s limit count */
 }
 
 static void scene_interrupt(void) {   /* mirror cannot be opened here */
@@ -271,8 +275,61 @@ static void *sender(void *arg) {
     return (void *)(intptr_t)clean;
 }
 
+/* Two threads share ONE frame. Each picture word is its own number, so a chunk
+ * that comes back tell which place in the frame the hook gave it. With the lock
+ * every place is given once. Without it two chunks get the same place. */
+#define WORDS (FRAME / 4)
+#define ROUNDS 100
+static uint32_t given[WORDS];   /* how often each word went out */
+static int      torn;           /* chunk not in one piece, or outside the frame */
+
+static void *half_sender(void *arg) {
+    uint32_t r = (uint32_t)(uintptr_t)arg;
+    uint8_t *end = guarded(65536);
+    int left = WORDS / 2;
+    pthread_barrier_wait(&gate);
+    while (left) {
+        r = r * 1103515245u + 12345u;
+        int n = 5 + (int)((r >> 16) % 6000);   /* words. 5 = 20 bytes: 16 and less end the frame */
+        if (n > left || left - n < 5) n = left;
+        uint32_t *p = (uint32_t *)(end - n * 4);
+        memset(p, 0xFF, (size_t)n * 4);
+        libusb_bulk_transfer(NULL, 1, (uint8_t *)p, n * 4, NULL, 0);
+        for (int i = 0; i < n; i++) {
+            uint32_t w = p[i] ^ 0xFFE7F3E7u;
+            if (w >= WORDS || w != (p[0] ^ 0xFFE7F3E7u) + (uint32_t)i) { __atomic_store_n(&torn, 1, __ATOMIC_SEQ_CST); break; }
+            __atomic_add_fetch(&given[w], 1, __ATOMIC_SEQ_CST);
+        }
+        left -= n;
+    }
+    munmap(end - 65536 - 4096, 65536 + 8192);
+    return NULL;
+}
+
+static void shared_frames(void) {
+    int once = 1, even = 1, same = 1;
+    set_mode(2);
+    for (uint32_t i = 0; i < WORDS; i++) fb[4 + i] = i;
+    fake_quiet = 1;
+    for (uintptr_t k = 0; k < ROUNDS; k++) {
+        pthread_t a, b;
+        memset(given, 0, sizeof given);
+        memset((void *)(mir + 4), 0, HALF);
+        libusb_bulk_transfer(NULL, 1, memcpy(usb_end - 16, frame_head, 16), 16, NULL, 0);
+        if (pthread_create(&a, NULL, half_sender, (void *)(2 * k + 1)) || pthread_create(&b, NULL, half_sender, (void *)(2 * k + 2))) broken("thread");
+        pthread_join(a, NULL); pthread_join(b, NULL);
+        for (int i = 0; i < WORDS; i++) once &= given[i] == 1;
+        for (uint32_t i = 0; i < HALF / 4; i++) same &= mir[4 + i] == (i ^ 0xFFE7F3E7u);
+        even &= !(mir[2] & 1);
+    }
+    fake_quiet = 0;
+    rec_int("torn", torn); rec_int("once", once); rec_int("mirror.same", same); rec_int("seq.even", even);
+}
+
 /* Order of two threads is never the same twice. So only facts that hold in
- * any order: call count, no crash, no hang, next whole frame is right. */
+ * any order: call count, no crash, no hang, next whole frame is right, and
+ * (shared_frames) no place in a frame given twice. Not proved: that the lock
+ * cover every single line, for example the frame counter. */
 static void scene_threads(void) {
     set_mode(2);   /* no splash */
     say("three calls, so the log is full"); for (int i = 0; i < 3; i++) usb(0, 1, wire, 2);
@@ -292,6 +349,7 @@ static void scene_threads(void) {
         fake_calls = 0; frame(0, 16384, FRAME);
         rec_int("seq.odd", mir[2] & 1); rec("mirror.pix", (void *)(mir + 4), HALF);
     }
+    say("two threads share one frame"); shared_frames();
     mir[2] &= 1;   /* the count itself depend on thread order */
 }
 
@@ -557,6 +615,37 @@ static void scene_write(void) {
     set_filter(1); say("--- filter on"); write_kinds(dev_at("/dev/snd/seq", 41));
 }
 
+/* midipass is there from the start, but hook may look only when the filter is on.
+ * Just before that the file is replaced: who looked too early hold the old one.
+ * One scene for each way in, because the file is mapped once per process. */
+static int log_says(const char *what) {
+    static char b[65536];
+    int fd = raw_open("/data/push-hack/logs/push-hook.log", O_RDONLY, 0);
+    ssize_t n = read(fd, b, sizeof b - 1);
+    close(fd);
+    b[n > 0 ? n : 0] = 0;
+    return strstr(b, what) != NULL;
+}
+
+static void scene_late(int out) {
+    int fd = dev_at("/dev/snd/seq", 40);
+    put_pass(0x5341504D, 16);
+    for (int i = 0; i < 3; i++) {
+        if (i) until(since() + 2.4);
+        say("filter off, midipass right, round %d", i);
+        if (out) { write_all(fd); write_random(fd, 500); } else { play_all(); play_random(500); }
+        rec_int("mapped", log_says("midi_pass: mapped"));
+    }
+    put_pass(0x5341504D, 16);
+    pass[4] = 0;   /* old file: pads on. New one: off. */
+    set_filter(1);
+    say("filter on, midipass was replaced just before");
+    if (out) write_all(fd); else play_all();
+    rec_int("mapped", log_says("midi_pass: mapped"));
+}
+static void scene_late_in(void)  { scene_late(0); }
+static void scene_late_out(void) { scene_late(1); }
+
 /* --- open --- */
 
 static void done_open(int fd) {   /* what came back, then close it */
@@ -632,7 +721,9 @@ static void scene_locked(void) {
     by(0.75);
     frame(0, 16384, FRAME);
     until(1.2); say("midiflt free, too early to look again"); play(&one, 1); rec_int("there", access(HOOK_DIR "midiflt", F_OK)); by(1.9);
-    until(3.1); say("midiflt made on the second try"); play(&one, 1); rec_int("there", access(HOOK_DIR "midiflt", F_OK));
+    /* a call that brings no event must look for the file too */
+    static struct step none = { -11, STEP_KEEP, { 0 } };
+    until(3.1); say("midiflt made on the second try, by a call that returns an error"); play(&none, 1); rec_int("there", access(HOOK_DIR "midiflt", F_OK));
     filt = map_file(HOOK_DIR "midiflt", 16);
     if (filt) { rec("midiflt", filt, 16); set_filter(1); }
     say("filter works after that"); play_all(); put_write(40, note, 28);
@@ -653,7 +744,8 @@ int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } scenes[] = {
         { "usb", scene_usb }, { "modes", scene_modes }, { "splash", scene_splash }, { "interrupt", scene_interrupt },
         { "threads", scene_threads }, { "midi-in", scene_midi_in }, { "midi-miss", scene_midi_miss },
-        { "seq-out", scene_seq_out }, { "write", scene_write }, { "locked", scene_locked }, { "other", scene_other }, { "lower", scene_other },
+        { "seq-out", scene_seq_out }, { "late-in", scene_late_in }, { "late-out", scene_late_out },
+        { "write", scene_write }, { "locked", scene_locked }, { "other", scene_other }, { "lower", scene_other },
     };
     struct timeval t;
     struct rlimit nofile = { 8192, 8192 };
@@ -675,7 +767,7 @@ int main(int argc, char **argv) {
     }
     /* Splash come 8 s after start and change mode and log. Scene that is about
      * something else and may still run then: unknown mode, so no splash. */
-    static const char *no_splash[] = { "usb", "midi-in", "midi-miss", "seq-out", "write", "open" };
+    static const char *no_splash[] = { "usb", "midi-in", "midi-miss", "seq-out", "write", "open", "late-in", "late-out" };
     for (size_t i = 0; i < sizeof no_splash / sizeof *no_splash; i++) if (strcmp(argv[1], no_splash[i]) == 0) set_mode(3);
     if (strcmp(argv[1], "full") == 0) fb = mir = NULL;   /* files too short: touch = SIGBUS */
     say("start");

@@ -13,7 +13,7 @@ RUST_IMAGE  = rust:1.92.0-bullseye@sha256:c6d501c039204c21e9fa374f234bd41bdc8b36
 RUST_SRC    = Cargo.toml Cargo.lock crates hacks/push-display/hook \
               hacks/push-display/src/splash.bin hacks/push-display/src/splash_data.h
 
-.PHONY: all splash clean test test-guard test-compare rust test-rust bench-rust splash-bin
+.PHONY: all splash clean test test-guard test-compare test-compare-self rust test-rust bench-rust splash-bin
 
 all: $(HOOK_OUT)
 
@@ -54,7 +54,12 @@ test-guard:
 HOOK_A = $(HOOK_OUT)
 HOOK_B = $(RUST_OUT)
 test-compare:
-	test/compare/run.sh $(HOOK_A) $(HOOK_B)
+	@[ -f "$(HOOK_B)" ] || { echo "No $(HOOK_B). Run: make rust. Or: make test-compare HOOK_A=old.so HOOK_B=new.so"; exit 2; }
+	test/compare/run.sh "$(HOOK_A)" "$(HOOK_B)"
+
+# One hook against itself: check only the test
+test-compare-self:
+	test/compare/run.sh "$(HOOK_A)" "$(HOOK_A)"
 
 # $(call cargo_so,out,cargo arguments). Sources in as tar, result out on stdout: a shared folder can show
 # an old state for a moment. RUSTUP_TOOLCHAIN: no download because of rust-toolchain.toml.

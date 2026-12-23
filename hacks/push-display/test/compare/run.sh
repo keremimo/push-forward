@@ -75,18 +75,31 @@ for f in "$1" "$2"; do [ -f "$f" ] || { echo "no such file: $f"; exit 2; }; done
 
 TMP=$(mktemp -d)
 NAME=hook-compare-$$
-trap 'docker rm -f $NAME-t $NAME-a $NAME-b >/dev/null 2>&1; rm -rf "$TMP"' EXIT
+trap 'docker rm -f $NAME-t $NAME-a $NAME-b $NAME-c >/dev/null 2>&1; rm -rf "$TMP"' EXIT
 trap 'exit 2' INT TERM
 mkdir "$TMP/t" "$TMP/a" "$TMP/b" "$TMP/src"
 # Containers see copies only: after an edit, a shared folder can show old file length for a moment.
 cp "$HERE"/*.[ch] "$HERE/run.sh" "$TMP/src"
 cp "$1" "$TMP/a.so" && cp "$2" "$TMP/b.so" || exit 2
-box() { docker run --rm --init --network none --platform linux/amd64 -v "$TMP/src":/src:ro "$@"; }
+sum() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+echo "A: $1  sha256 $(sum "$TMP/a.so")"
+echo "B: $2  sha256 $(sum "$TMP/b.so")"
+SAME=no
+if cmp -s "$TMP/a.so" "$TMP/b.so"; then SAME=same; echo "SAME FILE: this only checks the test itself"; fi
+
+# Create first, start later: before anything runs, every container has a name to remove.
+box() { local n=$1; shift; docker create --name "$NAME-$n" --rm --init --network none --platform linux/amd64 -v "$TMP/src":/src:ro "$@"; }
 
 printf 'end\0\0\0\0\0\0\0\0\0\0\0\0\0' >"$TMP/t/end.rec"
-box --name $NAME-t --user "$(id -u):$(id -g)" -v "$TMP/t":/t $IMAGE bash /src/run.sh --build || { echo "test does not build"; exit 2; }
+{
+    box t --user "$(id -u):$(id -g)" -v "$TMP/t":/t $IMAGE bash /src/run.sh --build &&
+    box a -v "$TMP/t":/t:ro -v "$TMP/a.so":/hook.so:ro $IMAGE bash /src/run.sh --inside &&
+    box b -v "$TMP/t":/t:ro -v "$TMP/b.so":/hook.so:ro $IMAGE bash /src/run.sh --inside &&
+    box c --user "$(id -u):$(id -g)" -v "$TMP":/r:ro $IMAGE /r/t/compare /r/a /r/b $SAME
+} >/dev/null || { echo "no container"; exit 2; }
+docker start -a $NAME-t || { echo "test does not build"; exit 2; }
 
-one() { box --name "$NAME-$1" -v "$TMP/t":/t:ro -v "$TMP/$1.so":/hook.so:ro $IMAGE bash /src/run.sh --inside >"$TMP/$1.tar" && tar -C "$TMP/$1" -xf "$TMP/$1.tar"; }
+one() { docker start -a "$NAME-$1" >"$TMP/$1.tar" && tar -C "$TMP/$1" -xf "$TMP/$1.tar"; }
 one a & PA=$!
 one b & PB=$!
 BAD=0
@@ -95,4 +108,4 @@ wait $PB || BAD=1
 [ $BAD = 0 ] || { echo "test could not run"; exit 2; }
 [ -z "${KEEP:-}" ] || cp -R "$TMP/." "$KEEP"
 
-box --name $NAME-t --user "$(id -u):$(id -g)" -v "$TMP":/r:ro $IMAGE /r/t/compare /r/a /r/b
+docker start -a $NAME-c

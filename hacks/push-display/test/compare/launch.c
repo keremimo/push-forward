@@ -18,7 +18,7 @@
 
 #define USER 1000
 #define TRIES 5
-#define TIMEOUT_SECS 30   /* longest scene need 13. Hang = failure, compare name the case. */
+#define TIMEOUT_SECS 30   /* longest scene need 13. More = failure, compare name the case. */
 #define HOOK_DIR "data/push-hack/hacks/push-display/"
 #define LOG_DIR  "data/push-hack/logs"
 #define LOG_FILE LOG_DIR "/push-hook.log"
@@ -27,6 +27,7 @@
 static const struct scene { const char *name, *exe; } scenes[] = {
     { "modes", "Push3" },    { "usb", "Push3" },       { "splash", "Push3" },    { "interrupt", "Push3" },
     { "threads", "Push3" },  { "midi-in", "Push3" },   { "midi-miss", "Push3" }, { "seq-out", "Push3" },
+    { "late-in", "Push3" },  { "late-out", "Push3" },
     { "write", "Push3" },    { "open", "Push3" },      { "short", "Push3" },     { "old", "Push3" },
     { "locked", "Push3" },   { "full", "Push3" },      { "rotate", "Push3" },    { "limit", "Push3" },
     { "nolog", "Push3" },    { "syslog", "Push3" },    { "bare", "bare/Push3" },
@@ -161,7 +162,7 @@ static int run(const struct scene *s, const char *root, const char *tools, const
         }
         FILE *f = fopen("status", "w");
         if (!f) die("status");
-        if (timeout) fprintf(f, "hang: no end after %d s\n", TIMEOUT_SECS);
+        if (timeout) fprintf(f, "too slow or hung: no end after %d s\n", TIMEOUT_SECS);
         else if (WIFSIGNALED(st)) fprintf(f, "signal %d\n", WTERMSIG(st));
         else fprintf(f, "exit %d\n", WEXITSTATUS(st));
         fclose(f);

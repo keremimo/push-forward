@@ -140,7 +140,7 @@ static int scene_bad(const char *da, const char *db, const char *s) {
 int main(int argc, char **argv) {
     char s[64], also[2048] = "";
     int n = 0, bad = 0;
-    if (argc != 3) return 2;
+    if (argc != 4) return 2;   /* A, B, "same" when both are one file */
     struct data l = load(argv[1], ".", "scenes");
     if (!l.there) { puts("no result"); return 2; }
     for (char *p = (char *)l.p; sscanf(p, "%63s", s) == 1; p += strcspn(p, "\n") + 1) {
@@ -153,6 +153,7 @@ int main(int argc, char **argv) {
         if (!*(p + strcspn(p, "\n"))) break;
     }
     if (also[0]) fprintf(stderr, "Also different:%s\n", also);
-    if (!bad) printf("PASS: %d scenes, both hooks behave the same\n", n);
+    if (!bad && !strcmp(argv[3], "same")) printf("PASS: %d scenes. SAME FILE: this only checks the test itself\n", n);
+    else if (!bad) printf("PASS: %d scenes, both hooks behave the same\n", n);
     return bad ? 1 : 0;
 }
