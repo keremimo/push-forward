@@ -33,9 +33,9 @@ the shell.
 
 An AbletonOS update removes every hack's service from `/etc`. The hacks themselves stay in `/data/push-hack/`.
 
-Push Catalog writes the hacks that are on to `/data/push-hack/enabled-hacks` (one id per line). Install, enable, disable and remove keep it right. If the file is missing, Push Catalog makes it at its start. It does not make it when services are already gone, because then it cannot know what was on.
+Push Catalog writes the hacks that are on to `/data/push-hack/enabled-hacks` (one id per line). Install, enable, disable and remove keep it right. If the file is missing, Push Catalog makes it at its start. It does not make it when no hack has a service any more (after a system update), or when a `hack.json` cannot be read, because then it cannot know what was on. A single hack without a service counts as on.
 
-`push-catalog -repair` (as root) makes the service of every installed hack again, and turns on the hacks in the list. With no list, it turns on all of them and names them. It does not touch the three core hacks or hacks without a program. It needs no network and no running Push Catalog.
+`push-catalog -repair` (as root) makes the service of every installed hack again, and turns on the hacks in the list. With no list, it turns on all of them and names them. It does not touch the three core hacks or hacks without a program. If one hack fails, it says so, goes on with the others and exits with an error. A hack with an unreadable `hack.json` is named and skipped. It needs no network and no running Push Catalog.
 
 ## Version and updates
 

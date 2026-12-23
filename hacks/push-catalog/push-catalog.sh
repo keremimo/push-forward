@@ -438,22 +438,25 @@ install_payload() {
 # extracted — the catalog no longer carries hack metadata.
 install_service() {
   local id="$1" dir="$2"
-  local bin; bin="$(hack_binary "$dir")"
+  local bin; bin="$(hack_binary "$dir")" || bin=""
   [ -n "$bin" ] || { info "no binary — nothing to run"; return 0; }
   make_service "$id" "$dir" "$bin"
   start_service "$id"
 }
 
-hack_binary() { # <hack dir> -> binary name, empty if none
-  python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('binary',''))" "$1/hack.json" 2>/dev/null || echo ""
+hack_binary() { # <hack dir> -> binary name, empty if none. Fails: hack.json unreadable
+  python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('binary',''))" "$1/hack.json" 2>/dev/null
 }
 
+# && chain: set -e is off when the caller tests the result (cmd_repair)
 make_service() { # <id> <dir> <binary>: script only, not on, not started
-  local id="$1" svc="push-hack-$1"
-  local script; script="$(mktemp)"
-  write_init_script "$script" "$svc" "$id" "$2" "$3" "$PUSH_HACK_DIR/logs/$id.log"
-  as_root cp "$script" "$INITD_DIR/$svc"; rm -f "$script"
-  as_root chmod +x "$INITD_DIR/$svc"
+  local id="$1" svc="push-hack-$1" rc=0
+  local script; script="$(mktemp)" || return 1
+  write_init_script "$script" "$svc" "$id" "$2" "$3" "$PUSH_HACK_DIR/logs/$id.log" &&
+    as_root cp "$script" "$INITD_DIR/$svc" &&
+    as_root chmod +x "$INITD_DIR/$svc" || rc=1
+  rm -f "$script"
+  return "$rc"
 }
 
 start_service() { # <id>: boot links + (re)start
@@ -500,20 +503,28 @@ write_enabled() { # stdin: ids. Temp file + mv: never half a list
   local tmp; tmp="$(mktemp "$ENABLED_FILE.XXXXXX")"
   LC_ALL=C sort -u | sed '/^$/d' > "$tmp"
   chmod 644 "$tmp"
+  sync # on disk before mv, or a power cut can leave an empty list
   mv "$tmp" "$ENABLED_FILE"
 }
 
-# Make a missing list from what is on now. A hack with a binary but no script
-# means a system update took the startup part: links say nothing then, so no
-# list. repair then turns all on.
+# Make a missing list from what is on now. Not one script for any hack with a
+# binary means a system update took the startup part: links say nothing then,
+# so no list, and repair turns all on. One hack without a script (dev copy, cut
+# short install) is no update: it counts as on.
 cmd_remember() {
   [ ! -f "$ENABLED_FILE" ] && [ -d "$PUSH_HACK_DIR/hacks" ] || return 0
-  local id on=""
+  local id bin on="" bins="" scripts=""
   for id in $(catalog_hacks); do
-    [ -n "$(hack_binary "$PUSH_HACK_DIR/hacks/$id")" ] || continue
-    [ -f "$INITD_DIR/push-hack-$id" ] || return 0
-    has_link "$id" && on="$on$id"$'\n'
+    bin="$(hack_binary "$PUSH_HACK_DIR/hacks/$id")" || return 0 # unknown: no list
+    [ -n "$bin" ] || continue
+    bins=1
+    if [ -f "$INITD_DIR/push-hack-$id" ]; then
+      scripts=1
+      has_link "$id" || continue
+    fi
+    on="$on$id"$'\n'
   done
+  [ -z "$bins" ] || [ -n "$scripts" ] || return 0
   printf '%s' "$on" | write_enabled
 }
 
@@ -531,22 +542,25 @@ cmd_repair() {
   [ -d "$PUSH_HACK_DIR/hacks" ] || { info "no hacks installed"; return 0; }
   as_root mkdir -p "$PUSH_HACK_DIR/logs"
   cmd_remember
-  local id dir bin all=""
+  local id dir bin all="" failed=0
   if [ ! -f "$ENABLED_FILE" ]; then
     for id in $(catalog_hacks); do
-      [ -n "$(hack_binary "$PUSH_HACK_DIR/hacks/$id")" ] && all="$all $id"
+      bin="$(hack_binary "$PUSH_HACK_DIR/hacks/$id")" && [ -n "$bin" ] && all="$all $id"
     done
     printf '%s\n' $all | write_enabled
     info "no list of hacks that were on — turning on all:$all"
   fi
   for id in $(catalog_hacks); do
     dir="$PUSH_HACK_DIR/hacks/$id"
-    bin="$(hack_binary "$dir")"
+    bin="$(hack_binary "$dir")" || { info "$id: skipped, cannot read hack.json"; continue; }
     [ -n "$bin" ] || continue
-    make_service "$id" "$dir" "$bin"
-    if grep -qxF "$id" "$ENABLED_FILE"; then start_service "$id"; info "$id: on"
-    else info "$id: off"; fi
+    make_service "$id" "$dir" "$bin" || { info "$id: could not make its service"; failed=1; continue; }
+    grep -qxF "$id" "$ENABLED_FILE" || { info "$id: off"; continue; }
+    start_service "$id"
+    if has_link "$id"; then info "$id: on"
+    else info "$id: could not be turned on"; failed=1; fi
   done
+  return "$failed"
 }
 
 # write_init_script <out> <svc> <id> <dir> <binary> <log>
@@ -767,9 +781,15 @@ cmd_enable() {
 self_test_enabled() {
   local me="$1" t; t="$(mktemp -d)"
   mkdir -p "$t/bin"
-  printf '#!/bin/sh\nexec "$@"\n' > "$t/bin/sudo"
+  # sudo fails the command that matches the pattern in $t/fail
+  cat > "$t/bin/sudo" <<EOF
+#!/bin/sh
+if [ -f "$t/fail" ]; then case "\$*" in \$(cat "$t/fail")) exit 1 ;; esac; fi
+exec "\$@"
+EOF
+  printf '#!/bin/sh\nls "%s"/data/enabled-hacks.?* >/dev/null 2>&1 && touch "%s/synced"\nexit 0\n' "$t" "$t" > "$t/bin/sync"
   printf '#!/bin/sh\ntouch "%s/used-update-rc"\n' "$t" > "$t/bin/update-rc.d"
-  chmod +x "$t/bin/sudo" "$t/bin/update-rc.d"
+  chmod +x "$t/bin/sudo" "$t/bin/sync" "$t/bin/update-rc.d"
 
   pc() {
     PUSH_HACK_DIR="$t/data" PUSH_HACK_INITD_DIR="$t/initd" PUSH_HACK_RC_DIR="$t/etc" \
@@ -778,7 +798,7 @@ self_test_enabled() {
   }
   # empty Push; the core hack is there as on a real one
   fresh() {
-    rm -rf "$t/data" "$t/initd" "$t/etc"
+    rm -rf "$t/data" "$t/initd" "$t/etc" "$t/fail"
     mkdir -p "$t/data/hacks" "$t/initd" "$t/etc"/rc{2,3,4,5}.d
     hack push-manager push-manager
   }
@@ -848,8 +868,20 @@ self_test_enabled() {
   fresh; hack a run; hack b run
   pc remember >/dev/null || die "self-test: remember failed"
   [ ! -e "$t/data/enabled-hacks" ] || die "self-test: remember after an update made a list"
+  # one script is back: b has none, so it counts as on
   pc install a >/dev/null || die "self-test: install failed"
-  [ ! -e "$t/data/enabled-hacks" ] || die "self-test: install after an update made a list"
+  list_is "a b" "install after an update"
+
+  # one hack without a script is no update: on, off (script, no link), no script
+  fresh; hack a run; hack b run; hack dev run; script a; link a; script b
+  pc remember >/dev/null || die "self-test: remember failed"
+  list_is "a dev" "remember with one hack without a script"
+  [ -e "$t/synced" ] || die "self-test: list not synced before mv"
+
+  # a hack.json that cannot be read: no list made
+  fresh; hack a run; hack b run; script b; link b; echo broken > "$t/data/hacks/a/hack.json"
+  pc remember >/dev/null || die "self-test: remember with a bad hack.json failed"
+  [ ! -e "$t/data/enabled-hacks" ] || die "self-test: remember made a list, hack.json unreadable"
 
   # repair with a list: a and b get scripts, only a is on, c is left alone
   fresh; hack a run; hack b run; hack c
@@ -871,6 +903,35 @@ self_test_enabled() {
   echo "$out" | grep -q "turning on all: a b$" || die "self-test: repair without list did not name them: $out"
   list_is "a b" "repair without list"
   [ ! -e "$t/initd/push-hack-push-manager" ] || die "self-test: repair touched a core hack"
+
+  # repair: a hack with a bad hack.json is named, the next is still repaired
+  fresh; hack a run; hack b run; echo broken > "$t/data/hacks/a/hack.json"
+  printf 'a\nb\n' > "$t/data/enabled-hacks"
+  out="$(pc repair)" || die "self-test: repair with a bad hack.json failed: $out"
+  echo "$out" | grep -q "a: skipped, cannot read hack.json" || die "self-test: bad hack.json not named: $out"
+  linked b || die "self-test: bad hack.json stopped repair"
+
+  # repair: script, link or start of a fails, b is still repaired
+  local what fail
+  for what in script link start; do
+    fresh; hack a run; hack b run; printf 'a\nb\n' > "$t/data/enabled-hacks"
+    case "$what" in
+      script) fail='cp?*initd/push-hack-a' ;;
+      link)   fail='ln?*S99push-hack-a' ;;
+      start)  fail='*initd/push-hack-a?restart' ;;
+    esac
+    printf '%s' "$fail" > "$t/fail"
+    local rc=0; out="$(pc repair)" || rc=$?
+    linked b && echo "$out" | grep -q "b: on$" || die "self-test: failed $what of a stopped b: $out"
+    case "$what" in
+      script) [ "$rc" != 0 ] && echo "$out" | grep -q "a: could not make its service" \
+                || die "self-test: failed script not reported ($rc): $out" ;;
+      link)   [ "$rc" != 0 ] && echo "$out" | grep -q "a: could not be turned on" \
+                || die "self-test: failed link not reported ($rc): $out"
+              echo "$out" | grep -q "a: on$" && die "self-test: said on without a link" ;;
+      start)  linked a || die "self-test: failed start lost the link of a" ;;
+    esac
+  done
 
   [ ! -e "$t/used-update-rc" ] || die "self-test: update-rc.d used on made-up folders"
   unset -f pc fresh hack script link linked list_is
