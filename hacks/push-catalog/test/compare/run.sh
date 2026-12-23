@@ -1,6 +1,6 @@
 #!/bin/bash
 # Compare two builds of Push Catalog. Run: run.sh [--only GROUP] OLD NEW [WANTED]
-# Same cases for both, in containers that all run at the same time.
+# Same cases for both, in containers, at most JOBS at the same time (default 8).
 # Exit 0: differences are exactly those in WANTED (default: none). 1: they are not.
 # 2: test could not run.
 # Mac's own /data and /etc never used. KEEP=folder: keep what was recorded.
@@ -23,7 +23,7 @@ PARTS=
 for g in $ASKED; do   # group.part.parts: the long groups get more containers
     case $g in
         hack) PARTS="$PARTS $g.1.2 $g.2.2" ;;
-        install) PARTS="$PARTS $g.1.3 $g.2.3 $g.3.3" ;;
+        install) PARTS="$PARTS $g.1.4 $g.2.4 $g.3.4 $g.4.4" ;;
         *) PARTS="$PARTS $g.1.1" ;;
     esac
 done
@@ -55,14 +55,20 @@ make() {
 }
 make >/dev/null || { echo "no container"; exit 2; }
 
-PIDS=
-for p in $PARTS; do
-    for n in old new; do
-        docker start -a $NAME-$n-$p >"$TMP/out/$n-$p.json" & PIDS="$PIDS $!"
-    done
-done
 BAD=0
-for i in $PIDS; do wait $i || BAD=1; done
+FIRST=   # long ones first: nothing long is left alone at the end
+REST=
+for p in $PARTS; do case $p in install*|hack*) FIRST="$FIRST $p" ;; *) REST="$REST $p" ;; esac; done
+for p in $FIRST $REST; do echo old-$p; echo new-$p; done |
+    xargs -P "${JOBS:-8}" -I{} sh -c 'docker start -a "$1-$2" >"$3/$2.json"' - $NAME {} "$TMP/out" &
+wait $! || BAD=1
 [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP" && cp "$TMP/out/"*.json "$KEEP"; }
 [ $BAD = 0 ] || { echo "test could not run"; exit 2; }
-docker start -a $NAME-diff
+docker start -a $NAME-diff >"$TMP/result"
+CODE=$?
+cat "$TMP/result"
+# Only an answer that is complete counts
+case "$CODE $(tail -n 1 "$TMP/result")" in
+    "0 PASS: "*|"1 FAIL: "*) exit $CODE ;;
+    *) echo "comparison did not end"; exit 2 ;;
+esac

@@ -24,6 +24,12 @@ def page(body=b"", status=200, trick=None, at=None, to=None):
     return dict(body=body, status=status, trick=trick, at=len(body) // 2 if at is None else at, to=to)
 
 
+def half_sent():
+    """Wait until the page with the trick "wait" is half sent."""
+    if not waiting.wait(20):
+        raise RuntimeError("nobody asked for the page in 20 s")
+
+
 def reset():
     go.set()  # let go of an old one
     pages.clear()

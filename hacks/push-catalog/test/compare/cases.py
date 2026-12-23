@@ -13,7 +13,7 @@ import threading
 import time
 
 import serve
-from drive import BUSY, WORK, hack_processes, processes, settle, until
+from drive import BUSY, COARSE, WORK, hack_processes, processes, settle, until
 
 ALL = []
 PRESETS = "/data/Music/Ableton/User Library/Presets"
@@ -278,6 +278,21 @@ def _(t):
     t.get("/api/installed", status=200)
 
 
+@case("web", "the address of the catalog in PUSH_CATALOG_REGISTRY, alone and beside the one in the config")
+def _(t):
+    publish(t, "a")
+    serve.pages["/other.json"] = serve.page(b'{"catalog_version":2,"hacks":[]}')
+    t.env["PUSH_CATALOG_REGISTRY"] = serve.HTTP + "/catalog.json"
+    for config in "{}", '{"settings":{"registry":""}}':
+        t.start(config=config)
+        t.get("/api/catalog", status=200, says='"id": "a"')
+        t.act("install", "a", ok=True)
+    t.env["PUSH_CATALOG_REGISTRY"] = serve.HTTP + "/other.json"
+    t.start()  # the config has /catalog.json
+    t.get("/api/catalog", status=200, says='"id": "a"')
+    t.asked()
+
+
 # === flags ===
 
 @case("flags", "-version")
@@ -349,11 +364,13 @@ def _(t):
     publish(t, "a")
     t.start()
     with t.lock():
-        t.together(*((f, lambda f=f: t.run(f, timed=True), {"exit": 75, "says": BUSY, "waited": True}) for f in ("-repair", "-suspend", "-resume")),
-                   *((v, lambda v=v: t.ask("/api/%s?id=a" % v, "POST", timed=True), {"status": 409, "says": BUSY, "waited": True})
+        t.together(*((f, lambda f=f: t.run(f, timed=True), {"exit": 75, "says": BUSY, "waited": "4 to 8 s"}) for f in ("-repair", "-suspend", "-resume")),
+                   *((v, lambda v=v: t.ask("/api/%s?id=a" % v, "POST", timed=True), {"status": 409, "says": BUSY, "waited": "4 to 8 s"})
                      for v in ("install", "remove", "disable", "enable")),
-                   *((p, lambda p=p: t.ask(p, timed=True), {"status": 200, "waited": False}) for p in ("/api/catalog", "/api/installed", "/")))
-        t.get("/api/progress", timed=True, status=200, waited=False)  # after the catalog: it is a download too
+                   *((p, lambda p=p: t.ask(p, timed=COARSE), {"status": 200, "waited": "under 4 s"}) for p in ("/api/catalog", "/api/installed", "/")))
+        # alone and more exact. Progress after the catalog: it is a download too
+        for p in "/api/catalog", "/api/installed", "/", "/api/progress":
+            t.add("GET %s, the fastest of three" % p, t.fastest(p), status=200, waited="under 1 s")
 
 
 @case("flags", "the lock gets free in time, and a read-only lock file")
@@ -386,8 +403,8 @@ def _(t):
     on(t, "b")
     publish(t, "a", trick={"trick": "wait"})
     name, answer = background(t, "a")
-    serve.waiting.wait(20)
-    t.add("-suspend", t.run("-suspend", timed=True), exit=75, says=BUSY, waited=True)
+    serve.half_sent()
+    t.add("-suspend", t.run("-suspend", timed=True), exit=75, says=BUSY, waited="4 to 8 s")
     serve.go.set()
     t.add(name, answer(), ok=True)
     t.flag("-suspend", exit=0, says=[">> a: off", ">> b: off"])
@@ -744,6 +761,31 @@ def _(t):
     t.expect(not t.steps[-1]["still open"], "does not wait for it")
 
 
+# Says if it runs in the process group of the program: the one that this test started
+GROUP = """p=$$
+while :; do
+    read -r line </proc/$p/stat
+    set -- "${1:-}" ${line##*) }
+    [ $p != $$ ] || mine=$4
+    [ "$3" != %d ] && [ "$3" -gt 1 ] || break
+    p=$3
+done
+[ "$3" = %d ] || p="no program above"
+[ "$mine" = "$p" ] && echo "$1 push-hack-a: group of the program" || echo "$1 push-hack-a: ANOTHER GROUP"
+"""
+
+
+@case("hack", "the process group of an init script")
+def _(t):
+    on(t, "a")
+    script(t, "a", GROUP % (os.getpid(), os.getpid()))
+    same = "push-hack-a: group of the program"
+    for f in "-suspend", "-resume":
+        t.flag(f, exit=0, says=same)
+    for verb in "disable", "enable", "remove":
+        t.act(verb, "a", ok=True, says=same)
+
+
 @case("hack", "cannot be stopped")
 def _(t):
     hack(t, "a", "run")
@@ -1079,7 +1121,7 @@ def _(t):
     for what, bad in ("no gzip", b"<html>"), ("empty", b""), ("changed", data[:half] + bytes([data[half] ^ 1]) + data[half + 1:]):
         publish(t, "a", bad, "2")
         name, install = t.post("install", "a")
-        t.add("%s: %s" % (name, what), install(), ok=False)
+        t.add("%s: %s" % (name, what), install(), look=True, ok=False)
 
 
 @case("install", "the disk is full")
@@ -1103,8 +1145,8 @@ def _(t):
     publish(t, "b")
     publish(t, "a", trick={"trick": "wait"})
     name, answer = background(t, "a")
-    serve.waiting.wait(20)
-    t.act("install", "b", status=409, says=BUSY)
+    serve.half_sent()
+    t.act("install", "b", timed=True, status=409, says=BUSY, waited="4 to 8 s")
     serve.go.set()
     t.add(name, answer(), ok=True)
 
@@ -1114,7 +1156,7 @@ def _(t):
     publish(t, "b")
     publish(t, "a", archive(*parts("a", binary="")), trick={"trick": "wait"})  # no binary: done well within the 5 s
     name, answer = background(t, "a")
-    serve.waiting.wait(20)
+    serve.half_sent()
     name_b, answer_b = background(t, "b")
     time.sleep(0.5)
     serve.go.set()
@@ -1127,7 +1169,7 @@ def _(t):
     data = archive(*parts("a", extra=[entry("a/noise", noise(3 << 20))]))
     publish(t, "a", data, trick={"trick": "wait", "at": 1 << 20})
     name, answer = background(t, "a")
-    serve.waiting.wait(20)
+    serve.half_sent()
     until(lambda: t.ask("/api/progress")["body"]["done"] >= 1 << 20)
     t.get("/api/progress", status=200)
     serve.go.set()
@@ -1141,7 +1183,7 @@ def _(t):
     t.start()
     with socket.create_connection(("127.0.0.1", t.port)) as s:
         s.sendall(b"POST /api/install?id=a HTTP/1.1\r\nHost: 127.0.0.1:7702\r\nContent-Length: 0\r\n\r\n")
-        serve.waiting.wait(20)
+        serve.half_sent()
     time.sleep(0.5)  # the program sees that it is gone
     serve.go.set()
     until(lambda: t.lock_free() == "free")
@@ -1156,7 +1198,7 @@ def _(t):
     t.flag("-repair", exit=0)
     publish(t, "a", version="2", trick={"trick": "wait"})
     background(t, "a")
-    serve.waiting.wait(20)
+    serve.half_sent()
     t.power_cut()
     publish(t, "a", version="2")
     t.start()
