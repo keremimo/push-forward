@@ -46,8 +46,15 @@ pub fn open_folder(path: &Path) -> io::Result<File> {
     with(path, OFlags::DIRECTORY | OFlags::NOFOLLOW)
 }
 
+/// Between two changes. Tests: the n-th one ends the program, as a power cut.
+pub fn cut_here() {
+    #[cfg(test)]
+    tests::cut_here();
+}
+
 /// All that was written on the disk of this file or folder is on it.
 pub fn sync_disk(on: &File) -> io::Result<()> {
+    cut_here();
     #[cfg(target_os = "linux")]
     rustix::fs::syncfs(on)?;
     #[cfg(not(target_os = "linux"))]
@@ -57,6 +64,7 @@ pub fn sync_disk(on: &File) -> io::Result<()> {
 
 /// What was made, renamed or deleted in it is on disk.
 pub fn sync_folder(path: &Path) -> io::Result<()> {
+    cut_here();
     #[cfg(test)]
     SYNCED.lock().unwrap().push(path.into());
     with(path, OFlags::DIRECTORY)?.sync_all()
@@ -69,13 +77,25 @@ static SYNCED: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new
 pub mod tests {
     use super::*;
     use crate::lock::tests::{Folder, pipe, soon};
+    use rustix::process::{Signal, getpid, kill_process};
     use std::collections::BTreeSet;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// Folders below this one that were synced since the last call.
     pub fn synced(below: &Path) -> BTreeSet<PathBuf> {
         let mut all = SYNCED.lock().unwrap();
         all.extract_if(.., |p| p.starts_with(below)).collect()
+    }
+
+    pub fn cut_here() {
+        static COME: AtomicUsize = AtomicUsize::new(1);
+        let Ok(at) = std::env::var("TEST_CUT") else {
+            return;
+        };
+        if COME.fetch_add(1, Ordering::Relaxed).to_string() == at {
+            let _ = kill_process(getpid(), Signal::KILL);
+        }
     }
 
     #[test]

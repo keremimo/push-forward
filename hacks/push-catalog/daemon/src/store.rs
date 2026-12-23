@@ -19,6 +19,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 pub mod install;
+mod payload;
 
 pub type Done = Result<(), ()>;
 
@@ -53,6 +54,7 @@ pub fn installed(p: &Places) -> Vec<(String, bool)> {
     let mut ids: Vec<String> = ids.filter(|id| valid_id(id)).collect();
     ids.sort();
     let on = |id: &str| match p.script(id).is_file() {
+        _ if is_half(p, id) => false,
         true => service::has_link(p, id),
         // never gets one: as the list says
         false if !is_core(id) && trouble(&p.hack(id)).is_some() => {
@@ -80,11 +82,14 @@ const LIST: u64 = 1 << 20;
 
 /// Its lines. None: no list yet.
 fn list(p: &Places, say: Say) -> Result<Option<Vec<String>>, ()> {
-    let path = p.list();
+    lines(&p.list(), say)
+}
+
+fn lines(path: &Path, say: Say) -> Result<Option<Vec<String>>, ()> {
     if !path.is_file() {
         return Ok(None);
     }
-    match file::read(&path, LIST) {
+    match file::read(path, LIST) {
         Ok(text) => {
             let text = String::from_utf8_lossy(&text);
             Ok(Some(text.lines().map(String::from).collect()))
@@ -93,17 +98,20 @@ fn list(p: &Places, say: Say) -> Result<Option<Vec<String>>, ()> {
     }
 }
 
+fn write_list(p: &Places, ids: Vec<String>, say: Say) -> Done {
+    write_lines(&p.list(), ids, say)
+}
+
 /// Sorted by bytes, each id once. On disk before and after the rename.
-fn write_list(p: &Places, mut ids: Vec<String>, say: Say) -> Done {
+fn write_lines(path: &Path, mut ids: Vec<String>, say: Say) -> Done {
     ids.retain(|id| !id.is_empty());
     ids.sort();
     ids.dedup();
     let text: String = ids.iter().flat_map(|id| [id, "\n"]).collect();
-    let path = p.list();
-    if file::read(&path, LIST).is_ok_and(|old| old == text.as_bytes()) {
+    if file::read(path, LIST).is_ok_and(|old| old == text.as_bytes()) {
         return Ok(());
     }
-    service::replace(&path, text.as_bytes(), 0o644)
+    service::replace(path, text.as_bytes(), 0o644)
         .or_else(|e| fail(say, &format!("{}: {e}", path.display())))
 }
 
@@ -111,6 +119,7 @@ fn write_list(p: &Places, mut ids: Vec<String>, say: Say) -> Done {
 /// update took them, links say nothing then, so no list, and repair turns all on. One hack
 /// without a script (dev copy, install cut short) is no update: it counts as on.
 pub fn remember(p: &Places, say: Say) -> Done {
+    forget_done(p);
     if p.list().is_file() || !p.hacks().is_dir() {
         return Ok(());
     }
@@ -165,6 +174,40 @@ fn note(p: &Places, id: &str, on: bool, say: Say) -> Done {
         ids.push(id.into());
     }
     write_list(p, ids, say)
+}
+
+// --- hacks that an install has left half done ---
+
+const HALF: &str = "only partly installed, install it again";
+
+/// Old and new files can be mixed: it must not start. Has a link: the install was cut after its
+/// last change, all is there.
+pub fn is_half(p: &Places, id: &str) -> bool {
+    let all = lines(&p.half(), &mut |_| ()).ok().flatten();
+    all.is_some_and(|ids| ids.iter().any(|i| i == id)) && !service::has_link(p, id)
+}
+
+/// Marked and with a link: before that link goes, else they count as half ones.
+fn forget_done(p: &Places) {
+    if p.half().exists() {
+        let _ = mark_half(p, "", false, &mut |_| ());
+    }
+}
+
+/// Before the first change, and after the last one. No file when there is none.
+fn mark_half(p: &Places, id: &str, half: bool, say: Say) -> Done {
+    let mut ids = lines(&p.half(), &mut |_| ())
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    ids.retain(|i| i != id && is_half(p, i));
+    if half {
+        ids.push(id.into());
+    }
+    if ids.is_empty() {
+        return delete(&p.half(), say);
+    }
+    write_lines(&p.half(), ids, say)
 }
 
 // --- on and off ---
@@ -292,6 +335,10 @@ pub fn repair(p: &Places, say: Say) -> Done {
         if !p.hack(&id).join("hack.json").is_file() {
             continue; // no hack
         }
+        if is_half(p, &id) {
+            lines.say(&format!(">> {id}: {HALF}"));
+            continue;
+        }
         let Some(hack) = HackJson::load(&p.hack(&id)) else {
             lines.say(&format!(">> {id}: skipped, cannot read hack.json"));
             continue;
@@ -354,6 +401,10 @@ pub fn resume(p: &Places, say: Say) -> Done {
         if !valid_id(id) || is_core(id) {
             continue;
         }
+        if is_half(p, id) {
+            lines.say(&format!(">> {id}: {HALF}"));
+            continue;
+        }
         if !p.script(id).is_file() {
             // listed, but never had a service
             if !p.hack(id).join("hack.json").is_file() {
@@ -388,6 +439,9 @@ pub fn enable(p: &Places, id: &str, say: Say) -> Done {
     if id == "push-catalog" {
         // its restart stops this program for good. The other two are a way back
         return fail(say, "'push-catalog' is running already");
+    }
+    if is_half(p, id) {
+        return fail(say, &format!("{id} is {HALF}"));
     }
     if !p.script(id).is_file() {
         let why = format!("hack '{id}' has no service to enable — was it installed?");
@@ -429,7 +483,7 @@ pub fn disable(p: &Places, id: &str, say: Say) -> Done {
         }
     }
     let trouble = trouble(&p.hack(id));
-    if trouble.is_none() && !p.script(id).is_file() {
+    if trouble.is_none() && !p.script(id).is_file() && !is_half(p, id) {
         return fail(say, &format!("hack '{id}' has no service to disable"));
     }
     let (mut listed, mut why) = (Ok(()), String::new());
@@ -455,6 +509,7 @@ pub fn disable(p: &Places, id: &str, say: Say) -> Done {
 
 /// Link and list, then stop. Gives if that worked, and if the hack still runs.
 fn turn_off(p: &Places, id: &str, say: Say) -> (Done, bool) {
+    forget_done(p);
     let unlinked = service::unlink(p, id).or_else(|e| fail(say, &e.to_string()));
     let recorded = record(p, id, say);
     let there = p.script(id).is_file();
@@ -472,6 +527,7 @@ pub fn remove(p: &Places, id: &str, say: Say) -> Done {
             &format!("'{id}' is part of the base install — use scripts/uninstall.sh to remove it"),
         );
     }
+    payload::mend(p, say);
     let (off, runs) = turn_off(p, id, say);
     if runs {
         let why = format!(
@@ -487,6 +543,7 @@ pub fn remove(p: &Places, id: &str, say: Say) -> Done {
     }
     delete(&p.script(id), say)?;
     delete(&p.hack(id), say)?;
+    mark_half(p, id, false, say)?;
     record(p, id, say)?;
     say(&format!(">> removed {id}"));
     Ok(())

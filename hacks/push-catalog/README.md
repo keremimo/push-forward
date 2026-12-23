@@ -96,7 +96,22 @@ it into `src/` so `go:embed` bakes it into the binary as a single
 self-contained artifact. Edit the root copy; `make build`/`build-local`
 re-embed it automatically.
 
-`daemon/` is the same program in Rust. It is not shipped yet. All of these need Docker, except
+`daemon/` is the same program in Rust. It is not shipped yet.
+
+Its install goes in this order. Everything is downloaded, unpacked and checked in
+`/data/push-hack/catalog-tmp` first. An error up to here changes nothing. Then:
+
+1. The id goes into `/data/push-hack/half-installed`, and the start links of the hack are removed.
+2. The new files replace the old ones, but not `hack.json`. Then the Remote Script (the old one
+   keeps a hidden name until the end), the init script and `enabled-hacks`.
+3. `hack.json` is replaced. All is on the disk now.
+4. The start links come back if the hack was on. The id leaves `half-installed`. The hack restarts.
+
+A first install does step 2 in another order: the folder of the hack comes last, in one step. A hack
+that is in `half-installed` and has no start link was cut in the middle. `-repair`, `-resume` and
+**Enable** do not turn it on, and the page offers **Update** or **Install**. That repairs all of it.
+
+All of these need Docker, except
 `measure.py`, which needs Linux:
 
 ```bash

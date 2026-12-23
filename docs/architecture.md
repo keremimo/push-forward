@@ -272,6 +272,8 @@ PR-reviewed once." See `catalog/ARCHITECTURE.md` for the full model and
 ├── hacks/push-display/   push_hook.so, framebuf shm, midiflt shm, start-guard, guard-watch,
 │                         known-os, guard/ (state of the start check)
 ├── enabled-hacks         catalog hacks that are on, one id per line
+├── half-installed        only while Push Catalog in Rust (not shipped yet) replaces files of a hack,
+│                         or after that was cut: ids of these hacks, one per line
 ├── plugins/              state, helpers and waiting plugins of the Plugins page (see
 │                         "How plugins are installed")
 ├── plugin-folders.json   optional: folders for the PLUGINS tab and the web Browser

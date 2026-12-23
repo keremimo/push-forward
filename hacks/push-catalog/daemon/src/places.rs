@@ -68,6 +68,11 @@ impl Places {
         self.push_hack.join("enabled-hacks")
     }
 
+    /// Hacks whose files are being replaced, one id per line. Left there: that was cut.
+    pub fn half(&self) -> PathBuf {
+        self.push_hack.join("half-installed")
+    }
+
     pub fn script(&self, id: &str) -> PathBuf {
         self.initd.join(service(id))
     }

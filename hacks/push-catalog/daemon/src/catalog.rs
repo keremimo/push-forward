@@ -4,7 +4,7 @@ use crate::fetch::Client;
 use crate::file;
 use crate::hack_json::{HackJson, truthy};
 use crate::places::Places;
-use crate::store::valid_id;
+use crate::store::{is_half, valid_id};
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -142,7 +142,9 @@ fn row(p: &Places, hack: &Value, [version, released_at]: [Value; 2]) -> Value {
     };
     let old = here("version");
     let new = truthy(Some(&old)) && truthy(Some(&version)) && old != version;
-    row["update_available"] = new.into();
+    // a half one says that it is the old version, or even the new one
+    let half = id.is_some_and(|id| p.hack(id).is_dir() && is_half(p, id));
+    row["update_available"] = (new || half).into();
     row["version"] = version;
     row["released_at"] = released_at;
     row["installed_version"] = old;

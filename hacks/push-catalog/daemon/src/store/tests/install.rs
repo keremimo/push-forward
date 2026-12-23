@@ -5,6 +5,7 @@ use crate::archive::tests::{Entry, archive, dir, file, hard};
 use crate::fetch::tests::Site;
 use crate::store::install::{Shared, clean, install};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A Push, a catalog, and a way to install.
 struct Shop {
@@ -228,15 +229,13 @@ fn what_a_hack_requires() {
         ">> checking release for middle",
         ">> fetching middle v1",
         ">> installed middle v1",
-        // again, as always: it was not there when this list began
-        ">> installing dependency: leaf (required by root)",
     ];
     let last = [
         ">> checking release for root",
         ">> fetching root v1",
         ">> installed root v1",
     ];
-    let want = [&first[..], &leaf, &second, &leaf, &last].concat();
+    let want = [&first[..], &leaf, &second, &last].concat();
     assert_eq!(lines, want);
     s.t.list_is("leaf\nmiddle\nroot\nthere\n");
 }
@@ -403,6 +402,212 @@ fn a_remote_script_that_grows() {
     s.t.good(s.install("a"));
 }
 
+// --- an install that is cut ---
+
+/// The program for the test below, in a process of its own: a cut must really end it.
+#[test]
+#[ignore = "only for the tests below"]
+fn an_install_in_a_process() {
+    let var = |name| std::env::var(name).ok();
+    if let (Some(at), Some(registry)) = (var("TEST_ROOT"), var("TEST_REGISTRY")) {
+        let p = below(Path::new(&at));
+        let mut said = String::new();
+        let say = &mut |line: &str| said.extend([line, "\n"]);
+        let ok = install(&p, &Shared::new(registry), "a", say).is_ok();
+        fs::write(Path::new(&at).join("said"), said).unwrap();
+        std::process::exit(if ok { 0 } else { 9 });
+    }
+}
+
+/// What is installed before the new version comes, and the program of that one.
+struct Before {
+    name: &'static str,
+    there: bool,
+    on: bool,
+    binary: &'static str, // of version 2
+}
+
+/// Version 1 or 2, all of its files. 2: with its Remote Script.
+fn version(s: &Shop, n: &str, binary: &str) -> Vec<Entry> {
+    let path = s.t.p.remote_scripts.join("Fixture");
+    let json = json!({"id": "a", "version": n, "binary": binary, "install_path": path});
+    let program = format!("#!/bin/sh\n# {n}\nexec sleep 60\n");
+    let mut all = vec![
+        file("a/hack.json", &json.to_string()),
+        file("a/lib/x", n),
+        file("a/remote-script/x.py", n),
+        file("a/z", n),
+    ];
+    if !binary.is_empty() {
+        all.push(file(&format!("a/{binary}"), &program).mode(0o755));
+    }
+    all
+}
+
+/// All of this version is there: files, Remote Script, and a script for its program.
+fn complete(s: &Shop, n: &str, binary: &str) -> bool {
+    let (p, hack) = (&s.t.p, s.t.p.hack("a"));
+    let is = |path: PathBuf, want: &str| fs::read_to_string(path).is_ok_and(|t| t.contains(want));
+    let version = format!("\"version\":\"{n}\"");
+    let service = match binary {
+        "" => !p.script("a").exists() && !s.t.linked("a"),
+        b => is(p.script("a"), &format!("/{b}\"")) && is(hack.join(b), &format!("# {n}\n")),
+    };
+    let script = p.remote_scripts.join("Fixture/x.py");
+    let files = [hack.join("lib/x"), hack.join("z"), script];
+    files.into_iter().all(|f| is(f, n)) && is(hack.join("hack.json"), &version) && service
+}
+
+/// Cut at the n-th place. false: it came to its end before.
+fn cut_at(n: usize, before: &Before) -> bool {
+    let mut s = Shop::new();
+    let what = format!("{}, cut {n}", before.name);
+    if before.there {
+        let one = archive(&version(&s, "1", "run"));
+        s.publish("a", "1", &one, json!({}));
+        s.t.good(s.install("a"));
+        if !before.on {
+            s.t.good(s.t.act(disable, "a"));
+        }
+        assert!(complete(&s, "1", "run"));
+    }
+    let two = archive(&version(&s, "2", before.binary));
+    s.publish("a", "2", &two, json!({}));
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "--ignored"])
+        .arg("store::tests::install::an_install_in_a_process")
+        .env("TEST_ROOT", &s.t.t.0)
+        .env("TEST_REGISTRY", s.site.url("/catalog.json"))
+        .env("TEST_CUT", n.to_string())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let ended = child.wait().unwrap();
+    let cut = ended.code().is_none();
+    let said = fs::read_to_string(s.t.t.0.join("said")).unwrap_or_default();
+    assert!(cut || ended.success(), "{what}: {ended}\n{said}");
+
+    // the next start of the Push: never a mix
+    let on = s.t.linked("a");
+    let new = complete(&s, "2", before.binary);
+    let old = before.there && complete(&s, "1", "run");
+    assert!(!on || old || new, "{what}: a mix starts");
+    if before.there && before.on && !before.binary.is_empty() {
+        s.t.list_is("a\n");
+    }
+    clean(&s.t.p).unwrap();
+    s.t.good(s.t.all(remember));
+    // the page: only a finished one is called done
+    let page = crate::catalog::show(&s.t.p, &s.shared.registry).unwrap();
+    let folder = installed(&s.t.p).iter().any(|(id, _)| id == "a");
+    let offers = !folder || page[0]["update_available"] == true;
+    let wanted = before.on && !before.binary.is_empty();
+    let done = new && on == wanted;
+    assert!(offers || done, "{what}: nothing to press");
+    assert!(cut || !offers, "{what}: not done");
+    // nothing turns a half one on
+    for all in [repair, resume] {
+        let said = s.t.good(s.t.all(all));
+        let half = said.contains(">> a: only partly installed, install it again");
+        assert_eq!(s.t.linked("a"), on, "{what}: {said}");
+        assert!(!half || offers && !on, "{what}: {said}");
+    }
+    if offers && folder && !on && before.on {
+        let said = s.t.bad(s.t.act(enable, "a"));
+        assert_eq!(
+            said,
+            "error: a is only partly installed, install it again\n"
+        );
+        assert_eq!(
+            installed(&s.t.p),
+            [("a".into(), false), ("push-manager".into(), true)]
+        );
+    }
+
+    // again: that alone is enough
+    s.t.good(s.install("a"));
+    assert!(complete(&s, "2", before.binary), "{what}: not mended");
+    assert_eq!(s.t.linked("a"), wanted, "{what}: not as before");
+    s.t.list_is(if wanted { "a\n" } else { "" });
+    let runs = service::alive(&s.t.p, "a") == Some(true);
+    assert_eq!(runs, wanted, "{what}");
+    let left = |dir: &Path| fs::read_dir(dir).unwrap().count();
+    assert_eq!(left(&s.t.p.remote_scripts), 1, "{what}");
+    assert_eq!(left(&s.t.p.push_hack), 3, "{what}"); // hacks, logs, list
+    cut
+}
+
+fn cut_everywhere(before: Before) {
+    let (next, end) = (AtomicUsize::new(1), AtomicUsize::new(usize::MAX));
+    std::thread::scope(|threads| {
+        for _ in 0..6 {
+            threads.spawn(|| {
+                loop {
+                    let n = next.fetch_add(1, Ordering::Relaxed);
+                    if n > end.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    if !cut_at(n, &before) {
+                        end.fetch_min(n, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    let end = end.into_inner();
+    assert!(end > 10, "only {end} places");
+}
+
+const UPDATE: Before = Before {
+    name: "update",
+    there: true,
+    on: true,
+    binary: "run",
+};
+
+#[test]
+fn a_cut_first_install() {
+    cut_everywhere(Before {
+        name: "first",
+        there: false,
+        ..UPDATE
+    });
+}
+
+#[test]
+fn a_cut_update_with_the_same_program() {
+    cut_everywhere(UPDATE);
+}
+
+#[test]
+fn a_cut_update_with_another_program() {
+    cut_everywhere(Before {
+        name: "another program",
+        binary: "new-run",
+        ..UPDATE
+    });
+}
+
+#[test]
+fn a_cut_update_of_a_hack_that_is_off() {
+    cut_everywhere(Before {
+        name: "off",
+        on: false,
+        ..UPDATE
+    });
+}
+
+// W21
+#[test]
+fn a_cut_update_to_a_version_without_a_program() {
+    cut_everywhere(Before {
+        name: "no program",
+        binary: "",
+        ..UPDATE
+    });
+}
+
 /// Push Manager reads line by line: a text from outside must not make one of its own.
 #[test]
 fn a_text_from_outside_is_one_line() {
@@ -503,10 +708,130 @@ fn no_service_can_be_made() {
     let mut s = Shop::new();
     fs::create_dir(s.t.p.script("a")).unwrap();
     s.simple("a", "1", json!({}));
+    let before = snapshot(&s.t.t.0);
     let said = s.t.bad(s.install("a"));
-    assert!(
-        said.ends_with("\n>> a: could not make its service\n"),
-        "{said}"
-    );
-    assert!(!s.t.linked("a"));
+    let why =
+        "\nerror: a was not installed: could not make its service (something else is there)\n";
+    assert!(said.ends_with(why), "{said}");
+    s.t.good(s.t.all(remember));
+    let mut after = snapshot(&s.t.t.0);
+    after.retain(|line| !line.contains("enabled-hacks") && !line.contains("/logs "));
+    assert_eq!(after, before);
+    // an update: its files are in already
+    fs::remove_dir(s.t.p.script("a")).unwrap();
+    s.t.good(s.install("a"));
+    fs::remove_file(s.t.p.script("a")).unwrap();
+    fs::create_dir(s.t.p.script("a")).unwrap();
+    s.simple("a", "2", json!({}));
+    for _ in 0..2 {
+        let said = s.t.bad(s.install("a"));
+        let why =
+            "\nerror: a is only partly installed, install it again: could not make its service";
+        assert!(said.contains(why), "{said}");
+        assert!(!s.t.linked("a") && s.json("a")["version"] == "1");
+        s.t.list_is("a\n");
+    }
+    // half still, also when the next try changes nothing
+    fs::create_dir(s.t.p.hack("a").join("lib")).unwrap();
+    let mut bad = hack("a", "3", json!({}));
+    bad.push(file("a/lib", "x"));
+    s.publish("a", "3", &archive(&bad), json!({}));
+    let said = s.t.bad(s.install("a"));
+    assert!(said.contains("Nothing was changed"), "{said}");
+    assert!(is_half(&s.t.p, "a"));
+    kill(pid(&s.t.p, "a"));
+    s.t.good(s.t.act(disable, "a"));
+    s.t.list_is("");
+    fs::remove_dir(s.t.p.script("a")).unwrap();
+    s.t.good(s.t.act(remove, "a"));
+    assert!(!s.t.p.half().exists());
+}
+
+// W21
+#[test]
+fn a_dependency_that_is_off_or_half() {
+    let mut s = Shop::new();
+    s.simple("off", "1", json!({}));
+    s.simple("half", "1", json!({}));
+    for id in ["off", "half"] {
+        s.t.good(s.install(id));
+        s.t.good(s.t.act(disable, id));
+    }
+    fs::write(s.t.p.half(), "half\n").unwrap();
+    let plain = archive(&hack("a", "1", json!({})));
+    s.publish("a", "1", &plain, json!({"requires": ["off", "half"]}));
+    let said = s.t.good(s.install("a"));
+    has(&said, &[">> off is there but off", ">> installed half v1"]);
+    assert!(!said.contains("release for off"), "{said}");
+}
+
+/// Marked and with a link: only the mark was left of an install that was cut at its very end.
+#[test]
+fn a_done_one_does_not_become_a_half_one() {
+    for off in [disable as Act, |p, _, say| suspend(p, say)] {
+        let t = Push::new();
+        t.on(&["a"]);
+        fs::write(t.p.half(), "a\n").unwrap();
+        t.good(t.act(off, "a"));
+        assert!(!is_half(&t.p, "a") && !t.p.half().exists());
+    }
+}
+
+/// Cut between its two renames, or before the old one was deleted.
+#[test]
+fn an_old_remote_script_that_is_left() {
+    let mut s = Shop::new();
+    s.simple("b", "1", json!({}));
+    s.t.hack("c", "run");
+    let scripts = s.t.p.remote_scripts.clone();
+    let put = |name: &str| {
+        fs::create_dir_all(scripts.join(name)).unwrap();
+        fs::write(scripts.join(name).join("x"), name).unwrap();
+    };
+    let is = |name: &str| fs::read_to_string(scripts.join(name).join("x")).ok();
+    for act in 0..2 {
+        for name in [
+            "B",
+            ".A.push-catalog-old",
+            ".B.push-catalog-old",
+            ".B.push-catalog-new",
+            ".mine",
+        ] {
+            put(name);
+        }
+        match act {
+            0 => s.t.good(s.install("b")),
+            _ => s.t.good(s.t.act(remove, "c")),
+        };
+        assert_eq!(is("A").unwrap(), ".A.push-catalog-old");
+        assert_eq!(is("B").unwrap(), "B");
+        assert_eq!(fs::read_dir(&scripts).unwrap().count(), 3);
+        fs::remove_dir_all(scripts.join("A")).unwrap();
+    }
+}
+
+/// Live's folder can be a link to another disk: no rename leads there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_remote_script_on_another_disk() {
+    use std::os::unix::fs::MetadataExt;
+    let mut s = Shop::new();
+    let disk = PathBuf::from(format!("/dev/shm/push-catalog-{}", std::process::id()));
+    fs::create_dir(&disk).unwrap();
+    let dev = |at: &Path| fs::metadata(at).unwrap().dev();
+    assert_ne!(dev(&disk), dev(&s.t.t.0), "tests nothing");
+    fs::create_dir_all(s.t.p.remote_scripts.parent().unwrap()).unwrap();
+    symlink(&disk, &s.t.p.remote_scripts).unwrap();
+    for n in ["1", "2"] {
+        let data = archive(&version(&s, n, "run"));
+        s.publish("a", n, &data, json!({}));
+        let done = s.install("a");
+        let whole = complete(&s, n, "run");
+        let left = fs::read_dir(&disk).unwrap().count();
+        if !done.0 || !whole || left != 1 {
+            fs::remove_dir_all(&disk).unwrap();
+            panic!("{} {whole} {left}", done.1);
+        }
+    }
+    fs::remove_dir_all(&disk).unwrap();
 }

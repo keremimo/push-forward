@@ -4,6 +4,7 @@ use super::*;
 use crate::archive::{self, Limits, Unpacked};
 use crate::catalog::{self, Release};
 use crate::fetch::{Body, Client, one_line};
+use payload::Payload;
 use serde_json::json;
 use std::fs::{DirBuilder, File};
 use std::io::{self, Read};
@@ -97,11 +98,15 @@ impl Install<'_> {
         let Some(entry) = catalog::find(&self.hacks, id).cloned() else {
             return fail(say, &format!("no such hack: {id}"));
         };
-        let there = installed(self.p);
         chain.push(id.into());
         for dep in entry["requires"].as_array().into_iter().flatten() {
             let dep = dep.as_str().map_or_else(|| dep.to_string(), String::from);
-            if there.iter().any(|(id, _)| *id == dep) {
+            // looks each time: one before it can have brought it
+            let there = installed(self.p).into_iter().find(|(id, _)| *id == dep);
+            if let Some((dep, on)) = there.filter(|(id, _)| !is_half(self.p, id)) {
+                if !on {
+                    say(&format!(">> {dep} is there but off"));
+                }
                 continue;
             }
             // core first: never from the catalog, even if listed
@@ -137,35 +142,26 @@ impl Install<'_> {
             or_say(made.map_err(|e| format!("{}: {e}", dir.display())), say)?;
         }
         say(&format!(">> fetching {id} v{}", release.version));
-        let work = Work::new(p).map_err(|e| format!("{}: {e}", work_folder(p).display()));
+        payload::mend(p, say);
+        let work = work_folder(p);
+        let work = Private::new(&work).map_err(|e| format!("{}: {e}", work.display()));
         let work = or_say(work, say)?;
         let (new, bytes) = self.unpack(id, &release, &work, say)?;
-        let (hack, payload) = or_say(self.ready(id, &new, bytes, &work, say), say)?;
-        self.place(id, &new, &work, say)?;
+        let (hack, mut payload) = or_say(self.ready(id, &new, bytes, &work, say), say)?;
+        let on = self.place(id, &new, &hack, payload.as_mut(), say)?;
 
-        if let Binary::Is(binary) = hack.binary() {
-            if service::make(p, id, binary).is_err() {
-                say(&format!(">> {id}: could not make its service"));
-                return Err(());
-            }
-            let _ = note(p, id, true, &mut |_| ()); // record says what is wrong
-            if start(p, id, Group::Own, say) {
-                self.started.push((id.into(), Instant::now()));
-            } else {
-                say(&format!(">> {id}: did not start")); // installed all the same
-            }
-        } else {
+        if hack.binary() == Binary::None {
             say(">> no binary — nothing to run");
+        } else if !on {
+            say(&format!(">> {id} stays off, as before"));
+        } else if call(p, id, "restart", Group::Own, say) {
+            self.started.push((id.into(), Instant::now()));
+        } else {
+            say(&format!(">> {id}: did not start")); // installed all the same
         }
         record(p, id, say)?;
-        if let Some(name) = payload {
-            let to = p.remote_scripts.join(name);
-            let made = fs::create_dir_all(&p.remote_scripts);
-            or_say(made.map_err(|e| format!("{}: {e}", to.display())), say)?;
-            delete(&to, say)?;
-            let moved = fs::rename(work.path().join("payload"), &to);
-            let moved = moved.and_then(|()| file::sync_folder(&p.remote_scripts));
-            or_say(moved.map_err(|e| format!("{}: {e}", to.display())), say)?;
+        if let Some(payload) = payload {
+            let to = payload.to();
             say(&format!(">> installed {id} payload to {}", to.display()));
         }
         say(&format!(">> installed {id} v{}", release.version));
@@ -184,7 +180,7 @@ impl Install<'_> {
         &self,
         id: &str,
         release: &Release,
-        work: &Work,
+        work: &Private,
         say: Say,
     ) -> Result<(PathBuf, u64), ()> {
         let (length, body) = or_say(self.client.open(&release.archive), say)?;
@@ -209,15 +205,15 @@ impl Install<'_> {
         Ok((into.join(id), bytes))
     }
 
-    /// Looks at the new version and makes it complete. Gives the name of its Remote Script too.
+    /// Looks at the new version and makes it complete. Gives its Remote Script too.
     fn ready(
         &self,
         id: &str,
         new: &Path,
         bytes: u64, // in it
-        work: &Work,
+        work: &Private,
         say: Say,
-    ) -> Result<(HackJson, Option<String>), String> {
+    ) -> Result<(HackJson, Option<Payload>), String> {
         let not = |why: &str| format!("{id} was not installed: {why}");
         let io = |e: io::Error| not(&e.to_string());
         let json = new.join("hack.json");
@@ -238,7 +234,7 @@ impl Install<'_> {
                     "its install_path is not a folder of a hack in Remote Scripts: {path}"
                 )));
             };
-            let (from, to) = (new.join("remote-script"), work.path().join("payload"));
+            let from = new.join("remote-script");
             if !fs::symlink_metadata(&from).is_ok_and(|m| m.is_dir()) {
                 return Err(format!(
                     "hack '{id}' declares install_path but has no remote-script/ payload"
@@ -246,9 +242,11 @@ impl Install<'_> {
             }
             // a file with many names is there once, its copy many times
             let mut left = self.shared.limits.bytes - bytes;
-            copy(&from, &to, &mut left).map_err(io)?;
-            archive::give(&to, owner.uid(), owner.gid()).map_err(io)?;
-            payload = Some(name.into());
+            let fill = |to: &Path| {
+                copy(&from, to, &mut left)?;
+                archive::give(to, owner.uid(), owner.gid())
+            };
+            payload = Some(Payload::new(self.p, name, work, fill).map_err(io)?);
         }
         if hack.needs_port() {
             let port = self.port(id);
@@ -257,7 +255,7 @@ impl Install<'_> {
             say(&format!(">> assigned port {port} to {id}"));
         }
         archive::give(new, owner.uid(), owner.gid()).map_err(io)?;
-        file::sync_disk(&work.dir).map_err(io)?;
+        work.sync().map_err(io)?;
         Ok((hack, payload))
     }
 
@@ -273,28 +271,106 @@ impl Install<'_> {
         had.filter(free).unwrap_or_else(lowest)
     }
 
-    /// From here on the new version counts.
-    fn place(&self, id: &str, new: &Path, work: &Work, say: Say) -> Done {
-        let (p, to) = (self.p, self.p.hack(id));
-        {
-            let _placing = self
-                .shared
-                .placing
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let placed = archive::place(new, &to);
-            or_say(
-                placed.map_err(|why| format!("{id} was not installed: {why}")),
-                say,
-            )?;
+    /// The files change now, hack.json last: until then the hack says that it is the old version.
+    /// Without a start link all the time, and marked: a cut leaves nothing that starts, and the
+    /// page offers to install it. Gives if it is on.
+    fn place(
+        &self,
+        id: &str,
+        new: &Path,
+        hack: &HackJson,
+        mut payload: Option<&mut Payload>,
+        say: Say,
+    ) -> Result<bool, ()> {
+        let p = self.p;
+        let placing = self.shared.placing.lock();
+        let placing = placing.unwrap_or_else(|e| e.into_inner());
+        remember(p, say)?;
+        let before = Before::of(p, id);
+        let mut changed = false;
+        let mut swap = |say: Say| -> Result<(), String> {
+            mark_half(p, id, true, say).map_err(|()| "cannot write that it begins")?;
+            service::unlink(p, id).map_err(|e| e.to_string())?;
+            let service = |say: Say| match hack.binary() {
+                Binary::Is(binary) => {
+                    let made = service::make(p, id, binary);
+                    made.map_err(|e| format!("could not make its service ({e})"))?;
+                    let _ = note(p, id, before.on, say);
+                    Ok(())
+                }
+                _ => Ok::<_, String>(()),
+            };
+            let mut payload = || match payload.as_deref_mut() {
+                Some(new) => new
+                    .swap()
+                    .map_err(|e| format!("{}: {e}", new.to().display())),
+                None => Ok(()),
+            };
+            let mut files = || {
+                let placed = archive::place(new, &p.hack(id));
+                placed.map_err(|not| {
+                    changed |= not.changed;
+                    not.why
+                })
+            };
+            if !before.folder {
+                // all of it comes in one step, so the rest first
+                service(say)?;
+                payload()?;
+                return files();
+            }
+            files()?;
+            changed = true;
+            payload()?;
+            service(say)?;
+            self.give(id, say);
+            archive::finish(new, &p.hack(id)).map_err(|e| e.to_string())
+        };
+        if let Err(why) = swap(say) {
+            if changed {
+                return fail(say, &format!("{id} is {HALF}: {why}")).map(|()| false);
+            }
+            if let Some(new) = payload {
+                new.undo();
+            }
+            before.back(p, id);
+            return fail(say, &format!("{id} was not installed: {why}")).map(|()| false);
         }
-        let synced = file::sync_disk(&work.dir);
-        // what was there before too, as always
-        let given = fs::metadata(p.hacks()).and_then(|m| archive::give(&to, m.uid(), m.gid()));
-        for e in [synced, given].into_iter().filter_map(Result::err) {
+        if hack.binary() == Binary::None {
+            drop(placing);
+            self.end_service(id, say)?;
+        } else if before.on {
+            service::link(p, id);
+        }
+        let _ = mark_half(p, id, false, say); // has its link: counts as done all the same
+        if let Some(new) = payload {
+            new.done(say);
+        }
+        Ok(before.on)
+    }
+
+    /// What was there before too, as always.
+    fn give(&self, id: &str, say: Say) {
+        let owner = fs::metadata(self.p.hacks());
+        let given = owner.and_then(|m| archive::give(&self.p.hack(id), m.uid(), m.gid()));
+        if let Err(e) = given {
             say(&format!(">> {id}: {e}")); // it is there and can run
         }
-        Ok(())
+    }
+
+    /// W21: the new version has no program, the one before had one.
+    fn end_service(&self, id: &str, say: Say) -> Done {
+        let p = self.p;
+        if p.script(id).is_file() {
+            call(p, id, "stop", Group::Own, say);
+            if service::alive(p, id) == Some(true) {
+                say(&format!(
+                    ">> {id}: its old program still runs, until the next start of your Push"
+                ));
+            }
+            delete(&p.script(id), say)?;
+        }
+        note(p, id, false, say)
     }
 
     /// W12, a second after the last start.
@@ -307,6 +383,54 @@ impl Install<'_> {
                 say(&line);
             }
         }
+    }
+}
+
+/// What was there before an install.
+struct Before {
+    folder: bool,
+    /// Has a link or is listed. Never there, or never had a program: on, nobody has turned it off.
+    on: bool,
+    linked: bool,
+    listed: bool,
+    script: bool,
+    half: bool, // of an install before this one
+}
+
+impl Before {
+    fn of(p: &Places, id: &str) -> Before {
+        let there = |at: &Path| fs::symlink_metadata(at).is_ok();
+        let folder = fs::symlink_metadata(p.hack(id)).is_ok_and(|m| m.is_dir());
+        let list = list(p, &mut |_| ()).ok().flatten(); // none: repair turns all on
+        let listed = list.as_ref().is_some_and(|l| l.iter().any(|i| i == id));
+        let linked = service::has_link(p, id);
+        let never = || {
+            !there(&p.hack(id).join("hack.json"))
+                || HackJson::load(&p.hack(id)).is_some_and(|h| h.binary() == Binary::None)
+        };
+        Before {
+            folder,
+            on: !folder || linked || listed || list.is_none() || never(),
+            linked,
+            listed,
+            script: there(&p.script(id)),
+            half: is_half(p, id),
+        }
+    }
+
+    /// No file was replaced: all as it was.
+    fn back(&self, p: &Places, id: &str) {
+        let quiet: Say = &mut |_| ();
+        if !self.folder {
+            if !self.script {
+                let _ = delete(&p.script(id), quiet);
+            }
+            let _ = note(p, id, self.listed, quiet);
+        }
+        if self.linked {
+            service::link(p, id);
+        }
+        let _ = mark_half(p, id, self.half, quiet);
     }
 }
 
@@ -336,49 +460,57 @@ fn work_folder(p: &Places) -> PathBuf {
 
 /// Of an install that was cut.
 pub fn clean(p: &Places) -> io::Result<()> {
-    let work = work_folder(p);
-    match fs::symlink_metadata(&work) {
-        Ok(there) if there.is_dir() => fs::remove_dir_all(&work),
-        Ok(_) => fs::remove_file(&work),
+    clear(&work_folder(p))
+}
+
+fn clear(at: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(at) {
+        Ok(there) if there.is_dir() => fs::remove_dir_all(at),
+        Ok(_) => fs::remove_file(at),
         Err(_) => Ok(()),
     }
 }
 
 /// A new folder that only root can read and write. Gone when dropped.
-struct Work<'a> {
-    p: &'a Places,
+pub struct Private {
+    at: PathBuf,
     dir: File,
 }
 
-impl Work<'_> {
-    fn new(p: &Places) -> io::Result<Work<'_>> {
-        clean(p)?;
-        let path = work_folder(p);
-        DirBuilder::new().mode(0o700).create(&path)?;
+impl Private {
+    /// One that is left there of a cut install goes first.
+    pub fn new(at: &Path) -> io::Result<Private> {
+        clear(at)?;
+        DirBuilder::new().mode(0o700).create(at)?;
         // user ableton owns the folder above and can put another one there: is it ours?
-        let dir = file::open_folder(&path)?;
+        let dir = file::open_folder(at)?;
         let is = dir.metadata()?;
         let me = rustix::process::geteuid().as_raw();
         if is.uid() != me || is.mode() & 0o7777 != 0o700 {
             return Err(io::Error::other("somebody else has changed it"));
         }
-        Ok(Work { p, dir })
+        let at = at.into();
+        Ok(Private { at, dir })
     }
 
     /// On Linux by the open folder: stays the same one, whatever is at its name.
-    fn path(&self) -> PathBuf {
+    pub fn path(&self) -> PathBuf {
         use std::os::fd::AsRawFd;
         if cfg!(target_os = "linux") {
             return format!("/proc/self/fd/{}", self.dir.as_raw_fd()).into();
         }
-        work_folder(self.p)
+        self.at.clone()
+    }
+
+    pub fn sync(&self) -> io::Result<()> {
+        file::sync_disk(&self.dir)
     }
 }
 
-impl Drop for Work<'_> {
+impl Drop for Private {
     fn drop(&mut self) {
-        if let Err(e) = clean(self.p) {
-            crate::log::line(&format!("{}: {e}", work_folder(self.p).display()));
+        if let Err(e) = clear(&self.at) {
+            crate::log::line(&format!("{}: {e}", self.at.display()));
         }
     }
 }

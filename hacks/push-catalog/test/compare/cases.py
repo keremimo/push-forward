@@ -1,6 +1,7 @@
 """The cases of the comparison test. Each gets an empty /data with Push Manager in
 it, and a Case (drive.py). Expectations (ok=, status=, says= ...) are what the
 reference does: they only prove that a case tests what its name says."""
+import errno
 import gzip
 import io
 import json
@@ -1055,6 +1056,18 @@ def _(t):
     t.act("install", "a", ok=False)
 
 
+def fill(path):
+    """Until not one byte more fits."""
+    with open(path, "wb", buffering=0) as f:
+        for size in 1 << 20, 4096, 1:
+            try:
+                while f.write(b"x" * size) == size:
+                    pass
+            except OSError as e:
+                if e.errno != errno.ENOSPC:
+                    raise
+
+
 def renamed(entries, change):
     for i, _ in entries:
         i.name = change(i.name)
@@ -1130,15 +1143,13 @@ def _(t):
 def _(t):
     t.env["PUSH_HACK_DIR"] = "/small/push-hack"
     on(t, "b")
+    hack(t, "a", "run")
+    t.flag("-repair", exit=0)
     big = [entry("a/first", "2"), entry("a/big", b"x" * (30 << 20)), entry("a/last", "2")]
     publish(t, "a", archive(*parts("a", "2", extra=big)), "2")
     t.act("install", "a", ok=False)
-    shutil.rmtree(t.base + "/hacks/a", ignore_errors=True)  # half of it, or nothing
-    publish(t, "a")
-    t.act("install", "a", ok=True)
-    publish(t, "a", archive(*parts("a", "2", extra=big)), "2")
-    t.act("install", "a", ok=False)
     t.expect(len(hack_processes()) == 1, "the old version does not run")
+    fill(t.base + "/fill")
     t.act("disable", "b")
 
 

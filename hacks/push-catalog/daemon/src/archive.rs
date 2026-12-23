@@ -282,22 +282,65 @@ fn clear(at: &Path) -> Result<(), String> {
 
 // --- over the old version ---
 
-/// Moves the finished tree over the old one, file by file, hack.json last. What is only in the old
-/// one stays. A link there is replaced, never followed: folders are open while we work in them, so
-/// nobody can swap one. Err with "nothing was changed" before the first change.
-pub fn place(from: &Path, to: &Path) -> Result<(), String> {
-    let (Some(dir), Some(name)) = (to.parent(), to.file_name()) else {
-        return Err(format!("{}: not a folder", to.display()));
-    };
-    let show = |e: Errno| format!("{}: {}", to.display(), io::Error::from(e));
-    let dir = rustix::fs::open(dir, FOLDER, Mode::empty()).map_err(show)?;
-    if let Some(at) = in_the_way(from, &dir, name).map_err(|e| format!("{}: {e}", to.display()))? {
+#[derive(Debug, PartialEq)]
+pub struct NotPlaced {
+    pub why: String,
+    pub changed: bool, // something is new already
+}
+
+/// Moves the finished tree over the old one, file by file, all on disk at the end. hack.json waits
+/// for `finish`: until then the hack says that it is the old version. No folder there yet: all in
+/// one step, hack.json too. What is only in the old one stays. A link there is replaced, never
+/// followed: folders are open while we work in them, so nobody can swap one.
+pub fn place(from: &Path, to: &Path) -> Result<(), NotPlaced> {
+    let mut changed = false;
+    place_in(from, to, &mut changed).map_err(|why| NotPlaced { why, changed })
+}
+
+fn place_in(from: &Path, to: &Path, changed: &mut bool) -> Result<(), String> {
+    let show = |e: io::Error| format!("{}: {e}", to.display());
+    let (dir, name) = above(to).map_err(show)?;
+    if let Some(at) = in_the_way(from, &dir, name).map_err(show)? {
         let at = at.to_string_lossy().escape_debug().to_string();
         return Err(format!(
             "{at} is a folder, and a file in the new version. Nothing was changed"
         ));
     }
-    merge(from, &dir, name).map_err(|e| format!("{}: {e}", to.display()))
+    if real_folder(from)
+        && kind(&dir, name).map_err(|e| show(e.into()))? == Some(FileType::Directory)
+    {
+        let sub = folder(&dir, name).map_err(|e| show(e.into()))?;
+        return merge_into(from, sub, Some(JSON), changed).map_err(show);
+    }
+    merge(from, &dir, name, changed)
+        .and_then(|()| sync(&dir))
+        .map_err(show)
+}
+
+/// The last step: hack.json. Nothing to do if there was no folder before.
+pub fn finish(from: &Path, to: &Path) -> io::Result<()> {
+    let from = from.join(JSON);
+    if !from.exists() {
+        return Ok(());
+    }
+    let (dir, name) = above(to)?;
+    let sub = folder(&dir, name)?;
+    merge(&from, &sub, OsStr::new(JSON), &mut false)?;
+    sync(&sub)
+}
+
+const JSON: &str = "hack.json";
+
+fn above(at: &Path) -> io::Result<(OwnedFd, &OsStr)> {
+    let (Some(dir), Some(name)) = (at.parent(), at.file_name()) else {
+        return Err(io::Error::other("not a folder"));
+    };
+    Ok((rustix::fs::open(dir, FOLDER, Mode::empty())?, name))
+}
+
+fn sync(dir: &OwnedFd) -> io::Result<()> {
+    crate::file::cut_here();
+    Ok(rustix::fs::fsync(dir)?)
 }
 
 const FOLDER: OFlags = OFlags::RDONLY
@@ -334,38 +377,46 @@ fn in_the_way(from: &Path, dir: &OwnedFd, name: &OsStr) -> io::Result<Option<Pat
     Ok(None)
 }
 
-fn merge(from: &Path, dir: &OwnedFd, name: &OsStr) -> io::Result<()> {
+fn merge(from: &Path, dir: &OwnedFd, name: &OsStr, changed: &mut bool) -> io::Result<()> {
     let there = kind(dir, name)?;
     if real_folder(from) {
         if there == Some(FileType::Directory) {
-            let sub = folder(dir, name)?;
-            for inner in names(from)? {
-                merge(&from.join(&inner), &sub, &inner)?;
-            }
-            let (sub, new) = (File::from(sub), fs::metadata(from)?);
-            return sub.set_permissions(new.permissions());
+            return merge_into(from, folder(dir, name)?, None, changed);
         }
         if there.is_some() {
+            *changed = true;
             rustix::fs::unlinkat(dir, name, AtFlags::empty())?; // a folder cannot replace a file
         }
     }
-    Ok(rustix::fs::renameat(CWD, from, dir, name)?)
+    rustix::fs::renameat(CWD, from, dir, name)?;
+    *changed = true;
+    crate::file::cut_here();
+    Ok(())
 }
 
-/// hack.json last: until then the hack says that it is the old version.
+/// All but one.
+fn merge_into(from: &Path, to: OwnedFd, but: Option<&str>, changed: &mut bool) -> io::Result<()> {
+    for inner in names(from)? {
+        if but.is_none_or(|but| inner != but) {
+            merge(&from.join(&inner), &to, &inner, changed)?;
+        }
+    }
+    let new = fs::metadata(from)?;
+    rustix::fs::fchmod(&to, Mode::from_raw_mode(new.permissions().mode() as _))?;
+    *changed = true;
+    sync(&to)
+}
+
 fn names(dir: &Path) -> io::Result<Vec<OsString>> {
     let all = fs::read_dir(dir)?.map(|e| e.map(|e| e.file_name()));
     let mut all = all.collect::<io::Result<Vec<_>>>()?;
-    all.sort_by_key(|name| (name == "hack.json", name.clone()));
+    all.sort();
     Ok(all)
 }
 
 /// Gives a file, or a folder with all in it, to a user. Follows no link.
 pub fn give(at: &Path, user: u32, group: u32) -> io::Result<()> {
-    let (Some(dir), Some(name)) = (at.parent(), at.file_name()) else {
-        return Err(io::Error::other("not a folder"));
-    };
-    let dir = rustix::fs::open(dir, FOLDER, Mode::empty())?;
+    let (dir, name) = above(at)?;
     give_in(&dir, name, user, group, 0)
 }
 
