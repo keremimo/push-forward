@@ -1,0 +1,136 @@
+//! where new files lie until they are whole: in files-tmp, or on another disk beside their target,
+//! because a rename needs the same disk. what has no place in the end is removed.
+
+use super::Files;
+use super::place::{Folder, fault, is_temporary, shown, temporary};
+use crate::log;
+use crate::web::{AtEnd, Refused};
+use axum::http::StatusCode;
+use std::ffi::{OsStr, OsString};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Left there by a power cut, and older: removed.
+const OLD: Duration = Duration::from_secs(24 * 3600);
+/// Folders that `sweep` remembers.
+const SWEPT: usize = 64;
+
+pub struct Shelf {
+    folder: Arc<Folder>,
+    mount: u64,
+    names: Arc<Mutex<Vec<OsString>>>,
+    /// files-tmp needs none: the next start empties it.
+    at_end: Option<AtEnd>,
+}
+
+impl Shelf {
+    /// For files that will go to `target`, or somewhere below it.
+    pub fn for_target(files: &Files, target: &Folder) -> Result<Shelf, Refused> {
+        let own = |e| fault(OsStr::new("temporary file"), e);
+        let mount = target.mount().map_err(own)?;
+        let names = Arc::new(Mutex::new(Vec::new()));
+        let ours = Folder::of(files.app.tmp()).map_err(own)?;
+        if ours.mount().map_err(own)? == mount {
+            return Ok(Shelf {
+                folder: Arc::new(ours),
+                mount,
+                names,
+                at_end: None,
+            });
+        }
+        let folder = Arc::new(target.again().map_err(own)?);
+        sweep(files, &folder);
+        let (at, all) = (folder.clone(), names.clone());
+        let at_end = files.app.at_end(move || clear(&at, &all));
+        Ok(Shelf {
+            folder,
+            mount,
+            names,
+            at_end: Some(at_end),
+        })
+    }
+
+    pub fn folder(&self) -> &Folder {
+        &self.folder
+    }
+
+    /// Can go to `target` with a rename.
+    pub fn reaches(&self, target: &Folder) -> bool {
+        target.mount() == Ok(self.mount)
+    }
+
+    /// A name for one more. It is removed in the end if it is not `placed`.
+    pub fn name(&self) -> OsString {
+        let name = temporary();
+        self.names.lock().unwrap().push(name.clone());
+        name
+    }
+
+    pub fn placed(&self, name: &OsStr) {
+        self.names.lock().unwrap().retain(|n| n != name);
+    }
+
+    /// Removes all that has no place. So the space is free again when the user reads the answer.
+    pub fn clear(&self) {
+        clear(&self.folder, &self.names);
+    }
+}
+
+impl Drop for Shelf {
+    /// The client has gone. This can be the one thread of the server, and a drive can hang.
+    fn drop(&mut self) {
+        if self.names.lock().unwrap().is_empty() {
+            return;
+        }
+        let (folder, names) = (self.folder.clone(), self.names.clone());
+        let at_end = self.at_end.take();
+        let begun = thread::Builder::new().spawn(move || {
+            clear(&folder, &names);
+            drop(at_end); // until then the end of the program does it too
+        });
+        if let Err(e) = begun {
+            log::line(&format!("temporary files are left: {e}"));
+        }
+    }
+}
+
+fn clear(folder: &Folder, names: &Mutex<Vec<OsString>>) {
+    let all = names.lock().unwrap().clone();
+    for name in all {
+        if let Err(e) = folder.remove_tree(&name)
+            && e.status != StatusCode::NOT_FOUND
+        {
+            log::line(&format!("temporary file is left: {}", e.text));
+        }
+        names.lock().unwrap().retain(|n| *n != name);
+    }
+}
+
+/// Removes what a power cut has left in a folder. Once for each folder: it can be a big one.
+fn sweep(files: &Files, folder: &Folder) {
+    let Ok(this) = folder.stat().map(|s| (s.st_dev, s.st_ino)) else {
+        return;
+    };
+    {
+        let mut swept = files.swept.lock().unwrap();
+        if swept.contains(&this) {
+            return;
+        }
+        if swept.len() == SWEPT {
+            swept.remove(0);
+        }
+        swept.push(this);
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let before = now.unwrap_or_default().saturating_sub(OLD).as_secs() as i64;
+    for (name, _) in folder.names().unwrap_or_default() {
+        if is_temporary(&name) && folder.look(&name).is_ok_and(|s| s.st_mtime < before) {
+            let what = shown(&name);
+            match folder.remove_tree(&name) {
+                Ok(()) => log::line(&format!("removed {what}, left by an earlier upload")),
+                Err(e) => log::line(&format!("cannot remove {what}: {}", e.text)),
+            }
+        }
+    }
+}
