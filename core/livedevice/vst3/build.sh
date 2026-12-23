@@ -45,7 +45,7 @@ BOX_USER=root sh ../../../scripts/box.sh "$IMAGE" /core ../.. "go.mod go.sum liv
   for i in $(seq 1 50); do [ -S /tmp/ld.sock ] && break; sleep 0.1; done
   B=/tmp/vst3/PushHackExample.vst3
   .build/bin/Release/validator "$B" 2>&1 | grep -E "^Result|ERROR" | head -5
-  .build/bin/Release/validator "$B" 2>&1 | grep -q "0 tests failed"
+  .build/bin/Release/validator "$B" 2>&1 | grep -q ", 0 tests failed"
   for c in "Example Sine" "Example Gain" "Example Octave"; do
     .build/bin/Release/playtest "$B" "$c" 400
   done
