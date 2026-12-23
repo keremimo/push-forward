@@ -1,6 +1,7 @@
 //! entries of a hack's Live devices in Push's browser (core/livedevice, docs/live-devices.md).
 //! The plugin bundle stays, so Sets that use the devices still load. User's racks stay too.
 
+use crate::archive::MANY;
 use crate::file;
 use crate::hack_json::{self, HackJson};
 use crate::places::Places;
@@ -95,6 +96,13 @@ impl Plan {
             .flatten()
             .filter_map(|p| p.parent())
             .collect();
+        if changed.len() > MANY
+            && let Some((on, folder)) = changed
+                .iter()
+                .find_map(|f| Some((file::open_folder(f).ok()?, f)))
+        {
+            return file::sync_disk(&on).map_err(|e| at(folder, e)); // all are below Live's presets
+        }
         for folder in changed {
             gone(file::sync_folder(folder), folder)?;
         }
@@ -177,7 +185,7 @@ fn no_state(rack: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::file::tests::synced;
+    use crate::file::tests::{synced, watch};
     use crate::lock::tests::Folder;
     use crate::places::tests::below;
     use flate2::Compression;
@@ -262,6 +270,28 @@ mod tests {
         rack(&dir.join("Bare.adg"), BARE);
         assert_eq!(removed(&p, &hack(&t, json!("My Hack"))).len(), 1);
         assert!(synced(&root).contains(dir.parent().unwrap()));
+    }
+
+    #[test]
+    fn many_folders_are_one_sync() {
+        for (n, want) in [(MANY - 1, vec![false; MANY]), (MANY + 1, vec![true])] {
+            let t = Folder::new();
+            let root = t.0.join("root");
+            let folders: Vec<_> = (0..n).map(|n| root.join(n.to_string())).collect();
+            let files: Vec<_> = folders.iter().map(|f| f.join("x")).collect();
+            files.iter().for_each(|f| write(f, b""));
+            let plan = Plan {
+                files,
+                folders: vec![folders[0].clone()], // so root counts too, and the first is gone
+                ..Plan::default()
+            };
+            let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let to = seen.clone();
+            watch(Some(Box::new(move |whole| to.borrow_mut().push(whole))));
+            plan.carry_out(&mut |_| ()).unwrap();
+            watch(None);
+            assert_eq!(seen.take(), want);
+        }
     }
 
     // self-test 4

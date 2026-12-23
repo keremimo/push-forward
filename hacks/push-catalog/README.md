@@ -101,7 +101,9 @@ re-embed it automatically.
 Its install goes in this order. Everything is downloaded, unpacked and checked in
 `/data/push-hack/catalog-tmp` first. An error up to here changes nothing. It stops if less than 1 GiB or 10,000 files would be
 free on the disk: before the download, every 8 MiB and every 256 files or folders while it
-unpacks, and before and while it copies a Remote Script. Then:
+unpacks, and before and while it copies a Remote Script. While it writes, it puts the data on disk
+every 16 MiB: if much waits for the disk, Live's own writes wait too, for example a recording. If
+more than 32 folders change, it syncs the whole disk once and not each folder. Then:
 
 1. The id goes into `/data/push-hack/half-installed`, and the start links of the hack are removed. A hack that was on is in `enabled-hacks` before that.
 2. The new files replace the old ones, but not `hack.json`. Then the Remote Script (the old one

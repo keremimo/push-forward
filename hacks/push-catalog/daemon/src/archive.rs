@@ -33,7 +33,13 @@ pub struct Unpacked {
 const HEADERS: u64 = 1 << 20;
 /// So often it asks if there is space.
 const ROOM_BYTES: u64 = 8 << 20;
-pub const ROOM_ENTRIES: usize = 256;
+const ROOM_ENTRIES: usize = 256;
+/// So much waits for the disk at most. Much more, and Live's own writes wait too.
+const WAITS: u64 = 16 << 20;
+/// A small file, a folder or a link counts as that much.
+const BLOCK: u64 = 4096;
+/// More changed folders than that: one sync of the whole disk. Each single one can hold up Live.
+pub const MANY: usize = 32;
 /// Folders in folders. Each open one needs a file number.
 const DEEP: usize = 40;
 
@@ -58,14 +64,79 @@ impl<R: Read> Read for Counted<R> {
     }
 }
 
+/// Of the disk it writes to.
+#[derive(Clone, Copy)]
+pub struct Disk<'a> {
+    /// Is there still space for more?
+    pub room: &'a dyn Fn() -> io::Result<()>,
+    /// Some: the data of this file is on disk after it. None: all is.
+    pub sync: &'a dyn Fn(Option<&File>) -> io::Result<()>,
+}
+
+/// Writes many files in small steps.
+pub struct Writer<'a> {
+    disk: Disk<'a>,
+    count: usize, // files, folders and links
+    waits: u64,   // for the disk, about
+    here: u64,    // of that, in this file
+}
+
+impl<'a> Writer<'a> {
+    pub fn new(disk: Disk<'a>) -> Writer<'a> {
+        Writer {
+            disk,
+            count: 0,
+            waits: 0,
+            here: 0,
+        }
+    }
+
+    /// Before each new file, folder or link.
+    pub fn one_more(&mut self) -> io::Result<()> {
+        self.count += 1;
+        if self.count.is_multiple_of(ROOM_ENTRIES) {
+            (self.disk.room)()?;
+        }
+        self.here = 0;
+        self.waits += BLOCK;
+        self.sync(None)
+    }
+
+    /// Gives how much it was.
+    pub fn copy(&mut self, mut from: impl Read, mut to: &File) -> io::Result<u64> {
+        let mut all = 0;
+        loop {
+            let part = WAITS - self.waits;
+            let n = io::copy(&mut from.by_ref().take(part), &mut to)?;
+            all += n;
+            self.here += n;
+            self.waits += n;
+            self.sync(Some(to))?;
+            if n < part {
+                return Ok(all);
+            }
+        }
+    }
+
+    fn sync(&mut self, file: Option<&File>) -> io::Result<()> {
+        if self.waits < WAITS {
+            return Ok(());
+        }
+        // small ones before it wait too?
+        let alone = self.here == WAITS;
+        (self.waits, self.here) = (0, 0);
+        (self.disk.sync)(file.filter(|_| alone))
+    }
+}
+
 /// Writes the folder `top` of the archive, only below `into`, which is new and empty. Err: why, and
-/// a part of it may be there. room: is there still space for more?
+/// a part of it may be there.
 pub fn unpack(
     body: impl Read,
     top: &str,
     into: &Path,
     limits: Limits,
-    room: &dyn Fn() -> io::Result<()>,
+    disk: Disk,
 ) -> Result<Unpacked, String> {
     let (all, headers) = (
         Rc::new(Cell::new(limits.bytes)),
@@ -81,9 +152,8 @@ pub fn unpack(
         into,
         folders: BTreeMap::new(),
         bytes: 0,
-        count: 0,
         most: limits,
-        room,
+        writer: Writer::new(disk),
     };
     let broken = |e: io::Error| format!("it is broken ({e})");
     let mut skipped = 0;
@@ -102,7 +172,7 @@ pub fn unpack(
             skipped += usize::from(!taken.map_err(|why| format!("{}: {why}", shown()))?);
         }
         // more than came out of the gzip file? Files with holes are refused, this is a second guard
-        to.bytes(&mut entry, &mut io::sink(), broken)?;
+        to.bytes(&mut entry, None, broken)?;
     }
     // to the end of the file: its check runs, and a cut download is seen
     headers.set(u64::MAX);
@@ -117,34 +187,34 @@ struct Target<'a> {
     into: &'a Path,
     folders: BTreeMap<PathBuf, (u32, SystemTime)>, // mode and time go on last
     bytes: u64,                                    // read from all entries
-    count: usize,                                  // entries, and folders that none names
     most: Limits,
-    room: &'a dyn Fn() -> io::Result<()>,
+    writer: Writer<'a>, // counts entries, and folders that none names
 }
 
 impl Target<'_> {
     fn one_more(&mut self) -> Result<(), String> {
-        self.count += 1;
-        if self.count > self.most.entries {
+        if self.writer.count >= self.most.entries {
             return Err(format!("it has more than {} entries", self.most.entries));
         }
-        if self.count.is_multiple_of(ROOM_ENTRIES) {
-            (self.room)().map_err(|e| e.to_string())?;
-        }
-        Ok(())
+        self.writer.one_more().map_err(|e| e.to_string())
     }
 
     fn bytes(
         &mut self,
         from: impl Read,
-        to: &mut impl io::Write,
+        to: Option<&File>, // None: away with it
         failed: impl Fn(io::Error) -> String,
     ) -> Result<(), String> {
         let mut from = from.take((self.most.bytes - self.bytes).saturating_add(1));
         loop {
             // to the next round number, so that small files count too
             let part = ROOM_BYTES - self.bytes % ROOM_BYTES;
-            let n = io::copy(&mut from.by_ref().take(part), to).map_err(&failed)?;
+            let one = from.by_ref().take(part);
+            let n = match to {
+                Some(to) => self.writer.copy(one, to),
+                None => io::copy(&mut { one }, &mut io::sink()),
+            };
+            let n = n.map_err(&failed)?;
             self.bytes += n;
             if self.bytes > self.most.bytes {
                 return Err("it unpacks to too much".into());
@@ -152,7 +222,7 @@ impl Target<'_> {
             if n < part {
                 return Ok(());
             }
-            (self.room)().map_err(|e| e.to_string())?;
+            (self.writer.disk.room)().map_err(|e| e.to_string())?;
         }
     }
 
@@ -216,8 +286,8 @@ impl Target<'_> {
             clear(&at)?;
             let mut open = OpenOptions::new();
             let file = open.write(true).create_new(true).mode(0o600).open(&at);
-            let mut file = file.map_err(io)?;
-            self.bytes(entry, &mut file, io)?;
+            let file = file.map_err(io)?;
+            self.bytes(entry, Some(&file), io)?;
             file.set_permissions(Permissions::from_mode(mode))
                 .map_err(io)?;
             let _ = file.set_modified(time); // a strange time is no reason to refuse
@@ -323,46 +393,120 @@ pub struct NotPlaced {
     pub changed: bool, // something is new already
 }
 
+/// Between two changes, and what puts them on disk.
+#[derive(Clone, Copy)]
+pub struct Steps<'a> {
+    pub step: &'a dyn Fn(),
+    /// This folder, or true: all on the disk that it is on.
+    pub sync: &'a dyn Fn(&OwnedFd, bool) -> io::Result<()>,
+}
+
 /// Moves the finished tree over the old one, file by file, all on disk at the end. hack.json waits
 /// for `finish`: until then the hack says that it is the old version. No folder there yet: all in
 /// one step, hack.json too. What is only in the old one stays. A link there is replaced, never
-/// followed: folders are open while we work in them, so nobody can swap one. step: called between
-/// two changes.
-pub fn place(from: &Path, to: &Path, step: &dyn Fn()) -> Result<(), NotPlaced> {
-    let mut changed = false;
-    place_in(from, to, &mut changed, step).map_err(|why| NotPlaced { why, changed })
-}
-
-fn place_in(from: &Path, to: &Path, changed: &mut bool, step: &dyn Fn()) -> Result<(), String> {
-    let show = |e: io::Error| format!("{}: {e}", to.display());
-    let (dir, name) = above(to).map_err(show)?;
-    if let Some(at) = in_the_way(from, &dir, name).map_err(show)? {
-        let at = at.to_string_lossy().escape_debug().to_string();
-        return Err(format!(
-            "{at} is a folder, and a file in the new version. Nothing was changed"
-        ));
-    }
-    if real_folder(from)
-        && kind(&dir, name).map_err(|e| show(e.into()))? == Some(FileType::Directory)
-    {
-        let sub = folder(&dir, name).map_err(|e| show(e.into()))?;
-        return merge_into(from, sub, Some(JSON), changed, step).map_err(show);
-    }
-    merge(from, &dir, name, changed, step)
-        .and_then(|()| sync(&dir, step))
-        .map_err(show)
+/// followed: folders are open while we work in them, so nobody can swap one.
+pub fn place(from: &Path, to: &Path, steps: Steps) -> Result<(), NotPlaced> {
+    let mut over = Over::new(steps);
+    over.place(from, to).map_err(|why| NotPlaced {
+        why,
+        changed: over.changed,
+    })
 }
 
 /// The last step: hack.json. Nothing to do if there was no folder before.
-pub fn finish(from: &Path, to: &Path, step: &dyn Fn()) -> io::Result<()> {
+pub fn finish(from: &Path, to: &Path, steps: Steps) -> io::Result<()> {
     let from = from.join(JSON);
     if !from.exists() {
         return Ok(());
     }
     let (dir, name) = above(to)?;
     let sub = folder(&dir, name)?;
-    merge(&from, &sub, OsStr::new(JSON), &mut false, step)?;
-    sync(&sub, step)
+    let mut over = Over::new(steps);
+    over.merge(&from, &sub, OsStr::new(JSON))?;
+    over.done(sub);
+    over.sync()
+}
+
+/// New files go over old ones.
+struct Over<'a> {
+    steps: Steps<'a>,
+    changed: bool,
+    folders: Vec<OwnedFd>, // changed, not on disk yet. One more than MANY at most
+}
+
+impl Over<'_> {
+    fn new(steps: Steps) -> Over {
+        Over {
+            steps,
+            changed: false,
+            folders: Vec::new(),
+        }
+    }
+
+    fn place(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+        let show = |e: io::Error| format!("{}: {e}", to.display());
+        let (dir, name) = above(to).map_err(show)?;
+        if let Some(at) = in_the_way(from, &dir, name).map_err(show)? {
+            let at = at.to_string_lossy().escape_debug().to_string();
+            return Err(format!(
+                "{at} is a folder, and a file in the new version. Nothing was changed"
+            ));
+        }
+        if real_folder(from)
+            && kind(&dir, name).map_err(|e| show(e.into()))? == Some(FileType::Directory)
+        {
+            let sub = folder(&dir, name).map_err(|e| show(e.into()))?;
+            self.merge_into(from, sub, Some(JSON)).map_err(show)?;
+        } else {
+            self.merge(from, &dir, name).map_err(show)?;
+            self.done(dir);
+        }
+        self.sync().map_err(show)
+    }
+
+    fn merge(&mut self, from: &Path, dir: &OwnedFd, name: &OsStr) -> io::Result<()> {
+        let there = kind(dir, name)?;
+        if real_folder(from) {
+            if there == Some(FileType::Directory) {
+                return self.merge_into(from, folder(dir, name)?, None);
+            }
+            if there.is_some() {
+                self.changed = true;
+                rustix::fs::unlinkat(dir, name, AtFlags::empty())?; // a folder cannot replace a file
+            }
+        }
+        rustix::fs::renameat(CWD, from, dir, name)?;
+        self.changed = true;
+        (self.steps.step)();
+        Ok(())
+    }
+
+    /// All but one.
+    fn merge_into(&mut self, from: &Path, to: OwnedFd, but: Option<&str>) -> io::Result<()> {
+        for inner in names(from)? {
+            if but.is_none_or(|but| inner != but) {
+                self.merge(&from.join(&inner), &to, &inner)?;
+            }
+        }
+        let new = fs::metadata(from)?;
+        rustix::fs::fchmod(&to, Mode::from_raw_mode(new.permissions().mode() as _))?;
+        self.changed = true;
+        self.done(to);
+        Ok(())
+    }
+
+    fn done(&mut self, folder: OwnedFd) {
+        if self.folders.len() <= MANY {
+            self.folders.push(folder);
+        }
+    }
+
+    fn sync(&self) -> io::Result<()> {
+        match &self.folders[..] {
+            all if all.len() > MANY => (self.steps.sync)(&all[0], true),
+            all => all.iter().try_for_each(|f| (self.steps.sync)(f, false)),
+        }
+    }
 }
 
 const JSON: &str = "hack.json";
@@ -372,11 +516,6 @@ fn above(at: &Path) -> io::Result<(OwnedFd, &OsStr)> {
         return Err(io::Error::other("not a folder"));
     };
     Ok((rustix::fs::open(dir, FOLDER, Mode::empty())?, name))
-}
-
-fn sync(dir: &OwnedFd, step: &dyn Fn()) -> io::Result<()> {
-    step();
-    Ok(rustix::fs::fsync(dir)?)
 }
 
 const FOLDER: OFlags = OFlags::RDONLY
@@ -411,48 +550,6 @@ fn in_the_way(from: &Path, dir: &OwnedFd, name: &OsStr) -> io::Result<Option<Pat
         }
     }
     Ok(None)
-}
-
-fn merge(
-    from: &Path,
-    dir: &OwnedFd,
-    name: &OsStr,
-    changed: &mut bool,
-    step: &dyn Fn(),
-) -> io::Result<()> {
-    let there = kind(dir, name)?;
-    if real_folder(from) {
-        if there == Some(FileType::Directory) {
-            return merge_into(from, folder(dir, name)?, None, changed, step);
-        }
-        if there.is_some() {
-            *changed = true;
-            rustix::fs::unlinkat(dir, name, AtFlags::empty())?; // a folder cannot replace a file
-        }
-    }
-    rustix::fs::renameat(CWD, from, dir, name)?;
-    *changed = true;
-    step();
-    Ok(())
-}
-
-/// All but one.
-fn merge_into(
-    from: &Path,
-    to: OwnedFd,
-    but: Option<&str>,
-    changed: &mut bool,
-    step: &dyn Fn(),
-) -> io::Result<()> {
-    for inner in names(from)? {
-        if but.is_none_or(|but| inner != but) {
-            merge(&from.join(&inner), &to, &inner, changed, step)?;
-        }
-    }
-    let new = fs::metadata(from)?;
-    rustix::fs::fchmod(&to, Mode::from_raw_mode(new.permissions().mode() as _))?;
-    *changed = true;
-    sync(&to, step)
 }
 
 fn names(dir: &Path) -> io::Result<Vec<OsString>> {

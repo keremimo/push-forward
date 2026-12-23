@@ -1,15 +1,15 @@
 //! Install. All that can go wrong comes before the old version is touched.
 
 use super::*;
-use crate::archive::{self, Limits, Unpacked};
+use crate::archive::{self, Disk, Limits, Steps, Unpacked, Writer};
 use crate::catalog::{self, Release};
 use crate::fetch::{Body, Client, one_line};
 use crate::file::Reserve;
 use payload::Payload;
 use serde_json::json;
-use std::fs::{DirBuilder, File};
+use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, Read};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,6 +22,10 @@ const LIMITS: Limits = Limits {
 const RESERVE: Reserve = Reserve {
     bytes: 1 << 30,
     files: 10_000,
+};
+const STEPS: Steps = Steps {
+    step: &file::cut_here,
+    sync: &file::sync_open,
 };
 /// 7701 to 7710 are for the base install.
 const FIRST_PORT: u64 = 7711;
@@ -206,8 +210,12 @@ impl Install<'_> {
         };
         let into = work.path().join("new");
         let made = fs::create_dir(&into).map_err(|e| e.to_string());
-        let done = made
-            .and_then(|()| archive::unpack(&mut body, id, &into, self.shared.limits, &|| room(0)));
+        let disk = Disk {
+            room: &|| room(0),
+            sync: &|file| work.write_out(file),
+        };
+        let done =
+            made.and_then(|()| archive::unpack(&mut body, id, &into, self.shared.limits, disk));
         // also when it could be unpacked: the first part of a gzip file can look like all of it
         let done = match body.failed.take().or(body.from.cut.take()) {
             Some(why) => Err(why),
@@ -260,8 +268,8 @@ impl Install<'_> {
             if copied > self.shared.limits.bytes - bytes {
                 return Err(not("its remote-script/ is too big"));
             }
-            let fill = |to: &Path, room: &dyn Fn() -> io::Result<()>| {
-                copy(&from, to, &mut 0, room)?;
+            let fill = |to: &Path, disk: Disk| {
+                copy(&from, to, &mut Writer::new(disk))?;
                 archive::give(to, owner.uid(), owner.gid())
             };
             payload = Some(
@@ -332,7 +340,7 @@ impl Install<'_> {
                 None => Ok(()),
             };
             let mut files = || {
-                let placed = archive::place(new, &p.hack(id), &file::cut_here);
+                let placed = archive::place(new, &p.hack(id), STEPS);
                 placed.map_err(|not| {
                     changed |= not.changed;
                     not.why
@@ -349,7 +357,7 @@ impl Install<'_> {
             payload()?;
             service(say)?;
             self.give(id, say);
-            archive::finish(new, &p.hack(id), &file::cut_here).map_err(|e| e.to_string())
+            archive::finish(new, &p.hack(id), STEPS).map_err(|e| e.to_string())
         };
         if let Err(why) = swap(say) {
             if changed {
@@ -537,6 +545,11 @@ impl Private {
     pub fn sync(&self) -> io::Result<()> {
         file::sync_disk(&self.dir)
     }
+
+    /// The data of this file in it, or all.
+    pub fn write_out(&self, file: Option<&File>) -> io::Result<()> {
+        file.map_or_else(|| self.sync(), File::sync_data)
+    }
 }
 
 impl Drop for Private {
@@ -560,28 +573,23 @@ fn size(at: &Path) -> io::Result<u64> {
     Ok(all)
 }
 
-/// Folder with all in it. Links stay links. count: files and folders so far.
-fn copy(
-    from: &Path,
-    to: &Path,
-    count: &mut usize,
-    room: &dyn Fn() -> io::Result<()>,
-) -> io::Result<()> {
-    *count += 1;
-    if count.is_multiple_of(archive::ROOM_ENTRIES) {
-        room()?;
-    }
+/// Folder with all in it. Links stay links.
+pub fn copy(from: &Path, to: &Path, by: &mut Writer) -> io::Result<()> {
+    by.one_more()?;
     let is = fs::symlink_metadata(from)?;
     if is.is_symlink() {
         return symlink(fs::read_link(from)?, to);
     }
     if is.is_file() {
-        return fs::copy(from, to).map(|_| ());
+        let mut open = OpenOptions::new();
+        let file = open.write(true).create_new(true).mode(0o600).open(to)?;
+        by.copy(File::open(from)?, &file)?;
+        return file.set_permissions(is.permissions());
     }
     fs::create_dir(to)?;
     for entry in fs::read_dir(from)? {
         let name = entry?.file_name();
-        copy(&from.join(&name), &to.join(&name), count, room)?;
+        copy(&from.join(&name), &to.join(&name), by)?;
     }
     fs::set_permissions(to, is.permissions())
 }

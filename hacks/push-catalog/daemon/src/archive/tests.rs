@@ -2,6 +2,7 @@ use super::*;
 use crate::lock::tests::{Folder, pipe, soon};
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use std::cell::RefCell;
 use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 
@@ -96,14 +97,26 @@ const LIMITS: Limits = Limits {
     entries: 100,
 };
 
-const ROOM: &dyn Fn() -> io::Result<()> = &|| Ok(());
+const DISK: Disk = asks(&|| Ok(()));
+
+const fn asks(room: &dyn Fn() -> io::Result<()>) -> Disk<'_> {
+    Disk {
+        room,
+        sync: &|_| Ok(()),
+    }
+}
+
+const STEPS: Steps = Steps {
+    step: &|| (),
+    sync: &|_, _| Ok(()),
+};
 
 fn try_unpack(entries: &[Entry]) -> (Folder, Result<Unpacked, String>) {
     let t = Folder::new();
     let into = t.0.join("into");
     fs::create_dir(&into).unwrap();
     fs::write(t.0.join("outside"), "mine").unwrap();
-    let done = unpack(&archive(entries)[..], "a", &into, LIMITS, ROOM);
+    let done = unpack(&archive(entries)[..], "a", &into, LIMITS, DISK);
     assert_eq!(
         all(&t.0).iter().filter(|p| !p.starts_with("into")).count(),
         1,
@@ -338,7 +351,7 @@ fn limits() {
     let into = Folder::new();
     let with = |data: &[u8], limits| {
         let t = Folder::new();
-        unpack(data, "a", &t.0, limits, ROOM)
+        unpack(data, "a", &t.0, limits, DISK)
     };
     // zeros: small file, big content
     let bomb = [file("a/x", &"\0".repeat(2 << 20))];
@@ -404,7 +417,7 @@ fn a_file_with_holes_is_refused() {
             let end = tar(&good()).len() - 1024; // the end comes later
             data.drain(end..end + 1024);
             let data = gzip(&data, 6);
-            let done = soon(move || unpack(&data[..], "a", &Folder::new().0, LIMITS, ROOM));
+            let done = soon(move || unpack(&data[..], "a", &Folder::new().0, LIMITS, DISK));
             let why = format!("{name}: a file with holes");
             assert_eq!(done, Err(why), "{size} {pax}");
         }
@@ -418,7 +431,7 @@ fn a_big_file_is_no_big_header() {
         bytes: 1 << 24,
         entries: 9,
     };
-    let done = unpack(&data[..], "a", &Folder::new().0, big, ROOM).unwrap();
+    let done = unpack(&data[..], "a", &Folder::new().0, big, DISK).unwrap();
     assert_eq!(done.bytes, 3 * HEADERS);
 }
 
@@ -445,13 +458,59 @@ fn it_asks_for_space_again_and_again() {
             Ok(())
         };
         let t = Folder::new();
-        unpack(&data[..], "a", &t.0, big, &room).unwrap();
+        unpack(&data[..], "a", &t.0, big, asks(&room)).unwrap();
         assert_eq!(asked.get(), times, "{what}");
         let t = Folder::new();
         let full = || Err(io::Error::other("full"));
-        let why = unpack(&data[..], "a", &t.0, big, &full).unwrap_err();
+        let why = unpack(&data[..], "a", &t.0, big, asks(&full)).unwrap_err();
         assert!(why.contains("full") && !why.contains("broken"), "{why}");
     }
+}
+
+/// Else Live's own writes wait.
+#[test]
+fn little_waits_for_the_disk() {
+    let many = Limits {
+        bytes: 1 << 30,
+        entries: 20_000,
+    };
+    let mib = "\0".repeat(1 << 20);
+    let each = |n: usize, text: &str| -> Vec<_> {
+        (0..n).map(|n| file(&format!("a/{n}"), text)).collect()
+    };
+    let (one, all) = (true, false); // file, or whole disk
+    let mut small_first = each(9, &mib);
+    small_first.push(file("a/x", &mib.repeat(24)));
+    for (what, entries, want) in [
+        ("little", each(15, &mib), vec![]),
+        (
+            "one big file",
+            vec![file("a/x", &mib.repeat(40))],
+            vec![all, one],
+        ),
+        ("many of 1 MiB", each(40, &mib), vec![all, all]),
+        ("empty ones", each(9000, ""), vec![all, all]),
+        ("small ones, then a big one", small_first, vec![all, one]),
+        ("beside", vec![file("b/x", &mib.repeat(40))], vec![]),
+    ] {
+        let (t, synced) = (Folder::new(), RefCell::new(Vec::new()));
+        let disk = Disk {
+            room: &|| Ok(()),
+            sync: &|file| {
+                synced.borrow_mut().push(file.is_some());
+                Ok(())
+            },
+        };
+        unpack(&archive(&entries)[..], "a", &t.0, many, disk).unwrap();
+        assert_eq!(synced.into_inner(), want, "{what}");
+    }
+    let disk = Disk {
+        sync: &|_| Err(io::Error::other("no disk")),
+        ..DISK
+    };
+    let big = archive(&each(16, &mib));
+    let why = unpack(&big[..], "a", &Folder::new().0, many, disk).unwrap_err();
+    assert!(why.ends_with("no disk"), "{why}");
 }
 
 /// A folder counts too, also one that only the name of a file asks for.
@@ -470,7 +529,7 @@ fn folders_that_no_entry_names() {
             asked.set(asked.get() + 1);
             Ok(())
         };
-        let done = unpack(&archive(&entries)[..], "a", &t.0, most, &room);
+        let done = unpack(&archive(&entries)[..], "a", &t.0, most, asks(&room));
         match fits {
             true => assert_eq!(all(&t.0).len(), 101),
             false => assert!(done.unwrap_err().ends_with("it has more than 101 entries")),
@@ -482,7 +541,14 @@ fn folders_that_no_entry_names() {
         ..LIMITS
     };
     let full = || Err(io::Error::other("full"));
-    let why = unpack(&archive(&entries)[..], "a", &Folder::new().0, many, &full).unwrap_err();
+    let why = unpack(
+        &archive(&entries)[..],
+        "a",
+        &Folder::new().0,
+        many,
+        asks(&full),
+    )
+    .unwrap_err();
     assert!(why.ends_with("full"), "{why}");
 }
 
@@ -495,7 +561,7 @@ fn a_folder_that_comes_twice() {
         file("a/d/sub/x", "x"),
         dir("a/d").mode(0),
     ]);
-    unpack(&archive(&all)[..], "a", &t.0, LIMITS, ROOM).unwrap();
+    unpack(&archive(&all)[..], "a", &t.0, LIMITS, DISK).unwrap();
     let d = t.0.join("a/d");
     assert_eq!(fs::metadata(&d).unwrap().mode() & 0o777, 0);
     fs::set_permissions(&d, Permissions::from_mode(0o755)).unwrap();
@@ -529,14 +595,14 @@ fn broken_files() {
         b"<html>",
     ] {
         let t = Folder::new();
-        let why = unpack(bad, "a", &t.0, LIMITS, ROOM).unwrap_err();
+        let why = unpack(bad, "a", &t.0, LIMITS, DISK).unwrap_err();
         assert!(
             why.starts_with("it is broken (") || why.starts_with("a/"),
             "{why}"
         );
     }
     let t = Folder::new();
-    unpack(&whole[..], "a", &t.0, LIMITS, ROOM).unwrap();
+    unpack(&whole[..], "a", &t.0, LIMITS, DISK).unwrap();
 }
 
 /// Each one gives an error or a tree that stays in its folder.
@@ -598,7 +664,7 @@ fn changed_ones(count: usize, seed: u64) {
             gzip(&data, 0)
         };
         fs::create_dir(&into).unwrap();
-        fine += usize::from(unpack(&data[..], "a", &into, LIMITS, ROOM).is_ok());
+        fine += usize::from(unpack(&data[..], "a", &into, LIMITS, DISK).is_ok());
         assert_eq!(fs::read_dir(&t.0).unwrap().count(), 1, "{n}");
         look(&into, &into);
         fs::remove_dir_all(&into).unwrap();
@@ -674,9 +740,9 @@ fn over_the_old_version() {
     fs::remove_file(old.join("run")).unwrap();
     symlink(t.0.join("victim/x"), old.join("run")).unwrap();
     fs::set_permissions(new.join("ui"), Permissions::from_mode(0o700)).unwrap();
-    place(&new, &old, &|| ()).unwrap();
+    place(&new, &old, STEPS).unwrap();
     assert_eq!(text(old.join("hack.json")), "1");
-    finish(&new, &old, &|| ()).unwrap();
+    finish(&new, &old, STEPS).unwrap();
     for (name, want) in [
         ("hack.json", "2"),
         ("run", "2"),
@@ -696,21 +762,62 @@ fn over_the_old_version() {
     assert_eq!(text(t.0.join("victim/x")), "mine");
 }
 
+/// Each changed folder, or the whole disk once. All files are there before, hack.json is not.
+#[test]
+fn many_changed_folders_are_one_sync() {
+    for (n, want) in [
+        (MANY - 1, vec![false; MANY]),
+        (MANY, vec![true]),
+        (4000, vec![true]),
+    ] {
+        let t = Folder::new();
+        let (new, old) = (t.0.join("new"), t.0.join("a"));
+        let names: Vec<_> = (0..n).map(|n| format!("{n}/x")).collect();
+        for (dir, version) in [(&new, "2"), (&old, "1")] {
+            let mut files: Vec<_> = names.iter().map(|n| (n.as_str(), version)).collect();
+            files.push(("hack.json", version));
+            tree(dir, &files);
+        }
+        let (synced, json) = (RefCell::new(Vec::new()), Cell::new("1"));
+        let steps = Steps {
+            sync: &|_, whole| {
+                assert!(names.iter().all(|n| text(old.join(n)) == "2"));
+                assert_eq!(text(old.join("hack.json")), json.get());
+                synced.borrow_mut().push(whole);
+                Ok(())
+            },
+            ..STEPS
+        };
+        place(&new, &old, steps).unwrap();
+        assert_eq!(synced.take(), want, "{n}");
+        json.set("2");
+        finish(&new, &old, steps).unwrap();
+        assert_eq!(synced.take(), [false]);
+        let steps = Steps {
+            sync: &|_, _| Err(io::Error::other("no disk")),
+            ..STEPS
+        };
+        tree(&new, &[("0/x", "3")]);
+        let not = place(&new, &old, steps).unwrap_err();
+        assert!(not.changed && not.why.ends_with("no disk"), "{}", not.why);
+    }
+}
+
 #[test]
 fn a_first_version_and_one_that_is_a_link() {
     let t = Folder::new();
     let (new, to) = (t.0.join("new"), t.0.join("a"));
     tree(&new, &[("hack.json", "1")]);
-    place(&new, &to, &|| ()).unwrap();
-    finish(&new, &to, &|| ()).unwrap();
+    place(&new, &to, STEPS).unwrap();
+    finish(&new, &to, STEPS).unwrap();
     assert_eq!(text(to.join("hack.json")), "1");
     assert!(!new.exists());
     let away = t.0.join("away");
     fs::rename(&to, &away).unwrap();
     symlink(&away, &to).unwrap();
     tree(&new, &[("hack.json", "2")]);
-    place(&new, &to, &|| ()).unwrap();
-    finish(&new, &to, &|| ()).unwrap();
+    place(&new, &to, STEPS).unwrap();
+    finish(&new, &to, STEPS).unwrap();
     assert_eq!(
         (text(to.join("hack.json")), text(away.join("hack.json"))),
         ("2".into(), "1".into())
@@ -726,7 +833,7 @@ fn a_folder_in_the_way_changes_nothing() {
         &old,
         &[("hack.json", "1"), ("a", "1"), ("ui/lib/mine", "1")],
     );
-    let why = place(&new, &old, &|| ()).unwrap_err();
+    let why = place(&new, &old, STEPS).unwrap_err();
     let want = "a/ui/lib is a folder, and a file in the new version. Nothing was changed";
     assert_eq!((why.why.as_str(), why.changed), (want, false));
     assert_eq!(text(old.join("a")), "1");
@@ -742,7 +849,7 @@ fn an_error_says_if_something_is_new() {
         tree(&new, &[("hack.json", "2"), ("a/y", "2"), ("x/y", "2")]);
         tree(&old, &[("hack.json", "1"), ("a/y", "1"), ("x/y", "1")]);
         fs::set_permissions(old.join(locked), Permissions::from_mode(0o555)).unwrap();
-        if let Err(not) = place(&new, &old, &|| ()) {
+        if let Err(not) = place(&new, &old, STEPS) {
             assert_eq!(not.changed, changed, "{locked}");
         }
         assert_eq!(text(old.join("hack.json")), "1");

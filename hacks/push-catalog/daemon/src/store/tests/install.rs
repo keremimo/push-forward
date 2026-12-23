@@ -2,9 +2,12 @@
 
 use super::*;
 use crate::archive::tests::{Entry, archive, dir, file, hard};
+use crate::archive::{Disk, Writer};
 use crate::fetch::tests::Site;
 use crate::file::Reserve;
-use crate::store::install::{Private, Shared, clean, install};
+use crate::file::tests::watch;
+use crate::lock::tests::Folder;
+use crate::store::install::{Private, Shared, clean, copy, install};
 use crate::store::payload::Payload;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -620,6 +623,84 @@ fn a_cut_update_of_a_hack_that_is_on_but_not_listed() {
         listed: false,
         ..UPDATE
     });
+}
+
+/// Few syncs, or Live's writes wait. What is on disk before the next: files, hack.json, link.
+#[test]
+fn an_update_with_4000_folders() {
+    let mut s = Shop::new();
+    let scripts = s.t.p.remote_scripts.join("A");
+    for version in ["1", "2"] {
+        let mut all = hack("a", version, json!({"install_path": scripts}));
+        all.push(file("a/remote-script/x", version));
+        all.extend((0..4000).map(|n| file(&format!("a/{n}/x"), version)));
+        s.publish("a", version, &archive(&all), json!({}));
+        if version == "1" {
+            s.t.good(s.install("a"));
+        }
+    }
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (to, p) = (seen.clone(), below(&s.t.t.0));
+    watch(Some(Box::new(move |_| {
+        let two = |name: &str| {
+            let text = fs::read_to_string(p.hack("a").join(name));
+            text.is_ok_and(|t| t == "2" || t.contains("\"version\":\"2\""))
+        };
+        to.borrow_mut().push((
+            two("0/x") && two("3999/x"),
+            two("hack.json"),
+            service::has_link(&p, "a"),
+        ));
+    })));
+    let said = s.install("a");
+    watch(None);
+    s.t.good(said);
+    let mut seen = seen.take();
+    assert!(seen.len() < 40, "{} syncs", seen.len());
+    seen.dedup();
+    let (new, old, on, off) = (true, false, true, false);
+    let want = [
+        (old, old, on),
+        (old, old, off),
+        (new, old, off),
+        (new, new, off),
+        (new, new, on),
+    ];
+    assert_eq!(seen, want);
+}
+
+/// Links, files, modes: all as in the first one.
+#[test]
+fn a_copy_is_the_same() {
+    let t = Folder::new();
+    let from = t.0.join("from");
+    fs::create_dir_all(from.join("sub")).unwrap();
+    fs::write(from.join("sub/big"), vec![7; 40 << 20]).unwrap();
+    fs::write(from.join("run"), "run").unwrap();
+    fs::set_permissions(from.join("run"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(from.join("sub/big"), fs::Permissions::from_mode(0o440)).unwrap();
+    std::os::unix::fs::symlink("run", from.join("link")).unwrap();
+    let synced = std::cell::RefCell::new(Vec::new());
+    let disk = Disk {
+        room: &|| Ok(()),
+        sync: &|file| {
+            synced.borrow_mut().push(file.is_some());
+            Ok(())
+        },
+    };
+    let to = t.0.join("to");
+    copy(&from, &to, &mut Writer::new(disk)).unwrap();
+    assert_eq!(synced.into_inner(), [false, true]); // small ones wait too the first time
+    let is = |at: &str| {
+        let at = to.join(at);
+        (
+            fs::metadata(&at).unwrap().permissions().mode() & 0o777,
+            fs::read(at).unwrap(),
+        )
+    };
+    assert_eq!(is("run"), (0o755, b"run".to_vec()));
+    assert!(is("sub/big") == (0o440, vec![7; 40 << 20]));
+    assert_eq!(fs::read_link(to.join("link")).unwrap(), Path::new("run"));
 }
 
 /// Only a missing list means that all are on.

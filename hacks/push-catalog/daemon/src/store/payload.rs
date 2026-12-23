@@ -1,6 +1,7 @@
 //! The Remote Script of a hack: a whole new folder, or the old one.
 
 use super::*;
+use crate::archive::Disk;
 use crate::file::Reserve;
 use crate::store::install::Private;
 use std::io;
@@ -20,14 +21,13 @@ pub struct Payload {
 
 impl Payload {
     /// The new one, complete. Goes into `work`, or right beside its place if that is another disk:
-    /// a rename works only on one. fill: puts it there, it has so many bytes,
-    /// and asks again and again if there is space.
+    /// a rename works only on one. fill: puts it there, it has so many bytes.
     pub fn new(
         p: &Places,
         name: &str,
         work: &Private,
         (reserve, bytes): (Reserve, u64),
-        fill: impl FnOnce(&Path, &dyn Fn() -> io::Result<()>) -> io::Result<()>,
+        fill: impl FnOnce(&Path, Disk) -> io::Result<()>,
     ) -> io::Result<Payload> {
         use std::os::unix::fs::MetadataExt;
         let dir = p.remote_scripts.clone();
@@ -41,7 +41,15 @@ impl Payload {
         let into = beside.as_ref().unwrap_or(work);
         into.room(reserve, bytes)?;
         let from = into.path().join("payload");
-        fill(&from, &|| into.room(reserve, 0))?;
+        let room = || into.room(reserve, 0);
+        let sync = |file: Option<&fs::File>| into.write_out(file);
+        fill(
+            &from,
+            Disk {
+                room: &room,
+                sync: &sync,
+            },
+        )?;
         if let Some(beside) = &beside {
             beside.sync()?;
         }

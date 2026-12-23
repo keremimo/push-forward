@@ -4,6 +4,7 @@
 use rustix::fs::OFlags;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -81,20 +82,36 @@ pub fn cut_here() {
 }
 
 /// All that was written on the disk of this file or folder is on it.
-pub fn sync_disk(on: &File) -> io::Result<()> {
+pub fn sync_disk(on: impl AsFd) -> io::Result<()> {
     cut_here();
+    #[cfg(test)]
+    tests::seen(true);
     #[cfg(target_os = "linux")]
     rustix::fs::syncfs(on)?;
     #[cfg(not(target_os = "linux"))]
-    on.sync_all()?; // tests on a Mac
+    rustix::fs::fsync(on)?; // tests on a Mac
     Ok(())
+}
+
+/// An open folder, or the whole disk that it is on.
+pub fn sync_open(folder: &OwnedFd, whole: bool) -> io::Result<()> {
+    if whole {
+        return sync_disk(folder);
+    }
+    cut_here();
+    #[cfg(test)]
+    tests::seen(false);
+    Ok(rustix::fs::fsync(folder)?)
 }
 
 /// What was made, renamed or deleted in it is on disk.
 pub fn sync_folder(path: &Path) -> io::Result<()> {
     cut_here();
     #[cfg(test)]
-    SYNCED.lock().unwrap().push(path.into());
+    {
+        SYNCED.lock().unwrap().push(path.into());
+        tests::seen(false);
+    }
     with(path, OFlags::DIRECTORY)?.sync_all()
 }
 
@@ -106,6 +123,7 @@ pub mod tests {
     use super::*;
     use crate::lock::tests::{Folder, pipe, soon};
     use rustix::process::{Signal, getpid, kill_process};
+    use std::cell::RefCell;
     use std::collections::BTreeSet;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -114,6 +132,20 @@ pub mod tests {
     pub fn synced(below: &Path) -> BTreeSet<PathBuf> {
         let mut all = SYNCED.lock().unwrap();
         all.extract_if(.., |p| p.starts_with(below)).collect()
+    }
+
+    thread_local! {
+        static WATCH: RefCell<Option<Watch>> = const { RefCell::new(None) };
+    }
+    type Watch = Box<dyn FnMut(bool)>;
+
+    /// Called before each sync of this thread. true: of a whole disk.
+    pub fn watch(with: Option<Watch>) {
+        WATCH.set(with);
+    }
+
+    pub fn seen(whole: bool) {
+        WATCH.with_borrow_mut(|w| w.iter_mut().for_each(|w| w(whole)));
     }
 
     pub fn cut_here() {
@@ -150,7 +182,7 @@ pub mod tests {
         let t = Folder::new();
         let link = t.0.join("link");
         std::os::unix::fs::symlink(&t.0, &link).unwrap();
-        sync_disk(&open_folder(&t.0).unwrap()).unwrap();
+        sync_disk(open_folder(&t.0).unwrap()).unwrap();
         assert!(open_folder(&link).is_err());
         fs::write(t.0.join("file"), "").unwrap();
         assert!(open_folder(&t.0.join("file")).is_err());
