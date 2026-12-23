@@ -18,6 +18,8 @@ Shared facts for all Push repos (repo map, git identity, `core/` pinning, cross-
 
 `core/` is a shared Go module — extracted per `discovery/push-core-refactor.md` to kill the ALSA/HTTP/SSE triplication that had silently diverged across hacks. push-manager uses it via `require`+`replace ../../../core`. Every hack in its own repo, and `push-tethered-app`, pins a tagged version (`core/vX.Y.Z`, currently `v0.3.0`) with **no** `replace`. A `core/` change reaches them only after you tag a new `core/vX.Y.Z` and bump each consumer's pin. See [core/README.md](core/README.md).
 
+`core/` is frozen: only bug fixes go in. New shared code for our own programs goes into the Rust crates `push-draw`, `push-midi` and `push-screen` ([docs/architecture.md](docs/architecture.md), "Shared Rust crates"). `unsafe` there only in `push-midi/src/sys.rs`, `push-screen/src/map.rs` and `push-screen/src/usbfs.rs`, and in the two tests that count memory (`push-midi/tests/memory.rs`, `push-draw/tests/memory.rs`). Never a reference into memory shared with Push3.
+
 **Core constraint:** Push is a live performance tool. Hacks must not crash it, hog CPU, or consume significant memory.
 
 **⛔ Hard safety rules — never violate, no exceptions:**
@@ -68,6 +70,8 @@ make -C hacks/push-display test-guard   # start guard, watcher, service, install
 make -C hacks/push-display test-rust test-compare   # Rust hook, its Plugins script, and C against Rust (Docker, python3.11)
 cargo test -p push-draw   # drawing in Rust: must give the pixels recorded from Go. In Docker, as built for the Push: scripts/rust-program.sh --test push-draw
 cargo test -p push-midi   # MIDI in Rust: must send and read the bytes recorded from Go. On a Push, `examples/seqcheck.rs` asks the real kernel
+cargo test -p push-screen   # files shared with the hook, in Rust: the steps recorded from Go. USB and a full disk only in Docker: scripts/rust-program.sh --test push-screen
+crates/push-screen/tests/hook.sh   # push-screen against the real hook: shows our picture, holds the buttons (Docker). After make -C hacks/push-display rust also with that file
 crates/compare/fonts.sh --check    # crates/push-draw/src/fonts.bin is still what Go draws (Go, Docker). After a change of a font: fonts.sh
 crates/compare/record.sh --check   # what the Go code draws, sends and stores is still what crates/compare/rec/ says (Go, Docker). After a wanted change: record.sh
 ```

@@ -515,6 +515,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "push-screen"
+version = "0.1.0"
+dependencies = [
+ "push-draw",
+ "push-shm",
+ "rustix",
+ "serde_json",
+]
+
+[[package]]
 name = "push-shm"
 version = "0.1.0"
 

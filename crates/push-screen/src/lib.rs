@@ -1,0 +1,50 @@
+//! The files shared with the screen hook inside Push3, from push-manager's side: `framebuf` (what
+//! we draw), `mirror` (what the screen really shows), `midiflt` and `midipass` (which buttons Live
+//! gets). And the screen over USB while Push3 is stopped. Same bytes as the Go code:
+//! tests/recorded.rs replays what it stored.
+//!
+//! Push3 writes the same memory any time. No reference ever points into a mapping, only copies and
+//! atomics go in and out, and no mapping leaves its lock.
+//!
+//! `ensure` connects, at most one try in 5 s. `recheck`, on a slow timer: Push Display was installed
+//! anew, take the new file. Both can wait for the disk; all other calls never wait for them.
+//!
+//! A file that somebody makes shorter while we have it: its size is looked at before each use, then
+//! it counts as not connected. Only a cut in the microseconds between look and use still ends the
+//! program (SIGBUS). Nobody cuts these files: the hook and push-manager only make them longer.
+
+mod filter;
+mod link;
+mod map;
+mod mirror;
+mod screen;
+#[cfg(target_os = "linux")]
+mod usb;
+#[cfg(target_os = "linux")]
+mod usbfs;
+
+pub use filter::{Filter, Pass};
+pub use mirror::Mirror;
+pub use screen::{NoHook, Screen};
+#[cfg(target_os = "linux")]
+pub use usb::Usb;
+
+/// Folder of the shared files on the Push, for [`Filter::at`].
+pub const DIR: &str = "/data/push-hack/hacks/push-display";
+/// For [`Screen::at`].
+pub const FRAMEBUF: &str = "/data/push-hack/hacks/push-display/framebuf";
+/// For [`Mirror::at`].
+pub const MIRROR: &str = "/data/push-hack/hacks/push-display/mirror";
+
+// not eprintln: it panics when nobody reads
+fn log(text: std::fmt::Arguments) {
+    use std::io::Write;
+    let _ = std::io::stderr().write_all(format!("{text}\n").as_bytes());
+}
+
+#[cfg(test)]
+#[path = "../tests/files.rs"]
+mod files;
+#[cfg(test)]
+#[path = "../tests/recorded.rs"]
+mod recorded;

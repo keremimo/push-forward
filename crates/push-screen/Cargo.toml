@@ -1,0 +1,21 @@
+[package]
+name = "push-screen"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+# tests/ is part of src/lib.rs: it needs the test clock and the made-up errors of map.rs
+autotests = false
+
+[dependencies]
+push-draw = { path = "../push-draw" }
+push-shm = { path = "../push-shm" }
+rustix = { workspace = true, features = ["mm"] }
+
+# reads the recordings of the Go code
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints.rust]
+unsafe_code = "deny" # allowed in map.rs and usbfs.rs only
+unsafe_op_in_unsafe_fn = "deny"

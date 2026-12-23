@@ -1,0 +1,76 @@
+//! For tests/hook.sh: push-manager's side, told what to do by the program that plays Push3. One order
+//! a line on stdin, one answer a line on stdout. Not for a Push: it takes the screen and the buttons.
+//!
+//!   hook_side FOLDER
+#![forbid(unsafe_code)]
+
+use push_draw::{Frame, new_frame};
+use push_screen::{Filter, Mirror, Pass, Screen};
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+
+/// Byte i is i*11 + i/256 + n. tests/hook.c has the same.
+fn picture(n: usize) -> Box<Frame> {
+    let mut f = new_frame();
+    for (i, b) in f.iter_mut().enumerate() {
+        *b = (i * 11 + i / 256 + n) as u8;
+    }
+    f
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = PathBuf::from(std::env::args().nth(1).ok_or("hook_side FOLDER")?);
+    let (screen, mirror) = (
+        Screen::at(&dir.join("framebuf")),
+        Mirror::at(&dir.join("mirror")),
+    );
+    let filter = Filter::at(&dir);
+    let mut frame = new_frame();
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        let words: Vec<&str> = line.split(' ').collect();
+        let number = |i: usize| {
+            words
+                .get(i)
+                .and_then(|w| w.parse::<u32>().ok())
+                .unwrap_or(0)
+        };
+        let ok = match words[0] {
+            "connect" => {
+                screen.ensure();
+                mirror.ensure();
+                filter.ensure() && screen.connected() && mirror.connected()
+            }
+            "recheck" => {
+                // each one is a new file
+                [screen.recheck(), mirror.recheck(), filter.recheck()] == [true; 3]
+            }
+            // picture N in mode M
+            "draw" => {
+                screen.write(&picture(number(1) as usize))?;
+                screen.set_mode(number(2)).is_ok()
+            }
+            // does the screen show picture N?
+            "shows" => mirror.read(&mut frame).is_some() && frame == picture(number(1) as usize),
+            // buttons for us, but for CC A, CC B and maybe the pads
+            "hold" => {
+                let ccs = 1 << number(1) | 1 << number(2);
+                filter.set_pass(Pass {
+                    ccs,
+                    pads: number(3) == 1,
+                });
+                filter.set_on(true);
+                filter.on()
+            }
+            "live" => {
+                filter.set_on(false);
+                filter.set_pass(Pass::default());
+                screen.set_mode(0).is_ok()
+            }
+            _ => false,
+        };
+        println!("{}", if ok { "yes" } else { "no" });
+        std::io::stdout().flush()?;
+    }
+    Ok(())
+}

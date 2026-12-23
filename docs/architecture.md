@@ -92,6 +92,39 @@ reasoning behind it.
 | `core/alsapcm` (HWParams) | `ReadHWParams(card)` reads the format that Live negotiated on the loopback card (channels, rate, period, buffer) from `/proc/asound`. The mixer uses it. Hacks that write the card directly use it too. |
 | `core/alsaseq` | The ALSA sequencer layer: `/dev/snd/seq` ioctls, no cgo. `const.go` holds the kernel ABI (ioctl numbers, struct offsets, event types), moved verbatim and diffed against all three hacks' prior copies. `bootsettle.go` holds `WaitForBootSettle`, which defers `/dev/snd` access past the USB-A cold-boot enumeration window. `client.go` holds `Client`/`Open`/`CreatePort`/`SetName`/`Subscribe`/`Unsubscribe`/`Addr`/`FD`/`Close`. `event.go` holds `WriteEvent`/`SendCC`/`SendNote`/`SendSysEx`. `midi.go` holds `EncodeMIDI`/`DecodeMIDI`/`SendMIDI`, which turn raw MIDI bytes into events and back, and `Subscribers`, the address for sending to every port connected to yours. `ports.go` holds `Port`/`ParseClients`/`EnumPorts`/`FindByName`, tested against `testdata/seq_clients_*.txt` fixtures (a bare case and a shifted-client-number case, both hand-made, plus `seq_clients_device_v323.txt`, captured off a real Push 3 on AbletonOS v3.23). `reader.go` holds the `Handler` interface plus `Walk`/`ReadLoop` — the shared event decoder that fixed automation's SysEx desync bug (its own walker had no variable-length branch; `reader_test.go`'s `TestWalkFixedVarlenFixed` is the regression test). |
 
+## Shared Rust crates (`crates/`)
+
+Push Manager moves from Go to Rust in steps. Its base is ready first, as small
+crates. No shipped program uses the first three yet. Design and decisions:
+[the plan](../plans/2026-12-23-rust-screen-midi-drawing.md).
+
+`core/` is frozen: hacks pin it by tag, so it stays, but only bug fixes go in.
+New shared code for our own programs goes into the crates.
+
+| Crate | Contents | In place of |
+|---|---|---|
+| `push-draw` | Draws the screen: `Canvas`, `text`, `widgets`, `palette`, `layout`, and the pixel formats (`encode`, `decode`, `to_wire`). Same pixels as Go. No `unsafe`, no new memory while it draws | `core/gfx`, colors of `core/push3`, `core/display/codec.go` |
+| `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads. Nothing opens `/dev/snd` before 30 s of uptime: `Out::open` and `listen` want a value that only `wait_settled` gives | `core/alsaseq`, buttons and encoders of `core/push3` |
+| `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`). And `Usb`: the screen while Push3 is stopped | `core/display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
+| `push-shm` | The layout of the shared files. The hook uses it too | |
+| `compare` | Not a crate: the recordings of what the Go code does, and the tools that make them ([README](../crates/compare/README.md)) | |
+
+How `push-screen` works:
+
+- `ensure` connects, with at most one try in 5 s. `recheck` runs on a slow timer.
+  If Push Display was installed anew, it takes the new file and drops the old
+  one. If `recheck` says true, the caller gives the screen and the buttons back to
+  Live: the new Push app does not know about us.
+- `framebuf` and `mirror` are made by the hook only. `midiflt` and `midipass` are
+  made here if they are missing, with real disk space, mode 0666 and the owner of
+  the folder. They are never made shorter.
+- A file that is missing, too short or not ready counts as not connected. The size
+  is looked at before each use, because a touch behind the end of a mapped file
+  ends the program (SIGBUS).
+- Write the pass lists first (`set_pass`), then switch the filter on (`set_on`).
+- `unsafe` is only in `src/map.rs` (the mapping) and `src/usbfs.rs` (the USB calls).
+  No reference ever points into a mapping.
+
 ## Push Manager (`hacks/push-manager/`)
 
 A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
