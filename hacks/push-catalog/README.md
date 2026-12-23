@@ -43,7 +43,9 @@ These are for "Prepare for update". Run them as root: `push-catalog -suspend` an
 
 `suspend` stops every hack that is on and removes its start at boot. It leaves `enabled-hacks` as it is, and makes the file first if it is missing. If it cannot make it, it stops nothing. `resume` turns on the hacks in the list.
 
-Both leave the three core hacks alone. If one hack fails, they say so, go on with the others and exit with an error. Running either twice does no harm.
+`suspend` first adds to the list any hack that is on but not in it. A hack that does not stop (still running after `kill -9`) stays on. Give one of `-repair`, `-suspend` and `-resume` at a time.
+
+Both leave the three core hacks alone. If one hack fails or does not start, they say so, go on with the others and exit with an error. Running either twice does no harm.
 
 ## Version and updates
 

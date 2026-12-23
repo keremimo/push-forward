@@ -443,7 +443,7 @@ install_service() {
   local bin; bin="$(hack_binary "$dir")" || bin=""
   [ -n "$bin" ] || { info "no binary — nothing to run"; return 0; }
   make_service "$id" "$dir" "$bin"
-  start_service "$id"
+  start_service "$id" || info "$id: did not start" # installed all the same
 }
 
 hack_binary() { # <hack dir> -> binary name, empty if none. Fails: hack.json unreadable
@@ -461,10 +461,18 @@ make_service() { # <id> <dir> <binary>: script only, not on, not started
   return "$rc"
 }
 
-start_service() { # <id>: boot links + (re)start
+start_service() { # <id>: boot links + (re)start. Result: the restart's
   local svc="push-hack-$1"
   link_service "$svc"
-  as_root "$INITD_DIR/$svc" restart || true
+  as_root "$INITD_DIR/$svc" restart
+}
+
+turn_on() { # <id>: start_service, and say how it went
+  local up=1
+  start_service "$1" || up=""
+  if ! has_link "$1"; then info "$1: could not be turned on"; return 1; fi
+  [ -n "$up" ] || { info "$1: did not start"; return 1; }
+  info "$1: on"
 }
 
 # update-rc.d knows only the real /etc
@@ -507,6 +515,7 @@ write_enabled() { # stdin: ids. Temp file + mv: never half a list
   chmod 644 "$tmp"
   sync # on disk before mv, or a power cut can leave an empty list
   mv "$tmp" "$ENABLED_FILE"
+  sync # and the new name too
 }
 
 # Make a missing list from what is on now. Not one script for any hack with a
@@ -561,9 +570,7 @@ cmd_repair() {
     [ -n "$bin" ] || continue
     make_service "$id" "$dir" "$bin" || { info "$id: could not make its service"; failed=1; continue; }
     grep -qxF "$id" "$ENABLED_FILE" || { info "$id: off"; continue; }
-    start_service "$id"
-    if has_link "$id"; then info "$id: on"
-    else info "$id: could not be turned on"; failed=1; fi
+    turn_on "$id" || failed=1
   done
   return "$failed"
 }
@@ -572,10 +579,15 @@ cmd_repair() {
 # List stays, so resume or repair bring the same ones back.
 cmd_suspend() {
   cmd_remember
-  local id svc failed=0
+  local id svc failed=0 on=""
   for id in $(catalog_hacks); do
-    has_link "$id" || continue
-    [ -f "$ENABLED_FILE" ] || die "cannot write down which hacks are on (bad hack.json?): nothing stopped"
+    if has_link "$id"; then on="$on $id"; fi
+  done
+  [ -n "$on" ] || return 0
+  [ -f "$ENABLED_FILE" ] || die "cannot write down which hacks are on (bad hack.json?): nothing stopped"
+  # on but not listed: list it first, or it stays off. Listed but off stays
+  { cat "$ENABLED_FILE"; printf '%s\n' $on; } | write_enabled
+  for id in $on; do
     svc="push-hack-$id"
     # stop failed: keep the link, so a second suspend tries again
     { [ ! -f "$INITD_DIR/$svc" ] || as_root "$INITD_DIR/$svc" stop; } &&
@@ -589,25 +601,24 @@ cmd_suspend() {
 cmd_resume() {
   [ -f "$ENABLED_FILE" ] || { info "no list of hacks that were on — nothing to turn on"; return 0; }
   local id dir bin failed=0
-  for id in $(catalog_hacks); do
-    grep -qxF "$id" "$ENABLED_FILE" || continue
+  for id in $(cat "$ENABLED_FILE"); do
+    ( check_id "$id" ) 2>/dev/null && ! is_core_hack "$id" || continue
     dir="$PUSH_HACK_DIR/hacks/$id"
     if [ ! -f "$INITD_DIR/push-hack-$id" ]; then # listed, but never had a service
-      [ -f "$dir/hack.json" ] || continue
+      [ -f "$dir/hack.json" ] || { info "$id: skipped, no service and no hack.json"; continue; }
       bin="$(hack_binary "$dir")" || { info "$id: cannot read hack.json"; failed=1; continue; }
       [ -n "$bin" ] || continue
       make_service "$id" "$dir" "$bin" || { info "$id: could not make its service"; failed=1; continue; }
     fi
-    start_service "$id"
-    if has_link "$id"; then info "$id: on"
-    else info "$id: could not be turned on"; failed=1; fi
+    turn_on "$id" || failed=1
   done
   return "$failed"
 }
 
 # write_init_script <out> <svc> <id> <dir> <binary> <log>
 #
-# stop() WAITS for the hack to exit (SIGKILL after 5 s). It used to send
+# stop() WAITS for the hack to exit (SIGKILL after 5 s; still there 2 s later:
+# fails and keeps the PID file). It used to send
 # the signal and return, and restart's `sleep 1` was all that stood
 # between the old process and the new one: a hack that takes longer to
 # exit (Stacks saves its state first) still held its HTTP port when the
@@ -634,8 +645,10 @@ stop()  { echo "stopping $svc"; [ -f "\$PIDF" ] || return 0
   p="\$(cat "\$PIDF")"; kill "\$p" 2>/dev/null; i=0
   while kill -0 "\$p" 2>/dev/null && [ \$i -lt 50 ]; do sleep 0.1; i=\$((i+1)); done
   kill -0 "\$p" 2>/dev/null && kill -9 "\$p" 2>/dev/null
+  while kill -0 "\$p" 2>/dev/null && [ \$i -lt 70 ]; do sleep 0.1; i=\$((i+1)); done
+  if kill -0 "\$p" 2>/dev/null; then echo "$svc still running (pid \$p)"; return 1; fi
   rm -f "\$PIDF"; }
-case "\$1" in start) start;; stop) stop;; restart) stop; start;;
+case "\$1" in start) start;; stop) stop;; restart) stop && start;;
   status) [ -f "\$PIDF" ] && kill -0 "\$(cat "\$PIDF")" 2>/dev/null && echo active || echo inactive;;
   *) echo "usage: \$0 {start|stop|restart|status}"; exit 1;; esac
 EOF
@@ -811,7 +824,7 @@ cmd_enable() {
   # restart, not start: the generated init.d's start() has no already-running
   # guard, so calling it on an idempotent/already-enabled hack would spawn a
   # second duplicate process. restart's own stop-then-start avoids that.
-  start_service "$id"
+  start_service "$id" || info "$id: did not start" # on at boot all the same
   record_hack "$id"
   info "enabled $id"
   return 0
@@ -829,7 +842,11 @@ self_test_enabled() {
 if [ -f "$t/fail" ]; then case "\$*" in \$(cat "$t/fail")) exit 1 ;; esac; fi
 exec "\$@"
 EOF
-  printf '#!/bin/sh\nls "%s"/data/enabled-hacks.?* >/dev/null 2>&1 && touch "%s/synced"\nexit 0\n' "$t" "$t" > "$t/bin/sync"
+  cat > "$t/bin/sync" <<EOF
+#!/bin/sh
+if ls "$t"/data/enabled-hacks.?* >/dev/null 2>&1; then touch "$t/synced"
+elif [ -f "$t/data/enabled-hacks" ]; then touch "$t/synced-after"; fi
+EOF
   printf '#!/bin/sh\ntouch "%s/used-update-rc"\n' "$t" > "$t/bin/update-rc.d"
   chmod +x "$t/bin/sudo" "$t/bin/sync" "$t/bin/update-rc.d"
 
@@ -887,8 +904,15 @@ EOF
   pc enable push-manager >/dev/null || die "self-test: enable core failed"
   list_is "a" "enable of a core hack"
 
+  # a restart that fails does not lose the record of an enable
+  pc disable a >/dev/null || die "self-test: disable failed"
+  printf '%s' '*initd/push-hack-a?restart' > "$t/fail"
+  local out; out="$(pc enable a)" || die "self-test: enable with a failed start: $out"
+  rm "$t/fail"
+  list_is "a" "enable with a failed start"
+
   # an id with / or .. is refused, nothing outside its folder is touched
-  local verb bad out
+  local verb bad
   touch "$t/data/canary"
   for verb in install remove disable enable; do
     for bad in .. ../a a/.. x/y; do
@@ -920,6 +944,7 @@ EOF
   pc remember >/dev/null || die "self-test: remember failed"
   list_is "a dev" "remember with one hack without a script"
   [ -e "$t/synced" ] || die "self-test: list not synced before mv"
+  [ -e "$t/synced-after" ] || die "self-test: list not synced after mv"
 
   # a hack.json that cannot be read: no list made
   fresh; hack a run; hack b run; script b; link b; echo broken > "$t/data/hacks/a/hack.json"
@@ -988,7 +1013,10 @@ EOF
       link)   [ "$rc" != 0 ] && echo "$out" | grep -q "a: could not be turned on" \
                 || die "self-test: failed link not reported ($rc): $out"
               echo "$out" | grep -q "a: on$" && die "self-test: said on without a link" ;;
-      start)  linked a || die "self-test: failed start lost the link of a" ;;
+      start)  linked a || die "self-test: failed start lost the link of a"
+              [ "$rc" != 0 ] && echo "$out" | grep -q "a: did not start" \
+                || die "self-test: repair: failed start not reported ($rc): $out"
+              echo "$out" | grep -q "a: on$" && die "self-test: repair said on after a failed start" ;;
     esac
   done
 
@@ -1041,6 +1069,33 @@ EOF
       linked a && [ "$rc" != 0 ] && echo "$out" | grep -q "a: could not be turned off" \
         || die "self-test: failed $what not reported ($rc): $out"
     fi
+  done
+
+  # resume names a hack that did not start, and goes on
+  setup_abc; pc suspend >/dev/null || die "self-test: suspend failed"
+  printf '%s' '*initd/push-hack-a?restart' > "$t/fail"
+  rc=0; out="$(pc resume)" || rc=$?
+  linked b && [ "$rc" != 0 ] && echo "$out" | grep -q "a: did not start" && echo "$out" | grep -q "b: on$" \
+    || die "self-test: resume: failed start not reported ($rc): $out"
+  echo "$out" | grep -q "a: on$" && die "self-test: resume said on after a failed start"
+
+  # on but not listed: listed before it is stopped. Listed but off: stays listed
+  fresh; hack a run; hack b run; hack c run; script a; link a; script b; link b; script c
+  printf '#!/bin/sh\ngrep -qx a "%s" || echo NOT-LISTED\n' "$t/data/enabled-hacks" > "$t/initd/push-hack-a"
+  printf 'b\nc\n' > "$t/data/enabled-hacks"
+  out="$(pc suspend)" || die "self-test: suspend failed: $out"
+  echo "$out" | grep -q NOT-LISTED && die "self-test: a stopped before it was listed"
+  list_is "a b c" "suspend: on but not listed, listed but off"
+  out="$(pc resume)" || die "self-test: resume failed: $out"
+  linked a && linked b && linked c || die "self-test: resume left one off: $out"
+
+  # resume names listed ids with no script and no hack.json
+  fresh; hack b run; mkdir -p "$t/data/hacks/junk"
+  printf 'b\ngone\njunk\n' > "$t/data/enabled-hacks"
+  out="$(pc resume)" || die "self-test: resume with stale ids failed: $out"
+  linked b || die "self-test: resume with stale ids did not turn b on"
+  for id in gone junk; do
+    echo "$out" | grep -q "$id: skipped" || die "self-test: resume did not name $id: $out"
   done
 
   # what is on cannot be written down: stop nothing
@@ -1119,6 +1174,18 @@ self_test() {
   kill -0 "$spid" 2>/dev/null || die "self-test: init script did not start the hack"
   PIDF="$svcdir/pid" sh "$svcdir/init" stop >/dev/null
   if kill -0 "$spid" 2>/dev/null; then kill -9 "$spid"; die "self-test: init stop returned while the hack was still running"; fi
+  # a process that outlives kill -9 (stuck in the kernel): stop fails, PID file
+  # stays, restart starts no second one. No such process can be made here, so a
+  # stand-in kill says "still there" (sleep stubbed, to not wait for it).
+  # nice stubbed too: a wrong second start must not leave a process behind
+  local stuck='kill() { return 0; }; sleep() { :; }; nice() { :; }; . "$0"' verb rc
+  for verb in stop restart; do
+    echo 12345 > "$svcdir/pid"; rc=0
+    local sout; sout="$(PIDF="$svcdir/pid" sh -c "$stuck" "$svcdir/init" "$verb")" || rc=$?
+    [ "$rc" != 0 ] || die "self-test: init $verb succeeded, process still there"
+    [ "$(cat "$svcdir/pid" 2>/dev/null)" = 12345 ] || die "self-test: init $verb lost the PID file"
+    echo "$sout" | grep -q starting && die "self-test: init $verb started a second process"
+  done
   rm -rf "$svcdir"
 
   # 3c. dependency-resolution building blocks (is_core_hack, requires

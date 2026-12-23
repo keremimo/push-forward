@@ -55,6 +55,28 @@ func runStore(registry string, args ...string) (string, error) {
 // sets it from the VERSION file; "dev" means a plain `go build`.
 var buildVersion = "dev"
 
+// pickVerb: which one-shot command the flags ask for, "" for none. Two at once
+// is refused: they undo each other.
+func pickVerb(repair, suspend, resume bool) (string, error) {
+	var verbs []string
+	if repair {
+		verbs = append(verbs, "repair")
+	}
+	if suspend {
+		verbs = append(verbs, "suspend")
+	}
+	if resume {
+		verbs = append(verbs, "resume")
+	}
+	switch len(verbs) {
+	case 0:
+		return "", nil
+	case 1:
+		return verbs[0], nil
+	}
+	return "", fmt.Errorf("use only one of -repair, -suspend, -resume (got %s)", strings.Join(verbs, ", "))
+}
+
 func main() {
 	cfgPath := flag.String("config", "hack.json", "path to hack.json")
 	addr := flag.String("addr", "", "override listen address (default :<port from config>)")
@@ -67,10 +89,11 @@ func main() {
 		fmt.Println(buildVersion)
 		return
 	}
-	for verb, on := range map[string]*bool{"repair": repair, "suspend": suspend, "resume": resume} {
-		if !*on {
-			continue
-		}
+	verb, err := pickVerb(*repair, *suspend, *resume)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if verb != "" {
 		out, err := runStore("", verb)
 		fmt.Print(out)
 		if err != nil {
