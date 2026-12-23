@@ -12,24 +12,31 @@ put() {
     echo "$2" >"$G/$1.watch" && [ -s "$G/$1.watch" ] && mv -f "$G/$1.watch" "$G/$1"
 }
 
-# Name of process $1 into NAME. Builtins only: this run while Live play.
-name() {
-    NAME=
-    [ -n "$1" ] && [ -r "$PROC/$1/comm" ] && read -r NAME <"$PROC/$1/comm"
+# Process $1 is program $2? Builtins only: this run while Live play.
+# By command line: comm of Live is "MainThread". read drop the NUL between arguments,
+# so after the path only: end, option or path. No newline: read fail but fill CMD.
+is() {
+    CMD=
+    [ -n "$1" ] && [ -r "$PROC/$1/cmdline" ] && read -r CMD <"$PROC/$1/cmdline"
+    case $CMD in
+        "$2" | "$2"[-/]*) ;;
+        *) return 1 ;;
+    esac
 }
 
 # Set NOW_L and NOW_P, empty = not there. Known number first, list only if needed.
 look() {
     NOW_L= NOW_P=
-    name "$LIVE"; [ "$NAME" = Live ] && NOW_L=$LIVE
-    name "$PUSH"; [ "$NAME" = Push3 ] && NOW_P=$PUSH
+    is "$LIVE" /opt/push3/Live && NOW_L=$LIVE
+    is "$PUSH" /opt/push3/Push3 && NOW_P=$PUSH
     [ -n "$NOW_L" ] && [ -n "$NOW_P" ] && return
     for D in "$PROC"/[0-9]*; do
-        name "${D##*/}"
-        case $NAME in
-            Live) NOW_L=${NOW_L:-${D##*/}} ;;
-            Push3) NOW_P=${NOW_P:-${D##*/}} ;;
-        esac
+        N=${D##*/}
+        if [ -z "$NOW_L" ] && is "$N" /opt/push3/Live; then
+            NOW_L=$N
+        elif [ -z "$NOW_P" ] && is "$N" /opt/push3/Push3; then
+            NOW_P=$N
+        fi
         [ -n "$NOW_L" ] && [ -n "$NOW_P" ] && return
     done
 }

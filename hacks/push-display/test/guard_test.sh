@@ -61,7 +61,16 @@ fresh() {
     uptime_is 500
     os_is 3.23
     proc 1 init init
-    proc 50 'Ableton Index' '/opt/push3/Ableton Index'
+    # Neighbours, none is Live or Push3. As on a Push, last two made up.
+    proc 20 XPython3Exe /opt/push3/XPython3Exe /opt/push3/push3-launcher.pyc
+    proc 21 PushWebServiceC /opt/push3/PushWebServiceCli --x
+    proc 22 'Ableton Index' '/opt/push3/Ableton Index' --x
+    proc 23 'Ableton Plugin ' '/opt/push3/Ableton Plugin Scanner' --x
+    proc 24 tool /usr/bin/tool /opt/push3/Live
+    proc 25 tool /usr/bin/tool /opt/push3/Push3
+    proc 26 MainThread /opt/push3/LiveOther --x
+    proc 27 kworker
+    : >"$GUARD_PROC/27/cmdline"
 }
 
 guard() {
@@ -91,8 +100,11 @@ watch() {
     eq 'watcher exit code' $? 0
 }
 
-apps() { proc 100 Live /opt/push3/Live; proc 200 Push3 /opt/push3/Push3; }
-new_live() { gone "$1"; proc "$2" Live /opt/push3/Live; }
+# Names and command lines as seen on a Push
+live() { proc "$1" MainThread /opt/push3/Live --crashpad-fd 5; }
+push3() { proc "$1" Push3 /opt/push3/Push3 --use-native-sentry --faceless; }
+apps() { live 100; push3 200; }
+new_live() { gone "$1"; live "$2"; }
 
 # --- guard ---
 
@@ -234,11 +246,30 @@ w_60() { apps; echo 2 >"$G/starts"; watch until_60; eq starts "$(state starts)" 
 w_59() { apps; echo 2 >"$G/starts"; watch until_59; eq starts "$(state starts)" 2; }
 
 w_no_live() { apps; gone 100; echo 2 >"$G/starts"; watch :; eq starts "$(state starts)" 2; }
+w_no_push3() { apps; gone 200; echo 2 >"$G/starts"; watch :; eq starts "$(state starts)" 2; }
+
+# Real /proc, real programs. docker-init: small, and does not care about its name.
+real() {
+    cp /sbin/docker-init "/opt/push3/$1" || fail "no $1"
+    "/opt/push3/$1" -s -- sleep 30 & R=$!
+    started() { case $(tr '\0' ' ' <"/proc/$R/cmdline") in "/opt/push3/$1 "*) ;; *) return 1 ;; esac; }
+    soon 2 started "$1" || fail "$1 does not run"
+}
+w_real_proc() {
+    MADE_UP=$GUARD_PROC GUARD_PROC=/proc
+    echo 2 >"$G/starts"
+    real Push3; R1=$R
+    watch until_60; eq 'starts, only Push3' "$(state starts)" 2
+    real Live
+    watch until_60; eq 'starts, both' "$(state starts)" 0
+    kill "$R" "$R1"
+    GUARD_PROC=$MADE_UP
+}
 
 s_reset() { case $1 in 6) new_live 100 101 ;; 18) exit 0 ;; esac; }
 w_new_number_resets() { apps; echo 2 >"$G/starts"; watch s_reset; eq starts "$(state starts)" 2; }
 
-s_blink() { case $1 in 6) gone 100 ;; 7) proc 100 Live x ;; 18) exit 0 ;; esac; }
+s_blink() { case $1 in 6) gone 100 ;; 7) live 100 ;; 18) exit 0 ;; esac; }
 w_missing_resets() { apps; echo 2 >"$G/starts"; watch s_blink; eq starts "$(state starts)" 2; }
 
 # 20 to 80 is 300 s. Healthy before the first: still watching.
@@ -249,10 +280,10 @@ w_3_in_300() {
     eq starts "$(state starts)" 0
     eq 'last tick' "$(cat "$TMP/ticks")" 80
 }
-s_push3() { case $1 in 2) gone 200; proc 201 Push3 x ;; 4) gone 201; proc 202 Push3 x ;; 6) gone 202; proc 203 Push3 x ;; esac; }
+s_push3() { case $1 in 2) gone 200; push3 201 ;; 4) gone 201; push3 202 ;; 6) gone 202; push3 203 ;; esac; }
 w_push3() { apps; watch s_push3; eq off "$(state off)" crashes; }
 
-s_2() { case $1 in 2) new_live 100 101 ;; 4) new_live 101 102 ;; 6) gone 200; proc 201 Push3 x ;; esac; }
+s_2() { case $1 in 2) new_live 100 101 ;; 4) new_live 101 102 ;; 6) gone 200; push3 201 ;; esac; }
 w_2() { apps; watch s_2; eq off "$(state off)" ''; }
 
 s_3_in_305() { case $1 in 20) new_live 100 101 ;; 50) new_live 101 102 ;; 81) new_live 102 103 ;; esac; }
@@ -261,7 +292,7 @@ w_3_in_305() { apps; watch s_3_in_305; eq off "$(state off)" ''; }
 w_ends() { apps; watch :; eq ticks "$(cat "$TMP/ticks")" 120; }
 
 # Listed before the real one, same name, comes and goes: not a new Live
-s_twin() { if [ $(($1 % 2)) = 0 ]; then gone 10; else proc 10 Live x; fi; }
+s_twin() { if [ $(($1 % 2)) = 0 ]; then gone 10; else live 10; fi; }
 w_known_first() { apps; echo 2 >"$G/starts"; watch s_twin; eq off "$(state off)" ''; eq starts "$(state starts)" 0; }
 
 w_keeps_update() { apps; echo update >"$G/off"; watch s_push3; eq off "$(state off)" update; }
@@ -294,6 +325,8 @@ run 'watcher from the guard: healthy in real time' guard_starts_real_watcher
 run 'watcher: 60 s same: starts=0' w_60
 run 'watcher: 59 s: not' w_59
 run 'watcher: Live missing: not healthy' w_no_live
+run 'watcher: Push3 missing: not healthy' w_no_push3
+run 'watcher: real /proc' w_real_proc
 run 'watcher: a new number starts the 60 s again' w_new_number_resets
 run 'watcher: a missing Live starts the 60 s again' w_missing_resets
 run 'watcher: 3 new numbers in 300 s: off=crashes' w_3_in_300

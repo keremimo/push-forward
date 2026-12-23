@@ -32,7 +32,8 @@ test:
 	$(DOCKER) sh -c 'gcc -D_GNU_SOURCE -Wall -Wno-unused-function -Isrc -o /tmp/filter_test test/filter_test.c -ldl -lpthread && /tmp/filter_test'
 
 # Start guard and watcher, in both shells. Not root: root can write read-only folders.
-GUARD_RUN = docker run --rm --init --user 65534 -v "$(CURDIR)":/work:ro
+# /opt/push3: test put real programs there.
+GUARD_RUN = docker run --rm --init --user 65534 --tmpfs /opt/push3:exec,mode=1777 -v "$(CURDIR)":/work:ro
 test-guard:
 	$(GUARD_RUN) debian:bookworm-slim sh /work/test/guard_test.sh
 	$(GUARD_RUN) busybox:1.36 sh /work/test/guard_test.sh
