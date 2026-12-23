@@ -135,7 +135,8 @@ put_lines() {
     return 5
 }
 
-# At boot we come after push3 (S99). Changed lines count from the next start of Push3.
+# At boot we come before push3 (S20, push3 is S21): changed lines count for this boot.
+# No update-rc.d: S99, after push3. Then they count from the next start of Push3.
 start() { put_lines; }
 
 stop() {

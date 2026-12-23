@@ -37,7 +37,8 @@ const (
 var (
 	midiPassMu   sync.Mutex
 	midiPassData []byte
-	midiPassLast time.Time // last try: once per 5 s, as midiflt
+	midiPassInfo os.FileInfo // the file it is from (sharedfiles.go)
+	midiPassLast time.Time   // last try: once per 5 s, as midiflt
 )
 
 func midiPassFile() string { return filepath.Join(filepath.Dir(midiFiltFile), "midipass") }
@@ -57,11 +58,16 @@ func ensureMidiPass() []byte {
 		return nil
 	}
 	midiPassLast = time.Now()
+	midiPassData, midiPassInfo = openMidiPass()
+	return midiPassData
+}
+
+func openMidiPass() ([]byte, os.FileInfo) {
 	path := midiPassFile()
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0666)
 	if err != nil {
 		log.Printf("midi_pass: open %s: %v", path, err)
-		return nil
+		return nil, nil
 	}
 	defer f.Close()
 	f.Chmod(0666) //nolint:errcheck // the hook runs as ableton
@@ -70,19 +76,22 @@ func ensureMidiPass() []byte {
 	}
 	if err := reserve(f, midiPassSize); err != nil {
 		log.Printf("midi_pass: no space, no pass list for now: %v", err)
-		return nil
+		return nil, nil
+	}
+	st, err := f.Stat()
+	if err != nil {
+		return nil, nil
 	}
 	data, err := syscall.Mmap(int(f.Fd()), 0, midiPassSize, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
 	if err != nil {
 		log.Printf("midi_pass: mmap: %v", err)
-		return nil
+		return nil, nil
 	}
 	if binary.LittleEndian.Uint32(data) != midiPassMagic {
 		clear(data)
 		binary.LittleEndian.PutUint32(data, midiPassMagic)
 	}
-	midiPassData = data
-	return data
+	return data, st
 }
 
 // setMidiPass writes the pads flag and the CCs above 87 of a pass list.

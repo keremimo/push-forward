@@ -220,7 +220,7 @@ S99stop-bootlogd
 
 **`update-rc.d`** available at `/usr/sbin/update-rc.d` — use this to register/deregister init.d services.
 
-push-hack services are registered as `S99push-hack-<id>` (late in boot order, after network is up).
+push-hack services are registered with `update-rc.d <name> defaults`. This gives `S20push-hack-<id>`, before `S21push3`, and `K20push-hack-<id>` in `rc0.d` and `rc6.d`, after `K19push3` (seen on a Push). So at boot our services start before the Push app. Only without `update-rc.d` the links are `S99push-hack-<id>`, after `S21push3`.
 
 > **⚠️ Firmware updates wipe init.d symlinks.** A Push firmware update removes our services, their rc links and our line in `/etc/init.d/push3`. Run `./scripts/install.sh --repair` afterwards. Binary and data under `/data/push-hack/` survive updates unchanged.
 
@@ -961,10 +961,12 @@ number after `-v` in `VERSION_ID` of `/etc/os-release` is not in `known-os` and 
 `allowed-os`). It also leaves it out when `guard-watch` is missing or broken, or a state file
 cannot be written.
 
-At boot, `S21push3` runs the line. `S99push-hack-push-display` (`service.initd start`) runs
-later. It puts the line back if it is gone, for the next start, and never restarts anything: a
-system update can be running. Only `apply`, `restart` and `stop` restart the Push app. A second
-run while the launcher lives gives the same answer and counts nothing.
+At boot, `S20push-hack-push-display` (`service.initd start`) runs first. It puts the line back
+if it is gone. Then `S21push3` runs the line, so a line put back counts for this boot. With an
+`S99` link (no `update-rc.d`) it counts from the next start of the Push app. In both cases
+`start` never restarts anything: a system update can be running. Only `apply`, `restart` and
+`stop` restart the Push app. A second run while the launcher lives gives the same answer and
+counts nothing.
 
 With the hook, the guard starts `guard-watch`. Every 5 seconds, for 10 minutes, it looks for
 `/opt/push3/Live` and `/opt/push3/Push3` in `/proc/<n>/cmdline`. The `comm` of Live is

@@ -211,6 +211,7 @@ func startScreen() {
 // are safe without the hook. var: tests
 var screenWorkers = func() {
 	go runSurface()
+	go watchSharedFiles()
 	startOSD()
 }
 

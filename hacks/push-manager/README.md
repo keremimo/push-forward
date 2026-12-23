@@ -1002,6 +1002,8 @@ default:
 
 **Graceful fallback:** if `framebuf` shm is not connected (push-display not deployed), `shmWritePixels` returns an error — the OSD is silently skipped and the display is unaffected. No crash risk.
 
+**Push Display installed anew:** uninstall and install make new shared files. Push Manager looks every 5 seconds if `framebuf`, `mirror`, `midiflt` and `midipass` are still the files it uses. If a file is new, it connects to it and gives the screen and the buttons back to Live. If a file is missing or not ready, it keeps the old one and looks again.
+
 ---
 
 ## LED control

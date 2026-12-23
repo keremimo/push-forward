@@ -14,8 +14,13 @@ import (
 func useFiltFiles(t *testing.T, dir string) (files map[string]func() []byte) {
 	t.Helper()
 	oldFile, oldFilt, oldPass, oldCall := midiFiltFile, midiFiltData, midiPassData, fallocate
+	oldFiltInfo, oldPassInfo := midiFiltInfo, midiPassInfo
+	midiFiltInfo, midiPassInfo = nil, nil
 	midiFiltFile, midiFiltData, midiPassData = filepath.Join(dir, "midiflt"), nil, nil
-	t.Cleanup(func() { midiFiltFile, midiFiltData, midiPassData, fallocate = oldFile, oldFilt, oldPass, oldCall })
+	t.Cleanup(func() {
+		midiFiltFile, midiFiltData, midiPassData, fallocate = oldFile, oldFilt, oldPass, oldCall
+		midiFiltInfo, midiPassInfo = oldFiltInfo, oldPassInfo
+	})
 	return map[string]func() []byte{
 		midiFiltFile: func() []byte {
 			midiFiltData, midiFiltLastAttempt = nil, time.Time{}

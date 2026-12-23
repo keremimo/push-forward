@@ -120,7 +120,8 @@ must not break:
   only from a fresh answer (`safeReady` in `app.js`).
 - The line in `push3` stays one line that ends in `# push_hook`, so old
   uninstallers still remove it. Only the exact hook path is accepted.
-- `service.initd start` runs at boot and only changes the file. It never restarts
+- `service.initd start` runs at boot, before push3 (S20, push3 is S21; S99 without
+  `update-rc.d`), and only changes the file. It must work in both orders. It never restarts
   Push3: a system update can be running. Only `apply`, `restart` and `stop` do.
 - `push3` is changed only through `service.initd`, as a whole new file (copy,
   check, `mv`). Never edit it in place, and never from Go.

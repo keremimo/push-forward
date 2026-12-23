@@ -184,7 +184,7 @@ var paletteRespCh = make(chan []byte, 8)
 // PaletteEntry holds one decoded LED color palette entry.
 type PaletteEntry struct {
 	Index int    `json:"index"`
-	R     int    `json:"r"`   // 15-bit (0–16383)
+	R     int    `json:"r"` // 15-bit (0–16383)
 	G     int    `json:"g"`
 	B     int    `json:"b"`
 	W     int    `json:"w"`   // white channel (15-bit)
@@ -363,7 +363,9 @@ func handleMidiLedStates(w http.ResponseWriter, r *http.Request) {
 
 // GET    /api/midi/led/config — list all per-CC LED mode configs
 // POST   /api/midi/led/config — set config: {"cc":102,"mode":"exclusive","color":"red","group":"tabs"}
-//                               color: 0–127 or named string ("red","blue","green",…)
+//
+//	color: 0–127 or named string ("red","blue","green",…)
+//
 // DELETE /api/midi/led/config?cc=102 — delete config for one CC
 // DELETE /api/midi/led/config        — clear all configs
 func handleMidiLedConfig(w http.ResponseWriter, r *http.Request) {
@@ -382,13 +384,13 @@ func handleMidiLedConfig(w http.ResponseWriter, r *http.Request) {
 
 	case http.MethodPost:
 		var body struct {
-			CC         int         `json:"cc"`
-			Mode       string      `json:"mode"`
-			Color      interface{} `json:"color"`      // int 0–127 or named string
-			Group      string      `json:"group"`
-			AnimType   string      `json:"anim_type"`  // "" | "oneshot" | "pulse" | "blink"
-			AnimSpeed  string      `json:"anim_speed"` // "24th"|"16th"|"8th"|"quarter"|"half"
-			AnimColor  interface{} `json:"anim_color"` // target color for animation
+			CC        int         `json:"cc"`
+			Mode      string      `json:"mode"`
+			Color     interface{} `json:"color"` // int 0–127 or named string
+			Group     string      `json:"group"`
+			AnimType  string      `json:"anim_type"`  // "" | "oneshot" | "pulse" | "blink"
+			AnimSpeed string      `json:"anim_speed"` // "24th"|"16th"|"8th"|"quarter"|"half"
+			AnimColor interface{} `json:"anim_color"` // target color for animation
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, "bad JSON", http.StatusBadRequest)
@@ -698,8 +700,9 @@ func readAlsaSeq() error {
 // data = 12-byte data union starting at alsaseq.EventOffData.
 //
 // Fixed-length event data layouts:
-//   Note (snd_seq_ev_note):    data[0]=ch, data[1]=note, data[2]=vel, data[3]=off_vel
-//   Control (snd_seq_ev_ctrl): data[0]=ch, data[1..3]=unused, data[4..7]=param, data[8..11]=value
+//
+//	Note (snd_seq_ev_note):    data[0]=ch, data[1]=note, data[2]=vel, data[3]=off_vel
+//	Control (snd_seq_ev_ctrl): data[0]=ch, data[1..3]=unused, data[4..7]=param, data[8..11]=value
 func processFixedEvent(evType uint8, data []byte) {
 	switch evType {
 	case alsaseq.EvNoteOn:
@@ -994,10 +997,10 @@ const (
 // LED animation types (MIDI channel 1–15 selects type+speed; ch 0 = no animation).
 // Push 2/3 MIDI spec §LED Animation: base color on ch 0, target+type+speed on ch 1–15.
 const (
-	LEDAnimNone    = ""         // no animation (ch 0 only)
-	LEDAnimOneShot = "oneshot"  // fade once from base to target, then hold target
-	LEDAnimPulse   = "pulse"    // continuous pulse between base and target
-	LEDAnimBlink   = "blink"    // continuous blink between base and target
+	LEDAnimNone    = ""        // no animation (ch 0 only)
+	LEDAnimOneShot = "oneshot" // fade once from base to target, then hold target
+	LEDAnimPulse   = "pulse"   // continuous pulse between base and target
+	LEDAnimBlink   = "blink"   // continuous blink between base and target
 )
 
 // LED animation speeds (duration per cycle).
@@ -1034,12 +1037,12 @@ func ledAnimChannel(animType, animSpeed string) byte {
 
 // LEDConfig defines how a specific CC LED responds to button presses.
 type LEDConfig struct {
-	Mode       string `json:"mode"`                  // LEDModeTrigger | LEDModeMomentary | LEDModeExclusive
-	Color      uint8  `json:"color"`                 // palette index for "on" state (0=off)
-	Group      string `json:"group,omitempty"`        // exclusive-mode group name
-	AnimType   string `json:"anim_type,omitempty"`   // LEDAnimOneShot | LEDAnimPulse | LEDAnimBlink
-	AnimSpeed  string `json:"anim_speed,omitempty"`  // LEDAnimSpeed* constant
-	AnimColor  uint8  `json:"anim_color,omitempty"`  // target palette index for animation
+	Mode      string `json:"mode"`                 // LEDModeTrigger | LEDModeMomentary | LEDModeExclusive
+	Color     uint8  `json:"color"`                // palette index for "on" state (0=off)
+	Group     string `json:"group,omitempty"`      // exclusive-mode group name
+	AnimType  string `json:"anim_type,omitempty"`  // LEDAnimOneShot | LEDAnimPulse | LEDAnimBlink
+	AnimSpeed string `json:"anim_speed,omitempty"` // LEDAnimSpeed* constant
+	AnimColor uint8  `json:"anim_color,omitempty"` // target palette index for animation
 }
 
 // namedColors (core/push3.NamedColors) maps convenience names to Push 3
@@ -1583,8 +1586,8 @@ func handleMidiPorts(w http.ResponseWriter, r *http.Request) {
 func subscribeMidiPort(client, port byte) {
 	midiTargetMu.Lock()
 	midiTargetClient = client
-	midiTargetPort   = port
-	midiAutoDetect   = false // user took manual control; don't override on reconnect
+	midiTargetPort = port
+	midiAutoDetect = false // user took manual control; don't override on reconnect
 	oldFd := midiSeqFd
 	if oldFd >= 0 {
 		midiSeqFd = -1 // mark as externally closed so defer in readAlsaSeq skips it
@@ -1644,7 +1647,8 @@ var midiFiltFile = "/data/push-hack/hacks/push-display/midiflt" // var: tests
 
 var (
 	midiFiltMu          sync.Mutex
-	midiFiltData        []byte // mmap'd slice, len=16; nil if unavailable
+	midiFiltData        []byte      // mmap'd slice, len=16; nil if unavailable
+	midiFiltInfo        os.FileInfo // the file it is from (sharedfiles.go)
 	midiFiltLastAttempt time.Time
 )
 
@@ -1667,11 +1671,16 @@ func ensureMidiFilt() []byte {
 		return nil
 	}
 	midiFiltLastAttempt = time.Now()
+	midiFiltData, midiFiltInfo = openMidiFilt()
+	return midiFiltData
+}
 
+// openMidiFilt maps midiflt and creates it if needed. nil: try again later.
+func openMidiFilt() ([]byte, os.FileInfo) {
 	f, err := os.OpenFile(midiFiltFile, os.O_RDWR|os.O_CREATE, 0666)
 	if err != nil {
 		log.Printf("midi_filt: open %s: %v", midiFiltFile, err)
-		return nil
+		return nil, nil
 	}
 	defer f.Close()
 	// push-manager runs as root, Push3 -- and the hook inside it -- as
@@ -1690,13 +1699,17 @@ func ensureMidiFilt() []byte {
 	}
 	if err := reserve(f, midiFiltSize); err != nil {
 		log.Printf("midi_filt: no space, no filter for now: %v", err)
-		return nil
+		return nil, nil
+	}
+	st, err := f.Stat()
+	if err != nil {
+		return nil, nil
 	}
 	data, err := syscall.Mmap(int(f.Fd()), 0, midiFiltSize,
 		syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
 	if err != nil {
 		log.Printf("midi_filt: mmap: %v", err)
-		return nil
+		return nil, nil
 	}
 	// Write magic if not set
 	existing := binary.LittleEndian.Uint32(data[0:4])
@@ -1704,9 +1717,8 @@ func ensureMidiFilt() []byte {
 		binary.LittleEndian.PutUint32(data[0:4], midiFiltMagic)
 		data[4] = 0 // enabled=0
 	}
-	midiFiltData = data
 	log.Printf("midi_filt: mapped %s (enabled=%d)", midiFiltFile, data[4])
-	return midiFiltData
+	return data, st
 }
 
 // midiflt bytes 5..15 are a bitmap of CCs that pass through while the

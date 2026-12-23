@@ -56,49 +56,62 @@ type Shm struct {
 	Path string
 
 	mu          sync.Mutex
-	keepMode    bool   // see KeepMode
-	buf         []byte // mmap'd bytes; nil if unavailable
+	keepMode    bool        // see KeepMode
+	buf         []byte      // mmap'd bytes; nil if unavailable. Never leaves mu: Recheck unmaps it
+	file        os.FileInfo // the file buf is from
 	lastAttempt time.Time
 
 	// OnConnect, if set, is called synchronously from Ensure/tryOpen after a
-	// successful (re)connect, with the frame_seq read from shm (0 = a fresh
+	// first successful connect (not from Recheck), with the frame_seq read from shm (0 = a fresh
 	// hook load that hasn't rendered anything yet). Lets a caller trigger a
 	// startup splash or similar without this package knowing about OSD.
 	OnConnect func(frameSeq uint32)
 }
 
-// tryOpen attempts to mmap File. Caller must hold mu.
-func (s *Shm) tryOpen() {
-	path := s.Path
-	if path == "" {
-		path = File
+func (s *Shm) path() string {
+	if s.Path == "" {
+		return File
 	}
-	f, err := os.OpenFile(path, os.O_RDWR, 0664)
+	return s.Path
+}
+
+// open maps the file. nil: not there or not ready, try again later.
+func (s *Shm) open() ([]byte, os.FileInfo) {
+	f, err := os.OpenFile(s.path(), os.O_RDWR, 0664)
 	if err != nil {
-		return // hook not running yet — silent
+		return nil, nil // hook not running yet — silent
 	}
 	defer f.Close()
 	// Disk full, or the hook has made the file and not grown it yet. A read
 	// behind its end is SIGBUS and ends the program.
-	if st, err := f.Stat(); err != nil || st.Size() < totalSize {
-		return // as no file: try again
+	st, err := f.Stat()
+	if err != nil || st.Size() < totalSize {
+		return nil, nil // as no file: try again
 	}
 
 	data, err := syscall.Mmap(int(f.Fd()), 0, totalSize,
 		syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
 	if err != nil {
 		log.Printf("display shm: mmap: %v", err)
-		return
+		return nil, nil
 	}
 
 	m := binary.LittleEndian.Uint32(data[offMagic:])
 	if m != magic {
 		log.Printf("display shm: bad magic 0x%08X (hook may not be loaded yet)", m)
 		syscall.Munmap(data) //nolint
+		return nil, nil
+	}
+	return data, st
+}
+
+// tryOpen attempts to mmap File. Caller must hold mu.
+func (s *Shm) tryOpen() {
+	data, st := s.open()
+	if data == nil {
 		return
 	}
-
-	s.buf = data
+	s.buf, s.file = data, st
 	seq := binary.LittleEndian.Uint32(data[offFrameSeq:])
 	if seq > 0 {
 		// We were running before this connect; reset any stale takeover.
@@ -129,6 +142,39 @@ func (s *Shm) Ensure() {
 	}
 	s.lastAttempt = time.Now()
 	s.tryOpen()
+}
+
+// Recheck: push-display installed anew makes a new file, and buf is the deleted
+// one, that no hook reads. Take the new file, and say so. No file, or not ready:
+// keep the old one. For a slow ticker, not for drawing. Not connected: see Ensure.
+func (s *Shm) Recheck() bool {
+	s.mu.Lock()
+	was := s.file
+	s.mu.Unlock()
+	if !replaced(s.path(), was) {
+		return false
+	}
+	data, st := s.open()
+	if data == nil {
+		return false
+	}
+	s.mu.Lock()
+	old := s.buf
+	s.buf, s.file = data, st
+	s.mu.Unlock()
+	syscall.Munmap(old) //nolint // all use is under mu, so nobody has it now
+	log.Printf("display shm: new file, connected again")
+	return true
+}
+
+// replaced: another file is at path now than was. A mapped file keeps its
+// inode number, so a new file cannot have the same.
+func replaced(path string, was os.FileInfo) bool {
+	if was == nil {
+		return false
+	}
+	now, err := os.Stat(path)
+	return err == nil && !os.SameFile(was, now)
 }
 
 // KeepMode: the next connects leave the mode alone. For a caller that comes

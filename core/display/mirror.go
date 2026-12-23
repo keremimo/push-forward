@@ -35,7 +35,8 @@ type Mirror struct {
 	Path string // default MirrorFile; a test points it at a temp file
 
 	mu          sync.Mutex
-	buf         []byte
+	buf         []byte      // never leaves mu: Recheck unmaps it
+	file        os.FileInfo // the file buf is from
 	lastAttempt time.Time
 }
 
@@ -48,27 +49,56 @@ func (m *Mirror) Ensure() {
 		return
 	}
 	m.lastAttempt = time.Now()
-	path := m.Path
-	if path == "" {
-		path = MirrorFile
+	m.buf, m.file = m.open()
+}
+
+// Recheck is Shm.Recheck for the mirror.
+func (m *Mirror) Recheck() bool {
+	m.mu.Lock()
+	was := m.file
+	m.mu.Unlock()
+	if !replaced(m.path(), was) {
+		return false
 	}
-	f, err := os.Open(path)
+	data, st := m.open()
+	if data == nil {
+		return false
+	}
+	m.mu.Lock()
+	old := m.buf
+	m.buf, m.file = data, st
+	m.mu.Unlock()
+	syscall.Munmap(old) //nolint // all use is under mu
+	return true
+}
+
+func (m *Mirror) path() string {
+	if m.Path == "" {
+		return MirrorFile
+	}
+	return m.Path
+}
+
+// open maps the file. nil: not there or not ready.
+func (m *Mirror) open() ([]byte, os.FileInfo) {
+	f, err := os.Open(m.path())
 	if err != nil {
-		return
+		return nil, nil
 	}
 	defer f.Close()
-	if st, err := f.Stat(); err != nil || st.Size() < mirrorSize {
-		return
+	st, err := f.Stat()
+	if err != nil || st.Size() < mirrorSize {
+		return nil, nil
 	}
 	data, err := syscall.Mmap(int(f.Fd()), 0, mirrorSize, syscall.PROT_READ, syscall.MAP_SHARED)
 	if err != nil {
-		return
+		return nil, nil
 	}
 	if binary.LittleEndian.Uint32(data) != mirrorMagic || binary.LittleEndian.Uint32(data[4:]) != mirrorVersion {
 		syscall.Munmap(data) //nolint
-		return
+		return nil, nil
 	}
-	m.buf = data
+	return data, st
 }
 
 // Connected reports whether the file is mapped.

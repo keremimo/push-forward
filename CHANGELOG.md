@@ -48,6 +48,7 @@ between minor versions).
 ### Fixed
 
 - Push Manager could stop when the storage was full, or when it started in the same moment as the Push app: it used a shared file (`framebuf`, `midiflt`, `midipass`) that was still too short or had no space on the disk. It now waits and tries again.
+- Push Hack's screens and the button filter work again by themselves after `uninstall.sh --hack push-display` and `install.sh --hack push-display`. Push Manager kept using the deleted shared files until it was restarted. It now looks every 5 seconds if the files are new, connects again, and gives the screen and the buttons back to Live.
 - `install.sh` could report a stopped service as active.
 - Push Hack update: a power cut in the middle of the file swap could leave new and old files mixed. The next start of Push Manager now puts all old files back. This also works if the power fails while the old files go back.
 - Push Hack update: a record of an interrupted update could put old files over files installed later from a computer. It is dropped now, also by `install.sh --hack`, `--repair` and `deploy.sh`. If an old file cannot be put back, the message says so and Push Manager tries again at its next start.

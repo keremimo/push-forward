@@ -265,6 +265,25 @@ svc start || fail "old line: exit $?"
 eq "old line: log" "$(log)" ""
 grep -q 'start-guard 2>/dev/null' "$PUSH3_INITD" || fail "old line stays"
 
+new "boot, we are before push3 (S20): this start has the guard already"
+svc start || fail "exit $?"
+"$PUSH3_INITD" start >/dev/null 2>&1
+eq log "$(log)" "start:$HOOK "
+
+new "boot, we are after push3 (S99): this start goes on, the next one has the guard"
+"$PUSH3_INITD" start >/dev/null 2>&1
+svc start || fail "exit $?"
+eq log "$(log)" "start:none "
+end_app
+"$PUSH3_INITD" start >/dev/null 2>&1
+eq "next start" "$(log)" "start:none start:$HOOK "
+
+new "shutdown after push3 (K20 after K19): lines stay"
+svc patch
+end_app
+RUNLEVEL=6 svc stop || fail "exit $?"
+eq line "$(lines "$MARKER")" 1
+
 new "stop and start, as the original's installer does"
 svc patch
 start_app

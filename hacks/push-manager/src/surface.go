@@ -333,10 +333,16 @@ func (s *Surface) Leave(app, to string) error {
 // latches. After Cancel, Home opens again as usual. Outside Home's hands,
 // the Shadow UI or an old hack (Keyboard Visualizer) may hold the surface
 // too: it goes back to Live the same way.
-func (s *Surface) PowerPress() {
+func (s *Surface) PowerPress() { s.backToLive("power button") }
+
+// NewHook: the Push app has a new hook with new files, so it has the screen and
+// the buttons, whatever we think. The same way back.
+func (s *Surface) NewHook() { s.backToLive("new push-display files") }
+
+func (s *Surface) backToLive(why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	log.Printf("surface: power button, owner %s", s.own)
+	log.Printf("surface: %s, owner %s", why, s.own)
 	if s.own != ownOutside {
 		s.toLive()
 		return

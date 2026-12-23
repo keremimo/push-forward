@@ -345,6 +345,11 @@ func TestSurfacePowerPress(t *testing.T) {
 	if b.own != ownOutside || b.io.home {
 		t.Fatalf("power press from Home: owner %s, home drawn %v", b.own, b.io.home)
 	}
+	b.Gesture(1)
+	b.NewHook() // push-display installed anew: Push started again under Home
+	if b.own != ownOutside || b.io.home || b.io.intercept || b.io.display {
+		t.Fatalf("new hook: owner %s, %+v", b.own, b.io)
+	}
 }
 
 // A press in Live changes nothing; one with the Shadow UI or an old hack
