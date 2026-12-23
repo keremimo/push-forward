@@ -80,7 +80,7 @@ rust:
 test-rust: rust
 	$(call cargo_so,$(RUST_PANIC),--features panic-test)
 	sh test/exports_test.sh $(RUST_OUT)
-	! sh test/exports_test.sh $(RUST_PANIC)   # must see that this one is a test build
+	sh test/exports_test.sh $(RUST_PANIC) | grep 'test build'   # must see that this one is
 	hook/test/run.sh extra $(RUST_OUT)
 	hook/test/run.sh panic $(RUST_PANIC)
 

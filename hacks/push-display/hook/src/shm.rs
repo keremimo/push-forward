@@ -207,24 +207,45 @@ fn map<T>(fd: &OwnedFd, prot: c_int) -> *mut T {
     m.cast()
 }
 
+/// a signal can break it off: again, a few times. 0 = done, else error number.
+fn uninterrupted(call: impl Fn() -> c_int) -> c_int {
+    let mut why = libc::EINTR;
+    for _ in 0..10 {
+        why = call();
+        if why != libc::EINTR {
+            break;
+        }
+    }
+    why
+}
+
 /// file has `size` bytes, all with room on disk. a hole on a full disk = SIGBUS at first touch.
-/// bytes that are there stay. false: no room.
+/// bytes that are there stay. false: no room, do not map. size is right even then, if it can be:
+/// push-manager maps the file too, and dies on a short one. next start fills the holes.
 fn make_room(fd: c_int, size: usize) -> bool {
     let size = size as libc::off_t;
     if stat_of(fd).is_some_and(|st| st.st_size < size) {
         // SAFETY: no pointers.
-        return unsafe { libc::posix_fallocate(fd, 0, size) } == 0;
+        let done = uninterrupted(|| unsafe { libc::posix_fallocate(fd, 0, size) }) == 0;
+        if !done {
+            // SAFETY: no pointers.
+            unsafe { libc::ftruncate(fd, size) };
+        }
+        return done;
     }
     // long enough, but may have holes. not posix_fallocate: where the disk cannot do it, glibc
     // writes zeros itself, maybe over what push-manager writes now.
-    // SAFETY: no pointers.
-    if unsafe { libc::fallocate(fd, 0, 0, size) } == 0 {
-        return true;
-    }
-    // SAFETY: errno of this thread.
-    let why = unsafe { *libc::__errno_location() };
-    // not a word about room: go on, as C
-    !matches!(why, libc::ENOSPC | libc::EDQUOT | libc::EIO)
+    let why = uninterrupted(|| {
+        // SAFETY: no pointers. then errno of this thread.
+        unsafe {
+            match libc::fallocate(fd, 0, 0, size) {
+                0 => 0,
+                _ => *libc::__errno_location(),
+            }
+        }
+    });
+    // other errors: not a word about room, go on, as C
+    !matches!(why, libc::ENOSPC | libc::EDQUOT | libc::EIO | libc::EINTR)
 }
 
 /// file full size, everybody may write (push-manager is root, Push3 is not), then map. null = failed.

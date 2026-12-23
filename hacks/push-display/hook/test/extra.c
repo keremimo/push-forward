@@ -4,7 +4,7 @@
  *   Push3 pending  cancel already waiting when the hook does its own file work: hook part ends whole, then the thread
  *   Push3 full     no room for the shared files: Push3 lives, frames and events go through
  *   Push3 submit   first call is libusb_submit_transfer
- *   Push3 load     nothing
+ *   Push3 load     the shared files are there and Push3 can use them
  *   Push3 long     3 GiB of pixels without a new header: C hook writes before mirror, ours must not
  *   Push3 bench    1000 frames each: passthrough, takeover
  * With -DLIB: fake libusb and libasound for it. */
@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -35,6 +36,21 @@ int libusb_bulk_transfer(void *h, unsigned char ep, unsigned char *d, int n, int
     return 0;
 }
 int libusb_submit_transfer(struct libusb_transfer *t) { (void)t; return 5; }
+
+/* EINTR=n: first n calls for room are broken off by a signal. */
+static int broken_off(void) {
+    static int left = -1;
+    if (left < 0) left = getenv("EINTR") ? atoi(getenv("EINTR")) : 0;
+    return left > 0 && left--;
+}
+int posix_fallocate(int fd, off_t at, off_t n) {
+    if (broken_off()) return EINTR;
+    return syscall(SYS_fallocate, fd, 0, at, n) == 0 ? 0 : errno;
+}
+int fallocate(int fd, int mode, off_t at, off_t n) {
+    if (broken_off()) { errno = EINTR; return -1; }
+    return (int)syscall(SYS_fallocate, fd, mode, at, n);
+}
 int snd_seq_event_input(void *seq, void **ev) {
     static unsigned char e[28];
     (void)seq;
@@ -211,7 +227,7 @@ int main(int argc, char **argv) {
     }
     else if (!strcmp(what, "pending")) test_pending();
     else if (!strcmp(what, "full")) test_full();
-    else if (!strcmp(what, "load")) return 0;
+    else if (!strcmp(what, "load")) check(in_log("shm=0x") && in_log("mirror: ready") && in_log("midi_filt: initialized"), "all shared files in use");
     else if (!strcmp(what, "submit")) {
         unsigned char d[4] = { 1, 2, 3, 4 };
         struct libusb_transfer t = { .ep = 0x83, .length = 4, .buf = d };

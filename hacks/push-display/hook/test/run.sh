@@ -34,9 +34,21 @@ if [ "${1:-}" = --inside ]; then
             [ $(($(stat -c %b $D/$f) * 512)) -ge "$(stat -c %s $D/$f)" ] || { echo "FAIL: $f has holes"; bad=1; }
         done
         rm -rf ${D:?}; ln -s /small $D
-        t full "new files"
-        rm -f /small/*; truncate -s 655376 /small/framebuf; truncate -s 327696 /small/mirror
-        t full "files with holes"
+        # Every file full size, also without room: push-manager maps it, a short one kills it.
+        sizes() {
+            for f in framebuf:655376 mirror:327696 midiflt:16; do
+                n=$(stat -c %s /small/${f%:*} 2>/dev/null || echo none)
+                [ "$n" = ${f#*:} ] || { echo "FAIL: $1: ${f%:*} has size $n"; bad=1; }
+            done
+        }
+        fill() { head -c 4M /dev/zero >/small/fill 2>/dev/null || true; truncate -s "-$1" /small/fill; }
+        fill 64K; t full "64 KiB free"; sizes "64 KiB free"
+        t full "64 KiB free, second start"; sizes "second start"
+        rm -f /small/*; fill 0; t full "nothing free"; sizes "nothing free"
+        rm /small/fill; t load "room again"; sizes "room again"
+        rm -f /small/*; export EINTR=3; t load "EINTR 3 times"; sizes "EINTR 3 times"
+        rm -f /small/*; export EINTR=100000; t full "EINTR for ever"; sizes "EINTR for ever"
+        unset EINTR
         exit $bad ;;
     panic)
         L=/data/push-hack/logs/push-hook.log
@@ -56,7 +68,7 @@ box() { docker run --rm --init --network none --platform linux/amd64 -v "$TMP":/
 case $what in
 bench | extra)
     cp "$1" "$TMP/a.so"; cp "${2:-$1}" "$TMP/b.so"
-    box --tmpfs /small:size=64k -v "$TMP/a.so":/a.so:ro -v "$TMP/b.so":/b.so:ro $IMAGE bash /src/run.sh --inside "$what"
+    box --tmpfs /small:size=2m -v "$TMP/a.so":/a.so:ro -v "$TMP/b.so":/b.so:ro $IMAGE bash /src/run.sh --inside "$what"
     ;;
 panic)
     cp "$DISPLAY_DIR/src/push_hook.c" "$DISPLAY_DIR/src/splash_data.h" "$TMP"
