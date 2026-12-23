@@ -6,7 +6,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use ureq::Agent;
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
 
@@ -129,8 +129,17 @@ impl Client {
     }
 
     fn ask(&self, url: &str, time: Duration) -> Result<(Option<u64>, Box<dyn Read>), ureq::Error> {
-        let request = self.agent.get(url).config().timeout_global(Some(time));
-        let body = request.build().call()?.into_body();
+        let (start, mut again) = (Instant::now(), 2);
+        let answer = loop {
+            let left = time.saturating_sub(start.elapsed());
+            let request = self.agent.get(url).config().timeout_global(Some(left));
+            match request.build().call() {
+                // a kept connection that the server closes in this moment: no answer has begun
+                Err(ureq::Error::Io(e)) if again > 0 && closed(&e) => again -= 1,
+                done => break done?,
+            }
+        };
+        let body = answer.into_body();
         Ok((body.content_length(), Box::new(body.into_reader())))
     }
 
@@ -176,6 +185,11 @@ impl Read for Body {
         self.left = left.ok_or_else(|| io::Error::other(failed(&self.url, &too_big(self.most))))?;
         Ok(n)
     }
+}
+
+fn closed(e: &io::Error) -> bool {
+    use io::ErrorKind::{BrokenPipe, ConnectionReset, UnexpectedEof};
+    matches!(e.kind(), BrokenPipe | ConnectionReset | UnexpectedEof)
 }
 
 fn too_big(most: u64) -> String {

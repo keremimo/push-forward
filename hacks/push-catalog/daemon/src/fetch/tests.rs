@@ -9,7 +9,6 @@ use std::net::TcpListener;
 use std::process::Command;
 use std::sync::Mutex;
 use std::thread::{sleep, spawn};
-use std::time::Instant;
 
 /// A server on 127.0.0.1, until the tests end. Pages can come later.
 #[derive(Clone)]
@@ -26,6 +25,7 @@ struct Page {
     answer: Vec<u8>, // head too
     stays: bool,     // does not close after it
     slow: bool,      // then a byte each 300 ms
+    drops: usize,    // so often no answer, only closed
 }
 
 impl Site {
@@ -106,7 +106,13 @@ impl Site {
             answer: b"HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n".into(),
             stays: false,
             slow: false,
+            drops: 0,
         });
+        if page.drops > 0 {
+            let mut pages = self.0.pages.lock().unwrap();
+            pages.get_mut(&path).unwrap().drops -= 1;
+            return Ok(());
+        }
         stream.get_mut().write_all(&page.answer)?;
         stream.get_mut().flush()?;
         let start = Instant::now();
@@ -145,6 +151,7 @@ impl Site {
             answer,
             stays,
             slow,
+            drops: 0,
         };
         self.0.pages.lock().unwrap().insert(path.into(), page);
     }
@@ -251,6 +258,22 @@ fn each_request_has_our_name_also_after_a_redirect() {
         site.asked(),
         ["/a push-catalog/1.2.3", "/b push-catalog/1.2.3"]
     );
+}
+
+/// A connection that is used again can be closed by the server in that moment.
+#[test]
+fn a_connection_that_ends_without_an_answer() {
+    let site = Site::new();
+    let c = client(&site.url("/"));
+    site.put("/a", b"text");
+    let drops = |n| site.0.pages.lock().unwrap().get_mut("/a").unwrap().drops = n;
+    drops(2);
+    assert_eq!(body(&c, &site.url("/a")).unwrap(), b"text");
+    assert_eq!(site.asked().len(), 3);
+    drops(9);
+    let why = body(&c, &site.url("/a")).unwrap_err();
+    assert!(why.contains("disconnected"), "{why}");
+    assert_eq!(site.asked().len(), 3);
 }
 
 #[test]
