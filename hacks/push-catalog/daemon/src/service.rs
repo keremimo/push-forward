@@ -200,12 +200,10 @@ pub fn replace(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     sync_folder(path.parent().unwrap_or(Path::new("/")))
 }
 
-/// update-rc.d knows only the real /etc. false: not used.
+/// false: is not there, or was killed at the limit.
 fn update_rc(p: &Places, args: &[&str]) -> bool {
-    if p.initd != Path::new("/etc/init.d") || p.rc != Path::new("/etc") {
-        return false;
-    }
-    runs(Command::new("update-rc.d").args(args), LIMIT)
+    let program = p.update_rc.as_ref();
+    program.is_some_and(|u| runs(Command::new(u).args(args), LIMIT))
 }
 
 /// Without its output. false: is not there, or was killed at the limit.
@@ -228,8 +226,16 @@ pub fn link(p: &Places, id: &str) {
     let script = p.script(id);
     let ours = !update_rc(p, &[&service(id), "defaults"]);
     for n in (2..=5).filter(|_| ours) {
-        let at = p.rc.join(format!("rc{n}.d/S99{}", service(id)));
-        if !fs::read_link(&at).is_ok_and(|to| to == script) {
+        let dir = p.rc.join(format!("rc{n}.d"));
+        // one per folder, whatever its number: two start the hack twice
+        let mut there = names(&dir, "S", &service(id));
+        there.retain(|at| leads(at, &script));
+        there.sort();
+        for second in there.iter().skip(1) {
+            let _ = fs::remove_file(second);
+        }
+        if there.is_empty() {
+            let at = dir.join(format!("S99{}", service(id)));
             let _ = fs::remove_file(&at);
             let _ = symlink(&script, &at);
         }
@@ -265,6 +271,13 @@ fn sync_links(p: &Places) -> io::Result<()> {
 /// picks the number, so any will do.
 pub fn has_link(p: &Places, id: &str) -> bool {
     !links(p, id).is_empty()
+}
+
+/// Also by a relative link, as update-rc.d makes them.
+fn leads(link: &Path, script: &Path) -> bool {
+    let real = |path| fs::canonicalize(path).ok();
+    fs::read_link(link).is_ok_and(|to| to == script)
+        || real(link).is_some_and(|to| real(script) == Some(to))
 }
 
 /// rc*.d/S*push-hack-<id>
@@ -540,6 +553,36 @@ pub mod tests {
         assert!(start.elapsed() < Duration::from_secs(5), "waited");
         assert!(runs(&mut Command::new("false"), LIMIT));
         assert!(!runs(&mut Command::new("/nowhere/update-rc.d"), LIMIT));
+    }
+
+    // else a start of the Push starts the hack twice, and stop ends one
+    #[test]
+    fn never_two_links_in_one_folder() {
+        let t = Folder::new();
+        let p = places(&t);
+        fs::write(p.script("a"), "").unwrap();
+        fs::write(p.script("x-push-hack-a"), "").unwrap();
+        let at = |name: &str| p.rc.join(name);
+        for n in 2..=5 {
+            fs::create_dir(at(&format!("rc{n}.d"))).unwrap();
+        }
+        symlink(p.script("a"), at("rc2.d/S20push-hack-a")).unwrap();
+        symlink("../../initd/push-hack-a", at("rc3.d/S01push-hack-a")).unwrap();
+        symlink(p.script("a"), at("rc3.d/S99push-hack-a")).unwrap(); // two already
+        symlink("/nowhere", at("rc4.d/S20push-hack-a")).unwrap(); // starts nothing
+        let other = at("rc5.d/S20push-hack-x-push-hack-a");
+        symlink(p.script("x-push-hack-a"), &other).unwrap();
+        for _ in 0..2 {
+            link(&p, "a");
+            for n in 2..=5 {
+                let all = names(&at(&format!("rc{n}.d")), "S", "push-hack-a");
+                let ours = all.iter().filter_map(|l| fs::canonicalize(l).ok());
+                let script = fs::canonicalize(p.script("a")).unwrap();
+                assert_eq!(ours.filter(|to| *to == script).count(), 1, "rc{n}: {all:?}");
+            }
+        }
+        assert!(at("rc2.d/S20push-hack-a").exists() && other.exists());
+        assert!(!at("rc2.d/S99push-hack-a").exists());
     }
 
     #[test]

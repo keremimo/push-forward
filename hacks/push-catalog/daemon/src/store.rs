@@ -429,16 +429,20 @@ pub fn disable(p: &Places, id: &str, say: Say) -> Done {
     if trouble.is_none() && !p.script(id).is_file() {
         return fail(say, &format!("hack '{id}' has no service to disable"));
     }
+    let (mut listed, mut why) = (Ok(()), String::new());
     if trouble.is_some() && folder && !p.list().is_file() {
         // with no list repair turns all on, and nothing says that this one is off
-        let _ = write_list(p, on_now(p).0, &mut |_| ()); // record says what is wrong
+        listed = write_list(p, on_now(p).0, &mut |line| why = line.into());
     }
     let (off, runs) = turn_off(p, id, say);
+    if listed.is_err() && off.is_ok() {
+        say(&why); // else turn_off has said it
+    }
     if runs {
         let why = format!("{id}: still running. It stays off after the next start of your Push.");
         return fail(say, &why);
     }
-    off?;
+    listed.and(off)?;
     if let Some(why) = trouble {
         say(&format!(">> {id}: {why}"));
     }

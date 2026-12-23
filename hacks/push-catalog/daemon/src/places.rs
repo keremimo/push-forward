@@ -9,6 +9,8 @@ pub struct Places {
     pub push_hack: PathBuf,
     pub initd: PathBuf,
     pub rc: PathBuf, // has rc2.d and so on
+    /// Knows only the real /etc. None: we make the links.
+    pub update_rc: Option<PathBuf>,
     pub vst3: PathBuf,
     pub presets: PathBuf,
     pub remote_scripts: PathBuf,
@@ -33,10 +35,14 @@ impl Places {
     fn from(env: impl Fn(&str) -> Option<OsString>) -> Places {
         let set = |name| env(name).filter(|v| !v.is_empty()).map(PathBuf::from);
         let place = |name, usual: &str| set(name).unwrap_or_else(|| usual.into());
+        let initd = place("PUSH_HACK_INITD_DIR", "/etc/init.d");
+        let rc = place("PUSH_HACK_RC_DIR", "/etc");
+        let real = initd == Path::new("/etc/init.d") && rc == Path::new("/etc");
         Places {
             push_hack: place("PUSH_HACK_DIR", "/data/push-hack"),
-            initd: place("PUSH_HACK_INITD_DIR", "/etc/init.d"),
-            rc: place("PUSH_HACK_RC_DIR", "/etc"),
+            initd,
+            rc,
+            update_rc: real.then(|| "update-rc.d".into()),
             vst3: place("PUSH_CATALOG_VST3_DIR", "/data/.vst3"),
             presets: place("PUSH_CATALOG_PRESETS_DIR", &format!("{LIBRARY}/Presets")),
             remote_scripts: format!("{LIBRARY}/Remote Scripts").into(),
@@ -91,6 +97,7 @@ pub mod tests {
             push_hack: dir.join("data"),
             initd: dir.join("initd"),
             rc: dir.join("etc"),
+            update_rc: None,
             vst3: dir.join("vst3"),
             presets: dir.join("library/Presets"),
             remote_scripts: dir.join("library/Remote Scripts"),
@@ -108,6 +115,7 @@ pub mod tests {
         is(p.script("a"), "/etc/init.d/push-hack-a");
         is(p.pid_file("a"), "/var/run/push-hack-a.pid");
         is(p.rc, "/etc");
+        is(p.update_rc.unwrap(), "update-rc.d");
         is(p.vst3, "/data/.vst3");
         is(p.presets, "/data/Music/Ableton/User Library/Presets");
         is(
@@ -120,6 +128,7 @@ pub mod tests {
         is(p.script("a"), "/t/PUSH_HACK_INITD_DIR/push-hack-a");
         is(p.pid_file("a"), "/t/PIDF");
         is(p.rc, "/t/PUSH_HACK_RC_DIR");
+        assert_eq!(p.update_rc, None);
         is(p.vst3, "/t/PUSH_CATALOG_VST3_DIR");
         is(p.presets, "/t/PUSH_CATALOG_PRESETS_DIR");
     }

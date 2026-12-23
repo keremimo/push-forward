@@ -786,6 +786,60 @@ fn what_is_nowhere_is_not_installed() {
     assert!(installed(&t.p).contains(&("push-manager".into(), true)));
 }
 
+// The limit is 3 s in tests
+#[test]
+fn an_update_rc_d_that_hangs_half_way_makes_no_second_link() {
+    let mut t = Push::new();
+    t.hack("a", "run");
+    t.script("a");
+    let program_of = |t: &Push, does: &str| {
+        let path = t.t.0.join("update-rc.d");
+        program(&path, &format!("#!/bin/sh\n{does}\n"));
+        path
+    };
+    let (rc, script) = (t.p.rc.display(), t.p.script("a"));
+    let does = format!(
+        "for n in 2 3; do ln -sf '{}' '{rc}'/rc$n.d/S20push-hack-a; done; exec sleep 60",
+        script.display()
+    );
+    t.p.update_rc = Some(program_of(&t, &does));
+    for _ in 0..2 {
+        t.good(t.act(enable, "a"));
+        for (n, want) in [(2, "S20"), (3, "S20"), (4, "S99"), (5, "S99")] {
+            let dir = fs::read_dir(t.p.rc.join(format!("rc{n}.d"))).unwrap();
+            let names: Vec<_> = dir.map(|e| e.unwrap().file_name()).collect();
+            assert_eq!(names, [format!("{want}push-hack-a").as_str()], "rc{n}.d");
+        }
+    }
+    t.good(t.act(disable, "a"));
+    assert!(!t.linked("a"));
+}
+
+#[test]
+fn a_bad_hack_that_cannot_be_written_down_as_off() {
+    let t = Push::new();
+    t.json("a", r#"{"binary":5}"#);
+    let new = t.p.push_hack.join("enabled-hacks.new");
+    fs::create_dir(&new).unwrap();
+    let said = t.bad(t.act(disable, "a"));
+    let errors: Vec<_> = said.lines().filter(|l| l.starts_with("error: ")).collect();
+    assert!(
+        errors.len() == 1 && errors[0].contains("enabled-hacks"),
+        "{said}"
+    );
+    assert!(!said.contains("disabled a"), "{said}");
+    // stopped all the same, and named once also if record sees it too
+    t.link("a");
+    t.script("a");
+    let said = t.bad(t.act(disable, "a"));
+    has(&said, &["stop push-hack-a"]);
+    assert_eq!(said.matches("error: ").count(), 1, "{said}");
+    assert!(!t.linked("a"));
+    fs::remove_dir(new).unwrap();
+    t.good(t.act(disable, "a"));
+    t.list_is("");
+}
+
 // after an update, before the repair. repair would turn all on
 #[test]
 fn a_hack_with_a_bad_binary_stays_off_without_a_list_too() {
