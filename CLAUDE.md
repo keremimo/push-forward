@@ -413,7 +413,8 @@ publishes:
    release with `scripts/package-release.sh`, and shows one number: the SHA-256 of the
    sorted list of file hashes. It can only read the repo. It publishes nothing, and no
    key is at GitHub. Its actions are pinned by commit hash.
-3. `EXPECT=<number> scripts/sign-release.sh` on the Mac builds the same commit, stops
+3. `EXPECT=<number> scripts/sign-release.sh` on the Mac clones the tag into a private
+   temp folder and builds, checks and signs only there. It stops
    if the number differs, and signs `dist/manifest.json` with `minisign`, which asks for
    the password itself. It uploads nothing and prints the next steps. All it checks:
    [docs/scripts.md](docs/scripts.md).

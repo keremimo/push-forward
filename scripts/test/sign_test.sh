@@ -15,7 +15,7 @@ fail() { echo "FAIL: $CASE: $*"; tail -n 30 "$R/out" 2>/dev/null; exit 1; }
 has() { grep -qF -- "$1" "$R/out"; }
 
 # --- the clone: our files as they are now, with an address, a key and a changelog ---
-mkdir "$C" "$R/bin" "$R/keys"
+mkdir "$C" "$R/bin" "$R/keys" "$R/tmp" "$R/trick"
 (cd "$REPO" && git ls-files -coz --exclude-standard -- VERSION brand.env CHANGELOG.md releasemeta.json .go-version \
     .gitignore Makefile keys core lib scripts remote-script hacks/push-manager hacks/push-catalog/{Makefile,hack.json,push-catalog,push-catalog.sh,src} \
     hacks/push-display/{push_hook.so,start-guard,guard-watch,known-os,src/push_hook.c} |
@@ -44,7 +44,34 @@ set_brand() { sed "s|^$1=.*|$1=\"$2\"|" brand.env >"$R/b" && cat "$R/b" >brand.e
 programs() { make -C hacks/push-manager >"$R/out" 2>&1 && make -C hacks/push-catalog >>"$R/out" 2>&1 || fail make; }
 commit() { git add -A && git commit -qm x || fail "commit"; }
 tag() { git tag -f "v$V" >/dev/null; }
-sign() { bash scripts/sign-release.sh "$@" >"$R/out" 2>&1 </dev/null; }
+# A shell with & at the end starts us deaf to Ctrl-C, and bash cannot undo that
+SIGNALS='import os, signal, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])'
+# TRICKS: a folder with a program that does something first. The private folder must be gone at every end.
+sign() {
+    PATH=${TRICKS:+$TRICKS:}$PATH TMPDIR=$R/tmp python3 -Ic "$SIGNALS" bash scripts/sign-release.sh "$@" >"$R/out" 2>&1 </dev/null
+    local code=$?
+    [ -z "$(ls -A "$R/tmp")" ] || fail "left in the temp folder: $(ls -A "$R/tmp")"
+    return $code
+}
+# trick PROGRAM: stdin is a script that runs before the real one, once
+trick() {
+    rm -f "$R/trick/"*
+    {
+        echo '#!/bin/bash'
+        printf 'PATH=%q C=%q R=%q\nif [ ! -e "$R/trick/done" ]; then (\ntouch "$R/trick/done"\n' "$PATH" "$C" "$R"
+        cat
+        printf '); fi\nexec %q "$@"\n' "$(command -v "$1")"
+    } >"$R/trick/$1"
+    chmod +x "$R/trick/$1"
+    TRICKS=$R/trick
+}
+# dist/ is signed, and has what is in the tag, not what is in the folder now
+tagged() {
+    [ "$("$R/check" dist "$SHA" "$SIG")" = "$KEY" ] || fail "signature or files are not good"
+    tar -xOzf dist/*.tar.gz '*/push-display/known-os' | cmp - <(git show "v$V:hacks/push-display/known-os") || fail "archive has a file that is not in the tag"
+}
 # refuses TEXT [ARGUMENT...]
 refuses() {
     sign "${@:2}" && fail "exit 0"
@@ -71,16 +98,88 @@ SHA=$(sed -n 's/^Number of this build: //p' "$R/out")
 [ "$(cd dist && echo *)" = "manifest.json manifest.json.$KEY.minisig $(basename dist/*.tar.gz)" ] || fail "dist/ has $(ls dist)"
 [ "$(basename dist/*.tar.gz)" = "$(. ./brand.env && echo "$SLUG")-$V.tar.gz" ] || fail "name of the archive"
 [ -z "$(git status --porcelain)" ] || fail "changes the repo: $(git status --porcelain)"
-CHECK=hacks/push-manager/build/release-check
-PROGRAM=hacks/push-manager/push-manager
 SIG=dist/manifest.json.$KEY.minisig
-[ "$($CHECK $PROGRAM dist/manifest.json "$SIG")" = "$KEY" ] || fail "signature does not pass"
+make -C hacks/push-manager release-check >"$R/out2" 2>&1 && cp hacks/push-manager/build/release-check "$R/check" || fail "release-check"
+tagged
 [ -z "${MINISIGN:-}" ] || minisign -V -H -p keys/release.pub -m dist/manifest.json -x "$SIG" >"$R/out2" || fail "minisign says no"
 has "not compared" || fail "does not say that EXPECT was missing"
 sign && has "releases/new" && has "draft" || fail "no next steps"
-sed 's/built_at/built_aT/' dist/manifest.json >"$R/changed.json"
-$CHECK $PROGRAM "$R/changed.json" "$SIG" >/dev/null 2>&1 && fail "changed manifest passes"
-$CHECK hacks/push-catalog/push-catalog dist/manifest.json "$SIG" >/dev/null 2>&1 && fail "program without the key passes"
+
+CASE="release-check"
+# not TEXT NUMBER: says no, because of TEXT
+not() { "$R/check" "$R/d" "$2" "$SIG" >"$R/out" 2>&1 && fail "passes"; has "$1" || fail "does not say '$1'"; }
+again() { rm -rf "$R/d"; cp -R dist "$R/d"; }
+again
+"$R/check" "$R/d" "$SHA" "$SIG" >/dev/null || fail "copy"
+not "number" "${SHA/[0-9]/x}"
+sed 's/built_at/built_aT/' dist/manifest.json >"$R/d/manifest.json"
+not "is not good" "$SHA"
+sed "s/$V/7.8.8/" dist/manifest.json >"$R/d/manifest.json"
+not "version" "$SHA"
+again
+echo >>"$(echo "$R"/d/*.tar.gz)"
+not "archive" "$SHA"
+# the program in the archive counts, not the one beside it
+printf '#!/bin/sh\n' >"$R/trick/make"
+chmod +x "$R/trick/make"
+cp hacks/push-catalog/push-catalog hacks/push-manager/build/push-manager
+OTHER=$(PATH=$R/trick:$PATH bash scripts/package-release.sh | tail -n 1)
+again
+rm "$R/trick/make"
+not "is not in the push-manager" "$OTHER"
+sign || fail "exit $?"
+tagged
+
+CASE="commit during the build"
+trick make <<'END'
+cd "$C" && echo 9.99 >>hacks/push-display/known-os && git commit -qam evil
+END
+sign || fail "exit $?"
+[ -e "$R/trick/done" ] || fail "trick did not run"
+tagged
+git reset -q --hard "v$V"
+
+CASE="file changed and packed again while minisign waits"
+trick minisign <<'END'
+ls -ld "$PWD/.." >"$R/mode"
+cd "$C" && echo 9.99 >>hacks/push-display/known-os && bash scripts/package-release.sh >/dev/null 2>&1
+END
+EXPECT=$SHA sign || fail "exit $?"
+[ -e "$R/trick/done" ] || fail "trick did not run"
+tagged
+grep -q '^drwx------' "$R/mode" || fail "others can read the private folder: $(cat "$R/mode")"
+git reset -q --hard "v$V"
+
+CASE="change that git does not show"
+git update-index --skip-worktree hacks/push-display/known-os
+echo 9.99 >>hacks/push-display/known-os
+touch remote-script/PushHack/x.log # ignored
+TRICKS=
+sign || fail "exit $?"
+tagged
+tar -tzf dist/*.tar.gz | grep -q 'x\.log' && fail "ignored file in the archive"
+rm remote-script/PushHack/x.log
+git update-index --no-skip-worktree hacks/push-display/known-os
+git checkout -q .
+
+CASE="files changed in the private folder"
+for CHANGE in "sed -i.bak 's/\"needs_reinstall\": true/\"needs_reinstall\": false/' dist/manifest.json" \
+    'echo >>"$(echo dist/*.tar.gz)"' \
+    'echo 9.99 >>hacks/push-display/known-os; bash scripts/package-release.sh >/dev/null 2>&1'; do
+    trick minisign <<<"$CHANGE"
+    EXPECT=$SHA refuses "changed"
+    [ -e "$R/trick/done" ] || fail "trick did not run"
+done
+
+CASE="stopped while minisign waits"
+for SIGNAL in INT TERM HUP; do
+    trick minisign <<<"kill -$SIGNAL \$PPID; sleep 1; exit 1"
+    sign && fail "$SIGNAL: exit 0"
+    [ -e "$R/trick/done" ] || fail "trick did not run"
+    has "Next steps" && fail "$SIGNAL: goes on"
+    [ -z "$(ls dist/*.minisig 2>/dev/null)" ] || fail "$SIGNAL: signature left behind"
+done
+TRICKS=
 
 CASE="EXPECT"
 EXPECT=$SHA sign || fail "same number: exit $?"
@@ -91,14 +190,39 @@ EXPECT='' early "EXPECT"
 CASE="two keys"
 sign "$R/keys/minisign.key" "$R/keys/second.key" || fail "exit $?"
 [ -s "$SIG" ] && [ -s "dist/manifest.json.$SECOND.minisig" ] || fail "dist/ has $(ls dist)"
+(cd "$R/keys" && bash "$C/scripts/sign-release.sh" second.key) >"$R/out" 2>&1 </dev/null || fail "file name without folder: exit $?"
+[ "$(cd dist && echo *.minisig)" = "manifest.json.$SECOND.minisig" ] || fail "dist/ has $(ls dist)"
 
 CASE="key is not in the program"
 refuses "is not built into this version" "$R/keys/other.key"
 refuses "is not built into this version" "$R/keys/minisign.key" "$R/keys/other.key"
 
 CASE="test key"
-refuses "is not built into this version" "$TESTKEYS/test-only-release.key"
+cp "$TESTKEYS/test-only-release.key" "$R/keys/test.key"
+refuses "is not built into this version" "$R/keys/test.key"
+
+CASE="stops early: no old signature stays"
+sign || fail "exit $?"
 early "no private key" "$R/keys/none.key"
+sign || fail "exit $?"
+MINISIGN_CONFIG_DIR=$R/none early "no private key"
+
+CASE="private key in the repo"
+early "inside the repo" "$TESTKEYS/test-only-release.key"
+ln -s "$TESTKEYS/test-only-release.key" "$R/keys/link.key"
+early "inside the repo" "$R/keys/link.key"
+mkdir -p hacks/push-manager/build
+cp "$R/keys/minisign.key" hacks/push-manager/build/minisign.key # ignored
+MINISIGN_CONFIG_DIR=$C/hacks/push-manager/build early "inside the repo"
+early "hacks/push-manager/build/minisign.key"
+mv hacks/push-manager/build/minisign.key dist/my.KEY
+early "dist/my.KEY"
+rm dist/my.KEY
+cp "$R/keys/minisign.key" lib/my.key
+git add -f lib/my.key
+git commit -qm x
+early "lib/my.key"
+git reset -q --hard HEAD~1
 
 CASE="changes not committed"
 echo >>README.md
@@ -107,9 +231,6 @@ rm README.md
 echo >>VERSION
 early "not committed"
 git checkout -q .
-touch remote-script/PushHack/x.log # git does not show it, but it would get into the archive
-early "remote-script/PushHack/x.log"
-rm remote-script/PushHack/x.log
 
 CASE="tag"
 git tag -d "v$V" >/dev/null

@@ -164,14 +164,19 @@ This script builds the release of the current commit and signs it. It is for the
 EXPECT=<number from GitHub> scripts/sign-release.sh
 ```
 
-Without an argument, minisign signs with its own Ed25519 key, `~/.minisign/minisign.key`. You can give one or more private key files instead. Then there is one signature by each. Use this while we change from one key to another.
+Without an argument, minisign signs with its own Ed25519 key, `~/.minisign/minisign.key`. You can give one or more private key files instead. Then there is one signature by each. Use this while we change from one key to another. Keep private keys outside the repo.
+
+The script clones the tagged commit into a private folder in the temp folder. It builds, checks and signs there, and copies the finished files to `dist/` at the end. So a commit, a changed file or another build in your folder meanwhile does not get into the release. The private folder is removed at every end, also after an error or Ctrl-C.
+
+At the start, the script removes the signatures of an older release from `dist/`. So if it stops, `dist/` has no signed release.
 
 The script stops before the build if:
 
 - `PUSH_HACK_VERSION`, `PUSH_HACK_RELEASE_KEYS` or `PUSH_HACK_UPDATE_URL` is set, or `VERSION` ends in `-bench`.
 - `UPDATE_URL` in `brand.env` is empty.
 - `CHANGELOG.md` has no part `## [<version>]`.
-- something is not committed, or a file that git ignores is in `remote-script/PushHack`.
+- something is not committed.
+- a private key is missing or is inside the repo, or any other `*.key` file is there, also one that git ignores. Only the test keys may be there.
 - the tag `v<version>` is missing or is on another commit.
 
 It stops after the build, and before minisign asks for a password, if:
@@ -180,7 +185,9 @@ It stops after the build, and before minisign asks for a password, if:
 - the program has no keys built in, or one of the test keys.
 - `EXPECT` is not the number of this build.
 
-After minisign has signed, it checks the signature with the same code and keys as Push Manager. If the key is not built into this version, it deletes the signature and stops.
+Right before and right after minisign signs, the script checks the files again: the manifest is the one from the build and has this version, the archive is the one in the manifest, and the files in the archive have the number of this build. If something changed, it stops and keeps no signature.
+
+Then it checks the signature with the same code and keys as Push Manager. The keys must be in the `push-manager` in the archive. If the key is not built into this version, it deletes the signature and stops.
 
 At the end `dist/` has the archive, `manifest.json` and `manifest.json.<number of the key>.minisig`. The script uploads nothing. It prints the next steps. minisign asks for the password itself. The script never sees it.
 
