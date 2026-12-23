@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -301,7 +302,7 @@ func TestOwnOnlyWithAWholeBody(t *testing.T) {
 }
 
 func TestQuietEndOfAnAnswer(t *testing.T) {
-	with(t, func(l *times) { l.stall = 500 * time.Millisecond })
+	with(t, func(l *times) { l.send = 500 * time.Millisecond })
 	if code, text, _ := good(t).ask("GET", "/begins?for=1500ms", nil); code != 200 || text != "begun" {
 		t.Errorf("%d %q", code, text)
 	}
@@ -309,13 +310,8 @@ func TestQuietEndOfAnAnswer(t *testing.T) {
 
 // Slower than a piece in the time for one: it still goes on.
 func TestSlowDownload(t *testing.T) {
-	with(t, func(l *times) { l.stall = time.Second })
-	f := begin(t, "good", func(_ *Config, s *http.Server) {
-		s.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
-			_ = c.(*net.TCPConn).SetWriteBuffer(8 << 10)
-			return ctx
-		}
-	})
+	with(t, func(l *times) { l.send = time.Second })
+	f := begin(t, "good", smallBuffer)
 	f.until("rust")
 	want := make([]byte, 400<<10)
 	_, _ = rand.NewChaCha8([32]byte{}).Read(want)
@@ -349,6 +345,65 @@ func TestSlowDownload(t *testing.T) {
 	}
 	if err != nil || !bytes.Equal(got, want) || time.Since(start) < 2*time.Second {
 		t.Errorf("%d bytes after %v, %v", len(got), time.Since(start), err)
+	}
+}
+
+// all of n bytes for a client that reads size, then waits, again and again (or once).
+func (f *front) slowly(path string, n, size int, wait time.Duration, once bool) {
+	f.Helper()
+	d := net.Dialer{Control: func(_, _ string, c syscall.RawConn) error {
+		return c.Control(func(fd uintptr) { _ = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 4<<10) })
+	}}
+	c, err := d.Dial("tcp", f.addr)
+	if err != nil {
+		f.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(time.Minute))
+	io.WriteString(c, "GET "+path+" HTTP/1.1\r\nHost: x\r\n\r\n")
+	a, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		f.Fatal(err)
+	}
+	got := 0
+	for i := 0; ; i++ {
+		b, err := io.ReadAll(io.LimitReader(a.Body, int64(size)))
+		if got += len(b); err != nil {
+			f.Errorf("%s: %d bytes of %d, %v", path, got, n, err)
+			return
+		}
+		if len(b) == 0 {
+			break
+		}
+		if i == 0 || !once {
+			time.Sleep(wait)
+		}
+	}
+	if got != n {
+		f.Errorf("%s: %d bytes, not %d", path, got, n)
+	}
+}
+
+// The limit for the body of a request is not for an answer.
+func TestClientPauses(t *testing.T) {
+	with(t, func(l *times) { l.stall, l.send = 200*time.Millisecond, 10*time.Second })
+	f := begin(t, "good", smallBuffer)
+	f.until("rust")
+	const size = 1 << 20
+	file := filepath.Join(t.TempDir(), "x")
+	if err := os.WriteFile(file, make([]byte, size), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/file?path=" + file, fmt.Sprint("/much?n=", size)} {
+		f.slowly(path, size, 16<<10, 1500*time.Millisecond, true)
+		f.slowly(path, size, 256<<10, 500*time.Millisecond, false)
+	}
+}
+
+func smallBuffer(_ *Config, s *http.Server) {
+	s.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
+		_ = c.(*net.TCPConn).SetWriteBuffer(8 << 10)
+		return ctx
 	}
 }
 
@@ -387,6 +442,7 @@ func TestRealLimits(t *testing.T) {
 	want := times{
 		ready: 5 * time.Second, pause: time.Second, ends: 5, within: 10 * time.Minute,
 		silent: 10 * time.Second, ping: 5 * time.Second, still: 60 * time.Second, stall: 60 * time.Second,
+		send: 5 * time.Minute, place: 10 * time.Second,
 		idle: 10 * time.Second, comes: time.Second, fetched: 5 * time.Second, wait: 3 * time.Second,
 	}
 	if limits != want {
@@ -521,6 +577,81 @@ func TestMostConnections(t *testing.T) {
 	}
 }
 
+// All connections are in use: 503 after a while, and the part never sees the request.
+func TestNoPlace(t *testing.T) {
+	with(t, func(l *times) { l.place = 300 * time.Millisecond })
+	f := good(t)
+	r := f.p.ready
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	var all sync.WaitGroup
+	for range mostConns {
+		in, _ := http.NewRequestWithContext(ctx, "GET", f.url+"/wait", nil)
+		all.Go(func() {
+			if a, err := c.Do(in); err == nil {
+				a.Body.Close()
+			}
+		})
+	}
+	eventually(t, "all in use", func() bool { return len(r.places) == mostConns })
+	empty := func() { t.Helper(); eventually(t, "all free", func() bool { return len(r.places) == 0 }) }
+	const busy = "Push Manager is busy. Try again in a moment."
+	start := time.Now()
+	f.want("GET", "/cut", "", 503, busy)
+	if d := time.Since(start); d < 300*time.Millisecond || d > 5*time.Second {
+		t.Errorf("after %v", d)
+	}
+	f.want("POST", "/cut", "abc", 503, busy)
+	w, in := f.raw("POST /cut HTTP/1.1\r\nHost: x\r\nContent-Length: 10100\r\n\r\n" + strings.Repeat("x", 10003))
+	if code, text := read(in); code != 503 || text != busy {
+		t.Errorf("%d %q", code, text)
+	}
+	_, _ = io.WriteString(w, strings.Repeat("x", 97))
+	f.more("busy", w, in)
+	cancel()
+	all.Wait()
+	empty()
+	if n := f.numbers()[0]; n != 0 {
+		t.Errorf("%d came to the part", n)
+	}
+	// every kind of end gives the place back
+	file := filepath.Join(t.TempDir(), "x")
+	_ = os.WriteFile(file, make([]byte, 1000), 0o644)
+	for _, path := range []string{"/x", "/cut", "/half", "/headers", "/switch", "/nofile?n=x", "/file?path=" + file} {
+		f.ask("GET", path, nil)
+		f.ask("HEAD", path, nil)
+		f.ask("POST", path, strings.NewReader("abc"))
+	}
+	empty()
+
+	// who waits when the part ends gets Go's answer, also while others still hold their place.
+	// Nobody waits for a client that left
+	r.p.lim.place = time.Hour
+	for range mostConns {
+		r.places <- struct{}{}
+	}
+	gone, leave := context.WithCancel(context.Background())
+	for _, c := range []struct {
+		ctx  context.Context
+		end  func()
+		want error
+	}{{gone, leave, context.Canceled}, {context.Background(), func() { r.stop("test") }, errNotSent}} {
+		done := make(chan error, 1)
+		go func() { done <- r.enter(c.ctx) }()
+		time.Sleep(50 * time.Millisecond)
+		c.end()
+		select {
+		case err := <-done:
+			if err != c.want {
+				t.Errorf("%v, not %v", err, c.want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("still waits, not %v", c.want)
+		}
+	}
+}
+
 // ── nothing stays ─────────────────────────────────────────────────────────
 
 func TestIdleConnectionsEnd(t *testing.T) {
@@ -532,6 +663,7 @@ func TestIdleConnectionsEnd(t *testing.T) {
 }
 
 func TestStopClosesFiles(t *testing.T) {
+	defer debug.SetGCPercent(debug.SetGCPercent(-1)) // it closes lost files too
 	with(t, func(l *times) { l.fetched = time.Hour })
 	f := good(t)
 	file := filepath.Join(t.TempDir(), "x")

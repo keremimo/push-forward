@@ -29,6 +29,7 @@ type run struct {
 	link      *net.UnixConn
 	transport *http.Transport
 	proxy     *httputil.ReverseProxy
+	places    chan struct{} // one in it for each request at the part
 	names     chan []string // from "ready"
 	end       chan struct{} // closed by stop
 	once      sync.Once
@@ -52,9 +53,10 @@ type handed struct {
 func newRun(p *Part, cmd *exec.Cmd, link *net.UnixConn) *run {
 	r := &run{
 		p: p, cmd: cmd, link: link,
-		names: make(chan []string, 1),
-		end:   make(chan struct{}),
-		conns: map[*conn]struct{}{}, files: map[uint64]*handed{}, waiting: map[uint64]chan *os.File{},
+		places: make(chan struct{}, mostConns),
+		names:  make(chan []string, 1),
+		end:    make(chan struct{}),
+		conns:  map[*conn]struct{}{}, files: map[uint64]*handed{}, waiting: map[uint64]chan *os.File{},
 	}
 	r.setProxy()
 	return r

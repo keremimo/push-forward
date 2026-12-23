@@ -24,7 +24,7 @@ const (
 	batteryHeader = private + "Battery"
 )
 
-// mostConns to the part at once, the rest waits. It may have 1,024 files open, and an upload has some.
+// mostConns: requests at the part at once, the rest waits. It may have 1,024 files open, and an upload has some.
 const mostConns = 256
 
 func (r *run) setProxy() {
@@ -32,7 +32,6 @@ func (r *run) setProxy() {
 		DialContext:         r.dial,
 		DisableCompression:  true,
 		MaxIdleConnsPerHost: 4,
-		MaxConnsPerHost:     mostConns,
 		IdleConnTimeout:     r.p.lim.idle,
 		// no body before the part wants it, see RoundTrip. It never forgets: hyper answers
 		// when it reads
@@ -49,20 +48,62 @@ func (r *run) setProxy() {
 }
 
 func (r *run) RoundTrip(out *http.Request) (*http.Response, error) {
-	res, err := r.begin(out)
-	if err == nil && res.ContentLength != 0 {
-		res.Body = watched{res.Body, r}
+	if err := r.enter(out.Context()); err != nil {
+		if b, ok := out.Body.(*body); ok && errors.Is(err, errBusy) {
+			b.halt()
+		}
+		return nil, err
 	}
-	return res, err
+	res, err := r.begin(out)
+	if err != nil {
+		<-r.places
+		return nil, err
+	}
+	res.Body = &watched{ReadCloser: res.Body, r: r}
+	if res.StatusCode == http.StatusSwitchingProtocols { // nobody asked, and ReverseProxy would not close it
+		res.Body.Close()
+		return nil, errors.New("the part answers 101")
+	}
+	return res, nil
+}
+
+var errBusy = errors.New("all connections to the part are in use")
+
+// enter waits for a place at the part. Not in Transport: it has no limit for that.
+func (r *run) enter(ctx context.Context) error {
+	select {
+	case r.places <- struct{}{}:
+		return nil
+	default:
+	}
+	late := time.NewTimer(r.p.lim.place)
+	defer late.Stop()
+	select {
+	case r.places <- struct{}{}:
+		return nil
+	case <-late.C:
+		return errBusy
+	case <-r.end:
+		return errNotSent
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // watched: the body of an answer. The part can hang in the middle of it too.
+// Its end gives the place back.
 type watched struct {
 	io.ReadCloser
-	r *run
+	r    *run
+	once sync.Once
 }
 
-func (w watched) Read(p []byte) (int, error) {
+func (w *watched) Close() error {
+	defer w.once.Do(func() { <-w.r.places })
+	return w.ReadCloser.Close()
+}
+
+func (w *watched) Read(p []byte) (int, error) {
 	defer w.r.watch(w.r.p.lim.still)()
 	return w.ReadCloser.Read(p)
 }
@@ -170,7 +211,6 @@ type answer struct {
 	body   *body // nil: none
 	header http.Header
 	rc     *http.ResponseController
-	moved  time.Time
 }
 
 func (r *run) serve(w http.ResponseWriter, in *http.Request, own http.HandlerFunc) {
@@ -179,7 +219,7 @@ func (r *run) serve(w http.ResponseWriter, in *http.Request, own http.HandlerFun
 	}
 	a := &answer{ResponseWriter: w, r: in, ctx: in.Context(), run: r, own: own, header: http.Header{}, rc: http.NewResponseController(w)}
 	// for what the server still has to write
-	defer func() { _ = a.rc.SetWriteDeadline(time.Now().Add(r.p.lim.stall)) }()
+	defer a.move()
 	pass := in.WithContext(in.Context())
 	if in.ContentLength != 0 && in.Body != nil {
 		a.body = &body{from: in.Body, rc: a.rc, stall: r.p.lim.stall, over: make(chan struct{})}
@@ -238,12 +278,9 @@ func (a *answer) Write(p []byte) (int, error) {
 	return a.ResponseWriter.Write(p)
 }
 
-// move: the server's limit counts from the start of the request.
+// move: the server's limit counts from the start of the request. Here each step has its own.
 func (a *answer) move() {
-	if now := time.Now(); now.Sub(a.moved) > a.run.p.lim.stall/20 {
-		a.moved = now
-		_ = a.rc.SetWriteDeadline(now.Add(a.run.p.lim.stall))
-	}
+	_ = a.rc.SetWriteDeadline(time.Now().Add(a.run.p.lim.send))
 }
 
 // fail: ReverseProxy has no answer for the client. Nothing is sent yet. To return
@@ -261,6 +298,10 @@ func (a *answer) fail(err error) {
 	case cut != nil:
 		a.last()
 		http.Error(a.ResponseWriter, fmt.Sprintf("The request was cut off: %v", cut), http.StatusBadRequest)
+		return
+	case errors.Is(err, errBusy):
+		a.last()
+		http.Error(a.ResponseWriter, "Push Manager is busy. Try again in a moment.", http.StatusServiceUnavailable)
 		return
 	case a.ctx.Err() != nil: // client is gone. If not: it must see that this is no answer
 		panic(http.ErrAbortHandler)
@@ -348,7 +389,7 @@ func (s slow) ReadFrom(from io.Reader) (n int64, err error) {
 			part.N = min(left, piece)
 		}
 		want := part.N
-		_ = s.a.rc.SetWriteDeadline(time.Now().Add(s.a.run.p.lim.stall))
+		s.a.move()
 		done, err := io.Copy(s.a.ResponseWriter, part)
 		n += done
 		if limited {

@@ -340,7 +340,8 @@ func TestFiveEnds(t *testing.T) {
 				}
 			}
 			time.Sleep(100 * time.Millisecond)
-			log := f.lines()
+			// a /ping can meet the end of a part. That is its own line, not an end
+			log := slices.DeleteFunc(f.lines(), func(l string) bool { return strings.Contains(l, "/ping: connection closed") })
 			if len(log) != 5 || !strings.Contains(log[4], "end 5 in 10m") {
 				t.Errorf("log %q", log)
 			}
@@ -752,7 +753,7 @@ func TestNoLimitForTheWhole(t *testing.T) {
 }
 
 func TestClientStops(t *testing.T) {
-	with(t, func(l *times) { l.stall = 400 * time.Millisecond })
+	with(t, func(l *times) { l.stall, l.send = 400*time.Millisecond, 400*time.Millisecond })
 	f := good(t)
 	start := time.Now()
 	_, r := f.raw("POST /upload HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nabc")

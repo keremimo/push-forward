@@ -259,6 +259,7 @@ func (p *part) routes() http.Handler {
 	mux.HandleFunc("/numbers", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, p.count.Load(), p.gone.Load(), p.inWait.Load(), p.got.Load(), p.pings.Load(), p.most.Load())
 	})
+	mux.HandleFunc("/switch", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusSwitchingProtocols) })
 	mux.HandleFunc("/headers", func(w http.ResponseWriter, _ *http.Request) {
 		h := w.Header()
 		h.Set("Push-Part-Secret", "1")
