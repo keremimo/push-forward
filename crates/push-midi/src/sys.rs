@@ -5,7 +5,7 @@ use crate::Settled;
 use crate::kernel::{Kernel, Request, Woken};
 use crate::ports::read_list;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::fs::{Mode, OFlags};
+use rustix::fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
 use rustix::ioctl::{Ioctl, IoctlOutput, Opcode, ioctl};
 use std::ffi::c_void;
@@ -67,6 +67,10 @@ impl Kernel for Linux {
         // SAFETY: `Call` is right for these requests of the sequencer, and long enough, see above.
         // Another kind of file does not know the numbers and gives ENOTTY.
         Ok(unsafe { ioctl(file, Call { request, bytes }) }?)
+    }
+
+    fn no_block(&self, file: &OwnedFd) -> io::Result<()> {
+        Ok(fcntl_setfl(file, fcntl_getfl(file)? | OFlags::NONBLOCK)?)
     }
 
     fn read(&self, file: &OwnedFd, buf: &mut [u8]) -> io::Result<usize> {
@@ -190,6 +194,9 @@ mod tests {
         other.write_all(b"abc").unwrap();
         assert_eq!(k.wait(Some(&file), &stop, minute), Woken::Data);
         assert_eq!(k.read(&file, &mut [0; 8]).unwrap(), 3);
+        k.no_block(&file).unwrap();
+        let e = k.read(&file, &mut [0; 8]).unwrap_err();
+        assert_eq!(Errno::from_io_error(&e), Some(Errno::AGAIN));
         k.write(&file, b"d").unwrap();
         stop.stop();
         other.write_all(b"e").unwrap();

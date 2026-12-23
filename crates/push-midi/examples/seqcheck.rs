@@ -7,14 +7,18 @@
 //! Waits until 30 s after power on (USB-A). Ends with 0: all right, 1: not, 2: no sequencer here.
 #![forbid(unsafe_code)]
 
-use push_midi::kernel::{Buffer, Client, Kernel, MIDI_APP, READ, WRITE, Woken, out_from};
+use push_midi::kernel::{
+    Buffer, Client, Kernel, MIDI_APP, READ, Read, Request, WRITE, Woken, listen_on, out_from,
+};
 use push_midi::{
-    Addr, Event, Got, Names, Settled, Source, Stop, buttons, events, kind, listen, wait_settled,
+    Addr, Event, Got, Names, Out, Settled, Source, Stop, buttons, events, kind, listen,
+    wait_settled,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::sync::mpsc::{Sender, channel};
+use std::time::{Duration, Instant};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -88,7 +92,15 @@ fn arrived<K: Kernel>(c: &Client<K>, from: Addr, stop: &Stop) -> io::Result<Vec<
     let mut buf = Buffer::new();
     let mut got = Vec::new();
     while c.wait(stop, Duration::from_millis(200)) == Woken::Data {
-        for e in events(c.read(&mut buf)?.unwrap_or_default()) {
+        let bytes = match c.read(&mut buf, true)? {
+            Read::Bytes(b) => b,
+            Read::Overrun => {
+                got.push("events lost".into());
+                continue;
+            }
+            Read::Empty | Read::Again => continue,
+        };
+        for e in events(bytes) {
             let (Event::Fixed { from: f, .. } | Event::SysEx { from: f, .. }) = e;
             if f == from {
                 got.push(show(&e)); // others: the kernel's news about ports
@@ -179,28 +191,133 @@ fn send_to_self(s: &Settled) -> io::Result<bool> {
 
     // more than the kernel keeps: it drops all, and we read on
     let refused = (0..300).filter(|_| press(127).is_err()).count();
-    check("300 at once, all dropped", &[])?;
+    check("300 at once, all dropped", &["events lost".into()])?;
     println!("     {refused} of them were refused when sent");
     press(0)?;
     check("a button after that", &[button(0)])?;
 
-    // Only to know, no error: does this drop the next event when nothing waits?
-    let refused = out.sysex(to, &[0; 199 * 28 + 1]).err();
-    let none = arrived(&b, from, &stop)?;
+    // Length type 0x0C means nothing. Refused or not: the button behind it must arrive
+    let mut c = Client::open(s.kernel())?;
+    c.create_port("Check Odd", READ, MIDI_APP)?;
+    let mut odd = [0; 28];
+    (odd[0], odd[1], odd[3], odd[16]) = (kind::CONTROLLER, 0x0C, 253, 28);
+    let me = c.addr();
+    odd[12..16].copy_from_slice(&[me.client, me.port, to.client, to.port]);
+    let refused = c.write(&odd).err();
     press(0)?;
-    let next = arrived(&b, from, &stop)?;
-    println!(
-        "     SysEx too large for the kernel (sent: {refused:?}) gave {} events",
-        none.len()
-    );
-    println!(
-        "     and the button after it: {}",
-        if next == [button(0)] { "came" } else { "LOST" }
-    );
-    arrived(&b, from, &stop)?;
+    check("a button after an odd length type", &[button(0)])?;
+    println!("     the odd one, when sent: {refused:?}");
 
+    good &= loss_is_noticed(s, &out, from)?;
     println!("{}", if good { "all right" } else { "NOT right" });
     Ok(good)
+}
+
+/// The kernel, but `listen` hears only what is sent to it: it subscribes to nobody, nobody can
+/// subscribe to it, and the list is empty. So `Connected` comes again only when events were lost.
+#[derive(Clone)]
+struct Alone<K> {
+    kernel: K,
+    port: Sender<Seen>,
+}
+
+enum Seen {
+    Port(Addr),
+    Connected,
+    Lost,
+    Event(String),
+}
+
+impl<K: Kernel> Kernel for Alone<K> {
+    type File = K::File;
+    fn open(&self, path: &str) -> io::Result<K::File> {
+        self.kernel.open(path)
+    }
+    fn ioctl(&self, file: &K::File, request: Request, bytes: &mut [u8]) -> io::Result<()> {
+        match request {
+            Request::SubscribePort => return Ok(()),
+            Request::CreatePort => bytes[68..72].copy_from_slice(&WRITE.to_le_bytes()),
+            _ => {}
+        }
+        self.kernel.ioctl(file, request, bytes)?;
+        if request == Request::CreatePort {
+            let (client, port) = (bytes[0], bytes[1]);
+            let _ = self.port.send(Seen::Port(Addr { client, port }));
+        }
+        Ok(())
+    }
+    fn no_block(&self, file: &K::File) -> io::Result<()> {
+        self.kernel.no_block(file)
+    }
+    fn read(&self, file: &K::File, buf: &mut [u8]) -> io::Result<usize> {
+        self.kernel.read(file, buf)
+    }
+    fn write(&self, file: &K::File, bytes: &[u8]) -> io::Result<()> {
+        self.kernel.write(file, bytes)
+    }
+    fn wait(&self, file: Option<&K::File>, stop: &Stop, time: Duration) -> Woken {
+        self.kernel.wait(file, stop, time)
+    }
+    fn list(&self) -> String {
+        String::new()
+    }
+    fn now(&self) -> Duration {
+        self.kernel.now()
+    }
+}
+
+/// Nothing waits, and a SysEx is too large for the kernel. `listen` must say so without another
+/// event, and the next button must come.
+fn loss_is_noticed<K: Kernel>(s: &Settled, out: &Out<K>, from: Addr) -> io::Result<bool> {
+    let (tell, seen) = channel();
+    let kernel = Alone {
+        kernel: s.kernel(),
+        port: tell.clone(),
+    };
+    let stop = Stop::new()?;
+    let me = Names {
+        client: Some("Push MIDI check"),
+        port: "Check Listen",
+    };
+    std::thread::scope(|t| {
+        t.spawn(|| {
+            listen_on(&kernel, me, Source::Fixed(from), &stop, |got| {
+                let _ = tell.send(match got {
+                    Got::Connected { .. } => Seen::Connected,
+                    Got::Lost => Seen::Lost,
+                    Got::Event(e) => Seen::Event(show(&e)),
+                });
+            });
+        });
+        let next = |secs| seen.recv_timeout(Duration::from_secs(secs)).ok();
+        let good = (|| {
+            let (Some(Seen::Port(to)), Some(Seen::Connected)) = (next(2), next(2)) else {
+                println!("BAD  the listener did not start");
+                return false;
+            };
+            let refused = out.sysex(to, &[0; 199 * 28 + 1]).err();
+            let start = Instant::now();
+            let noticed = matches!(next(6), Some(Seen::Connected));
+            let after = start.elapsed().as_secs_f32();
+            println!(
+                "{}  SysEx too large, nothing waits: {} after {after:.1} s (sent: {refused:?})",
+                if noticed { "ok " } else { "BAD" },
+                if noticed { "noticed" } else { "NOT noticed" },
+            );
+            let data = [0, 0, 0, 0, buttons::CC_SHIFT, 0, 0, 0, 0, 0, 0, 0];
+            let button = show(&Event::Fixed {
+                kind: kind::CONTROLLER,
+                from,
+                data,
+            });
+            let sent = out.cc(to, 0, buttons::CC_SHIFT, 0);
+            let came = sent.is_ok() && matches!(next(2), Some(Seen::Event(e)) if e == button);
+            println!("{}  the button after it", if came { "ok " } else { "BAD" });
+            noticed && came
+        })();
+        stop.stop();
+        Ok(good)
+    })
 }
 
 // ---- Push's ports

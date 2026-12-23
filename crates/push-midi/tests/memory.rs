@@ -49,6 +49,9 @@ impl Kernel for Busy<'_> {
     fn ioctl(&self, _: &(), _: Request, _: &mut [u8]) -> io::Result<()> {
         Ok(())
     }
+    fn no_block(&self, _: &()) -> io::Result<()> {
+        Ok(())
+    }
     fn read(&self, _: &(), b: &mut [u8]) -> io::Result<usize> {
         b[..84].fill(0);
         (b[0], b[1], b[16], b[56], b[76]) = (130, 4, 10, 10, 49);

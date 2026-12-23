@@ -60,6 +60,8 @@ pub trait Kernel: Clone {
     fn open(&self, path: &str) -> io::Result<Self::File>;
     /// `bytes`: at least [`Request::size`], else an error.
     fn ioctl(&self, file: &Self::File, request: Request, bytes: &mut [u8]) -> io::Result<()>;
+    /// From now on a read of an empty queue gives EAGAIN and does not wait.
+    fn no_block(&self, file: &Self::File) -> io::Result<()>;
     fn read(&self, file: &Self::File, buf: &mut [u8]) -> io::Result<usize>;
     fn write(&self, file: &Self::File, bytes: &[u8]) -> io::Result<()>;
     fn wait(&self, file: Option<&Self::File>, stop: &Stop, time: Duration) -> Woken;
@@ -89,6 +91,18 @@ impl Buffer {
     pub fn new() -> Self {
         Self(vec![0; Self::START])
     }
+}
+
+/// What one read gave.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Read<'b> {
+    Bytes(&'b [u8]),
+    /// Events were lost: all that waited, and at least one that found no room.
+    Overrun,
+    /// Nothing waits, or an event that does not fit: then the next wait says `Data`.
+    Empty,
+    /// Interrupted, or the buffer has grown: read again.
+    Again,
 }
 
 /// Open file with one port. Closed when dropped.
@@ -153,17 +167,24 @@ impl<K: Kernel> Client<K> {
         self.kernel.wait(Some(&self.file), stop, time)
     }
 
-    /// One read, only after [`Woken::Data`]: else it blocks. `None`: nothing this time, read on.
-    pub fn read<'b>(&self, buf: &'b mut Buffer) -> io::Result<Option<&'b [u8]>> {
+    /// Reads never wait from now on.
+    pub fn no_block(&self) -> io::Result<()> {
+        self.kernel.no_block(&self.file)
+    }
+
+    /// One read. `waits`: right after [`Woken::Data`], so the queue is not empty. EAGAIN has two
+    /// meanings, only this tells them apart: then an event does not fit, else nothing is there.
+    pub fn read<'b>(&self, buf: &'b mut Buffer, waits: bool) -> io::Result<Read<'b>> {
         match self.kernel.read(&self.file, &mut buf.0) {
-            Ok(n) => Ok(buf.0.get(..n)),
+            Ok(n) => Ok(Read::Bytes(buf.0.get(..n).unwrap_or_default())),
             Err(e) => match Errno::from_io_error(&e) {
-                // ENOSPC: queue ran over, the kernel dropped what waited
-                Some(Errno::NOSPC | Errno::INTR) => Ok(None),
-                // a SysEx does not fit and stays in front: each read with this buffer says so
+                Some(Errno::NOSPC) => Ok(Read::Overrun),
+                Some(Errno::INTR) => Ok(Read::Again),
+                Some(Errno::AGAIN) if !waits => Ok(Read::Empty),
+                // the SysEx stays in front: each read with this buffer says so
                 Some(Errno::AGAIN) if buf.0.len() < Buffer::MAX => {
                     buf.0.resize(buf.0.len() * 2, 0);
-                    Ok(None)
+                    Ok(Read::Again)
                 }
                 _ => Err(e),
             },

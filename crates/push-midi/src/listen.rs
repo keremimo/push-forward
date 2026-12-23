@@ -1,7 +1,7 @@
 //! One loop for all listeners. It finds the port, stays connected when Push3 restarts or the port
 //! gets another number, and ends when it is told.
 
-use crate::kernel::{Buffer, Client, Kernel, MIDI_APP, SUBS_WRITE, WRITE, Woken};
+use crate::kernel::{Buffer, Client, Kernel, MIDI_APP, Read, SUBS_WRITE, WRITE, Woken};
 use crate::{Addr, Caps, Event, Settled, Stop, events, find, log, parse_ports, subscribed, sys};
 use rustix::io::Errno;
 use std::io;
@@ -49,7 +49,8 @@ impl Source {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Got<'a> {
-    /// Connected, or connected again: forget what you knew of the other side, also buttons held.
+    /// Connected, connected again, or events were lost: forget what you knew of the other side, also
+    /// buttons held.
     Connected {
         from: Addr,
     },
@@ -144,27 +145,43 @@ fn connection<K: Kernel>(
         misses: 0,
     };
     let mut check = kernel.now().saturating_add(PAUSE);
+    // Look into the queue without a word from poll: it does not see that events were lost, only a
+    // read does. After each read that gave something, and each 5 s.
+    let mut look = false;
     let end = loop {
         let left = check.saturating_sub(kernel.now());
         if left.is_zero() {
             check = kernel.now().saturating_add(PAUSE);
+            look = true;
             match link.next(&kernel.list(), source) {
                 Next::Stay => {}
                 Next::Again => match client.subscribe(from) {
-                    Err(e) if Errno::from_io_error(&e) != Some(Errno::BUSY) => break End::Moved,
+                    Err(e) if Errno::from_io_error(&e) != Some(Errno::BUSY) => {
+                        log(&format!("{}: subscribe again: {e}. Starts over", me.port));
+                        break End::Moved;
+                    }
                     _ => on(Got::Connected { from }),
                 },
                 Next::Over => break End::Moved,
             }
             continue;
         }
-        match client.wait(stop, left) {
+        let woken = client.wait(stop, if look { Duration::ZERO } else { left });
+        match woken {
             Woken::Stop => return End::Stopped,
-            Woken::Time => {}
-            Woken::Data => match client.read(buf) {
-                Ok(bytes) => events(bytes.unwrap_or_default()).for_each(|e| on(Got::Event(e))),
-                Err(e) => break End::Broken(e.to_string()),
-            },
+            Woken::Time if !look => continue,
+            Woken::Time | Woken::Data => {}
+        }
+        look = true;
+        match client.read(buf, woken == Woken::Data) {
+            Ok(Read::Bytes(bytes)) => events(bytes).for_each(|e| on(Got::Event(e))),
+            Ok(Read::Overrun) => {
+                log(&format!("{}: too many events, some are lost", me.port));
+                on(Got::Connected { from });
+            }
+            Ok(Read::Empty) => look = false,
+            Ok(Read::Again) => {}
+            Err(e) => break End::Broken(e.to_string()),
         }
     };
     drop(client);
@@ -174,6 +191,7 @@ fn connection<K: Kernel>(
 
 fn connect<K: Kernel>(kernel: &K, me: Names, from: Addr) -> io::Result<Client<K>> {
     let mut client = Client::open(kernel.clone())?;
+    client.no_block()?;
     if let Some(name) = me.client {
         let _ = client.set_name(name); // only for people who look
     }

@@ -3,7 +3,7 @@
 mod fake;
 
 use fake::Fake;
-use push_midi::kernel::{Client, Request, listen_on};
+use push_midi::kernel::{Client, Request, listen_on, settle_time};
 use push_midi::{
     Addr, Caps, Event, Got, Names, Source, Stop, events, find, kind, parse_ports, raw, subscribed,
 };
@@ -204,22 +204,21 @@ fn odd_numbers_in_a_list() {
     }
 }
 
-/// The kernel's list, seen from us: 129:0.
-fn list(live: Option<u8>, connected: bool) -> String {
-    let to = if connected {
-        "    Connecting To: 129:0\n"
-    } else {
-        ""
-    };
-    live.map_or(String::new(), |c| {
-        format!("Client {c} : \"Push\" [Kernel]\n  Port   0 : \"{LIVE}\" (RWeX)\n{to}")
-    })
-}
-
 const ME: Names = Names {
     client: None,
     port: "In",
 };
+const NAMED: Source = Source::Named {
+    name: LIVE,
+    or: Some(LIVE_PORT),
+};
+
+/// With the Live Port on this client.
+fn push(client: u8) -> Fake {
+    let k = Fake::new();
+    k.port(Addr { client, port: 0 }, LIVE, "RWeX");
+    k
+}
 
 /// What the caller gets, with the time.
 fn listen(k: &Fake, source: Source) -> Vec<String> {
@@ -236,21 +235,15 @@ fn listen(k: &Fake, source: Source) -> Vec<String> {
     got
 }
 
-const NAMED: Source = Source::Named {
-    name: LIVE,
-    or: Some(LIVE_PORT),
-};
-
-fn sets(k: &Fake, at: u64, text: String) {
-    k.step(at, move |k| k.state().list = text);
+fn button(value: u8) -> Vec<u8> {
+    fixed(kind::CONTROLLER, 49, value)
 }
 
 #[test]
 fn error_while_reading() {
-    let k = Fake::new();
-    k.state().list = list(Some(16), true);
-    k.step(1000, |k| k.plan("read", &[28, 4, 19]));
-    k.step(7000, |k| k.send(&fixed(kind::CONTROLLER, 49, 0)));
+    let k = push(16);
+    k.step(1000, |k| k.plan("read", &[4, 19]));
+    k.step(7000, |k| k.send(&button(0)));
     assert_eq!(
         listen(&k, NAMED),
         ["0 16:0", "1000 lost", "6000 16:0", "7000 cc 49 0"]
@@ -260,20 +253,37 @@ fn error_while_reading() {
 /// M3: the Live Port comes back with the same number, but nobody listens to it.
 #[test]
 fn same_number_without_connection() {
-    let k = Fake::new();
-    k.state().list = list(Some(16), true);
-    sets(&k, 6000, list(Some(16), false));
-    k.step(10_000, |k| k.plan("SUBSCRIBE_PORT", &[16]));
-    sets(&k, 11_000, list(Some(16), true));
-    k.step(30_000, |_| {});
-    assert_eq!(listen(&k, NAMED), ["0 16:0", "10000 16:0"]);
+    let k = push(16);
+    k.step(6000, |k| k.port(LIVE_PORT, LIVE, "RWeX"));
+    k.step(7000, |k| k.send(&button(127))); // nobody hears it
+    k.step(11_000, |k| k.send(&button(0)));
+    assert_eq!(listen(&k, NAMED), ["0 16:0", "10000 16:0", "11000 cc 49 0"]);
+}
+
+/// The list does not show our connection, the kernel says EBUSY: it is there.
+#[test]
+fn connection_not_in_the_list() {
+    let k = push(16);
+    k.step(6000, |k| k.state().hide = true);
+    k.step(11_000, |k| k.state().hide = false);
+    k.step(30_000, |k| k.send(&button(0)));
+    assert_eq!(listen(&k, NAMED), ["0 16:0", "10000 16:0", "30000 cc 49 0"]);
 }
 
 #[test]
 fn other_number() {
-    let k = Fake::new();
-    k.state().list = list(Some(16), true);
-    sets(&k, 1000, list(Some(20), false));
+    let k = push(16);
+    k.step(1000, |k| {
+        k.gone(LIVE_PORT);
+        k.port(
+            Addr {
+                client: 20,
+                port: 0,
+            },
+            LIVE,
+            "RWeX",
+        );
+    });
     k.step(6000, |_| {});
     assert_eq!(listen(&k, NAMED), ["0 16:0", "5000 lost", "5000 20:0"]);
 }
@@ -281,11 +291,23 @@ fn other_number() {
 /// Gone, and no connection to the last known address. Then back.
 #[test]
 fn gone_and_back() {
-    let k = Fake::new();
-    k.state().list = list(Some(20), true);
-    sets(&k, 1000, list(None, false));
-    k.step(1000, |k| k.plan("SUBSCRIBE_PORT", &[6, 6]));
-    sets(&k, 16_000, list(Some(24), false));
+    let k = push(20);
+    k.step(1000, |k| {
+        k.gone(Addr {
+            client: 20,
+            port: 0,
+        })
+    });
+    k.step(16_000, |k| {
+        k.port(
+            Addr {
+                client: 24,
+                port: 0,
+            },
+            LIVE,
+            "RWeX",
+        )
+    });
     k.step(21_000, |_| {});
     assert_eq!(listen(&k, NAMED), ["0 20:0", "10000 lost", "20000 24:0"]);
     let tried: Vec<_> = (k.state().trace.iter())
@@ -295,73 +317,176 @@ fn gone_and_back() {
     assert_eq!(tried, ["1400", "1400", "1400", "1800"]); // the last known one, not 16:0
 }
 
+/// The list cannot be read once: no reason to start over.
+#[test]
+fn list_missing_once() {
+    let k = push(16);
+    k.step(4000, |k| k.state().no_list = true);
+    k.step(6000, |k| k.state().no_list = false);
+    k.step(30_000, |k| k.send(&button(0)));
+    assert_eq!(listen(&k, NAMED), ["0 16:0", "30000 cc 49 0"]);
+}
+
 /// Connected without the list: a list that still says nothing is no reason to start over, that
 /// would lose what comes in between.
 #[test]
 fn never_in_the_list() {
     for source in [NAMED, Source::Fixed(LIVE_PORT)] {
-        let k = Fake::new();
-        k.step(30_000, |k| k.send(&fixed(kind::CONTROLLER, 49, 0)));
+        let k = push(16);
+        k.state().no_list = true;
+        k.step(30_000, |k| k.send(&button(0)));
         assert_eq!(listen(&k, source), ["0 16:0", "30000 cc 49 0"]);
     }
+}
+
+/// A port of the same name that only takes events: not ours.
+#[test]
+fn source_must_be_readable() {
+    let k = Fake::new();
+    k.port(
+        Addr {
+            client: 14,
+            port: 0,
+        },
+        LIVE,
+        "-We-",
+    );
+    k.port(LIVE_PORT, LIVE, "R-e-");
+    k.step(6000, |k| k.send(&button(0)));
+    let none = Source::Named {
+        name: LIVE,
+        or: None,
+    };
+    assert_eq!(listen(&k, none), ["0 16:0", "6000 cc 49 0"]);
 }
 
 /// A port that the user chose stays, also if Push 3 has another one.
 #[test]
 fn chosen_port() {
-    let k = Fake::new();
-    k.state().list = list(Some(16), false)
-        + "Client 24 : \"Keys\"\n Port 1 : \"K\" (RWeX)\n Connecting To: 129:0\n";
-    sets(&k, 6000, list(Some(16), false));
-    k.step(16_000, |_| {});
+    let k = push(16);
     let chosen = Addr {
         client: 24,
         port: 1,
     };
+    k.port(chosen, "K", "RWeX");
+    k.step(6000, move |k| k.gone(chosen));
+    k.step(21_000, move |k| k.port(chosen, "K", "RWeX"));
+    k.step(26_000, |_| {});
     assert_eq!(
         listen(&k, Source::Fixed(chosen)),
-        ["0 24:1", "15000 lost", "15000 24:1"]
+        ["0 24:1", "15000 lost", "25000 24:1"]
     );
 }
 
-/// The queue ran over: what waits is gone, what comes later arrives.
+/// The queue ran over: what waits is gone, the caller hears of it, what comes later arrives.
 #[test]
 fn too_many_events() {
-    let k = Fake::new();
-    k.step(1000, |k| {
-        (0..201).for_each(|_| k.send(&fixed(kind::CONTROLLER, 1, 1)))
-    });
-    k.step(1001, |k| k.send(&fixed(kind::CONTROLLER, 49, 0)));
-    assert_eq!(listen(&k, NAMED), ["0 16:0", "1001 cc 49 0"]);
+    let k = push(16);
+    k.step(1000, |k| (0..201).for_each(|_| k.send(&button(127))));
+    k.step(1001, |k| k.send(&button(0)));
+    assert_eq!(listen(&k, NAMED), ["0 16:0", "1000 16:0", "1001 cc 49 0"]);
 }
 
-/// Larger than any buffer up to 64 KB: the kernel never has so much. Start over, do not spin.
+/// Nothing waits, and a SysEx finds no room: poll does not wake up. Seen at the next look, before
+/// another event is lost for it.
+#[test]
+fn lost_while_nothing_waits() {
+    let k = push(16);
+    k.step(1, |k| k.send(&sysex(&payload(199 * 28 + 1))));
+    k.step(20_000, |k| k.send(&button(0)));
+    assert_eq!(listen(&k, NAMED), ["0 16:0", "5000 16:0", "20000 cc 49 0"]);
+}
+
+/// The queue is full, and the release comes while we read: refused, but the queue is empty then.
+#[test]
+fn lost_during_a_read() {
+    let k = push(16);
+    k.step(1000, |k| {
+        (0..200).for_each(|_| k.send(&button(127)));
+        k.state().mid_read = Some(button(0));
+    });
+    k.step(4000, |k| k.send(&button(1)));
+    let got = listen(&k, NAMED);
+    assert_eq!(got.len(), 203);
+    assert_eq!(got[200..], ["1000 cc 49 127", "1000 16:0", "4000 cc 49 1"]);
+}
+
+/// Reads of the empty queue: EAGAIN, but no larger buffer, no spinning.
+#[test]
+fn looks_are_few() {
+    let k = push(16);
+    k.step(1000, |k| k.send(&button(0)));
+    k.step(61_000, |_| {});
+    assert_eq!(listen(&k, NAMED), ["0 16:0", "1000 cc 49 0"]);
+    let s = k.state();
+    let reads = s.trace.iter().filter(|l| l[0] == "read").count();
+    assert_eq!(reads, 2 + 12); // the event and one look, then one each 5 s
+    assert_eq!(s.largest_read, 8192);
+}
+
+/// Up to 64 KB the buffer grows, also if the SysEx comes behind another event. Larger: the kernel
+/// never has so much. Start over, do not spin.
 #[test]
 fn sysex_too_large() {
-    let k = Fake::new();
+    let k = push(16);
     k.state().pool = 100_000;
-    k.step(1, |k| k.send(&sysex(&payload(40_000))));
+    k.step(1, |k| {
+        k.send(&button(127));
+        k.send(&sysex(&payload(40_000)));
+        k.send(&button(0));
+    });
     k.step(2, |k| k.send(&sysex(&payload(70_000))));
-    k.step(6000, |k| k.send(&fixed(kind::CONTROLLER, 49, 0)));
+    k.step(6000, |k| k.send(&button(1)));
     let want = [
         "0 16:0",
+        "1 cc 49 127",
         "1 sysex 40000",
+        "1 cc 49 0",
         "2 lost",
         "5002 16:0",
-        "6000 cc 49 0",
+        "6000 cc 49 1",
     ];
     assert_eq!(listen(&k, NAMED), want);
 }
 
 #[test]
 fn stopped_while_events_wait() {
-    let k = Fake::new();
+    let k = push(16);
     k.step(1000, |k| {
-        k.send(&fixed(kind::CONTROLLER, 49, 0));
+        k.send(&button(0));
         k.stop();
     });
     assert_eq!(listen(&k, NAMED), ["0 16:0"]);
     assert_eq!(k.state().trace.last().unwrap()[0], "close");
+}
+
+/// Length type 0x0C means nothing. A read gives 28 bytes for it: the button behind it arrives.
+#[test]
+fn odd_length_type() {
+    let mut b = fixed(kind::CONTROLLER, 1, 1);
+    (b[1], b[16]) = (0x0C, 28);
+    b.extend(button(0));
+    assert_eq!(ccs(&b), [1, 49]);
+}
+
+/// No sensible time since power on: wait the whole time.
+#[test]
+fn settling() {
+    for (up, secs) in [
+        ("29 1", 1),
+        ("30 1", 0),
+        ("1e300", 0),
+        ("0", 30),
+        ("NaN", 30),
+        ("nan 1", 30),
+        ("-5", 30),
+        ("-inf", 30),
+        ("inf", 30),
+        ("x", 30),
+        ("", 30),
+    ] {
+        assert_eq!(settle_time(up).as_secs(), secs, "{up}");
+    }
 }
 
 #[test]

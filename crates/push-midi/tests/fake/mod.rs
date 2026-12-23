@@ -1,9 +1,12 @@
 //! Stands in for the kernel, the same as crates/compare/go/seq (README there): writes down each call
 //! as the recordings have it, answers like the sequencer of Linux 5.15. Time is made up.
+//!
+//! Two ways: with a list as text (recordings) each file gets each event. With `ports` the list, the
+//! subscriptions and who gets an event belong together.
 #![allow(dead_code)] // each test program uses a part
 
-use push_midi::Stop;
 use push_midi::kernel::{Kernel, Request, Woken};
+use push_midi::{Addr, Stop};
 use serde_json::{Value, json};
 use std::cell::{RefCell, RefMut};
 use std::collections::{HashMap, VecDeque};
@@ -11,8 +14,11 @@ use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 
+pub const EPERM: i32 = 1;
 pub const EBADF: i32 = 9;
 pub const EAGAIN: i32 = 11;
+pub const EBUSY: i32 = 16;
+pub const EINVAL: i32 = 22;
 pub const ENOSPC: i32 = 28;
 
 pub fn hex(b: &[u8]) -> String {
@@ -28,11 +34,21 @@ fn junk(i: usize) -> u8 {
     (i * 29 + 10) as u8
 }
 
-/// What one file waits for.
+/// What the kernel has for one file.
 #[derive(Default)]
 struct Queue {
     events: VecDeque<Vec<u8>>, // head, then the bytes of a SysEx without filling
     lost: bool,
+    client: u8,
+    port: u8,
+    from: Vec<Addr>, // subscriptions
+    no_block: bool,
+}
+
+struct OtherPort {
+    addr: Addr,
+    name: String,
+    caps: String,
 }
 
 /// Runs at its time, while the code under test waits.
@@ -47,9 +63,17 @@ pub struct State {
     pub port: u8,
     pub pool: usize,
     pub list: String,
+    ports: Option<Vec<OtherPort>>,
+    /// The list cannot be read.
+    pub no_list: bool,
+    /// The list does not show connections.
+    pub hide: bool,
+    /// Arrives in the next read, after its look at `lost`.
+    pub mid_read: Option<Vec<u8>>,
     /// So many opens, then the test ends.
     pub opens: Option<usize>,
     pub fail: HashMap<String, VecDeque<i32>>,
+    pub largest_read: usize,
     next_file: i32,
     files: HashMap<i32, Queue>,
     steps: VecDeque<(u64, Step)>,
@@ -75,6 +99,48 @@ impl Drop for File {
 }
 
 impl State {
+    fn deliver(&mut self, ev: &[u8]) {
+        let from = Addr {
+            client: ev[12],
+            port: ev[13],
+        };
+        for q in self.files.values_mut() {
+            if self.ports.is_some() && !q.from.contains(&from) {
+                continue;
+            }
+            let used: usize = q.events.iter().map(|e| cells(e)).sum();
+            if used + cells(ev) > self.pool {
+                q.lost = true; // only a counter: wakes nobody, poll does not see it
+            } else {
+                q.events.push_back(ev.to_vec());
+            }
+        }
+    }
+
+    /// What the kernel refuses, before anything planned.
+    fn check(&mut self, file: i32, name: &str, b: &[u8]) -> i32 {
+        let q = &self.files[&file];
+        let from = Addr {
+            client: b[0],
+            port: b[1],
+        };
+        match name {
+            "CREATE_PORT" if b[0] != q.client => EPERM,
+            "GET_CLIENT_INFO" | "SET_CLIENT_INFO" if b[..4] != [q.client, 0, 0, 0] => EPERM,
+            "SUBSCRIBE_PORT" if b[2..4] != [q.client, q.port] => EPERM,
+            "SUBSCRIBE_PORT" => match &self.ports {
+                None => 0,
+                Some(p) => match p.iter().find(|p| p.addr == from) {
+                    None => EINVAL,
+                    Some(p) if !p.caps.contains('R') => EPERM,
+                    Some(_) if q.from.contains(&from) => EBUSY,
+                    Some(_) => 0,
+                },
+            },
+            _ => 0,
+        }
+    }
+
     fn at(&mut self) {
         if self.times && self.now != self.written_at {
             self.written_at = self.now;
@@ -109,8 +175,13 @@ impl Fake {
             port: 0,
             pool: 200,
             list: String::new(),
+            ports: None,
+            no_list: false,
+            hide: false,
+            mid_read: None,
             opens: None,
             fail: HashMap::new(),
+            largest_read: 0,
             next_file: 100,
             files: HashMap::new(),
             steps: VecDeque::new(),
@@ -127,17 +198,26 @@ impl Fake {
         self.state().fail.insert(call.into(), errors);
     }
 
-    /// An event for each open file.
+    /// Another program's port. Nobody is subscribed to it, also if one with this address was there.
+    pub fn port(&self, addr: Addr, name: &str, caps: &str) {
+        self.gone(addr);
+        let (name, caps) = (name.into(), caps.into());
+        let ports = &mut self.state().ports;
+        ports
+            .get_or_insert_default()
+            .push(OtherPort { addr, name, caps });
+    }
+
+    pub fn gone(&self, addr: Addr) {
+        let mut s = self.state();
+        s.ports.get_or_insert_default().retain(|p| p.addr != addr);
+        s.files
+            .values_mut()
+            .for_each(|q| q.from.retain(|a| *a != addr));
+    }
+
     pub fn send(&self, ev: &[u8]) {
-        let s = &mut *self.state();
-        for q in s.files.values_mut() {
-            let used: usize = q.events.iter().map(|e| cells(e)).sum();
-            if used + cells(ev) > s.pool {
-                q.lost = true; // and nobody wakes up, as in snd_seq_fifo_event_in
-            } else {
-                q.events.push_back(ev.to_vec());
-            }
-        }
+        self.state().deliver(ev);
     }
 
     pub fn step(&self, at: u64, what: impl FnOnce(&Fake) + 'static) {
@@ -213,14 +293,25 @@ impl Kernel for Fake {
             n => panic!("request {n:08x}"),
         };
         assert_eq!(b.len(), size, "{name}");
-        let (before, e) = (hex(b), s.answer(name));
+        let before = hex(b);
+        let e = match s.check(f.number, name, b) {
+            0 => s.answer(name),
+            e => e,
+        };
+        let (next, port) = (s.client, s.port);
+        let q = s.files.get_mut(&f.number).expect("closed");
         if e == 0 {
             match name {
                 "CLIENT_ID" => {
-                    b.copy_from_slice(&s.client.to_le_bytes());
+                    b.copy_from_slice(&next.to_le_bytes());
+                    q.client = next as u8;
                     s.client += 1;
                 }
-                "CREATE_PORT" => b[1] = s.port,
+                "CREATE_PORT" => (b[1], q.port) = (port, port),
+                "SUBSCRIBE_PORT" => q.from.push(Addr {
+                    client: b[0],
+                    port: b[1],
+                }),
                 "GET_CLIENT_INFO" => (4..size).for_each(|i| b[i] = junk(i)),
                 _ => {}
             }
@@ -239,19 +330,34 @@ impl Kernel for Fake {
         result(e, ())
     }
 
+    fn no_block(&self, f: &File) -> io::Result<()> {
+        self.state()
+            .files
+            .get_mut(&f.number)
+            .expect("closed")
+            .no_block = true;
+        Ok(())
+    }
+
     fn read(&self, f: &File, buf: &mut [u8]) -> io::Result<usize> {
         let mut s = self.state();
+        s.largest_read = s.largest_read.max(buf.len());
         let mut e = s.answer("read");
         let mut n = 0;
         let q = s.files.get_mut(&f.number).expect("closed");
         if e == 0 && q.lost {
-            *q = Queue::default();
+            q.lost = false;
+            q.events.clear();
             e = ENOSPC;
         } else if e == 0 {
-            assert!(
-                !q.events.is_empty(),
-                "this read blocks: nobody could stop it"
-            );
+            if let Some(ev) = s.mid_read.take() {
+                s.deliver(&ev);
+            }
+            let q = s.files.get_mut(&f.number).expect("closed");
+            if q.events.is_empty() {
+                assert!(q.no_block, "this read blocks: nobody could stop it");
+                e = EAGAIN;
+            }
             while let Some(ev) = q.events.front() {
                 if buf.len() - n < 28 {
                     break;
@@ -279,7 +385,16 @@ impl Kernel for Fake {
     fn write(&self, f: &File, b: &[u8]) -> io::Result<()> {
         let mut s = self.state();
         s.at();
-        let e = s.answer("write");
+        let q = &s.files[&f.number];
+        let more = if b[1] & 0x0C == 4 {
+            u32::from_le_bytes(b[16..20].try_into().unwrap()) as usize
+        } else {
+            0
+        };
+        let e = match () {
+            () if b.len() != 28 + more || b[12..14] != [q.client, q.port] => EINVAL,
+            () => s.answer("write"),
+        };
         s.trace.push(json!(["write", f.number, hex(b), e]));
         result(e, ())
     }
@@ -300,7 +415,8 @@ impl Kernel for Fake {
             }
             match next {
                 Some(at) if at <= end => s.now = at,
-                None if s.opens.is_none() => return Woken::Stop, // nothing comes any more
+                // nothing comes any more
+                None if s.opens.is_none() && !time.is_zero() => return Woken::Stop,
                 _ => {
                     s.now = end;
                     return Woken::Time;
@@ -310,7 +426,27 @@ impl Kernel for Fake {
     }
 
     fn list(&self) -> String {
-        self.state().list.clone()
+        let s = self.state();
+        let Some(ports) = s.ports.as_ref().filter(|_| !s.no_list) else {
+            return s.list.clone();
+        };
+        let mut text = String::new();
+        for p in ports {
+            let Addr { client, port } = p.addr;
+            text += &format!(
+                "Client {client} : \"C\"\n  Port {port} : \"{}\" ({})\n",
+                p.name, p.caps
+            );
+            let to = s
+                .files
+                .values()
+                .filter(|q| q.from.contains(&p.addr) && !s.hide);
+            let to: Vec<_> = to.map(|q| format!("{}:{}", q.client, q.port)).collect();
+            if !to.is_empty() {
+                text += &format!("    Connecting To: {}\n", to.join(", "));
+            }
+        }
+        text
     }
 
     fn now(&self) -> Duration {

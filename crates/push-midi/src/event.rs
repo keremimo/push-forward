@@ -4,8 +4,9 @@ use crate::Addr;
 use std::ops::Deref;
 
 pub(crate) const SIZE: usize = 28;
-/// Flag: bytes follow behind the event.
+/// Bytes follow behind the event, if this is the length type in the flags.
 pub(crate) const VAR_LEN: u8 = 4;
+const LENGTH_TYPE: u8 = 0x0C;
 
 /// Types of events, numbers of the kernel (include/uapi/sound/asequencer.h).
 pub mod kind {
@@ -50,7 +51,8 @@ pub fn events(buf: &[u8]) -> impl Iterator<Item = Event<'_>> {
             #[rustfmt::skip]
             let [kind, flags, _, _, _, _, _, _, _, _, _, _, client, port, _, _, data @ ..] = *head;
             let from = Addr { client, port };
-            if flags & VAR_LEN == 0 {
+            if flags & LENGTH_TYPE != VAR_LEN {
+                // also 0x0C, which means nothing: a read gives 28 bytes for it too
                 rest = behind;
                 return Some(Event::Fixed { kind, from, data });
             }

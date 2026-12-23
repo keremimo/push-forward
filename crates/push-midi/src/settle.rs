@@ -22,10 +22,11 @@ pub fn wait_settled() -> Settled {
     Settled(())
 }
 
-/// Text of /proc/uptime. Not readable: no wait, as in Go.
+/// Text of /proc/uptime. No sensible number: all 30 s. Go does not wait then, but a dead USB port is
+/// worse than a late start.
 pub fn settle_time(uptime: &str) -> Duration {
     let up = uptime.split_whitespace().next();
-    let up = up.and_then(|u| u.parse().ok()).unwrap_or(SETTLE_SECS);
-    // NaN: 0
-    Duration::try_from_secs_f64((SETTLE_SECS - up).clamp(0.0, SETTLE_SECS)).unwrap_or_default()
+    let up: Option<f64> = up.and_then(|u| u.parse().ok());
+    let up = up.filter(|u| u.is_finite() && *u >= 0.0).unwrap_or(0.0);
+    Duration::from_secs_f64((SETTLE_SECS - up).max(0.0))
 }

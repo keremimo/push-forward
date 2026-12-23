@@ -5,7 +5,7 @@ mod fake;
 mod names;
 
 use fake::{EAGAIN, EBADF, Fake, hex, unhex};
-use push_midi::kernel::{Buffer, Client, listen_on, open_on, settle_time};
+use push_midi::kernel::{Buffer, Client, Read, listen_on, open_on, settle_time};
 use push_midi::{
     Addr, Caps, Event, Got, Names, Port, Source, Stop, buttons, events, find, kind, parse_ports,
     raw, subscribed,
@@ -123,23 +123,40 @@ fn go_events(lines: &[Value]) -> Vec<Value> {
     l
 }
 
+/// Go takes each length type with bit 4 as "bytes follow", the kernel only 4 itself: 0x0C is 28
+/// bytes. So these events of random buffers get type 4 here: then both must read the same. What Rust
+/// makes of 0x0C: tests/alsaseq.rs.
+fn without_odd_lengths(hex: &Value, changed: &mut usize) -> Vec<u8> {
+    let mut b = unhex(str(hex));
+    let mut at = 0;
+    while at + 28 <= b.len() {
+        let mut behind = 0;
+        if b[at + 1] & 4 != 0 {
+            *changed += usize::from(b[at + 1] & 8 != 0);
+            b[at + 1] &= !8;
+            behind = u32::from_le_bytes(b[at + 16..at + 20].try_into().unwrap()) as usize;
+        }
+        at += 28 + behind.next_multiple_of(28);
+    }
+    b
+}
+
 #[test]
 fn buffers() {
-    let (mut cases, mut count) = (0, 0);
+    let (mut cases, mut count, mut odd) = (0, 0, 0);
     for (case, lines) in recording("midi_in.txt") {
         let Some(buffer) = lines.iter().find(|l| l[0] == "buffer") else {
             assert!(case.starts_with("loop/"), "{case}");
             continue;
         };
-        let got: Vec<_> = events(&unhex(str(&buffer[1])))
-            .map(|e| event_line(&e))
-            .collect();
+        let buffer = without_odd_lengths(&buffer[1], &mut odd);
+        let got: Vec<_> = events(&buffer).map(|e| event_line(&e)).collect();
         same(&case, &got, &go_events(&lines));
         cases += 1;
         count += got.len();
     }
-    println!("midi_in.txt: {cases} buffers, {count} events");
-    assert_eq!(cases, 558);
+    println!("midi_in.txt: {cases} buffers, {count} events, {odd} with an odd length type");
+    assert!(cases >= 558 && count >= 2396);
 }
 
 /// Go's read loop. The reads here come when Go's came; `listen` has its own cases.
@@ -155,7 +172,7 @@ fn read_loop() {
         let mut client = None;
         let mut buf = Buffer::new();
         let mut read = |c: &Client<Fake>| {
-            if let Ok(Some(b)) = c.read(&mut buf) {
+            if let Ok(Read::Bytes(b)) = c.read(&mut buf, true) {
                 let got: Vec<_> = events(b).map(|e| event_line(&e)).collect();
                 fake.state().trace.extend(got);
             }
@@ -210,7 +227,7 @@ fn monitor() {
             port: 2,
         };
         let mut got = Vec::new();
-        for e in events(&unhex(str(&input[0][1]))) {
+        for e in events(&without_odd_lengths(&input[0][1], &mut 0)) {
             match e {
                 Event::Fixed { kind, data, .. } => {
                     got.extend(raw(kind, &data).map(|r| hex(&r)));
@@ -243,7 +260,7 @@ fn monitor() {
         same(&case, &fake.state().trace, &only(&lines, &CALLS));
     }
     println!("monitor.txt: {shown} messages, {differ} program changes with the right number");
-    assert_eq!(differ, 155);
+    assert!(shown >= 1542 && differ >= 155);
 }
 
 #[test]
@@ -364,7 +381,7 @@ fn manager_sends() {
         same(&case, &got, &want);
     }
     println!("manager_out.txt: controllers, notes, SysEx sent: {count:?}");
-    assert!(count.iter().all(|n| *n > 0));
+    assert!(count[0] >= 1084 && count[1] >= 773 && count[2] >= 133);
 }
 
 const LIVE: &str = "Ableton Push 3 Live Port";
@@ -374,7 +391,7 @@ const LIGHTS: &str = "Ableton Internal Output";
 #[test]
 fn listeners() {
     let ports = recording("ports.txt");
-    let mut cases = 0;
+    let (mut cases, mut all_checks) = (0, 0);
     for (case, lines) in recording("manager_out.txt") {
         let start = ["readAlsaSeq", "startMidiReader", "watchLights"];
         let Some(begin) = lines
@@ -495,10 +512,15 @@ fn listeners() {
                 l[1] = (int::<u64>(&l[1]) / 2).into();
             }
         }
+        // Rust reads until nothing is there, to see lost events. Go waits in its read
+        fake.state()
+            .trace
+            .retain(|l| l[0] != "read" || l[3] != EAGAIN);
         same(&case, &fake.state().trace, &want);
         println!("{case}: {} calls, {checks} checks", want.len());
+        all_checks += checks;
     }
-    assert_eq!(cases, 17);
+    assert!(cases >= 17 && all_checks >= 12);
 }
 
 #[test]
@@ -511,10 +533,13 @@ fn settling() {
         cases += 1;
         for l in only(&lines, &["waited ms"]) {
             let ms = settle_time(up).as_secs_f64() * 1000.0;
-            assert!(
-                (ms - int::<i32>(&l[1]) as f64).abs() < 0.001,
-                "{case}: {ms}"
-            );
+            // no number: Go does not wait, Rust waits 30 s (plan, M5)
+            let want = if ["x", ""].contains(&up) {
+                30_000
+            } else {
+                int::<i32>(&l[1])
+            };
+            assert!((ms - f64::from(want)).abs() < 0.001, "{case}: {ms}");
         }
     }
     assert_eq!(cases, 5);
@@ -634,6 +659,7 @@ fn port_lists() {
         }
     }
     println!("ports.txt: {count} lines");
+    assert!(count >= 2642);
 }
 
 #[test]
@@ -674,4 +700,5 @@ fn numbers() {
         }
     }
     println!("tables.txt: {count} results");
+    assert!(count >= 1776);
 }
