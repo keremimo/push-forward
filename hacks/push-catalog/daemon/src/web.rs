@@ -1276,6 +1276,8 @@ mod tests {
     fn listens_where_it_is_told() {
         let port = |l: &TcpListener| l.local_addr().unwrap().port();
         let reach = |host: &str, port: u16| TcpStream::connect((host, port)).is_ok();
+        // not "the other one cannot be reached": another test can have that port there
+        let ip = |l: &TcpListener| l.local_addr().unwrap().ip();
         for all in [":0", "[::]:0", "0.0.0.0:0"] {
             let l = listen(all).unwrap();
             assert!(
@@ -1286,12 +1288,12 @@ mod tests {
         for four in ["127.0.0.1:0", "localhost:0"] {
             let l = listen(four).unwrap();
             assert!(
-                reach("127.0.0.1", port(&l)) && !reach("::1", port(&l)),
+                reach("127.0.0.1", port(&l)) && ip(&l) == Ipv4Addr::LOCALHOST,
                 "{four}"
             );
         }
         let l = listen("[::1]:0").unwrap();
-        assert!(reach("::1", port(&l)) && !reach("127.0.0.1", port(&l)));
+        assert!(reach("::1", port(&l)) && ip(&l) == Ipv6Addr::LOCALHOST);
         let taken = listen(":0").unwrap();
         assert_eq!(
             listen(&format!(":{}", port(&taken))).unwrap_err().kind(),

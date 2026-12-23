@@ -274,23 +274,37 @@ mod tests {
 
     #[test]
     fn many_folders_are_one_sync() {
-        for (n, want) in [(MANY - 1, vec![false; MANY]), (MANY + 1, vec![true])] {
-            let t = Folder::new();
-            let root = t.0.join("root");
-            let folders: Vec<_> = (0..n).map(|n| root.join(n.to_string())).collect();
-            let files: Vec<_> = folders.iter().map(|f| f.join("x")).collect();
-            files.iter().for_each(|f| write(f, b""));
-            let plan = Plan {
-                files,
-                folders: vec![folders[0].clone()], // so root counts too, and the first is gone
-                ..Plan::default()
-            };
-            let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-            let to = seen.clone();
-            watch(Some(Box::new(move |whole| to.borrow_mut().push(whole))));
-            plan.carry_out(&mut |_| ()).unwrap();
-            watch(None);
-            assert_eq!(seen.take(), want);
+        // with root it is one more
+        for (n, want) in [(MANY - 1, vec![false; MANY]), (MANY, vec![true])] {
+            for works in [true, false] {
+                let t = Folder::new();
+                let root = t.0.join("root");
+                let folders: Vec<_> = (0..n).map(|n| root.join(n.to_string())).collect();
+                let files: Vec<_> = folders.iter().map(|f| f.join("x")).collect();
+                files.iter().for_each(|f| write(f, b""));
+                let plan = Plan {
+                    files,
+                    folders: vec![folders[0].clone()], // so root changes too
+                    ..Plan::default()
+                };
+                let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+                let to = seen.clone();
+                watch(Some(Box::new(move |whole| {
+                    to.borrow_mut().push(whole);
+                    works
+                        .then_some(())
+                        .ok_or_else(|| io::Error::other("no disk"))
+                })));
+                let done = plan.carry_out(&mut |_| ());
+                watch(None);
+                if works {
+                    done.unwrap();
+                    assert_eq!(seen.take(), want);
+                } else {
+                    let why = done.unwrap_err().to_string();
+                    assert!(why.ends_with(": no disk"), "{why}");
+                }
+            }
         }
     }
 

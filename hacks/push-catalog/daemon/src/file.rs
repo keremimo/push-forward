@@ -85,7 +85,7 @@ pub fn cut_here() {
 pub fn sync_disk(on: impl AsFd) -> io::Result<()> {
     cut_here();
     #[cfg(test)]
-    tests::seen(true);
+    tests::seen(true)?;
     #[cfg(target_os = "linux")]
     rustix::fs::syncfs(on)?;
     #[cfg(not(target_os = "linux"))]
@@ -100,7 +100,7 @@ pub fn sync_open(folder: &OwnedFd, whole: bool) -> io::Result<()> {
     }
     cut_here();
     #[cfg(test)]
-    tests::seen(false);
+    tests::seen(false)?;
     Ok(rustix::fs::fsync(folder)?)
 }
 
@@ -110,7 +110,7 @@ pub fn sync_folder(path: &Path) -> io::Result<()> {
     #[cfg(test)]
     {
         SYNCED.lock().unwrap().push(path.into());
-        tests::seen(false);
+        tests::seen(false)?;
     }
     with(path, OFlags::DIRECTORY)?.sync_all()
 }
@@ -137,15 +137,15 @@ pub mod tests {
     thread_local! {
         static WATCH: RefCell<Option<Watch>> = const { RefCell::new(None) };
     }
-    type Watch = Box<dyn FnMut(bool)>;
+    type Watch = Box<dyn FnMut(bool) -> io::Result<()>>;
 
-    /// Called before each sync of this thread. true: of a whole disk.
+    /// Called before each sync of this thread. true: of a whole disk. Err: the sync fails.
     pub fn watch(with: Option<Watch>) {
         WATCH.set(with);
     }
 
-    pub fn seen(whole: bool) {
-        WATCH.with_borrow_mut(|w| w.iter_mut().for_each(|w| w(whole)));
+    pub fn seen(whole: bool) -> io::Result<()> {
+        WATCH.with_borrow_mut(|w| w.as_mut().map_or(Ok(()), |w| w(whole)))
     }
 
     pub fn cut_here() {

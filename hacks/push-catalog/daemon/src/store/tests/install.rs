@@ -634,7 +634,13 @@ fn an_update_with_4000_folders() {
         let mut all = hack("a", version, json!({"install_path": scripts}));
         all.push(file("a/remote-script/x", version));
         all.extend((0..4000).map(|n| file(&format!("a/{n}/x"), version)));
-        s.publish("a", version, &archive(&all), json!({}));
+        s.publish("a", version, b"", json!({}));
+        // from a file: a download has 3 seconds in tests, unpacking too
+        let at = s.t.t.0.join("a.tar.gz");
+        fs::write(&at, archive(&all)).unwrap();
+        let release =
+            json!({"version": version, "download_url": format!("file://{}", at.display())});
+        s.site.put("/a.json", release.to_string().as_bytes());
         if version == "1" {
             s.t.good(s.install("a"));
         }
@@ -651,6 +657,7 @@ fn an_update_with_4000_folders() {
             two("hack.json"),
             service::has_link(&p, "a"),
         ));
+        Ok(())
     })));
     let said = s.install("a");
     watch(None);
