@@ -7,6 +7,8 @@
 #   push-catalog disable <id>         # stop + remove boot-autostart, keep files
 #   push-catalog enable  <id>         # re-add boot-autostart + start
 #   push-catalog installed            # what's installed now (id + running state)
+#   push-catalog remember             # write the list of hacks that are on, if none yet
+#   push-catalog repair               # after a system update: services back, listed hacks on
 #   push-catalog --self-test          # offline checks (runs anywhere)
 #
 # Mirrors the framework's install.sh, but runs ON the Push. Needs root for the
@@ -27,6 +29,11 @@ PUSH_HACK_DIR="${PUSH_HACK_DIR:-/data/push-hack}"
 # browser entries. Overridable for --self-test only.
 VST3_DIR="${PUSH_CATALOG_VST3_DIR:-/data/.vst3}"
 PRESETS_DIR="${PUSH_CATALOG_PRESETS_DIR:-/data/Music/Ableton/User Library/Presets}"
+# System update wipes /etc, not /data: list of hacks that are on lives in /data.
+# /etc places overridable for --self-test only.
+ENABLED_FILE="$PUSH_HACK_DIR/enabled-hacks" # one id per line, sorted
+INITD_DIR="${PUSH_HACK_INITD_DIR:-/etc/init.d}"
+RC_DIR="${PUSH_HACK_RC_DIR:-/etc}"
 
 # ── tiny helpers ──────────────────────────────────────────────────────────────
 die() { echo "error: $*" >&2; exit 1; }
@@ -221,8 +228,8 @@ cmd_installed() {
   local id svc
   for id in $(ls -1 "$PUSH_HACK_DIR/hacks" 2>/dev/null || true); do
     svc="push-hack-$id"
-    if [ -f "/etc/init.d/$svc" ]; then
-      if ls /etc/rc*.d/S*"$svc" >/dev/null 2>&1; then
+    if [ -f "$INITD_DIR/$svc" ]; then
+      if has_link "$id"; then
         printf '%s\ttrue\n' "$id"
       else
         printf '%s\tfalse\n' "$id"
@@ -236,6 +243,7 @@ cmd_installed() {
 
 cmd_install() {
   local id="$1"; [ -n "$id" ] || die "usage: push-catalog install <id>"
+  check_id "$id"
   local reg; reg="$(load_registry)"
   install_with_deps "$id" "$reg" " "
   rm -f "$reg"
@@ -254,6 +262,7 @@ is_core_hack() { case "$1" in push-manager|push-display|push-catalog) return 0 ;
 install_with_deps() {
   local id="$1" reg="$2" chain="$3"
   case "$chain" in *" $id "*) return 0 ;; esac
+  check_id "$id" # also ids from the catalog's requires
   chain="${chain}${id} "
 
   q "$reg" has "$id" || die "no such hack: $id"
@@ -383,6 +392,7 @@ json.dump(d, open(p, 'w'), indent=2)
   [ -n "$owner" ] && as_root chown -R "$owner" "$dir"
 
   install_service "$id" "$dir"
+  record_hack "$id"
   install_payload "$id" "$dir"
   info "installed $id v$version"
 
@@ -428,16 +438,115 @@ install_payload() {
 # extracted — the catalog no longer carries hack metadata.
 install_service() {
   local id="$1" dir="$2"
-  local bin; bin="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('binary',''))" "$dir/hack.json" 2>/dev/null || echo "")"
+  local bin; bin="$(hack_binary "$dir")"
   [ -n "$bin" ] || { info "no binary — nothing to run"; return 0; }
-  local svc="push-hack-$id" log="$PUSH_HACK_DIR/logs/$id.log"
+  make_service "$id" "$dir" "$bin"
+  start_service "$id"
+}
+
+hack_binary() { # <hack dir> -> binary name, empty if none
+  python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('binary',''))" "$1/hack.json" 2>/dev/null || echo ""
+}
+
+make_service() { # <id> <dir> <binary>: script only, not on, not started
+  local id="$1" svc="push-hack-$1"
   local script; script="$(mktemp)"
-  write_init_script "$script" "$svc" "$id" "$dir" "$bin" "$log"
-  as_root cp "$script" "/etc/init.d/$svc"; rm -f "$script"
-  as_root chmod +x "/etc/init.d/$svc"
-  if command -v update-rc.d >/dev/null 2>&1; then as_root update-rc.d "$svc" defaults >/dev/null 2>&1 || true
-  else for r in 2 3 4 5; do as_root ln -sf "/etc/init.d/$svc" "/etc/rc$r.d/S99$svc" 2>/dev/null || true; done; fi
-  as_root "/etc/init.d/$svc" restart || true
+  write_init_script "$script" "$svc" "$id" "$2" "$3" "$PUSH_HACK_DIR/logs/$id.log"
+  as_root cp "$script" "$INITD_DIR/$svc"; rm -f "$script"
+  as_root chmod +x "$INITD_DIR/$svc"
+}
+
+start_service() { # <id>: boot links + (re)start
+  local svc="push-hack-$1"
+  link_service "$svc"
+  as_root "$INITD_DIR/$svc" restart || true
+}
+
+# update-rc.d knows only the real /etc
+have_update_rc() {
+  [ "$INITD_DIR" = /etc/init.d ] && [ "$RC_DIR" = /etc ] && command -v update-rc.d >/dev/null 2>&1
+}
+
+link_service() { # <svc>
+  if have_update_rc; then as_root update-rc.d "$1" defaults >/dev/null 2>&1 || true
+  else for r in 2 3 4 5; do as_root ln -sf "$INITD_DIR/$1" "$RC_DIR/rc$r.d/S99$1" 2>/dev/null || true; done; fi
+}
+
+unlink_service() { # <svc>
+  have_update_rc && as_root update-rc.d -f "$1" remove >/dev/null 2>&1 || true
+  as_root rm -f "$RC_DIR"/rc*.d/S*"$1"
+}
+
+# ── which hacks are on ────────────────────────────────────────────────────────
+# "On" = has an rc start link (see cmd_installed). Core hacks never listed.
+
+check_id() { # same rule as idRe in main.go; id ends up in paths
+  [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || die "invalid id: $1"
+}
+
+has_link() { ls "$RC_DIR"/rc*.d/S*"push-hack-$1" >/dev/null 2>&1; }
+
+catalog_hacks() { # installed ids that are not core
+  local d id
+  for d in "$PUSH_HACK_DIR"/hacks/*/; do
+    [ -d "$d" ] || continue
+    id="$(basename "$d")"
+    ( check_id "$id" ) 2>/dev/null && ! is_core_hack "$id" && echo "$id"
+  done
+  return 0
+}
+
+write_enabled() { # stdin: ids. Temp file + mv: never half a list
+  local tmp; tmp="$(mktemp "$ENABLED_FILE.XXXXXX")"
+  LC_ALL=C sort -u | sed '/^$/d' > "$tmp"
+  chmod 644 "$tmp"
+  mv "$tmp" "$ENABLED_FILE"
+}
+
+# Make a missing list from what is on now. A hack with a binary but no script
+# means a system update took the startup part: links say nothing then, so no
+# list. repair then turns all on.
+cmd_remember() {
+  [ ! -f "$ENABLED_FILE" ] && [ -d "$PUSH_HACK_DIR/hacks" ] || return 0
+  local id on=""
+  for id in $(catalog_hacks); do
+    [ -n "$(hack_binary "$PUSH_HACK_DIR/hacks/$id")" ] || continue
+    [ -f "$INITD_DIR/push-hack-$id" ] || return 0
+    has_link "$id" && on="$on$id"$'\n'
+  done
+  printf '%s' "$on" | write_enabled
+}
+
+record_hack() { # <id>: list follows what install/enable/disable/remove did
+  is_core_hack "$1" && return 0
+  cmd_remember
+  [ -f "$ENABLED_FILE" ] || return 0
+  { grep -vxF "$1" "$ENABLED_FILE" || true; if has_link "$1"; then echo "$1"; fi; } | write_enabled
+}
+
+# System update wiped /etc: every installed hack gets its script back, listed
+# ones are turned on and started. No list (update from before there was one):
+# all on. List written first, so a repair cut short can just run again.
+cmd_repair() {
+  [ -d "$PUSH_HACK_DIR/hacks" ] || { info "no hacks installed"; return 0; }
+  as_root mkdir -p "$PUSH_HACK_DIR/logs"
+  cmd_remember
+  local id dir bin all=""
+  if [ ! -f "$ENABLED_FILE" ]; then
+    for id in $(catalog_hacks); do
+      [ -n "$(hack_binary "$PUSH_HACK_DIR/hacks/$id")" ] && all="$all $id"
+    done
+    printf '%s\n' $all | write_enabled
+    info "no list of hacks that were on — turning on all:$all"
+  fi
+  for id in $(catalog_hacks); do
+    dir="$PUSH_HACK_DIR/hacks/$id"
+    bin="$(hack_binary "$dir")"
+    [ -n "$bin" ] || continue
+    make_service "$id" "$dir" "$bin"
+    if grep -qxF "$id" "$ENABLED_FILE"; then start_service "$id"; info "$id: on"
+    else info "$id: off"; fi
+  done
 }
 
 # write_init_script <out> <svc> <id> <dir> <binary> <log>
@@ -586,10 +695,11 @@ remove_listed() {
 
 cmd_remove() {
   local id="$1"; [ -n "$id" ] || die "usage: push-catalog remove <id>"
+  check_id "$id"
   local svc="push-hack-$id" dir="$PUSH_HACK_DIR/hacks/$id"
-  as_root "/etc/init.d/$svc" stop 2>/dev/null || true
-  command -v update-rc.d >/dev/null 2>&1 && as_root update-rc.d -f "$svc" remove >/dev/null 2>&1 || true
-  as_root rm -f "/etc/init.d/$svc" /etc/rc*.d/S*"$svc"
+  as_root "$INITD_DIR/$svc" stop 2>/dev/null || true
+  unlink_service "$svc"
+  as_root rm -f "$INITD_DIR/$svc"
   # A hack with Live devices: its entries leave Push's browser with it, and
   # the user's racks saved beside them stay (live_device_removals). Its
   # plugin bundle stays (with its class file): Sets that use its devices
@@ -605,6 +715,7 @@ cmd_remove() {
     [ -n "$install_path" ] && as_root rm -rf "$install_path"
   fi
   as_root rm -rf "$dir"
+  record_hack "$id"
   info "removed $id"
 }
 
@@ -622,13 +733,14 @@ cmd_disable() {
   # not something a phone-only user has. push-manager/push-display are
   # the same story once push-manager's web UI grows an equivalent
   # toggle — refuse all three now rather than after a second incident.
+  check_id "$id"
   is_core_hack "$id" && die "'$id' is part of the base install — disabling it from here could lock you out; use scripts/uninstall.sh if you really want it gone"
   local svc="push-hack-$id"
   [ -d "$PUSH_HACK_DIR/hacks/$id" ] || die "hack '$id' is not installed"
-  [ -f "/etc/init.d/$svc" ] || die "hack '$id' has no service to disable"
-  as_root "/etc/init.d/$svc" stop 2>/dev/null || true
-  command -v update-rc.d >/dev/null 2>&1 && as_root update-rc.d -f "$svc" remove >/dev/null 2>&1 || true
-  as_root rm -f /etc/rc*.d/S*"$svc"
+  [ -f "$INITD_DIR/$svc" ] || die "hack '$id' has no service to disable"
+  as_root "$INITD_DIR/$svc" stop 2>/dev/null || true
+  unlink_service "$svc"
+  record_hack "$id"
   info "disabled $id"
   return 0
 }
@@ -638,16 +750,131 @@ cmd_disable() {
 # harmless no-op: update-rc.d/ln -sf are themselves idempotent.
 cmd_enable() {
   local id="$1"; [ -n "$id" ] || die "usage: push-catalog enable <id>"
-  local svc="push-hack-$id"
-  [ -f "/etc/init.d/$svc" ] || die "hack '$id' has no service to enable — was it installed?"
-  if command -v update-rc.d >/dev/null 2>&1; then as_root update-rc.d "$svc" defaults >/dev/null 2>&1 || true
-  else for r in 2 3 4 5; do as_root ln -sf "/etc/init.d/$svc" "/etc/rc$r.d/S99$svc" 2>/dev/null || true; done; fi
+  check_id "$id"
+  [ -f "$INITD_DIR/push-hack-$id" ] || die "hack '$id' has no service to enable — was it installed?"
   # restart, not start: the generated init.d's start() has no already-running
   # guard, so calling it on an idempotent/already-enabled hack would spawn a
   # second duplicate process. restart's own stop-then-start avoids that.
-  as_root "/etc/init.d/$svc" restart || true
+  start_service "$id"
+  record_hack "$id"
   info "enabled $id"
   return 0
+}
+
+# The list of hacks that are on, and repair. Each command runs as the daemon
+# runs it (script on stdin), against made-up folders. The stand-in sudo keeps
+# it unprivileged, the stand-in update-rc.d fails the test if it is used.
+self_test_enabled() {
+  local me="$1" t; t="$(mktemp -d)"
+  mkdir -p "$t/bin"
+  printf '#!/bin/sh\nexec "$@"\n' > "$t/bin/sudo"
+  printf '#!/bin/sh\ntouch "%s/used-update-rc"\n' "$t" > "$t/bin/update-rc.d"
+  chmod +x "$t/bin/sudo" "$t/bin/update-rc.d"
+
+  pc() {
+    PUSH_HACK_DIR="$t/data" PUSH_HACK_INITD_DIR="$t/initd" PUSH_HACK_RC_DIR="$t/etc" \
+    PUSH_CATALOG_REGISTRY="file://$t/reg.json" PIDF="$t/pid" PATH="$t/bin:$PATH" \
+    bash -s -- "$@" < "$me" 2>&1
+  }
+  # empty Push; the core hack is there as on a real one
+  fresh() {
+    rm -rf "$t/data" "$t/initd" "$t/etc"
+    mkdir -p "$t/data/hacks" "$t/initd" "$t/etc"/rc{2,3,4,5}.d
+    hack push-manager push-manager
+  }
+  hack() { # <id> [binary]
+    mkdir -p "$t/data/hacks/$1"
+    printf '{"id":"%s","version":"1","binary":"%s"}\n' "$1" "${2:-}" > "$t/data/hacks/$1/hack.json"
+    if [ -n "${2:-}" ]; then printf '#!/bin/sh\nexit 0\n' > "$t/data/hacks/$1/$2"; chmod +x "$t/data/hacks/$1/$2"; fi
+  }
+  script() { echo '#!/bin/sh' > "$t/initd/push-hack-$1"; chmod +x "$t/initd/push-hack-$1"; }
+  link() { ln -sf "$t/initd/push-hack-$1" "$t/etc/rc2.d/S99push-hack-$1"; }
+  linked() { ls "$t"/etc/rc*.d/S*"push-hack-$1" >/dev/null 2>&1; }
+  list_is() { # <ids, space separated> <what>
+    [ -f "$t/data/enabled-hacks" ] || die "self-test: $2: no list"
+    local got; got="$(tr '\n' ' ' < "$t/data/enabled-hacks")"
+    [ "${got% }" = "$1" ] || die "self-test: $2: list is '${got% }', want '$1'"
+  }
+
+  # install, enable, disable, remove change the list
+  local id regs=""
+  for id in a b; do
+    mkdir -p "$t/pkg/$id"
+    printf '{"id":"%s","version":"1","binary":"run"}\n' "$id" > "$t/pkg/$id/hack.json"
+    printf '#!/bin/sh\nexit 0\n' > "$t/pkg/$id/run"; chmod +x "$t/pkg/$id/run"
+    tar -czf "$t/$id.tar.gz" -C "$t/pkg" "$id"
+    printf '{"version":"1","download_url":"file://%s/%s.tar.gz"}\n' "$t" "$id" > "$t/$id.release.json"
+    regs="$regs${regs:+,}{\"id\":\"$id\",\"name\":\"$id\",\"description\":\"d\",\"release_url\":\"file://$t/$id.release.json\"}"
+  done
+  printf '{"catalog_version":2,"hacks":[%s]}\n' "$regs" > "$t/reg.json"
+  fresh
+  pc remember >/dev/null || die "self-test: remember failed"
+  list_is "" "remember on an empty Push"
+  pc install b >/dev/null || die "self-test: install b failed"
+  pc install a >/dev/null || die "self-test: install a failed"
+  list_is "a b" "install"
+  pc disable a >/dev/null || die "self-test: disable failed"
+  list_is "b" "disable"
+  pc enable a >/dev/null || die "self-test: enable failed"
+  list_is "a b" "enable"
+  pc remove b >/dev/null || die "self-test: remove failed"
+  list_is "a" "remove"
+  # core hacks never go in
+  script push-manager
+  pc enable push-manager >/dev/null || die "self-test: enable core failed"
+  list_is "a" "enable of a core hack"
+
+  # an id with / or .. is refused, nothing outside its folder is touched
+  local verb bad out
+  touch "$t/data/canary"
+  for verb in install remove disable enable; do
+    for bad in .. ../a a/.. x/y; do
+      out="$(pc "$verb" "$bad")" && die "self-test: $verb took id '$bad'"
+      echo "$out" | grep -q "invalid id" || die "self-test: $verb '$bad': $out"
+    done
+  done
+  [ -f "$t/data/canary" ] || die "self-test: a bad id removed files"
+
+  # remember: makes a missing list from the rc links
+  fresh; hack a run; hack b run; hack c; script a; script b; link a
+  script push-manager; link push-manager
+  pc remember >/dev/null || die "self-test: remember failed"
+  list_is "a" "remember"
+  # ... and never changes one that is there
+  rm "$t"/etc/rc2.d/S99push-hack-a; link b
+  pc remember >/dev/null || die "self-test: remember failed"
+  list_is "a" "second remember"
+  # ... and makes none when scripts are gone (system update): nothing to read
+  fresh; hack a run; hack b run
+  pc remember >/dev/null || die "self-test: remember failed"
+  [ ! -e "$t/data/enabled-hacks" ] || die "self-test: remember after an update made a list"
+  pc install a >/dev/null || die "self-test: install failed"
+  [ ! -e "$t/data/enabled-hacks" ] || die "self-test: install after an update made a list"
+
+  # repair with a list: a and b get scripts, only a is on, c is left alone
+  fresh; hack a run; hack b run; hack c
+  echo a > "$t/data/enabled-hacks"
+  out="$(pc repair)" || die "self-test: repair failed: $out"
+  [ -x "$t/initd/push-hack-a" ] && [ -x "$t/initd/push-hack-b" ] || die "self-test: repair made no scripts"
+  linked a || die "self-test: repair did not turn a on"
+  linked b && die "self-test: repair turned b on"
+  echo "$out" | grep -q "starting push-hack-a" || die "self-test: repair did not start a"
+  echo "$out" | grep -q "starting push-hack-b" && die "self-test: repair started b"
+  [ ! -e "$t/initd/push-hack-c" ] && ! linked c || die "self-test: repair touched c (no binary)"
+  [ ! -e "$t/initd/push-hack-push-manager" ] && ! linked push-manager || die "self-test: repair touched a core hack"
+  list_is "a" "repair keeps the list"
+
+  # repair without a list: all on, named, list written
+  fresh; hack a run; hack b run; hack c
+  out="$(pc repair)" || die "self-test: repair without list failed: $out"
+  linked a && linked b || die "self-test: repair without list did not turn on all"
+  echo "$out" | grep -q "turning on all: a b$" || die "self-test: repair without list did not name them: $out"
+  list_is "a b" "repair without list"
+  [ ! -e "$t/initd/push-hack-push-manager" ] || die "self-test: repair touched a core hack"
+
+  [ ! -e "$t/used-update-rc" ] || die "self-test: update-rc.d used on made-up folders"
+  unset -f pc fresh hack script link linked list_is
+  rm -rf "$t"
 }
 
 # ── offline self-test: catalog parsing + the fetch-release/extract path ───────
@@ -871,6 +1098,8 @@ PY
   done
   rm -rf "$ld"
 
+  self_test_enabled "$here/$(basename "$0")"
+
   rm -f "$reg"
   echo "self-test: OK"
 }
@@ -886,6 +1115,8 @@ case "${1:---help}" in
   disable)    cmd_disable "${2:-}" ;;
   enable)     cmd_enable  "${2:-}" ;;
   installed)  cmd_installed ;;
+  remember)   cmd_remember ;;
+  repair)     cmd_repair ;;
   --self-test) self_test ;;
-  *) sed -n '2,10p' "$0" ;;
+  *) sed -n '2,12p' "$0" ;;
 esac

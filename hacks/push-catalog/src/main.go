@@ -59,9 +59,18 @@ func main() {
 	cfgPath := flag.String("config", "hack.json", "path to hack.json")
 	addr := flag.String("addr", "", "override listen address (default :<port from config>)")
 	showVersion := flag.Bool("version", false, "print the Push Hack release this binary is from and exit")
+	repair := flag.Bool("repair", false, "after a system update: bring back the hacks' services and exit (run as root)")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(buildVersion)
+		return
+	}
+	if *repair {
+		out, err := runStore("", "repair")
+		fmt.Print(out)
+		if err != nil {
+			log.Fatalf("repair: %v", err)
+		}
 		return
 	}
 
@@ -74,6 +83,11 @@ func main() {
 		log.Fatalf("bad %s: %v", *cfgPath, err)
 	}
 	registry := cfg.Settings.Registry
+
+	// no list of hacks that are on yet: make it now, before a system update can.
+	if out, err := runStore(registry, "remember"); err != nil {
+		log.Printf("remember: %v: %s", err, out)
+	}
 
 	writeJSON := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")

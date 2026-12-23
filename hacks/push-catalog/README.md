@@ -29,6 +29,14 @@ for how to get your own hack into the catalog.
 `id` is validated against `^[a-z0-9][a-z0-9-]{0,63}$` before it ever reaches
 the shell.
 
+## Repair after a system update
+
+An AbletonOS update removes every hack's service from `/etc`. The hacks themselves stay in `/data/push-hack/`.
+
+Push Catalog writes the hacks that are on to `/data/push-hack/enabled-hacks` (one id per line). Install, enable, disable and remove keep it right. If the file is missing, Push Catalog makes it at its start. It does not make it when services are already gone, because then it cannot know what was on.
+
+`push-catalog -repair` (as root) makes the service of every installed hack again, and turns on the hacks in the list. With no list, it turns on all of them and names them. It does not touch the three core hacks or hacks without a program. It needs no network and no running Push Catalog.
+
 ## Version and updates
 
 `push-catalog -version` prints the Push Hack release this binary comes from (the `VERSION` file at the repo root).
