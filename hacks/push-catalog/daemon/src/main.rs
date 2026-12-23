@@ -1,0 +1,265 @@
+//! Push Catalog: installs hacks on the Push and turns them on and off. Web page on port 7702,
+//! and three commands for an update of the system: -repair, -suspend, -resume.
+#![forbid(unsafe_code)]
+
+mod config;
+mod flags;
+mod lock;
+mod log;
+mod origin;
+mod web;
+
+use flags::{Run, Verb};
+use lock::LockError;
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use web::{Say, Store};
+
+/// Set by the Makefile, from VERSION and brand.env.
+const VERSION: &str = match option_env!("PUSH_HACK_VERSION") {
+    Some(v) => v,
+    None => "dev",
+};
+const NAME: &str = match option_env!("PUSH_HACK_NAME") {
+    Some(n) => n,
+    None => "dev",
+};
+
+/// Exit code when another one has the lock (EX_TEMPFAIL): Push Manager can tell it from a failure.
+const EXIT_BUSY: i32 = 75;
+
+fn main() {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    std::process::exit(run(&args));
+}
+
+fn run(args: &[OsString]) -> i32 {
+    let (out, err) = (&mut std::io::stdout(), &mut std::io::stderr());
+    let (config, addr) = match flags::parse(args) {
+        Ok(Run::Daemon { config, addr }) => (config, addr),
+        Ok(Run::Version) => {
+            let _ = writeln!(out, "{VERSION}");
+            return 0;
+        }
+        Ok(Run::Help) => {
+            let _ = err.write_all(usage().as_bytes());
+            return 0;
+        }
+        Ok(Run::Once(verb)) => {
+            return once(
+                verb,
+                &push_hack_dir(),
+                web::LOCK_WAIT,
+                web::not_yet,
+                out,
+                err,
+            );
+        }
+        Err((code, text)) => {
+            let _ = write!(
+                err,
+                "{text}\n{}",
+                if code == 2 { usage() } else { String::new() }
+            );
+            return code;
+        }
+    };
+    let config = match config::load(&config) {
+        Ok((config, note)) => {
+            note.iter().for_each(|n| log::line(n));
+            config
+        }
+        Err(e) => {
+            log::line(&e);
+            return 1;
+        }
+    };
+    let dir = push_hack_dir();
+    remember(&dir, web::not_yet);
+    let addr = addr.unwrap_or_else(|| format!(":{}", config.port));
+    let end = web::listen(&addr).and_then(|listener| {
+        log::line(&format!(
+            "push-catalog listening on {addr} (registry: {})",
+            config.registry
+        ));
+        web::serve(listener, Store::new(dir))
+    });
+    if let Err(e) = end {
+        log::line(&format!("listen {addr}: {e}"));
+    }
+    1
+}
+
+fn push_hack_dir() -> PathBuf {
+    let set = std::env::var_os("PUSH_HACK_DIR").filter(|d| !d.is_empty());
+    set.map_or("/data/push-hack".into(), PathBuf::from)
+}
+
+fn usage() -> String {
+    format!(
+        "Usage of push-catalog:
+  -config FILE   path to hack.json (default hack.json)
+  -addr ADDRESS  listen here (default :PORT, with the port from the config)
+  -version       print the {NAME} release this program is from and exit
+  -repair        after a system update: bring back the services of the hacks and exit (run as root)
+  -suspend       before a system update: turn off the hacks, keep the list, and exit (run as root)
+  -resume        turn the listed hacks on again and exit (run as root)
+"
+    )
+}
+
+/// -repair, -suspend, -resume. Gives the exit code.
+fn once(
+    verb: Verb,
+    dir: &Path,
+    wait: Duration,
+    work: impl FnOnce(Say) -> Result<(), ()>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let _lock = match lock::take(dir, wait) {
+        Ok(lock) => lock,
+        Err(LockError::Busy) => {
+            let _ = writeln!(err, "{}", LockError::Busy);
+            return EXIT_BUSY;
+        }
+        Err(e) => {
+            log::line(&format!("{}: {e}", verb.name()));
+            return 1;
+        }
+    };
+    let done = work(&mut |line| {
+        let _ = writeln!(out, "{line}");
+    });
+    if done.is_err() { 1 } else { 0 }
+}
+
+/// At the start of the daemon: no list of hacks that are on yet: make it now, before a system
+/// update can. Lock taken: skip, next start does it.
+fn remember(dir: &Path, work: impl FnOnce(Say) -> Result<(), ()>) {
+    let _lock = match lock::take(dir, Duration::ZERO) {
+        Ok(lock) => lock,
+        Err(LockError::Busy) => return,
+        Err(e) => return log::line(&format!("remember: {e}")),
+    };
+    let mut said = Vec::new();
+    if work(&mut |line| said.push(line.to_string())).is_err() {
+        log::line(&format!("remember: {}", said.join(" | ")));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lock::tests::Folder;
+    use std::cell::Cell;
+
+    const SHORT: Duration = Duration::from_millis(200);
+
+    // lock_test.go, TestFlagExitCodes
+    #[test]
+    fn exit_codes_and_output() {
+        let t = Folder::new();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let good = |say: Say| {
+            say(">> a: on");
+            say("error: b");
+            Ok(())
+        };
+        assert_eq!(once(Verb::Resume, &t.0, SHORT, good, &mut out, &mut err), 0);
+        assert_eq!(
+            (String::from_utf8(out).unwrap(), err.len()),
+            (">> a: on\nerror: b\n".into(), 0)
+        ); // all on stdout
+        assert_eq!(
+            once(
+                Verb::Repair,
+                &t.0,
+                SHORT,
+                |_| Err(()),
+                &mut Vec::new(),
+                &mut err
+            ),
+            1
+        );
+
+        let _held = lock::take(&t.0, Duration::from_secs(5)).unwrap();
+        for verb in [Verb::Repair, Verb::Suspend, Verb::Resume] {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            assert_eq!(
+                once(verb, &t.0, SHORT, |_| panic!("ran"), &mut out, &mut err),
+                75
+            );
+            assert_eq!(
+                (out.len(), String::from_utf8(err).unwrap()),
+                (0, "Something else is running in Push Catalog.\n".into())
+            );
+        }
+    }
+
+    #[test]
+    fn no_lock_to_be_had_ends_with_1() {
+        let t = Folder::new();
+        let file = t.0.join("file");
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(
+            once(
+                Verb::Resume,
+                &file,
+                SHORT,
+                |_| panic!("ran"),
+                &mut Vec::new(),
+                &mut Vec::new()
+            ),
+            1
+        );
+        let seen = log::SEEN.lock().unwrap();
+        assert!(
+            seen.iter()
+                .any(|l| l.starts_with("resume: ") && l.contains(file.to_str().unwrap())),
+            "{seen:?}"
+        );
+    }
+
+    // lock_test.go, TestRememberAtStartSkipsQuietly
+    #[test]
+    fn remember_at_the_start_does_not_wait() {
+        let t = Folder::new();
+        let held = lock::take(&t.0, Duration::ZERO).unwrap();
+        let start = std::time::Instant::now();
+        remember(&t.0, |_| panic!("ran"));
+        assert!(start.elapsed() < Duration::from_secs(1), "waited");
+        drop(held);
+
+        let t = Folder::new();
+        let ran = Cell::new(false);
+        remember(&t.0, |say| {
+            ran.set(true);
+            say(&format!("error: {}", t.0.display()));
+            Err(())
+        });
+        assert!(ran.get());
+        let seen = log::SEEN.lock().unwrap();
+        let mine: Vec<_> = seen
+            .iter()
+            .filter(|l| l.contains(t.0.to_str().unwrap()))
+            .collect();
+        assert_eq!(mine, [&format!("remember: error: {}", t.0.display())]);
+    }
+
+    #[test]
+    fn wrong_flags_and_configs_end() {
+        let run = |args: &[&str]| run(&args.iter().map(OsString::from).collect::<Vec<_>>());
+        assert_eq!(run(&["-version"]), 0);
+        assert_eq!(run(&["-h"]), 0);
+        assert_eq!(run(&["-x"]), 2);
+        assert_eq!(run(&["word"]), 2);
+        assert_eq!(run(&["-repair", "-suspend"]), 1);
+        let t = Folder::new();
+        let file = t.0.join("hack.json");
+        std::fs::write(&file, "broken").unwrap();
+        assert_eq!(run(&["-config", file.to_str().unwrap()]), 1);
+    }
+}

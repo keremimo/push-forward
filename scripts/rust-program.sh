@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Build a program of the workspace for the Push: static, x86_64 Linux. Needs Docker, no Rust.
+#
+#   scripts/rust-program.sh PACKAGE OUT      the program, into the file OUT
+#   scripts/rust-program.sh --test PACKAGE   its tests, in the same place
+#
+# PUSH_HACK_VERSION and PUSH_HACK_NAME go into the program (the Makefiles set them).
+# Cargo's downloads stay in build/cargo of the folder it is called from.
+set -euo pipefail
+
+# Same image as hacks/push-display/Makefile
+IMAGE=rust:1.92.0-bullseye@sha256:c6d501c039204c21e9fa374f234bd41bdc8b36cfd455a407ef145d9bef19f2b7
+TARGET=x86_64-unknown-linux-musl
+# All members, cargo reads them all
+SRC=(Cargo.toml Cargo.lock crates hacks/push-display/hook hacks/push-catalog/daemon hacks/push-catalog/src/index.html)
+
+[ $# -eq 2 ] || { sed -n '4,5s/^# *//p' "$0" >&2; exit 2; }
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+CACHE=$PWD/build/cargo
+mkdir -p "$CACHE"
+
+# Sources in as tar, result out on stdout: a shared folder can show an old state for a moment.
+# Same for /cargo: right after rm -r build it can be missing, so wait until it can be written.
+# RUSTUP_TOOLCHAIN: no download because of rust-toolchain.toml.
+in_box() { # <commands>
+    tar -C "$ROOT" --no-xattrs -cf - "${SRC[@]}" | docker run --rm -i --platform linux/amd64 \
+        -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -e CC_x86_64_unknown_linux_musl=gcc \
+        -e PUSH_HACK_VERSION -e PUSH_HACK_NAME -v "$CACHE":/cargo "$IMAGE" \
+        sh -ec "for i in 1 2 3 4 5; do touch /cargo/.new && break; sleep 1; done
+            mkdir /w; cd /w; tar -xf -; rustup target add $TARGET >&2; $1"
+}
+
+if [ "$1" = --test ]; then
+    in_box "cargo test --locked -p $2 --target $TARGET"
+else
+    trap 'rm -f "$2.new"' EXIT
+    in_box "cargo build --profile service --locked -p $1 --target $TARGET >&2; cat target/$TARGET/service/$1" >"$2.new"
+    chmod 755 "$2.new"
+    mv "$2.new" "$2"
+fi

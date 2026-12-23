@@ -1,0 +1,11 @@
+[package]
+name = "push-catalog"
+version = "0.0.0" # real one: PUSH_HACK_VERSION at build time
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+axum.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
