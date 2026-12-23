@@ -1555,8 +1555,14 @@ func enumMidiPorts(wantWritable bool) ([]MidiPort, error) {
 
 // GET /api/midi/ports — enumerate ALSA sequencer ports.
 // Default lists readable ports (for input subscription); ?writable=1 lists
-// writable ports (for remap output destination selection).
+// writable ports (for remap output destination selection). Quiet start: empty,
+// and the header X-Push-Hack-Note says why.
 func handleMidiPorts(w http.ResponseWriter, r *http.Request) {
+	if quietStart.Load() { // the list opens /dev/snd; the page wants a list
+		w.Header().Set("X-Push-Hack-Note", errQuiet.Error())
+		jsonResponse(w, []MidiPort{})
+		return
+	}
 	wantWritable := r.URL.Query().Get("writable") == "1"
 	ports, err := enumMidiPorts(wantWritable)
 	if err != nil {
@@ -1630,10 +1636,11 @@ func handleMidiSubscribe(w http.ResponseWriter, r *http.Request) {
 // push_hook.so reads it; zero-cost poll (kernel page is already in TLB).
 
 const (
-	midiFiltFile  = "/data/push-hack/hacks/push-display/midiflt"
 	midiFiltMagic = uint32(0x4D464C54) // "MFLT"
 	midiFiltSize  = 16
 )
+
+var midiFiltFile = "/data/push-hack/hacks/push-display/midiflt" // var: tests
 
 var (
 	midiFiltMu          sync.Mutex
@@ -1648,7 +1655,7 @@ var (
 // one-shot cache would make that failure permanent for the process's
 // lifetime. Same retry pattern as core/display.Shm.Ensure.
 func ensureMidiFilt() []byte {
-	if quietStart { // safestart_http.go
+	if quietStart.Load() { // safestart_http.go
 		return nil
 	}
 	midiFiltMu.Lock()

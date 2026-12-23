@@ -169,7 +169,7 @@ func pluginsBlocked() (code int, err error) {
 	case pluginsBusyFn():
 		return http.StatusConflict, errors.New("Live is restarting.")
 	case st.held:
-		return http.StatusConflict, errHeld
+		return http.StatusConflict, heldErr()
 	}
 	return 0, nil
 }

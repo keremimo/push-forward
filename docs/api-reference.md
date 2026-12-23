@@ -17,7 +17,7 @@ BGR565 frame, see push-manager's README) (`screenshot` is a GET
 request; it returns a PNG of the current framebuffer with an
 `X-Display-Mode` header; `mirror` is a GET that returns a page showing the screen live, see "Push Display mirror" below), `/api/midi/{events,stream,filter,ports,subscribe,
 chords,led,palette,mapping,mapping/config}` (`ports?writable=1` lists output
-destinations), `/api/presets`, `/api/presets/{refresh,facets,meta}`,
+destinations; in a quiet start `ports` is `[]` and the header `X-Push-Hack-Note` says why), `/api/presets`, `/api/presets/{refresh,facets,meta}`,
 `/api/live/load`, `/api/live/plugins`, `/api/live/plugin-tree`, `/api/live/plugin-folders` (GET, PUT), `/api/live/plugin-folders/{add,remove}` (POST `{plugin, path}`), `/api/pluginracks` (GET, POST `{enabled}`), `/api/pluginracks/rebuild` (POST), `/api/plugins` (GET), `/api/plugins/{install,add,cancel,remove,restart}` and `/api/plugins/pack/remove` (POST, see "Plugins page" below), `/api/live/tempo`, `/api/live/scale`, `/api/live/listen`, `/api/live/playing`, `/api/live/play`,
 `/api/live/stop`, `/api/live/script` (GET: is PushHack installed and running) and `/api/live/script/remove-old` (POST `{name}`: remove an old `PushHackBrowser` or `PushHackArrangement`), `/api/hacks/installed`, `/api/ui/tabs` (GET and POST),
 `/api/surface`, `/api/surface/{session,status,input,leave,open,star}`
@@ -62,8 +62,10 @@ Tells if Push Hack's screen is on, and turns it off before a system update of th
   the last **Restart Live** put in.
 - `prepare` and `on` need no body. They answer `{"ok": true, "state": {...}}`, with the new state,
   or `{"ok": false, "error": "<sentence>"}`. They can take some seconds, 4 minutes at most.
-- 409: a plugin job, a restart of Live or an update of Push Hack runs, or something else is being
-  changed. 501: this install has no start check ("Run install.sh once from a computer.").
+- 409: a plugin job, a restart of Live or an update of Push Hack runs, Push Catalog is busy, hacks
+  are still being turned on, or something else is being changed. 501: `/etc/init.d/push3` does not
+  ask the start check, or loads the screen without it ("Run install.sh once from a computer.").
+  `next` is then never `off`.
   500: it did not work. If one hack cannot be turned off, `prepare` turns the others on again.
 
 | `reason` | Meaning |
@@ -74,6 +76,7 @@ Tells if Push Hack's screen is on, and turns it off before a system update of th
 | `watcher` | The file `guard-watch` is missing or broken. `on` cannot repair it |
 | `state` | The start check could not write its answer, for example because the disk is full |
 | `guard` | The file `start-guard` is missing. `on` cannot repair it |
+| `suspended` | `prepare` or `on` did not end, so hacks may be off. `on` turns them on. The screen is not affected |
 | another word | From a newer start check. Show it as it is |
 
 ### Plugins page

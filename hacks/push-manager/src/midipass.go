@@ -43,7 +43,7 @@ func midiPassFile() string { return filepath.Join(filepath.Dir(midiFiltFile), "m
 // ensureMidiPass maps the file, creating it if needed. Never shorter than
 // midiPassSize, never truncated: the hook may have it mapped.
 func ensureMidiPass() []byte {
-	if quietStart { // safestart_http.go
+	if quietStart.Load() { // safestart_http.go
 		return nil
 	}
 	midiPassMu.Lock()

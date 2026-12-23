@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,6 +31,7 @@ func useSafeStart(t *testing.T, catalog string) (guardDir string) {
 		filepath.Join(guardDir, "os"):     "3.23\n",
 		filepath.Join(guardDir, "last"):   "on\n",
 		program:                           "#!/bin/sh\n" + catalog + "\n",
+		filepath.Join(top, "push3"):       "H=$(sh " + dir + "/start-guard) || H=; export LD_PRELOAD=\"$H\" # push_hook\n",
 	} {
 		if err := errors.Join(os.MkdirAll(filepath.Dir(name), 0o755), os.WriteFile(name, []byte(data), 0o755)); err != nil {
 			t.Fatal(err)
@@ -38,6 +40,7 @@ func useSafeStart(t *testing.T, catalog string) (guardDir string) {
 	old := safeStart
 	safeStart = safestart.New(dir)
 	safeStart.Catalog = program
+	safeStart.Init = filepath.Join(top, "push3")
 	t.Cleanup(func() { safeStart = old })
 	return guardDir
 }
@@ -179,11 +182,12 @@ func TestNothingStartsDuringPrepare(t *testing.T) {
 	}
 	f.post(handlePluginsRestart, ``, http.StatusConflict)
 	f.post(handlePluginsInstall, `{"id":"vital"}`, http.StatusConflict)
-	if _, err := switchVst3(true); !errors.Is(err, errPluginJob) {
-		t.Errorf("VST3 switch: %v", err)
+	// it says what runs, and 409: no job, no fault
+	if rec := post(handleVst3, `{"enabled":true}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Hacks are being turned") {
+		t.Errorf("VST3 switch: %d %s", rec.Code, rec.Body)
 	}
-	if guardUpdate(func() error { return nil }) == nil {
-		t.Error("update")
+	if err := guardUpdate(func() error { return nil }); err == nil || !strings.Contains(err.Error(), "Hacks are being turned") {
+		t.Errorf("update: %v", err)
 	}
 	os.Remove(gate)
 	if code := <-done; code != 200 {
@@ -229,14 +233,16 @@ func TestQuietStart(t *testing.T) {
 	f := usePlugins(t)
 	useSafeStart(t, "exit 0")
 	top := t.TempDir()
-	o1, o2, o3, o4, o5, o6, o7 := quietStart, fileOps, hacksDir, uiTabsPath, liveBridgeAddr, remoteScriptsRoot, pluginFoldersFile
-	quietStart, fileOps, hacksDir, uiTabsPath = true, NewFileOps(nil, false), top, filepath.Join(top, "ui_tabs.json")
+	o2, o3, o4, o5, o6, o7 := fileOps, hacksDir, uiTabsPath, liveBridgeAddr, remoteScriptsRoot, pluginFoldersFile
+	quietStart.Store(true)
+	fileOps, hacksDir, uiTabsPath = NewFileOps(nil, false), top, filepath.Join(top, "ui_tabs.json")
 	liveBridgeAddr, remoteScriptsRoot, pluginFoldersFile = "127.0.0.1:1", top, filepath.Join(top, "folders.json")
 	midiFiltMu.Lock()
 	tried := midiFiltLastAttempt
 	midiFiltMu.Unlock()
 	t.Cleanup(func() {
-		quietStart, fileOps, hacksDir, uiTabsPath, liveBridgeAddr, remoteScriptsRoot, pluginFoldersFile = o1, o2, o3, o4, o5, o6, o7
+		quietStart.Store(false)
+		fileOps, hacksDir, uiTabsPath, liveBridgeAddr, remoteScriptsRoot, pluginFoldersFile = o2, o3, o4, o5, o6, o7
 	})
 
 	routes := routeList{}
@@ -283,6 +289,11 @@ func TestQuietStart(t *testing.T) {
 			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
 		}
 	}
+	rec := httptest.NewRecorder()
+	routes["/api/midi/ports"](rec, httptest.NewRequest("GET", "/api/midi/ports", nil))
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != "[]" || !strings.Contains(rec.Header().Get("X-Push-Hack-Note"), "system update") {
+		t.Errorf("ports: %d %s %v", rec.Code, rec.Body, rec.Header())
+	}
 	if rec := post(routes["/api/display/direct"], `{"enabled":true}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "system update") || directDisplayOn() {
 		t.Errorf("direct: %d %s", rec.Code, rec.Body)
 	}
@@ -295,5 +306,156 @@ func TestQuietStart(t *testing.T) {
 	defer midiPassMu.Unlock()
 	if midiFiltData != nil || midiPassData != nil || midiFiltLastAttempt != tried || shm.Connected() || mirrorSrc.Connected() || midiOut != nil {
 		t.Error("touched the screen or MIDI")
+	}
+}
+
+func TestSafeStartCatalogBusy(t *testing.T) {
+	usePlugins(t)
+	useSafeStart(t, `echo "Something else is running in Push Catalog." >&2; exit 75`)
+	if code, a := sendSafe(t, "POST", "/api/safestart/prepare", nil); code != http.StatusConflict || !strings.Contains(a["error"].(string), "Something else is running in Push Catalog.") {
+		t.Errorf("%d %v", code, a)
+	}
+}
+
+// A removal is no plugin job, and no fault of the server.
+func TestHeldIsNoServerError(t *testing.T) {
+	usePlugins(t)
+	pluginsState.Lock()
+	pluginsState.held = true
+	pluginsState.Unlock()
+	defer func() { pluginsState.Lock(); pluginsState.held = false; pluginsState.Unlock() }()
+	if rec := post(handleVst3, `{"enabled":true}`); rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "plugin job") {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+// fakeProc: one process that looks like Push3, or like Live.
+func fakeProc(t *testing.T, comm, cmdline, maps string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if comm == "" {
+		return dir
+	}
+	p := filepath.Join(dir, "77")
+	if err := errors.Join(os.MkdirAll(p, 0o755), os.WriteFile(filepath.Join(p, "comm"), []byte(comm+"\n"), 0o644), os.WriteFile(filepath.Join(p, "cmdline"), []byte(cmdline+"\x00"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if maps == "unreadable" {
+		if err := os.Mkdir(filepath.Join(p, "maps"), 0o755); err != nil { // root reads all but a folder
+			t.Fatal(err)
+		}
+	} else if err := os.WriteFile(filepath.Join(p, "maps"), []byte(maps), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+const (
+	mapsPlain = "7f00-7f01 r-xp 00000000 08:01 1 /opt/push3/Push3\n"
+	mapsHook  = mapsPlain + "7f02-7f03 r-xp 00000000 08:01 2 /data/push-hack/hacks/push-display/push_hook.so\n"
+	mapsOld   = mapsPlain + "7f02-7f03 r-xp 00000000 08:01 2 /data/push-hack/hacks/push-display/push_hook.so (deleted)\n"
+)
+
+// stale: an app had the buttons and the screen when push-manager died.
+func stale(t *testing.T, guardDir string) (taken func() (buttons, screen byte)) {
+	t.Helper()
+	dir := filepath.Dir(guardDir)
+	flt, buf := filepath.Join(dir, "midiflt"), filepath.Join(dir, "framebuf")
+	fl := append([]byte("TLFM"), 1, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	fb := append([]byte("HSUP"), 1, 0, 0, 0, 2, 0, 0, 0, 9, 0, 0, 0, 0xaa)
+	if err := errors.Join(os.WriteFile(flt, fl, 0o666), os.WriteFile(buf, fb, 0o666)); err != nil {
+		t.Fatal(err)
+	}
+	oldFile, oldDir, oldProc, oldTick := midiFiltFile, pushDisplayDir, procDir, quietTick
+	midiFiltFile, pushDisplayDir, quietTick = flt, dir, 5*time.Millisecond
+	midiFiltMu.Lock()
+	oldTry := midiFiltLastAttempt
+	midiFiltLastAttempt = time.Time{}
+	midiFiltMu.Unlock()
+	t.Cleanup(func() {
+		quietStart.Store(false)
+		midiFiltMu.Lock()
+		midiFiltData, midiFiltLastAttempt = nil, oldTry
+		midiFiltMu.Unlock()
+		midiFiltFile, pushDisplayDir, procDir, quietTick = oldFile, oldDir, oldProc, oldTick
+		restoreLEDsAtStart = false
+		ledsCleared.Store(false)
+	})
+	return func() (byte, byte) {
+		a, err1 := os.ReadFile(flt)
+		b, err2 := os.ReadFile(buf)
+		if err := errors.Join(err1, err2); err != nil || len(a) != len(fl) || len(b) != len(fb) || b[len(b)-1] != 0xaa || a[0] != 'T' {
+			t.Fatalf("damaged: %v %v %v", err, a, b)
+		}
+		return a[4] | a[5], b[8]
+	}
+}
+
+func TestQuietOnlyWithoutTheHook(t *testing.T) {
+	for name, c := range map[string]struct {
+		comm, cmdline, maps string
+		prepared, quiet     bool
+	}{
+		"hook mapped":      {"Push3", "/opt/push3/Push3", mapsHook, true, false},
+		"hook replaced":    {"Push3", "/opt/push3/Push3", mapsOld, true, false},
+		"other name":       {"MainThread", "/opt/push3/Push3", mapsHook, true, false},
+		"not mapped":       {"Push3", "/opt/push3/Push3", mapsPlain, true, true},
+		"boot, no Push3":   {"", "", "", true, true},
+		"only Live has it": {"MainThread", "/opt/push3/Live", mapsHook, true, true},
+		"not readable":     {"Push3", "/opt/push3/Push3", "unreadable", true, true},
+		"not prepared":     {"Push3", "/opt/push3/Push3", mapsPlain, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := useSafeStart(t, "exit 0")
+			taken := stale(t, dir)
+			procDir = fakeProc(t, c.comm, c.cmdline, c.maps)
+			if c.prepared {
+				if err := os.WriteFile(filepath.Join(dir, "off"), []byte("update\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			chooseStart()
+			if quietStart.Load() != c.quiet {
+				t.Fatalf("quiet %v", quietStart.Load())
+			}
+			if !c.quiet { // the normal start gives the buttons back
+				clearStaleSurface()
+			}
+			buttons, screen := taken()
+			if buttons != 0 || c.quiet && screen != 0 { // display memory of a normal start has a fixed path
+				t.Errorf("still taken: buttons %d, screen %d", buttons, screen)
+			}
+			if c.quiet && midiFiltData != nil {
+				t.Error("mapped")
+			}
+		})
+	}
+}
+
+// Another installer put the old line back: Push3 comes with the hook.
+func TestQuietEndsWhenTheHookComes(t *testing.T) {
+	useSafeStart(t, "exit 0")
+	stale(t, t.TempDir()+"/guard")
+	started := make(chan struct{}, 9)
+	quietStart.Store(true)
+	var maps sync.Map
+	maps.Store("dir", fakeProc(t, "", "", ""))
+	seen := func() bool { d, _ := maps.Load("dir"); return hookInPush3(d.(string)) }
+	go endQuiet(seen, func() { started <- struct{}{} })
+	for _, m := range []string{mapsPlain, "unreadable"} {
+		maps.Store("dir", fakeProc(t, "Push3", "/opt/push3/Push3", m))
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !quietStart.Load() || len(started) != 0 {
+		t.Fatal("ended without the hook")
+	}
+	maps.Store("dir", fakeProc(t, "Push3", "/opt/push3/Push3", mapsHook))
+	until(t, "normal", func() bool { return len(started) == 1 })
+	if quietStart.Load() {
+		t.Error("still quiet")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if len(started) != 1 {
+		t.Error("started twice")
 	}
 }

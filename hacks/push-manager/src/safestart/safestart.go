@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -27,7 +28,7 @@ type State struct {
 	Screen string `json:"screen"` // on | off: what the last start did
 	// Reason: why the next start leaves it out, or else why it is off now.
 	// "" = nothing to tell. update | crashes | version | watcher | state |
-	// guard, or a word of a newer guard.
+	// guard | suspended, or a word of a newer guard.
 	Reason        string   `json:"reason"`
 	Next          string   `json:"next"` // on | off: what the next start will do
 	OS            string   `json:"os"`
@@ -40,7 +41,10 @@ const (
 	version = "version"
 	watcher = "watcher" // guard-watch missing or broken
 	guard   = "guard"   // start-guard missing
-	state   = "state"   // guard could not write its answer, so no hook
+	// Prepare or the way back did not end: hacks may be off. Also the name of
+	// the note that says so. There while prepared too.
+	suspended = "suspended"
+	state     = "state" // guard could not write its answer, so no hook
 )
 
 // ErrNoGuard: an install from before the guard, or half of one.
@@ -49,6 +53,18 @@ var ErrNoGuard = errors.New("Run install.sh once from a computer.")
 // The files of the guard are damaged: nothing here can repair them.
 var errDamaged = errors.New("Run install.sh from a computer.")
 
+// Busy: not now, try again. Nothing was changed by push-catalog.
+type Busy string
+
+func (b Busy) Error() string { return string(b) }
+
+const (
+	resuming = Busy("The hacks are still being turned on. Try again in a moment.")
+	locked   = Busy("Something else is running in Push Catalog.") // its own words
+)
+
+const exitBusy = 75 // push-catalog: somebody else has its lock (lock.go there)
+
 // Guard: the push-display folder of one Push.
 type Guard struct {
 	dir string
@@ -56,12 +72,16 @@ type Guard struct {
 	// Two runs must fit in the 5 minutes that a HTTP answer may take.
 	Catalog string
 	Limit   time.Duration
-	mu      sync.Mutex // one Prepare or ScreenOn at a time
+	// Init is the script that starts the Push app. Only read.
+	Init    string
+	mu      sync.Mutex  // one Prepare or ScreenOn at a time
+	running atomic.Bool // one of them runs
+	late    atomic.Bool // a -resume runs past its limit
 }
 
 // New: dir is the push-display folder.
 func New(dir string) *Guard {
-	return &Guard{dir: dir, Catalog: filepath.Join(filepath.Dir(dir), "push-catalog", "push-catalog"), Limit: 2 * time.Minute}
+	return &Guard{dir: dir, Catalog: filepath.Join(filepath.Dir(dir), "push-catalog", "push-catalog"), Limit: 2 * time.Minute, Init: "/etc/init.d/push3"}
 }
 
 // ── files ──────────────────────────────────────────────────────────────────
@@ -154,10 +174,37 @@ func (g *Guard) hasFolder() bool {
 // old: from before the guard. The hook is always loaded.
 func (g *Guard) old() bool { return !g.has("start-guard") && !g.hasFolder() }
 
+// asked: does the start script ask our guard, and does it load the hook without
+// asking (old)? The scripts beside the hook prove nothing, and "planned" makes
+// the state folder. By meaning, not by text: the line has changed before.
+func (g *Guard) asked() (asked, old bool) {
+	text, _ := os.ReadFile(g.Init)
+	script := filepath.Join(g.dir, "start-guard")
+	for _, l := range strings.Split(string(text), "\n") {
+		l = strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(l, "#"):
+		case strings.Contains(l, script):
+			asked = asked || !strings.Contains(l, script+" planned")
+		case strings.Contains(l, "LD_PRELOAD=") && strings.Contains(l, "push_hook"):
+			old = true
+		}
+	}
+	return asked && !old, old
+}
+
 // ── state ──────────────────────────────────────────────────────────────────
 
 // State reads the files. Cheap.
 func (g *Guard) State() State {
+	st := g.screen()
+	if _, there := g.read(suspended); st.Reason == "" && there && !g.Running() {
+		st.Reason = suspended
+	}
+	return st
+}
+
+func (g *Guard) screen() State {
 	st := State{Screen: "on", Next: "on", NewestPlugins: []string{}}
 	if g.old() {
 		return st
@@ -166,8 +213,15 @@ func (g *Guard) State() State {
 	if text, _ := g.read("newest-plugins"); text != "" {
 		st.NewestPlugins = strings.Split(text, "\n")
 	}
+	asked, old := g.asked()
+	if old {
+		return st // hook is loaded, whatever our files say
+	}
 	last := g.last()
-	next := g.next(last)
+	next := ""
+	if asked { // else nobody reads "off": do not say that the screen goes off
+		next = g.next(last)
+	}
 	if last != "" {
 		st.Screen = "off"
 	}
@@ -259,6 +313,9 @@ func (g *Guard) sh(env []string, args ...string) error {
 	return cmd.Run()
 }
 
+// Running: hacks are being turned off or on now.
+func (g *Guard) Running() bool { return g.running.Load() || g.late.Load() }
+
 // Updating: the user prepared a system update.
 func (g *Guard) Updating() bool {
 	off, _ := g.read("off")
@@ -267,17 +324,45 @@ func (g *Guard) Updating() bool {
 
 // ── changes ────────────────────────────────────────────────────────────────
 
-// Prepare makes the Push ready for a system update: hacks off, and no hook
-// from the next start. Reason last: after a power cut in the middle, the
-// screen is there and the user presses again.
-func (g *Guard) Prepare() error {
+// begin: one change at a time, and none over a late -resume. nil: go on, and
+// call end.
+func (g *Guard) begin() (end func(), err error) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	// no folder: the guard never ran, so nobody would read "off"
-	if !g.has("start-guard") || !g.hasFolder() {
+	if g.late.Load() {
+		g.mu.Unlock()
+		return nil, resuming
+	}
+	g.running.Store(true)
+	return func() { g.running.Store(false); g.mu.Unlock() }, nil
+}
+
+// Prepare makes the Push ready for a system update: hacks off, and no hook
+// from the next start. The note goes first and "off" last: after a power cut
+// in the middle, the screen is there and State offers the way back.
+func (g *Guard) Prepare() error {
+	end, err := g.begin()
+	if err != nil {
+		return err
+	}
+	defer end()
+	if asked, _ := g.asked(); !asked || !g.has("start-guard") || !g.hasFolder() {
 		return ErrNoGuard
 	}
-	err := g.catalog("-suspend")
+	_, noted := g.read(suspended)
+	early := notReady
+	if g.Updating() { // prepared before, and still is
+		early = func(err error) error { return err }
+	}
+	if err := g.write(suspended, "hacks"); err != nil {
+		return early(err)
+	}
+	ran, err := g.catalog("-suspend")
+	if !ran { // no hack was touched
+		if !noted {
+			err = errors.Join(err, g.remove(suspended))
+		}
+		return early(err)
+	}
 	if err != nil {
 		err = fmt.Errorf("Not every hack could be turned off, so your Push is not ready for an update: %w", err)
 	} else {
@@ -285,30 +370,52 @@ func (g *Guard) Prepare() error {
 		if err = g.write("off", update); err == nil {
 			return nil
 		}
-		err = fmt.Errorf("Your Push is not ready for an update: %w", err)
+		err = notReady(err)
 	}
-	if back := g.catalog("-resume"); back != nil {
-		err = fmt.Errorf("%w. Not every hack could be turned on again: %w", err, back)
+	if g.Updating() { // from an earlier Prepare: not true any more
+		err = errors.Join(err, g.remove("off"))
+	}
+	if back := g.resume(); back != nil {
+		err = fmt.Errorf("%w. Not every hack could be turned on again: %v", err, back)
 	}
 	return err
 }
 
-// ScreenOn takes back what keeps the hook out, from the next start. "off" goes
-// last: until then the user can press again.
+func notReady(err error) error {
+	return fmt.Errorf("Your Push is not ready for an update: %w", err)
+}
+
+// resume turns the hacks on, and ends the note when all went well.
+func (g *Guard) resume() error {
+	if _, err := g.catalog("-resume"); err != nil {
+		return err
+	}
+	syscall.Sync()
+	return g.remove(suspended)
+}
+
+// ScreenOn takes back what keeps the hook out, from the next start. Hacks go on
+// last: when a file cannot be written they are still off, so a prepared Push
+// stays ready. The note keeps the way back until they are on.
 func (g *Guard) ScreenOn() error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	end, err := g.begin()
+	if err != nil {
+		return err
+	}
+	defer end()
 	if g.old() {
 		return ErrNoGuard
 	}
-	st := g.State()
+	st := g.screen()
 	if st.Reason == version && st.OS == "" {
 		return errors.New("The version of AbletonOS cannot be read, so the screen stays off.")
 	}
-	var hacks error
-	if g.Updating() { // only Prepare turns hacks off
-		hacks = g.catalog("-resume")
-		syscall.Sync()
+	_, hacks := g.read(suspended)
+	if g.Updating() && !hacks {
+		if err := g.write(suspended, "hacks"); err != nil {
+			return err
+		}
+		hacks = true
 	}
 	if err := g.write("starts", "0"); err != nil {
 		return err
@@ -321,8 +428,17 @@ func (g *Guard) ScreenOn() error {
 	if err := g.remove("off"); err != nil {
 		return err
 	}
-	if hacks != nil {
-		return fmt.Errorf("Push Hack's screen comes back at the next start, but not every hack could be turned on: %w", hacks)
+	if hacks {
+		if err := g.resume(); err != nil {
+			return fmt.Errorf("Push Hack's screen is not held back any more, but not every hack could be turned on: %w", err)
+		}
+	}
+	asked, old := g.asked()
+	if old {
+		return nil // hook is always loaded
+	}
+	if !asked {
+		return ErrNoGuard
 	}
 	switch g.next(g.last()) {
 	case "", update, crashes, version: // a new question, State has it
@@ -368,37 +484,48 @@ func (g *Guard) SetNewest(names []string) error {
 
 // ── push-catalog ───────────────────────────────────────────────────────────
 
-// catalog runs push-catalog with -suspend or -resume. Error: its lines about
-// the hacks that gave trouble.
-func (g *Guard) catalog(flag string) error {
+// catalog runs push-catalog with -suspend or -resume. ran false: it did not
+// start, or refused at once. Error: its lines about the hacks that gave trouble.
+func (g *Guard) catalog(flag string) (ran bool, err error) {
 	var out bytes.Buffer
 	cmd := exec.Command(g.Catalog, flag)
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 2 * time.Second // a hack may keep our pipe open
 	if err := cmd.Start(); err != nil {
-		return err
+		return false, err
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
 	case err := <-done:
 		if err == nil || errors.Is(err, exec.ErrWaitDelay) {
-			return nil
+			return true, nil
+		}
+		if cmd.ProcessState.ExitCode() == exitBusy {
+			return false, locked
 		}
 		if lines := trouble(out.String()); lines != "" {
-			return errors.New(lines)
+			return true, errors.New(lines)
 		}
-		return err
+		return true, err
 	case <-time.After(g.Limit):
 	}
-	// All of it goes, or it stops hacks while we turn them on. Not for
-	// -resume: hacks it started are in its group.
 	if flag == "-suspend" {
+		// All of it goes, or it stops hacks while we turn them on.
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		<-done
+	} else {
+		// Hacks it started are in its group: let it end. No change until then.
+		g.late.Store(true)
+		go func() {
+			if err := <-done; err == nil || errors.Is(err, exec.ErrWaitDelay) {
+				_ = g.remove(suspended) // fails: State still offers the way back
+			}
+			g.late.Store(false)
+		}()
 	}
-	return fmt.Errorf("push-catalog %s took too long", flag)
+	return true, fmt.Errorf("push-catalog %s took too long", flag)
 }
 
 // Lines of a run that went well, or that tell nothing.

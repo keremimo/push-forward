@@ -41,8 +41,28 @@ func newPush(t *testing.T, files map[string]string) *push {
 		t.Fatal(err)
 	}
 	p.Guard = New(p.dir)
+	p.Init = filepath.Join(top, "push3")
+	p.init(p.newLine("timeout 3 "))
 	p.catalog(`echo ">> a: off"`, `echo ">> a: on"`)
 	return p
+}
+
+// init makes /etc/init.d/push3 with these lines before the launcher.
+func (p *push) init(lines ...string) {
+	p.t.Helper()
+	text := "#!/bin/sh\nif [ \"$1\" = \"start\" ]; then\n# push-hack: push-display\n" + strings.Join(lines, "\n") + "\n    start-stop-daemon -S -- push3-launcher.py\nfi\n"
+	if err := os.WriteFile(p.Init, []byte(text), 0o755); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func (p *push) newLine(timeout string) string {
+	hook := filepath.Join(p.dir, "push_hook.so")
+	return `H=$(` + timeout + `sh ` + p.dir + `/start-guard 2>/dev/null) || H=; [ "$H" = ` + hook + ` ] && [ -r "$H" ] && export LD_PRELOAD="$H" # push_hook`
+}
+
+func (p *push) oldLine() string {
+	return "export LD_PRELOAD=" + filepath.Join(p.dir, "push_hook.so")
 }
 
 func (p *push) put(name, data string) {
@@ -223,7 +243,7 @@ func TestPrepare(t *testing.T) {
 		t.Errorf("mode %v %v", st.Mode(), err)
 	}
 	ents, _ := os.ReadDir(filepath.Join(p.dir, "guard"))
-	if len(ents) != 3 { // os, last, off
+	if len(ents) != 4 { // os, last, off, suspended
 		t.Errorf("left behind: %v", ents)
 	}
 	if err := p.Prepare(); err != nil { // again: no harm
@@ -282,10 +302,23 @@ func TestPrepareFails(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 
+	p = newPush(t, nil)
 	p.Catalog = filepath.Join(p.dir, "gone")
 	if err := p.Prepare(); err == nil || p.file("guard/off") != "-" {
 		t.Errorf("no program: %v", err)
 	}
+	p.is("nothing was turned off", "on", "", "on")
+
+	// prepared before, and now not any more: "ready" must go
+	p = newPush(t, nil)
+	if err := p.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	p.catalog(bad, `:`)
+	if err := p.Prepare(); err == nil {
+		t.Error("no error")
+	}
+	p.is("second time fails", "on", "", "on")
 }
 
 // "off" cannot be written: hacks back on, not ready.
@@ -335,8 +368,9 @@ func TestScreenOn(t *testing.T) {
 		if err := errors.Join(p.Prepare(), p.ScreenOn()); err != nil {
 			t.Fatal(err)
 		}
-		// "off" goes last: a power cut before it leaves the button there
-		if want := []string{"-suspend off=", "-resume off=update"}; !slices.Equal(p.calls(), want) {
+		// files first: when one cannot be written, the hacks are still off and
+		// the Push still ready. "suspended" keeps the way back.
+		if want := []string{"-suspend off=", "-resume off="}; !slices.Equal(p.calls(), want) {
 			t.Errorf("calls %q", p.calls())
 		}
 		if p.file("guard/off") != "-" || p.file("guard/starts") != "0" || p.file("guard/allowed-os") != "-" || p.Updating() {
@@ -390,6 +424,13 @@ func TestScreenOnTrouble(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 	p.is("screen all the same", "off", "update", "on")
+	p.put("guard/last", "on\n") // power cycle
+	p.is("way back", "on", "suspended", "on")
+	p.catalog(`:`, `:`)
+	if err := p.ScreenOn(); err != nil {
+		t.Error(err)
+	}
+	p.is("all back", "on", "", "on")
 
 	// it cannot help: say so
 	for name, files := range map[string]map[string]string{
@@ -480,4 +521,169 @@ func TestPlanned(t *testing.T) {
 	if err := p.Planned(); err == nil || time.Since(begin) > 10*time.Second {
 		t.Errorf("%v after %v", err, time.Since(begin))
 	}
+}
+
+// Only the line in the start script counts. "planned" makes the folder too.
+func TestPrepareAsksTheStartScript(t *testing.T) {
+	script, err := os.ReadFile("../../../push-display/start-guard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		lines func(p *push) []string
+		ok    bool
+	}{
+		"new":              {func(p *push) []string { return []string{p.newLine("timeout 3 ")} }, true},
+		"new, no timeout":  {func(p *push) []string { return []string{p.newLine("")} }, true},
+		"old in a comment": {func(p *push) []string { return []string{"# " + p.oldLine(), p.newLine("")} }, true},
+		"old":              {func(p *push) []string { return []string{p.oldLine()} }, false},
+		"old, one command": {func(p *push) []string { return []string{"LD_PRELOAD=" + p.dir + "/push_hook.so start-it"} }, false},
+		"none":             {func(p *push) []string { return nil }, false},
+		"new in a comment": {func(p *push) []string { return []string{"  #" + p.newLine("")} }, false},
+		"both":             {func(p *push) []string { return []string{p.oldLine(), p.newLine("")} }, false},
+		"both, new first":  {func(p *push) []string { return []string{p.newLine(""), p.oldLine()} }, false},
+		"only planned":     {func(p *push) []string { return []string{"sh " + p.dir + "/start-guard planned"} }, false},
+	} {
+		p := newPush(t, map[string]string{"start-guard": string(script)})
+		p.drop("guard")
+		p.init(c.lines(p)...)
+		if err := p.Planned(); err != nil || !p.hasFolder() {
+			t.Fatalf("%s: %v", name, err)
+		}
+		p.put("guard/last", "on\n")
+		err := p.Prepare()
+		if c.ok {
+			if err != nil || p.State().Next != "off" {
+				t.Errorf("%s: %v %+v", name, err, p.State())
+			}
+			continue
+		}
+		if !errors.Is(err, ErrNoGuard) || len(p.calls()) != 0 || p.file("guard/off") != "-" || p.file("guard/suspended") != "-" {
+			t.Errorf("%s: %v, calls %q", name, err, p.calls())
+		}
+		// also when "off" is there: nobody reads it
+		p.put("guard/off", "update\n")
+		if s := p.State(); s.Next != "on" {
+			t.Errorf("%s: %+v", name, s)
+		}
+	}
+	p := newPush(t, nil)
+	p.Init = filepath.Join(p.dir, "nothing")
+	if err := p.Prepare(); !errors.Is(err, ErrNoGuard) {
+		t.Errorf("no script: %v", err)
+	}
+	// old line, guard never answered: as an old install, the hook is loaded
+	p = newPush(t, nil)
+	p.init(p.oldLine())
+	p.drop("guard/last")
+	p.is("old line", "on", "", "on")
+}
+
+// Power cut or kill in the middle of Prepare: hacks are off, "off" is not there.
+func TestPrepareCutShort(t *testing.T) {
+	p := newPush(t, map[string]string{"guard/suspended": "hacks\n"})
+	p.is("cut", "on", "suspended", "on")
+	if err := p.ScreenOn(); err != nil || !slices.Equal(p.calls(), []string{"-resume off="}) || p.file("guard/suspended") != "-" {
+		t.Errorf("%v, calls %q", err, p.calls())
+	}
+	p.is("back", "on", "", "on")
+	// another reason goes first
+	p.put("guard/suspended", "hacks\n")
+	p.put("guard/off", "crashes\n")
+	p.is("crashes", "on", "crashes", "off")
+
+	// the note is there before the first hack goes off, and no bar meanwhile
+	p = newPush(t, nil)
+	seen, gate := filepath.Join(p.dir, "seen"), filepath.Join(p.dir, "gate")
+	p.catalog(`cp '`+p.dir+`/guard/suspended' '`+seen+`'; while [ ! -e '`+gate+`' ]; do sleep 0.02; done`, `:`)
+	done := make(chan error)
+	go func() { done <- p.Prepare() }()
+	for i := 0; i < 500 && p.file("seen") == "-"; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	p.is("in the middle", "on", "", "on")
+	if !p.Running() {
+		t.Error("does not say it runs")
+	}
+	p.put("gate", "")
+	if err := <-done; err != nil || p.file("seen") != "hacks" || p.Running() {
+		t.Errorf("%v, note %q", err, p.file("seen"))
+	}
+}
+
+// A state file cannot be written: hacks stay off, Push stays ready, State says so.
+func TestScreenOnWriteFails(t *testing.T) {
+	p := newPush(t, nil)
+	if err := p.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	p.put("guard/starts/x", "")
+	if err := p.ScreenOn(); err == nil || !slices.Equal(p.calls(), []string{"-suspend off="}) {
+		t.Errorf("%v, calls %q", err, p.calls())
+	}
+	p.is("still ready", "on", "update", "off")
+}
+
+func TestLateResume(t *testing.T) {
+	p := newPush(t, map[string]string{"guard/suspended": "hacks\n"})
+	p.Limit = 200 * time.Millisecond
+	gate := filepath.Join(p.dir, "gate")
+	p.catalog(`:`, `while [ ! -e '`+gate+`' ]; do sleep 0.02; done`)
+	if err := p.ScreenOn(); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("%v", err)
+	}
+	var busy Busy
+	for name, do := range map[string]func() error{"prepare": p.Prepare, "on": p.ScreenOn} {
+		if err := do(); !errors.As(err, &busy) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if !p.Running() || !slices.Equal(p.calls(), []string{"-resume off="}) || p.file("guard/off") != "-" {
+		t.Errorf("calls %q", p.calls())
+	}
+	p.put("gate", "")
+	for i := 0; i < 300 && p.Running(); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	p.is("late, but well", "on", "", "on")
+	p.Limit = 10 * time.Second
+	if err := p.Prepare(); err != nil {
+		t.Error(err)
+	}
+}
+
+// Somebody installs a hack: not now, and nothing was turned off.
+func TestCatalogIsBusy(t *testing.T) {
+	const locked = `echo "Something else is running in Push Catalog." >&2; exit 75`
+	p := newPush(t, nil)
+	p.catalog(locked, locked)
+	var busy Busy
+	if err := p.Prepare(); !errors.As(err, &busy) || !strings.Contains(err.Error(), "Something else is running in Push Catalog.") {
+		t.Errorf("%v", err)
+	}
+	if !slices.Equal(p.calls(), []string{"-suspend off="}) {
+		t.Errorf("calls %q", p.calls())
+	}
+	p.is("nothing done", "on", "", "on")
+
+	p.put("guard/suspended", "hacks\n")
+	if err := p.Prepare(); !errors.As(err, &busy) {
+		t.Errorf("%v", err)
+	}
+	p.is("old note stays", "on", "suspended", "on")
+	if err := p.ScreenOn(); !errors.As(err, &busy) {
+		t.Errorf("%v", err)
+	}
+	p.is("way back stays", "on", "suspended", "on")
+
+	// prepared before: still ready, so do not say that it is not
+	p.catalog(`:`, `:`)
+	if err := p.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	p.catalog(locked, locked)
+	if err := p.Prepare(); !errors.As(err, &busy) || strings.Contains(err.Error(), "not ready") {
+		t.Errorf("%v", err)
+	}
+	p.is("still ready", "on", "update", "off")
 }

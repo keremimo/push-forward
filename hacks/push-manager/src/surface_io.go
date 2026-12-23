@@ -510,7 +510,7 @@ func isApp(id string) bool {
 // ({"input": true}), blur, and a comment line every second. The deadline
 // on each write ends a session whose app stopped reading.
 func handleSurfaceSession(w http.ResponseWriter, r *http.Request) {
-	if quietStart {
+	if quietStart.Load() {
 		http.Error(w, errQuiet.Error(), http.StatusServiceUnavailable)
 		return
 	}
@@ -644,7 +644,7 @@ func handleSurfaceLeave(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/surface/open {"id"}
 func handleSurfaceOpen(w http.ResponseWriter, r *http.Request) {
-	if quietStart {
+	if quietStart.Load() {
 		http.Error(w, errQuiet.Error(), http.StatusServiceUnavailable)
 		return
 	}

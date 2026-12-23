@@ -566,7 +566,7 @@ func main() {
 	fileOps = NewFileOps(config.AllowedRoots, config.Settings.ShowHidden)
 
 	// Screen and MIDI: not when a system update comes next (safestart_http.go)
-	quietStart = safeStart.Updating()
+	chooseStart()
 	startScreen()
 
 	// Mark Live's own Log.txt once Live is up so support can confirm push-hack is

@@ -126,7 +126,7 @@ func mirrorSnapshot() (pic []byte, ver uint32, ok bool) {
 // there: push_hook.so older than this feature, or Push3 not restarted since
 // it was installed.
 func mirrorAvailable(w http.ResponseWriter) bool {
-	if quietStart {
+	if quietStart.Load() {
 		http.Error(w, errQuiet.Error(), http.StatusServiceUnavailable)
 		return false
 	}
