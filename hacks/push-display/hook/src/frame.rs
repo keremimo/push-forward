@@ -24,14 +24,23 @@ pub fn overlay_bar(buf: &mut [u8], offset: usize) {
     }
 }
 
-/// copy `pixels` (whole framebuf) over piece at `offset`, XOR on. past end: untouched.
-pub fn takeover(buf: &mut [u8], pixels: &[u8], offset: usize) {
-    let end = pixels.len().min(TOTAL_BYTES);
-    let Some(src) = pixels[..end].get(offset..) else {
-        return;
-    };
-    for (i, (d, s)) in buf.iter_mut().zip(src).enumerate() {
-        *d = s ^ XOR[(offset + i) & 3]; // offset + i < end
+/// bytes of a piece at `offset` that come from the shared picture. past end: 0, piece untouched.
+pub fn takeover_len(offset: usize, len: usize) -> usize {
+    len.min(TOTAL_BYTES.saturating_sub(offset))
+}
+
+/// XOR shape in place, for bytes that sit at `offset` of the frame.
+pub fn shape(buf: &mut [u8], offset: usize) {
+    // pattern turned to start at offset: any offset, 4 bytes at once
+    let key: [u8; 4] = std::array::from_fn(|i| XOR[(offset % 4 + i) % 4]);
+    let word = u32::from_ne_bytes(key);
+    let mut quads = buf.chunks_exact_mut(4);
+    for q in &mut quads {
+        let v = u32::from_ne_bytes([q[0], q[1], q[2], q[3]]) ^ word;
+        q.copy_from_slice(&v.to_ne_bytes());
+    }
+    for (b, k) in quads.into_remainder().iter_mut().zip(key) {
+        *b ^= k;
     }
 }
 
@@ -48,6 +57,15 @@ pub enum Chunk {
     },
     /// not ours. frame over.
     Other,
+}
+
+/// new mirror seq after this piece, None = leave it. odd = frame half written, even = whole.
+pub fn mirror_seq(seq: u32, chunk: Chunk) -> Option<u32> {
+    match chunk {
+        Chunk::Header if seq & 1 == 0 => Some(seq.wrapping_add(1)),
+        Chunk::Pixels { done: true, .. } => Some(seq.wrapping_add(1)),
+        _ => None,
+    }
 }
 
 /// where we are in the frame.
@@ -112,19 +130,14 @@ mod tests {
 
     // what the caller does with a Chunk
     fn feed(frame: &mut Frame, data: &[u8], pixels: &mut [u8], seq: &mut u32) {
-        match frame.next(data) {
-            Chunk::Header if *seq & 1 == 0 => *seq += 1,
-            Chunk::Pixels {
-                offset,
-                mirror,
-                done,
-            } => {
-                if mirror > 0 {
-                    pixels[offset..offset + mirror].copy_from_slice(&data[..mirror]);
-                }
-                *seq += u32::from(done);
-            }
-            _ => {}
+        let chunk = frame.next(data);
+        if let Chunk::Pixels { offset, mirror, .. } = chunk
+            && mirror > 0
+        {
+            pixels[offset..offset + mirror].copy_from_slice(&data[..mirror]);
+        }
+        if let Some(new) = mirror_seq(*seq, chunk) {
+            *seq = new;
         }
     }
 
@@ -216,6 +229,44 @@ mod tests {
         }
     }
 
+    // as shm.rs does it: copy, then shape
+    fn takeover(buf: &mut [u8], pixels: &[u8], offset: usize) {
+        let n = takeover_len(offset, buf.len());
+        if n > 0 {
+            buf[..n].copy_from_slice(&pixels[offset..offset + n]);
+            shape(&mut buf[..n], offset);
+        }
+    }
+
+    #[test]
+    fn takeover_lengths() {
+        assert_eq!(takeover_len(0, 4), 4);
+        assert_eq!(takeover_len(0, usize::MAX), TOTAL_BYTES);
+        assert_eq!(takeover_len(655359, 4), 1);
+        assert_eq!(takeover_len(655360, 4), 0);
+        assert_eq!(takeover_len(usize::MAX, 4), 0);
+        assert_eq!(takeover_len(0, 0), 0);
+    }
+
+    // every offset and length against the byte rule: XOR follows position in frame
+    #[test]
+    fn shaping() {
+        let base = [0, 1, 2, 3, 655359, 655360, usize::MAX - 3, usize::MAX];
+        for offset in base {
+            for len in 0..24 {
+                let mut b: Vec<u8> = (0..len as u8).collect();
+                shape(&mut b, offset);
+                for (i, &x) in b.iter().enumerate() {
+                    assert_eq!(
+                        x,
+                        i as u8 ^ XOR[(offset % 4 + i) % 4],
+                        "offset {offset} len {len} at {i}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn takeover_edges() {
         let src: Vec<u8> = (0..TOTAL_BYTES).map(|i| (i % 251) as u8).collect();
@@ -233,16 +284,24 @@ mod tests {
             b,
             [2 ^ 0xE7, 3 ^ 0xFF, 4 ^ 0xE7, 5 ^ 0xF3, 6 ^ 0xE7, 7 ^ 0xFF]
         );
-        // short source: copy what is there
-        let mut b = [0x11u8; 4];
-        takeover(&mut b, &src[..2], 1);
-        assert_eq!(b, [1 ^ 0xF3, 0x11, 0x11, 0x11]);
-        takeover(&mut b, &src[..2], 3);
-        assert_eq!(b, [1 ^ 0xF3, 0x11, 0x11, 0x11]);
-        // long source: still stops at TOTAL_BYTES
-        let long = vec![0u8; TOTAL_BYTES + 8];
-        let mut b = [0x11u8; 4];
-        takeover(&mut b, &long, TOTAL_BYTES - 1);
-        assert_eq!(b, [0xFF, 0x11, 0x11, 0x11]);
+    }
+
+    #[test]
+    fn seq_steps() {
+        let pixels = |done| Chunk::Pixels {
+            offset: 0,
+            mirror: 1,
+            done,
+        };
+        // header: to odd, odd stays
+        assert_eq!(mirror_seq(0, Chunk::Header), Some(1));
+        assert_eq!(mirror_seq(1, Chunk::Header), None);
+        assert_eq!(mirror_seq(u32::MAX - 1, Chunk::Header), Some(u32::MAX));
+        // whole: one step, wraps
+        assert_eq!(mirror_seq(1, pixels(true)), Some(2));
+        assert_eq!(mirror_seq(u32::MAX, pixels(true)), Some(0));
+        assert_eq!(mirror_seq(2, pixels(true)), Some(3)); // mirror mapped mid-frame: as C
+        assert_eq!(mirror_seq(1, pixels(false)), None);
+        assert_eq!(mirror_seq(1, Chunk::Other), None);
     }
 }

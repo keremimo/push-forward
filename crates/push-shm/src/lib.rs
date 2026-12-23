@@ -1,4 +1,7 @@
 //! shared files hook <-> push-manager. layout = hook README. same as core/display/shm.go.
+//!
+//! other process writes these files any time: never make a reference into a mapping.
+//! keep raw pointers. `seq` and `mode`: AtomicU32::from_ptr on the raw field pointer.
 #![forbid(unsafe_code)]
 
 use core::mem::size_of;
@@ -21,6 +24,7 @@ pub const FRAME_BYTES: usize = 1024 * 160 * 2;
 pub const TOTAL_BYTES: usize = FRAME_BYTES * 2;
 
 /// framebuf. hook makes it, push-manager writes.
+/// no references into it. `mode`: AtomicU32::from_ptr(&raw mut (*p).mode).
 #[repr(C)]
 pub struct Framebuf {
     pub magic: u32,
@@ -31,6 +35,7 @@ pub struct Framebuf {
 }
 
 /// mirror. only hook writes. seq odd = frame half written.
+/// no references into it. `seq`: AtomicU32::from_ptr(&raw mut (*p).seq).
 #[repr(C)]
 pub struct Mirror {
     pub magic: u32,
@@ -41,6 +46,7 @@ pub struct Mirror {
 }
 
 /// midiflt. never longer: push-manager cuts file to 16 bytes.
+/// no references into it: copy out with ptr::read_volatile.
 #[repr(C)]
 pub struct MidiFilter {
     pub magic: u32,
@@ -49,6 +55,7 @@ pub struct MidiFilter {
 }
 
 /// midipass. push-manager makes it, hook reads only.
+/// no references into it: copy out with ptr::read_volatile.
 #[repr(C)]
 pub struct MidiPass {
     pub magic: u32,

@@ -105,7 +105,15 @@ fn random_buffers() {
 
         let off = r.offset();
         let mut b = all.clone();
-        frame::takeover(&mut b[inside.clone()], &pixels, off);
+        let n = frame::takeover_len(off, len);
+        assert!(n <= len && (n == 0 || off + n <= TOTAL_BYTES));
+        if n > 0 {
+            b[inside.clone()][..n].copy_from_slice(&pixels[off..off + n]);
+        }
+        frame::shape(&mut b[PAD..PAD + n], off);
+        assert!(outside_same(&b));
+        let mut b = all.clone();
+        frame::shape(&mut b[inside.clone()], off);
         assert!(outside_same(&b));
         let mut b = all.clone();
         frame::overlay_bar(&mut b[inside.clone()], off);
@@ -113,7 +121,9 @@ fn random_buffers() {
 
         let data = &all[inside.clone()];
         frame::is_header(data);
-        if let frame::Chunk::Pixels { offset, mirror, .. } = stream.next(data) {
+        let chunk = stream.next(data);
+        frame::mirror_seq(r.next() as u32, chunk);
+        if let frame::Chunk::Pixels { offset, mirror, .. } = chunk {
             assert!(mirror <= data.len());
             assert!(mirror == 0 || offset + mirror <= FRAME_BYTES);
         }

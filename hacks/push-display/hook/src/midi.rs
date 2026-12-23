@@ -26,6 +26,7 @@ pub struct Pass {
 
 impl Pass {
     /// no midipass, or wrong magic: nothing more passes.
+    /// both args: local copies, made with ptr::read_volatile. never references into the shared files.
     pub fn new(filter: &MidiFilter, pass: Option<&MidiPass>) -> Self {
         let pass = pass.filter(|p| p.magic == MIDI_PASS_MAGIC);
         Pass {
