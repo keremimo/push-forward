@@ -1,8 +1,9 @@
 //! The Go tests of the shared files, and more: files that are cut, replaced and used at the same time.
 //! Part of src/lib.rs, see Cargo.toml.
 
-use crate::link::clock;
-use crate::map::{fake, reserve};
+use crate::link::{Link, clock};
+use crate::map::fake::{self, Now};
+use crate::map::{Access, Map, reserve};
 use crate::mirror::from_wire;
 use crate::{Filter, Mirror, NoHook, Pass, Screen};
 use push_draw::{Frame, new_frame, to_wire};
@@ -28,6 +29,7 @@ impl Folder {
         static N: AtomicU32 = AtomicU32::new(0);
         let n = N.fetch_add(1, Relaxed);
         let path = dir.join(format!("push-screen-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&path); // of a run that died, in Docker the number comes again
         fs::create_dir(&path).unwrap();
         Folder(path)
     }
@@ -76,6 +78,11 @@ fn cut(path: &Path, len: u64) {
     let f = fs::OpenOptions::new().write(true).open(path).unwrap();
     f.set_len(len).unwrap();
 }
+const ALL: Pass = Pass {
+    ccs: !0,
+    pads: true,
+};
+
 fn later() {
     clock::wait(Duration::from_secs(5));
 }
@@ -215,14 +222,14 @@ fn a_new_run_finds_what_the_last_one_left() {
     let (s, f) = run();
     s.write(&frame(1)).unwrap();
     s.set_mode(MODE_TAKEOVER).unwrap();
-    f.set_on(true);
+    f.set(true, Pass::default());
     drop((s, f));
     let (s, f) = run();
     assert!(
         s.mode() == MODE_PASS && f.on(),
         "screen by itself, filter: caller sees it"
     );
-    f.set_on(false);
+    f.set(false, Pass::default());
     assert_eq!(fs::read(dir.0.join("midiflt")).unwrap(), midiflt());
 }
 
@@ -237,7 +244,7 @@ fn a_file_cut_while_in_use() {
     s.ensure();
     m.ensure();
     assert!(f.ensure());
-    f.set_on(true);
+    f.set(true, Pass::default());
     let mut out = new_frame();
     for n in [0, 10, 5000] {
         cut(&fb, n);
@@ -259,16 +266,14 @@ fn a_file_cut_while_in_use() {
 
     for name in ["midiflt", "midipass"] {
         cut(&dir.0.join(name), 3);
-        f.set_pass(Pass {
-            ccs: !0,
-            pads: true,
-        });
+        f.set(true, ALL);
         f.pass();
         assert_eq!(f.on(), name == "midipass");
         assert!(f.recheck() && !f.recheck(), "{name}: we make it whole");
         assert!(f.ensure() && f.pass_connected());
-        assert_eq!(f.pass().pads, name == "midiflt");
-        f.set_on(true);
+        // a new midipass beside the old midiflt gets our list, a new midiflt starts off
+        assert_eq!((f.on(), f.pass().pads), (name == "midipass", true));
+        f.set(true, ALL);
     }
 }
 
@@ -324,6 +329,17 @@ fn a_full_disk() {
     if !small.is_dir() {
         return println!("NOT TESTED: no /small");
     }
+    // what a run left that died here: it would still fill the disk
+    for old in fs::read_dir(small).unwrap() {
+        let old = old.unwrap();
+        if old
+            .file_name()
+            .as_encoded_bytes()
+            .starts_with(b"push-screen-")
+        {
+            fs::remove_dir_all(old.path()).unwrap();
+        }
+    }
     let dir = Folder::in_dir(small);
     let fill = dir.0.join("fill");
     let fill_up = || {
@@ -347,17 +363,12 @@ fn a_full_disk() {
     }
     fill_up();
     assert_eq!(connects(), (false, false));
-    f.set_on(true);
+    f.set(true, ALL);
     fs::remove_file(&fill).unwrap();
     assert_eq!(connects(), (true, true), "space again");
     fill_up(); // has its space: does not matter any more
-    let all = Pass {
-        ccs: !0,
-        pads: true,
-    };
-    f.set_pass(all);
-    f.set_on(true);
-    assert!(f.on() && f.pass() == all);
+    f.set(true, ALL);
+    assert!(f.on() && f.pass() == ALL);
     let again = Filter::at(&dir.0);
     assert!(again.ensure() && again.pass_connected() && again.on());
     // a new, empty midipass beside a new midiflt: no space, so no pass list, and no crash
@@ -366,28 +377,27 @@ fn a_full_disk() {
     put(&dir.0.join("midiflt"), &midiflt());
     fill_up();
     assert!(f.recheck() && !f.on());
-    f.set_pass(all);
+    f.set(true, ALL);
+    assert!(f.on() && !f.pass_connected());
+    fs::remove_file(&fill).unwrap();
+    f.recheck();
+    assert!(f.pass_connected() && f.pass() == ALL);
 }
 
 #[test]
 fn pass_lists_in_the_files() {
     let dir = Folder::new();
     let f = Filter::at(&dir.0);
-    f.set_on(true); // not connected: nothing, and no file
-    f.set_pass(Pass {
-        ccs: !0,
-        pads: true,
-    });
+    f.set(true, ALL); // not connected: nothing, and no file
     assert!(!f.on() && f.pass() == Pass::default() && !dir.0.join("midiflt").exists());
     assert!(f.ensure());
     let read = |name| fs::read(dir.0.join(name)).unwrap();
-    f.set_on(true);
     for cc in 0..128 {
         let one = Pass {
             ccs: 1 << cc,
             pads: cc % 2 == 0,
         };
-        f.set_pass(one);
+        f.set(true, one);
         assert_eq!(f.pass(), one);
         let (mut low, mut high) = (midiflt(), file([MIDI_PASS_MAGIC, 0, 0, 0], 16));
         low[4] = 1;
@@ -401,7 +411,7 @@ fn pass_lists_in_the_files() {
         to[5 + n / 8] = 1 << (n % 8);
         assert_eq!((read("midiflt"), read("midipass")), (low, high), "CC {cc}");
     }
-    f.set_pass(Pass::default());
+    f.set(true, Pass::default());
     assert!(f.on() && f.pass() == Pass::default());
 }
 
@@ -424,8 +434,7 @@ fn filter_follows_a_new_file() {
         "ensure makes files"
     );
     assert!(f.ensure() && !f.recheck());
-    f.set_pass(pads);
-    f.set_on(true);
+    f.set(true, pads);
     let keeps_old = || !f.recheck() && f.ensure() && f.on() && f.pass() == pads;
     fs::remove_dir_all(&folder).unwrap();
     assert!(keeps_old(), "uninstalled");
@@ -441,8 +450,7 @@ fn filter_follows_a_new_file() {
         !f.on() && f.pass() == Pass::default(),
         "old state in new files"
     );
-    f.set_pass(pads);
-    f.set_on(true);
+    f.set(true, pads);
     let byte = |name| fs::read(folder.join(name)).unwrap()[4];
     assert_eq!((byte("midiflt"), byte("midipass")), (1, 1));
 }
@@ -514,11 +522,8 @@ fn new_files_while_in_use() {
             go(&|i| {
                 assert_eq!(m.read(&mut out.borrow_mut()), Some(4));
                 assert!(*out.borrow() == want);
-                f.set_pass(Pass {
-                    ccs: i as u128,
-                    pads: true,
-                });
-                f.set_on(i % 2 == 0);
+                let ccs = i as u128;
+                f.set(i % 2 == 0, Pass { ccs, pads: true });
                 f.pass();
             });
         });
@@ -541,12 +546,228 @@ fn new_files_while_in_use() {
     s.recheck();
     f.recheck();
     s.write(&frame(9)).unwrap();
-    f.set_pass(Pass {
-        ccs: 1 << 100,
-        pads: true,
-    });
-    f.set_on(true);
+    let ccs = 1 << 100;
+    f.set(true, Pass { ccs, pads: true });
     assert!(fs::read(fb).unwrap()[16..][..FRAME_BYTES] == frame(9)[..]);
     assert_eq!(fs::read(flt).unwrap()[4], 1);
     assert_eq!(fs::read(dir.0.join("midipass")).unwrap()[4..7], [1, 0, 16]);
+}
+
+// The hook writes a new picture while we copy: before our copy, or after it, or each time.
+#[test]
+fn never_half_of_two_pictures() {
+    use std::os::unix::fs::FileExt;
+    let dir = Folder::new();
+    let path = dir.0.join("mirror");
+    for after in [false, true] {
+        for times in [1, 2, 4] {
+            put(&path, &mirror(&frame(0), 2));
+            let m = Mirror::at(&path);
+            m.ensure();
+            let f = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            let mut n = 0;
+            fake::meanwhile(move |now| {
+                let here = [Now::Copy, Now::Copied][usize::from(after)] == now;
+                if here && n < times {
+                    n += 1;
+                    f.write_all_at(&mirror(&frame(n), 2 + 2 * n as u32), 0)
+                        .unwrap();
+                }
+            });
+            let mut got = new_frame();
+            let want = (times < 4).then_some(2 + 2 * times as u32);
+            assert_eq!(m.read(&mut got), want, "after {after}, {times} times");
+            assert!(want.is_none() || got == frame(times));
+        }
+    }
+    fake::meanwhile(|_| {});
+}
+
+#[test]
+fn a_panic_takes_no_lock_with_it() {
+    let dir = Folder::new();
+    let path = dir.0.join("framebuf");
+    put(&path, &framebuf(MODE_BAR, 0));
+    let l = Link::at(&path, 16);
+    let dies = |f: &dyn Fn()| {
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err());
+    };
+    dies(&|| {
+        l.ensure(|_| panic!("on purpose"));
+    });
+    later();
+    l.ensure(|p| Map::new(fs::File::open(p).unwrap(), 16, Access::Read));
+    dies(&|| {
+        l.with(|_| panic!("on purpose"));
+    });
+    assert_eq!(l.with(|m| m.load(8)), Some(MODE_BAR));
+    assert!(!l.recheck(|_, _| None));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_old_file_is_unmapped() {
+    let dir = Folder::new();
+    let (fb, mi) = (dir.0.join("framebuf"), dir.0.join("mirror"));
+    let anew = || {
+        put(&fb, &framebuf(0, 0));
+        put(&mi, &mirror(&frame(0), 0));
+        put(&dir.0.join("midiflt"), &midiflt());
+        let _ = fs::remove_file(dir.0.join("midipass"));
+    };
+    let mapped = || {
+        let all = fs::read_to_string("/proc/self/maps").unwrap();
+        all.matches(&format!("{}/", dir.0.display())).count()
+    };
+    anew();
+    let (s, m, f) = (Screen::at(&fb), Mirror::at(&mi), Filter::at(&dir.0));
+    s.ensure();
+    m.ensure();
+    f.ensure();
+    assert_eq!(mapped(), 4);
+    for _ in 0..10 {
+        anew();
+        assert!(s.recheck() && m.recheck() && f.recheck());
+    }
+    assert_eq!(mapped(), 4);
+    drop((s, m, f));
+    assert_eq!(mapped(), 0);
+}
+
+// The new files come in the middle of a `set`, at each of its stores. "On" in a new file without the
+// lists: Live gets no button at all.
+#[test]
+fn never_on_without_the_lists() {
+    use std::sync::{Arc, mpsc::channel};
+    let one = Pass { ccs: 1, pads: true };
+    for at in 0..18 {
+        let dir = Folder::new();
+        let names = ["midiflt", "midipass"].map(|n| dir.0.join(n));
+        let f = Arc::new(Filter::at(&dir.0));
+        assert!(f.ensure());
+        let (mut n, f2, files) = (0, f.clone(), names.clone());
+        let (tx, rx) = channel();
+        fake::meanwhile(move |now| {
+            if now == Now::Store {
+                n += 1;
+            }
+            if now != Now::Store || n != at + 1 {
+                return;
+            }
+            put(&files[0], &midiflt());
+            fs::remove_file(&files[1]).unwrap();
+            let (f, tx) = (f2.clone(), tx.clone());
+            let (done, wait) = channel();
+            std::thread::spawn(move || {
+                let new = f.recheck();
+                let _ = done.send(());
+                tx.send(new).unwrap();
+            });
+            // long enough for a recheck that does not wait for us
+            let _ = wait.recv_timeout(Duration::from_millis(50));
+        });
+        f.set(true, one);
+        fake::meanwhile(|_| {});
+        assert_eq!(rx.recv(), Ok(true), "store {at}: no new file");
+        let [low, high] = names.map(|n| fs::read(n).unwrap());
+        assert_eq!((low, high[4]), (midiflt(), 0), "store {at}");
+        f.set(true, one);
+        assert!(f.on() && f.pass() == one);
+    }
+}
+
+// midipass cannot be made in the round with the new midiflt.
+#[test]
+fn a_deleted_midipass_is_not_kept() {
+    let dir = Folder::new();
+    let [flt, pass] = ["midiflt", "midipass"].map(|n| dir.0.join(n));
+    let f = Filter::at(&dir.0);
+    assert!(f.ensure());
+    f.set(true, ALL);
+    put(&flt, &midiflt());
+    fs::remove_file(&pass).unwrap();
+    std::os::unix::fs::symlink("/nowhere/at/all", &pass).unwrap();
+    assert!(f.recheck() && !f.on());
+    f.set(true, ALL);
+    assert!(!f.pass().pads, "the hook does not see this list");
+    assert!(!f.recheck() && !f.pass_connected());
+    fs::remove_file(&pass).unwrap();
+    assert!(!f.recheck(), "the caller has heard of the new Push app");
+    let now = fs::read(&pass).expect("not tried again");
+    assert_eq!(now[4..10], [1, 255, 255, 255, 255, 255], "our last list");
+    assert!(f.on() && f.pass() == ALL);
+}
+
+// The folder belongs to user ableton, we are root.
+#[test]
+fn links_are_not_followed() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = Folder::new();
+    let folder = dir.0.join("push-display");
+    fs::create_dir(&folder).unwrap();
+    let other = dir.0.join("other");
+    fs::write(&other, midiflt()).unwrap();
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o600)).unwrap();
+    let same = || {
+        assert_eq!(fs::read(&other).unwrap(), midiflt());
+        assert_eq!(
+            other.metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    };
+    let names = ["midiflt", "midipass"].map(|n| folder.join(n));
+    let link = || {
+        for n in &names {
+            let _ = fs::remove_file(n);
+            symlink(&other, n).unwrap();
+        }
+    };
+    link();
+    let f = Filter::at(&folder);
+    assert!(!f.ensure() && !f.pass_connected());
+    same();
+    names.iter().for_each(|n| fs::remove_file(n).unwrap());
+    later();
+    assert!(f.ensure() && f.pass_connected());
+    link();
+    assert!(!f.recheck());
+    f.set(true, ALL);
+    same();
+}
+
+// Push3 crashed and started again: the hook empties its framebuf, "on" in midiflt stays.
+#[test]
+fn push3_starts_again_on_the_same_files() {
+    use std::os::unix::fs::FileExt;
+    let dir = Folder::new();
+    let path = dir.0.join("framebuf");
+    put(&path, &framebuf(0, 0));
+    let (s, f) = (Screen::at(&path), Filter::at(&dir.0));
+    assert!(!s.restarted());
+    s.ensure();
+    f.ensure();
+    let hook = || {
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.write_all_at(&[0; 8], 8).unwrap();
+    };
+    let draw = |n| (0..n).for_each(|_| s.write(&frame(1)).unwrap());
+    draw(3);
+    s.set_mode(MODE_TAKEOVER).unwrap();
+    f.set(true, ALL);
+    assert!(!s.restarted());
+    hook();
+    assert!(
+        !s.recheck() && !f.recheck() && f.on(),
+        "nothing else says it"
+    );
+    assert!(s.restarted() && !s.restarted(), "once");
+    draw(2);
+    hook();
+    draw(5); // more than before: the number alone does not show it any more
+    assert!(s.restarted() && !s.restarted());
+    // an earlier run of us drew, then a start before our first frame
+    put(&path, &framebuf(0, 7));
+    assert!(s.recheck() && !s.restarted(), "a new file is no restart");
+    hook();
+    assert!(s.restarted());
 }

@@ -1,6 +1,7 @@
 /* hook.c -- plays Push3 with a real hook in it, and asks hook_side (push-screen) to draw and to hold
  * buttons. Uses the driver of the hook's comparison and its fakes. Run by hook.sh.
- *   Push3 first|again      again: Push3 started anew, with new files. hook_side is still the old one */
+ *   Push3 first|restart|again      hook_side stays the same one. restart: Push3 started again on the
+ *                                  same files. again: with new files */
 #define main driver_main
 #include "driver.c"
 #undef main
@@ -59,6 +60,12 @@ int main(int argc, char **argv) {
     answer_fd = raw_open("/tmp/answer", O_RDWR, 0);
     if (ask_fd < 0 || answer_fd < 0) broken("fifo");
     arrives(6, 60);   /* first event: hook has made midiflt now, if not before */
+    if (argc > 1 && strcmp(argv[1], "restart") == 0) {
+        check(!arrives(10, 50) && lives_own(), "started again: Live has the screen, but not the buttons");
+        check(ask("restarted"), "only restarted says so, once");
+        check(ask("live") && lives_own() && arrives(6, 60) && arrives(10, 50), "Live has all back");
+        return bad;
+    }
     if (again) check(ask("recheck"), "new files are found, all of them");
     else check(ask("connect"), "connected to the files of the hook");
     check(ask("draw 0 0") && lives_own(), "mode 0: Live's own picture");

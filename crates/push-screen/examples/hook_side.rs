@@ -45,6 +45,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // each one is a new file
                 [screen.recheck(), mirror.recheck(), filter.recheck()] == [true; 3]
             }
+            "restarted" => {
+                let new = screen.recheck() | mirror.recheck() | filter.recheck();
+                !new && screen.restarted() && !screen.restarted()
+            }
             // picture N in mode M
             "draw" => {
                 screen.write(&picture(number(1) as usize))?;
@@ -55,16 +59,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // buttons for us, but for CC A, CC B and maybe the pads
             "hold" => {
                 let ccs = 1 << number(1) | 1 << number(2);
-                filter.set_pass(Pass {
-                    ccs,
-                    pads: number(3) == 1,
-                });
-                filter.set_on(true);
+                let pads = number(3) == 1;
+                filter.set(true, Pass { ccs, pads });
                 filter.on()
             }
             "live" => {
-                filter.set_on(false);
-                filter.set_pass(Pass::default());
+                filter.set(false, Pass::default());
                 screen.set_mode(0).is_ok()
             }
             _ => false,

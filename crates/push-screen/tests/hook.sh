@@ -1,6 +1,6 @@
 #!/bin/bash
 # push-screen against real hooks: hook.c plays Push3 with the hook in it, examples/hook_side.rs plays
-# push-manager. Then new files and a new Push3, as after an install. Needs Docker, no Push.
+# push-manager. Then Push3 starts again: on the same files, and on new ones as after an install. Needs Docker, no Push.
 #   hook.sh HOOK.so...     default: the shipped one. Rust: make -C hacks/push-display rust
 # Cargo's downloads stay in build/cargo of the folder it is called from.
 set -euo pipefail
@@ -24,6 +24,7 @@ if [ "${1:-}" = --inside ]; then
         ./hook_side $D <&5 >&6 &
         push3() { LD_PRELOAD=$PWD/$hook timeout -k 1 60 /p/Push3 "$1" || { echo "FAIL: $1: exit $?"; bad=1; }; }
         push3 first
+        push3 restart
         rm -rf ${D:?}; mkdir $D
         push3 again
         kill $! 2>/dev/null || { echo "FAIL: hook_side has ended"; bad=1; }

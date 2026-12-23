@@ -100,16 +100,22 @@ impl Map {
     fn place_to_write(&self, offset: usize, n: usize) -> *mut u8 {
         assert!(self.access == Access::Write);
         #[cfg(test)]
-        fake::note(fake::Did::Store(self.id, offset, n));
+        {
+            fake::note(fake::Did::Store(self.id, offset, n));
+            fake::now(fake::Now::Store);
+        }
         self.place(offset, n)
     }
 
     pub fn load(&self, offset: usize) -> u32 {
         assert!(offset.is_multiple_of(4));
         let p = self.place(offset, 4).cast();
-        // SAFETY: inside the mapping and aligned (page + multiple of 4). A plain load of 4 bytes
-        // writes nothing, so a read-only mapping is fine.
-        unsafe { AtomicU32::from_ptr(p) }.load(Acquire)
+        // SAFETY: inside the mapping and aligned (page + multiple of 4). from_ptr wants memory that can
+        // be written, a read-only mapping cannot. What std::sync::atomic allows there is a Relaxed
+        // load of 4 bytes, and that is all we do with it.
+        let v = unsafe { AtomicU32::from_ptr(p) }.load(Relaxed);
+        fence(Acquire); // in place of an Acquire load
+        v
     }
 
     /// As `load`, but after all copies before it.
@@ -126,12 +132,12 @@ impl Map {
         unsafe { AtomicU32::from_ptr(p) }.store(v, Release);
     }
 
-    /// One more. After all copies before it.
-    pub fn count_up(&self, offset: usize) {
+    /// One more, gives the number before. After all copies before it.
+    pub fn count_up(&self, offset: usize) -> u32 {
         assert!(offset.is_multiple_of(4));
         let p = self.place_to_write(offset, 4).cast();
         // SAFETY: inside the mapping, aligned, writable.
-        unsafe { AtomicU32::from_ptr(p) }.fetch_add(1, AcqRel);
+        unsafe { AtomicU32::from_ptr(p) }.fetch_add(1, AcqRel)
     }
 
     /// `to`, but only if it is `from` now.
@@ -150,8 +156,10 @@ impl Map {
 
     pub fn load_byte(&self, offset: usize) -> u8 {
         let p = self.place(offset, 1);
-        // SAFETY: inside the mapping, a byte is always aligned.
-        unsafe { AtomicU8::from_ptr(p) }.load(Acquire)
+        // SAFETY: inside the mapping, a byte is always aligned. Relaxed: see `load`.
+        let v = unsafe { AtomicU8::from_ptr(p) }.load(Relaxed);
+        fence(Acquire);
+        v
     }
 
     /// After all stores before it.
@@ -170,9 +178,13 @@ impl Map {
 
     pub fn copy_out(&self, offset: usize, to: &mut [u8]) {
         let from = self.place(offset, to.len());
+        #[cfg(test)]
+        fake::now(fake::Now::Copy);
         // SAFETY: to.len() bytes are there, checked in place. `to` is our memory, never the mapping.
         // The hook may write at the same time: a torn copy, Mirror looks at its number.
         unsafe { ptr::copy_nonoverlapping(from, to.as_mut_ptr(), to.len()) }
+        #[cfg(test)]
+        fake::now(fake::Now::Copied);
     }
 }
 
@@ -240,11 +252,35 @@ pub mod fake {
         Store(Id, usize, usize),
     }
 
+    type Others = Box<dyn FnMut(Now)>;
+
     thread_local! {
         static DID: RefCell<Option<Vec<Did>>> = const { RefCell::new(None) };
         static REFUSE: Cell<Option<Errno>> = const { Cell::new(None) };
         static ALLOCATE: RefCell<VecDeque<Option<Errno>>> = const { RefCell::new(VecDeque::new()) };
         static ALLOCATED: Cell<usize> = const { Cell::new(0) };
+        static MEANWHILE: RefCell<Option<Others>> = const { RefCell::new(None) };
+    }
+
+    /// What this thread is about to do, or has done.
+    #[derive(PartialEq, Eq)]
+    pub enum Now {
+        /// out of a mapping
+        Copy,
+        Copied,
+        Store,
+    }
+
+    /// What others do in these moments.
+    pub fn meanwhile(f: impl FnMut(Now) + 'static) {
+        MEANWHILE.set(Some(Box::new(f)));
+    }
+    pub fn now(n: Now) {
+        MEANWHILE.with_borrow_mut(|f| {
+            if let Some(f) = f {
+                f(n);
+            }
+        });
     }
 
     pub fn watch() {

@@ -1,14 +1,15 @@
 //! `framebuf`: the picture for the screen. The hook makes the file and reads it. Only we write it,
 //! and we never make it: two makers could each have a file of their own.
 
-use crate::link::{Link, Look};
-use crate::map::{Access, Map};
+use crate::link::{Link, Look, lock};
+use crate::map::{Access, Id, Map};
 use push_draw::Frame;
 use push_shm::{FRAME_BYTES, Framebuf, MODE_PASS, MODE_TAKEOVER, SHM_MAGIC};
 use std::fmt;
 use std::fs::OpenOptions;
 use std::mem::{offset_of, size_of};
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 const MODE: usize = offset_of!(Framebuf, mode);
@@ -30,6 +31,9 @@ impl std::error::Error for NoHook {}
 pub struct Screen {
     link: Link,
     keep_mode: AtomicBool,
+    /// File and number of the last frame, as we know them.
+    last: Mutex<Option<(Id, u32)>>,
+    restarted: AtomicBool,
 }
 
 impl Screen {
@@ -37,6 +41,8 @@ impl Screen {
         Screen {
             link: Link::at(path, size_of::<Framebuf>()),
             keep_mode: AtomicBool::new(false),
+            last: Mutex::new(None),
+            restarted: AtomicBool::new(false),
         }
     }
 
@@ -53,6 +59,7 @@ impl Screen {
                     "push-screen: screen was still taken, back to Live"
                 ));
             }
+            self.look_at(&m, seq, seq);
             first = Some(seq);
             Some(m)
         });
@@ -62,12 +69,38 @@ impl Screen {
     /// true: a new file, taken as it is. The new Push app never heard of us: give all back to Live.
     pub fn recheck(&self) -> bool {
         self.link.recheck(|path, look| {
-            if look == Look::Other {
+            let m = if look == Look::Other {
                 open(path)
             } else {
                 None
-            }
+            }?;
+            let seq = m.load(SEQ);
+            self.look_at(&m, seq, seq);
+            Some(m)
         })
+    }
+
+    /// true, once: Push3 has started again on the same files (a crash, a restart). `recheck` does not
+    /// see that. The screen shows Live again, but a filter that was on is still on: Live gets no
+    /// buttons. The caller does what it does after a true `recheck`. Ask on the same timer.
+    ///
+    /// Only the hook sets the number of the last frame back to 0, so this needs one frame of us before
+    /// the restart. Write one before you take the buttons.
+    pub fn restarted(&self) -> bool {
+        self.link.with(|m| {
+            let seq = m.load(SEQ);
+            self.look_at(m, seq, seq);
+        });
+        self.restarted.swap(false, Relaxed)
+    }
+
+    /// The number is `found` now, and `left` after us.
+    fn look_at(&self, m: &Map, found: u32, left: u32) {
+        let mut last = lock(&self.last);
+        if last.is_some_and(|(id, seq)| id == m.id() && found < seq) {
+            self.restarted.store(true, Relaxed);
+        }
+        *last = Some((m.id(), left));
     }
 
     /// The next `ensure` leaves the mode alone. For a caller that comes late: 2 is no leftover then,
@@ -107,7 +140,8 @@ impl Screen {
             .with(|m| {
                 m.copy_in(PIXELS, f);
                 m.copy_in(PIXELS + FRAME_BYTES, f);
-                m.count_up(SEQ);
+                let was = m.count_up(SEQ);
+                self.look_at(m, was, was.wrapping_add(1));
             })
             .ok_or(NoHook)
     }

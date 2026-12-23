@@ -121,9 +121,18 @@ How `push-screen` works:
 - A file that is missing, too short or not ready counts as not connected. The size
   is looked at before each use, because a touch behind the end of a mapped file
   ends the program (SIGBUS).
-- Write the pass lists first (`set_pass`), then switch the filter on (`set_on`).
-- `unsafe` is only in `src/map.rs` (the mapping) and `src/usbfs.rs` (the USB calls).
-  No reference ever points into a mapping.
+- `Filter::set` writes "on" and the pass lists in one step. `recheck` cannot change the
+  files in between. A new `midiflt` starts off. If only `midipass` is new, it gets the
+  last list. If `midipass` cannot be made, each `recheck` tries again.
+- If Push3 starts again on the same files (for example after a crash), `recheck` is
+  false. The hook gives the screen to Live, but the filter stays on, so Live gets no
+  buttons. `Screen::restarted` says true once. The caller must then give the screen and
+  the buttons back to Live, as after `recheck`. Ask on the same timer, and write a frame
+  before you take the buttons: without a frame a restart cannot be seen.
+- `midiflt` and `midipass` are never opened through a link. The folder belongs to user
+  `ableton`, and Push Manager runs as root.
+- `unsafe` is only in `src/map.rs` (the mapping) and `src/usbfs.rs` (the USB calls),
+  and in the test that counts memory. No reference ever points into a mapping.
 
 ## Push Manager (`hacks/push-manager/`)
 

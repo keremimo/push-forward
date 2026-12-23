@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
-# tests/ is part of src/lib.rs: it needs the test clock and the made-up errors of map.rs
+# tests/ is part of src/lib.rs: it needs the test clock and the made-up errors of map.rs. But for
+# memory.rs: it counts, so it needs a program of its own
 autotests = false
 
 [dependencies]
@@ -16,6 +17,9 @@ rustix = { workspace = true, features = ["mm"] }
 [dev-dependencies]
 serde_json.workspace = true
 
+[[test]]
+name = "memory"
+
 [lints.rust]
-unsafe_code = "deny" # allowed in map.rs and usbfs.rs only
+unsafe_code = "deny" # allowed in map.rs, usbfs.rs and tests/memory.rs only
 unsafe_op_in_unsafe_fn = "deny"

@@ -203,19 +203,21 @@ mod tests {
 
     #[test]
     fn not_more_than_30_a_second() {
-        let (usb, rx) = screen(true);
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(1) {
+        let (usb, rx) = screen(true);
+        let mut at = vec![];
+        while at.len() < 10 {
             usb.show(&frame(1));
+            while let Ok(p) = rx.try_recv() {
+                at.extend((p.0 == HEAD).then_some(p.1));
+            }
             std::thread::sleep(Duration::from_millis(2));
         }
-        let took = start.elapsed();
         drop(usb);
-        let frames = rx.iter().filter(|p| p.0 == HEAD).count();
-        assert!(
-            frames > 5 && frames as f64 <= took.as_secs_f64() * 30.0 + 1.0,
-            "{frames}"
-        );
+        // each one can be late on a slow computer, but all together never early
+        assert!(at[9] - start >= FRAME_TIME * 10);
+        let fastest = at.windows(2).map(|w| w[1] - w[0]).min().unwrap();
+        assert!(fastest < KEEP_ALIVE, "a new frame waits for the 500 ms");
     }
 
     #[test]

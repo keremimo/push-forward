@@ -77,6 +77,8 @@ struct Case {
     steps: usize,
     /// Leave our stores in midipass out, this time.
     same_pass: bool,
+    /// Switched off: we do that before the lists, Go's intercept after them. Order does not count.
+    off: bool,
 }
 
 const NAMES: [&str; 4] = ["framebuf", "mirror", "midiflt", "midipass"];
@@ -103,6 +105,7 @@ impl Case {
             seen: vec![],
             steps: 0,
             same_pass: false,
+            off: false,
         }
     }
 
@@ -140,13 +143,18 @@ impl Case {
         if self.name.starts_with("fallocate") {
             got.retain(|l| l[0] != "fallocate"); // answers are made up: only counted
         }
+        if std::mem::take(&mut self.off) {
+            for l in [&mut self.want, &mut got] {
+                l.sort_by_key(|l| (l[1].to_string(), l[2].as_u64()));
+            }
+        }
         let (want, got) = (whole(&self.want), whole(&got));
         assert_eq!(got, want, "{}, step {}", self.name, self.steps);
         self.want.clear();
     }
 
     /// Go's intercept in surface_io.go, on top of the same calls.
-    fn intercept(&self, on: bool, list: &Value) {
+    fn intercept(&mut self, on: bool, list: &Value) {
         let list = list.as_array().map(Vec::as_slice).unwrap_or_default();
         let mut p = Pass::default();
         for cc in list.iter().map(|v| v.as_i64().unwrap()) {
@@ -156,20 +164,17 @@ impl Case {
                 _ => {}
             }
         }
-        self.filter.set_pass(p);
-        self.filter.set_on(on);
+        self.filter.set(on, p);
+        self.off = !on;
     }
 
     /// releaseSurface in release.go: only midiflt, midipass keeps its bytes.
     fn release(&mut self) -> bool {
         let mut changed = false;
         if self.filter.on() {
-            self.filter.set_on(false);
             let was = self.filter.pass();
-            self.filter.set_pass(Pass {
-                ccs: was.ccs >> 88 << 88,
-                ..was
-            });
+            let ccs = was.ccs >> 88 << 88;
+            self.filter.set(false, Pass { ccs, ..was });
             changed = true;
             // our interface writes both lists. Here the same bytes: the step compares the file
             self.same_pass = true;

@@ -11,6 +11,8 @@ const RETRY: Duration = Duration::from_secs(5);
 /// What is at the path now, against what we have mapped.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Look {
+    /// We have nothing mapped.
+    Nothing,
     Same,
     Gone,
     Other,
@@ -46,44 +48,57 @@ impl Link {
         self.with(|_| ()).is_some()
     }
 
-    fn mapped(&self) -> Option<Id> {
+    pub fn mapped(&self) -> Option<Id> {
         lock(&self.map).as_ref().map(Map::id)
     }
 
-    /// Connects if nothing is mapped, at most one try in 5 s.
-    pub fn ensure(&self, open: impl FnOnce(&Path) -> Option<Map>) {
+    /// Connects if nothing is mapped, at most one try in 5 s. true: this call did it.
+    pub fn ensure(&self, open: impl FnOnce(&Path) -> Option<Map>) -> bool {
         if self.mapped().is_some() {
-            return;
+            return false;
         }
         let mut last = lock(&self.slow);
         if self.mapped().is_some() || last.is_some_and(|t| now().duration_since(t) < RETRY) {
-            return;
+            return false;
         }
         *last = Some(now());
-        if let Some(new) = open(&self.path) {
-            *lock(&self.map) = Some(new);
+        let new = open(&self.path);
+        let done = new.is_some();
+        if done {
+            self.take(new);
         }
+        done
     }
 
-    /// `open` says if there is something better than what we have. true: it is in use now, the old
-    /// one is unmapped. Never connected: nothing, that is the work of `ensure`.
+    /// true: a new file is in use now, the old one is unmapped. Never connected: nothing, that is
+    /// the work of `ensure`.
     pub fn recheck(&self, open: impl FnOnce(&Path, Look) -> Option<Map>) -> bool {
         let _one = lock(&self.slow);
-        let Some(was) = self.mapped() else {
-            return false;
+        let new = self.look(open);
+        let done = new.is_some();
+        if done {
+            self.take(new);
+        }
+        done
+    }
+
+    /// Asks `open` for something better than what we have. Not in use before `take`. Two at once
+    /// would both find it: the caller lets in one.
+    pub fn look(&self, open: impl FnOnce(&Path, Look) -> Option<Map>) -> Option<Map> {
+        let look = match (self.mapped(), std::fs::metadata(&self.path)) {
+            (None, _) => Look::Nothing,
+            (_, Err(_)) => Look::Gone,
+            (Some(was), Ok(st)) if Id::of(&st) != was => Look::Other,
+            (_, Ok(st)) if st.len() < self.len as u64 => Look::Cut,
+            _ => Look::Same,
         };
-        let look = match std::fs::metadata(&self.path) {
-            Err(_) => Look::Gone,
-            Ok(st) if Id::of(&st) != was => Look::Other,
-            Ok(st) if st.len() < self.len as u64 => Look::Cut,
-            Ok(_) => Look::Same,
-        };
-        let Some(new) = open(&self.path, look) else {
-            return false;
-        };
-        let old = lock(&self.map).replace(new);
+        open(&self.path, look)
+    }
+
+    /// Uses this one from now on, or none. The old one is unmapped.
+    pub fn take(&self, new: Option<Map>) {
+        let old = std::mem::replace(&mut *lock(&self.map), new);
         drop(old); // after the lock
-        true
     }
 }
 

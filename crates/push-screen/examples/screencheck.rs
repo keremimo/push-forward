@@ -101,11 +101,8 @@ fn look_at_filter(dir: &Path, temp: &Path) -> Res<()> {
     let mut times = Times::default();
     for i in 0..10_000u32 {
         times.of(|| {
-            f.set_pass(Pass {
-                ccs: i.into(),
-                pads: true,
-            });
-            f.set_on(i % 2 == 0);
+            let ccs = i.into();
+            f.set(i % 2 == 0, Pass { ccs, pads: true });
             f.on()
         });
     }

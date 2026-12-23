@@ -2,14 +2,16 @@
 //! ones in the pass lists. Both files are made here if they are missing, and never made shorter: the
 //! hook can have them mapped.
 
-use crate::link::{Link, Look};
+use crate::link::{Link, Look, lock};
 use crate::map::{Access, Map, reserve};
 use push_shm::{MIDI_FILT_MAGIC, MIDI_PASS_MAGIC, MidiFilter, MidiPass};
+use rustix::fs::OFlags;
 use std::fs::{File, OpenOptions, Permissions};
 use std::io;
 use std::mem::{offset_of, size_of};
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
 use std::path::Path;
+use std::sync::Mutex;
 
 const LEN: usize = 16;
 const _: () = assert!(size_of::<MidiFilter>() == LEN && size_of::<MidiPass>() == LEN);
@@ -38,6 +40,11 @@ pub struct Pass {
 pub struct Filter {
     filt: Link,
     pass: Link,
+    /// One `ensure` or `recheck` at a time: they open files, that can wait for the disk.
+    slow: Mutex<()>,
+    /// What `set` wrote last into this midiflt. Held while both files are written or exchanged, so
+    /// "on" and its lists are always in the same files.
+    last: Mutex<Option<Pass>>,
 }
 
 impl Filter {
@@ -46,39 +53,67 @@ impl Filter {
         Filter {
             filt: Link::at(&dir.join("midiflt"), LEN),
             pass: Link::at(&dir.join("midipass"), LEN),
+            slow: Mutex::new(()),
+            last: Mutex::new(None),
         }
     }
 
     /// Connects both files and makes them if needed. true: the filter can be used. The other calls
     /// do not connect. Never call this in a quiet start (before an AbletonOS update): it makes files.
     pub fn ensure(&self) -> bool {
+        let _one = lock(&self.slow);
         self.filt.ensure(|p| make(p, true).map(filt));
-        self.pass.ensure(|p| make(p, true).map(pass));
+        if self.pass.ensure(|p| make(p, true).map(pass)) {
+            self.set_pass(*lock(&self.last));
+        }
         self.filt.connected()
     }
 
-    /// true: a new file is in use, with its own state. The new Push app never heard of us: give all
-    /// back to Live.
+    /// true: a new file is in use. The new Push app never heard of us: give all back to Live. A new
+    /// midiflt starts off, as the hook made it, and what `set` wrote before is forgotten. A new
+    /// midipass beside the same midiflt gets the last list.
+    ///
+    /// Push3 started again on the same files: false. See [`crate::Screen::restarted`].
     pub fn recheck(&self) -> bool {
+        let _one = lock(&self.slow);
         // midiflt: the hook makes a new one first. Until it is ready it is not ours.
-        let new = self.filt.recheck(|path, look| match look {
+        let new_filt = self.filt.look(|path, look| match look {
             Look::Other => {
-                let file = OpenOptions::new().read(true).write(true).open(path).ok()?;
+                let file = open(path, false).ok()?;
                 if !ready(&file) {
                     return None;
                 }
                 prepare(path, file).map(filt)
             }
             Look::Cut => make(path, false).map(filt),
-            Look::Same | Look::Gone => None,
+            Look::Nothing | Look::Same | Look::Gone => None,
         });
-        // midipass is ours to make, but only beside a new midiflt
-        let other = self.pass.recheck(|path, look| match look {
-            Look::Other | Look::Cut => make(path, false).map(pass),
-            Look::Gone if new => make(path, true).map(pass),
-            Look::Same | Look::Gone => None,
+        // midipass is ours to make, but only beside a midiflt
+        let new = new_filt.is_some();
+        let had = self.pass.mapped().is_some();
+        let mut old = false;
+        let new_pass = self.pass.look(|path, look| {
+            old = new && look != Look::Same;
+            match look {
+                Look::Other | Look::Cut => make(path, false).map(pass),
+                Look::Gone if new => make(path, true).map(pass),
+                Look::Nothing if new || self.filt.connected() => make(path, true).map(pass),
+                Look::Nothing | Look::Same | Look::Gone => None,
+            }
         });
-        new || other
+        // all files are open: from here on nothing waits for the disk
+        let mut last = lock(&self.last);
+        if new {
+            self.filt.take(new_filt);
+            *last = None;
+        }
+        let changed = new_pass.is_some();
+        // the hook does not see the old midipass any more. None is better, the next round tries again
+        if changed || old {
+            self.pass.take(new_pass);
+            self.set_pass(*last);
+        }
+        new || (changed && had)
     }
 
     /// As the hook sees it: any value but 0 is on. Not connected: off.
@@ -88,12 +123,8 @@ impl Filter {
             .unwrap_or_default()
     }
 
-    /// Write the pass lists first: [`Filter::set_pass`]. Not connected: nothing.
-    pub fn set_on(&self, on: bool) {
-        self.filt.with(|m| m.store_byte(ENABLED, on.into()));
-    }
-
     pub fn pass(&self) -> Pass {
+        let _both = lock(&self.last);
         let mut ccs = [0; 16];
         let (low, high) = ccs.split_at_mut(LOW_BYTES);
         let get = |m: &Map, at: usize, to: &mut [u8]| {
@@ -110,16 +141,31 @@ impl Filter {
         }
     }
 
-    /// Not connected: nothing.
-    pub fn set_pass(&self, p: Pass) {
-        let ccs = p.ccs.to_le_bytes();
-        let (low, high) = ccs.split_at(LOW_BYTES);
-        let put = |m: &Map, at: usize, from: &[u8]| {
-            (at..).zip(from).for_each(|(at, b)| m.store_byte(at, *b));
-        };
-        self.filt.with(|m| put(m, LOW, low));
+    /// On: Live gets only what is in `pass`. Off: Live gets all, `pass` is only stored. Not
+    /// connected: nothing.
+    pub fn set(&self, on: bool, pass: Pass) {
+        let mut last = lock(&self.last);
+        if self.filt.connected() {
+            *last = Some(pass);
+        }
+        let enabled = |on: bool| self.filt.with(|m| m.store_byte(ENABLED, on.into()));
+        // the hook never sees "on" with the wrong lists
+        if !on {
+            enabled(false);
+        }
+        self.filt
+            .with(|m| put(m, LOW, &pass.ccs.to_le_bytes()[..LOW_BYTES]));
+        self.set_pass(Some(pass));
+        if on {
+            enabled(true);
+        }
+    }
+
+    /// The part in midipass. The caller holds `last`.
+    fn set_pass(&self, p: Option<Pass>) {
+        let Some(p) = p else { return };
         self.pass.with(|m| {
-            put(m, HIGH, high);
+            put(m, HIGH, &p.ccs.to_le_bytes()[LOW_BYTES..]);
             m.store_byte(PADS, p.pads.into());
         });
     }
@@ -128,6 +174,10 @@ impl Filter {
     pub(crate) fn pass_connected(&self) -> bool {
         self.pass.connected()
     }
+}
+
+fn put(m: &Map, at: usize, from: &[u8]) {
+    (at..).zip(from).for_each(|(at, b)| m.store_byte(at, *b));
 }
 
 // --- the files ---
@@ -154,10 +204,15 @@ fn ready(file: &File) -> bool {
     file.read_exact_at(&mut start, 0).is_ok() && start.starts_with(&MIDI_FILT_MAGIC.to_le_bytes())
 }
 
-fn make(path: &Path, create: bool) -> Option<Map> {
+/// Never through a link: the folder belongs to user ableton, we are root and change mode and owner.
+fn open(path: &Path, create: bool) -> io::Result<File> {
     let mut how = OpenOptions::new();
     how.read(true).write(true).create(create).mode(0o666);
-    let file = how.open(path).map_err(|e| failed(path, &e)).ok()?;
+    how.custom_flags(OFlags::NOFOLLOW.bits() as i32).open(path)
+}
+
+fn make(path: &Path, create: bool) -> Option<Map> {
+    let file = open(path, create).map_err(|e| failed(path, &e)).ok()?;
     prepare(path, file)
 }
 
