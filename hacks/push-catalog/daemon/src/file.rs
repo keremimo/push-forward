@@ -1,0 +1,94 @@
+//! Files that user ableton or an archive can put there: also a pipe, a link to a device, a very
+//! big one. None of them may stop or fill this program, it is root and has the lock.
+
+use rustix::fs::OFlags;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+
+fn plain(is: fs::Metadata) -> io::Result<()> {
+    is.is_file()
+        .then_some(())
+        .ok_or_else(|| io::Error::other("no plain file"))
+}
+
+/// Only a plain file, or a link to one.
+pub fn open(path: &Path) -> io::Result<File> {
+    plain(fs::metadata(path)?)?; // first: to open some devices does something
+    open_now(path)
+}
+
+/// Something else can be there by now: does not wait for the other end of a pipe, looks again.
+fn open_now(path: &Path) -> io::Result<File> {
+    let file = with(path, OFlags::NONBLOCK)?;
+    plain(file.metadata()?)?;
+    Ok(file)
+}
+
+fn with(path: &Path, flags: OFlags) -> io::Result<File> {
+    let mut open = OpenOptions::new();
+    open.read(true).custom_flags(flags.bits() as i32).open(path)
+}
+
+/// All of it. Err: more than the limit.
+pub fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    open(path)?.take(limit + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > limit {
+        return Err(io::Error::other("too big"));
+    }
+    Ok(data)
+}
+
+/// What was made, renamed or deleted in it is on disk.
+pub fn sync_folder(path: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    SYNCED.lock().unwrap().push(path.into());
+    with(path, OFlags::DIRECTORY)?.sync_all()
+}
+
+#[cfg(test)]
+static SYNCED: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::lock::tests::{Folder, pipe, soon};
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+
+    /// Folders below this one that were synced since the last call.
+    pub fn synced(below: &Path) -> BTreeSet<PathBuf> {
+        let mut all = SYNCED.lock().unwrap();
+        all.extract_if(.., |p| p.starts_with(below)).collect()
+    }
+
+    #[test]
+    fn only_a_plain_file_is_opened() {
+        let t = Folder::new();
+        let (file, link, fifo) = (t.0.join("file"), t.0.join("link"), t.0.join("fifo"));
+        fs::write(&file, "text").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        pipe(&fifo);
+        assert_eq!(read(&file, 4).unwrap(), b"text");
+        assert_eq!(read(&link, 4).unwrap(), b"text");
+        assert_eq!(read(&file, 3).unwrap_err().to_string(), "too big");
+        for bad in [&t.0, &fifo, Path::new("/dev/zero"), &t.0.join("gone")] {
+            let bad = bad.to_path_buf();
+            soon(move || assert!(read(&bad, 9).is_err(), "{bad:?}"));
+        }
+        // swapped after the first look
+        soon(move || assert!(open_now(&fifo).is_err()));
+        assert!(open_now(Path::new("/dev/null")).is_err());
+    }
+
+    #[test]
+    fn a_folder_is_synced_and_nothing_else() {
+        let t = Folder::new();
+        sync_folder(&t.0).unwrap();
+        let fifo = t.0.join("fifo");
+        pipe(&fifo);
+        soon(move || assert!(sync_folder(&fifo).is_err()));
+    }
+}

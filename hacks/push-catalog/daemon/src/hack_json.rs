@@ -1,8 +1,7 @@
 //! hack.json of a hack. Can be anything: user ableton and every archive can write it.
 
+use crate::file;
 use serde_json::{Map, Value};
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 
 const LIMIT: u64 = 4 << 20;
@@ -46,23 +45,14 @@ impl HackJson {
 
 /// Any JSON file of 4 MiB at most.
 pub fn read(path: &Path) -> Option<Value> {
-    if !path.is_file() {
-        return None; // opening a pipe would wait for ever
-    }
-    let mut text = Vec::new();
-    let file = File::open(path).ok()?;
-    file.take(LIMIT + 1).read_to_end(&mut text).ok()?;
-    if text.len() as u64 > LIMIT {
-        return None;
-    }
-    serde_json::from_slice(&text).ok()
+    serde_json::from_slice(&file::read(path, LIMIT).ok()?).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::lock::tests::Folder;
-    use std::fs;
+    use std::fs::{self, File};
 
     fn load(text: &[u8]) -> Option<HackJson> {
         let t = Folder::new();

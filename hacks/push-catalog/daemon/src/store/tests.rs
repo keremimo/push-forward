@@ -1,7 +1,8 @@
 //! self_test_enabled of push-catalog.sh with its names, then what is new.
 
 use super::*;
-use crate::lock::tests::Folder;
+use crate::file::tests::synced;
+use crate::lock::tests::{Folder, pipe, soon};
 use crate::places::tests::below;
 use crate::service::tests::{kill, lives, pid, program};
 use rustix::process::{Pid, Signal};
@@ -10,7 +11,7 @@ use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
 const SLEEPS: &str = "#!/bin/sh\nexec sleep 60\n";
@@ -656,6 +657,55 @@ fn a_binary_that_must_not_get_into_a_script() {
     assert!(!ran.exists() && !t.p.script("a").exists() && !t.linked("a"));
 }
 
+#[test]
+fn a_hack_with_a_bad_binary_can_be_turned_off() {
+    let why = ">> a: its hack.json names a binary that is not allowed\n";
+    let bad = r#"{"binary":"$HOME/run"}"#;
+    let t = Push::new();
+    t.on(&["b"]);
+    t.json("a", bad);
+    t.link("a"); // of a script that is gone
+    t.enabled("a\nb\n");
+    assert!(installed(&t.p)[0].1);
+    let said = t.good(t.act(disable, "a"));
+    assert_eq!(said, format!("{why}>> disabled a\n"));
+    t.list_is("b\n");
+    assert!(!t.linked("a") && !installed(&t.p)[0].1);
+    has(&t.good(t.all(resume)), &[">> b: on"]);
+    has(&t.good(t.all(repair)), &[">> a: off", ">> b: on"]);
+    t.list_is("b\n");
+    let said = t.good(t.act(disable, "a")); // is off: no harm
+    assert_eq!(said, format!("{why}>> disabled a\n"));
+
+    // with a script from before
+    t.hack("c", "run");
+    t.enabled("b\nc\n");
+    t.good(t.all(repair));
+    let hack = pid(&t.p, "c");
+    t.json("c", bad);
+    let said = t.good(t.act(disable, "c"));
+    has(&said, &["stopping push-hack-c", ">> disabled c"]);
+    assert!(!lives(hack) && !t.linked("c"));
+    t.good(t.all(repair));
+
+    // runs, and nothing can stop it
+    fs::write(t.p.pid_file("a"), std::process::id().to_string()).unwrap();
+    let said = t.bad(t.act(disable, "a"));
+    fs::remove_file(t.p.pid_file("a")).unwrap();
+    assert!(said.contains("error: a: still running."), "{said}");
+}
+
+// after an update, before the repair. repair would turn all on
+#[test]
+fn a_hack_with_a_bad_binary_stays_off_without_a_list_too() {
+    let t = Push::new();
+    t.json("a", r#"{"binary":5}"#);
+    t.hack("b", "run");
+    t.good(t.act(disable, "a"));
+    t.list_is("b\n");
+    has(&t.good(t.all(repair)), &[">> a: off", ">> b: on"]);
+}
+
 // W10. The limit is 3 s in tests
 #[test]
 fn an_init_script_that_hangs_does_not_hold_the_others() {
@@ -876,6 +926,72 @@ fn a_list_that_was_cut_short_is_no_problem() {
     assert!(!t.p.push_hack.join("enabled-hacks.new").exists());
 }
 
+#[test]
+fn a_pipe_or_device_in_place_of_the_list() {
+    let make = |what: &str| {
+        let t = Push::new();
+        match what {
+            "pipe" => pipe(&t.p.list()),
+            device => symlink(device, t.p.list()).unwrap(),
+        }
+        t
+    };
+    for what in ["pipe", "/dev/null", "/dev/zero"] {
+        let t = make(what);
+        let t = soon(move || {
+            t.good(t.all(repair));
+            t
+        });
+        assert!(fs::symlink_metadata(t.p.list()).unwrap().is_file());
+        t.list_is("");
+        let t = make(what);
+        t.on(&["a"]);
+        let (mut daemon, _page) = daemon(&t);
+        daemon.kill().unwrap();
+        daemon.wait().unwrap();
+        assert!(fs::symlink_metadata(t.p.list()).unwrap().is_file());
+        t.list_is("a\n");
+    }
+}
+
+#[test]
+fn a_very_big_list_is_not_read() {
+    let t = Push::new();
+    t.on(&["a"]);
+    let big = fs::File::create(t.p.list()).unwrap();
+    big.set_len(LIST).unwrap();
+    assert!(list(&t.p, &mut |_| ()).is_ok());
+    big.set_len(LIST + 1).unwrap();
+    let want = format!("error: {}: too big\n", t.p.list().display());
+    for f in [repair, resume] {
+        assert_eq!(t.bad(t.all(f)), want);
+    }
+    assert!(t.bad(t.act(disable, "a")).contains(&want));
+    assert!(!t.linked("a"));
+}
+
+#[test]
+fn what_remove_deletes_is_gone_from_the_disk_too() {
+    let t = Push::new();
+    t.on(&["a"]);
+    let payload = t.p.remote_scripts.join("Mine");
+    fs::create_dir_all(&payload).unwrap();
+    let json = serde_json::json!({"binary": "run", "install_path": payload});
+    t.json("a", &json.to_string());
+    synced(&t.t.0);
+    t.good(t.act(remove, "a"));
+    let done = synced(&t.t.0);
+    for dir in [
+        &t.p.remote_scripts,
+        &t.p.initd,
+        &t.p.hacks(),
+        &t.p.push_hack,
+    ] {
+        assert!(done.contains(dir), "{dir:?} is not in {done:?}");
+    }
+    assert!(done.contains(&t.p.rc.join("rc2.d")));
+}
+
 // --- TERM during an action, then -repair ---
 
 /// The program itself, in a process of its own: a cut action must really end.
@@ -887,8 +1003,8 @@ fn the_program() {
     }
 }
 
-/// The daemon does this and gets TERM in the middle. It waits 1 s in tests, the hack needs 2 s.
-fn cut(t: &Push, verb: &str) {
+/// With a connection to it.
+fn daemon(t: &Push) -> (Child, TcpStream) {
     let free = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = free.local_addr().unwrap();
     drop(free);
@@ -904,13 +1020,22 @@ fn cut(t: &Push, verb: &str) {
         .spawn()
         .unwrap();
     let start = Instant::now();
-    let mut page = loop {
+    loop {
         match TcpStream::connect(addr) {
-            Ok(page) => break page,
-            Err(e) => assert!(start.elapsed() < Duration::from_secs(20), "{e}"),
+            Ok(page) => return (daemon, page),
+            Err(e) if start.elapsed() > Duration::from_secs(20) => {
+                daemon.kill().unwrap();
+                daemon.wait().unwrap();
+                panic!("does not listen: {e}");
+            }
+            Err(_) => sleep(Duration::from_millis(20)),
         }
-        sleep(Duration::from_millis(20));
-    };
+    }
+}
+
+/// The daemon does this and gets TERM in the middle. It waits 1 s in tests, the hack needs 2 s.
+fn cut(t: &Push, verb: &str) {
+    let (mut daemon, mut page) = daemon(t);
     write!(page, "POST /api/{verb}?id=a HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
     sleep(Duration::from_millis(400));
     rustix::process::kill_process(Pid::from_child(&daemon), Signal::TERM).unwrap();

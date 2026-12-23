@@ -1,15 +1,16 @@
 //! entries of a hack's Live devices in Push's browser (core/livedevice, docs/live-devices.md).
 //! The plugin bundle stays, so Sets that use the devices still load. User's racks stay too.
 
+use crate::file;
 use crate::hack_json::{self, HackJson};
 use crate::places::Places;
 use crate::web::Say;
 use flate2::read::MultiGzDecoder;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs;
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 const MANIFEST: &str = ".livedevice-presets"; // JSON list of files that the hack wrote
@@ -66,19 +67,38 @@ pub fn remove(p: &Places, hack: &HackJson, say: Say) -> io::Result<()> {
     for top in folders(p, hack) {
         look(&top, 0, &mut plan);
     }
-    let at = |path: &Path, e: io::Error| io::Error::other(format!("{}: {e}", path.display()));
-    for file in &plan.files {
-        fs::remove_file(file).map_err(|e| at(file, e))?;
-    }
-    for info in &plan.infos {
-        fs::remove_dir_all(info).map_err(|e| at(info, e))?;
-    }
-    for folder in &plan.folders {
-        if fs::remove_dir(folder).is_ok() {
-            say(&format!(">> removed browser entries {}", folder.display()));
+    plan.carry_out(say)
+}
+
+impl Plan {
+    fn carry_out(&self, say: Say) -> io::Result<()> {
+        let at = |path: &Path, e: io::Error| io::Error::other(format!("{}: {e}", path.display()));
+        let gone = |done: io::Result<()>, path| match done {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(at(path, e)),
+            _ => Ok(()),
+        };
+        for file in &self.files {
+            gone(fs::remove_file(file), file)?;
         }
+        for info in &self.infos {
+            gone(fs::remove_dir_all(info), info)?;
+        }
+        for folder in &self.folders {
+            if fs::remove_dir(folder).is_ok() {
+                say(&format!(">> removed browser entries {}", folder.display()));
+            }
+        }
+        let all = [&self.files, &self.infos, &self.folders];
+        let changed: BTreeSet<_> = all
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.parent())
+            .collect();
+        for folder in changed {
+            gone(file::sync_folder(folder), folder)?;
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// true: nothing in it will be left. Links are never followed and always stay.
@@ -144,7 +164,7 @@ fn manifest(dir: &Path) -> Option<HashSet<String>> {
 /// A rack as livedevice writes it. One that Live saved has the plugin's state: the user's.
 fn no_state(rack: &Path) -> bool {
     let mut xml = Vec::new();
-    let read = File::open(rack).and_then(|f| {
+    let read = file::open(rack).and_then(|f| {
         MultiGzDecoder::new(io::BufReader::new(f))
             .take(RACK)
             .read_to_end(&mut xml)
@@ -156,6 +176,7 @@ fn no_state(rack: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::file::tests::synced;
     use crate::lock::tests::Folder;
     use crate::places::tests::below;
     use flate2::Compression;
@@ -198,6 +219,48 @@ mod tests {
 
     fn there(path: PathBuf) -> bool {
         fs::symlink_metadata(path).is_ok()
+    }
+
+    #[test]
+    fn what_is_gone_already_does_not_stop_it() {
+        let t = Folder::new();
+        let dir = t.0.join("dir");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("last"), "").unwrap();
+        let plan = Plan {
+            files: vec![dir.join("gone"), t.0.join("gone/file"), dir.join("last")],
+            infos: vec![dir.join(INFO)],
+            folders: vec![dir.clone()],
+        };
+        plan.carry_out(&mut |_| ()).unwrap();
+        assert!(!dir.exists());
+        fs::create_dir(&dir).unwrap();
+        let files = vec![dir]; // a real failure still is one
+        let plan = Plan {
+            files,
+            ..Plan::default()
+        };
+        assert!(plan.carry_out(&mut |_| ()).is_err());
+    }
+
+    #[test]
+    fn what_it_deletes_is_gone_from_the_disk_too() {
+        let t = Folder::new();
+        let p = below(&t.0);
+        let dir = p.presets.join("Instruments/My Hack");
+        bundle(&p, &json!({"presets": [dir]}));
+        rack(&dir.join("Bare.adg"), BARE);
+        rack(&dir.join("Saved.adg"), FULL);
+        rack(&dir.join("Sounds/Pad.adg"), BARE);
+        write(&dir.join("Sounds/.livedevice-presets"), br#"["Pad.adg"]"#);
+        let root = fs::canonicalize(&t.0).unwrap();
+        let dir = fs::canonicalize(&dir).unwrap();
+        assert_eq!(removed(&p, &hack(&t, json!("My Hack"))).len(), 1);
+        assert!(synced(&root).contains(&dir));
+        fs::remove_file(dir.join("Saved.adg")).unwrap();
+        rack(&dir.join("Bare.adg"), BARE);
+        assert_eq!(removed(&p, &hack(&t, json!("My Hack"))).len(), 1);
+        assert!(synced(&root).contains(dir.parent().unwrap()));
     }
 
     // self-test 4

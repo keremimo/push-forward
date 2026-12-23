@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod config;
+mod file;
 mod flags;
 mod hack_json;
 mod live_devices;

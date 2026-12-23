@@ -1,6 +1,7 @@
 //! one changing action at a time: Push Manager runs `push-catalog -suspend` beside the daemon,
 //! two at once lose updates of enabled-hacks. flock, same file as the Go program: both respect it.
 
+use rustix::fs::OFlags;
 use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
@@ -40,11 +41,13 @@ pub fn take(push_hack_dir: &Path, wait: Duration) -> Result<Lock, LockError> {
         .write(true)
         .create(true)
         .truncate(false)
-        .mode(0o644);
+        .mode(0o644)
+        .custom_flags(OFlags::NONBLOCK.bits() as i32); // a pipe there: do not wait for its other end
     // read-only /data: flock works on a read-only file too, so -resume and -repair still run
-    let file = open
-        .open(&path)
-        .or_else(|e| File::open(&path).map_err(|_| e));
+    let file = open.open(&path).or_else(|e| {
+        let again = open.write(false).create(false).open(&path);
+        again.map_err(|_| e)
+    });
     let file = file.map_err(|e| other(&path, e))?;
     let start = Instant::now();
     loop {
@@ -65,6 +68,7 @@ pub mod tests {
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::mpsc;
 
     /// new empty folder, gone when dropped
     pub struct Folder(pub PathBuf);
@@ -87,6 +91,19 @@ pub mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    pub fn pipe(path: &Path) {
+        assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+    }
+
+    /// With a time limit. What waits for ever ends with the test program.
+    #[track_caller]
+    pub fn soon<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (done, wait) = mpsc::channel();
+        std::thread::spawn(move || done.send(work()));
+        let done = wait.recv_timeout(Duration::from_secs(20));
+        done.expect("hangs, or has failed above")
     }
 
     const NOW: Duration = Duration::ZERO;
@@ -168,6 +185,17 @@ pub mod tests {
         .unwrap();
         let _first = take(&t.0, SOON).unwrap();
         assert_eq!(take(&t.0, NOW).unwrap_err(), LockError::Busy);
+    }
+
+    // not writable: the second try to open it must not wait for a writer. root never gets there
+    #[test]
+    fn a_pipe_does_not_hold_it_up() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = Folder::new();
+        let file = t.0.join("push-catalog.lock");
+        pipe(&file);
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+        soon(move || drop(take(&t.0, NOW)));
     }
 
     // same lock as the shell's flock, so the same as Go's

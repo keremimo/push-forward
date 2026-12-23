@@ -1,5 +1,6 @@
 //! service of a hack: init script, start links, PID file.
 
+use crate::file::{self, sync_folder};
 use crate::places::{PidFiles, Places, service};
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 use std::fs::{self, File, OpenOptions, Permissions};
@@ -138,7 +139,7 @@ fn wait(child: &mut Child, limit: Option<Duration>) -> Option<ExitStatus> {
 
 /// Does the process in the PID file live? None: no PID file, nobody can tell.
 pub fn alive(p: &Places, id: &str) -> Option<bool> {
-    let text = fs::read(p.pid_file(id)).ok()?;
+    let text = file::read(&p.pid_file(id), 4096).ok()?;
     let pid = String::from_utf8_lossy(&text).trim().parse().ok();
     let pid = pid.filter(|n| *n > 0).and_then(Pid::from_raw);
     Some(pid.is_some_and(is_alive))
@@ -196,7 +197,7 @@ pub fn replace(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
         let _ = fs::remove_file(&new);
         return Err(e);
     }
-    File::open(path.parent().unwrap_or(Path::new("/")))?.sync_all()
+    sync_folder(path.parent().unwrap_or(Path::new("/")))
 }
 
 /// update-rc.d knows only the real /etc. false: not used.
@@ -204,25 +205,36 @@ fn update_rc(p: &Places, args: &[&str]) -> bool {
     if p.initd != Path::new("/etc/init.d") || p.rc != Path::new("/etc") {
         return false;
     }
-    let mut command = Command::new("update-rc.d");
-    command.args(args).stdin(Stdio::null());
+    runs(Command::new("update-rc.d").args(args), LIMIT)
+}
+
+/// Without its output. false: is not there, or was killed at the limit.
+fn runs(command: &mut Command, limit: Duration) -> bool {
+    command.stdin(Stdio::null());
     command.stdout(Stdio::null()).stderr(Stdio::null());
-    command.status().is_ok()
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let ended = wait(&mut child, Some(limit)).is_some();
+    if !ended {
+        let _ = child.kill();
+        wait(&mut child, Some(Duration::from_secs(2)));
+    }
+    ended
 }
 
 /// On at the next start of the Push. has_link says if it worked.
 pub fn link(p: &Places, id: &str) {
-    if update_rc(p, &[&service(id), "defaults"]) {
-        return;
-    }
     let script = p.script(id);
-    for n in 2..=5 {
+    let ours = !update_rc(p, &[&service(id), "defaults"]);
+    for n in (2..=5).filter(|_| ours) {
         let at = p.rc.join(format!("rc{n}.d/S99{}", service(id)));
         if !fs::read_link(&at).is_ok_and(|to| to == script) {
             let _ = fs::remove_file(&at);
             let _ = symlink(&script, &at);
         }
     }
+    let _ = sync_links(p); // it is on now, a later start of the Push is all that can suffer
 }
 
 pub fn unlink(p: &Places, id: &str) -> io::Result<()> {
@@ -231,6 +243,18 @@ pub fn unlink(p: &Places, id: &str) -> io::Result<()> {
     for at in links(p, id) {
         if let Err(e) = fs::remove_file(&at) {
             let why = format!("{}: {e}", at.display());
+            done = Err(io::Error::new(e.kind(), why));
+        }
+    }
+    done.and(sync_links(p))
+}
+
+/// /etc is another partition than the list: without this a power cut can undo a change of links.
+fn sync_links(p: &Places) -> io::Result<()> {
+    let mut done = Ok(());
+    for dir in rc_folders(p) {
+        if let Err(e) = sync_folder(&dir) {
+            let why = format!("{}: {e}", dir.display());
             done = Err(io::Error::new(e.kind(), why));
         }
     }
@@ -245,25 +269,34 @@ pub fn has_link(p: &Places, id: &str) -> bool {
 
 /// rc*.d/S*push-hack-<id>
 fn links(p: &Places, id: &str) -> Vec<PathBuf> {
-    let names = |dir: &Path, starts: &str, ends: &str| {
-        let all = fs::read_dir(dir).into_iter().flatten().flatten();
-        all.filter(|e| {
-            let name = e.file_name();
-            let rest = name.to_str().and_then(|n| n.strip_prefix(starts));
-            rest.is_some_and(|r| r.ends_with(ends))
-        })
-        .map(|e| e.path())
-        .collect::<Vec<_>>()
-    };
-    let folders = names(&p.rc, "rc", ".d");
+    let folders = rc_folders(p);
     let links = folders.iter().map(|d| names(d, "S", &service(id)));
     links.flatten().collect()
+}
+
+fn rc_folders(p: &Places) -> Vec<PathBuf> {
+    let mut all = names(&p.rc, "rc", ".d");
+    all.retain(|dir| dir.is_dir());
+    all
+}
+
+/// What is in the folder with such a name.
+fn names(dir: &Path, starts: &str, ends: &str) -> Vec<PathBuf> {
+    let all = fs::read_dir(dir).into_iter().flatten().flatten();
+    all.filter(|e| {
+        let name = e.file_name();
+        let rest = name.to_str().and_then(|n| n.strip_prefix(starts));
+        rest.is_some_and(|r| r.ends_with(ends))
+    })
+    .map(|e| e.path())
+    .collect()
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::lock::tests::Folder;
+    use crate::file::tests::synced;
+    use crate::lock::tests::{Folder, pipe, soon};
     use crate::places::tests::below;
     use std::fs;
     use std::io::Write;
@@ -495,6 +528,18 @@ pub mod tests {
         fs::remove_file(p.pid_file("a")).unwrap();
         fs::create_dir(p.pid_file("a")).unwrap();
         assert_eq!(alive(&p, "a"), None);
+        fs::remove_dir(p.pid_file("a")).unwrap();
+        pipe(&p.pid_file("a"));
+        assert_eq!(soon(move || alive(&p, "a")), None);
+    }
+
+    #[test]
+    fn update_rc_d_that_hangs_is_killed() {
+        let start = Instant::now();
+        assert!(!runs(Command::new("sleep").arg("10"), LIMIT / 10));
+        assert!(start.elapsed() < Duration::from_secs(5), "waited");
+        assert!(runs(&mut Command::new("false"), LIMIT));
+        assert!(!runs(&mut Command::new("/nowhere/update-rc.d"), LIMIT));
     }
 
     #[test]
@@ -515,12 +560,15 @@ pub mod tests {
             assert_eq!(fs::read_link(at).ok(), want);
         }
         assert!(has_link(&p, "a") && !has_link(&p, "b") && !has_link(&p, "-a"));
+        let folders: Vec<_> = (0..=6).map(|n| p.rc.join(format!("rc{n}.d"))).collect();
+        assert!(synced(&p.rc).into_iter().eq(folders.clone()));
         // update-rc.d takes another number. a link to nowhere is a link too
         symlink("/nowhere", p.rc.join("rc3.d/S20push-hack-b")).unwrap();
         assert!(has_link(&p, "b"));
         symlink("/nowhere", p.rc.join("rc0.d/K01push-hack-a")).unwrap();
         unlink(&p, "a").unwrap();
         assert!(!has_link(&p, "a") && has_link(&p, "b"));
+        assert!(synced(&p.rc).into_iter().eq(folders));
         assert!(fs::symlink_metadata(p.rc.join("rc0.d/K01push-hack-a")).is_ok());
         fs::create_dir(p.rc.join("rc2.d/S99push-hack-a")).unwrap();
         assert!(unlink(&p, "a").is_err() && has_link(&p, "a"));

@@ -1,7 +1,10 @@
 //! hack.json of Push Catalog itself: port and address of the catalog.
 
+use crate::file;
 use serde_json::Value;
 use std::path::Path;
+
+const LIMIT: u64 = 4 << 20;
 
 #[derive(Debug, PartialEq)]
 pub struct Config {
@@ -21,7 +24,7 @@ impl Default for Config {
 /// Missing or empty file: defaults, and a line for the log. Broken file: Err.
 pub fn load(path: &Path) -> Result<(Config, Option<String>), String> {
     let show = path.display();
-    let note = match std::fs::read(path) {
+    let note = match file::read(path, LIMIT) {
         Err(_) => format!("no config at {show}, using defaults"),
         Ok(b) if b.trim_ascii().is_empty() => format!("empty config {show}, using defaults"),
         Ok(b) => {
@@ -121,8 +124,22 @@ mod tests {
             note.unwrap(),
             "no config at /nowhere/hack.json, using defaults"
         );
-        let (c, note) = load(Path::new("/dev/null")).unwrap();
+        let t = crate::lock::tests::Folder::new();
+        let file = t.0.join("hack.json");
+        std::fs::write(&file, " \n").unwrap();
+        let (c, note) = load(&file).unwrap();
         assert_eq!(Ok(c), config(7702, ""));
-        assert_eq!(note.unwrap(), "empty config /dev/null, using defaults");
+        let want = format!("empty config {}, using defaults", file.display());
+        assert_eq!(note.unwrap(), want);
+    }
+
+    #[test]
+    fn a_pipe_does_not_stop_the_start() {
+        let t = crate::lock::tests::Folder::new();
+        let file = t.0.join("hack.json");
+        crate::lock::tests::pipe(&file);
+        let (c, note) = crate::lock::tests::soon(move || load(&file)).unwrap();
+        assert_eq!(Ok(c), config(7702, ""));
+        assert!(note.unwrap().starts_with("no config at "));
     }
 }

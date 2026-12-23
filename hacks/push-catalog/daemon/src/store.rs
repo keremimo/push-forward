@@ -4,6 +4,7 @@
 //! An action can be cut at any point (TERM, power). So list and links first say what is wanted,
 //! then come the slow parts: -repair and the next start of the Push do the rest.
 
+use crate::file;
 use crate::hack_json::{Binary, HackJson};
 use crate::live_devices;
 use crate::places::Places;
@@ -48,11 +49,23 @@ pub fn installed(p: &Places) -> Vec<(String, bool)> {
     let ids = ids.filter_map(|e| e.file_name().into_string().ok());
     let mut ids: Vec<String> = ids.filter(|id| valid_id(id)).collect();
     ids.sort();
-    let on = |id: &str| !p.script(id).is_file() || service::has_link(p, id);
+    let on = |id: &str| match p.script(id).is_file() {
+        true => service::has_link(p, id),
+        // never gets one: as the list says
+        false if bad_binary(p, id) => {
+            let list = list(p, &mut |_| ()).ok().flatten();
+            list.is_none_or(|l| l.iter().any(|i| i == id))
+        }
+        false => true,
+    };
     ids.into_iter()
         .map(|id| (on(&id), id))
         .map(|(on, id)| (id, on))
         .collect()
+}
+
+fn bad_binary(p: &Places, id: &str) -> bool {
+    HackJson::load(&p.hack(id)).is_some_and(|h| h.binary() == Binary::Bad)
 }
 
 /// Installed ones that are not core.
@@ -63,13 +76,16 @@ fn hacks(p: &Places) -> Vec<String> {
 
 // --- list of hacks that are on ---
 
+/// Size of the list. No Push has so many hacks.
+const LIST: u64 = 1 << 20;
+
 /// Its lines. None: no list yet.
 fn list(p: &Places, say: Say) -> Result<Option<Vec<String>>, ()> {
     let path = p.list();
     if !path.is_file() {
         return Ok(None);
     }
-    match fs::read(&path) {
+    match file::read(&path, LIST) {
         Ok(text) => {
             let text = String::from_utf8_lossy(&text);
             Ok(Some(text.lines().map(String::from).collect()))
@@ -85,7 +101,7 @@ fn write_list(p: &Places, mut ids: Vec<String>, say: Say) -> Done {
     ids.dedup();
     let text: String = ids.iter().flat_map(|id| [id, "\n"]).collect();
     let path = p.list();
-    if fs::read(&path).is_ok_and(|old| old == text.as_bytes()) {
+    if file::read(&path, LIST).is_ok_and(|old| old == text.as_bytes()) {
         return Ok(());
     }
     service::replace(&path, text.as_bytes(), 0o644)
@@ -99,7 +115,14 @@ pub fn remember(p: &Places, say: Say) -> Done {
     if p.list().is_file() || !p.hacks().is_dir() {
         return Ok(());
     }
+    let (on, sure) = on_now(p);
+    if sure { write_list(p, on, say) } else { Ok(()) }
+}
+
+/// What is on, and if one can be sure of it.
+fn on_now(p: &Places) -> (Vec<String>, bool) {
     let (mut on, mut binaries, mut scripts) = (Vec::new(), false, false);
+    let mut unknown = false;
     for id in hacks(p) {
         if p.script(&id).is_file() {
             (binaries, scripts) = (true, true);
@@ -111,7 +134,8 @@ pub fn remember(p: &Places, say: Say) -> Done {
                 continue; // no hack
             }
             let Some(hack) = HackJson::load(&p.hack(&id)) else {
-                return Ok(()); // unknown: no list
+                unknown = true;
+                continue;
             };
             if hack.binary() == Binary::None {
                 continue;
@@ -120,10 +144,7 @@ pub fn remember(p: &Places, say: Say) -> Done {
         }
         on.push(id);
     }
-    if binaries && !scripts {
-        return Ok(());
-    }
-    write_list(p, on, say)
+    (on, !unknown && (scripts || !binaries))
 }
 
 /// List follows the link.
@@ -279,7 +300,9 @@ pub fn repair(p: &Places, say: Say) -> Done {
         if hack.binary() == Binary::None {
             continue;
         }
-        if lines.make(&id, hack.binary()).is_err() {
+        if hack.binary() == Binary::Bad && !on.contains(&id) {
+            lines.say(&format!(">> {id}: off")); // needs no service
+        } else if lines.make(&id, hack.binary()).is_err() {
             done = Err(());
         } else if !on.contains(&id) {
             lines.say(&format!(">> {id}: off"));
@@ -401,8 +424,13 @@ pub fn disable(p: &Places, id: &str, say: Say) -> Done {
     if !p.hack(id).is_dir() {
         return fail(say, &format!("hack '{id}' is not installed"));
     }
-    if !p.script(id).is_file() {
+    let bad = bad_binary(p, id);
+    if !bad && !p.script(id).is_file() {
         return fail(say, &format!("hack '{id}' has no service to disable"));
+    }
+    if bad && !p.list().is_file() {
+        // with no list repair turns all on, this one too
+        let _ = write_list(p, on_now(p).0, &mut |_| ()); // record says what is wrong
     }
     let (off, runs) = turn_off(p, id, say);
     if runs {
@@ -410,6 +438,11 @@ pub fn disable(p: &Places, id: &str, say: Say) -> Done {
         return fail(say, &why);
     }
     off?;
+    if bad {
+        say(&format!(
+            ">> {id}: its hack.json names a binary that is not allowed"
+        ));
+    }
     say(&format!(">> disabled {id}"));
     Ok(())
 }
@@ -490,6 +523,7 @@ fn delete(path: &Path, say: Say) -> Done {
         Ok(_) => fs::remove_file(path),
         Err(e) => Err(e),
     };
+    let gone = gone.and_then(|()| path.parent().map_or(Ok(()), file::sync_folder));
     match gone {
         Err(e) if e.kind() != ErrorKind::NotFound => fail(say, &format!("{}: {e}", path.display())),
         _ => Ok(()),
