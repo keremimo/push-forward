@@ -155,7 +155,7 @@ CPU is sampled over a single 250ms window: two `/proc/stat` readings for overall
 
 ### VST3 scanning switch
 
-The **System** tab shows three cards side by side (PushHack Remote Script, VST3 Plugins, Push Hack update). On a narrow screen they stack. The **VST3 PLUGINS** card shows if Live scans for VST3 plugins, how many plugins are in `/data/.vst3`, and a button to turn scanning on or off. Code: `vst3.go` (routes) and `vst3scan/` (logic, tested off the device).
+The **System** tab shows four cards, three in a row (PushHack Remote Script, VST3 Plugins, Push Hack update, AbletonOS update). On a narrow screen they stack. The **VST3 PLUGINS** card shows if Live scans for VST3 plugins, how many plugins are in `/data/.vst3`, and a button to turn scanning on or off. Code: `vst3.go` (routes) and `vst3scan/` (logic, tested off the device).
 
 Live reads the flag only at start. Live has no call to scan again, and a change to the file while Live runs has no effect (tested 2026-11-09). So the button restarts the Push stack:
 
@@ -287,6 +287,10 @@ At each start of the Push app, the script `start-guard` of [push-display](../pus
 If `push-catalog -resume` needs more than 2 minutes, it goes on by itself. Until it ends, both routes answer 409. They also answer 409 when Push Catalog is doing something else.
 
 Nothing here restarts Live or the Push app. The user turns the Push off and on.
+
+**On the web page:** a yellow bar on every page tells why the screen is off (or that the hacks are still off, reason `suspended`), with one button. It reads the state when the page loads, when the tab comes back to the front, and when you open System. After a press it says what to do next. An error stays in the bar until you press **Dismiss** or the state changes. For the reason `crashes` it names the newest plugins. The System page has the card **AbletonOS update** with the button **Prepare for update**. It asks once.
+
+**On the Push screen:** the SYSTEM tab has `PREPARE UPDATE` on button 1. The first press asks. Press button 1 again within 8 seconds to confirm. Any other key cancels. When the Push is prepared, the tab says so and button 1 is `CANCEL` (one press). The other reasons show only on the web page. Code: `ui_safestart.go`.
 
 **Quiet start:** when Push Manager starts, the Push is prepared, and no running Push app has `push_hook.so` loaded, it runs its web page only. First it gives the buttons and the screen back to Live in the files `midiflt` and `framebuf`, if an app had them. It does not open the display memory, a MIDI port or Push Hack Home, and it does not update the plugin racks. Routes that need the screen answer 503 (`/api/display/direct`: 409). `/api/midi/ports` answers with an empty list, and the header `X-Push-Hack-Note` says why. After **Turn it back on**, this lasts until the next start of Push Manager.
 

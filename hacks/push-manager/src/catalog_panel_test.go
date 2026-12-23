@@ -5,7 +5,11 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestCatalogCursorScrollWindow(t *testing.T) {
@@ -51,5 +55,43 @@ func TestCatalogCatalogParse(t *testing.T) {
 	}
 	if got[0].InstalledVersion != "0.0.9" || !got[0].UpdateAvailable {
 		t.Fatalf("update-check fields out of sync with daemon: %+v", got[0])
+	}
+}
+
+// A refusal tells why; a failed run has no such text.
+func TestCatalogActSaysWhy(t *testing.T) {
+	was := catalogAPIBase
+	defer func() { catalogAPIBase = was }()
+	busy := "Something else is running in Push Catalog."
+	for _, c := range []struct {
+		code       int
+		body, want string
+	}{
+		{409, busy + "\n", busy},
+		{400, "caf\u00e9:\nno", "caf?: no"},
+		{502, strings.Repeat("long ", 60), strings.TrimSpace(strings.Repeat("long ", 60))[:117] + "..."},
+		{500, "", "install FAILED: x"},
+		{200, `{"ok":false,"output":"log"}`, "install FAILED: x"},
+		{200, `{"ok":true}`, "install ok: x"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" { // refresh after it
+				w.Write([]byte("[]"))
+				return
+			}
+			w.WriteHeader(c.code)
+			w.Write([]byte(c.body))
+		}))
+		catalogAPIBase = srv.URL
+		p := &CatalogPanel{}
+		p.act("install", "x")
+		done := func() bool { p.mu.Lock(); defer p.mu.Unlock(); return !p.busy && !p.lastRefresh.IsZero() }
+		for i := 0; i < 500 && !done(); i++ {
+			time.Sleep(5 * time.Millisecond)
+		}
+		srv.Close()
+		if p.status != c.want {
+			t.Errorf("%d %q: %q, want %q", c.code, c.body, p.status, c.want)
+		}
 	}
 }

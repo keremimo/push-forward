@@ -216,6 +216,7 @@ function startStatsPolling() {
   loadScript();
   loadVst3();
   loadPluginracks();
+  safeLoad();
   loadStats();
   _statsTimer = setInterval(loadStats, 3000);
 }
@@ -729,13 +730,15 @@ async function loadMidiForward() {
 
 async function loadMidiPorts() {
   try {
-    const ports = await api('GET', '/api/midi/ports');
+    const res = await fetch('/api/midi/ports');
+    const ports = res.ok && await res.json();
     const sel = $('midi-port-sel');
     if (!sel || !Array.isArray(ports)) return;
     const prev = sel.value;
     sel.innerHTML = '';
     if (ports.length === 0) {
-      sel.innerHTML = '<option value="">No readable ports</option>';
+      // prepared for a system update: the server says so here
+      sel.add(new Option(res.headers.get('X-Push-Hack-Note') || 'No readable ports', ''));
       return;
     }
     ports.forEach(p => {
@@ -2987,3 +2990,130 @@ async function pluginracksRebuild() {
   catch (e) { toast('Failed: ' + esc(e.message), 'error'); }
   await loadPluginracks();
 }
+
+// ── Safe start ─────────────────────────────────────────────────────────────
+// Bar on every page: why Push Hack's screen is off. System page: "Prepare for
+// update". The answer of /api/safestart is the truth, note is what we add.
+const SAFE = {
+  state: null,
+  note: '',        // error, or what a press did. Stays until Dismiss, a press, or a new state
+  pressed: false,  // a press worked, the user must turn the Push off and on
+  busy: '',        // 'prepare' or 'on' while it runs
+  asking: false,
+  seq: 0,
+  shown: -1000,    // time of the last answer: a double click must not press the next button
+};
+const SAFE_POWER = 'Turn your Push off and on with its power button.';
+const SAFE_THEN_UPDATE = "Turn your Push off and on. Then start the update in Push's settings.";
+const SAFE_BUSY = 'Something else is running (a plugin install, a restart or an update). Try again when it is done.';
+const SAFE_BROKEN = "Push Hack's screen is off: a part of it is missing or broken. Run install.sh from a computer.";
+// Map, not an object: the word comes from a file
+const SAFE_WHY = new Map([
+  ['update',    ["Ready for an AbletonOS update. Push Hack's screen is off.", 'Turn it back on']],
+  ['crashes',   ["Live or the Push app stopped several times, so Push Hack's screen is off.", 'Try again']],
+  ['version',   ['This AbletonOS version is new to Push Hack, so its screen is off.', 'Turn on anyway']],
+  ['state',     ["Push Hack's screen is off: its state could not be saved. Check in Files if the storage is full.", 'Try again']],
+  ['watcher',   [SAFE_BROKEN, '']],
+  ['guard',     [SAFE_BROKEN, '']],
+  ['suspended', ['Preparing for the update was interrupted, and your hacks are off.', 'Turn hacks back on']],
+]);
+
+const safePrepared = s => !!s && s.reason === 'update' && s.next === 'off';
+
+// [text, button]
+function safeWhy() {
+  const s = SAFE.state;
+  if (!s || !s.reason) return ['', ''];
+  if (s.reason === 'suspended' && SAFE.busy === 'prepare') return ['', '']; // not cut short: it runs
+  if (safePrepared(s) && s.screen === 'on') {
+    return ["Your Push is ready for the AbletonOS update. Turn it off and on with its power button, then start the update in Push's settings.", 'Cancel'];
+  }
+  // comes back at the next start. "state" says that also before a press
+  if (s.screen === 'off' && s.next === 'on' && (SAFE.pressed || s.reason !== 'state')) return [SAFE_POWER, ''];
+  const [text, button] = SAFE_WHY.get(s.reason) || ["Push Hack's screen is off (?).", 'Try again'];
+  const when = s.screen === 'on' && s.next === 'off' ? text.replace('is off', 'will be off after the next start') : text;
+  return [when.replace('(?)', () => `(${s.reason})`), button]; // the word last, and as it is
+}
+
+function safeRender() {
+  const s = SAFE.state, [why, button] = safeWhy();
+  const newest = s && s.reason === 'crashes' && why !== SAFE_POWER && s.newest_plugins || [];
+  const part = (id, text) => { plugText(id, text); $(id).hidden = !text; };
+  part('safe-note', SAFE.note);
+  part('safe-why', why);
+  plugText('safe-names', newest.length ? `Newest plugins: ${newest.join(', ')}.` : '');
+  $('safe-newest').hidden = !newest.length;
+  part('safe-on', button && (SAFE.busy === 'on' ? 'Working...' : button));
+  $('safe-on').setAttribute('aria-disabled', String(!!SAFE.busy));
+  $('safe-dismiss').hidden = !SAFE.note;
+  $('safe-bar').hidden = !why && !SAFE.note;
+  plugText('safe-say', SAFE.busy ? 'Working...' : [SAFE.note, why, $('safe-names').textContent].filter(Boolean).join(' '));
+
+  plugText('safe-os', s && s.os || '-');
+  plugText('safe-msg', SAFE.busy === 'prepare' ? 'Working...'
+    : !safePrepared(s) ? 'Recommended before you update AbletonOS.'
+    : s.screen === 'on' || SAFE.pressed ? SAFE_THEN_UPDATE : "Ready. Start the update in Push's settings.");
+  $('safe-prepare').setAttribute('aria-disabled', String(!s || !!SAFE.busy || safePrepared(s)));
+}
+
+async function safeLoad(after = false) {
+  if (SAFE.busy && !after) return; // a press loads by itself
+  const seq = ++SAFE.seq;
+  let s;
+  try { s = await api('GET', '/api/safestart'); } catch (e) { return; }
+  if (seq !== SAFE.seq) return;
+  // new state, for example after a start: our words are old
+  if (JSON.stringify(s) !== JSON.stringify(SAFE.state)) { SAFE.note = ''; SAFE.pressed = false; }
+  SAFE.state = s;
+  safeRender();
+}
+
+async function safePost(what) {
+  if (SAFE.busy) return;
+  const from = document.activeElement, was = SAFE.state;
+  SAFE.busy = what;
+  SAFE.note = '';
+  SAFE.pressed = false;
+  SAFE.seq++; // a GET on its way is old
+  safeRender();
+  let bad = '';
+  try {
+    const res = await fetch('/api/safestart/' + what, {method: 'POST'});
+    const out = await res.json().catch(() => ({}));
+    if (res.ok && out.state) SAFE.state = out.state;
+    else bad = out.error || (res.status === 409 ? SAFE_BUSY : 'That did not work (error ' + res.status + ').');
+  } catch (e) { bad = PLUG_LOST; }
+  if (bad) await safeLoad(true); // clears note and pressed, so our words come after it
+  SAFE.busy = '';
+  const s = SAFE.state;
+  if (bad) SAFE.note = bad;
+  else if (what === 'prepare') {
+    SAFE.pressed = true;
+    if (s.screen === 'off') SAFE.note = SAFE_THEN_UPDATE; // the bar's own text does not say it then
+  } else if (s.next === 'on' && s.screen === 'on') {
+    SAFE.note = safePrepared(was) ? 'Cancelled. Nothing else to do.' : 'Nothing else to do.';
+  } else SAFE.pressed = s.next === 'on';
+  SAFE.shown = performance.now();
+  safeRender();
+  const bar = $('safe-bar');
+  if (bar.hidden) return;
+  bar.scrollIntoView({block: 'nearest'});
+  // pressed button is gone: keyboard goes on at the bar
+  if (from && (from.id === 'safe-on' || from.id === 'safe-prepare')) bar.focus({preventScroll: true});
+}
+
+function safeOn() { if (performance.now() - SAFE.shown > 500) safePost('on'); }
+
+async function safePrepare() {
+  if (SAFE.asking || $('safe-prepare').getAttribute('aria-disabled') === 'true') return;
+  SAFE.asking = true;
+  try {
+    if (await plugAsk("Hacks stop now, and Push Hack's screen is off after the next start. Continue?", 'Continue')) await safePost('prepare');
+  } finally { SAFE.asking = false; }
+}
+
+function safeDismiss() { SAFE.note = ''; safeRender(); }
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden) safeLoad(); });
+safeRender();
+safeLoad();

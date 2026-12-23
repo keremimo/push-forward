@@ -43,6 +43,7 @@ import (
 	"github.com/federico-pepe/ableton-push-hack/core/push3"
 
 	"push-manager/rscript"
+	"push-manager/vst3scan"
 )
 
 // ── Layout constants ──────────────────────────────────────────────────────────
@@ -1021,15 +1022,34 @@ type StatsPanel struct {
 	loaded    bool
 	busy      bool
 	lastFetch time.Time
+	prep      updatePrep // "Prepare for update", own lock
 }
 
-func newStatsPanel() *StatsPanel              { return &StatsPanel{} }
-func (sp *StatsPanel) Label() string          { return "SYSTEM" }
-func (sp *StatsPanel) HandleCC(cc, val uint8) {} // no navigation
-func (sp *StatsPanel) SoftBotStrip() ([8]widgets.SoftButton, string) {
-	return [8]widgets.SoftButton{}, ""
+func newStatsPanel() *StatsPanel {
+	return &StatsPanel{prep: updatePrep{prompt: vst3scan.Prompt{TTL: vst3ConfirmTTL}}}
 }
-func (sp *StatsPanel) BotLEDColors() [8]uint8 { return [8]uint8{} } // no actions on System
+func (sp *StatsPanel) Label() string { return "SYSTEM" }
+
+// HandleCC: button 1 prepares a system update (ui_safestart.go). No navigation.
+func (sp *StatsPanel) HandleCC(cc, val uint8) {
+	switch {
+	case val != 127: // press events only
+	case cc == CCScreenBot1:
+		sp.prep.press()
+	default:
+		sp.prep.otherKey()
+	}
+}
+func (sp *StatsPanel) handleJog(uint8) { sp.prep.otherKey() }
+
+func (sp *StatsPanel) SoftBotStrip() (b [8]widgets.SoftButton, hint string) {
+	b[0], _ = sp.prep.button()
+	return b, ""
+}
+func (sp *StatsPanel) BotLEDColors() (c [8]uint8) {
+	_, c[0] = sp.prep.button()
+	return c
+}
 
 // snapshot returns the cached data and starts a refresh when it is stale.
 func (sp *StatsPanel) snapshot() (SystemStats, rscript.State, bool) {
@@ -1038,6 +1058,7 @@ func (sp *StatsPanel) snapshot() (SystemStats, rscript.State, bool) {
 	if !sp.busy && time.Since(sp.lastFetch) >= 3*time.Second {
 		sp.busy = true
 		go func() {
+			sp.prep.refresh()
 			fresh := collectStats("/data")
 			scr := rscript.Read(remoteScriptsRoot, bridgeHello)
 			sp.mu.Lock()
@@ -1114,6 +1135,7 @@ func (sp *StatsPanel) Render(img *image.NRGBA) {
 			y += rowH
 		}
 	}
+	sp.prep.draw(img)
 }
 
 // ── MidiPanel ─────────────────────────────────────────────────────────────────

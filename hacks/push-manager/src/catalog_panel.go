@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -142,12 +143,15 @@ func (p *CatalogPanel) act(verb, id string) {
 	p.mu.Unlock()
 
 	go func() {
-		ok := catalogAct(verb, id)
+		ok, why := catalogAct(verb, id)
 		p.mu.Lock()
 		p.busy = false
-		if ok {
+		switch {
+		case ok:
 			p.status = verb + " ok: " + id
-		} else {
+		case why != "":
+			p.status = why
+		default:
 			p.status = verb + " FAILED: " + id
 		}
 		p.mu.Unlock()
@@ -173,20 +177,26 @@ func (p *CatalogPanel) pollProgress() {
 	p.status = fmt.Sprintf("%s: %d / %d MB", p.acting, v.Done>>20, v.Total>>20)
 }
 
-func catalogAct(verb, id string) bool {
+// catalogAct: why is the daemon's text when it refuses, such as 409 "Something
+// else is running", ready for the screen. "" when there is none.
+func catalogAct(verb, id string) (ok bool, why string) {
 	u := catalogAPIBase + "/api/" + verb + "?id=" + url.QueryEscape(id)
 	resp, err := catalogActClient.Post(u, "", nil)
 	if err != nil {
-		return false
+		return false, ""
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK { // plain text, not JSON
+		text, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return false, asciiLine(strings.Join(strings.Fields(string(text)), " "), 120)
+	}
 	var r struct {
 		OK bool `json:"ok"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
-		return false
+		return false, ""
 	}
-	return r.OK
+	return r.OK, ""
 }
 
 // ── input ─────────────────────────────────────────────────────────────────────

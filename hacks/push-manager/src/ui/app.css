@@ -742,6 +742,18 @@ body.has-update-bar { padding-bottom: 52px; }
 }
 .plug-bar .plug-btn { background: rgb(22, 22, 24); border-color: rgb(22, 22, 24); color: #fff; font-weight: 600; }
 #view-plugins .plug-bar :focus-visible { outline-color: rgb(22, 22, 24); }
+
+/* ── Safe start: bar on every page, card on System ── */
+#safe-bar { flex-wrap: wrap; margin-top: 12px; }
+#safe-bar[hidden], #safe-bar [hidden] { display: none; }
+#safe-text { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+#safe-text p + p { margin-top: 4px; }
+.safe-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+#safe-plugins { background: none; border: none; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+#safe-bar:focus-visible, #safe-prepare:focus-visible { outline: 2px solid var(--black); outline-offset: 2px; }
+#safe-bar :focus-visible { outline: 2px solid rgb(22, 22, 24); outline-offset: 2px; }
+.upd-btn[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+
 .plug-box { border: 1px solid var(--grey-mid); overflow-wrap: anywhere; }
 .plug-box.err { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-color: var(--red); color: var(--red); }
 #plug-err-msg { min-width: 0; }

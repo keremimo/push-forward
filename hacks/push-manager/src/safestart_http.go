@@ -79,28 +79,33 @@ func heldErr() error {
 	return errHeld
 }
 
-// safeStartChange: "held" keeps jobs, restarts and updates away meanwhile.
-// Also in read-only mode: that is about files.
-func safeStartChange(w http.ResponseWriter, r *http.Request, do func() error) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST required", http.StatusMethodNotAllowed)
-		return
-	}
+// safeStartDo runs one change, for the routes and the SYSTEM tab
+// (ui_safestart.go). "held" keeps jobs, restarts and updates away meanwhile;
+// one of them runs now: safestart.Busy. Also in read-only mode: that is about
+// files.
+func safeStartDo(do func() error) error {
 	st := &pluginsState
 	st.Lock()
 	err := safeStartBlocked()
 	st.held = st.held || err == nil
 	st.Unlock()
 	if err != nil {
-		folderFail(w, http.StatusConflict, err.Error())
-		return
+		return safestart.Busy(err.Error())
 	}
 	defer func() {
 		st.Lock()
 		st.held = false
 		st.Unlock()
 	}()
-	err = do()
+	return do()
+}
+
+func safeStartChange(w http.ResponseWriter, r *http.Request, do func() error) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	err := safeStartDo(do)
 	var busy safestart.Busy
 	switch {
 	case errors.Is(err, safestart.ErrNoGuard):

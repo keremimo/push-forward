@@ -33,6 +33,20 @@
 
 <div id="main">
 
+  <!-- Why Push Hack's screen is off, on every page -->
+  <div id="safe-say" class="plug-sr" role="status" aria-live="polite"></div>
+  <div id="safe-bar" class="plug-bar" role="region" aria-label="Push Hack's screen" tabindex="-1" hidden>
+    <div id="safe-text">
+      <p id="safe-note"></p>
+      <p id="safe-why"></p>
+      <p id="safe-newest"><span id="safe-names"></span> <button type="button" id="safe-plugins" onclick="showPlugins()">Open Plugins</button></p>
+    </div>
+    <div class="safe-btns">
+      <button type="button" class="plug-btn" id="safe-on" onclick="safeOn()"></button>
+      <button type="button" class="plug-btn" id="safe-dismiss" onclick="safeDismiss()">Dismiss</button>
+    </div>
+  </div>
+
   <!-- Home -->
   <div id="view-home" style="display:none">
     <div class="home-hero">
@@ -159,6 +173,16 @@
       </div>
       <label class="upd-opt"><input type="checkbox" id="upd-auto" onchange="updateSettingsChanged()"> Check for updates automatically (once a day, from GitHub)</label>
       <label class="upd-opt"><input type="checkbox" id="upd-pre" onchange="updateSettingsChanged()"> Include alpha and beta releases</label>
+    </div>
+
+    <!-- Before a system update of the Push -->
+    <div id="safe-card" style="padding:10px;background:var(--bg2);border-radius:6px;border:1px solid var(--border)">
+      <div style="font-size:11px;font-weight:600;color:var(--grey-mid);margin-bottom:8px;letter-spacing:.05em">ABLETONOS UPDATE</div>
+      <div class="upd-row"><span>AbletonOS</span><span id="safe-os">-</span></div>
+      <div id="safe-msg" class="upd-msg"></div>
+      <div class="upd-actions">
+        <button type="button" class="upd-btn" id="safe-prepare" onclick="safePrepare()" aria-describedby="safe-msg" aria-disabled="true">Prepare for update</button>
+      </div>
     </div>
     </div>
   </div>
@@ -295,7 +319,7 @@
       <div class="midi-dot" id="midi-dot"></div>
       <span id="midi-status-txt">Connecting…</span>
       <div id="midi-counters">IN <span id="midi-cnt-in">0</span> &nbsp; OUT <span id="midi-cnt-out">0</span></div>
-      <select id="midi-port-sel" onchange="midiPortChanged()" title="MIDI source port" style="margin-left:auto;background:var(--surface);color:var(--black);border:1px solid var(--grey-dark);border-radius:4px;padding:2px 6px;font-size:12px;cursor:pointer;max-width:260px;"></select>
+      <select id="midi-port-sel" onchange="midiPortChanged()" title="MIDI source port" style="margin-left:auto;background:var(--surface);color:var(--black);border:1px solid var(--grey-dark);border-radius:4px;padding:2px 6px;font-size:12px;cursor:pointer;min-width:0;max-width:260px;"></select>
     </div>
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px">
       <button id="midi-clear-btn" onclick="clearMidiLog()">Clear</button>
