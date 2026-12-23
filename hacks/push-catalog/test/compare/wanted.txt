@@ -1,0 +1,4 @@
+# Wanted differences between reference/push-catalog and the new program.
+# One line for each: its number in the plan (plans/2026-12-23-rust-push-catalog.md,
+# "Wanted differences"), a space, then the line that run.sh prints after "DIFFERENT ".
+# A line for a difference that does not occur is an error too.

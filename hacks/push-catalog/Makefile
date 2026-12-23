@@ -8,7 +8,11 @@ GOARCH    := amd64
 VERSION   := $(or $(PUSH_HACK_VERSION),$(shell cat ../../VERSION))
 LDFLAGS   := -s -w -X main.buildVersion=$(VERSION)
 
-.PHONY: all build build-local embed fmt vet clean
+# Two builds for test-compare. Another one: make test-compare NEW=build/other
+OLD       := test/compare/reference/push-catalog
+NEW       := $(BINARY)
+
+.PHONY: all build build-local embed fmt vet test-compare clean
 
 all: build
 
@@ -34,6 +38,10 @@ fmt:
 
 vet: embed
 	cd $(SRC_DIR) && go vet ./...
+
+# Same cases for two builds: all differences must be in wanted.txt (Docker, 3 minutes)
+test-compare:
+	test/compare/run.sh "$(OLD)" "$(NEW)" test/compare/wanted.txt
 
 clean:
 	rm -rf $(BUILD_DIR) $(BINARY) $(SRC_DIR)/push-catalog.sh
