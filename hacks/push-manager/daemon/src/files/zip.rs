@@ -1,5 +1,7 @@
-//! ZIP as it is written: sizes and sums come after the data. Level 1: sound does not get much
-//! smaller, and the processor belongs to Live.
+//! ZIP as it is written: sizes and sums come after the data. The processor belongs to Live: so a look
+//! at each block says how it is packed, see `Look`.
+
+mod sound;
 
 use super::place::{
     Folder, Kind, Roots, Seen, Walk, Wanted, changed, fault, is_temporary, missed, shown, walk,
@@ -13,15 +15,18 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::vec::IntoIter;
 
 const LARGE: u64 = 0xffff_ffff;
 /// From here a file gets long numbers. Before LARGE: deflate can make it a little bigger.
 const LONG: u64 = 0xf000_0000;
-/// Read at once.
-const PIECE: usize = 64 << 10;
-/// Pieces that go in as they are after one that hardly got smaller: sound is like that.
-const PLAIN: u32 = 128;
+/// Read at once, and packed in one way.
+const BLOCK: usize = 256 << 10;
+/// `flate2` gets that much room for its answer.
+const ROOM: usize = 64 << 10;
+/// Of 8 bits for each byte. More than that: packing saves too little.
+const FULL: f32 = 7.6;
 
 /// Name in a ZIP, with the folders above it.
 const LONGEST: usize = if cfg!(test) { 1000 } else { 0xffff };
@@ -32,6 +37,9 @@ pub struct Writer {
     entries: u64,
     list: Vec<u8>, // central directory, comes last
     packer: Compress,
+    /// It has data of this file. Not: the next block can go in another way.
+    packs: bool,
+    look: Look,
     now: Option<Entry>,
 }
 
@@ -43,7 +51,6 @@ struct Entry {
     sum: Crc,
     size: u64,
     packed: u64,
-    plain: u32, // so many pieces are not packed
 }
 
 fn put(out: &mut Vec<u8>, short: &[u16], long: &[u32]) {
@@ -70,6 +77,8 @@ impl Writer {
             entries: 0,
             list: Vec::new(),
             packer: Compress::new(Compression::fast(), false),
+            packs: false,
+            look: Look::new(),
             now: None,
         }
     }
@@ -90,7 +99,7 @@ impl Writer {
         if long {
             put(out, &[1, 16], &[0, 0, 0, 0]);
         }
-        self.packer.reset();
+        self.look.blocks = 0;
         self.now = Some(Entry {
             name,
             at: self.at,
@@ -99,47 +108,58 @@ impl Writer {
             sum: Crc::new(),
             size: 0,
             packed: 0,
-            plain: 0,
         });
         self.at += (out.len() - begin) as u64;
     }
 
+    /// The next block of the file, at most `BLOCK` bytes.
     pub fn data(&mut self, data: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
         let Some(now) = &mut self.now else {
             return Ok(());
         };
         now.sum.update(data);
         now.size += data.len() as u64;
-        if now.plain == 0 {
-            let begin = out.len();
-            // Sync: all of it is out, and ends with a whole byte
-            self.pack(data, FlushCompress::Sync, out)?;
-            if out.len() - begin > data.len() - data.len() / 8
-                && let Some(now) = &mut self.now
-            {
-                now.plain = PLAIN;
-                self.packer.reset(); // it must not point back over what it does not see
-            }
-            return Ok(());
+        let way = self.look.at(data);
+        if way == Way::Search {
+            self.packs = true;
+            return self.pack(data, FlushCompress::None, out);
         }
-        now.plain -= 1;
+        self.pause(out)?;
         let begin = out.len();
-        for part in data.chunks(0xffff) {
-            let size = part.len() as u16;
-            out.push(0); // a block as it is, not the last
-            put(out, &[size, !size], &[]);
-            out.extend(part);
+        if way == Way::Plain || !sound::pack(data, out) {
+            for part in data.chunks(0xffff) {
+                let size = part.len() as u16;
+                out.push(0); // a block as it is, not the last
+                put(out, &[size, !size], &[]);
+                out.extend(part);
+            }
         }
-        let n = (out.len() - begin) as u64;
-        now.packed += n;
-        self.at += n;
+        self.add(out.len() - begin);
         Ok(())
+    }
+
+    /// All that the packer has goes out, and ends with a whole byte. It must not point back over what
+    /// it does not see.
+    fn pause(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
+        if self.packs {
+            self.pack(&[], FlushCompress::Sync, out)?;
+            self.packer.reset();
+            self.packs = false;
+        }
+        Ok(())
+    }
+
+    fn add(&mut self, bytes: usize) {
+        self.at += bytes as u64;
+        if let Some(now) = &mut self.now {
+            now.packed += bytes as u64;
+        }
     }
 
     fn pack(&mut self, mut data: &[u8], flush: FlushCompress, out: &mut Vec<u8>) -> io::Result<()> {
         let begin = out.len();
         loop {
-            out.reserve(PIECE);
+            out.reserve(ROOM);
             let before = self.packer.total_in();
             let status = self.packer.compress_vec(data, out, flush)?;
             data = &data[(self.packer.total_in() - before) as usize..];
@@ -151,17 +171,15 @@ impl Writer {
                 break;
             }
         }
-        let n = (out.len() - begin) as u64;
-        self.at += n;
-        if let Some(now) = &mut self.now {
-            now.packed += n;
-        }
+        self.add(out.len() - begin);
         Ok(())
     }
 
     /// Ends the file.
     pub fn end(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
-        self.pack(&[], FlushCompress::Finish, out)?;
+        self.pause(out)?;
+        out.extend([3, 0]); // an empty block, the last
+        self.add(2);
         let Some(now) = self.now.take() else {
             return Ok(());
         };
@@ -231,6 +249,110 @@ impl Writer {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Way {
+    /// As it is: noise, or packed already.
+    Plain,
+    /// Sound: some bytes come more often than others, and that is all.
+    Sound,
+    /// Text and more: things come again.
+    Search,
+}
+
+/// Looks at a few bytes of a block: what is it worth to do with it? A wrong word costs time or space,
+/// never data.
+struct Look {
+    packer: Compress,
+    room: Vec<u8>,
+    blocks: u32, // of this file, that can get smaller
+    last: Way,
+}
+
+/// So many bits have these bytes at least, when each has its own code. And how many are zero.
+fn bits<'a>(bytes: impl Iterator<Item = &'a u8>) -> (f32, u32) {
+    let mut count = [0u32; 256];
+    bytes.for_each(|b| count[usize::from(*b)] += 1);
+    let all = count.iter().sum::<u32>() as f32;
+    let some = count.iter().filter(|n| **n > 0).map(|n| *n as f32);
+    (some.map(|n| n * (all / n).log2()).sum(), count[0])
+}
+
+impl Look {
+    /// Shorter ones are always packed: we would see too little of them.
+    const SHORT: usize = 32 << 10;
+    /// So much of a block is packed to see what it brings.
+    const TRIAL: usize = 8 << 10;
+
+    fn new() -> Look {
+        Look {
+            packer: Compress::new(Compression::fast(), false),
+            room: vec![0; 2 * Look::TRIAL],
+            blocks: 0,
+            last: Way::Search,
+        }
+    }
+
+    fn at(&mut self, block: &[u8]) -> Way {
+        if block.len() < Look::SHORT {
+            return Way::Search;
+        }
+        // silence, also where the rest does not look: 16 bytes of each KB
+        let begins = block.chunks(1024).map(|c| &c[..c.len().min(16)]);
+        let quiet = begins.filter(|c| c.iter().all(|b| *b == 0)).count();
+        let part = block.len() / 8;
+        let some = || block.chunks(part).flat_map(|c| c.iter().take(4096));
+        if quiet * 50 <= block.len() / 1024 && bits(some()).0 > some().count() as f32 * FULL {
+            return Way::Plain;
+        }
+        // a file is of one kind mostly: a trial for each fourth block
+        self.blocks += 1;
+        if self.blocks % 4 == 1 {
+            let part = block.iter().skip(block.len() / 2).take(Look::TRIAL);
+            let (own, zeros) = bits(part);
+            let part = &block[block.len() / 2..][..Look::TRIAL];
+            self.packer.reset();
+            let done = self
+                .packer
+                .compress(part, &mut self.room, FlushCompress::Finish);
+            let found = done.is_ok() && own * 0.9 > (self.packer.total_out() * 8) as f32;
+            // silence always gets short, that says nothing
+            let quiet = zeros as usize > Look::TRIAL / 2;
+            self.last = if found && !quiet {
+                Way::Search
+            } else {
+                Way::Sound
+            };
+        }
+        self.last
+    }
+}
+
+/// Buffers that the network has sent. The next pieces use them again: new ones cost time.
+#[derive(Clone, Default)]
+struct Used(Arc<Mutex<Vec<Vec<u8>>>>);
+
+/// Made, and on its way.
+pub struct Piece {
+    data: Vec<u8>,
+    used: Used,
+}
+
+impl AsRef<[u8]> for Piece {
+    fn as_ref(&self) -> &[u8] {
+        &self.data
+    }
+}
+
+impl Drop for Piece {
+    fn drop(&mut self) {
+        if let Ok(mut used) = self.used.0.lock()
+            && used.len() < 2
+        {
+            used.push(std::mem::take(&mut self.data));
+        }
+    }
+}
+
 /// A folder as ZIP, piece by piece.
 pub struct Zip {
     writer: Writer,
@@ -238,6 +360,8 @@ pub struct Zip {
     open: Vec<Level>,
     file: Option<Reading>,
     ended: bool,
+    space: Vec<u8>, // for one block
+    used: Used,
 }
 
 struct Level {
@@ -286,35 +410,48 @@ impl Zip {
             at: Walk::new(folder),
             file: None,
             ended: false,
+            space: vec![0; BLOCK],
+            used: Used::default(),
         })
     }
 
     /// The next piece, about `most` bytes. Empty: that was all. Err: what came is not whole.
-    pub fn next(&mut self, roots: &Roots, most: usize) -> Result<Vec<u8>, Refused> {
-        let mut out = Vec::with_capacity(most + PIECE);
-        let mut space = vec![0; PIECE];
+    pub fn next(&mut self, roots: &Roots, most: usize) -> Result<Piece, Refused> {
+        let used = self.used.0.lock().ok().and_then(|mut u| u.pop());
+        let mut out = used.unwrap_or_default();
+        out.clear();
+        out.reserve(most + 2 * BLOCK);
+        self.fill(roots, most, &mut out)?;
+        Ok(Piece {
+            data: out,
+            used: self.used.clone(),
+        })
+    }
+
+    fn fill(&mut self, roots: &Roots, most: usize, out: &mut Vec<u8>) -> Result<(), Refused> {
         while out.len() < most && !self.ended {
             if let Some(now) = &mut self.file {
                 let own = |e: io::Error| {
                     let e = rustix::io::Errno::from_io_error(&e);
                     fault(&now.name, e.unwrap_or(rustix::io::Errno::IO))
                 };
-                let part = now.left.min(PIECE as u64) as usize;
+                let part = now.left.min(BLOCK as u64) as usize;
                 if part == 0 {
-                    self.writer.end(&mut out).map_err(own)?;
+                    self.writer.end(out).map_err(own)?;
                     self.file = None;
                     continue;
                 }
-                let n = now.file.read(&mut space[..part]).map_err(own)?;
-                if n == 0 {
-                    return Err(changed()); // got shorter
-                }
-                now.left -= n as u64;
-                self.writer.data(&space[..n], &mut out).map_err(own)?;
+                let block = &mut self.space[..part];
+                now.file.read_exact(block).map_err(|e| match e.kind() {
+                    io::ErrorKind::UnexpectedEof => changed(), // got shorter
+                    _ => own(e),
+                })?;
+                now.left -= part as u64;
+                self.writer.data(block, out).map_err(own)?;
                 continue;
             }
             let Some(level) = self.open.last_mut() else {
-                self.writer.finish(&mut out);
+                self.writer.finish(out);
                 self.ended = true;
                 break;
             };
@@ -359,14 +496,14 @@ impl Zip {
             };
             // what a recording adds from now on is not in it
             let size = file.metadata().map_or(0, |m| m.len());
-            self.writer.file(in_zip, size, &mut out);
+            self.writer.file(in_zip, size, out);
             self.file = Some(Reading {
                 file,
                 name,
                 left: size,
             });
         }
-        Ok(out)
+        Ok(())
     }
 }
 

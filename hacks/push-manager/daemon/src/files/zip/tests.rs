@@ -1,3 +1,4 @@
+use super::sound::tests::Random;
 use super::*;
 use crate::tests::go::Folder as Temp;
 use std::fs;
@@ -21,15 +22,12 @@ fn zip(from: &Path, to: &Path) -> Result<(), Refused> {
     let mut zip = Zip::new(folder(from), from.into())?;
     let mut file = File::create(to).unwrap();
     loop {
-        let piece = zip.next(&roots, 256 << 10)?;
+        let piece = zip.next(&roots, 512 << 10)?.data.clone();
         if piece.is_empty() {
             return Ok(());
         }
-        assert!(
-            piece.len() < 600 << 10 || piece.ends_with(&[0, 0]),
-            "{}",
-            piece.len()
-        ); // the list is one
+        let list = piece.ends_with(&[0, 0]); // is in one
+        assert!(list || piece.len() < 1100 << 10, "{}", piece.len());
         file.write_all(&piece).unwrap();
     }
 }
@@ -100,7 +98,7 @@ sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read('a/b/noise'))";
     assert!(out.stdout == noise);
 }
 
-/// Sound is not packed for long, and what comes after it is.
+/// Noise is not packed, and the silence in it is.
 #[test]
 fn noise_goes_in_as_it_is() {
     let t = Temp::new();
@@ -127,7 +125,112 @@ fn noise_goes_in_as_it_is() {
     assert_eq!(python(&to), "None 2 22335537\n'x' 22270001\n'y' 65536\n");
     unzip(&to);
     let size = fs::metadata(&to).unwrap().len();
-    assert!((3_130_000..11_800_000).contains(&size), "{size}");
+    assert!((3_130_000..3_300_000).contains(&size), "{size}");
+}
+
+/// 16 bits, two channels: tones that get quieter, a little noise, then silence.
+fn sound(seconds: usize, r: &mut Random) -> Vec<u8> {
+    let mut out = Vec::new();
+    for n in 0..seconds * 48_000 {
+        let at = (n % 48_000) as f32 / 48_000.0;
+        let wave = |tone: f32| (at * tone).sin() * (-6.0 * at).exp() * 9000.0;
+        let noise = (r.next() >> 40) as i16 % 20;
+        for tone in [700.0, 1130.0] {
+            let now = (wave(tone) + wave(tone * 2.7)) as i16 + noise;
+            out.extend((if at < 0.8 { now } else { 0 }).to_le_bytes());
+        }
+    }
+    out
+}
+
+fn text(size: usize, r: &mut Random) -> Vec<u8> {
+    let mut out = Vec::new();
+    while out.len() < size {
+        out.extend(format!("<Clip Id=\"{}\" Name=\"Kick\" />\n", r.next() % 5000).as_bytes());
+    }
+    out.truncate(size);
+    out
+}
+
+fn noise(size: usize, r: &mut Random) -> Vec<u8> {
+    (0..size).map(|_| (r.next() >> 20) as u8).collect()
+}
+
+/// Each kind of block goes its own way.
+#[test]
+fn ways() {
+    let r = &mut Random(4);
+    let mut look = Look::new();
+    let mut way = |data: &[u8]| {
+        look.blocks = 0;
+        look.at(&data[..BLOCK.min(data.len())])
+    };
+    assert_eq!(way(&sound(3, r)), Way::Sound);
+    assert_eq!(way(&text(BLOCK, r)), Way::Search);
+    assert_eq!(way(&noise(BLOCK, r)), Way::Plain);
+    assert_eq!(way(&vec![0; BLOCK]), Way::Sound);
+    assert_eq!(way(&noise(1000, r)), Way::Search);
+    let mut half = noise(BLOCK, r);
+    half[BLOCK / 2..].fill(0);
+    assert_ne!(way(&half), Way::Plain);
+}
+
+/// All ways after each other in one file, with ends at and beside the end of a block.
+#[test]
+fn ways_one_after_the_other() {
+    let t = Temp::new();
+    let set = t.0.join("set");
+    fs::create_dir(&set).unwrap();
+    let r = &mut Random(5);
+    let (sound, text, noise) = (sound(8, r), text(3 * BLOCK, r), noise(3 * BLOCK, r));
+    let zeros = vec![0; 2 * BLOCK];
+    fs::write(set.join("0.wav"), &sound).unwrap();
+    let mut all = sound.len();
+    for n in 1..60 {
+        let mut data = Vec::new();
+        for _ in 0..=r.next() % 6 {
+            // the look tries each fourth block only: so also the wrong way comes
+            let from = [&sound, &text, &noise, &zeros][r.next() as usize % 4];
+            let near = [0, 1, BLOCK - 1, r.next() as usize % BLOCK][r.next() as usize % 4];
+            data.extend(&from[..BLOCK + near]);
+        }
+        all += data.len();
+        fs::write(set.join(format!("{n}.wav")), &data).unwrap();
+    }
+    let to = t.0.join("x.zip");
+    zip(&set, &to).unwrap();
+    assert!(python(&to).starts_with(&format!("None 60 {all}\n")));
+    unzip(&to);
+    let code = "import sys, zipfile, pathlib
+z = zipfile.ZipFile(sys.argv[1])
+print(all(z.read(n) == pathlib.Path(sys.argv[2], n).read_bytes() for n in z.namelist()))";
+    let mut same = Command::new("python3");
+    let same = same.args(["-I", "-c", code]).arg(&to).arg(&set).output();
+    assert_eq!(same.unwrap().stdout, b"True\n");
+}
+
+/// Smaller than what a search for repeats at level 1 does.
+#[test]
+fn sound_gets_small() {
+    let t = Temp::new();
+    fs::create_dir(t.0.join("set")).unwrap();
+    let data = sound(20, &mut Random(6));
+    fs::write(t.0.join("set/kick.wav"), &data).unwrap();
+    let to = t.0.join("x.zip");
+    zip(&t.0.join("set"), &to).unwrap();
+    unzip(&to);
+    assert_eq!(python(&to), "None 1 3840000\n'kick.wav' 3840000\n");
+    let size = fs::metadata(&to).unwrap().len() as usize;
+    let mut fast = Vec::with_capacity(data.len() * 2);
+    let mut packer = Compress::new(Compression::fast(), false);
+    packer
+        .compress_vec(&data, &mut fast, FlushCompress::Finish)
+        .unwrap();
+    assert!(
+        size < data.len() * 3 / 4 && size < fast.len() * 103 / 100,
+        "{size} {}",
+        fast.len()
+    );
 }
 
 #[test]
@@ -267,7 +370,7 @@ fn an_error_in_the_middle_is_one() {
         let end = loop {
             n += 1;
             match zip.next(&roots, 256 << 10) {
-                Ok(piece) if piece.is_empty() => break Ok(()),
+                Ok(piece) if piece.data.is_empty() => break Ok(()),
                 Ok(_) => assert!(n < 1000),
                 Err(e) => break Err(e),
             }

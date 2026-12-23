@@ -31,7 +31,7 @@ use std::task::{Context, Poll, ready};
 use std::vec::IntoIter;
 
 /// Of a ZIP, made at once. One waits for the network, no more.
-const ZIP_PIECE: usize = 128 << 10;
+const ZIP_PIECE: usize = 512 << 10;
 /// Of an upload, written at once.
 const PIECE: usize = 256 << 10;
 /// A longer path cannot be.
@@ -116,7 +116,7 @@ struct Packed {
     state: Sends,
 }
 
-type Making = Pin<Box<dyn Future<Output = Result<(Box<Zip>, Vec<u8>), Refused>> + Send>>;
+type Making = Pin<Box<dyn Future<Output = Result<(Box<Zip>, super::zip::Piece), Refused>> + Send>>;
 
 enum Sends {
     Waits(Box<Zip>),
@@ -147,10 +147,10 @@ impl HttpBody for Packed {
         let made = ready!(making.as_mut().poll(cx));
         self.state = Sends::Ended;
         Poll::Ready(match made {
-            Ok((_, piece)) if piece.is_empty() => None,
+            Ok((_, piece)) if piece.as_ref().is_empty() => None,
             Ok((zip, piece)) => {
                 self.state = Sends::Waits(zip);
-                Some(Ok(Frame::data(piece.into())))
+                Some(Ok(Frame::data(Bytes::from_owner(piece))))
             }
             Err(e) => {
                 log::line(&format!("ZIP breaks off: {}", e.text));
