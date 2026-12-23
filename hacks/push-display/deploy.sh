@@ -41,6 +41,8 @@ for arg in "$@"; do
     esac
 done
 
+check_host_key
+
 # ── Remove mode ──────────────────────────────────────────────────────────────
 if [[ "${REMOVE}" == true ]]; then
     info "Removing push-display hook..."

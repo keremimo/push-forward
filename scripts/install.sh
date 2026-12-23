@@ -22,6 +22,7 @@ SPECIFIC_HACK=""
 NO_BUILD=true
 REPAIR=false
 REPAIR_OPEN=false       # repair changed something and is not done
+HACKS_NOTE=""           # repair: why the hacks are not on
 DRY_RUN=false
 YES=false
 APPLY_DISPLAY=false     # push-display installed: main does "apply" last
@@ -397,6 +398,7 @@ apply_display() {
         0) ;;
         3 | 4)
             REPAIR_OPEN=false
+            [[ -z "${HACKS_NOTE}" ]] || error "${HACKS_NOTE}"
             die "The Push app does not run. Turn your Push off and on with its power button."
             ;;
         *) die "Push Hack's screen could not be set up. If Live does not run, turn your Push off and on with its power button." ;;
@@ -490,7 +492,9 @@ check_core_files() {
 }
 
 repair_end() {
-    [[ "${REPAIR_OPEN}" == false || "${DRY_RUN}" == true ]] || warn "Run --repair again. It is safe to repeat."
+    [[ "${REPAIR_OPEN}" == true ]] || return 0
+    [[ "${DRY_RUN}" == true ]] || warn "Run --repair again. It is safe to repeat."
+    exit 1 # bash 3.2 ends with 0 after an unset variable
 }
 
 repair() {
@@ -541,6 +545,10 @@ repair() {
         # Push Manager's note "your hacks are off"
         0) maybe push_exec_root "rm -f '${guard}/suspended'" ;;
         255) die "The connection to your Push was lost." ;;
+        75) HACKS_NOTE="Push Catalog was busy, so your hacks were not turned on. Run --repair again." ;;
+        # Go's flag package: does not know -repair
+        2) HACKS_NOTE="The Catalog on your Push is too old to bring back your hacks. Run ./scripts/install.sh, then this again." ;;
+        *) HACKS_NOTE="Not every hack could be turned on, see above. Run --repair again." ;;
     esac
 
     apply_display
@@ -551,45 +559,13 @@ repair() {
 
     REPAIR_OPEN=false
     echo ""
-    case "${hacks_rc}" in
-        0)
-            if [[ "${DRY_RUN}" == true ]]; then
-                info "Dry run: nothing was changed."
-            else
-                success "Repair complete!"
-            fi
-            ;;
-        75) die "Push Catalog was busy, so your hacks were not turned on. Run --repair again. All else is repaired." ;;
-        # Go's flag package: does not know -repair
-        2) die "The Catalog on your Push is too old to bring back your hacks. Run ./scripts/install.sh, then this again. All else is repaired." ;;
-        *) die "Not every hack could be turned on, see above. All else is repaired." ;;
-    esac
-    echo ""
-}
-
-# ── New SSH host key ──────────────────────────────────────────────────────────
-# An AbletonOS update can give the Push a new one. ssh refuses it, and that is
-# no reason for the key wizard. The user decides, before the old one goes.
-probe_ssh() {
-    # accept-new: a first key is fine, a changed one is not
-    ssh -n -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
-        ${PUSH_SSH_KEY:+-i "${PUSH_SSH_KEY}"} \
-        "${PUSH_USER}@${PUSH_HOST}" exit 0 2>&1
-}
-
-check_ssh() {
-    local out answer=""
-    out=$(probe_ssh) && return 0
-    if [[ "${out}" == *"REMOTE HOST IDENTIFICATION HAS CHANGED"* ]]; then
-        warn "${PUSH_HOST} has another SSH key than the last time. This is normal after an AbletonOS update or a reset. If you did neither, another device may be using this name."
-        echo -n "  Trust the new key? [y/N] "
-        read -r answer || true
-        echo ""
-        [[ "${answer}" =~ ^[Yy]$ ]] || die "The new key is not trusted. Nothing was changed."
-        clear_host_key
-        out=$(probe_ssh) && return 0
+    [[ -z "${HACKS_NOTE}" ]] || die "${HACKS_NOTE} All else is repaired."
+    if [[ "${DRY_RUN}" == true ]]; then
+        info "Dry run: nothing was changed."
+    else
+        success "Repair complete!"
     fi
-    ssh_wizard
+    echo ""
 }
 
 # ── Entry point ───────────────────────────────────────────────────────────────
@@ -599,7 +575,8 @@ main() {
 
     # If SSH isn't working yet, walk the user through key setup
     if [[ "${DRY_RUN}" == false && "${YES}" == false ]]; then
-        check_ssh
+        check_host_key
+        [[ "${SSH_RC}" -eq 0 ]] || ssh_wizard
     fi
 
     echo ""

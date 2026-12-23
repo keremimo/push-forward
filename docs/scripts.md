@@ -9,6 +9,12 @@ This page lists the shell scripts in `scripts/` and `hacks/push-display/`. Use t
 | `./scripts/uninstall.sh` | Remove all hacks and services |
 | `hacks/push-display/deploy.sh` | Build and deploy `push_hook.so` on its own, without the rest of the framework |
 
+## A new SSH key
+
+After an AbletonOS update or a reset the Push can have a new SSH key. Each script then says so and asks "Trust the new key? [y/N]". Without a yes it stops, and nothing is changed. If you did not update or reset your Push, answer no: another device may be using its name.
+
+With `--yes` or `--dry-run` the scripts do not ask. They stop, and you run the script once without that flag. A Push that this computer has never seen needs no answer.
+
 ## discover.sh
 
 ```bash
@@ -40,7 +46,7 @@ This page lists the shell scripts in `scripts/` and `hacks/push-display/`. Use t
 | `--build` | Build from source. Default: deploy the pre-built binary |
 | `--repair` | Bring Push Hack back after a system update, see below. Not together with `--hack` or `--build` |
 | `--dry-run` | Print the actions without doing them |
-| `--yes` | Skip the confirmation prompt |
+| `--yes` | Skip the confirmation prompt. It is not a yes to a new SSH key or a new AbletonOS version |
 
 When it deploys `push-manager` (or all hacks), `install.sh` also copies `remote-script/PushHack` to `/data/Music/Ableton/User Library/Remote Scripts/PushHack`. You then pick `PushHack` in a control-surface slot in Live's Preferences (Input and Output: None) and restart Live. If it finds an old `PushHackBrowser` or `PushHackArrangement`, it warns and leaves it alone.
 
@@ -58,8 +64,6 @@ An AbletonOS update removes Push Hack's startup files and leaves `/data`. `./scr
 
 It copies no programs and deletes no hacks. If a hack cannot be turned on, it does the rest, says so at the end, and exits with an error. If Live or the Push app stopped several times before, the screen stays off, and it says so. If the connection is lost, run it again: it is safe to repeat.
 
-After an update the Push can have a new SSH key. `install.sh` then asks "Trust the new key? [y/N]" before it removes the old one.
-
 ## uninstall.sh
 
 ```bash
@@ -74,7 +78,7 @@ After an update the Push can have a new SSH key. `install.sh` then asks "Trust t
 | `--key <path>` | Use this SSH key |
 | `--hack <id>` | Remove only this hack |
 | `--purge` | Also delete the `/data/push-hack/` data directory. Your own plugins that Push Manager replaced are kept, see below |
-| `--yes` | Skip the confirmation prompt |
+| `--yes` | Skip the confirmation prompt. It is not a yes to a new SSH key |
 
 `uninstall.sh` also removes the `PushHack` folder from Live's User Library (with `--hack push-manager`, or with no `--hack`). It leaves other Remote Scripts alone. Clear the `PushHack` slot in Live's Preferences afterward.
 

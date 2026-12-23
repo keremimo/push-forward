@@ -18,10 +18,12 @@ over SCP — a running binary is locked on Linux. The framework copies regular
 binaries as user `ableton`. It copies `.so` files as `root`, through
 `push_copy_root`.
 
-`check_connection()` clears a stale SSH host key on its own
-(`clear_host_key()` runs `ssh-keygen -R`) when a Push OS update regenerated
-the device key. It detects the string `REMOTE HOST IDENTIFICATION HAS
-CHANGED` and retries the connection.
+A Push OS update can regenerate the SSH host key of the device.
+`check_host_key()` in `lib/common.sh` detects the string `REMOTE HOST
+IDENTIFICATION HAS CHANGED` and asks the user. Only after a yes it runs
+`ssh-keygen -R` and connects again. With `--yes` or `--dry-run` it stops.
+Every script that connects to the Push calls it, most through
+`check_connection()`.
 
 ## Hack structure (`hacks/<hack-id>/`)
 

@@ -63,7 +63,7 @@ SSH keys are managed via a D-Bus service (`/opt/push3/SSHKeyDBusService`), which
 
 Connect: `ssh ableton@push.local` / `ssh root@push.local`
 
-**Host key changes on OS update.** An Ableton OS update regenerates the device's SSH host key, so the next connection fails with `REMOTE HOST IDENTIFICATION HAS CHANGED` (client's cached key no longer matches). Fix manually with `ssh-keygen -R push.local`. The installer does this automatically — `check_connection()` in `lib/common.sh` detects the warning and clears the stale key via `clear_host_key()` before retrying.
+**Host key changes on OS update.** An Ableton OS update regenerates the device's SSH host key, so the next connection fails with `REMOTE HOST IDENTIFICATION HAS CHANGED` (client's cached key no longer matches). Fix manually with `ssh-keygen -R push.local`. The scripts ask "Trust the new key? [y/N]" and do it after a yes (`check_host_key()` in `lib/common.sh`).
 
 ---
 

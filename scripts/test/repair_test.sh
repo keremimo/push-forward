@@ -165,6 +165,26 @@ has "The Push app does not run" || fail "text"
 has "Repair complete" && fail "says complete"
 repair && fail "second: exit 0" # not even an old one to restart
 has "The Push app does not run" || fail "second: text"
+CASE="hacks and Push app both do not run: says both"
+for RC in 1 75; do
+    updated 3.23
+    end_app
+    echo $RC >"$LOG.badhack"
+    repair && fail "$RC: exit 0"
+    has "power button" || fail "$RC: power button"
+    has "turned on" && has "Run --repair again." || fail "$RC: hacks"
+    rm "$LOG.badhack"
+done
+
+CASE="end that nobody planned: exit 1"
+updated 3.23
+mkdir -p "$R/repo/scripts"
+ln -s "$REPO/lib" "$REPO/hacks" "$REPO/remote-script" "$R/repo/"
+sed 's/^    info "Bringing back your hacks.*/    exit 0/' "$REPO/scripts/install.sh" >"$R/repo/scripts/install.sh"
+: >"$LOG"
+bash "$R/repo/scripts/install.sh" --repair </dev/null >"$R/out" 2>&1 && fail "exit 0"
+has "Service: push-display" || fail "ended too early"
+has "Run --repair again. It is safe to repeat." || fail "text"
 
 CASE="connection lost"
 AGAIN="Run --repair again. It is safe to repeat."

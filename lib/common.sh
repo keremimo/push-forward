@@ -48,7 +48,7 @@ die()     { error "$*"; exit 1; }
 # Build SSH options array
 ssh_opts() {
     local opts=(
-        -o StrictHostKeyChecking=no
+        -o StrictHostKeyChecking=accept-new # a first key is fine, a changed one is not
         -o ConnectTimeout=10
         -o BatchMode=yes
     )
@@ -113,31 +113,44 @@ push_fetch() {
     scp $(ssh_opts) "${PUSH_USER}@${PUSH_HOST}:${src}" "${dst}"
 }
 
-# Remove a stale/changed host key for PUSH_HOST from known_hosts.
-# Called when SSH reports "REMOTE HOST IDENTIFICATION HAS CHANGED" — happens
-# after a Push OS update regenerates the device host key.
-clear_host_key() {
-    warn "Host key for ${PUSH_HOST} changed (Push likely updated). Removing stale key..."
+probe_ssh() {
+    # shellcheck disable=SC2046
+    ssh -n $(ssh_opts) "${PUSH_USER}@${PUSH_HOST}" "echo ok" 2>&1
+}
+
+# Another host key than the last time: normal after an AbletonOS update, but it
+# can be another device too. Only the user's yes removes the old one, so no yes
+# with YES or DRY_RUN. Sets SSH_RC: 0 = the Push answers.
+check_host_key() {
+    local changed="REMOTE HOST IDENTIFICATION HAS CHANGED"
+    local out answer=""
+    SSH_RC=0
+    out=$(probe_ssh) || SSH_RC=$?
+    [[ "${out}" == *"${changed}"* ]] || return 0
+
+    warn "${PUSH_HOST} has another SSH key than the last time. This is normal after an AbletonOS update or a reset. If you did neither, another device may be using this name."
+    if [[ "${DRY_RUN:-false}" == true ]]; then
+        die "A dry run does not change the known keys. Run it once without --dry-run and --yes, then you can trust the new key."
+    fi
+    if [[ "${YES:-false}" == true ]]; then
+        die "--yes does not trust a new key. Nothing was changed. Run it once without --yes, then you can trust the new key."
+    fi
+    echo -n "  Trust the new key? [y/N] "
+    read -r answer || true
+    echo ""
+    [[ "${answer}" =~ ^[Yy]$ ]] || die "The new key is not trusted. Nothing was changed."
+
     ssh-keygen -R "${PUSH_HOST}" &>/dev/null || true
+    SSH_RC=0
+    out=$(probe_ssh) || SSH_RC=$?
+    [[ "${out}" != *"${changed}"* ]] || die "This computer still knows the old key of ${PUSH_HOST}. ssh ${PUSH_USER}@${PUSH_HOST} tells you in which file it is."
 }
 
 # Check if Push is reachable
 check_connection() {
     info "Checking connection to ${PUSH_HOST}..."
-    local out rc
-    # shellcheck disable=SC2046
-    out=$(ssh -n $(ssh_opts) "${PUSH_USER}@${PUSH_HOST}" "echo ok" 2>&1) && rc=0 || rc=$?
-    # A changed host key (e.g. after a Push OS update) prints this warning on
-    # stderr and pollutes every later op — clear it and retry, whether or not
-    # this probe itself happened to connect.
-    if grep -q "REMOTE HOST IDENTIFICATION HAS CHANGED\|Host key verification failed" <<<"${out}"; then
-        clear_host_key
-        # shellcheck disable=SC2046
-        out=$(ssh -n $(ssh_opts) "${PUSH_USER}@${PUSH_HOST}" "echo ok" 2>&1) && rc=0 || rc=$?
-    fi
-    if [[ "${rc}" -ne 0 ]]; then
-        die "Cannot connect to Push at ${PUSH_HOST}. Check SSH access and hostname."
-    fi
+    check_host_key
+    [[ "${SSH_RC}" -eq 0 ]] || die "Cannot connect to Push at ${PUSH_HOST}. Check SSH access and hostname."
     success "Connected to ${PUSH_HOST}"
 }
 

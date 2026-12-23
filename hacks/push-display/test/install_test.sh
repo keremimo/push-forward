@@ -136,6 +136,64 @@ ls "$R/etc/rc5.d/"*push-display 2>/dev/null && fail "boot link stays"
 eq "remove: app" "$(app)" "stop start:none "
 cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
 
+# $1 = name, rest: command. Must stop at the changed key.
+stops() {
+    CASE="changed SSH key: $1"; shift
+    "$@" && fail "exit 0"
+    grep -q ssh-keygen "$LOG" && fail "known keys changed"
+    [ -e "$LOG.newkey" ] || fail "old key gone"
+    has "has another SSH key" || fail "not explained"
+    eq "commands after it" "$(grep -c '^\(root\|scp\)' "$LOG")" 0
+    eq app "$(app)" ""
+}
+# Same, but the user says yes
+goes_on() {
+    CASE="changed SSH key, yes: $1"; shift
+    touch "$LOG.newkey"
+    "$@"
+    grep -qF "ssh-keygen -R stub.invalid" "$LOG" || fail "old key stays"
+    has "Trust the new key? [y/N]" || fail "not asked"
+    rm "$LOG.nokey"
+}
+push 3.23
+touch "$LOG.newkey"
+stops "install --yes" run scripts/install.sh --yes <<<y
+has "Run it once without --yes" || fail "text"
+stops "install --dry-run" run scripts/install.sh --yes --dry-run <<<y
+has "without --dry-run" || fail "text"
+stops "repair --yes" run scripts/install.sh --repair --yes <<<y
+has "Run it once without --yes" || fail "text"
+stops "repair --dry-run" run scripts/install.sh --repair --dry-run <<<y
+has "without --dry-run" || fail "text"
+stops "uninstall, no" run scripts/uninstall.sh <<<n
+stops "uninstall --yes" run scripts/uninstall.sh --yes <<<y
+has "Run it once without --yes" || fail "text"
+stops "deploy, no" run hacks/push-display/deploy.sh --no-build <<<n
+stops "deploy --remove, no" run hacks/push-display/deploy.sh --remove <<<n
+stops "discover, no" run scripts/discover.sh <<<n
+
+goes_on deploy run hacks/push-display/deploy.sh --no-build <<<$'y\ny'
+eq app "$(app)" "stop start:$D/push_hook.so "
+goes_on uninstall run scripts/uninstall.sh <<<$'y\ny'
+has "Push is clean" || fail "not done"
+goes_on discover run scripts/discover.sh <<<y
+has "Connected to" || fail "not connected"
+
+CASE="old key cannot be removed: stop"
+touch "$LOG.newkey" "$LOG.keepkey"
+run scripts/uninstall.sh <<<$'y\ny' && fail "exit 0"
+has "still knows the old key" || fail "text"
+rm "$LOG.newkey" "$LOG.keepkey"
+
+CASE="Push never seen before: no question"
+touch "$LOG.nokey"
+for S in "scripts/install.sh --yes" "scripts/discover.sh" "scripts/uninstall.sh --yes"; do
+    run $S </dev/null
+    has "Connected to" || fail "$S: not connected"
+    has "SSH key" && fail "$S: asked"
+done
+rm "$LOG.nokey"
+
 end_app
 rm -rf "$R"
 echo "install_test: ok"
