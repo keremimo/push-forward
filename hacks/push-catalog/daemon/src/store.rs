@@ -5,7 +5,7 @@
 //! then come the slow parts: -repair and the next start of the Push do the rest.
 
 use crate::file;
-use crate::hack_json::{Binary, HackJson};
+use crate::hack_json::{Binary, HackJson, trouble};
 use crate::live_devices;
 use crate::places::Places;
 use crate::service::{self, Group};
@@ -52,7 +52,7 @@ pub fn installed(p: &Places) -> Vec<(String, bool)> {
     let on = |id: &str| match p.script(id).is_file() {
         true => service::has_link(p, id),
         // never gets one: as the list says
-        false if bad_binary(p, id) => {
+        false if !is_core(id) && trouble(&p.hack(id)).is_some() => {
             let list = list(p, &mut |_| ()).ok().flatten();
             list.is_none_or(|l| l.iter().any(|i| i == id))
         }
@@ -62,10 +62,6 @@ pub fn installed(p: &Places) -> Vec<(String, bool)> {
         .map(|id| (on(&id), id))
         .map(|(on, id)| (id, on))
         .collect()
-}
-
-fn bad_binary(p: &Places, id: &str) -> bool {
-    HackJson::load(&p.hack(id)).is_some_and(|h| h.binary() == Binary::Bad)
 }
 
 /// Installed ones that are not core.
@@ -410,7 +406,8 @@ pub fn enable(p: &Places, id: &str, say: Say) -> Done {
     Ok(())
 }
 
-/// Off now and at the next start. Files and script stay.
+/// Off now and at the next start. Files and script stay. Also what repair and resume cannot turn
+/// on: else they fail on it each time.
 pub fn disable(p: &Places, id: &str, say: Say) -> Done {
     check(id, say)?;
     if is_core(id) {
@@ -421,15 +418,19 @@ pub fn disable(p: &Places, id: &str, say: Say) -> Done {
             ),
         );
     }
-    if !p.hack(id).is_dir() {
-        return fail(say, &format!("hack '{id}' is not installed"));
+    let folder = p.hack(id).is_dir();
+    if !folder && !service::has_link(p, id) {
+        let ids = list(p, say)?.unwrap_or_default();
+        if !ids.iter().any(|i| i == id) {
+            return fail(say, &format!("hack '{id}' is not installed"));
+        }
     }
-    let bad = bad_binary(p, id);
-    if !bad && !p.script(id).is_file() {
+    let trouble = trouble(&p.hack(id));
+    if trouble.is_none() && !p.script(id).is_file() {
         return fail(say, &format!("hack '{id}' has no service to disable"));
     }
-    if bad && !p.list().is_file() {
-        // with no list repair turns all on, this one too
+    if trouble.is_some() && folder && !p.list().is_file() {
+        // with no list repair turns all on, and nothing says that this one is off
         let _ = write_list(p, on_now(p).0, &mut |_| ()); // record says what is wrong
     }
     let (off, runs) = turn_off(p, id, say);
@@ -438,10 +439,8 @@ pub fn disable(p: &Places, id: &str, say: Say) -> Done {
         return fail(say, &why);
     }
     off?;
-    if bad {
-        say(&format!(
-            ">> {id}: its hack.json names a binary that is not allowed"
-        ));
+    if let Some(why) = trouble {
+        say(&format!(">> {id}: {why}"));
     }
     say(&format!(">> disabled {id}"));
     Ok(())

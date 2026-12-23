@@ -695,6 +695,97 @@ fn a_hack_with_a_bad_binary_can_be_turned_off() {
     assert!(said.contains("error: a: still running."), "{said}");
 }
 
+#[test]
+fn a_hack_with_a_broken_or_missing_hack_json_can_be_turned_off() {
+    type Break = fn(&Push);
+    let json = |t: &Push| t.p.hack("a").join("hack.json");
+    let broken: [(Break, &str); 6] = [
+        (|t| t.json("a", "{\"id\":"), "its hack.json is broken"),
+        (|t| t.json("a", "[]"), "its hack.json is broken"),
+        (
+            |t| {
+                t.json("a", "");
+                let big = fs::File::create(t.p.hack("a").join("hack.json")).unwrap();
+                big.set_len(100 << 20).unwrap();
+            },
+            "its hack.json cannot be read (too big)",
+        ),
+        (
+            |t| fs::create_dir_all(t.p.hack("a").join("hack.json")).unwrap(),
+            "its hack.json cannot be read (no plain file)",
+        ),
+        (
+            |t| fs::create_dir_all(t.p.hack("a")).unwrap(),
+            "it has no hack.json",
+        ),
+        (|_| (), "its folder is gone"),
+    ];
+    for (make, why) in broken {
+        let off = format!(">> a: {why}\n>> disabled a\n");
+        let t = Push::new(); // no script
+        t.on(&["b"]);
+        make(&t);
+        t.enabled("a\nb\n");
+        assert_eq!(t.good(t.act(disable, "a")), off);
+        t.list_is("b\n");
+        let there = t.p.hack("a").is_dir();
+        assert_eq!(installed(&t.p).contains(&("a".into(), false)), there);
+        for f in [resume, repair] {
+            has(&t.good(t.all(f)), &[">> b: on"]);
+        }
+        t.list_is("b\n");
+
+        let t = Push::new(); // linked only, script is gone
+        make(&t);
+        t.link("a");
+        t.enabled("");
+        assert_eq!(t.good(t.act(disable, "a")), off);
+        assert!(!t.linked("a"));
+
+        let t = Push::new(); // runs
+        t.hack("a", "run");
+        t.enabled("a\n");
+        t.good(t.all(repair));
+        let hack = pid(&t.p, "a");
+        fs::remove_dir_all(t.p.hack("a")).unwrap();
+        make(&t);
+        let said = t.good(t.act(disable, "a"));
+        assert_eq!(said, format!("stopping push-hack-a\n{off}"));
+        assert!(!lives(hack) && !t.linked("a"));
+        t.list_is("");
+        t.good(t.all(resume));
+        t.good(t.all(repair));
+    }
+
+    // cannot be stopped
+    let t = Push::new();
+    t.on(&["a"]);
+    fs::remove_file(json(&t)).unwrap();
+    t.script_that("a", "exit 1");
+    fs::write(t.p.pid_file("a"), std::process::id().to_string()).unwrap();
+    let said = t.bad(t.act(disable, "a"));
+    fs::remove_file(t.p.pid_file("a")).unwrap();
+    assert!(said.contains("error: a: still running."), "{said}");
+}
+
+#[test]
+fn what_is_nowhere_is_not_installed() {
+    let t = Push::new();
+    t.on(&["b"]);
+    t.enabled("b\n");
+    t.script("a"); // alone it says nothing
+    let want = "error: hack 'a' is not installed\n";
+    assert_eq!(t.bad(t.act(disable, "a")), want);
+    t.list_is("b\n");
+    // fine, but without a service: as before
+    t.hack("c", "");
+    let want = "error: hack 'c' has no service to disable\n";
+    assert_eq!(t.bad(t.act(disable, "c")), want);
+    // core is never listed, and never off for that
+    t.json("push-manager", "broken");
+    assert!(installed(&t.p).contains(&("push-manager".into(), true)));
+}
+
 // after an update, before the repair. repair would turn all on
 #[test]
 fn a_hack_with_a_bad_binary_stays_off_without_a_list_too() {

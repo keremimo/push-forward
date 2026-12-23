@@ -2,6 +2,7 @@
 
 use crate::file;
 use serde_json::{Map, Value};
+use std::io::ErrorKind;
 use std::path::Path;
 
 const LIMIT: u64 = 4 << 20;
@@ -41,6 +42,26 @@ impl HackJson {
             Some(_) => Binary::Bad,
         }
     }
+}
+
+/// Why the hack in this folder can get no service. None: nothing is wrong.
+pub fn trouble(dir: &Path) -> Option<String> {
+    let text = match file::read(&dir.join("hack.json"), LIMIT) {
+        Ok(text) => text,
+        Err(e) if e.kind() != ErrorKind::NotFound => {
+            return Some(format!("its hack.json cannot be read ({e})"));
+        }
+        Err(_) if dir.is_dir() => return Some("it has no hack.json".into()),
+        Err(_) => return Some("its folder is gone".into()),
+    };
+    let why = match serde_json::from_slice(&text).map(HackJson) {
+        Err(_) => "its hack.json is broken",
+        Ok(hack) if hack.binary() == Binary::Bad => {
+            "its hack.json names a binary that is not allowed"
+        }
+        Ok(_) => return None,
+    };
+    Some(why.into())
 }
 
 /// Any JSON file of 4 MiB at most.

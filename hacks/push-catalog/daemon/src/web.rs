@@ -910,8 +910,8 @@ mod tests {
         for (verb, ok, output) in [
             (
                 "disable",
-                false,
-                "error: hack 'a' has no service to disable\n",
+                true,
+                ">> a: its hack.json is broken\n>> disabled a\n",
             ),
             (
                 "enable",
