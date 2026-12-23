@@ -89,10 +89,11 @@ func (f *FileOps) ReadPath(raw string, advanced bool) (string, error) {
 var (
 	errLinkOut  = errors.New("This link leads out of the folders that Push Manager may use.")
 	errNotPlain = errors.New("This is not a plain file.")
+	errMounted  = errors.New("Another disk is mounted in this folder. Nothing was deleted.")
 )
 
-// place: one path, found. Root is the real folder of an allowed root, rel the
-// path below it, without links.
+// place: one path, found. Root is the real folder of an allowed root, or of one
+// drive, rel the path below it, without links.
 type place struct {
 	*os.Root
 	rel string
@@ -125,6 +126,12 @@ func (f *FileOps) lookReal(path string, last, advanced bool) (*place, error) {
 			continue // not there
 		}
 		if rel, ok := beneath(dir, real); ok {
+			// Each drive is its own root: a link swapped in cannot lead to another one.
+			if drive, rest, in := strings.Cut(rel, "/"); in && root == mediaRoot {
+				if r, err := os.OpenRoot(filepath.Join(dir, drive)); err == nil {
+					return &place{r, rest}, nil
+				}
+			}
 			r, err := os.OpenRoot(dir)
 			if err != nil {
 				return nil, err
@@ -160,11 +167,12 @@ func beneath(dir, path string) (rel string, ok bool) {
 }
 
 // protected: a root, a folder with a root in it, or a drive. Never deleted or
-// renamed: that would empty a whole drive.
+// renamed: that would empty a whole drive. A plain file beside the drives is none.
 func (f *FileOps) protected(p *place) bool {
 	path := filepath.Join(p.Name(), p.rel)
 	if media, err := filepath.EvalSymlinks(mediaRoot); err == nil && filepath.Dir(path) == media {
-		return true
+		info, err := p.Lstat(p.rel)
+		return err != nil || !info.Mode().IsRegular()
 	}
 	return slices.ContainsFunc(f.allowedRoots, func(root string) bool {
 		real, err := filepath.EvalSymlinks(root)
@@ -289,6 +297,9 @@ func (p *place) mkdirs(rel string) (o fileOwner, err error) {
 	return o, nil
 }
 
+// syncFile: var for tests
+var syncFile = (*os.File).Sync
+
 // put writes a file: first under a random name beside it, then in its place.
 // The folder stays open: somebody may move it meanwhile.
 func (p *place) put(rel string, from io.Reader, o fileOwner, replace bool) error {
@@ -306,6 +317,11 @@ func (p *place) put(rel string, from io.Reader, o fileOwner, replace bool) error
 	_, err = io.Copy(file, from)
 	if err == nil {
 		o.give(file, 0o644)
+		// Power cut after the rename: old or new file, not an empty one. New files
+		// have nothing to lose, and a sync costs time.
+		if _, e := dir.Lstat(dir.rel); e == nil && replace {
+			err = syncFile(file)
+		}
 	}
 	if e := file.Close(); err == nil {
 		err = e
@@ -494,33 +510,13 @@ func (f *FileOps) UploadWithRelPath(dir string, fh *multipart.FileHeader, relPat
 }
 
 // Delete removes a file or an empty directory. A link: only the link.
-func (f *FileOps) Delete(path string) error {
-	return f.remove(path, func(p *place) error {
-		info, err := p.Lstat(p.rel)
-		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			// Only remove empty directories for safety
-			entries, err := p.readDir(p.rel)
-			if err != nil {
-				return err
-			}
-			if len(entries) > 0 {
-				return fmt.Errorf("directory not empty: %s", path)
-			}
-		}
-		return p.Remove(p.rel)
-	})
-}
+func (f *FileOps) Delete(path string) error { return f.remove(path, false) }
 
 // DeleteAll removes a file or entire directory tree. Links in it are removed,
 // not followed.
-func (f *FileOps) DeleteAll(path string) error {
-	return f.remove(path, func(p *place) error { return p.RemoveAll(p.rel) })
-}
+func (f *FileOps) DeleteAll(path string) error { return f.remove(path, true) }
 
-func (f *FileOps) remove(path string, act func(*place) error) error {
+func (f *FileOps) remove(path string, tree bool) error {
 	p, err := f.look(path, false, false)
 	if err != nil {
 		return err
@@ -529,7 +525,100 @@ func (f *FileOps) remove(path string, act func(*place) error) error {
 	if f.protected(p) {
 		return fmt.Errorf("cannot delete an allowed root directory or a drive")
 	}
-	return act(p)
+	// From here on one opened folder and one name: what is checked is deleted.
+	parent, err := p.OpenRoot(filepath.Dir(p.rel))
+	if err == nil {
+		defer parent.Close()
+		err = removeIn(&place{parent, filepath.Base(p.rel)}, path, tree)
+	}
+	if tree && errors.Is(err, fs.ErrNotExist) { // as os.RemoveAll
+		return nil
+	}
+	return err
+}
+
+func removeIn(p *place, path string, tree bool) error {
+	info, err := p.Lstat(p.rel)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() && !tree {
+		// Only remove empty directories for safety
+		entries, err := p.readDir(p.rel)
+		if err != nil {
+			return err
+		}
+		if len(entries) > 0 {
+			return fmt.Errorf("directory not empty: %s", path)
+		}
+	}
+	if !tree {
+		return p.Remove(p.rel)
+	}
+	dir, err := p.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	mount, _, err := mountOf(int(dir.Fd()), "")
+	if err != nil {
+		return err
+	}
+	if err := oneMount(int(dir.Fd()), p.rel, mount); err != nil {
+		return err
+	}
+	return p.RemoveAll(p.rel)
+}
+
+// oneMount: errMounted if name in the opened folder, or anything below it, is on
+// another mount. Works on opened folders only, follows no link.
+func oneMount(dir int, name string, mount uint64) error {
+	m, isDir, err := mountOf(dir, name)
+	if err != nil {
+		return err
+	}
+	if m != mount {
+		return errMounted
+	}
+	if !isDir {
+		return nil
+	}
+	fd, err := unix.Openat(dir, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return &fs.PathError{Op: "open", Path: name, Err: err}
+	}
+	sub := os.NewFile(uintptr(fd), name)
+	defer sub.Close()
+	for {
+		names, err := sub.Readdirnames(1000)
+		for _, n := range names {
+			if err := oneMount(fd, n, mount); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// mountOf gives the mount that name in an opened folder is on, "" the folder
+// itself. A bind mount from the same disk has its own number too. Kernel before
+// 5.8 does not know it: number of the disk instead.
+func mountOf(dir int, name string) (mount uint64, isDir bool, err error) {
+	var st unix.Statx_t
+	err = unix.Statx(dir, name, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT|unix.AT_EMPTY_PATH, unix.STATX_TYPE|unix.STATX_MNT_ID, &st)
+	if err != nil {
+		return 0, false, &fs.PathError{Op: "statx", Path: name, Err: err}
+	}
+	isDir = st.Mode&unix.S_IFMT == unix.S_IFDIR
+	if st.Mask&unix.STATX_MNT_ID == 0 {
+		return unix.Mkdev(st.Dev_major, st.Dev_minor), isDir, nil
+	}
+	return st.Mnt_id, isDir, nil
 }
 
 // Copy copies src to dst (both must be within allowed roots).

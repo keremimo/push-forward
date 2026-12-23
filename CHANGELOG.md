@@ -64,6 +64,8 @@ between minor versions).
 ### Fixed
 
 - Push Manager: deleting the folder of a USB drive (`/run/media/<drive>`) deleted all files on the drive, on the Files page and in the Files tab on the Push. A drive can no longer be deleted or renamed. The files and folders on it still can.
+- Push Manager: deleting a folder in which another disk was mounted emptied that disk too. The answer is now an error, and nothing is deleted.
+- Push Manager: a power cut right after an upload that replaced a file could lose the old and the new file. The new file is now written out to the disk before it replaces the old one.
 - Push Manager: an upload that took more than 30 seconds was cut. It now ends only after 60 seconds without data.
 - Push Manager: new folders from an upload belonged to root, and so did the files in them, so Live could not write there. They now get the owner of the folder they are in. Folders from earlier uploads stay as they are.
 - Push Manager: copying a folder into itself did not end.

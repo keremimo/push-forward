@@ -512,6 +512,10 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 func jsonResponse(w http.ResponseWriter, v interface{}) { httpx.JSON(w, v) }
 
 func httpError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errMounted) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	if errors.Is(err, errLinkOut) || errors.Is(err, errNotPlain) {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return

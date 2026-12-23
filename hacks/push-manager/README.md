@@ -19,7 +19,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `GET` | `/api/download?path=<path>` | Download file; if path is a directory, streams a `.zip` |
 | `POST` | `/api/upload?path=<dir>` | Upload file(s) into directory. Multipart form. Optional `relativePath` field preserves folder structure for directory uploads. An upload may take as long as it needs. It ends after 60 seconds without data. |
 | `DELETE` | `/api/delete?path=<path>` | Delete file or empty directory. A link: only the link |
-| `DELETE` | `/api/delete?path=<path>&recursive=true` | Delete file or directory tree. Links in it are removed, not followed |
+| `DELETE` | `/api/delete?path=<path>&recursive=true` | Delete file or directory tree. Links in it are removed, not followed. 409 if another disk is mounted in it: then nothing is deleted |
 | `POST` | `/api/rename` | Rename/move. JSON body: `{"old": "/abs/path", "new": "/abs/path"}` |
 | `POST` | `/api/copy` | Copy file or directory tree. JSON body: `{"src": "/abs/path", "dst": "/abs/path"}`. Both paths must be within allowed roots. Destination must not already exist. Chowns result to match destination directory owner. A link to a file in the allowed roots is copied as that file. Any other link stops the copy before anything is written. |
 | `POST` | `/api/unmount?path=<path>` | Unmount a removable drive. Path must be directly under `/run/media/`. Calls `syscall.Unmount` then removes the udev lock file (`/tmp/.automount-<name>`) so the drive can be re-mounted on next plug. |
@@ -306,7 +306,7 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
 
 - **Path traversal prevention:** every path is checked twice (`src/files.go`). First the text of the path must be under `allowed_roots`. Then all links in it are followed, and the result must be under the real folder of a root again. If not, the answer is 403 and `This link leads out of the folders that Push Manager may use.`
   - Links from one allowed root to another work.
-  - After the check, all work goes through `os.Root`. A link that somebody puts in after the check cannot lead out of the root. It can still lead to another folder in the same root.
+  - After the check, all work goes through `os.Root`. A link that somebody puts in after the check cannot lead out of the root. It can still lead to another folder in the same root. Each drive under `/run/media` is its own root here, so it cannot lead to another drive.
   - Delete and rename act on a link itself, never on its target.
   - A folder ZIP leaves out links to folders, broken links and links that lead out. The log names them.
   - Only plain files can be read. A pipe or a device gets 403.
@@ -323,8 +323,9 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
   - **Still open: all other `GET` routes.** Every page can read them, for example `/api/status` and the picture of the screen.
 - **No auth:** trusted-network model — Push hotspot or local LAN only. Do not expose to internet.
 - **Read-only mode:** set `"read_only": true` in `hack.json` to disable all write operations.
-- **Root protection:** cannot delete or rename an allowed root directory itself, or a folder that contains one. Each name directly under `/run/media` counts as a root: a USB drive cannot be deleted or renamed, but the files and folders on it can. The Files tab on the Push has the same rule.
-- **Atomic uploads:** a file is written under a random name (`.push-upload-...`) in the target folder and then renamed. The same for copies. This prevents partial files. If the power fails during a write, this file can stay in the folder.
+- **Root protection:** cannot delete or rename an allowed root directory itself, or a folder that contains one. Each folder directly under `/run/media` counts as a root: a USB drive cannot be deleted or renamed, but the files and folders on it can. The Files tab on the Push has the same rule.
+- **Never into another disk:** before a folder is deleted, Push Manager looks at everything in it. If another disk is mounted there, the answer is 409 and `Another disk is mounted in this folder. Nothing was deleted.` This includes a folder of the same disk that is mounted a second time (bind mount). A kernel older than 5.8 cannot tell that one apart; the Push has 5.15. A disk that somebody mounts between the look and the delete is not seen. Rename moves a mounted disk along with its folder, and copy only reads it.
+- **Atomic uploads:** a file is written under a random name (`.push-upload-...`) in the target folder and then renamed. The same for copies. This prevents partial files. If it replaces a file, it is first written out to the disk (`fsync`), so a power cut leaves the old or the new file. If the power fails during a write, this file can stay in the folder.
 - **File ownership:** push-manager runs as root. All created/uploaded/copied files and directories are `chown`-ed to match the destination parent directory's owner (new folders too: they get the owner of the deepest folder that was there before). This ensures files copied to `/data/Music/` are owned by `ableton:users` and are visible in Push's Live UI.
 - **Unmount scope:** `/api/unmount` only accepts paths directly under `/run/media/` — one level deep, no traversal.
 

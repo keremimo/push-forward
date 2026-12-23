@@ -448,3 +448,184 @@ func TestPipeIsRefused(t *testing.T) {
 	b.code("download", 403)(b.ask(handleDownload, "data/music/pipe", "", "", ""))
 	b.code("copy", 403)(b.copy("data/music/pipe", "data/music/p2"))
 }
+
+// mount: only in a container that says so (PUSH_TEST_MOUNTS=1, SYS_ADMIN).
+func (b filesBox) mount(from, to, kind string, flags uintptr) {
+	b.Helper()
+	if err := errors.Join(os.MkdirAll(b.at(to), 0o755), unix.Mount(from, b.at(to), kind, flags, "")); err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = unix.Unmount(b.at(to), unix.MNT_DETACH) })
+}
+
+func TestOtherDiskInFolderStays(t *testing.T) {
+	if os.Getenv("PUSH_TEST_MOUNTS") != "1" {
+		t.Skip("no PUSH_TEST_MOUNTS")
+	}
+	for _, kind := range []string{"tmpfs", "bind"} { // bind: same st_dev
+		b := useFiles(t)
+		b.write("elsewhere/x", "x")
+		mount := func(to string) {
+			if kind == "bind" {
+				b.mount(b.at("elsewhere"), to, "", unix.MS_BIND)
+			} else {
+				b.mount("tmpfs", to, "tmpfs", 0)
+			}
+			b.write(to+"/disk", "disk")
+		}
+		mount("data/music/usb")
+		mount("data/music/f/deep/usb")
+		b.write("data/music/f/a", "a")
+		b.write("data/music/f/z", "z")
+		for _, p := range []string{"data/music/usb", "data/music/f", "data/music/f/deep", "data/music/f/deep/usb"} {
+			for _, more := range []string{"&recursive=true", ""} {
+				code, body := b.ask(handleDelete, p, more, "", "")
+				if code != 409 && more != "" || code == 200 || code == 409 && (!strings.Contains(body, "Another disk is mounted") || !strings.Contains(body, "Nothing was deleted")) {
+					t.Errorf("%s: %s%s: %d %s", kind, p, more, code, body)
+				}
+			}
+		}
+		b.has("data/music/usb/disk", "disk")
+		b.has("data/music/f/deep/usb/disk", "disk")
+		b.has("data/music/f/a", "a")
+		b.has("data/music/f/z", "z")
+		// on the other disk itself all is as always
+		b.write("data/music/usb/d/x", "x")
+		b.code(kind+": folder on it", 200)(b.ask(handleDelete, "data/music/usb/d", "&recursive=true", "", ""))
+		// rename and copy lose nothing
+		b.code(kind+": rename the disk", 500)(b.rename("data/music/usb", "data/music/usb2"))
+		b.code(kind+": copy", 200)(b.copy("data/music/f", "data/music/copy"))
+		b.has("data/music/copy/deep/usb/disk", "disk")
+		b.code(kind+": rename the folder", 200)(b.rename("data/music/f", "data/music/g"))
+		b.has("data/music/g/deep/usb/disk", "disk")
+		b.code(kind+": copied folder", 200)(b.ask(handleDelete, "data/music/copy", "&recursive=true", "", ""))
+		b.has("data/music/g/deep/usb/disk", "disk")
+		b.code(kind+": back, for the cleanup", 200)(b.rename("data/music/g", "data/music/f"))
+		b.same()
+	}
+}
+
+// A link swapped in on one drive cannot lead to another drive.
+func TestSwapStaysOnTheDrive(t *testing.T) {
+	for _, c := range [][2]string{{"..", "stick"}, {"../stick", "song"}} {
+		b := useFiles(t)
+		b.write("media/bad/l/x", "x")
+		b.link(c[0], "media/bad/away")
+		stop, done := make(chan bool), make(chan bool)
+		go func() {
+			defer close(done)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if err := unix.Renameat2(unix.AT_FDCWD, b.at("media/bad/l"), unix.AT_FDCWD, b.at("media/bad/away"), unix.RENAME_EXCHANGE); err != nil {
+					t.Error(err)
+					return
+				}
+				time.Sleep(20 * time.Microsecond)
+			}
+		}()
+		p := "media/bad/l/" + c[1]
+		for end := time.Now().Add(2 * time.Second); time.Now().Before(end); {
+			// a look while the link is there finds the real folder on stick: allowed.
+			// Only a path found on "bad" must stay there.
+			if q, err := fileOps.look(b.at(p), false, false); err == nil {
+				if strings.HasPrefix(filepath.Join(q.Name(), q.rel), b.at("media/bad")+"/") {
+					_ = q.RemoveAll(q.rel)
+				}
+				q.Close()
+			}
+			if c[0] == ".." {
+				b.ask(handleDelete, p, "&recursive=true", "", "")
+			}
+		}
+		close(stop)
+		<-done
+		b.has("media/stick/song/s.wav", "s")
+	}
+}
+
+func TestPlainFileBesideDrives(t *testing.T) {
+	b := useFiles(t)
+	b.write("media/lost", "x")
+	b.write("media/lost2", "x")
+	b.code("delete", 200)(b.ask(handleDelete, "media/lost", "", "", ""))
+	b.code("delete all", 200)(b.ask(handleDelete, "media/lost2", "&recursive=true", "", ""))
+	b.has("media/lost", "-")
+	b.has("media/lost2", "-")
+}
+
+func TestReplacedFileIsSynced(t *testing.T) {
+	b := useFiles(t)
+	n := 0
+	defer func(old func(*os.File) error) { syncFile = old }(syncFile)
+	syncFile = func(f *os.File) error { n++; return f.Sync() }
+	b.code("new", 200)(b.upload("data/music", "new", "", "1"))
+	b.code("copy", 200)(b.copy("data/music/set", "data/music/set2"))
+	if n != 0 {
+		t.Errorf("new files: %d", n)
+	}
+	b.code("replace", 200)(b.upload("data/music", "new", "", "2"))
+	if n != 1 {
+		t.Errorf("replaced: %d", n)
+	}
+	syncFile = func(*os.File) error { return syscall.EIO }
+	b.code("disk fails", 500)(b.upload("data/music", "new", "", "3"))
+	b.has("data/music/new", "2")
+	b.same()
+}
+
+func TestFolderWithARootStays(t *testing.T) {
+	b := useFiles(t)
+	b.write("data/music/up/root/x", "x")
+	fileOps = NewFileOps(append(config.AllowedRoots, b.at("data/music/up/root")), false)
+	b.code("delete", 500)(b.ask(handleDelete, "data/music/up", "&recursive=true", "", ""))
+	b.code("rename", 500)(b.rename("data/music/up", "data/music/down"))
+	b.has("data/music/up/root/x", "x")
+}
+
+// The name came after the look: renameNew itself must refuse.
+func TestRenameNewNeverReplaces(t *testing.T) {
+	b := useFiles(t)
+	from, err := fileOps.look(b.at("data/music/a.txt"), false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer from.Close()
+	to, err := fileOps.look(b.at("other/o.txt"), false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer to.Close()
+	if err := renameNew(from, from.rel, to, to.rel); !errors.Is(err, os.ErrExist) {
+		t.Errorf("rename: %v", err)
+	}
+	if err := to.put(to.rel, strings.NewReader("new"), fileOwner{os.Getuid(), os.Getgid()}, false); !errors.Is(err, os.ErrExist) {
+		t.Errorf("put: %v", err)
+	}
+	b.has("data/music/a.txt", "a")
+	b.has("other/o.txt", "o")
+	b.same()
+}
+
+func TestUploadLimit(t *testing.T) {
+	b := useFiles(t)
+	b.code("too big", 400)(b.upload("data/music", "big", "", strings.Repeat("x", 1<<20)))
+	b.has("data/music/big", "-")
+	b.code("fits", 200)(b.upload("data/music", "big", "", strings.Repeat("x", 1<<20-1000)))
+}
+
+func TestReadOnlyChangesNothing(t *testing.T) {
+	b := useFiles(t)
+	config.Settings.ReadOnly = true
+	b.code("delete", 403)(b.ask(handleDelete, "data/music/a.txt", "", "", ""))
+	b.code("delete all", 403)(b.ask(handleDelete, "data/music/set", "&recursive=true", "", ""))
+	b.code("upload", 403)(b.upload("data/music", "x", "", "x"))
+	b.code("copy", 403)(b.copy("data/music/a.txt", "data/music/x"))
+	b.code("rename", 403)(b.rename("data/music/a.txt", "data/music/x"))
+	b.has("data/music/a.txt", "a")
+	b.has("data/music/set/kick.wav", "kick")
+	b.has("data/music/x", "-")
+}
