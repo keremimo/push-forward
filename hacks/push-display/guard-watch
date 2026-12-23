@@ -1,0 +1,72 @@
+#!/bin/sh
+# start-guard run this in background. Look at Live and Push3 every 5 s for 10 min.
+# Same numbers for 60 s: healthy, starts=0. New number 3 times in 300 s: off=crashes.
+# Never restart anything.
+G=${GUARD_DIR:-/data/push-hack/hacks/push-display}/guard
+PROC=${GUARD_PROC:-/proc}
+
+# Install over ssh: must outlive the terminal
+trap '' HUP
+
+put() {
+    echo "$2" >"$G/$1.watch" && [ -s "$G/$1.watch" ] && mv -f "$G/$1.watch" "$G/$1"
+}
+
+# Name of process $1 into NAME. Builtins only: this run while Live play.
+name() {
+    NAME=
+    [ -n "$1" ] && [ -r "$PROC/$1/comm" ] && read -r NAME <"$PROC/$1/comm"
+}
+
+# Set NOW_L and NOW_P, empty = not there. Known number first, list only if needed.
+look() {
+    NOW_L= NOW_P=
+    name "$LIVE"; [ "$NAME" = Live ] && NOW_L=$LIVE
+    name "$PUSH"; [ "$NAME" = Push3 ] && NOW_P=$PUSH
+    [ -n "$NOW_L" ] && [ -n "$NOW_P" ] && return
+    for D in "$PROC"/[0-9]*; do
+        name "${D##*/}"
+        case $NAME in
+            Live) NOW_L=${NOW_L:-${D##*/}} ;;
+            Push3) NOW_P=${NOW_P:-${D##*/}} ;;
+        esac
+        [ -n "$NOW_L" ] && [ -n "$NOW_P" ] && return
+    done
+}
+
+# $1 = tick of the new number before the last one. 60 ticks = 300 s.
+check_loop() {
+    [ -n "$1" ] && [ $((T - $1)) -le 60 ] || return
+    # User prepared an update: keep that reason
+    OFF=
+    [ -r "$G/off" ] && read -r OFF <"$G/off"
+    [ "$OFF" = update ] || put off crashes
+    exit 0
+}
+
+# T = tick now, SAME = tick since both have same number.
+# L1 L2, P1 P2 = ticks of last two new numbers.
+T=0 SAME= HEALTHY= LIVE= PUSH= L1= L2= P1= P2=
+while :; do
+    look
+    if [ -z "$NOW_L" ] || [ -z "$NOW_P" ]; then
+        SAME=
+    elif [ -z "$SAME" ] || [ "$NOW_L" != "$LIVE" ] || [ "$NOW_P" != "$PUSH" ]; then
+        SAME=$T
+    elif [ -z "$HEALTHY" ] && [ $((T - SAME)) -ge 12 ]; then
+        put starts 0 && HEALTHY=1
+    fi
+    # First number is no restart
+    if [ -n "$NOW_L" ] && [ "$NOW_L" != "$LIVE" ]; then
+        [ -n "$LIVE" ] && { check_loop "$L1"; L1=$L2 L2=$T; }
+        LIVE=$NOW_L
+    fi
+    if [ -n "$NOW_P" ] && [ "$NOW_P" != "$PUSH" ]; then
+        [ -n "$PUSH" ] && { check_loop "$P1"; P1=$P2 P2=$T; }
+        PUSH=$NOW_P
+    fi
+    [ "$T" -ge 120 ] && exit 0
+    # No sleep: end, not spin
+    sleep "${GUARD_TICK:-5}" || exit 0
+    T=$((T + 1))
+done

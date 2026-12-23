@@ -1,0 +1,106 @@
+#!/bin/sh
+# Root run this before each start of Push app. Hook safe: print hook path.
+# Not safe, or any trouble: print nothing, Push start without hook. Always exit 0.
+# "start-guard planned": note that we restart Push app ourself. Not a failed start.
+DIR=${GUARD_DIR:-/data/push-hack/hacks/push-display}
+PROC=${GUARD_PROC:-/proc}
+G=$DIR/guard
+HOOK=$DIR/push_hook.so
+
+get() { cat "$G/$1" 2>/dev/null; }
+
+# New file, then mv. Empty file = disk full.
+put() {
+    echo "$2" 2>/dev/null >"$G/$1.guard" && [ -s "$G/$1.guard" ] && mv -f "$G/$1.guard" "$G/$1" 2>/dev/null
+}
+
+# Plain number? Leading 0 or too long break shell math.
+num() {
+    case $1 in
+        0) ;;
+        '' | *[!0-9]* | 0* | ???????????????????*) return 1 ;;
+    esac
+}
+
+# Process $1 alive with word $2 in command line?
+runs() {
+    num "$1" || return 1
+    case $(tr '\0' ' ' 2>/dev/null <"$PROC/$1/cmdline") in
+        *"$2"*) ;;
+        *) return 1 ;;
+    esac
+}
+
+# Uptime, not date: clock jump at boot
+BOOT=$(cat "$PROC/sys/kernel/random/boot_id" 2>/dev/null)
+UP=$(cut -d. -f1 "$PROC/uptime" 2>/dev/null)
+
+if [ "$1" = planned ]; then
+    mkdir -p "$G" 2>/dev/null
+    put planned "$BOOT $UP"
+    exit 0
+fi
+
+# 1. Launcher already run: same answer, touch nothing
+if runs "$(cat "${GUARD_PIDFILE:-/var/lib/push3.pid}" 2>/dev/null)" push3-launcher; then
+    [ "$(get last)" = on ] && echo "$HOOK"
+    exit 0
+fi
+
+mkdir -p "$G" 2>/dev/null || exit 0
+
+# 2. Old watcher must not see our restart
+OLD=$(get watch.pid)
+runs "$OLD" guard-watch && kill "$OLD" 2>/dev/null
+
+# 3. Our own restart: start before it did not fail
+N=$(get starts)
+num "$N" || N=0
+if [ -e "$G/planned" ]; then
+    P=$(get planned)
+    AT=${P#* }
+    if [ -n "$BOOT" ] && [ "$P" = "$BOOT $AT" ] && num "$AT" && num "$UP" &&
+        [ "$AT" -le "$UP" ] && [ $((UP - AT)) -le 120 ] && [ "$N" -gt 0 ]; then
+        N=$((N - 1))
+        put starts "$N" || exit 0
+    fi
+    rm -f "$G/planned" 2>/dev/null || exit 0
+fi
+
+# 4. Reason to leave hook out? No "-v" in VERSION_ID: no version.
+OS=$(sed -n "/^VERSION_ID=/{s/[\"']//g;s/.*-v//p;q;}" "${GUARD_OS_RELEASE:-/etc/os-release}" 2>/dev/null)
+put os "$OS" || exit 0
+
+known() {
+    [ -n "$OS" ] || return 1
+    grep -qxF -e "$OS" "$DIR/known-os" 2>/dev/null || [ "$(get allowed-os)" = "$OS" ]
+}
+
+OFF=$(get off)
+WHY=
+if [ "$OFF" = update ]; then
+    WHY=update
+elif [ "$OFF" = crashes ] || [ "$N" -ge 3 ]; then
+    put off crashes
+    WHY=crashes
+elif ! known; then
+    WHY=version
+elif [ -e "$G/off" ]; then
+    WHY=crashes
+fi
+
+# 5. No hook
+if [ -n "$WHY" ]; then
+    put last "$WHY"
+    exit 0
+fi
+
+# 6. Hook. Watcher must hold no pipe of ours: caller waits for it to close.
+put starts $((N + 1)) || exit 0
+nice -n 10 sh "$DIR/guard-watch" </dev/null >/dev/null 2>&1 &
+if put watch.pid $! && put last on; then
+    echo "$HOOK"
+else
+    kill $! 2>/dev/null
+fi
+exit 0

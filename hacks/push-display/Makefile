@@ -6,7 +6,7 @@ DOCKER      = docker run --rm --platform linux/amd64 \
                 -v "$(CURDIR)":/work -w /work \
                 gcc:12-bullseye
 
-.PHONY: all splash clean test
+.PHONY: all splash clean test test-guard
 
 all: $(HOOK_OUT)
 
@@ -30,6 +30,12 @@ $(GEN_SPLASH): gen_splash/main.go gen_splash/go.mod gen_splash/go.sum
 # Unit test of the filter logic, built and run in the same image
 test:
 	$(DOCKER) sh -c 'gcc -D_GNU_SOURCE -Wall -Wno-unused-function -Isrc -o /tmp/filter_test test/filter_test.c -ldl -lpthread && /tmp/filter_test'
+
+# Start guard and watcher, in both shells. Not root: root can write read-only folders.
+GUARD_RUN = docker run --rm --init --user 65534 -v "$(CURDIR)":/work:ro
+test-guard:
+	$(GUARD_RUN) debian:bookworm-slim sh /work/test/guard_test.sh
+	$(GUARD_RUN) busybox:1.36 sh /work/test/guard_test.sh
 
 clean:
 	rm -f $(HOOK_OUT) $(SPLASH_H) $(GEN_SPLASH)

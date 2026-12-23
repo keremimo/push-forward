@@ -1,0 +1,309 @@
+#!/bin/sh
+# Test start-guard and guard-watch with made-up folders. Run: make test-guard
+# No root: root write in read-only folder too.
+SRC=$(cd "$(dirname "$0")/.." && pwd)
+TMP=$(mktemp -d)
+export GUARD_DIR="$TMP/hack" GUARD_PROC="$TMP/proc" GUARD_OS_RELEASE="$TMP/os-release"
+export GUARD_PIDFILE="$TMP/push3.pid" GUARD_TICK=0.05
+G=$GUARD_DIR/guard
+HOOK=$GUARD_DIR/push_hook.so
+BOOT=11111111-2222-3333-4444-555555555555
+
+# --- helpers ---
+
+fail() { echo "FAIL: $CASE: $*"; end_watchers; exit 1; }
+
+eq() { [ "$2" = "$3" ] || fail "$1: want '$3', got '$2'"; }
+
+state() { cat "$G/$1" 2>/dev/null; }
+
+# Real watchers alive now. Zombie have empty cmdline.
+watchers() {
+    for F in /proc/[0-9]*/cmdline; do
+        case $(tr '\0' ' ' 2>/dev/null <"$F") in
+            *guard-watch*) F=${F%/cmdline}; echo "${F##*/}" ;;
+        esac
+    done 2>/dev/null
+}
+
+end_watchers() { for W in $(watchers); do kill "$W" 2>/dev/null; done; }
+
+# $1 seconds, rest: command that must become true
+soon() {
+    TRIES=$(($1 * 20)); shift
+    while ! "$@"; do
+        TRIES=$((TRIES - 1))
+        [ "$TRIES" -gt 0 ] || return 1
+        sleep 0.05
+    done
+}
+
+# Fake process: number, name, command line words
+proc() {
+    mkdir -p "$GUARD_PROC/$1"
+    echo "$2" >"$GUARD_PROC/$1/comm"
+    N=$1; shift 2
+    printf '%s\0' "$@" >"$GUARD_PROC/$N/cmdline"
+}
+gone() { rm -rf "${GUARD_PROC:?}/$1"; }
+
+uptime_is() { echo "$1.57 999.00" >"$GUARD_PROC/uptime"; }
+
+os_is() { printf 'ID=abletonos\nVERSION_ID="abletonos-x86_64-intel-v%s"\nNAME=x\n' "$1" >"$GUARD_OS_RELEASE"; }
+
+fresh() {
+    end_watchers
+    [ ! -d "$G" ] || chmod 755 "$G"
+    rm -rf "$GUARD_DIR" "$GUARD_PROC" "$GUARD_PIDFILE"
+    mkdir -p "$G" "$GUARD_PROC/sys/kernel/random"
+    cp "$SRC/start-guard" "$SRC/guard-watch" "$SRC/known-os" "$GUARD_DIR/" 2>/dev/null
+    echo "$BOOT" >"$GUARD_PROC/sys/kernel/random/boot_id"
+    uptime_is 500
+    os_is 3.23
+    proc 1 init init
+    proc 50 'Ableton Index' '/opt/push3/Ableton Index'
+}
+
+guard() {
+    OUT=$(sh "$GUARD_DIR/start-guard" "$@" 2>/dev/null)
+    eq 'exit code' $? 0
+}
+
+hook_on() { eq output "$OUT" "$HOOK"; eq last "$(state last)" on; }
+hook_off() {
+    eq output "$OUT" ''
+    eq last "$(state last)" "$1"
+    eq watchers "$(watchers)" ''
+}
+
+# Run the watcher here, no real time. Each sleep is one tick: "$1" gets the tick number.
+watch() {
+    (
+        STEP=$1 TICKS=0
+        sleep() {
+            [ "$1" = 0.05 ] || exit 9
+            TICKS=$((TICKS + 1))
+            echo "$TICKS" >"$TMP/ticks"
+            "$STEP" "$TICKS"
+        }
+        . "$GUARD_DIR/guard-watch"
+    ) 2>/dev/null
+    eq 'watcher exit code' $? 0
+}
+
+apps() { proc 100 Live /opt/push3/Live; proc 200 Push3 /opt/push3/Push3; }
+new_live() { gone "$1"; proc "$2" Live /opt/push3/Live; }
+
+# --- guard ---
+
+known_version() {
+    guard; hook_on
+    eq starts "$(state starts)" 1
+    eq os "$(state os)" 3.23
+}
+unknown_version() {
+    os_is 3.24; guard; hook_off version
+    eq os "$(state os)" 3.24
+    eq starts "$(state starts)" ''
+    # Part is no match, dot is no wildcard
+    os_is 3.2; guard; hook_off version
+    echo 3x24 >>"$GUARD_DIR/known-os"
+    os_is 3.24; guard; hook_off version
+}
+allowed_version() {
+    os_is 3.24; echo 3.24 >"$G/allowed-os"; guard; hook_on
+    os_is 3.25; end_watchers; guard; eq output "$OUT" ''
+    eq last "$(state last)" version
+}
+no_os_release() {
+    rm "$GUARD_OS_RELEASE"; guard; hook_off version
+    echo 'VERSION_ID=3.23' >"$GUARD_OS_RELEASE"; guard; hook_off version
+}
+off_update() { echo update >"$G/off"; echo 5 >"$G/starts"; guard; hook_off update; eq off "$(state off)" update; }
+off_crashes() { echo crashes >"$G/off"; echo 1 >"$G/starts"; guard; hook_off crashes; eq starts "$(state starts)" 1; }
+off_garbage() {
+    echo '???' >"$G/off"; guard; hook_off crashes
+    : >"$G/off"; guard; hook_off crashes
+}
+starts_2() { echo 2 >"$G/starts"; guard; hook_on; eq starts "$(state starts)" 3; }
+starts_3() {
+    echo 3 >"$G/starts"; guard; hook_off crashes
+    eq off "$(state off)" crashes
+    eq starts "$(state starts)" 3
+}
+starts_abc() {
+    for S in abc 08 -1 ''; do
+        echo "$S" >"$G/starts"; guard; hook_on
+        eq "starts after '$S'" "$(state starts)" 1
+    done
+}
+read_only() {
+    echo 1 >"$G/starts"; echo on >"$G/last"
+    chmod 555 "$G"
+    ! touch "$G/x" 2>/dev/null || fail 'can write, run without root'
+    guard
+    eq output "$OUT" ''
+    eq watchers "$(watchers)" ''
+}
+launcher_runs() {
+    guard; hook_on
+    W=$(watchers)
+    proc 300 XPython3Exe /opt/push3/XPython3Exe push3-launcher.pyc
+    echo 300 >"$GUARD_PIDFILE"
+    guard planned
+    guard; hook_on
+    eq starts "$(state starts)" 1
+    eq watchers "$(watchers)" "$W"
+    [ -e "$G/planned" ] || fail 'planned is gone'
+    echo version >"$G/last"; guard; eq output "$OUT" ''
+}
+stale_pidfile() {
+    proc 300 bash bash; echo 300 >"$GUARD_PIDFILE"
+    guard; hook_on
+    eq starts "$(state starts)" 1
+}
+planned_fresh() {
+    echo 2 >"$G/starts"
+    guard planned
+    eq output "$OUT" ''
+    eq planned "$(state planned)" "$BOOT 500"
+    uptime_is 620; guard; hook_on
+    eq starts "$(state starts)" 2
+    [ ! -e "$G/planned" ] || fail 'planned stays'
+}
+planned_old() {
+    echo 2 >"$G/starts"; guard planned
+    uptime_is 621; guard; hook_on
+    eq starts "$(state starts)" 3
+    [ ! -e "$G/planned" ] || fail 'planned stays'
+}
+planned_other_boot() {
+    echo 2 >"$G/starts"; echo "other-boot 499" >"$G/planned"
+    guard; hook_on
+    eq starts "$(state starts)" 3
+    [ ! -e "$G/planned" ] || fail 'planned stays'
+}
+planned_5_times() {
+    guard; hook_on
+    for I in 1 2 3 4 5; do
+        uptime_is $((500 + I * 10)); guard planned; guard; hook_on
+        eq "starts, restart $I" "$(state starts)" 1
+    done
+}
+returns_fast() {
+    A=$(cut -d' ' -f1 /proc/uptime | tr -d .)
+    # As init script call it
+    OUT=$(timeout 3 sh "$GUARD_DIR/start-guard" 2>&1)
+    B=$(cut -d' ' -f1 /proc/uptime | tr -d .)
+    hook_on
+    [ $((B - A)) -lt 100 ] || fail "took $(((B - A) * 10)) ms"
+    [ -n "$(watchers)" ] || fail 'no watcher'
+}
+old_watcher_ends() {
+    guard
+    OLD=$(state watch.pid)
+    is_watcher() { [ "$(watchers)" = "$1" ]; }
+    soon 2 is_watcher "$OLD" || fail "want watcher $OLD, got '$(watchers)'"
+    proc "$OLD" sh sh "$GUARD_DIR/guard-watch"
+    guard
+    NEW=$(state watch.pid)
+    [ "$NEW" != "$OLD" ] || fail 'same watcher'
+    soon 2 is_watcher "$NEW" || fail "want only $NEW, got '$(watchers)'"
+}
+foreign_process() {
+    sleep 30 & F=$!
+    proc "$F" sleep sleep 30
+    echo "$F" >"$G/watch.pid"
+    guard; hook_on
+    sleep 0.1
+    [ -n "$(tr '\0' ' ' <"/proc/$F/cmdline")" ] || fail 'killed'
+    kill "$F"
+}
+guard_starts_real_watcher() {
+    apps; guard; hook_on
+    healthy() { [ "$(state starts)" = 0 ]; }
+    soon 5 healthy || fail "starts is '$(state starts)'"
+}
+
+# --- watcher ---
+
+# Sleep 13 comes after the look at 60 s
+until_60() { [ "$1" -lt 13 ] || exit 0; }
+until_59() { [ "$1" -lt 12 ] || exit 0; }
+w_60() { apps; echo 2 >"$G/starts"; watch until_60; eq starts "$(state starts)" 0; }
+w_59() { apps; echo 2 >"$G/starts"; watch until_59; eq starts "$(state starts)" 2; }
+
+w_no_live() { apps; gone 100; echo 2 >"$G/starts"; watch :; eq starts "$(state starts)" 2; }
+
+s_reset() { case $1 in 6) new_live 100 101 ;; 18) exit 0 ;; esac; }
+w_new_number_resets() { apps; echo 2 >"$G/starts"; watch s_reset; eq starts "$(state starts)" 2; }
+
+s_blink() { case $1 in 6) gone 100 ;; 7) proc 100 Live x ;; 18) exit 0 ;; esac; }
+w_missing_resets() { apps; echo 2 >"$G/starts"; watch s_blink; eq starts "$(state starts)" 2; }
+
+# 20 to 80 is 300 s. Healthy before the first: still watching.
+s_3_in_300() { case $1 in 20) new_live 100 101 ;; 50) gone 101 ;; 52) new_live 101 102 ;; 80) new_live 102 103 ;; esac; }
+w_3_in_300() {
+    apps; echo 2 >"$G/starts"; watch s_3_in_300
+    eq off "$(state off)" crashes
+    eq starts "$(state starts)" 0
+    eq 'last tick' "$(cat "$TMP/ticks")" 80
+}
+s_push3() { case $1 in 2) gone 200; proc 201 Push3 x ;; 4) gone 201; proc 202 Push3 x ;; 6) gone 202; proc 203 Push3 x ;; esac; }
+w_push3() { apps; watch s_push3; eq off "$(state off)" crashes; }
+
+s_2() { case $1 in 2) new_live 100 101 ;; 4) new_live 101 102 ;; 6) gone 200; proc 201 Push3 x ;; esac; }
+w_2() { apps; watch s_2; eq off "$(state off)" ''; }
+
+s_3_in_305() { case $1 in 20) new_live 100 101 ;; 50) new_live 101 102 ;; 81) new_live 102 103 ;; esac; }
+w_3_in_305() { apps; watch s_3_in_305; eq off "$(state off)" ''; }
+
+w_ends() { apps; watch :; eq ticks "$(cat "$TMP/ticks")" 120; }
+
+# Listed before the real one, same name, comes and goes: not a new Live
+s_twin() { if [ $(($1 % 2)) = 0 ]; then gone 10; else proc 10 Live x; fi; }
+w_known_first() { apps; echo 2 >"$G/starts"; watch s_twin; eq off "$(state off)" ''; eq starts "$(state starts)" 0; }
+
+w_keeps_update() { apps; echo update >"$G/off"; watch s_push3; eq off "$(state off)" update; }
+
+# --- run ---
+
+run() { CASE=$1; fresh; "$2"; echo "ok: $CASE"; }
+
+run 'known version prints the path, starts=1, last=on' known_version
+run 'unknown version' unknown_version
+run 'allowed version' allowed_version
+run 'no os-release' no_os_release
+run 'off=update' off_update
+run 'off=crashes' off_crashes
+run 'off=garbage' off_garbage
+run 'starts=2 prints' starts_2
+run 'starts=3 leaves out and writes off' starts_3
+run 'starts=abc' starts_abc
+run 'guard dir read-only prints nothing' read_only
+run 'launcher runs: second call prints the same, starts still 1' launcher_runs
+run 'pid file of another process' stale_pidfile
+run 'planned fresh: starts 2 stays 2' planned_fresh
+run 'planned 121 s old' planned_old
+run 'planned from another boot' planned_other_boot
+run '5 planned restarts keep the hook' planned_5_times
+run 'returns in under 1 s while the watcher runs' returns_fast
+run 'old watcher ends' old_watcher_ends
+run 'a foreign process in watch.pid is not killed' foreign_process
+run 'watcher from the guard: healthy in real time' guard_starts_real_watcher
+run 'watcher: 60 s same: starts=0' w_60
+run 'watcher: 59 s: not' w_59
+run 'watcher: Live missing: not healthy' w_no_live
+run 'watcher: a new number starts the 60 s again' w_new_number_resets
+run 'watcher: a missing Live starts the 60 s again' w_missing_resets
+run 'watcher: 3 new numbers in 300 s: off=crashes' w_3_in_300
+run 'watcher: 3 new numbers of Push3' w_push3
+run 'watcher: 2 new numbers: no off' w_2
+run 'watcher: 3 new numbers in more than 300 s: no off' w_3_in_305
+run 'watcher: ends after 600 s' w_ends
+run 'watcher: known number first' w_known_first
+run 'watcher: off=update stays' w_keeps_update
+
+end_watchers
+rm -rf "$TMP"
+echo 'all passed'
