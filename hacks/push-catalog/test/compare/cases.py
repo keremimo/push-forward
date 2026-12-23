@@ -917,6 +917,32 @@ def _(t):
     t.act("install", "a", ok=True, says=["installed a", "installed b"])
 
 
+@case("install", "requires: one that is there but off")
+def _(t):
+    publish(t, "b")
+    publish(t, "a", requires=["b"])
+    t.act("install", "b", ok=True)
+    t.act("disable", "b", ok=True)
+    t.act("install", "a", ok=True, lacks="dependency: b")
+
+
+@case("install", "an update to a version without a program")
+def _(t):
+    publish(t, "a")
+    t.act("install", "a", ok=True)
+    publish(t, "a", archive(*parts("a", "2", binary="")), "2")
+    t.act("install", "a", ok=True, says="no binary")
+
+
+@case("install", "an update of a hack that is off")
+def _(t):
+    publish(t, "a")
+    t.act("install", "a", ok=True)
+    t.act("disable", "a", ok=True)
+    publish(t, "a", version="2")
+    t.act("install", "a", ok=True, says="installed a v2")
+
+
 @case("install", "requires: a bad id, and one that cannot be installed")
 def _(t):
     publish(t, "../x")
@@ -1148,7 +1174,7 @@ def _(t):
     big = [entry("a/first", "2"), entry("a/big", b"x" * (30 << 20)), entry("a/last", "2")]
     publish(t, "a", archive(*parts("a", "2", extra=big)), "2")
     t.act("install", "a", ok=False)
-    t.expect(len(hack_processes()) == 1, "the old version does not run")
+    t.expect(len(hack_processes()) == 2, "the old version does not run, or b")
     fill(t.base + "/fill")
     t.act("disable", "b")
 
