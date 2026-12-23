@@ -1,0 +1,13 @@
+# Wanted differences between the Go code (OLD, with :go) and the Rust part (NEW).
+# One line for each: its number, a space, then the line that run.sh prints after "DIFFERENT ".
+# A line that does not occur is an error too. So a line comes in with the Rust code that
+# makes the difference, not before.
+#
+# The numbers are those of "Wanted differences" in plans/2026-12-23-rust-push-manager-files.md.
+# These do not show here, or only in part:
+#   F1       a link: both sides 403. The race is a rule in cases.py, not a line here
+#   F3       links in a ZIP: both sides leave them out. Only the read error in the middle is left
+#   F8, F13  both sides do it since bab2f97
+#   F11      times are compared as moments
+#   F12      both sides sort by bytes since bab2f97
+# A folder with another disk in it: both sides 409 since b6fc874.

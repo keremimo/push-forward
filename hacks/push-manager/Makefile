@@ -52,7 +52,7 @@ ifneq ($(shell for k in $(KEYS); do echo "$$k" | grep -qE '^RW[A-Za-z0-9+/]{54}$
 $(error not a minisign Ed25519 public key: $(KEYS))
 endif
 
-.PHONY: all build build-local release-check rust test-rust test-drives clean fmt vet
+.PHONY: all build build-local release-check rust test-rust test-drives test-compare clean fmt vet
 
 all: build
 
@@ -111,6 +111,13 @@ test-drives:
 	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$$(go env GOHOSTARCH) go test -c -o ../$(BUILD_DIR)/drives.test .
 	$(DRIVES) busybox:1.36 /t $(BUILD_DIR) drives.test "$(DRIVE_OPT) -e PUSH_TEST_DRIVE=vfat" ./drives.test -test.run 'Pulled|Drive|Disk'
 	$(DRIVES) debian:bookworm-slim /t $(BUILD_DIR) drives.test "$(DRIVE_OPT) -e PUSH_TEST_DRIVE=ext4" ./drives.test -test.run 'Pulled|Drive|Disk'
+
+# Two builds with the same requests: same answers, same files? 4 minutes, needs Docker.
+# OLD, NEW: a program, with :go its Go code answers. Exit codes: test/README.md
+OLD ?= $(BINARY):go
+NEW ?= $(BINARY)
+test-compare:
+	test/compare/run.sh "$(OLD)" "$(NEW)" test/compare/wanted.txt
 
 fmt:
 	cd $(SRC_DIR) && go fmt ./...
