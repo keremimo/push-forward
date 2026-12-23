@@ -200,7 +200,7 @@ Without `EXPECT` it signs too, but says that nothing was compared.
 
 ## box.sh
 
-This script runs one command in a new Docker container, on a copy of the files. The Makefiles use it for tests and for the build of `push_hook.so`. The files go in as a tar archive, because a mounted folder on a Mac can show old files for a moment after a change. The files belong to root in the container, and the command runs as the user `nobody`. The arguments are at the top of the script.
+This script runs one command in a new Docker container, on a copy of the files. The Makefiles use it for tests and for the build of `push_hook.so`. The files go in as a tar archive, because a mounted folder on a Mac can show old files for a moment after a change. The files belong to root in the container, and the command runs as the user `nobody` (as root with `BOX_USER=root`, for builds). The arguments are at the top of the script.
 
 ## name_test.sh
 

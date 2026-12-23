@@ -67,12 +67,12 @@ test-compare-self:
 	test/compare/run.sh "$(HOOK_A)" "$(HOOK_A)"
 
 # $(call cargo_so,out,cargo arguments). Sources in as tar, result out on stdout: a shared folder can show
-# an old state for a moment. RUSTUP_TOOLCHAIN: no download because of rust-toolchain.toml.
+# an old state for a moment. RUST_SRC is from the root of the repo. RUSTUP_TOOLCHAIN: no download because of rust-toolchain.toml.
 define cargo_so
 	mkdir -p build/cargo
-	tar -C ../.. --no-xattrs -cf - $(RUST_SRC) | docker run --rm -i --platform linux/amd64 \
-	  -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -v "$(CURDIR)/build/cargo":/cargo $(RUST_IMAGE) \
-	  sh -ec 'mkdir /w; cd /w; tar -xf -; cargo build --release --locked -p push-hook $(2) >&2; \
+	BOX_USER=root $(BOX) $(RUST_IMAGE) /w ../.. "$(RUST_SRC)" "--platform linux/amd64 \
+	  -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -v $(CURDIR)/build/cargo:/cargo" \
+	  sh -ec 'cargo build --release --locked -p push-hook $(2) >&2; \
 	    cat target/release/libpush_hook.so' >$(1).new
 	chmod 755 $(1).new
 	mv $(1).new $(1)

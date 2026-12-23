@@ -160,7 +160,9 @@ plugin was gone.
 - `core/livedevice/vst3/build.sh` builds `livedevice.so` in Docker
   (Ubuntu 22.04, the same glibc as the Push). Then it runs Steinberg's
   validator and a playtest of each example device against `ldexample`.
-  `build.sh test` checks the committed binary without building it.
+  `build.sh test` checks the committed binary without building it. Both work
+  on a copy of the files and build from clean, so no old file or object can
+  get in. A new `livedevice.so` replaces the old one only if all tests passed.
 - On the Push, `core/livedevice/tools/restart-live.sh` (as root) restarts Live
   with no one at the Push: Live saves its preferences, stops, and the Push's
   launcher starts it again. The script answers Yes when Live asks "Would you

@@ -18,9 +18,18 @@ if [ ! -d .sdk/pluginterfaces ]; then
     https://github.com/steinbergmedia/vst3sdk.git .sdk
 fi
 
-CORE=$(cd ../.. && pwd)
-docker run --rm --platform linux/amd64 -v "$CORE":/core -v push-hack-livedevice-gomod:/root/go/pkg/mod \
-  -w /core/livedevice/vst3 -e MODE="${1:-build}" "$IMAGE" sh -ec '
+# On a copy of the files, never a mounted folder (scripts/box.sh says why). From clean each time:
+# an old object could stay after a change. The new plugin comes back on stdout, and only
+# replaces the old one if all tests passed.
+MODE=${1:-build}
+NEW=livedevice.so.new
+trap 'rm -f "$NEW"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+BOX_USER=root sh ../../../scripts/box.sh "$IMAGE" /core ../.. "go.mod go.sum livedevice" \
+  "--platform linux/amd64 -v push-hack-livedevice-gomod:/root/go/pkg/mod -e MODE=$MODE" sh -ec '
+  exec 3>&1 1>&2
+  cd livedevice/vst3
   cmake -S . -B .build -G Ninja -DCMAKE_BUILD_TYPE=Release >/dev/null
   if [ "$MODE" = build ]; then
     cmake --build .build > .build/log.txt 2>&1 || { grep -E "error|Error" -A3 .build/log.txt | head -40; exit 1; }
@@ -43,4 +52,9 @@ docker run --rm --platform linux/amd64 -v "$CORE":/core -v push-hack-livedevice-
   # a title with a character Go escapes in JSON (\u003e) reaches the host whole
   .build/bin/Release/playtest "$B" "Example Gain" 10 | grep -qx "param: In>Out" ||
     { echo "FAIL: the parameter title of Example Gain is not In>Out"; exit 1; }
-'
+  [ "$MODE" != build ] || cat livedevice.so >&3
+' >"$NEW"
+if [ "$MODE" = build ]; then
+  chmod 755 "$NEW"
+  mv "$NEW" livedevice.so
+fi
