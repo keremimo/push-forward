@@ -633,7 +633,7 @@ var cutPoint = func(what string) {}
 func (a *Applier) installFile(p *Pending, mf ManifestFile, files string) error {
 	dest := a.cfg.Targets[mf.Path]
 	if _, err := os.Stat(filepath.Dir(dest)); err != nil {
-		return nil // that hack is not installed here
+		return nil // folder is gone, but its service script is there: without it fits says no
 	}
 	if cur, err := fileSHA(dest); err == nil && cur == strings.ToLower(mf.SHA256) {
 		return nil // already the same file

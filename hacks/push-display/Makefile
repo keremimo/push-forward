@@ -2,9 +2,9 @@ HOOK_SRC    = src/push_hook.c
 HOOK_OUT    = push_hook.so
 SPLASH_H    = src/splash_data.h
 GEN_SPLASH  = gen_splash/gen_splash
-DOCKER      = docker run --rm --platform linux/amd64 \
-                -v "$(CURDIR)":/work -w /work \
-                gcc:12-bullseye
+# In a container, on a copy of the files
+BOX         = sh ../../scripts/box.sh
+GCC         = $(BOX) gcc:12-bullseye /work . "src test/filter_test.c" "--platform linux/amd64"
 
 # Hook in Rust. Not the shipped one yet: `all` stays the C hook.
 RUST_OUT    = build/push_hook_rust.so
@@ -19,9 +19,12 @@ all: $(HOOK_OUT)
 
 # Build push_hook.so (requires splash_data.h)
 $(HOOK_OUT): $(HOOK_SRC) $(SPLASH_H)
-	$(DOCKER) gcc -shared -fPIC -o $@ $(HOOK_SRC) -ldl -lpthread -O2 \
+	mkdir -p build
+	$(GCC) sh -c 'gcc -shared -fPIC -o /tmp/hook.so $(HOOK_SRC) -ldl -lpthread -O2 \
 	  -Wall -Wno-unused-function \
-	  -D_GNU_SOURCE
+	  -D_GNU_SOURCE >&2 && cat /tmp/hook.so' >build/$@.new
+	chmod 755 build/$@.new
+	mv build/$@.new $@
 	@echo "Built: $@  ($$(file $(HOOK_OUT) | grep -o 'ELF.*'))"
 
 # Generate splash_data.h from the gen_splash Go tool
@@ -36,18 +39,20 @@ $(GEN_SPLASH): gen_splash/main.go gen_splash/go.mod gen_splash/go.sum
 
 # Unit test of the filter logic, built and run in the same image
 test:
-	$(DOCKER) sh -c 'gcc -D_GNU_SOURCE -Wall -Wno-unused-function -Isrc -o /tmp/filter_test test/filter_test.c -ldl -lpthread && /tmp/filter_test'
+	$(GCC) sh -c 'gcc -D_GNU_SOURCE -Wall -Wno-unused-function -Isrc -o /tmp/filter_test test/filter_test.c -ldl -lpthread && /tmp/filter_test'
 
 # Start guard, watcher and service, in both shells. Then the install scripts. Not root: root can write read-only folders.
 # /opt/push3: test put real programs there.
 OK = sh ../../scripts/test/ok.sh
-GUARD_RUN = docker run --rm --init --user 65534 --tmpfs /opt/push3:exec,mode=1777 -v "$(CURDIR)":/work:ro
+GUARD_FILES = "start-guard guard-watch known-os service.initd test" "--tmpfs /opt/push3:exec,mode=1777"
+IN_DEBIAN = $(BOX) debian:bookworm-slim /work . $(GUARD_FILES)
+IN_BUSYBOX = $(BOX) busybox:1.36 /work . $(GUARD_FILES)
 test-guard:
-	$(OK) guard_test $(GUARD_RUN) debian:bookworm-slim sh /work/test/guard_test.sh
-	$(OK) guard_test $(GUARD_RUN) busybox:1.36 sh /work/test/guard_test.sh
-	$(OK) service_test $(GUARD_RUN) debian:bookworm-slim sh /work/test/service_test.sh
-	$(OK) service_test $(GUARD_RUN) busybox:1.36 sh /work/test/service_test.sh
-	$(OK) install_test docker run --rm --init --user 65534 -v "$(CURDIR)/../..":/repo:ro debian:bookworm-slim \
+	$(OK) guard_test $(IN_DEBIAN) sh /work/test/guard_test.sh
+	$(OK) guard_test $(IN_BUSYBOX) sh /work/test/guard_test.sh
+	$(OK) service_test $(IN_DEBIAN) sh /work/test/service_test.sh
+	$(OK) service_test $(IN_BUSYBOX) sh /work/test/service_test.sh
+	$(OK) install_test $(BOX) debian:bookworm-slim /repo ../.. installer "" \
 	  bash /repo/hacks/push-display/test/install_test.sh
 
 # Two builds of the hook, same input: every output must be the same (Docker, half a minute).

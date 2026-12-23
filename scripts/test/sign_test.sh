@@ -234,7 +234,7 @@ has "no private key at $R/none/minisign.key" || fail "none: text"
 CASE="layout number"
 # release LAYOUT TAG: a commit with this number (or this text), and its tag
 layout() {
-    printf '%s\n' "$1" >releasemeta.json
+    printf '%s\n' "$1" | sed 's/^{\(..*\)}$/{+  \1+}/' | tr + '\n' >releasemeta.json # one line each: install.sh reads it so
     git commit -qam "$1" && git tag -f "$2" >/dev/null || fail "commit"
 }
 layout '{"layout": 3}' v7.8.7

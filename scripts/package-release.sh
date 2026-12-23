@@ -34,10 +34,15 @@ fi
 
 # Number that the service scripts on the Push must have (install.sh writes it). The update
 # from the Push refuses a release without it.
+# install.sh has no JSON reader, it wants the number on its own line. Both must read the same.
+LAYOUT="$(source lib/common.sh && layout_number)" || exit 1
 python3 -c '
 import json, sys
 n = json.load(open("releasemeta.json")).get("layout")
-sys.exit(type(n) is not int or n < 1)' || { echo "error: releasemeta.json has no good layout number" >&2; exit 1; }
+sys.exit(type(n) is not int or n < 1 or str(n) != sys.argv[1])' "$LAYOUT" || {
+    echo "error: layout in releasemeta.json is not good, or install.sh reads another one: $LAYOUT" >&2
+    exit 1
+}
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 

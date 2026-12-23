@@ -68,6 +68,10 @@ make -C hacks/push-display test-guard   # start guard, watcher, service, install
 make -C hacks/push-display test-rust test-compare   # Rust hook, its Plugins script, and C against Rust (Docker, python3.11)
 ```
 
+Tests and builds in Docker get their files as a copy (`scripts/box.sh`, tar on stdin), never from a
+mounted repo: on a Mac a mounted folder shows old state for a moment after a change, so a test could
+say ok to old files.
+
 The rest of push-manager builds for Linux only. Check it with
 `cd hacks/push-manager/src && GOOS=linux GOARCH=amd64 go vet ./...`.
 

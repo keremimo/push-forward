@@ -10,7 +10,7 @@ unset PUSH_HACK_VERSION
 fail() { echo "FAIL: $*"; exit 1; }
 
 copy() { mkdir -p "$R/$(dirname "$1")"; cp -R "$REPO/$1" "$R/$1"; }
-for F in VERSION brand.env releasemeta.json remote-script scripts/package-release.sh \
+for F in VERSION brand.env releasemeta.json remote-script lib scripts/package-release.sh \
     hacks/push-display/{push_hook.so,start-guard,guard-watch,known-os,src/push_hook.c}; do
     copy "$F"
 done
@@ -70,8 +70,9 @@ echo >>"$R/hacks/push-display/known-os"
 
 # --- no layout number, no release ---
 cp "$R/releasemeta.json" "$R/meta"
-for META in '{}' '{"needs_reinstall": false}' '{"layout": 0}' '{"layout": -1}' '{"layout": "1"}' '{"layout": 1.5}' '{"layout": true}'; do
-    echo "$META" >"$R/releasemeta.json"
+for META in '{}' '{"needs_reinstall": false}' '{"layout": 0}' '{"layout": -1}' '{"layout": "1"}' '{"layout": 1.5}' '{"layout": true}' \
+    '{"layout": 1}' '{\n  "layout": 1, "layout": 2\n}' '{\n  "layout": 1,\n  "layout": 2\n}'; do # good JSON, but install.sh reads it by lines
+    printf "$META\n" >"$R/releasemeta.json"
     rm -rf "$R/dist"
     bash "$R/scripts/package-release.sh" >"$R/out" 2>&1 && fail "$META: exit 0"
     grep -q "layout" "$R/out" || fail "$META: does not say why"

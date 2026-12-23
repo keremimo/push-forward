@@ -148,7 +148,7 @@ The script does not sign anything. The tarball has no user name, no `._` files a
 
 For a test build with another version, set `PUSH_HACK_VERSION=0.1.99-alpha`. The Makefiles also read this variable. Never use it for a real release.
 
-`layout` is a number for what our scripts put in `/etc`. `install.sh`, `install.sh --repair` and `deploy.sh` write the same number into the service scripts on the Push. Raise it by one in `releasemeta.json` when a release needs something new under `/etc`. A Push with a smaller number then does not install the update by itself and asks for the installer. Never make it smaller. Without a good number, `package-release.sh`, `install.sh` and `deploy.sh` stop before they do anything.
+`layout` is a number for what our scripts put in `/etc`. `install.sh`, `install.sh --repair` and `deploy.sh` write the same number into the service scripts on the Push. Raise it by one in `releasemeta.json` when a release needs something new under `/etc`. A Push with a smaller number then does not install the update by itself and asks for the installer. Never make it smaller. Keep it on a line of its own: `install.sh` reads the file by lines, and `package-release.sh` stops if it reads another number. Without a good number, `package-release.sh`, `install.sh` and `deploy.sh` stop before they do anything.
 
 `make test-scripts` tests this script on a copy of the repo, with stand-in programs. It also runs these tests:
 
@@ -197,6 +197,10 @@ At the end `dist/` has the archive, `manifest.json` and `manifest.json.<number o
 Without `EXPECT` it signs too, but says that nothing was compared.
 
 `scripts/test/sign_test.sh` tests all this in a clone, with keys that it makes and throws away. It uses a stand-in for minisign. To test with the real one: `MINISIGN=/path/to/minisign bash scripts/test/sign_test.sh`.
+
+## box.sh
+
+This script runs one command in a new Docker container, on a copy of the files. The Makefiles use it for tests and for the build of `push_hook.so`. The files go in as a tar archive, because a mounted folder on a Mac can show old files for a moment after a change. The files belong to root in the container, and the command runs as the user `nobody`. The arguments are at the top of the script.
 
 ## name_test.sh
 

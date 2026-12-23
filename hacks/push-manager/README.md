@@ -647,7 +647,7 @@ Start the install with **Update now**, the bar's **Update**, or UPDATE then OK o
 
 - An update cannot write to `/etc`. So each release says which layout of our files in `/etc` it needs: `layout` in the signed `manifest.json`, from `releasemeta.json`.
 - `install.sh` and `install.sh --repair` write the number into our three service scripts, as the last line: `# push-hack-layout: 1`. An AbletonOS update removes the scripts, and the number with them.
-- Push Manager takes the lowest number of `/etc/init.d/push-hack-push-manager`, `-push-catalog` and `-push-display`. A script that is missing, has no such line, has two, or has a damaged one counts as 0.
+- Push Manager takes the lowest number of `/etc/init.d/push-hack-push-manager`, `-push-catalog` and `-push-display`. A script that is missing, has no such line, has two, or has a damaged one counts as 0. So an update needs all three parts. If you removed one on purpose, for example with `uninstall.sh --hack push-display`, every update needs `install.sh`.
 - If this number is smaller than the one in the manifest, the bar says "This version needs the installer on a computer". It has no button to install. The archive is not downloaded. Push Manager reads the scripts again every 2 seconds while it shows this, and once more at the install. So after `install.sh --repair` of the new version the normal bar comes by itself.
 - A release without a number is refused, and no bar shows.
 
@@ -661,7 +661,7 @@ Start the install with **Update now**, the bar's **Update**, or UPDATE then OK o
 - The order is fixed: the PushHack folder, `push-catalog`, `push_hook.so`, `known-os`, `guard-watch`, `start-guard`, `push-manager`. The way back is the other way round. The Push app can start in the middle of an update, so each file goes in after the files that it reads: a new `start-guard` never runs an old `guard-watch`, and a new `known-os` never stands beside an old hook. An old `start-guard` can run a new `guard-watch`, so a new `guard-watch` must work with the `start-guard` of the release before.
 - A `guard-watch` that runs keeps its old file until it ends. The new start check works from the next start of the Push app.
 - Live reads a Remote Script only when it starts. After an update that changes `PushHack`, restart Live to load the new one. Push Manager never restarts Live.
-- It never changes `/etc`, `hack.json`, a hack from the catalog, or Push3. A hack that is not installed is skipped.
+- It never changes `/etc`, `hack.json`, a hack from the catalog, or Push3. If the folder of one of the three parts is missing but its service script is there, the update skips that part. Without the script it needs `install.sh`, see "Layout number".
 - If the `shm_protocol` of the release differs from the hook that Push3 has loaded, the update refuses until Push restarts.
 - A new `push_hook.so` loads at the next restart of Push3. The updater never restarts Push3.
 
