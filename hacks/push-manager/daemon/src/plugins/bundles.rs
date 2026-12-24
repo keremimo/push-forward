@@ -279,7 +279,7 @@ impl Store {
     }
 
     /// The phase of `p` when it is not to be removed.
-    fn kept_phase(&self, p: &Plugin) -> String {
+    pub(super) fn kept_phase(&self, p: &Plugin) -> String {
         match p.phase.as_str() {
             _ if self.waits(p) => STAGED.into(),
             REMOVING if p.was.is_empty() => READY.into(),

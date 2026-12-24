@@ -137,7 +137,7 @@ pub fn read(folder: &Folder, name: &OsStr) -> Done<Vec<u8>> {
     Ok(data)
 }
 
-fn hex(sum: Sha256) -> String {
+pub fn hex(sum: Sha256) -> String {
     let mut text = String::new();
     for byte in sum.finalize() {
         let _ = write!(text, "{byte:02x}");
@@ -258,7 +258,13 @@ impl Disk {
         }
     }
 
+    /// For files of a job that nobody needs after a cut.
+    pub fn steps(&self) -> &Steps {
+        &self.steps
+    }
+
     /// Before each change. Err: Go has ended, another owner can come.
+    #[cfg_attr(not(test), allow(unused_variables))]
     fn begin(&self, what: &str, folder: &Folder, name: &OsStr) -> Done {
         #[cfg(test)]
         cut::step(what, folder, name, true)?;
