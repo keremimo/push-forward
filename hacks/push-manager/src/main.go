@@ -575,6 +575,7 @@ var partRoutes = []struct {
 	{"plugins", "/api/plugins/link", noWindow},
 	{"plugins", "/api/plugins/window", noWindow},
 	{"plugins", "/api/plugins/window/pin", noWindow},
+	{"plugins", "/api/plugins/window/cancel", noWindow},
 	{"plugins", "/api/plugins/window/open", noWindow},
 	{"plugins", "/api/plugins/window/again", noWindow},
 	{"plugins", "/api/plugins/window/token", noWindow},
@@ -606,7 +607,7 @@ func startParts(configPath string) {
 				log.Printf("safestart: newest plugins: %v", err)
 			}
 		},
-		Show:     showLines,
+		Show:     showPIN,
 		Fetch:    plugins.Get,
 		TakeOver: ownPlugins,
 		Battery: func() (int, string, bool) {

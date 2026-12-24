@@ -17,7 +17,7 @@ func noWindow(w http.ResponseWriter, r *http.Request) {
 }
 
 // pinUntil: a PIN is on the screen, unix ms. The screen can be read by everybody in the network, so
-// these routes wait. Hacks on the Push itself still see it.
+// these routes wait. osdWorker sets it back. Hacks on the Push itself still see it.
 var pinUntil atomic.Int64
 
 func hidesPIN(next http.HandlerFunc) http.HandlerFunc {
@@ -42,15 +42,17 @@ func needsScreen(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// showLines: for the Rust part. Never waits.
-func showLines(lines []rustpart.Line, d time.Duration) {
-	pinUntil.Store(time.Now().Add(d).UnixMilli())
+// showPIN: for the Rust part. No lines: the PIN goes away. Never waits.
+func showPIN(lines []rustpart.Line, d time.Duration) {
+	if len(lines) > 0 {
+		pinUntil.Store(time.Now().Add(d).UnixMilli()) // before it is drawn
+	}
 	all := make([]OSDLine, len(lines))
 	for i, l := range lines {
 		all[i] = OSDLine{Text: l.Text, Scale: min(max(l.Scale, 1), 6)}
 	}
 	select {
-	case osdCh <- OSDRequest{Lines: all, Duration: d}:
+	case osdCh <- OSDRequest{Lines: all, Duration: d, PIN: true}:
 	default: // many wait already
 	}
 }

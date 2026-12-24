@@ -72,6 +72,12 @@ pub fn main(args: &[OsString]) -> Done {
 /// Live comes first, in all. A child that we become keeps it.
 fn be_small() {
     let _ = rustix::process::setpriority_process(None, NICE);
+    // Many plugins start their threads in the normal class, and the kernel refuses that to an idle one
+    // without this limit (run.rs in the daemon sets it). Then the plugin never draws.
+    let back = rustix::process::getrlimit(Resource::Nice).current;
+    if back.is_none_or(|most| most >= 20 - NICE as u64) {
+        crate::plugin::be_idle();
+    }
     let _ = rustix::process::set_parent_process_death_signal(Some(Signal::KILL));
     let _ = fs::write("/proc/self/oom_score_adj", "1000");
     let none = Rlimit {

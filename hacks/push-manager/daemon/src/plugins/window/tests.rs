@@ -8,6 +8,7 @@ fn windows(part: &Part) -> Arc<Windows> {
 
 fn with_pin(all: &Windows, digits: &str) {
     all.all().pin = Some(Pin {
+        ask: "mine".into(),
         digits: digits.into(),
         plugin: "A.vst3".into(),
         until: Instant::now() + PIN,

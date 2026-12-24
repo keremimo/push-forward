@@ -333,7 +333,8 @@ impl Link {
         }
     }
 
-    /// Lines on the Push's screen, each with its size, for so many seconds. Go draws.
+    /// A PIN on the Push's screen: lines, each with its size, for so many seconds. None: it goes away.
+    /// Go draws.
     pub fn show(&self, lines: &[(&str, u8)], seconds: u64) -> io::Result<()> {
         let line = |(text, scale): &(&str, u8)| json!({ "text": text, "scale": scale });
         let lines: Vec<_> = lines.iter().map(line).collect();

@@ -410,6 +410,7 @@ type OSDRequest struct {
 	Lines      []OSDLine
 	Duration   time.Duration
 	OnComplete func()
+	PIN        bool // stays on top: drawn again each second. No lines: take it away now
 }
 
 // osdCh is the send channel for OSD requests. Buffered to avoid blocking callers.
@@ -426,12 +427,34 @@ func osdWorker() {
 		gen       uint64
 		savedMode uint32
 		hasActive bool
+		pin       bool // what is active is a PIN
 	)
+	// with mu held
+	pinGone := func() {
+		if pin {
+			pin = false
+			pinUntil.Store(0)
+			log.Print("PIN gone")
+		}
+	}
 
 	for req := range osdCh {
 		ensureShm()
 
 		mu.Lock()
+		if req.PIN && len(req.Lines) == 0 {
+			if pin {
+				gen++
+				hasActive = false
+				if err := shmSetMode(savedMode); err != nil {
+					log.Printf("osd: restore mode: %v", err)
+				}
+				pinGone()
+			}
+			mu.Unlock()
+			continue
+		}
+		pinGone()
 		gen++
 		myGen := gen
 		if !hasActive {
@@ -464,7 +487,28 @@ func osdWorker() {
 
 		dur := req.Duration
 		onComplete := req.OnComplete
+		if req.PIN {
+			mu.Lock()
+			pin = true
+			pinUntil.Store(time.Now().Add(dur).UnixMilli())
+			mu.Unlock()
+			log.Print("PIN shown")
+		}
 		go func() {
+			// Live or another hack can draw over it, or the panel misses the one frame
+			for end := time.Now().Add(dur); req.PIN && time.Until(end) > time.Second; {
+				time.Sleep(time.Second)
+				mu.Lock()
+				if gen != myGen {
+					mu.Unlock()
+					return
+				}
+				if shmWritePixels(pixels) == nil && shmGetMode() != ModeTakeover {
+					shmSetMode(ModeTakeover)
+				}
+				mu.Unlock()
+				dur = time.Until(end)
+			}
 			time.Sleep(dur)
 			mu.Lock()
 			if gen != myGen {
@@ -473,6 +517,7 @@ func osdWorker() {
 				return
 			}
 			hasActive = false
+			pinGone()
 			mu.Unlock()
 			if err := shmSetMode(restoreMode); err != nil {
 				log.Printf("osd: restore mode: %v", err)

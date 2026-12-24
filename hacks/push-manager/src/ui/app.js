@@ -2770,17 +2770,26 @@ async function winAsk(bundle) {
     WIN.device = await plugDialog('win-pick');
     if (!WIN.device) return;
   }
-  try { await plugPost('window/pin', {plugin: bundle}); }
+  try { WIN.ask = (await plugPost('window/pin', {plugin: bundle})).ask; }
   catch (e) { plugFailed(e); return; }
   $('win-digits').value = '';
   $('win-pin-err').textContent = '';
   WIN.bundle = bundle;
-  if (await plugDialog('win-pin') !== 'yes') return;
+  if (await plugDialog('win-pin') !== 'yes') { winNoPin(); return; }
+  WIN.ask = '';
   $('win-name').textContent = winName(bundle);
   $('win-say').textContent = '';
   history.pushState({view: 'window'}, '');
   show('window');
 }
+// Takes the PIN off the Push. keepalive: also while the page goes away
+function winNoPin() {
+  if (!WIN.ask) return;
+  fetch('/api/plugins/window/cancel', {method: 'POST', keepalive: true, headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ask: WIN.ask})}).catch(() => {});
+  WIN.ask = '';
+}
+window.addEventListener('pagehide', winNoPin);
 $('win-pin-no').onclick = () => $('win-pin').close('');
 $('win-pin-form').addEventListener('submit', async e => {
   e.preventDefault();

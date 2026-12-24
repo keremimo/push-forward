@@ -666,13 +666,17 @@ unsafe extern "C" fn x_gone(_: *mut c_void) -> i32 {
 }
 
 /// Without it, libX11 ends us at the first small mistake of the plugin.
-fn x_mistakes() {
+fn prepare_x() {
     type Handler = unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32;
     type Gone = unsafe extern "C" fn(*mut c_void) -> i32;
     let Ok(x11) = open_library(OsStr::new("libX11.so.6")) else {
         return; // then the plugin does not use it
     };
     unsafe {
+        // first of all calls. libX11 before 1.8 does not do it alone, and plugins use more threads
+        if let Some(threads) = symbol::<unsafe extern "C" fn() -> i32>(x11, c"XInitThreads") {
+            threads();
+        }
         if let Some(set) = symbol::<unsafe extern "C" fn(Handler)>(x11, c"XSetErrorHandler") {
             set(x_error);
         }
@@ -682,11 +686,17 @@ fn x_mistakes() {
     }
 }
 
+/// Only when nobody else wants the processor. Our children and later threads have it too.
+pub fn be_idle() {
+    let none = libc::sched_param { sched_priority: 0 };
+    unsafe { libc::sched_setscheduler(0, libc::SCHED_IDLE, &none) };
+}
+
 impl Plugin {
     /// `class`: None takes the first one that makes or changes sound.
     pub fn load(so: &Path, class: Option<[u8; 16]>, screen: Rc<Screen>) -> Result<Plugin, String> {
+        prepare_x(); // before the plugin can use it
         let library = open_library(so.as_os_str())?;
-        x_mistakes();
         unsafe {
             if let Some(entry) =
                 symbol::<unsafe extern "C" fn(*mut c_void) -> bool>(library, c"ModuleEntry")

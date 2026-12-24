@@ -1,13 +1,16 @@
 //! One window from its start to its end: Xvnc and the plugin's program, both as user ableton. This
 //! thread is their parent. They end with it, see `be_small` in window/src/window.rs.
 
+use super::pace::Pace;
 use super::screen::{Programs, ready};
 use super::{Phase, Windows, devices};
 use crate::log;
 use crate::plugins::store::Store;
 use crate::run::User;
 use rustix::param::page_size;
-use rustix::process::{Pid, Signal, geteuid, kill_process_group};
+use rustix::process::{
+    Pid, Resource, Rlimit, Signal, geteuid, getrlimit, kill_process_group, setrlimit,
+};
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -27,14 +30,18 @@ pub type Report<'a> = dyn Fn(&str, u64, u64) + 'a;
 const MEMORY: u64 = 800 << 20;
 const FREE: u64 = 1000 << 20;
 /// From the start to its window. A big plugin reads much.
-const OPEN: Duration = Duration::from_secs(60);
-const SCREEN: Duration = Duration::from_secs(10);
-/// Without a sign of life.
-const FROZEN: Duration = Duration::from_secs(20);
+const OPEN: Duration = Duration::from_secs(180);
+const SCREEN: Duration = Duration::from_secs(30);
+/// Without a sign of life. Long: both get only what Live leaves, and we hold them, see pace.rs.
+const FROZEN: Duration = Duration::from_secs(60);
 /// Without a page.
 const ALONE: Duration = Duration::from_secs(30);
 /// Without input, in seconds. Xvnc looks itself.
 const IDLE: &str = "900";
+/// This file in plugin-window/ turns the graphics chip on, for the next window.
+const GPU: &str = "gpu";
+/// Nice 15, as the kernel counts it for its limit.
+const BACK: u64 = 5;
 const LOOK: Duration = Duration::from_secs(1);
 /// Of its error text, for the log.
 const TAIL: usize = 2000;
@@ -102,7 +109,9 @@ pub fn window(all: &Windows, store: &Store, number: u64) -> Result<(), String> {
         let said = said
             .lock()
             .map(|s| String::from_utf8_lossy(&s).into_owned());
-        for line in said.unwrap_or_default().lines().rev().take(5) {
+        let said = said.unwrap_or_default();
+        let skip = said.lines().count().saturating_sub(5);
+        for line in said.lines().skip(skip) {
             log::line(&format!("window: {plugin}: {line}"));
         }
     }
@@ -147,18 +156,39 @@ impl Opened {
                 .map(Program)
                 .map_err(|e| format!("The window cannot start: {e}"))
         };
+        // they may leave the idle class for nice 15, not for more. See be_small in window/src/window.rs
+        let has = getrlimit(Resource::Nice);
+        if [has.current, has.maximum]
+            .iter()
+            .all(|n| n.is_some_and(|n| n < BACK))
+        {
+            let back = Rlimit {
+                current: Some(BACK),
+                maximum: Some(BACK),
+            };
+            let _ = setrlimit(Resource::Nice, back); // ours: children have it from us
+        }
         let environment = environment(all.live.number(), &user);
         let said = Said::default();
+
+        // a switch to try, not finished: with the graphics chip Xvnc also needs the Push's own driver,
+        // else it cannot take the pictures that a plugin has drawn there
+        let gpu = programs.home.join(GPU).exists();
+        let mut drivers = programs.xvnc.clone().into_os_string();
+        if gpu {
+            drivers.push(":/usr/lib/dri");
+        }
+        let gpu = if gpu { "/dev/dri/renderD128" } else { "" };
 
         let mut command = Command::new(&programs.ours);
         command
             .env_clear()
             .envs(environment.iter().map(|(k, v)| (k, v)))
             .env("LD_LIBRARY_PATH", programs.xvnc.join("lib"))
-            .env("LIBGL_DRIVERS_PATH", &programs.xvnc)
+            .env("LIBGL_DRIVERS_PATH", drivers)
             .arg("--run")
             .arg(programs.xvnc.join("Xvnc"))
-            .args(["-displayfd", "1", "-auth"])
+            .args(["-displayfd", "1", "-Log", "*:stderr:0", "-auth"])
             .arg(&cookie)
             .args([
                 "-geometry",
@@ -176,7 +206,7 @@ impl Opened {
                 "-nolisten",
                 "tcp",
                 "-rendernode",
-                "",
+                gpu,
             ])
             .args(["-MaxIdleTime", IDLE, "-xkbdir", "/usr/share/X11/xkb"])
             .stdin(Stdio::null());
@@ -218,6 +248,8 @@ impl Opened {
 
     /// Until one of them ends or must end.
     fn alive(&self, all: &Windows, number: u64, stop: &crate::run::Stop) -> Result<(), String> {
+        let both = [&self.screen, &self.program].map(|p| Pid::from_child(&p.0));
+        let _pace = Pace::hold(both);
         let begun = Instant::now();
         let (mut open, mut last) = (false, Instant::now());
         loop {

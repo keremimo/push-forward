@@ -222,8 +222,8 @@ func (r *run) take(text []byte, with []*os.File) error {
 				Lines   []Line `json:"lines"`
 				Seconds int    `json:"seconds"`
 			}
-			if err := json.Unmarshal(value, &s); err != nil || len(s.Lines) == 0 || s.Seconds < 1 {
-				return errors.New("show: no lines or no seconds")
+			if err := json.Unmarshal(value, &s); err != nil || (len(s.Lines) == 0) != (s.Seconds < 1) {
+				return errors.New("show: lines without seconds, or seconds without lines")
 			}
 			if r.p.c.Show != nil {
 				r.p.c.Show(s.Lines, time.Duration(s.Seconds)*time.Second) // does not wait

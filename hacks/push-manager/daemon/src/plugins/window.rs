@@ -1,7 +1,8 @@
 //! A plugin's own window in the web page. Design: plans/2026-12-24-plugin-window.md. One at a time.
 //!
 //!     GET  /api/plugins/window                       which plugins have one, and what is open
-//!     POST /api/plugins/window/pin     {"plugin"}    shows a PIN on the Push
+//!     POST /api/plugins/window/pin     {"plugin"}    shows a PIN on the Push, gives {"ask"}
+//!     POST /api/plugins/window/cancel  {"ask"}       takes this PIN away
 //!     POST /api/plugins/window/open    {"plugin","pin","device"}   gives {"session"}. device: number
 //!                                      of a linked one in Live, or ""
 //!     POST /api/plugins/window/again   {"session"}   after it has ended
@@ -11,6 +12,7 @@
 //!
 //! The WebSocket itself comes from Go, see `App::on_socket` and window/socket.rs.
 
+mod pace;
 mod run;
 mod screen;
 mod socket;
@@ -70,6 +72,8 @@ struct All {
 }
 
 struct Pin {
+    /// of the page that asked
+    ask: String,
     digits: String,
     plugin: String,
     until: Instant,
@@ -320,6 +324,10 @@ impl Windows {
             .route("/api/plugins/window", any(get))
             .route("/api/plugins/window/pin", post!(["plugin"], Windows::pin))
             .route(
+                "/api/plugins/window/cancel",
+                post!(["ask"], Windows::cancel),
+            )
+            .route(
                 "/api/plugins/window/open",
                 post!(["plugin", "pin", "device"], Windows::open),
             )
@@ -351,6 +359,7 @@ impl Windows {
         }
         let digits = u64::from_le_bytes(random()) % 1_000_000;
         let digits = format!("{digits:06}");
+        let ask = secret();
         {
             let mut all = self.all();
             if let Some(left) = all
@@ -362,6 +371,7 @@ impl Windows {
                 return Err(no(StatusCode::TOO_MANY_REQUESTS, text));
             }
             all.pin = Some(Pin {
+                ask: ask.clone(),
                 digits: digits.clone(),
                 plugin: plugin.clone(),
                 until: Instant::now() + PIN,
@@ -377,7 +387,20 @@ impl Windows {
         let lines = [(&*title, 2), (&*digits, 5), (note, 2)];
         let shown = self.owner.app.link.show(&lines, PIN.as_secs());
         shown.map_err(|_| crate::web::busy())?;
-        Ok(json!({ "ok": true, "seconds": PIN.as_secs() }))
+        Ok(json!({ "ask": ask, "seconds": PIN.as_secs() }))
+    }
+
+    /// The page does not want it any more. An older page: nothing happens.
+    fn cancel(self: &Arc<Self>, _: &Store, [ask]: [String; 1]) -> Result<Value, Refused> {
+        let mut all = self.all();
+        if all.pin.take_if(|pin| same(&pin.ask, &ask)).is_some() {
+            self.hide_pin();
+        }
+        Ok(json!({ "ok": true }))
+    }
+
+    fn hide_pin(&self) {
+        let _ = self.owner.app.link.show(&[], 0);
     }
 
     fn open(
@@ -403,12 +426,12 @@ impl Windows {
                 }
                 (all.wrong, all.pin) = (0, None);
                 all.pause = Some(Instant::now() + PAUSE);
-                let _ = self.owner.app.link.show(&[("Too many wrong PINs", 2)], 2);
+                self.hide_pin();
                 return forbidden("Too many wrong PINs. Wait a minute, then ask for a new one.");
             }
             (all.wrong, all.pin) = (0, None);
+            self.hide_pin();
         }
-        let _ = self.owner.app.link.show(&[("The window opens", 2)], 1);
         self.start(store, Session::new(plugin, device.parse().ok()))
     }
 
