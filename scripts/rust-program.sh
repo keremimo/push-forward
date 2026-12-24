@@ -18,7 +18,9 @@ SRC=(Cargo.toml Cargo.lock crates hacks/push-display/hook hacks/push-catalog/dae
     hacks/push-manager/daemon
     # built into push-manager, see helpers.rs
     hacks/push-manager/src/plugins/helper/{formats,unpack,plugin_job}.py hacks/push-manager/src/pluginracks/plugin_info.py
-    core/livedevice/templates/vst3-instrument.adg.xml)
+    core/livedevice/templates/vst3-instrument.adg.xml
+    # only a test reads it
+    hacks/push-manager/src/plugins/recipes.json)
 
 [ $# -eq 2 ] || { sed -n '4,6s/^# *//p' "$0" >&2; exit 2; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
