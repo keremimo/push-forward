@@ -31,7 +31,8 @@ package vst3scan
 //     After it we look 5 times a second until none of the stack is there, 30 s at
 //     most. Then we kill (13) the ones we wrote down that still live, once, and look
 //     5 s more. Still something: no change at all, the marker stays, and we look for
-//     5 min more before the start. Pause: 5 s.
+//     5 min more before the start. Pause: 5 s between the end of the last old one and
+//     the start, whoever does it and however long the end took.
 //  9. Start only when the old ones are gone. Three tries. Done = a new Live (not
 //     the launcher, not an old one) is there, and the same one 3 s later. Launcher
 //     there but no Live: wait, 60 s at most, then give up: push3 starts no second
@@ -64,7 +65,9 @@ package vst3scan
 // 15. Next Push Manager with a marker (7).
 //     Marker of this boot, or the system runs for 90 s: wait 10 s (an old version has
 //     no guard, its stop may still run), then look as after a stop (8), then start.
-//     Old Live there after 30 s: it was never stopped, the marker goes.
+//     But old Live there after 30 s, and its launcher too (or we wrote down no
+//     launcher): it was never stopped, the marker goes. Launcher gone and Live not: a
+//     stop began, so go on with it.
 //     Marker of another boot and less than 90 s: the system starts Live itself. Wait
 //     for the first of its processes, 90 s of uptime at most, then 9.
 

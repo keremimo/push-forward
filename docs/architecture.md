@@ -313,8 +313,10 @@ set. For the user's own files (`add.go`) it does the same without a download.
   When the system goes down, it starts nothing. If the guard dies, push-manager goes on
   alone. All rules: top of `vst3scan/guard.go`.
 - **The next start of push-manager.** `Ctl.Recover` finds the marker, waits until the guard
-  is gone and starts Live if it does not run. This
-  comes before all other work on plugins. A plugin whose place was empty then shows after one more restart of
+  is gone and the old Live too, waits 5 seconds, and starts Live if it does not run. This
+  comes before all other work on plugins. If the old Live and its launcher still run after 30
+  seconds, Live was never stopped. If only its launcher is gone, a stop had begun, and
+  `Recover` finishes it. A plugin whose place was empty then shows after one more restart of
   Live. If the marker is from before the boot, and the boot was less than 90 seconds ago, the
   order is the other way round, because the system starts Live itself: first the plugins,
   then `Recover` waits for Live.

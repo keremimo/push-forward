@@ -182,7 +182,7 @@ Live reads the flag only at start. Live has no call to scan again, and a change 
 
 Each run of `push3` has 30 seconds. Live starts at normal priority, as at a boot. Only push-manager itself runs at nice 19.
 
-While Live is stopped, the file `/data/push-hack/plugins/live-stopped` exists, and a second process of push-manager runs, the guard (`pm-live`). If push-manager dies in that time, the guard starts Live. If the guard cannot do it either, the next start of push-manager finds the file and starts Live. More: [docs/architecture.md](../../docs/architecture.md), "How plugins are installed".
+While Live is stopped, the file `/data/push-hack/plugins/live-stopped` exists, and a second process of push-manager runs, the guard (`pm-live`). If push-manager dies in that time, the guard starts Live. If the guard cannot do it either, the next start of push-manager finds the file, waits 5 seconds after the old Live is gone, and starts Live. More: [docs/architecture.md](../../docs/architecture.md), "How plugins are installed".
 
 The switch does nothing while a plugin job runs (409). **Restart Live** on the Plugins page uses the same code, and turns scanning on when an installed plugin needs it.
 

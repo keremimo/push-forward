@@ -188,6 +188,7 @@ func TestRecover(t *testing.T) {
 		"new one comes":          {true, later, func(f *fakeStack) { f.gone(all...); f.up(partLauncher); f.in(99, func() { f.up(partLive) }) }, false, 0, ""},
 		"old one ends after 8 s": {true, later, func(f *fakeStack) { f.in(40, func() { f.gone(all...) }) }, true, 0, ""},
 		"half of it is left":     {true, later, func(f *fakeStack) { f.gone(partLauncher, partLive) }, true, 1, ""},
+		"stop hung half way":     {true, later, func(f *fakeStack) { f.gone(partLauncher) }, true, 2, ""},
 		"boot brings it":         {true, boot, func(f *fakeStack) { f.gone(all...); f.in(3, func() { f.up(all...) }) }, false, 0, "other"},
 		"boot has the numbers":   {true, boot, never, false, 0, "other"},
 		"boot does not":          {true, boot, func(f *fakeStack) { f.gone(all...) }, true, 0, "other"},
@@ -282,5 +283,42 @@ func TestFlagFailsIsShown(t *testing.T) {
 	}
 	if !slices.Equal(c.list, []string{"stop", "work", "start"}) {
 		t.Errorf("calls %v", c.list)
+	}
+}
+
+// Live needs a pause between the end of the old one and the start of the new one,
+// whoever starts it.
+func TestPauseBeforeStart(t *testing.T) {
+	const pause = 60 * time.Millisecond
+	for name, run := range map[string]func(ctl *Ctl, f *fakeStack){
+		"Recover, old one ends late": func(ctl *Ctl, f *fakeStack) {
+			f.in(40, func() { f.gone(all...); f.at[-1]() })
+			ctl.Recover(time.Hour)
+		},
+		"Recover, old one is killed": func(ctl *Ctl, f *fakeStack) {
+			f.gone(partLive)
+			ctl.Recover(time.Hour)
+		},
+		"old one ends after the 35 s": func(ctl *Ctl, f *fakeStack) {
+			ctl.old, f.hard = f.list, true
+			f.in(60*lookEvery, func() { f.gone(all...); f.at[-1]() })
+			if ctl.awaitGone(true) {
+				t.Error("gone?")
+			}
+			_ = ctl.start()
+		},
+	} {
+		var got calls
+		var gone, start time.Time
+		ctl, f := fakeCtl(t, &got, func(f *fakeStack, a string) error { start = time.Now(); return good(f, a) })
+		f.at[-1] = func() { gone = time.Now() }
+		kill := ctl.kill
+		ctl.kill = func(p proc) { kill(p); gone = time.Now() }
+		ctl.pause, ctl.old = pause, f.list
+		_ = ctl.mark()
+		run(ctl, f)
+		if gone.IsZero() || start.IsZero() || start.Sub(gone) < pause {
+			t.Errorf("%s: start %v after the end, killed %v", name, start.Sub(gone), f.killed)
+		}
 	}
 }

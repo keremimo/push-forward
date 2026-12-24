@@ -392,8 +392,8 @@ Rules that must not break:
   start time of each old process (Live, Push3, launcher, and all below them) are in the
   marker before the stop. Nothing changes and nothing starts while one of the stack is
   there. After 30 seconds only those in the marker, and what is below them, get a `kill -9`:
-  the launcher first. An old one never
-  counts as "Live runs".
+  the launcher first. Then 5 seconds of pause before a start, whoever starts. An old one
+  never counts as "Live runs".
 - **Never a kill on a guess.** Number and start time are unique only in one boot, so the
   marker has the boot id. No boot id in it, or another one: Live was stopped, but the
   numbers do not count. Right before each `kill -9`, number, start time and command line

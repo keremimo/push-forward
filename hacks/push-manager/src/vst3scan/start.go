@@ -40,8 +40,12 @@ var (
 // be lost for that, and somebody else may have started it. What the script says does
 // not count, only that a new Live runs.
 func (c *Ctl) tryStart() (err error) {
+	late := len(c.oldLeft()) > 0
 	if !c.oldGone(lateLooks) {
 		return errors.New("the old Live does not end")
+	}
+	if late {
+		time.Sleep(c.pause)
 	}
 	for n := range 3 {
 		if n > 0 {
@@ -312,12 +316,14 @@ func (c *Ctl) Recover(up time.Duration) {
 		c.old = c.readOld()  // none if the marker is from another boot
 		time.Sleep(c.settle) // old version has no guard: its stop may still go on
 		if !c.oldGone(goneLooks) {
-			if has(c.oldLeft(), partLive) { // died before the stop: never stopped
+			// died before the stop: never stopped. But launcher gone: a stop began
+			if left := c.oldLeft(); has(left, partLive) && has(left, partLauncher) == has(c.old, partLauncher) {
 				c.unmark()
 				return
 			}
 			c.endOld()
 		}
+		time.Sleep(c.pause)
 	} else { // another boot, and the system starts Live now
 		c.old = nil
 		seen := func() bool { list, _ := c.look(); return len(list) > 0 }
