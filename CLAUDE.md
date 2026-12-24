@@ -383,6 +383,9 @@ Rules that must not break:
   `/data/push-hack/plugins/live-stopped` before the stop and removes it after the start.
   At push-manager's start, the marker means: start Live if it does not run. Do not stop
   Live without it.
+- A rack in our folders is ours only if `.pluginracks` lists it **and** no plugin state is
+  in it (`isBareRack` in `pluginracks`). Else the user saved it: never write over it, never
+  delete it, take it off the list.
 - No plugins and no presets in this repo or its releases. A recipe has a fixed version,
   size and SHA-256, and the maker's own `https` address
   ([docs/plugin-recipes.md](docs/plugin-recipes.md)).

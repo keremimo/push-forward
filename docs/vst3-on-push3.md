@@ -761,7 +761,8 @@ When it is on, Push Manager checks Live's
 plugin database every 3 seconds and updates the racks when it changed. **Rebuild**
 runs it now. The racks follow `plugin-folders.json`: a plugin in a folder shows in that
 folder, and a folder edit starts a run within a few seconds. Turning it off removes every file Push Manager wrote. A rack you saved there
-yourself stays.
+yourself stays, also when you changed one of these racks and saved it under the same name.
+The plugin then gets its own rack beside yours, as "Name (2)".
 
 Tested on a Push 3 with AbletonOS 3.23 and Live 12.4.17 (2026-12-22), with Surge XT
 1.3.4 and Surge XT Effects:

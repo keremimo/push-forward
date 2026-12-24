@@ -70,6 +70,7 @@ between minor versions).
 
 ### Fixed
 
+- Plugin racks: a rack that you changed on the Push and saved under the same name was overwritten at the next scan, and deleted when you switched the racks off or removed the plugin. It is now yours and stays. The plugin's own rack is written beside it as "Name (2)".
 - Push Manager: deleting the folder of a USB drive (`/run/media/<drive>`) deleted all files on the drive, on the Files page and in the Files tab on the Push. A drive can no longer be deleted or renamed. The files and folders on it still can.
 - Push Manager: deleting a folder in which another disk was mounted emptied that disk too. The answer is now an error, and nothing is deleted.
 - Push Manager: a power cut right after an upload that replaced a file could lose the old and the new file. The new file is now written out to the disk before it replaces the old one.

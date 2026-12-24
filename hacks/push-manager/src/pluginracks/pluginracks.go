@@ -1,15 +1,18 @@
 // Package pluginracks writes one Live rack (.adg) per scanned VST3 into
 // folders only it owns, so Push's browser shows them. It lists plugins with a
 // helper (plugin_info.py), caches what the helper learns, and keeps a manifest
-// per root: it removes only what the manifest lists. No Linux-only code
-// outside the Runner's exec, so it tests on any computer.
+// per root: it removes only what the manifest lists, and only while no user
+// saved over it (isBareRack). No Linux-only code outside the Runner's exec, so
+// it tests on any computer.
 package pluginracks
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -479,12 +482,48 @@ func mkdirSafe(root, rel string, owner [2]int, dirs map[string]bool) error {
 	return nil
 }
 
+// isBareRack: rack with no plugin state in it, as we write them. Rack that Live
+// saved has the state in <ProcessorState>. Cannot be read as rack: not bare.
+// Copy from core/livedevice (private there, and core is frozen).
+func isBareRack(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	z, err := gzip.NewReader(f)
+	if err != nil {
+		return false
+	}
+	xml, err := io.ReadAll(io.LimitReader(z, 16<<20))
+	if err != nil {
+		return false
+	}
+	return bytes.Contains(xml, []byte("<ProcessorState />")) && !bytes.Contains(xml, []byte("<ProcessorState>"))
+}
+
+// dropSaved takes files off our list that the user saved over. Any doubt: it is
+// the user's. File gone, or folder on the way swapped: stays listed, for the
+// code that deals with that.
+func (m manifest) dropSaved(root string) {
+	for f := range m.files {
+		p := filepath.Join(root, f)
+		if parentsPlain(root, f) != nil {
+			continue
+		}
+		if st, err := os.Lstat(p); err == nil && !(st.Mode().IsRegular() && isBareRack(p)) {
+			delete(m.files, f)
+		}
+	}
+}
+
 func syncRoot(root string, wants []want, res *Result) {
 	old, err := loadManifest(root)
 	if err != nil {
 		res.fail("%s: %v", root, err)
 		return
 	}
+	old.dropSaved(root)
 	owner := ownerOf(root)
 	sort.Slice(wants, func(i, j int) bool {
 		if wants[i].dir != wants[j].dir {
@@ -509,7 +548,7 @@ func syncRoot(root string, wants []want, res *Result) {
 				continue
 			}
 			if _, err := os.Lstat(filepath.Join(root, rel)); err == nil && !old.files[rel] {
-				continue // a user's file
+				continue // user's file, or user saved over ours
 			}
 			break
 		}
@@ -634,7 +673,7 @@ func pruneDirs(root string, dirs map[string]bool, res *Result) {
 	}
 }
 
-// Clear removes every listed file, then listed folders that are empty.
+// Clear removes every listed file that no user saved over, then listed folders that are empty.
 func Clear(cfg Config) Result {
 	mu.Lock()
 	defer mu.Unlock()
@@ -645,6 +684,7 @@ func Clear(cfg Config) Result {
 			res.fail("%s: %v", root, err)
 			continue
 		}
+		m.dropSaved(root)
 		for f := range m.files {
 			ok, err := removeFile(root, f)
 			if err != nil {
