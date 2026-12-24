@@ -67,7 +67,7 @@ func pushCtl(dir string) *Ctl {
 		}
 	}
 	c.pause, c.retry, c.settle, c.tick = 200*time.Millisecond, 100*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond
-	c.limit, c.changes, c.frozen, c.silence, c.guardWork = time.Second, 1500*time.Millisecond, time.Second, 7*time.Second, 20*time.Second
+	c.limit, c.changes, c.frozen, c.silence, c.guardWork = time.Second, 1500*time.Millisecond, 400*time.Millisecond, 7*time.Second, 20*time.Second
 	return c
 }
 
@@ -341,13 +341,35 @@ func TestNeverTwoStarters(t *testing.T) {
 	p.until("guard starts Live", 10*time.Second, func() bool { return slices.Contains(p.calls(), "start") })
 	p.drop("hold-work")
 	p.signal(m.Process.Pid, syscall.SIGCONT)
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(700 * time.Millisecond) // longer than for a frozen guard: this one says that it is at work
 	if n := len(p.calls()); n != 2 {
 		t.Fatalf("calls %v", p.calls())
 	}
 	p.drop("hold-start")
 	p.back(1)
 	p.until("end", 5*time.Second, func() bool { return p.has("ended") })
+}
+
+// Push Manager dies before the first script: Live was not stopped, so it is left
+// alone. It was off since before: it is started.
+func TestDiesBeforeStop(t *testing.T) {
+	for name, starts := range map[string]int{"runs": 0, "off": 1} {
+		p := newMadePush(t)
+		if name == "off" {
+			p.drop("live")
+		}
+		c := pushCtl(p.dir)
+		if err := c.protect(); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.link.to.Close()
+		p.until("end", 5*time.Second, func() bool { return len(p.guards()) == 0 })
+		_ = c.link.cmd.Wait()
+		p.back(starts)
+		if p.has("killed") || len(p.calls()) != starts {
+			t.Errorf("Live %s: calls %v, killed %v", name, p.calls(), p.has("killed"))
+		}
+	}
 }
 
 // Push Manager dies before it hears the answer: writing that must not end the guard.
