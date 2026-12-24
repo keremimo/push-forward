@@ -15,6 +15,7 @@
 //   B  busy for 14 s on the window thread, a moment after setState
 //   F  process never comes back
 //   G  the same, but only after 100 blocks
+//   R  asks for a new size on the window thread, a moment after setState
 //   S  process needs 8 s, two times
 //   L  process needs 14 s, once
 //   C  process calls the host's restartComponent, once
@@ -109,6 +110,14 @@ static void CALLBACK be_busy(HWND, UINT, UINT_PTR id, DWORD) {
     Sleep(14000);
 }
 
+static IPlugFrame* any_frame = nullptr;
+static IPlugView* any_view = nullptr;
+static void CALLBACK ask_size(HWND, UINT, UINT_PTR id, DWORD) {
+    KillTimer(nullptr, id);
+    ViewRect size(0, 0, 200, 100);
+    if (any_frame) any_frame->resizeView(any_view, &size);
+}
+
 struct Component : IComponent, IAudioProcessor, IConnectionPoint {
     REFS
     int slow_blocks = 0;
@@ -178,6 +187,7 @@ struct Component : IComponent, IAudioProcessor, IConnectionPoint {
         blocks_left = 100;
         mood = state.data.empty() ? 0 : state.data[0];
         if (mood == 'B') SetTimer(nullptr, 0, 10, be_busy);
+        if (mood == 'R') SetTimer(nullptr, 0, 10, ask_size);
         return result;
     }
     tresult PLUGIN_API getState(IBStream* stream) override { return state.get(stream); }
@@ -294,7 +304,8 @@ struct View : IPlugView {
     tresult PLUGIN_API setFrame(IPlugFrame* f) override {
         frame = f;
         if (f) {
-            last = f;
+            last = any_frame = f;
+            any_view = this;
             f->addRef();
         }
         return kResultOk;

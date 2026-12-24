@@ -6,7 +6,7 @@ In yabridge 5.1.1, Live crashes when a plugin's process ends. In our build Live 
 
 ## What we changed
 
-Version: `5.1.1-push-hack-4`, from the tag 5.1.1. The changes are of 24 December 2026.
+Version: `5.1.1-push-hack-5`, from the tag 5.1.1. The changes are of 24 December 2026.
 
 **`patches/0001-live-through-a-lost-process.patch`**
 
@@ -135,6 +135,10 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 
 - Adds the 60 s for the first block after a call that loads (such as `setState` or `setActive`) of any instance of the plugin. Only the first one: a plugin that starts to load later, and then holds up a block for more than 10 s, is still ended.
 
+**`patches/0021-do-not-wait-for-a-replaced-window.patch`**
+
+- When Live gives an editor a new window while the plugin still waits for an answer from the old one, the plugin gets an error. Before, Live stood still for 60 s and then the plugin was ended. Only with the editor on.
+
 ## Build
 
 You need Docker and git.
@@ -183,6 +187,7 @@ BRIDGE_PLUGINS=FOLDER bridge/test.sh OUT   # also with the .vst3 bundles in FOLD
 | `factory`, `context` | The process ends before the host asks for the factory, or before it calls `setHostContext` |
 | `closeresize`, `late:<name>` | The plugin asks for a new size while its editor closes, or makes a callback for something that the host has deleted |
 | `closeinside` | The host changes the editor's window, or makes a second editor (`:second`), inside of a resize |
+| `newframe` | The host gives the editor a new window while the plugin waits for an answer from the old one |
 | `eintr`, `eintr:main` | Signals hit the audio thread or the main thread all the time |
 | `eintr:unload` | `errno` is still `EINTR` when yabridge cleans up |
 | `leftovers` | 7 processes are killed. No zombie, thread or shared memory may stay, and at most one file each |

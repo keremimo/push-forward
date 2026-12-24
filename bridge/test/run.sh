@@ -78,7 +78,7 @@ run() { # <words> <case> <plugin> [VAR=value...]
 
 ours() { # <case>
     case $1 in
-    call:* | load:* | plain | all | audio | threads | two | making | reload | factory | context | adding | streams) run "$1" "$1" One ;;
+    call:* | load:* | plain | all | audio | threads | two | making | reload | newframe | factory | context | adding | streams) run "$1" "$1" One ;;
     die:*) rm -f $T/once; run "$1" die One BRIDGE_DIE="${1#die:}" BRIDGE_DIE_ONCE="Z:$T/once" ;;
     state:combined) run "$1" "$1" One BRIDGE_COMBINED=1 ;;
     state:crash) run "$1" "$1" One BRIDGE_DIE=setState ;;
@@ -118,7 +118,7 @@ else
     for state in set read changed never two combined refused crash dead again; do ALL="$ALL state:$state"; done
     ALL="$ALL freeze:getParamNormalized freeze:removed freeze:terminate freeze:process freeze:exit freeze:setState freeze:module freeze:beside freeze:first freeze:callback"
     ALL="$ALL slow:setState slow:paused slow:asleep slow:gui slow:host slow:process slow:callback slow:stopped slow:loading slow:offline slow:first"
-    ALL="$ALL noload noload:next missing missing:next factory context closeresize closeinside closeinside:second late:view late:handler late:instance"
+    ALL="$ALL noload noload:next missing missing:next factory context closeresize closeinside closeinside:second newframe late:view late:handler late:instance"
     ALL="$ALL eintr eintr:main eintr:unload leftovers adding refused:thread refused:callback refused:shm refused:grow refused:socket streams crash"
     for call in $($T/host list); do ALL="$ALL call:$call"; done
 fi

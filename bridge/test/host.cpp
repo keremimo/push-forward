@@ -1266,6 +1266,17 @@ static void case_closeinside(Module& module, bool second) {
     one.close();
     two.close();
 }
+// A new window while the plugin's window thread waits for an answer from the old one
+static void case_newframe(Module& module) {
+    Instance one(module), two(module);
+    if (!two.open(false) || !one.open(true) || !two.sounds()) fail("does not open");
+    set_state(one.comp, "R");
+    nap(500);
+    timed("a new window", [&] { one.view->setFrame(&frame); });
+    still_plays(two, "new window");
+    one.close();
+    two.close();
+}
 static void case_late(Module& module, const std::string& name) {
     Instance one(module), two(module);
     if (!two.open(false) || !one.open(name == "view") || !two.sounds()) fail("does not open");
@@ -1643,6 +1654,7 @@ int main(int argc, char** argv) {
         else if (what.rfind("freeze:", 0) == 0) case_freeze(module, what.substr(7));
         else if (what.rfind("slow:", 0) == 0) case_slow(module, what.substr(5));
         else if (what == "context") case_context(module);
+        else if (what == "newframe") case_newframe(module);
         else if (what == "closeresize") case_closeresize(module);
         else if (what.rfind("closeinside", 0) == 0) case_closeinside(module, what == "closeinside:second");
         else if (what.rfind("late:", 0) == 0) case_late(module, what.substr(5));

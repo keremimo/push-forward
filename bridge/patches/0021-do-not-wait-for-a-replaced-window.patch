@@ -1,0 +1,48 @@
+A new window from the host ends the requests to the old one, nobody would answer them. Also sets our version.
+
+diff --git a/meson.build b/meson.build
+index 0e4b81c..1fcc1ce 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1,7 +1,7 @@
+ project(
+   'yabridge',
+   'cpp',
+-  version : '5.1.1-push-hack-4',
++  version : '5.1.1-push-hack-5',
+   meson_version : '>=0.56',
+   default_options : [
+     'warning_level=3',
+diff --git a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
+index 96db0dd..b4068ff 100644
+--- a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
++++ b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
+@@ -223,9 +223,15 @@ Vst3PlugViewProxyImpl::setFrame(Steinberg::IPlugFrame* frame) {
+     Steinberg::IPtr<Steinberg::IPlugFrame> new_frame = frame;
+     std::unique_ptr<RunLoopTasks> new_tasks;
+     const auto replace_frame = [&]() {
+-        std::lock_guard lock(bridge_.plug_view_mutex_);
+-        std::swap(plug_frame_, new_frame);
+-        std::swap(run_loop_tasks_, new_tasks);
++        {
++            std::lock_guard lock(bridge_.plug_view_mutex_);
++            std::swap(plug_frame_, new_frame);
++            std::swap(run_loop_tasks_, new_tasks);
++        }
++
++        // A callback that's waiting for the old one needs to stop waiting. The
++        // plugin's GUI thread may be the one that's waiting there.
++        new_tasks.reset();
+     };
+ 
+     if (frame) {
+@@ -256,9 +262,6 @@ Vst3PlugViewProxyImpl::setFrame(Steinberg::IPlugFrame* frame) {
+     } else {
+         replace_frame();
+ 
+-        // A callback that's waiting for the old one needs to stop waiting
+-        new_tasks.reset();
+-
+         return bridge_.send_mutually_recursive_message(
+             YaPlugView::SetFrame{.owner_instance_id = owner_instance_id(),
+                                  .plug_frame_args = std::nullopt});
