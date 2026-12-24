@@ -47,7 +47,7 @@ SHELF = "files-tmp"  # work folder of the Rust part. Itself not compared, what l
 # Say nothing about the answer, or differ for the same JSON
 PLAIN = {"date", "content-length", "transfer-encoding", "connection"}
 # Numbers in WANTED: "Wanted differences" and "Faults found in Go" of the plan
-NUMBERS = {"F%d" % n for n in range(1, 57)} | {"G%d" % n for n in range(1, 39)}
+NUMBERS = {"F%d" % n for n in range(1, 58)} | {"G%d" % n for n in range(1, 39)}
 WITH_PUSH = "web", "plugins", "racks", "restart", "folders", "turns"  # these get the made-up Push
 GROUPS = "read", "write", "links", "full", "system", "picture", *WITH_PUSH
 RECIPES = "plugins", "restart", "turns"  # with the recipes of the test in the program
@@ -1085,7 +1085,7 @@ def compare(*parts):
             continue
         number, _, line = x.partition(" ")
         if number not in NUMBERS or line.split(": ")[0] not in GROUPS:
-            print("WANTED: no known number (%s) or group in front: %s" % ("F1 to F56, G1 to G38", x))
+            print("WANTED: no known number (%s) or group in front: %s" % ("F1 to F57, G1 to G38", x))
             return 2
         if line.split(":")[0] in groups:  # --only: lines of other groups do not count
             wanted[line] = number

@@ -947,3 +947,6 @@ F37 folders: the file is a link, a folder, a pipe | 6 a folder: PUT | body.error
 
 F55 read: roots: other roots in hack.json | 20 ['/data']: /api/list | body.2.size | old 80 | new 60
 F55 read: list: hidden files, advanced, all kinds of entries | 7 GET /api/list?path=/data&advanced=1 | body.2.size | old 80 | new 60
+
+F57 plugins: add what is no plugin for the Push | 2 add W.vst3 | body.page.job.notes | old ["This is a Windows plugin. Push needs the Linux version."] | new ["This is a Windows plugin. Turn on Windows plugins first, then add it again."]
+F57 plugins: add what is no plugin for the Push | 4 add W.vst3/Contents/x86_64-win/W.vst3 | body.page.job.notes | old ["This is a Windows plugin. Push needs the Linux version."] | new ["This is a Windows plugin. Turn on Windows plugins first, then add it again."]

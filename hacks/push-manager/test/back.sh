@@ -80,7 +80,8 @@ done
 . "$HERE/compare/push.sh"
 case " $ASKED " in *" live "*|*" owners "*|*" turns "*)
     push_files "$REPO" "$TMP/box" "$NAME-libc" || fail "files for the made-up Push"
-    git -C "$REPO" show "$OLDER:hacks/push-manager/push-manager" >"$TMP/box/older" && chmod 755 "$TMP/box/older" || fail "the program of $OLDER" ;;
+    git -C "$REPO" show "$OLDER:hacks/push-manager/push-manager" >"$TMP/box/older" && chmod 755 "$TMP/box/older" &&
+        git -C "$REPO" show "$OLDER:hacks/push-manager/src/plugins/recipes.json" >"$TMP/box/older-recipes.json" || fail "the program of $OLDER" ;;
 esac
 
 case " $ASKED " in *" updates "*|*" turns "*)
