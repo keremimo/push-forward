@@ -21,7 +21,8 @@ fn watched_data(
     Steps::with(fstat(on).unwrap().st_dev, 0, Arc::new(sync))
 }
 
-/// Runs `top`/on-sync before and after each sync, with: before or after, what, number of the disk.
+/// Runs `top`/on-sync before and after each sync, with: before or after, what, number of the disk,
+/// number of the file or folder.
 /// It fails: the sync does. With a file `top`/drives also the disk of /data is a drive.
 /// `top`/on-range, if it is there: the same for parts of files, with: before or after, Start or Wait, "",
 /// from, length.
@@ -37,8 +38,8 @@ pub fn with_script(ours: impl AsFd, top: std::path::PathBuf) -> Steps {
                 Sync::Start(from, len) => ("on-range", format!("Start  {from} {len}")),
                 Sync::Wait(from, len) => ("on-range", format!("Wait  {from} {len}")),
                 what => {
-                    let disk = fstat(on).unwrap().st_dev;
-                    ("on-sync", format!("{what:?} {disk}"))
+                    let s = fstat(on).unwrap();
+                    ("on-sync", format!("{what:?} {} {}", s.st_dev, s.st_ino))
                 }
             };
             if script == "on-range" && !top.join(script).exists() {
@@ -170,8 +171,12 @@ fn a_sync_that_fails_is_an_error() {
         (500, "x: Input/output error")
     );
     let folder = Folder::from(std::os::fd::OwnedFd::from(File::open(&t.0).unwrap()));
-    assert!(steps.settle(&steps.batch(), &folder, Some(&file)).is_err());
-    assert!(steps.settle(&steps.batch(), &folder, None).is_err());
+    assert!(
+        steps
+            .settle(&steps.batch(), &folder, New::One(&file))
+            .is_err()
+    );
+    assert!(steps.settle(&steps.batch(), &folder, New::All).is_err());
 }
 
 /// It fails that request, and no other one.
@@ -346,17 +351,58 @@ fn nothing_of_ours_is_on_its_way_when_a_sync_begins() {
         steps.whole(&batch, name(), file).unwrap();
     }
     assert!(seen.lock().unwrap().out.len() > 1);
-    steps.settle(&batch, &folder, None).unwrap();
+    steps.settle(&batch, &folder, New::All).unwrap();
     assert!(small.iter().all(|f| there(f) == 20_000));
     assert_eq!(there(&open), data.len() as u64);
     // one file, and it was never said that it is whole
     let one = new("one");
     steps.write(&batch, name(), &one, &data).unwrap();
-    steps.settle(&batch, &folder, Some(&one)).unwrap();
+    steps.settle(&batch, &folder, New::One(&one)).unwrap();
     assert_eq!(there(&one), data.len() as u64);
     let seen = seen.lock().unwrap();
     assert_eq!(seen.syncs, [Sync::Disk, Sync::File]);
     assert_eq!(seen.late, 0);
+}
+
+/// Each one, the newest first, while no other file is touched. More than FEW, or one that is not ours any
+/// more: all of the disk.
+#[test]
+fn a_few_new_things_are_synced_one_by_one() {
+    let t = Temp::new();
+    let folder = Folder::from(std::os::fd::OwnedFd::from(File::open(&t.0).unwrap()));
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let seen = log.clone();
+    let steps = watched_data(File::open(&t.0).unwrap(), move |on, what| {
+        seen.lock().unwrap().push((what, fstat(on).unwrap().st_ino));
+        Ok(())
+    });
+    let number = |p: &str| fs::symlink_metadata(t.0.join(p)).unwrap().ino();
+    let settle = |all: &[(&str, u64)]| {
+        let mut made = Made::default();
+        all.iter().for_each(|(p, number)| made.add(p, *number));
+        let batch = steps.batch();
+        steps.settle(&batch, &folder, New::Each(&made)).unwrap();
+        std::mem::take(&mut *log.lock().unwrap())
+    };
+    fs::create_dir_all(t.0.join("set/in")).unwrap();
+    fs::write(t.0.join("set/in/x"), "x").unwrap();
+    let tree = ["set", "set/in", "set/in/x"].map(|p| (p, number(p)));
+    let want: Vec<_> = tree.iter().rev().map(|t| (Sync::File, t.1)).collect();
+    assert_eq!(settle(&tree), want);
+    let all = [(Sync::Disk, number("."))];
+    // another file has the name, a link leads there, it is gone
+    fs::write(t.0.join("other"), "y").unwrap();
+    assert_eq!(settle(&[("set/in/x", number("other"))]), all);
+    std::os::unix::fs::symlink("set", t.0.join("link")).unwrap();
+    assert_eq!(settle(&[("link/in", number("set/in"))]), all);
+    std::os::unix::fs::symlink("other", t.0.join("link2")).unwrap();
+    assert_eq!(settle(&[("link2", number("other"))]), all);
+    assert_eq!(settle(&[("gone", 1)]), all);
+    let one = ("set", number("set"));
+    assert_eq!(settle(&vec![one; FEW]).len(), FEW);
+    for n in [1, 9999] {
+        assert_eq!(settle(&vec![one; FEW + n]), all);
+    }
 }
 
 /// Big files and small ones, of four requests at once.
@@ -444,12 +490,14 @@ fn an_error_is_told_to_the_request_it_belongs_to() {
     a.good().unwrap(); // not known yet
     let good = File::create(t.0.join("good")).unwrap();
     steps.write(&b, name(), &good, b"x").unwrap();
-    steps.settle(&b, &folder, Some(&good)).unwrap();
+    steps.settle(&b, &folder, New::One(&good)).unwrap();
     let text = |e: Refused| (e.status.as_u16(), e.text);
     let want = (500, "disk: Input/output error".to_string());
     assert_eq!(text(a.good().unwrap_err()), want);
-    for only in [None, Some(&bad)] {
-        assert_eq!(text(steps.settle(&a, &folder, only).unwrap_err()), want);
+    let mut made = Made::default();
+    made.add("bad", number);
+    for new in [New::All, New::One(&bad), New::Each(&made)] {
+        assert_eq!(text(steps.settle(&a, &folder, new).unwrap_err()), want);
     }
     assert_eq!(text(steps.write(&a, name(), &bad, b"x").unwrap_err()), want);
 }
@@ -499,7 +547,7 @@ fn after_a_panic_all_is_still_waited_for() {
     });
     assert!(broken.is_err());
     steps.write(&batch, name(), &file, b"x").unwrap();
-    steps.settle(&batch, &folder, None).unwrap();
+    steps.settle(&batch, &folder, New::All).unwrap();
     let there: u64 = seen.lock().unwrap().there.values().sum();
     assert_eq!(there, 3 * MB as u64 + 1);
 }
@@ -518,7 +566,7 @@ fn an_error_at_the_start_is_told_too() {
     steps.write(&small, name(), &file, b"x").unwrap();
     steps.whole(&small, name(), &file).unwrap();
     assert!(small.good().is_err());
-    assert!(steps.settle(&small, &folder, None).is_err());
+    assert!(steps.settle(&small, &folder, New::All).is_err());
     let data = vec![0; 5 * MB];
     assert!(steps.write(&big, name(), &file, &data).is_err());
 }
@@ -567,7 +615,7 @@ fn who_has_nothing_there_does_not_wait() {
         Ok(())
     });
     thread::scope(|s| {
-        s.spawn(|| steps.settle(&steps.batch(), &folder, None).unwrap());
+        s.spawn(|| steps.settle(&steps.batch(), &folder, New::All).unwrap());
         begun.recv().unwrap();
         let (done, hears) = std::sync::mpsc::channel();
         let batch = steps.batch();

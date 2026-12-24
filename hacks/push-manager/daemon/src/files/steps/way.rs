@@ -276,7 +276,8 @@ impl Way {
         self.start_all(&mut now);
         self.wait_for(&mut now, |_| true);
         batch.good()?;
-        sync()
+        sync()?;
+        batch.good()
     }
 
     /// When nobody writes: hears of errors, and closes the files.

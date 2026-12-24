@@ -6,6 +6,7 @@ use super::place::{
     shown, twice, walk,
 };
 use super::shelf::Shelf;
+use super::steps::{Made, New};
 use super::{Files, Query, done, next, wrong};
 use crate::web::Refused;
 use axum::extract::Request;
@@ -241,6 +242,9 @@ struct Copy {
     waits: Option<(Item, Names)>,
     shelf: Shelf,
     hidden: OsString,
+    /// Path of `made` from the shelf.
+    below: PathBuf,
+    new: Made,
 }
 
 /// An error in the middle of a folder says where.
@@ -347,6 +351,8 @@ impl Copy {
             made: Walk::new(shelf.folder().again().map_err(own)?),
             from: Walk::new(from.folder),
             hidden: shelf.name(),
+            below: PathBuf::new(),
+            new: Made::default(),
             shelf,
             real: from.real,
             to,
@@ -492,21 +498,28 @@ impl Copy {
             e => missed(name, e),
         };
         match ready {
-            Ready::Leave => self
-                .made
-                .leave()
-                .map_err(|e| missed(OsStr::new("folder"), e)),
+            Ready::Leave => {
+                self.below.pop();
+                let left = self.made.leave();
+                left.map_err(|e| missed(OsStr::new("folder"), e))
+            }
             Ready::Enter(name, mode) => {
                 self.files.steps.one_more(&name, to)?;
-                let made = to.make_hidden(hidden.unwrap_or(&name), mode, self.owner);
+                let as_name = hidden.unwrap_or(&name);
+                let made = to.make_hidden(as_name, mode, self.owner);
                 let made = made.map_err(|e| own(&name, e))?;
+                let number = made.stat().map_err(|e| own(&name, e))?.st_ino;
+                self.below.push(as_name);
+                self.new.add(&self.below, number);
                 self.made.enter(made).map_err(|e| missed(&name, e))
             }
             Ready::File(source) => {
                 let name = &source.name;
                 self.files.steps.one_more(name, to)?;
-                let made = to.new_file(hidden.unwrap_or(name));
-                let made = made.map_err(|e| own(name, e))?;
+                let as_name = hidden.unwrap_or(name);
+                let made = to.new_file(as_name).map_err(|e| own(name, e))?;
+                let number = fstat(&made).map_err(|e| own(name, e))?.st_ino;
+                self.new.add(self.below.join(as_name), number);
                 self.now = Some((source, made.into()));
                 Ok(())
             }
@@ -516,7 +529,7 @@ impl Copy {
     /// Whole, and on the disk: only now it can be seen.
     fn place(&mut self) -> Result<(), Refused> {
         let (steps, hidden) = (&self.files.steps, self.shelf.folder());
-        steps.settle(self.shelf.batch(), hidden, None)?;
+        steps.settle(self.shelf.batch(), hidden, New::Each(&self.new))?;
         let mut made = self.to.make_folders(hidden)?;
         let done = rename_new(hidden, &self.hidden, made.folder(), &self.to.name);
         if let Err(e) = done {

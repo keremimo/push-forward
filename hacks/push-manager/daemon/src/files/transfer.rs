@@ -8,6 +8,7 @@ use super::place::{
     relative, rename_new, rename_over, shown,
 };
 use super::shelf::Shelf;
+use super::steps::{self, Made};
 use super::zip::Zip;
 use super::{Files, Query, json, next, text, wrong};
 use crate::log;
@@ -562,7 +563,7 @@ impl Upload {
     fn read_back(&mut self) -> Result<(), Refused> {
         let (steps, shelf) = (&self.files.steps, self.shelf()?);
         match steps.drive(shelf.folder()) {
-            Some(_) => steps.settle(shelf.batch(), shelf.folder(), None),
+            Some(_) => steps.settle(shelf.batch(), shelf.folder(), steps::New::All),
             None => shelf.batch().written(),
         }
     }
@@ -722,7 +723,7 @@ impl Upload {
     }
 
     /// Power cut after a rename: the old file or the new one, never an empty one. New files have
-    /// nothing to lose, and a sync costs time: one for all that replace something.
+    /// nothing to lose, and a sync costs time: only when some replace something.
     ///
     /// What can be lost: the disk of /data fails for new files when none of them has a full part. We do not
     /// wait for those, so the answer is 200, the file has zeros, and the log has the error.
@@ -730,11 +731,11 @@ impl Upload {
         let (steps, shelf) = (&self.files.steps, self.shelf()?);
         let from = shelf.folder();
         if targets.iter().any(|t| t.there) {
-            steps.settle(
-                shelf.batch(),
-                from,
-                targets.first().and_then(|t| t.only.as_ref()),
-            )?;
+            let mut made = Made::default();
+            targets.iter().for_each(|t| made.add(&t.hidden, t.number));
+            let only = targets.first().and_then(|t| t.only.as_ref());
+            let new = only.map_or(steps::New::Each(&made), steps::New::One);
+            steps.settle(shelf.batch(), from, new)?;
         }
         shelf.batch().good_if_big()?; // of new files too
         let new: Vec<_> = targets.iter().filter(|t| !t.there).collect();

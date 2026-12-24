@@ -695,6 +695,121 @@ fn real_disks_tell_an_error_before_it_moves_to_another() {
     assert!(fs::read(away.0.join("x")).unwrap() == data);
 }
 
+impl Failing {
+    /// The power goes now: what a new start finds. No copy while the kernel writes to it.
+    fn cut(&self) -> Tree {
+        let away = Temp::new();
+        let (image, top) = (self.small.0.join("img"), away.0.display());
+        let image = image.display();
+        run(&format!(
+            "cd {top}; mkdir on; cp {image} now; until cmp -s {image} now; do cp {image} now; done
+            mount -t ext4 -o loop now on"
+        ));
+        let _mounted = Mounted(away.0.join("on"));
+        tree(&away.0.join("on"))
+    }
+}
+
+/// What is below `top`, with paths from there.
+fn part(all: &Tree, top: &str) -> Tree {
+    let below = |(p, text): (&String, &String)| {
+        let p = p.strip_prefix(top)?.strip_prefix('/')?;
+        Some((p.to_owned(), text.clone()))
+    };
+    all.iter().filter_map(below).collect()
+}
+
+/// Folders in folders, small files and one of two parts.
+fn fill_tree(p: &Push) {
+    for name in ["1", "in/2", "in/deep/3", "in/deep/4", "more/5"] {
+        p.write(&format!("other/tree/{name}"), name.repeat(3000));
+    }
+    p.write("other/tree/in/big", "b".repeat(5 << 20));
+    fs::create_dir(p.at("other/tree/empty")).unwrap();
+    run("sync");
+}
+
+/// Before a copied folder gets its name it is whole on the disk, with all names in it. After that the name
+/// is not there or it is whole.
+#[test]
+#[ignore = "mounts: make test-rust"]
+fn real_disks_lose_power_after_a_copy() {
+    let f = Failing::new(&[]);
+    let p = &f.p;
+    fill_tree(p);
+    let pulls = Temp::new();
+    // the last one shows it before the rename
+    let script = format!(
+        "[ $1 = after ] || exit 0
+        i={}; n={}/last; cp $i $n; until cmp -s $i $n; do cp $i $n; done",
+        f.small.0.join("img").display(),
+        pulls.0.display()
+    );
+    fs::write(p.at("on-sync"), script).unwrap();
+    run("sync");
+    let want = part(&tree(&p.top.0), "other/tree");
+    assert_eq!(want.len(), 10);
+    assert_eq!(CHANGES[1].1(p).status, 200);
+    let after = f.cut();
+    fs::create_dir(pulls.0.join("on")).unwrap();
+    run(&format!(
+        "cd {}; mount -t ext4 -o loop last on",
+        pulls.0.display()
+    ));
+    let _mounted = Mounted(pulls.0.join("on"));
+    let before = tree(&pulls.0.join("on"));
+    assert!(!before.contains_key("other/tree2"));
+    let shelf = part(&before, "config/files-tmp");
+    let hidden = shelf.keys().find(|k| !k.contains('/')).unwrap();
+    assert!(part(&shelf, hidden) == want, "{:?}", shelf.keys());
+    let whole = |all: &Tree| part(all, "other/tree2") == want;
+    assert!(whole(&after) || !after.contains_key("other/tree2"));
+    until("the journal has the name", || whole(&f.cut()));
+}
+
+/// What another program wrote and did not sync still waits after ours: Live would wait for it. With many
+/// things it does not, so this test sees the difference.
+#[test]
+#[ignore = "mounts: make test-rust"]
+fn real_disks_leave_what_others_wrote() {
+    let f = Failing::new(&[]);
+    let p = &f.p;
+    fill_tree(p);
+    let theirs = "t".repeat(4 << 20);
+    let acts: [(Act, bool); 4] = [
+        (CHANGES[1], true),
+        (
+            ("one", |p| p.upload("other", &form(&[file("a", b"new")]))),
+            true,
+        ),
+        (
+            ("some", |p| p.upload("other", &two("newer", "newer"))),
+            true,
+        ),
+        (
+            ("many", |p| {
+                let all: Vec<_> = (0..64).map(|i| file(&i.to_string(), b"x")).collect();
+                p.upload("other", &form(&[all, vec![file("a", b"x")]].concat()))
+            }),
+            false,
+        ),
+    ];
+    for ((what, act), waits) in acts {
+        let left = || {
+            let _ = fs::remove_file(p.at("other/theirs"));
+            let _ = fs::remove_dir_all(p.at("other/tree2"));
+            run("sync");
+            p.write("other/theirs", &theirs);
+            assert_eq!(act(p).status, 200, "{what}");
+            let all = f.cut();
+            all.get("other/theirs").map_or(0, String::len) == 0
+        };
+        // the kernel writes it too after a while, and for a `sync` in any other container: once more then
+        let tries = if waits { 10 } else { 1 };
+        assert_eq!((0..tries).any(|_| left()), waits, "{what}");
+    }
+}
+
 /// The wait between two parts is a real one: it knows if the disk took it.
 #[test]
 #[ignore = "mounts: make test-rust"]

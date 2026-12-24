@@ -774,6 +774,19 @@ impl Folder {
         self.open_file(name).map(File::from)
     }
 
+    /// A file or folder below this one that we have made, to sync it. Through no link, and NOENT: another
+    /// one has its name now.
+    pub fn open_made(&self, path: &Path, disk: u64, number: u64) -> Result<OwnedFd, Errno> {
+        let mut at = self.again()?;
+        for folder in path.parent().into_iter().flatten() {
+            at = at.open(folder)?;
+        }
+        let made = at.open_file(path.file_name().ok_or(Errno::NOENT)?)?;
+        let s = fstat(&made)?;
+        let same = (s.st_dev, s.st_ino) == (disk, number);
+        same.then_some(made).ok_or(Errno::NOENT)
+    }
+
     /// A new folder. Has its owner and mode when others can see it: until then it lies in `hidden`.
     /// EXIST: there is something.
     pub fn make_folder(

@@ -3,7 +3,8 @@
 //! on the disk of /data the journal waits for all our data that is on its way when it closes (ordered
 //! mode), and the next write of Live waits for the journal, which has only 4 MB on the Push. each sync
 //! closes it. so no sync between the steps there, and nothing of ours on its way when one begins.
-//! `way` does that. drives have no Live: there a sync after each 16 MB.
+//! `way` does that. in the end only our own new files and folders are synced, if they are few: a sync of
+//! the whole disk writes what others left waiting too. drives have no Live: there a sync after each 16 MB.
 
 mod range;
 mod way;
@@ -18,6 +19,7 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 pub use way::Batch;
 use way::Way;
@@ -29,6 +31,10 @@ const WAITS: u64 = 16 << 20;
 const BLOCK: u64 = 4096;
 /// Stays free on the disk of /data, for Live.
 const RESERVE: u64 = 1 << 30;
+/// So many new things are synced one by one on the disk of /data, more with all of the disk. ext4 of
+/// 5.15: the first fsync closes the journal, each one after it only empties the memory of the disk. On
+/// the Push both together took less than 7 ms, so this is less than half a second in the worst case.
+const FEW: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sync {
@@ -42,6 +48,26 @@ pub enum Sync {
     Start(u64, u64),
     /// Until that is written, no promise.
     Wait(u64, u64),
+}
+
+/// Files and folders that a request has made on its shelf: path from there, and number. The oldest first.
+#[derive(Default)]
+pub struct Made(Vec<(PathBuf, u64)>);
+
+impl Made {
+    pub fn add(&mut self, path: impl Into<PathBuf>, number: u64) {
+        if self.0.len() <= FEW {
+            self.0.push((path.into(), number)); // one more than FEW says: too many
+        }
+    }
+}
+
+/// For `settle`.
+pub enum New<'a> {
+    One(&'a File),
+    Each(&'a Made),
+    /// We do not know them.
+    All,
 }
 
 type SyncFn = Arc<dyn Fn(BorrowedFd, Sync) -> Result<(), Errno> + Send + std::marker::Sync>;
@@ -261,24 +287,49 @@ impl Steps {
         Ok(n)
     }
 
-    /// All files are on the disk after it: before they take the place of others. One file, or None:
-    /// many, all on the disk of `on`. Never one sync for each.
-    pub fn settle(&self, batch: &Batch, on: &Folder, only: Option<&File>) -> Result<(), Refused> {
+    /// All that is `new` is on the disk after it: before it takes the place of others. `on`: the shelf.
+    ///
+    /// On the disk of /data a sync of the whole disk writes also what others left waiting there, and
+    /// Live waits for that. So each new thing is synced alone, see `FEW`. On a drive: never one sync
+    /// for each.
+    pub fn settle(&self, batch: &Batch, on: &Folder, new: New) -> Result<(), Refused> {
         let own = |e| fault(OsStr::new("disk"), e);
         let disk = on.stat().map_err(own)?.st_dev;
         if self.is_ours(disk) {
             return self.way.settle(batch, || {
-                let (on, what) = only.map_or((on.as_fd(), Sync::Disk), |f| (f.as_fd(), Sync::File));
-                (self.sync)(on, what).map_err(own)
+                match new {
+                    New::One(file) => (self.sync)(file.as_fd(), Sync::File),
+                    New::Each(made) => self.each(on, disk, made),
+                    New::All => (self.sync)(on.as_fd(), Sync::Disk),
+                }
+                .map_err(own)
             });
         }
-        if let Some(file) = only {
+        if let New::One(file) = new {
             return (self.sync)(file.as_fd(), Sync::File).map_err(own);
         }
         let waits = self.waits(disk);
         let mut waits = lock(&waits);
         waits.bytes = 0;
         (self.sync)(on.as_fd(), Sync::Disk).map_err(own)
+    }
+
+    /// The newest first: its change is in the newest part of the journal, so the first sync closes that
+    /// for all. And a folder comes after what is in it. No sync is left out: that one is enough for all
+    /// is only how ext4 does it.
+    fn each(&self, on: &Folder, disk: u64, made: &Made) -> Result<(), Errno> {
+        let all = || (self.sync)(on.as_fd(), Sync::Disk);
+        if made.0.len() > FEW {
+            return all();
+        }
+        for (path, number) in made.0.iter().rev() {
+            // opened one at a time. An error from before is in `Batch`
+            let Ok(one) = on.open_made(path, disk, *number) else {
+                return all(); // somebody has moved it
+            };
+            (self.sync)(one.as_fd(), Sync::File)?;
+        }
+        Ok(())
     }
 
     /// The disk of /data.
