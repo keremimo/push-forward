@@ -184,3 +184,23 @@ fn undo_takes_shares_back() {
     assert_eq!(take_back(vec![undo, zed]), "");
     assert_eq!(sh.state(), before);
 }
+
+/// A set is on its way out, but one file could not be deleted. The same presets again are a new set.
+#[test]
+fn add_what_is_being_removed() {
+    let sh = Shop::new();
+    let files: Files = &[(ONE, "preset 1"), (TWO, "preset 2")];
+    sh.add_files("Mine", files);
+    let file = sh.preset("Vital/Mine").join(TWO);
+    let done = cut::unreadable(&file, || sh.remove_pack("Vital", "Mine"));
+    want_err(done, "Input/output error");
+    assert!(sh.state().packs[0].removing);
+    let left: Files = &[(TWO, "preset 2")];
+    let p = sh.add_files("Mine", left);
+    assert_eq!((&p.name[..], p.removing), ("Mine (2)", false));
+    let done = sh.tidy();
+    assert_eq!((done.notes, done.error), Default::default());
+    sh.want_file(&file, "preset 2");
+    assert_eq!(sh.state().packs.len(), 1);
+    sh.want_pack("Mine (2)", "user", 0, &[&format!("Mine/{TWO}")]);
+}

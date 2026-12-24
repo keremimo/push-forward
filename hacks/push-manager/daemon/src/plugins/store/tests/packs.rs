@@ -337,18 +337,29 @@ fn bad_pending() {
         pending("Vital", "P", "../../Samples.push-hack-new"),
         pending("Vital", "P", "Mine"),
         pending("", "", ""),
+        pending("Vital", "../../../outside/moved", "P.push-hack-new"),
+        pending("Vital", "..", "P.push-hack-new"),
+        pending("Vital", "", "P.push-hack-new"),
     ];
     for p in all {
         let sh = Shop::new();
+        fs::create_dir(sh.top.join("outside")).unwrap();
+        sh.put(sh.preset("Vital/P.push-hack-new/a"), "x");
         sh.put(sh.top.join("library/Samples.push-hack-new/a"), "x");
         sh.put(sh.preset("Vital/Mine/a"), "x");
         sh.write(&State {
+            packs: vec![Pack {
+                plugin: p.plugin.clone(),
+                name: p.name.clone(),
+                ..Pack::default()
+            }],
             pending: Some(p),
             ..State::default()
         });
-        let before = tree(sh.top.join("library"));
+        let all = || [tree(sh.top.join("library")), tree(sh.top.join("outside"))].concat();
+        let before = all();
         assert!(sh.clean_up().error.contains("pending"));
-        assert_eq!(tree(sh.top.join("library")), before);
+        assert_eq!(all(), before);
     }
 }
 

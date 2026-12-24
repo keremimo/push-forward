@@ -159,7 +159,7 @@ const CASES: &[Case] = &[
     Case {
         name: "add a set, taken back",
         before: |sh| sh.factory(),
-        act: |sh| set(sh)?(),
+        act: |sh| set(sh)?.run(),
         restart: false,
         first: Some(|sh| set(sh).map(drop)),
     },
@@ -207,7 +207,8 @@ fn place(sh: &Shop, version: &str, bundles: Files) -> Result<(), String> {
 
 fn taken_back(sh: &Shop, version: &str, bundles: Files) -> Result<(), String> {
     let job = sh.try_job()?;
-    sh.place_as(&job, sh.vital(version, bundles), bundles)?()
+    sh.place_as(&job, sh.vital(version, bundles), bundles)?
+        .run()
 }
 
 fn set(sh: &Shop) -> Result<Undo, String> {
@@ -582,8 +583,8 @@ fn killed_again_at_the_start() {
                 sh.open_with(no_sync());
                 let store = sh.store.take().unwrap();
                 let (done, _) = cut::at(How::Power, again, move || {
-                    store.fill_empty();
-                    store.clean_up();
+                    let _ = store.fill_empty();
+                    let _ = store.clean_up();
                 });
                 check(&mut sh, &known, case, &at);
                 if done.is_some() {

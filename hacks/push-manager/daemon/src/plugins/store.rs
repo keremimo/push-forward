@@ -34,7 +34,21 @@ pub trait Check: Send + Sync {
 }
 
 /// Takes one thing back. Belongs to the job, which runs them from last to first.
-pub type Undo = Box<dyn FnOnce() -> Result<(), String> + Send>;
+#[must_use = "run it if the job fails, or keep what was done"]
+pub struct Undo(Box<dyn FnOnce() -> Result<(), String> + Send>);
+
+impl Undo {
+    pub fn new(back: impl FnOnce() -> Result<(), String> + Send + 'static) -> Undo {
+        Undo(Box::new(back))
+    }
+
+    pub fn run(self) -> Result<(), String> {
+        (self.0)()
+    }
+
+    /// It stays done.
+    pub fn keep(self) {}
+}
 
 pub struct Store {
     pub(super) paths: Paths,
@@ -67,6 +81,7 @@ pub struct Steady {
 }
 
 /// What a restart or a clean-up did.
+#[must_use = "the user must see its notes and its error"]
 #[derive(Debug, Default, PartialEq)]
 pub struct Applied {
     pub notes: Vec<String>,
