@@ -1,0 +1,81 @@
+#!/bin/bash
+# Test lib/links-out.sh with uninstall.sh against a made-up Push. Run: make test-scripts
+. "$(dirname "$0")/push_stub.sh"
+V="$R/data/.vst3" L="$R/data/.vst3-linked" X="Surge XT.vst3"
+SO="Contents/x86_64-linux/Surge XT.so"
+# Hash of this bundle as Push Manager writes it: same one in daemon/src/plugins/store/tests/links.rs
+HASH=34cf47ffec763b25253cc5cea5afaf2d9ab0ab92d63976490f700b348d8eae34
+
+plugin() { mkdir -p "$1/Contents/x86_64-linux"; echo "$2" >"$1/$SO"; }
+ours() {
+    mkdir -p "$1/Contents/x86_64-linux" "$1/Contents/Resources"
+    printf 'ours 1' >"$1/$SO"
+    printf device >"$1/Contents/Resources/livedevice.json"
+    printf '/data/.vst3-linked/%s\n/tmp/push-link/1\n%s\n' "$X/$SO" "$HASH" >"$1/Contents/x86_64-linux/link.txt"
+}
+linked() {
+    push 3.23
+    run scripts/install.sh --yes || fail "install: exit $?"
+    ours "$V/$X"
+    plugin "$L/$X" real
+}
+real_is_back() { eq "in .vst3" "$(cat "$V/$X/$SO")" real; [ ! -e "$V/$X/Contents/x86_64-linux/link.txt" ] || fail "link.txt"; }
+
+CASE="uninstall: the plugin comes back, while Live is stopped"
+linked
+ours "$L/$X.new"
+plugin "$V/Other.vst3" other
+run scripts/uninstall.sh --yes || fail "exit $?"
+real_is_back
+[ ! -e "$L" ] || fail ".vst3-linked is left: $(ls "$L")"
+eq other "$(cat "$V/Other.vst3/$SO")" other
+eq "stops of Live" "$(app | grep -o stop | wc -l | tr -d ' ')" 2 # ours, and the one of push-display
+has "Push is clean" || fail "text"
+
+CASE="uninstall --purge"
+linked
+run scripts/uninstall.sh --yes --purge || fail "exit $?"
+real_is_back
+
+CASE="only another hack: the link stays"
+linked
+run scripts/uninstall.sh --yes --hack push-catalog || fail "exit $?"
+eq "in .vst3" "$(cat "$V/$X/$SO")" "ours 1"
+
+CASE="cut between the two moves, then again"
+linked
+mv "$V/$X" "$L/$X.out"
+run scripts/uninstall.sh --yes || fail "exit $?"
+real_is_back
+[ ! -e "$L" ] || fail ".vst3-linked is left"
+
+CASE="switch is on, Live was not restarted yet: no stop for it"
+push 3.23
+run scripts/install.sh --yes || fail "install: exit $?"
+plugin "$V/$X" real
+ours "$L/$X"
+run scripts/uninstall.sh --yes || fail "exit $?"
+real_is_back
+[ ! -e "$L" ] || fail ".vst3-linked is left"
+eq "stops of Live" "$(app | grep -o stop | wc -l | tr -d ' ')" 1
+
+CASE="the user copied a new version over ours: both stay"
+linked
+echo newer >"$V/$X/$SO"
+run scripts/uninstall.sh --yes || fail "exit $?"
+eq "in .vst3" "$(cat "$V/$X/$SO")" newer
+eq "older one" "$(cat "$L/$X/$SO")" real
+has "$X: you put another version in its place" || fail "text"
+
+CASE="Live does not stop: nothing moves, nothing is removed"
+linked
+bash -c 'exec -a /opt/push3/Live /bin/sleep 60' & OTHER=$!
+run scripts/uninstall.sh --yes --purge && fail "exit 0"
+kill $OTHER; wait $OTHER 2>/dev/null
+eq "in .vst3" "$(cat "$V/$X/$SO")" "ours 1"
+eq "real one" "$(cat "$L/$X/$SO")" real
+[ -d "$R/data/push-hack" ] || fail "removed"
+
+end_app
+rm -rf "$R"
+echo "links_test: ok"

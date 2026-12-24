@@ -1,0 +1,388 @@
+//! Start, limits and the loop.
+
+use crate::compare::Base;
+use crate::link::{Link, Message};
+use crate::plugin::{Plugin, Room};
+use crate::screen::Screen;
+use rustix::process::{Pid, Resource, Rlimit, Signal};
+use rustix::thread::CpuSet;
+use std::collections::BTreeSet;
+use std::error::Error;
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+const NICE: i32 = 15;
+const ALIVE: Duration = Duration::from_secs(2);
+const AGAIN: &str = "PLUGIN_WINDOW_AGAIN";
+/// With a link: how often we look for a held knob.
+const LOOK: Duration = Duration::from_millis(20);
+/// After the last touch: did more than parameters change?
+const REST: Duration = Duration::from_millis(400);
+/// A plugin is not quiet right after the start.
+const SETTLE: Duration = Duration::from_millis(700);
+
+type Done<T = ()> = Result<T, Box<dyn Error>>;
+
+pub fn main(args: &[OsString]) -> Done {
+    be_small();
+    if args.first().is_some_and(|a| a == "--run") {
+        let (program, args) = args[1..].split_first().ok_or("which program?")?;
+        return Err(Command::new(program).args(args).exec().into());
+    }
+    let (mut link, mut class, mut room) = (None, None, None);
+    let (bundle, rest) = args.split_first().ok_or("which plugin?")?;
+    for pair in rest.chunks(2) {
+        match (pair[0].to_str(), pair.get(1)) {
+            (Some("--link"), Some(path)) => link = Some(PathBuf::from(path)),
+            (Some("--room"), Some(text)) => room = text.to_str().and_then(read_room),
+            (Some("--class"), Some(hex)) => {
+                class = Some(read_class(hex.to_str()).ok_or("bad class")?)
+            }
+            _ => return Err("not known, see main.rs".into()),
+        }
+    }
+    // ours alone: a plugin may print what it likes
+    let mut out = File::from(rustix::io::dup(io::stdout())?);
+    rustix::stdio::dup2_stdout(io::stderr())?;
+
+    let link = link.map(|path| Link::open(&path)).transpose()?;
+    let screen = Rc::new(Screen::open().map_err(|e| format!("no screen: {e}"))?);
+    let mut plugin = Plugin::load(&program(Path::new(bundle))?, class, screen.clone())?;
+    let link = link.map(|(link, state, controller)| {
+        plugin.link(&state, &controller);
+        link
+    });
+    let (width, height) = plugin.show(room)?;
+    // JUCE reads the size of the screen once, when it loads, and keeps its menus inside, but it forgets
+    // our scale there. So such a plugin starts a second time, on a screen of its size without scale
+    if plugin.scaled.get() && std::env::var_os(AGAIN).is_none() {
+        screen.resize(plugin.natural.0, plugin.natural.1);
+        rustix::stdio::dup2_stdout(&out)?;
+        let program = std::env::current_exe()?;
+        return Err(Command::new(program)
+            .args(args)
+            .env(AGAIN, "1")
+            .exec()
+            .into());
+    }
+    screen.focus();
+    let name = plugin.name.replace(char::is_control, " ");
+    writeln!(out, "open {width} {height} {name}")?;
+
+    // not Stdin: it keeps what it has read, and then nothing wakes us
+    let mut input = File::from(rustix::io::dup(io::stdin())?);
+    let ended = turn(&mut plugin, &*screen, &mut input, link, &mut out);
+    plugin.close();
+    // no destructors: threads of the plugin may still run
+    if let Err(e) = &ended {
+        eprintln!("{e}");
+    }
+    std::process::exit(i32::from(ended.is_err()))
+}
+
+/// Live comes first, in all. A child that we become keeps it.
+fn be_small() {
+    let _ = rustix::process::setpriority_process(None, NICE);
+    // Many plugins start their threads in the normal class, and the kernel refuses that to an idle one
+    // without this limit (run.rs in the daemon sets it). Then the plugin never draws.
+    let back = rustix::process::getrlimit(Resource::Nice).current;
+    if back.is_none_or(|most| most >= 20 - NICE as u64) {
+        crate::plugin::be_idle();
+    }
+    let _ = rustix::process::set_parent_process_death_signal(Some(Signal::KILL));
+    let _ = fs::write("/proc/self/oom_score_adj", "1000");
+    let none = Rlimit {
+        current: Some(0),
+        maximum: Some(0),
+    };
+    let _ = rustix::process::setrlimit(Resource::Core, none);
+    // the last processor: with the screen's program on the same one, one thread is all we take
+    let us: Option<Pid> = None;
+    if let Ok(may) = rustix::thread::sched_getaffinity(us)
+        && let Some(last) = (0..CpuSet::MAX_CPU).rev().find(|n| may.is_set(*n))
+    {
+        let mut one = CpuSet::new();
+        one.set(last);
+        let _ = rustix::thread::sched_setaffinity(us, &one);
+    }
+}
+
+/// "2560 1464 2.000"
+fn read_room(text: &str) -> Option<Room> {
+    let all: Vec<f64> = text.split(' ').filter_map(|n| n.parse().ok()).collect();
+    let [width, height, scale] = all[..] else {
+        return None;
+    };
+    Some(Room {
+        width,
+        height,
+        scale,
+    })
+}
+
+fn read_class(hex: Option<&str>) -> Option<[u8; 16]> {
+    let hex = hex.filter(|h| h.len() == 32 && h.is_ascii())?;
+    let mut class = [0; 16];
+    for (i, byte) in class.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(class)
+}
+
+/// The library in a bundle: with the bundle's name, else the only one.
+fn program(bundle: &Path) -> Done<PathBuf> {
+    if bundle.is_file() {
+        return Ok(bundle.into());
+    }
+    let folder = bundle.join("Contents/x86_64-linux");
+    let mut name = bundle.file_stem().unwrap_or_default().to_os_string();
+    name.push(".so");
+    let named = folder.join(name);
+    if named.is_file() {
+        return Ok(named);
+    }
+    let all = fs::read_dir(&folder).map_err(|_| "this is no plugin for Linux")?;
+    let mut all = all
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "so"));
+    match (all.next(), all.next()) {
+        (Some(only), None) => Ok(only),
+        _ => Err("this plugin has no program with its name".into()),
+    }
+}
+
+/// The plugin, as the loop needs it.
+pub trait Sound {
+    /// Waits for `fds` or for `most`, and lets the plugin work.
+    fn wait(&self, fds: &[BorrowedFd], most: Duration) -> Vec<bool>;
+    /// What its knobs have reported since the last call.
+    fn edits(&self) -> Vec<Message>;
+    fn change(&self, id: u32, value: f64);
+    fn turn(&self, id: u32, value: f64);
+    fn take(&mut self, state: &[u8]);
+    fn take_hidden(&mut self, state: &[u8]);
+    fn show_values(&self);
+    fn run(&mut self);
+    fn states(&self) -> (Vec<u8>, Vec<u8>);
+    fn fit(&self, room: Room);
+}
+
+impl Sound for Plugin {
+    fn wait(&self, fds: &[BorrowedFd], most: Duration) -> Vec<bool> {
+        self.wait(fds, most)
+    }
+    fn edits(&self) -> Vec<Message> {
+        self.edits()
+    }
+    fn change(&self, id: u32, value: f64) {
+        self.change(id, value)
+    }
+    fn turn(&self, id: u32, value: f64) {
+        self.turn(id, value)
+    }
+    fn take(&mut self, state: &[u8]) {
+        self.take(state)
+    }
+    fn take_hidden(&mut self, state: &[u8]) {
+        self.take_hidden(state)
+    }
+    fn show_values(&self) {
+        self.show_values()
+    }
+    fn run(&mut self) {
+        self.run()
+    }
+    fn states(&self) -> (Vec<u8>, Vec<u8>) {
+        self.states()
+    }
+    fn fit(&self, room: Room) {
+        self.fit(room)
+    }
+}
+
+/// Mouse and keyboard.
+pub trait Hands {
+    fn fd(&self) -> BorrowedFd<'_>;
+    fn events(&self) -> Done;
+    fn pressed(&self) -> bool;
+    fn down(&self) -> Done<bool>;
+}
+
+impl Hands for Screen {
+    fn fd(&self) -> BorrowedFd<'_> {
+        self.fd()
+    }
+    fn events(&self) -> Done {
+        self.events()
+    }
+    fn pressed(&self) -> bool {
+        self.pressed()
+    }
+    fn down(&self) -> Done<bool> {
+        self.down()
+    }
+}
+
+/// What may go to Live. A plugin also reports its knobs when it takes a state in, at once or later: that
+/// would turn knobs back in Live, or end their automation. So nothing goes before the user has pressed
+/// something since the last state.
+#[derive(Default)]
+struct Gate {
+    open: bool,
+    /// Begun in Live, and not ended.
+    held: BTreeSet<u32>,
+}
+
+impl Gate {
+    fn pass(&mut self, edits: Vec<Message>) -> Vec<Message> {
+        if !self.open {
+            return Vec::new();
+        }
+        for edit in &edits {
+            match edit {
+                Message::Begin(id) => _ = self.held.insert(*id),
+                Message::End(id) => _ = self.held.remove(id),
+                _ => {}
+            }
+        }
+        edits
+    }
+
+    /// Gives the ends of the knobs that are held: theirs would not pass.
+    fn close(&mut self) -> Vec<Message> {
+        self.open = false;
+        std::mem::take(&mut self.held)
+            .into_iter()
+            .map(Message::End)
+            .collect()
+    }
+}
+
+/// Until the end of `input`, of the screen or of the link.
+fn turn(
+    plugin: &mut impl Sound,
+    screen: &impl Hands,
+    input: &mut (impl Read + AsFd),
+    mut link: Option<Link>,
+    out: &mut File,
+) -> Done {
+    let mut settles = Instant::now(); // the plugin takes a sound in, and that can need a while
+    let mut alive = Instant::now();
+    let mut said = String::new();
+    // touched: something may have changed since `base`
+    let (mut base, mut touched) = (None::<Base>, None::<Instant>);
+    let mut gate = Gate::default();
+    let mut manual = false;
+    writeln!(out, "alive")?;
+    loop {
+        let most = if link.is_some() { LOOK } else { ALIVE / 2 };
+        let mut fds = vec![screen.fd(), input.as_fd()];
+        if let Some(link) = &link {
+            fds.push(link.stream().as_fd());
+        }
+        let news = plugin.wait(&fds, most);
+        drop(fds);
+        if alive.elapsed() >= ALIVE {
+            alive = Instant::now();
+            writeln!(out, "alive")?; // nobody reads: we end
+        }
+        // first a question to the screen: with its answer, all presses that the plugin has seen are here
+        let down = screen.down()?;
+        screen.events()?;
+        let mut send = false;
+        if news[1] {
+            let mut piece = [0; 256];
+            let n = input.read(&mut piece)?;
+            if n == 0 {
+                return Ok(());
+            }
+            said.push_str(&String::from_utf8_lossy(&piece[..n]));
+            while let Some(end) = said.find('\n') {
+                send |= said[..end] == *"send";
+                if let Some(room) = said[..end].strip_prefix("size ").and_then(read_room) {
+                    plugin.fit(room);
+                }
+                said.drain(..=end);
+            }
+        }
+        let edits = plugin.edits();
+        let Some(link) = &mut link else { continue };
+        gate.open |= screen.pressed();
+        if gate.open && down {
+            touched = Some(Instant::now());
+        }
+        let mut changed = false;
+        for edit in gate.pass(edits) {
+            if let Message::Change(id, value) = edit {
+                plugin.change(id, value);
+                changed = true;
+                touched = Some(Instant::now());
+            }
+            link.send(&edit)?;
+        }
+        if news[2] {
+            for message in link.receive()? {
+                match message {
+                    Message::Change(id, value) => {
+                        plugin.turn(id, value);
+                        changed = true;
+                    }
+                    Message::State(state) => {
+                        for end in gate.close() {
+                            link.send(&end)?;
+                        }
+                        plugin.take(&state);
+                        changed = true;
+                        base = None;
+                        touched = None;
+                        settles = Instant::now();
+                    }
+                    _ => {}
+                }
+            }
+            plugin.edits(); // an echo of Live's own values
+        }
+        if changed {
+            plugin.run();
+        }
+        // not under the user's hand: a held knob would jump
+        if base.is_none() && settles.elapsed() > SETTLE && !down {
+            for end in gate.close() {
+                link.send(&end)?;
+            }
+            plugin.run();
+            plugin.show_values();
+            let (window, hidden) = plugin.states();
+            let new = Base::new(&window, &hidden);
+            if new.useless() && !manual {
+                manual = true;
+                writeln!(out, "manual")?;
+            }
+            base = Some(new);
+        }
+        let rests = touched.is_some_and(|t| t.elapsed() > REST);
+        let Some(before) = &base else { continue };
+        if send || rests && !manual {
+            touched = None;
+            plugin.run();
+            let (window, mut hidden) = plugin.states();
+            if send || !before.same(&window, &hidden) {
+                link.send(&Message::State(window.clone()))?;
+                plugin.take_hidden(&window);
+                hidden = plugin.states().1;
+            }
+            base = Some(Base::new(&window, &hidden));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

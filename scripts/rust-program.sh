@@ -15,7 +15,7 @@ IMAGE=rust:1.92.0-bullseye@sha256:c6d501c039204c21e9fa374f234bd41bdc8b36cfd455a4
 TARGET=x86_64-unknown-linux-musl
 # All members, cargo reads them all
 SRC=(Cargo.toml Cargo.lock crates hacks/push-display/hook hacks/push-catalog/daemon hacks/push-catalog/src/index.html
-    hacks/push-manager/daemon
+    hacks/push-manager/daemon hacks/push-manager/window
     # built into push-manager, see helpers.rs
     hacks/push-manager/src/plugins/helper/{formats,unpack,plugin_job}.py hacks/push-manager/src/pluginracks/plugin_info.py
     core/livedevice/templates/vst3-instrument.adg.xml
@@ -48,7 +48,13 @@ elif [ "$1" = --clippy ]; then
 else
     OUT=$2 # in the trap, $2 can be the one of in_box
     trap 'rm -f "$OUT.new"' EXIT
-    in_box "cargo build --profile service --locked -p $1 --target $TARGET >&2; cat target/$TARGET/service/$1" >"$2.new"
+    FIRST=
+    if [ "$1" = push-manager ]; then
+        # Built into it, see daemon/build.rs. glibc: it loads plugins. This image has 2.31, the Push 2.35
+        FIRST="cargo build --profile service --locked -p plugin-window --target x86_64-unknown-linux-gnu >&2
+            export PLUGIN_WINDOW=/w/target/x86_64-unknown-linux-gnu/service/plugin-window;"
+    fi
+    in_box "$FIRST cargo build --profile service --locked -p $1 --target $TARGET >&2; cat target/$TARGET/service/$1" >"$2.new"
     chmod 755 "$2.new"
     mv "$2.new" "$2"
 fi

@@ -8,7 +8,7 @@ use crate::link::Link;
 use crate::log;
 use crate::web::Refused;
 use axum::http::StatusCode;
-use rustix::fs::{CWD, Mode, OFlags, fsync, openat};
+use rustix::fs::{CWD, Mode, OFlags, RenameFlags, fsync, openat, renameat_with};
 use rustix::io::Errno;
 use rustix::process::{getegid, geteuid};
 use sha2::{Digest, Sha256};
@@ -169,18 +169,25 @@ pub fn hash_file(folder: &Folder, name: &OsStr, clock: Clock) -> Done<String> {
 
 /// One hash over paths and contents of a bundle, the same as in Go.
 pub fn hash_tree(folder: &Folder, name: &OsStr, clock: Clock) -> Done<String> {
+    hash_but(folder, name, "", clock)
+}
+
+/// The same without files of the name `but`.
+pub fn hash_but(folder: &Folder, name: &OsStr, but: &str, clock: Clock) -> Done<String> {
     let (tree, mut files) = (enter(folder, name)?, Vec::new());
     #[cfg(test)]
     cut::read(&tree)?;
     each_file(&tree, "", 0, &mut |folder, name, path| {
-        files.push((path.into(), hash_file(folder, name, clock)?));
+        if name != but {
+            files.push((path.into(), hash_file(folder, name, clock)?));
+        }
         Ok(())
     })?;
     Ok(hash_all(files))
 }
 
 /// Paths and hashes of files.
-fn hash_all(mut files: Vec<(String, String)>) -> String {
+pub fn hash_all(mut files: Vec<(String, String)>) -> String {
     files.sort_unstable();
     let mut sum = Sha256::new();
     for (path, hash) in files {
@@ -293,6 +300,13 @@ impl Disk {
         rename_new(from, old, to, new).map_err(|e| fault(new, e))
     }
 
+    /// Both are there, and change places in one step. An error: nothing has changed.
+    pub fn exchange(&self, a: &Folder, name: &str, b: &Folder, other: &str) -> Done {
+        self.begin("exchange", a, name.as_ref())?;
+        renameat_with(a, name, b, other, RenameFlags::EXCHANGE)
+            .map_err(|e| fault(other.as_ref(), e))
+    }
+
     pub fn remove(&self, folder: &Folder, name: &OsStr) -> Done {
         self.begin("remove", folder, name)?;
         folder.unlink(name).map_err(|e| fault(name, e))
@@ -354,7 +368,9 @@ impl Disk {
     fn sync_now(&self, folder: &Folder, file: &File) -> Done {
         match self.at_once.load(Ordering::Relaxed) {
             true => fsync(file).map_err(|e| fault("disk".as_ref(), e))?,
-            false => self.steps.settle(&self.steps.batch(), folder, New::One(file))?,
+            false => self
+                .steps
+                .settle(&self.steps.batch(), folder, New::One(file))?,
         }
         #[cfg(test)]
         cut::synced(&[file.metadata().unwrap().ino()]);
@@ -363,6 +379,10 @@ impl Disk {
 
     /// Replaces a small file of ours. After a cut it is the old or the new one.
     pub fn write(&self, folder: &Folder, name: &str, data: &[u8]) -> Done {
+        self.write_as(folder, name, data, 0o644)
+    }
+
+    pub fn write_as(&self, folder: &Folder, name: &str, data: &[u8], mode: u32) -> Done {
         let new = OsString::from(format!("{name}.tmp"));
         let own = |e| fault(&new, e);
         self.begin("write", folder, &new)?;
@@ -375,7 +395,7 @@ impl Disk {
             #[cfg(test)]
             cut::wrote(&file);
             let done = file.write_all(data);
-            let done = done.and_then(|()| file.set_permissions(Permissions::from_mode(0o644)));
+            let done = done.and_then(|()| file.set_permissions(Permissions::from_mode(mode)));
             done.map_err(|e| own(Errno::from_io_error(&e).unwrap_or(Errno::IO)))?;
             self.begin("sync", folder, &new)?;
             self.sync_now(folder, &file)?;

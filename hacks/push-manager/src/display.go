@@ -410,6 +410,8 @@ type OSDRequest struct {
 	Lines      []OSDLine
 	Duration   time.Duration
 	OnComplete func()
+	no         int64 // of the PIN, see pinCount
+	PIN        bool // stays on top: drawn again each second. No lines: take it away now
 }
 
 // osdCh is the send channel for OSD requests. Buffered to avoid blocking callers.
@@ -426,16 +428,48 @@ func osdWorker() {
 		gen       uint64
 		savedMode uint32
 		hasActive bool
+		pin       int64 // what is active is this PIN. 0: it is none
+		saved     []byte
 	)
+	// with mu held, when nothing new is drawn over it. The PIN also goes out of our picture: that is
+	// /api/display/screenshot
+	pinAway := func() {
+		if len(saved) != dispFrameB {
+			saved = make([]byte, dispFrameB)
+		}
+		if err := shmWriteFrame(saved); err != nil {
+			log.Printf("osd: PIN: %v", err)
+		}
+		if err := shmSetMode(savedMode); err != nil {
+			log.Printf("osd: restore mode: %v", err)
+		}
+		go pinOff(pin)
+		pin = 0
+	}
 
 	for req := range osdCh {
 		ensureShm()
 
 		mu.Lock()
+		if req.PIN && len(req.Lines) == 0 {
+			if pin != 0 {
+				gen++
+				hasActive = false
+				pinAway()
+			}
+			mu.Unlock()
+			if req.OnComplete != nil {
+				req.OnComplete()
+			}
+			continue
+		}
+		wasPIN := pin
+		pin = req.no
 		gen++
 		myGen := gen
 		if !hasActive {
 			savedMode = shmGetMode()
+			saved, _, _ = shmReadFrame()
 			hasActive = true
 		}
 		restoreMode := savedMode
@@ -450,21 +484,40 @@ func osdWorker() {
 		if err := shmWritePixels(pixels); err != nil {
 			log.Printf("osd: shm not connected, skipping OSD (%v)", err)
 			mu.Lock()
-			hasActive = false
+			hasActive, pin = false, 0
 			mu.Unlock()
 			continue
 		}
 		if err := shmSetMode(ModeTakeover); err != nil {
 			log.Printf("osd: set mode: %v", err)
 			mu.Lock()
-			hasActive = false
+			hasActive, pin = false, 0
 			mu.Unlock()
 			continue
 		}
 
 		dur := req.Duration
 		onComplete := req.OnComplete
+		if req.PIN {
+			log.Print("PIN shown")
+		} else if wasPIN != 0 {
+			go pinOff(wasPIN) // this text is over it now
+		}
 		go func() {
+			// Live or another hack can draw over it, or the panel misses the one frame
+			for end := time.Now().Add(dur); req.PIN && time.Until(end) > time.Second; {
+				time.Sleep(time.Second)
+				mu.Lock()
+				if gen != myGen {
+					mu.Unlock()
+					return
+				}
+				if shmWritePixels(pixels) == nil && shmGetMode() != ModeTakeover {
+					shmSetMode(ModeTakeover)
+				}
+				mu.Unlock()
+				dur = time.Until(end)
+			}
 			time.Sleep(dur)
 			mu.Lock()
 			if gen != myGen {
@@ -473,6 +526,11 @@ func osdWorker() {
 				return
 			}
 			hasActive = false
+			if pin != 0 {
+				pinAway()
+				mu.Unlock()
+				return
+			}
 			mu.Unlock()
 			if err := shmSetMode(restoreMode); err != nil {
 				log.Printf("osd: restore mode: %v", err)

@@ -319,6 +319,7 @@ function show(v) {
   $('view-home').style.display    = v==='home'    ? '' : 'none';
   $('view-dir').style.display     = v==='dir'     ? '' : 'none';
   $('view-plugins').style.display = v==='plugins' ? '' : 'none';
+  $('view-window').style.display  = v==='window'  ? '' : 'none';
   $('view-stats').style.display   = v==='stats'   ? '' : 'none';
   $('view-display').style.display = v==='display' ? '' : 'none';
   $('view-midi').style.display    = v==='midi'    ? '' : 'none';
@@ -327,7 +328,9 @@ function show(v) {
   $('btn-stats').classList.toggle('active', v==='stats');
   $('btn-display').classList.toggle('active', v==='display');
   $('btn-browser').classList.toggle('active', v==='browser');
+  document.body.classList.toggle('win-on', v === 'window');
   if (v === 'plugins') startPlugins();         else stopPlugins();
+  if (v === 'window')  startWindow();          else stopWindow();
   if (v === 'stats')   startStatsPolling();   else stopStatsPolling();
   if (v === 'display') startDisplayPolling(); else stopDisplayPolling();
   if (v === 'midi')    startMidiStream();      else stopMidiStream();
@@ -531,6 +534,11 @@ window.addEventListener('popstate', async e => {
     }
   } else if (state.view === 'plugins') {
     show('plugins');
+    $('btn-back').className = 'visible';
+    $('header-sep').style.display = 'none';
+    $('header-nav').style.display = 'none';
+  } else if (state.view === 'window') {
+    show('window');
     $('btn-back').className = 'visible';
     $('header-sep').style.display = 'none';
     $('header-nav').style.display = 'none';
@@ -2272,7 +2280,7 @@ function stopPlugins() {
   PLUG.visit++;
   clearTimeout(PLUG.timer);
   PLUG.seq++; // answer on its way: drop it
-  for (const id of ['plug-ask', 'plug-pick']) if ($(id).open) $(id).close('');
+  for (const id of ['plug-ask', 'plug-pick', 'win-pick', 'win-pin']) if ($(id).open) $(id).close('');
 }
 
 // Gives the fresh answer, null = none. hidden: ask also when the tab is hidden.
@@ -2281,6 +2289,7 @@ async function plugLoad(hidden = false) {
   if (!PLUG.shown || document.hidden && !hidden) return null;
   const seq = ++PLUG.seq;
   let data = null;
+  winPlugins();
   try {
     const res = await fetch('/api/plugins', {signal: AbortSignal.timeout(8000)});
     if (res.ok) data = await res.json();
@@ -2440,16 +2449,29 @@ function plugStatus(r) {
   return r.recipe ? '' : 'Not installed. Its presets are still here.';
 }
 
+// Open window, and the switch for the link with Live
+function winBtns(bundle, i) {
+  const name = esc(winName(bundle)), on = !!(WIN.links[bundle] || {}).on;
+  return `<button class="plug-btn" data-act="window" data-i="${i}" data-k="window${i}" aria-label="Open window ${name}">Open window</button>
+    <button class="plug-btn plug-switch" role="switch" aria-checked="${on}" data-act="link" data-i="${i}" data-k="link${i}" aria-label="Edit live ${name}">Edit live: ${on ? 'on' : 'off'}</button>`;
+}
+
 function plugRowHTML(r, open, id) {
   const total = r.packs.reduce((n, p) => n + p.count, 0);
   const meta = [r.kind, !r.installed && r.size ? plugMB(r.size) : '', total ? plugCount(total) : ''].filter(Boolean).join(' · ');
-  const status = plugStatus(r);
+  const wins = WIN.plugins[r.id] || [];
+  const waits = wins.map(w => WIN.links[w]).filter(l => l && l.on !== l.is_in);
+  const status = [plugStatus(r), waits.length ? `Edit live goes ${waits[0].on ? 'on' : 'off'} when you press Restart Live` : ''].filter(Boolean).join('. ');
   const btn = (act, label, cls = '') =>
     `<button class="plug-btn ${cls}" data-act="${act}" data-k="${act}" aria-label="${label} ${esc(r.name)}">${label}</button>`;
   const btns = r.phase === 'removing' ? (r.recipe ? btn('keep', 'Keep it') : '')
     : (r.recipe && !r.installed ? btn('install', 'Install', 'go') : '')
     + (r.recipe && r.installed && !r.managed ? btn('manage', 'Manage') : '')
+    + (wins.length === 1 ? winBtns(wins[0], 0) : '')
     + (r.managed ? btn('remove', 'Remove') : '');
+  // more than one plugin in the row: each has its own line, always in sight
+  const windows = r.phase === 'removing' || wins.length < 2 ? '' : `<ul class="plug-wins">${wins.map((w, i) => `<li>
+      <span class="plug-pack plug-pack-name">${esc(winName(w))}</span><div class="plug-btns">${winBtns(w, i)}</div></li>`).join('')}</ul>`;
   const packs = r.packs.map((p, i) => `<li>
       <div class="plug-pack"><span class="plug-pack-name">${esc(p.name)}</span>
         <span class="plug-meta">${plugCount(p.count)}${p.same > 0 ? `, ${plugNum(p.same)} ${p.same === 1 ? 'was' : 'were'} in your library already` : ''}</span></div>
@@ -2470,6 +2492,7 @@ function plugRowHTML(r, open, id) {
       </button>
       <div class="plug-btns">${btns}</div>
     </div>
+    ${windows}
     <div class="plug-more" id="${id}"${open ? '' : ' hidden'}>
       ${packs ? `<ul>${packs}</ul>` : missing ? '' : '<p>No presets added yet.</p>'}
       ${missing}
@@ -2518,6 +2541,7 @@ async function plugPost(path, body, signal) {
   const again = path !== 'add' ? '' : res.status === 409 ? ' ' + PLUG_AGAIN : res.status === 503 ? ' ' + PLUG_ADD_AGAIN : '';
   const err = new Error(text + again);
   err.busy = res.status === 409;
+  err.status = res.status;
   throw err;
 }
 function plugFailed(e) { if (e.message) plugFail(e.message, e.busy ? 'info' : 'error'); }
@@ -2543,6 +2567,11 @@ async function plugDo(path, body, signal) {
 
 // job box or restart bar may be off screen on a phone
 function plugReveal(id) { if (!$(id).hidden) $(id).scrollIntoView({block: 'nearest'}); }
+
+// going: rows that the restart takes away
+const plugAskRestart = going => plugAsk('Restart Live now? The open Set closes, so save it first. The screen comes back after about 30 seconds.', 'Restart Live',
+  going.length ? `${plugAnd(going.map(r => r.name))} ${going.length === 1 ? 'goes' : 'go'} away. If the open Set uses one of these, load another Set first. If Live asks to recover your work, choose No.`
+    : 'Live may then ask to recover your work. If you saved, choose No.');
 
 const PLUG_ACTS = {
   open(r) { if (!PLUG.open.delete(r.id)) PLUG.open.add(r.id); plugRender(); },
@@ -2591,9 +2620,7 @@ const PLUG_ACTS = {
       if (!d.restart_needed) { plugFail('Live needs no restart any more.', 'info'); return; }
       const going = d.rows.filter(r => r.phase === 'removing');
       if (told && going.every(r => told.has(r.id))) break; // answered, and nothing new to tell
-      if (!await plugAsk('Restart Live now? The open Set closes, so save it first. The screen comes back after about 30 seconds.', 'Restart Live',
-        going.length ? `${plugAnd(going.map(r => r.name))} ${going.length === 1 ? 'goes' : 'go'} away. If the open Set uses one of these, load another Set first. If Live asks to recover your work, choose No.`
-          : 'Live may then ask to recover your work. If you saved, choose No.')) return;
+      if (!await plugAskRestart(going)) return;
       told = new Set(going.map(r => r.id));
     }
     if (await plugDo('restart')) plugReveal('plug-bar');
@@ -2604,6 +2631,19 @@ const PLUG_ACTS = {
     catch (e) { plugFailed(e); }
     if (up) up.abort();
     await plugLoad();
+  },
+  async window(r, btn) { await winAsk((WIN.plugins[r.id] || [])[btn.dataset.i || 0]); },
+  async link(r, btn) {
+    const plugin = (WIN.plugins[r.id] || [])[btn.dataset.i];
+    if (!plugin) return;
+    const {on, is_in} = WIN.links[plugin] || {};
+    if (!on && !await winAskLink(plugin)) return;
+    if (await plugDo('link', {plugin, on: on ? '' : 'on'}))
+      plugSay(!on === !!is_in ? 'No restart is needed.' : `Edit live goes ${on ? 'off' : 'on'} when you press Restart Live.`);
+  },
+  async forget() {
+    if (await plugAsk('Forget all browsers? Each one needs a new PIN before it opens a plugin window again.', 'Forget', '', true)
+        && await plugDo('window/forget', {session: WIN.id})) { toast('All browsers are forgotten.', 'success'); plugSay('All browsers are forgotten.'); }
   },
   async add() {
     const what = await plugDialog('plug-pick');
@@ -2697,6 +2737,290 @@ window.addEventListener('drop', async e => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) clearTimeout(PLUG.timer); else plugLoad();
 });
+
+// ── A plugin's own window ──────────────────────────────────────────────────
+// It runs on Push, noVNC shows it. The server says how far it is, once a second.
+const WIN = {
+  plugins: {},       // row id -> bundles that have a window
+  links: {},         // bundle -> {on, is_in, devices}: the window can edit the one in Live
+  shown: false,
+  id: sessionStorage.getItem('win') || '', // secret of our window: also good after a reload
+  rfb: null,
+  joining: false,
+  timer: null, seq: 0,
+};
+const winName = bundle => bundle.replace(/\.vst3$/, '');
+
+async function winPlugins() {
+  try {
+    const res = await fetch('/api/plugins/window', {signal: AbortSignal.timeout(8000)});
+    if (!res.ok) return;
+    const {plugins, links, known} = await res.json();
+    WIN.known = known;
+    $('win-browsers').hidden = !Object.keys(plugins).length;
+    const same = JSON.stringify([plugins, links]) === JSON.stringify([WIN.plugins, WIN.links]);
+    WIN.plugins = plugins;
+    WIN.links = links;
+    if (!same) plugRender();
+  } catch (e) { /* the page says it for the list */ }
+}
+
+function winKeep(id) {
+  WIN.id = id;
+  if (id) sessionStorage.setItem('win', id); else sessionStorage.removeItem('win');
+}
+
+const winAskLink = bundle => plugAsk(`Edit ${winName(bundle)} live? What you change in its window then changes in your Set.`, 'Turn on',
+  'Push Manager puts a small part of its own in front of this plugin when you press Restart Live. The plugin itself does not change.');
+
+// More than one in the Set: which? '' = first or only one, null = cancel
+async function winDevice(bundle) {
+  const link = WIN.links[bundle], devices = link && link.is_in ? link.devices : [];
+  if (devices.length < 2) return '';
+  $('win-pick-list').innerHTML = devices.map((n, i) => `<button class="sh-btn confirm go" value="${n}">${i + 1}</button>`).join('');
+  return await plugDialog('win-pick') || null;
+}
+
+// Room for the picture, in real pixels, and how many of them make one of the page
+function winRoom() {
+  const box = $('win-screen'), r = window.devicePixelRatio || 1;
+  const w = box.clientWidth || innerWidth, h = box.clientHeight || innerHeight - 222; // not shown yet: about, with the yellow line
+  return `${Math.floor(w * r)} ${Math.floor(h * r)} ${r}`;
+}
+
+async function winAsk(bundle) {
+  if (!bundle) return;
+  if (!localStorage.getItem('win-told')) {
+    if (!await plugAsk('Everybody in your network can open this page, and what you type goes through the network unencrypted.', 'I understand',
+      'So type passwords and serial numbers only in a network that you trust. Before a window opens, the screen of your Push shows a PIN.')) return;
+    localStorage.setItem('win-told', '1');
+  }
+  WIN.bundle = bundle;
+  WIN.device = await winDevice(bundle);
+  if (WIN.device === null) return;
+  await winPlugins(); // is this browser still known?
+  if (WIN.known) {
+    try { winShow(bundle, await winPost('')); return; }
+    catch (e) { if (e.status !== 403) { plugFailed(e); return; } } // not any more: PIN
+  }
+  try { WIN.ask = (await plugPost('window/pin', {plugin: bundle})).ask; }
+  catch (e) { plugFailed(e); return; }
+  $('win-digits').value = '';
+  $('win-pin-err').textContent = '';
+  if (await plugDialog('win-pin') !== 'yes') { winNoPin(); return; }
+  WIN.ask = '';
+  winShow(bundle, WIN.fresh);
+}
+const winPost = async pin => (await plugPost('window/open', {plugin: WIN.bundle, pin, device: WIN.device, room: winRoom()})).session;
+function winShow(bundle, session) {
+  winKeep(session);
+  $('win-name').textContent = winName(bundle);
+  $('win-say').textContent = '';
+  history.pushState({view: 'window'}, '');
+  show('window');
+}
+// Takes the PIN off the Push. keepalive: also while the page goes away
+function winNoPin() {
+  if (!WIN.ask) return;
+  fetch('/api/plugins/window/cancel', {method: 'POST', keepalive: true, headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ask: WIN.ask})}).catch(() => {});
+  WIN.ask = '';
+}
+window.addEventListener('pagehide', winNoPin);
+$('win-pin-no').onclick = () => $('win-pin').close('');
+$('win-pin-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  if ($('win-pin-yes').disabled) return;
+  $('win-pin-yes').disabled = true;
+  try {
+    WIN.fresh = await winPost($('win-digits').value);
+    $('win-pin').close('yes');
+  } catch (err) {
+    $('win-pin-err').textContent = err.message;
+    $('win-digits').select();
+  } finally { $('win-pin-yes').disabled = false; }
+});
+
+function startWindow() { WIN.shown = true; winLook(); }
+function stopWindow() {
+  WIN.shown = false;
+  WIN.seq++;
+  clearTimeout(WIN.timer);
+  if (WIN.rfb) WIN.rfb.disconnect(); // Push closes it when nobody comes back
+}
+
+function winSay(text) { plugText('win-say', text); }
+
+async function winLook() {
+  clearTimeout(WIN.timer);
+  if (!WIN.shown) return;
+  const seq = ++WIN.seq;
+  let w = null, lost = false;
+  try {
+    const res = await fetch('/api/plugins/window', {signal: AbortSignal.timeout(8000)});
+    lost = !res.ok;
+    if (res.ok) {
+      const all = await res.json();
+      w = all.window;
+      WIN.links = all.links;
+    }
+    if (WIN.restarts && !lost) {
+      const now = await fetch('/api/plugins', {signal: AbortSignal.timeout(8000)});
+      if (now.ok) WIN.restarts = (await now.json()).restarting;
+    }
+  } catch (e) { lost = true; }
+  if (seq !== WIN.seq) return;
+  if (lost) winSay(PLUG_LOST);
+  else winDraw(WIN.id ? w : null);
+  WIN.timer = setTimeout(winLook, w && w.phase === 'open' && WIN.rfb ? 3000 : 1000);
+}
+
+// What is missing until this window changes the Set: text, and the button for the next step
+function winLinkStep(link) {
+  if (WIN.restarts) return ['Live is restarting...'];
+  if (!link || !link.on) return ['Changes here do not reach Live yet.', 'Edit live', 'link'];
+  if (!link.is_in) return ['Changes here do not reach Live yet. Live needs a restart.', 'Restart Live', 'restart'];
+  if (!link.devices.length) return ['Changes here do not reach Live yet. Load this plugin in your Set.'];
+  return ['Changes here do not reach Live yet. The plugin is in your Set.', 'Connect', 'connect'];
+}
+
+function winDraw(w) {
+  const phase = w ? w.phase : 'none', open = phase === 'open';
+  WIN.now = w && w.plugin + '.vst3';
+  $('win-link').hidden = !open || w.linked !== null;
+  const [text, label, act] = open ? winLinkStep(WIN.links[WIN.now]) : [''];
+  plugText('win-link-msg', text);
+  $('win-step').hidden = !act;
+  plugText('win-step', label || '');
+  $('win-step').dataset.act = act || '';
+  if (w) plugText('win-name', w.plugin);
+  $('win-again').hidden = phase !== 'ended';
+  $('win-give').hidden = !(open && w.linked !== null && w.manual);
+  $('win-type').hidden = !open;
+  const prog = $('win-prog'), known = !!w && w.total > 0;
+  prog.hidden = phase !== 'starts';
+  prog.classList.toggle('any', !known);
+  prog.firstElementChild.style.width = known ? Math.min(100, w.done / w.total * 100) + '%' : '';
+  if (known) prog.setAttribute('aria-valuenow', Math.round(w.done / w.total * 100)); else prog.removeAttribute('aria-valuenow');
+  if (phase === 'none') winSay('This window is closed. Open it from the Plugins page.');
+  else if (phase === 'starts') winSay(w.step + '...');
+  else if (phase === 'ended') winSay(w.error || 'The window was closed.');
+  else {
+    winSay(w.linked !== null ? 'Connected with the plugin in your Set: what you change here changes there.' : '');
+    if (!WIN.rfb && !WIN.joining) winJoin();
+  }
+}
+
+// One point of the plugin = 1, 2, 3... real pixels of the page. Anything else is blurry. Only a
+// plugin that is too large gets smaller.
+function winScale(rfb) {
+  const box = $('win-screen'), r = window.devicePixelRatio || 1, d = rfb._display, canvas = rfb._canvas;
+  if (!d.width || !d.height || !box.clientWidth) return;
+  const most = Math.min(box.clientWidth * r / d.width, box.clientHeight * r / d.height);
+  const n = most < 1 ? most : Math.floor(most);
+  d.scale = n / r;
+  canvas.style.imageRendering = n > 1 ? 'pixelated' : '';
+  // in the middle, but not between two pixels
+  canvas.style.transform = '';
+  const at = canvas.getBoundingClientRect(), off = x => (Math.round(x * r) - x * r) / r;
+  canvas.style.transform = `translate(${off(at.left)}px, ${off(at.top)}px)`;
+}
+
+// Without a quality, Xvnc sends no JPEG. noVNC has no setting for that
+function winLossless(RFB) {
+  const m = RFB.messages;
+  if (m.asWas) return;
+  m.asWas = m.clientEncodings;
+  m.clientEncodings = (sock, all) => m.asWas(sock, all.filter(n => n < -32 || n > -23));
+}
+
+new ResizeObserver(() => {
+  clearTimeout(WIN.sizes);
+  if (WIN.rfb) winScale(WIN.rfb);
+  WIN.sizes = setTimeout(() => {
+    if (WIN.shown && WIN.id && WIN.rfb) plugPost('window/size', {session: WIN.id, room: winRoom()}).catch(() => {});
+  }, 300);
+}).observe($('win-screen'));
+
+async function winJoin() {
+  WIN.joining = true;
+  try {
+    const {default: RFB} = await import('/novnc/core/rfb.js');
+    const {token} = await plugPost('window/token', {session: WIN.id});
+    if (!WIN.shown) return;
+    const to = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/plugins/window/ws?token=${token}`;
+    winLossless(RFB);
+    const rfb = WIN.rfb = new RFB($('win-screen'), to, {shared: true});
+    rfb._updateScale = () => winScale(rfb); // it calls this when the picture or the page has another size
+    rfb.background = 'transparent';
+    rfb.addEventListener('connect', () => {
+      rfb.focus();
+      plugPost('window/size', {session: WIN.id, room: winRoom()}).catch(() => {});
+    });
+    rfb.addEventListener('disconnect', () => {
+      if (WIN.rfb === rfb) WIN.rfb = null;
+      WIN.timer = setTimeout(winLook, 500); // it says why
+    });
+  } catch (e) {
+    if (/belongs to another page/.test(e.message)) winKeep('');
+    else if (!e.busy) plugFailed(e);
+  } finally { WIN.joining = false; }
+}
+
+async function winOpen(device) {
+  try { await plugPost('window/again', {session: WIN.id, device}); }
+  catch (e) { plugFailed(e); }
+  winLook();
+}
+$('win-again').onclick = () => winOpen('');
+const WIN_STEPS = {
+  async link(plugin) { if (await winAskLink(plugin)) await plugPost('link', {plugin, on: 'on'}); },
+  async restart() {
+    const res = await fetch('/api/plugins', {signal: AbortSignal.timeout(8000)});
+    if (!res.ok) throw new Error(PLUG_LOST);
+    const d = await res.json();
+    if (d.job.running) throw new Error('Another job is running. Restart Live when it is done.');
+    if (!d.restarting) {
+      if (!await plugAskRestart(d.rows.filter(r => r.phase === 'removing'))) return;
+      await plugPost('restart');
+    }
+    WIN.restarts = true;
+  },
+  async connect(plugin) {
+    const device = await winDevice(plugin);
+    if (device !== null) await winOpen(device);
+  },
+};
+$('win-step').onclick = async () => {
+  const act = WIN_STEPS[$('win-step').dataset.act];
+  if (!act || WIN.steps) return;
+  WIN.steps = true;
+  try { await act(WIN.now); }
+  catch (e) { plugFailed(e); }
+  finally { WIN.steps = false; }
+  winLook();
+};
+$('win-give').onclick = async () => {
+  try { await plugPost('window/send', {session: WIN.id}); toast('Sent to Live.', 'success'); }
+  catch (e) { plugFailed(e); }
+};
+$('win-close').onclick = async () => {
+  const id = WIN.id;
+  winKeep('');
+  if (id) plugPost('window/close', {session: id}).catch(() => {}); // it ends by itself too
+  history.back();
+};
+$('win-type').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!WIN.rfb) return;
+  for (const c of $('win-text').value) {
+    const p = c.codePointAt(0);
+    WIN.rfb.sendKey(p < 256 ? p : 0x1000000 | p, null); // X11's number for it
+  }
+  $('win-text').value = '';
+});
+$('win-enter').onclick = () => { if (WIN.rfb) WIN.rfb.sendKey(0xff0d, 'Enter'); };
+$('win-del').onclick = () => { if (WIN.rfb) WIN.rfb.sendKey(0xff08, 'Backspace'); };
 
 // ── Boot ───────────────────────────────────────────────────────────────────
 history.replaceState({view:'home'}, '');

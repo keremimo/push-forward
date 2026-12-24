@@ -144,10 +144,17 @@ type Config struct {
 	Turn     func(do string) (refused string) // may the part begin? "" is yes, else a text for the user
 	TurnOver func(died bool)                  // died: the part ended and had it still. Its process is gone
 	Newest   func(names []string)             // plugins that Live got at this restart
+	Show     func(lines []Line, d time.Duration) // on the Push's screen
 	Fetch    func(ctx context.Context, url string, size int64, to io.Writer) error
 	// Once, when Go becomes the owner of the single slices, and no process of the part is left. Comes
 	// back when Go may begin: until then they get 503, but from the start with go-parts
 	TakeOver func()
+}
+
+// Line of text for the screen.
+type Line struct {
+	Text  string `json:"text"`
+	Scale int    `json:"scale"`
 }
 
 // Part. nil works: Go answers all.

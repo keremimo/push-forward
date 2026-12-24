@@ -18,7 +18,7 @@ COPY=$(mktemp -d)
 trap 'rm -rf "$COPY"' EXIT
 mkdir -p "$COPY/hacks/push-manager/src/plugins"
 cp -R Cargo.toml Cargo.lock scripts crates core "$COPY/"
-cp -R hacks/push-manager/daemon "$COPY/hacks/push-manager/"
+cp -R hacks/push-manager/daemon hacks/push-manager/window "$COPY/hacks/push-manager/"
 for D in plugins/helper pluginracks rustpart; do cp -R "hacks/push-manager/src/$D" "$COPY/hacks/push-manager/src/$D"; done
 SOURCES=$COPY/scripts/program-sources.sh
 { sh "$SOURCES" && sh "$SOURCES" program; } >"$COPY/hacks/push-manager/src/rustpart/program.sources"

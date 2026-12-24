@@ -1,7 +1,7 @@
 //! HTTP over the connections that Go sends, and the life of the program. The slices have the routes.
 
 use crate::files::steps::Steps;
-use crate::link::{Hello, Link, Message};
+use crate::link::{Asks, Hello, Link, Message};
 use crate::{log, rest, tmp};
 use axum::Router;
 use axum::extract::Request;
@@ -18,6 +18,7 @@ use std::convert::Infallible;
 use std::fs::File;
 use std::future::poll_fn;
 use std::io;
+use std::net::TcpStream;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -68,10 +69,19 @@ pub struct App {
     steps: OnceLock<Arc<Steps>>,
     quiet: AtomicBool,
     at_end: Arc<Mutex<Ends>>,
+    sockets: OnceLock<Sockets>,
 }
+
+/// Takes a WebSocket request. Comes back at once.
+type Sockets = Box<dyn Fn(Asks, TcpStream) + Send + Sync>;
 
 #[allow(dead_code)] // slices need it
 impl App {
+    /// Who gets the WebSocket requests. Only one can.
+    pub fn on_socket(&self, f: impl Fn(Asks, TcpStream) + Send + Sync + 'static) {
+        let _ = self.sockets.set(Box::new(f));
+    }
+
     /// The opened folder files-tmp: ours alone, on the disk of /data. Empty at the start.
     pub fn tmp(&self) -> &File {
         self.tmp.get().expect("set before the routes are made")
@@ -119,6 +129,7 @@ impl App {
             tmp: OnceLock::from(tmp),
             steps: OnceLock::new(),
             at_end: Arc::default(),
+            sockets: OnceLock::new(),
         }
     }
 
@@ -250,6 +261,7 @@ fn start(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Result
         tmp: OnceLock::new(),
         steps: OnceLock::new(),
         at_end: Arc::default(),
+        sockets: OnceLock::new(),
     });
 
     // before anything that waits: this thread sees that Go has ended
@@ -355,6 +367,12 @@ async fn serve(routes: Router, mut messages: UnboundedReceiver<Message>, app: &A
             Some(Message::Conn(stream)) => stream,
             Some(Message::Quiet(on)) => {
                 app.quiet.store(on, Ordering::Relaxed);
+                continue;
+            }
+            Some(Message::Socket(asks, stream)) => {
+                if let Some(take) = app.sockets.get() {
+                    take(asks, stream);
+                }
                 continue;
             }
             None => return open.shutdown().await, // dropping the set would only mark them

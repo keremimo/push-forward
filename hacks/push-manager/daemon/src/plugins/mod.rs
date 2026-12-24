@@ -6,7 +6,9 @@
 //!     POST /api/plugins/cancel                        stops the job
 //!     POST /api/plugins/remove       {"id"}           goes away at the next restart
 //!     POST /api/plugins/pack/remove  {"plugin","pack"}
+//!     POST /api/plugins/link         {"plugin","on"}  "on" or "": its window edits the one in Live
 //!     POST /api/plugins/restart                       restarts Live
+//!     /api/plugins/window...                          a plugin's own window, see window.rs
 
 mod add;
 mod apply;
@@ -16,12 +18,14 @@ mod fetch;
 mod helper;
 mod install;
 mod job;
+mod links;
 mod packs;
 mod recipe;
 mod rows;
 mod state;
 mod store;
 mod upload;
+mod window;
 
 use crate::folders::{answer, body, go_text, method};
 use crate::helpers;
@@ -204,6 +208,7 @@ pub fn routes(owner: Owner, live: Arc<Live>, racks: Arc<Racks>) -> Router {
     let tools = move |stop: &Stop| Tools::new(&paths, &link, stop);
     let list = Box::new(read_list(&owner));
     let begins = owner.app.hello.owns("plugins");
+    let windows = window::Windows::new(&owner, live.clone());
     let all = Plugins::new(owner, Box::new(Real(live, racks)), Box::new(tools), list);
     if begins {
         let all = all.clone();
@@ -212,7 +217,9 @@ pub fn routes(owner: Owner, live: Arc<Live>, racks: Arc<Racks>) -> Router {
             log::line(&format!("plugins: {e}"));
         }
     }
+    let store = all.clone();
     all.router()
+        .merge(windows.router(move || store.store.get().cloned()))
 }
 
 fn read_list(owner: &Owner) -> impl Fn() -> Result<Vec<String>, String> + use<> {
@@ -378,6 +385,7 @@ impl Plugins {
             .route("/api/plugins/add", post!(Plugins::add))
             .route("/api/plugins/cancel", post!(Plugins::cancel))
             .route("/api/plugins/remove", post!(Plugins::remove))
+            .route("/api/plugins/link", post!(Plugins::link))
             .route("/api/plugins/pack/remove", post!(Plugins::remove_pack))
             .route("/api/plugins/restart", post!(Plugins::restart))
     }
@@ -431,7 +439,8 @@ impl Plugins {
             rows,
             job,
             scan: self.others.scan(),
-            restart_needed: state.needs_restart(),
+            restart_needed: state.needs_restart()
+                || self.store.get().is_some_and(|s| s.links_wait()),
             restarting,
             error: error.trim().into(),
         }
@@ -738,6 +747,19 @@ impl Plugins {
                     "This plugin was not installed by Push Manager.",
                 )),
             }
+        })
+        .await
+    }
+
+    /// Works after the next restart of Live.
+    async fn link(self: Arc<Self>, request: Request) -> Result<Value, Refused> {
+        let [plugin, on] = texts(request, ["plugin", "on"]).await?;
+        work(move || {
+            let _turn = self.begin(Turn::Change)?;
+            self.store()?
+                .set_link(&plugin, on == "on")
+                .map_err(failed)?;
+            Ok(json!({ "ok": true }))
         })
         .await
     }

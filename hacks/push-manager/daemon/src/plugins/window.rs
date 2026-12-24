@@ -1,0 +1,679 @@
+//! A plugin's own window in the web page. Design: plans/2026-12-24-plugin-window.md. One at a time.
+//!
+//!     GET  /api/plugins/window                       which plugins have one, and what is open
+//!     POST /api/plugins/window/pin     {"plugin"}    shows a PIN on the Push, gives {"ask"}
+//!     POST /api/plugins/window/cancel  {"ask"}       takes this PIN away
+//!     POST /api/plugins/window/open    {"plugin","pin","device","room"}   gives {"session"}. device:
+//!                                      number of a linked one in Live, or "". room: see Room, or ""
+//!                                      pin "": for a browser that had a right one, see known.rs
+//!     POST /api/plugins/window/forget  {"session"}   no browser is known. Its own window stays
+//!     POST /api/plugins/window/again   {"session","device"}   after it has ended, or to
+//!                                      connect with Live. device "": as before
+//!     POST /api/plugins/window/size    {"session","room"}   the page has another size
+//!     POST /api/plugins/window/token   {"session"}   gives {"token"} for one WebSocket
+//!     POST /api/plugins/window/send    {"session"}   gives Live the whole sound
+//!     POST /api/plugins/window/close   {"session"}
+//!
+//! The WebSocket itself comes from Go, see `App::on_socket` and window/socket.rs.
+
+mod awake;
+mod known;
+mod pace;
+mod run;
+mod screen;
+mod socket;
+
+use super::bundles::{bundle_name, exists, has_live_device};
+use super::disk::{base, path_in};
+use super::links::{Link, sockets};
+use super::store::Store;
+use super::{conflict, no, texts};
+use crate::folders::{answer, method};
+use crate::live::Live;
+use crate::log;
+use crate::owner::Owner;
+use crate::run::Stop;
+use crate::web::{AtEnd, Refused, work};
+use axum::Router;
+use axum::extract::Request;
+use axum::http::header::{COOKIE, SET_COOKIE};
+use axum::http::{Method, StatusCode};
+use axum::routing::any;
+use rustix::rand::{GetRandomFlags, getrandom};
+use serde_json::{Map, Value, json};
+use std::collections::HashSet;
+use std::fs;
+use std::net::{Shutdown, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::ChildStdin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// The PIN is on the screen, and good.
+const PIN: Duration = Duration::from_secs(90);
+/// Wrong ones, then no new PIN for `PAUSE`.
+const TRIES: u32 = 5;
+const PAUSE: Duration = Duration::from_secs(60);
+/// From the token to its WebSocket.
+const TOKEN: Duration = Duration::from_secs(30);
+/// After its end a session can open its window again without a PIN.
+const AGAIN: Duration = Duration::from_secs(15 * 60);
+
+const OTHER: &str = "This window belongs to another page now, or it was closed.";
+
+pub struct Windows {
+    owner: Owner,
+    live: Arc<Live>,
+    all: Mutex<All>,
+    /// The thread of a window has it until nothing of it runs.
+    one: Mutex<()>,
+    _at_end: AtEnd,
+}
+
+#[derive(Default)]
+struct All {
+    pin: Option<Pin>,
+    wrong: u32,
+    pause: Option<Instant>,
+    number: u64,
+    session: Option<Session>,
+    /// Bundles that ended soon with the graphics chip. Until we end.
+    no_gpu: HashSet<String>,
+}
+
+struct Pin {
+    /// of the page that asked
+    ask: String,
+    digits: String,
+    plugin: String,
+    until: Instant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Phase {
+    Starts,
+    Open,
+    Ended,
+}
+
+/// From the right PIN on.
+struct Session {
+    /// changes with each start
+    number: u64,
+    secret: String,
+    /// name of the bundle
+    plugin: String,
+    /// The linked one in Live that the user chose.
+    device: Option<u32>,
+    phase: Phase,
+    step: String,
+    done: u64,
+    total: u64,
+    size: (u64, u64),
+    /// Of the device in Live.
+    linked: Option<u32>,
+    /// a preset goes to Live only with the button
+    manual: bool,
+    /// Why it ended, for the user.
+    error: String,
+    ended: Option<Instant>,
+    stop: Stop,
+    token: Option<(String, Instant)>,
+    /// Xvnc's.
+    socket: Option<PathBuf>,
+    viewer: Option<TcpStream>,
+    /// No viewer since.
+    alone: Option<Instant>,
+    input: Option<ChildStdin>,
+    touch: pace::Touch,
+    /// Room in the page. None: the plugin keeps its own size.
+    room: Option<Room>,
+    gpu: bool,
+}
+
+/// In real pixels, and how many of them make one of the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Room {
+    width: u16,
+    height: u16,
+    scale: f64,
+}
+
+impl Room {
+    /// "2614 1464 2"
+    fn read(text: &str) -> Option<Room> {
+        let mut words = text.split(' ').map(|w| w.parse::<f64>().ok());
+        let mut next = || words.next()?.filter(|n| n.is_finite() && *n > 0.0);
+        let (width, height, scale) = (next()?, next()?, next()?);
+        Some(Room {
+            width: width.clamp(100.0, 2560.0) as u16,
+            height: height.clamp(100.0, 1600.0) as u16,
+            scale: scale.clamp(1.0, 4.0),
+        })
+    }
+
+    fn text(self) -> String {
+        format!("{} {} {:.3}", self.width, self.height, self.scale)
+    }
+}
+
+impl Session {
+    fn new(plugin: String, device: Option<u32>) -> Session {
+        Session {
+            number: 0,
+            secret: secret(),
+            plugin,
+            device,
+            phase: Phase::Starts,
+            step: "Starting".into(),
+            done: 0,
+            total: 0,
+            size: (0, 0),
+            linked: None,
+            manual: false,
+            error: String::new(),
+            ended: None,
+            stop: Stop::default(),
+            token: None,
+            socket: None,
+            viewer: None,
+            alone: None,
+            input: None,
+            touch: pace::Touch::default(),
+            room: None,
+            gpu: false,
+        }
+    }
+
+    fn json(&self) -> Value {
+        json!({
+            "number": self.number,
+            "plugin": bundle_name(&self.plugin),
+            "phase": match self.phase {
+                Phase::Starts => "starts",
+                Phase::Open => "open",
+                Phase::Ended => "ended",
+            },
+            "step": self.step,
+            "done": self.done,
+            "total": self.total,
+            "width": self.size.0,
+            "height": self.size.1,
+            "linked": self.linked,
+            "manual": self.manual,
+            "error": self.error,
+        })
+    }
+}
+
+fn random<const N: usize>() -> [u8; N] {
+    let mut random = [0; N];
+    while getrandom(&mut random, GetRandomFlags::empty()) != Ok(N) {}
+    random
+}
+
+fn secret() -> String {
+    random::<16>().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// In the same time for each wrong one.
+fn same(a: &str, b: &str) -> bool {
+    let differs = a
+        .bytes()
+        .zip(b.bytes())
+        .fold(0, |all, (a, b)| all | (a ^ b));
+    a.len() == b.len() && differs == 0
+}
+
+fn cookie_of(request: &Request) -> Option<String> {
+    let cookie = request.headers().get(COOKIE)?;
+    cookie.to_str().ok().map(String::from)
+}
+
+impl Store {
+    /// For each row of the page: its bundles that can show a window.
+    fn windows(&self) -> Result<Map<String, Value>, String> {
+        let state = self.look()?;
+        let mut all = Map::new();
+        for row in self.rows(&state) {
+            let mut bundles = Vec::new();
+            if let Some(r) = self.recipes.iter().find(|r| r.id == row.id) {
+                bundles.extend(r.package.bundles.iter().map(|b| base(b).to_owned()));
+            }
+            if let Some(p) = state.plugins.iter().find(|p| p.id == row.id) {
+                bundles.extend(p.bundles.keys().map(|b| base(b).to_owned()));
+            }
+            bundles.extend(row.id.strip_prefix("disk:").map(String::from));
+            bundles.sort_unstable();
+            bundles.dedup();
+            bundles.retain(|name| self.has_window(name));
+            if !bundles.is_empty() {
+                all.insert(row.id, bundles.into());
+            }
+        }
+        Ok(all)
+    }
+
+    /// It is in Live's folder now, and is for Linux. A Windows plugin needs more, later.
+    fn has_window(&self, name: &str) -> bool {
+        let path = path_in(&self.vst3, name);
+        let path = Path::new(&path);
+        exists(path.join("Contents/x86_64-linux"))
+            && !exists(path.join("Contents/x86_64-win"))
+            && !has_live_device(path)
+    }
+}
+
+/// The devices of a linked plugin in this Live, with their sockets.
+fn devices(bundle: &str, live: Option<u32>) -> Vec<(u32, PathBuf)> {
+    devices_in(&sockets(bundle), live)
+}
+
+/// Files link-<number of Live>-<device>.sock.
+fn devices_in(folder: &Path, live: Option<u32>) -> Vec<(u32, PathBuf)> {
+    let Some(start) = live.map(|n| format!("link-{n}-")) else {
+        return Vec::new();
+    };
+    let device = |name: &str| {
+        name.strip_prefix(&start)?
+            .strip_suffix(".sock")?
+            .parse()
+            .ok()
+    };
+    let all = fs::read_dir(folder).into_iter().flatten().flatten();
+    let all = all.filter_map(|e| Some((device(e.file_name().to_str()?)?, e.path())));
+    let mut all: Vec<_> = all.collect();
+    all.sort_unstable();
+    all
+}
+
+/// Our folder. It may not be there yet.
+fn home(owner: &Owner) -> PathBuf {
+    let parent = owner.paths.dir.parent().unwrap_or(&owner.paths.dir);
+    parent.join("plugin-window")
+}
+
+impl Windows {
+    pub fn new(owner: &Owner, live: Arc<Live>) -> Arc<Windows> {
+        let folder = home(owner);
+        awake::repair(&folder);
+        let all = Arc::new(Windows {
+            owner: owner.clone(),
+            live,
+            all: Mutex::default(),
+            one: Mutex::default(),
+            _at_end: owner.app.at_end(move || awake::end(&folder)),
+        });
+        let sockets = all.clone();
+        owner.app.on_socket(move |asks, stream| {
+            let all = sockets.clone();
+            let begun = thread::Builder::new().name("window socket".into());
+            if let Err(e) = begun.spawn(move || socket::serve(&all, &asks, stream)) {
+                log::line(&format!("window: {e}"));
+            }
+        });
+        all
+    }
+
+    fn all(&self) -> MutexGuard<'_, All> {
+        self.all.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `f` on the session with this number, if it is still the one.
+    fn with<T>(&self, number: u64, f: impl FnOnce(&mut Session) -> T) -> Option<T> {
+        let mut all = self.all();
+        all.session.as_mut().filter(|s| s.number == number).map(f)
+    }
+
+    pub fn router(
+        self: Arc<Self>,
+        store: impl Fn() -> Option<Arc<Store>> + Clone + Send + Sync + 'static,
+    ) -> Router {
+        macro_rules! post {
+            ([$($key:literal),*], $f:expr) => {{
+                let (all, store) = (self.clone(), store.clone());
+                any(async move |request: Request| {
+                    if *request.method() != Method::POST {
+                        return method("POST required");
+                    }
+                    if all.owner.app.hello.read_only {
+                        return answer(Err(no(StatusCode::FORBIDDEN, "read-only mode")));
+                    }
+                    let texts = match texts(request, [$($key),*]).await {
+                        Ok(texts) => texts,
+                        Err(e) => return answer(Err(e)),
+                    };
+                    let done = work(move || {
+                        let store = store().ok_or_else(|| conflict(super::STARTS))?;
+                        $f(&all, &store, texts)
+                    });
+                    answer(done.await)
+                })
+            }};
+        }
+        let (all, with) = (self.clone(), store.clone());
+        let get = async move |request: Request| {
+            if *request.method() != Method::GET {
+                return method("GET required");
+            }
+            let cookie = cookie_of(&request);
+            let look = work(move || {
+                let store = with();
+                let secret = cookie.as_deref().and_then(known::secret_in);
+                let is_known = |store: &Arc<Store>| known::is_known(store, secret, known::now());
+                let known = store.as_ref().is_some_and(is_known);
+                let plugins = store.as_ref().map(|store| store.windows()).transpose();
+                let plugins = plugins.unwrap_or_default().unwrap_or_default(); // the page has the error
+                let links = store
+                    .and_then(|store| store.links().ok())
+                    .unwrap_or_default();
+                let live = all.live.number();
+                let link = |link: Link| {
+                    let devices = devices(&link.bundle, live);
+                    let devices: Vec<_> = devices.into_iter().map(|(number, _)| number).collect();
+                    let text = json!({ "on": link.on, "is_in": link.is_in, "devices": devices });
+                    (link.bundle, text)
+                };
+                let links: Map<_, _> = links.into_iter().map(link).collect();
+                let all = all.all();
+                let window = all.session.as_ref().map(Session::json);
+                Ok(json!({ "plugins": plugins, "links": links, "known": known, "window": window }))
+            });
+            answer(look.await)
+        };
+        let (all, with) = (self.clone(), store.clone());
+        // like `post`, and with the cookie
+        let open = async move |request: Request| {
+            if *request.method() != Method::POST {
+                return method("POST required");
+            }
+            if all.owner.app.hello.read_only {
+                return answer(Err(no(StatusCode::FORBIDDEN, "read-only mode")));
+            }
+            let cookie = cookie_of(&request);
+            let texts = match texts(request, ["plugin", "pin", "device", "room"]).await {
+                Ok(texts) => texts,
+                Err(e) => return answer(Err(e)),
+            };
+            let done = work(move || {
+                let store = with().ok_or_else(|| conflict(super::STARTS))?;
+                let secret = cookie.as_deref().and_then(known::secret_in);
+                all.open(&store, texts, secret)
+            });
+            match done.await {
+                Ok((session, secret)) => {
+                    let mut answer = answer(Ok(session));
+                    let cookie = secret.and_then(|s| known::cookie(&s).parse().ok());
+                    if let Some(cookie) = cookie {
+                        answer.headers_mut().insert(SET_COOKIE, cookie);
+                    }
+                    answer
+                }
+                Err(e) => answer(Err(e)),
+            }
+        };
+        Router::new()
+            .route("/api/plugins/window", any(get))
+            .route("/api/plugins/window/pin", post!(["plugin"], Windows::pin))
+            .route(
+                "/api/plugins/window/cancel",
+                post!(["ask"], Windows::cancel),
+            )
+            .route("/api/plugins/window/open", any(open))
+            .route(
+                "/api/plugins/window/forget",
+                post!(["session"], Windows::forget),
+            )
+            .route(
+                "/api/plugins/window/again",
+                post!(["session", "device"], Windows::again),
+            )
+            .route(
+                "/api/plugins/window/size",
+                post!(["session", "room"], Windows::size),
+            )
+            .route(
+                "/api/plugins/window/token",
+                post!(["session"], Windows::token),
+            )
+            .route(
+                "/api/plugins/window/send",
+                post!(["session"], Windows::send),
+            )
+            .route(
+                "/api/plugins/window/close",
+                post!(["session"], Windows::close),
+            )
+    }
+
+    fn pin(self: &Arc<Self>, store: &Store, [plugin]: [String; 1]) -> Result<Value, Refused> {
+        let known = !plugin.contains('/') && store.has_window(&plugin);
+        if !known {
+            return Err(no(
+                StatusCode::NOT_FOUND,
+                "There is no such plugin with a window.",
+            ));
+        }
+        let digits = u64::from_le_bytes(random()) % 1_000_000;
+        let digits = format!("{digits:06}");
+        let ask = secret();
+        {
+            let mut all = self.all();
+            if let Some(left) = all
+                .pause
+                .and_then(|p| p.checked_duration_since(Instant::now()))
+            {
+                let left = left.as_secs() + 1;
+                let text = format!("Too many wrong PINs. Try again in {left} seconds.");
+                return Err(no(StatusCode::TOO_MANY_REQUESTS, text));
+            }
+            all.pin = Some(Pin {
+                ask: ask.clone(),
+                digits: digits.clone(),
+                plugin: plugin.clone(),
+                until: Instant::now() + PIN,
+            });
+        }
+        // the font of the screen has only ASCII
+        let name = bundle_name(&plugin)
+            .chars()
+            .filter(|c| (' '..='~').contains(c));
+        let title = format!("Open the window of {}", name.take(40).collect::<String>());
+        let digits = format!("{} {}", &digits[..3], &digits[3..]);
+        let note = "Type this PIN in the web page";
+        let lines = [(&*title, 2), (&*digits, 5), (note, 2)];
+        let shown = self.owner.app.link.show(&lines, PIN.as_secs());
+        shown.map_err(|_| crate::web::busy())?;
+        Ok(json!({ "ask": ask, "seconds": PIN.as_secs() }))
+    }
+
+    /// The page does not want it any more. An older page: nothing happens.
+    fn cancel(self: &Arc<Self>, _: &Store, [ask]: [String; 1]) -> Result<Value, Refused> {
+        let mut all = self.all();
+        if all.pin.take_if(|pin| same(&pin.ask, &ask)).is_some() {
+            self.hide_pin();
+        }
+        Ok(json!({ "ok": true }))
+    }
+
+    fn hide_pin(&self) {
+        let _ = self.owner.app.link.show(&[], 0);
+    }
+
+    fn open(
+        self: &Arc<Self>,
+        store: &Arc<Store>,
+        [plugin, digits, device, room]: [String; 4],
+        secret: Option<&str>,
+    ) -> Result<(Value, Option<String>), Refused> {
+        let digits: String = digits.chars().filter(|c| !c.is_whitespace()).collect();
+        let now = known::now();
+        let secret = if digits.is_empty() {
+            if !known::renew(store, secret, now) {
+                return Err(no(StatusCode::FORBIDDEN, "Type the PIN on the Push."));
+            }
+            if !store.has_window(&plugin) || plugin.contains('/') {
+                let text = "There is no such plugin with a window.";
+                return Err(no(StatusCode::NOT_FOUND, text));
+            }
+            secret.map(String::from)
+        } else {
+            self.check(&plugin, &digits)?;
+            let new = known::add(store, now);
+            // the window opens all the same, and the next one asks again
+            new.inspect_err(|e| log::line(&format!("window: {e}"))).ok()
+        };
+        let mut session = Session::new(plugin, device.parse().ok());
+        session.room = Room::read(&room);
+        Ok((self.start(store, session)?, secret))
+    }
+
+    fn check(&self, plugin: &str, digits: &str) -> Result<(), Refused> {
+        let forbidden = |text: &str| Err(no(StatusCode::FORBIDDEN, text));
+        let mut all = self.all();
+        let good = all
+            .pin
+            .as_ref()
+            .filter(|p| p.until > Instant::now() && p.plugin == plugin);
+        let Some(pin) = good else {
+            return forbidden("This PIN is too old. Ask for a new one.");
+        };
+        if !same(&pin.digits, digits) {
+            all.wrong += 1;
+            if all.wrong < TRIES {
+                return forbidden("This is not the PIN on the Push.");
+            }
+            (all.wrong, all.pin) = (0, None);
+            all.pause = Some(Instant::now() + PAUSE);
+            self.hide_pin();
+            return forbidden("Too many wrong PINs. Wait a minute, then ask for a new one.");
+        }
+        (all.wrong, all.pin) = (0, None);
+        self.hide_pin();
+        Ok(())
+    }
+
+    /// Also closes the window of another browser.
+    fn forget(self: &Arc<Self>, store: &Store, [mine]: [String; 1]) -> Result<Value, Refused> {
+        known::forget_all(store).map_err(super::failed)?;
+        let mut all = self.all();
+        if let Some(s) = all.session.as_mut().filter(|s| !same(&s.secret, &mine)) {
+            s.secret = secret(); // nobody gets it
+            s.stop.stop();
+        }
+        Ok(json!({ "ok": true }))
+    }
+
+    /// In the place of the one before.
+    fn start(self: &Arc<Self>, store: &Arc<Store>, mut session: Session) -> Result<Value, Refused> {
+        let secret = session.secret.clone();
+        let mut all = self.all();
+        all.number += 1;
+        let number = all.number;
+        session.number = number;
+        let old = all.session.replace(session);
+        drop(all);
+        if let Some(old) = old {
+            old.stop.stop();
+            if let Some(viewer) = old.viewer {
+                let _ = viewer.shutdown(Shutdown::Both);
+            }
+        }
+        let (all, store) = (self.clone(), store.clone());
+        let begun = thread::Builder::new().name("window".into()).spawn(move || {
+            let _one = all.one.lock().unwrap_or_else(PoisonError::into_inner);
+            let ended = super::caught(|| run::window(&all, &store, number));
+            let why = ended.and_then(|ended| ended).err().unwrap_or_default();
+            if !why.is_empty() {
+                log::line(&format!("window: {why}"));
+            }
+            all.with(number, |s| {
+                s.phase = Phase::Ended;
+                s.error = why;
+                s.ended = Some(Instant::now());
+                (s.token, s.socket, s.input) = (None, None, None);
+                if let Some(viewer) = s.viewer.take() {
+                    let _ = viewer.shutdown(Shutdown::Both);
+                }
+            });
+        });
+        begun.map_err(|e| super::failed(format!("The window could not begin: {e}")))?;
+        Ok(json!({ "session": secret }))
+    }
+
+    /// The session with this secret.
+    fn mine<T>(&self, secret: &str, f: impl FnOnce(&mut Session) -> T) -> Result<T, Refused> {
+        let mut all = self.all();
+        let session = all.session.as_mut().filter(|s| {
+            same(&s.secret, secret) && s.ended.is_none_or(|ended| ended.elapsed() < AGAIN)
+        });
+        session
+            .map(f)
+            .ok_or_else(|| no(StatusCode::FORBIDDEN, OTHER))
+    }
+
+    fn again(
+        self: &Arc<Self>,
+        store: &Arc<Store>,
+        [secret, device]: [String; 2],
+    ) -> Result<Value, Refused> {
+        let (plugin, before, room) =
+            self.mine(&secret, |s| (s.plugin.clone(), s.device, s.room))?;
+        let device = device.parse().ok().or(before);
+        let mut session = Session::new(plugin, device);
+        (session.secret, session.room) = (secret, room);
+        self.start(store, session)
+    }
+
+    fn token(self: &Arc<Self>, _: &Store, [secret_]: [String; 1]) -> Result<Value, Refused> {
+        self.mine(&secret_, |s| {
+            if s.phase != Phase::Open {
+                return Err(conflict("The window is not open."));
+            }
+            let token = secret();
+            s.token = Some((token.clone(), Instant::now() + TOKEN));
+            Ok(json!({ "token": token }))
+        })?
+    }
+
+    fn send(self: &Arc<Self>, _: &Store, [secret]: [String; 1]) -> Result<Value, Refused> {
+        self.tell(&secret, "send\n")
+    }
+
+    fn size(self: &Arc<Self>, _: &Store, [secret, room]: [String; 2]) -> Result<Value, Refused> {
+        let bad = || no(StatusCode::BAD_REQUEST, "bad size");
+        let room = Room::read(&room).ok_or_else(bad)?;
+        let news = self.mine(&secret, |s| {
+            let news = s.gpu && s.input.is_some() && s.room != Some(room);
+            s.room = Some(room);
+            news
+        })?;
+        match news {
+            true => self.tell(&secret, &format!("size {}\n", room.text())),
+            false => Ok(json!({ "ok": true })),
+        }
+    }
+
+    /// One line for the plugin's program. A few bytes: never waits long.
+    fn tell(&self, secret: &str, line: &str) -> Result<Value, Refused> {
+        let sent = self.mine(secret, |s| {
+            let input = s.input.as_mut()?;
+            std::io::Write::write_all(input, line.as_bytes()).ok()
+        })?;
+        sent.ok_or_else(|| conflict("The window is not open."))?;
+        Ok(json!({ "ok": true }))
+    }
+
+    fn close(self: &Arc<Self>, _: &Store, [old]: [String; 1]) -> Result<Value, Refused> {
+        self.mine(&old, |s| {
+            s.secret = secret(); // nobody gets it
+            s.stop.clone()
+        })?
+        .stop();
+        Ok(json!({ "ok": true }))
+    }
+}
+
+#[cfg(test)]
+mod tests;

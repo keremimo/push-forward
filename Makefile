@@ -25,6 +25,7 @@ test-scripts:
 	sh scripts/test/ok.sh sign_test bash scripts/test/sign_test.sh
 	sh scripts/test/ok.sh programs_test $(BOX_RUST) sh /repo/scripts/test/programs_test.sh
 	sh scripts/test/ok.sh repair_test $(BOX) bash /repo/scripts/test/repair_test.sh
+	sh scripts/test/ok.sh links_test $(BOX) bash /repo/scripts/test/links_test.sh
 
 vet:
 	cd core && GOOS=linux GOARCH=amd64 go vet ./...

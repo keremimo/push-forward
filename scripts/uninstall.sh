@@ -117,6 +117,32 @@ remove_remote_script() {
     fi
 }
 
+# ── Wi-Fi ─────────────────────────────────────────────────────────────────────
+# While a plugin window is open, Push Manager has the Wi-Fi's power saving off. This file is left when it
+# could not switch it on again (daemon/src/plugins/window/awake.rs). A restart of the Push does it too.
+wifi_as_before() {
+    push_exec_root "
+        F='${PUSH_HACK_REMOTE_DIR}/plugin-window/wifi-power-save'
+        W=\$(cat \"\$F\" 2>/dev/null) || exit 0
+        case \$W in wlan[0-9]*) iw dev \"\$W\" set power_save on ;; esac
+        rm -f \"\$F\"
+    " 2>/dev/null || true
+}
+
+# ── Live links ────────────────────────────────────────────────────────────────
+# Push Manager can put a bundle of ours in front of a plugin. The plugin itself is in .vst3-linked then.
+take_links_out() {
+    local kept name
+    push_exec_root "[ -d '${USER_DATA}/.vst3-linked' ]" 2>/dev/null || return 0
+    info "Putting your plugins back that a live link stands in front of..."
+    kept=$(push_exec_root "DATA='${USER_DATA}'
+$(cat "${SCRIPT_DIR}/../lib/links-out.sh")") \
+        || die "Not all plugins could be put back from ${USER_DATA}/.vst3-linked. Nothing else was removed. Turn your Push off and on with its power button, then run this script again."
+    while IFS= read -r name; do
+        [[ -z "${name}" ]] || warn "${name#kept }: you put another version in its place. It stays. The older one is in ${USER_DATA}/.vst3-linked."
+    done <<< "${kept}"
+}
+
 # ── Purge ─────────────────────────────────────────────────────────────────────
 # Manage (Plugins page) puts the user's own plugins in plugins/replaced/. Last
 # copy, so out of the way before anything is deleted. Root: push-manager runs
@@ -178,10 +204,12 @@ main() {
 
     confirm
 
+    [[ -n "${SPECIFIC_HACK}" && "${SPECIFIC_HACK}" != "push-manager" ]] || take_links_out
+
     if [[ -n "${SPECIFIC_HACK}" ]]; then
         # Remove specific hack
         remove_hack "${SPECIFIC_HACK}"
-        [[ "${SPECIFIC_HACK}" != "push-manager" ]] || remove_remote_script
+        [[ "${SPECIFIC_HACK}" != "push-manager" ]] || { wifi_as_before; remove_remote_script; }
         [[ "${SPECIFIC_HACK}" != "push-display" ]] || check_push3
     else
         [[ "${PURGE}" == true ]] && save_replaced_plugins
@@ -206,6 +234,7 @@ main() {
         fi
 
         check_push3
+        wifi_as_before
         remove_remote_script
 
         # Remove top-level dirs (but not UserData content)

@@ -108,6 +108,7 @@ New shared code for our own programs goes into the crates.
 | `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads. Nothing opens `/dev/snd` before 30 s of uptime: `Out::open` and `listen` want a value that only `wait_settled` gives | `core/alsaseq`, buttons and encoders of `core/push3` |
 | `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`). And `Usb`: the screen while Push3 is stopped | `core/display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
 | `push-shm` | The layout of the shared files. The hook uses it too | |
+| `plugin-link` | A VST3 that Live loads in front of a real plugin. See "The live link" below | |
 | `compare` | Not a crate: the recordings of what the Go code does, and the tools that make them ([README](../crates/compare/README.md)) | |
 
 How `push-screen` works:
@@ -245,6 +246,8 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 | `plugins/job.rs`, `plugins/{install,add}.rs` | A job. Each thing it does leaves an `Undo`; an error, a stop or a panic runs them from last to first. A job is done or stopped, never both |
 | `plugins/fetch.rs`, `plugins/upload.rs` | What comes from the net: a download (Go gets the bytes, Rust checks size and SHA-256) and the user's files. An upload holds no thread while it waits |
 | `plugins/helper.rs` | `plugin_job.py`: how it is asked, and what of its answer is believed |
+| `plugins/window.rs`, `plugins/window/` | A plugin's own window: PIN, session and tokens; `screen.rs` fetches Xvnc, `run.rs` starts and watches both programs, `pace.rs` limits their processor time, `awake.rs` keeps the Wi-Fi awake, `socket.rs` is the WebSocket. Go gives it the connection (`rustpart/socket.go`) and draws the PIN (`pluginwindow.go`) |
+| `../window/` | Crate `plugin-window`, the program that loads the plugin: glibc, because plugins need it. `scripts/rust-program.sh` builds it first and `daemon/build.rs` puts it into the part. `src/plugin.rs` is its only file with `unsafe` |
 | `plugins/store.rs`, `plugins/{state,disk,apply,bundles,packs,rows}.rs` | What we installed, `state.json`. Every change on the disk is one step of `disk.rs`. New files are synced one by one, never the whole disk. After a power cut before any step, the next start (`fill_empty`, `clean_up`) makes the old or the new state of it. Exceptions: of two bundles one can be in while the other still waits (the next restart of Live ends it), or a new plugin has only one of them; an update that still waited can be lost, then the plugin is what is in the plugin folder; of a job that was taking its work back a whole part can stay; and a bundle that is out already can be listed until the next restart. No file of the user changes in any of them. No step begins after Go has ended. `plugins/disk/cut.rs` cuts there in tests. `owner.lock` in the plugins folder: only one program changes it |
 | `folders.rs` | `/api/live/plugin-folders`: the user's folders for plugins. Go still builds the tree for the screen from the same file |
 | `racks/mod.rs` | `/api/pluginracks`: the switch, and one thread for the timer and all runs. Racks off: it sleeps without a wake-up. If a cut left racks there after the switch went off, they go once at the next start. On: every 3 s it compares the times of Live's database, its `-wal` file and the folders. Not during a quiet start, not in the first 30 s after power on. If Live's list cannot be read, it tries again after 10 s, then after twice as long, up to 640 s |
@@ -273,6 +276,65 @@ and `Cargo.lock`. Then run `make` and commit `push-manager` too. `make` alone ne
 `make test-rust` (Docker) runs its tests three times: as they are, with a real mount (`SYS_ADMIN`), and with
 FAT and ext4 images that are pulled out in the middle (`--privileged`, because of the loop devices). How the whole
 program is tested, Go against Rust, is in `hacks/push-manager/test/README.md`.
+
+### The live link
+
+A window of a plugin in the web page is a second copy of the plugin. `plugin-link`
+(`crates/plugin-link/`) joins it to the one in Live.
+
+- Live loads our bundle in place of the plugin. Ours loads the real one and passes everything on:
+  class IDs, names, buses, state. The sound does not go through us: Live gets the plugin's
+  own audio object. Live gets no window.
+- For each device in Live, a thread waits at a socket: `link-PID-NO.sock` in
+  `/tmp/push-link/<hash of the bundle's name>/` (`links::sockets`). It uses no processor time while no
+  window is open. Its messages are listed at the top of `src/wire.rs`.
+- A knob in the window goes through Live's own `beginEdit`, `performEdit` and `endEdit`. If
+  the window dies, we end the open edits.
+- After a whole state (a preset), the controller gets the plugin's state again after 60, 250, 1000
+  and 3000 ms, until its values are new and stay the same. Then Live reads them (`restartComponent`). The
+  reason: Surge XT takes a state in only at a later audio block, and before that it shows
+  the old values. If the device is off in Live for longer than that, the knobs stay old until the next
+  change.
+- If Live loads another state (a preset, undo, a Set) while a window is open, the window gets the
+  plugin's state as a new `S`, after 60 ms. If the state changes after that (up to 3 s), it gets it again.
+- If Live deletes a device while our call into Live hangs, Live waits 3 seconds at most. The plugin's
+  file stays loaded until that call has ended.
+- A host may load us more than once: only the last `ModuleExit` closes the plugin.
+- The window sends nothing before the user has pressed a button or a key, and again after each state from
+  Live (`Gate` in `window/src/window.rs`). A plugin also reports its knobs when it takes a state in,
+  and that would turn knobs back in Live or end their automation. A knob that is held then is let go
+  in Live: press it again.
+- **Known limit:** a C++ exception that a plugin throws in a call from our own thread ends Live. That
+  thread runs only what a window asks for. In calls from Live, an exception goes on to Live, as without us.
+
+`daemon/src/plugins/links.rs` puts it in and takes it out:
+
+| Place | What |
+|---|---|
+| `/data/.vst3/X.vst3` | What Live loads: the plugin, or ours |
+| `/data/.vst3-linked/X.vst3` | Ours, ready to go in. Or the plugin, while ours is in |
+| `/data/.vst3-linked/X.vst3.new` | A newer one of ours, until the next restart of Live |
+| `/data/push-hack/plugins/links.json` | The switches that are on |
+
+`Store::set_link` turns a switch and makes our bundle, while Live runs. At the next restart of
+Live, the two bundles change places in one step of the disk, so a power cut leaves
+the one or the other. An update or a removal of the plugin takes ours out first.
+
+Our program is built into the part in Rust (`daemon/src/plugins/plugin-link.so`, committed), so every
+install, release and update has it. After a change of `crates/plugin-link`, run
+`make -C hacks/push-manager plugin-link rust`, and commit `plugin-link.sources` too: with it,
+`program-sources.sh check` sees an old one.
+
+If the program that `link.txt` names is not in the plugin's bundle (a version copied by hand, with another
+name), ours stays out at that restart.
+
+`uninstall.sh` stops Live and puts the plugins back before it removes anything (`lib/links-out.sh`,
+tested by `scripts/test/links_test.sh`). The shell has no exchange in one step, so it moves ours
+out and then the plugin in. After a power cut between the two, run it again. If you copied
+another version of the plugin over ours, both stay.
+
+The part in Go does not know the link: it treats
+the bundle as changed by the user, and leaves it alone.
 
 ### How plugins are installed
 
