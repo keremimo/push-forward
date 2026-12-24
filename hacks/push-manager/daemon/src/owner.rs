@@ -48,7 +48,7 @@ struct AtGo(Arc<Mutex<Option<Held>>>);
 
 struct Here(Arc<Mutex<Now>>);
 
-/// Go has its turn, and a restart here ends the job. See `Owner::lend`.
+/// A restart here ends the job. See `Owner::lend`.
 #[must_use]
 pub struct Lent(Owner);
 
@@ -103,9 +103,20 @@ impl Owner {
     /// For a job that waits for the user, for long: nothing may wait for it. Go can prepare an update,
     /// and a restart of Live ends the job through `stop`.
     pub fn lend(&self, stop: &Stop) -> Lent {
-        *lock(&self.way) = Some(stop.clone());
+        let lent = self.yields(stop);
         drop(lock(&self.held).take());
+        lent
+    }
+
+    /// For a job that nobody asked for: the same, but Go's part stays with us.
+    pub fn yields(&self, stop: &Stop) -> Lent {
+        *lock(&self.way) = Some(stop.clone());
         Lent(self.clone())
+    }
+
+    /// Does the job end when a restart comes?
+    pub fn gives_way(&self) -> bool {
+        lock(&self.way).is_some()
     }
 
     /// Before a restart. Asks nothing of Go.

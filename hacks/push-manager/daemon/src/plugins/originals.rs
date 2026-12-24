@@ -2,7 +2,7 @@
 //! it has the .vstpreset files, and these are made from those. `originals.json` lists what we put
 //! there; only that goes again, and only while it did not change.
 
-use super::disk::{self, Clock, Done, Fault, below, enter, top};
+use super::disk::{self, Done, Fault, below, enter, top};
 use super::helper::{each, text};
 use super::job::{Order, Work, run};
 use super::packs::clean_name;
@@ -101,6 +101,9 @@ struct Set {
     with: bool,
     /// It went with its plugin. The set is still in the User Library.
     away: bool,
+    /// All files are in place. A file of the record that is missing after that: the user took it away.
+    /// Before that: a cut.
+    done: bool,
     /// path -> SHA-256
     files: BTreeMap<String, String>,
 }
@@ -115,13 +118,14 @@ impl Set {
             pack: text("pack")?,
             with: from["with"].as_bool()?,
             away: from["away"].as_bool()?,
+            done: from["done"].as_bool().unwrap_or(false),
             files: files.collect::<Option<_>>()?,
         })
     }
 
     fn json(&self) -> Value {
         json!({ "plugin": self.plugin, "pack": self.pack, "with": self.with, "away": self.away,
-            "files": self.files })
+            "done": self.done, "files": self.files })
     }
 
     fn is(&self, plugin: &str, pack: &str) -> bool {
@@ -237,7 +241,7 @@ impl Store {
             .write(&top(&self.paths.dir)?, FILE, text.as_bytes())?)
     }
 
-    /// Sets of ours that have a place and are not in the record yet.
+    /// Sets of ours that have a place and are not in the record yet, or not whole after a cut.
     pub(super) fn without_originals(&self) -> Vec<Pack> {
         let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
         let (state, sets) = match (self.load(), self.load_sets()) {
@@ -248,7 +252,9 @@ impl Store {
             }
         };
         let missing = |p: &Pack| {
-            let has = sets.iter().any(|set| set.is(&p.plugin, &p.name));
+            let has = sets
+                .iter()
+                .any(|set| set.is(&p.plugin, &p.name) && (set.done || set.away));
             let place = place_of(&p.class_id).and_then(|place| self.folder_of(place));
             !p.removing && !p.files.is_empty() && !has && place.is_some()
         };
@@ -256,26 +262,19 @@ impl Store {
     }
 
     /// Gives the files their names in `to`, never over another one. The record has them first: a cut
-    /// leaves no file that nobody knows. `adopt`: are there already, and ours from now on.
-    fn land(
-        &self,
-        hold: &Folder,
-        to: &Path,
-        mut set: Set,
-        new: Vec<New>,
-        adopt: BTreeMap<String, String>,
-    ) -> Result<(), String> {
+    /// leaves no file that nobody knows.
+    fn land(&self, hold: &Folder, to: &Path, mut set: Set, new: Vec<New>) -> Result<(), String> {
         let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
         let state = self.load()?;
         if !set.is_wanted(&state) {
             return Ok(()); // the user was faster
         }
         set.with = state.has_plugin(&set.plugin);
-        let mut all = self.load_sets()?;
+        let (mut all, mut was_done) = (self.load_sets()?, false);
         if let Some(i) = all.iter().position(|s| s.is(&set.plugin, &set.pack)) {
-            set.files = all.swap_remove(i).files;
+            let old = all.swap_remove(i);
+            (set.files, was_done) = (old.files, old.done);
         }
-        set.files.extend(adopt);
         let (mut folders, mut moves) = (HashMap::new(), Vec::new());
         for file in new {
             let path = disk::text(&to.join(&file.to));
@@ -285,6 +284,9 @@ impl Store {
             let Some((name, above)) = names.split_last() else {
                 continue;
             };
+            if was_done && set.files.contains_key(&path) {
+                continue;
+            }
             let parent = disk::parent(&path).to_owned();
             if !folders.contains_key(&parent) {
                 let folder = self.make_all(&base, above);
@@ -305,8 +307,12 @@ impl Store {
                 moves.push((file.from, parent, name.to_os_string(), path));
             }
         }
+        set.done = moves.is_empty();
         all.push(set);
         self.save_sets(&all)?;
+        if moves.is_empty() {
+            return Ok(());
+        }
         let (mut lost, mut trouble) = (Vec::new(), None);
         for (from, parent, name, path) in moves {
             let done = (|| {
@@ -328,13 +334,13 @@ impl Store {
         for folder in folders.values().flatten() {
             self.disk.sync(folder)?;
         }
+        let set = all.last_mut().ok_or("no set")?;
+        set.done = lost.is_empty();
         if let Some(why) = trouble {
             log::line(&format!("plugins: {} originals: {why}", lost.len()));
-            let set = all.last_mut().ok_or("no set")?;
             set.files.retain(|path, _| !lost.contains(path));
-            self.save_sets(&all)?;
         }
-        Ok(())
+        self.save_sets(&all)
     }
 
     /// Takes away what belongs to a set or a plugin that is gone. Trouble is for the log, the next
@@ -416,21 +422,12 @@ impl Store {
         }
         Ok(())
     }
-
-    /// The hash of a file that the helper has found in `folder`. None: it is not there.
-    fn hash_in(&self, folder: &Path, path: &str) -> Option<String> {
-        below(folder, path.as_ref()).ok()?;
-        let (base, names, _) = self.way_to(path)?;
-        let (name, above) = names.split_last()?;
-        let folder = Self::enter_all(&base, above).ok()?;
-        disk::hash_file(&folder, name, Clock(None)).ok()
-    }
 }
 
-/// A set that an older release brought in: makes its originals, and takes those that are there with the
-/// same content as ours.
+/// A set that an older release brought in, or that a cut left half: makes the originals that are missing.
+/// Files that are there stay as they are, and are not ours.
 pub fn old_pack(order: Order, p: &Pack) -> Result<(), String> {
-    run(order, None, |work| work.originals(p, true)).map(drop)
+    run(order, None, |work| work.originals(p, false)).map(drop)
 }
 
 impl Work<'_> {
@@ -441,7 +438,8 @@ impl Work<'_> {
     }
 
     /// Puts the originals of a set of ours where its plugin looks. A format that we do not know: nothing.
-    pub fn originals(&mut self, p: &Pack, adopt: bool) -> Result<(), String> {
+    /// `undo`: they go again when the job fails.
+    pub fn originals(&mut self, p: &Pack, undo: bool) -> Result<(), String> {
         let place = place_of(&p.class_id);
         let Some((place, to)) = place.and_then(|place| Some((place, self.store.folder_of(place)?)))
         else {
@@ -466,22 +464,14 @@ impl Work<'_> {
         let said = self.ask(&args)?;
 
         let ours = |file: &str| p.files.contains_key(&disk::text(&from.join(file)));
-        let mut there = BTreeMap::new();
-        for file in each(&said, "there")?.iter().filter(|_| adopt) {
-            let path = text(file, "path")?;
-            if ours(&text(file, "file")?)
-                && let Some(hash) = self.store.hash_in(&to, &path)
-            {
-                there.insert(path, hash);
-            }
-        }
         let hold = self.hold()?;
         let (mut new, mut copies) = (Vec::new(), self.store.disk.copies(&self.job, &hold));
         for made in each(&said, "made")? {
             let (name, to) = (text(made, "name")?, text(made, "to")?);
             let good = name.bytes().all(|b| b.is_ascii_digit()) && !name.is_empty();
             if !good || !is_plain(&to) {
-                return Err(format!("bad helper output: file {to:?}"));
+                log::line(&format!("plugins: no original for {to:?}: bad name"));
+                continue;
             }
             if ours(&text(made, "file")?) {
                 let hash = copies.file(&self.store.in_tmp(&out)?, name.as_ref())?;
@@ -490,7 +480,7 @@ impl Work<'_> {
             }
         }
         copies.settle()?;
-        self.land(&hold, &to, (&p.plugin, &p.name), new, there, !adopt)
+        self.land(&hold, &to, (&p.plugin, &p.name), new, undo)
     }
 
     /// A new folder of the job for what is on its way.
@@ -507,7 +497,6 @@ impl Work<'_> {
         to: &Path,
         (plugin, pack): (&str, &str),
         new: Vec<New>,
-        there: BTreeMap<String, String>,
         undo: bool,
     ) -> Result<(), String> {
         self.job.stopped()?;
@@ -521,7 +510,7 @@ impl Work<'_> {
             pack: pack.into(),
             ..Set::default()
         };
-        self.store.land(hold, to, set, new, there)
+        self.store.land(hold, to, set, new)
     }
 
     /// All data of Surge XT from its package, once. Without it the plugin has no wavetables. Trouble is
@@ -546,7 +535,13 @@ impl Work<'_> {
 
     fn put_data(&mut self, data: &Path, plugin: &str) -> Result<(), String> {
         let to = self.store.folder_of(&DATA).ok_or("no folder")?;
-        if to.is_dir() && self.store.load_sets()?.iter().any(|s| s.is(plugin, "")) {
+        if to.is_dir()
+            && self
+                .store
+                .load_sets()?
+                .iter()
+                .any(|s| s.is(plugin, "") && s.done)
+        {
             return Ok(());
         }
         self.job.step(&format!("Adding the data of {plugin}"))?;
@@ -564,7 +559,7 @@ impl Work<'_> {
             hash,
         };
         let new = files.into_iter().map(one).collect();
-        self.land(&hold, &to, (plugin, ""), new, BTreeMap::new(), true)
+        self.land(&hold, &to, (plugin, ""), new, true)
     }
 }
 

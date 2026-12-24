@@ -476,6 +476,9 @@ impl Opened {
                 let why = format!("The {what} needed too much memory, so its window was closed.");
                 return Err(format!("{why} Live is not affected."));
             }
+            if self.setup.is_some() && winplugins::is_full(&all.owner.paths.dir) {
+                return Err(winplugins::FULL.into());
+            }
             let most = match self.setup {
                 Some(_) => SETUP_ALONE,
                 None => ALONE,

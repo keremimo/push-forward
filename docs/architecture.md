@@ -563,16 +563,22 @@ brings no VST3 plugin, are shown to the user (`plugins/window/setup.rs`):
 - Then the job runs the installer on that screen, in Live's Wine folder, on a Wine desktop of its own
   (`explorer /desktop=push-setup,1024x768`). So it never uses Live's `DISPLAY`. `plugin-window --watch` only
   gives new windows the keys.
+- Before that, `cmd /c ver` starts on `DISPLAY=:0`. The first program starts Wine's server, and all later
+  ones use the screen of that server's desktop. Without this it could be the installer's screen, which goes away
+  while a plugin in Live still needs one.
 - Nothing waits for it. Go has the turn back (`Owner::lend`), so **Prepare for update** and an update of Push
   Hack work. A restart of Live ends the installer first (`Owner::clear_the_way`). Then the job asks Go for its
   turn again.
 - The installer and its window end together: when it has ended, with **Done**, with **Cancel**, after 15 minutes
-  without use, or above 800 MB. Only the programs of the job are ended. The pace (`pace.rs`) holds only
+  without use, above 800 MB, or with less than 1.5 GB free on `/data` (this one holds for a silent run too). Only the programs of the job are ended. The pace (`pace.rs`) holds only
   the screen's programs, not the installer: it has nice 19, and Wine's server could wait for it.
 
 After any run: new `.vst3` files and folders move out of the Windows drive. New files in `ProgramData` and
 `users` are copied (2 GB and 20,000 files at most). It follows no links.
 If there is no VST3 plugin, the page names the new VST2, AAX and CLAP plugins.
+After an error or **Cancel**, only the new `.vst3` files go: what else the installer wrote stays on the drive, and
+the page says so. Services and autostart entries of an installer are not looked for: Wine can start them
+with its next server.
 
 **Priority** (`priority.rs`): Live's limit for realtime priority is 0. `watch` raises it to 60, and the
 limit for locked memory to 256 MB, soon after each start of Live. The plugins' processes get

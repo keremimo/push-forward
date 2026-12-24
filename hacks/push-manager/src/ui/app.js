@@ -2363,7 +2363,7 @@ function plugRender() {
   plugText('plug-err-msg', err);
 
   // job, or what the last one said
-  const stopped = job.error === 'The job was stopped.'; // user did it: no error
+  const stopped = job.error.startsWith('The job was stopped.'); // user did it: no error
   $('plug-job').hidden = !(job.running || job.notes.length || job.error);
   $('plug-run').hidden = !job.running;
   if (job.running) {

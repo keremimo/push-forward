@@ -8,7 +8,7 @@ use super::run::{DESKTOP, Programs, Runner, Screen, Wine, ours, shared};
 use super::*;
 use crate::files::place::Owner;
 use crate::files::steps::Steps;
-use crate::plugins::disk::{hex, top};
+use crate::plugins::disk::{cut, hex, top};
 use crate::plugins::helper::Source;
 use crate::run::{RunError, Stop, User};
 use crate::tests::go::Folder;
@@ -802,6 +802,24 @@ fn install_that_fails() {
     }
 }
 
+/// Live records on the same disk.
+#[test]
+fn install_ends_on_a_full_disk() {
+    let bench = with_installer(|_| Ok(()));
+    let mut bench = bench;
+    bench.play = Arc::new(|_, _, stop| {
+        for _ in 0..500 {
+            if stop.stopped() {
+                return Err(RunError::Stopped);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    });
+    let (done, _) = cut::with_free(|| 1 << 30, || install(&bench));
+    assert_eq!(done, Err(Trouble::Failed(FULL.into())));
+}
+
 #[test]
 fn installer_with_the_user() {
     let bench = with_installer(|_| Ok(()));
@@ -836,7 +854,9 @@ fn installer_with_the_user() {
         assert_eq!(bench.calls(), &want[usize::from(silent.is_empty())..]);
         let done = host.show(&exe, &out, &own, &|| Wish::Go);
         assert_eq!(done, Ok(Brought::default()));
-        assert_eq!(bench.calls(), [format!("{desktop} {shown}{file} (:7)")]);
+        // the server never starts on a screen that goes away
+        let want = format!("{desktop} {shown}{file} (:7)");
+        assert_eq!(bench.calls(), ["cmd /c ver (display)", &want]);
         let done = host.show(&exe, &out, &own, &|| Wish::Cancel);
         assert_eq!(done, Err("stopped".into()));
         bench.calls();
@@ -848,7 +868,10 @@ fn installer_says_what_else_it_brought() {
     let bench = with_installer(|drive| {
         put(drive, "Program Files/VSTPlugins/Foo.dll");
         let dll = drive.join("Program Files/VSTPlugins/Foo.dll");
-        fs::write(dll, "MZ VSTPluginMain").unwrap();
+        // over the end of a piece
+        let mut data = vec![0; (256 << 10) - 5];
+        data.extend(b"VSTPluginMain");
+        fs::write(dll, data).unwrap();
         put(drive, "Program Files/VSTPlugins/other.dll");
         put(
             drive,

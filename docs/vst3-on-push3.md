@@ -110,8 +110,11 @@ Push Manager also writes each new preset in that format, where the plugin looks:
 - They are made from the `.vstpreset` files: the sound is the same, small things in the file can differ.
 - A file that is there already never changes, and Push Manager writes through no link.
 - Sets from before this version get their files by themselves, five minutes or more after the Push
-  was turned on, while no job runs and Live does not restart. Files that are there with the same
-  content count as Push Manager's from then on. Sets that are not on the Plugins page do not change.
+  was turned on, while no job runs and Live does not restart. Sets that are not on the Plugins page do
+  not change.
+- A preset that is there already, from you or the maker, gets no second file. Yours stays yours:
+  **Remove** does not take it away.
+- A file that you delete there does not come back. To get all of a set again, remove the set and add it.
 - **Remove** takes the files of a set away, and the removal of a plugin all files of its sets. A file
   that you changed stays.
 - Diva (`.h2p`) and other plugins get no such files. Use **Presets** in the
@@ -271,7 +274,11 @@ VST3 plugin, the page says **This installer needs you**:
 3. When it ends, Push Manager looks for new VST3 plugins. If it does not end by itself, press **Done**.
 
 **Close** leaves the installer open, and **Open it** brings you back. **Cancel** on the Plugins page ends
-it. It also ends when nobody uses it for 15 minutes, and when you restart Live.
+it. It also ends when nobody uses it for 15 minutes, when you restart Live, and when less than 1.5 GB is
+free on the Push.
+
+If you cancel an installer, or if it fails, the files that it has written stay on Wine's drive. Only its
+VST3 plugins go. **Turn off and delete everything** removes the whole drive.
 
 **Turn off** has two choices. Both work at the next **Restart Live**, and Sets that use a Windows plugin
 then open without it.
@@ -288,6 +295,7 @@ then open without it.
 | Plugins that keep a serial number or a login only in the Windows registry | What you type in their window is gone when it closes. A licence file stays |
 | Plugins with iLok | Not tried |
 | Installers that only download the plugin, or that need .NET or a browser window inside | Not tried. Look for the maker's full ("offline") installer, a `.zip` or a `.vst3` |
+| Services and programs that an installer sets up to start with Windows | They stay on Wine's drive, and Wine can start them with the next Windows plugin. Push Manager does not look for them. **Turn off and delete everything** removes them |
 | An installer that brings only VST2, AAX, CLAP or 32-bit plugins | The page says what it brought |
 | **Open window** and **Edit live** | Work too. The window has its own copy of the Windows registry: a licence that a plugin keeps there is gone when the window closes |
 | Your own yabridge beside it | Take it away first: there can be only one |

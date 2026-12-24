@@ -292,6 +292,10 @@ impl Work<'_> {
             return Ok(());
         }
         let done = self.run_installer(wine, exe);
+        if self.job.stop.stopped() {
+            done?; // it says more
+            return self.job.stopped();
+        }
         let done =
             done.and_then(|(out, brought)| Ok((self.scan(&out.join("vst3"))?, out, brought)));
         self.job.stopped()?;
