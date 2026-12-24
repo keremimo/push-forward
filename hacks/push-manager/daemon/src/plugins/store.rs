@@ -57,7 +57,6 @@ pub struct Store {
     pub(super) staged: String,
     pub(super) recipes: Vec<Recipe>,
     pub(super) disk: Disk,
-    link: Link, // closed: no new step begins
     taken: Taken,
     /// Bundles of the user: time of the last change, and what they hold.
     pub(super) infos: Mutex<HashMap<PathBuf, (i64, Info)>>,
@@ -69,7 +68,6 @@ pub enum Change<T> {
     Save(T),
     /// Nothing to save.
     Same(T),
-    No(String),
 }
 
 /// The store while Live is stopped: nobody else has it, no cut set is left. Free again when dropped.
@@ -209,7 +207,6 @@ impl Store {
             paths: paths.clone(),
             recipes,
             disk: Disk::new(link, steps, user),
-            link: link.clone(),
             taken: Taken::default(),
             infos: Mutex::default(),
             _owner: own(&paths.dir, link)?,
@@ -253,7 +250,6 @@ impl Store {
         match f(&mut state) {
             Change::Save(value) => self.save(&state).map(|()| value),
             Change::Same(value) => Ok(value),
-            Change::No(why) => Err(why),
         }
     }
 
@@ -466,4 +462,4 @@ impl Applied {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

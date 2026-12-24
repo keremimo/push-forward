@@ -9,7 +9,7 @@ mod place;
 mod recorded;
 mod rows;
 mod shares;
-mod shop;
+pub mod shop;
 mod turns;
 
 use super::super::disk::cut::{self, How};
