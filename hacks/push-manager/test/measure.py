@@ -263,6 +263,7 @@ class Manager:
             env["SSL_CERT_FILE"] = "/data/ca.pem"
         # Our /data can hide it: opened here, started by its number
         program = os.open(self.folder + "/program", os.O_RDONLY)
+        os.fsync(program)  # else it waits for the disk while we measure
         self.log = open(self.folder + "/log", "w+")
         begin = time.monotonic()
         try:

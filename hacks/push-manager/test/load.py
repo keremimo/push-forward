@@ -24,6 +24,7 @@ from measure import MB, MUSIC, ROUNDS, SCALE, Manager, Peak, Watch, count, lefto
 
 RATE = 6 * MB
 PIECE = 64 * 1024
+OTHERS = 16 * MB
 LIMIT = 256 * MB  # then from the start again: the disk must not fill
 
 
@@ -87,14 +88,37 @@ def xruns():
     return n
 
 
+def form(m, names, body):
+    """One upload with many files."""
+    parts = b"".join(b'--loadload\r\nContent-Disposition: form-data; name="file"; filename="%s"\r\n\r\n%s\r\n' % (n.encode(), body) for n in names)
+    m.ask("/api/upload?overwrite=true&path=" + MUSIC, "POST", [parts + b"--loadload--\r\n"], {"Content-Type": "multipart/form-data; boundary=loadload"})
+
+
+def others(m):
+    """Data of another program that nobody syncs. An action must not write it out and hold everybody with it."""
+    with open(m.folder + "/others", "wb") as f:
+        f.write(os.urandom(OTHERS))
+
+
+def replace(m, names):
+    form(m, names, b"b" * 20000)
+    for n in names:
+        with open(m.music + "/" + n, "rb") as f:
+            if f.read() != b"b" * 20000:
+                sys.exit("%s is not the new file" % n)
+
+
 def actions(m):
-    """(what, prepare, do). Preparing does not count."""
+    """(what, prepare, do). Preparing does not count. With "others" in its name: they write just before it."""
     nothing = lambda: None
     many, folders = count(2000), count(4000)
     yield "nothing", nothing, lambda: time.sleep(max(3, 30 * SCALE))
     yield "%d MB up" % (size(512) // MB), nothing, lambda: m.upload(MUSIC, "up", size(512) // MB)
     yield "%d MB down" % (size(512) // MB), lambda: m.file("down", size(512)), lambda: m.download("down")
     yield "copy of %d MB" % (size(2048) // MB), lambda: [m.file("big/%d" % i, size(2048) // 4) for i in range(4)], lambda: m.json("copy", {"src": MUSIC + "/big", "dst": MUSIC + "/big2"})
+    yield "copy of %d MB while 16 MB of others wait" % (size(2048) // MB), lambda: [m.file("big/%d" % i, size(2048) // 4) for i in range(4)], lambda: m.json("copy", {"src": MUSIC + "/big", "dst": MUSIC + "/big2"})
+    names = ["r%d" % i for i in range(100)]
+    yield "one upload that replaces 100 files, others wait", lambda: form(m, names, b"a" * 20000), lambda: replace(m, names)
     yield "ZIP of %d MB" % (size(500) // MB), lambda: [m.file("zip/%d" % i, size(500) // 10) for i in range(10)], lambda: m.download("zip")
     yield "%d small files up" % many, nothing, lambda: [m.upload(MUSIC + "/many", "%d" % i, b"x" * 20000) for i in range(many)]
     yield "delete of %d folders" % folders, lambda: [m.file("tree/%d/%d/f" % (i % 60, i), 100) for i in range(folders)], lambda: m.delete("tree")
@@ -111,6 +135,8 @@ def one(program, where, number):
         writer = Writer(m.folder + "/recording")
         try:
             time.sleep(2)
+            if "others" in what:
+                others(m)
             writer.reset()
             peak, begin = Peak(dirty, 0.05), time.monotonic()
             do()

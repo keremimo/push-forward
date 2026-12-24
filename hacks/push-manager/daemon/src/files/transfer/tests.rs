@@ -20,6 +20,7 @@ fn made(top: &Temp) -> (Shelf, Target) {
         folder: Rc::new(open("target")),
         name: "name".into(),
         there: false,
+        safe: false,
     };
     fs::rename(top.0.join("name"), top.0.join("target/name")).unwrap();
     (shelf, target)

@@ -2,7 +2,7 @@
 //! a file that somebody saved meanwhile stays.
 
 use crate::files::place::{Folder, Kind, Owner, kind, reason, rename_new, rename_over, temporary};
-use crate::files::steps::{Batch, Steps};
+use crate::files::steps::{self, Batch, Steps};
 use crate::log;
 use crate::web::App;
 use rustix::fs::{OFlags, RenameFlags, Stat, fstat, fsync, renameat_with};
@@ -236,7 +236,7 @@ impl Top {
         };
         let done = self
             .steps
-            .settle(&first.batch, &self.hidden, only.as_ref())
+            .settle(&first.batch, &self.hidden, only.as_ref().map_or(steps::New::All, steps::New::One))
             // it waited for all of them, but told only of the first
             .and_then(|()| new.iter().try_for_each(|one| one.batch.good()));
         done.map_err(|e| e.text)

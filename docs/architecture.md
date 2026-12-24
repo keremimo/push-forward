@@ -220,7 +220,7 @@ The Go side is `src/rustpart/`. The routes of each slice are in one table, `part
 |---|---|
 | `rustpart.go` | Start, new start after an end, the state for `/api/status`, `Route`, `Ask` (a request from inside, for the PLUGINS tab), `TakeOver`. Exit code 3 of a part that never said `ready` means that the one before it still runs: it waits longer, this end does not count, the log has the first three and then one an hour, and a route without Go code says 503 at once |
 | `link.go` | One run of the part: the control link, connections, opened files, turns, downloads, `/ping` when the part is silent |
-| `proxy.go` | One request: private headers, time limits, 256 requests at once, bigger pieces for big answers (4 at most), sending an opened file. Never sends a request twice, and never lets a 200 out that the part did not give: without a true answer it says 502 or 400, or closes the connection. Before a 502 it waits up to 1 s for the news that the part has ended, so that the text is right |
+| `proxy.go` | One request: private headers, time limits, 256 requests at once, bigger pieces for big answers (4 at most), sending an opened file. A body of up to 64 KiB that is there within 100 ms goes together with its request, a bigger one only when the part asks for it. Never sends a request twice, and never lets a 200 out that the part did not give: without a true answer it says 502 or 400, or closes the connection. Before a 502 it waits up to 1 s for the news that the part has ended, so that the text is right |
 | `start_linux.go` | The program in memory (`go:embed`, `memfd`), socket pairs, descriptors |
 | `goparts.go` | The file `go-parts` |
 | `testpart/` | Plays the Rust part in the tests |
@@ -258,7 +258,7 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 | `files/list.rs`, `files/change.rs` | `list`; `delete`, `copy`, `rename` |
 | `files/transfer.rs`, `files/form.rs` | `download` and `upload`; reads the multipart form as it comes |
 | `files/drives.rs` | Limits for work on drives, so that one that hangs cannot take all 24 threads: 3 for each drive, 12 for all. All file routes start their work through it. A request waits for its drive before it takes a thread, and holds no other drive while it waits. A file or folder that is dropped on the thread of the server is closed on another thread (`Opened`), because closing can hang too |
-| `files/shelf.rs`, `files/steps.rs` | Where new files lie until they are whole, and what is saved before the answer. Writing in steps, 1 GiB free, one writer for each disk. `steps/way.rs`: the disk of `/data`, where Live records. `steps/range.rs`: `sync_file_range`, the only `unsafe` of this program |
+| `files/shelf.rs`, `files/steps.rs` | Where new files lie until they are whole, and what is saved before the answer. Writing in steps, 1 GiB free, one writer for each disk. `steps/way.rs`: the disk of `/data`, where Live records. New files and folders are synced one by one there, in groups of 64. `steps/range.rs`: `sync_file_range`, the only `unsafe` of this program |
 | `files/zip.rs`, `files/zip/sound.rs` | Writes a ZIP while it reads. Looks at each block of 256 KB first: leaves it as it is, packs it with our own small packer for sound, or with `miniz_oxide` |
 | `system.rs`, `system/` | `roots`, `stats`, `unmount`, USB input with a time limit for `modprobe` |
 | `picture.rs` | `screenshot` and `mirror`. No work without a viewer |

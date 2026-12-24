@@ -1,6 +1,7 @@
 package rustpart
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,12 +29,21 @@ const (
 // mostConns: requests at the part at once, the rest waits. It may have 1,024 files open, and an upload has some.
 const mostConns = 256
 
+// smallBody: up to here a body goes with its request, on a connection that is used again. A new one, and
+// the question for the body, cost as much as the upload of a small file. It must be here within soon:
+// else it goes as a big one, and the part can refuse it without waiting for the client.
+const (
+	smallBody = 64 << 10
+	soon      = 100 * time.Millisecond
+)
+
 func (r *run) setProxy() {
 	r.transport = &http.Transport{
 		DialContext:         r.dial,
 		DisableCompression:  true,
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     r.p.lim.idle,
+		WriteBufferSize:     32 << 10, // most small bodies go with their header
 		// no body before the part wants it, see RoundTrip. It never forgets: hyper answers
 		// when it reads
 		ExpectContinueTimeout: 24 * time.Hour,
@@ -111,8 +121,21 @@ func (w *watched) Read(p []byte) (int, error) {
 }
 
 func (r *run) begin(out *http.Request) (*http.Response, error) {
-	defer r.watch(r.p.lim.silent)()
 	b, _ := out.Body.(*body)
+	if b != nil && out.ContentLength > 0 && out.ContentLength <= smallBody {
+		e := newEarly(b, out.ContentLength)
+		if whole := e.whole(); whole != nil {
+			out.Context().Value(answerKey{}).(*answer).whole = whole
+			// GetBody: if the part has just closed this connection, it goes again on another one
+			out.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(whole)), nil }
+			out.Body, _ = out.GetBody()
+			out.Header.Del("Expect") // of the client: it has sent all
+			b = nil
+		} else {
+			out.Body = e
+		}
+	}
+	defer r.watch(r.p.lim.silent)()
 	if b == nil {
 		return r.transport.RoundTrip(out)
 	}
@@ -210,7 +233,8 @@ type answer struct {
 	ctx    context.Context // ends when the client is gone. Not that of r: see body
 	run    *run
 	own    http.HandlerFunc
-	body   *body // nil: none
+	body   *body  // nil: none
+	whole  []byte // a small body, read already
 	header http.Header
 	rc     *http.ResponseController
 	from   io.Reader // body of the part's answer
@@ -348,8 +372,13 @@ func (a *answer) fail(err error) {
 	case errors.As(err, &file):
 		a.sendFile(file)
 		return
-	case errors.Is(err, errNotSent) && a.own != nil && !used:
-		a.own(a.ResponseWriter, a.r)
+	case errors.Is(err, errNotSent) && a.own != nil && (!used || a.whole != nil):
+		in := a.r
+		if a.whole != nil {
+			in = in.WithContext(in.Context())
+			in.Body = io.NopCloser(bytes.NewReader(a.whole))
+		}
+		a.own(a.ResponseWriter, in)
 		return
 	case cut != nil:
 		a.last()
@@ -583,6 +612,62 @@ func (b *body) look() (used bool, err error) {
 	defer b.mu.Unlock()
 	return b.used, b.err
 }
+
+// early reads a small body before somebody asks for it.
+type early struct {
+	mu   sync.Mutex
+	more sync.Cond
+	p    []byte
+	n    int // read
+	sent int
+	err  error
+	end  chan struct{} // closed: err is there
+}
+
+func newEarly(b *body, size int64) *early {
+	e := &early{p: make([]byte, size+1), end: make(chan struct{})} // one more, to see the end
+	e.more.L = &e.mu
+	go func() {
+		defer close(e.end)
+		for e.err == nil {
+			n, err := b.Read(e.p[e.n:])
+			e.mu.Lock()
+			e.n, e.err = e.n+n, err
+			e.more.Broadcast()
+			e.mu.Unlock()
+		}
+	}()
+	return e
+}
+
+// whole: nil if it is not here soon, or broken. Then Read gives what comes, and the error.
+func (e *early) whole() []byte {
+	late := time.NewTimer(soon)
+	defer late.Stop()
+	select {
+	case <-e.end:
+		if e.err == io.EOF && e.n == len(e.p)-1 {
+			return e.p[:e.n]
+		}
+	case <-late.C:
+	}
+	return nil
+}
+
+func (e *early) Read(p []byte) (int, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for e.sent == e.n && e.err == nil {
+		e.more.Wait()
+	}
+	n := copy(p, e.p[e.sent:e.n])
+	if e.sent += n; n > 0 {
+		return n, nil
+	}
+	return 0, e.err
+}
+
+func (e *early) Close() error { return nil }
 
 func (b *body) ended() bool {
 	b.mu.Lock()

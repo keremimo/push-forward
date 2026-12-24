@@ -498,15 +498,22 @@ impl<'a> Asked<'a> {
 
     /// To act on the name itself: a link is only a link. Never with advanced.
     pub fn to_write(&self) -> Result<Place, Refused> {
-        let root = self.roots.allowed.contains(&self.path);
-        let mut place = self.roots.find(&self.path, root, false)?;
+        let mut place = self.to_name()?;
         place.protected = self.roots.protects(&place.real);
         Ok(place)
     }
 
     /// The same for something new. Refused if its drive is not there: it would lie in memory.
     pub fn to_make(&self) -> Result<Place, Refused> {
-        self.on_a_drive(self.to_write()?, false)
+        let mut place = self.to_name()?;
+        place.protected = true; // nobody has looked: `may_go` is not for this one
+        self.on_a_drive(place, false)
+    }
+
+    /// The name itself, but a root that is a link is its target.
+    fn to_name(&self) -> Result<Place, Refused> {
+        let root = self.roots.allowed.contains(&self.path);
+        self.roots.find(&self.path, root, false)
     }
 
     /// The same for a new name of something that is there.
@@ -776,6 +783,19 @@ impl Folder {
     /// One of ours, to sync it.
     pub fn open_new(&self, name: &OsStr) -> Result<File, Errno> {
         self.open_file(name).map(File::from)
+    }
+
+    /// A file or folder below this one that we have made, to sync it. Through no link, and NOENT: another
+    /// one has its name now.
+    pub fn open_made(&self, path: &Path, disk: u64, number: u64) -> Result<OwnedFd, Errno> {
+        let mut at = self.again()?;
+        for folder in path.parent().into_iter().flatten() {
+            at = at.open(folder)?;
+        }
+        let made = at.open_file(path.file_name().ok_or(Errno::NOENT)?)?;
+        let s = fstat(&made)?;
+        let same = (s.st_dev, s.st_ino) == (disk, number);
+        same.then_some(made).ok_or(Errno::NOENT)
     }
 
     /// A new folder. Has its owner and mode when others can see it: until then it lies in `hidden`.

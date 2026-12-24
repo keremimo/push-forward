@@ -3,7 +3,7 @@
 
 use super::job::Job;
 use crate::files::place::{Folder, NOT_PLAIN, Owner, reason, rename_new, rename_over, temporary};
-use crate::files::steps::{Batch, Steps};
+use crate::files::steps::{Batch, New, Steps};
 use crate::link::Link;
 use crate::log;
 use crate::web::Refused;
@@ -354,7 +354,7 @@ impl Disk {
     fn sync_now(&self, folder: &Folder, file: &File) -> Done {
         match self.at_once.load(Ordering::Relaxed) {
             true => fsync(file).map_err(|e| fault("disk".as_ref(), e))?,
-            false => self.steps.settle(&self.steps.batch(), folder, Some(file))?,
+            false => self.steps.settle(&self.steps.batch(), folder, New::One(file))?,
         }
         #[cfg(test)]
         cut::synced(Some(file));
@@ -483,7 +483,7 @@ impl Copies<'_> {
     /// All of it is on the disk after this: before the state names it.
     pub fn settle(self, on: &Folder) -> Done {
         self.disk.begin("settle", on, ".".as_ref())?;
-        self.disk.steps.settle(&self.batch, on, None)?;
+        self.disk.steps.settle(&self.batch, on, New::All)?;
         #[cfg(test)]
         cut::synced(None);
         Ok(())
