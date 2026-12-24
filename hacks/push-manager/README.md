@@ -177,7 +177,7 @@ Live reads the flag only at start. Live has no call to scan again, and a change 
 3. If the flag has the wanted value, stop. Nothing restarts.
 4. Copy the file to `/data/push-hack/backup/Preferences.cfg.bak`. If this fails, stop with an error.
 5. Answer the HTTP request. Then turn MIDI intercept off and close the Shadow UI (the same two steps as `/api/display/mode`), run `/etc/init.d/push3 stop`, and wait 5 seconds.
-6. Change the one flag byte through a temporary file and a rename. Keep owner and mode. Read the file again. If the byte is wrong, write the old content back.
+6. Read the file again, because Live saves it while it runs. Do steps 2 to 4 with the new content. If the layout is wrong now, do not touch the file. Change the one flag byte through a temporary file, a sync and a rename. Keep owner and mode. Read the file again. If it is not what was written, write the old content back.
 7. Run `/etc/init.d/push3 start`. This runs after an error too, so Push does not stay without Live. If the start fails and Live does not run, it is tried again, 3 times in all.
 
 While Live is stopped, the file `/data/push-hack/plugins/live-stopped` exists. If push-manager dies in that time, its next start finds the file and starts Live.

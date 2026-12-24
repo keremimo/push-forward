@@ -202,11 +202,7 @@ func TestVst3StateAndPlugins(t *testing.T) {
 func TestVst3SetChangesFlagAndRestarts(t *testing.T) {
 	var c calls
 	ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 0}, &c)
-	path, data, changed, err := ctl.prepare(true)
-	if err != nil || !changed {
-		t.Fatalf("prepare: %v %v", changed, err)
-	}
-	if err := ctl.apply(path, data, true); err != nil {
+	if err := ctl.apply(true); err != nil {
 		t.Fatal(err)
 	}
 	if got := ctl.State().State; got != "on" {
@@ -269,8 +265,7 @@ func TestVst3StopFailureStillStarts(t *testing.T) {
 		}
 		return nil
 	}
-	path, data, _, _ := ctl.prepare(true)
-	if err := ctl.apply(path, data, true); err == nil {
+	if err := ctl.apply(true); err == nil {
 		t.Fatal("want error")
 	}
 	if len(c.list) != 2 || c.list[1] != "start" {
@@ -293,8 +288,7 @@ func TestVst3BeforeStopRunsBeforeStack(t *testing.T) {
 	var c calls
 	ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 0}, &c)
 	ctl.BeforeStop = func() { c.list = append(c.list, "before") }
-	path, data, _, _ := ctl.prepare(true)
-	if err := ctl.apply(path, data, true); err != nil {
+	if err := ctl.apply(true); err != nil {
 		t.Fatal(err)
 	}
 	if len(c.list) != 3 || c.list[0] != "before" || c.list[1] != "stop" {

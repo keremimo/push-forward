@@ -321,7 +321,7 @@ func TestFlagFailsIsShown(t *testing.T) {
 	}
 	waitIdle(t, ctl)
 	msg := ctl.StartError()
-	if !strings.HasPrefix(msg, "Plugin scanning could not be switched on: ") || !strings.HasSuffix(msg, "no such file or directory.") {
+	if !strings.HasPrefix(msg, "Plugin scanning could not be switched on: ") || !strings.HasSuffix(msg, "no Live Preferences.cfg found.") {
 		t.Errorf("%q", msg)
 	}
 	if !slices.Equal(c.list, []string{"stop", "work", "start"}) {

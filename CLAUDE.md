@@ -62,7 +62,7 @@ installs without `--build`.
 ```bash
 make test    # go test ./core/...
 make vet     # GOOS=linux GOARCH=amd64 go vet ./core/... — off-device, no ALSA/shm coverage
-make test-manager   # push-manager's off-device packages (semver, update, rscript, plugintree, vst3scan, plugins, pluginracks, safestart) and the plugin install's Python helpers
+make test-manager   # push-manager's off-device packages (semver, update, rscript, wholefile, plugintree, vst3scan, plugins, pluginracks, safestart) and the plugin install's Python helpers
 make test-scripts   # package-release.sh (needs make, python3), the keys built into push-manager and sign-release.sh (Go, git), the version of the committed programs and install.sh --repair (Docker)
 MINISIGN=/path/to/minisign bash scripts/test/sign_test.sh   # sign-release.sh with the real minisign 2, not the stand-in
 bash scripts/test/name_test.sh   # the name is only in brand.env (needs Go, python3). Fails until all visible texts read it
@@ -383,6 +383,8 @@ Rules that must not break:
   `/data/push-hack/plugins/live-stopped` before the stop and removes it after the start.
   At push-manager's start, the marker means: start Live if it does not run. Do not stop
   Live without it.
+- `Preferences.cfg` is read again when Live is stopped, and only that content gets the new
+  flag. Files of the user are replaced with `wholefile.Write` (sync, then rename).
 - A rack in our folders is ours only if `.pluginracks` lists it **and** no plugin state is
   in it (`isBareRack` in `pluginracks`). Else the user saved it: never write over it, never
   delete it, take it off the list.

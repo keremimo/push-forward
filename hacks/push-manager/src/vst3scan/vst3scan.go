@@ -26,8 +26,9 @@ import (
 	"regexp"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
+
+	"push-manager/wholefile"
 )
 
 var marker = []byte("\x0fVst3Preferences")
@@ -270,24 +271,26 @@ func (c *Ctl) prepare(want bool) (path string, data []byte, changed bool, err er
 	if err = os.MkdirAll(filepath.Dir(c.backupPath), 0o755); err != nil {
 		return
 	}
-	if err = os.WriteFile(c.backupPath, data, 0o644); err != nil {
+	// here data has a flag that can be read: never a bad file over a good backup
+	if err = wholefile.Write(c.backupPath, data, 0o644, nil); err != nil {
 		return
 	}
 	return path, data, true, nil
 }
 
 // apply: what Set does, with no goroutine. Tests use it.
-func (c *Ctl) apply(path string, data []byte, want bool) error {
-	return c.restart(c.flagStep(path, data, want))
-}
+func (c *Ctl) apply(want bool) error { return c.restart(c.flagStep(want)) }
 
-// flagStep patches and checks. A bad write is rolled back from data.
-func (c *Ctl) flagStep(path string, data []byte, want bool) func() error {
+// flagStep reads the file only now: Live saves it while it runs, and that must
+// not be lost. So all checks are done again.
+func (c *Ctl) flagStep(want bool) func() error {
 	return func() error {
-		err := writeFlag(path, data, want)
+		path, data, changed, err := c.prepare(want)
+		if err == nil && changed {
+			err = writeFlag(path, data, want)
+		}
 		if err != nil {
-			log.Printf("vst3: %v; restoring backup", err)
-			_ = replaceFile(path, data)
+			log.Printf("vst3: %v", err)
 			to := "off"
 			if want {
 				to = "on"
@@ -348,64 +351,33 @@ func guard(step func() error) (err error) {
 	return step()
 }
 
+// writeFlag patches and checks. Not what we wrote: old content goes back.
 func writeFlag(path string, data []byte, want bool) error {
 	nd, err := WithFlag(data, want)
 	if err != nil {
 		return err
 	}
-	if err := replaceFile(path, nd); err != nil {
-		return err
-	}
-	back, err := os.ReadFile(path)
+	st, err := os.Stat(path) // new file keeps owner and mode
 	if err != nil {
 		return err
 	}
-	if _, on, err := Flag(back); err != nil || on != want {
-		return fmt.Errorf("flag check after write failed")
+	if err := wholefile.Write(path, nd, st.Mode(), st); err != nil {
+		return err
+	}
+	if back, err := os.ReadFile(path); err != nil || !bytes.Equal(back, nd) {
+		return errors.Join(errors.New("flag check after write failed"), err, wholefile.Write(path, data, st.Mode(), st))
 	}
 	return nil
-}
-
-// replaceFile writes a temp file next to path, keeps owner and mode, renames.
-func replaceFile(path string, data []byte) error {
-	st, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".Preferences.cfg.*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), st.Mode().Perm()); err != nil {
-		return err
-	}
-	copyOwner(tmp.Name(), st)
-	return os.Rename(tmp.Name(), path)
-}
-
-// copyOwner gives path the owner of st. Best effort: off Push we are not root.
-func copyOwner(path string, st os.FileInfo) {
-	if s, ok := st.Sys().(*syscall.Stat_t); ok {
-		_ = os.Chown(path, int(s.Uid), int(s.Gid))
-	}
 }
 
 // Set runs the checks, then the restart in a goroutine.
 func (c *Ctl) Set(want bool) (restarting bool, err error) {
 	return c.begin(func() ([]func() error, error) {
-		path, data, changed, err := c.prepare(want)
+		_, _, changed, err := c.prepare(want)
 		if err != nil || !changed {
 			return nil, err
 		}
-		return []func() error{c.flagStep(path, data, want)}, nil
+		return []func() error{c.flagStep(want)}, nil
 	})
 }
 
@@ -416,12 +388,12 @@ func (c *Ctl) Restart(scan bool, whileStopped func() error) error {
 	_, err := c.begin(func() ([]func() error, error) {
 		steps := []func() error{} // not nil: restart also with no step
 		if scan {
-			path, data, changed, err := c.prepare(true)
+			_, _, changed, err := c.prepare(true)
 			if err != nil {
 				return nil, err
 			}
 			if changed {
-				steps = append(steps, c.flagStep(path, data, true))
+				steps = append(steps, c.flagStep(true))
 			}
 		}
 		if whileStopped != nil {
