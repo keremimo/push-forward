@@ -5,6 +5,7 @@
 //!          G                      give S and K
 //!          L                      give N
 //! from us: S, K                   state of component and controller. first thing after connect
+//!          S                      Live has loaded another state. can come more than once
 //!          P id f64               changed in Live: automation, a knob on the Push
 //!          N text                 one line for each parameter: number, value, name (tabs)
 
