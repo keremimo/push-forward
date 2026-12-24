@@ -1,12 +1,13 @@
 //! One install or one add: its folder, its steps, how it stops.
 
-use super::bundles::exists;
+use super::bundles::{exists, has_live_device};
 use super::disk::base;
 use super::fetch::Wanted;
 use super::helper::{Tools, number};
 use super::state::Plugin;
 use super::store::{Change, Check, Store, Undo};
 use crate::helpers::Info;
+use crate::log;
 use crate::run::Stop;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -271,7 +272,7 @@ impl Work<'_> {
 
     /// Loads these bundles. Gives class -> name of its bundle. `want`: one of them must be there.
     pub fn check(
-        &self,
+        &mut self,
         name: &str,
         bundles: &[PathBuf],
         want: &[String],
@@ -290,12 +291,54 @@ impl Work<'_> {
                 false => Ok(info),
             });
             let info = info.map_err(|e| self.failed(format!("{name} does not work on Push"), e))?;
+            self.check_link(name, bundle, &info)?;
             classes.extend(info.classes.into_iter().map(|c| (c.uid, file.to_owned())));
         }
         if !want.is_empty() && !want.iter().any(|class| classes.contains_key(class)) {
             return Err(format!("The package of {name} holds another plugin."));
         }
         Ok(classes)
+    }
+
+    /// Loads the bundle once more, through our live link. It does not work: the link is off for it, and
+    /// the plugin goes in without. Err: only a stop.
+    fn check_link(&mut self, name: &str, bundle: &Path, alone: &Info) -> Result<(), String> {
+        if has_live_device(bundle) {
+            return Ok(());
+        }
+        let path = self.job.path(&self.job.dir, "link").with_extension("vst3");
+        let own = path.file_name().unwrap_or_default().to_string_lossy();
+        if let Err(e) = self.store.try_link(bundle, &self.job.dir, &own) {
+            log::line(&format!("plugins: {name}: no live link: {e}"));
+            return self.job.stopped();
+        }
+        let ids = |info: &Info| -> HashSet<_> {
+            let ids = info.classes.iter().map(|c| c.uid.clone());
+            ids.collect()
+        };
+        let linked = self.tools.check.info(&path);
+        self.job.stopped()?;
+        let why = match linked {
+            Ok(linked) if ids(&linked) == ids(alone) => return Ok(()),
+            Ok(_) => "other plugins inside".into(),
+            Err(e) => e,
+        };
+        log::line(&format!("plugins: {name}: not with the live link: {why}"));
+        let text = bundle.to_string_lossy();
+        let file = base(&text).to_owned();
+        match self.store.link_off(&file, true) {
+            Ok(true) => {
+                let store = self.store.clone();
+                let undo = move || store.link_off(&file, false).map(drop);
+                self.undos.push(Undo::new(undo));
+            }
+            Ok(false) => {}
+            Err(e) => log::line(&format!("plugins: {name}: {e}")),
+        }
+        self.job.note(&format!(
+            "{name} does not work with Edit live, so that is off. Its window does not change your Set."
+        ));
+        Ok(())
     }
 
     /// For bundles of the user.

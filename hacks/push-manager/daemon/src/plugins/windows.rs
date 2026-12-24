@@ -14,7 +14,8 @@ use super::job::Work;
 use super::state::{Plugin, READY, REMOVING, RESTART, STAGED, State};
 use super::store::Store;
 use crate::files::place::{Folder, Kind};
-use crate::winplugins::Windows;
+use crate::run::Stop;
+use crate::winplugins::{Brought, Trouble, Windows};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,7 @@ pub const MARK: &str = "push-hack-windows";
 const WIN: &str = "x86_64-win";
 const LINUX: &str = "x86_64-linux";
 
+const STAYS: &str = "if it has written files, they stay on the Windows drive";
 pub const TURN_ON: &str =
     "This is a Windows plugin. Turn on Windows plugins first, then add it again.";
 pub const WINDOW_OPEN: &str = "Close the window of the Windows plugin first.";
@@ -59,7 +61,25 @@ pub fn is_windows(bundle: impl AsRef<Path>) -> bool {
     is_wrapped(&bundle) || exists(bundle.as_ref().join("Contents").join(WIN))
 }
 
+/// An installer that needs the user, see window/setup.rs.
+pub trait Shows: Send + Sync {
+    /// Until it has ended. Nothing else waits for it meanwhile.
+    fn show(
+        &self,
+        wine: &dyn Windows,
+        exe: &Path,
+        out: &Path,
+        stop: &Stop,
+    ) -> Result<Brought, String>;
+    /// Its file name. "": none waits.
+    fn waits(&self) -> String;
+}
+
 impl Store {
+    pub fn set_shows(&self, shows: Arc<dyn Shows>) {
+        let _ = self.shows.set(shows);
+    }
+
     /// Once, at the start. Without it no Windows plugin can come in.
     pub fn set_wine(&self, wine: Arc<dyn Windows>) {
         let _ = self.wine.set(wine);
@@ -226,17 +246,54 @@ impl Work<'_> {
     }
 
     /// Runs an installer. Gives a folder with vst3/ and files/.
-    pub fn run_installer(&mut self, wine: &dyn Windows, exe: &Path) -> Result<PathBuf, String> {
+    pub fn run_installer(
+        &mut self,
+        wine: &dyn Windows,
+        exe: &Path,
+    ) -> Result<(PathBuf, Brought), String> {
         let file = exe.file_name().unwrap_or_default().to_string_lossy();
         self.job.step(&format!("Running {file}"))?;
         self.store.room()?;
+        let out = self.new_out()?;
+        let stays = |e: String| match e == crate::winplugins::KIND {
+            true => e, // it did not run
+            false => format!("{} ({STAYS})", e.trim_end_matches('.')),
+        };
+        let stopped = || {
+            self.job
+                .stopped()
+                .map_err(|e| format!("{e} {file}: {STAYS}"))
+        };
+        let done = wine.install(exe, &out, &|| self.job.stop.stopped());
+        stopped()?;
+        let (why, others) = match done {
+            Ok(brought) => return Ok((out, brought)),
+            Err(Trouble::Failed(e)) => return Err(stays(e)),
+            Err(Trouble::Asks(why, others)) => (why, others),
+        };
+        let Some(shows) = self.store.shows.get() else {
+            return Err(why);
+        };
+        crate::log::line(&format!("plugins: {file} needs the user: {why}"));
+        self.job.step(&format!("{file} needs you"))?;
+        let out = self.new_out()?;
+        let done = shows.show(wine, exe, &out, &self.job.stop);
+        stopped()?;
+        self.job.step(&format!("Looking for what {file} brought"))?;
+        let mut brought = done.map_err(stays)?;
+        if brought.others.is_empty() {
+            brought.others = others;
+        }
+        Ok((out, brought))
+    }
+
+    /// A new folder for what an installer brings.
+    fn new_out(&self) -> Result<PathBuf, String> {
         let out = self.job.path(&self.job.dir, "setup");
         let home = self.store.in_tmp(&self.job.dir)?;
         let name = out.file_name().unwrap_or_default();
         self.store.disk.make_new(&home, name)?;
-        let done = wine.install(exe, &out, &|| self.job.stop.stopped());
-        self.job.stopped()?;
-        done.map(|()| out)
+        Ok(out)
     }
 
     /// <Name>.vst3 of a maker, a file or a folder, as a bundle for the Push. In the folder of the job.

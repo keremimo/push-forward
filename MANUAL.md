@@ -236,8 +236,8 @@ If Live does not come up after an install, the page still works: press **Remove*
 
 **Open window** shows the window that the plugin has on a computer: its presets, its settings, the place for its serial number. The first time in a browser, the Push shows a PIN. Type it in the web page.
 
-- Without **Edit live**, the window is a second copy of the plugin. What you change there does not change your Set.
-- **Edit live** at a plugin changes that: after the next restart of Live, the window changes the plugin in your Set.
+- The window changes the plugin in your Set. If the plugin is not in your Set, the changes stay in the window.
+- If a plugin makes trouble, unfold its row, turn off **Edit live** and press **Restart Live**. For a plugin that you copied by hand, it is off until you turn it on.
 - To type, press on a text field of the plugin, then use your keyboard or the text field below the window.
 - **Everybody in your network can open Push Manager, and what you type is not encrypted.** Type serial numbers and passwords only in a network that you trust.
 - The first time, Push Manager downloads a program of 15 MB for it, so the Push must be on the internet.

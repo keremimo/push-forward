@@ -7,12 +7,18 @@
 #
 # PUSH_HACK_VERSION and PUSH_HACK_NAME go into the program (the Makefiles set them).
 # BOX_OPTIONS: more options for docker run, in all three. TEST_ARGS: for cargo test, only --test.
+# NATIVE=1: its tests on this computer's own processor, for tests that Rosetta stops (only --test).
 # Cargo's downloads stay in build/cargo of the folder it is called from.
 set -euo pipefail
 
 # Same image as hacks/push-display/Makefile
 IMAGE=rust:1.92.0-bullseye@sha256:c6d501c039204c21e9fa374f234bd41bdc8b36cfd455a407ef145d9bef19f2b7
 TARGET=x86_64-unknown-linux-musl
+PLATFORM=linux/amd64
+if [ -n "${NATIVE:-}" ] && [ "${1:-}" = --test ] && [ "$(docker version --format '{{.Server.Arch}}')" = arm64 ]; then
+    TARGET=aarch64-unknown-linux-musl
+    PLATFORM=linux/arm64
+fi
 # All members, cargo reads them all
 SRC=(Cargo.toml Cargo.lock crates hacks/push-display/hook hacks/push-catalog/daemon hacks/push-catalog/src/index.html
     hacks/push-manager/daemon hacks/push-manager/window
@@ -33,8 +39,8 @@ mkdir -p "$CACHE"
 # RUSTUP_TOOLCHAIN: no download because of rust-toolchain.toml.
 in_box() { # <commands>
     # shellcheck disable=SC2086
-    tar -C "$ROOT" --no-xattrs -cf - "${SRC[@]}" | docker run --rm -i --platform linux/amd64 ${BOX_OPTIONS:-} \
-        -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -e CC_x86_64_unknown_linux_musl=gcc \
+    tar -C "$ROOT" --no-xattrs -cf - "${SRC[@]}" | docker run --rm -i --platform "$PLATFORM" ${BOX_OPTIONS:-} \
+        -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -e CC_x86_64_unknown_linux_musl=gcc -e CC_aarch64_unknown_linux_musl=gcc \
         --tmpfs /small:size=64m,exec,mode=1777 \
         -e PUSH_HACK_VERSION -e PUSH_HACK_NAME -v "$CACHE":/cargo "$IMAGE" \
         sh -ec "for i in 1 2 3 4 5; do touch /cargo/.new && break; sleep 1; done

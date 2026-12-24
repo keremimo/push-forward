@@ -18,7 +18,7 @@ pub const PRESET1: &str = r#"{"preset_style": "Bass", "settings": {"volume": 1}}
 pub const PRESET2: &str = r#"{"preset_style": "Pad", "settings": {"volume": 2}}"#;
 
 pub type Say<T> = Result<T, String>;
-type Looks = Arc<dyn Fn(&Path) -> Say<Info> + Send + Sync>;
+pub type Looks = Arc<dyn Fn(&Path) -> Say<Info> + Send + Sync>;
 /// None: the real helper does it.
 type Helps = Arc<dyn Fn(&[&OsStr]) -> Option<Say<Vec<u8>>> + Send + Sync>;
 type Opens = Arc<dyn Fn(&str, &Stop) -> io::Result<Box<dyn Read>> + Send + Sync>;
@@ -165,6 +165,7 @@ pub fn quick(args: &[&OsStr]) -> Option<Say<Vec<u8>>> {
             write(file.clone(), n);
             format!(r#"{{"made": [{{"file": {file:?}, "class_id": "{VITAL}"}}]}}"#)
         }
+        "originals" => "{}".into(),
         "try" => r#"{"bad": []}"#.into(),
         "scan" => {
             let bundle = Path::new(args[1]).join("lib/Vital.vst3");

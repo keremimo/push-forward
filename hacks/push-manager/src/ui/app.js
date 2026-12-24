@@ -2296,6 +2296,8 @@ async function plugLoad(hidden = false) {
   } catch (e) { /* data stays null */ }
   if (seq !== PLUG.seq) return data; // a newer one draws
   if (data) {
+    // plugins come in with Add: a recipe alone is no row. What is here keeps its row
+    data.rows = data.rows.filter(r => !r.recipe || r.installed || r.managed || r.packs.length);
     // Live starts, then reads its plugins: restart_needed ends a bit later
     if (PLUG.data && PLUG.data.restarting && !data.restarting) PLUG.settle = Date.now() + 60000;
     // something new waits for a restart: offer it at once
@@ -2315,12 +2317,13 @@ async function plugLoad(hidden = false) {
 
 // Fresh state before something big. null = not now, and the user knows why.
 // Add goes on in a hidden tab: the user gave the files, then looked away.
+const PLUG_THEN = 'Restart Live when it is done.'; // an installer that waits for the user gives way
 async function plugFresh(then) {
   const add = then === PLUG_AGAIN, visit = PLUG.visit, d = await plugLoad(add);
   if (visit !== PLUG.visit || document.hidden && !add || PLUG.readonly) return null;
   if (!d) plugFail(PLUG_LOST);
   else if (d.restarting) plugFail('Live is restarting.' + (add ? ' ' + then : ''), 'info');
-  else if (d.job.running) plugFail('Another job is running. ' + then, 'info');
+  else if (d.job.running && !(d.job.setup && then === PLUG_THEN)) plugFail('Another job is running. ' + then, 'info');
   else return d;
   return null;
 }
@@ -2360,7 +2363,7 @@ function plugRender() {
   plugText('plug-err-msg', err);
 
   // job, or what the last one said
-  const stopped = job.error === 'The job was stopped.'; // user did it: no error
+  const stopped = job.error.startsWith('The job was stopped.'); // user did it: no error
   $('plug-job').hidden = !(job.running || job.notes.length || job.error);
   $('plug-run').hidden = !job.running;
   if (job.running) {
@@ -2371,6 +2374,9 @@ function plugRender() {
     bar.classList.toggle('any', !known);
     bar.firstElementChild.style.width = known ? pct + '%' : '';
     if (known) bar.setAttribute('aria-valuenow', pct); else bar.removeAttribute('aria-valuenow');
+    bar.hidden = !!job.setup;
+    $('plug-setup').hidden = $('plug-setup-open').hidden = !job.setup;
+    WIN.setup = job.setup || '';
   }
   const notes = job.notes.concat(stopped ? [job.error] : []).map(n => `<li>${esc(n)}</li>`).join('');
   if ($('plug-notes')._html !== notes) $('plug-notes').innerHTML = $('plug-notes')._html = notes;
@@ -2392,7 +2398,8 @@ function plugRender() {
   $('view-plugins').querySelectorAll('button[data-act]').forEach(b => {
     const act = b.dataset.act;
     b.setAttribute('aria-disabled', String(act === 'open' || act === 'again' ? false
-      : act === 'cancel' ? !!job.stopping || PLUG.readonly : off));
+      : act === 'restart' && job.setup ? PLUG.readonly || PLUG.acting || !!PLUG.lost
+      : act === 'cancel' || act === 'setup' ? !!job.stopping || PLUG.readonly : off));
   });
 
   // focus was on something that is gone now
@@ -2467,32 +2474,38 @@ function plugStatus(r) {
   if (r.phase === 'restart') return restart;
   if (r.managed) return some ? 'Installed, some presets missing' : 'Installed';
   if (r.installed) return 'Installed, copied by hand';
-  return r.recipe ? '' : 'Not installed. Its presets are still here.';
+  return 'Not installed. Its presets are still here.';
 }
 
-// Open window, and the switch for the link with Live
-function winBtns(bundle, i) {
-  const name = esc(winName(bundle)), on = !!(WIN.links[bundle] || {}).on;
-  return `<button class="plug-btn" data-act="window" data-i="${i}" data-k="window${i}" aria-label="Open window ${name}">Open window</button>
-    <button class="plug-btn plug-switch" role="switch" aria-checked="${on}" data-act="link" data-i="${i}" data-k="link${i}" aria-label="Edit live ${name}">Edit live: ${on ? 'on' : 'off'}</button>`;
+const winBtn = (bundle, i) =>
+  `<button class="plug-btn" data-act="window" data-i="${i}" data-k="window${i}" aria-label="Open window ${esc(winName(bundle))}">Open window</button>`;
+
+// The switches for the link with Live, in the open row
+function winSwitches(wins) {
+  if (!wins.length) return '';
+  return `<div class="plug-live"><p>Edit live: the window changes the plugin in your Set. Turn it off if a plugin makes trouble.</p>
+    ${wins.map((w, i) => {
+    const on = !!(WIN.links[w] || {}).on, name = esc(winName(w));
+    return `<button class="plug-btn plug-switch" role="switch" aria-checked="${on}" data-act="link" data-i="${i}" data-k="link${i}" aria-label="Edit live ${name}">${wins.length > 1 ? name + ': ' : ''}${on ? 'On' : 'Off'}</button>`;
+  }).join('')}</div>`;
 }
 
 function plugRowHTML(r, open, id) {
   const total = r.packs.reduce((n, p) => n + p.count, 0);
   const meta = [r.windows ? 'Windows' : '', r.kind, !r.installed && r.size ? plugMB(r.size) : '', total ? plugCount(total) : ''].filter(Boolean).join(' · ');
   const wins = WIN.plugins[r.id] || [];
-  const waits = wins.map(w => WIN.links[w]).filter(l => l && l.on !== l.is_in);
+  const waits = wins.map(w => WIN.links[w]).filter(l => l && l.waits);
   const status = [plugStatus(r), waits.length ? `Edit live goes ${waits[0].on ? 'on' : 'off'} when you press Restart Live` : ''].filter(Boolean).join('. ');
   const btn = (act, label, cls = '') =>
     `<button class="plug-btn ${cls}" data-act="${act}" data-k="${act}" aria-label="${label} ${esc(r.name)}">${label}</button>`;
   const btns = r.phase === 'removing' ? (r.recipe ? btn('keep', 'Keep it') : '')
-    : (r.recipe && !r.installed ? btn('install', 'Install', 'go') : '')
+    : (r.recipe && r.managed && !r.installed ? btn('install', 'Install', 'go') : '')
     + (r.recipe && r.installed && !r.managed ? btn('manage', 'Manage') : '')
-    + (wins.length === 1 ? winBtns(wins[0], 0) : '')
+    + (wins.length === 1 ? winBtn(wins[0], 0) : '')
     + (r.managed ? btn('remove', 'Remove') : '');
   // more than one plugin in the row: each has its own line, always in sight
   const windows = r.phase === 'removing' || wins.length < 2 ? '' : `<ul class="plug-wins">${wins.map((w, i) => `<li>
-      <span class="plug-pack plug-pack-name">${esc(winName(w))}</span><div class="plug-btns">${winBtns(w, i)}</div></li>`).join('')}</ul>`;
+      <span class="plug-pack plug-pack-name">${esc(winName(w))}</span><div class="plug-btns">${winBtn(w, i)}</div></li>`).join('')}</ul>`;
   const packs = r.packs.map((p, i) => `<li>
       <div class="plug-pack"><span class="plug-pack-name">${esc(p.name)}</span>
         <span class="plug-meta">${plugCount(p.count)}${p.same > 0 ? `, ${plugNum(p.same)} ${p.same === 1 ? 'was' : 'were'} in your library already` : ''}</span></div>
@@ -2517,6 +2530,7 @@ function plugRowHTML(r, open, id) {
     <div class="plug-more" id="${id}"${open ? '' : ' hidden'}>
       ${packs ? `<ul>${packs}</ul>` : missing ? '' : '<p>No presets added yet.</p>'}
       ${missing}
+      ${r.phase === 'removing' ? '' : winSwitches(wins)}
       ${from || home ? `<p>${from} ${home}</p>` : ''}
     </div>`;
 }
@@ -2590,7 +2604,7 @@ async function plugDo(path, body, signal) {
 function plugReveal(id) { if (!$(id).hidden) $(id).scrollIntoView({block: 'nearest'}); }
 
 // going: rows that the restart takes away
-const plugAskRestart = going => plugAsk('Restart Live now? The open Set closes, so save it first. The screen comes back after about 30 seconds.', 'Restart Live',
+const plugAskRestart = (going, setup) => plugAsk((setup ? `${setup} is not finished, and a restart ends it. ` : '') + 'Restart Live now? The open Set closes, so save it first. The screen comes back after about 30 seconds.', 'Restart Live',
   going.length ? `${plugAnd(going.map(r => r.name))} ${going.length === 1 ? 'goes' : 'go'} away. If the open Set uses one of these, load another Set first. If Push asks to recover your Set, answer No.`
     : 'Live may then ask to recover your work. If you saved, choose No.');
 
@@ -2606,6 +2620,7 @@ async function plugWineFirst(r) {
 }
 
 const PLUG_ACTS = {
+  async setup() { await winAsk(WIN_SETUP); },
   async wineOn() {
     if (PLUG.data.windows.ready) { // only the switch
       if (await plugDo('windows', {on: true, delete: false})) plugReveal('plug-bar');
@@ -2669,13 +2684,13 @@ const PLUG_ACTS = {
   async restart() {
     // the page may be old: another browser can have removed a plugin
     for (let told = null; ;) {
-      const d = await plugFresh('Restart Live when it is done.');
+      const d = await plugFresh(PLUG_THEN);
       if (!d) return;
       if (!d.restart_needed) { plugFail('Live needs no restart any more.', 'info'); return; }
       const off = !!d.windows && d.windows.waits;
       const going = d.rows.filter(r => r.phase === 'removing' || off && r.windows && r.managed && r.phase !== 'staged');
       if (told && going.every(r => told.has(r.id))) break; // answered, and nothing new to tell
-      if (!await plugAskRestart(going)) return;
+      if (!await plugAskRestart(going, d.job.setup)) return;
       told = new Set(going.map(r => r.id));
     }
     if (await plugDo('restart')) plugReveal('plug-bar');
@@ -2692,7 +2707,6 @@ const PLUG_ACTS = {
     const plugin = (WIN.plugins[r.id] || [])[btn.dataset.i];
     if (!plugin) return;
     const {on, is_in} = WIN.links[plugin] || {};
-    if (!on && !await winAskLink(plugin)) return;
     if (await plugDo('link', {plugin, on: on ? '' : 'on'}))
       plugSay(!on === !!is_in ? 'No restart is needed.' : `Edit live goes ${on ? 'off' : 'on'} when you press Restart Live.`);
   },
@@ -2797,14 +2811,15 @@ document.addEventListener('visibilitychange', () => {
 // It runs on Push, noVNC shows it. The server says how far it is, once a second.
 const WIN = {
   plugins: {},       // row id -> bundles that have a window
-  links: {},         // bundle -> {on, is_in, devices}: the window can edit the one in Live
+  links: {},         // bundle -> {on, is_in, waits, devices}: the window can edit the one in Live
   shown: false,
   id: sessionStorage.getItem('win') || '', // secret of our window: also good after a reload
   rfb: null,
   joining: false,
   timer: null, seq: 0,
 };
-const winName = bundle => bundle.replace(/\.vst3$/, '');
+const WIN_SETUP = ':setup'; // in the place of a bundle: the installer that needs the user
+const winName = bundle => bundle === WIN_SETUP ? WIN.setup || 'Installer' : bundle.replace(/\.vst3$/, '');
 
 async function winPlugins() {
   try {
@@ -2933,25 +2948,35 @@ async function winLook() {
 // What is missing until this window changes the Set: text, and the button for the next step
 function winLinkStep(link) {
   if (WIN.restarts) return ['Live is restarting...'];
-  if (!link || !link.on) return ['Changes here do not reach Live yet.', 'Edit live', 'link'];
-  if (!link.is_in) return ['Changes here do not reach Live yet. Live needs a restart.', 'Restart Live', 'restart'];
-  if (!link.devices.length) return ['Changes here do not reach Live yet. Load this plugin in your Set.'];
+  if (!link || !link.on) return ['Edit live is off. Changes stay in this window.', 'Edit live', 'link'];
+  if (!link.is_in) return ['Changes stay in this window until you restart Live.', 'Restart Live', 'restart'];
+  if (!link.devices.length) return ['Not in your Set. Changes stay in this window.'];
   return ['Changes here do not reach Live yet. The plugin is in your Set.', 'Connect', 'connect'];
 }
 
 function winDraw(w) {
   const phase = w ? w.phase : 'none', open = phase === 'open';
+  const setup = !!w && w.setup;
+  if (setup && phase === 'ended' && !w.error || !w && WIN.isSetup) { // it is over: the Plugins page has the rest
+    WIN.isSetup = false;
+    winKeep('');
+    history.back();
+    return;
+  }
+  WIN.isSetup = setup;
+  $('win-done').hidden = !(setup && open);
   WIN.now = w && w.plugin + '.vst3';
-  $('win-link').hidden = !open || w.linked !== null;
+  $('win-link').hidden = !open || setup || w.linked !== null;
   const [text, label, act] = open ? winLinkStep(WIN.links[WIN.now]) : [''];
   plugText('win-link-msg', text);
   $('win-step').hidden = !act;
   plugText('win-step', label || '');
   $('win-step').dataset.act = act || '';
-  if (w) plugText('win-name', w.plugin);
+  if (w) plugText('win-name', setup ? winName(WIN_SETUP) : w.plugin);
   $('win-again').hidden = phase !== 'ended';
   $('win-give').hidden = !(open && w.linked !== null && w.manual);
   $('win-type').hidden = !open;
+  $('win-presets').hidden = !(open && w.presets);
   const prog = $('win-prog'), known = !!w && w.total > 0;
   prog.hidden = phase !== 'starts';
   prog.classList.toggle('any', !known);
@@ -2961,7 +2986,7 @@ function winDraw(w) {
   else if (phase === 'starts') winSay(w.step + '...');
   else if (phase === 'ended') winSay(w.error || 'The window was closed.');
   else {
-    winSay(w.linked !== null ? 'Connected with the plugin in your Set: what you change here changes there.' : '');
+    winSay(setup ? 'It opens in a few seconds. Click through it. If it does not end by itself, press Done.' : w.linked !== null ? 'Connected with the plugin in your Set: what you change here changes there.' : '');
     if (!WIN.rfb && !WIN.joining) winJoin();
   }
 }
@@ -3034,7 +3059,7 @@ const WIN_STEPS = {
     const res = await fetch('/api/plugins', {signal: AbortSignal.timeout(8000)});
     if (!res.ok) throw new Error(PLUG_LOST);
     const d = await res.json();
-    if (d.job.running) throw new Error('Another job is running. Restart Live when it is done.');
+    if (d.job.running && !d.job.setup) throw new Error('Another job is running. Restart Live when it is done.');
     if (!d.restarting) {
       if (!await plugAskRestart(d.rows.filter(r => r.phase === 'removing'))) return;
       await plugPost('restart');
@@ -3059,7 +3084,47 @@ $('win-give').onclick = async () => {
   try { await plugPost('window/send', {session: WIN.id}); toast('Sent to Live.', 'success'); }
   catch (e) { plugFailed(e); }
 };
+// The plugin's presets in the User Library. The server knows the files, we only their numbers
+const WIN_ROWS = 200;
+function winFind() {
+  const words = $('win-find').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const all = WIN.presets.filter(p => words.every(w => p.text.includes(w)));
+  $('win-found').replaceChildren(...all.slice(0, WIN_ROWS).map(p => {
+    const row = document.createElement('button'), folder = document.createElement('small');
+    row.value = p.number;
+    folder.textContent = p.folder;
+    row.append(p.name, folder);
+    return row;
+  }));
+  plugText('win-found-msg', !WIN.presets.length ? 'Your User Library has no presets for this plugin.' : !all.length ? 'No preset with this name.'
+    : all.length > WIN_ROWS ? `${WIN_ROWS} of ${all.length}. Search to see the others.` : '');
+}
+$('win-find').addEventListener('input', winFind);
+$('win-find').addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); }); // else it closes
+$('win-presets').onclick = async () => {
+  const button = $('win-presets');
+  let back = button;
+  button.disabled = true;
+  try {
+    const {presets} = await plugPost('window/presets', {session: WIN.id});
+    WIN.presets = presets.map((p, number) => ({...p, number, text: `${p.folder} ${p.name}`.toLowerCase()}));
+    winFind();
+    const picked = plugDialog('win-list');
+    $('win-find').select(); // the last search stays, typing replaces it
+    const number = await picked;
+    if (number === '') return;
+    back = WIN.rfb || button;
+    await plugPost('window/preset', {session: WIN.id, number});
+    toast(`${WIN.presets[number].name} loaded.`, 'success');
+  } catch (e) { plugFailed(e); }
+  finally { button.disabled = false; back.focus(); }
+};
+$('win-done').onclick = async () => {
+  try { await plugPost('window/done', {session: WIN.id}); winSay('Ending the installer...'); }
+  catch (e) { plugFailed(e); }
+};
 $('win-close').onclick = async () => {
+  if (WIN.isSetup) { WIN.isSetup = false; history.back(); return; } // the installer goes on: Cancel is on the Plugins page
   const id = WIN.id;
   winKeep('');
   if (id) plugPost('window/close', {session: id}).catch(() => {}); // it ends by itself too

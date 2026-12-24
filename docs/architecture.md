@@ -175,7 +175,7 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 | `src/plugins_http.go`, `src/plugins_job.go`, `src/plugins_upload.go` | The Plugins page: the `/api/plugins` routes, the state of the one job, and the upload, which goes to disk as it comes in. `plugins_job.go` holds the real paths and what happens at start: fill empty places, start Live if we left it stopped, then clean up. An install also turns on Push's Plugins category and the plugin racks. |
 | `src/turns.go` | One thing at a time: jobs, changes and restarts of the Rust part and of our own code, updates, Prepare. And who owns the plugins (`ownPlugins`, `ours`): see "The part in Rust" |
 | `src/plugins/` | The work behind that page. No Linux-only code, so `make test-manager` tests it on any computer. See "How plugins are installed" below. |
-| `src/plugins/helper/` | Python helpers, built into the binary: `formats.py` (preset formats, also used by `scripts/VST/`), `unpack.py` (archives; `Calm` writes in parts of 4 MiB and never syncs, because Live records to the same disk) and `plugin_job.py` (the command: `unpack`, `scan`, `convert`, `digests`, `try`). |
+| `src/plugins/helper/` | Python helpers, built into the binary: `formats.py` (preset formats, also used by `scripts/VST/`), `unpack.py` (archives; `Calm` writes in parts of 4 MiB and never syncs, because Live records to the same disk) and `plugin_job.py` (the command: `unpack`, `scan`, `convert`, `digests`, `originals`, `try`). `originals` makes the maker's format again out of `.vstpreset` files. The Rust part (`plugins/originals.rs`) puts the files where a plugin's own browser looks: first a copy in the job's folder, then the record `originals.json`, then a rename that never replaces a file. So a cut leaves no file that nobody knows. After each removal and restart it compares the record with `state.json` and takes away what belongs to nothing. That is also how older sets get their files: a set of `state.json` that the record does not have. |
 | `src/vst3.go`, `src/vst3scan/` | The VST3 scanning switch and the restart of Live. `Ctl.Restart` stops Live, runs a function, and starts Live again. `stack.go` runs `/etc/init.d/push3` with a limit, `boot.go` gives it what a boot gives, `running.go` looks which processes of Live are there, `start.go` waits for the end of the old Live and starts a new one, `guard.go` is the second process that starts Live if push-manager dies. See "How plugins are installed" below. |
 | `src/wholefile/` | `Write` replaces a file so that a power cut leaves the whole old or the whole new one: write, sync, rename, sync of the folder. Used for `Preferences.cfg`, its backup and `plugin-folders.json`. |
 | `src/safestart_http.go`, `src/ui_safestart.go`, `src/safestart/` | Safe start: the `/api/safestart` routes, "Prepare for update" (its button on the SYSTEM tab: `ui_safestart.go`), and the quiet start (web page only) when the Push is prepared and the Push app runs without the hook. `safestart` reads and writes the state files of `push-display/guard/` and tests off the device. |
@@ -275,7 +275,8 @@ change of `daemon/`, of the crates that it uses, of the Python helpers, of the r
 (`core/livedevice/templates/vst3-instrument.adg.xml`), of `scripts/rust-program.sh`, or of the root `Cargo.toml`
 and `Cargo.lock`. Then run `make` and commit `push-manager` too. `make` alone needs no Rust and no Docker.
 
-`make test-rust` (Docker) runs its tests three times: as they are, with a real mount (`SYS_ADMIN`), and with
+`make test-rust` (Docker) runs its tests four times: as they are, those of restarts and
+scripts on the processor of this computer (Rosetta on a Mac can freeze a program there), with a real mount (`SYS_ADMIN`), and with
 FAT and ext4 images that are pulled out in the middle (`--privileged`, because of the loop devices). How the whole
 program is tested, Go against Rust, is in `hacks/push-manager/test/README.md`.
 
@@ -316,7 +317,15 @@ A window of a plugin in the web page is a second copy of the plugin. `plugin-lin
 | `/data/.vst3/X.vst3` | What Live loads: the plugin, or ours |
 | `/data/.vst3-linked/X.vst3` | Ours, ready to go in. Or the plugin, while ours is in |
 | `/data/.vst3-linked/X.vst3.new` | A newer one of ours, until the next restart of Live |
-| `/data/push-hack/plugins/links.json` | The switches that are on |
+| `/data/push-hack/plugins/links.json` | `off`: installed by us, turned off. `on`: copied by hand, turned on. `asked`: turned since the last restart of Live |
+
+The link is on for each plugin in `state.json` that is not in `off`, but never by itself for a bundle with
+`livedevice.json`. An older `links.json` had only `on`, for all: names of installed plugins there go at the next save.
+`Store::links_ready` makes our bundles while Live runs: after a restart, when Push Manager starts, and right before Live
+stops. For a plugin in `staged/` it makes them for the version that comes, so one restart brings both. Trouble with that
+goes to the log, and the plugin goes in without the link. The page asks for a restart only for a switch in `asked`.
+The check of an install loads the plugin a second time through a link in the job's folder (`Work::check_link`). If only that
+fails, the plugin goes to `off`.
 
 `Store::set_link` turns a switch and makes our bundle, while Live runs. At the next restart of
 Live, the two bundles change places in one step of the disk, so a power cut leaves
@@ -329,6 +338,9 @@ install, release and update has it. After a change of `crates/plugin-link`, run
 
 If the program that `link.txt` names is not in the plugin's bundle (a version copied by hand, with another
 name), ours stays out at that restart.
+
+`uninstall.sh --purge` takes away what is in `originals.json`, with the same rule as `take_away` in `originals.rs`
+(`lib/originals-out.sh`).
 
 `uninstall.sh` stops Live and puts the plugins back before it removes anything (`lib/links-out.sh`,
 tested by `scripts/test/links_test.sh`). The shell has no exchange in one step, so it moves ours
@@ -543,9 +555,31 @@ At its start, Push Manager ends the installers of one that died, and deletes `ru
 `yabridge-host.exe` is a start script. Push Manager writes it. All its variables are in the script, and it
 writes no log, so no other file can be missing.
 
-**Installers** (`installer.rs`): Inno Setup and NSIS, without questions. Others are refused. Limit:
-180 s. New `.vst3` files and folders move out of the Windows drive. New files in `ProgramData` and
+**Installers** (`installer.rs`): Inno Setup, NSIS and `.msi` (through Wine's `msiexec`) run without
+questions first. Limit: 180 s. All other programs, and those whose silent run fails, takes too long or
+brings no VST3 plugin, are shown to the user (`plugins/window/setup.rs`):
+
+- The job waits. The page has **Open it** while `GET /api/plugins` has `job.setup`. That opens
+  a window with the name `:setup`, with the same PIN, cookie, Xvnc and WebSocket as a plugin's window.
+- Then the job runs the installer on that screen, in Live's Wine folder, on a Wine desktop of its own
+  (`explorer /desktop=push-setup,1024x768`). So it never uses Live's `DISPLAY`. `plugin-window --watch` only
+  gives new windows the keys.
+- Before that, `cmd /c ver` starts on `DISPLAY=:0`. The first program starts Wine's server, and all later
+  ones use the screen of that server's desktop. Without this it could be the installer's screen, which goes away
+  while a plugin in Live still needs one.
+- Nothing waits for it. Go has the turn back (`Owner::lend`), so **Prepare for update** and an update of Push
+  Hack work. A restart of Live ends the installer first (`Owner::clear_the_way`). Then the job asks Go for its
+  turn again.
+- The installer and its window end together: when it has ended, with **Done**, with **Cancel**, after 15 minutes
+  without use, above 800 MB, or with less than 1.5 GB free on `/data` (this one holds for a silent run too). Only the programs of the job are ended. The pace (`pace.rs`) holds only
+  the screen's programs, not the installer: it has nice 19, and Wine's server could wait for it.
+
+After any run: new `.vst3` files and folders move out of the Windows drive. New files in `ProgramData` and
 `users` are copied (2 GB and 20,000 files at most). It follows no links.
+If there is no VST3 plugin, the page names the new VST2, AAX and CLAP plugins.
+After an error or **Cancel**, only the new `.vst3` files go: what else the installer wrote stays on the drive, and
+the page says so. Services and autostart entries of an installer are not looked for: Wine can start them
+with its next server.
 
 **Priority** (`priority.rs`): Live's limit for realtime priority is 0. `watch` raises it to 60, and the
 limit for locked memory to 256 MB, soon after each start of Live. The plugins' processes get

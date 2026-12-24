@@ -316,6 +316,7 @@ impl Live {
         // our own state and all checks first: when Go says yes, it has closed its screen
         match self.owner.now() {
             Now::Nothing => {}
+            _ if self.owner.gives_way() => {} // `begin` ends it, after the checks
             now => return Err(self.refuse(&now)),
         }
         if !self.prefs.prepare(on)? {

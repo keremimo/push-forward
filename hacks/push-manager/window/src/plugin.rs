@@ -1009,6 +1009,14 @@ impl Plugin {
     }
 
     /// Of the window, and of the hidden copy.
+    /// As in a .vstpreset.
+    pub fn class_id(&self) -> String {
+        self.class
+            .iter()
+            .map(|c| format!("{:02X}", *c as u8))
+            .collect()
+    }
+
     pub fn states(&self) -> (Vec<u8>, Vec<u8>) {
         let hidden = self.hidden.as_ref().map(Component::state);
         (self.window.state(), hidden.unwrap_or_default())

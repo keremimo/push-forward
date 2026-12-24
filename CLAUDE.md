@@ -387,7 +387,9 @@ Rules that must not break:
   both, never "who is there". The owner holds `/data/push-hack/plugins/owner.lock` (`flock`) before it
   reads or writes anything of plugins, racks or plugin folders, until it ends. One thing at a time:
   jobs, restarts of Live, updates and Prepare ask for the turn, which is in Go (`src/turns.go`).
-- **Live link** (`daemon/src/plugins/links.rs`, `crates/plugin-link`): in and out is one
+- **Live link** (`daemon/src/plugins/links.rs`, `crates/plugin-link`): on for each plugin in `state.json`, only "off" is
+  stored. Off for a plugin copied by hand, never by itself for a bundle with `livedevice.json`. Trouble with the link never
+  keeps a plugin out. In and out is one
   `RENAME_EXCHANGE` while Live is stopped, never two renames. The maker's bundle never changes: it is in
   `.vst3` or in `.vst3-linked`. Ours is ours only when all its files have the hash in its `link.txt`.
   Else never touch it. Before plugins change, ours goes out (`links_out`); if that fails, no plugin
@@ -405,6 +407,8 @@ Rules that must not break:
   Go has no support for them and must leave them alone (`src/plugins/windows.go`).
 - No new field in `state.json`: an older release drops it at the first save. New things get a file
   of their own.
+- The makers' own preset files outside the User Library (`plugins/originals.rs`) are ours only when `originals.json`
+  lists them with their hash. The record is written before the file gets its name, no file is ever replaced.
 - All stops and starts of Live for this go through `daemon/src/live/`, or through `vst3scan.Ctl`
   when Go is the owner. Both follow the same rules, at the top of `vst3scan/guard.go`: a fix
   goes into both. It writes the marker `/data/push-hack/plugins/live-stopped` before the stop and
@@ -430,6 +434,10 @@ Rules that must not break:
 - **The window of a Windows plugin** has a Wine folder and a wineserver of its own
   (`daemon/src/plugins/window/wine.rs`). Only processes with exactly that `WINEPREFIX` may be held or
   ended, by pidfd. Never start one of them in Live's folder.
+- **The window of an installer** (`daemon/src/plugins/window/setup.rs`) is the other way round: the installer
+  must write into Live's Wine folder. It goes through `run_beside`, on a screen and a Wine desktop of its
+  own, never on Live's `DISPLAY`. Only programs of its job are ended (`winplugins::run::ours`), none is
+  held. It never holds the turn: a restart of Live ends it (`Owner::clear_the_way`).
 - push-manager finds the marker at its start, and the old launcher and any Live run: Live
   was never stopped. End nothing, a Set may be open. Only a `push3 stop` that still hangs
   is ended first, else it ends Live later.

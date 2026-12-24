@@ -8,7 +8,7 @@ use super::super::state::Plugin;
 use super::super::store::Steady;
 use super::super::store::tests::shop::{Shop, VITAL, hash_at, no_sync, tree};
 use super::*;
-use crate::run::Stop;
+use crate::winplugins::{Own, Wish};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -25,6 +25,9 @@ pub struct Wine {
     pub did: Mutex<Vec<String>>,
     /// What an installer brings: paths in `out`.
     pub brings: Mutex<Files>,
+    pub others: Mutex<Vec<String>>,
+    /// It needs the user.
+    pub asks: AtomicBool,
     /// At `delete`: what is in this folder then.
     pub watch: PathBuf,
 }
@@ -92,14 +95,31 @@ impl Windows for Wine {
 
     fn clean_up(&self) {}
 
-    fn install(&self, exe: &Path, out: &Path, _: &dyn Fn() -> bool) -> Result<(), String> {
+    fn install(&self, exe: &Path, out: &Path, _: &dyn Fn() -> bool) -> Result<Brought, Trouble> {
+        if self.asks.load(Relaxed) {
+            return Err(Trouble::Asks("it asks".into(), Vec::new()));
+        }
         assert!(names(out).is_empty() && out.is_dir());
         self.say(format!("run {}", exe.file_name().unwrap().display()));
         fs::create_dir(out.join("vst3")).unwrap();
         for (path, data) in &*self.brings.lock().unwrap() {
             put(&out.join(path), data);
         }
-        Ok(())
+        let others = self.others.lock().unwrap().clone();
+        Ok(Brought { others })
+    }
+
+    fn show(
+        &self,
+        exe: &Path,
+        out: &Path,
+        _: &Own,
+        _: &(dyn Fn() -> Wish + Sync),
+    ) -> Result<Brought, String> {
+        self.asks.store(false, Relaxed);
+        let done = self.install(exe, out, &|| false);
+        self.asks.store(true, Relaxed);
+        done.map_err(|_| "no".into())
     }
 
     fn loader(&self) -> PathBuf {
@@ -239,6 +259,69 @@ fn installer_presets() {
     sh.want_presets(&["Foo", "Foo/Foo", "Foo/Foo/Bass - One.vstpreset"]);
 }
 
+/// The user has clicked through it.
+struct Clicks;
+
+impl Shows for Clicks {
+    fn show(
+        &self,
+        wine: &dyn Windows,
+        exe: &Path,
+        out: &Path,
+        _: &Stop,
+    ) -> Result<Brought, String> {
+        let own = Own {
+            display: ":7".into(),
+            key: "/key".into(),
+            job: "job-1".into(),
+        };
+        wine.show(exe, out, &own, &|| Wish::Go)
+    }
+
+    fn waits(&self) -> String {
+        String::new()
+    }
+}
+
+#[test]
+fn installer_with_the_user() {
+    let (sh, wine) = bench();
+    wine.asks.store(true, Relaxed);
+    let files: [(&str, &[u8]); 1] = [("Setup.exe", &program(0x14c, ""))];
+    let want = notes(&["Setup.exe could not be installed: it asks"]);
+    assert_eq!(adds(&sh, &files), want, "nobody can show it");
+    sh.set_shows(Arc::new(Clicks));
+    wine.others
+        .lock()
+        .unwrap()
+        .push("the VST2 plugin Foo".into());
+    let want = "Setup.exe brought no VST3 plugin, only the VST2 plugin Foo. Push needs a 64-bit VST3 plugin.";
+    assert_eq!(adds(&sh, &files), notes(&[want]));
+    wine.brings(&[("vst3/Foo.vst3", &dll())]);
+    let msi = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
+    assert_eq!(adds(&sh, &[("Setup.msi", msi)]), did(&["Foo"], &[], &[]));
+    want_whole(&sh, "Foo", &[]);
+}
+
+/// Tried with the live link too, and linked by the restart that brings it in.
+#[test]
+fn installer_with_the_user_is_linked() {
+    let (mut sh, wine) = bench();
+    wine.asks.store(true, Relaxed);
+    sh.set_shows(Arc::new(Clicks));
+    wine.brings(&[("vst3/Foo.vst3", &dll())]);
+    sh.put(sh.dir("plugin-link.so"), "link");
+    sh.looks = Arc::new(|_| Ok(super::super::job::tests::classes(&[VITAL])));
+    let got = adds(&sh, &[("Setup.exe", &program(0x14c, ""))]);
+    assert_eq!(got, did(&["Foo"], &[], &[]));
+    assert_eq!(sh.checks.lock().unwrap().len(), 2);
+    sh.restarted();
+    let so = format!("Foo.vst3/Contents/{LINUX}/Foo.so");
+    sh.want_file(sh.vst3(&so), "link");
+    let real = sh.real_bundle("Foo.vst3").unwrap();
+    sh.want_file(real.join("Contents").join(LINUX).join("Foo.so"), "yabridge");
+}
+
 #[test]
 fn linux_wins() {
     let (mut sh, wine) = bench();
@@ -302,7 +385,7 @@ fn same_name_stays() {
 fn nothing_inside() {
     let (sh, wine) = bench();
     let exe = program(0x14c, "");
-    let want = notes(&["Setup.exe holds no VST3 plugin."]);
+    let want = notes(&["Setup.exe brought no VST3 plugin."]);
     assert_eq!(adds(&sh, &[("Setup.exe", &exe)]), want);
     assert_eq!(wine.asked(), ["run Setup.exe"]);
     sh.nothing();
@@ -500,6 +583,7 @@ fn fill_empty_leaves_windows_out() {
 fn off_takes_its_link_out() {
     let (sh, wine) = shop();
     sh.put(sh.dir("plugin-link.so"), "link");
+    sh.set_link("Linux.vst3", false).unwrap();
     let loader = |sh: &Shop, data: &str| {
         let job = sh.new_job();
         let from = job.work.join("Win.vst3/Contents");
@@ -525,14 +609,13 @@ fn off_takes_its_link_out() {
     let hash = |sh: &Shop| hash_at(sh.real_bundle("Win.vst3").unwrap()).unwrap();
     let link = |sh: &Shop| -> Vec<_> {
         let all = sh.links().unwrap().into_iter();
-        all.map(|l| (l.on, l.is_in)).collect()
+        let win = all.filter(|l| l.bundle == "Win.vst3");
+        win.map(|l| (l.on, l.is_in)).collect()
     };
     loader(&sh, "one");
     again(&sh);
     let maker = hash(&sh);
-    sh.set_link("Win.vst3", true).unwrap();
-    assert!(sh.links_wait());
-    again(&sh);
+    // on by itself, with the same restart
     assert_eq!((link(&sh), hash(&sh)), (vec![(true, true)], maker.clone()));
 
     sh.set_switch(OFF).unwrap();

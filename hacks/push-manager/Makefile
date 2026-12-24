@@ -100,7 +100,10 @@ rust:
 test-rust:
 	../../scripts/rust-program.sh --clippy push-manager
 	@# SYS_NICE: Live gets nice 0 back, as root on the Push can
-	BOX_OPTIONS="--cap-add SYS_NICE" ../../scripts/rust-program.sh --test push-manager
+	BOX_OPTIONS="--cap-add SYS_NICE" TEST_ARGS="-- --skip live::guard::tests --skip run::tests" ../../scripts/rust-program.sh --test push-manager
+	@# Rosetta can stop a program for minutes when many processes start at once: these count seconds
+	NATIVE=1 BOX_OPTIONS="--cap-add SYS_NICE" TEST_ARGS="--bin push-manager -- live:: run:: owner::" \
+	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "[1-9][0-9]* passed; 0 failed" >/dev/null
 	@# with real drives, in a container of its own: it may mount
 	BOX_OPTIONS="--cap-add SYS_ADMIN --security-opt apparmor=unconfined" \
 	  TEST_ARGS="--bin push-manager -- --ignored --exact system::tests::real_drives" \

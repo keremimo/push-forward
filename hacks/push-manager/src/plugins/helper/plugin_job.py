@@ -5,6 +5,7 @@
     scan <dir>
     convert <dir> <out> [--glob G] [--known digests.txt] [--max-bytes N] [--max-files N]
     digests <dir>
+    originals <dir> <out> [--beside DIR]...
     try <bundle> <class_id> <dir>
 
 One JSON line on stdout. Error: {"error": ...}, exit 1.
@@ -134,7 +135,8 @@ def bundle_system(path):
 
 def is_program(path):
     with open(path, "rb") as f:
-        return f.read(2) == b"MZ"
+        head = f.read(8)
+    return head[:2] == b"MZ" or head == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # .exe, .msi
 
 
 def is_vst3(name):
@@ -166,7 +168,7 @@ def scan(top):
             if not within and is_vst3(name):
                 bundle(path, windows_system(path))  # one-file plugin: Windows way
                 continue
-            if not within and name.lower().endswith(".exe") and is_program(path):
+            if not within and name.lower().endswith((".exe", ".msi")) and is_program(path):
                 installers.append(path)
                 continue
             found = 0
@@ -255,6 +257,50 @@ def digests(top):
             continue
         out.setdefault(formats.digest(formats.Preset(class_id, "", "", comp, b"")), path)
     return {"digests": out}
+
+
+def originals(top, out, beside=()):
+    """Writes the maker's own format of the presets in top: out/1, out/2, ... with "to", the path
+    that each should get. Those that a folder of beside has already: only where."""
+    need_folder(top)
+    there = {}  # digest -> path
+    for folder in beside:
+        for rel, path in files_under(folder):
+            if rel.lower().endswith((".vital", ".fxp", ".vpreset")):
+                for _, p in presets_in(path, rel):
+                    if not isinstance(p, ValueError):
+                        there.setdefault(formats.digest(p), path)
+    os.mkdir(out)
+    made, have, total, used = [], [], 0, set()
+    with Calm() as calm:
+        for rel, path in files_under(top):
+            if not rel.lower().endswith(EXT) or os.path.getsize(path) > PRESET_MAX:
+                continue
+            try:
+                with open(path, "rb") as f:
+                    class_id, comp = formats.split(f.read())
+            except (OSError, ValueError, struct.error):
+                continue
+            d = formats.digest(formats.Preset(class_id, "", "", comp, b""))
+            if d in there:
+                have.append({"file": rel, "path": there[d]})
+                continue
+            got = formats.original(class_id, comp, os.path.basename(rel))
+            if not got:
+                continue
+            parts, data = got
+            to = "/".join(parts)
+            if to.casefold() in used:
+                continue
+            used.add(to.casefold())
+            total += len(data)
+            if total > MAX_BYTES or len(made) >= MAX_FILES:
+                raise JobError("There are too many presets.")
+            name = str(len(made) + 1)
+            with open(os.path.join(out, name), "xb") as f:
+                calm.write(f, [data])
+            made.append({"file": rel, "name": name, "to": to})
+    return {"made": made, "there": have}
 
 
 # ---- IBStream, for setState ----
@@ -501,6 +547,8 @@ def parse(argv):
     c.add_argument("--max-bytes", type=int, default=MAX_BYTES)
     c.add_argument("--max-files", type=int, default=MAX_FILES)
     command("digests", "dir")
+    c = command("originals", "dir", "out")
+    c.add_argument("--beside", action="append", default=[])
     command("try", "bundle", "class_id", "dir")
     return parser.parse_args(argv)
 
@@ -514,6 +562,8 @@ def run(a):
         return convert(a.dir, a.out, a.glob, a.known, a.max_bytes, a.max_files)
     if a.command == "digests":
         return digests(a.dir)
+    if a.command == "originals":
+        return originals(a.dir, a.out, a.beside)
     return try_bundle(a.bundle, a.class_id, a.dir)
 
 

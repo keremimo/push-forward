@@ -12,20 +12,28 @@
 //!     POST /api/plugins/window/size    {"session","room"}   the page has another size
 //!     POST /api/plugins/window/token   {"session"}   gives {"token"} for one WebSocket
 //!     POST /api/plugins/window/send    {"session"}   gives Live the whole sound
+//!     POST /api/plugins/window/presets {"session"}   gives {"presets": [{"name","folder"}]}: those of
+//!                                      its plugin in the User Library
+//!     POST /api/plugins/window/preset  {"session","number"}   loads one of this list
 //!     POST /api/plugins/window/close   {"session"}
+//!     POST /api/plugins/window/done    {"session"}   the user is done with the installer
+//!
+//! The plugin ":setup" is the installer that needs the user, see window/setup.rs.
 //!
 //! The WebSocket itself comes from Go, see `App::on_socket` and window/socket.rs.
 
 mod awake;
 mod known;
 mod pace;
+mod presets;
 mod run;
 pub(crate) mod screen;
+mod setup;
 mod socket;
 mod wine;
 
 use super::bundles::{bundle_name, exists, has_live_device};
-use super::disk::{base, path_in};
+use super::disk::{base, path_in, top};
 use super::links::{Link, sockets};
 use super::store::Store;
 use super::windows::is_windows;
@@ -37,6 +45,7 @@ use crate::log;
 use crate::owner::Owner;
 use crate::run::Stop;
 use crate::web::{AtEnd, Refused, work};
+use crate::winplugins::Wish;
 use axum::Router;
 use axum::extract::Request;
 use axum::http::header::{COOKIE, SET_COOKIE};
@@ -63,6 +72,11 @@ const TOKEN: Duration = Duration::from_secs(30);
 /// After its end a session can open its window again without a PIN.
 const AGAIN: Duration = Duration::from_secs(15 * 60);
 
+/// In the place of a plugin's name.
+const SETUP: &str = ":setup";
+const SETUP_OVER: &str = "The installer has ended.";
+/// The state for `load`, in our folder: only we write there.
+const PRESET: &str = "preset";
 const OTHER: &str = "This window belongs to another page now, or it was closed.";
 
 pub struct Windows {
@@ -83,6 +97,7 @@ struct All {
     session: Option<Session>,
     /// Bundles that ended soon with the graphics chip. Until we end.
     no_gpu: HashSet<String>,
+    setup: Option<setup::Setup>,
 }
 
 struct Pin {
@@ -133,6 +148,10 @@ struct Session {
     /// Room in the page. None: the plugin keeps its own size.
     room: Option<Room>,
     gpu: bool,
+    /// Class ID, from the plugin's program. "": not known yet.
+    class: String,
+    /// As the page has seen them.
+    presets: Vec<presets::Preset>,
 }
 
 /// In real pixels, and how many of them make one of the page.
@@ -186,6 +205,8 @@ impl Session {
             touch: pace::Touch::default(),
             room: None,
             gpu: false,
+            class: String::new(),
+            presets: Vec::new(),
         }
     }
 
@@ -193,6 +214,7 @@ impl Session {
         json!({
             "number": self.number,
             "plugin": bundle_name(&self.plugin),
+            "setup": self.plugin == SETUP,
             "phase": match self.phase {
                 Phase::Starts => "starts",
                 Phase::Open => "open",
@@ -205,6 +227,7 @@ impl Session {
             "height": self.size.1,
             "linked": self.linked,
             "manual": self.manual,
+            "presets": !self.class.is_empty(),
             "error": self.error,
         })
     }
@@ -406,7 +429,7 @@ impl Windows {
                 let link = |link: Link| {
                     let devices = devices(&link.bundle, live);
                     let devices: Vec<_> = devices.into_iter().map(|(number, _)| number).collect();
-                    let text = json!({ "on": link.on, "is_in": link.is_in, "devices": devices });
+                    let text = json!({ "on": link.on, "is_in": link.is_in, "waits": link.waits, "devices": devices });
                     (link.bundle, text)
                 };
                 let links: Map<_, _> = links.into_iter().map(link).collect();
@@ -476,13 +499,33 @@ impl Windows {
                 post!(["session"], Windows::send),
             )
             .route(
+                "/api/plugins/window/presets",
+                post!(["session"], Windows::presets),
+            )
+            .route(
+                "/api/plugins/window/preset",
+                post!(["session", "number"], Windows::preset),
+            )
+            .route(
                 "/api/plugins/window/close",
                 post!(["session"], Windows::close),
             )
+            .route(
+                "/api/plugins/window/done",
+                post!(["session"], Windows::done),
+            )
+    }
+
+    fn can_open(&self, store: &Store, plugin: &str) -> Result<(), Refused> {
+        match plugin == SETUP {
+            true if self.all().setup.is_none() => Err(conflict(SETUP_OVER)),
+            true => Ok(()),
+            false => store.can_open(plugin),
+        }
     }
 
     fn pin(self: &Arc<Self>, store: &Store, [plugin]: [String; 1]) -> Result<Value, Refused> {
-        store.can_open(&plugin)?;
+        self.can_open(store, &plugin)?;
         let digits = u64::from_le_bytes(random()) % 1_000_000;
         let digits = format!("{digits:06}");
         let ask = secret();
@@ -504,9 +547,10 @@ impl Windows {
             });
         }
         // the font of the screen has only ASCII
-        let name = bundle_name(&plugin)
-            .chars()
-            .filter(|c| (' '..='~').contains(c));
+        let file = self.all().setup.as_ref().map(|s| s.file.clone());
+        let file = file.filter(|_| plugin == SETUP);
+        let name = file.as_deref().unwrap_or(bundle_name(&plugin));
+        let name = name.chars().filter(|c| (' '..='~').contains(c));
         let title = format!("Open the window of {}", name.take(40).collect::<String>());
         let digits = format!("{} {}", &digits[..3], &digits[3..]);
         let note = "Type this PIN in the web page";
@@ -541,7 +585,7 @@ impl Windows {
             if !known::renew(store, secret, now) {
                 return Err(no(StatusCode::FORBIDDEN, "Type the PIN on the Push."));
             }
-            store.can_open(&plugin)?;
+            self.can_open(store, &plugin)?;
             secret.map(String::from)
         } else {
             self.check(&plugin, &digits)?;
@@ -594,6 +638,24 @@ impl Windows {
     fn start(self: &Arc<Self>, store: &Arc<Store>, mut session: Session) -> Result<Value, Refused> {
         let secret = session.secret.clone();
         let mut all = self.all();
+        let is_setup = session.plugin == SETUP;
+        match &all.setup {
+            None if is_setup => return Err(conflict(SETUP_OVER)),
+            Some(setup) if setup.runs => {
+                if !is_setup {
+                    return Err(conflict("An installer is open. Finish it first."));
+                }
+                // another page takes its window over: the installer goes on
+                let ours = all.session.as_mut().filter(|s| s.plugin == SETUP);
+                let ours = ours.ok_or_else(|| conflict(SETUP_OVER))?;
+                (ours.secret, ours.token) = (secret.clone(), None);
+                if let Some(viewer) = ours.viewer.take() {
+                    let _ = viewer.shutdown(Shutdown::Both);
+                }
+                return Ok(json!({ "session": secret }));
+            }
+            _ => {}
+        }
         all.number += 1;
         let number = all.number;
         session.number = number;
@@ -613,6 +675,7 @@ impl Windows {
             if !why.is_empty() {
                 log::line(&format!("window: {why}"));
             }
+            let _ = fs::remove_file(home(&store.paths).join(PRESET));
             all.with(number, |s| {
                 s.phase = Phase::Ended;
                 s.error = why;
@@ -666,6 +729,42 @@ impl Windows {
         self.tell(&secret, "send\n")
     }
 
+    /// Reads the User Library each time: sets come and go.
+    fn presets(self: &Arc<Self>, store: &Store, [mine]: [String; 1]) -> Result<Value, Refused> {
+        let class = self.mine(&mine, |s| s.class.clone())?;
+        if class.is_empty() {
+            return Err(conflict("The window is not open."));
+        }
+        let all = presets::find(&store.paths.library, &class);
+        let all =
+            all.map_err(|e| super::failed(format!("The User Library cannot be read: {e}")))?;
+        let one = |p: &presets::Preset| json!({ "name": p.name, "folder": p.folder });
+        let shown: Vec<_> = all.iter().map(one).collect();
+        self.mine(&mine, |s| s.presets = all)?;
+        Ok(json!({ "presets": shown }))
+    }
+
+    /// Into the window, and into Live if they are linked.
+    fn preset(
+        self: &Arc<Self>,
+        store: &Store,
+        [mine, number]: [String; 2],
+    ) -> Result<Value, Refused> {
+        let (class, preset) = self.mine(&mine, |s| {
+            let i = number.parse::<usize>().ok();
+            (s.class.clone(), i.and_then(|i| s.presets.get(i)).cloned())
+        })?;
+        let preset = preset.ok_or_else(|| conflict("Open the list of presets again."))?;
+        let put = presets::read(&store.paths.library, &preset, &class).and_then(|state| {
+            let home = home(&store.paths);
+            store.disk.write(&top(&home)?, PRESET, &state)?;
+            Ok(home.join(PRESET))
+        });
+        let failed = |e| super::failed(format!("{} could not be loaded: {e}", preset.name));
+        let file = put.map_err(failed)?;
+        self.tell(&mine, &format!("load {}\n", file.display()))
+    }
+
     fn size(self: &Arc<Self>, _: &Store, [secret, room]: [String; 2]) -> Result<Value, Refused> {
         let bad = || no(StatusCode::BAD_REQUEST, "bad size");
         let room = Room::read(&room).ok_or_else(bad)?;
@@ -687,6 +786,14 @@ impl Windows {
             std::io::Write::write_all(input, line.as_bytes()).ok()
         })?;
         sent.ok_or_else(|| conflict("The window is not open."))?;
+        Ok(json!({ "ok": true }))
+    }
+
+    fn done(self: &Arc<Self>, _: &Store, [secret]: [String; 1]) -> Result<Value, Refused> {
+        self.mine(&secret, |_| ())?;
+        let mut all = self.all();
+        let setup = all.setup.as_mut().filter(|s| s.runs);
+        setup.ok_or_else(|| conflict(SETUP_OVER))?.wish = Wish::Done;
         Ok(json!({ "ok": true }))
     }
 

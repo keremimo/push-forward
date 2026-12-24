@@ -4,6 +4,8 @@ use crate::compare::Base;
 use crate::link::{Link, Message};
 use crate::plugin::{Plugin, Room};
 use crate::screen::Screen;
+use rustix::event::{PollFd, PollFlags, poll};
+use rustix::io::Errno;
 use rustix::process::{Pid, Resource, Rlimit, Signal};
 use rustix::thread::CpuSet;
 use std::collections::BTreeSet;
@@ -21,6 +23,8 @@ use std::time::{Duration, Instant};
 const NICE: i32 = 15;
 const ALIVE: Duration = Duration::from_secs(2);
 const AGAIN: &str = "PLUGIN_WINDOW_AGAIN";
+/// Of a preset.
+const PRESET: u64 = 64 << 20;
 /// With a link: how often we look for a held knob.
 const LOOK: Duration = Duration::from_millis(20);
 /// After the last touch: did more than parameters change?
@@ -35,6 +39,9 @@ pub fn main(args: &[OsString]) -> Done {
     if args.first().is_some_and(|a| a == "--run") {
         let (program, args) = args[1..].split_first().ok_or("which program?")?;
         return Err(Command::new(program).args(args).exec().into());
+    }
+    if args.first().is_some_and(|a| a == "--watch") {
+        return watch();
     }
     let (mut link, mut class, mut room, mut windows) = (None, None, None, false);
     let (bundle, rest) = args.split_first().ok_or("which plugin?")?;
@@ -76,6 +83,7 @@ pub fn main(args: &[OsString]) -> Done {
     }
     screen.focus();
     let name = plugin.name.replace(char::is_control, " ");
+    writeln!(out, "class {}", plugin.class_id())?;
     writeln!(out, "open {width} {height} {name}")?;
 
     // not Stdin: it keeps what it has read, and then nothing wakes us
@@ -87,6 +95,34 @@ pub fn main(args: &[OsString]) -> Done {
         eprintln!("{e}");
     }
     std::process::exit(i32::from(ended.is_err()))
+}
+
+/// The windows are of another program, that Push Manager runs. Until the end of the input or the screen.
+fn watch() -> Done {
+    let screen = Screen::open().map_err(|e| format!("no screen: {e}"))?;
+    let (width, height) = screen.see_windows()?;
+    let (mut out, input) = (io::stdout(), io::stdin());
+    writeln!(out, "open {width} {height} ")?;
+    let mut alive = Instant::now();
+    loop {
+        let mut fds = [
+            PollFd::new(&input, PollFlags::IN),
+            PollFd::from_borrowed_fd(screen.fd(), PollFlags::IN),
+        ];
+        let most = ALIVE.try_into()?;
+        match poll(&mut fds, Some(&most)) {
+            Err(Errno::INTR) => continue,
+            done => done?,
+        };
+        if !fds[0].revents().is_empty() && io::stdin().read(&mut [0; 256])? == 0 {
+            return Ok(());
+        }
+        screen.events()?;
+        if alive.elapsed() >= ALIVE {
+            alive = Instant::now();
+            writeln!(out, "alive")?;
+        }
+    }
 }
 
 /// Live comes first, in all. A child that we become keeps it.
@@ -114,6 +150,14 @@ fn be_small() {
         one.set(last);
         let _ = rustix::thread::sched_setaffinity(us, &one);
     }
+}
+
+/// None: it is gone, or too large.
+fn read_preset(path: &Path) -> Option<Vec<u8>> {
+    let mut state = Vec::new();
+    let file = File::open(path).ok()?;
+    file.take(PRESET + 1).read_to_end(&mut state).ok()?;
+    (!state.is_empty() && state.len() as u64 <= PRESET).then_some(state)
 }
 
 /// "2560 1464 2.000"
@@ -299,7 +343,7 @@ fn turn(
         // first a question to the screen: with its answer, all presses that the plugin has seen are here
         let down = screen.down()?;
         screen.events()?;
-        let mut send = false;
+        let (mut send, mut loads) = (false, None::<String>);
         if news[1] {
             let mut piece = [0; 256];
             let n = input.read(&mut piece)?;
@@ -312,8 +356,26 @@ fn turn(
                 if let Some(room) = said[..end].strip_prefix("size ").and_then(read_room) {
                     plugin.fit(room);
                 }
+                loads = said[..end]
+                    .strip_prefix("load ")
+                    .map(String::from)
+                    .or(loads);
                 said.drain(..=end);
             }
+        }
+        if let Some(state) = loads.and_then(|path| read_preset(Path::new(&path))) {
+            // as a state from Live, and Live gets it too
+            if let Some(link) = &mut link {
+                for end in gate.close() {
+                    link.send(&end)?;
+                }
+                link.send(&Message::State(state.clone()))?;
+            }
+            plugin.take(&state);
+            plugin.run();
+            plugin.show_values();
+            plugin.edits();
+            (base, touched, settles) = (None, None, Instant::now());
         }
         let edits = plugin.edits();
         let Some(link) = &mut link else { continue };

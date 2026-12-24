@@ -1,8 +1,9 @@
 # Write a plugin recipe
 
-A recipe tells Push Manager how to install one plugin with its presets. Each recipe
-gives one row with an **Install** button on the
-[Plugins page](vst3-on-push3.md#the-plugins-page). The recipes are in
+A recipe tells Push Manager how to install one plugin with its presets. The
+[Plugins page](vst3-on-push3.md#the-plugins-page) does not offer recipes: users bring plugins in
+with **Add...**. A recipe is used only for a plugin that is on the Push already, for example to get
+missing presets, and in tests. The recipes are in
 [`hacks/push-manager/src/plugins/recipes.json`](../hacks/push-manager/src/plugins/recipes.json).
 The file is built into the `push-manager` binary, so a new recipe comes with a new
 Push Hack release.
@@ -80,12 +81,14 @@ and the files that match `from` are unpacked. The limits are the same as on the 
 
 Push Manager reads these presets: `.vital` and `.vitalbank` (Vital), `.fxp` (Surge XT),
 `.h2p` (Diva), `.vpreset` (Valhalla Supermassive) and `.vstpreset` (any plugin). For another format, add a reader to
-`hacks/push-manager/src/plugins/helper/formats.py`, with a test in `test_formats.py`.
+`hacks/push-manager/src/plugins/helper/formats.py`, with a test in `test_formats.py`. If you know where the plugin itself looks for presets, add the way back
+to `original()` there, and the folder to `PLACES` in `daemon/src/plugins/originals.rs`.
 
 ## A Windows plugin
 
 With `"system": "windows"`, the package must hold exactly one installer (`.exe`, made with Inno Setup
-or NSIS), and no login may be needed. Push Manager runs it without a window. The paths in the recipe
+or NSIS, or `.msi`), and no login may be needed. Push Manager runs it without a window. If that does not
+work, the user has to click through it, so do not add such a plugin. The paths in the recipe
 are then not those in the package, but those after the installer:
 
 | Path | What |

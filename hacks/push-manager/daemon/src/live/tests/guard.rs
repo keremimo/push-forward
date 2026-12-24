@@ -699,7 +699,7 @@ fn stack_hangs() {
                 thread::scope(|both| {
                     if drops {
                         both.spawn(|| {
-                            until("second start", || p.calls().len() == 3);
+                            until("second start", || p.calls().len() >= 3);
                             p.remove(file);
                         });
                     }

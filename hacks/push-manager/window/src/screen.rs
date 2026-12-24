@@ -92,6 +92,15 @@ impl Screen {
         Ok(())
     }
 
+    /// Without a window of ours: to see those of another program. Gives the size of the screen.
+    pub fn see_windows(&self) -> Done<(u16, u16)> {
+        let sees = EventMask::SUBSTRUCTURE_NOTIFY;
+        let aux = x11rb::protocol::xproto::ChangeWindowAttributesAux::new().event_mask(sees);
+        self.x.change_window_attributes(self.root, &aux)?.check()?;
+        let now = self.x.get_geometry(self.root)?.reply()?;
+        Ok((now.width, now.height))
+    }
+
     pub fn resize(&self, width: i32, height: i32) {
         let (width, height) = limits(width, height);
         if self.size.get() == (width, height) {

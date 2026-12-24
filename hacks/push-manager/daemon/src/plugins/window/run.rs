@@ -4,11 +4,12 @@
 use super::pace::{Pace, SHARES};
 use super::screen::{Programs, ready};
 use super::wine::{Crowd, Held, SCREEN as WIDE, Wine};
-use super::{Phase, Windows, devices};
+use super::{Phase, SETUP, Windows, devices};
 use crate::log;
 use crate::plugins::store::Store;
 use crate::plugins::windows::is_windows;
 use crate::run::User;
+use crate::winplugins::{self, DESKTOP_SIZE, Own};
 use rustix::param::page_size;
 use rustix::process::{
     Pid, Resource, Rlimit, Signal, geteuid, getrlimit, kill_process_group, setrlimit,
@@ -50,6 +51,8 @@ const SOON: Duration = Duration::from_secs(15);
 /// Nice 15, as the kernel counts it for its limit.
 const BACK: u64 = 5;
 const LOOK: Duration = Duration::from_secs(1);
+/// An installer goes on without a page: a phone sleeps.
+const SETUP_ALONE: Duration = Duration::from_secs(15 * 60);
 /// Of its error text, for the log.
 const TAIL: usize = 2000;
 
@@ -80,6 +83,15 @@ impl Program {
     }
 }
 
+/// What is on the screen.
+#[derive(Clone, Copy)]
+enum What<'a> {
+    /// Its bundle, and the socket of the one in Live.
+    Plugin(&'a Path, Option<&'a Path>),
+    /// An installer: this job runs it, see setup.rs.
+    Setup(&'a str),
+}
+
 /// Err: for the user. Empty: it was closed.
 pub fn window(all: &Windows, store: &Store, number: u64) -> Result<(), String> {
     let Some((stop, plugin)) = all.with(number, |s| (s.stop.clone(), s.plugin.clone())) else {
@@ -101,6 +113,14 @@ pub fn window(all: &Windows, store: &Store, number: u64) -> Result<(), String> {
         return Err("The Push has not enough free memory for a window now.".into());
     }
     report("Opening the window", 0, 0);
+    if plugin == SETUP {
+        let job = all.all().setup.as_ref().map(|s| s.job.clone());
+        let Some(job) = job else { return Ok(()) };
+        let ended = one(all, number, &programs, What::Setup(&job), false, &stop).0;
+        let why = ended.as_ref().err().map_or("its window was closed", |e| e);
+        all.all().setup_lost(why);
+        return ended;
+    }
     // with a link, ours is in the place of the maker's one
     let bundle = store.real_bundle(&plugin)?;
     // until the window has ended: Wine is not deleted
@@ -112,7 +132,7 @@ pub fn window(all: &Windows, store: &Store, number: u64) -> Result<(), String> {
     all.with(number, |s| s.linked = device.as_ref().map(|(n, _)| *n));
     let link = device.map(|(_, socket)| socket);
     let gpu = has_gpu(&programs.home) && !all.all().no_gpu.contains(&plugin);
-    let what = (&*bundle, link.as_deref());
+    let what = What::Plugin(&bundle, link.as_deref());
     let (ended, soon) = one(all, number, &programs, what, gpu, &stop);
     if !(gpu && soon) || stop.stopped() {
         return ended;
@@ -143,7 +163,7 @@ fn one(
     all: &Windows,
     number: u64,
     programs: &Programs,
-    what: (&Path, Option<&Path>),
+    what: What,
     gpu: bool,
     stop: &crate::run::Stop,
 ) -> (Result<(), String>, bool) {
@@ -152,7 +172,10 @@ fn one(
         Err(e) => return (Err(e), true),
     };
     let (alive, soon) = opened.alive(all, number, stop);
-    let plugin = what.0.file_name().unwrap_or_default().to_string_lossy();
+    let plugin = match what {
+        What::Plugin(bundle, _) => bundle.file_name().unwrap_or_default().to_string_lossy(),
+        What::Setup(_) => "installer".into(),
+    };
     let Opened { said, .. } = opened; // both have ended now
     if alive.is_err() {
         let said = said
@@ -180,6 +203,8 @@ struct Opened {
     /// Live, and the socket of the device in it.
     link: Option<(u32, PathBuf)>,
     begun: Instant,
+    /// Of an installer.
+    setup: Option<Own>,
 }
 
 type Said = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
@@ -189,10 +214,14 @@ impl Opened {
         all: &Windows,
         number: u64,
         programs: &Programs,
-        (bundle, link): (&Path, Option<&Path>),
+        what: What,
         gpu: bool,
     ) -> Result<Opened, String> {
         let user = User::find("ableton").map_err(|e| e.to_string())?;
+        let (bundle, link) = match what {
+            What::Plugin(bundle, link) => (Some(bundle), link),
+            What::Setup(_) => (None, None),
+        };
         let place = programs.home.join("run");
         let crowd = Crowd::of(&place);
         crowd.end(); // of a cut before
@@ -204,13 +233,13 @@ impl Opened {
         let room = room.flatten();
         let own = |e: io::Error| format!("{}: {e}", place.display());
         let cookie = make_room(&place).map_err(own)?;
-        let wine = match is_windows(bundle) {
-            true => {
+        let wine = match bundle.filter(|bundle| is_windows(bundle)) {
+            Some(bundle) => {
                 let wine = Wine::beside(&programs.home);
                 let scale = room.map_or(1.0, |room| room.scale);
                 Some(wine.ready(&place, bundle, scale, &user)?)
             }
-            false => None,
+            None => None,
         };
         give(&place, &cookie, &user).map_err(own)?;
         let socket = place.join("vnc.sock");
@@ -259,6 +288,7 @@ impl Opened {
 
         // some plugins take their size from the screen: Vital takes four fifths
         let first = match room {
+            _ if bundle.is_none() => DESKTOP_SIZE,
             _ if wine.is_some() => WIDE,
             Some(r) => (r.width / 4 * 5, r.height / 4 * 5),
             None => (800, 600),
@@ -308,19 +338,22 @@ impl Opened {
             }
         };
 
+        let display = format!(":{}", display.trim());
+
         let mut command = Command::new(&programs.ours);
         command
             .env_clear()
             .envs(environment.iter().map(|(k, v)| (k, v)))
-            .env("DISPLAY", format!(":{}", display.trim()))
+            .env("DISPLAY", &display)
             .stdin(Stdio::piped());
-        match &wine {
-            Some(wine) => {
+        match (&wine, bundle) {
+            (Some(wine), _) => {
                 let more = wine.environment.iter().map(|(k, v)| (k, v));
                 command.envs(more).arg(&wine.bundle);
                 command.args(["--kind", "windows"]);
             }
-            None => _ = command.arg(bundle),
+            (None, Some(bundle)) => _ = command.arg(bundle),
+            (None, None) => _ = command.arg("--watch"),
         }
         if let Some(socket) = link {
             command.arg("--link").arg(socket);
@@ -343,6 +376,14 @@ impl Opened {
             gpu,
             link: all.live.number().zip(link.map(Path::to_path_buf)),
             begun: Instant::now(),
+            setup: match what {
+                What::Setup(job) => Some(Own {
+                    display,
+                    key: cookie,
+                    job: job.into(),
+                }),
+                What::Plugin(..) => None,
+            },
         })
     }
 
@@ -395,6 +436,13 @@ impl Opened {
                                 s.socket = Some(self.socket.clone());
                                 s.alone = Some(Instant::now());
                             });
+                            if let Some(own) = &self.setup {
+                                all.all().give_screen(number, own.clone());
+                            }
+                        }
+                        Some("class") => {
+                            let class = words.next().unwrap_or_default().to_owned();
+                            all.with(number, |s| s.class = class);
                         }
                         Some("manual") => _ = all.with(number, |s| s.manual = true),
                         _ => {}
@@ -418,11 +466,24 @@ impl Opened {
                 }
                 wine => wine.flatten().unwrap_or(0),
             };
+            let setup = self.setup.as_ref().map(|own| winplugins::memory(&own.job));
+            let wine = wine + setup.unwrap_or(0);
             if self.program.memory() + self.screen.memory() + wine > MEMORY {
-                let why = "The plugin needed too much memory, so its window was closed.";
+                let what = match self.setup {
+                    Some(_) => "installer",
+                    None => "plugin",
+                };
+                let why = format!("The {what} needed too much memory, so its window was closed.");
                 return Err(format!("{why} Live is not affected."));
             }
-            let alone = all.with(number, |s| s.alone.is_some_and(|t| t.elapsed() > ALONE));
+            if self.setup.is_some() && winplugins::is_full(&all.owner.paths.dir) {
+                return Err(winplugins::FULL.into());
+            }
+            let most = match self.setup {
+                Some(_) => SETUP_ALONE,
+                None => ALONE,
+            };
+            let alone = all.with(number, |s| s.alone.is_some_and(|t| t.elapsed() > most));
             if alone.unwrap_or(true) {
                 return Err("The window was closed because no page showed it.".into());
             }

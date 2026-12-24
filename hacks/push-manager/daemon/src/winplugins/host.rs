@@ -1,10 +1,10 @@
 //! Wine and yabridge in windows-plugins/: runtime/ can be replaced, prefix/ is the Windows drive with
 //! the user's settings and licenses. New ones are made beside them and change places at the end.
 
-use super::Windows;
 use super::deb::{Kind, Take, Unpack};
-use super::installer::Install;
-use super::run::{HOME, Programs, Runner, Wine};
+use super::installer::{FULL, Install, is_full};
+use super::run::{HOME, Programs, Runner, Screen, Wine};
+use super::{Brought, Own, Trouble, Windows, Wish};
 use crate::files::place::{self, Folder, Owner, rename_new};
 use crate::files::steps::{Batch, Made, New, Steps};
 use crate::log;
@@ -16,6 +16,7 @@ use crate::web::App;
 use rustix::fs::{RenameFlags, fstatvfs, readlinkat, renameat_with, symlinkat};
 use rustix::io::Errno;
 use rustix::process::{getegid, geteuid};
+use std::cell::Cell;
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder};
 use std::io::{ErrorKind, Seek};
@@ -228,6 +229,28 @@ impl Host {
         }
     }
 
+    /// `stop` is asked in this thread, all the time.
+    fn with_install<T: Send, E: From<String> + Send>(
+        &self,
+        stop: &dyn Fn() -> bool,
+        run: impl FnOnce(&Install) -> Result<T, E> + Send,
+    ) -> Result<T, E> {
+        beside(stop, &|_, _, _| {}, |stop, _| {
+            let _one = lock(&self.work);
+            run(&Install {
+                runner: &*self.runner,
+                wine: Wine {
+                    runtime: self.dir.join(RUNTIME),
+                    prefix: self.dir.join(PREFIX),
+                },
+                dir: &top(&self.dir).map_err(String::from)?,
+                steps: &self.steps,
+                owner: root(),
+                stop,
+            })
+        })
+    }
+
     fn user(&self) -> Result<User, String> {
         let user = self.user.clone();
         user.map_or_else(|| User::find("ableton").map_err(|e| e.to_string()), Ok)
@@ -399,22 +422,27 @@ impl Windows for Host {
         }
     }
 
-    fn install(&self, exe: &Path, out: &Path, stop: &dyn Fn() -> bool) -> Result<(), String> {
-        beside(stop, &|_, _, _| {}, |stop, _| {
-            let _one = lock(&self.work);
-            let install = Install {
-                runner: &*self.runner,
-                wine: Wine {
-                    runtime: self.dir.join(RUNTIME),
-                    prefix: self.dir.join(PREFIX),
-                },
-                dir: &top(&self.dir)?,
-                steps: &self.steps,
-                owner: root(),
-                stop,
-            };
-            install.go(exe, out)
-        })
+    fn install(&self, exe: &Path, out: &Path, stop: &dyn Fn() -> bool) -> Result<Brought, Trouble> {
+        let full = Cell::new(false);
+        let ends = || {
+            full.set(full.get() || is_full(&self.dir));
+            full.get() || stop()
+        };
+        match self.with_install(&ends, |install| install.go(exe, out)) {
+            Err(_) if full.get() => Err(Trouble::Failed(FULL.into())),
+            done => done,
+        }
+    }
+
+    fn show(
+        &self,
+        exe: &Path,
+        out: &Path,
+        on: &Own,
+        wish: &(dyn Fn() -> Wish + Sync),
+    ) -> Result<Brought, String> {
+        let stop = || wish() != Wish::Go;
+        self.with_install(&stop, |install| install.show(exe, out, on, wish))
     }
 
     fn loader(&self) -> PathBuf {
@@ -579,26 +607,30 @@ impl Make<'_> {
             runtime: self.host.dir.join(NEW_RUNTIME),
             prefix: self.host.dir.join(name),
         };
-        let run = |limit, display, args: &[&str]| {
+        let run = |limit, on, args: &[&str]| {
             let args: Vec<_> = args.iter().map(OsStr::new).collect();
             let runner = &self.host.runner;
-            let done = runner.run(&wine, limit, display, &args, self.stop);
+            let done = runner.run(&wine, limit, on, &args, self.stop);
             done.map_err(|e| format!("Wine does not start: {e}"))
         };
-        run(PREPARE, false, &["wineboot", if old { "-u" } else { "-i" }])?;
+        run(
+            PREPARE,
+            Screen::None,
+            &["wineboot", if old { "-u" } else { "-i" }],
+        )?;
         self.own_folders(&drive, !old)?;
         // Push's X server has no monitor: Wine would ask it for ever
         for value in ["UseXRandR", "UseXVidMode"] {
             let key = r"HKCU\Software\Wine\X11 Driver";
             run(
                 SHORT,
-                false,
+                Screen::None,
                 &["reg", "add", key, "/v", value, "/d", "N", "/f"],
             )?;
         }
         // the server of a start without a screen gives none to the next program
         self.rest(&wine, old)?;
-        run(SHORT, true, &["cmd", "/c", "ver"])?;
+        run(SHORT, Screen::Push, &["cmd", "/c", "ver"])?;
         self.rest(&wine, old)?;
         Ok(drive)
     }

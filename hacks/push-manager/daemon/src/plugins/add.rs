@@ -292,9 +292,14 @@ impl Work<'_> {
             return Ok(());
         }
         let done = self.run_installer(wine, exe);
-        let done = done.and_then(|out| Ok((self.scan(&out.join("vst3"))?, out)));
+        if self.job.stop.stopped() {
+            done?; // it says more
+            return self.job.stopped();
+        }
+        let done =
+            done.and_then(|(out, brought)| Ok((self.scan(&out.join("vst3"))?, out, brought)));
         self.job.stopped()?;
-        let (got, out) = match done {
+        let (got, out, brought) = match done {
             Ok(done) => done,
             Err(e) => {
                 self.job
@@ -321,7 +326,11 @@ impl Work<'_> {
                 "{} is a 32-bit plugin. Push needs the 64-bit version.",
                 bundle_name(path)
             ),
-            None => format!("{file} holds no VST3 plugin."),
+            None if brought.others.is_empty() => format!("{file} brought no VST3 plugin."),
+            None => format!(
+                "{file} brought no VST3 plugin, only {}. Push needs a 64-bit VST3 plugin.",
+                brought.others.join(", ")
+            ),
         });
         Ok(())
     }
@@ -432,13 +441,14 @@ fn stem(name: &str) -> &str {
 /// By what is in it. The helper reads the same kinds.
 fn is_archive(folder: &Folder, name: &str) -> bool {
     // one preset or plugin, whatever it looks like
-    const NOT: [&str; 6] = [
+    const NOT: [&str; 7] = [
         ".vitalbank",
         ".vital",
         ".fxp",
         ".vstpreset",
         ".vst3",
         ".exe",
+        ".msi",
     ];
     if NOT.iter().any(|end| ending(name).eq_ignore_ascii_case(end)) {
         return false;
