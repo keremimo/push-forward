@@ -492,7 +492,7 @@ func (p *Part) once() error {
 		if err := match(names); err != nil {
 			r.stop("not used")
 			<-ended
-			<-worked
+			p.workEnds(r, worked)
 			return err
 		}
 		p.mu.Lock()
@@ -505,10 +505,7 @@ func (p *Part) once() error {
 	case <-ended:
 	}
 	p.untilGone(r, ended)
-	<-worked
-	if r.turn != 0 {
-		p.turnOver(true)
-	}
+	p.workEnds(r, worked)
 	if !came && len(r.names) == 0 && cmd.ProcessState.ExitCode() == heldCode {
 		return fmt.Errorf("%w (%v)", errHeld, cmd.ProcessState)
 	}
@@ -527,6 +524,18 @@ func (p *Part) untilGone(r *run, ended <-chan struct{}) {
 	p.hold(true)
 	<-ended
 	p.hold(false)
+}
+
+// workEnds: the process is gone. Waits for what it asked us for, then its turn is free.
+func (p *Part) workEnds(r *run, worked <-chan struct{}) {
+	slow := time.AfterFunc(10*time.Second, func() {
+		p.c.Logf("parts: %s, but what it asked for still goes on here. Next start after it", r.why)
+	})
+	<-worked
+	slow.Stop()
+	if r.turn != 0 {
+		p.turnOver(true)
+	}
 }
 
 func (p *Part) turnOver(died bool) {

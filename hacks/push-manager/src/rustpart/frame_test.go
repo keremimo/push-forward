@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -83,22 +84,31 @@ func TestTakeOverOnce(t *testing.T) {
 	for _, name := range []string{"ends soon", "ends at once", "other", "empty", "bad path"} {
 		t.Run(name, func(t *testing.T) {
 			with(t, func(l *times) { l.pause = 20 * time.Millisecond })
-			var times, early atomic.Int64
+			var times atomic.Int64
 			lock := make(chan struct{})
-			var pids []string
-			others := children()
+			var seen map[string]uint64
+			var ours sync.Map // files of our programs
+			var starts atomic.Int64
+			old := memfdCreate
+			memfdCreate = func(name string, flags int) (int, error) {
+				fd, err := old(name, flags)
+				var st syscall.Stat_t
+				_ = syscall.Fstat(fd, &st)
+				ours.Store(st.Ino, true)
+				starts.Add(1)
+				return fd, err
+			}
 			f := begin(t, name, func(c *Config, _ *http.Server) {
 				if name == "bad path" {
 					c.Hello.Files = "x"
 				}
 				c.TakeOver = func() {
 					times.Add(1)
-					if pids = without(children(), others); len(pids) > 0 {
-						early.Add(1)
-					}
+					seen = children()
 					<-lock
 				}
 			})
+			memfdCreate = old
 			eventually(t, "take over", func() bool { return times.Load() > 0 })
 			if s := f.p.State()["plugins"]; s != "failed" && name != "empty" || s != "go" && name == "empty" {
 				t.Error(s)
@@ -108,25 +118,35 @@ func TestTakeOverOnce(t *testing.T) {
 			close(lock)
 			eventually(t, "Go owns", func() bool { _, a, _ := f.ask("GET", "/one/x", nil); return a == "own plugins" })
 			time.Sleep(50 * time.Millisecond)
-			if times.Load() != 1 || early.Load() != 0 {
-				t.Errorf("%d times, still there: %v", times.Load(), pids)
+			if times.Load() != 1 {
+				t.Errorf("%d times", times.Load())
+			}
+			if _, any := ours.Load(uint64(0)); any || name != "bad path" && starts.Load() == 0 {
+				t.Fatal("the files of our programs are not known")
+			}
+			for pid, file := range seen {
+				if _, is := ours.Load(file); is || file == 0 {
+					t.Errorf("%s was still there", pid)
+				}
 			}
 		})
 	}
 }
 
-// children that are a part of this process, also ended ones that nobody has reaped.
-func children() (all []string) {
+// children of this process, also ended ones that nobody has reaped, and the file of their program.
+// 0: ended. Each start has a file of its own: parts of the tests before can still be there.
+func children() map[string]uint64 {
+	all := map[string]uint64{}
 	tasks, _ := filepath.Glob("/proc/self/task/*/children")
 	for _, t := range tasks {
 		b, _ := os.ReadFile(t)
-		all = append(all, strings.Fields(string(b))...)
+		for _, pid := range strings.Fields(string(b)) {
+			var st syscall.Stat_t
+			_ = syscall.Stat("/proc/"+pid+"/exe", &st)
+			all[pid] = st.Ino
+		}
 	}
 	return all
-}
-
-func without(all, those []string) []string {
-	return slices.DeleteFunc(all, func(s string) bool { return slices.Contains(those, s) })
 }
 
 func TestGoPartsNamesPlugins(t *testing.T) {
@@ -242,7 +262,8 @@ func (l *diary) want(t *testing.T, want ...string) {
 func TestDeadPartFreesItsTurn(t *testing.T) {
 	with(t, func(l *times) { l.pause = 20 * time.Millisecond })
 	var did diary
-	gate, others := make(chan struct{}), children()
+	gate := make(chan struct{})
+	var pid atomic.Int64 // only ours: parts of the tests before can still be there
 	f := begin(t, "good", func(c *Config, _ *http.Server) {
 		c.Turn = func(do string) string {
 			did.add(do)
@@ -251,26 +272,57 @@ func TestDeadPartFreesItsTurn(t *testing.T) {
 			}
 			return ""
 		}
-		c.TurnOver = func(died bool) { did.add(fmt.Sprint("over ", died, " ", len(without(children(), others)))) }
+		c.TurnOver = func(died bool) { did.add(fmt.Sprint("over ", died, " ", syscall.Kill(int(pid.Load()), 0))) }
 	})
+	gone := "over true " + syscall.ESRCH.Error() // also reaped
+	kill := func() {
+		pid.Store(int64(f.now().cmd.Process.Pid))
+		_ = syscall.Kill(int(pid.Load()), syscall.SIGKILL)
+	}
 	f.until("rust")
 	f.say(`{"turn":{"n":1,"do":"job"}}`)
 	f.heard(`{"turn":{"n":1,"refused":""}}`)
 	r := f.now()
-	_ = syscall.Kill(r.cmd.Process.Pid, syscall.SIGKILL)
-	did.want(t, "job", "over true 0")
+	kill()
+	did.want(t, "job", gone)
 	eventually(t, "the next", func() bool { n := f.now(); return n != nil && n != r })
 
 	f.say(`{"turn":{"n":1,"do":"restart"}}`)
-	did.want(t, "job", "over true 0", "restart")
-	_ = syscall.Kill(f.now().cmd.Process.Pid, syscall.SIGKILL)
+	did.want(t, "job", gone, "restart")
+	kill()
 	time.Sleep(100 * time.Millisecond)
 	close(gate)
-	did.want(t, "job", "over true 0", "restart", "over true 0")
+	did.want(t, "job", gone, "restart", gone)
 	f.until("rust")
-	_ = syscall.Kill(f.now().cmd.Process.Pid, syscall.SIGKILL) // it had none
+	kill() // it had none
 	time.Sleep(100 * time.Millisecond)
-	did.want(t, "job", "over true 0", "restart", "over true 0")
+	did.want(t, "job", gone, "restart", gone)
+}
+
+// It asks for its turn before it says its list, and the list is wrong.
+func TestUselessPartFreesItsTurn(t *testing.T) {
+	var did diary
+	begin(t, "wrong after a turn", func(c *Config, _ *http.Server) {
+		c.Turn = func(do string) string { did.add(do); return "" }
+		c.TurnOver = func(died bool) { did.add(fmt.Sprint("over ", died)) }
+	})
+	did.want(t, "recover", "over true")
+}
+
+// The lock of the testpart must hold, or its tests say nothing.
+func TestTestpartKeepsItsLock(t *testing.T) {
+	dir := t.TempDir()
+	f := begin(t, "waits for the lock", func(c *Config, _ *http.Server) { c.Hello.ConfigDir = dir })
+	f.until("rust")
+	f.want("GET", "/gc", "", 200, "")
+	d, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if err := syscall.Flock(int(d.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != syscall.EWOULDBLOCK {
+		t.Errorf("free: %v", err)
+	}
 }
 
 // Go reads the link while a turn takes long.
@@ -407,6 +459,7 @@ func TestAsk(t *testing.T) {
 	if code, a, err = ask(f.p, "/crash"); code != 502 || strings.TrimSpace(a) != restarted || err != nil {
 		t.Errorf("dies: %d %q %v", code, a, err)
 	}
+	f.until("rust")
 	if _, a, err = ask(f.p, "/half"); err == nil {
 		t.Errorf("breaks off: %d bytes, no error", len(a))
 	}

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,6 +71,8 @@ func (p *part) Accept() (net.Conn, error) {
 func (p *part) Close() error   { return nil }
 func (p *part) Addr() net.Addr { return &net.UnixAddr{} }
 
+var lock *os.File // kept: else the garbage collector closes it
+
 // Main never comes back.
 func Main() {
 	c, err := net.FileConn(os.Stdin)
@@ -96,11 +99,18 @@ func Main() {
 	switch hello.Name {
 	case "ends at once":
 		os.Exit(4)
+	case "wrong after a turn": // it has the turn, then Go cannot use it
+		p.send(`{"turn":{"n":1,"do":"recover"}}`, nil)
+		if key, _, _ := p.receive(); key != "turn" {
+			os.Exit(1)
+		}
+		ready = `{"ready":["files"]}`
 	case "waits for the lock": // as the real one: 3 if another one has it
 		f, err := os.Open(hello.Dir)
 		if err != nil || unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
 			os.Exit(3)
 		}
+		lock = f
 	case "never ready":
 		time.Sleep(time.Hour)
 	case "empty":
@@ -412,6 +422,10 @@ func (p *part) routes() http.Handler {
 	})
 	mux.HandleFunc("/nofile", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Push-Part-File", r.URL.Query().Get("n"))
+	})
+	mux.HandleFunc("/gc", func(http.ResponseWriter, *http.Request) {
+		runtime.GC()
+		time.Sleep(100 * time.Millisecond)
 	})
 	// sends the body over the link, and what came over it
 	mux.HandleFunc("/say", func(_ http.ResponseWriter, r *http.Request) {
