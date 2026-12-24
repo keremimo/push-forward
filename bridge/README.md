@@ -2,7 +2,7 @@
 
 [yabridge](https://github.com/robbert-vdh/yabridge) by Robbert van der Helm lets Live use Windows VST3 plugins. Each plugin runs in its own process, under Wine. Live talks to it through a library, `libyabridge-vst3.so`.
 
-In yabridge 5.1.1, Live crashes when a plugin's process ends. In our build Live keeps running. This folder holds our patches and the scripts to build and test them. It holds no source of yabridge and no program. Nothing installs this build yet.
+In yabridge 5.1.1, Live crashes when a plugin's process ends. In our build Live keeps running. This folder holds our patches and the scripts to build and test them. It holds no source of yabridge and no program. Push Manager installs it, together with Wine (`docs/architecture.md`, "Wine and yabridge").
 
 ## What we changed
 
@@ -153,6 +153,16 @@ The build runs in Ubuntu 22.04 with Wine Staging 9.21. The same source gives the
 Always use the files of one build together: the two libraries, `yabridge-host.exe` and `yabridge-host.exe.so`. The copy of `libyabridge-chainloader-vst3.so` in each plugin's folder must be from this build too.
 
 There is no 32-bit, VST2 or CLAP support in this build.
+
+## Pack
+
+```bash
+bridge/pack.sh OUT FILE.tar.gz   # packs OUT/yabridge into one file
+```
+
+The same files give the same bytes, with the same version of Python and zlib. The script prints the size and the SHA-256. Push Manager takes only the file that it knows: write both numbers into `hacks/push-manager/daemon/src/winplugins/host.rs`, and change `VERSION` there. The file itself is not in this repo. Put its address into `BRIDGE_URL` in `brand.env`.
+
+Push Manager does not use the `yabridge-host.exe` of the build. This is a start script, and Push Manager writes its own.
 
 ## Test
 
