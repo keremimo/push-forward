@@ -2805,7 +2805,7 @@ def _(t):
     act(t, "plugins/add", *form(("file", "x.zip", push.zipped({"%d" % i: b"" for i in range(20001)}))), name="an archive with 20,001 files", limit=200)
 
 
-@plugin_case("plugins", "2 GB, and one byte more", data="5g")
+@plugin_case("plugins", "2 GB, and one byte more", data="6g")
 def _(t):
     begin(t)
     head, tail = b'--b\r\nContent-Disposition: form-data; name="file"; filename="f"\r\n\r\n', b"\r\n--b--\r\n"
@@ -2892,6 +2892,8 @@ for what, text in (("no JSON", "{"), ("empty", ""), ("another version", '{"versi
         t.start()
         with contextlib.suppress(RuntimeError):
             free(t, 5)
+        page(t)  # Rust tries to end a cut set beside the answer: the next one tells
+        time.sleep(1)
         t.do("/api/plugins", status=200)
         install(t)
         act(t, "plugins/remove", {"id": "alpha"}, job=False)
@@ -2955,7 +2957,7 @@ def kill(t):
 
 def cuts(t, setup, do, end):
     """Cut at each rename, then go on with the same owner and with the other one. The end is the same by value."""
-    n = 0
+    n, begin_at = 0, len(t.steps)
     while n < 40:
         n += 1
         again = False
@@ -2989,6 +2991,15 @@ def cuts(t, setup, do, end):
                 break  # only Go here: one owner is enough
         if not again:
             break
+    # Go is cut once at each rename, Rust three times: one line for each rule. One "no" is a no
+    rules, others = {}, []
+    for s in t.steps[begin_at:]:
+        if s["step"].startswith("must: "):
+            rules.setdefault(re.sub(r"at rename \d+", "at each rename", s["step"]), []).append(s["holds"])
+        else:
+            others.append(s)
+    t.steps[begin_at:] = others + [{"step": x, "holds": "no" if "no" in all else "yes"} for x, all in rules.items()]
+    t.part_ends[:], t.ends[:] = dict.fromkeys(t.part_ends), dict.fromkeys(t.ends)
     t.changed()
     t.must("there were renames to cut at", n > 3, str(n))
 
