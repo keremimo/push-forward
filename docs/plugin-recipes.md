@@ -85,7 +85,8 @@ Push Manager reads these presets: `.vital` and `.vitalbank` (Vital), `.fxp` (Sur
 ## A Windows plugin
 
 With `"system": "windows"`, the package must hold exactly one installer (`.exe`, made with Inno Setup
-or NSIS), and no login may be needed. Push Manager runs it without a window. The paths in the recipe
+or NSIS, or `.msi`), and no login may be needed. Push Manager runs it without a window. If that does not
+work, the user has to click through it, so do not add such a plugin. The paths in the recipe
 are then not those in the package, but those after the installer:
 
 | Path | What |

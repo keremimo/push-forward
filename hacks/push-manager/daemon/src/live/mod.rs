@@ -314,6 +314,7 @@ impl Live {
     /// The switch of the page. false: it is so already.
     fn switch(self: &Arc<Self>, on: bool) -> Result<bool, Refused> {
         // our own state and all checks first: when Go says yes, it has closed its screen
+        self.owner.clear_the_way();
         match self.owner.now() {
             Now::Nothing => {}
             now => return Err(self.refuse(&now)),

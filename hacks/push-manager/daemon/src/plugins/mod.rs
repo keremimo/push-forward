@@ -155,6 +155,8 @@ struct Shown {
     total: u64,
     notes: Vec<String>,
     error: String,
+    /// The installer that needs the user. "": none.
+    setup: String,
 }
 
 /// All that the page shows.
@@ -202,6 +204,8 @@ struct Plugins {
     limits: upload::Limits,
     /// None: this build has no Wine for the Push.
     wine: Option<Arc<dyn Windows>>,
+    /// Its own window for an installer.
+    shows: OnceLock<Arc<dyn windows::Shows>>,
     /// Not there: its lock is not ours yet, or it can never be.
     store: OnceLock<Arc<Store>>,
     page: Mutex<Page>,
@@ -223,6 +227,7 @@ pub fn routes(
     let windows = window::Windows::new(&owner, live.clone());
     let others = Box::new(Real(live.clone(), racks));
     let all = Plugins::new(owner, others, Box::new(tools), list, wine);
+    let _ = all.shows.set(windows.clone());
     if all.wine.is_some() {
         let (ours, other) = (all.clone(), all.clone());
         // off: nobody looks for Live
@@ -310,6 +315,7 @@ impl Plugins {
             list,
             limits: upload::LIMITS,
             wine,
+            shows: OnceLock::new(),
             store: OnceLock::new(),
             page: Mutex::default(),
             answered: Mutex::default(),
@@ -343,6 +349,9 @@ impl Plugins {
         };
         if let Some(wine) = &self.wine {
             store.set_wine(wine.clone());
+        }
+        if let Some(shows) = self.shows.get() {
+            store.set_shows(shows.clone());
         }
         let _ = self.store.set(store.clone());
         let fill = || self.begins("empty places", || store.fill_empty());
@@ -447,7 +456,10 @@ impl Plugins {
 
     /// GET: writes nothing, waits for no job. The page asks every second.
     fn look(self: &Arc<Self>) -> Shows {
-        let job = self.page().job.clone();
+        let mut job = self.page().job.clone();
+        if job.running && !job.stopping {
+            job.setup = self.shows.get().map(|s| s.waits()).unwrap_or_default();
+        }
         let (now, restarting) = (self.owner.now(), self.others.busy());
         let (mut rows, mut state) = (Vec::new(), Arc::<State>::default());
         let mut error = String::new();
@@ -972,6 +984,7 @@ fn shown(job: &Shown) -> Value {
     json!({
         "running": job.running,
         "stopping": job.stopping,
+        "setup": job.setup,
         "what": job.what,
         "id": job.id,
         "step": job.step,

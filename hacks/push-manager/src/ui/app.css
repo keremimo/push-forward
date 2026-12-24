@@ -766,6 +766,7 @@ body.has-update-bar { padding-bottom: 52px; }
 .plug-prog.any div { width: 30%; animation: plug-any 1.4s ease-in-out infinite; }
 @keyframes plug-any { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 @media (prefers-reduced-motion: reduce) { .plug-prog.any div { width: 100%; opacity: 0.5; animation: none; } }
+#plug-setup { margin: 4px 0 12px; }
 #plug-notes { list-style: none; }
 #plug-notes li + li { margin-top: 4px; }
 .plug-info { margin-bottom: 12px; font-size: 14px; color: var(--grey-mid); }

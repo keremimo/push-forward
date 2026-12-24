@@ -3,6 +3,7 @@
 use super::disk::{self, Clock, Disk, Done, Fault, below, enter, new_name, path_in, text, top};
 use super::recipe::Recipe;
 use super::state::{READY, REMOVING, State};
+use super::windows;
 use crate::files::place::{Folder, Owner};
 use crate::files::steps::Steps;
 use crate::helpers::Info;
@@ -59,6 +60,8 @@ pub struct Store {
     pub(super) recipes: Vec<Recipe>,
     /// See windows.rs. Not there: no Windows plugins.
     pub(super) wine: OnceLock<Arc<dyn Windows>>,
+    /// Shows an installer to the user.
+    pub(super) shows: OnceLock<Arc<dyn windows::Shows>>,
     /// The window of a Windows plugin has it.
     pub(super) wine_used: Mutex<()>,
     pub(super) disk: Disk,
@@ -214,6 +217,7 @@ impl Store {
             paths: paths.clone(),
             recipes,
             wine: OnceLock::new(),
+            shows: OnceLock::new(),
             wine_used: Mutex::default(),
             disk: Disk::new(link, steps, user),
             taken: Taken::default(),

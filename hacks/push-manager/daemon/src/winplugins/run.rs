@@ -86,14 +86,39 @@ impl Wine {
     }
 }
 
+/// Where a program of Wine may open windows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Screen<'a> {
+    None,
+    /// Push's own X server: nobody sees them.
+    Push,
+    Own(&'a Own),
+}
+
+/// The screen of a window in the page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Own {
+    /// ":5"
+    pub display: String,
+    /// for XAUTHORITY
+    pub key: PathBuf,
+    /// Name of the run: all that it starts has it.
+    pub job: String,
+}
+
+/// A desktop of its own in Wine, with programs that the user clicks through. The windows of Live's
+/// plugins are on another one, so the two never send each other messages. Wine ends it with its last
+/// program.
+pub const DESKTOP: &str = "push-setup";
+
 /// For tests to play.
 pub trait Runner: Send + Sync {
-    /// `wine` with these arguments. `display`: it may open windows. Gives its output.
+    /// `wine` with these arguments. Gives its output.
     fn run(
         &self,
         wine: &Wine,
         limit: Duration,
-        display: bool,
+        on: Screen,
         args: &[&OsStr],
         stop: &Stop,
     ) -> Result<Vec<u8>, RunError>;
@@ -130,16 +155,25 @@ impl Runner for Programs {
         &self,
         wine: &Wine,
         limit: Duration,
-        display: bool,
+        on: Screen,
         args: &[&OsStr],
         stop: &Stop,
     ) -> Result<Vec<u8>, RunError> {
         let mut run = self.with(wine, limit, stop);
-        if display {
-            run.environment.push(("DISPLAY".into(), DISPLAY.into()));
-        }
         let program = wine.program();
-        run_beside(run, display, &[&[program.as_os_str()], args].concat())
+        let args = [&[program.as_os_str()], args].concat();
+        match on {
+            Screen::None => {}
+            Screen::Push => run.environment.push(("DISPLAY".into(), DISPLAY.into())),
+            Screen::Own(own) => {
+                let display = own.display.clone().into();
+                run.environment.push(("DISPLAY".into(), display));
+                let key = own.key.clone().into();
+                run.environment.push(("XAUTHORITY".into(), key));
+                return run_as(run, &own.job, true, &args);
+            }
+        }
+        run_beside(run, on != Screen::None, &args)
     }
 
     fn rest(&self, wine: &Wine, limit: Duration, stop: &Stop) -> Result<(), RunError> {
@@ -170,9 +204,16 @@ impl Runner for Programs {
 
 /// A program that starts Wine, or that loads a plugin through yabridge. It can be the first to start the
 /// server that plugins in Live use after that. `shared`: they can use it while this still runs.
-pub fn run_beside(mut run: Run, shared: bool, args: &[&OsStr]) -> Result<Vec<u8>, RunError> {
-    let job = crate::plugins::disk::new_name("job-");
-    run.environment.push((JOB.into(), job.clone().into()));
+pub fn run_beside(run: Run, shared: bool, args: &[&OsStr]) -> Result<Vec<u8>, RunError> {
+    run_as(run, &new_job(), shared, args)
+}
+
+pub fn new_job() -> String {
+    crate::plugins::disk::new_name("job-")
+}
+
+fn run_as(mut run: Run, job: &str, shared: bool, args: &[&OsStr]) -> Result<Vec<u8>, RunError> {
+    run.environment.push((JOB.into(), job.into()));
     run.alone = true;
     let done = thread::scope(|all| {
         let (over, ends) = channel::<()>();
@@ -180,7 +221,7 @@ pub fn run_beside(mut run: Run, shared: bool, args: &[&OsStr]) -> Result<Vec<u8>
             all.spawn(|| {
                 let ends = ends;
                 while ends.recv_timeout(LOOK) == Err(RecvTimeoutError::Timeout) {
-                    lift(&job);
+                    lift(job);
                 }
             });
         }
@@ -189,11 +230,11 @@ pub fn run_beside(mut run: Run, shared: bool, args: &[&OsStr]) -> Result<Vec<u8>
         done
     });
     // also when all went well: what an installer left behind could still write
-    if end(&job) {
+    if end(job) {
         thread::sleep(TWICE);
-        end(&job);
+        end(job);
     }
-    lift(&job);
+    lift(job);
     done
 }
 
@@ -224,6 +265,24 @@ fn windows_path(cmdline: &[u8]) -> Option<String> {
     Some(path.replace('/', "\\"))
 }
 
+/// Programs of Windows that installers start. Wine itself does not need them.
+const TOOLS: [&str; 14] = [
+    "msiexec",
+    "cmd",
+    "conhost",
+    "start",
+    "regsvr32",
+    "rundll32",
+    "regedit",
+    "reg",
+    "notepad",
+    "iexplore",
+    "winhlp32",
+    "wscript",
+    "cscript",
+    "powershell",
+];
+
 /// Command line and environment of a process: a program that this job has brought. Not one of Wine's
 /// own: Live's plugins can use those by now.
 pub fn ours(cmdline: &[u8], environ: &[u8], job: &str) -> bool {
@@ -237,8 +296,14 @@ pub fn ours(cmdline: &[u8], environ: &[u8], job: &str) -> bool {
         return true;
     };
     // installers unpack there too
-    let program = own.split(".exe").next().unwrap_or_default();
-    own.starts_with("temp\\") || program.ends_with("\\msiexec")
+    let path = own.split(".exe").next().unwrap_or_default();
+    let program = path.rsplit('\\').next().unwrap_or_default();
+    own.starts_with("temp\\")
+        || TOOLS.contains(&program)
+        || program == "explorer"
+            && cmdline
+                .windows(DESKTOP.len())
+                .any(|w| w == DESKTOP.as_bytes())
 }
 
 /// Wine's own: its server, and programs of Windows. Not our helper in Python.
@@ -283,6 +348,20 @@ fn end(job: &str) -> bool {
         }
     });
     any
+}
+
+/// Resident bytes of `ours`.
+pub fn memory(job: &str) -> u64 {
+    let mut pages = 0;
+    each(|number, cmdline, environ| {
+        if ours(cmdline, environ, job) {
+            let path = format!("/proc/{}/statm", number.as_raw_nonzero());
+            let text = fs::read_to_string(path).unwrap_or_default();
+            let its = text.split(' ').nth(1).and_then(|n| n.parse::<u64>().ok());
+            pages += its.unwrap_or(0);
+        }
+    });
+    pages * rustix::param::page_size() as u64
 }
 
 /// `shared` serve the plugins in Live too: so not at our nice 19. Each thread has its own.

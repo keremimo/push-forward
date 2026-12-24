@@ -1,6 +1,7 @@
-//! Runs a plugin's installer in Wine, silently, and collects what it added.
+//! Runs a plugin's installer in Wine, silently or on a screen for the user, and collects what it added.
 
-use super::run::{Runner, Wine};
+use super::run::{DESKTOP, Own, Runner, Screen, Wine};
+use super::{Brought, Trouble, Wish};
 use crate::files::place::{Folder, Kind, Owner, rename_new};
 use crate::files::steps::Steps;
 use crate::plugins::disk::{enter, fault, plain, there, top};
@@ -12,11 +13,20 @@ use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
-pub const KIND: &str = "Push cannot run this kind of installer. Look for a .zip or .vst3 download.";
-pub const WAITS: &str =
-    "the installer did not finish. It may wait for a click, and Push cannot show its window";
+pub const KIND: &str = "this is no program for Windows";
+/// Why the user has to see it.
+pub const WAITS: &str = "it did not finish by itself";
+pub const UNKNOWN: &str = "it cannot run by itself";
+pub const NOTHING: &str = "by itself it brought no VST3 plugin";
 
 const LIMIT: Duration = Duration::from_secs(180);
+/// While the user clicks: the window has its own limits.
+const LONG: Duration = Duration::from_secs(24 * 3600);
+/// The page shows it larger, each point as some whole ones.
+pub const DESKTOP_SIZE: (u16, u16) = (1024, 768);
+/// Of a library that we look into, and how many we look into.
+const LIBRARY: u64 = 256 << 20;
+const LIBRARIES: usize = 200;
 /// Copied from one installer.
 const BYTES: u64 = 2 << 30;
 const FILES: u32 = 20_000;
@@ -27,8 +37,20 @@ const BUFFER: usize = 256 << 10;
 const INNO: &[u8] = b"Inno Setup Setup Data";
 const NSIS: &[u8] = b"NullsoftInst";
 
-/// So that it asks nothing. Err: no kind that we know.
-pub fn arguments(exe: &Path) -> Result<&'static [&'static str], String> {
+/// A package of Windows.
+const MSI: &[u8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
+/// Each VST2 plugin has a function with this name.
+const VST2: &[u8] = b"VSTPluginMain";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum How {
+    /// With these it asks nothing.
+    Silent(&'static [&'static str]),
+    Msi,
+    Unknown,
+}
+
+pub fn how(exe: &Path) -> Result<How, String> {
     let own = |e: std::io::Error| format!("{}: {e}", exe.display());
     // no link, and no pipe that holds us: user ableton can write there
     let (Some(folder), Some(name)) = (exe.parent(), exe.file_name()) else {
@@ -49,19 +71,31 @@ pub fn arguments(exe: &Path) -> Result<&'static [&'static str], String> {
         }
         data.extend(&piece[..n]);
         if std::mem::take(&mut first) && !data.starts_with(b"MZ") {
-            return Err(KIND.into());
+            return match data.starts_with(MSI) {
+                true => Ok(How::Msi),
+                false => Err(KIND.into()),
+            };
         }
         if has(&data, INNO) {
-            return Ok(&["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"]);
+            let silent = &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"];
+            return Ok(How::Silent(silent));
         }
         nsis |= has(&data, NSIS);
         // a text can begin at the end of this piece
         data.drain(..data.len().saturating_sub(INNO.len()));
     }
-    match nsis {
-        true => Ok(&["/S"]),
-        false => Err(KIND.into()),
+    match (first, nsis) {
+        (true, _) => Err(KIND.into()), // empty
+        (_, true) => Ok(How::Silent(&["/S"])),
+        _ => Ok(How::Unknown),
     }
+}
+
+/// As Windows sees it.
+fn windows_path(path: &Path) -> OsString {
+    let mut all = OsString::from("Z:");
+    all.push(path.to_string_lossy().replace('/', "\\"));
+    all
 }
 
 pub struct Install<'a> {
@@ -82,6 +116,9 @@ struct Found {
     plugins: Vec<(Folder, OsString)>,
     /// Folder it is in, the names from drive_c, size.
     files: Vec<(Folder, Vec<OsString>, u64)>,
+    /// Other plugins, for the user.
+    others: Vec<String>,
+    libraries: usize,
 }
 
 /// Seconds and nanoseconds.
@@ -93,22 +130,83 @@ fn changed(s: &Stat) -> Time {
 }
 
 impl Install<'_> {
-    pub fn go(&self, exe: &Path, out: &Path) -> Result<(), String> {
-        let arguments = arguments(exe)?;
-        let since = self.now()?;
-        let mut args = vec![exe.as_os_str()];
-        args.extend(arguments.iter().map(OsStr::new));
-        let ran = self.runner.run(&self.wine, LIMIT, true, &args, self.stop);
-        let found = self.find(since);
-        let done = match ran {
-            Ok(_) => found
-                .as_ref()
-                .map_err(Clone::clone)
-                .and_then(|found| self.take(found, out)),
-            Err(RunError::Stopped) => Err("stopped".into()),
-            Err(RunError::Late(_)) => Err(WAITS.into()),
-            Err(e) => Err(format!("the installer failed: {e}")),
+    pub fn go(&self, exe: &Path, out: &Path) -> Result<Brought, Trouble> {
+        let path = windows_path(exe);
+        let args: Vec<&OsStr> = match how(exe)? {
+            How::Silent(more) => {
+                let more = more.iter().map(OsStr::new);
+                std::iter::once(exe.as_os_str()).chain(more).collect()
+            }
+            How::Msi => ["msiexec", "/i"]
+                .map(OsStr::new)
+                .into_iter()
+                .chain([&*path, "/qn".as_ref(), "/norestart".as_ref()])
+                .collect(),
+            How::Unknown => return Err(Trouble::Asks(UNKNOWN.into())),
         };
+        let since = self.now()?;
+        let (runner, wine) = (self.runner, &self.wine);
+        let ran = runner.run(wine, LIMIT, Screen::Push, &args, self.stop);
+        self.collect(since, out, self.stop, |found| match ran {
+            Ok(_) if found.plugins.is_empty() => {
+                let text = [NOTHING.into(), found.others.join(", ")].join(". It brought: ");
+                let text = text.trim_end_matches(". It brought: ").into();
+                Err(Trouble::Asks(text))
+            }
+            Ok(_) => Ok(()),
+            Err(RunError::Stopped) => Err(Trouble::Failed("stopped".into())),
+            Err(RunError::Late(_)) => Err(Trouble::Asks(WAITS.into())),
+            Err(e) => Err(Trouble::Asks(format!("by itself it failed: {e}"))),
+        })
+    }
+
+    /// `self.stop` ends it. `wish` says after that if the user is done with it.
+    pub fn show(
+        &self,
+        exe: &Path,
+        out: &Path,
+        on: &Own,
+        wish: &(dyn Fn() -> Wish + Sync),
+    ) -> Result<Brought, String> {
+        let path = windows_path(exe);
+        let (width, height) = DESKTOP_SIZE;
+        let desktop = format!("/desktop={DESKTOP},{width}x{height}");
+        let mut args: Vec<&OsStr> = vec!["explorer".as_ref(), desktop.as_ref()];
+        if how(exe)? == How::Msi {
+            args.extend(["msiexec", "/i"].map(OsStr::new));
+        }
+        args.push(&path);
+        let since = self.now()?;
+        let (runner, wine) = (self.runner, &self.wine);
+        let ran = runner.run(wine, LONG, Screen::Own(on), &args, self.stop);
+        // its own word on how it went is not better than what we find
+        self.collect(since, out, &Stop::default(), |_| match ran {
+            _ if wish() == Wish::Cancel => Err("stopped".to_string()),
+            Err(RunError::Start(e)) => Err(format!("Wine does not start: {e}")),
+            _ => Ok(()),
+        })
+    }
+
+    /// What is new goes to `out` if `good` says so.
+    fn collect<E: From<String>>(
+        &self,
+        since: Time,
+        out: &Path,
+        stop: &Stop,
+        good: impl FnOnce(&Found) -> Result<(), E>,
+    ) -> Result<Brought, E> {
+        let found = self.find(since);
+        let none = Found::default();
+        let done = good(found.as_ref().unwrap_or(&none)).and_then(|()| {
+            let found = found.as_ref().map_err(Clone::clone)?;
+            self.take(found, out, stop)?;
+            Ok(Brought {
+                others: match found.plugins.is_empty() {
+                    true => found.others.clone(),
+                    false => Vec::new(),
+                },
+            })
+        });
         // no plugin stays there: the next installer would bring it too
         for (folder, name) in found.iter().flat_map(|found| &found.plugins) {
             if there(folder, name) == Ok(true) {
@@ -155,6 +253,12 @@ impl Install<'_> {
             if !matches!(kind, Kind::File | Kind::Folder) {
                 continue;
             }
+            if let Some(what) = other_plugin(&name) {
+                if found.others.len() < 20 && is_new(folder, &name, since, 0)? {
+                    found.others.push(what);
+                }
+                continue;
+            }
             if is_plugin(&name) {
                 if is_new(folder, &name, since, 0)? {
                     found.plugins.push((again()?, name));
@@ -171,6 +275,19 @@ impl Install<'_> {
                         Err(e) => return Err(fault(name, e).into()),
                     }
                 }
+            } else if lower(name).ends_with(".dll") && found.libraries < LIBRARIES {
+                let s = folder
+                    .look(name)
+                    .map_err(|e| String::from(fault(name, e)))?;
+                if changed(&s) >= since && s.st_size as u64 <= LIBRARY {
+                    found.libraries += 1;
+                    if is_vst2(folder, name) && found.others.len() < 20 {
+                        let name = Path::new(name).file_stem().unwrap_or_default();
+                        found
+                            .others
+                            .push(format!("the VST2 plugin {}", name.display()));
+                    }
+                }
             } else if at.len() > 1 && matches!(&*lower(&at[0]), "programdata" | "users") {
                 let s = folder
                     .look(name)
@@ -184,7 +301,7 @@ impl Install<'_> {
         Ok(())
     }
 
-    fn take(&self, found: &Found, out: &Path) -> Result<(), String> {
+    fn take(&self, found: &Found, out: &Path, stop: &Stop) -> Result<(), String> {
         let bytes: u64 = found.files.iter().map(|(_, _, size)| size).sum();
         if bytes > BYTES || found.files.len() > FILES as usize {
             return Err("the installer brings more than 2 GB or 20,000 files of data".into());
@@ -199,7 +316,7 @@ impl Install<'_> {
         }
         let batch = self.steps.batch();
         for (folder, path, _) in &found.files {
-            if self.stop.stopped() {
+            if stop.stopped() {
                 return Err("stopped".into());
             }
             let Some((name, parents)) = path.split_last() else {
@@ -245,6 +362,27 @@ fn lower(name: &OsStr) -> String {
 fn is_plugin(name: &OsStr) -> bool {
     let name = lower(name);
     name.len() > 5 && name.ends_with(".vst3")
+}
+
+/// Of a kind that Push cannot have, by its name.
+fn other_plugin(name: &OsStr) -> Option<String> {
+    let low = lower(name);
+    let kinds = [(".aaxplugin", "AAX"), (".clap", "CLAP")];
+    let (end, kind) = kinds
+        .into_iter()
+        .find(|(end, _)| low.len() > end.len() && low.ends_with(end))?;
+    let name = name.to_string_lossy();
+    let name = name.get(..name.len() - end.len()).unwrap_or(&name);
+    Some(format!("the {kind} plugin {name}"))
+}
+
+fn is_vst2(folder: &Folder, name: &OsStr) -> bool {
+    let Ok(file) = plain(folder, name) else {
+        return false;
+    };
+    let mut data = Vec::new();
+    let read = file.take(LIBRARY).read_to_end(&mut data);
+    read.is_ok() && data.windows(VST2.len()).any(|w| w == VST2)
 }
 
 /// Wine's own files, and what installers leave in their work folder.

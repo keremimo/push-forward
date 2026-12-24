@@ -2315,12 +2315,13 @@ async function plugLoad(hidden = false) {
 
 // Fresh state before something big. null = not now, and the user knows why.
 // Add goes on in a hidden tab: the user gave the files, then looked away.
+const PLUG_THEN = 'Restart Live when it is done.'; // an installer that waits for the user gives way
 async function plugFresh(then) {
   const add = then === PLUG_AGAIN, visit = PLUG.visit, d = await plugLoad(add);
   if (visit !== PLUG.visit || document.hidden && !add || PLUG.readonly) return null;
   if (!d) plugFail(PLUG_LOST);
   else if (d.restarting) plugFail('Live is restarting.' + (add ? ' ' + then : ''), 'info');
-  else if (d.job.running) plugFail('Another job is running. ' + then, 'info');
+  else if (d.job.running && !(d.job.setup && then === PLUG_THEN)) plugFail('Another job is running. ' + then, 'info');
   else return d;
   return null;
 }
@@ -2371,6 +2372,9 @@ function plugRender() {
     bar.classList.toggle('any', !known);
     bar.firstElementChild.style.width = known ? pct + '%' : '';
     if (known) bar.setAttribute('aria-valuenow', pct); else bar.removeAttribute('aria-valuenow');
+    bar.hidden = !!job.setup;
+    $('plug-setup').hidden = $('plug-setup-open').hidden = !job.setup;
+    WIN.setup = job.setup || '';
   }
   const notes = job.notes.concat(stopped ? [job.error] : []).map(n => `<li>${esc(n)}</li>`).join('');
   if ($('plug-notes')._html !== notes) $('plug-notes').innerHTML = $('plug-notes')._html = notes;
@@ -2392,7 +2396,8 @@ function plugRender() {
   $('view-plugins').querySelectorAll('button[data-act]').forEach(b => {
     const act = b.dataset.act;
     b.setAttribute('aria-disabled', String(act === 'open' || act === 'again' ? false
-      : act === 'cancel' ? !!job.stopping || PLUG.readonly : off));
+      : act === 'restart' && job.setup ? PLUG.readonly || PLUG.acting || !!PLUG.lost
+      : act === 'cancel' || act === 'setup' ? !!job.stopping || PLUG.readonly : off));
   });
 
   // focus was on something that is gone now
@@ -2590,7 +2595,7 @@ async function plugDo(path, body, signal) {
 function plugReveal(id) { if (!$(id).hidden) $(id).scrollIntoView({block: 'nearest'}); }
 
 // going: rows that the restart takes away
-const plugAskRestart = going => plugAsk('Restart Live now? The open Set closes, so save it first. The screen comes back after about 30 seconds.', 'Restart Live',
+const plugAskRestart = (going, setup) => plugAsk((setup ? `${setup} is not finished, and a restart ends it. ` : '') + 'Restart Live now? The open Set closes, so save it first. The screen comes back after about 30 seconds.', 'Restart Live',
   going.length ? `${plugAnd(going.map(r => r.name))} ${going.length === 1 ? 'goes' : 'go'} away. If the open Set uses one of these, load another Set first. If Push asks to recover your Set, answer No.`
     : 'Live may then ask to recover your work. If you saved, choose No.');
 
@@ -2606,6 +2611,7 @@ async function plugWineFirst(r) {
 }
 
 const PLUG_ACTS = {
+  async setup() { await winAsk(WIN_SETUP); },
   async wineOn() {
     if (PLUG.data.windows.ready) { // only the switch
       if (await plugDo('windows', {on: true, delete: false})) plugReveal('plug-bar');
@@ -2669,13 +2675,13 @@ const PLUG_ACTS = {
   async restart() {
     // the page may be old: another browser can have removed a plugin
     for (let told = null; ;) {
-      const d = await plugFresh('Restart Live when it is done.');
+      const d = await plugFresh(PLUG_THEN);
       if (!d) return;
       if (!d.restart_needed) { plugFail('Live needs no restart any more.', 'info'); return; }
       const off = !!d.windows && d.windows.waits;
       const going = d.rows.filter(r => r.phase === 'removing' || off && r.windows && r.managed && r.phase !== 'staged');
       if (told && going.every(r => told.has(r.id))) break; // answered, and nothing new to tell
-      if (!await plugAskRestart(going)) return;
+      if (!await plugAskRestart(going, d.job.setup)) return;
       told = new Set(going.map(r => r.id));
     }
     if (await plugDo('restart')) plugReveal('plug-bar');
@@ -2804,7 +2810,8 @@ const WIN = {
   joining: false,
   timer: null, seq: 0,
 };
-const winName = bundle => bundle.replace(/\.vst3$/, '');
+const WIN_SETUP = ':setup'; // in the place of a bundle: the installer that needs the user
+const winName = bundle => bundle === WIN_SETUP ? WIN.setup || 'Installer' : bundle.replace(/\.vst3$/, '');
 
 async function winPlugins() {
   try {
@@ -2941,14 +2948,23 @@ function winLinkStep(link) {
 
 function winDraw(w) {
   const phase = w ? w.phase : 'none', open = phase === 'open';
+  const setup = !!w && w.setup;
+  if (setup && phase === 'ended' && !w.error || !w && WIN.isSetup) { // it is over: the Plugins page has the rest
+    WIN.isSetup = false;
+    winKeep('');
+    history.back();
+    return;
+  }
+  WIN.isSetup = setup;
+  $('win-done').hidden = !(setup && open);
   WIN.now = w && w.plugin + '.vst3';
-  $('win-link').hidden = !open || w.linked !== null;
+  $('win-link').hidden = !open || setup || w.linked !== null;
   const [text, label, act] = open ? winLinkStep(WIN.links[WIN.now]) : [''];
   plugText('win-link-msg', text);
   $('win-step').hidden = !act;
   plugText('win-step', label || '');
   $('win-step').dataset.act = act || '';
-  if (w) plugText('win-name', w.plugin);
+  if (w) plugText('win-name', setup ? winName(WIN_SETUP) : w.plugin);
   $('win-again').hidden = phase !== 'ended';
   $('win-give').hidden = !(open && w.linked !== null && w.manual);
   $('win-type').hidden = !open;
@@ -2961,7 +2977,7 @@ function winDraw(w) {
   else if (phase === 'starts') winSay(w.step + '...');
   else if (phase === 'ended') winSay(w.error || 'The window was closed.');
   else {
-    winSay(w.linked !== null ? 'Connected with the plugin in your Set: what you change here changes there.' : '');
+    winSay(setup ? 'It opens in a few seconds. Click through it. If it does not end by itself, press Done.' : w.linked !== null ? 'Connected with the plugin in your Set: what you change here changes there.' : '');
     if (!WIN.rfb && !WIN.joining) winJoin();
   }
 }
@@ -3034,7 +3050,7 @@ const WIN_STEPS = {
     const res = await fetch('/api/plugins', {signal: AbortSignal.timeout(8000)});
     if (!res.ok) throw new Error(PLUG_LOST);
     const d = await res.json();
-    if (d.job.running) throw new Error('Another job is running. Restart Live when it is done.');
+    if (d.job.running && !d.job.setup) throw new Error('Another job is running. Restart Live when it is done.');
     if (!d.restarting) {
       if (!await plugAskRestart(d.rows.filter(r => r.phase === 'removing'))) return;
       await plugPost('restart');
@@ -3059,7 +3075,12 @@ $('win-give').onclick = async () => {
   try { await plugPost('window/send', {session: WIN.id}); toast('Sent to Live.', 'success'); }
   catch (e) { plugFailed(e); }
 };
+$('win-done').onclick = async () => {
+  try { await plugPost('window/done', {session: WIN.id}); winSay('Ending the installer...'); }
+  catch (e) { plugFailed(e); }
+};
 $('win-close').onclick = async () => {
+  if (WIN.isSetup) { WIN.isSetup = false; history.back(); return; } // the installer goes on: Cancel is on the Plugins page
   const id = WIN.id;
   winKeep('');
   if (id) plugPost('window/close', {session: id}).catch(() => {}); // it ends by itself too

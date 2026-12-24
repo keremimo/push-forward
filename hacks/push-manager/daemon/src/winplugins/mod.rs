@@ -9,10 +9,41 @@ mod run;
 mod tests;
 
 pub use host::{DOWNLOAD, Host};
+pub use installer::DESKTOP_SIZE;
 pub use priority::watch;
-pub use run::{JOB, Wine, end_dead, run_beside};
+pub use run::{JOB, Own, Wine, end_dead, memory, new_job, run_beside};
 
 use std::path::{Path, PathBuf};
+
+/// An installer has run.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Brought {
+    /// If it brought no VST3 plugin: other plugins, "the VST2 plugin Foo".
+    pub others: Vec<String>,
+}
+
+/// Why it did not run silently.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Trouble {
+    /// It can work when the user sees it.
+    Asks(String),
+    Failed(String),
+}
+
+impl From<String> for Trouble {
+    fn from(text: String) -> Trouble {
+        Trouble::Failed(text)
+    }
+}
+
+/// Of the user, for an installer that they see.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wish {
+    Go,
+    /// End it, and take what it brought.
+    Done,
+    Cancel,
+}
 
 pub trait Windows: Send + Sync {
     /// Version file is ours, link is ours, loader and Windows drive are there.
@@ -31,8 +62,16 @@ pub trait Windows: Send + Sync {
     fn delete(&self) -> Result<(), String>;
     /// Once, at the start: what a cut `turn_on` left. Slow, on a thread of its own.
     fn clean_up(&self);
-    /// Runs `exe` silently. What it added: out/vst3/<Name>.vst3, out/files/<path under drive_c>.
-    fn install(&self, exe: &Path, out: &Path, stop: &dyn Fn() -> bool) -> Result<(), String>;
+    /// Runs `exe`, or a .msi, silently. What it added: out/vst3/<Name>.vst3, out/files/<path under drive_c>.
+    fn install(&self, exe: &Path, out: &Path, stop: &dyn Fn() -> bool) -> Result<Brought, Trouble>;
+    /// The same, and the user clicks through it on this screen. Until it ends, or `wish` says so.
+    fn show(
+        &self,
+        exe: &Path,
+        out: &Path,
+        on: &Own,
+        wish: &(dyn Fn() -> Wish + Sync),
+    ) -> Result<Brought, String>;
     /// libyabridge-chainloader-vst3.so
     fn loader(&self) -> PathBuf;
 }

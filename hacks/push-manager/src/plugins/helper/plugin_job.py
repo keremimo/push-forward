@@ -134,7 +134,8 @@ def bundle_system(path):
 
 def is_program(path):
     with open(path, "rb") as f:
-        return f.read(2) == b"MZ"
+        head = f.read(8)
+    return head[:2] == b"MZ" or head == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # .exe, .msi
 
 
 def is_vst3(name):
@@ -166,7 +167,7 @@ def scan(top):
             if not within and is_vst3(name):
                 bundle(path, windows_system(path))  # one-file plugin: Windows way
                 continue
-            if not within and name.lower().endswith(".exe") and is_program(path):
+            if not within and name.lower().endswith((".exe", ".msi")) and is_program(path):
                 installers.append(path)
                 continue
             found = 0

@@ -4,6 +4,8 @@ use crate::compare::Base;
 use crate::link::{Link, Message};
 use crate::plugin::{Plugin, Room};
 use crate::screen::Screen;
+use rustix::event::{PollFd, PollFlags, poll};
+use rustix::io::Errno;
 use rustix::process::{Pid, Resource, Rlimit, Signal};
 use rustix::thread::CpuSet;
 use std::collections::BTreeSet;
@@ -35,6 +37,9 @@ pub fn main(args: &[OsString]) -> Done {
     if args.first().is_some_and(|a| a == "--run") {
         let (program, args) = args[1..].split_first().ok_or("which program?")?;
         return Err(Command::new(program).args(args).exec().into());
+    }
+    if args.first().is_some_and(|a| a == "--watch") {
+        return watch();
     }
     let (mut link, mut class, mut room, mut windows) = (None, None, None, false);
     let (bundle, rest) = args.split_first().ok_or("which plugin?")?;
@@ -87,6 +92,34 @@ pub fn main(args: &[OsString]) -> Done {
         eprintln!("{e}");
     }
     std::process::exit(i32::from(ended.is_err()))
+}
+
+/// The windows are of another program, that Push Manager runs. Until the end of the input or the screen.
+fn watch() -> Done {
+    let screen = Screen::open().map_err(|e| format!("no screen: {e}"))?;
+    let (width, height) = screen.see_windows()?;
+    let (mut out, input) = (io::stdout(), io::stdin());
+    writeln!(out, "open {width} {height} ")?;
+    let mut alive = Instant::now();
+    loop {
+        let mut fds = [
+            PollFd::new(&input, PollFlags::IN),
+            PollFd::from_borrowed_fd(screen.fd(), PollFlags::IN),
+        ];
+        let most = ALIVE.try_into()?;
+        match poll(&mut fds, Some(&most)) {
+            Err(Errno::INTR) => continue,
+            done => done?,
+        };
+        if !fds[0].revents().is_empty() && io::stdin().read(&mut [0; 256])? == 0 {
+            return Ok(());
+        }
+        screen.events()?;
+        if alive.elapsed() >= ALIVE {
+            alive = Instant::now();
+            writeln!(out, "alive")?;
+        }
+    }
 }
 
 /// Live comes first, in all. A child that we become keeps it.

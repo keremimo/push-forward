@@ -70,7 +70,7 @@ Press **Add...** and choose files or a folder. You can also drop them on the pag
 | You add | What happens |
 |---|---|
 | A Linux plugin: a `.vst3` folder, or a `.zip`, `.deb`, `.tar.gz`, `.tar.xz` or `.tar` file that holds one | It is checked and installed. Then press **Restart Live** |
-| A Windows plugin: a `.vst3`, or an installer (`.exe`), also in a `.zip` | It is installed when [Windows plugins](#windows-plugins) are on. If not, the page says so |
+| A Windows plugin: a `.vst3`, or an installer (`.exe` or `.msi`), also in a `.zip` | It is installed when [Windows plugins](#windows-plugins) are on. If not, the page says so |
 | A Mac plugin | It is refused. The page says that Push needs the Linux version |
 | `.vital`, `.vitalbank` | Presets for Vital |
 | `.fxp` | Presets for Surge XT. An `.fxp` of another plugin is not known |
@@ -237,11 +237,21 @@ Push can also run 64-bit VST3 plugins made for Windows, with Wine and yabridge. 
 1. At the end of the Plugins page, under **Windows plugins**, press **Turn on**. It downloads about 220 MB
    from `winehq.org`, `launchpad.net` and our own address, and needs 2.6 GB on the Push.
 2. Press **Install** for a plugin in the list, or **Add...** and choose the maker's Windows download: a
-   `.vst3`, or an installer (`.exe`), also in a `.zip`. An installer runs on your Push without a
-   window. Its presets come too, if Push Manager can read them.
+   `.vst3`, or an installer (`.exe` or `.msi`), also in a `.zip`. Its presets come too, if Push Manager
+   can read them.
 3. Press **Restart Live**.
 
 An installer is a program, and it runs on your Push. Add only files from the maker's own site.
+
+Push Manager first runs an installer without its window. If that is not possible, or if it brings no
+VST3 plugin, the page says **This installer needs you**:
+
+1. Press **Open it**. The installer's window opens in the page. The first time, the Push shows a PIN.
+2. Click through it. Keep the folders that it offers, and choose VST3 if it asks.
+3. When it ends, Push Manager looks for new VST3 plugins. If it does not end by itself, press **Done**.
+
+**Close** leaves the installer open, and **Open it** brings you back. **Cancel** on the Plugins page ends
+it. It also ends when nobody uses it for 15 minutes, and when you restart Live.
 
 **Turn off** has two choices. Both work at the next **Restart Live**, and Sets that use a Windows plugin
 then open without it.
@@ -257,7 +267,8 @@ then open without it.
 | 32-bit plugins | The page says so |
 | Plugins that keep a serial number or a login only in the Windows registry | What you type in their window is gone when it closes. A licence file stays |
 | Plugins with iLok | Not tried |
-| Installers that are not made with Inno Setup or NSIS (`.msi` for example) | Look for a `.zip` or a `.vst3` |
+| Installers that only download the plugin, or that need .NET or a browser window inside | Not tried. Look for the maker's full ("offline") installer, a `.zip` or a `.vst3` |
+| An installer that brings only VST2, AAX, CLAP or 32-bit plugins | The page says what it brought |
 | **Open window** and **Edit live** | Work too. The window has its own copy of the Windows registry: a licence that a plugin keeps there is gone when the window closes |
 | Your own yabridge beside it | Take it away first: there can be only one |
 

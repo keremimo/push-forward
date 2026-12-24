@@ -100,11 +100,13 @@ class ScanTest(Case):
     def test_installers(self):
         one = self.put("in/Setup.EXE", program(0x14c))
         self.put("in/text.exe", b"hello")
+        two = self.put("in/Setup.msi", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1..")
+        self.put("in/text.msi", b"hello")
         self.put("in/._Setup.exe", b"MZ")
         self.put("P.vst3/Contents/x86_64-win/P.vst3", program(0x8664))
         self.put("P.vst3/Contents/Resources/tool.exe", program(0x14c))
         got = self.run_job("scan", self.dir)
-        self.assertEqual((got["installers"], got["unknown"]), ([one], 1))
+        self.assertEqual((got["installers"], got["unknown"]), ([one, two], 2))
 
     def test_scan_root(self):
         # like /data/.vst3 on Push: root named .vst3 is not a bundle

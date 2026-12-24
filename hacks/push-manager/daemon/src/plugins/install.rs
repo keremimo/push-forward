@@ -162,7 +162,7 @@ impl Work<'_> {
             _ => return Err(format!("{what}: the package does not hold one installer")),
         };
         let out = self.run_installer(&*wine, Path::new(exe));
-        out.map_err(|e| self.failed(what, e))
+        out.map(|(out, _)| out).map_err(|e| self.failed(what, e))
     }
 
     fn plugin_for(&self, whose: &For, class: &str) -> Option<Target> {

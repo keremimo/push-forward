@@ -2,6 +2,7 @@
 //! ableton. No sound. Design: plans/2026-12-24-plugin-window.md.
 //!
 //!     plugin-window BUNDLE.vst3 [--class HEX] [--link SOCKET] [--room "W H SCALE"] [--kind windows]
+//!     plugin-window --watch                       no plugin: only gives the keys to new windows
 //!     plugin-window --run PROGRAM ARGUMENTS...    another program (Xvnc) with the same limits
 //!
 //! Standard output, one line each: `open W H NAME`, `alive` every 2 s from the window's loop,

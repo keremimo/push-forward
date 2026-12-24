@@ -13,6 +13,9 @@
 //!     POST /api/plugins/window/token   {"session"}   gives {"token"} for one WebSocket
 //!     POST /api/plugins/window/send    {"session"}   gives Live the whole sound
 //!     POST /api/plugins/window/close   {"session"}
+//!     POST /api/plugins/window/done    {"session"}   the user is done with the installer
+//!
+//! The plugin ":setup" is the installer that needs the user, see window/setup.rs.
 //!
 //! The WebSocket itself comes from Go, see `App::on_socket` and window/socket.rs.
 
@@ -21,6 +24,7 @@ mod known;
 mod pace;
 mod run;
 pub(crate) mod screen;
+mod setup;
 mod socket;
 mod wine;
 
@@ -37,6 +41,7 @@ use crate::log;
 use crate::owner::Owner;
 use crate::run::Stop;
 use crate::web::{AtEnd, Refused, work};
+use crate::winplugins::Wish;
 use axum::Router;
 use axum::extract::Request;
 use axum::http::header::{COOKIE, SET_COOKIE};
@@ -63,6 +68,9 @@ const TOKEN: Duration = Duration::from_secs(30);
 /// After its end a session can open its window again without a PIN.
 const AGAIN: Duration = Duration::from_secs(15 * 60);
 
+/// In the place of a plugin's name.
+const SETUP: &str = ":setup";
+const SETUP_OVER: &str = "The installer has ended.";
 const OTHER: &str = "This window belongs to another page now, or it was closed.";
 
 pub struct Windows {
@@ -83,6 +91,7 @@ struct All {
     session: Option<Session>,
     /// Bundles that ended soon with the graphics chip. Until we end.
     no_gpu: HashSet<String>,
+    setup: Option<setup::Setup>,
 }
 
 struct Pin {
@@ -193,6 +202,7 @@ impl Session {
         json!({
             "number": self.number,
             "plugin": bundle_name(&self.plugin),
+            "setup": self.plugin == SETUP,
             "phase": match self.phase {
                 Phase::Starts => "starts",
                 Phase::Open => "open",
@@ -479,10 +489,22 @@ impl Windows {
                 "/api/plugins/window/close",
                 post!(["session"], Windows::close),
             )
+            .route(
+                "/api/plugins/window/done",
+                post!(["session"], Windows::done),
+            )
+    }
+
+    fn can_open(&self, store: &Store, plugin: &str) -> Result<(), Refused> {
+        match plugin == SETUP {
+            true if self.all().setup.is_none() => Err(conflict(SETUP_OVER)),
+            true => Ok(()),
+            false => store.can_open(plugin),
+        }
     }
 
     fn pin(self: &Arc<Self>, store: &Store, [plugin]: [String; 1]) -> Result<Value, Refused> {
-        store.can_open(&plugin)?;
+        self.can_open(store, &plugin)?;
         let digits = u64::from_le_bytes(random()) % 1_000_000;
         let digits = format!("{digits:06}");
         let ask = secret();
@@ -504,9 +526,10 @@ impl Windows {
             });
         }
         // the font of the screen has only ASCII
-        let name = bundle_name(&plugin)
-            .chars()
-            .filter(|c| (' '..='~').contains(c));
+        let file = self.all().setup.as_ref().map(|s| s.file.clone());
+        let file = file.filter(|_| plugin == SETUP);
+        let name = file.as_deref().unwrap_or(bundle_name(&plugin));
+        let name = name.chars().filter(|c| (' '..='~').contains(c));
         let title = format!("Open the window of {}", name.take(40).collect::<String>());
         let digits = format!("{} {}", &digits[..3], &digits[3..]);
         let note = "Type this PIN in the web page";
@@ -541,7 +564,7 @@ impl Windows {
             if !known::renew(store, secret, now) {
                 return Err(no(StatusCode::FORBIDDEN, "Type the PIN on the Push."));
             }
-            store.can_open(&plugin)?;
+            self.can_open(store, &plugin)?;
             secret.map(String::from)
         } else {
             self.check(&plugin, &digits)?;
@@ -594,6 +617,24 @@ impl Windows {
     fn start(self: &Arc<Self>, store: &Arc<Store>, mut session: Session) -> Result<Value, Refused> {
         let secret = session.secret.clone();
         let mut all = self.all();
+        let is_setup = session.plugin == SETUP;
+        match &all.setup {
+            None if is_setup => return Err(conflict(SETUP_OVER)),
+            Some(setup) if setup.runs => {
+                if !is_setup {
+                    return Err(conflict("An installer is open. Finish it first."));
+                }
+                // another page takes its window over: the installer goes on
+                let ours = all.session.as_mut().filter(|s| s.plugin == SETUP);
+                let ours = ours.ok_or_else(|| conflict(SETUP_OVER))?;
+                (ours.secret, ours.token) = (secret.clone(), None);
+                if let Some(viewer) = ours.viewer.take() {
+                    let _ = viewer.shutdown(Shutdown::Both);
+                }
+                return Ok(json!({ "session": secret }));
+            }
+            _ => {}
+        }
         all.number += 1;
         let number = all.number;
         session.number = number;
@@ -687,6 +728,14 @@ impl Windows {
             std::io::Write::write_all(input, line.as_bytes()).ok()
         })?;
         sent.ok_or_else(|| conflict("The window is not open."))?;
+        Ok(json!({ "ok": true }))
+    }
+
+    fn done(self: &Arc<Self>, _: &Store, [secret]: [String; 1]) -> Result<Value, Refused> {
+        self.mine(&secret, |_| ())?;
+        let mut all = self.all();
+        let setup = all.setup.as_mut().filter(|s| s.runs);
+        setup.ok_or_else(|| conflict(SETUP_OVER))?.wish = Wish::Done;
         Ok(json!({ "ok": true }))
     }
 

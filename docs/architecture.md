@@ -543,9 +543,25 @@ At its start, Push Manager ends the installers of one that died, and deletes `ru
 `yabridge-host.exe` is a start script. Push Manager writes it. All its variables are in the script, and it
 writes no log, so no other file can be missing.
 
-**Installers** (`installer.rs`): Inno Setup and NSIS, without questions. Others are refused. Limit:
-180 s. New `.vst3` files and folders move out of the Windows drive. New files in `ProgramData` and
+**Installers** (`installer.rs`): Inno Setup, NSIS and `.msi` (through Wine's `msiexec`) run without
+questions first. Limit: 180 s. All other programs, and those whose silent run fails, takes too long or
+brings no VST3 plugin, are shown to the user (`plugins/window/setup.rs`):
+
+- The job waits. The page has **Open it** while `job.setup` in `GET /api/plugins` is not empty. That opens
+  a window with the name `:setup`, with the same PIN, cookie, Xvnc and WebSocket as a plugin's window.
+- Then the job runs the installer on that screen, in Live's Wine folder, on a Wine desktop of its own
+  (`explorer /desktop=push-setup,1024x768`). So it never uses Live's `DISPLAY`. `plugin-window --watch` only
+  gives new windows the keys.
+- Nothing waits for it. Go has the turn back (`Owner::lend`), so **Prepare for update** and an update of Push
+  Hack work. A restart of Live ends the installer first (`Owner::clear_the_way`). Then the job asks Go for its
+  turn again.
+- The installer and its window end together: when it has ended, with **Done**, with **Cancel**, after 15 minutes
+  without use, or above 800 MB. Only the programs of the job are ended. The pace (`pace.rs`) holds only
+  the screen's programs, not the installer: it has nice 19, and Wine's server could wait for it.
+
+After any run: new `.vst3` files and folders move out of the Windows drive. New files in `ProgramData` and
 `users` are copied (2 GB and 20,000 files at most). It follows no links.
+If there is no VST3 plugin, the page names the new VST2, AAX and CLAP plugins.
 
 **Priority** (`priority.rs`): Live's limit for realtime priority is 0. `watch` raises it to 60, and the
 limit for locked memory to 256 MB, soon after each start of Live. The plugins' processes get
