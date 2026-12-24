@@ -265,7 +265,7 @@ set. For the user's own files (`add.go`) it does the same without a download.
 | `recipes.json`, `recipes.go` | The plugins we can install. See [plugin-recipes.md](plugin-recipes.md) |
 | `install.go`, `add.go`, `job.go` | The two jobs, their limits and their notes. A job that fails or is stopped takes back what it did |
 | `fetch.go`, `helper.go` | Downloads (https, size, SHA-256) and the Python helpers. `Get` is the download alone, also for the Rust part |
-| `owner.go` | The lock `owner.lock`: one program works with the plugins |
+| `owner.go` | The lock `owner.lock`: one program works with the plugins. Who takes it must keep `release`, or the garbage collector closes the file and the lock is free |
 | `bundles.go`, `packs.go`, `disk.go` | Put a plugin or a preset set in place. File access that does not follow links |
 | `apply.go` | What happens to plugins while Live is stopped, and after a power cut |
 | `state.go`, `rows.go` | The state file, and the list for the page |

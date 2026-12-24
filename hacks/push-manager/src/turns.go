@@ -114,11 +114,16 @@ func ownPlugins() {
 
 var ownerTry = time.Second // var: tests
 
+// ownerRelease is never called, only kept: it holds the file of the lock open. Nobody has the file:
+// the garbage collector closes it, and then a second owner can come.
+var ownerRelease func()
+
 func takeOwnerLock(dir string) {
 	said := ""
 	for {
-		_, err := plugins.OwnerLock(dir)
+		release, err := plugins.OwnerLock(dir)
 		if err == nil {
+			ownerRelease = release
 			return
 		}
 		if said != err.Error() {

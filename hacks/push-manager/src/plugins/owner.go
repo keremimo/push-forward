@@ -13,7 +13,8 @@ var ErrOwned = errors.New("another program works with the plugins")
 
 // OwnerLock makes this program the owner of dir, and of all that belongs to plugins: only the owner
 // reads and writes there. The Rust part takes the same lock. The kernel frees it when we end, also
-// after a kill. It does not wait: errors.Is(err, ErrOwned) = try again.
+// after a kill. Keep release as long as the lock is needed: when nobody has it any more, the garbage
+// collector closes the file, and the lock is gone. It does not wait: errors.Is(err, ErrOwned) = try again.
 func OwnerLock(dir string) (release func(), err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err

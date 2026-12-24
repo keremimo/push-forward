@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -352,6 +353,8 @@ func TestOwnerWaitsForTheLock(t *testing.T) {
 	}
 	release()
 	<-done
+	runtime.GC() // a file that nobody keeps is closed after it, and the lock is gone
+	time.Sleep(100 * time.Millisecond)
 	if _, err := plugins.OwnerLock(dir); !errors.Is(err, plugins.ErrOwned) {
 		t.Errorf("%v", err)
 	}
