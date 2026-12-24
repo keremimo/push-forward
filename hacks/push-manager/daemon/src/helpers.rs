@@ -40,10 +40,10 @@ pub const RACK: &str =
 
 static WRITES: Mutex<()> = Mutex::new(());
 
-/// Runs one of the scripts from `dir`, a folder of ours that user ableton can read. Writes the ones
-/// that are not there or differ. Gives its output, one line of JSON.
+/// Runs one of the scripts from `dir`, a folder of ours that user ableton can read. Writes what it
+/// needs and is not there or differs. Gives its output, one line of JSON.
 pub fn python(dir: &Path, script: &str, run: &Run, args: &[&OsStr]) -> Result<Vec<u8>, String> {
-    put(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    put(dir, script).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = dir.join(script);
     // -I: nothing from the user's own Python folders
     let mut all: Vec<&OsStr> = vec!["python3".as_ref(), "-I".as_ref(), path.as_ref()];
@@ -60,9 +60,11 @@ pub fn python(dir: &Path, script: &str, run: &Run, args: &[&OsStr]) -> Result<Ve
     })
 }
 
-fn put(dir: &Path) -> io::Result<()> {
+fn put(dir: &Path, script: &str) -> io::Result<()> {
     let _one = WRITES.lock();
-    for (name, text) in FILES {
+    // PLUGIN_INFO is alone, as in Go
+    let needs = |name: &str| (name == PLUGIN_INFO) == (script == PLUGIN_INFO);
+    for (name, text) in FILES.into_iter().filter(|(name, _)| needs(name)) {
         let path = dir.join(name);
         if fs::read(&path).is_ok_and(|now| now == text.as_bytes()) {
             continue;
@@ -237,16 +239,20 @@ mod tests {
     fn scripts_are_written_once_and_again_when_changed() {
         let t = Folder::new();
         let dir = t.0.join("helper");
-        put(&dir).unwrap();
+        put(&dir, PLUGIN_JOB).unwrap();
         let path = dir.join("formats.py");
         let first = fs::metadata(&path).unwrap();
         assert_eq!(first.mode() & 0o777, 0o644);
-        put(&dir).unwrap();
+        put(&dir, PLUGIN_JOB).unwrap();
         assert_eq!(fs::metadata(&path).unwrap().ino(), first.ino());
         fs::write(&path, "old").unwrap();
-        put(&dir).unwrap();
+        put(&dir, PLUGIN_JOB).unwrap();
         assert_eq!(fs::read(&path).unwrap(), FILES[0].1.as_bytes());
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 4); // no temporary one
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3); // no temporary one
+        let racks = t.0.join("racks");
+        put(&racks, PLUGIN_INFO).unwrap();
+        let names = fs::read_dir(&racks).unwrap().map(|e| e.unwrap().file_name());
+        assert_eq!(names.collect::<Vec<_>>(), [PLUGIN_INFO]);
     }
 
     #[test]
