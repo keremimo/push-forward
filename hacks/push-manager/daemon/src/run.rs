@@ -316,7 +316,6 @@ struct Said {
 /// script, a signal to ours does not reach it. Live gets its session from `start-stop-daemon -b`.
 /// That one closes no descriptor for Live: all that we open must be close-on-exec. std and
 /// `files::place` do that, rustix only when asked.
-#[allow(dead_code)] // live needs it
 pub struct Script {
     /// "A=b", all of it
     pub environment: Vec<String>,
@@ -324,7 +323,6 @@ pub struct Script {
 }
 
 /// Who is killed after the limit.
-#[allow(dead_code)] // live needs it
 #[derive(Clone, Copy, PartialEq)]
 pub enum Late {
     /// A stop: a late kill of its children would hit the new Live.
@@ -334,9 +332,8 @@ pub enum Late {
 }
 
 /// It begins when we write a line. We die before: end of input, it never runs. `exec` keeps the number.
-const GATE: &str = r#"umask 022; read -r go && exec "$0" "$@""#;
+pub const GATE: &str = r#"umask 022; read -r go && exec "$0" "$@""#;
 
-#[allow(dead_code)] // live needs it
 impl Script {
     /// `begin` gets its number before its first line runs, to tell the guard. false: it never runs,
     /// and this gives Ok(false).

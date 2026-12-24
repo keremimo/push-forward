@@ -221,7 +221,12 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 | `run.rs` | Starts other programs. `Run`: a helper as user `ableton`, with limits for time and output, stopped at once when asked. `Script`: `/etc/init.d/push3`, with what a boot gives it (nice 0, no ignored signal, limits of init), because Live keeps it |
 | `owner.rs` | What the plugin routes share: one change at a time here, then the turn of Go |
 | `helpers.rs` | The Python helpers and the rack template (the same files as in Go, built in), and what `plugin_info.py` says |
-| `live/`, `plugins/`, `racks/`, `folders.rs` | The Plugins page. Not finished: `READY` is `false`, so Go answers these routes |
+| `live/mod.rs` | `/api/vst3`, and the one way to restart Live: `Live::restart` (work to do while Live is off, and after it), `Live::recover` for our start. Not in use yet: Go answers these routes until `plugins/`, `racks/` and `folders.rs` are ready too |
+| `live/stack.rs` | One restart: marker, stop, wait until the old Live is gone, changes, start until a new Live stays. The rules are at the top of `src/vst3scan/guard.go`, for Go and Rust |
+| `live/guard.rs` | The guard: this program again with `live-guard`, in a session of its own. It starts Live when Push Manager dies or hangs while Live is stopped |
+| `live/look.rs` | Which processes are Live, by command line and start time. Kills only what was noted before the stop |
+| `live/prefs.rs` | The switch for plugins in Live's `Preferences.cfg`: one byte, with a backup, safe over a power cut |
+| `plugins/`, `racks/`, `folders.rs` | The rest of the Plugins page. Not finished: `READY` is `false`, so Go answers these routes |
 | `tmp.rs` | The folder `files-tmp`: one Rust part at a time (waits 2 s for the one before, else exit code 3 without a line in the log), emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
 | `rest.rs` | An answer before the whole body has come (403, 413, 507): lets Go read it before the connection closes |
 | `files/place.rs` | The only way to a file of the user: checks the path and its links, then opens folder by folder without any link |
