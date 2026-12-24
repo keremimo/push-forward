@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/push-draw", "crates/push-midi", "crates/push-screen", "crates/push-shm", "hacks/push-catalog/daemon", "hacks/push-display/hook", "hacks/push-manager/daemon"]
+members = ["crates/push-draw", "crates/push-midi", "crates/push-screen", "crates/plugin-link", "crates/push-shm", "hacks/push-catalog/daemon", "hacks/push-display/hook", "hacks/push-manager/daemon"]
 
 # for the programs. hook has its own few
 [workspace.dependencies]
