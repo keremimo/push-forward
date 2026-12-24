@@ -53,7 +53,6 @@ func TestSavedOverOurs(t *testing.T) {
 		"saved by Live": func(p string) []byte { return liveSaves(t, p) },
 		"not a rack":    func(string) []byte { return []byte("mine") },
 		"cut":           func(p string) []byte { return liveSaves(t, p)[:100] },
-		"empty":         func(string) []byte { return nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -147,6 +146,66 @@ func TestBareRackStaysOurs(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(syn); !bytes.Equal(got, ours) {
 		t.Error("not written again")
+	}
+	if r := Clear(e.cfg); r.Removed != 1 || exists(syn) {
+		t.Errorf("%+v", r)
+	}
+}
+
+// Empty is what a power cut leaves. No user made it.
+func TestEmptyRackIsOurs(t *testing.T) {
+	e := newEnv(t)
+	e.add(uidA, "Syn", "Acme", "instrument")
+	Sync(e.cfg)
+	syn := filepath.Join(e.inst, "Acme", "Syn.adg")
+	ours, _ := os.ReadFile(syn)
+	_ = os.WriteFile(syn, nil, 0o644)
+	if r := Sync(e.cfg); r.Written != 1 || exists(filepath.Join(e.inst, "Acme", "Syn (2).adg")) {
+		t.Errorf("%+v", r)
+	}
+	if got, _ := os.ReadFile(syn); !bytes.Equal(got, ours) {
+		t.Error("not repaired")
+	}
+	_ = os.WriteFile(syn, nil, 0o644)
+	if r := Clear(e.cfg); r.Removed != 1 || exists(syn) {
+		t.Errorf("%+v", r)
+	}
+}
+
+// A disk error says nothing about whose rack it is. It is left alone, stays on our
+// list, and gets no second one beside it.
+func TestUnreadableRack(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read all")
+	}
+	e := newEnv(t)
+	e.add(uidA, "Syn", "Acme", "instrument", Param{ID: 7, Flags: 1})
+	Sync(e.cfg)
+	syn := filepath.Join(e.inst, "Acme", "Syn.adg")
+	ours, _ := os.ReadFile(syn)
+	alone := func(when string, r Result) {
+		t.Helper()
+		if !exists(syn) || exists(filepath.Join(e.inst, "Acme", "Syn (2).adg")) || !e.files(e.inst)["Acme/Syn.adg"] ||
+			r.Written != 0 || r.Removed != 0 || len(r.Errors) != 1 {
+			t.Errorf("%s: %+v, list %v", when, r, e.files(e.inst))
+		}
+	}
+	if err := os.Chmod(syn, 0); err != nil {
+		t.Fatal(err)
+	}
+	alone("sync", Sync(e.cfg))
+	alone("sync again", Sync(e.cfg))
+	all := e.run.plugins
+	e.run.plugins = nil
+	alone("plugin gone", Sync(e.cfg))
+	alone("switched off", Clear(e.cfg))
+	e.run.plugins = all
+	_ = os.Chmod(syn, 0o644)
+	if r := Sync(e.cfg); r.Written != 0 || len(r.Errors) != 0 {
+		t.Errorf("readable again: %+v", r)
+	}
+	if got, _ := os.ReadFile(syn); !bytes.Equal(got, ours) {
+		t.Error("changed")
 	}
 	if r := Clear(e.cfg); r.Removed != 1 || exists(syn) {
 		t.Errorf("%+v", r)

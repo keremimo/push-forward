@@ -483,38 +483,57 @@ func mkdirSafe(root, rel string, owner [2]int, dirs map[string]bool) error {
 }
 
 // isBareRack: rack with no plugin state in it, as we write them. Rack that Live
-// saved has the state in <ProcessorState>. Cannot be read as rack: not bare.
-// Copy from core/livedevice (private there, and core is frozen).
-func isBareRack(path string) bool {
+// saved has the state in <ProcessorState>. Not a rack at all: not bare. Empty: bare,
+// a power cut leaves that. Error: disk cannot say.
+// From core/livedevice (private there, and core is frozen).
+func isBareRack(path string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer f.Close()
-	z, err := gzip.NewReader(f)
+	data, err := io.ReadAll(io.LimitReader(f, 16<<20))
+	if err != nil || len(data) == 0 {
+		return err == nil, err
+	}
+	z, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
-		return false
+		return false, nil
 	}
 	xml, err := io.ReadAll(io.LimitReader(z, 16<<20))
 	if err != nil {
-		return false
+		return false, nil
 	}
-	return bytes.Contains(xml, []byte("<ProcessorState />")) && !bytes.Contains(xml, []byte("<ProcessorState>"))
+	return bytes.Contains(xml, []byte("<ProcessorState />")) && !bytes.Contains(xml, []byte("<ProcessorState>")), nil
 }
 
-// dropSaved takes files off our list that the user saved over. Any doubt: it is
-// the user's. File gone, or folder on the way swapped: stays listed, for the
-// code that deals with that.
-func (m manifest) dropSaved(root string) {
+// dropSaved takes files off our list that the user saved over. Any doubt about
+// what is in it: it is the user's. File gone, or folder on the way swapped: stays
+// listed, for the code that deals with that. It gives those that the disk cannot
+// read: nobody knows whose they are, so they stay as they are, and listed.
+func (m manifest) dropSaved(root string, res *Result) (unread map[string]bool) {
+	unread = map[string]bool{}
 	for f := range m.files {
 		p := filepath.Join(root, f)
 		if parentsPlain(root, f) != nil {
 			continue
 		}
-		if st, err := os.Lstat(p); err == nil && !(st.Mode().IsRegular() && isBareRack(p)) {
+		st, err := os.Lstat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		bare := false
+		if err == nil && st.Mode().IsRegular() {
+			bare, err = isBareRack(p)
+		}
+		if err != nil {
+			unread[f] = true
+			res.fail("%s: left as it is: %v", f, err)
+		} else if !bare {
 			delete(m.files, f)
 		}
 	}
+	return unread
 }
 
 func syncRoot(root string, wants []want, res *Result) {
@@ -523,7 +542,7 @@ func syncRoot(root string, wants []want, res *Result) {
 		res.fail("%s: %v", root, err)
 		return
 	}
-	old.dropSaved(root)
+	unread := old.dropSaved(root, res)
 	owner := ownerOf(root)
 	sort.Slice(wants, func(i, j int) bool {
 		if wants[i].dir != wants[j].dir {
@@ -553,6 +572,9 @@ func syncRoot(root string, wants []want, res *Result) {
 			break
 		}
 		taken[strings.ToLower(rel)] = true
+		if unread[rel] {
+			continue
+		}
 		xml, err := livedevice.RenderRack(livedevice.Rack{UID: w.uid, Name: w.name, Effect: w.kind == "effect", Params: w.params})
 		if err != nil {
 			res.fail("%s: %v", w.name, err)
@@ -585,6 +607,9 @@ func syncRoot(root string, wants []want, res *Result) {
 		res.Written++
 	}
 	for f := range old.files {
+		if unread[f] {
+			keep.files[f] = true
+		}
 		if keep.files[f] {
 			continue
 		}
@@ -684,8 +709,11 @@ func Clear(cfg Config) Result {
 			res.fail("%s: %v", root, err)
 			continue
 		}
-		m.dropSaved(root)
+		unread := m.dropSaved(root, &res)
 		for f := range m.files {
+			if unread[f] {
+				continue
+			}
 			ok, err := removeFile(root, f)
 			if err != nil {
 				res.fail("%s: %v", f, err) // stays listed

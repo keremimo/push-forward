@@ -397,7 +397,8 @@ Rules that must not break:
   a child that keeps a pipe open would hold us.
 - A rack in our folders is ours only if `.pluginracks` lists it **and** no plugin state is
   in it (`isBareRack` in `pluginracks`). Else the user saved it: never write over it, never
-  delete it, take it off the list.
+  delete it, take it off the list. An empty file is ours. A file that the disk cannot read
+  stays as it is, on the list.
 - `Preferences.cfg` is read again when Live is stopped, and only that content gets the new
   flag. Files of the user are replaced with `wholefile.Write` (sync, then rename).
 - No plugins and no presets in this repo or its releases. A recipe has a fixed version,
