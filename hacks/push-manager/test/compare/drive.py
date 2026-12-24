@@ -356,6 +356,10 @@ def processes():
     return out
 
 
+# Rosetta's own words when it gives up. It ends a program that reads /proc/N/cmdline while N ends
+EMULATOR = re.compile(r"(?m)^assertion failed \[.*\n?.*\(\w+\.cpp:\d+ \w+\)")
+
+
 def is_part(p):
     """The Rust part. Its short name is the number of a file until it sets it."""
     return p[2] == "pm-parts" or p[3].split(" ")[0] == "pm-parts" or " pm-parts" in p[3][:200]
@@ -571,8 +575,8 @@ def probe_head(what, body):
 
 
 class Case:
-    def __init__(self):
-        self.began = time.time()
+    def __init__(self, name=""):
+        self.name, self.began = name, time.time()
         self.steps, self.unexpected, self.notes, self.daemon, self.seen, self.ends = [], [], [], None, {}, []
         self.parts, self.part_pid, self.part_ends, self.tired, self.go, self.restarts = {}, None, [], False, None, False
         self.other = elsewhere()
@@ -895,18 +899,26 @@ class Case:
 
     def stop(self):
         if self.daemon:
-            code, begin = self.daemon.poll(), time.time()
-            if code is not None:
-                end = "BEFORE SIGTERM, with %d" % code
-            else:
-                state = "no answer"
+            code, state = self.daemon.poll(), "no answer"
+            if code is None:
                 with contextlib.suppress(Exception):
                     state = self.part_state()
+                if state == "no answer":  # its end can take a moment
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        code = self.daemon.wait(3)
+            begin = time.time()
+            if code is not None:
+                end = "BEFORE SIGTERM, with %d" % code
+                self.tell_end(code)
+            else:
                 self.part_ends.append(state)
                 self.daemon.terminate()
                 try:
-                    self.daemon.wait(5)
+                    code = self.daemon.wait(5)
                     end = "by itself, " + ("under 2 s" if time.time() - begin < 2 else "2 to 5 s")
+                    if code != -signal.SIGTERM:
+                        end = "NOT BY SIGTERM, with %d" % code
+                        self.tell_end(code)
                 except subprocess.TimeoutExpired:
                     self.daemon.kill()
                     self.daemon.wait()
@@ -918,6 +930,21 @@ class Case:
                 until(lambda: not self.part_left(), 1)
             if self.part_left():
                 self.ends.append("PART OF THE PROGRAM STILL RUNS")
+
+    def tell_end(self, code):
+        """The program is gone, and nobody told it to end: all that says why."""
+        how = "exit status %d" % code
+        if code < 0:
+            how = "signal %d, %s" % (-code, signal.strsignal(-code))
+        text = open(LOG, errors="replace").read()
+        cause = re.search(r"(?m)^(panic|fatal error|SIG[A-Z]+|unexpected fault|runtime: |assertion failed)", text)
+        first = max(0, (cause.start() if cause else len(text)) - 3000)  # Go says why first, then come its goroutines
+        kills = [x for f in ("/sys/fs/cgroup/memory.events", "/sys/fs/cgroup/memory/memory.oom_control") if os.path.exists(f)
+                 for x in open(f).read().split("\n") if x.startswith("oom_kill ")]
+        print("THE PROGRAM IS GONE: %s\n%s; %s of the container. Last step: %d %s\nIts last output:" % (
+            self.name, how, kills[0] if kills else "oom_kill unknown", len(self.steps), self.steps[-1]["step"] if self.steps else "(none)"), text[first:first + 7000], sep="\n", file=sys.stderr, flush=True)
+        if EMULATOR.search(text):
+            print("This is the emulator of the Mac, not the program: see README.md, \"Emulator\"", file=sys.stderr, flush=True)
 
     def part_left(self):
         return [p for p in processes() if is_part(p) and not p[4]]
@@ -1018,7 +1045,7 @@ def run(side, go, rust, part, long="short"):
     for group, name, data, todo in [c for c in cases.ALL if c[0] == wanted and fnmatch.fnmatchcase(c[1], "*%s*" % os.environ.get("CASES", ""))][int(i) - 1::int(n)]:
         began = time.time()
         fresh(data)
-        c = Case()
+        c = Case("%s: %s" % (group, name))
         try:
             todo(c)
             end = c.end()

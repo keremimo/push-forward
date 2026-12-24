@@ -75,6 +75,19 @@ Two kinds of rules do not depend on the comparison:
 
 **Only in containers:** the cases delete, mount and fill disks. `drive.py` ends at once if it does not run as root in a container that `run.sh` made.
 
+### Emulator
+
+If the program ends before the test tells it to, the test prints `THE PROGRAM IS GONE`: the exit status or signal, `oom_kill` of the container, the last step, and the last output of the program. In the result, that case has `BEFORE SIGTERM` or `NOT BY SIGTERM`.
+
+On a Mac with an ARM processor the containers run in Rosetta. It has a bug: a program that reads `/proc/N/cmdline` at the moment when process `N` ends is ended itself, with signal 5 and this text:
+
+```
+assertion failed [!readlink_result_self.is_error]: Could not readlinkat /proc/344/exe
+(ThreadContextFcntl.cpp:142 was_rosetta_process_invoked_directly)
+```
+
+A second text ends with `is_rosetta_process)`. Push Manager looks for Live in this way every 3 seconds, so it happens now and then, more often under load. A Push has no Rosetta: there the read only fails, and the program goes on. The test says when it was the emulator, but the run still counts as failed. Run the group again.
+
 ### The made-up Push
 
 The groups `web`, `plugins`, `racks`, `restart`, `folders` and `turns` run on a made-up Push. It is made in the container, by `compare/push.py` and `compare/made.py`:
