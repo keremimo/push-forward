@@ -555,6 +555,7 @@ impl Upload {
         shelf.clear(); // what did not come, or came twice: gone before the drive can be
         let safe = self.files.steps.land(shelf.folder());
         done.and(safe)?;
+        self.new.clear(); // closes the last file here: else the server makes a thread for that
         Ok(Placed::Names(names))
     }
 
