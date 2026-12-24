@@ -26,7 +26,8 @@ from drive import BOX, HACKS, MUSIC, OURS, PORT, SCREEN, is_part, processes, unt
 LOG, SHELF = BOX + "/log", OURS + "/files-tmp"
 CONFIG = {"id": "push-manager", "name": "Push Manager", "version": "0.1.0", "port": PORT, "binary": "push-manager",
           "allowed_roots": [MUSIC, "/run/media"], "settings": {"max_upload_size_mb": 2000, "show_hidden_files": False, "read_only": False}}
-RUST, GO, FAILED = ({"files": x, "picture": x} for x in ("rust", "go", "failed"))
+SLICES = "files", "picture", "plugins"
+RUST, GO, FAILED, STARTING = (dict.fromkeys(SLICES, x) for x in ("rust", "go", "failed", "starting"))
 BAD = []
 
 
@@ -70,7 +71,7 @@ def parts():
 def seen():
     """Who answers, not what /api/status says of it."""
     out = {}
-    for part, path in ("files", "/api/%6cist"), ("picture", "/api/display/%73creenshot"):
+    for part, path in ("files", "/api/%6cist"), ("picture", "/api/display/%73creenshot"), ("plugins", "/api/%70lugins"):
         s = ask(path)[0]
         out[part] = {404: "rust", 200: "go"}.get(s, s)
     return out
@@ -175,7 +176,7 @@ def failed_and_works(m, what, limit, starts):
 # --- the groups: rows of the table ---
 
 def go_parts():
-    for text, want in ("files", {"files": "go", "picture": "rust"}), ("picture\n", {"files": "rust", "picture": "go"}), ("all", GO), ("# mine\nfiles # why\npicture\n", GO), ("nonsense\nfile\n\0\xff\n", RUST), ("\ufeffALL\r\n", GO), ("", RUST):
+    for text, want in ("files", {**RUST, "files": "go"}), ("picture\n", {**RUST, "picture": "go"}), ("plugins\n", {**RUST, "plugins": "go"}), ("all", GO), ("# mine\nfiles # why\npicture\nplugins\n", GO), ("nonsense\nfile\n\0\xff\n", RUST), ("\ufeffALL\r\n", GO), ("", RUST):
         m = Manager(go_parts=text)
         s = m.state(want, 20)
         check("go-parts %r: %s" % (text, want), s is not None and seen() == want, (parts(), seen()))
@@ -411,15 +412,14 @@ def stuck():
     check("the stuck part is still there", left() == [old], left())
     m.start()
     check("Go answers at once", not works(), works())
-    waits = {"files": "starting", "picture": "starting"}
     other = []
     end = time.time() + 60
     while time.time() < end:
-        if parts() != waits:
+        if parts() != STARTING:
             other.append(parts())
         time.sleep(0.5)
     check("a minute later it is still `starting`", not other, other[:3])
-    check("Go answers all routes", not works() and seen() == GO, (works(), seen()))
+    check("Go answers files and picture, nobody the plugins: the stuck one owns them", not works() and seen() == {**GO, "plugins": 503}, (works(), seen()))
     pauses = re.findall(r"parts: the part before this one still runs .*Next start in (\w+)", m.log())
     check("pauses of 5 s, 10 s, then 30 s", pauses[:3] == ["5s", "10s", "30s"], m.log()[-1500:])
     os.kill(old, signal.SIGKILL)  # as when its drive answers again
@@ -609,7 +609,7 @@ def updates():
     check("%s has no Rust part" % first, parts() == "no field" and not left(), parts())
 
     update("9.0.2-bench")
-    until(lambda: parts() != {"files": "starting", "picture": "starting"}, 20)
+    until(lambda: parts() != STARTING, 20)
     check("after the update: Rust answers", parts() == RUST and not works() and seen() == RUST, (parts(), works()))
 
     update("9.0.3-bench")

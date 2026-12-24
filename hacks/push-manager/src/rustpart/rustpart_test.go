@@ -57,7 +57,6 @@ func TestMain(m *testing.M) {
 	self.Close()
 	if dir := os.Getenv("RUSTPART_REAL"); dir != "" {
 		program = real
-		withoutPlugins()
 		fmt.Println(realFront(dir))
 		select {}
 	}
@@ -68,10 +67,6 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
-
-// withoutPlugins: the built program has not this slice yet. When it has, the tests with the real one
-// fail, because it says one name too many: then take this away.
-func withoutPlugins() { known = []string{"files", "picture"} }
 
 type front struct {
 	*testing.T
@@ -558,10 +553,9 @@ func TestRealProgramWaits(t *testing.T) {
 	if runtime.GOARCH != "amd64" || testing.Short() {
 		t.Skip("only for amd64, 90 s")
 	}
-	old, all := program, known
+	old := program
 	program = real
-	withoutPlugins()
-	t.Cleanup(func() { program, known = old, all })
+	t.Cleanup(func() { program = old })
 	dir := t.TempDir()
 	if err := os.Mkdir(dir+"/files-tmp", 0o700); err != nil {
 		t.Fatal(err)
@@ -1337,10 +1331,9 @@ func TestRealProgram(t *testing.T) {
 	}
 	t.Logf("gone after %v, log %q", time.Since(start), log)
 
-	old, all := program, known
+	old := program
 	program = real
-	withoutPlugins()
-	t.Cleanup(func() { program, known = old, all })
+	t.Cleanup(func() { program = old })
 	g := begin(t, "good", func(c *Config, _ *http.Server) { c.Hello.ConfigDir = dir })
 	eventually(t, "refused or used", func() bool { return g.p.State()["files"] != "starting" })
 	t.Logf("%v %q", g.p.State(), g.lines())

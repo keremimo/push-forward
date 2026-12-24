@@ -154,7 +154,7 @@ For a test build with another version, set `PUSH_HACK_VERSION=0.1.99-alpha`. The
 
 - `release_keys_test.sh`: which update keys the Makefile of push-manager builds in.
 - `sign_test.sh`: `sign-release.sh`, see below.
-- `programs_test.sh`: the committed programs have the version in `VERSION`, and are no bench builds. The part of push-manager in Rust (`src/rustpart/program`) is built from the sources of now. It is 3.4 MB at most, and `push-manager` 15 MB. The test also changes one byte in each file that is built into the part, on a copy, and expects that `program-sources.sh check` sees it.
+- `programs_test.sh`: the committed programs have the version in `VERSION`, and are no bench builds. The part of push-manager in Rust (`src/rustpart/program`) is built from the sources of now. It is 4.8 MB at most, and `push-manager` 16 MB, so that nothing grows without notice. The test also changes one byte in each file that is built into the part, on a copy, and expects that `program-sources.sh check` sees it.
 
 ## sign-release.sh
 

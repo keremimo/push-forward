@@ -686,6 +686,13 @@ fn bodies_go_through_as_they_come() {
         let took = start.elapsed().as_millis() as u64;
         assert!((n * 200..n * 200 + 350).contains(&took), "{n}: {took} ms");
     }
+    let peak = || {
+        let status = fs::read_to_string(format!("/proc/{}/status", go.child.id())).unwrap();
+        let peak = status.lines().find_map(|l| l.strip_prefix("VmHWM:"));
+        let peak = peak.unwrap().trim().trim_end_matches(" kB");
+        peak.parse::<u32>().unwrap()
+    };
+    let before = peak(); // most of it is the program with all tests in it
     let mut up = go.connect();
     let (piece, times) = (vec![7; 1 << 20], 200);
     write!(
@@ -698,11 +705,8 @@ fn bodies_go_through_as_they_come() {
         up.write_all(&piece).unwrap();
     }
     assert_eq!(answer(&mut up), (200, (times << 20).to_string()));
-    let status = fs::read_to_string(format!("/proc/{}/status", go.child.id())).unwrap();
-    let peak = status.lines().find_map(|l| l.strip_prefix("VmHWM:"));
-    let peak = peak.unwrap().trim().trim_end_matches(" kB").parse::<u32>();
-    // most of it is the program with all tests in it. The body has 200 MB
-    assert!(peak.clone().unwrap() < 30_000, "{peak:?} kB");
+    let more = peak() - before;
+    assert!(more < 3_000, "{more} kB on top of {before} kB, for 200 MB");
 }
 
 #[test]
