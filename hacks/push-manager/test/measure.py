@@ -7,7 +7,7 @@
     --nobody-plays  Live runs, and we cannot ask it: you say that no Set plays or records
 
 Each line gets a new start of each program, ROUNDS times (default 5), in alternating order: old new,
-new old, old new. The requests are as many as fill half a second. Shown: the middle, and from the
+new old, old new. The requests are as many as fill 0.7 s. Shown: the middle, and from the
 smallest to the largest. Then what the middle of NEW says, if it rises by more than 5 % and 10 ms, memory 3 MB:
   WORSE     all of NEW are above all of OLD, and a second measurement says the same: one of 70 is apart by chance
   NOT SURE  they overlap, or the second one does not say the same. Measure again, with more ROUNDS
@@ -18,7 +18,8 @@ As soon as a Set plays or records, all stops. Ctrl-C leaves nothing behind.
 The programs run beside the installed one, on their own ports. They see other disks: /data and
 /run/media are a new folder in F, /dev/snd is empty, /tmp is a new one of the same kind. So they touch
 no file of Live, of the hook or of the installed one, and the folder is removed at the end. We write
-at most 200 MB/s. (A copy by the program itself is as fast as the program is: that is measured.)
+at most 200 MB/s, and the time of an upload is without these waits. (A copy by the program itself is as
+fast as the program is: that is measured.)
 REST=s after each large line (60, small ones a sixth), IDLE=s for the idle line (600), SCALE=0.1 (1: the sizes of the plan):
 shorter, to try this script. Such numbers are good for nothing else.
 """
@@ -51,7 +52,7 @@ IDLE = float(os.environ.get("IDLE", "600"))
 ROUNDS = int(os.environ.get("ROUNDS", "5"))
 SCALE = float(os.environ.get("SCALE", "1"))
 MB = 1 << 20
-LONG, LONG_CPU = 0.5, 100  # s, ms: a round of a line lasts at least that
+LONG, LONG_CPU = 0.7, 100  # s, ms: a round of a line. The try can be twice too slow: then still 0.35 s
 NOT_SURE, VIEWER = "NOT SURE", "picture of the screen"
 SPEED = 200 * MB  # a second: more could make Live wait
 MUSIC = "/data/Music"  # as the program sees it
@@ -204,7 +205,7 @@ class Manager:
     def __init__(self, program, where="/data"):
         self.go = program.endswith(":go")
         self.program = os.path.abspath(program[:-3] if self.go else program)
-        self.process, self.log, self.lock = None, None, None
+        self.process, self.log, self.lock, self.waited = None, None, None, 0
         self.folder = where + "/" + PREFIX + secrets.token_hex(4)
 
     def __enter__(self):
@@ -317,6 +318,10 @@ class Manager:
 
     # -- requests --
 
+    def clock(self):
+        """Stands still while we hold an upload back: that would hide a slower program."""
+        return time.monotonic() - self.waited
+
     def ask(self, path, method="GET", body=None, headers=None, good=(200,)):
         """Answer as (bytes read, last piece). body: bytes, or a list of pieces."""
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=600)
@@ -332,6 +337,7 @@ class Manager:
             for p in pieces:
                 c.send(p)
                 pace.wait(len(p))
+            self.waited += pace.waited
             r = c.getresponse()
             n, last, room = 0, b"", bytearray(MB)
             while True:
@@ -436,12 +442,14 @@ class Pace:
     """At most SPEED."""
 
     def __init__(self):
-        self.begin, self.n = time.monotonic(), 0
+        self.begin, self.n, self.waited = time.monotonic(), 0, 0
 
     def wait(self, n):
         self.n += n
         if self.n > 4 * MB:
-            time.sleep(max(0, self.begin + self.n / SPEED - time.monotonic()))
+            begin = time.monotonic()
+            time.sleep(max(0, self.begin + self.n / SPEED - begin))
+            self.waited += time.monotonic() - begin
 
 
 class Peak(threading.Thread):
@@ -509,19 +517,26 @@ def times(program, where, number):
         if line.what.startswith(VIEWER):
             return 1
         line.prepare()
-        n, i, took = 1, 0, 0
-        while took < LONG / 2:
-            n = n if not took else max(n + 1, int(n * min(10, LONG / took)))
-            used, begin = m.used(), time.monotonic()
+
+        def room():  # each copy is a new folder. 1 GiB stays free
+            return (mb_free(where) - 1100) // (size(2048) // MB) if line.what.startswith("copy") else 1 << 30
+        n, i, took, used, real = 1, 0, 0, 0, time.monotonic()
+        while took < LONG / 2 and time.monotonic() - real < 5 and room() > 0:  # an upload can be nearly all waits
+            if i > 1:
+                n = max(n + 1, int(n * min(10, LONG / max(took, 0.001))))
+            n = min(n, room())
+            used, begin = m.used(), m.clock()
             for _ in range(n):
                 line.do(i)
                 i += 1
-            took, used = time.monotonic() - begin, m.used() - used
-        out = max(line.least, math.ceil(n * LONG / took))
-        if used * out / n < LONG_CPU:  # not longer than 10 s for it
-            out = max(out, min(math.ceil(n * LONG_CPU / max(used, 1000 / TICK)), int(10 * n / took)))
-        if line.what.startswith("copy"):  # each is a new folder. 1 GiB stays free
-            out = max(1, min(out, (mb_free(where) + i * size(2048) // MB - 1100) // (size(2048) // MB)))
+            took, used = m.clock() - begin, m.used() - used
+            if i == 1 and took < 2 * LONG:
+                took = 0  # the first one is slower
+        most = max(1, int(10 * i / (time.monotonic() - real)))  # 10 s
+        out = max(line.least, min(most, math.ceil(n * LONG / max(took, 0.001))))
+        if used * out / n < LONG_CPU:
+            out = max(out, min(most, math.ceil(n * LONG_CPU / max(used, 1000 / TICK))))
+        out = max(1, min(out, room() + i))
         return out
 
 
@@ -550,10 +565,10 @@ def one(program, where, number, n):
         line = list(lines(m))[number]
         line.prepare()
         time.sleep(1)
-        before, peak, begin = m.used(), Peak(m.memory), time.monotonic()
+        before, peak, begin = m.used(), Peak(m.memory), m.clock()
         for i in range(n):
             line.do(i)
-        took = time.monotonic() - begin
+        took = m.clock() - begin
         time.sleep(0.3)  # what is left to do after the answer
         out = {line.what + (", %d times" % n if n > 1 else "") + ", ms": took * 1000, "   processor time, ms": m.used() - before, "   memory at its peak, MB": peak.stop()}
         rest = round(REST / 6, 1) if line.small else REST

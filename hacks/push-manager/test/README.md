@@ -121,7 +121,7 @@ python3 load.py ./push-manager:go ./push-manager      # 25 minutes for each prog
 
 They start a second Push Manager on its own port. It has its own view of the disks: `/data`, `/run/media` and `/tmp` are new folders, and `/dev/snd` is empty. So it cannot touch files of Live or of the installed Push Manager. All files are in one folder, `/data/push-manager-measure-...`, which is removed at the end. Ctrl-C, pressed as often as you like, leaves nothing. After `kill -9` or a power cut the folder stays. The next start names it, and you must delete it.
 
-**Several rounds:** each line gets a new start of each program, five times, in alternating order. `measure.py` first tries how many requests fill half a second, and then asks both programs so often. You see the middle value, the smallest and the largest, and a word:
+**Several rounds:** each line gets a new start of each program, five times, in alternating order. `measure.py` first tries how many requests fill 0.7 s, and then asks both programs so often. You see the middle value, the smallest and the largest, and a word:
 
 | Word | Meaning |
 |---|---|
@@ -137,7 +137,7 @@ At the end, both scripts count and name the lines with `WORSE`, `NOT SURE` and a
 **Live comes first:**
 
 - The scripts stop if Live plays or records. They ask the installed Push Manager once a second. When a Set starts to play, they stop at once and remove all they made. If Live runs and there is no answer, you must give `--nobody-plays`.
-- They write test files at 200 MB/s at most, and never call `sync` for all disks. A copy by the program itself is as fast as the program is.
+- They write test files and send uploads at 200 MB/s at most. The time of an upload in `measure.py` is without the waits for that. While they wait the program works on, so look at its processor time too. And they never call `sync` for all disks. A copy by the program itself is as fast as the program is.
 - They stop if there is not enough free space. At least 1 GB stays free.
 - `load.py --test-set-plays` counts dropouts in a Set that plays and records. Use a Set made for the test only.
 
