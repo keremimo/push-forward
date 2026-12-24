@@ -386,6 +386,22 @@ fn live_gets_the_values_of_a_late_state() {
     live.end();
 }
 
+/// Live loads a preset: the window gets that state once, not the one before it
+#[test]
+fn the_window_gets_a_state_that_live_loads() {
+    let live = Live::new("loads");
+    let mut window = live.window();
+    let stream = crate::real::stream(vec![60]);
+    // SAFETY: living objects
+    let res = unsafe { (live.component.table().set_state)(live.component.me(), stream.me()) };
+    assert_eq!(res, OK);
+    assert_eq!(get(&mut window), (b'S', vec![60]));
+    let more = Some(Duration::from_millis(400));
+    window.set_read_timeout(more).unwrap();
+    assert!(window.read(&mut [0]).is_err());
+    live.end();
+}
+
 /// our call into Live does not come back while Live deletes the device
 #[test]
 fn a_call_that_hangs_does_not_hold_live() {

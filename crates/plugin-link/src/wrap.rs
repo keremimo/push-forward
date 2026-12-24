@@ -305,9 +305,8 @@ table_of!(COMPONENT_V: ComponentV for Component, on {
     routing_info(from: Me, out: Me) -> Res;
     activate_bus(kind: i32, way: i32, n: i32, on: u8) -> Res;
     set_active(on: u8) -> Res;
-    set_state(stream: Me) -> Res;
     get_state(stream: Me) -> Res;
-} own { query, add_ref, release, terminate, });
+} own { query, add_ref, release, terminate, set_state, });
 
 table_of!(CONTROLLER_V: ControllerV for Controller, on {
     initialize(context: Me) -> Res;
@@ -363,6 +362,16 @@ impl Component {
                 drop(it);
             }
             left
+        }
+    }
+
+    unsafe extern "C-unwind" fn set_state(me: Me, stream: Me) -> Res {
+        // SAFETY: living object, Live's own stream
+        unsafe {
+            let it = Self::of(me);
+            let res = (it.real.table().set_state)(it.real.me(), stream);
+            calm((), || it.link.live_loaded());
+            res
         }
     }
 

@@ -389,3 +389,8 @@ impl Stream {
         OK
     }
 }
+
+#[cfg(test)]
+pub fn stream(data: Vec<u8>) -> Com<StreamV> {
+    Stream::with(data)
+}

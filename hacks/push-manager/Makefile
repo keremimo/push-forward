@@ -52,7 +52,7 @@ ifneq ($(shell for k in $(KEYS); do echo "$$k" | grep -qE '^RW[A-Za-z0-9+/]{54}$
 $(error not a minisign Ed25519 public key: $(KEYS))
 endif
 
-.PHONY: all build build-local release-check rust test-rust test-drives test-live test-compare test-back clean fmt vet
+.PHONY: plugin-link all build build-local release-check rust test-rust test-drives test-live test-compare test-back clean fmt vet
 
 all: build
 
@@ -80,6 +80,10 @@ build-local:
 release-check:
 	@mkdir -p $(BUILD_DIR)
 	cd $(SRC_DIR) && $(GO_BUILD) -o ../$(BUILD_DIR)/release-check ./update/releasecheck
+
+# The live link that is built into the part in Rust (Docker). After a change of crates/plugin-link: this, then rust
+plugin-link:
+	../../crates/plugin-link/build.sh $(CURDIR)/daemon/src/plugins/plugin-link.so
 
 # The part in Rust (Docker). It is committed: `make` needs only Go. Neither VERSION nor the name is in it
 RUST_OUT  := $(SRC_DIR)/rustpart/program

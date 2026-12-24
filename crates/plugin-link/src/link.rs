@@ -50,6 +50,8 @@ pub struct Link {
     thread: Mutex<Option<(JoinHandle<()>, UnixStream)>>,
     edits: Mutex<Edits>,
     open: AtomicBool,
+    /// Live has loaded another state, the window does not know it
+    loaded: AtomicBool,
     stop: AtomicBool,
 }
 
@@ -64,6 +66,7 @@ impl Link {
             thread: Mutex::default(),
             edits: Mutex::default(),
             open: AtomicBool::new(false),
+            loaded: AtomicBool::new(false),
             stop: AtomicBool::new(false),
         });
         let mut all = lock(&ALL);
@@ -100,6 +103,13 @@ impl Link {
     pub fn live_set(&self, id: u32, value: f64) {
         if self.open.load(Ordering::Relaxed) {
             lock(&self.edits).live_set(id, value);
+        }
+    }
+
+    /// Live has loaded a state: preset, undo, Set
+    pub fn live_loaded(&self) {
+        if self.open.load(Ordering::Relaxed) {
+            self.loaded.store(true, Ordering::Release);
         }
     }
 
@@ -200,6 +210,9 @@ struct Window {
     inbox: Inbox,
     /// a number the plugin does not have never goes to Live
     known: HashSet<u32>,
+    /// then it gets the state that Live has loaded, if that is not the one it was `told`
+    due: Vec<Instant>,
+    told: Vec<u8>,
 }
 
 /// takes the socket's file away, however the thread ends
@@ -291,7 +304,10 @@ impl Serve<'_> {
             stream,
             inbox: Inbox::default(),
             known: HashSet::new(),
+            due: Vec::new(),
+            told: Vec::new(),
         };
+        self.link.loaded.store(false, Ordering::Relaxed); // it gets the state now
         window.learn(self.device);
         if self.give_state(&window).is_err() {
             self.closed();
@@ -317,6 +333,7 @@ impl Serve<'_> {
         for (id, value) in back {
             window.send(&change(id, value))?;
         }
+        self.pass_state(window)?;
         if !ready {
             return Ok(());
         }
@@ -340,7 +357,34 @@ impl Serve<'_> {
         Ok(())
     }
 
+    /// a state that Live has loaded goes to the window. asked more than once, as in `take_state`
+    fn pass_state(&self, window: &mut Window) -> io::Result<()> {
+        let now = Instant::now();
+        if self.link.loaded.swap(false, Ordering::AcqRel) {
+            window.told.clear();
+            window.due = AGAIN.iter().map(|t| now + *t).collect();
+        }
+        if window.due.iter().all(|t| *t > now) {
+            return Ok(());
+        }
+        window.due.retain(|t| *t > now);
+        let state = self.device.state();
+        if state.is_empty() || state == window.told {
+            return Ok(());
+        }
+        window.send(&message(b'S', &state))?;
+        window.told = state;
+        Ok(())
+    }
+
     fn answer(&mut self, window: &mut Window, ask: Ask) -> io::Result<()> {
+        // an edit in the window: a late state must not take it back
+        if !window.told.is_empty() && matches!(ask, Ask::Begin(_) | Ask::Change(..)) {
+            window.due.clear();
+        }
+        if matches!(ask, Ask::State(_)) {
+            window.due.clear();
+        }
         match ask {
             Ask::Begin(id) if window.knows(id, self.device) => {
                 if lock(&self.link.edits).begin(id)
