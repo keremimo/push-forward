@@ -95,8 +95,8 @@ reasoning behind it.
 ## Shared Rust crates (`crates/`)
 
 Push Manager moves from Go to Rust in steps. Its base is ready first, as small
-crates. No shipped program uses the first three yet. The program that will use
-them is `hacks/push-manager/daemon/` (see "The part in Rust" below). Design and decisions:
+crates. `hacks/push-manager/daemon/` uses `push-draw`, `push-screen` and `push-shm`
+(see "The part in Rust" below). No shipped program uses `push-midi` yet. Design and decisions:
 [the plan](../plans/2026-12-23-rust-screen-midi-drawing.md).
 
 `core/` is frozen: hacks pin it by tag, so it stays, but only bug fixes go in.
@@ -106,7 +106,7 @@ New shared code for our own programs goes into the crates.
 |---|---|---|
 | `push-draw` | Draws the screen: `Canvas`, `text`, `widgets`, `palette`, `layout`, and the pixel formats (`encode`, `decode`, `to_wire`). Same pixels as Go. No `unsafe`, no new memory while it draws | `core/gfx`, colors of `core/push3`, `core/display/codec.go` |
 | `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads. Nothing opens `/dev/snd` before 30 s of uptime: `Out::open` and `listen` want a value that only `wait_settled` gives | `core/alsaseq`, buttons and encoders of `core/push3` |
-| `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`). And `Usb`: the screen while Push3 is stopped | `core/display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
+| `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`). And `Usb`: the screen while Push3 is stopped | `core/display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
 | `push-shm` | The layout of the shared files. The hook uses it too | |
 | `compare` | Not a crate: the recordings of what the Go code does, and the tools that make them ([README](../crates/compare/README.md)) | |
 
@@ -116,6 +116,10 @@ How `push-screen` works:
   If Push Display was installed anew, it takes the new file and drops the old
   one. If `recheck` says true, the caller gives the screen and the buttons back to
   Live: the new Push app does not know about us.
+- `Screen::watch` gives a `Watch`. It maps `framebuf` read-only and has no method that
+  writes, so the compiler keeps the rule "one program draws". `read_whole` compares
+  both halves of the file, and tries again up to 10 times if a frame is just being
+  written.
 - `framebuf` and `mirror` are made by the hook only. `midiflt` and `midipass` are
   made here if they are missing, with real disk space, mode 0666 and the owner of
   the folder. They are never made shorter.
@@ -149,8 +153,8 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 | File | Role |
 |------|------|
 | `src/main.go` | HTTP server, routes, middleware. |
-| `src/files.go` | Filesystem operations. Follows the links of each path, checks it against the allowed roots, and then works through `os.Root`. |
-| `src/stats.go` | CPU, memory, disk, uptime, and IP stats, plus top processes. `watchedProcs()` combines a fixed set (Ableton Index, Live, Push3) with every currently installed hack that has a binary, read live off each `hack.json`. An installed or removed hack appears or disappears from the CPU breakdown with no push-manager restart. |
+| `src/files.go` | Filesystem operations, for the Files tab on the Push, and for the routes when the Rust part does not answer them (see "The part in Rust"). Follows the links of each path, checks it against the allowed roots, and then works through `os.Root`. |
+| `src/stats.go` | For the time when the Rust part does not answer `/api/stats`: CPU, memory, disk, uptime, and IP stats, plus top processes. `watchedProcs()` combines a fixed set (Ableton Index, Live, Push3) with every currently installed hack that has a binary, read live off each `hack.json`. An installed or removed hack appears or disappears from the CPU breakdown with no push-manager restart. |
 | `src/presets.go` | The preset index. It scans `.adv`/`.adg` files under Core Library, Factory Packs, and User Library, with an in-memory cache plus `presets.json`. `QueryPresets(PresetFilter)` and `presetFacets()` read it. Metadata (favourites, tags) lives in `preset_meta.json`. |
 | `src/live_bridge.go` | A one-shot JSON client to `127.0.0.1:7704` (the PushHack Remote Script): `bridgeCall(ns, cmd, args)` sends one request and returns the reply's data, with a longer timeout for loads. A load now returns when Live has loaded the item, or why not (`not_found`, `not_loadable`), instead of an enqueue ack. `liveLoad(name, category)` sends `browser.load` with the category as `scope`. `livePlugins()` sends `browser.list_plugins` and `livePluginLoad(plugin, preset)` sends `browser.load_plugin`. Also: `livePlay()`, `liveStop()`, `liveIsPlaying()`, `liveTempo()`, `liveBeat()`. |
 | `src/display.go` | The shared-memory bridge to push_hook.so — a thin wrapper over `core/display.Shm` (`var shm = &coredisplay.Shm{}`). `shmGetMode`/`shmSetMode`/`shmReadFrame`/`shmWritePixels` delegate straight through, so `ui_shadow.go`'s call sites did not need to change. `src/sharedfiles.go` looks every 5 seconds if `framebuf`, `mirror`, `midiflt` or `midipass` is another file than the mapped one (push-display was installed anew), connects to the new one, and gives the surface back to Live. Three modes: 0 = passthrough, 1 = bar, 2 = takeover. The OSD subsystem (single-line and multi-line renderers) has no second consumer and stayed local. A startup splash shows on each fresh hook attach, through `Shm.OnConnect`; `src/hookage.go` makes it wait until Push3 is past the hook's 8-second boot grace, so the starfield is drawn. A screenshot reads the framebuffer back with `shmReadFrame` plus `bgr565ToImage` (which calls `core/display.FromBGR565`) and encodes it with `png.Encode`. (`src/display_mirror.go` serves `GET /api/display/mirror`, a page that draws the panel's real picture into a canvas, and `/api/display/mirror/frame`, one PNG, both from the hook's `mirror` file through `core/display.Mirror`.) It captures only push-manager-owned frames (Shadow UI, OSD, or a pushed image), not the native Ableton UI — passthrough mode never copies that UI into shared memory. `setDirectDisplay` (`POST /api/display/direct`) adds a second output for when Push3 is stopped: `shmWritePixels` then also hands each frame to `core/display.USB`. Direct mode means another app owns the screen and buttons, so turning it on closes the Shadow UI and turns MIDI intercept off. While it is on, `shadowUIStart` and the MIDI chords do nothing. |
@@ -182,9 +186,18 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 
 ### The part in Rust
 
-`hacks/push-manager/daemon/` is the start of Push Manager in Rust. No slice is finished, so Go
-starts it, sees that, stops it and answers all routes itself. The messages between the two are in
-[the plan](../plans/2026-12-23-rust-push-manager-files.md), "Interfaces".
+`hacks/push-manager/daemon/` is the part of Push Manager in Rust. It answers Files, the state of the
+Push (`/api/stats`, drives, USB input) and the picture of the screen. The program is embedded in
+`push-manager`. Go starts it from memory, stays in front on port 7701, and passes the routes to it.
+If the part is not there, Go's own code answers. The messages between the two are in
+[the plan](../plans/2026-12-23-rust-push-manager-files.md), "Interfaces". What a user sees of it is in
+the README of Push Manager, "The part in Rust".
+
+A plain download does not go through Rust: Rust checks and opens the file, gives the open file to Go,
+and Go sends it. This saves processor time.
+
+The Rust part writes to no file of the hook. It keeps `framebuf` and `mirror` open, each once, and
+only for reading. In the list of processes it is called `pm-parts`.
 
 The Go side is `src/rustpart/`. The routes of each slice are in one table, `partRoutes` in `main.go`.
 
@@ -206,12 +219,23 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 | `link.rs` | The control link to Go: settings, connections, opened files |
 | `tmp.rs` | The folder `files-tmp`: one Rust part at a time, emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
 | `rest.rs` | An answer before the whole body has come (403, 413, 507): lets Go read it before the connection closes |
-| `files/`, `system.rs`, `picture.rs` | The slices. No routes yet |
+| `files/place.rs` | The only way to a file of the user: checks the path and its links, then opens folder by folder without any link |
+| `files/list.rs`, `files/change.rs` | `list`; `delete`, `copy`, `rename` |
+| `files/transfer.rs`, `files/form.rs` | `download` and `upload`; reads the multipart form as it comes |
+| `files/shelf.rs`, `files/steps.rs` | Where new files lie until they are whole, and what is saved before the answer. Writing in steps of 16 MiB, 1 GiB free, one writer for each disk |
+| `files/zip.rs`, `files/zip/sound.rs` | Writes a ZIP while it reads. Looks at each block of 256 KB first: leaves it as it is, packs it with our own small packer for sound, or with `miniz_oxide` |
+| `system.rs`, `system/` | `roots`, `stats`, `unmount`, USB input with a time limit for `modprobe` |
+| `picture.rs` | `screenshot` and `mirror`. No work without a viewer |
 | `tests.rs`, `tests/go.rs` | The tests. They play Go |
 
 `make rust` (Docker) builds it into `src/rustpart/program`. This file is committed, together with the
 hashes of its sources and of itself in `program.sources`. Run `make rust` and commit both after a
-change of `daemon/`, of the crates that it uses, or of the root `Cargo.toml` and `Cargo.lock`. `make` alone needs no Rust and no Docker.
+change of `daemon/`, of the crates that it uses, of `scripts/rust-program.sh`, or of the root `Cargo.toml`
+and `Cargo.lock`. Then run `make` and commit `push-manager` too. `make` alone needs no Rust and no Docker.
+
+`make test-rust` (Docker) runs its tests three times: as they are, with a real mount (`SYS_ADMIN`), and with
+FAT and ext4 images that are pulled out in the middle (`--privileged`, because of the loop devices). How the whole
+program is tested, Go against Rust, is in `hacks/push-manager/test/README.md`.
 
 ### How plugins are installed
 

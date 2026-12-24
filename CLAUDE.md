@@ -387,6 +387,32 @@ Rules that must not break:
   size and SHA-256, and the maker's own `https` address
   ([docs/plugin-recipes.md](docs/plugin-recipes.md)).
 
+## The part of Push Manager in Rust
+
+Rust answers Files, `/api/stats`, drives, USB input and the picture of the screen
+(`hacks/push-manager/daemon/`; how it works: [docs/architecture.md](docs/architecture.md),
+"The part in Rust"). Go starts it from memory and answers itself when it is not there.
+Rules that must not break:
+
+- After a change of `daemon/`, of `crates/push-draw`, `push-screen` or `push-shm`, of the root
+  `Cargo.toml` or `Cargo.lock`, or of `scripts/rust-program.sh`: run
+  `make -C hacks/push-manager rust`, then `make -C hacks/push-manager`, and commit
+  `src/rustpart/program`, `src/rustpart/program.sources` and `push-manager` in the same commit.
+  A built program cannot be merged: build it again after a merge.
+- In the Rust part, `files/place.rs` is the only way to a file of the user. No other code opens,
+  renames or deletes by a path that came from a request.
+- The Rust part maps `framebuf` and `mirror` read-only (`Screen::watch`, `Mirror`) and writes to no
+  file of the hook. Go is the only one that draws, until slice 2b moves that.
+- Headers between Go and Rust start with `Push-Part-`. Go removes them from each request of a client
+  and from each answer. Never read one of them before that, and never let one out.
+- The Rust part is called `pm-parts`, as `argv[0]` and as `comm`. Its command line never contains
+  `push-manager`: `/api/stats` and scripts find programs by that text.
+- As long as the Go code of a route is there, a fix goes into both. A wanted difference between them
+  gets a number in the plan (`plans/2026-12-23-rust-push-manager-files.md`, "Wanted differences") and
+  its lines in `test/compare/wanted.txt`.
+- Before a commit of a new `program`: `make -C hacks/push-manager test-rust test-compare test-back`
+  (Docker, about 30 minutes).
+
 ## Adding a New Hack
 
 New optional hacks live in their **own repo** (`push-hack-<id>`), not in

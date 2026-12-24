@@ -208,7 +208,19 @@ This script runs one command in a new Docker container, on a copy of the files. 
 
 `program-sources.sh` prints the SHA-256 of all that push-manager's part in Rust is built from: `hacks/push-manager/daemon`, the crates `push-draw`, `push-screen` and `push-shm`, the root `Cargo.toml` and `Cargo.lock`, and `rust-program.sh`. `make -C hacks/push-manager rust` writes this number and the SHA-256 of the program itself into `src/rustpart/program.sources`. With `check` the script compares both. If one differs, `make` in `hacks/push-manager` only prints a warning, and `programs_test.sh` fails. This also happens after a change in `Cargo.toml` or `Cargo.lock` for another program. Then run `make -C hacks/push-manager rust` and commit both files.
 
+For tests that need more rights, `rust-program.sh` takes two variables: `BOX_OPTIONS` (more options for `docker run`) and `TEST_ARGS` (for `cargo test`). `make -C hacks/push-manager test-rust` uses them for the tests with real drives. These need `--privileged`, because of loop devices.
+
 The release check on GitHub builds the program again before it builds the release. If the result is not the committed program, it stops and shows no number.
+
+## Tests of the finished push-manager
+
+They are in `hacks/push-manager/test/`. Its README explains all of them.
+
+| Command | What it does |
+|---|---|
+| `make -C hacks/push-manager test-compare` | Sends the same requests to Go and to the Rust part, and compares answers and files. All differences must be in `compare/wanted.txt`. Docker, about 10 minutes |
+| `make -C hacks/push-manager test-back` | Everything that can go wrong with the Rust part: Go must take over. Also updates from and to a release without it. Docker, Go, Python 3, about 10 minutes |
+| `test/measure.py`, `test/load.py` | Memory, processor time, and how long others wait for the disk. As root on Linux, also on a Push while no Set plays |
 
 ## name_test.sh
 

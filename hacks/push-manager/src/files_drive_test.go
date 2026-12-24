@@ -300,5 +300,19 @@ func TestOneSyncForEachRequest(t *testing.T) {
 			t.Errorf("%s: %d %s", what, code, body)
 		}
 	}
+	// The sync after the rename of a replaced file: its new name is there, its data maybe not
+	saveDisk = func(*os.File) error { return nil }
+	fresh()
+	n = 0
+	defer func(old func(*os.File) error) { syncFile = old }(syncFile)
+	syncFile = func(f *os.File) error {
+		if n++; n == 2 {
+			return syscall.EIO
+		}
+		return f.Sync()
+	}
+	if code, body := b.upload("other", "o.txt", "", "2"); code != 500 || n != 2 || !strings.Contains(body, "The change may be lost or not complete") {
+		t.Errorf("second sync: %d %s, %d syncs", code, body, n)
+	}
 	advancedRoot = data
 }

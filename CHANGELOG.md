@@ -28,7 +28,13 @@ between minor versions).
 
 ### Changed
 
-- `GET /api/status` of Push Manager has a new field `parts`: who answers the routes of Files and of the screen picture. It is `go` in this version. A file `go-parts` beside `hack.json` keeps the Go code when a later version answers them in Rust. See "The part in Rust" in `hacks/push-manager/README.md`.
+- Push Manager answers Files, the System page's numbers and the picture of the screen with a new part, written in Rust. It is inside `push-manager`: there is still one file to install. If this part stops, it is started again, and Go's code answers meanwhile. `GET /api/status` has a new field `parts` that says who answers. To use only the Go code, write `all` into a file `go-parts` beside `hack.json` and restart Push Manager. See "The part in Rust" in `hacks/push-manager/README.md`.
+- Files: an upload goes directly to the disk where it will be, no longer through the Push's memory first. An upload or a copy that fails leaves nothing behind.
+- Files: 1 GiB of the Push's disk stays free for Live. An upload or a copy that needs more gets 507 with the numbers. Push Manager writes in small steps, so that a recording in Live does not wait long for the disk.
+- Files: folder ZIPs with sound are smaller.
+- The live picture of the screen (`/api/display/mirror`) needs much less processor time when the screen moves. "Nothing new" (204) now comes after up to 1 second. New pictures are not later.
+- For hacks and scripts that use the routes of Files, some answers are new. An upload that is too big: 413, before 400. A drive that is not plugged in: 409, before 200. A folder with more than 200 levels: 409. JSON keys must be in small letters, and nothing may follow the JSON. `mod_time` is in UTC. The texts of system errors are shorter; the status codes are the same. `/api/list` orders names that differ only in capital letters by their bytes. All rules: "Rules for all file routes" in `hacks/push-manager/README.md`.
+- "Push Manager" in the list of programs on the System page counts both of its programs together.
 - Push Catalog in Rust (not shipped yet) does all that the shipped one does. An install changes nothing until the new version is complete and checked: a cut download or a bad archive leaves the old version as it was. While it replaces files, the hack has no start at boot. So after a power cut no mix of old and new files starts: the page offers **Update** or **Install** again, and that repairs all of it. If Live has no Remote Script of the hack after such a cut, the next start of Push Catalog puts the old one back. `-suspend` also stops the old program of a hack whose install was cut. A hack that was off stays off after an update. It writes in small steps, so that a recording in Live does not wait long for the disk. It keeps 1 GiB of the disk free for Live, and says how much space an install needs. An archive can write only into the folder of its own hack. An archive with a sparse file (a file with holes), or a `release.json` of more than 256 KiB, is refused. If the catalog address is `https://`, all downloads must be too.
 - The screen hook in Rust (not shipped yet) shows the **Plugins** category without a change of Ableton's code: it sets one value in the running Push app. See "The Plugins category" in `hacks/push-display/README.md`.
 - Push Manager no longer asks the original project for updates, and offers none that it found before. An update of the original could put its programs over ours. The System page and the System tab on the Push say "This build has no update address". To update, run `./scripts/install.sh`.
@@ -72,6 +78,13 @@ between minor versions).
 - Push Manager: new folders from an upload belonged to root, and so did the files in them, so Live could not write there. They now get the owner of the folder they are in. Folders from earlier uploads stay as they are.
 - Push Manager: two uploads or copies that made the same new folder at the same moment could leave files in it that belong to root. Folders are now made one after the other.
 - Push Manager: copying a folder into itself did not end.
+- Push Manager: a folder ZIP could look complete with files missing in it. If a file cannot be read, or is changed in the middle, the download now fails.
+- Push Manager: an upload to a USB drive that was no longer plugged in went into the Push's memory and looked good. It now gets 409.
+- Push Manager: names that start with two dots (`..x`) were refused. They now work like all other names.
+- Push Manager: a broken link could not be deleted.
+- Push Manager: a copy of a folder with `A.wav` and `a.wav` to a FAT drive kept only one of them, without an error. It is now refused, and the message names the file. A copy of a file that gets shorter meanwhile is refused too.
+- Push Manager: USB keyboards and mice: a `modprobe` that hangs is ended after 30 seconds. Before, the request waited forever.
+- Push Manager: accents in the names in a folder ZIP are right after `unzip`.
 - Push Manager: a pipe or a socket in a folder stopped its ZIP download, or cut it short without an error. It is now left out.
 - After Push Manager was replaced, it could show the reason why the version before had refused an update. It now looks again.
 - A button press or release that came right after a SysEx message (for example the battery state) could be lost in Push Manager. The reader in `core/alsaseq` did not skip the bytes that the kernel adds after a SysEx. Found in the code and in tests, not yet seen on a Push.

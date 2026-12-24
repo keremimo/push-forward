@@ -200,14 +200,17 @@ Home owns the surface.
 `GET /api/display/mirror` is a web page that shows the screen live, in every
 mode, with Live's own UI too. Open `http://push.local:7701/api/display/mirror`
 in a browser. It fetches one PNG at a time into a `<canvas>` from
-`GET /api/display/mirror/frame[?since=<seq>]`: the newest frame as a PNG, 1920x320 (the 960x160 screen at 2x, each pixel repeated 2x2; `mirrorScale` in `display_mirror.go`),
+`GET /api/display/mirror/frame[?since=<seq>]`: the newest frame as a PNG, 1920x320 (the 960x160 screen at 2x, each pixel repeated 2x2),
 its number in the `X-Mirror-Seq` header, and `204` with no body when `since`
-is already the newest number. An MJPEG stream was tried first; Chrome showed
+is already the newest number. The `204` comes after up to 1 second. A new picture in
+that time is sent at once. (When Go's own code answers, the `204` comes at once.) An MJPEG stream was tried first; Chrome showed
 its newest frame late, about one screen change behind, so it was removed.
 Both routes return 503 when the hook has no mirror file (an older
 `push_hook.so`, or Push3 not restarted since the install). Without a viewer,
-push-manager does no work for it. The picture is read at most 15 times a second
-(`mirrorMinGap` in `display_mirror.go`), to keep the CPU cost low.
+push-manager does no work for it. The picture is read at most 15 times a second,
+to keep the CPU cost low. If the hook stopped in the middle of a frame, the frame
+route answers 503 too, unless somebody watched in the last 10 seconds.
+The code is in `hacks/push-manager/daemon/src/picture.rs`; Go's own: `display_mirror.go`.
 
 The source is a second shared-memory file, `/data/push-hack/hacks/push-display/mirror`,
 permissions 0666. The hook is the only writer; push-manager maps it read-only.
@@ -224,7 +227,7 @@ total: 327696 bytes
 ```
 
 A reader copies the pixels, then reads `seq` again, and tries again if it
-changed or was odd. `Mirror.Read` in `core/display` does this and removes the XOR.
+changed or was odd. `Mirror` in `crates/push-screen` does this and removes the XOR, and so does `Mirror.Read` in `core/display`.
 
 ## Push Hack Catalog — `http://push.local:7702`
 

@@ -358,7 +358,9 @@ func (p *place) put(rel string, from io.Reader, o fileOwner, replace bool) error
 		// FAT: the name still points to the old data, which is free now. Only a sync of
 		// the moved file writes the new start. Not later: the sync of the next file
 		// would tell the disk that the old data is free, and both files are lost.
-		err = syncFile(file)
+		if e := syncFile(file); e != nil { // the new name is in place already
+			err = notSaved(e)
+		}
 	}
 	if e := file.Close(); err == nil {
 		err = e
@@ -403,10 +405,15 @@ func (s saver) settle(err error) error {
 		e := saveDisk(dir)
 		dir.Close()
 		if err == nil && e != nil {
-			err = fmt.Errorf("The drive reported an error while saving. The change may be lost or not complete: %w", e)
+			err = notSaved(e)
 		}
 	}
 	return err
+}
+
+// notSaved: the change is made, but maybe not on the drive.
+func notSaved(err error) error {
+	return fmt.Errorf("The drive reported an error while saving. The change may be lost or not complete: %w", err)
 }
 
 // saveDisk: syncfs for all files, folders and names in one go. It leaves them in
