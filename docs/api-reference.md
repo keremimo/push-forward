@@ -103,9 +103,11 @@ README, "Plugins page", has the full field list and the table of status codes.
 | POST | `/api/plugins/remove` | `{"id"}` | The plugin goes away at the next `/restart` |
 | POST | `/api/plugins/pack/remove` | `{"plugin", "pack"}` | Removes a preset set now. The answer has `kept`: presets that stay because the user changed them |
 | POST | `/api/plugins/restart` | | Restarts Live. Plugins go in and out while it is stopped. The Live session ends |
-| GET | `/api/plugins/window` | | `{plugins, window}`. `plugins`: for each row's ID its bundles that have a window. `window`: `null` or `{number, plugin, phase, step, done, total, width, height, devices, manual, error}`, `phase` is `starts`, `open` or `ended` |
-| POST | `/api/plugins/window/pin` | `{"plugin"}`, a bundle | Shows a PIN on the Push for 90 s. Until then the routes that read the screen say 409 |
-| POST | `/api/plugins/window/open` | `{"plugin", "pin"}` | `{session}`. Ends the window that was open. 5 wrong PINs: 403, then 429 for a minute |
+| POST | `/api/plugins/link` | `{"plugin", "on"}`, a bundle and `"on"` or `""` | "Edit live". Works at the next `/restart` |
+| GET | `/api/plugins/window` | | `{plugins, links, window}`. `plugins`: for each row's ID its bundles that have a window. `links`: for each bundle with "Edit live" `{on, is_in, devices}`; `is_in`: Live has it since its last start, `devices`: numbers of the ones in the Set. `window`: `null` or `{number, plugin, phase, step, done, total, width, height, linked, manual, error}`, `linked` is the number of the device in Live or `null`, `phase` is `starts`, `open` or `ended` |
+| POST | `/api/plugins/window/pin` | `{"plugin"}`, a bundle | `{ask, seconds}`. Shows a PIN on the Push for 90 s at most. As long as it shows, the routes that read the screen say 409 |
+| POST | `/api/plugins/window/cancel` | `{"ask"}` | Takes this PIN away |
+| POST | `/api/plugins/window/open` | `{"plugin", "pin", "device"}`, `device` is one of `devices`, or `""` for the first | `{session}`. Ends the window that was open. 5 wrong PINs: 403, then 429 for a minute |
 | POST | `/api/plugins/window/again` | `{"session"}` | Opens it again without a PIN, up to 15 minutes after it ended by itself |
 | POST | `/api/plugins/window/token` | `{"session"}` | `{token}` for one WebSocket, good for 30 s |
 | POST | `/api/plugins/window/send` | `{"session"}` | With a link: Live takes the whole sound |

@@ -193,18 +193,20 @@ push-manager keeps running while Push3 stops. The screen and MIDI come back abou
 
 **Open window** on the Plugins page shows the plugin's own window. For the user's view, see [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md#a-plugins-own-window). Routes: [docs/api-reference.md](../../docs/api-reference.md). Design: [plans/2026-12-24-plugin-window.md](../../plans/2026-12-24-plugin-window.md).
 
-Two programs run while a window is open, both as user `ableton` with nice 15, on the last processor core:
+Two programs run while a window is open, both as user `ableton`, on the last processor core, and only when nobody else wants it (nice 15, `SCHED_IDLE`). Together they get 30 % of one core: some plugins draw all the time, Vital needs a whole core for it. When they have used it up, Push Manager stops them for a moment (`window/pace.rs`):
 
 - **Xvnc** from TigerVNC 1.16.2, the screen. It is fetched on first use (15 MB, fixed SHA-256) into `/data/push-hack/plugin-window/xvnc-1.16.2/`. It opens no network port, only a Unix socket, and needs a key. If the Push lacks one of its libraries, the page names it. A folder `lib/` beside `Xvnc` is searched first.
 - **`plugin-window`** ([window/](window)), which loads the plugin and shows its window there. It is built into `push-manager`.
 
 The page is [noVNC](src/ui/novnc/README.md). Its WebSocket is taken by Go and given to the Rust part, which checks the origin and a token that works once.
 
-One window at a time. It ends when: the user closes it, no page shows it for 30 seconds, nobody uses it for 15 minutes, the plugin gives no sign of life for 20 seconds, both programs together need more than 800 MB, or Push Manager ends. It does not open with less than 1000 MB of free memory.
+One window at a time. It ends when: the user closes it, no page shows it for 30 seconds, nobody uses it for 15 minutes, the plugin gives no sign of life for 60 seconds, both programs together need more than 800 MB, or Push Manager ends. It does not open with less than 1000 MB of free memory.
 
-**The PIN** keeps others in the network out of the window. It does not encrypt what is typed. While it is on the screen, `/api/display/screenshot` and `/api/display/mirror` say 409.
+**The PIN** keeps others in the network out of the window. It does not encrypt what is typed. It goes away at once with a right PIN, with **Cancel** and when the page closes, else after 90 seconds. It is drawn again each second. The log says `PIN shown` and `PIN gone`. While it is on the screen, `/api/display/screenshot` and `/api/display/mirror` say 409.
 
-If the plugin in Live has the link in front (`link.txt` in its bundle, see `crates/plugin-link`), the window connects with the first device of that plugin in the Set.
+**Edit live** (a switch at each Linux plugin, off at first) puts our link in front of the plugin at the next restart of Live, see "The live link" in [docs/architecture.md](../../docs/architecture.md). Then the window edits the plugin in the Set. With more than one in the Set, the page asks for its number.
+
+**The graphics chip** is not used. To try it: make an empty file `/data/push-hack/plugin-window/gpu` and open a window again. Not finished: in our first try the picture stayed black.
 
 ### Plugins page
 

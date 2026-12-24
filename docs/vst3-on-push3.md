@@ -195,9 +195,14 @@ type a serial number, to log in, or to look at the plugin's presets and settings
    On a phone, use the text field below the window: **Send text**, **Enter**, **Delete**.
 4. Press **Close**.
 
-The window is a second copy of the plugin. What you change there does not change your Set. What the
+The window is a second copy of the plugin. What you change there does not change your Set, but see **Edit live**. What the
 plugin saves on the disk, such as a preset or a serial number, is saved in the same place as from
 Live. Some plugins look for it only when they load: restart Live, or load the plugin again.
+
+**Edit live.** Turn this switch on at a plugin and press **Restart Live**. From then on, the window
+changes the plugin in your Set: a knob, a preset. What you turn on the Push moves in the window too.
+If the plugin is in your Set more than once, the page asks which one: the numbers follow the order in
+which Live loaded them. Turn the switch off and restart Live, and Live has the plugin itself again.
 
 **Everybody in your network can open Push Manager, and what you type is not encrypted.** The PIN
 only keeps others out of the window. Type passwords only in a network that you trust.
@@ -206,7 +211,9 @@ The window closes by itself after 15 minutes without use, 30 seconds after you l
 when the plugin crashes or needs too much memory. Live runs on.
 
 Only plugins for Linux have the button. Zoom, copy and paste, and Windows plugins do not work yet.
-Tested only in a container on a computer, with Surge XT. Not yet tested on a Push.
+A window gets only the processor time that Live leaves, and 30 % of one core at most. So a plugin
+that draws all the time, such as Vital, moves slowly in it.
+Tested in a container on a computer, with Surge XT and Vital. Not yet tested in full on a Push.
 
 ### If you uninstall Push Hack
 
