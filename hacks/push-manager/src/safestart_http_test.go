@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	coredisplay "github.com/federico-pepe/ableton-push-hack/core/display"
+
+	"push-manager/rustpart"
 )
 
 // useSafeStart: a made-up push-display folder, and a push-catalog that runs sh.
@@ -444,6 +447,10 @@ func TestQuietEndsWhenTheHookComes(t *testing.T) {
 	stale(t, t.TempDir()+"/guard")
 	started := make(chan struct{}, 9)
 	quietStart.Store(true)
+	oldParts := parts
+	parts = new(rustpart.Part) // the Rust part must hear it too, else it never opens the picture
+	parts.Quiet(true)
+	t.Cleanup(func() { parts = oldParts })
 	var maps sync.Map
 	maps.Store("dir", fakeProc(t, "", "", ""))
 	seen := func() bool { d, _ := maps.Load("dir"); return hookInPush3(d.(string)) }
@@ -457,7 +464,7 @@ func TestQuietEndsWhenTheHookComes(t *testing.T) {
 	}
 	maps.Store("dir", fakeProc(t, "Push3", "/opt/push3/Push3", mapsHook))
 	until(t, "normal", func() bool { return len(started) == 1 })
-	if quietStart.Load() {
+	if quietStart.Load() || reflect.ValueOf(parts).Elem().FieldByName("quiet").Bool() {
 		t.Error("still quiet")
 	}
 	time.Sleep(50 * time.Millisecond)
