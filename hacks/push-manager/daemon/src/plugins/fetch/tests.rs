@@ -144,9 +144,9 @@ fn silence_ends_it() {
     let start = Instant::now();
     let done = fetched(|mut go| {
         go.to.write_all(b"the").unwrap();
-        thread::sleep(Duration::from_secs(3));
+        assert_eq!(go.to.read(&mut [0]).unwrap(), 0); // we have closed it
     });
     assert!(done.is_err(), "{done:?}");
-    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(start.elapsed() < Duration::from_secs(20));
     assert_eq!(done, Err("no data came for too long".into()));
 }

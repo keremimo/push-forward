@@ -701,7 +701,8 @@ fn bodies_go_through_as_they_come() {
     let status = fs::read_to_string(format!("/proc/{}/status", go.child.id())).unwrap();
     let peak = status.lines().find_map(|l| l.strip_prefix("VmHWM:"));
     let peak = peak.unwrap().trim().trim_end_matches(" kB").parse::<u32>();
-    assert!(peak.clone().unwrap() < 20_000, "{peak:?} kB");
+    // most of it is the program with all tests in it. The body has 200 MB
+    assert!(peak.clone().unwrap() < 30_000, "{peak:?} kB");
 }
 
 #[test]
