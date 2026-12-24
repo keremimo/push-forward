@@ -220,7 +220,8 @@ impl Racks {
         let mut first = true;
         // off was saved, then a cut: once, all that is still there goes
         let mut left = matches!(self.state().on, Some(Ok(false))) && self.has_left();
-        let mut tick = Duration::ZERO; // the first look is at once, as in Go
+        // on: the first look is at once, as in Go
+        let mut tick = if left { TICK } else { Duration::ZERO };
         while (self.may)() {
             let mut state = self.state();
             if let Some(on) = state.wanted.take() {
