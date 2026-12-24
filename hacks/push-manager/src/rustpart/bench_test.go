@@ -34,9 +34,9 @@ func BenchmarkPass(b *testing.B) {
 	b.Run("small/testpart", func(b *testing.B) { bench(b, fake.url+"/ping", fake.p) })
 	if runtime.GOARCH == "amd64" {
 		b.Run("small/rust", func(b *testing.B) {
-			old, all := program, known
-			defer func() { program, known = old, all }()
-			program, known = real, nil
+			old := program
+			defer func() { program = old }()
+			program = real
 			p := &Part{lim: limits, memfd: memfdCreate, state: starting, changed: make(chan struct{}), c: Config{
 				Hello: Hello{Name: "Push Manager", ConfigDir: b.TempDir(), Files: "/data", Media: "/run/media"}, Logf: quiet}}
 			go p.keep()

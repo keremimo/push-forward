@@ -1016,14 +1016,12 @@ func TestFrontEnds(t *testing.T) {
 	}
 }
 
-// realFront: with the program of `make rust`. As long as no slice is finished it
-// says so, and here that is what we want of it.
+// realFront: with the program of `make rust`. Its slices must be the known ones.
 func realFront(dir string) string {
 	p := &Part{lim: limits, memfd: memfdCreate, state: starting, changed: make(chan struct{}), c: Config{
 		Hello: Hello{Name: "Push Manager", ConfigDir: dir, Files: "/data", Media: "/run/media"},
 		Logf:  func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) },
 	}}
-	known = nil
 	go p.keep()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
