@@ -131,10 +131,10 @@ func TestRemovePluginKeepsSharedFiles(t *testing.T) {
 	for _, cleanUp := range []bool{false, true} { // else Tidy
 		sh := newShop(t)
 		sh.install(sh.recipe())
-		sh.ok(sh.ApplyWhileStopped())
+		sh.ok(sh.ApplyWhileStopped(context.Background()))
 		sh.addFiles("Mine/One.vital", preset1, "Mine/Two.vital", preset2)
 		sh.ok(sh.MarkRemove("vital"))
-		sh.ok(sh.ApplyWhileStopped())
+		sh.ok(sh.ApplyWhileStopped(context.Background()))
 		if cleanUp {
 			sh.ok(sh.CleanUp())
 		} else {
@@ -154,7 +154,7 @@ func TestCrashAtHandover(t *testing.T) {
 	for _, plugin := range []bool{false, true} {
 		sh := newShop(t)
 		sh.install(sh.plain())
-		sh.ok(sh.ApplyWhileStopped())
+		sh.ok(sh.ApplyWhileStopped(context.Background()))
 		sh.addFiles("Mine/One.vital", preset1)
 		sh.put(sh.preset("Vital", "Factory", "Z.vstpreset"), "z") // one that is only Factory's
 		st := sh.state()
@@ -163,7 +163,7 @@ func TestCrashAtHandover(t *testing.T) {
 		remove := func() { _, _ = sh.RemovePack("Vital", "Factory") }
 		if plugin {
 			sh.ok(sh.MarkRemove("vital"))
-			sh.ok(sh.ApplyWhileStopped())
+			sh.ok(sh.ApplyWhileStopped(context.Background()))
 			remove = func() { _ = sh.Tidy() }
 		}
 		func() {

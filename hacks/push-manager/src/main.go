@@ -20,8 +20,10 @@ import (
 	"github.com/federico-pepe/ableton-push-hack/core/httpx"
 
 	"push-manager/brand"
+	"push-manager/plugins"
 	"push-manager/rustpart"
 	"push-manager/update"
+	"push-manager/vst3scan"
 )
 
 //go:embed ui/index.html ui/app.css ui/app.js
@@ -540,7 +542,7 @@ var buildVersion = "dev"
 var parts *rustpart.Part
 
 // partRoutes go to the Rust part, by slice. Go's own code answers while it is
-// not there. /api/assets/ stays: too many small files.
+// not there, but not for "plugins". /api/assets/ stays: too many small files.
 var partRoutes = []struct {
 	slice, path string
 	own         http.HandlerFunc
@@ -559,6 +561,20 @@ var partRoutes = []struct {
 	{"picture", "/api/display/screenshot", handleDisplayScreenshot},
 	{"picture", "/api/display/mirror", handleDisplayMirror},
 	{"picture", "/api/display/mirror/frame", handleDisplayMirrorFrame},
+	// one owner: ours only when the Rust part never answers them (turns.go)
+	{"plugins", "/api/vst3", ours(handleVst3)},
+	{"plugins", "/api/pluginracks", ours(handlePluginracks)},
+	{"plugins", "/api/pluginracks/rebuild", ours(handlePluginracksRebuild)},
+	{"plugins", "/api/plugins", ours(handlePlugins)},
+	{"plugins", "/api/plugins/install", ours(handlePluginsInstall)},
+	{"plugins", "/api/plugins/add", ours(handlePluginsAdd)},
+	{"plugins", "/api/plugins/cancel", ours(handlePluginsCancel)},
+	{"plugins", "/api/plugins/remove", ours(handlePluginsRemove)},
+	{"plugins", "/api/plugins/pack/remove", ours(handlePluginsPackRemove)},
+	{"plugins", "/api/plugins/restart", ours(handlePluginsRestart)},
+	{"plugins", "/api/live/plugin-folders", ours(handleLivePluginFolders)},
+	{"plugins", "/api/live/plugin-folders/add", ours(handleLivePluginFoldersAdd)},
+	{"plugins", "/api/live/plugin-folders/remove", ours(handleLivePluginFoldersRemove)},
 }
 
 // startParts: before startDevices, which can end the quiet start.
@@ -566,22 +582,24 @@ func startParts(configPath string) {
 	dir, err := filepath.Abs(filepath.Dir(configPath))
 	if err != nil {
 		log.Printf("parts: %v", err)
+		go ownPlugins()
 		return
 	}
+	pluginsState.Lock()
+	turn.left = true // we may have died in a restart, and its guard is at work
+	pluginsState.Unlock()
 	parts = rustpart.Start(rustpart.Config{
-		GoParts: filepath.Join(dir, "go-parts"),
-		Hello: rustpart.Hello{
-			Version:     buildVersion,
-			Name:        config.Name,
-			ConfigDir:   dir,
-			Roots:       config.AllowedRoots,
-			ShowHidden:  config.Settings.ShowHidden,
-			ReadOnly:    config.Settings.ReadOnly,
-			MaxUploadMB: max(config.Settings.MaxUploadSizeMB, 0),
-			Quiet:       quietStart.Load(),
-			Files:       advancedRoot,
-			Media:       mediaRoot,
+		GoParts:  filepath.Join(dir, "go-parts"),
+		Hello:    partHello(dir),
+		Turn:     turn.take,
+		TurnOver: turn.over,
+		Newest: func(names []string) {
+			if err := safeStart.SetNewest(names); err != nil {
+				log.Printf("safestart: newest plugins: %v", err)
+			}
 		},
+		Fetch:    plugins.Get,
+		TakeOver: ownPlugins,
 		Battery: func() (int, string, bool) {
 			b, err := batteryInfo()
 			if err != nil {
@@ -591,6 +609,24 @@ func startParts(configPath string) {
 		},
 		Logf: log.Printf,
 	})
+}
+
+func partHello(dir string) rustpart.Hello {
+	return rustpart.Hello{
+		Version:     buildVersion,
+		Name:        config.Name,
+		ConfigDir:   dir,
+		Roots:       config.AllowedRoots,
+		ShowHidden:  config.Settings.ShowHidden,
+		ReadOnly:    config.Settings.ReadOnly,
+		MaxUploadMB: max(config.Settings.MaxUploadSizeMB, 0),
+		Quiet:       quietStart.Load(),
+		Files:       advancedRoot,
+		Media:       mediaRoot,
+		Plugins:     pluginsPaths(),
+		Recipes:     plugins.Recipes(),
+		Environment: os.Environ(),
+	}
 }
 
 // registerRoutes: all but /api/update/*. mux is an interface for the test
@@ -612,7 +648,6 @@ func registerRoutes(mux interface {
 	mux.HandleFunc("/api/surface/leave", handleSurfaceLeave)
 	mux.HandleFunc("/api/surface/open", handleSurfaceOpen)
 	mux.HandleFunc("/api/surface/star", handleSurfaceStar)
-	mux.HandleFunc("/api/vst3", handleVst3)
 	mux.HandleFunc("/api/safestart", handleSafeStart)
 	mux.HandleFunc("/api/safestart/prepare", handleSafeStartPrepare)
 	mux.HandleFunc("/api/safestart/on", handleSafeStartOn)
@@ -642,19 +677,7 @@ func registerRoutes(mux interface {
 	mux.HandleFunc("/api/presets/meta", handlePresetMeta)
 	mux.HandleFunc("/api/live/load", handleLiveLoad)
 	mux.HandleFunc("/api/live/plugins", handleLivePlugins)
-	mux.HandleFunc("/api/pluginracks", handlePluginracks)
-	mux.HandleFunc("/api/pluginracks/rebuild", handlePluginracksRebuild)
-	mux.HandleFunc("/api/plugins", handlePlugins)
-	mux.HandleFunc("/api/plugins/install", handlePluginsInstall)
-	mux.HandleFunc("/api/plugins/add", handlePluginsAdd)
-	mux.HandleFunc("/api/plugins/cancel", handlePluginsCancel)
-	mux.HandleFunc("/api/plugins/remove", handlePluginsRemove)
-	mux.HandleFunc("/api/plugins/pack/remove", handlePluginsPackRemove)
-	mux.HandleFunc("/api/plugins/restart", handlePluginsRestart)
 	mux.HandleFunc("/api/live/plugin-tree", handleLivePluginTree)
-	mux.HandleFunc("/api/live/plugin-folders", handleLivePluginFolders)
-	mux.HandleFunc("/api/live/plugin-folders/add", handleLivePluginFoldersAdd)
-	mux.HandleFunc("/api/live/plugin-folders/remove", handleLivePluginFoldersRemove)
 	mux.HandleFunc("/api/live/tempo", handleLiveTempo)
 	mux.HandleFunc("/api/live/scale", handleLiveScale)
 	mux.HandleFunc("/api/live/listen", handleLiveListen)
@@ -672,6 +695,7 @@ func main() {
 	showProduct := flag.Bool("product", false, "print the name of the product and exit")
 	showKeys := flag.Bool("release-keys", false, "print the numbers of the keys that updates must be signed with, one per line, and exit")
 	finishUpdate := flag.Bool("finish-update", false, "internal: restart services after an update and check them")
+	liveGuard := flag.Bool(vst3scan.GuardFlag, false, "internal: start Live again if Push Manager dies while it has Live stopped")
 	updateDir := flag.String("update-dir", "", "internal: the update directory, with -finish-update")
 	flag.Parse()
 	if *showVersion {
@@ -691,6 +715,9 @@ func main() {
 			fmt.Println(update.KeyNumber(k))
 		}
 		return
+	}
+	if *liveGuard { // a second process, beside us (vst3scan/guard.go)
+		os.Exit(vst3.Guard(os.Stdin, os.Stdout))
 	}
 	if *finishUpdate {
 		os.Exit(runFinishUpdate(*updateDir))
@@ -736,8 +763,6 @@ func main() {
 	loadPresetMeta()
 	loadPresetIndex()
 	go buildPresetIndex()
-
-	go startPlugins() // ends plugin work that a power cut stopped (plugins_http.go)
 
 	startDevices() // /dev/snd, after the early boot window
 

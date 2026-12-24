@@ -20,7 +20,7 @@ func TestPartRoutes(t *testing.T) {
 	w := httptest.NewRecorder()
 	handleStatus(w, httptest.NewRequest(http.MethodGet, "/api/status", nil))
 	var a struct{ Parts map[string]string }
-	if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil || !maps.Equal(a.Parts, map[string]string{"files": "go", "picture": "go"}) {
+	if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil || !maps.Equal(a.Parts, map[string]string{"files": "go", "picture": "go", "plugins": "go"}) {
 		t.Errorf("status: %s", w.Body)
 	}
 }

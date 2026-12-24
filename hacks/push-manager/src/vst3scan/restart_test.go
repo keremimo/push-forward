@@ -1,6 +1,8 @@
 package vst3scan
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -25,7 +27,7 @@ func TestRestart(t *testing.T) {
 	var c calls
 	ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 0}, &c)
 	ctl.BeforeStop = func() { c.list = append(c.list, "before") }
-	if err := ctl.Restart(false, func() error { c.list = append(c.list, "work"); return nil }); err != nil {
+	if err := ctl.Restart(false, func(context.Context) error { c.list = append(c.list, "work"); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	// shares busy with Set
@@ -47,9 +49,9 @@ func TestRestart(t *testing.T) {
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 func TestRestartStartsLiveAfterError(t *testing.T) {
-	for name, work := range map[string]func() error{
-		"error": func() error { return errors.New("boom") },
-		"panic": func() error { panic("boom") },
+	for name, work := range map[string]func(context.Context) error{
+		"error": func(context.Context) error { return errors.New("boom") },
+		"panic": func(context.Context) error { panic("boom") },
 	} {
 		var c calls
 		ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 1}, &c)
@@ -71,7 +73,7 @@ func TestRestartStartsLiveAfterError(t *testing.T) {
 		}
 		return nil
 	}
-	if err := ctl.Restart(true, func() error { c.list = append(c.list, "work"); return nil }); err != nil {
+	if err := ctl.Restart(true, func(context.Context) error { c.list = append(c.list, "work"); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	waitIdle(t, ctl)
@@ -84,7 +86,7 @@ func TestRestartWithScan(t *testing.T) {
 	var c calls
 	ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 0}, &c)
 	seen := ""
-	if err := ctl.Restart(true, func() error { seen = ctl.State().State; return nil }); err != nil {
+	if err := ctl.Restart(true, func(context.Context) error { seen = ctl.State().State; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	waitIdle(t, ctl)
@@ -170,38 +172,70 @@ func TestSetWritesMarker(t *testing.T) {
 
 func TestRecover(t *testing.T) {
 	const boot, later = 5 * time.Second, time.Hour
+	never := func(*fakeStack) {}
 	for name, c := range map[string]struct {
 		marker bool
 		up     time.Duration
-		alive  int // from this look on; -1 never
+		now    func(f *fakeStack) // the stack is up, and in the marker
 		start  bool
+		kills  int
+		boot   string // in the marker, else the one of now
 	}{
-		"no marker":            {false, later, -1, false},
-		"stopped, new process": {true, later, -1, true},
-		"runs":                 {true, later, 0, false},
-		"boot brings it":       {true, boot, 3, false},
-		"boot does not":        {true, boot, -1, true},
+		"no marker":              {false, later, never, false, 0, ""},
+		"stopped":                {true, later, func(f *fakeStack) { f.gone(all...) }, true, 0, ""},
+		"died before the stop":   {true, later, never, false, 0, ""},
+		"new one runs":           {true, later, func(f *fakeStack) { f.gone(all...); f.up(all...) }, false, 0, ""},
+		"new one comes":          {true, later, func(f *fakeStack) { f.gone(all...); f.up(partLauncher); f.in(99, func() { f.up(partLive) }) }, false, 0, ""},
+		"old one ends after 8 s": {true, later, func(f *fakeStack) { f.in(40, func() { f.gone(all...) }) }, true, 0, ""},
+		"half of it is left":     {true, later, func(f *fakeStack) { f.gone(partLauncher, partLive) }, true, 1, ""},
+		"stop hung half way":     {true, later, func(f *fakeStack) { f.gone(partLauncher) }, true, 2, ""},
+		// Live crashed after the note, its launcher is well: nobody stopped anything
+		"launcher brought a new Live": {true, later, func(f *fakeStack) { f.gone(partLive); f.up(partLive); f.parent[f.pid] = f.list[0].pid }, false, 0, ""},
+		"launcher brought Live and Push3": {true, later, func(f *fakeStack) { // seen on the Push: 1 s after a crash of Live
+			f.gone(partLive, partPush)
+			f.in(lookEvery, func() { f.up(partPush, partLive); f.parent[f.pid], f.parent[f.pid-1] = f.list[0].pid, f.list[0].pid })
+		}, false, 0, ""},
+		"new Live after 20 s": {true, later, func(f *fakeStack) {
+			f.gone(partLive)
+			f.in(20*lookEvery, func() { f.up(partLive); f.parent[f.pid] = f.list[0].pid })
+		}, false, 0, ""},
+		"launcher without Live": {true, later, func(f *fakeStack) { f.gone(partLive) }, true, 2, ""},
+		"boot brings it":        {true, boot, func(f *fakeStack) { f.gone(all...); f.in(3, func() { f.up(all...) }) }, false, 0, "other"},
+		"boot has the numbers":  {true, boot, never, false, 0, "other"},
+		"boot does not":         {true, boot, func(f *fakeStack) { f.gone(all...) }, true, 0, "other"},
+		// numbers of another boot belong to somebody else now
+		"other boot, look-alikes": {true, later, func(f *fakeStack) { f.gone(partLauncher, partLive) }, true, 0, "other"},
+		"other boot, Live runs":   {true, later, never, false, 0, "other"},
+		"old marker, Live runs":   {true, later, never, false, 0, "none"},
+		"old marker, Live off":    {true, later, func(f *fakeStack) { f.gone(all...) }, true, 0, "none"},
+		"same boot, but early":    {true, boot, func(f *fakeStack) { f.gone(partLauncher, partLive) }, true, 1, ""},
 	} {
 		var got calls
-		ctl := testCtl(t, nil, &got)
-		ctl.marker = filepath.Join(t.TempDir(), "live-stopped")
+		ctl, f := fakeCtl(t, &got, good)
 		if c.marker {
-			_ = os.WriteFile(ctl.marker, nil, 0o644)
-		}
-		looks := 0
-		ctl.Running = func() bool {
-			if !ctl.Busy() {
-				t.Errorf("%s: not busy", name)
+			ctl.old = f.list
+			if err := ctl.mark(); err != nil {
+				t.Fatal(err)
 			}
-			looks++
-			return c.alive >= 0 && looks > c.alive
+			raw, _ := os.ReadFile(ctl.marker)
+			if ctl.old = nil; c.boot == "other" {
+				raw = bytes.Replace(raw, []byte("this-boot"), []byte("other-boot"), 1)
+			} else if _, rest, _ := bytes.Cut(raw, []byte("\n")); c.boot == "none" {
+				raw = rest
+			}
+			_ = os.WriteFile(ctl.marker, raw, 0o644)
 		}
+		ctl.BeforeStop = func() { t.Error("stop") }
+		c.now(f)
 		ctl.Recover(c.up)
-		if c.start != slices.Equal(got.list, []string{"start"}) || !c.start && len(got.list) != 0 {
-			t.Errorf("%s: calls %v", name, got.list)
+		if name == "other boot, look-alikes" { // left alone Push3 goes before a start, by its command line, not by the marker
+			f.killed = slices.DeleteFunc(f.killed, func(p proc) bool { return p.part == partPush })
 		}
-		if exists(ctl.marker) || ctl.Busy() || !c.marker && looks != 0 {
-			t.Errorf("%s: marker %v, busy %v, %d looks", name, exists(ctl.marker), ctl.Busy(), looks)
+		if c.start != slices.Equal(got.list, []string{"start"}) || !c.start && len(got.list) != 0 || len(f.killed) != c.kills {
+			t.Errorf("%s: calls %v, killed %v", name, got.list, f.killed)
+		}
+		if exists(ctl.marker) || ctl.Busy() || ctl.StartError() != "" || !c.marker && f.looks != 0 {
+			t.Errorf("%s: marker %v, busy %v, %d looks, %q", name, exists(ctl.marker), ctl.Busy(), f.looks, ctl.StartError())
 		}
 	}
 	// start fails: marker stays for the next time
@@ -216,92 +250,26 @@ func TestRecover(t *testing.T) {
 	}
 }
 
-// A start can fail because Live runs, or run it and fail all the same. Live
-// must not be started over it, and the user must not switch Push off.
-func TestStartLooksForLive(t *testing.T) {
-	for name, c := range map[string]struct {
-		stopFails bool
-		runsAfter int // starts until Live runs; -1 never
-		calls     []string
-	}{
-		"runs all the same":  {false, 1, []string{"stop", "work", "start"}},
-		"runs after the 3rd": {false, 3, []string{"stop", "work", "start", "start", "start"}},
-		"does not run":       {false, -1, []string{"stop", "work", "start", "start", "start"}},
-		"was never stopped":  {true, 0, []string{"stop", "start"}},
-	} {
+// A start can say no and run Live all the same. It must not be started over that,
+// and the user must not switch Push off.
+func TestStartSaysNo(t *testing.T) {
+	for good, starts := range map[int]int{1: 1, 3: 3, 4: 3} {
 		var got calls
-		ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 1}, &got)
-		ctl.marker = filepath.Join(t.TempDir(), "live-stopped")
-		starts := 0
-		ctl.Running = func() bool { return c.runsAfter >= 0 && starts >= c.runsAfter }
-		ctl.stack = func(a string) error {
-			got.list = append(got.list, a)
-			if a == "stop" && !c.stopFails {
+		n := 0
+		ctl, _ := fakeCtl(t, &got, func(f *fakeStack, a string) error {
+			if a == "stop" {
+				f.gone(all...)
 				return nil
 			}
-			if a == "start" {
-				starts++
+			if n++; n == good {
+				f.up(all...)
 			}
 			return errors.New("already running")
+		})
+		restarted(t, ctl, &got)
+		if bad := good > 3; n != starts || (ctl.StartError() != "") != bad || exists(ctl.marker) != bad {
+			t.Errorf("good at %d: calls %v, page %q, marker %v", good, got.list, ctl.StartError(), exists(ctl.marker))
 		}
-		if err := ctl.Restart(false, func() error { got.list = append(got.list, "work"); return nil }); err != nil {
-			t.Fatal(err)
-		}
-		waitIdle(t, ctl)
-		bad := c.runsAfter < 0
-		// a failed stop is told, a start that failed over a running Live is not
-		if !slices.Equal(got.list, c.calls) || (ctl.StartError() != "") != (bad || c.stopFails) || exists(ctl.marker) != bad {
-			t.Errorf("%s: calls %v, error %q, marker %v", name, got.list, ctl.StartError(), exists(ctl.marker))
-		}
-	}
-}
-
-// The steps run only when Live is known to be gone. Else the page says why not.
-func TestStopFails(t *testing.T) {
-	const why = "Live could not be stopped, so no plugin changed."
-	for name, c := range map[string]struct {
-		known bool
-		gone  int // looks until Live is gone; -1 never
-		calls []string
-		msg   string
-	}{
-		"gone":      {true, 0, []string{"stop", "work", "start"}, ""},
-		"gone soon": {true, 5, []string{"stop", "work", "start"}, ""},
-		"runs":      {true, -1, []string{"stop", "start"}, why},
-		"who knows": {false, 0, []string{"stop", "start"}, why},
-	} {
-		var got calls
-		ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 1}, &got)
-		fails, looks := true, 0
-		if c.known {
-			ctl.Running = func() bool { looks++; return c.gone < 0 || looks <= c.gone }
-		}
-		ctl.stack = func(a string) error {
-			got.list = append(got.list, a)
-			if a == "stop" && fails {
-				return errors.New("killall: no process")
-			}
-			return nil
-		}
-		restart := func() {
-			t.Helper()
-			if err := ctl.Restart(false, func() error { got.list = append(got.list, "work"); return nil }); err != nil {
-				t.Fatal(err)
-			}
-			waitIdle(t, ctl)
-		}
-		restart()
-		if !slices.Equal(got.list, c.calls) || ctl.StartError() != c.msg {
-			t.Errorf("%s: calls %v, error %q", name, got.list, ctl.StartError())
-		}
-		fails = false // next restart clears it
-		restart()
-		if ctl.StartError() != "" {
-			t.Errorf("%s: stays: %q", name, ctl.StartError())
-		}
-	}
-	if c := New(); c.tick/lookEvery*lookTimes != 3*time.Second {
-		t.Error("does not look for 3 s")
 	}
 }
 
@@ -316,15 +284,119 @@ func TestFlagFailsIsShown(t *testing.T) {
 		}
 		return nil
 	}
-	if err := ctl.Restart(true, func() error { c.list = append(c.list, "work"); return nil }); err != nil {
+	if err := ctl.Restart(true, func(context.Context) error { c.list = append(c.list, "work"); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	waitIdle(t, ctl)
 	msg := ctl.StartError()
-	if !strings.HasPrefix(msg, "Plugin scanning could not be switched on: ") || !strings.HasSuffix(msg, "no such file or directory.") {
+	if !strings.HasPrefix(msg, "Plugin scanning could not be switched on: ") || !strings.HasSuffix(msg, "no Live Preferences.cfg found.") {
 		t.Errorf("%q", msg)
 	}
 	if !slices.Equal(c.list, []string{"stop", "work", "start"}) {
 		t.Errorf("calls %v", c.list)
+	}
+}
+
+// Live needs a pause between the end of the old one and the start of the new one,
+// whoever starts it.
+func TestPauseBeforeStart(t *testing.T) {
+	const pause = 60 * time.Millisecond
+	for name, run := range map[string]func(ctl *Ctl, f *fakeStack){
+		"Recover, old one ends late": func(ctl *Ctl, f *fakeStack) {
+			f.in(40, func() { f.gone(all...); f.at[-1]() })
+			ctl.Recover(time.Hour)
+		},
+		"Recover, old one is killed": func(ctl *Ctl, f *fakeStack) {
+			f.gone(partLive)
+			ctl.Recover(time.Hour)
+		},
+		"Recover, old one ends in the pause": func(ctl *Ctl, f *fakeStack) {
+			f.gone(partLauncher)
+			var end time.Time
+			kill := ctl.kill
+			ctl.kill = func(p proc) { kill(p); end = time.Now().Add(50 * time.Millisecond) }
+			ctl.lives = func(p proc) bool { return p.part == partLive && (end.IsZero() || time.Now().Before(end)) }
+			ctl.tick = 5 * time.Millisecond // 25 ms for the kill
+			ctl.stack = func(a string) error {
+				if d := time.Since(end); d < pause {
+					t.Errorf("start %v after the end", d)
+				}
+				return good(f, a)
+			}
+			ctl.Recover(time.Hour)
+		},
+		"last one ends just after we gave up": func(ctl *Ctl, f *fakeStack) {
+			f.hard = true
+			if ctl.awaitGone(true) {
+				t.Error("gone?")
+			}
+			f.gone(all...)
+			f.at[-1]()
+			_ = ctl.start()
+		},
+		"old one ends after the 35 s": func(ctl *Ctl, f *fakeStack) {
+			ctl.old, f.hard = f.list, true
+			f.in(60*lookEvery, func() { f.gone(all...); f.at[-1]() })
+			if ctl.awaitGone(true) {
+				t.Error("gone?")
+			}
+			_ = ctl.start()
+		},
+	} {
+		var got calls
+		var gone, start time.Time
+		ctl, f := fakeCtl(t, &got, func(f *fakeStack, a string) error { start = time.Now(); return good(f, a) })
+		f.at[-1] = func() { gone = time.Now() }
+		kill := ctl.kill
+		ctl.kill = func(p proc) { kill(p); gone = time.Now() }
+		ctl.pause, ctl.old = pause, f.list
+		_ = ctl.mark()
+		run(ctl, f)
+		if name == "Recover, old one ends in the pause" { // looks at the time itself
+			continue
+		}
+		if ctl.late {
+			t.Errorf("%s: the next start would wait too", name)
+		}
+		if gone.IsZero() || start.IsZero() || start.Sub(gone) < pause {
+			t.Errorf("%s: start %v after the end, killed %v", name, start.Sub(gone), f.killed)
+		}
+	}
+}
+
+// Push Manager and guard died, and the stop script still hangs. It would end Live
+// later, when nobody has a marker. So it goes first, and then we look again.
+func TestRecoverEndsHungStop(t *testing.T) {
+	for name, c := range map[string]struct {
+		before, after func(f *fakeStack) // before we end the script, and with it
+		calls         []string
+		kills         int
+	}{
+		"it did nothing yet":    {func(*fakeStack) {}, func(*fakeStack) {}, nil, 0},
+		"its last kill works":   {func(*fakeStack) {}, func(f *fakeStack) { f.in(2*lookEvery, func() { f.gone(all...) }) }, []string{"start"}, 0},
+		"it ended the launcher": {func(*fakeStack) {}, func(f *fakeStack) { f.gone(partLauncher) }, []string{"start"}, 2},
+		"all are gone":          {func(f *fakeStack) { f.gone(all...) }, func(*fakeStack) {}, []string{"start"}, 0},
+	} {
+		var got calls
+		ended := 0
+		ctl, f := fakeCtl(t, &got, func(f *fakeStack, a string) error {
+			if ended != 1 {
+				t.Errorf("%s: start while the stop still runs", name)
+			}
+			return good(f, a)
+		})
+		ctl.old = f.list
+		_ = ctl.mark()
+		c.before(f)
+		ctl.endStop = func() {
+			if ended++; !exists(ctl.marker) {
+				t.Errorf("%s: marker went too early", name)
+			}
+			c.after(f)
+		}
+		ctl.Recover(time.Hour)
+		if ended != 1 || !slices.Equal(got.list, c.calls) || len(f.killed) != c.kills || exists(ctl.marker) || len(f.list) != 3 {
+			t.Errorf("%s: %d ends, calls %v, killed %v, marker %v, stack %v", name, ended, got.list, f.killed, exists(ctl.marker), f.list)
+		}
 	}
 }

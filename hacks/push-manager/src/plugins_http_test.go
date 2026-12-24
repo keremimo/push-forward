@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -109,8 +110,8 @@ func usePlugins(t *testing.T) *fakePush {
 	recipe := plugins.Recipe{ID: "vital", Name: "Vital", Kind: "synth", Homepage: "https://vital.audio", Package: plugins.Package{
 		URL: srv.URL + "/v.zip", Version: "1", SHA256: hex.EncodeToString(sum[:]), Size: 3, Bundles: []string{"lib/Vital.vst3"}, ClassIDs: []string{vitalClass}}}
 
-	oe, or := pluginsStartErr, pluginsRecoverFn
-	pluginsRecoverFn = func() {}
+	oe, or, of := pluginsStartErr, pluginsRecoverFn, pluginsLiveFirst
+	pluginsRecoverFn, pluginsLiveFirst = func() {}, func() bool { return false }
 	pluginsStartErr = func() string { f.mu.Lock(); defer f.mu.Unlock(); return f.startErr }
 	o1, o2, o3, o4, o5, o6, o7, ro := pushDisplayDir, pluginsRecipes, pluginsRestartFn, pluginsBusyFn, pluginsScanFn, pluginsDBTimeFn, pluginsListFn, config.Settings.ReadOnly
 	pushDisplayDir = filepath.Join(top, "push-display")
@@ -118,12 +119,12 @@ func usePlugins(t *testing.T) *fakePush {
 	safeStart = newSafeStart(pushDisplayDir)
 	t.Cleanup(func() { safeStart = oldSafe })
 	pluginsRecipes = func() []plugins.Recipe { return []plugins.Recipe{recipe} }
-	pluginsRestartFn = func(scan bool, work func() error) error {
+	pluginsRestartFn = func(scan bool, work func(context.Context) error) error {
 		f.mu.Lock()
 		f.restarts, f.busy = append(f.restarts, scan), true
 		f.mu.Unlock()
 		go func() {
-			_ = work()
+			_ = work(context.Background())
 			f.mu.Lock()
 			f.busy = false
 			f.mu.Unlock()
@@ -158,7 +159,7 @@ func usePlugins(t *testing.T) *fakePush {
 		until(t, "restart", func() bool { return !pluginsBusyFn() })
 		until(t, "tidy", func() bool { pluginsState.Lock(); defer pluginsState.Unlock(); return !pluginsState.held })
 		reset()
-		pluginsStartErr, pluginsRecoverFn = oe, or
+		pluginsStartErr, pluginsRecoverFn, pluginsLiveFirst = oe, or, of
 		pushDisplayDir, pluginsRecipes, pluginsRestartFn, pluginsBusyFn, pluginsScanFn, pluginsDBTimeFn, pluginsListFn, config.Settings.ReadOnly = o1, o2, o3, o4, o5, o6, o7, ro
 	})
 	beginPlugins(f.s, nil)
@@ -737,8 +738,8 @@ func TestTidyAfterRestart(t *testing.T) {
 	f.install()
 	f.post(handlePluginsRemove, `{"id":"vital"}`, 200)
 	hold, live := make(chan struct{}), pluginsRestartFn
-	pluginsRestartFn = func(scan bool, work func() error) error {
-		return live(scan, func() error { err := work(); <-hold; return err })
+	pluginsRestartFn = func(scan bool, work func(context.Context) error) error {
+		return live(scan, func(ctx context.Context) error { err := work(ctx); <-hold; return err })
 	}
 	f.post(handlePluginsRestart, ``, 200)
 	until(t, "apply", func() bool { return !there(f.vst3("Vital.vst3")) })
@@ -792,9 +793,17 @@ func TestUploadHasTotalLimit(t *testing.T) {
 	f.noUpload()
 }
 
-// Live comes back before the slow part, and after its plugins are in place.
+// Live comes back before the slow part. At a boot after its plugins are in
+// place. When we died while it was stopped, before that: hashing takes time.
 func TestStartOrder(t *testing.T) {
+	for name, first := range map[string]bool{"plugins first": false, "Live first": true} {
+		t.Run(name, func(t *testing.T) { startOrder(t, first) })
+	}
+}
+
+func startOrder(t *testing.T, liveFirst bool) {
 	f := usePlugins(t)
+	pluginsLiveFirst = func() bool { return liveFirst } // when: TestLiveFirst in vst3scan
 	f.put(f.vst3("Vital.vst3/a"), "by hand")
 	f.install()
 	if err := os.RemoveAll(f.vst3("Vital.vst3")); err != nil { // cut between two renames
@@ -804,8 +813,8 @@ func TestStartOrder(t *testing.T) {
 	ran := 0
 	pluginsRecoverFn = func() {
 		ran++
-		if !there(f.vst3("Vital.vst3/Contents/x86_64-linux/a.so")) {
-			t.Error("Live starts without its plugin")
+		if there(f.vst3("Vital.vst3/Contents/x86_64-linux/a.so")) == liveFirst {
+			t.Errorf("Live first: want %v", liveFirst)
 		}
 		if !there(junk) {
 			t.Error("Live waits for the slow part")
@@ -813,7 +822,7 @@ func TestStartOrder(t *testing.T) {
 		f.post(handlePluginsInstall, `{"id":"vital"}`, http.StatusConflict)
 	}
 	beginPlugins(f.s, nil)
-	if ran != 1 || there(junk) {
+	if ran != 1 || there(junk) || !there(f.vst3("Vital.vst3/Contents/x86_64-linux/a.so")) {
 		t.Errorf("ran %d times, junk %v", ran, there(junk))
 	}
 	f.install()

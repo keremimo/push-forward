@@ -29,6 +29,7 @@ between minor versions).
 ### Changed
 
 - Push Manager answers Files, the System page's numbers and the picture of the screen with a new part, written in Rust. It is inside `push-manager`: there is still one file to install. If this part stops, it is started again, and Go's code answers meanwhile. `GET /api/status` has a new field `parts` that says who answers. To use only the Go code, write `all` into a file `go-parts` beside `hack.json` and restart Push Manager. A USB drive that hangs stops only the requests for that drive: at most 3 at the same time work on it. If Push Manager is restarted while a drive hangs, Go's code answers until the drive answers again or is pulled out, then the new part starts by itself. See "The part in Rust" in `hacks/push-manager/README.md`.
+- Push Manager can give the routes of the Plugins page, VST3 scanning, plugin racks and plugin folders to its Rust part. These have one owner at a time: while this part starts again, they say 503 `Push Manager is starting this part again. Try again in a moment.` and change nothing. `go-parts` knows the name `plugins`, and `parts` in `GET /api/status` shows it.
 - Files: an upload goes directly to the disk where it will be, no longer through the Push's memory first. An upload or a copy that fails leaves nothing behind.
 - Files: 1 GiB of the Push's disk stays free for Live. An upload or a copy that needs more gets 507 with the numbers. Push Manager writes in small parts and waits for each, with one sync at the end, so that a recording in Live does not wait long for the disk. If the disk does not take a part, the upload or copy fails with an error.
 - Files: folder ZIPs with sound are smaller.
@@ -50,7 +51,7 @@ between minor versions).
 - `uninstall.sh` says "Uninstall complete" only when no running Push app has Push Hack's screen. Otherwise it says what to do. With `--hack` it no longer says that the Push is clean.
 - The `push-display` service never restarts the Push app at boot.
 - Push Catalog runs one changing action at a time. A second one is answered "Something else is running in Push Catalog."
-- `POST /api/vst3` (the VST3 scanning switch) answers 409 while a plugin job or an update of Push Hack runs. A Push Hack update does not start while a plugin job or a restart of Live runs (409). If Live does not start after a restart, Push Manager tries again, 3 times in all. If push-manager itself stopped in the middle of a restart, it starts Live when it is started again.
+- `POST /api/vst3` (the VST3 scanning switch) answers 409 while a plugin job or an update of Push Hack runs. A Push Hack update does not start while a plugin job or a restart of Live runs (409). If Live does not start after a restart, Push Manager tries again, 3 times in all.
 - `surge-fxp-to-vstpreset.py`, `vital-to-vstpreset.py` and `diva-h2p-to-vstpreset.py` use the same code as the Plugins page (`hacks/push-manager/src/plugins/helper/formats.py`).
 - `scripts/VST/vst3_params.py` is now `hacks/push-manager/src/pluginracks/plugin_info.py`. `make-vst3-preset.py` uses it.
 
@@ -71,6 +72,16 @@ between minor versions).
 ### Fixed
 
 - Plugins page: **Remove** now also works after an update that went in while the disk was full. Before, the plugin stayed and could not be removed from the page any more.
+- Push Manager: Live stayed off until you turned the Push off and on if Push Manager itself died in the middle of **Restart Live** or of a change of the VST3 scanning switch. A second small process now waits beside Push Manager while Live is stopped, and starts Live if Push Manager is gone or hangs. If this process ends too, the next start of Push Manager brings Live back, also when the stop script still hangs. If this process or the note on the disk cannot be made, Live is not stopped, and the page says so.
+- Push Manager: a start or stop script of Live that hung, or that left a program behind, blocked the Plugins page for ever, and Live stayed off. Each run now has 30 seconds.
+- Push Manager: after a restart, "Live runs" was believed when the start script said so, or when any program had the path of Live in its command line (for example `tail -f`). Now only a new Live counts that is still there after 3 seconds. If there is none, Push Manager starts it again.
+- Push Manager: a restart no longer goes on while the old Live is still there. If Live needs long to end, Push Manager waits for it. After 30 seconds it ends Live and the programs of Ableton that Live started.
+- Push Manager: after **Restart Live** or a change of the VST3 scanning switch, Live and the Push app ran at the lowest priority until the Push was turned off and on. They now run as after a normal start.
+- Push Manager: if a restart of Live failed, the **VST3 PLUGINS** card showed "Restarting Live..." for three minutes and then a green message. It now shows the reason. If Live comes later than Push Manager waits for it, the message goes away.
+- Push Manager: if it was started again while Live was stopped, it first checked waiting plugins, which can take long. Live now comes first.
+- Push Manager: the VST3 scanning switch read Live's `Preferences.cfg` before it stopped Live, and wrote that old copy back. Settings that Live saved in between were lost.
+- Push Manager: a power cut right after a change of the VST3 scanning switch or of the plugin folders could leave an empty `Preferences.cfg` or `plugin-folders.json`. The new file is now on the disk before it replaces the old one. The backup of `Preferences.cfg` is written the same way.
+- Plugin racks: a rack that you changed on the Push and saved under the same name was overwritten at the next scan, and deleted when you switched the racks off or removed the plugin. It is now yours and stays. The plugin's own rack is written beside it as "Name (2)". A rack that is empty after a power cut is written again.
 - Push Manager: deleting the folder of a USB drive (`/run/media/<drive>`) deleted all files on the drive, on the Files page and in the Files tab on the Push. A drive can no longer be deleted or renamed. The files and folders on it still can.
 - Push Manager: deleting a folder in which another disk was mounted emptied that disk too. The answer is now an error, and nothing is deleted.
 - Push Manager: a power cut right after an upload that replaced a file could lose the old and the new file. The new file is now written out to the disk before it replaces the old one.

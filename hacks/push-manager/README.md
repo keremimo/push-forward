@@ -30,7 +30,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/update/dismiss` | Body `{"version":"0.1.11-alpha"}`. Hides the bar for that version. |
 | `GET`/`POST` | `/api/update/settings` | `{"auto_check":bool,"include_prerelease":bool}`; POST takes either or both. |
 | `GET` | `/api/stats` | System stats: CPU %, memory, disk, IP addresses, battery, uptime, hotspot password |
-| `GET` | `/api/vst3` | VST3 scanning: `{state, file, plugins, busy, error}`. `state` is `on`, `off` or `unknown` (the `Preferences.cfg` layout is not the expected one). `plugins` counts `.vst3` folders in `/data/.vst3`. |
+| `GET` | `/api/vst3` | VST3 scanning: `{state, file, plugins, busy, error}`. `state` is `on`, `off` or `unknown` (the `Preferences.cfg` layout is not the expected one). `error` says why the file cannot be read, or what the last restart of Live could not do. `plugins` counts `.vst3` folders in `/data/.vst3`. |
 | `POST` | `/api/vst3` | Body `{"enabled": bool}`. Sets the flag `AreSystemPathsEnabled` and restarts the Push stack (`restarting: true`). If the flag has this value already, nothing happens. 409 while a restart runs, while a job of the [Plugins page](#plugins-page) runs, while a plugin or preset set is being removed, or while Push Hack updates itself. 422 when the file is missing or its layout is wrong. **The Live session ends.** |
 | `GET` | `/api/safestart` | Is Push Hack's screen on, why not, and what the next start does. See [Safe start](#safe-start). |
 | `POST` | `/api/safestart/prepare` | Prepare for a system update: the hacks go off now, the screen from the next start. |
@@ -79,7 +79,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/live/plugin-folders/add` | `{plugin, path:["Airwindows","Reverb"]}`. Puts a plugin in a folder and makes missing folders. Safe to repeat. 400 for a bad name; 422 if the file on disk is not valid. |
 | `POST` | `/api/live/plugin-folders/remove` | `{plugin, path:[…]}`. Takes a plugin out of a folder. The folder stays in the file. |
 | `GET` | `/api/pluginracks` | State of the plugin racks: `{enabled, running, last:{written, removed, failed, err, errors}, last_run}`. `written` counts only new or changed files. `err` is set when nothing changed. `errors` lists problems while the rest still ran. Off by default. |
-| `POST` | `/api/pluginracks` | `{enabled: bool}`. Saves `/data/push-hack/pluginracks/settings.json`. `true` starts a sync, `false` removes every rack and default parameter list (`Default.appc`) Push Manager wrote (and nothing else). 409 while a run is going. A timer checks Live's plugin database every 3 s and syncs when it changed. |
+| `POST` | `/api/pluginracks` | `{enabled: bool}`. Saves `/data/push-hack/pluginracks/settings.json`. `true` starts a sync, `false` removes every rack and default parameter list (`Default.appc`) Push Manager wrote (and nothing else). A rack that you changed and saved under the same name is yours: it stays, and the plugin's own rack is written beside it as "Name (2)". 409 while a run is going. A timer checks Live's plugin database every 3 s and syncs when it changed. |
 | `POST` | `/api/pluginracks/rebuild` | Starts a sync now. 409 when the switch is off or a run is going. |
 | `GET` | `/api/live/tempo` | Returns the current Live song tempo. Sends `transport.get` to the PushHack Remote Script and returns `{ok:true, bpm:124.0}`. Requires the PushHack Remote Script active in Live. Returns `{ok:false, error}` if the Remote Script is unreachable. |
 | `GET` | `/api/live/scale` | The Set's scale, the one Push's Scale button edits: `{ok:true, supported:true, root:9, name:"Minor", intervals:[0,2,3,5,7,8,10], mode:true}` (`root` 0-11 with 0 = C). Sends `get_scale` to the PushHack Remote Script (0.3 or later). `supported` is false on a Live without the scale API. |
@@ -176,11 +176,13 @@ Live reads the flag only at start. Live has no call to scan again, and a change 
 2. Check the byte layout. If it is wrong, stop with an error. Live keeps running.
 3. If the flag has the wanted value, stop. Nothing restarts.
 4. Copy the file to `/data/push-hack/backup/Preferences.cfg.bak`. If this fails, stop with an error.
-5. Answer the HTTP request. Then turn MIDI intercept off and close the Shadow UI (the same two steps as `/api/display/mode`), run `/etc/init.d/push3 stop`, and wait 5 seconds.
-6. Change the one flag byte through a temporary file and a rename. Keep owner and mode. Read the file again. If the byte is wrong, write the old content back.
-7. Run `/etc/init.d/push3 start`. This runs after an error too, so Push does not stay without Live. If the start fails and Live does not run, it is tried again, 3 times in all.
+5. Answer the HTTP request. Then write the file `live-stopped` and start the guard (see below). If one of them fails, stop: Live keeps running, and the page says "Live could not be restarted safely, so nothing was changed. Try again." Then turn MIDI intercept off and close the Shadow UI (the same two steps as `/api/display/mode`), run `/etc/init.d/push3 stop`, wait until no process of the old Live is there, and wait 5 seconds more. After 30 seconds, end what is left of the old Live, with the programs of Ableton that it started. If that does not help in 10 seconds, change nothing.
+6. Read the file again, because Live saves it while it runs. Do steps 2 to 4 with the new content. If the layout is wrong now, do not touch the file. Change the one flag byte through a temporary file, a sync and a rename. Keep owner and mode. Read the file again. If it is not what was written, write the old content back.
+7. Run `/etc/init.d/push3 start`, and wait until a new Live is there and stays for 3 seconds. This runs after an error too, so Push does not stay without Live. If neither Live nor its launcher is there after 5 seconds, it is tried again, 3 times in all. If only the launcher is there, wait up to 60 seconds. If Live comes later than that, the error message goes away the next time the page asks.
 
-While Live is stopped, the file `/data/push-hack/plugins/live-stopped` exists. If push-manager dies in that time, its next start finds the file and starts Live.
+Each run of `push3` has 30 seconds. Live starts at normal priority, as at a boot. Only push-manager itself runs at nice 19.
+
+While Live is stopped, the file `/data/push-hack/plugins/live-stopped` exists, and a second process of push-manager runs, the guard (`pm-live`). If push-manager dies in that time, the guard starts Live. If the guard cannot do it either, the next start of push-manager finds the file, waits 5 seconds after the old Live is gone, and starts Live. More: [docs/architecture.md](../../docs/architecture.md), "How plugins are installed".
 
 The switch does nothing while a plugin job runs (409). **Restart Live** on the Plugins page uses the same code, and turns scanning on when an installed plugin needs it.
 
@@ -281,7 +283,7 @@ curl -F 'relativePath=Lead.vital' -F 'file=@Lead.vital' http://push.local:7701/a
 
 **The question before Restart Live** names each plugin that goes away. Push Manager does not know if the open Set uses it: the PushHack Remote Script has no call that lists the devices of a whole Set.
 
-**A restart** stops Live, puts plugins in and takes them out (20 seconds at most), and starts Live again. Then, with Live back, it deletes the old plugins and the presets that came with a removed plugin. If scanning is off and a managed plugin needs it, the same restart turns it on. The start is tried 3 times. While Live is stopped, the file `/data/push-hack/plugins/live-stopped` exists. If push-manager dies in that time, its next start finds the file and starts Live.
+**A restart** stops Live, puts plugins in and takes them out (20 seconds at most), and starts Live again. Then, with Live back, it deletes the old plugins and the presets that came with a removed plugin. If scanning is off and a managed plugin needs it, the same restart turns it on. The start is tried 3 times, until Live really runs. If push-manager dies while Live is stopped, a second process starts Live (see "VST3 scanning switch" above).
 
 ## Safe start
 
@@ -359,6 +361,7 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
 | `-version` | Print the Push Hack release this binary comes from, then exit |
 | `-release-keys` | Print the numbers of the keys that updates must be signed with, one per line, then exit. Prints nothing if there are none |
 | `-finish-update`, `-update-dir <dir>` | Internal. The update helper uses them. Do not run them by hand. |
+| `-live-guard` | Internal. push-manager starts itself with it before it stops Live. Do not run it by hand. |
 
 ## Configuration (`hack.json`)
 
@@ -393,8 +396,9 @@ Push Manager is moving from Go to Rust, one slice at a time. The Rust program is
 |---|---|
 | `files` | `/api/roots`, `list`, `download`, `upload`, `delete`, `rename`, `copy`, `unmount`, `stats`, `input/usbhid`, `input/usbhid/status` |
 | `picture` | `/api/display/screenshot`, `mirror`, `mirror/frame` |
+| `plugins` | `/api/plugins` and all below it, `/api/vst3`, `/api/pluginracks`, `rebuild`, `/api/live/plugin-folders`, `add`, `remove` |
 
-`GET /api/status` shows it, for example `"parts": {"files": "rust", "picture": "go"}`:
+`GET /api/status` shows it, for example `"parts": {"files": "rust", "picture": "go", "plugins": "rust"}`:
 
 | Value | Meaning |
 |---|---|
@@ -403,15 +407,19 @@ Push Manager is moving from Go to Rust, one slice at a time. The Rust program is
 | `starting` | The Rust part starts, or waits for the one before it (see below). Go answers until it is ready |
 | `failed` | The Rust part cannot start, or it ended five times in 10 minutes. Go answers until Push Manager starts again. The log has the reason, in lines with `parts:` |
 
+**The plugins have one owner.** The Rust part and the Go code would write the same files, and both could stop Live. So Go does not answer these routes while the Rust part starts again. A request waits up to 3 seconds. Then it gets 503 `Push Manager is starting this part again. Try again in a moment.` with `Retry-After: 1`, and nothing was changed. The Plugins page shows this sentence. After **Add...** it also says `Add the files again.` Go becomes the owner only when the state is `failed` or `go`, and stays it until Push Manager starts again. The owner holds a lock on the empty file `/data/push-hack/plugins/owner.lock`. If an old process still holds it, the new owner tries again each second. In `failed`, the routes say the same 503 until Go has the lock. In `go`, `GET /api/plugins` says `Push Manager is still starting. Try again in a moment.` until then, and each change gets 409 with this text. The PLUGINS tab on the Push asks the owner too. While nobody answers, its 8th button is empty.
+
+Only one of these runs at a time, no matter who does it: a job, a change of plugins, a restart of Live, an update of Push Hack, Prepare for update. If the Rust part ends in the middle of a restart of Live, updates and Prepare say `Live is restarting. Try again when it is done.` until Live had time to come back (3 minutes at most, or as long as the guard works, see `src/vst3scan/guard.go`).
+
 If the Rust part ends, Push Manager starts it again after 1 second. A request that was running gets 502 `Push Manager restarted this part. Try again.` If the Rust part still runs, but its answer broke off before the first byte (for example a ZIP that cannot be made), the text is `The answer broke off before it began. Push Manager's log says why.` Push Manager never sends a request twice. Five ends in 10 minutes: Go answers until the next start of Push Manager.
 
 A USB drive that hangs can keep an old Rust part alive after Push Manager itself was restarted. Then the new part cannot start, because only one may use `files-tmp/`. This does not count as one of the five ends. Push Manager tries again after 5 seconds, after 10 seconds, and then every 30 seconds, until the drive answers or is pulled out. Go answers meanwhile. A route that has no Go code says 503 `Push Manager is starting this part again. Try again in a moment.` at once. The log says `the part before this one still runs` for the first three tries, and then once an hour.
 
-A drive can also hold the Rust part of this Push Manager, so that its process cannot end. Then the log says `its process cannot end: a drive hangs`, and the next one starts when it is gone.
+A drive can also hold the Rust part of this Push Manager, so that its process cannot end. Then the log says `its process cannot end: perhaps a drive hangs`, and the next one starts when it is gone. `what it asked for still goes on here` means the same for something that Go does for it, for example to give the screen back before a restart of Live.
 
 An upload that stops for 60 seconds gets 400 `The request was cut off: ...`. A download may take as long as it needs, and the client may pause it for almost 5 minutes. If 256 requests are running and none ends within 10 seconds, the next one gets 503 `Push Manager is busy. Try again in a moment.` If an answer breaks off in the middle, the connection closes, so a download never looks complete when it is not.
 
-**To use the Go code again**, put a text file `go-parts` beside `hack.json` and restart Push Manager. Write one name on each line: `files`, `picture`, or `all`, in small or capital letters. `#` starts a comment. It must be a plain file. Installs and updates do not touch this file. On the Push, as root:
+**To use the Go code again**, put a text file `go-parts` beside `hack.json` and restart Push Manager. Write one name on each line: `files`, `picture`, `plugins`, or `all`, in small or capital letters. `#` starts a comment. It must be a plain file. Installs and updates do not touch this file. On the Push, as root:
 
 ```bash
 echo all > /data/push-hack/hacks/push-manager/go-parts

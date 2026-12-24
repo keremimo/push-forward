@@ -15,8 +15,10 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -51,6 +53,12 @@ type part struct {
 	inPing atomic.Int64
 	most   atomic.Int64 // of /ping at once
 	name   string
+
+	mu    sync.Mutex
+	heard []string // messages but conn and quiet
+
+	words chan bool // for /word: at "fetched", was the socket closed?
+	watch atomic.Int64
 }
 
 func (p *part) Accept() (net.Conn, error) {
@@ -63,6 +71,8 @@ func (p *part) Accept() (net.Conn, error) {
 func (p *part) Close() error   { return nil }
 func (p *part) Addr() net.Addr { return &net.UnixAddr{} }
 
+var lock *os.File // kept: else the garbage collector closes it
+
 // Main never comes back.
 func Main() {
 	c, err := net.FileConn(os.Stdin)
@@ -70,7 +80,7 @@ func Main() {
 		fmt.Fprintln(os.Stderr, "testpart:", err)
 		os.Exit(1)
 	}
-	p := &part{link: c.(*net.UnixConn), conns: make(chan net.Conn, 1000)}
+	p := &part{link: c.(*net.UnixConn), conns: make(chan net.Conn, 1000), words: make(chan bool, 9)}
 	key, value, _ := p.receive()
 	var hello struct {
 		Name  string
@@ -82,18 +92,25 @@ func Main() {
 	}
 	p.hello, p.name = value, hello.Name
 	p.quiet.Store(hello.Quiet)
-	ready := `{"ready":["files","picture"]}`
+	ready := `{"ready":["files","picture","plugins"]}`
 	if _, err := os.Stat(hello.Dir + "/stop"); err == nil { // Go gives up
 		hello.Name = "other"
 	}
 	switch hello.Name {
 	case "ends at once":
 		os.Exit(4)
+	case "wrong after a turn": // it has the turn, then Go cannot use it
+		p.send(`{"turn":{"n":1,"do":"recover"}}`, nil)
+		if key, _, _ := p.receive(); key != "turn" {
+			os.Exit(1)
+		}
+		ready = `{"ready":["files"]}`
 	case "waits for the lock": // as the real one: 3 if another one has it
 		f, err := os.Open(hello.Dir)
 		if err != nil || unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
 			os.Exit(3)
 		}
+		lock = f
 	case "never ready":
 		time.Sleep(time.Hour)
 	case "empty":
@@ -140,6 +157,15 @@ func Main() {
 				}
 			case key == "quiet":
 				p.quiet.Store(string(value) == "true")
+			default:
+				if fd := p.watch.Swap(0); key == "fetched" && fd != 0 { // now, not a moment later
+					look := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLRDHUP}}
+					_, _ = unix.Poll(look, 0)
+					p.words <- look[0].Revents&unix.POLLRDHUP != 0
+				}
+				p.mu.Lock()
+				p.heard = append(p.heard, fmt.Sprintf(`{"%s":%s}`, key, value))
+				p.mu.Unlock()
 			}
 		}
 	}()
@@ -396,6 +422,56 @@ func (p *part) routes() http.Handler {
 	})
 	mux.HandleFunc("/nofile", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Push-Part-File", r.URL.Query().Get("n"))
+	})
+	mux.HandleFunc("/gc", func(http.ResponseWriter, *http.Request) {
+		runtime.GC()
+		time.Sleep(100 * time.Millisecond)
+	})
+	// sends the body over the link, and what came over it
+	mux.HandleFunc("/say", func(_ http.ResponseWriter, r *http.Request) {
+		text, _ := io.ReadAll(r.Body)
+		p.send(string(text), nil)
+	})
+	mux.HandleFunc("/heard", func(w http.ResponseWriter, _ *http.Request) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		io.WriteString(w, strings.Join(p.heard, "\n"))
+	})
+	// a download by Go. stop= closes after so many bytes. Answer: number of bytes, all are x
+	mux.HandleFunc("/fetch", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			panic(err)
+		}
+		ours, theirs := os.NewFile(uintptr(fds[0]), "ours"), os.NewFile(uintptr(fds[1]), "theirs")
+		defer ours.Close()
+		p.send(fmt.Sprintf(`{"fetch":{"n":%s,"url":"%s","size":%s}}`, q.Get("n"), q.Get("url"), q.Get("size")), theirs)
+		theirs.Close()
+		var from io.Reader = ours
+		if n, err := strconv.ParseInt(q.Get("stop"), 10, 64); err == nil {
+			from = io.LimitReader(ours, n)
+		}
+		all, _ := io.ReadAll(from)
+		fmt.Fprint(w, len(all), strings.Trim(string(all), "x"))
+	})
+	// a download that nobody reads for 200 ms. Answer: did the word come before we read, was the socket
+	// closed when it came, bytes
+	mux.HandleFunc("/word", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			panic(err)
+		}
+		ours, theirs := os.NewFile(uintptr(fds[0]), "ours"), os.NewFile(uintptr(fds[1]), "theirs")
+		defer ours.Close()
+		p.watch.Store(int64(fds[0]))
+		p.send(fmt.Sprintf(`{"fetch":{"n":%s,"url":"%s","size":%s}}`, q.Get("n"), q.Get("url"), q.Get("size")), theirs)
+		theirs.Close()
+		time.Sleep(200 * time.Millisecond)
+		early := len(p.words) > 0
+		all, _ := io.ReadAll(ours)
+		fmt.Fprint(w, early, " ", <-p.words, " ", len(all))
 	})
 	mux.HandleFunc("/sleeps", func(w http.ResponseWriter, r *http.Request) { // hangs as a whole
 		_ = syscall.Kill(os.Getpid(), syscall.SIGSTOP)

@@ -2,6 +2,7 @@ package vst3scan
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -54,4 +55,35 @@ func TestPlannedBeforeStopAndStart(t *testing.T) {
 	if !slices.Equal(got.list, []string{"planned", "start"}) {
 		t.Errorf("recover: %v", got.list)
 	}
+}
+
+// After a Push Manager that died: is its guard at work?
+func TestGuarded(t *testing.T) {
+	c := &Ctl{marker: filepath.Join(t.TempDir(), "live-stopped")}
+	is := func(what string, want bool) {
+		t.Helper()
+		if got := c.Guarded(180 * time.Second); got != want {
+			t.Errorf("%s: %v", what, got)
+		}
+	}
+	is("no marker", false)
+	aged := func(age time.Duration) {
+		t.Helper()
+		if err := errors.Join(os.WriteFile(c.marker, nil, 0o644), os.Chtimes(c.marker, time.Time{}, time.Now().Add(-age))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	aged(10 * time.Second)
+	is("10 s", true)
+	aged(200 * time.Second)
+	is("200 s", false)
+	f, err := c.lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	is("200 s, and a guard has it", true)
+	f.Close()
+	is("guard gone", false)
+	aged(-time.Hour)
+	is("from the future", false)
 }

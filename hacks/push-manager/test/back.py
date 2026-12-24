@@ -375,6 +375,8 @@ def service():
     m.start()
     s = m.state(RUST)
     t.join()
+    with contextlib.suppress(RuntimeError):  # the part clears up after it is ready
+        until(lambda: not in_shelf(), 10)
     check("start at once after kill -9 in a copy: ready within 4 s, no leftover", s and s < 4 and not in_shelf() and not os.path.exists(MUSIC + "/two"), (s, in_shelf(), os.listdir(MUSIC)))
     check("only one pm-parts", len(left()) == 1, left())
     m.end()

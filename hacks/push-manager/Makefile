@@ -52,7 +52,7 @@ ifneq ($(shell for k in $(KEYS); do echo "$$k" | grep -qE '^RW[A-Za-z0-9+/]{54}$
 $(error not a minisign Ed25519 public key: $(KEYS))
 endif
 
-.PHONY: all build build-local release-check rust test-rust test-drives test-compare test-back clean fmt vet
+.PHONY: all build build-local release-check rust test-rust test-drives test-live test-compare test-back clean fmt vet
 
 all: build
 
@@ -102,6 +102,16 @@ test-rust:
 	@# drives that are pulled out, full, mounted in a folder, or hang (/dev/fuse): loop devices need --privileged
 	BOX_OPTIONS=--privileged TEST_ARGS="--bin push-manager -- --ignored real_disks" \
 	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "[1-9][0-9]* passed; 0 failed" >/dev/null
+
+# Live comes back when Push Manager is killed in the middle of a restart, or a script hangs: real
+# processes, so only in a container. Two shells, because the Push may have either kind. Last line: only root
+# can start Live at nice 0. Docker.
+test-live:
+	@mkdir -p $(BUILD_DIR)
+	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$$(go env GOHOSTARCH) go test -c -o ../$(BUILD_DIR)/live.test ./vst3scan
+	sh ../../scripts/box.sh busybox:1.36 /t $(BUILD_DIR) live.test "--network none" ./live.test
+	sh ../../scripts/box.sh debian:bookworm-slim /t $(BUILD_DIR) live.test "--network none" ./live.test
+	BOX_USER=root sh ../../scripts/box.sh busybox:1.36 /t $(BUILD_DIR) live.test "--network none --cap-add SYS_NICE --cap-add SYS_RESOURCE -e PUSH_TEST_ROOT=1" ./live.test -test.run SameSurroundings
 
 # Files on made-up USB drives (FAT, ext4): pulled out after the answer, full, mounted in a folder. Docker.
 # --privileged: loop devices and mounts, only there

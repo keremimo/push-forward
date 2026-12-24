@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -25,11 +24,14 @@ import (
 var (
 	pushDisplayDir   = "/data/push-hack/hacks/push-display"
 	pluginsRecipes   = plugins.Recipes
-	pluginsRestartFn = func(scan bool, whileStopped func() error) error { return vst3.Restart(scan, whileStopped) }
+	pluginsRestartFn = func(scan bool, whileStopped func(context.Context) error) error {
+		return vst3.Restart(scan, whileStopped)
+	}
 	pluginsBusyFn    = func() bool { return vst3.Busy() }
 	pluginsScanFn    = func() string { return vst3.State().State }
 	pluginsStartErr  = func() string { return vst3.StartError() }
 	pluginsRecoverFn = func() { vst3.Recover(uptime()) }
+	pluginsLiveFirst = func() bool { return vst3.LiveFirst(uptime()) }
 	pluginsDBTimeFn  = func() time.Time { return newestMTime(pluginracksDB, pluginracksDB+"-wal") }
 	pluginsListFn    = func() ([]pluginracks.Plugin, error) { return pluginracks.ExecRunner{}.List(pluginracksDB) }
 )
@@ -102,7 +104,9 @@ func startPlugins() {
 }
 
 // beginPlugins: plugins in place, then Live, then the slow rest. Jobs are
-// accepted after all of it.
+// accepted after all of it. But when we died while Live was stopped, and no boot
+// brings it, Live comes first: hashing a big plugin takes time. That plugin then
+// shows after one more restart.
 func beginPlugins(s *plugins.Store, err error) {
 	if s != nil {
 		s.Note = addPluginNote
@@ -111,12 +115,19 @@ func beginPlugins(s *plugins.Store, err error) {
 	st.Lock()
 	st.store, st.err, st.ready = s, err, false
 	st.Unlock()
-	if err == nil {
+	liveFirst := pluginsLiveFirst()
+	if err == nil && !liveFirst {
 		logged("empty places", s.FillEmpty)
 	}
 	pluginsRecoverFn() // Live, when we died while it was stopped
+	st.Lock()
+	turn.left = false // it runs, or we could not help
+	st.Unlock()
 	if err != nil {
 		return
+	}
+	if liveFirst {
+		logged("empty places", s.FillEmpty)
 	}
 	logged("clean up", s.CleanUp)
 	st.Lock()
@@ -161,15 +172,10 @@ func pluginsBlocked() (code int, err error) {
 	case st.err != nil:
 		return http.StatusServiceUnavailable, st.err
 	case !st.ready:
-		return http.StatusConflict, errors.New("Push Manager is still starting. Try again in a moment.")
-	case st.job.Running:
-		return http.StatusConflict, errors.New("Another job is running.")
-	case updateRunningFn():
-		return http.StatusConflict, errUpdateRuns
-	case pluginsBusyFn():
-		return http.StatusConflict, errors.New("Live is restarting.")
-	case st.held:
-		return http.StatusConflict, heldErr()
+		return http.StatusConflict, errStarting
+	}
+	if err := turn.blocked(); err != nil {
+		return http.StatusConflict, err
 	}
 	return 0, nil
 }

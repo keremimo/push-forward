@@ -371,6 +371,11 @@ func (a *answer) fail(err error) {
 	case <-a.ctx.Done():
 		panic(http.ErrAbortHandler)
 	}
+	if errors.Is(err, errNotSent) && !used && a.run.over() {
+		a.last()
+		away(a.ResponseWriter)
+		return
+	}
 	text := "Push Manager restarted this part. Try again."
 	if !a.run.over() { // else its end comes to the log
 		a.run.p.c.Logf("parts: %s %s: %v", a.r.Method, a.r.URL.Path, err)

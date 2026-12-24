@@ -1,11 +1,15 @@
 package plugintree
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"push-manager/wholefile"
 )
 
 func pl(vendor, name string) Plugin { return Plugin{Vendor: vendor, Name: name} }
@@ -142,6 +146,34 @@ func TestSaveAtomic(t *testing.T) {
 	ents, _ := os.ReadDir(filepath.Dir(p))
 	if len(ents) != 1 {
 		t.Fatalf("leftover files: %v", ents)
+	}
+}
+
+// The user's folders must live through a power cut: on the disk before the
+// file gets its name.
+func TestSaveSynced(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f.json")
+	if err := Save(p, Config{Folders: []Folder{{Name: "Old"}}}); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := os.ReadFile(p)
+	var steps []string
+	wholefile.Before = func(step, path string) error {
+		steps = append(steps, step)
+		if got, _ := os.ReadFile(p); path != p || (step != wholefile.SyncFolder) != bytes.Equal(got, old) {
+			t.Errorf("before %s of %s: %q", step, path, got)
+		}
+		return nil
+	}
+	defer func() { wholefile.Before = nil }()
+	if err := Save(p, Config{Folders: []Folder{{Name: "New"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{wholefile.WriteNew, wholefile.Sync, wholefile.Rename, wholefile.SyncFolder}; !slices.Equal(steps, want) {
+		t.Errorf("steps %v", steps)
+	}
+	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o644 {
+		t.Errorf("mode %v", fi.Mode())
 	}
 }
 

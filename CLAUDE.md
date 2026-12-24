@@ -62,7 +62,7 @@ installs without `--build`.
 ```bash
 make test    # go test ./core/...
 make vet     # GOOS=linux GOARCH=amd64 go vet ./core/... — off-device, no ALSA/shm coverage
-make test-manager   # push-manager's off-device packages (semver, update, rscript, plugintree, vst3scan, plugins, pluginracks, safestart) and the plugin install's Python helpers
+make test-manager   # push-manager's off-device packages (semver, update, rscript, wholefile, plugintree, vst3scan, plugins, pluginracks, safestart) and the plugin install's Python helpers
 make test-scripts   # package-release.sh (needs make, python3), the keys built into push-manager and sign-release.sh (Go, git), the version of the committed programs and install.sh --repair (Docker)
 MINISIGN=/path/to/minisign bash scripts/test/sign_test.sh   # sign-release.sh with the real minisign 2, not the stand-in
 bash scripts/test/name_test.sh   # the name is only in brand.env (needs Go, python3). Fails until all visible texts read it
@@ -72,6 +72,7 @@ cargo test -p push-draw   # drawing in Rust: must give the pixels recorded from 
 cargo test -p push-midi   # MIDI in Rust: must send and read the bytes recorded from Go. On a Push, `examples/seqcheck.rs` asks the real kernel
 cargo test -p push-screen   # files shared with the hook, in Rust: the steps recorded from Go. USB and a full disk only in Docker: scripts/rust-program.sh --test push-screen
 make -C hacks/push-manager test-drives   # Files on made-up USB drives: pulled out, full, mounted in a folder (Docker)
+make -C hacks/push-manager test-live   # Live comes back when Push Manager is killed in a restart, or push3 hangs (Docker)
 make -C hacks/push-manager test-rust   # the part of push-manager in Rust (Docker). After a change of its sources: make -C hacks/push-manager rust
 crates/push-screen/tests/hook.sh   # push-screen against the real hook: shows our picture, holds the buttons (Docker). After make -C hacks/push-display rust also with that file
 crates/compare/fonts.sh --check    # crates/push-draw/src/fonts.bin is still what Go draws (Go, Docker). After a change of a font: fonts.sh
@@ -380,9 +381,50 @@ Rules that must not break:
   download, no copy, no big delete. A plugin that is in `/data/.vst3` already is replaced
   or removed only in that time.
 - All stops and starts of Live for this go through `vst3scan.Ctl`. It writes the marker
-  `/data/push-hack/plugins/live-stopped` before the stop and removes it after the start.
-  At push-manager's start, the marker means: start Live if it does not run. Do not stop
-  Live without it.
+  `/data/push-hack/plugins/live-stopped` before the stop and removes it when Live runs.
+  At push-manager's start, the marker means: start Live if it does not run.
+- **No marker or no guard, no stop.** The guard is a second process of push-manager
+  (`push-manager -live-guard`, name `pm-live`), in its own session. It starts Live when
+  push-manager dies or hangs while Live is stopped. Its rules are at the top of
+  `vst3scan/guard.go`. Never run `push3` past it: it must know the number of each script
+  before the script runs, or two Lives can start.
+- **A stop is done when we have looked, never when `push3 stop` says so.** The number and
+  start time of each old process (Live, Push3, launcher, and Ableton's programs below
+  them) are in the marker before the stop. Nothing changes and nothing starts while one of
+  the stack is there. After 30 seconds only those in the marker, and Ableton's programs below them,
+  get a `kill -9`: the launcher first. Then 5 seconds of pause before a start, whoever starts. An old one
+  never counts as "Live runs".
+- **Never a kill on a guess.** Number and start time are unique only in one boot, so the
+  marker has the boot id. No boot id in it, or another one: Live was stopped, but the
+  numbers do not count. Right before each `kill -9`, number, start time and command line
+  must be what we wrote down. A child is known by its parent, never by its name
+  alone, and only programs in `/opt/push3/` count: never kill wineserver or a helper of a
+  plugin.
+- push-manager finds the marker at its start, and the old launcher and any Live run: Live
+  was never stopped. End nothing, a Set may be open. Only a `push3 stop` that still hangs
+  is ended first, else it ends Live later.
+- **A start is done when a new `/opt/push3/Live` is there, and 3 seconds later still.** Not
+  the launcher, and not the exit code of `push3 start`: that is 0 before Live runs. While
+  the launcher lives, no second start. After we gave up, `StartError` looks again: if Live
+  came late, the message and the marker go.
+- The look is at the exact command line of each process (`partOf` in
+  `vst3scan/running.go`), never a search for a text in it.
+- **Live gets what a boot gives it** (`vst3scan/boot.go`): nice 0, no ignored signal, limits
+  of init, umask 022, own session, environment of the boot. push-manager runs at nice 19
+  with SIGINT ignored, and a plain child inherits both. Seen on the Push on 2026-12-24: all
+  of Live at nice 19. Each new way to start Live from push-manager must go through this.
+- Nothing that Live reads changes later than 60 seconds after the old Live is gone: from
+  180 seconds after the stop on, the guard may start Live. Look at the time right before
+  each rename.
+- No start while the system goes down (init is `init [0]` or `init [6]`).
+- `push3` runs with a limit (30 seconds) and its output goes to a file, never to a pipe:
+  a child that keeps a pipe open would hold us.
+- A rack in our folders is ours only if `.pluginracks` lists it **and** no plugin state is
+  in it (`isBareRack` in `pluginracks`). Else the user saved it: never write over it, never
+  delete it, take it off the list. An empty file is ours. A file that the disk cannot read
+  stays as it is, on the list.
+- `Preferences.cfg` is read again when Live is stopped, and only that content gets the new
+  flag. Files of the user are replaced with `wholefile.Write` (sync, then rename).
 - No plugins and no presets in this repo or its releases. A recipe has a fixed version,
   size and SHA-256, and the maker's own `https` address
   ([docs/plugin-recipes.md](docs/plugin-recipes.md)).

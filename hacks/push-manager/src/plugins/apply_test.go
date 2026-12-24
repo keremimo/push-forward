@@ -59,7 +59,7 @@ func (sh *shop) nothingStaged() {
 func TestApplyRestartIsReady(t *testing.T) {
 	sh := newShop(t)
 	sh.install(sh.recipe())
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	sh.wantBundles(sh.wantPhase("vital", "ready"), "Vital.vst3", "Vital FX.vst3")
 }
 
@@ -67,13 +67,13 @@ func TestApplySwapsStaged(t *testing.T) {
 	sh := newShop(t)
 	r := sh.recipe()
 	sh.install(r)
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	r.Package.Version = "2"
 	r.Package.URL, r.Package.SHA256, r.Package.Size = sh.serve("/2.zip", zipped(t, "lib/Vital.vst3"+so, "two", "lib/Vital FX.vst3"+so, "fx2"))
 	sh.install(r)
 	sh.wantPhase("vital", "staged")
 	got := sh.noted()
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	sh.wantFile(sh.vst3("Vital.vst3"+so), "two")
 	sh.wantFile(sh.vst3("Vital FX.vst3"+so), "fx2")
 	sh.wantBundles(sh.wantPhase("vital", "ready"), "Vital.vst3", "Vital FX.vst3")
@@ -99,7 +99,7 @@ func TestApplyKeepsUsersCopy(t *testing.T) {
 	sh.put(sh.vst3("Vital.vst3"+so), "by hand")
 	sh.install(sh.recipe())
 	got := sh.noted()
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	sh.wantFile(sh.vst3("Vital.vst3"+so), "one")
 	sh.wantFile(kept, "by hand")
 	sh.wantBundles(sh.wantPhase("vital", "ready"), "Vital.vst3", "Vital FX.vst3")
@@ -108,7 +108,7 @@ func TestApplyKeepsUsersCopy(t *testing.T) {
 	}
 	sh.put(sh.vst3("Vital.vst3"+so), "changed")
 	sh.install(sh.recipe())
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	sh.ok(sh.Tidy())
 	sh.wantFile(sh.vst3("Vital.vst3"+so), "one")
 	// both copies: nothing leaves replaced/
@@ -123,7 +123,7 @@ func TestApplyKeepsUsersCopy(t *testing.T) {
 func TestApplyRemovesOnlyOurs(t *testing.T) {
 	sh := newShop(t)
 	sh.install(sh.recipe())
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	sh.addFiles("Mine.vital", `{"preset_style": "Lead", "settings": {"volume": 3}}`)
 	other := sh.put(sh.vst3("Other.vst3"+so), "other")
 	changed := sh.preset("Vital", "Factory", "Bass - One.vstpreset")
@@ -133,7 +133,7 @@ func TestApplyRemovesOnlyOurs(t *testing.T) {
 	sh.ok(sh.MarkRemove("vital"))
 	sh.wantPhase("vital", "removing")
 	sh.wantFile(sh.vst3("Vital.vst3"+so), "one") // only at the restart
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	sh.wantPhase("vital", "")
 	if got := tree(t, sh.VST3Dir); slices.Contains(got, "Vital.vst3") || slices.Contains(got, "Vital FX.vst3") || !exists(other) {
 		t.Errorf("%q", got)
@@ -158,7 +158,7 @@ func TestApplyLeavesChangedBundle(t *testing.T) {
 	sh.put(sh.vst3("Vital.vst3"+so), "changed")
 	sh.ok(sh.MarkRemove("vital")) // phase restart
 	got := sh.noted()
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	sh.wantPhase("vital", "")
 	sh.wantFile(sh.vst3("Vital.vst3"+so), "changed")
 	if exists(sh.vst3("Vital FX.vst3")) || len(*got) != 1 || !strings.Contains((*got)[0], "Vital.vst3 was changed") {
@@ -177,7 +177,7 @@ func TestRemoveStaged(t *testing.T) {
 	sh.install(r) // takes it back
 	sh.wantPhase("vital", "staged")
 	sh.ok(sh.MarkRemove("vital"))
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	sh.wantPhase("vital", "")
 	sh.ok(sh.Tidy())
 	sh.wantFile(sh.vst3("Vital.vst3"+so), "by hand")
@@ -196,7 +196,7 @@ func TestInstallTakesBackRemoval(t *testing.T) {
 		if p := sh.wantPhase("vital", phase); p.Was != "" {
 			t.Errorf("%+v", p)
 		}
-		sh.ok(sh.ApplyWhileStopped())
+		sh.ok(sh.ApplyWhileStopped(context.Background()))
 	}
 }
 
@@ -239,7 +239,7 @@ func TestApplyPowerCut(t *testing.T) {
 			if p := sh.wantPhase("vital", c.phase); c.phase == "restart" || c.phase == "ready" {
 				sh.wantBundles(p, "Vital.vst3")
 			}
-			sh.ok(sh.ApplyWhileStopped())
+			sh.ok(sh.ApplyWhileStopped(context.Background()))
 			sh.wantFile(sh.vst3("Vital.vst3"+so), c.after)
 			sh.nothingStaged()
 		})
@@ -251,7 +251,7 @@ func TestStagedLostGoesBack(t *testing.T) {
 	sh := newShop(t)
 	r := sh.recipe()
 	sh.install(r)
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	r.Package.Version = "2"
 	r.Package.URL, r.Package.SHA256, r.Package.Size = sh.serve("/2.zip", zipped(t, "lib/Vital.vst3"+so, "two", "lib/Vital FX.vst3"+so, "fx2"))
 	sh.install(r)
@@ -298,13 +298,13 @@ func TestApplyFailedRenameKeepsOld(t *testing.T) {
 	r := sh.recipe()
 	sh.install(r)
 	sh.put(filepath.Join(sh.Dir, "replaced"), "a file, no folder") // old cannot go there
-	if err := sh.ApplyWhileStopped(); err == nil {
+	if err := sh.ApplyWhileStopped(context.Background()); err == nil {
 		t.Error("no error")
 	}
 	sh.wantFile(sh.vst3("Vital.vst3"+so), "by hand")
 	sh.wantPhase("vital", "staged")
 	sh.ok(os.Remove(filepath.Join(sh.Dir, "replaced")))
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	sh.wantFile(sh.vst3("Vital.vst3"+so), "one")
 	sh.wantPhase("vital", "ready")
 }
@@ -358,7 +358,7 @@ func TestInstallBadPending(t *testing.T) {
 	if sh.hits.Load() != 0 {
 		t.Error("downloaded")
 	}
-	wantErr(t, sh.ApplyWhileStopped(), "was not finished")
+	wantErr(t, sh.ApplyWhileStopped(context.Background()), "was not finished")
 	wantErr(t, sh.Finish(), "was not finished")
 }
 
@@ -368,14 +368,14 @@ func TestDroppedBundleGoes(t *testing.T) {
 		sh := newShop(t)
 		r := sh.recipe()
 		sh.install(r)
-		sh.ok(sh.ApplyWhileStopped())
+		sh.ok(sh.ApplyWhileStopped(context.Background()))
 		r.Package.Version, r.Package.Bundles = "2", r.Package.Bundles[:1]
 		if !staged {
 			sh.ok(os.RemoveAll(sh.vst3("Vital.vst3")))
 		}
 		sh.install(r)
 		sh.wantFile(sh.vst3("Vital FX.vst3"+so), "fx")
-		sh.ok(sh.ApplyWhileStopped())
+		sh.ok(sh.ApplyWhileStopped(context.Background()))
 		sh.wantBundles(sh.wantPhase("vital", "ready"), "Vital.vst3")
 		if exists(sh.vst3("Vital FX.vst3")) {
 			t.Error("old bundle is left")
@@ -395,7 +395,7 @@ func TestPowerCutBetweenBundles(t *testing.T) {
 	sh.wantFile(sh.vst3("Vital.vst3"+so), "one")
 	sh.wantFile(sh.vst3("Vital FX.vst3"+so), "by hand")
 	sh.noted()
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	sh.wantBundles(sh.wantPhase("vital", "ready"), "Vital.vst3", "Vital FX.vst3")
 	sh.wantFile(sh.vst3("Vital FX.vst3"+so), "fx")
 	// removal, cut after the first rename
@@ -403,7 +403,7 @@ func TestPowerCutBetweenBundles(t *testing.T) {
 	sh.ok(os.RemoveAll(sh.vst3("Vital.vst3")))
 	sh.ok(sh.CleanUp())
 	sh.wantPhase("vital", "removing")
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	sh.wantPhase("vital", "")
 	sh.ok(sh.CleanUp()) // cut before Tidy
 	sh.wantTree()
@@ -425,7 +425,7 @@ func TestApplyDeadline(t *testing.T) {
 	before := sh.wantPhase("vital", "staged")
 	got := sh.noted()
 	applyTime = 0
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	if p := sh.wantPhase("vital", "staged"); !reflect.DeepEqual(p, before) {
 		t.Errorf("%+v", p)
 	}
@@ -438,7 +438,7 @@ func TestApplyDeadline(t *testing.T) {
 	applyTime = 50 * time.Millisecond
 	sh.mu.Lock()
 	done := make(chan error, 1)
-	go func() { done <- sh.ApplyWhileStopped() }()
+	go func() { done <- sh.ApplyWhileStopped(context.Background()) }()
 	select {
 	case err := <-done:
 		sh.ok(err)
@@ -450,7 +450,7 @@ func TestApplyDeadline(t *testing.T) {
 		t.Errorf("%q", *got)
 	}
 	applyTime = 20 * time.Second
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	sh.wantFile(sh.vst3("Vital.vst3"+so), "one")
 	sh.wantPhase("vital", "ready")
 }
@@ -492,7 +492,7 @@ func TestDamagedStagedPutsOldBack(t *testing.T) {
 		old := "one"
 		if ours {
 			sh.install(r)
-			sh.ok(sh.ApplyWhileStopped())
+			sh.ok(sh.ApplyWhileStopped(context.Background()))
 		} else {
 			old = "by hand"
 			sh.put(sh.vst3("Vital.vst3"+so), old)
@@ -501,7 +501,7 @@ func TestDamagedStagedPutsOldBack(t *testing.T) {
 		r.Package.URL, r.Package.SHA256, r.Package.Size = sh.serve("/2.zip", zipped(t, "lib/Vital.vst3"+so, "two"))
 		sh.install(r)
 		sh.wantPhase("vital", "staged")
-		tr, err := sh.newTrash()
+		tr, err := sh.newTrash(context.Background())
 		sh.ok(err)
 		_, err = sh.moveOut(sh.vst3("Vital.vst3"), tr, ours)
 		sh.ok(err)
@@ -546,7 +546,7 @@ func TestAddTakesBackRemoval(t *testing.T) {
 		if p := sh.wantPhase("user-syn", phase); p.Was != "" {
 			t.Errorf("%+v", p)
 		}
-		sh.ok(sh.ApplyWhileStopped())
+		sh.ok(sh.ApplyWhileStopped(context.Background()))
 		sh.wantFile(sh.vst3("Syn.vst3"+so), "s")
 	}
 }
@@ -578,4 +578,52 @@ func TestFillEmptyOnly(t *testing.T) {
 	}
 	sh.ok(os.RemoveAll(sh.Dir))
 	sh.ok(sh.FillEmpty())
+}
+
+// Live must come back 60 s after its stop, and somebody else may start it then.
+// So no bundle moves after that. Whatever the moment: nothing is lost, and the
+// next restart does the rest.
+func TestNoRenameTooLate(t *testing.T) {
+	for n := 0; ; n++ {
+		sh := newShop(t)
+		r := sh.recipe()
+		sh.install(r)
+		sh.addFiles("Syn.vst3"+so, "s")
+		sh.addFiles("Gone.vst3"+so, "g")
+		sh.ok(sh.ApplyWhileStopped(context.Background()))
+		sh.put(sh.vst3("Vital FX.vst3"+so), "changed by hand") // to replaced/
+		r.Package.Version = "2"
+		r.Package.URL, r.Package.SHA256, r.Package.Size = sh.serve("/2.zip", zipped(t, "lib/Vital.vst3"+so, "two", "lib/Vital FX.vst3"+so, "fx2"))
+		sh.install(r)
+		sh.ok(sh.MarkRemove("user-gone"))
+		sh.put(sh.vst3("Hand.vst3"+so), "h") // in no list
+
+		got := sh.noted()
+		c := &lateCtx{context.Background(), n}
+		sh.ok(sh.ApplyWhileStopped(c))
+		inTime := c.n >= 0
+		if said := len(*got) > 0 && strings.Contains((*got)[len(*got)-1], "not enough time"); said == inTime {
+			t.Errorf("%d: in time %v, told %q", n, inTime, *got)
+		}
+		for name, want := range map[string][]string{"Vital.vst3": {"one", "two"}, "Vital FX.vst3": {"changed by hand", "fx2"}, "Syn.vst3": {"s"}, "Hand.vst3": {"h"}} {
+			if data, err := os.ReadFile(sh.vst3(name + so)); err != nil || !slices.Contains(want, string(data)) {
+				t.Errorf("%d: %s: %q %v", n, name, data, err)
+			}
+		}
+		sh.ok(sh.ApplyWhileStopped(context.Background()))
+		sh.wantBundles(sh.wantPhase("vital", "ready"), "Vital.vst3", "Vital FX.vst3")
+		sh.wantFile(sh.vst3("Vital.vst3"+so), "two")
+		sh.wantFile(filepath.Join(sh.Dir, "replaced", "Vital FX.vst3"+so), "changed by hand")
+		sh.wantPhase("user-gone", "")
+		sh.nothingStaged()
+		if exists(sh.vst3("Gone.vst3")) {
+			t.Errorf("%d: not removed", n)
+		}
+		if inTime {
+			if n < 3 { // three renames at least: the test sees them
+				t.Errorf("only %d looks at the clock", n)
+			}
+			return
+		}
+	}
 }

@@ -33,7 +33,9 @@ type run struct {
 	names     chan []string // from "ready"
 	end       chan struct{} // closed by stop
 	once      sync.Once
-	why       string // set by stop
+	why       string      // set by stop
+	work      chan func() // from listen, one after the other: what can take long. turn is only for them
+	turn      uint64      // number of the turn that the part has. 0: none
 
 	sending sync.Mutex
 
@@ -56,6 +58,7 @@ func newRun(p *Part, cmd *exec.Cmd, link *net.UnixConn) *run {
 		places: make(chan struct{}, mostConns),
 		names:  make(chan []string, 1),
 		end:    make(chan struct{}),
+		work:   make(chan func(), 100),
 		conns:  map[*conn]struct{}{}, files: map[uint64]*handed{}, waiting: map[uint64]chan *os.File{},
 	}
 	r.setProxy()
@@ -182,11 +185,133 @@ func (r *run) take(text []byte, with []*os.File) error {
 				return errors.New("file: no number")
 			}
 			return r.keepFile(n, with[0])
+		case key == "turn" && len(with) == 0:
+			var t struct {
+				N  uint64 `json:"n"`
+				Do string `json:"do"`
+			}
+			if err := json.Unmarshal(value, &t); err != nil || t.N == 0 {
+				return errors.New("turn: no number")
+			}
+			r.later(func() { r.giveTurn(t.N, t.Do) })
+		case key == "turn_over" && len(with) == 0:
+			var t struct {
+				N uint64 `json:"n"`
+			}
+			if err := json.Unmarshal(value, &t); err != nil || t.N == 0 {
+				return errors.New("turn_over: no number")
+			}
+			r.later(func() {
+				if r.turn != t.N {
+					r.p.c.Logf("parts: message ignored: turn_over %d, it does not have this turn", t.N)
+					return
+				}
+				r.turn = 0
+				r.p.turnOver(false)
+			})
+		case key == "newest" && len(with) == 0:
+			var names []string
+			if err := json.Unmarshal(value, &names); err != nil {
+				return errors.New("newest: no list of names")
+			}
+			if r.p.c.Newest != nil {
+				r.later(func() { r.p.c.Newest(names) })
+			}
+		case key == "fetch" && len(with) == 1:
+			var f struct {
+				N    uint64 `json:"n"`
+				URL  string `json:"url"`
+				Size int64  `json:"size"`
+			}
+			if err := json.Unmarshal(value, &f); err != nil || f.N == 0 || f.Size < 0 {
+				return errors.New("fetch: no number or no size")
+			}
+			go r.fetch(f.N, f.URL, f.Size, with[0])
 		default:
 			return fmt.Errorf("%.40q with %d descriptors is not known", key, len(with))
 		}
 	}
 	return nil
+}
+
+// later: the link must be read on.
+func (r *run) later(do func()) {
+	select {
+	case r.work <- do:
+	default:
+		r.stop("asks for too much at once")
+	}
+}
+
+// giveTurn asks our side if the part may begin. Without an answer in 5 s the part gives a late yes back.
+func (r *run) giveTurn(n uint64, do string) {
+	if r.over() {
+		return
+	}
+	refused := "Push Manager is busy. Try again in a moment."
+	if r.p.c.Turn != nil {
+		refused = r.p.c.Turn(do)
+	}
+	if refused == "" {
+		r.turn = n
+	}
+	r.tell("turn", struct {
+		N       uint64 `json:"n"`
+		Refused string `json:"refused"`
+	}{n, refused})
+}
+
+func (r *run) tell(key string, value any) {
+	if err := r.send(map[string]any{key: value}, nil); err != nil && !r.over() {
+		r.lost(err)
+	}
+}
+
+var errStopped = errors.New("stopped")
+
+// fetch downloads for the part, into its socket. It never writes to it: anything we read, also the
+// end, means that it needs no more.
+func (r *run) fetch(n uint64, url string, size int64, socket *os.File) {
+	conn, err := net.FileConn(socket)
+	socket.Close()
+	if to, ok := conn.(*net.UnixConn); ok {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		go func() {
+			_, _ = to.Read(make([]byte, 1))
+			cancel(errStopped)
+		}()
+		go func() {
+			select {
+			case <-r.end:
+				cancel(errStopped)
+				to.Close() // else a write to a part that hangs stays
+			case <-ctx.Done():
+			}
+		}()
+		err = errors.New("Push Manager cannot download")
+		if r.p.c.Fetch != nil {
+			err = r.p.c.Fetch(ctx, url, size, to)
+		}
+		if err != nil && ctx.Err() != nil {
+			err = context.Cause(ctx)
+		}
+		// before the word: the part trusts it, and waits for the end first. Close alone closes only
+		// when the Read above has come back
+		_ = to.CloseWrite()
+		to.Close()
+		cancel(nil)
+	} else if err == nil {
+		conn.Close()
+		err = errors.New("not a unix socket")
+	}
+	why := ""
+	if err != nil {
+		why = fmt.Sprintf("%.1000s", err)
+	}
+	r.tell("fetched", struct {
+		N     uint64 `json:"n"`
+		Error string `json:"error"`
+	}{n, why})
 }
 
 func (r *run) keepFile(n uint64, f *os.File) error {
