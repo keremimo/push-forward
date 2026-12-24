@@ -111,7 +111,7 @@ bridge/build.sh OUT           # with our patches, into OUT/yabridge
 bridge/build.sh --plain OUT   # 5.1.1 without them, to compare
 ```
 
-The build runs in Ubuntu 22.04 with Wine Staging 9.21. The same source gives the same bytes. `sources.txt` has the address, commit and SHA-256 of each source. The Wine packages and their SHA-256 are in `Dockerfile`. The first run downloads about 1 GB and takes some minutes.
+The build runs in Ubuntu 22.04 with Wine Staging 9.21. The same source gives the same bytes. `sources.txt` has the address, commit and SHA-256 of each source. The Wine packages and their SHA-256 are in `Dockerfile`, and one SHA-256 for the list of all Ubuntu packages. The build stops if a package is not the right one. The first run downloads about 1 GB and takes some minutes.
 
 Always use the files of one build together: the two libraries, `yabridge-host.exe` and `yabridge-host.exe.so`. The copy of `libyabridge-chainloader-vst3.so` in each plugin's folder must be from this build too.
 

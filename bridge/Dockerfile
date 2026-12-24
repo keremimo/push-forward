@@ -2,8 +2,10 @@
 FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 
 # Snapshot: same packages on every day. apt checks Ubuntu's signature, so TLS without check is fine
-# here: no certificates in the image yet. Snapshot is slow, so
-# curl takes from the normal archive what is still there. apt then checks all hashes.
+# here: no certificates in the image yet. Snapshot is slow, so curl takes from the normal archive
+# what is still there. apt looks only at the size of such a file, so we check the SHA-256: LIST is
+# the SHA-256 of the list of all packages with their SHA-256. New packages: build, take it from the error.
+ARG LIST=78fdfd71ef62b793b68cf91c0ae0c230510691c422f0e1c0dd88985e2692678a
 RUN set -e; \
     for pocket in jammy jammy-updates jammy-security; do \
         echo "deb http://snapshot.ubuntu.com/ubuntu/20261222T000000Z $pocket main universe"; \
@@ -16,13 +18,16 @@ RUN set -e; \
         libunwind8 libfreetype6 libfontconfig1 libxext6 libxcursor1 libxi6 libxrandr2 libxrender1 \
         libxcomposite1 libxfixes3 libxinerama1; \
     cd /var/cache/apt/archives; \
-    apt-get install -y --no-install-recommends --print-uris "$@" | \
-        sed -n "s/^'\(http[^']*\)' \([^ ]*\) .*/\1 \2/p" | \
-        xargs -P 12 -L 1 sh -c 'now=http://archive.ubuntu.com/ubuntu/pool/${0#*/pool/}; \
-            curl -fsSL -o "$1" "$now" || curl -fsSL --retry 9 -o "$1" "$0" || rm -f "$1"'; \
+    apt-get install -y --no-install-recommends --print-uris -o Acquire::ForceHash=SHA256 "$@" | \
+        sed -n "s/^'\(http[^']*\)' \([^ ]*\) [0-9]* SHA256:/\1 \2 /p" | LC_ALL=C sort >/tmp/uris; \
+    awk '{ print $3 "  " $2 }' /tmp/uris >/tmp/sums; \
+    echo "$LIST  /tmp/sums" | sha256sum -c - || { sha256sum /tmp/sums; exit 1; }; \
+    xargs -P 12 -L 1 sh -c 'now=http://archive.ubuntu.com/ubuntu/pool/${0#*/pool/}; \
+        curl -fsSL -o "$1" "$now" || curl -fsSL --retry 9 -o "$1" "$0"' </tmp/uris; \
+    sha256sum --quiet -c /tmp/sums; \
     apt-get install -y --no-install-recommends "$@"; \
     apt-get clean; \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/* /tmp/uris /tmp/sums
 
 RUN set -e; cd /tmp; \
     get() { \
