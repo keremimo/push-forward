@@ -78,8 +78,9 @@ fn bad_names_are_refused_as_in_go() {
     assert!(valid(&"x".repeat(40)));
 }
 
+/// Go builds the tree for the screen from this file, and refuses all of it with 8.
 #[test]
-fn eight_levels_and_no_more() {
+fn seven_levels_and_no_more() {
     let nested = |levels| {
         let mut all = json!({ "name": "x" });
         for _ in 1..levels {
@@ -87,11 +88,17 @@ fn eight_levels_and_no_more() {
         }
         Tree::read(&json!({ "folders": [all] }))
     };
-    assert!(nested(8).is_ok());
-    assert_eq!(nested(9).unwrap_err(), "folders nested deeper than 8");
-    let mut tree = Tree::default();
-    assert!(tree.add(&path(&["x"; 9]), "P").is_err());
-    assert!(tree.add(&path(&["x"; 8]), "P").is_ok());
+    assert!(nested(7).is_ok());
+    assert_eq!(nested(8).unwrap_err(), "folders nested deeper than 8");
+    let part = Part::new();
+    let add = |levels| {
+        let body = json!({ "plugin": "P", "path": vec!["x"; levels] });
+        post(&part, ADD, &body.to_string()).0
+    };
+    assert_eq!(add(7), 200);
+    let before = fs::read(file(&part)).unwrap();
+    assert_eq!((add(8), add(9)), (400, 400));
+    assert_eq!(fs::read(file(&part)).unwrap(), before);
 }
 
 #[test]

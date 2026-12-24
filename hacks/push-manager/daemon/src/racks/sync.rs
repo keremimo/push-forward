@@ -19,15 +19,20 @@ use std::fs;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// In the User Library.
 const INSTRUMENTS: &str = "Presets/Instruments/Plugins";
 const EFFECTS: &str = "Presets/Audio Effects/Plugins";
+pub const ROOTS: [&str; 2] = [INSTRUMENTS, EFFECTS];
 /// What the helper said, in our own folder. A synth has hundreds of parameters.
 const CACHE: &str = "cache.json";
 const CACHE_MOST: u64 = 64 << 20;
 /// A bundle can lie in folders of /data/.vst3.
 const DEEP: usize = 4;
+/// An empty file that is younger can be one that somebody writes now.
+const FRESH: Duration = Duration::from_secs(10);
+const EMPTY: &str = "it is empty, maybe somebody saves it now";
 
 /// Live's plugin list, and one bundle.
 pub trait Look: Send + Sync {
@@ -61,7 +66,7 @@ pub struct Outcome {
     pub error: String,
     /// One for each problem. The rest was done.
     pub errors: Vec<String>,
-    /// Live's list could not be read.
+    /// Live's list could not be read, or somebody saves a rack just now.
     pub again: bool,
 }
 
@@ -337,7 +342,7 @@ pub fn sync(at: &At, look: &dyn Look) -> Outcome {
         }
     }
 
-    for (path, wants) in [INSTRUMENTS, EFFECTS].into_iter().zip(racks) {
+    for (path, wants) in ROOTS.into_iter().zip(racks) {
         match at.library.below(path, !wants.is_empty()) {
             Ok(Some(top)) => sync_folder(path, &top, wants, &mut out),
             Ok(None) => {}
@@ -355,10 +360,11 @@ pub fn sync(at: &At, look: &dyn Look) -> Outcome {
 }
 
 /// A rack as we write it, with its XML's hash. None: the user's. One that Live saved has the
-/// plugin's state in it. Empty is ours: a power cut leaves that.
-fn ours(data: &[u8]) -> Option<Hash> {
+/// plugin's state in it. Empty is ours: a power cut leaves that. But not at once: some programs
+/// empty a file first and then write it.
+fn ours(data: &[u8], age: Duration) -> Option<Hash> {
     if data.is_empty() {
-        return Some(hash(data));
+        return (age > FRESH).then(|| hash(data));
     }
     let mut xml = Vec::new();
     let unpacked = MultiGzDecoder::new(data)
@@ -369,6 +375,26 @@ fn ours(data: &[u8]) -> Option<Hash> {
         && has(b"<ProcessorState />")
         && !has(b"<ProcessorState>");
     bare.then(|| hash(&xml))
+}
+
+enum Rack {
+    Nothing,
+    Ours(Hash),
+    Users,
+}
+
+/// Err: nobody knows whose it is.
+fn look_at(top: &Top, file: &str) -> Result<Rack, String> {
+    let (data, age) = match top.look(file, MOST)? {
+        (There::Nothing, _) => return Ok(Rack::Nothing),
+        (There::Else, _) => return Ok(Rack::Users),
+        (There::File(data), age) => (data, age),
+    };
+    match ours(&data, age) {
+        Some(hash) => Ok(Rack::Ours(hash)),
+        None if data.is_empty() => Err(EMPTY.into()),
+        None => Ok(Rack::Users),
+    }
 }
 
 /// The list of a folder. None: it is broken.
@@ -402,22 +428,22 @@ fn save_list(
 }
 
 /// Looks at each rack on the list. Those that the user saved over leave it. Gives the hashes of ours,
-/// and those that the disk cannot read: nobody knows whose they are, so they stay, and listed.
-fn look_at(
+/// and those that nobody knows: they stay, and listed.
+fn look_at_all(
     top: &Top,
     list: &mut List,
     out: &mut Outcome,
 ) -> (HashMap<String, Hash>, HashSet<String>) {
     let (mut known, mut unread) = (HashMap::new(), HashSet::new());
-    list.files.retain(|file| match top.read(file, MOST) {
-        Ok(There::Nothing) => true,
-        Ok(There::Else) => false,
-        Ok(There::File(data)) => {
-            let ours = ours(&data);
-            known.extend(ours.map(|hash| (file.clone(), hash)));
-            ours.is_some()
+    list.files.retain(|file| match look_at(top, file) {
+        Ok(Rack::Nothing) => true,
+        Ok(Rack::Users) => false,
+        Ok(Rack::Ours(hash)) => {
+            known.insert(file.clone(), hash);
+            true
         }
         Err(e) => {
+            out.again |= e == EMPTY;
             out.fail(format!("{file}: left as it is: {e}"));
             unread.insert(file.clone());
             true
@@ -440,7 +466,7 @@ fn sync_folder(path: &str, top: &Top, mut wants: Vec<Want>, out: &mut Outcome) {
         ));
     }
     let mut list = list.unwrap_or_default();
-    let (mut known, mut unread) = look_at(top, &mut list, out);
+    let (mut known, mut unread) = look_at_all(top, &mut list, out);
     wants.sort_by(|a, b| (&a.folder, &a.uid).cmp(&(&b.folder, &b.uid)));
 
     let mut taken = HashSet::new();
@@ -466,15 +492,13 @@ fn sync_folder(path: &str, top: &Top, mut wants: Vec<Want>, out: &mut Outcome) {
                     _ => break file,      // an error: `place` says it
                 }
             }
-            match top.read(&file, MOST) {
-                Ok(There::Nothing) => break file,
-                Ok(There::Else) => {}
-                Ok(There::File(data)) => {
-                    if let Some(hash) = ours(&data) {
-                        known.insert(file.clone(), hash);
-                        list.files.insert(file.clone());
-                        break file;
-                    }
+            match look_at(top, &file) {
+                Ok(Rack::Nothing) => break file,
+                Ok(Rack::Users) => {}
+                Ok(Rack::Ours(hash)) => {
+                    known.insert(file.clone(), hash);
+                    list.files.insert(file.clone());
+                    break file;
                 }
                 Err(e) => {
                     out.fail(format!("{file}: left as it is: {e}"));
@@ -524,7 +548,7 @@ fn sync_folder(path: &str, top: &Top, mut wants: Vec<Want>, out: &mut Outcome) {
     }
     for file in new {
         let name = file.path.clone();
-        match file.place(|now| ours(now).is_some()) {
+        match file.place(|now: &[u8], age| ours(now, age).is_some()) {
             Ok(()) => {
                 out.written += 1;
                 keep.insert(name);
@@ -554,7 +578,7 @@ fn remove(
         if keep.contains(file) || unread.contains(file) {
             return true;
         }
-        match top.remove(file, |now| ours(now).is_some()) {
+        match top.remove(file, |now: &[u8], age| ours(now, age).is_some()) {
             Ok(removed) => {
                 out.removed += usize::from(removed);
                 false
@@ -571,7 +595,7 @@ fn remove(
 /// Switched off: all of ours go.
 pub fn clear(at: &At) -> Outcome {
     let mut out = Outcome::default();
-    for path in [INSTRUMENTS, EFFECTS] {
+    for path in ROOTS {
         match at.library.below(path, false) {
             Ok(Some(top)) => clear_folder(path, at, &top, &mut out),
             Ok(None) => {}
@@ -592,7 +616,7 @@ fn clear_folder(path: &str, at: &At, top: &Top, out: &mut Outcome) {
         }
         Err(e) => return out.fail(format!("{path}/{}: {e}", list::NAME)),
     };
-    let (_, unread) = look_at(top, &mut list, out);
+    let (_, unread) = look_at_all(top, &mut list, out);
     remove(top, &mut list, &BTreeSet::new(), &unread, out);
     if !list.is_empty() {
         save_list(top, &list, &mut on_disk, out, path);

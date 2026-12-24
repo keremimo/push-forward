@@ -133,20 +133,26 @@ impl Folder {
     }
 }
 
+/// Go's rule: what is in the last folder counts too, so 7 levels are possible. Go reads this file
+/// for the screen and refuses all of it otherwise.
+fn check_all(folders: &[Folder], level: usize) -> Result<(), String> {
+    deep(level)?;
+    folders.iter().try_for_each(|f| {
+        check(&f.name)?;
+        check_all(&f.folders, level + 1)
+    })
+}
+
 impl Tree {
     /// Names and depth are good too.
     fn read(from: &Value) -> Result<Tree, String> {
-        fn check_all(folders: &[Folder], level: usize) -> Result<(), String> {
-            // Go refuses the eighth level here, but `add` makes it: then no edit was possible any more
-            deep(level - usize::from(folders.is_empty()))?;
-            folders.iter().try_for_each(|f| {
-                check(&f.name)?;
-                check_all(&f.folders, level + 1)
-            })
-        }
-        let all = list(object(from, &["folders"])?, "folders", Folder::read)?;
-        check_all(all.as_deref().unwrap_or_default(), 1)?;
-        Ok(Tree(all))
+        let tree = Tree(list(object(from, &["folders"])?, "folders", Folder::read)?);
+        tree.check()?;
+        Ok(tree)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        check_all(self.0.as_deref().unwrap_or_default(), 1)
     }
 
     fn json(&self) -> Value {
@@ -427,6 +433,7 @@ async fn edit(
                 Refused::new(StatusCode::UNPROCESSABLE_ENTITY, text)
             })?;
             change(&mut tree, &path, &plugin).map_err(wrong)?;
+            tree.check().map_err(wrong)?;
             file.save(&tree).map_err(failed)?;
             Ok(json!({ "ok": true }))
         })

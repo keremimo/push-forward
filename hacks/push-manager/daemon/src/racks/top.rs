@@ -5,7 +5,7 @@ use crate::files::place::{Folder, Kind, Owner, kind, reason, rename_new, rename_
 use crate::files::steps::{Batch, Steps};
 use crate::log;
 use crate::web::App;
-use rustix::fs::{OFlags, fsync};
+use rustix::fs::{OFlags, RenameFlags, Stat, fstat, fsync, renameat_with};
 use rustix::io::Errno;
 use rustix::process::{getegid, geteuid};
 use sha2::{Digest, Sha256};
@@ -17,6 +17,7 @@ use std::os::fd::AsFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 /// Bigger is no rack, list or parameter file of ours.
 pub const MOST: u64 = 1 << 20;
@@ -191,21 +192,15 @@ impl Top {
 
     /// Err: a disk that cannot say, or a folder on the way that is none.
     pub fn read(&self, path: &str, most: u64) -> Result<There, String> {
-        let folder = match self.kind(path)? {
-            None => return Ok(There::Nothing),
-            Some((folder, Kind::File)) => folder,
-            Some(_) => return Ok(There::Else),
-        };
-        let file = folder.plain(OsStr::new(parts(path).1));
-        let mut data = Vec::new();
-        file.map_err(|e| e.text)?
-            .take(most + 1)
-            .read_to_end(&mut data)
-            .map_err(|e| why(errno(e)))?;
-        Ok(match data.len() as u64 > most {
-            true => There::Else,
-            false => There::File(data),
-        })
+        Ok(self.look(path, most)?.0)
+    }
+
+    /// With the time since the last write.
+    pub fn look(&self, path: &str, most: u64) -> Result<(There, Duration), String> {
+        match self.folder_of(path, false)? {
+            Some(folder) => look(&folder, OsStr::new(parts(path).1), most),
+            None => Ok((There::Nothing, Duration::ZERO)),
+        }
     }
 
     /// Writes a new file, 0644, where nobody sees it.
@@ -267,18 +262,32 @@ impl Top {
         Ok(())
     }
 
-    /// `ours` looks at it right before. false: it is not there, or not ours.
-    pub fn remove(&self, path: &str, ours: impl Fn(&[u8]) -> bool) -> Result<bool, String> {
+    /// `ours` gets what is there and the time since its last write, and looks twice: before, and at
+    /// what came out. false: it is not there, or not ours.
+    pub fn remove(&self, path: &str, ours: impl Ours) -> Result<bool, String> {
         let Some(folder) = self.folder_of(path, false)? else {
             return Ok(false);
         };
-        self.step()?; // before the look: nothing slow after it
-        match self.read(path, MOST)? {
-            There::File(now) if ours(&now) => {}
-            _ => return Ok(false),
+        self.step()?;
+        let (name, hidden) = (OsStr::new(parts(path).1), temporary());
+        if !is_ours(&folder, name, &ours)? {
+            return Ok(false);
         }
-        let gone = folder.unlink(OsStr::new(parts(path).1));
-        gone.map(|()| true).map_err(why)
+        // no `step` from here: a cut must not leave the user's file in `hidden`
+        match rename_new(&folder, name, &self.hidden, &hidden) {
+            Err(Errno::NOENT) => return Ok(false),
+            done => done.map_err(why)?,
+        }
+        let found = is_ours(&self.hidden, &hidden, &ours);
+        if found == Ok(true) {
+            return self.hidden.unlink(&hidden).map(|()| true).map_err(why);
+        }
+        match rename_new(&self.hidden, &hidden, &folder, name) {
+            // the user saved once more: the newer one stays
+            Err(Errno::EXIST) => _ = self.hidden.unlink(&hidden),
+            done => done.map_err(why)?,
+        }
+        found
     }
 
     /// The same for a file of ours with this name.
@@ -324,25 +333,78 @@ impl Top {
 }
 
 impl New<'_> {
-    /// `ours` looks right before at a file that is there already.
-    pub fn place(mut self, ours: impl Fn(&[u8]) -> bool) -> Result<(), String> {
+    /// `ours` as in `remove`, for a file that is there already.
+    pub fn place(mut self, ours: impl Ours) -> Result<(), String> {
         let top = self.top;
-        let folder = top.folder_of(&self.path, true)?;
+        let path = self.path.clone();
+        let folder = top.folder_of(&path, true)?;
         let folder = folder.ok_or("its folder is gone")?;
-        let name = OsStr::new(parts(&self.path).1);
-        top.step()?; // before the look: nothing slow after it
-        let old = match top.read(&self.path, MOST)? {
-            There::Nothing => false,
-            There::File(now) if ours(&now) => true,
-            _ => return Err(CHANGED.into()),
+        let name = OsStr::new(parts(&path).1);
+        top.step()?;
+        let new = || match rename_new(&top.hidden, &self.hidden, &folder, name) {
+            Err(Errno::EXIST) => Err(CHANGED.into()),
+            done => done.map_err(why),
         };
-        let rename = if old { rename_over } else { rename_new };
-        rename(&top.hidden, &self.hidden, &folder, name).map_err(|e| match e {
-            Errno::EXIST => CHANGED.into(),
-            e => why(e),
-        })?;
-        self.placed = true;
-        Ok(())
+        // open until the end, so that no other file gets its number
+        let new_one = top.hidden.open_new(&self.hidden).map_err(why)?;
+        let done = match look(&folder, name, MOST)? {
+            (There::Nothing, _) => new(),
+            (There::File(now), age) if ours(&now, age) => match self.swap(&folder, name) {
+                Ok(()) => self.look_again(&folder, name, &new_one, &ours),
+                Err(Errno::NOENT) => new(),
+                // this disk cannot
+                Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => {
+                    rename_over(&top.hidden, &self.hidden, &folder, name).map_err(why)
+                }
+                Err(e) => Err(why(e)),
+            },
+            _ => Err(CHANGED.into()),
+        };
+        self.placed |= done.is_ok();
+        done
+    }
+
+    fn swap(&self, folder: &Folder, name: &OsStr) -> Result<(), Errno> {
+        let from = &self.top.hidden;
+        renameat_with(from, &self.hidden, folder, name, RenameFlags::EXCHANGE)
+    }
+
+    /// After a swap. What came out is the user's: it goes back. No `step` here: a cut must not leave
+    /// it in `hidden`.
+    fn look_again(
+        &mut self,
+        folder: &Folder,
+        name: &OsStr,
+        put: &File,
+        ours: impl Ours,
+    ) -> Result<(), String> {
+        let hidden = &self.top.hidden;
+        let found = is_ours(hidden, &self.hidden, ours);
+        if found == Ok(true) {
+            let _ = hidden.unlink(&self.hidden);
+            return Ok(());
+        }
+        self.placed = true; // `drop` may not remove it
+        let number = |s: Result<Stat, _>| s.map(|s| s.st_ino);
+        // another one than we have put there comes out: the user saved once more, that one goes back
+        let mut put = number(fstat(put));
+        loop {
+            let next = number(hidden.look(&self.hidden));
+            match self.swap(folder, name) {
+                Err(Errno::NOENT) => {
+                    rename_new(hidden, &self.hidden, folder, name).map_err(why)?;
+                    break;
+                }
+                done => done.map_err(why)?,
+            }
+            if number(hidden.look(&self.hidden)) == put {
+                self.placed = false;
+                break;
+            }
+            put = next;
+        }
+        found?;
+        Err(CHANGED.into())
     }
 }
 
@@ -353,6 +415,35 @@ impl Drop for New<'_> {
             self.batch.forget();
         }
     }
+}
+
+/// See `Top::remove`.
+pub trait Ours: Fn(&[u8], Duration) -> bool {}
+impl<F: Fn(&[u8], Duration) -> bool> Ours for F {}
+
+fn is_ours(folder: &Folder, name: &OsStr, ours: impl Ours) -> Result<bool, String> {
+    let (there, age) = look(folder, name, MOST)?;
+    Ok(matches!(there, There::File(now) if ours(&now, age)))
+}
+
+fn look(folder: &Folder, name: &OsStr, most: u64) -> Result<(There, Duration), String> {
+    let none = |there| Ok((there, Duration::ZERO));
+    match folder.look(name).map(|s| kind(&s)) {
+        Ok(Kind::File) => {}
+        Ok(_) => return none(There::Else),
+        Err(Errno::NOENT) => return none(There::Nothing),
+        Err(e) => return Err(why(e)),
+    }
+    let file = folder.plain(name).map_err(|e| e.text)?;
+    let own = |e| why(errno(e));
+    let mut data = Vec::new();
+    (&file).take(most + 1).read_to_end(&mut data).map_err(own)?;
+    let time = file.metadata().and_then(|m| m.modified()).map_err(own)?;
+    let age = SystemTime::now().duration_since(time).unwrap_or_default();
+    Ok(match data.len() as u64 > most {
+        true => (There::Else, age),
+        false => (There::File(data), age),
+    })
 }
 
 fn errno(e: io::Error) -> Errno {
