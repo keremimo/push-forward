@@ -1,0 +1,86 @@
+{
+ "bad": [
+  {
+   "In": "",
+   "Error": "bad folder name \"\""
+  },
+  {
+   "In": " a",
+   "Error": "bad folder name \" a\""
+  },
+  {
+   "In": "a ",
+   "Error": "bad folder name \"a \""
+  },
+  {
+   "In": "a/b",
+   "Error": "bad folder name \"a/b\""
+  },
+  {
+   "In": "café",
+   "Error": "bad folder name \"caf\\u00e9\""
+  },
+  {
+   "In": "日本 😀",
+   "Error": "bad folder name \"\\u65e5\\u672c \\U0001f600\""
+  },
+  {
+   "In": "a\"\\/b",
+   "Error": "bad folder name \"a\\\"\\\\/b\""
+  },
+  {
+   "In": "\u0007\b\f\n\r\t\u000b\u0000\u001f",
+   "Error": "bad folder name \"\\a\\b\\f\\n\\r\\t\\v\\x00\\x1f\\x7f\""
+  },
+  {
+   "In": "\u2028",
+   "Error": "bad folder name \"\\u2028\""
+  },
+  {
+   "In": "0123456789012345678901234567890123456789x",
+   "Error": "bad folder name \"0123456789012345678901234567890123456789x\""
+  }
+ ],
+ "files": [
+  {
+   "In": "",
+   "Path": null,
+   "Plugin": "",
+   "Text": "{\n  \"folders\": null\n}\n"
+  },
+  {
+   "In": "{\"folders\":[]}",
+   "Path": null,
+   "Plugin": "",
+   "Text": "{\n  \"folders\": []\n}\n"
+  },
+  {
+   "In": "{\"folders\":[{\"name\":\"Fx\",\"plugins\":[],\"folders\":[]},{\"name\":\"Fx\"}]}",
+   "Path": null,
+   "Plugin": "",
+   "Text": "{\n  \"folders\": [\n    {\n      \"name\": \"Fx\"\n    },\n    {\n      \"name\": \"Fx\"\n    }\n  ]\n}\n"
+  },
+  {
+   "In": "{\"more\":1,\"folders\":[{\"folders\":[{\"name\":\"Hall\",\"plugins\":[\"Big\",\"Größe\"]}],\"name\":\"Reverb\",\"plugins\":[\"A\",\"A\"]},{\"name\":\"Top\"}]}",
+   "Path": null,
+   "Plugin": "",
+   "Text": "{\n  \"folders\": [\n    {\n      \"name\": \"Reverb\",\n      \"plugins\": [\n        \"A\",\n        \"A\"\n      ],\n      \"folders\": [\n        {\n          \"name\": \"Hall\",\n          \"plugins\": [\n            \"Big\",\n            \"Größe\"\n          ]\n        }\n      ]\n    },\n    {\n      \"name\": \"Top\"\n    }\n  ]\n}\n"
+  },
+  {
+   "In": "{\"folders\":[{\"name\":\"A \u0026 \u003cB\u003e \\\"c\\\" \\\\ ~\",\"plugins\":[\"x \u003c\u0026\u003e y\",\"a\\u2028b\\u2029\\t\\u0001\\u007f\\b\\f\",\"日本 😀\",\"\\/\"]}]}",
+   "Path": null,
+   "Plugin": "",
+   "Text": "{\n  \"folders\": [\n    {\n      \"name\": \"A \\u0026 \\u003cB\\u003e \\\"c\\\" \\\\ ~\",\n      \"plugins\": [\n        \"x \\u003c\\u0026\\u003e y\",\n        \"a\\u2028b\\u2029\\t\\u0001\\b\\f\",\n        \"日本 😀\",\n        \"/\"\n      ]\n    }\n  ]\n}\n"
+  },
+  {
+   "In": "{\"folders\":[{\"name\":\"A\",\"folders\":[{\"name\":\"B\"}]}]}",
+   "Path": [
+    "A",
+    "B",
+    "C"
+   ],
+   "Plugin": "P \u0026 Q",
+   "Text": "{\n  \"folders\": [\n    {\n      \"name\": \"A\",\n      \"folders\": [\n        {\n          \"name\": \"B\",\n          \"folders\": [\n            {\n              \"name\": \"C\",\n              \"plugins\": [\n                \"P \\u0026 Q\"\n              ]\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}\n"
+  }
+ ]
+}
