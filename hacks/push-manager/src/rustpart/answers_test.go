@@ -755,7 +755,8 @@ func TestMostConnections(t *testing.T) {
 	}
 	all.Wait()
 	close(stop)
-	if n := <-most - before; n > mostConns+10 || n < 50 {
+	// more than mostConns: the part has not closed yet what we have closed. Without a limit: 700
+	if n := <-most - before; n > mostConns+150 || n < 50 {
 		t.Errorf("%d connections at once", n)
 	}
 	if len(f.lines()) != 0 {
