@@ -151,6 +151,13 @@ func with(t *testing.T, change func(*times)) {
 	change(&limits)
 }
 
+// now: the part that answers.
+func (f *front) now() *run {
+	f.p.mu.Lock()
+	defer f.p.mu.Unlock()
+	return f.p.ready
+}
+
 func (f *front) until(state string) {
 	f.Helper()
 	eventually(f.T, "state "+state, func() bool { return f.p.State()["files"] == state })
@@ -255,14 +262,27 @@ func TestStart(t *testing.T) {
 		t.Errorf("hello %s", s.Hello)
 	}
 	// 0 link, 1, 2, its connections, epoll and event of Go. No memfd, nothing of ours
-	for _, fd := range links(s.Pid) {
-		if strings.Contains(fd, "memfd") && runtime.GOARCH != "amd64" || strings.Contains(fd, "inet") { // an emulator for amd64 keeps it
-			t.Errorf("the part has %s", fd)
+	soon(t, "the part has what it should not", func() []string {
+		return slices.DeleteFunc(links(s.Pid), func(fd string) bool {
+			return !strings.Contains(fd, "inet") && (!strings.Contains(fd, "memfd") || runtime.GOARCH == "amd64") // an emulator for amd64 keeps it
+		})
+	})
+	soon(t, "we still have", func() []string { // also from a part of another test that begins again just now
+		return slices.DeleteFunc(links("self"), func(fd string) bool { return !strings.Contains(fd, "memfd") })
+	})
+}
+
+// soon: what is wrong now can be right in a moment. It has 2 s.
+func soon(t *testing.T, what string, wrong func() []string) {
+	t.Helper()
+	for start := time.Now(); ; time.Sleep(5 * time.Millisecond) {
+		all := wrong()
+		if len(all) == 0 {
+			return
 		}
-	}
-	for _, fd := range links("self") {
-		if strings.Contains(fd, "memfd") {
-			t.Errorf("we still have %s", fd)
+		if time.Since(start) > 2*time.Second {
+			t.Errorf("%s: %q", what, all)
+			return
 		}
 	}
 }
@@ -331,11 +351,13 @@ func zombies() (n int) {
 
 func TestFiveEnds(t *testing.T) {
 	for name, why := range map[string]string{
-		"ends at once":  "ended (exit status 3)",
-		"ends soon":     "ended (exit status 0)",
-		"never ready":   "not ready after",
-		"closes":        "ended (signal: killed)",
-		"takes nothing": "hangs, /ping",
+		"ends at once": "ended (exit status 4)",
+		"ends soon":    "ended (exit status 0)",
+		// 3 counts only before "ready"
+		"ends soon with 3": "ended (exit status 3)",
+		"never ready":      "not ready after",
+		"closes":           "ended (signal: killed)",
+		"takes nothing":    "hangs, /ping",
 	} {
 		t.Run(name, func(t *testing.T) {
 			with(t, func(l *times) {
@@ -345,7 +367,10 @@ func TestFiveEnds(t *testing.T) {
 				}
 			})
 			f := begin(t, name, nil)
-			for f.p.State()["files"] != "failed" { // all requests get an answer
+			for start := time.Now(); f.p.State()["files"] != "failed"; { // all requests get an answer
+				if time.Since(start) > 30*time.Second {
+					t.Fatalf("%s: never failed", f.p.State()["files"])
+				}
 				code, text, _ := f.ask("POST", "/upload", strings.NewReader("abc"))
 				if text = strings.TrimSpace(text); (code != 200 || text != "own 3") && (code != 502 || text != restarted) {
 					t.Fatalf("%d %q", code, text)
@@ -369,6 +394,171 @@ func TestFiveEnds(t *testing.T) {
 			f.noParts()
 		})
 	}
+}
+
+// The part before still runs: a thread of it hangs on a drive. That is no fault of the new one.
+func TestWaitsForTheOneBefore(t *testing.T) {
+	with(t, func(l *times) {
+		l.pause, l.told = time.Millisecond, 400*time.Millisecond
+		l.held = [3]time.Duration{20 * time.Millisecond, 40 * time.Millisecond, 60 * time.Millisecond}
+	})
+	old := memfdCreate
+	t.Cleanup(func() { memfdCreate = old })
+	var starts atomic.Int64
+	memfdCreate = func(name string, flags int) (int, error) { starts.Add(1); return old(name, flags) }
+	dir := t.TempDir()
+	free := hold(t, dir)
+	f := begin(t, "waits for the lock", func(c *Config, _ *http.Server) { c.Hello.ConfigDir = dir })
+	eventually(t, "3 lines", func() bool { return len(f.lines()) >= 3 })
+	n := starts.Load()
+	begin := time.Now()
+	eventually(t, "a 4th line", func() bool { return len(f.lines()) >= 4 })
+	if d, more := time.Since(begin), starts.Load()-n; d < 350*time.Millisecond || more < 2 {
+		t.Errorf("after %v and %d starts", d, more)
+	}
+	if s := f.p.State()["files"]; s != "starting" {
+		t.Error(s)
+	}
+	f.want("GET", "/x", "", 200, "own 0")
+	// no Go code: it can last for days, so nobody waits 3 s for it
+	begin = time.Now()
+	if code, _, h := f.ask("GET", "/nogo", nil); code != 503 || h.Get("Retry-After") != "1" || time.Since(begin) > time.Second {
+		t.Errorf("no Go code: %d %v after %v", code, h, time.Since(begin))
+	}
+	free()
+	f.until("rust")
+	for i, l := range f.lines() {
+		want := fmt.Sprintf("parts: the part before this one still runs (exit status 3). Next start in %v", limits.held[min(i, 2)])
+		if l != want {
+			t.Errorf("line %d: %q, not %q", i, l, want)
+		}
+	}
+	// after another end the pauses begin anew, and for a normal start it waits again
+	lines := len(f.lines())
+	free = hold(t, dir, f.seen("GET", "/x", nil).Pid)
+	eventually(t, "held again", func() bool { return len(f.lines()) >= lines+3 })
+	if l := f.lines()[lines+1]; !strings.HasSuffix(l, "Next start in 20ms") {
+		t.Errorf("%q", l)
+	}
+	free()
+	f.until("rust")
+	f.p.lim.pause = 300 * time.Millisecond
+	r := f.now()
+	_ = syscall.Kill(f.seen("GET", "/x", nil).Pid, syscall.SIGKILL)
+	eventually(t, "the end", func() bool { return f.now() != r })
+	if code, _, _ := f.ask("GET", "/nogo", nil); code != 200 {
+		t.Errorf("a normal start: %d", code)
+	}
+	f.noParts()
+}
+
+// Held no more: another end or a good start, and requests wait for the next start again.
+func TestHeldNoMore(t *testing.T) {
+	with(t, func(l *times) {
+		l.pause, l.held = 10*time.Second, [3]time.Duration{20 * time.Millisecond, 20 * time.Millisecond, 20 * time.Millisecond}
+	})
+	old := memfdCreate
+	t.Cleanup(func() { memfdCreate = old })
+	var broken atomic.Bool
+	memfdCreate = func(name string, flags int) (int, error) {
+		if broken.Load() {
+			return -1, syscall.EMFILE
+		}
+		return old(name, flags)
+	}
+	dir := t.TempDir()
+	free := hold(t, dir)
+	defer free()
+	f := begin(t, "waits for the lock", func(c *Config, _ *http.Server) { c.Hello.ConfigDir = dir })
+	held := func() bool { f.p.mu.Lock(); defer f.p.mu.Unlock(); return f.p.held }
+	eventually(t, "held", held)
+	broken.Store(true)
+	eventually(t, "another end", func() bool { return !held() })
+
+	p := &Part{lim: limits, state: starting, changed: make(chan struct{})}
+	p.hold(true)
+	p.mu.Lock()
+	p.change("rust", &run{p: p})
+	p.mu.Unlock()
+	if p.held {
+		t.Error("it answers, and is still held")
+	}
+}
+
+// Ours, and it cannot be killed: a thread of it hangs on a drive.
+func TestDoesNotGo(t *testing.T) {
+	with(t, func(l *times) { l.over = 100 * time.Millisecond })
+	p := &Part{lim: limits, c: Config{Logf: t.Logf}, state: starting, changed: make(chan struct{})}
+	r := &run{p: p, end: make(chan struct{})}
+	ended, back := make(chan struct{}), make(chan struct{})
+	go func() { p.untilGone(r, ended); close(back) }()
+	waits := make(chan struct{})
+	go func() { p.running(context.Background(), true); close(waits) }()
+	time.Sleep(200 * time.Millisecond)
+	select {
+	case <-waits:
+		t.Error("it runs, and nobody waits for it")
+	default:
+	}
+	close(r.end)
+	begin := time.Now()
+	<-waits
+	if d := time.Since(begin); d < 50*time.Millisecond || d > time.Second {
+		t.Errorf("waits %v", d)
+	}
+	close(ended)
+	<-back
+	if p.held {
+		t.Error("gone, and still held")
+	}
+}
+
+// hold takes the lock of a folder. kill: the one that has it now.
+func hold(t *testing.T, dir string, kill ...int) (free func()) {
+	t.Helper()
+	d, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	for _, pid := range kill {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+	if err := unix.Flock(int(d.Fd()), unix.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	return func() { d.Close() }
+}
+
+// The real times and the real program: the lock is held for a minute.
+func TestRealProgramWaits(t *testing.T) {
+	if runtime.GOARCH != "amd64" || testing.Short() {
+		t.Skip("only for amd64, 90 s")
+	}
+	old := program
+	program = real
+	t.Cleanup(func() { program = old })
+	dir := t.TempDir()
+	if err := os.Mkdir(dir+"/files-tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	free := hold(t, dir+"/files-tmp")
+	f := begin(t, "good", func(c *Config, _ *http.Server) { c.Hello.ConfigDir = dir })
+	start := time.Now()
+	for f.p.State()["files"] != "rust" {
+		if s := f.p.State()["files"]; s != "starting" || time.Since(start) > 2*time.Minute {
+			t.Fatalf("%s after %v", s, time.Since(start))
+		}
+		if free != nil && time.Since(start) > time.Minute {
+			free()
+			free = nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if free != nil {
+		t.Error("ready, and the lock is held")
+	}
+	t.Logf("ready after %v, log %q", time.Since(start), f.lines())
 }
 
 func TestOldEndsDoNotCount(t *testing.T) {
@@ -434,9 +624,12 @@ func TestNoiseOnTheLink(t *testing.T) {
 		t.Errorf("%d lines: %q", n, f.lines())
 	}
 	// link, listener and little else
-	if n := openFiles("self") - before; n > 4 {
-		t.Errorf("%d more open: %q", n, links("self"))
-	}
+	soon(t, "more than 4 are new", func() []string {
+		if all := links("self"); len(all) > before+4 {
+			return all
+		}
+		return nil
+	})
 }
 
 func TestGoParts(t *testing.T) {
@@ -558,6 +751,31 @@ func TestKill(t *testing.T) {
 	if log := f.lines(); len(log) != 5 || len(slices.DeleteFunc(log, func(l string) bool { return l == line })) != 1 {
 		t.Errorf("log %q", log)
 	}
+}
+
+// It closes the connection first and ends later: the text is always that of a part that ended.
+func TestEndsAfterItsConnections(t *testing.T) {
+	with(t, func(l *times) { l.pause, l.ends = time.Millisecond, 1<<30 })
+	short := 1
+	if testing.Short() {
+		short = 10
+	}
+	var all sync.WaitGroup
+	for later, rounds := range map[string]int{"50ms": 100, "190ms": 100, "700ms": 20} { // 0.8 s: END_WAIT in web.rs
+		f := good(t)
+		all.Go(func() {
+			for i := range rounds / short {
+				old := f.now()
+				f.want("GET", "/dies?for="+later, "", 502, restarted)
+				eventually(t, "new part", func() bool { r := f.now(); return r != nil && r != old })
+				if t.Failed() {
+					t.Logf("%s, round %d", later, i)
+					return
+				}
+			}
+		})
+	}
+	all.Wait()
 }
 
 func TestHangs(t *testing.T) {

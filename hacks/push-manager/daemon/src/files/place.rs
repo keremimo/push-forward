@@ -2,7 +2,7 @@
 //! where it ends is opened without any link. from there on only opened folders and single names: who
 //! changes a link meanwhile leads us nowhere.
 
-use super::drives::{self, Names};
+use super::drives::{self, Names, Opened};
 use crate::link::Hello;
 use crate::log;
 use crate::web::Refused;
@@ -73,7 +73,7 @@ pub struct Place {
 }
 
 /// An opened folder. Names are single ones, never paths.
-pub struct Folder(OwnedFd);
+pub struct Folder(Opened);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -452,7 +452,7 @@ fn open_below(top: &Path, folder: &Path) -> Result<Folder, Refused> {
     }
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
     let mut at = openat(CWD, "/", flags, Mode::empty())
-        .map(Folder)
+        .map(Folder::from)
         .map_err(|e| fault(OsStr::new("/"), e))?;
     for part in folder.components() {
         if let Component::Normal(name) = part {
@@ -625,7 +625,7 @@ pub fn kind(s: &Stat) -> Kind {
 
 impl From<OwnedFd> for Folder {
     fn from(folder: OwnedFd) -> Folder {
-        Folder(folder)
+        Folder(folder.into())
     }
 }
 
@@ -638,7 +638,7 @@ impl AsFd for Folder {
 impl Folder {
     /// The same folder as an opened file.
     pub fn of(file: impl AsFd) -> Result<Folder, Errno> {
-        rustix::io::fcntl_dupfd_cloexec(file, 0).map(Folder)
+        rustix::io::fcntl_dupfd_cloexec(file, 0).map(Folder::from)
     }
 
     /// A folder in it, not through a link. LOOP: it is one.
@@ -653,7 +653,7 @@ impl Folder {
             {
                 Err(Errno::LOOP)
             }
-            folder => folder.map(Folder),
+            folder => folder.map(Folder::from),
         }
     }
 

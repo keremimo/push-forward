@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 #[test]
 #[ignore = "the others start it"]
 fn files_part() {
-    let e = crate::web::run(&["files"], |app| {
+    crate::web::exit(crate::web::run(&["files"], |app| {
         let top = app.hello.config_dir.parent().unwrap().to_owned();
         if top.join("on-sync").exists() {
             let steps = steps::tests::with_script(app.tmp(), top);
@@ -28,9 +28,7 @@ fn files_part() {
             return routes(app).merge(more);
         }
         routes(app)
-    });
-    crate::log::line(&format!("ends: {e}"));
-    std::process::exit(1);
+    }))
 }
 
 /// Roots data/music, other, media, as Go's `hello` says it.

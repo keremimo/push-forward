@@ -88,7 +88,12 @@ func Main() {
 	}
 	switch hello.Name {
 	case "ends at once":
-		os.Exit(3)
+		os.Exit(4)
+	case "waits for the lock": // as the real one: 3 if another one has it
+		f, err := os.Open(hello.Dir)
+		if err != nil || unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+			os.Exit(3)
+		}
 	case "never ready":
 		time.Sleep(time.Hour)
 	case "empty":
@@ -109,8 +114,11 @@ func Main() {
 		time.Sleep(time.Hour)
 	}
 	p.send(ready, nil)
-	if hello.Name == "ends soon" {
+	switch hello.Name {
+	case "ends soon":
 		os.Exit(0)
+	case "ends soon with 3":
+		os.Exit(3)
 	}
 	go func() {
 		for {
@@ -315,6 +323,12 @@ func (p *part) routes() http.Handler {
 			f.Close()
 		}
 		os.Exit(7)
+	})
+	// closes the connection, and ends for= later
+	mux.HandleFunc("/dies", func(_ http.ResponseWriter, r *http.Request) {
+		d, _ := time.ParseDuration(r.URL.Query().Get("for"))
+		time.AfterFunc(d, func() { os.Exit(7) })
+		panic(http.ErrAbortHandler)
 	})
 	// closes only the connection. counts
 	mux.HandleFunc("/cut", func(http.ResponseWriter, *http.Request) { p.count.Add(1); panic(http.ErrAbortHandler) })

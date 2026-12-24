@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -628,7 +629,8 @@ func TestRealLimits(t *testing.T) {
 		ready: 5 * time.Second, pause: time.Second, ends: 5, within: 10 * time.Minute,
 		silent: 10 * time.Second, ping: 5 * time.Second, still: 60 * time.Second, stall: 60 * time.Second,
 		send: 5 * time.Minute, place: 10 * time.Second,
-		idle: 10 * time.Second, comes: time.Second, fetched: 5 * time.Second, wait: 3 * time.Second,
+		idle: 10 * time.Second, comes: time.Second, fetched: 5 * time.Second, over: time.Second, wait: 3 * time.Second,
+		held: [3]time.Duration{5 * time.Second, 10 * time.Second, 30 * time.Second}, told: time.Hour,
 	}
 	if limits != want {
 		t.Errorf("%+v", limits)
@@ -754,11 +756,30 @@ func TestMostConnections(t *testing.T) {
 	}
 	all.Wait()
 	close(stop)
-	if n := <-most - before; n > mostConns+10 || n < 50 {
+	// more than mostConns: the part has not closed yet what we have closed. Without a limit: 700
+	if n := <-most - before; n > mostConns+150 || n < 50 {
 		t.Errorf("%d connections at once", n)
 	}
 	if len(f.lines()) != 0 {
 		t.Errorf("log %q", f.lines())
+	}
+}
+
+// A place is in use until the answer is read to its end, not only until it begins.
+func TestSlowDownloadsKeepTheirPlace(t *testing.T) {
+	with(t, func(l *times) { l.place = time.Second })
+	f := good(t)
+	var all []chan string
+	for range 300 {
+		all = append(all, f.async("GET", "/begins?for=8s"))
+	}
+	got := map[string]int{}
+	for _, c := range all {
+		got[<-c]++
+	}
+	want := map[string]int{"200 begun": mostConns, "503 Push Manager is busy. Try again in a moment.": 300 - mostConns}
+	if !maps.Equal(got, want) {
+		t.Errorf("%v", got)
 	}
 }
 

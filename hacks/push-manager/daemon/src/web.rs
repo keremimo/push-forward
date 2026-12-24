@@ -31,10 +31,13 @@ use tokio::sync::{Semaphore, TryAcquireError};
 use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::timeout_at;
 
+/// Exit code, if the Rust part before us still runs. Go then waits longer for the next start, and
+/// does not count this one. The same number: heldCode in src/rustpart/rustpart.go.
+const HELD: i32 = 3;
 /// Blocking code at the same time.
 const THREADS: usize = 24;
 /// For the one before us to end.
-const FOLDER_WAIT: Duration = Duration::from_secs(3);
+const FOLDER_WAIT: Duration = Duration::from_secs(2);
 /// After the link has closed: for running work, then for all. Go promises 1 s.
 const WORK_WAIT: Duration = Duration::from_millis(500);
 const END_WAIT: Duration = Duration::from_millis(800);
@@ -187,6 +190,15 @@ pub async fn work_until<T: Send + 'static>(
 pub fn run(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Error {
     let Err(e) = start(slices, routes);
     e
+}
+
+/// After `run`.
+pub fn exit(e: io::Error) -> ! {
+    if e.kind() == io::ErrorKind::ResourceBusy {
+        std::process::exit(HELD) // no line: Go says it, but not each time
+    }
+    log::line(&format!("ends: {e}"));
+    std::process::exit(1)
 }
 
 fn start(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Result<Infallible> {

@@ -24,8 +24,10 @@ var known = []string{"files", "picture"}
 
 // limits. var: tests
 var limits = times{
-	ready: 5 * time.Second,
+	ready: 5 * time.Second, // the part waits 2 s of it for files-tmp
 	pause: time.Second,
+	held:  [3]time.Duration{5 * time.Second, 10 * time.Second, 30 * time.Second},
+	told:  time.Hour,
 	ends:  5, within: 10 * time.Minute,
 	silent: 10 * time.Second, ping: 5 * time.Second,
 	still:   time.Minute,
@@ -35,6 +37,7 @@ var limits = times{
 	idle:    10 * time.Second,
 	comes:   time.Second,
 	fetched: 5 * time.Second,
+	over:    time.Second,
 	wait:    3 * time.Second,
 }
 
@@ -51,7 +54,11 @@ type times struct {
 	idle         time.Duration // a connection to the part without a request
 	comes        time.Duration // a file for its answer
 	fetched      time.Duration // a file that no answer names is closed
+	over         time.Duration // no answer: so long for the news that the part has ended
 	wait         time.Duration // a slice without Go code: for the next start
+
+	held [3]time.Duration // pause if the part before still runs: first, second, all others
+	told time.Duration    // and from then on so long between two lines in the log
 }
 
 // Hello: settings for the part. Paths are absolute.
@@ -94,6 +101,7 @@ type Part struct {
 
 	mu      sync.Mutex
 	state   string
+	held    bool // starting, but a drive that hangs holds us up, and that can take days
 	quiet   bool
 	talks   *run          // had hello
 	ready   *run          // answers
@@ -181,7 +189,7 @@ func (p *Part) running(ctx context.Context, wait bool) *run {
 	var late <-chan time.Time
 	for {
 		p.mu.Lock()
-		r, changed, over := p.ready, p.changed, p.state != starting
+		r, changed, over := p.ready, p.changed, p.state != starting || p.held
 		p.mu.Unlock()
 		if r != nil || over || !wait {
 			return r
@@ -204,6 +212,21 @@ func (p *Part) running(ctx context.Context, wait bool) *run {
 // change sets what requests see. Lock held.
 func (p *Part) change(state string, ready *run) {
 	p.state, p.ready = state, ready
+	if ready != nil {
+		p.held = false
+	}
+	p.wake()
+}
+
+func (p *Part) hold(on bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.held = on
+	p.wake()
+}
+
+// wake: who waits looks again. Lock held.
+func (p *Part) wake() {
 	close(p.changed)
 	p.changed = make(chan struct{})
 }
@@ -221,9 +244,18 @@ type final struct {
 	error
 }
 
+// errHeld: a thread of the part before hangs on a drive, so it cannot end, and has files-tmp. That
+// is no fault of the new one, and it passes when the drive is back.
+var errHeld = errors.New("the part before this one still runs")
+
+// heldCode: exit code for it, see daemon/src/web.rs.
+const heldCode = 3
+
 // keep starts the part again and again, until it is hopeless.
 func (p *Part) keep() {
 	var ends []time.Time
+	held := 0 // in a row
+	var told time.Time
 	for {
 		err := p.once()
 		var last final
@@ -231,6 +263,19 @@ func (p *Part) keep() {
 			p.giveUp(last.state, err.Error())
 			return
 		}
+		if errors.Is(err, errHeld) {
+			pause := p.lim.held[min(held, len(p.lim.held)-1)]
+			held++
+			if held <= len(p.lim.held) || time.Since(told) >= p.lim.told {
+				told = time.Now()
+				p.c.Logf("parts: %v. Next start in %v", err, pause)
+			}
+			p.hold(true)
+			time.Sleep(pause)
+			continue
+		}
+		held = 0
+		p.hold(false)
 		now := time.Now()
 		ends = slices.DeleteFunc(append(ends, now), func(t time.Time) bool { return now.Sub(t) > p.lim.within })
 		if len(ends) >= p.lim.ends {
@@ -252,10 +297,14 @@ func (p *Part) once() error {
 		return err
 	}
 	r := newRun(p, cmd, link)
-	ended := make(chan struct{})
+	ended, heard := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(ended)
 		_ = cmd.Wait() // no zombie
+		select {
+		case <-heard: // its last words
+		case <-time.After(100 * time.Millisecond): // a child has the link too
+		}
 		r.stop("ended")
 	}()
 	defer func() {
@@ -274,12 +323,17 @@ func (p *Part) once() error {
 	if err != nil {
 		r.lost(err)
 	}
-	go r.listen()
+	go func() {
+		defer close(heard)
+		r.listen()
+	}()
 
 	late := time.NewTimer(p.lim.ready)
 	defer late.Stop()
+	came := false // "ready"
 	select {
 	case names := <-r.names:
+		came = true
 		if err := match(names); err != nil {
 			r.stop("not used")
 			<-ended
@@ -294,8 +348,25 @@ func (p *Part) once() error {
 		r.stop(fmt.Sprintf("not ready after %v", p.lim.ready))
 	case <-ended:
 	}
-	<-ended
+	p.untilGone(r, ended)
+	if !came && len(r.names) == 0 && cmd.ProcessState.ExitCode() == heldCode {
+		return fmt.Errorf("%w (%v)", errHeld, cmd.ProcessState)
+	}
 	return fmt.Errorf("%s (%v)", r.why, cmd.ProcessState)
+}
+
+// untilGone waits for the end of a run, and then for its process: one of ours can hang on a drive too.
+func (p *Part) untilGone(r *run, ended <-chan struct{}) {
+	<-r.end
+	select {
+	case <-ended:
+		return
+	case <-time.After(p.lim.over):
+	}
+	p.c.Logf("parts: %s, but its process cannot end: a drive hangs. Next start after it", r.why)
+	p.hold(true)
+	<-ended
+	p.hold(false)
 }
 
 // match: all slices or nothing. Both halves are in one file, so another start

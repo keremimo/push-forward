@@ -33,9 +33,7 @@ const SOON: Duration = Duration::from_secs(1);
 #[test]
 #[ignore = "the others start it"]
 fn started_part() {
-    let e = web::run(&["files", "picture"], routes);
-    crate::log::line(&format!("ends: {e}"));
-    std::process::exit(1);
+    web::exit(web::run(&["files", "picture"], routes))
 }
 
 fn part() -> Command {
@@ -635,9 +633,9 @@ fn the_next_one_waits_for_the_folder() {
 
     let mut third = Go::start(part(), &t.0);
     let start = Instant::now();
-    assert_eq!(third.want_end(SOON * 5).code(), Some(1));
-    assert!((2500..4200).contains(&start.elapsed().as_millis()));
-    assert!(third.log().contains("files-tmp"), "{}", third.log());
+    assert_eq!(third.want_end(SOON * 5).code(), Some(3)); // Go does not count it
+    assert!((1500..3200).contains(&start.elapsed().as_millis()));
+    assert!(!third.log().contains("ends:"), "{}", third.log()); // Go says it, not each time
 
     let mut fourth = Go::start(part(), &t.0); // Go ends while it waits
     sleep(Duration::from_millis(300));

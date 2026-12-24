@@ -174,10 +174,9 @@ pub async fn copy(files: Arc<Files>, request: Request) -> Result<Response, Refus
             .await?;
             // no thread is held while it waits for its turn, and no place on the drive that it reads
             let (disk, names) = (copy.shelf.disk(), copy.shelf.drives().clone());
-            let more;
-            (copy, more) = files.change(disk, &names, move || copy.step(read)).await?;
-            if !more {
-                return Ok(());
+            match files.change(disk, &names, move || copy.step(read)).await? {
+                Some(more) => copy = more,
+                None => return Ok(()),
             }
         }
     });
@@ -359,10 +358,11 @@ impl Copy {
         })
     }
 
-    /// In the turn, also after a `read` that failed: to clear up changes the disk too.
-    fn step(mut self, read: Result<(), Refused>) -> Result<(Copy, bool), Refused> {
+    /// In the turn, also after a `read` that failed: to clear up changes the disk too. None: all is
+    /// done, and closed before the answer.
+    fn step(mut self, read: Result<(), Refused>) -> Result<Option<Copy>, Refused> {
         match read.and_then(|()| self.write()) {
-            Ok(done) => Ok((self, done)),
+            Ok(more) => Ok(more.then_some(self)),
             Err(e) => {
                 self.now = None;
                 self.shelf.clear(); // space is free again when the user reads the answer

@@ -235,6 +235,8 @@ def killed(what, m, before):
     """After the end of the part: a new one, no leftover, all works."""
     s = m.state(RUST)
     check("%s: a new part is ready" % what, s is not None, parts())
+    with contextlib.suppress(RuntimeError):  # the part clears up after it is ready
+        until(lambda: not in_shelf(), 10)
     check("%s: no leftover" % what, not in_shelf() and sorted(os.listdir(MUSIC)) == before, (in_shelf(), os.listdir(MUSIC)))
     check("%s: the next requests work, in Rust" % what, not works() and seen() == RUST, (works(), seen()))
     shutil.rmtree(MUSIC + "/works")
@@ -406,17 +408,22 @@ def stuck():
     check("the stuck part is still there", left() == [old], left())
     m.start()
     check("Go answers at once", not works(), works())
-    s = m.state(FAILED, 60)
-    check("next start ends as `failed`", s is not None, parts())
+    waits = {"files": "starting", "picture": "starting"}
+    other = []
+    end = time.time() + 60
+    while time.time() < end:
+        if parts() != waits:
+            other.append(parts())
+        time.sleep(0.5)
+    check("a minute later it is still `starting`", not other, other[:3])
     check("Go answers all routes", not works() and seen() == GO, (works(), seen()))
-    time.sleep(3)
-    check("only the stuck one is left", left() == [old], left())
-    print("     `failed` after %.0f s" % (s or -1))
-    m.end()
-    os.kill(old, signal.SIGKILL)  # a reboot does the same
-    until(lambda: not left(), 5)
-    m.start()
-    check("without the stuck one: Rust again", m.state(RUST) is not None and not works() and seen() == RUST, parts())
+    pauses = re.findall(r"parts: the part before this one still runs .*Next start in (\w+)", m.log())
+    check("pauses of 5 s, 10 s, then 30 s", pauses[:3] == ["5s", "10s", "30s"], m.log()[-1500:])
+    os.kill(old, signal.SIGKILL)  # as when its drive answers again
+    s = m.state(RUST, 45)
+    check("without the stuck one: Rust again, by itself", s is not None and not works() and seen() == RUST, parts())
+    check("one part, a new one", left() == [m.part()] and m.part() != old, (left(), old))
+    print("     Rust after %.0f s" % (s or -1))
     m.end()
 
 

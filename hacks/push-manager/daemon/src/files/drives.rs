@@ -12,6 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::ops::Deref;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use tokio::runtime::Handle;
@@ -202,13 +203,26 @@ pub fn is_missed() -> bool {
     NOW.with_borrow(|now| now.as_ref().is_some_and(|now| now.missed.is_some()))
 }
 
-/// A file that stays open between two works. A driver that hangs can hang in close() too, and a client
-/// that goes, or a wait that ends, drops it on the one thread of the server: so not there.
+/// A file or folder that can stay open between two works. A driver that hangs can hang in close() too,
+/// and a client that goes, or a wait that ends, drops it on the one thread of the server: so not there.
+/// A `Folder` has one inside.
 pub struct Opened(Option<File>);
 
 impl From<File> for Opened {
     fn from(file: File) -> Opened {
         Opened(Some(file))
+    }
+}
+
+impl From<OwnedFd> for Opened {
+    fn from(file: OwnedFd) -> Opened {
+        File::from(file).into()
+    }
+}
+
+impl AsFd for Opened {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        (**self).as_fd()
     }
 }
 
@@ -224,7 +238,7 @@ impl Drop for Opened {
     fn drop(&mut self) {
         let file = self.0.take();
         // threads that belong to no server (the end of the program, tests) can wait
-        let of_server = Handle::try_current().is_ok() && NOW.with_borrow(Option::is_none);
+        let of_server = NOW.with_borrow(Option::is_none) && Handle::try_current().is_ok();
         if of_server && let Err(e) = thread::Builder::new().spawn(move || drop(file)) {
             log::line(&format!("closed on the thread of the server: {e}"));
         }

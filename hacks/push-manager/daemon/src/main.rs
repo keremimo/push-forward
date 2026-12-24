@@ -40,9 +40,7 @@ fn main() {
             .merge(system::routes(app.clone()))
             .merge(picture::routes(app))
     };
-    let e = web::run(&ready, routes);
-    log::line(&format!("ends: {e}"));
-    std::process::exit(1);
+    web::exit(web::run(&ready, routes))
 }
 
 #[cfg(not(target_os = "linux"))]
