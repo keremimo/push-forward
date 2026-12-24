@@ -273,10 +273,14 @@ func (p *Part) once() error {
 		return err
 	}
 	r := newRun(p, cmd, link)
-	ended := make(chan struct{})
+	ended, heard := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(ended)
 		_ = cmd.Wait() // no zombie
+		select {
+		case <-heard: // its last words
+		case <-time.After(100 * time.Millisecond): // a child has the link too
+		}
 		r.stop("ended")
 	}()
 	defer func() {
@@ -295,12 +299,17 @@ func (p *Part) once() error {
 	if err != nil {
 		r.lost(err)
 	}
-	go r.listen()
+	go func() {
+		defer close(heard)
+		r.listen()
+	}()
 
 	late := time.NewTimer(p.lim.ready)
 	defer late.Stop()
+	came := false // "ready"
 	select {
 	case names := <-r.names:
+		came = true
 		if err := match(names); err != nil {
 			r.stop("not used")
 			<-ended
@@ -316,7 +325,7 @@ func (p *Part) once() error {
 	case <-ended:
 	}
 	<-ended
-	if cmd.ProcessState.ExitCode() == heldCode {
+	if !came && len(r.names) == 0 && cmd.ProcessState.ExitCode() == heldCode {
 		return fmt.Errorf("%w (%v)", errHeld, cmd.ProcessState)
 	}
 	return fmt.Errorf("%s (%v)", r.why, cmd.ProcessState)

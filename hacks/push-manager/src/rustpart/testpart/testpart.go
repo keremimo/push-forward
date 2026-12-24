@@ -114,8 +114,11 @@ func Main() {
 		time.Sleep(time.Hour)
 	}
 	p.send(ready, nil)
-	if hello.Name == "ends soon" {
+	switch hello.Name {
+	case "ends soon":
 		os.Exit(0)
+	case "ends soon with 3":
+		os.Exit(3)
 	}
 	go func() {
 		for {

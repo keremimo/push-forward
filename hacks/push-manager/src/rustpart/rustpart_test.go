@@ -351,11 +351,13 @@ func zombies() (n int) {
 
 func TestFiveEnds(t *testing.T) {
 	for name, why := range map[string]string{
-		"ends at once":  "ended (exit status 4)",
-		"ends soon":     "ended (exit status 0)",
-		"never ready":   "not ready after",
-		"closes":        "ended (signal: killed)",
-		"takes nothing": "hangs, /ping",
+		"ends at once": "ended (exit status 4)",
+		"ends soon":    "ended (exit status 0)",
+		// 3 counts only before "ready"
+		"ends soon with 3": "ended (exit status 3)",
+		"never ready":      "not ready after",
+		"closes":           "ended (signal: killed)",
+		"takes nothing":    "hangs, /ping",
 	} {
 		t.Run(name, func(t *testing.T) {
 			with(t, func(l *times) {
@@ -365,7 +367,10 @@ func TestFiveEnds(t *testing.T) {
 				}
 			})
 			f := begin(t, name, nil)
-			for f.p.State()["files"] != "failed" { // all requests get an answer
+			for start := time.Now(); f.p.State()["files"] != "failed"; { // all requests get an answer
+				if time.Since(start) > 30*time.Second {
+					t.Fatalf("%s: never failed", f.p.State()["files"])
+				}
 				code, text, _ := f.ask("POST", "/upload", strings.NewReader("abc"))
 				if text = strings.TrimSpace(text); (code != 200 || text != "own 3") && (code != 502 || text != restarted) {
 					t.Fatalf("%d %q", code, text)
