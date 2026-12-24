@@ -799,6 +799,11 @@ body.has-update-bar { padding-bottom: 52px; }
 .plug-pack { min-width: 0; overflow-wrap: anywhere; }
 .plug-pack-name { display: block; color: var(--black); }
 
+.plug-wine { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 32px; }
+.plug-wine > div:first-child { min-width: 0; }
+.plug-wine h2 { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.plug-wine p { font-size: 13px; line-height: 1.45; color: var(--grey-mid); }
+
 .plug-dlg {
   width: 100%; max-width: 100%; margin: auto 0 0; border: none;
   background: var(--white); color: var(--black);
