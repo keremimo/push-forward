@@ -77,6 +77,13 @@ fn vst3_last_marker_wins() {
 }
 
 #[test]
+fn vst3_first_byte_alone_is_no_marker() {
+    let other = [&MARKER[..1], &[7; 40]].concat();
+    let data = [&other, &live_124(1)[..], &other].concat();
+    assert_eq!(flag(&data).map(|(_, on)| on), Ok(true));
+}
+
+#[test]
 fn vst3_with_flag_changes_one_byte() {
     let data = sample(0);
     let new = with_flag(&data, true).unwrap();
