@@ -32,7 +32,8 @@ pub enum Change<T> {
     No(String),
 }
 
-/// The store while Live is stopped: nobody else has it, no cut set is left.
+/// The store while Live is stopped: nobody else has it, no cut set is left. Free again when dropped.
+/// Goes into `stopped` of `live::Work`, never into `after`: `tidy` there waits for the store.
 pub struct Steady {
     store: Arc<Store>,
 }

@@ -33,7 +33,7 @@ const FULL_WAIT: Duration = Duration::from_secs(1);
 /// For Go's answer to `turn`.
 const TURN_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 /// For Go to take a turn back when the link is full. After it we end: then the turn is free too.
-const BACK_WAIT: Duration = Duration::from_secs(10);
+const BACK_WAIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
 /// For the first byte of a download. Go connects, asks for the certificate and waits for the answer,
 /// 30 s each, and says itself what went wrong.
 const FIRST_WAIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 100 });
@@ -67,6 +67,8 @@ enum Answer {
     Waits,
     /// "" is yes, or: all went well
     Is(String),
+    /// we ended the download, Go's word can still come
+    Stopped,
     /// nobody waits for it any more
     TooLate,
 }
@@ -257,16 +259,14 @@ impl Link {
         }
     }
 
-    /// Go downloads it, we read. `stop` ends it, also in the middle of a `read`. Read to the end,
-    /// then ask `Download::end`. Dropped: Go ends it too. Size and hash are not checked here.
+    /// Go downloads it, we read. `stop` ends it within a moment, also in the middle of a `read`.
+    /// Read until 0 comes: only that says that Go had no trouble. Dropped: Go ends it too. Size and
+    /// hash are not checked here.
     #[allow(dead_code)] // plugins need it
     pub fn fetch(&self, url: &str, size: u64, stop: &Stop) -> io::Result<Download> {
         let (ours, theirs) = UnixStream::pair()?;
         ours.set_read_timeout(Some(FIRST_WAIT))?;
-        let on = {
-            let ours = ours.try_clone()?;
-            stop.on(move || _ = ours.shutdown(std::net::Shutdown::Both))
-        };
+        let (link, also_ours) = (self.clone(), ours.try_clone()?);
         let n = {
             let mut asked = self.asked();
             asked.last += 1;
@@ -274,17 +274,25 @@ impl Link {
             asked.fetches.insert(n, Answer::Waits);
             n
         };
+        // never ask `stop` with `asked` locked: this goes the other way round
+        let on = stop.on(move || {
+            let _ = also_ours.shutdown(std::net::Shutdown::Both);
+            if let Some(answer @ Answer::Waits) = link.asked().fetches.get_mut(&n) {
+                *answer = Answer::Stopped;
+            }
+            link.0.heard.notify_all();
+        });
         let download = Download {
             ours,
             began: false,
+            whole: false,
             link: self.clone(),
             n,
-            stop: stop.clone(),
             _on: on,
         };
         let ask = json!({ "fetch": { "n": n, "url": url, "size": size } });
         if let Err(e) = self.send(&ask, Some(theirs.as_fd())) {
-            self.asked().fetches.remove(&n);
+            self.asked().fetches.remove(&n); // it was not sent
             return Err(e);
         }
         Ok(download)
@@ -347,6 +355,7 @@ impl Link {
                 asked.fetches.insert(n, Answer::Is(error));
                 self.0.heard.notify_all();
             }
+            Some(Answer::Stopped) => _ = asked.fetches.insert(n, Answer::Is(STOPPED.into())),
             Some(Answer::TooLate) => {}
             Some(answer) => {
                 asked.fetches.insert(n, answer);
@@ -357,14 +366,12 @@ impl Link {
         Ok(())
     }
 
-    /// A turn that Go never gets back blocks updates. So if Go does not read, we end.
+    /// A turn that Go never gets back blocks updates. So if Go does not take it, we end.
     fn give_back(&self, n: u64) {
         let start = Instant::now();
         while let Err(e) = self.send(&json!({ "turn_over": { "n": n } }), None) {
-            if e.kind() != ErrorKind::TimedOut {
-                return; // Go has ended
-            }
-            if start.elapsed() >= BACK_WAIT {
+            // any other error: Go has ended, or the message can never go
+            if e.kind() != ErrorKind::TimedOut || start.elapsed() >= BACK_WAIT {
                 log::line(&format!("control link: turn_over: {e}"));
                 return self.close();
             }
@@ -468,13 +475,18 @@ impl Drop for Held {
     }
 }
 
-/// The body of a download, as it comes. No limit in all, 60 s without a byte.
+const STOPPED: &str = "stopped";
+
+/// The body of a download, as it comes. No limit in all, 60 s without a byte. Its end (0 bytes) comes
+/// only when Go says that all went well. Else an error: half a sentence, Go's own.
+#[must_use = "dropped, the download ends"]
 pub struct Download {
     ours: UnixStream,
     began: bool,
+    /// Go said so
+    whole: bool,
     link: Link,
     n: u64,
-    stop: Stop,
     _on: On,
 }
 
@@ -487,6 +499,9 @@ impl Read for Download {
             }
             n => n?,
         };
+        if n == 0 && !into.is_empty() {
+            self.word().map_err(io::Error::other)?;
+        }
         if !self.began && n > 0 {
             self.began = true;
             self.ours.set_read_timeout(Some(BYTE_WAIT))?;
@@ -495,21 +510,22 @@ impl Read for Download {
     }
 }
 
-#[allow(dead_code)] // plugins need it
 impl Download {
-    /// After the last byte: was that all? Err: half a sentence, Go's own.
-    pub fn end(self) -> Result<(), String> {
+    /// After the last byte: was that all?
+    fn word(&mut self) -> Result<(), String> {
+        if self.whole {
+            return Ok(());
+        }
         let end = Instant::now() + WORD_WAIT;
-        let done = |asked: &Asked| !matches!(asked.fetches[&self.n], Answer::Waits);
-        if self.stop.stopped() {
-            return Err("stopped".into());
+        let done = |asked: &Asked| !matches!(asked.fetches.get(&self.n), Some(Answer::Waits));
+        match self.link.wait(end, done).fetches.get(&self.n) {
+            Some(Answer::Is(why)) if why.is_empty() => {}
+            Some(Answer::Is(why)) => return Err(why.clone()),
+            Some(Answer::Stopped) => return Err(STOPPED.into()),
+            _ => return Err("Push Manager did not say how the download ended".into()),
         }
-        let mut asked = self.link.wait(end, done);
-        match asked.fetches.get_mut(&self.n) {
-            Some(Answer::Is(why)) if why.is_empty() => Ok(()),
-            Some(Answer::Is(why)) => Err(std::mem::take(why)),
-            _ => Err("Push Manager did not say how the download ended".into()),
-        }
+        self.whole = true;
+        Ok(())
     }
 }
 
@@ -517,7 +533,7 @@ impl Drop for Download {
     fn drop(&mut self) {
         // its word can still come
         let mut asked = self.link.asked();
-        if let Some(Answer::Waits) = asked.fetches.remove(&self.n) {
+        if let Some(Answer::Waits | Answer::Stopped) = asked.fetches.remove(&self.n) {
             asked.fetches.insert(self.n, Answer::TooLate);
         }
     }
@@ -542,9 +558,31 @@ fn stream(fd: OwnedFd) -> Result<UnixStream, &'static str> {
     Ok(stream)
 }
 
+#[cfg(test)]
+impl Link {
+    /// And the end of Go.
+    pub fn for_tests() -> (Link, OwnedFd) {
+        use rustix::net::{SocketFlags, socketpair};
+        let kind = (SocketType::SEQPACKET, SocketFlags::CLOEXEC);
+        let (ours, go) = socketpair(AddressFamily::UNIX, kind.0, kind.1, None).unwrap();
+        let link = Link(Arc::new(Wire {
+            socket: ours,
+            files: AtomicU64::new(0),
+            asked: Mutex::default(),
+            heard: Condvar::new(),
+        }));
+        (link, go)
+    }
+
+    /// Each `send` fails after it.
+    pub fn close_to_send(&self) {
+        rustix::net::shutdown(&self.0.socket, rustix::net::Shutdown::Write).unwrap();
+    }
+}
+
 impl Hello {
     /// Err: name of the field that is missing or wrong. Fields that we do not know are fine.
-    fn read(from: &Value) -> Result<Hello, &'static str> {
+    pub fn read(from: &Value) -> Result<Hello, &'static str> {
         let text = |key| from[key].as_str().map(String::from).ok_or(key);
         let yes = |key| from[key].as_bool().ok_or(key);
         // we run in /, a relative path would be another one

@@ -232,7 +232,7 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 | `files/zip.rs`, `files/zip/sound.rs` | Writes a ZIP while it reads. Looks at each block of 256 KB first: leaves it as it is, packs it with our own small packer for sound, or with `miniz_oxide` |
 | `system.rs`, `system/` | `roots`, `stats`, `unmount`, USB input with a time limit for `modprobe` |
 | `picture.rs` | `screenshot` and `mirror`. No work without a viewer |
-| `tests.rs`, `tests/go.rs` | The tests. They play Go |
+| `tests.rs`, `tests/go.rs`, `tests/part.rs` | The tests. They play Go. `Part` in `part.rs`: an `App` and an `Owner` for a test of one module, with the end of Go to play with |
 
 `make rust` (Docker) builds it into `src/rustpart/program`. This file is committed, together with the
 hashes of its sources and of itself in `program.sources`. Run `make rust` and commit both after a

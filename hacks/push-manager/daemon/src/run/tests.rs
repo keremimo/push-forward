@@ -81,7 +81,12 @@ fn a_helper_can_have_more() {
     );
 }
 
-/// A program with this text in its command line, that no other test has.
+/// Seconds for `sleep` that nobody else has: not another test, not a second run beside this one.
+fn long(n: u32) -> String {
+    format!("41.{n}{:07}", std::process::id())
+}
+
+/// A program with this text in its command line.
 fn runs(text: &str) -> bool {
     fs::read_dir("/proc").unwrap().flatten().any(|e| {
         let line = fs::read(e.path().join("cmdline")).unwrap_or_default();
@@ -91,24 +96,30 @@ fn runs(text: &str) -> bool {
 
 #[test]
 fn after_the_limit_the_whole_group_goes() {
+    let long = long(1);
     within(1500, || {
         let start = Instant::now();
-        let e = sh(&helper(Duration::from_secs(1)), "sleep 41.1 & sleep 41.1").unwrap_err();
+        let e = sh(
+            &helper(Duration::from_secs(1)),
+            &format!("sleep {long} & sleep {long}"),
+        )
+        .unwrap_err();
         let took = start.elapsed();
         assert_eq!(e.to_string(), "timeout after 1s");
-        until("gone", || !runs("41.1"));
+        until("gone", || !runs(&long));
         took
     });
 }
 
 #[test]
 fn what_a_helper_leaves_behind_goes_too() {
+    let long = long(2);
     within(1000, || {
         let start = Instant::now();
-        let out = sh(&helper(LONG), "sleep 41.2 & echo done").unwrap();
+        let out = sh(&helper(LONG), &format!("sleep {long} & echo done")).unwrap();
         let took = start.elapsed();
         assert_eq!(out, "done\n");
-        until("gone", || !runs("41.2"));
+        until("gone", || !runs(&long));
         took
     });
 }
@@ -120,15 +131,15 @@ fn stopped_from_another_thread() {
         run = helper(LONG);
         let stop = run.stop.clone();
         let stopper = thread::spawn(move || {
-            until("runs", || runs("41.3"));
+            until("runs", || runs(&long(3)));
             let start = Instant::now();
             stop.stop();
             start
         });
-        let out = sh(&run, "sleep 41.3 & sleep 41.3");
+        let out = sh(&run, &format!("sleep {0} & sleep {0}", long(3)));
         assert!(matches!(out, Err(RunError::Stopped)));
         let took = stopper.join().unwrap().elapsed();
-        until("gone", || !runs("41.3"));
+        until("gone", || !runs(&long(3)));
         took
     });
     // and nothing begins any more
@@ -355,7 +366,7 @@ fn a_script_fails_with_the_end_of_its_text() {
 #[test]
 fn a_child_of_a_script_holds_nobody() {
     let t = Folder::new();
-    let path = script(&t.0, "sleep 41.4 & exit 0");
+    let path = script(&t.0, &format!("sleep {} & exit 0", long(4)));
     within(1000, || {
         let start = Instant::now();
         assert!(
@@ -364,8 +375,8 @@ fn a_child_of_a_script_holds_nobody() {
                 .unwrap()
         );
         let took = start.elapsed();
-        assert!(runs("41.4")); // it is Live
-        let kill = Command::new("pkill").args(["-f", "sleep 41.4"]).status();
+        until("it is Live", || runs(&long(4)));
+        let kill = Command::new("pkill").args(["-f", &long(4)]).status();
         assert!(kill.unwrap().success());
         took
     });
@@ -374,7 +385,7 @@ fn a_child_of_a_script_holds_nobody() {
 #[test]
 fn a_late_script_goes_alone_or_with_its_group() {
     let t = Folder::new();
-    for (late, child, stays) in [(Late::Only, "41.5", true), (Late::Group, "41.6", false)] {
+    for (late, child, stays) in [(Late::Only, long(5), true), (Late::Group, long(6), false)] {
         let path = script(&t.0, &format!("sleep {child} & sleep {child}9"));
         within(1500, || {
             let start = Instant::now();
@@ -383,11 +394,11 @@ fn a_late_script_goes_alone_or_with_its_group() {
             assert!(e.unwrap_err().to_string().starts_with("no end after 1 s"));
             until("the script is gone", || !runs(path.to_str().unwrap()));
             if stays {
-                assert!(runs(child));
+                assert!(runs(&child));
                 let text = format!("sleep {child}");
                 let _ = Command::new("pkill").args(["-f", &text]).status();
             }
-            until("gone", || !runs(child));
+            until("gone", || !runs(&child));
             took
         });
     }
@@ -411,4 +422,24 @@ fn reads_limits() {
         limits(&fs::read_to_string("/proc/1/limits").unwrap()).len(),
         16
     );
+}
+
+#[test]
+fn a_script_that_dies_at_the_gate_leaves_nothing() {
+    let t = Folder::new();
+    let path = script(&t.0, "exit 0");
+    // a child of another test can hold the gate open for a moment: then it is `Failed`, try again
+    let at_the_gate = (0..20).any(|_| {
+        let mut number = 0;
+        let e = boot(LONG).go(&[path.as_ref()], Late::Only, |n| {
+            number = n.as_raw_pid();
+            kill_process(n, Signal::KILL).unwrap();
+            let process = pidfd_open(n, PidfdFlags::empty()).unwrap();
+            ends(&process, LONG).unwrap()
+        });
+        // also no dead one that nobody has waited for
+        until("gone", || !Path::new(&format!("/proc/{number}")).exists());
+        matches!(e.unwrap_err(), RunError::Start(_))
+    });
+    assert!(at_the_gate);
 }

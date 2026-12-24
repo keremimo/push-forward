@@ -2,6 +2,7 @@
 //! made for the tests.
 
 pub mod go;
+pub mod part;
 
 use crate::link::Turn;
 use crate::owner::Owner;
@@ -344,7 +345,7 @@ fn plugin_routes(app: Arc<App>) -> Router {
                     }
                     let read = read.map_err(|e| e.to_string());
                     let quick = start.elapsed() < Duration::from_millis(300);
-                    Ok(format!("{read:?} {:?} quick={quick}", from.end()))
+                    Ok(format!("{read:?} quick={quick}"))
                 })
                 .await
             }),
@@ -492,7 +493,7 @@ fn a_wrong_hello_ends_it() {
     let good = hello(&t.0, false);
     for bad in [
         good.replace("\"media\"", "\"other\""),
-        good.replace("512", "\"512\""),
+        good.replace("mb\":512", "mb\":\"512\""), // the number alone can be in the folder too
         good.replace("\"roots\":[\"", "\"roots\":[\"x"),
         good.replace("\"config_dir\":\"", "\"config_dir\":\"x"),
     ] {
@@ -1312,7 +1313,7 @@ fn go_downloads_and_we_read() {
     drop(to);
     sleep(Duration::from_millis(100));
     word(1, "");
-    assert_eq!(answer(&mut asks).1, "Ok(5) Ok(()) quick=true");
+    assert_eq!(answer(&mut asks).1, "Ok(5) quick=true");
     // before it
     let mut asks = begin(&go, "/fetch/all");
     let mut to = fetch(&go, 2);
@@ -1320,18 +1321,18 @@ fn go_downloads_and_we_read() {
     sleep(Duration::from_millis(50));
     to.write_all(b"hello").unwrap();
     drop(to);
-    assert_eq!(answer(&mut asks).1, "Ok(5) Ok(()) quick=true");
+    assert_eq!(answer(&mut asks).1, "Ok(5) quick=true");
     // cut
     let mut asks = begin(&go, "/fetch/all");
     let mut to = fetch(&go, 3);
     to.write_all(b"he").unwrap();
     drop(to);
     word(3, "it broke");
-    assert_eq!(answer(&mut asks).1, r#"Ok(2) Err("it broke") quick=true"#);
+    assert_eq!(answer(&mut asks).1, r#"Err("it broke") quick=true"#);
     // no word
     let mut asks = begin(&go, "/fetch/all");
     drop(fetch(&go, 4));
-    let none = r#"Ok(0) Err("Push Manager did not say how the download ended") quick=true"#;
+    let none = r#"Err("Push Manager did not say how the download ended") quick=false"#;
     assert_eq!(answer(&mut asks).1, none);
     word(4, "");
     // the numbers go on, also after a turn
@@ -1362,7 +1363,7 @@ fn a_download_ends_when_we_want() {
     // stopped in the middle of a read
     let mut asks = begin(&go, "/fetch/stop");
     let to = fetch(&go, 2);
-    assert_eq!(answer(&mut asks).1, r#"Ok(0) Err("stopped") quick=true"#);
+    assert_eq!(answer(&mut asks).1, r#"Err("stopped") quick=true"#);
     until("closed", || (&to).write_all(b"e").is_err());
     // dropped
     let mut asks = begin(&go, "/fetch/drop");
@@ -1373,4 +1374,97 @@ fn a_download_ends_when_we_want() {
     go.send(r#"{"fetched":{"n":3,"error":"broken pipe"}}"#, &[]);
     assert_eq!(go.get("/newest").0, 200);
     assert_eq!(go.log().matches("ignored").count(), 0, "{}", go.log());
+}
+
+/// A download in this process, and Go's end of its socket.
+fn download(
+    part: &part::Part,
+    stop: &Stop,
+) -> (crate::link::Download, std::os::unix::net::UnixStream) {
+    let from = part.app.link.fetch("https://a.b/c", 5, stop).unwrap();
+    let mut with = part.want(r#"{"fetch":{"n":1,"url":"https://a.b/c","size":5}}"#);
+    (from, with.pop().unwrap().into())
+}
+
+/// Gives how long the reader slept after the stop.
+fn stop_before_the_word() -> Duration {
+    let (part, stop) = (part::Part::new(), Stop::default());
+    let (mut from, mut to) = download(&part, &stop);
+    to.write_all(b"hello").unwrap();
+    drop(to); // all bytes are here, the word is not
+    from.read_exact(&mut [0; 5]).unwrap();
+    let stopper = std::thread::spawn(move || {
+        sleep(Duration::from_millis(100));
+        stop.stop();
+        Instant::now()
+    });
+    assert_eq!(from.read(&mut [0]).unwrap_err().to_string(), "stopped");
+    let end = Instant::now();
+    let slept = end.saturating_duration_since(stopper.join().unwrap());
+    // a word that comes now changes nothing
+    part.send(r#"{"fetched":{"n":1,"error":""}}"#);
+    sleep(Duration::from_millis(100));
+    assert_eq!(from.read(&mut [0]).unwrap_err().to_string(), "stopped");
+    slept
+}
+
+#[test]
+fn a_stop_wakes_who_waits_for_the_word_of_go() {
+    // not woken: about 900 ms, each time. Tries again, the machine can be busy
+    let quick = |_| stop_before_the_word() < Duration::from_millis(400);
+    assert!((0..5).any(quick));
+}
+
+#[test]
+fn a_download_that_was_stopped_before_it_began_is_no_empty_one() {
+    let (part, stop) = (part::Part::new(), Stop::default());
+    stop.stop();
+    let (mut from, _to) = download(&part, &stop);
+    let e = from.read_to_end(&mut Vec::new()).unwrap_err();
+    assert_eq!(e.to_string(), "stopped");
+}
+
+#[test]
+fn a_whole_download_ends_as_often_as_asked() {
+    let (part, stop) = (part::Part::new(), Stop::default());
+    let (mut from, to) = download(&part, &stop);
+    part.send(r#"{"fetched":{"n":1,"error":""}}"#);
+    drop(to);
+    assert_eq!(from.read(&mut [0; 9]).unwrap(), 0);
+    assert_eq!(from.read(&mut [0; 9]).unwrap(), 0);
+}
+
+/// A turn that Go gave.
+fn held(part: &part::Part) -> crate::link::Held {
+    let link = part.app.link.clone();
+    let held = std::thread::spawn(move || link.turn(Turn::Job).unwrap());
+    part.want(r#"{"turn":{"n":1,"do":"job"}}"#);
+    part.send(r#"{"turn":{"n":1,"refused":""}}"#);
+    held.join().unwrap()
+}
+
+#[test]
+fn a_turn_that_go_does_not_take_back_ends_us() {
+    let part = part::Part::new();
+    let held = held(&part);
+    let null = File::open("/dev/null").unwrap();
+    while part.app.link.hand_over(&null).is_ok() {}
+    let start = Instant::now();
+    drop(held);
+    assert!(
+        start.elapsed() >= Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    ); // 10 s on the Push
+    until("closed", || !part.app.link.open());
+}
+
+#[test]
+fn any_error_with_a_turn_ends_us() {
+    let part = part::Part::new();
+    let held = held(&part);
+    // we cannot send any more, but still hear Go
+    part.app.link.close_to_send();
+    drop(held);
+    until("closed", || !part.app.link.open());
 }

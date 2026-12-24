@@ -1,5 +1,6 @@
 //! HTTP over the connections that Go sends, and the life of the program. The slices have the routes.
 
+use crate::files::steps::Steps;
 use crate::link::{Hello, Link, Message};
 use crate::{log, rest, tmp};
 use axum::Router;
@@ -64,6 +65,7 @@ pub struct App {
     pub hello: Hello,
     pub link: Link,
     tmp: OnceLock<File>,
+    steps: OnceLock<Arc<Steps>>,
     quiet: AtomicBool,
     at_end: Arc<Mutex<Ends>>,
 }
@@ -73,6 +75,12 @@ impl App {
     /// The opened folder files-tmp: ours alone, on the disk of /data. Empty at the start.
     pub fn tmp(&self) -> &File {
         self.tmp.get().expect("set before the routes are made")
+    }
+
+    /// For all that writes much, in any slice: they count together what waits for the disks.
+    pub fn steps(&self) -> Arc<Steps> {
+        let new = || Arc::new(Steps::new(self.tmp()));
+        self.steps.get_or_init(new).clone()
     }
 
     /// Push Manager started quietly, before a system update: open nothing of the Push app.
@@ -97,6 +105,31 @@ impl App {
             ends: self.at_end.clone(),
             number,
         }
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// Without a server and without a thread for the link, see `tests::part`.
+    pub fn for_tests(hello: Hello, link: Link, tmp: File) -> App {
+        App {
+            quiet: AtomicBool::new(hello.quiet),
+            hello,
+            link,
+            tmp: OnceLock::from(tmp),
+            steps: OnceLock::new(),
+            at_end: Arc::default(),
+        }
+    }
+
+    /// The functions of `at_end`, as when Go ends.
+    pub fn run_ends(&self) {
+        let all = {
+            let mut ends = self.at_end.lock().unwrap();
+            ends.over = true;
+            std::mem::take(&mut ends.all)
+        };
+        all.into_values().for_each(|f| f());
     }
 }
 
@@ -211,6 +244,7 @@ fn start(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Result
         hello,
         link,
         tmp: OnceLock::new(),
+        steps: OnceLock::new(),
         at_end: Arc::default(),
     });
 

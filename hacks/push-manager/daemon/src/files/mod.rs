@@ -38,7 +38,7 @@ pub const READY: bool = true;
 struct Files {
     app: Arc<App>,
     roots: Roots,
-    steps: Steps,
+    steps: Arc<Steps>,
     /// Who writes, for each disk. See `turn`.
     turns: Mutex<HashMap<u64, Arc<tokio::sync::Mutex<()>>>>,
     /// Work on drives has its own places.
@@ -50,14 +50,14 @@ struct Files {
 type Turn = OwnedMutexGuard<()>;
 
 pub fn routes(app: Arc<App>) -> Router {
-    let steps = Steps::new(app.tmp());
+    let steps = app.steps();
     routes_with(app, steps)
 }
 
-fn routes_with(app: Arc<App>, steps: Steps) -> Router {
+fn routes_with(app: Arc<App>, steps: impl Into<Arc<Steps>>) -> Router {
     let files = Arc::new(Files {
         roots: Roots::new(&app.hello),
-        steps,
+        steps: steps.into(),
         turns: Mutex::default(),
         drives: Drives::default(),
         swept: Mutex::default(),
