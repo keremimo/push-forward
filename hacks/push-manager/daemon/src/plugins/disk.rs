@@ -470,9 +470,14 @@ impl Copies<'_> {
 
     /// The bundle `name` in `from`, to a new one, for the user. Gives its hash.
     pub fn tree(&mut self, from: &Folder, name: &OsStr) -> Done<String> {
+        Ok(hash_all(self.files(from, name)?))
+    }
+
+    /// The same for any folder. Gives the path in it and the hash of each file.
+    pub fn files(&mut self, from: &Folder, name: &OsStr) -> Done<Vec<(String, String)>> {
         let (from, mut files) = (enter(from, name)?, Vec::new());
         self.level(&from, self.on, name.as_ref(), "", 0, &mut files)?;
-        Ok(hash_all(files))
+        Ok(files)
     }
 
     /// `at`: the path in the bundle, "" for all of `top`.

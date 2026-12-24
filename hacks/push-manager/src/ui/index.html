@@ -96,7 +96,7 @@
       <h1 class="page-title">Plugins</h1>
       <button class="plug-btn go" id="plug-add" data-act="add">Add...</button>
     </div>
-    <p class="page-desc" id="plug-takes">Add takes plugins for Linux (a .vst3 folder, .zip, .deb, .tar.gz, .tar.xz) and presets (.vital, .vitalbank, .fxp, .h2p, .vpreset, .vstpreset). When Windows plugins are on, it takes those too (.vst3 or an .exe installer, also in a .zip). You can also drop them on this page.</p>
+    <p class="page-desc" id="plug-takes">Add takes plugins for Linux (a .vst3 folder, .zip, .deb, .tar.gz, .tar.xz) and presets (.vital, .vitalbank, .fxp, .h2p, .vpreset, .vstpreset). When Windows plugins are on, it takes those too (.vst3 or an installer, .exe or .msi, also in a .zip). You can also drop them on this page.</p>
     <div id="plug-say" class="plug-sr" role="status" aria-live="polite"></div>
     <div id="plug-bar" class="plug-bar" tabindex="-1" hidden>
       <span id="plug-bar-msg"></span>
@@ -110,6 +110,8 @@
       <div id="plug-run">
         <div class="plug-step"><span id="plug-step"></span><span id="plug-far"></span></div>
         <div id="plug-prog" class="plug-prog" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+        <p id="plug-setup" hidden><b>This installer needs you.</b> Open it and click through it, as on a computer. Keep the folders that it offers, and choose VST3 if it asks.</p>
+        <button class="plug-btn go" id="plug-setup-open" data-act="setup" hidden>Open it</button>
         <button class="plug-btn" id="plug-cancel" data-act="cancel">Cancel</button>
       </div>
       <ul id="plug-notes"></ul>
@@ -141,7 +143,9 @@
       <b id="win-name"></b>
       <span id="win-say" role="status" aria-live="polite"></span>
       <button class="plug-btn go" id="win-again" hidden>Open again</button>
+      <button class="plug-btn" id="win-presets" hidden>Presets</button>
       <button class="plug-btn" id="win-give" hidden>Send sound to Live</button>
+      <button class="plug-btn go" id="win-done" hidden>Done</button>
       <button class="plug-btn" id="win-close">Close</button>
     </div>
     <div id="win-link" class="win-bar" hidden>
@@ -689,6 +693,15 @@
   <form method="dialog" class="plug-sheet">
     <p id="win-pick-msg">Your Set has this plugin more than once. Which one do you want to open? 1 was loaded first.</p>
     <div class="sh-btns" id="win-pick-list"></div>
+    <div class="sh-btns"><button class="sh-btn cancel" value="">Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="win-list" class="plug-dlg" aria-labelledby="win-list-msg">
+  <form method="dialog" class="plug-sheet">
+    <p id="win-list-msg">Presets in your User Library</p>
+    <input id="win-find" type="search" placeholder="Search" aria-label="Search presets" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div id="win-found"></div>
+    <p id="win-found-msg" role="status"></p>
     <div class="sh-btns"><button class="sh-btn cancel" value="">Cancel</button></div>
   </form>
 </dialog>

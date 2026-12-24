@@ -301,6 +301,43 @@ def file_name(p, used):
         n += 1
 
 
+def original(class_id, comp, file):
+    """(path parts, bytes) of the maker's own format, for the plugin's own browser. file: name of
+    the .vstpreset. None: we do not know the format, or this state has another form."""
+    style, dash, name = os.path.splitext(file)[0].partition(" - ")
+    if not dash:
+        style, name = "", style
+    if class_id == VITAL_CLASS_ID:
+        if comp[:4] != b"VstW" or comp[16:20] != b"CcnK" or len(comp) < 177:
+            return None
+        (size,) = struct.unpack(">I", comp[172:176])
+        text = comp[176:176 + size].split(b"\0", 1)[0]
+        try:
+            _, own = vital_parse(text)
+        except ValueError:
+            return None
+        if own:  # may hold " - "
+            whole = os.path.splitext(file)[0]
+            if whole.startswith(safe(own) + " - "):
+                style, name = safe(own), whole[len(safe(own)) + 3:]
+        parts = ["Presets", style if own else "", name + ".vital"]
+        return [p for p in parts if p], text
+    if class_id == SURGE_XT_CLASS_ID:
+        if comp[:4] != b"sub3" or not comp.endswith(JUCE_END_MARK):
+            return None
+        chunk = comp[:-len(JUCE_END_MARK)]
+        head = (b"CcnK" + bytes(4) + b"FPCh" + struct.pack(">I", 1) + b"cjs3" + struct.pack(">II", 1, 1)
+                + name.encode("utf-8")[:27].decode("utf-8", "ignore").encode("utf-8").ljust(28, b"\0")
+                + struct.pack(">I", len(chunk)))
+        return [p for p in (style, name + ".fxp") if p], head + chunk
+    if class_id == SUPERMASSIVE_CLASS_ID:
+        if comp[:4] != b"VC2!" or not comp.endswith(b"\0"):
+            return None
+        return ([p for p in (style, name + ".vpreset") if p],
+                b'<?xml version="1.0" encoding="UTF-8"?>\n' + comp[8:-1] + b"\n")
+    return None
+
+
 def digest(p):
     """Same plugin + same state = same preset."""
     return hashlib.sha256(p.class_id.encode("ascii") + p.comp).hexdigest()

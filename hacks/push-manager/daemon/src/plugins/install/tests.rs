@@ -456,6 +456,7 @@ fn room_shrinks() {
         "Vital could not be installed: ",
         "The presets from Factory could not be added: ",
         "The presets from Factory could not be added: ",
+        "Vital has the new presets in Live, but not in the browser of its own window: ",
         "The presets from muted.io could not be unpacked: ",
         "The presets from muted.io could not be added: ",
         "The presets from muted.io could not be added: ",

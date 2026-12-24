@@ -20,6 +20,7 @@ pub(crate) mod helper;
 mod install;
 mod job;
 mod links;
+mod originals;
 mod packs;
 mod recipe;
 mod rows;
@@ -56,6 +57,7 @@ use state::{RESTART, State};
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -72,6 +74,11 @@ const HOLD: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 const AGAIN: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 10_000 });
 /// Between two tries to end a cut set.
 const FINISH: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 60_000 });
+/// The Push is on for so long, and we too, before old sets get their originals.
+const SETTLED: Duration = Duration::from_secs(if cfg!(test) { 1 << 30 } else { 300 });
+const SETTLED_US: Duration = Duration::from_secs(60);
+/// Between two looks if somebody needs the Push.
+const QUIET: Duration = Duration::from_millis(500);
 /// Of the helper that reads Live's list.
 const LIST: Duration = Duration::from_secs(20);
 
@@ -155,6 +162,8 @@ struct Shown {
     total: u64,
     notes: Vec<String>,
     error: String,
+    /// The installer that needs the user. "": none.
+    setup: String,
 }
 
 /// All that the page shows.
@@ -202,6 +211,8 @@ struct Plugins {
     limits: upload::Limits,
     /// None: this build has no Wine for the Push.
     wine: Option<Arc<dyn Windows>>,
+    /// Its own window for an installer.
+    shows: OnceLock<Arc<dyn windows::Shows>>,
     /// Not there: its lock is not ours yet, or it can never be.
     store: OnceLock<Arc<Store>>,
     page: Mutex<Page>,
@@ -223,6 +234,7 @@ pub fn routes(
     let windows = window::Windows::new(&owner, live.clone());
     let others = Box::new(Real(live.clone(), racks));
     let all = Plugins::new(owner, others, Box::new(tools), list, wine);
+    let _ = all.shows.set(windows.clone());
     if all.wine.is_some() {
         let (ours, other) = (all.clone(), all.clone());
         // off: nobody looks for Live
@@ -232,7 +244,10 @@ pub fn routes(
     if begins {
         let all = all.clone();
         let begun = thread::Builder::new().name("start".into());
-        if let Err(e) = begun.spawn(move || all.start()) {
+        if let Err(e) = begun.spawn(move || {
+            all.start();
+            all.old_packs();
+        }) {
             log::line(&format!("plugins: {e}"));
         }
     }
@@ -310,6 +325,7 @@ impl Plugins {
             list,
             limits: upload::LIMITS,
             wine,
+            shows: OnceLock::new(),
             store: OnceLock::new(),
             page: Mutex::default(),
             answered: Mutex::default(),
@@ -344,6 +360,9 @@ impl Plugins {
         if let Some(wine) = &self.wine {
             store.set_wine(wine.clone());
         }
+        if let Some(shows) = self.shows.get() {
+            store.set_shows(shows.clone());
+        }
         let _ = self.store.set(store.clone());
         let fill = || self.begins("empty places", || store.fill_empty());
         // Live finds a plugin only if it is in place before. But it never waits for that when it is off
@@ -369,6 +388,76 @@ impl Plugins {
         self.begins("clean up", || store.clean_up());
         self.others.racks_begin();
         self.owner.started(Ok(()));
+    }
+
+    /// Nobody waits for Live or for a job.
+    fn idle(&self) -> bool {
+        self.owner.now() == Now::Nothing && !self.others.busy() && !self.page().job.running
+    }
+
+    /// Gives sets of before their originals, see originals.rs. Late, slowly, one set at a time, and
+    /// each one begins again when somebody needs the Push. Trouble is only for the log.
+    fn old_packs(&self) {
+        let app = &self.owner.app;
+        let Some(store) = self.store.get().filter(|_| !app.hello.read_only) else {
+            return;
+        };
+        let _ = setpriority_process(None, 19); // this thread
+        let up = || {
+            let up = fs::read_to_string("/proc/uptime").unwrap_or_default();
+            let up = up.split('.').next().and_then(|up| up.parse().ok());
+            Duration::from_secs(up.unwrap_or(0))
+        };
+        let begun = Instant::now();
+        // false: we end
+        let quiet = || {
+            while begun.elapsed() < SETTLED_US || up() < SETTLED || !self.idle() {
+                if !app.link.open() {
+                    return false;
+                }
+                thread::sleep(QUIET);
+            }
+            app.link.open()
+        };
+        if !quiet() {
+            return;
+        }
+        store.tidy_originals();
+        for p in store.without_originals() {
+            while quiet() {
+                let stop = Stop::default();
+                let ends = stop.clone();
+                let _end = app.at_end(move || ends.stop());
+                let order = Order {
+                    store,
+                    tools: (self.tools)(&stop),
+                    stop: stop.clone(),
+                    report: Box::new(|_, _, _| {}),
+                    limits: job::LIMITS,
+                };
+                let (over, is_over) = mpsc::channel::<()>();
+                let ends = &stop;
+                let done = thread::scope(|all| {
+                    all.spawn(move || {
+                        while is_over.recv_timeout(QUIET) == Err(RecvTimeoutError::Timeout) {
+                            if !self.idle() {
+                                return ends.stop();
+                            }
+                        }
+                    });
+                    let done = caught(|| originals::old_pack(order, &p)).and_then(|done| done);
+                    drop(over);
+                    done
+                });
+                if done.is_err() && stop.stopped() {
+                    continue;
+                }
+                if let Err(e) = done {
+                    log::line(&format!("plugins: originals of {}: {e}", p.name));
+                }
+                break;
+            }
+        }
     }
 
     /// Trouble at the start is only for the log.
@@ -447,7 +536,10 @@ impl Plugins {
 
     /// GET: writes nothing, waits for no job. The page asks every second.
     fn look(self: &Arc<Self>) -> Shows {
-        let job = self.page().job.clone();
+        let mut job = self.page().job.clone();
+        if job.running && !job.stopping {
+            job.setup = self.shows.get().map(|s| s.waits()).unwrap_or_default();
+        }
         let (now, restarting) = (self.owner.now(), self.others.busy());
         let (mut rows, mut state) = (Vec::new(), Arc::<State>::default());
         let mut error = String::new();
@@ -882,7 +974,9 @@ impl Plugins {
         let [plugin, pack] = texts(request, ["plugin", "pack"]).await?;
         work(move || {
             let _turn = self.begin(Turn::Change)?;
-            let kept = self.store()?.remove_pack(&plugin, &pack).map_err(failed)?;
+            let store = self.store()?;
+            let kept = store.remove_pack(&plugin, &pack).map_err(failed)?;
+            store.tidy_originals();
             let unknown = || format!("there is no pack {pack} for {plugin}");
             let kept = kept.ok_or_else(|| no(StatusCode::NOT_FOUND, unknown()))?;
             Ok(json!({ "kept": kept, "ok": true })) // changed by the user
@@ -924,6 +1018,7 @@ impl Plugins {
                     }
                     Err(e) => all.add_error(&e),
                 }
+                store.tidy_originals();
             };
             self.others
                 .restart(Restart::new(turn, stopped, after), scan)?;
@@ -972,6 +1067,7 @@ fn shown(job: &Shown) -> Value {
     json!({
         "running": job.running,
         "stopping": job.stopping,
+        "setup": job.setup,
         "what": job.what,
         "id": job.id,
         "step": job.step,

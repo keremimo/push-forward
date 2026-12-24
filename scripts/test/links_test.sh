@@ -1,5 +1,5 @@
 #!/bin/bash
-# Test lib/links-out.sh with uninstall.sh against a made-up Push. Run: make test-scripts
+# Test lib/links-out.sh and lib/originals-out.sh with uninstall.sh against a made-up Push. Run: make test-scripts
 . "$(dirname "$0")/push_stub.sh"
 V="$R/data/.vst3" L="$R/data/.vst3-linked" X="Surge XT.vst3"
 SO="Contents/x86_64-linux/Surge XT.so"
@@ -136,6 +136,45 @@ rm -rf "$V/Win.vst3"
 run scripts/uninstall.sh --yes --purge || fail "exit $?"
 [ -L "$Y" ] || fail "link is gone"
 eq "stops of Live" "$(app | grep -o stop | wc -l | tr -d ' ')" 1
+
+# lib/originals-out.sh
+CASE="uninstall --purge: preset files in folders of plugins go, only ours"
+push 3.23
+run scripts/install.sh --yes || fail "install: exit $?"
+VITAL="$R/data/.local/share/vital" SURGE="$R/data/.local/share/surge-xt" PATCHES="$R/data/Documents/Surge XT/Patches"
+LIST=
+file() { # <path> <what is in it now>: listed with the hash of "ours"
+    mkdir -p "${1%/*}"
+    printf %s "$2" >"$1"
+    LIST=$LIST,$(printf '"%s":"%s"' "$(printf %s "$1" | sed 's/[\\"]/\\&/g')" "$(printf ours | sha256sum | cut -d' ' -f1)")
+}
+file "$VITAL/Mine/Presets/Bass/Örnek \"1\" \\ {a}, b.vital" ours
+file "$VITAL/Other/Presets/Changed.vital" changed
+file "$PATCHES/Set/One.fxp" ours
+file "$SURGE/patches_factory/Pads/Two.fxp" ours
+file "$R/data/elsewhere/Three.vital" ours
+file "$VITAL/../vital/Four.vital" ours
+mkdir -p "$R/data/away" && ln -s "$R/data/away" "$VITAL/Linked"
+file "$VITAL/Linked/Five.vital" ours
+echo mine >"$VITAL/Mine/user.vital"
+mkdir -p "$R/data/push-hack/plugins"
+printf '{"sets":[{"away":false,"files":{%s},"pack":"Mine","plugin":"Vital","with":true}],"version":1}' "${LIST#,}" >"$R/data/push-hack/plugins/originals.json"
+run scripts/uninstall.sh --yes --purge || fail "exit $?"
+[ ! -e "$VITAL/Mine/Presets" ] && [ ! -e "$PATCHES/Set" ] && [ ! -e "$SURGE" ] || fail "still there"
+[ -d "$PATCHES" ] && [ -e "$VITAL/Mine/user.vital" ] && [ -e "$VITAL/Other/Presets/Changed.vital" ] || fail "the user's is gone"
+[ -e "$R/data/elsewhere/Three.vital" ] && [ -e "$VITAL/Four.vital" ] && [ -e "$R/data/away/Five.vital" ] || fail "outside our folders, or through a link"
+has "that you changed: 1. They stay" || fail "text"
+[ ! -e "$R/data/push-hack" ] || fail "push-hack is left"
+
+CASE="uninstall without --purge: they stay"
+push 3.23
+run scripts/install.sh --yes || fail "install: exit $?"
+LIST=
+file "$VITAL/Mine/One.vital" ours
+mkdir -p "$R/data/push-hack/plugins"
+printf '{"sets":[{"files":{%s}}],"version":1}' "${LIST#,}" >"$R/data/push-hack/plugins/originals.json"
+run scripts/uninstall.sh --yes || fail "exit $?"
+[ -e "$VITAL/Mine/One.vital" ] || fail "gone"
 
 end_app
 rm -rf "$R"

@@ -81,12 +81,14 @@ and the files that match `from` are unpacked. The limits are the same as on the 
 
 Push Manager reads these presets: `.vital` and `.vitalbank` (Vital), `.fxp` (Surge XT),
 `.h2p` (Diva), `.vpreset` (Valhalla Supermassive) and `.vstpreset` (any plugin). For another format, add a reader to
-`hacks/push-manager/src/plugins/helper/formats.py`, with a test in `test_formats.py`.
+`hacks/push-manager/src/plugins/helper/formats.py`, with a test in `test_formats.py`. If you know where the plugin itself looks for presets, add the way back
+to `original()` there, and the folder to `PLACES` in `daemon/src/plugins/originals.rs`.
 
 ## A Windows plugin
 
 With `"system": "windows"`, the package must hold exactly one installer (`.exe`, made with Inno Setup
-or NSIS), and no login may be needed. Push Manager runs it without a window. The paths in the recipe
+or NSIS, or `.msi`), and no login may be needed. Push Manager runs it without a window. If that does not
+work, the user has to click through it, so do not add such a plugin. The paths in the recipe
 are then not those in the package, but those after the installer:
 
 | Path | What |

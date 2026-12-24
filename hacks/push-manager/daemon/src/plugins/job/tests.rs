@@ -165,6 +165,7 @@ pub fn quick(args: &[&OsStr]) -> Option<Say<Vec<u8>>> {
             write(file.clone(), n);
             format!(r#"{{"made": [{{"file": {file:?}, "class_id": "{VITAL}"}}]}}"#)
         }
+        "originals" => "{}".into(),
         "try" => r#"{"bad": []}"#.into(),
         "scan" => {
             let bundle = Path::new(args[1]).join("lib/Vital.vst3");

@@ -209,6 +209,12 @@ One window at a time. It ends when: the user closes it, no page shows it for 30 
 
 **Windows plugins** (`daemon/src/plugins/window/wine.rs`) need `windows-plugins/runtime` and `windows-plugins/prefix` beside our folder, else they have no button. The window gets a Wine folder of its own in `plugin-window/run/wine/`, new each time, with its own `wineserver`: Push Manager holds and ends that one, and never the one that Live's plugins use. Its drive C is a link to Live's. Its registry is a copy, and changes in it are dropped at the end. yabridge's editor is on only for this copy (`yabridge.toml` beside a bundle of links), so Live never opens one. All programs with this Wine folder count for the processor share and the memory limit, and are ended with the window. `LogPixels` in the copy gives the plugin the sharpness of the page, twice at most. `Managed`=`N` there matters: without a window manager Wine else waits 2 seconds at each window that closes, and a menu has five. While a menu reaches over the edge, the screen is larger and the page shows all of it smaller.
 
+**Presets** (`daemon/src/plugins/window/presets.rs`): `POST /api/plugins/window/presets` `{"session"}` gives `{"presets": [{"name","folder"}]}`, the `.vstpreset` files in the User Library with the class ID of the open plugin (10,000 at most). `POST /api/plugins/window/preset` `{"session","number"}` loads one, by its place in that list; no path comes from the page. The state goes through `plugin-window/preset` to the plugin's program, and to Live when they are linked. `window.presets` in `GET /api/plugins/window` says if there is a list.
+
+**The makers' own preset files** (`daemon/src/plugins/originals.rs`) go where a plugin's own browser looks: Vital, Surge XT, Valhalla Supermassive. `/data/push-hack/plugins/originals.json` lists what we put there, with SHA-256. Only that goes again, and only unchanged. See [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md).
+
+**An installer that needs the user** has a window too (`daemon/src/plugins/window/setup.rs`). While one waits, `job.setup` has its file name, and `:setup` is its name in `window/pin` and `window/open`. `POST /api/plugins/window/done` `{"session"}` ends it and takes what it brought; `/api/plugins/cancel` ends it and takes nothing. It runs in Live's Wine folder, see [docs/architecture.md](../../docs/architecture.md), "Installers".
+
 **The graphics chip** draws the windows if `/dev/dri/renderD128` is open to all users. If the window ends by itself within 15 seconds, it opens again without the chip, and this plugin stays without it until Push Manager restarts. To never use the chip, make an empty file `/data/push-hack/plugin-window/no-gpu`.
 
 **The size.** The page says how much room it has, in real pixels. With the graphics chip, the plugin's window gets as large as that, in its own proportions (at most 2560x1600). The plugin must support a scale or another size for it; such a plugin loads twice, because JUCE reads the size of the screen only then and puts its menus by it. Vital supports neither, but takes four fifths of the screen when it opens, so the screen starts larger. It keeps this size until its window opens again. Without the chip, a plugin keeps its own size. The page shows each point as 1, 2 or 3 whole pixels, so the picture stays sharp; only a picture larger than the page is made smaller. It is sent without loss.
@@ -256,7 +262,8 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
     "done": 0,
     "total": 0,
     "notes": [],
-    "error": ""
+    "error": "",
+    "setup": ""
   },
   "scan": "on",
   "restart_needed": false,

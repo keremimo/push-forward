@@ -57,7 +57,7 @@ Press **Add...** and choose files or a folder. You can also drop them on the pag
 | You add | What happens |
 |---|---|
 | A Linux plugin: a `.vst3` folder, or a `.zip`, `.deb`, `.tar.gz`, `.tar.xz` or `.tar` file that holds one | It is checked and installed. Then press **Restart Live** |
-| A Windows plugin: a `.vst3`, or an installer (`.exe`), also in a `.zip` | It is installed when [Windows plugins](#windows-plugins) are on. If not, the page says so |
+| A Windows plugin: a `.vst3`, or an installer (`.exe` or `.msi`), also in a `.zip` | It is installed when [Windows plugins](#windows-plugins) are on. If not, the page says so |
 | A Mac plugin | It is refused. The page says that Push needs the Linux version |
 | `.vital`, `.vitalbank` | Presets for Vital |
 | `.fxp` | Presets for Surge XT. An `.fxp` of another plugin is not known |
@@ -94,6 +94,30 @@ where it is and belongs to that other set from then on.
 
 After you remove a set that came with the plugin, the row says only **Installed**.
 **Get presets** in the opened row brings the set back.
+
+### Presets in the plugin's own browser
+
+Live needs `.vstpreset` files, but the browser in a plugin's own window reads the maker's format. So
+Push Manager also writes each new preset in that format, where the plugin looks:
+
+| Plugin | Folder |
+|---|---|
+| Vital | `/data/.local/share/vital/<Set>/Presets/<Style>/` |
+| Surge XT | `/data/Documents/Surge XT/Patches/<Set>/<Style>/` |
+| Surge XT, when its `.deb` is added | all its data (patches, wavetables, skins; 380 MB) in `/data/.local/share/surge-xt/` |
+| Valhalla Supermassive | `ProgramData/Valhalla DSP, LLC/ValhallaSupermassive/Presets/User/<Set>/` on Wine's drive C, if the installer did not bring the preset |
+
+- They are made from the `.vstpreset` files: the sound is the same, small things in the file can differ.
+- A file that is there already never changes, and Push Manager writes through no link.
+- Sets from before this version get their files by themselves, five minutes or more after the Push
+  was turned on, while no job runs and Live does not restart. Files that are there with the same
+  content count as Push Manager's from then on. Sets that are not on the Plugins page do not change.
+- **Remove** takes the files of a set away, and the removal of a plugin all files of its sets. A file
+  that you changed stays.
+- Diva (`.h2p`) and other plugins get no such files. Use **Presets** in the
+  [window](#a-plugins-own-window).
+
+A window that is open shows new files only after it was opened again.
 
 ### When Live must restart
 
@@ -185,7 +209,12 @@ type a serial number, to log in, or to look at the plugin's presets and settings
    On a phone, use the text field below the window: **Send text**, **Enter**, **Delete**.
 4. Press **Close**.
 
-The window is a second copy of the plugin. With **Edit live** it changes the plugin in your Set too. If the plugin is not in your Set, the changes stay in the window. What the
+**Presets**, above the picture, lists all presets of this plugin in your User Library, with a search.
+Press one, and the plugin loads it, also a plugin that has no browser. With **Edit live**, the plugin in your Set
+loads it too.
+
+The window is a second copy of the plugin. With **Edit live** it changes the plugin in your Set too. If the plugin is not
+in your Set, the changes stay in the window. What the
 plugin saves on the disk, such as a preset or a serial number, is saved in the same place as from
 Live. Some plugins look for it only when they load: restart Live, or load the plugin again.
 
@@ -228,11 +257,21 @@ Push can also run 64-bit VST3 plugins made for Windows, with Wine and yabridge. 
 1. At the end of the Plugins page, under **Windows plugins**, press **Turn on**. It downloads about 220 MB
    from `winehq.org`, `launchpad.net` and our own address, and needs 2.6 GB on the Push.
 2. Press **Add...** and choose the maker's Windows download: a
-   `.vst3`, or an installer (`.exe`), also in a `.zip`. An installer runs on your Push without a
-   window. Its presets come too, if Push Manager can read them.
+   `.vst3`, or an installer (`.exe` or `.msi`), also in a `.zip`. Its presets come too, if Push Manager
+   can read them.
 3. Press **Restart Live**.
 
 An installer is a program, and it runs on your Push. Add only files from the maker's own site.
+
+Push Manager first runs an installer without its window. If that is not possible, or if it brings no
+VST3 plugin, the page says **This installer needs you**:
+
+1. Press **Open it**. The installer's window opens in the page. The first time, the Push shows a PIN.
+2. Click through it. Keep the folders that it offers, and choose VST3 if it asks.
+3. When it ends, Push Manager looks for new VST3 plugins. If it does not end by itself, press **Done**.
+
+**Close** leaves the installer open, and **Open it** brings you back. **Cancel** on the Plugins page ends
+it. It also ends when nobody uses it for 15 minutes, and when you restart Live.
 
 **Turn off** has two choices. Both work at the next **Restart Live**, and Sets that use a Windows plugin
 then open without it.
@@ -248,7 +287,8 @@ then open without it.
 | 32-bit plugins | The page says so |
 | Plugins that keep a serial number or a login only in the Windows registry | What you type in their window is gone when it closes. A licence file stays |
 | Plugins with iLok | Not tried |
-| Installers that are not made with Inno Setup or NSIS (`.msi` for example) | Look for a `.zip` or a `.vst3` |
+| Installers that only download the plugin, or that need .NET or a browser window inside | Not tried. Look for the maker's full ("offline") installer, a `.zip` or a `.vst3` |
+| An installer that brings only VST2, AAX, CLAP or 32-bit plugins | The page says what it brought |
 | **Open window** and **Edit live** | Work too. The window has its own copy of the Windows registry: a licence that a plugin keeps there is gone when the window closes |
 | Your own yabridge beside it | Take it away first: there can be only one |
 

@@ -2,9 +2,9 @@
 
 use super::deb::{Kind, Take, Unpack};
 use super::host::{Host, Part};
-use super::installer::{KIND, WAITS, arguments};
+use super::installer::{How, KIND, NOTHING, UNKNOWN, WAITS, how};
 use super::priority::{Watch, higher};
-use super::run::{Programs, Runner, Wine, ours, shared};
+use super::run::{DESKTOP, Programs, Runner, Screen, Wine, ours, shared};
 use super::*;
 use crate::files::place::Owner;
 use crate::files::steps::Steps;
@@ -197,7 +197,7 @@ impl Runner for Played {
         &self,
         wine: &Wine,
         _: Duration,
-        display: bool,
+        on: Screen,
         args: &[&OsStr],
         stop: &Stop,
     ) -> Result<Vec<u8>, RunError> {
@@ -205,8 +205,12 @@ impl Runner for Played {
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        let on = if display { " (display)" } else { "" };
-        self.calls.lock().unwrap().push(args.join(" ") + on);
+        let on = match on {
+            Screen::None => String::new(),
+            Screen::Push => " (display)".into(),
+            Screen::Own(own) => format!(" ({})", own.display),
+        };
+        self.calls.lock().unwrap().push(args.join(" ") + &on);
         (self.play)(wine, &args, stop).map(|()| Vec::new())
     }
 
@@ -536,7 +540,7 @@ impl Runner for InUse {
         &self,
         _: &Wine,
         _: Duration,
-        _: bool,
+        _: Screen,
         _: &[&OsStr],
         _: &Stop,
     ) -> Result<Vec<u8>, RunError> {
@@ -652,21 +656,20 @@ fn installer_args() {
     let ask = |data: &[u8]| {
         let path = t.0.join("setup.exe");
         fs::write(&path, data).unwrap();
-        arguments(&path)
+        how(&path)
     };
-    let inno = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"];
+    let inno = How::Silent(&["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"]);
     assert_eq!(ask(INNO).unwrap(), inno);
     // over the end of a piece
     let mut far = vec![0; (256 << 10) - 10];
     far[..2].copy_from_slice(b"MZ");
     far.extend(&INNO[6..]);
     assert_eq!(ask(&far).unwrap(), inno);
-    assert_eq!(ask(b"MZ....NullsoftInst").unwrap(), ["/S"]);
-    for other in [
-        &b"MZ another one"[..],
-        b"\xd0\xcf\x11\xe0 an MSI, Inno Setup Setup Data",
-        b"",
-    ] {
+    assert_eq!(ask(b"MZ....NullsoftInst").unwrap(), How::Silent(&["/S"]));
+    assert_eq!(ask(b"MZ another one").unwrap(), How::Unknown);
+    let msi = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 Inno Setup Setup Data";
+    assert_eq!(ask(msi).unwrap(), How::Msi);
+    for other in [&b"\xd0\xcf\x11\xe0 Inno Setup Setup Data"[..], b""] {
         assert_eq!(ask(other).unwrap_err(), KIND);
     }
 }
@@ -685,7 +688,7 @@ fn with_installer(play: impl Fn(&Path) -> Result<(), RunError> + Send + Sync + '
     bench
 }
 
-fn install(bench: &Bench) -> (Result<(), String>, Vec<String>) {
+fn install(bench: &Bench) -> (Result<Brought, Trouble>, Vec<String>) {
     let out = bench.t.0.join("out");
     let exe = bench.t.0.join("setup.exe");
     let done = bench.host().install(&exe, &out, &|| false);
@@ -753,6 +756,7 @@ fn install_collects() {
 fn install_no_links() {
     let bench = with_installer(|drive| {
         put(drive, "ProgramData/A/good");
+        put(drive, "Program Files/Z.vst3");
         symlink("/etc/passwd", drive.join("ProgramData/A/link")).unwrap();
         symlink("/etc", drive.join("ProgramData/A/folder")).unwrap();
         symlink("/etc", drive.join("Program Files.vst3")).unwrap();
@@ -760,24 +764,26 @@ fn install_no_links() {
     });
     let (done, all) = install(&bench);
     done.unwrap();
-    assert_eq!(all, ["files/ProgramData/A/good"]);
+    assert_eq!(all, ["files/ProgramData/A/good", "vst3/Z.vst3"]);
     let bench = with_installer(|drive| {
         put(drive, "ProgramData/big");
+        put(drive, "Program Files/Z.vst3");
         let big = fs::File::create(drive.join("ProgramData/big")).unwrap();
         big.set_len((2 << 30) + 1).unwrap(); // takes no space
         Ok(())
     });
     let (done, all) = install(&bench);
-    assert!(done.unwrap_err().contains("more than 2 GB"));
+    assert!(matches!(done, Err(Trouble::Failed(e)) if e.contains("more than 2 GB")));
     assert!(all.is_empty());
 }
 
 #[test]
 fn install_that_fails() {
+    let asks = |text: &str| Trouble::Asks(text.into(), Vec::new());
     for (error, want) in [
-        (0, "the installer failed: exit status 5"),
-        (1, WAITS),
-        (2, "stopped"),
+        (0, asks("by itself it failed: exit status 5")),
+        (1, asks(WAITS)),
+        (2, Trouble::Failed("stopped".into())),
     ] {
         let bench = with_installer(move |drive| {
             put(drive, "Program Files/A.vst3");
@@ -794,6 +800,65 @@ fn install_that_fails() {
         let plugin = bench.dir().join("prefix/drive_c/Program Files/A.vst3");
         assert!(!plugin.exists());
     }
+}
+
+#[test]
+fn installer_with_the_user() {
+    let bench = with_installer(|_| Ok(()));
+    let own = Own {
+        display: ":7".into(),
+        key: "/key".into(),
+        job: "job-1".into(),
+    };
+    let desktop = format!("explorer /desktop={DESKTOP},1024x768");
+    let msi = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
+    for (n, (data, silent, shown)) in [
+        (&b"MZ another one"[..], "", ""),
+        (
+            msi,
+            "msiexec /i FILE /qn /norestart (display)",
+            "msiexec /i ",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let exe = bench.t.0.join("a.bin");
+        fs::write(&exe, data).unwrap();
+        let file = format!("Z:{}", exe.display()).replace('/', "\\");
+        let out = bench.t.0.join(format!("out{n}"));
+        fs::create_dir(&out).unwrap();
+        let host = bench.host();
+        let done = host.install(&exe, &out, &|| false);
+        let why = if silent.is_empty() { UNKNOWN } else { NOTHING };
+        assert_eq!(done, Err(Trouble::Asks(why.into(), Vec::new())));
+        let want: Vec<_> = [silent.replace("FILE", &file)].into();
+        assert_eq!(bench.calls(), &want[usize::from(silent.is_empty())..]);
+        let done = host.show(&exe, &out, &own, &|| Wish::Go);
+        assert_eq!(done, Ok(Brought::default()));
+        assert_eq!(bench.calls(), [format!("{desktop} {shown}{file} (:7)")]);
+        let done = host.show(&exe, &out, &own, &|| Wish::Cancel);
+        assert_eq!(done, Err("stopped".into()));
+        bench.calls();
+    }
+}
+
+#[test]
+fn installer_says_what_else_it_brought() {
+    let bench = with_installer(|drive| {
+        put(drive, "Program Files/VSTPlugins/Foo.dll");
+        let dll = drive.join("Program Files/VSTPlugins/Foo.dll");
+        fs::write(dll, "MZ VSTPluginMain").unwrap();
+        put(drive, "Program Files/VSTPlugins/other.dll");
+        put(
+            drive,
+            "Program Files/Common Files/Avid/Foo.aaxplugin/a/b.dll",
+        );
+        Ok(())
+    });
+    let want = ["the AAX plugin Foo", "the VST2 plugin Foo"];
+    let want = want.map(String::from).to_vec();
+    assert_eq!(install(&bench).0, Err(Trouble::Asks(NOTHING.into(), want)));
 }
 
 #[test]
@@ -971,7 +1036,7 @@ sleep 2.3; nice; cut -d" " -f19 /proc/$!/stat; [ "$1" != wait ] || sleep 60
     let stop = Stop::default();
     for (arg, limit) in [("go", 20), ("wait", 3)] {
         let limit = Duration::from_secs(limit);
-        let done = programs.run(&wine, limit, true, &[arg.as_ref()], &stop);
+        let done = programs.run(&wine, limit, Screen::Push, &[arg.as_ref()], &stop);
         match arg {
             "go" => assert_eq!(done.unwrap(), b"19\n0\n"),
             _ => assert!(matches!(done, Err(RunError::Late(_)))),
@@ -1069,7 +1134,7 @@ fn real_packages() {
     ];
     let limit = Duration::from_secs(20);
     host.runner
-        .run(&wine, limit, false, &args.map(OsStr::new), &stop)
+        .run(&wine, limit, Screen::None, &args.map(OsStr::new), &stop)
         .unwrap();
     let out = home.join("out");
     fs::create_dir(&out).unwrap();

@@ -187,6 +187,16 @@ save_replaced_plugins() {
     [[ -z "${saved}" ]] || success "Your own plugins that Push Manager replaced are now in ${saved}"
 }
 
+# Push Manager gives plugins their maker's own preset files too, for the browser in their window. The list of
+# them is in push-hack, so they go before it. Push Manager has stopped: save_replaced_plugins.
+take_originals_out() {
+    local kept
+    kept=$(push_exec_root "DATA='${USER_DATA}'
+$(cat "${SCRIPT_DIR}/../lib/originals-out.sh")") \
+        || die "Not all preset files that ${NAME} made for plugins could be removed. ${PUSH_HACK_REMOTE_DIR} was not deleted. Run this script again."
+    [[ "${kept}" != "kept "* ]] || info "Presets in folders of plugins that you changed: ${kept#kept }. They stay."
+}
+
 # ── Entry point ───────────────────────────────────────────────────────────────
 main() {
     print_banner
@@ -249,6 +259,7 @@ main() {
         # Remove top-level dirs (but not UserData content)
         if [[ "${PURGE}" == true ]]; then
             echo ""
+            take_originals_out
             warn "Purging ${PUSH_HACK_REMOTE_DIR}..."
             push_exec_root "rm -rf '${PUSH_HACK_REMOTE_DIR:?}'" \
                 || die "Not all of ${PUSH_HACK_REMOTE_DIR} could be deleted. Run this script again."

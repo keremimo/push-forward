@@ -162,7 +162,7 @@ impl Work<'_> {
             _ => return Err(format!("{what}: the package does not hold one installer")),
         };
         let out = self.run_installer(&*wine, Path::new(exe));
-        out.map_err(|e| self.failed(what, e))
+        out.map(|(out, _)| out).map_err(|e| self.failed(what, e))
     }
 
     fn plugin_for(&self, whose: &For, class: &str) -> Option<Target> {
@@ -225,6 +225,7 @@ impl Work<'_> {
             if c.files == 0 && c.same == 0 {
                 continue;
             }
+            self.factory_data(from, &target.name, &class)?;
             let source = match whose {
                 For::Recipe(_) => "recipe",
                 For::User => "user",
@@ -288,7 +289,13 @@ impl Work<'_> {
             let text = format!("{}: {some} {were} in your library already.", p.plugin);
             self.job.note(&text);
         }
-        self.packs.push(p.name);
+        self.packs.push(p.name.clone());
+        if c.files > 0
+            && let Err(e) = self.originals(&p, false)
+        {
+            self.job.stopped()?;
+            self.not_in_window(&p.plugin, &e);
+        }
         Ok(())
     }
 
