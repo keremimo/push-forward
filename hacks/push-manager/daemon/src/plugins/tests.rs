@@ -474,6 +474,18 @@ fn busy() {
     drop(turn);
 }
 
+/// The page sees the end of a job: the next one can begin at once.
+#[test]
+fn the_turn_is_free_when_the_job_ends() {
+    let f = Push::new();
+    f.install();
+    for _ in 0..50 {
+        f.post("/install", r#"{"id":"vital"}"#, 200);
+        while f.all.page().job.running {}
+        assert_eq!(f.all.owner.now(), Now::Nothing);
+    }
+}
+
 #[test]
 fn rows_hand_copied() {
     let f = Push::new();
