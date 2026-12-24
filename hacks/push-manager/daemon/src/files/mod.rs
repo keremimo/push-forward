@@ -158,8 +158,10 @@ impl Query {
     }
 }
 
-fn json(text: String) -> Response {
-    ([(CONTENT_TYPE, "application/json")], text + "\n").into_response()
+fn json(text: impl Into<Vec<u8>>) -> Response {
+    let mut text = text.into();
+    text.push(b'\n');
+    ([(CONTENT_TYPE, "application/json")], text).into_response()
 }
 
 /// `{"copied": "/data/Music/a"}`

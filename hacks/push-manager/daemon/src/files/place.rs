@@ -699,6 +699,13 @@ impl Folder {
     /// Names and kinds, by bytes.
     pub fn names(&self) -> Result<Vec<(OsString, Kind)>, Errno> {
         let mut all = Vec::new();
+        self.each(|name, kind| all.push((name.to_owned(), kind)))?;
+        all.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        Ok(all)
+    }
+
+    /// Each name and its kind, as the disk has them in order.
+    pub fn each(&self, mut f: impl FnMut(&OsStr, Kind)) -> Result<(), Errno> {
         for entry in Dir::read_from(&self.0)? {
             let entry = entry?;
             let name = entry.file_name().to_bytes();
@@ -717,10 +724,9 @@ impl Folder {
                 },
                 _ => Kind::Else,
             };
-            all.push((name.to_owned(), kind));
+            f(name, kind);
         }
-        all.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        Ok(all)
+        Ok(())
     }
 
     /// Opens a plain file to read. A pipe would hold us, and to open some devices does something.
