@@ -324,6 +324,11 @@ struct Instance {
     }
     bool open_editor() {
         view = ctrl->createView(ViewType::kEditor);
+        // As Live: no view is fine, then there is no window
+        if (getenv("BRIDGE_NO_EDITOR")) {
+            if (view) fail("got a view, but the editor is off");
+            return true;
+        }
         if (!view) return false;
         view->setFrame(&frame);
         attached = view->attached(reinterpret_cast<void*>(window), kPlatformTypeX11EmbedWindowID) == kResultOk;
@@ -400,7 +405,7 @@ struct Instance {
 static void must_work(Module& module, const char* when) {
     Instance fresh(module);
     const auto start = Clock::now();
-    if (!fresh.open(!getenv("BRIDGE_NO_EDITOR"))) fail("new instance %s: does not open", when);
+    if (!fresh.open(true)) fail("new instance %s: does not open", when);
     if (!fresh.sounds()) fail("new instance %s: no sound", when);
     fprintf(stderr, "  new instance %s: plays after %.0f ms\n", when, ms_since(start));
     fresh.close();
@@ -489,7 +494,7 @@ static std::vector<std::pair<std::string, Call>> calls() {
         {"midiMapping", [](Instance& i) { auto* m = Instance::ask<IMidiMapping>(i.ctrl); if (!m) return false; const bool b = bad(m->getMidiControllerAssignment(0, 0, 1, id)); m->release(); return b; }},
         {"release", [](Instance& i) {
              // As Live does it: just drop everything
-             i.view->release();
+             if (i.view) i.view->release();
              i.cp1->release();
              i.cp2->release();
              i.ctrl->release();
@@ -917,6 +922,39 @@ static void case_state(Module& module, const std::string& name) {
     must_work(module, "in the same module");
 }
 
+static int visible_windows(Window at) {
+    Window root, parent, *children = nullptr;
+    unsigned count = 0;
+    int found = 0;
+    XWindowAttributes a;
+    if (XGetWindowAttributes(display, at, &a) && a.map_state == IsViewable) found++;
+    if (XQueryTree(display, at, &root, &parent, &children, &count)) {
+        for (unsigned i = 0; i < count; i++) found += visible_windows(children[i]);
+        if (children) XFree(children);
+    }
+    return found;
+}
+
+// Editor is off, and nothing else that the host asks for opens a window
+static void case_noeditor(Module& module) {
+    // A window may go while we count
+    XSetErrorHandler([](Display*, XErrorEvent*) { return 0; });
+    const int before = visible_windows(DefaultRootWindow(display));
+    Instance one(module);
+    if (!one.open(true)) fail("does not open");
+    if (auto* c = Instance::ask<IEditController2>(one.ctrl)) {
+        if (c->openHelp(true) == kResultOk || c->openAboutBox(true) == kResultOk) fail("says it has a window");
+        c->openHelp(false);
+        c->openAboutBox(false);
+        c->release();
+    }
+    frame.run(1000);
+    const int after = visible_windows(DefaultRootWindow(display));
+    if (after != before) fail("%d windows more on the X server", after - before);
+    if (!one.sounds()) fail("no sound");
+    timed("closing", [&] { one.close(); });
+}
+
 static void case_plain(Module& module) {
     must_work(module, "plain");
     must_work(module, "once more");
@@ -962,6 +1000,7 @@ int main(int argc, char** argv) {
         else if (what == "child") case_child(module);
         else if (what == "xerror") case_xerror(module);
         else if (what == "plain") case_plain(module);
+        else if (what == "noeditor") case_noeditor(module);
         else if (what.rfind("state:", 0) == 0) case_state(module, what.substr(6));
         else fail("no case %s", what.c_str());
     }

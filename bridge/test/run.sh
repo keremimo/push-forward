@@ -2,7 +2,7 @@
 # run.sh [CASE...]: inside the container, see bridge/test.sh. /w is root's, we write in /tmp/t only.
 set -eu
 T=/tmp/t
-mkdir -p $T/sdk $T/home/.local/share $T/run $T/vst3
+mkdir -p $T/sdk $T/home/.local/share $T/run $T/vst3 $T/off
 export HOME=$T/home TMPDIR=$T/run XDG_RUNTIME_DIR=$T/run
 export WINEPREFIX=$T/prefix WINEARCH=win64 WINEDEBUG=-all
 export WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
@@ -16,12 +16,17 @@ x86_64-w64-mingw32-g++-posix -std=c++17 -O1 -DRELEASE -w -I$SDK -shared -static 
     test/plugin.cpp $IIDS -lole32
 gcc -O1 -shared -fPIC -o $T/xerror.so test/xerror.c -ldl -lpthread
 
+# Every plugin is there twice: in vst3/ with its editor, in off/ as it is by default
+printf '["*"]\neditor_enabled = true\n' >$T/vst3/yabridge.toml
 bundle() { # <windows file> <name>
-    mkdir -p "$T/vst3/$2.vst3/Contents/x86_64-win" "$T/vst3/$2.vst3/Contents/x86_64-linux"
-    cp "$1" "$T/vst3/$2.vst3/Contents/x86_64-win/$2.vst3"
-    cp yabridge/libyabridge-chainloader-vst3.so "$T/vst3/$2.vst3/Contents/x86_64-linux/$2.so"
+    for dir in vst3 off; do
+        mkdir -p "$T/$dir/$2.vst3/Contents/x86_64-win" "$T/$dir/$2.vst3/Contents/x86_64-linux"
+        cp "$1" "$T/$dir/$2.vst3/Contents/x86_64-win/$2.vst3"
+        cp yabridge/libyabridge-chainloader-vst3.so "$T/$dir/$2.vst3/Contents/x86_64-linux/$2.so"
+    done
 }
-so() { echo "$T/vst3/$1.vst3/Contents/x86_64-linux/$1.so"; }
+DIR=vst3
+so() { echo "$T/$DIR/$1.vst3/Contents/x86_64-linux/$1.so"; }
 bundle $T/plugin.vst3 One
 bundle $T/plugin.vst3 Two
 
@@ -72,6 +77,7 @@ ours() { # <case>
     state:combined) run "$1" "$1" One BRIDGE_COMBINED=1 ;;
     state:crash) run "$1" "$1" One BRIDGE_DIE=setState ;;
     state:*) run "$1" "$1" One ;;
+    noeditor) DIR=off; run "$1" "$1" One BRIDGE_NO_EDITOR=1; DIR=vst3 ;;
     storm) run "$1" storm One BRIDGE_STORM=1 ;;
     resize) run "$1" resize One BRIDGE_RESIZE=1 ;;
     child) run "$1" child One BRIDGE_CHILD=1 ;;
@@ -81,7 +87,7 @@ ours() { # <case>
 if [ $# -gt 0 ]; then
     ALL=$*
 else
-    ALL="plain audio two threads all making storm resize child xerror reload"
+    ALL="plain noeditor audio two threads all making storm resize child xerror reload"
     ALL="$ALL load:0 load:50 load:150 load:300 load:500 load:800 load:1200 load:1800"
     ALL="$ALL die:initialize die:ctrlInitialize die:create die:setActive die:process die:getState die:createView die:attached"
     for state in set read changed never two combined refused crash dead again; do ALL="$ALL state:$state"; done
@@ -93,15 +99,13 @@ for dir in plugins/*.vst3; do
     [ -d "$dir" ] || continue
     name=$(basename "$dir" .vst3)
     bundle "$dir/Contents/x86_64-win/$name.vst3" "$name"
-    EDITOR=
-    LIMIT=40 run "$name: plain" plain "$name"
-    if [ $CODE != 0 ]; then
-        # Dexed waits for ever when it closes its editor on this virtual screen, with nobody killed.
-        # So its new instances open none. Those that get killed still do.
-        EDITOR=BRIDGE_NO_EDITOR=1
-        run "$name: plain, no editor" plain "$name" $EDITOR
-    fi
-    for case in audio call:attached call:release two making state:read; do run "$name: $case" "$case" "$name" $EDITOR; done
+    DIR=off
+    for case in plain noeditor audio call:release two making state:read; do
+        run "$name: $case" "$case" "$name" BRIDGE_NO_EDITOR=1
+    done
+    DIR=vst3
+    run "$name: call:attached" call:attached "$name"
+    run "$name: plain, editor" plain "$name"
 done
 echo "$BAD not ok"
 [ "$BAD" = 0 ]

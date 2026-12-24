@@ -34,6 +34,19 @@ Before, a Set saved after a plugin's process ended held an empty state for it, a
 - Only the bytes are kept, not the attributes of the stream.
 - If there never was a state, `getState` fails.
 
+**`patches/0004-no-editor-by-default.patch`**
+
+Live opens the editor of each plugin on a screen that nobody sees. Some plugins freeze when it closes (Dexed). So plugins have no editor now: `createView` gives nothing and does not ask the plugin. `openHelp` and `openAboutBox` fail, because they open windows too. A window that a plugin opens by itself still opens.
+
+To bring the editor back, write a `yabridge.toml` in the folder of the plugins, or in a folder above it:
+
+```toml
+["Dexed.vst3"]
+editor_enabled = true
+```
+
+`["*"]` is for all plugins. yabridge reads the file when the plugin's process starts.
+
 A plugin that hangs but does not end can still make Live wait.
 
 ## Build
@@ -76,11 +89,12 @@ BRIDGE_PLUGINS=FOLDER bridge/test.sh OUT   # also with the .vst3 bundles in FOLD
 | `child` | The plugin started a program that lives on |
 | `reload` | Loading fails, then the host tries again |
 | `state:<name>` | What `getState` of a lost plugin gives, byte for byte |
+| `noeditor` | The editor is off: no view, and no new window on the X server |
 | `xerror` | 100 X11 errors in the plugin's process |
 
-With `--plain` all cases but `plain` fail.
+With `--plain` most cases fail. `plain` passes.
 
-Dexed waits forever when its editor closes on the virtual screen, also with plain 5.1.1 and with nothing killed. So `Dexed: plain` fails with both builds, and its other cases open no editor in the new instance.
+The plugins in `BRIDGE_PLUGINS` run without an editor, as they do on a Push. Only `call:attached` and `plain, editor` open it.
 
 ## License
 

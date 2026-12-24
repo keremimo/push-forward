@@ -294,8 +294,12 @@ struct Controller : IEditController, IEditController2, IConnectionPoint, IMidiMa
         return new View;
     }
     tresult PLUGIN_API setKnobMode(KnobMode) override { return kResultOk; }
-    tresult PLUGIN_API openHelp(TBool) override { return kResultOk; }
-    tresult PLUGIN_API openAboutBox(TBool) override { return kResultOk; }
+    tresult popup(TBool only_check) {
+        if (!only_check) CreateWindowExA(0, "STATIC", "bridge test box", WS_POPUP | WS_VISIBLE, 0, 0, 90, 60, nullptr, nullptr, nullptr, nullptr);
+        return kResultOk;
+    }
+    tresult PLUGIN_API openHelp(TBool only_check) override { return popup(only_check); }
+    tresult PLUGIN_API openAboutBox(TBool only_check) override { return popup(only_check); }
 
     tresult PLUGIN_API connect(IConnectionPoint*) override { return kResultOk; }
     tresult PLUGIN_API disconnect(IConnectionPoint*) override { return kResultOk; }
