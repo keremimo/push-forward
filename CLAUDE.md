@@ -400,7 +400,8 @@ Rules that must not break:
   Wine is deleted only when none of them is in `/data/.vst3/` and its server has ended by itself. Wine and
   yabridge: `/data/push-hack/windows-plugins/{runtime,prefix}`, link `/data/.local/share/yabridge`, never
   over another one. Never `wineserver -k`, never a kill of a process group with Wine in it: the plugins of
-  the open Set use the same server. All that can start Wine goes through `winplugins::run_beside`. `lib/links-out.sh` (`uninstall.sh --purge`) knows them by the same file: change both.
+  the open Set use the same server. All that can start Wine goes through `winplugins::run_beside`.
+  User ableton can change the Windows drive and `/data/.local`: as root go through no link there (`Folder`). `lib/links-out.sh` (`uninstall.sh --purge`) knows them by the same file: change both.
   Go has no support for them and must leave them alone (`src/plugins/windows.go`).
 - No new field in `state.json`: an older release drops it at the first save. New things get a file
   of their own.

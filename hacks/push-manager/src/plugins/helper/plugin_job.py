@@ -468,8 +468,8 @@ def try_presets(top, command, stall=STALL, max_deaths=MAX_DEATHS, alone=False):
 
 
 def try_bundle(bundle, class_id, top):
-    # Windows plugin: Wine's own programs can be in the group, and Live's plugins can use them by now
-    alone = os.path.exists(os.path.join(bundle, "Contents", "push-hack-windows"))
+    # Windows plugin, ours or one that the user made with yabridge: Wine's own programs can be in the group, and Live's plugins can use them by now
+    alone = any(os.path.exists(os.path.join(bundle, "Contents", name)) for name in ("push-hack-windows", "x86_64-win"))
     return try_presets(top, [sys.executable, os.path.abspath(__file__), "_try", bundle, class_id, top], alone=alone)
 
 

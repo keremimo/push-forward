@@ -269,7 +269,7 @@ impl Store {
 
     /// The maker's one can be behind the link.
     fn is_for_windows(&self, name: &str) -> bool {
-        self.places(name).iter().any(|path| is_windows(path))
+        self.places(name).iter().any(is_windows)
     }
 
     fn wine_is_there(&self) -> bool {
@@ -278,7 +278,8 @@ impl Store {
 
     /// Wine is deleted: the window's folder has a copy of its registry. None is open.
     pub(super) fn forget_wine(&self) -> Result<(), String> {
-        wine::forget(&home(&self.paths).join("run")).map_err(|e| format!("The window's Wine folder: {e}"))
+        wine::forget(&home(&self.paths).join("run"))
+            .map_err(|e| format!("The window's Wine folder: {e}"))
     }
 
     fn can_open(&self, name: &str) -> Result<(), Refused> {
@@ -325,6 +326,12 @@ impl Windows {
     pub fn new(owner: &Owner, live: Arc<Live>) -> Arc<Windows> {
         let folder = home(&owner.paths);
         awake::repair(&folder);
+        // Wine's programs do not end with us
+        if exists(folder.join("run/wine"))
+            && let Err(e) = wine::forget(&folder.join("run"))
+        {
+            log::line(&format!("window: {e}"));
+        }
         let all = Arc::new(Windows {
             owner: owner.clone(),
             live,

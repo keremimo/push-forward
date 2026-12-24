@@ -3,12 +3,11 @@
 use super::run::{Runner, Wine};
 use crate::files::place::{Folder, Kind, Owner, rename_new};
 use crate::files::steps::Steps;
-use crate::plugins::disk::{enter, fault, there, top};
+use crate::plugins::disk::{enter, fault, plain, there, top};
 use crate::run::{RunError, Stop};
 use rustix::fs::Stat;
 use rustix::io::Errno;
 use std::ffi::{OsStr, OsString};
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
@@ -31,7 +30,11 @@ const NSIS: &[u8] = b"NullsoftInst";
 /// So that it asks nothing. Err: no kind that we know.
 pub fn arguments(exe: &Path) -> Result<&'static [&'static str], String> {
     let own = |e: std::io::Error| format!("{}: {e}", exe.display());
-    let mut file = File::open(exe).map_err(own)?;
+    // no link, and no pipe that holds us: user ableton can write there
+    let (Some(folder), Some(name)) = (exe.parent(), exe.file_name()) else {
+        return Err(KIND.into());
+    };
+    let mut file = plain(&top(folder)?, name)?;
     let (mut data, mut piece) = (Vec::new(), vec![0; BUFFER]);
     let (mut first, mut nsis) = (true, false);
     let has = |data: &[u8], text: &[u8]| data.windows(text.len()).any(|w| w == text);
@@ -128,7 +131,8 @@ impl Install<'_> {
 
     fn find(&self, since: Time) -> Result<Found, String> {
         let mut found = Found::default();
-        let drive = top(&self.wine.prefix.join("drive_c"))?;
+        // user ableton can put a link there, and we are root
+        let drive = enter(&top(&self.wine.prefix)?, "drive_c")?;
         self.look(&drive, &mut Vec::new(), since, &mut found)?;
         Ok(found)
     }
@@ -219,7 +223,10 @@ impl Install<'_> {
     }
 
     fn folder(&self, out: &Path, names: &[OsString]) -> Result<Folder, String> {
-        let mut at = top(out)?;
+        let (Some(job), Some(name)) = (out.parent(), out.file_name()) else {
+            return Err(format!("{} is not a folder", out.display()));
+        };
+        let mut at = enter(&top(job)?, name)?;
         for name in names {
             at = match at.make_hidden(name, 0o755, self.owner) {
                 Ok(new) => new,

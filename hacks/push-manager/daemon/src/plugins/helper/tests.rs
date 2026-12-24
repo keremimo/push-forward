@@ -269,6 +269,32 @@ fn left_over_helpers_end() {
     }
 }
 
+/// It loaded a Windows plugin: the rest of its group can be Wine, and Live uses that.
+#[test]
+fn left_over_with_wine_ends_alone() {
+    let sh = Bench::new();
+    let sleeps = "import subprocess, time\nsubprocess.Popen(['sleep', '61.5'])\ntime.sleep(60)";
+    let script = sh.put(sh.dir("helper").join(PLUGIN_JOB), sleeps);
+    let mut left = Command::new("python3")
+        .arg("-I")
+        .arg(script)
+        .process_group(0)
+        .env("PUSH_HACK_LIMIT", "60")
+        .env(JOB, "job-left")
+        .spawn()
+        .unwrap();
+    let sleeper = || {
+        let done = Command::new("pgrep").args(["-f", "^sleep 61.5"]).output();
+        String::from_utf8(done.unwrap().stdout).unwrap()
+    };
+    until("it runs", || !sleeper().is_empty());
+    end_left_over(&sh.paths());
+    assert!(!left.wait().unwrap().success());
+    let number = sleeper();
+    assert!(!number.is_empty());
+    let _ = Command::new("kill").arg(number.trim()).status();
+}
+
 fn sh(what: &str) {
     let done = Command::new("sh").args(["-ec", what]).status();
     assert!(done.unwrap().success(), "{what}");

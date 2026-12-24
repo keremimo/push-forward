@@ -4,7 +4,7 @@
 use super::Windows;
 use super::deb::{Kind, Take, Unpack};
 use super::installer::Install;
-use super::run::{Programs, Runner, Wine};
+use super::run::{HOME, Programs, Runner, Wine};
 use crate::files::place::{self, Folder, Owner, rename_new};
 use crate::files::steps::{Batch, Made, New, Steps};
 use crate::log;
@@ -13,12 +13,14 @@ use crate::plugins::fetch::{Wanted, fetch};
 use crate::plugins::helper::Source;
 use crate::run::{RunError, Stop, User};
 use crate::web::App;
-use rustix::fs::{RenameFlags, fstatvfs, renameat_with, symlinkat};
+use rustix::fs::{RenameFlags, fstatvfs, readlinkat, renameat_with, symlinkat};
+use rustix::io::Errno;
 use rustix::process::{getegid, geteuid};
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder};
 use std::io::{ErrorKind, Seek};
-use std::os::unix::fs::{DirBuilderExt, chown};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -41,6 +43,8 @@ const RUNTIME: &str = "runtime";
 const PREFIX: &str = "prefix";
 const NEW_RUNTIME: &str = "runtime.new";
 const NEW_PREFIX: &str = "prefix.new";
+/// Of a cut. No program of ours looks for them.
+const LEFT: [&str; 3] = [NEW_RUNTIME, "runtime.old", NEW_PREFIX];
 /// Packages that somebody put there, to save the download.
 const PARTS: &str = "parts";
 
@@ -50,6 +54,8 @@ const SHORT: Duration = Duration::from_secs(20);
 const REST: Duration = Duration::from_secs(30);
 /// Between two looks at the caller's `stop`.
 const LOOK: Duration = Duration::from_millis(100);
+/// After each 32 files or MB that go.
+const PAUSE: Duration = Duration::from_millis(20);
 
 /// One download.
 #[derive(Clone)]
@@ -177,11 +183,42 @@ impl Host {
         self.dir.join(RUNTIME).join("yabridge")
     }
 
+    /// The folder that holds the link. None: not there. With `make` it is made. User ableton can put
+    /// links there and we are root: so through none.
+    fn link_home(&self, make: Option<Owner>) -> Result<Option<Folder>, String> {
+        let home = self.link.ancestors().nth(3).unwrap_or(Path::new("/"));
+        let between = self.link.parent().and_then(|p| p.strip_prefix(home).ok());
+        let mut at = top(home)?;
+        for name in between.into_iter().flatten() {
+            at = match (at.open(name), make) {
+                (Ok(next), _) => next,
+                (Err(Errno::NOENT), Some(owner)) => at
+                    .make_hidden(name, 0o755, owner)
+                    .map_err(|e| String::from(fault(name, e)))?,
+                (Err(Errno::NOENT), None) => return Ok(None),
+                (Err(Errno::LOOP), _) => {
+                    let link = self.link.display();
+                    let name = name.display();
+                    return Err(format!("{link} cannot be made: {name} is a link"));
+                }
+                (Err(e), _) => return Err(fault(name, e).into()),
+            };
+        }
+        Ok(Some(at))
+    }
+
+    fn link_name(&self) -> &OsStr {
+        self.link.file_name().unwrap_or_default()
+    }
+
     /// Ok(true): ours is there. Ok(false): nothing is.
     fn our_link(&self) -> Result<bool, String> {
-        match fs::read_link(&self.link) {
-            Ok(target) if target == self.yabridge() => Ok(true),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        let Some(home) = self.link_home(None)? else {
+            return Ok(false);
+        };
+        match readlinkat(&home, self.link_name(), Vec::new()) {
+            Ok(target) if target.as_bytes() == self.yabridge().as_os_str().as_bytes() => Ok(true),
+            Err(Errno::NOENT) => Ok(false),
             _ => {
                 let link = self.link.display();
                 Err(format!(
@@ -202,6 +239,7 @@ impl Host {
         let user = self.user()?;
         self.open_dir()?;
         let dir = top(&self.dir)?;
+        self.runner.end(&self.new_drive());
         for left in [NEW_RUNTIME, NEW_PREFIX] {
             remove(&dir, left)?; // of a cut before
         }
@@ -220,6 +258,7 @@ impl Host {
         };
         let done = made.all();
         if done.is_err() {
+            self.runner.end(&self.new_drive()); // else it goes on writing there
             for left in [NEW_RUNTIME, NEW_PREFIX] {
                 if let Err(e) = remove(&dir, left) {
                     log::line(&format!("wine: {e}"));
@@ -279,13 +318,23 @@ impl Host {
             return Ok(());
         }
         let user = self.user()?;
-        let own = |e: std::io::Error| format!("{}: {e}", self.link.display());
-        let above: Vec<_> = self.link.ancestors().skip(1).collect();
-        for folder in above.into_iter().rev().filter(|f| !f.exists()) {
-            fs::create_dir(folder).map_err(own)?;
-            chown(folder, Some(user.uid), Some(user.gid)).map_err(own)?;
+        let owner = Owner {
+            uid: user.uid,
+            gid: user.gid,
+            setgid: false,
+        };
+        let home = self.link_home(Some(owner))?;
+        let made = home.map(|home| symlinkat(self.yabridge(), &home, self.link_name()));
+        let own = |e| String::from(fault(self.link.as_os_str(), e));
+        made.unwrap_or(Err(Errno::NOENT)).map_err(own)
+    }
+
+    /// The one that is not finished. No plugin has it.
+    fn new_drive(&self) -> Wine {
+        Wine {
+            runtime: self.dir.join(NEW_RUNTIME),
+            prefix: self.dir.join(NEW_PREFIX),
         }
-        std::os::unix::fs::symlink(self.yabridge(), &self.link).map_err(own)
     }
 }
 
@@ -295,6 +344,7 @@ impl Windows for Host {
         version.is_ok_and(|v| v == VERSION)
             && self.our_link() == Ok(true)
             && self.loader().is_file()
+            && self.dir.join(PREFIX).is_dir()
     }
 
     fn installed(&self) -> bool {
@@ -322,7 +372,11 @@ impl Windows for Host {
         self.unused()?;
         if self.our_link() == Ok(true) {
             // first: from now on nobody finds it
-            fs::remove_file(&self.link).map_err(|e| format!("{}: {e}", self.link.display()))?;
+            let gone = self
+                .link_home(None)?
+                .map(|home| home.unlink(self.link_name()));
+            gone.unwrap_or(Ok(()))
+                .map_err(|e| String::from(fault(self.link.as_os_str(), e)))?;
         }
         *lock(&self.counted) = None;
         if !self.dir.exists() {
@@ -331,6 +385,18 @@ impl Windows for Host {
         let dir = top(&self.dir)?;
         let all = [RUNTIME, PREFIX, NEW_RUNTIME, NEW_PREFIX];
         all.into_iter().try_for_each(|name| remove(&dir, name))
+    }
+
+    fn clean_up(&self) {
+        let _one = lock(&self.work);
+        let Ok(dir) = top(&self.dir) else { return };
+        self.runner.end(&self.new_drive());
+        for left in LEFT {
+            let done = remove_slowly(&dir, left.as_ref()).and_then(|()| remove(&dir, left));
+            if let Err(e) = done {
+                log::line(&format!("wine: {left}: {e}"));
+            }
+        }
     }
 
     fn install(&self, exe: &Path, out: &Path, stop: &dyn Fn() -> bool) -> Result<(), String> {
@@ -520,7 +586,7 @@ impl Make<'_> {
             done.map_err(|e| format!("Wine does not start: {e}"))
         };
         run(PREPARE, false, &["wineboot", if old { "-u" } else { "-i" }])?;
-        self.own_folders(&drive)?;
+        self.own_folders(&drive, !old)?;
         // Push's X server has no monitor: Wine would ask it for ever
         for value in ["UseXRandR", "UseXVidMode"] {
             let key = r"HKCU\Software\Wine\X11 Driver";
@@ -546,14 +612,15 @@ impl Make<'_> {
     }
 
     /// Wine makes links from Documents, Desktop and more to folders of the user. An installer would write
-    /// there, outside of the drive, and we would not find it.
-    fn own_folders(&self, drive: &Folder) -> Result<(), String> {
+    /// there, outside of the drive, and we would not find it. In a drive that the user has had, a link to
+    /// another place is the user's own.
+    fn own_folders(&self, drive: &Folder, new: bool) -> Result<(), String> {
         let users = match drive
             .open("drive_c".as_ref())
             .and_then(|c| c.open("users".as_ref()))
         {
             Ok(users) => users,
-            Err(rustix::io::Errno::NOENT) => return Ok(()),
+            Err(Errno::NOENT) => return Ok(()),
             Err(e) => return Err(fault("users".as_ref(), e).into()),
         };
         for (user, kind) in users.names().map_err(|e| e.to_string())? {
@@ -562,7 +629,9 @@ impl Make<'_> {
             }
             let user = enter(&users, &user)?;
             for (name, kind) in user.names().map_err(|e| e.to_string())? {
-                if kind == place::Kind::Link {
+                let target = || readlinkat(&user, &name, Vec::new());
+                let wines = || target().is_ok_and(|t| t.as_bytes() == HOME.as_bytes());
+                if kind == place::Kind::Link && (new || wines()) {
                     let made = user
                         .unlink(&name)
                         .and_then(|()| user.make_hidden(&name, 0o755, self.user));
@@ -593,7 +662,7 @@ impl Make<'_> {
             let number = |name: &OsStr| folder.look(name).map(|s| s.st_ino);
             let number = match number(&name) {
                 Ok(number) => number,
-                Err(rustix::io::Errno::NOENT) => continue, // Live's plugins change the drive too
+                Err(Errno::NOENT) => continue, // Live's plugins change the drive too
                 Err(e) => return Err(fault(&name, e).into()),
             };
             at.push(&name);
@@ -668,6 +737,36 @@ fn remove(dir: &Folder, name: &str) -> Result<(), String> {
     match there(dir, name)? {
         true => dir.remove_tree(name.as_ref()).map_err(|e| e.text),
         false => Ok(()),
+    }
+}
+
+/// The files in it, with pauses: Live records on this disk. Folders are left.
+fn remove_slowly(dir: &Folder, name: &OsStr) -> Result<(), String> {
+    fn go(folder: &Folder, mount: u64, deep: usize, work: &mut u64) -> Result<(), Errno> {
+        if deep > 60 || folder.mount()? != mount {
+            return Ok(()); // `remove` knows what to do
+        }
+        for (name, kind) in folder.names()? {
+            if kind == place::Kind::Folder {
+                go(&folder.open(&name)?, mount, deep + 1, work)?;
+                continue;
+            }
+            *work += 1 + (folder.look(&name)?.st_size as u64 >> 20);
+            folder.unlink(&name)?;
+            if *work >= 32 {
+                *work = 0;
+                thread::sleep(PAUSE);
+            }
+        }
+        Ok(())
+    }
+    let done = match dir.open(name) {
+        Ok(folder) => dir.mount().and_then(|mount| go(&folder, mount, 0, &mut 0)),
+        Err(e) => Err(e),
+    };
+    match done {
+        Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => Ok(()),
+        done => done.map_err(|e| fault(name, e).into()),
     }
 }
 

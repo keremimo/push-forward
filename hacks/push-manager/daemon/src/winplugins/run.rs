@@ -4,20 +4,22 @@
 use crate::log;
 use crate::run::{Run, RunError, Stop, User};
 use rustix::process::{Pid, Signal, kill_process, setpriority_process};
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::thread;
 use std::time::Duration;
 
 /// Of the user. Wine keeps nothing there.
-const HOME: &str = "/data";
+pub const HOME: &str = "/data";
 /// Push's own X server.
 const DISPLAY: &str = ":0";
 /// Marks all that one run has started.
-const JOB: &str = "PUSH_HACK_JOB";
+pub const JOB: &str = "PUSH_HACK_JOB";
 /// Between two looks for programs that others need too.
 const LOOK: Duration = Duration::from_secs(1);
 const TWICE: Duration = Duration::from_millis(500);
@@ -98,6 +100,9 @@ pub trait Runner: Send + Sync {
 
     /// Until all programs of this drive have ended by themselves, and the server with them.
     fn rest(&self, wine: &Wine, limit: Duration, stop: &Stop) -> Result<(), RunError>;
+
+    /// Kills all of this drive, its server too. Only for a drive that no plugin has.
+    fn end(&self, wine: &Wine);
 }
 
 /// The real ones.
@@ -143,6 +148,24 @@ impl Runner for Programs {
         let run = self.with(wine, limit, stop);
         run.go(&[server.as_ref(), "-w".as_ref()]).map(drop)
     }
+
+    fn end(&self, wine: &Wine) {
+        let pair = [b"WINEPREFIX=", wine.prefix.as_os_str().as_bytes()].concat();
+        for _ in 0..40 {
+            let mut any = false;
+            each(|number, _, environ| {
+                if has(environ, &pair) {
+                    any = true;
+                    let _ = kill_process(number, Signal::KILL);
+                }
+            });
+            if !any {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        log::line("wine: programs of a drive that is not finished do not end");
+    }
 }
 
 /// A program that starts Wine, or that loads a plugin through yabridge. It can be the first to start the
@@ -174,19 +197,42 @@ pub fn run_beside(mut run: Run, shared: bool, args: &[&OsStr]) -> Result<Vec<u8>
     done
 }
 
+/// At our start: no job of ours runs yet, so all that has a mark is of a Push Manager that died.
+pub fn end_dead() {
+    let mark = format!("{JOB}=");
+    let mut jobs = BTreeSet::new();
+    each(|_, _, environ| {
+        let mut pairs = environ.split(|b| *b == 0);
+        let job = pairs.find_map(|pair| pair.strip_prefix(mark.as_bytes()));
+        jobs.extend(job.map(|job| String::from_utf8_lossy(job).into_owned()));
+    });
+    if jobs.iter().filter(|job| end(job)).count() > 0 {
+        log::line("wine: ended an installer that was left over");
+        thread::sleep(TWICE);
+        jobs.iter().for_each(|job| _ = end(job));
+    }
+    jobs.iter().for_each(|job| lift(job));
+}
+
+/// The path of Windows in a command line, in small letters. Wine puts it there. Before that it is the
+/// one of `wine`.
+fn windows_path(cmdline: &[u8]) -> Option<String> {
+    let path = cmdline.split(|b| *b == 0).find(
+        |arg| matches!(arg, [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic()),
+    )?;
+    let path = String::from_utf8_lossy(path).to_ascii_lowercase();
+    Some(path.replace('/', "\\"))
+}
+
 /// Command line and environment of a process: a program that this job has brought. Not one of Wine's
 /// own: Live's plugins can use those by now.
 pub fn ours(cmdline: &[u8], environ: &[u8], job: &str) -> bool {
     if !of_job(environ, job) {
         return false;
     }
-    // Wine puts the Windows command line there. Before that it is the one of `wine`
-    let path = cmdline
-        .split(|b| *b == 0)
-        .find(|arg| matches!(arg, [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic()));
-    let Some(path) = path else { return false };
-    let path = String::from_utf8_lossy(path).to_ascii_lowercase();
-    let path = path.replace('/', "\\");
+    let Some(path) = windows_path(cmdline) else {
+        return false;
+    };
     let Some(own) = path.strip_prefix("c:\\windows\\") else {
         return true;
     };
@@ -195,16 +241,24 @@ pub fn ours(cmdline: &[u8], environ: &[u8], job: &str) -> bool {
     own.starts_with("temp\\") || program.ends_with("\\msiexec")
 }
 
-fn of_job(environ: &[u8], job: &str) -> bool {
-    let mark = format!("{JOB}={job}");
-    environ
-        .split(|b| *b == 0)
-        .any(|pair| pair == mark.as_bytes())
+/// Wine's own: its server, and programs of Windows. Not our helper in Python.
+pub fn shared(cmdline: &[u8], environ: &[u8], job: &str) -> bool {
+    let first = cmdline.split(|b| *b == 0).next().unwrap_or_default();
+    let server = first.rsplit(|b| *b == b'/').next() == Some(b"wineserver");
+    let own = || windows_path(cmdline).is_some_and(|path| path.starts_with("c:\\windows\\"));
+    of_job(environ, job) && (server || own()) && !ours(cmdline, environ, job)
 }
 
-/// Processes of this job: number, and if it is `ours`.
-fn all(job: &str) -> Vec<(Pid, bool)> {
-    let mut found = Vec::new();
+fn of_job(environ: &[u8], job: &str) -> bool {
+    has(environ, format!("{JOB}={job}").as_bytes())
+}
+
+fn has(environ: &[u8], pair: &[u8]) -> bool {
+    environ.split(|b| *b == 0).any(|own| own == pair)
+}
+
+/// Number, command line and environment of all processes.
+fn each(mut f: impl FnMut(Pid, &[u8], &[u8])) {
     for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
         let number = entry.file_name();
         let number = number.to_str().and_then(|n| n.parse().ok());
@@ -212,30 +266,31 @@ fn all(job: &str) -> Vec<(Pid, bool)> {
             continue;
         };
         let read = |name: &str| fs::read(entry.path().join(name)).unwrap_or_default();
-        let environ = read("environ");
-        if of_job(&environ, job) {
-            found.push((number, ours(&read("cmdline"), &environ, job)));
-        }
+        f(number, &read("cmdline"), &read("environ"));
     }
-    found
 }
 
 /// Kills `ours`. true: there was one.
 fn end(job: &str) -> bool {
     let mut any = false;
-    for (number, _) in all(job).into_iter().filter(|(_, ours)| *ours) {
+    each(|number, cmdline, environ| {
+        if !ours(cmdline, environ, job) {
+            return;
+        }
         any = true;
         if let Err(e) = kill_process(number, Signal::KILL) {
             log::line(&format!("wine: {}: {e}", number.as_raw_nonzero()));
         }
-    }
+    });
     any
 }
 
-/// Wine's own programs, the server above all, serve the plugins in Live too: so not at our nice 19.
-/// Each thread has its own.
+/// `shared` serve the plugins in Live too: so not at our nice 19. Each thread has its own.
 fn lift(job: &str) {
-    for (number, _) in all(job).into_iter().filter(|(_, ours)| !*ours) {
+    each(|number, cmdline, environ| {
+        if !shared(cmdline, environ, job) {
+            return;
+        }
         let threads = Path::new("/proc").join(number.to_string()).join("task");
         for thread in fs::read_dir(threads).into_iter().flatten().flatten() {
             let thread = thread.file_name();
@@ -244,5 +299,5 @@ fn lift(job: &str) {
                 let _ = setpriority_process(Some(thread), 0);
             }
         }
-    }
+    });
 }

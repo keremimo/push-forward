@@ -386,9 +386,10 @@ impl Store {
         };
         let on = self.switches().map_err(Fault::Failed)?;
         let no_windows = !self.switch().on;
-        let waits = state.plugins.iter().filter(|p| {
-            p.phase != READY || !p.drop.is_empty() || no_windows && self.is_windows(p)
-        });
+        let waits = state
+            .plugins
+            .iter()
+            .filter(|p| p.phase != READY || !p.drop.is_empty() || no_windows && self.is_windows(p));
         let waits = waits.flat_map(|p| p.bundles.keys().chain(&p.drop));
         let waits: BTreeSet<&str> = waits.map(|path| disk::base(path)).collect();
         let mut moved = false;

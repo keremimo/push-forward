@@ -71,7 +71,9 @@ impl Store {
 
     /// A window has it until it has ended.
     pub(super) fn use_wine(&self) -> MutexGuard<'_, ()> {
-        self.wine_used.lock().unwrap_or_else(PoisonError::into_inner)
+        self.wine_used
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// None: a window has it.
@@ -201,7 +203,9 @@ impl Store {
             return Ok(());
         }
         let Some(_free) = self.free_wine() else {
-            notes.push(format!("Wine is still on Push. {WINDOW_OPEN} Then delete it again."));
+            notes.push(format!(
+                "Wine is still on Push. {WINDOW_OPEN} Then delete it again."
+            ));
             return Ok(());
         };
         self.drop_windows(state, notes)?;

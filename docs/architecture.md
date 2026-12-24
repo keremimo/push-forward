@@ -368,6 +368,10 @@ The switch is in `/data/push-hack/plugins/windows.json` (`windows_on`, `windows_
   `staged`. The state is saved first, with both places, so a power cut leaves the bundle in one of them and
   the next restart goes on. A bundle that the user changed stays.
 - **On again:** they come back as every staged plugin does. While Wine is damaged, none goes in.
+- **Edit live:** before a Windows plugin goes to `staged/`, our bundle of the link goes out from in front of
+  it (`links_out`). The switch of the link stays, so the link is back in when the plugin is.
+- **Open window:** Wine is not deleted while the window of a Windows plugin is open. Delete then says so.
+  It also deletes the window's own Wine folder, `plugin-window/run/wine/`.
 - **Delete:** after a restart, with Live back, `tidy` deletes the staged Windows plugins and their recipe
   presets, then Wine. Never while one of our Windows bundles is in `/data/.vst3/`, or while a program still
   uses Wine (it waits 30 s for that). If it fails, the next
@@ -521,12 +525,20 @@ Push and runs the installers of plugins. The switch and the plugins themselves b
    their names. An error or a power cut before that leaves the old state.
 
 Wine makes links from `Documents`, `Desktop` and others to `/data`. Push Manager replaces them
-with real folders. Without this, an installer would write into the user's own folder.
+with real folders. Without this, an installer would write into the user's own folder. A link that you put
+there, to another place, stays.
+
+User `ableton` can change the Windows drive and `/data/.local`, and Push Manager is root. So it goes
+through no link there.
 
 **Programs of Wine** (`run.rs`) run as user `ableton`, nice 19, in a process group of their own, with a time
 limit. Plugins in Live use the same Wine server. So Push Manager never ends the server, and never kills
 the group. After a run it looks for processes with its mark (`PUSH_HACK_JOB`) and kills only the
 programs that the installer brought. Wine's own programs from that run stay, with nice 0.
+Only a drive that is not finished (`prefix.new`) has nobody else: after **Cancel** or an error all its programs end.
+
+At its start, Push Manager ends the installers of one that died, and deletes `runtime.new` and
+`prefix.new`, in small steps. If Wine and its drive are whole, **Turn on** only sets the switch.
 
 `yabridge-host.exe` is a start script. Push Manager writes it. All its variables are in the script, and it
 writes no log, so no other file can be missing.

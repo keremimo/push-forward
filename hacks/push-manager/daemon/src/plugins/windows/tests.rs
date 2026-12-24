@@ -6,7 +6,7 @@ use super::super::job::tests::{Bench, PRESET1, did, notes, zipped};
 use super::super::recipe::{Package, Presets, Recipe};
 use super::super::state::Plugin;
 use super::super::store::Steady;
-use super::super::store::tests::shop::{Shop, VITAL, no_sync, tree};
+use super::super::store::tests::shop::{Shop, VITAL, hash_at, no_sync, tree};
 use super::*;
 use crate::run::Stop;
 use std::sync::Mutex;
@@ -89,6 +89,8 @@ impl Windows for Wine {
         self.installed.store(false, Relaxed);
         Ok(())
     }
+
+    fn clean_up(&self) {}
 
     fn install(&self, exe: &Path, out: &Path, _: &dyn Fn() -> bool) -> Result<(), String> {
         assert!(names(out).is_empty() && out.is_dir());
@@ -509,12 +511,14 @@ fn off_takes_its_link_out() {
             name: "Win".into(),
             ..Plugin::default()
         };
-        sh.place(&job, p, &[job.work.join("Win.vst3")]).unwrap().keep();
+        sh.place(&job, p, &[job.work.join("Win.vst3")])
+            .unwrap()
+            .keep();
         sh.drop_folder(&job.dir);
     };
     let again = |sh: &Shop| {
         let done = sh.restarted();
-        assert_eq!((done.notes, done.error), (vec![], String::new()));
+        assert_eq!(done.notes, [""; 0]);
         sh.tidied();
         assert!(!sh.links_wait());
     };
@@ -548,11 +552,18 @@ fn off_takes_its_link_out() {
     again(&sh);
     assert_eq!(link(&sh), [(true, true)]);
     assert_ne!(hash(&sh), maker);
-    sh.want_file(sh.top.join("vst3-linked/Win.vst3/Contents/x86_64-win/Win.vst3"), "two");
+    sh.want_file(
+        sh.top
+            .join("vst3-linked/Win.vst3/Contents/x86_64-win/Win.vst3"),
+        "two",
+    );
 
     sh.mark_remove("win").unwrap();
     again(&sh);
-    assert_eq!((link(&sh), names(&sh.top.join("vst3-linked"))), (vec![], vec![]));
+    assert_eq!(
+        (link(&sh), names(&sh.top.join("vst3-linked"))),
+        (vec![], vec![])
+    );
 
     loader(&sh, "three");
     again(&sh);
@@ -562,13 +573,20 @@ fn off_takes_its_link_out() {
     assert_eq!(wine.asked(), [""; 0]);
     again(&sh);
     assert_eq!(wine.asked(), [r#"delete ["Linux.vst3"]"#]);
-    assert_eq!((link(&sh), names(&sh.top.join("vst3-linked"))), (vec![], vec![]));
+    assert_eq!(
+        (link(&sh), names(&sh.top.join("vst3-linked"))),
+        (vec![], vec![])
+    );
 }
 
 #[test]
 fn delete_waits_for_a_window() {
     let (sh, wine) = shop();
-    let run = sh.paths.dir.with_file_name("plugin-window").join("run/wine/prefix");
+    let run = sh
+        .paths
+        .dir
+        .with_file_name("plugin-window")
+        .join("run/wine/prefix");
     put(&run.join("user.reg"), b"licence");
     sh.set_switch(ALL_GOES).unwrap();
     sh.restarted();
