@@ -21,6 +21,7 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import zipfile
@@ -115,8 +116,25 @@ def disk_of(path):
     return s.f_blocks * s.f_frsize, s.f_bavail * s.f_frsize
 
 
-def clean_stats(v, before):
-    """Numbers that change all the time: there, and right. before: MemAvailable before the request."""
+@contextlib.contextmanager
+def memory_seen():
+    """[MemAvailable during the request]. Other containers can take or free a lot meanwhile."""
+    seen, stop = [meminfo("MemAvailable")], threading.Event()
+
+    def look():
+        while not stop.wait(0.005):
+            seen.append(meminfo("MemAvailable"))
+    thread = threading.Thread(target=look)
+    thread.start()
+    try:
+        yield seen
+    finally:
+        stop.set()
+        thread.join()
+
+
+def clean_stats(v, memory):
+    """Numbers that change all the time: there, and right. memory: of memory_seen()."""
     def number(x):
         return isinstance(x, (int, float)) and not isinstance(x, bool)
     out = dict(v)
@@ -128,9 +146,8 @@ def clean_stats(v, before):
         m = v.get(k)
         if isinstance(m, dict) and all(number(m.get(x)) for x in ("total", "used", "free")):
             good = 0 <= m["used"] <= m["total"] and m["used"] + m["free"] == m["total"]
-            if k == "memory":  # other containers use it too
-                now = meminfo("MemAvailable")
-                good = good and min(before, now) - (400 << 20) <= m["free"] <= max(before, now) + (400 << 20)
+            if k == "memory":
+                good = good and min(memory) - (400 << 20) <= m["free"] <= max(memory) + (400 << 20)
             else:
                 same = [p for p in (*ROOTS, *(d for d in mounted() if d.startswith(MEDIA + "/")), "/") if disk_of(p)[0] == m["total"]]
                 good = good and any(abs(disk_of(p)[1] - m["free"]) < (4 << 30 if p == "/" else 1 << 20) for p in same)
@@ -638,7 +655,10 @@ class Case:
 
     def answer(self, s, method="GET", path="", raw=False):
         """Read one answer. raw: (status, headers, bytes) and nothing cleaned."""
-        memory = meminfo("MemAvailable") if "/api/stats" in str(path) else 0
+        with memory_seen() if "/api/stats" in str(path) else contextlib.nullcontext() as memory:
+            return self.read_answer(s, method, path, raw, memory)
+
+    def read_answer(self, s, method, path, raw, memory):
         end = time.time() + 100
         try:
             r = http.client.HTTPResponse(s, method=method)
