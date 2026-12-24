@@ -52,7 +52,7 @@ ifneq ($(shell for k in $(KEYS); do echo "$$k" | grep -qE '^RW[A-Za-z0-9+/]{54}$
 $(error not a minisign Ed25519 public key: $(KEYS))
 endif
 
-.PHONY: all build build-local release-check rust test-rust test-drives test-compare clean fmt vet
+.PHONY: all build build-local release-check rust test-rust test-drives test-compare test-back clean fmt vet
 
 all: build
 
@@ -94,7 +94,7 @@ rust:
 test-rust:
 	../../scripts/rust-program.sh --clippy push-manager
 	../../scripts/rust-program.sh --test push-manager
-	@# with real drives, in a container of its own: only this one may mount
+	@# with real drives, in a container of its own: it may mount
 	BOX_OPTIONS="--cap-add SYS_ADMIN --security-opt apparmor=unconfined" \
 	  TEST_ARGS="--bin push-manager -- --ignored --exact system::tests::real_drives" \
 	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "1 passed" >/dev/null
@@ -119,6 +119,10 @@ OLD ?= $(BINARY):go
 NEW ?= $(BINARY)
 test-compare:
 	test/compare/run.sh "$(OLD)" "$(NEW)" test/compare/wanted.txt
+
+# All that can go wrong with the part in Rust: Go must answer. Also updates. Docker, Go, python3, 10 minutes
+test-back:
+	test/back.sh
 
 fmt:
 	cd $(SRC_DIR) && go fmt ./...

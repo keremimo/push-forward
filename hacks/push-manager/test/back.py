@@ -1,0 +1,530 @@
+"""The way back, the part in the container. back.sh starts it: back.py GROUP. One group, one container.
+Who answers is not asked but seen: a letter of the route as a percent sign gives 404 only in Rust (F30)."""
+import contextlib
+import glob
+import hashlib
+import http.client
+import http.server
+import io
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import zipfile
+
+import drive
+from drive import BOX, HACKS, MUSIC, OURS, PORT, SCREEN, is_part, processes, until
+
+LOG, SHELF = BOX + "/log", OURS + "/files-tmp"
+CONFIG = {"id": "push-manager", "name": "Push Manager", "version": "0.1.0", "port": PORT, "binary": "push-manager",
+          "allowed_roots": [MUSIC, "/run/media"], "settings": {"max_upload_size_mb": 2000, "show_hidden_files": False, "read_only": False}}
+RUST, GO, FAILED = ({"files": x, "picture": x} for x in ("rust", "go", "failed"))
+BAD = []
+
+
+def check(what, good, detail=""):
+    print("ok   " + what if good else "BAD  %s: %s" % (what, detail), flush=True)
+    if not good:
+        BAD.append(what)
+
+
+# --- asking ---
+
+def ask(path, method="GET", body=None, headers=None, limit=60):
+    """(status, body). Status "broken": the answer broke off, or none came."""
+    c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=limit)
+    try:
+        c.request(method, path, body, headers or {})
+        r = c.getresponse()
+        return r.status, r.read()
+    except (OSError, http.client.HTTPException) as e:
+        return "broken", repr(e).encode()
+    finally:
+        c.close()
+
+
+def post(route, **body):
+    return ask("/api/" + route, "POST", json.dumps(body))
+
+
+def form(name, data):
+    head = b'--b\r\nContent-Disposition: form-data; name="file"; filename="%s"\r\n\r\n' % name.encode()
+    return head + data + b"\r\n--b--\r\n", {"Content-Type": "multipart/form-data; boundary=b"}
+
+
+def parts():
+    with contextlib.suppress(ValueError):
+        s, body = ask("/api/status", limit=5)
+        return json.loads(body).get("parts", "no field") if s == 200 else None
+    return None
+
+
+def seen():
+    """Who answers, not what /api/status says of it."""
+    out = {}
+    for part, path in ("files", "/api/%6cist"), ("picture", "/api/display/%73creenshot"):
+        s = ask(path)[0]
+        out[part] = {404: "rust", 200: "go"}.get(s, s)
+    return out
+
+
+def works():
+    """Each route of the parts does its work. Returns what does not."""
+    bad, at = [], MUSIC + "/works"
+    shutil.rmtree(at, ignore_errors=True)
+    os.mkdir(at)
+
+    def must(what, got, status=200, good=lambda b: True):
+        if got[0] != status or not good(got[1]):
+            bad.append("%s: %s %r" % (what, got[0], got[1][:100]))
+    must("roots", ask("/api/roots"))
+    must("upload", ask("/api/upload?path=" + at, "POST", *form("a.wav", b"sound")))
+    must("list", ask("/api/list?path=" + at), good=lambda b: b"a.wav" in b)
+    must("download", ask("/api/download?path=%s/a.wav" % at), good=lambda b: b == b"sound")
+    must("copy", post("copy", src=at + "/a.wav", dst=at + "/b.wav"))
+    must("rename", post("rename", old=at + "/b.wav", new=at + "/c.wav"))
+    must("delete", ask("/api/delete?path=%s/a.wav" % at, "DELETE"))
+    must("ZIP", ask("/api/download?path=" + at), good=lambda b: zipfile.ZipFile(io.BytesIO(b)).read(zipfile.ZipFile(io.BytesIO(b)).namelist()[-1]) == b"sound")
+    must("stats", ask("/api/stats"), good=lambda b: b"memory" in b)
+    must("usbhid", ask("/api/input/usbhid/status"))
+    must("unmount", ask("/api/unmount?path=/run/media/none", "POST"), 500)
+    for route in "screenshot", "mirror", "mirror/frame":
+        must(route, ask("/api/display/" + route))
+    if os.listdir(at) != ["c.wav"]:
+        bad.append("left: %s" % os.listdir(at))
+    return bad
+
+
+# --- the program ---
+
+class Manager:
+    def __init__(self, program="push-manager", go_parts=None):
+        os.makedirs(OURS, exist_ok=True)
+        json.dump(CONFIG, open(OURS + "/hack.json", "w"))
+        if go_parts is not None:
+            open(OURS + "/go-parts", "w").write(go_parts)
+        self.program = BOX + "/" + program
+        self.start()
+
+    def start(self):
+        self.log_at = os.path.getsize(LOG)
+        self.began = time.time()
+        # Not UTC, as on a Push
+        env = {"PATH": drive.FAKE + ":/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "TZ": "America/St_Johns"}
+        with open(LOG, "a") as log:
+            self.p = subprocess.Popen([self.program, "-config", OURS + "/hack.json"], env=env, cwd="/", stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        until(lambda: parts() is not None, name="for the port")
+        self.answered = time.time() - self.began
+
+    def log(self):
+        with open(LOG, errors="replace") as f:
+            f.seek(self.log_at)
+            return f.read()
+
+    def state(self, want, limit=20):
+        """Wait for this state. Returns the seconds since the start, or None."""
+        with contextlib.suppress(RuntimeError):
+            until(lambda: parts() == want, limit)
+            return time.time() - self.began
+        return None
+
+    def part(self):
+        return next((p[0] for p in processes() if p[1] == self.p.pid and is_part(p) and not p[4]), None)
+
+    def kill_part(self, how=signal.SIGKILL):
+        os.kill(self.part(), how)
+
+    def end(self, how=signal.SIGTERM):
+        self.p.send_signal(how)
+        self.p.wait(10)
+
+
+def left():
+    """Rust parts that run, whoever started them."""
+    return [p[0] for p in processes() if is_part(p) and not p[4]]
+
+
+def gone_soon(what):
+    """1 s is the limit of the plan."""
+    began = time.time()
+    with contextlib.suppress(RuntimeError):
+        until(lambda: not left(), 1)
+    check("%s: no pm-parts after 1 s" % what, not left(), left())
+    return time.time() - began
+
+
+def failed_and_works(m, what, limit, starts):
+    s = m.state(FAILED, limit)
+    check("%s: `failed` in /api/status" % what, s is not None, parts())
+    check("%s: Go answers all routes" % what, not works() and seen() == GO, (works(), seen()))
+    n = len(re.findall(r"parts: .*Next start in", m.log()))
+    check("%s: %d starts" % (what, starts), n == starts - 1 and "Go answers until Push Manager starts again" in m.log(), m.log()[-1500:])
+    time.sleep(4)
+    check("%s: no other start" % what, not left() and parts() == FAILED, (left(), parts()))
+
+
+# --- the groups: rows of the table ---
+
+def go_parts():
+    for text, want in ("files", {"files": "go", "picture": "rust"}), ("picture\n", {"files": "rust", "picture": "go"}), ("all", GO), ("# mine\nfiles # why\npicture\n", GO), ("nonsense\nFILES\n\0\xff\n", RUST), ("", RUST):
+        m = Manager(go_parts=text)
+        s = m.state(want, 20)
+        check("go-parts %r: %s" % (text, want), s is not None and seen() == want, (parts(), seen()))
+        check("go-parts %r: all routes work" % text, not works(), works())
+        if want == GO:
+            check("go-parts %r: no Rust part runs" % text, not left(), left())
+        if "nonsense" in text:
+            check("nonsense is in the log", "'nonsense' is not known" in m.log().replace('"', "'"), m.log()[-800:])
+        check("go-parts %r: file is as before" % text, open(OURS + "/go-parts").read() == text)
+        m.end()
+    os.remove(OURS + "/go-parts")
+    m = Manager()
+    m.state(RUST)
+    open(OURS + "/go-parts", "w").write("all")
+    time.sleep(1)
+    check("go-parts written while it runs: nothing changes before a restart", parts() == RUST and seen() == RUST, parts())
+    m.end()
+    m.start()
+    check("after the restart: Go", m.state(GO, 5) is not None and seen() == GO, parts())
+    m.end()
+    os.remove(OURS + "/go-parts")
+    os.mkdir(OURS + "/go-parts")  # root can read any file, but no folder
+    m = Manager()
+    check("go-parts not readable: Rust answers", m.state(RUST) is not None and seen() == RUST, parts())
+    check("go-parts not readable: is in the log", "go-parts not read" in m.log(), m.log()[-800:])
+    m.end()
+
+
+def big(name, mb):
+    """Data that does not shrink."""
+    piece = os.urandom(1 << 20)
+    with open(MUSIC + "/" + name, "wb") as f:
+        for i in range(mb):
+            f.write(i.to_bytes(4, "big") + piece[4:])
+
+
+def in_shelf():
+    with contextlib.suppress(OSError):
+        return [n for n in os.listdir(SHELF)]
+    return []
+
+
+def shelf_size():
+    n = 0
+    for d, _, names in os.walk(SHELF):
+        for f in names:
+            with contextlib.suppress(OSError):
+                n += os.path.getsize(d + "/" + f)
+    return n
+
+
+def killed(what, m, before):
+    """After the end of the part: a new one, no leftover, all works."""
+    s = m.state(RUST)
+    check("%s: a new part is ready" % what, s is not None, parts())
+    check("%s: no leftover" % what, not in_shelf() and sorted(os.listdir(MUSIC)) == before, (in_shelf(), os.listdir(MUSIC)))
+    check("%s: the next requests work, in Rust" % what, not works() and seen() == RUST, (works(), seen()))
+    shutil.rmtree(MUSIC + "/works")
+    m.end()
+
+
+def kill():
+    os.makedirs(MUSIC + "/set")
+    big("set/big", 300)
+    big("one", 400)
+    before = sorted(os.listdir(MUSIC))
+    m = Manager()
+    m.state(RUST)
+    m.kill_part()
+    check("kill -9 while idle: Go answers at once", not works(), works())
+    shutil.rmtree(MUSIC + "/works")
+    killed("kill -9 while idle", m, before)
+
+    m.start()
+    m.state(RUST)
+    body, headers = form("new.wav", b"")
+    with socket.create_connection(("127.0.0.1", PORT), 30) as s:
+        s.sendall(("POST /api/upload?path=%s HTTP/1.1\r\nHost: x\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n" % (MUSIC, headers["Content-Type"], 300 << 20)).encode() + body[:-len("\r\n--b--\r\n")])
+        s.sendall(b"x" * (30 << 20))
+        until(lambda: shelf_size() > 1 << 20, name="for the upload")
+        m.kill_part()
+        with contextlib.suppress(OSError):
+            for _ in range(10):
+                s.sendall(b"x" * (1 << 20))
+        answer = b""
+        with contextlib.suppress(OSError):
+            answer = s.recv(4096)
+    check("kill -9 during an upload: ends with an error", not answer or answer.startswith(b"HTTP/1.1 502 "), answer[:200])
+    killed("kill -9 during an upload", m, before)
+
+    for what, path, wants in ("a download of a file", "/one", "whole"), ("a download as ZIP", "/set", "broken"):
+        m.start()
+        m.state(RUST)
+        c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=60)
+        c.request("GET", "/api/download?path=" + MUSIC + path)
+        r = c.getresponse()
+        got = r.read(1 << 20)
+        m.kill_part()
+        try:
+            got += r.read()
+            how = "whole" if path == "/one" and hashlib.sha256(got).digest() == hashlib.sha256(open(MUSIC + path, "rb").read()).digest() else "bad"
+        except (OSError, http.client.HTTPException):
+            how = "broken"
+        # Go sends a plain file by itself: the end of the part does not touch it
+        check("kill -9 during %s: %s" % (what, "comes to its end, whole" if wants == "whole" else "the client sees an error"), how == wants, how)
+        del got
+        c.close()
+        killed("kill -9 during " + what, m, before)
+
+    m.start()
+    m.state(RUST)
+    out = []
+    t = threading.Thread(target=lambda: out.append(post("copy", src=MUSIC + "/one", dst=MUSIC + "/two")))
+    t.start()
+    until(lambda: shelf_size() > 1 << 20, name="for the copy")
+    m.kill_part()
+    t.join()
+    check("kill -9 during a copy: 502", out[0][0] == 502 and b"restarted this part" in out[0][1], out)
+    killed("kill -9 during a copy", m, before)
+
+
+def five():
+    m = Manager()
+    for n in range(1, 6):
+        check("end %d: it ran before" % n, m.state(RUST) is not None, parts())
+        m.kill_part()
+        until(lambda: parts() != RUST, 5)
+    failed_and_works(m, "five ends", 10, 5)
+    m.end()
+    m.start()
+    check("after a restart of Push Manager: Rust again", m.state(RUST) is not None and not works() and seen() == RUST, parts())
+    m.end()
+
+
+def from_the_start(program, limit, starts):
+    m = Manager(program)
+    check("%s: Go answers before that" % program, not works() and seen() == GO, (works(), seen()))
+    failed_and_works(m, program, limit, starts)
+    m.end()
+    gone_soon(program)
+
+
+def hang():
+    m = Manager()
+    for n in range(1, 6):
+        m.state(RUST)
+        m.kill_part(signal.SIGSTOP)
+        began = time.time()
+        s, text = ask("/api/roots")
+        check("hang %d: 502 by the limit of /ping (10 + 5 s)" % n, s == 502 and 13 < time.time() - began < 20, (s, text[:100], time.time() - began))
+        until(lambda: parts() != RUST, 5)
+        if n < 5:
+            check("hang %d: Go answers meanwhile, or the new part" % n, ask("/api/roots")[0] == 200)
+    failed_and_works(m, "five hangs", 10, 5)
+    m.end()
+
+
+def memfd():
+    m = Manager()
+    s = m.state(FAILED, 5)
+    check("memfd refused: Go answers all routes", s is not None and not works() and seen() == GO, (parts(), works()))
+    lines = [x for x in m.log().splitlines() if "parts:" in x]
+    check("memfd refused: one line in the log", len(lines) == 1 and "memfd" in lines[0], lines)
+    m.end()
+
+
+INITD = "/etc/init.d/push-hack-push-manager"
+
+
+def initd(id, action):
+    subprocess.run(["/etc/init.d/push-hack-" + id, action], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def service():
+    m = Manager()
+    for how in signal.SIGKILL, signal.SIGTERM:
+        m.state(RUST)
+        m.end(how)
+        gone_soon("Push Manager ended by %s" % how.name)
+        m.start()
+        s = m.state(RUST)
+        check("start after %s: ready within 4 s" % how.name, s and s < 4, s)
+        print("     Go answered after %.2f s, Rust after %.2f s" % (m.answered, s or -1))
+    # In the middle of a copy: the new one waits for the lock of the old one
+    big("one", 400)
+    t = threading.Thread(target=lambda: post("copy", src=MUSIC + "/one", dst=MUSIC + "/two"))
+    t.start()
+    until(lambda: shelf_size() > 1 << 20, name="for the copy")
+    m.p.kill()
+    m.p.wait()
+    m.start()
+    s = m.state(RUST)
+    t.join()
+    check("start at once after kill -9 in a copy: ready within 4 s, no leftover", s and s < 4 and not in_shelf() and not os.path.exists(MUSIC + "/two"), (s, in_shelf(), os.listdir(MUSIC)))
+    check("only one pm-parts", len(left()) == 1, left())
+    m.end()
+    gone_soon("after TERM")
+
+    shutil.copy(BOX + "/push-manager", OURS + "/push-manager")
+    shutil.copy(BOX + "/push-manager.initd", INITD)
+    os.chmod(INITD, 0o755)
+    initd("push-manager", "start")
+    until(lambda: parts() == RUST, 10)
+    for n in range(3):
+        old = left()
+        began = time.time()
+        initd("push-manager", "restart")  # stop, 1 s, start
+        until(lambda: parts() == RUST and left() and left() != old, 20)
+        s = time.time() - began
+        check("restart %d by the service script: ready within 4 s, one pm-parts" % (n + 1), s < 5 and len(left()) == 1, (s, left()))  # 1 s of it is the script
+    check("after the restarts all routes work, in Rust", not works() and seen() == RUST, works())
+    initd("push-manager", "stop")
+    gone_soon("stopped by the service script")
+
+
+def stuck():
+    """The part hangs AND Go is killed (ruling to gap 3 of Task 2). The stuck one holds the lock."""
+    m = Manager()
+    m.state(RUST)
+    old = m.part()
+    m.kill_part(signal.SIGSTOP)
+    m.end(signal.SIGKILL)
+    time.sleep(2)
+    check("the stuck part is still there", left() == [old], left())
+    m.start()
+    check("Go answers at once", not works(), works())
+    s = m.state(FAILED, 60)
+    check("next start ends as `failed`", s is not None, parts())
+    check("Go answers all routes", not works() and seen() == GO, (works(), seen()))
+    time.sleep(3)
+    check("only the stuck one is left", left() == [old], left())
+    print("     `failed` after %.0f s" % (s or -1))
+    m.end()
+    os.kill(old, signal.SIGKILL)  # a reboot does the same
+    until(lambda: not left(), 5)
+    m.start()
+    check("without the stuck one: Rust again", m.state(RUST) is not None and not works() and seen() == RUST, parts())
+    m.end()
+
+
+# --- updates: bench releases, from a server here ---
+
+OFFER = []
+
+
+class Releases(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/releases.json":
+            data = json.dumps([{"tag_name": "v" + v, "prerelease": True, "draft": False, "html_url": "http://127.0.0.1:8099/", "assets": [
+                {"name": os.path.basename(f), "browser_download_url": "http://127.0.0.1:8099/%s/%s" % (v, os.path.basename(f)), "size": os.path.getsize(f)}
+                for f in glob.glob("%s/releases/%s/*" % (BOX, v))]} for v in OFFER]).encode()
+        else:
+            data = open(BOX + "/releases" + self.path, "rb").read()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_):
+        pass
+
+
+def version():
+    with contextlib.suppress(ValueError):
+        s, body = ask("/api/status", limit=5)
+        return json.loads(body).get("hack_version") if s == 200 else None
+    return None
+
+
+def update(to):
+    was = version()
+    OFFER.insert(0, to)
+    s = None
+    until(lambda: ask("/api/update/check", "POST")[0] != 429 or time.sleep(2), 90, "for the minute between two checks")
+    st = json.loads(ask("/api/update/status")[1])
+    check("%s offers %s" % (was, to), st["available"] and st["latest"]["version"] == to, st)
+    s, body = ask("/api/update/apply", "POST", json.dumps({"version": to}))
+    check("%s starts the update" % was, s == 202, (s, body))
+    pending = "/data/push-hack/update/pending.json"
+
+    def over():
+        with contextlib.suppress(ValueError):
+            r = json.loads(ask("/api/update/status", limit=5)[1])
+            return r.get("result") and r["result"]["version"] == to and not os.path.exists(pending)
+    with contextlib.suppress(RuntimeError):
+        until(over, 90)
+    r = json.loads(ask("/api/update/status")[1])
+    log = open("/data/push-hack/logs/update.log").read()
+    check("update %s to %s, by the helper of %s" % (was, to, was), version() == to and r["result"]["ok"] and "update to %s works" % to in log, (version(), r, log[-1000:]))
+    ask("/api/update/ack", "POST")
+
+
+def ours():
+    return sorted(n for n in os.listdir(OURS) if n != "presets.json")  # the index, also of the old one
+
+
+def updates():
+    os.makedirs("/etc/init.d", exist_ok=True)
+    first = "9.0.1-bench"
+    for id in "push-manager", "push-catalog":
+        os.makedirs(HACKS + "/" + id, exist_ok=True)
+        shutil.copy("%s/%s.initd" % (BOX, id), "/etc/init.d/push-hack-" + id)
+        os.chmod("/etc/init.d/push-hack-" + id, 0o755)
+    shutil.copy("/etc/init.d/push-hack-push-catalog", "/etc/init.d/push-hack-push-display")  # only its number is read
+    json.dump(CONFIG, open(OURS + "/hack.json", "w"))
+    json.dump({"id": "push-catalog", "name": "Catalog", "version": "0.1.0", "port": 7702, "binary": "push-catalog", "allowed_roots": [], "settings": {"registry": "file:///none"}}, open(HACKS + "/push-catalog/hack.json", "w"))
+    subprocess.run("cd /tmp && tar -xzf %s/releases/%s/*.tar.gz && for p in push-manager push-catalog push-display; do mkdir -p %s/$p; cp */$p/* %s/$p/; done" % (BOX, first, HACKS, HACKS), shell=True, check=True)
+    open(OURS + "/go-parts", "w").write("# mine\n")
+    open(MUSIC + "/song", "w").write("song")
+    threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", 8099), Releases).serve_forever, daemon=True).start()
+    initd("push-catalog", "start")
+    initd("push-manager", "start")
+    until(lambda: version() == first, 20)
+    check("%s has no Rust part" % first, parts() == "no field" and not left(), parts())
+
+    update("9.0.2-bench")
+    until(lambda: parts() != {"files": "starting", "picture": "starting"}, 20)
+    check("after the update: Rust answers", parts() == RUST and not works() and seen() == RUST, (parts(), works()))
+
+    update("9.0.3-bench")
+    with contextlib.suppress(RuntimeError):
+        until(lambda: parts() == FAILED, 30)
+    check("a release whose Rust part ends at once stays, Go answers", version() == "9.0.3-bench" and parts() == FAILED and not works() and seen() == GO, (version(), parts(), works()))
+    time.sleep(10)
+    check("it stays installed", version() == "9.0.3-bench" and not left(), version())
+
+    update("9.0.4-bench")
+    check("back to a release without the Rust part: all works", parts() == "no field" and not left() and not works() and seen() == GO, (parts(), left(), works()))
+    check("only an empty files-tmp/ is left", os.listdir(SHELF) == [] and ours() == ["files-tmp", "go-parts", "hack.json", "push-manager", "push-manager.prev"], (ours(), os.listdir(SHELF)))
+    check("nothing is lost", open(OURS + "/go-parts").read() == "# mine\n" and open(MUSIC + "/song").read() == "song")
+    initd("push-manager", "stop")
+    initd("push-catalog", "stop")
+
+
+def main(group):
+    drive.only_in_box()
+    os.umask(0o022)
+    drive.fresh("2500m")
+    os.makedirs(OURS)
+    import cases
+    cases.framebuf(cases.flat(1))
+    cases.mirror(cases.flat(1), seq=2)
+    try:
+        {"go-parts": go_parts, "kill": kill, "five": five, "never": lambda: from_the_start("never", 60, 5), "list": lambda: from_the_start("list", 10, 1),
+         "ends": lambda: from_the_start("ends", 20, 5), "hang": hang, "memfd": memfd, "service": service, "stuck": stuck, "updates": updates}[group]()
+    except Exception:
+        print(open(LOG, errors="replace").read()[-3000:])
+        raise
+    panics = re.findall(r".*(?:panic|SIGSEGV).*", open(LOG, errors="replace").read())
+    check("no panic", not panics, panics)
+    return 1 if BAD else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1]))
