@@ -275,7 +275,8 @@ change of `daemon/`, of the crates that it uses, of the Python helpers, of the r
 (`core/livedevice/templates/vst3-instrument.adg.xml`), of `scripts/rust-program.sh`, or of the root `Cargo.toml`
 and `Cargo.lock`. Then run `make` and commit `push-manager` too. `make` alone needs no Rust and no Docker.
 
-`make test-rust` (Docker) runs its tests three times: as they are, with a real mount (`SYS_ADMIN`), and with
+`make test-rust` (Docker) runs its tests four times: as they are, those of restarts and
+scripts on the processor of this computer (Rosetta on a Mac can freeze a program there), with a real mount (`SYS_ADMIN`), and with
 FAT and ext4 images that are pulled out in the middle (`--privileged`, because of the loop devices). How the whole
 program is tested, Go against Rust, is in `hacks/push-manager/test/README.md`.
 
@@ -558,7 +559,7 @@ writes no log, so no other file can be missing.
 questions first. Limit: 180 s. All other programs, and those whose silent run fails, takes too long or
 brings no VST3 plugin, are shown to the user (`plugins/window/setup.rs`):
 
-- The job waits. The page has **Open it** while `job.setup` in `GET /api/plugins` is not empty. That opens
+- The job waits. The page has **Open it** while `GET /api/plugins` has `job.setup`. That opens
   a window with the name `:setup`, with the same PIN, cookie, Xvnc and WebSocket as a plugin's window.
 - Then the job runs the installer on that screen, in Live's Wine folder, on a Wine desktop of its own
   (`explorer /desktop=push-setup,1024x768`). So it never uses Live's `DISPLAY`. `plugin-window --watch` only
