@@ -28,7 +28,7 @@ between minor versions).
 
 ### Changed
 
-- Push Manager answers Files, the System page's numbers and the picture of the screen with a new part, written in Rust. It is inside `push-manager`: there is still one file to install. If this part stops, it is started again, and Go's code answers meanwhile. `GET /api/status` has a new field `parts` that says who answers. To use only the Go code, write `all` into a file `go-parts` beside `hack.json` and restart Push Manager. See "The part in Rust" in `hacks/push-manager/README.md`.
+- Push Manager answers Files, the System page's numbers and the picture of the screen with a new part, written in Rust. It is inside `push-manager`: there is still one file to install. If this part stops, it is started again, and Go's code answers meanwhile. `GET /api/status` has a new field `parts` that says who answers. To use only the Go code, write `all` into a file `go-parts` beside `hack.json` and restart Push Manager. A USB drive that hangs stops only the requests for that drive: at most 3 at the same time work on it. See "The part in Rust" in `hacks/push-manager/README.md`.
 - Files: an upload goes directly to the disk where it will be, no longer through the Push's memory first. An upload or a copy that fails leaves nothing behind.
 - Files: 1 GiB of the Push's disk stays free for Live. An upload or a copy that needs more gets 507 with the numbers. Push Manager writes in small steps, so that a recording in Live does not wait long for the disk.
 - Files: folder ZIPs with sound are smaller.

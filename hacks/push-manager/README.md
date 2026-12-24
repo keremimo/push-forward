@@ -138,7 +138,8 @@ These are the rules of the Rust part. "The part in Rust" says where the Go code 
 - **Depth:** copy, delete and ZIP refuse a folder with more than 200 levels: 409 `There are more than 200 folders inside each other here. Nothing was changed.`
 - **`mod_time`** is in UTC (it ends in `Z`).
 - **Errors of the system** are written as `<name>: <reason>`, for example `a.wav: No such file or directory`. Use the status code in a program, not the text.
-- **503** `Push Manager is busy. Try again in a moment.`: too much was running for 10 seconds. The request was not begun.
+- **503** `Push Manager is busy. Try again in a moment.`: the request waited for 10 seconds, because too much was running, or because its drive does not answer. A list, a change or a download was not begun. A copy or an upload can also stop in the middle: then its temporary files are removed, as after every error. A ZIP that has begun breaks off.
+- **A drive that hangs** stops only itself. At most 3 requests at the same time work on one drive, and at most 12 on all drives together. The others wait. So `/data`, the state of the Push and the picture of its screen always have a free place. What counts is where a path leads: a link in `/data/Music` that leads to a drive counts for that drive. A copy from one drive to another needs a place on both. It takes both or none, so it never holds up the good drive while it waits for the bad one. The list of `/run/media` counts as a drive of its own, because it looks at all of them.
 
 ### Stats JSON shape
 
@@ -401,9 +402,9 @@ Push Manager is moving from Go to Rust, one slice at a time. The Rust program is
 | `starting` | The Rust part starts. Go answers until it is ready |
 | `failed` | The Rust part cannot start, or it ended five times in 10 minutes. Go answers until Push Manager starts again. The log has the reason, in lines with `parts:` |
 
-If the Rust part ends, Push Manager starts it again after 1 second. A request that was running gets 502 `Push Manager restarted this part. Try again.` Push Manager never sends a request twice. Five ends in 10 minutes: Go answers until the next start of Push Manager. An upload that stops for 60 seconds gets 400 `The request was cut off: ...`. A download may take as long as it needs, and the client may pause it for almost 5 minutes. If 256 requests are running and none ends within 10 seconds, the next one gets 503 `Push Manager is busy. Try again in a moment.` If an answer breaks off in the middle, the connection closes, so a download never looks complete when it is not.
+If the Rust part ends, Push Manager starts it again after 1 second. A request that was running gets 502 `Push Manager restarted this part. Try again.` If the Rust part still runs, but its answer broke off before the first byte (for example a ZIP that cannot be made), the text is `The answer broke off before it began. Push Manager's log says why.` Push Manager never sends a request twice. Five ends in 10 minutes: Go answers until the next start of Push Manager. An upload that stops for 60 seconds gets 400 `The request was cut off: ...`. A download may take as long as it needs, and the client may pause it for almost 5 minutes. If 256 requests are running and none ends within 10 seconds, the next one gets 503 `Push Manager is busy. Try again in a moment.` If an answer breaks off in the middle, the connection closes, so a download never looks complete when it is not.
 
-**To use the Go code again**, put a text file `go-parts` beside `hack.json` and restart Push Manager. Write one name on each line: `files`, `picture`, or `all`. `#` starts a comment. Installs and updates do not touch this file. On the Push, as root:
+**To use the Go code again**, put a text file `go-parts` beside `hack.json` and restart Push Manager. Write one name on each line: `files`, `picture`, or `all`, in small or capital letters. `#` starts a comment. It must be a plain file. Installs and updates do not touch this file. On the Push, as root:
 
 ```bash
 echo all > /data/push-hack/hacks/push-manager/go-parts

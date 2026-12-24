@@ -364,13 +364,16 @@ func (a *answer) fail(err error) {
 	}
 	soon := time.NewTimer(200 * time.Millisecond)
 	defer soon.Stop()
+	text := "Push Manager restarted this part. Try again."
 	select {
 	case <-a.run.end: // its end comes to the log
 	case <-soon.C:
 		a.run.p.c.Logf("parts: %s %s: %v", a.r.Method, a.r.URL.Path, err)
+		// it lives: a ZIP that breaks off before its first byte, for one
+		text = "The answer broke off before it began. Push Manager's log says why."
 	}
 	a.last()
-	http.Error(a.ResponseWriter, "Push Manager restarted this part. Try again.", http.StatusBadGateway)
+	http.Error(a.ResponseWriter, text, http.StatusBadGateway)
 }
 
 // fileAnswer: the part has opened and checked a file, we send it (sendfile).

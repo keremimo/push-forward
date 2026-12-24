@@ -1,6 +1,7 @@
 //! GET /api/download: a file goes to Go as an open file, a folder as ZIP.
 //! POST /api/upload: into temporary files, and in their places when all is there.
 
+use super::drives::{Names, Opened, find_on, is_missed, missed, passed, work_on};
 use super::form::{Form, Piece};
 use super::place::{
     Asked, Folder, Kind, LINK_OUT, Owner, Place, base, changed, failed, fault, kind, reason,
@@ -8,9 +9,9 @@ use super::place::{
 };
 use super::shelf::Shelf;
 use super::zip::Zip;
-use super::{Files, Query, Turn, json, next, text, wrong};
+use super::{Files, Query, json, next, text, wrong};
 use crate::log;
-use crate::web::{Refused, work};
+use crate::web::Refused;
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::Request;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE};
@@ -46,11 +47,12 @@ enum Found {
 }
 
 pub async fn download(files: Arc<Files>, request: Request) -> Result<Response, Refused> {
-    let query = Query::new(request.uri());
+    let query = Query::new(request.uri().query());
     let path = query.want_path()?;
     let advanced = query.advanced();
     let all = files.clone();
-    let (name, found) = work(move || {
+    let (drives, mut names) = (files.drives.clone(), files.roots.drives(&path));
+    let (name, mut found) = find_on(&drives, &mut names, move || {
         let asked = files.roots.ask(&path, advanced).map_err(|e| Refused {
             status: StatusCode::FORBIDDEN,
             ..e
@@ -81,6 +83,9 @@ pub async fn download(files: Arc<Files>, request: Request) -> Result<Response, R
         Ok((name, Found::Folder(Box::new(Zip::new(folder, place.real)?))))
     })
     .await?;
+    if let Found::Folder(zip) = &mut found {
+        zip.drives = names;
+    }
     let name = disposition(&name);
     Ok(match found {
         Found::File(n) => {
@@ -137,10 +142,20 @@ impl HttpBody for Packed {
             && let Sends::Waits(mut zip) = std::mem::replace(&mut self.state, Sends::Ended)
         {
             let files = self.files.clone();
-            self.state = Sends::Makes(Box::pin(work(move || {
-                let piece = zip.next(&files.roots, ZIP_PIECE)?;
-                Ok((zip, piece))
-            })));
+            self.state = Sends::Makes(Box::pin(async move {
+                loop {
+                    let (all, names) = (files.clone(), zip.reads());
+                    let piece;
+                    (zip, piece) = work_on(&files.drives, &names, move || {
+                        let piece = zip.next(&all.roots, ZIP_PIECE)?;
+                        Ok((zip, piece))
+                    })
+                    .await?;
+                    if !piece.as_ref().is_empty() || !zip.waits() {
+                        return Ok((zip, piece));
+                    }
+                }
+            }));
         }
         let Sends::Makes(making) = &mut self.state else {
             return Poll::Ready(None);
@@ -163,7 +178,7 @@ impl HttpBody for Packed {
 
 pub async fn upload(files: Arc<Files>, request: Request) -> Result<Response, Refused> {
     files.may_write()?;
-    let query = Query::new(request.uri());
+    let query = Query::new(request.uri().query());
     let path = query.want_path()?;
     let broken = |why: &str| wrong(format!("The upload is broken: {why}."));
     if query.bad {
@@ -255,9 +270,9 @@ async fn receive(
         let whole = form.ended();
         let begins = pieces.iter().any(|p| matches!(p, Piece::File(_)));
         if begins && upload.as_ref().is_some_and(|u| u.shelf.is_none()) {
-            with(upload, None, Upload::first).await?;
+            find(upload, Upload::first).await?;
         }
-        let done = with(upload, turn(upload).await, move |now| {
+        let done = with(upload, move |now| {
             pieces.into_iter().try_for_each(|p| now.take(p))?;
             if whole { now.place() } else { Ok(Placed::Not) }
         });
@@ -265,16 +280,16 @@ async fn receive(
             Placed::Not => {}
             Placed::Names(names) => return Ok(names),
             Placed::Elsewhere => {
-                with(upload, None, Upload::go_there).await?;
-                while let Some(data) = with(upload, None, Upload::fetch).await? {
-                    with(upload, turn(upload).await, |now| now.store(data)).await?;
+                find(upload, Upload::go_there).await?;
+                while let Some(data) = fetch(upload).await? {
+                    with(upload, |now| now.store(data)).await?;
                 }
                 if let Some(now) = upload
                     && let Some(old) = now.old.take()
                 {
                     clear(&now.files, old, ()).await;
                 }
-                let done = with(upload, turn(upload).await, Upload::place);
+                let done = with(upload, Upload::place);
                 if let Placed::Names(names) = done.await? {
                     return Ok(names);
                 }
@@ -285,18 +300,10 @@ async fn receive(
     Err(broken("it was cut off"))
 }
 
-/// Of the disk that the files lie on. Without a thread, and before `with` has one.
-async fn turn(upload: &Option<Upload>) -> Option<Turn> {
-    let upload = upload.as_ref()?;
-    let (files, disk) = (upload.files.clone(), upload.shelf.as_ref()?.disk());
-    Some(files.turn(disk).await)
-}
-
 /// Takes the turn of its disk, so never call it with one. `open`: files on it, closed first.
 async fn clear(files: &Files, shelf: Arc<Shelf>, open: impl Send + 'static) {
-    let turn = files.turn(shelf.disk()).await;
-    let done = work(move || {
-        let _turn = turn;
+    let (disk, names) = (shelf.disk(), shelf.drives().clone());
+    let done = files.change(disk, &names, move || {
         drop(open);
         shelf.clear();
         Ok(())
@@ -304,23 +311,71 @@ async fn clear(files: &Files, shelf: Arc<Shelf>, open: impl Send + 'static) {
     let _ = done.await; // no thread: the shelf does it when it goes
 }
 
-/// `f` on a thread, and the upload is there again after it.
+/// `f` on a thread, in the turn of the disk that the files lie on. The upload is there again after it.
 async fn with<T: Send + 'static>(
     upload: &mut Option<Upload>,
-    turn: Option<Turn>,
     f: impl FnOnce(&mut Upload) -> Result<T, Refused> + Send + 'static,
 ) -> Result<T, Refused> {
     let Some(mut now) = upload.take() else {
-        return Err(failed("the upload has ended"));
+        return Err(ended());
     };
-    let (now, done) = work(move || {
-        let _turn = turn;
+    let (files, shelf) = (now.files.clone(), now.shelf.clone());
+    let f = move || {
         let done = f(&mut now);
+        Ok((now, done))
+    };
+    let (now, done) = match shelf {
+        Some(shelf) => files.change(shelf.disk(), shelf.drives(), f).await?,
+        None => work_on(&files.drives, &Names::default(), f).await?, // only fields until now
+    };
+    *upload = Some(now);
+    done
+}
+
+/// Looks where the files go, see `find_on`. It changes nothing, so it needs no turn.
+async fn find(
+    upload: &mut Option<Upload>,
+    f: fn(&mut Upload) -> Result<(), Refused>,
+) -> Result<(), Refused> {
+    let Some(now) = upload.take() else {
+        return Err(ended());
+    };
+    let files = now.files.clone();
+    let mut names = files.roots.drives(&now.path);
+    let mut now = Some(now);
+    let found = find_on(&files.drives, &mut names, move || {
+        let upload = now.as_mut().ok_or_else(ended)?;
+        let done = f(upload);
+        match done {
+            // the drive has no place yet: once more, with this upload
+            Err(e) if is_missed() => Err(e),
+            done => Ok((now.take(), done)),
+        }
+    });
+    let done;
+    (*upload, done) = found.await?;
+    done
+}
+
+/// The next bytes from the disk that the files lay on first.
+async fn fetch(upload: &mut Option<Upload>) -> Result<Option<Vec<u8>>, Refused> {
+    let Some(mut now) = upload.take() else {
+        return Err(ended());
+    };
+    let files = now.files.clone();
+    let names = now.old.as_ref().map(|old| old.drives().clone());
+    let done;
+    (now, done) = work_on(&files.drives, &names.unwrap_or_default(), move || {
+        let done = now.fetch();
         Ok((now, done))
     })
     .await?;
     *upload = Some(now);
     done
+}
+
+fn ended() -> Refused {
+    failed("the upload has ended")
 }
 
 enum Placed {
@@ -335,7 +390,7 @@ struct Upload {
     path: OsString,
     promised: u64,
     shelf: Option<Arc<Shelf>>,
-    file: Option<(File, (OsString, OsString))>, // name from the client, name on the shelf
+    file: Option<(Opened, (OsString, OsString))>, // name from the client, name on the shelf
     field: Option<(Vec<u8>, Vec<u8>)>,
     /// Comes after the file. One counts for all files, the first.
     relative: Option<Vec<u8>>,
@@ -352,14 +407,14 @@ struct New {
     number: u64,      // to know it again
     size: u64,
     /// Only of the last one, many would be too many. It knows all write errors of its file.
-    open: Option<File>,
+    open: Option<Opened>,
 }
 
 /// To a shelf on another disk. Reads without the turn, so that a disk that hangs stops no other.
 struct Moving {
     shelf: Arc<Shelf>,
     left: IntoIter<New>,
-    now: Option<(New, File, Option<File>, u64)>, // from, to, and bytes left
+    now: Option<(New, Opened, Option<Opened>, u64)>, // from, to, and bytes left
     done: Vec<New>,
 }
 
@@ -411,7 +466,7 @@ impl Upload {
                 self.files.steps.one_more(&name, shelf.folder())?;
                 let hidden = shelf.name();
                 let file = shelf.folder().new_file(&hidden).map_err(own)?;
-                self.file = Some((file, (name, hidden)));
+                self.file = Some((file.into(), (name, hidden)));
             }
             Piece::Field(name) => self.field = Some((name, Vec::new())),
             Piece::Data(data) => {
@@ -443,12 +498,17 @@ impl Upload {
 
     /// Before the first byte: is the folder allowed, and is there space?
     fn first(&mut self) -> Result<(), Refused> {
+        passed();
         let folder = self.files.roots.ask(&self.path, false)?;
         let own = |e| not_allowed(folder.name(), e);
         let inside = folder.below(OsStr::new("x")).map_err(own)?;
         let place = inside.to_make().map_err(own)?;
         self.files.steps.room(&place.folder, self.promised)?;
-        self.shelf = Some(Arc::new(Shelf::for_target(&self.files, &place.folder)?));
+        self.shelf = Some(Arc::new(Shelf::for_target(
+            &self.files,
+            &place.folder,
+            passed(),
+        )?));
         Ok(())
     }
 
@@ -467,7 +527,11 @@ impl Upload {
         let folder = self.files.roots.ask(&self.path, false)?;
         let relative = self.relative()?;
         // all go to one folder: a form has one relative path
-        let place = place_of(&folder, &relative, first)?.1;
+        let place = match place_of(&folder, &relative, first) {
+            // a link leads to a drive where we have no place: so to another disk than the shelf
+            Err(_) if missed().is_some() => return Ok(Placed::Elsewhere),
+            place => place?.1,
+        };
         let shelf = self.shelf()?;
         if !shelf.reaches(&place.folder) {
             return Ok(Placed::Elsewhere);
@@ -490,15 +554,16 @@ impl Upload {
 
     /// Makes a shelf on the disk that they go to.
     fn go_there(&mut self) -> Result<(), Refused> {
+        passed();
         let folder = self.files.roots.ask(&self.path, false)?;
-        let new = std::mem::take(&mut self.new);
-        let Some(first) = new.first() else {
+        let Some(first) = self.new.first() else {
             return Err(changed());
         };
         let place = place_of(&folder, &self.relative()?, first)?.1;
-        let size = new.iter().map(|n| n.size).sum();
+        let size = self.new.iter().map(|n| n.size).sum();
         self.files.steps.room(&place.folder, size)?;
-        let there = Arc::new(Shelf::for_target(&self.files, &place.folder)?);
+        let there = Arc::new(Shelf::for_target(&self.files, &place.folder, passed())?);
+        let new = std::mem::take(&mut self.new);
         // the turn is that of the other disk from now on
         self.old = self.shelf.replace(there.clone());
         self.moving = Some(Moving {
@@ -524,12 +589,12 @@ impl Upload {
             let from = old.folder().same_file(&new.hidden, new.number, new.size);
             let from = from.map_err(|e| fault(&new.name, e))?;
             let size = new.size;
-            moving.now = Some((new, from, None, size));
+            moving.now = Some((new, from.into(), None, size));
         }
         let mut data = Vec::new();
         if let Some((new, from, _, left)) = &mut moving.now {
             let want = MOVED.min(*left);
-            let got = (&*from).take(want).read_to_end(&mut data);
+            let got = (&**from).take(want).read_to_end(&mut data);
             if got.ok() != Some(want as usize) {
                 return Err(fault(&new.name, Errno::IO));
             }
@@ -553,7 +618,7 @@ impl Upload {
                     .one_more(&new.name, moving.shelf.folder())?;
                 new.hidden = moving.shelf.name();
                 let to = moving.shelf.folder().new_file(&new.hidden);
-                to.map_err(|e| fault(&new.name, e))?
+                to.map_err(|e| fault(&new.name, e))?.into()
             }
         };
         self.files.steps.write(&new.name, &to, &data)?;
@@ -716,7 +781,7 @@ fn give_back(shelf: &Shelf, t: &Target) -> Result<(), Errno> {
 }
 
 impl New {
-    fn of(name: OsString, hidden: OsString, file: File) -> Result<New, Refused> {
+    fn of(name: OsString, hidden: OsString, file: Opened) -> Result<New, Refused> {
         let found = file.metadata().map_err(|_| fault(&name, Errno::IO))?;
         Ok(New {
             name,

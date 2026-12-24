@@ -2,6 +2,7 @@
 //! where it ends is opened without any link. from there on only opened folders and single names: who
 //! changes a link meanwhile leads us nowhere.
 
+use super::drives::{self, Names};
 use crate::link::Hello;
 use crate::log;
 use crate::web::Refused;
@@ -35,6 +36,9 @@ const NO_DRIVE: &str = "This drive is not plugged in.";
 /// Temporary names in folders of the user, and in files-tmp. Go's code has the same.
 const TEMPORARY: &str = ".push-upload-";
 const LETTERS: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+/// Links in one path. As in the kernel.
+const LINKS: usize = 40;
 
 const STICKY: u32 = 0o1000;
 const SETGID: u32 = 0o2000;
@@ -252,9 +256,95 @@ impl Roots {
         })
     }
 
+    /// The drive in this path, as far as the text says it. A link can lead to another one.
+    pub fn drives(&self, path: &OsStr) -> Names {
+        let path = clean(path);
+        let mut names = Names::default();
+        if let Ok(rest) = path.strip_prefix(&self.media) {
+            names.add(rest.iter().next().unwrap_or_default().into());
+        }
+        names
+    }
+
+    /// Without its links.
+    fn real_media(&self) -> PathBuf {
+        fs::canonicalize(&self.media).unwrap_or_else(|_| self.media.clone())
+    }
+
+    /// Goes the way of a path, link by link, and asks `enter` before it touches a drive. Err: where
+    /// it had to stop. Nothing else is said: who needs the path looks at it again after this. If
+    /// somebody changes a link between the two, that one look has no place on its drive.
+    fn way(
+        path: &Path,
+        last: bool,
+        media: &Path,
+        mut enter: impl FnMut(&OsStr) -> bool,
+    ) -> Result<(), PathBuf> {
+        let mut at = PathBuf::from("/");
+        let names = |path: &Path| {
+            let all = path.components().rev().filter_map(|part| match part {
+                Component::Normal(name) => Some(Some(name.to_owned())),
+                Component::ParentDir => Some(None),
+                _ => None,
+            });
+            all.collect::<Vec<_>>()
+        };
+        let mut todo = names(path);
+        let mut links = 0;
+        while let Some(part) = todo.pop() {
+            let Some(name) = part else {
+                at.pop();
+                continue;
+            };
+            at.push(&name);
+            if at.parent() == Some(media) && !enter(&name) {
+                return Err(at);
+            }
+            if todo.is_empty() && !last {
+                return Ok(());
+            }
+            match fs::read_link(&at) {
+                Ok(to) if links < LINKS => {
+                    links += 1;
+                    at.pop();
+                    if to.is_absolute() {
+                        at = "/".into();
+                    }
+                    todo.extend(names(&to));
+                }
+                Err(e) if e.raw_os_error() == Some(Errno::INVAL.raw_os_error()) => {} // no link
+                _ => return Ok(()), // the path ends here, and the next look says why
+            }
+        }
+        if at == media && !enter(OsStr::new("")) {
+            return Err(at);
+        }
+        Ok(())
+    }
+
+    /// A root without its links. Err(None): it is not there. Err(a path): it lies there on a drive, or
+    /// below, and this work has no place on that. Then nothing that we look for lies in it.
+    fn top(root: &Path, media: &Path) -> Result<PathBuf, Option<PathBuf>> {
+        let may = |name: &OsStr| name.is_empty() || drives::may_enter(name);
+        Roots::way(root, true, media, may).map_err(Some)?;
+        fs::canonicalize(root).map_err(|_| None)
+    }
+
     /// Follows links and opens where it ends. `last`: also a link at the last name.
     fn find(&self, path: &Path, last: bool, advanced: bool) -> Result<Place, Refused> {
         let shown = path.file_name().unwrap_or(path.as_os_str());
+        let mut refused = None;
+        let media = self.real_media();
+        let way = Roots::way(path, last, &media, |name| match drives::enter(name) {
+            Ok(()) => true,
+            Err(e) => {
+                refused = Some(e);
+                false
+            }
+        });
+        if way.is_err() {
+            return Err(refused.unwrap_or_else(changed));
+        }
         let (there, mut rest) = real(path, last).map_err(|e| match e {
             Errno::STALE => changed(),
             e => fault(shown, e),
@@ -262,14 +352,18 @@ impl Roots {
         let full = rest.iter().fold(there.clone(), |p, name| p.join(name));
         let mut refused = link_out();
         for root in self.allowed.iter().chain(advanced.then_some(&self.files)) {
-            let Ok(top) = fs::canonicalize(root) else {
+            let top = match Roots::top(root, &media) {
+                Ok(top) => top,
+                Err(Some(_)) => continue,
                 // not there: then the path is not either, and no link leads out
-                if real(root, true).is_ok_and(|(there, rest)| {
-                    full.starts_with(rest.iter().fold(there, |p, name| p.join(name)))
-                }) {
-                    refused = fault(shown, Errno::NOENT);
+                Err(None) => {
+                    if real(root, true).is_ok_and(|(there, rest)| {
+                        full.starts_with(rest.iter().fold(there, |p, name| p.join(name)))
+                    }) {
+                        refused = fault(shown, Errno::NOENT);
+                    }
+                    continue;
                 }
-                continue;
             };
             if !full.starts_with(&top) {
                 continue;
@@ -296,11 +390,15 @@ impl Roots {
     /// A root, a folder with a root in it, or a drive. A plain file beside the drives is none, see
     /// `Place::may_go`.
     fn protects(&self, real: &Path) -> bool {
+        let media = self.real_media();
         self.beside_drives(real)
             || self
                 .allowed
                 .iter()
-                .any(|root| fs::canonicalize(root).is_ok_and(|root| root.starts_with(real)))
+                .any(|root| match Roots::top(root, &media) {
+                    Ok(root) | Err(Some(root)) => root.starts_with(real),
+                    Err(None) => false,
+                })
     }
 
     fn beside_drives(&self, real: &Path) -> bool {

@@ -4,6 +4,7 @@
 //! Nothing runs without a viewer. The hook sends the same picture many times a second: a look at its
 //! number costs nothing, new pixels are encoded once, whoever asks.
 
+use crate::query::Query;
 use crate::web::{App, Refused, work};
 use axum::Router;
 use axum::body::Bytes;
@@ -12,7 +13,6 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
-use percent_encoding::percent_decode_str;
 use png::{ColorType, DeflateCompression, EncodingError, Filter};
 use push_draw::{FRAME_H, FRAME_W, Frame, new_frame};
 use push_screen::{Mirror, Screen, Watch};
@@ -165,31 +165,13 @@ fn missing(text: impl Into<String>) -> Refused {
     Refused::new(StatusCode::SERVICE_UNAVAILABLE, text)
 }
 
-/// The first `since`, as Go reads it: a pair that is badly escaped does not count.
+/// None: there is none, or it is no number.
 fn since(query: &str) -> Option<u32> {
-    let plain = |s: &str| {
-        let mut parts = s.split('%');
-        parts.next();
-        let hex = |p: &str| p.len() > 1 && p.as_bytes()[..2].iter().all(u8::is_ascii_hexdigit);
-        parts
-            .all(hex)
-            .then(|| percent_decode_str(s).collect::<Vec<u8>>())
-    };
-    let mut pairs = query
-        .split('&')
-        .filter(|p| !p.contains(';'))
-        .filter_map(|p| {
-            let (key, value) = p.split_once('=').unwrap_or((p, ""));
-            Some((plain(key)?, plain(value)?))
-        });
-    let (_, value) = pairs.find(|(key, _)| key == b"since")?;
+    let query = Query::new(Some(query));
+    let value = std::str::from_utf8(query.get("since")).ok()?;
     // parse alone takes "+8"
-    let digits = value.iter().all(u8::is_ascii_digit);
-    String::from_utf8(value)
-        .ok()
-        .filter(|_| digits)?
-        .parse()
-        .ok()
+    let digits = value.bytes().all(|b| b.is_ascii_digit());
+    digits.then(|| value.parse().ok())?
 }
 
 /// One for all requests: one frame in memory, one encoding at a time.

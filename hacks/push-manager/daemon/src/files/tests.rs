@@ -1,5 +1,7 @@
 //! The routes, asked as Go asks them. This program starts itself as the Rust part, see src/tests.rs.
 
+mod fuse;
+
 use super::*;
 use crate::tests::go::{Folder as Temp, Go, until};
 use std::fs::{self, File, Permissions};
@@ -19,6 +21,11 @@ fn files_part() {
         if top.join("on-sync").exists() {
             let steps = steps::tests::with_script(app.tmp(), top);
             return routes_with(app, steps);
+        }
+        if top.join("all-routes").exists() {
+            let more =
+                crate::system::routes(app.clone()).merge(crate::picture::routes(app.clone()));
+            return routes(app).merge(more);
         }
         routes(app)
     });
@@ -234,25 +241,6 @@ impl Drop for Mounted {
     fn drop(&mut self) {
         let _ = Command::new("umount").arg("-l").arg(&self.0).status();
     }
-}
-
-#[test]
-fn a_query_is_read_as_in_go() {
-    let q = |text: &str| Query::new(&format!("/x?{text}").parse().unwrap());
-    let path = |text: &str| q(text).get("path").escape_ascii().to_string();
-    for (text, want) in [
-        ("path=/a+b%2Bc", "/a b+c"),
-        ("path=%ff", "\\xff"),
-        ("path=1&path=2", "1"),
-        ("Path=1", ""),
-        ("path=a;b&path=c", "c"),
-        ("path=%zz&path=c", "c"),
-        ("p%61th=a=b", "a=b"),
-        ("path", ""),
-    ] {
-        assert_eq!(path(text), want, "{text}");
-    }
-    assert!(q("path=a&x=%").bad && !q("path=a&&x").bad);
 }
 
 #[test]
@@ -1310,3 +1298,171 @@ fn a_file_that_changes_while_it_is_copied() {
 }
 
 mod drives;
+
+/// Answers come in time, and none says that we are busy.
+#[track_caller]
+fn others_answer(p: &Push) {
+    for path in [
+        "/api/list?path=TOP/data/music",
+        "/api/download?path=TOP/data/music/tone",
+        "/api/stats",
+        "/api/display/screenshot",
+        "/api/display/mirror/frame",
+    ] {
+        let begin = Instant::now();
+        let got = p.get(path);
+        let text = String::from_utf8_lossy(&got.body);
+        assert!(!text.contains("busy"), "{path}: {text}");
+        assert!(begin.elapsed() < Duration::from_secs(2), "{path}: late");
+    }
+}
+
+/// So many of them at once. Those that wait hear 503, three stay in the drive.
+fn crowd(p: &Push, n: usize, paths: &[&str]) -> Vec<UnixStream> {
+    let all = (0..n).map(|i| p.begin(paths[i % paths.len()], "", 0));
+    let all = all.collect();
+    std::thread::sleep(Duration::from_millis(500));
+    all
+}
+
+fn statuses(all: Vec<UnixStream>) -> [usize; 2] {
+    let codes = all.into_iter().map(|c| answer(c).status);
+    codes.fold([0, 0], |[good, busy], code| match code {
+        200 => [good + 1, busy],
+        503 => [good, busy + 1],
+        code => panic!("{code}"),
+    })
+}
+
+#[test]
+#[ignore = "mounts: make test-rust"]
+fn real_disks_that_freeze_stop_nothing_else() {
+    let top = Temp::new();
+    fs::write(top.0.join("all-routes"), "").unwrap();
+    let p = Push::on(top, "");
+    let (a, b) = (
+        fuse::Drive::new(p.at("media/a")),
+        fuse::Drive::new(p.at("media/b")),
+    );
+    p.write("data/music/tone", "tone");
+    p.write("data/music/set/tone", "tone");
+    symlink(p.at("media/a"), p.at("data/music/to-a")).unwrap();
+    symlink("../to-a/one", p.at("data/music/set/one")).unwrap();
+    let list = "/api/list?path=TOP/media/a";
+    let ways = [
+        list,
+        "/api/list?path=TOP/data/music/to-a",
+        "/api/download?path=TOP/data/music/to-a/one",
+    ];
+    let copy = |src: &str, dst: &str| {
+        p.json(
+            "/api/copy",
+            &format!(r#"{{"src": "TOP/{src}", "dst": "TOP/{dst}"}}"#),
+        )
+    };
+    for way in ways {
+        assert_eq!(p.get(way).status, 200, "{way}");
+    }
+
+    // one, by its path and through links
+    a.freeze(true);
+    for n in [26, 200] {
+        let all = crowd(&p, n, &ways);
+        others_answer(&p);
+        assert_eq!(p.get("/api/list?path=TOP/media/b").status, 200);
+        a.freeze(false);
+        let [good, busy] = statuses(all);
+        assert_eq!(good + busy, n);
+        assert_eq!(p.get(list).status, 200);
+        a.freeze(true);
+    }
+
+    // clients that go take their wait with them: only the three are left
+    drop(crowd(&p, 100, &ways));
+    others_answer(&p);
+
+    // nor does a ZIP that nobody reads, with a file open: to close it can hang too
+    a.freeze(false);
+    until("a is good", || p.get(list).status == 200);
+    let zips = crowd(&p, 3, &["/api/download?path=TOP/media/a"]);
+    a.freeze(true);
+    drop(zips);
+    std::thread::sleep(Duration::from_millis(300));
+    others_answer(&p);
+
+    // both, and all that looks at each drive
+    b.freeze(true);
+    let all = crowd(
+        &p,
+        80,
+        &[
+            list,
+            "/api/list?path=TOP/media/b",
+            "/api/list?path=TOP/media",
+            "/api/roots",
+        ],
+    );
+    others_answer(&p);
+    b.freeze(false);
+    drop(all);
+    until("b is good", || {
+        p.get("/api/list?path=TOP/media/b").status == 200
+    });
+
+    // copies from and to it hold nobody up: not /data, not the good drive
+    std::thread::scope(|s| {
+        let jobs: Vec<_> = [
+            ("media/a/big", "data/music/copy"),
+            ("data/music/tone", "media/a/x"),
+            ("media/b/one", "media/a/y"),
+            ("data/music/set", "data/music/set2"),
+        ]
+        .iter()
+        .cycle()
+        .take(24)
+        .map(|(src, dst)| s.spawn(|| copy(src, dst).status))
+        .collect();
+        std::thread::sleep(Duration::from_millis(500));
+        others_answer(&p);
+        assert_eq!(p.get("/api/list?path=TOP/media/b").status, 200);
+        assert_eq!(
+            p.upload("data/music/new", &form(&[file("f", b"1")])).status,
+            200
+        );
+        assert_eq!(copy("media/b/big", "data/music/from-b").status, 200);
+        // a ZIP with a link to it cannot be whole
+        let zip = p.get("/api/download?path=TOP/data/music/set");
+        assert!(zip.broken, "{}", zip.status);
+        let end = Instant::now() + Duration::from_secs(5);
+        std::thread::sleep(end - Instant::now()); // the rest of them has heard 503
+        a.freeze(false);
+        for job in jobs {
+            assert!([200, 500, 503].contains(&job.join().unwrap())); // 500: the name is taken, or read-only
+        }
+    });
+
+    // it thaws: all is good again
+    for name in ["copy", "set2"] {
+        let _ = p.get(&format!(
+            "/api/delete?recursive=true&path=TOP/data/music/{name}"
+        ));
+    }
+    others_answer(&p);
+    assert_eq!(copy("media/a/big", "data/music/copy").status, 200);
+    assert_eq!(
+        fs::metadata(p.at("data/music/copy")).unwrap().len(),
+        fuse::BIG as u64
+    );
+    assert_eq!(copy("data/music/set", "data/music/set2").status, 200);
+    p.has("data/music/set2/one", "xxxxx");
+    let zip = p.get("/api/download?path=TOP/data/music/set");
+    assert!(zip.status == 200 && !zip.broken);
+    assert!(zip.body.windows(3).any(|w| w == b"one"));
+
+    // ZIPs of a drive hold its places only while they pack: nobody reads these
+    let zips = crowd(&p, 3, &["/api/download?path=TOP/media/a"]);
+    let begin = Instant::now();
+    assert_eq!(p.get(list).status, 200);
+    assert!(begin.elapsed() < Duration::from_secs(1));
+    drop(zips);
+}

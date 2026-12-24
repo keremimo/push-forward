@@ -192,6 +192,11 @@ impl Steps {
         (self.sync)(on.as_fd(), Sync::Disk).map_err(own)
     }
 
+    /// The disk of /data.
+    pub fn is_ours(&self, disk: u64) -> bool {
+        disk == self.ours
+    }
+
     /// Number of its disk, if it is a drive that can be pulled out. The disk of /data is none: it is
     /// ext4, after a power cut a name has the old or the new file.
     pub fn drive(&self, on: &Folder) -> Option<u64> {

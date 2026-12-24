@@ -1,8 +1,9 @@
 //! GET /api/list?path=<folder>
 
+use super::drives::find_on;
 use super::place::{Folder, Kind, failed, fault, missed};
 use super::{Files, Query, json, text, wrong};
-use crate::web::{Refused, work};
+use crate::web::Refused;
 use axum::extract::Request;
 use axum::response::Response;
 use std::ffi::{OsStr, OsString};
@@ -12,14 +13,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub async fn list(files: Arc<Files>, request: Request) -> Result<Response, Refused> {
-    let query = Query::new(request.uri());
+    let query = Query::new(request.uri().query());
     let first = files.app.hello.roots.first().map(|r| r.into());
     let path: OsString = query
         .path()
         .or(first)
         .ok_or_else(|| wrong("no allowed roots configured"))?;
     let advanced = query.advanced();
-    work(move || {
+    let mut names = files.roots.drives(&path);
+    let drives = files.drives.clone();
+    find_on(&drives, &mut names, move || {
         let asked = files.roots.ask(&path, advanced)?;
         let place = asked.to_read()?;
         place.want_folder()?;

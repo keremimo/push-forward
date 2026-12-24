@@ -29,7 +29,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::{Semaphore, TryAcquireError};
 use tokio::task::{JoinSet, spawn_blocking};
-use tokio::time::timeout;
+use tokio::time::timeout_at;
 
 /// Blocking code at the same time.
 const THREADS: usize = 24;
@@ -40,7 +40,7 @@ const WORK_WAIT: Duration = Duration::from_millis(500);
 const END_WAIT: Duration = Duration::from_millis(800);
 
 /// For a free thread, if all work.
-const THREAD_WAIT: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 10 });
+pub const THREAD_WAIT: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 10 });
 /// One connection, each direction. hyper's own limit is 400 KB. A longer request head gets 431.
 const BUFFER: usize = 64 << 10;
 /// In one request, else 431. hyper's own limit is 100. It makes a list of 64 bytes for each while it
@@ -141,6 +141,10 @@ impl IntoResponse for Refused {
     }
 }
 
+pub fn busy() -> Refused {
+    Refused::new(StatusCode::SERVICE_UNAVAILABLE, BUSY)
+}
+
 fn bug() -> Refused {
     Refused {
         status: StatusCode::INTERNAL_SERVER_ERROR,
@@ -150,16 +154,25 @@ fn bug() -> Refused {
 
 /// Runs blocking code on its own thread. Once begun it runs to its end, also when the client has
 /// gone. A panic is an error of this request only. No thread free for 10 s: 503, and `f` never runs.
-/// `f` must not wait for the network or for other work: it would hold a thread.
+/// `f` must not wait for the network or for other work: it would hold a thread. It touches no drive:
+/// one that hangs could take all threads. Who does has a limit of its own, see files/drives.rs.
 #[allow(dead_code)] // slices need it
 pub async fn work<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, Refused> + Send + 'static,
 ) -> Result<T, Refused> {
+    work_until(tokio::time::Instant::now() + THREAD_WAIT, f).await
+}
+
+/// The same for one that has waited for something else already.
+pub async fn work_until<T: Send + 'static>(
+    until: tokio::time::Instant,
+    f: impl FnOnce() -> Result<T, Refused> + Send + 'static,
+) -> Result<T, Refused> {
     let ends = || Refused::new(StatusCode::SERVICE_UNAVAILABLE, "Push Manager is ending.");
     let place = match PLACES.try_acquire() {
-        Err(TryAcquireError::NoPermits) => match timeout(THREAD_WAIT, PLACES.acquire()).await {
+        Err(TryAcquireError::NoPermits) => match timeout_at(until, PLACES.acquire()).await {
             Ok(place) => place.map_err(|_| ends())?,
-            Err(_) => return Err(Refused::new(StatusCode::SERVICE_UNAVAILABLE, BUSY)),
+            Err(_) => return Err(busy()),
         },
         place => place.map_err(|_| ends())?,
     };

@@ -1,12 +1,13 @@
 //! /api/delete, /api/copy, /api/rename
 
+use super::drives::{Names, Opened, find_on, missed as missed_drive, passed, work_on};
 use super::place::{
     Folder, Kind, Owner, Place, Roots, Seen, Walk, Wanted, failed, fault, kind, missed, rename_new,
     shown, twice, walk,
 };
 use super::shelf::Shelf;
 use super::{Files, Query, done, next, wrong};
-use crate::web::{Refused, work};
+use crate::web::Refused;
 use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -33,30 +34,30 @@ const SMALL: u64 = 64 << 10;
 
 pub async fn delete(files: Arc<Files>, request: Request) -> Result<Response, Refused> {
     files.may_write()?;
-    let query = Query::new(request.uri());
+    let query = Query::new(request.uri().query());
     let path = query.want_path()?;
     let tree = query.get("recursive") == b"true";
     let answer = done("deleted", path.as_bytes());
     let all = files.clone();
-    let (path, place, disk) = work(move || {
-        let place = all.roots.ask(&path, false)?.to_write()?;
+    let mut names = files.roots.drives(&path);
+    let from = path.clone();
+    let (place, disk) = find_on(&files.drives, &mut names, move || {
+        let place = all.roots.ask(&from, false)?.to_write()?;
         let disk = disk(&place)?;
-        Ok((path, place, disk))
+        Ok((place, disk))
     })
     .await?;
-    let turn = files.turn(disk).await;
-    work(move || {
-        let _turn = turn;
+    let all = files.clone();
+    let gone = move || {
         place.may_go("delete")?;
         let gone = match remove(&place, &path, tree) {
             Err(e) if tree && e.status == StatusCode::NOT_FOUND => Ok(()), // gone is gone
             gone => gone,
         };
-        let safe = files.steps.land(&place.folder); // also after an error: a part can be gone
+        let safe = all.steps.land(&place.folder); // also after an error: a part can be gone
         gone.and(safe)
-    })
-    .await
-    .map(|()| answer)
+    };
+    files.change(disk, &names, gone).await.map(|()| answer)
 }
 
 fn disk(place: &Place) -> Result<u64, Refused> {
@@ -87,7 +88,9 @@ pub async fn rename(files: Arc<Files>, request: Request) -> Result<Response, Ref
     let [old, new] = two_paths(request, ["old", "new"]).await?;
     let answer = done("renamed", new.as_bytes());
     let all = files.clone();
-    let (from, to, in_use, disks) = work(move || {
+    let mut names = files.roots.drives(OsStr::new(&old));
+    names = names.and(&files.roots.drives(OsStr::new(&new)));
+    let (from, to, in_use, disks) = find_on(&files.drives, &mut names, move || {
         let asked = all.roots.ask(OsStr::new(&new), false);
         let from = all.roots.ask(OsStr::new(&old), false)?.to_write()?;
         let asked = asked?;
@@ -99,12 +102,8 @@ pub async fn rename(files: Arc<Files>, request: Request) -> Result<Response, Ref
     .await?;
     // from one disk to another the kernel refuses at once and changes nothing. To wait for both
     // would let a drive that hangs stop the other disk too
-    let turn = match disks {
-        (from, to) if from == to => Some(files.turn(to).await),
-        _ => None,
-    };
-    work(move || {
-        let _turn = turn;
+    let all = files.clone();
+    let moves = move || {
         let in_use = || failed(in_use.clone());
         from.may_go("rename")?;
         if to.look().is_ok() {
@@ -117,10 +116,13 @@ pub async fn rename(files: Arc<Files>, request: Request) -> Result<Response, Ref
             Errno::EXIST => in_use(),
             e => fault(&from.name, e),
         })?;
-        files.steps.land(&to.folder)
-    })
-    .await
-    .map(|()| answer)
+        all.steps.land(&to.folder)
+    };
+    let done = match disks {
+        (from, to) if from == to => files.change(to, &names, moves).await,
+        _ => work_on(&files.drives, &names, moves).await,
+    };
+    done.map(|()| answer)
 }
 
 /// `{"src": "/a", "dst": "/b"}`
@@ -157,23 +159,23 @@ pub async fn copy(files: Arc<Files>, request: Request) -> Result<Response, Refus
     // on its own: it goes on when the client has gone
     let copied = tokio::spawn(async move {
         let all = files.clone();
-        let mut copy = work(move || Copy::new(all, &src, &dst)).await?;
+        let mut names = files.roots.drives(OsStr::new(&src));
+        names = names.and(&files.roots.drives(OsStr::new(&dst)));
+        let new = move || Copy::new(all.clone(), &src, &dst);
+        let mut copy = find_on(&files.drives, &mut names, new).await?;
         loop {
             // without the turn: where we read from can be another disk, and hang
             let read;
-            (copy, read) = work(move || {
+            let names = copy.reads();
+            (copy, read) = work_on(&files.drives, &names, move || {
                 let read = copy.read();
                 Ok((copy, read))
             })
             .await?;
-            // no thread is held while it waits for its turn
-            let turn = files.turn(copy.shelf.disk()).await;
-            let step = work(move || {
-                let _turn = turn;
-                copy.step(read)
-            });
+            // no thread is held while it waits for its turn, and no place on the drive that it reads
+            let (disk, names) = (copy.shelf.disk(), copy.shelf.drives().clone());
             let more;
-            (copy, more) = step.await?;
+            (copy, more) = files.change(disk, &names, move || copy.step(read)).await?;
             if !more {
                 return Ok(());
             }
@@ -206,9 +208,11 @@ enum Ready {
 struct Source {
     name: OsString,
     /// None: all is in `data`. So a small one is not open while it waits.
-    from: Option<File>,
+    from: Option<Opened>,
     /// On the disk that we write to: the kernel copies it.
     same_disk: bool,
+    /// On the way to it.
+    drives: Names,
     data: Vec<u8>,
     /// What comes after `data`. What a recording adds from now on is not in it.
     left: u64,
@@ -230,7 +234,11 @@ struct Copy {
     made: Walk,
     /// The real path of `from`, to follow links.
     real: PathBuf,
-    now: Option<(Source, File)>,
+    now: Option<(Source, Opened)>,
+    /// On the way to what it reads.
+    drives: Names,
+    /// A link that leads to one more drive: it is read when there is a place on that too.
+    waits: Option<(Item, Names)>,
     shelf: Shelf,
     hidden: OsString,
 }
@@ -269,7 +277,8 @@ impl Source {
         Ok(Source {
             left: found.st_size as u64,
             same_disk: found.st_dev == disk,
-            from: Some(from),
+            from: Some(from.into()),
+            drives: Names::default(),
             data: Vec::new(),
             name,
         })
@@ -280,7 +289,7 @@ impl Source {
         self.data.clear();
         if let Some(from) = &self.from {
             let want = self.left.min(most);
-            let got = from.take(want).read_to_end(&mut self.data);
+            let got = (&**from).take(want).read_to_end(&mut self.data);
             let got =
                 got.map_err(|e| fault(&self.name, Errno::from_io_error(&e).unwrap_or(Errno::IO)));
             if got? as u64 != want {
@@ -299,13 +308,16 @@ impl Copy {
     /// Lists all first: a copy into itself must end, and what cannot be copied stops it before
     /// anything is written.
     fn new(files: Arc<Files>, src: &str, dst: &str) -> Result<Copy, Refused> {
+        passed();
         let from = files.roots.ask(OsStr::new(src), false)?.to_read()?;
+        let drives = passed();
         let asked = files.roots.ask(OsStr::new(dst), false)?;
         let to = asked.to_make()?;
         let exists = format!("destination already exists: {}", shown(asked.name()));
         if to.look().is_ok() {
             return Err(failed(exists));
         }
+        let goes = passed();
         let own = |e| fault(&from.name, e);
         let found = from.look().map_err(own)?;
         let mut items = Vec::new();
@@ -327,8 +339,10 @@ impl Copy {
             }
         }
         files.steps.room(&to.folder, bytes)?;
-        let shelf = Shelf::for_target(&files, &to.folder)?;
+        let shelf = Shelf::for_target(&files, &to.folder, goes)?;
         Ok(Copy {
+            drives,
+            waits: None,
             owner: to.folder.owner().map_err(own)?,
             made: Walk::new(shelf.folder().again().map_err(own)?),
             from: Walk::new(from.folder),
@@ -357,6 +371,16 @@ impl Copy {
         }
     }
 
+    /// Drives that the next `read` touches.
+    fn reads(&self) -> Names {
+        match (&self.now, &self.waits) {
+            (Some((now, _)), _) if now.same_disk => Names::default(), // it does nothing then
+            (Some((now, _)), _) => now.drives.clone(),
+            (_, Some((_, more))) => self.drives.and(more),
+            _ => self.drives.clone(),
+        }
+    }
+
     /// Opens and reads what comes next. At most one file stays open.
     fn read(&mut self) -> Result<(), Refused> {
         if let Some((now, _)) = &mut self.now {
@@ -368,7 +392,8 @@ impl Copy {
         }
         let mut room = READ;
         while room > 0 && self.ready.len() < ENTRIES {
-            let Some(item) = self.items.next() else {
+            let (waited, mut more) = self.waits.take().unzip();
+            let Some(item) = waited.or_else(|| self.items.next()) else {
                 self.ended = true;
                 break;
             };
@@ -396,12 +421,19 @@ impl Copy {
                     let file = from.plain(&name)?;
                     (name, file)
                 }
-                Item::Link(name) => {
-                    let file = follow(&self.files.roots, &self.real, &name)?;
-                    (name, file)
-                }
+                Item::Link(name) => match follow(&self.files.roots, &self.real, &name) {
+                    Ok(file) => (name, file),
+                    Err(e) => {
+                        let drive = missed_drive().ok_or(e)?;
+                        let mut more = more.take().unwrap_or_default();
+                        more.add(drive);
+                        self.waits = Some((Item::Link(name), more));
+                        break;
+                    }
+                },
             };
             let mut source = Source::new(name, file, self.shelf.disk())?;
+            source.drives = self.drives.and(&more.unwrap_or_default());
             if !source.same_disk || source.left <= SMALL {
                 source.read(room)?;
                 room -= source.data.len() as u64;
@@ -438,7 +470,7 @@ impl Copy {
                 if now.left > 0 {
                     return Ok(true);
                 }
-                self.owner.give(&*to, 0o644);
+                self.owner.give(&**to, 0o644);
                 self.now = None;
             }
             match self.ready.pop_front() {
@@ -474,7 +506,7 @@ impl Copy {
                 self.files.steps.one_more(name, to)?;
                 let made = to.new_file(hidden.unwrap_or(name));
                 let made = made.map_err(|e| own(name, e))?;
-                self.now = Some((source, made));
+                self.now = Some((source, made.into()));
                 Ok(())
             }
         }

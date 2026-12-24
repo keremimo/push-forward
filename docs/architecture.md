@@ -215,6 +215,7 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 
 | File in `daemon/src/` | Role |
 |---|---|
+| `query.rs` | Reads the query of an address as Go does, for all routes |
 | `main.rs`, `web.rs` | Start and end, the server, `work` for blocking code, errors with status and text |
 | `link.rs` | The control link to Go: settings, connections, opened files |
 | `tmp.rs` | The folder `files-tmp`: one Rust part at a time, emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
@@ -222,6 +223,7 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 | `files/place.rs` | The only way to a file of the user: checks the path and its links, then opens folder by folder without any link |
 | `files/list.rs`, `files/change.rs` | `list`; `delete`, `copy`, `rename` |
 | `files/transfer.rs`, `files/form.rs` | `download` and `upload`; reads the multipart form as it comes |
+| `files/drives.rs` | Limits for work on drives, so that one that hangs cannot take all 24 threads: 3 for each drive, 12 for all. All file routes start their work through it. A request waits for its drive before it takes a thread, and holds no other drive while it waits |
 | `files/shelf.rs`, `files/steps.rs` | Where new files lie until they are whole, and what is saved before the answer. Writing in steps of 16 MiB, 1 GiB free, one writer for each disk |
 | `files/zip.rs`, `files/zip/sound.rs` | Writes a ZIP while it reads. Looks at each block of 256 KB first: leaves it as it is, packs it with our own small packer for sound, or with `miniz_oxide` |
 | `system.rs`, `system/` | `roots`, `stats`, `unmount`, USB input with a time limit for `modprobe` |

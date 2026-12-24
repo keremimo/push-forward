@@ -590,7 +590,6 @@ dependencies = [
  "flate2",
  "hyper",
  "hyper-util",
- "percent-encoding",
  "png",
  "push-draw",
  "push-screen",

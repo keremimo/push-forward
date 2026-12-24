@@ -7,7 +7,8 @@ mod stats;
 #[cfg(test)]
 mod tests;
 
-use crate::web::{App, Refused, work};
+use crate::query::{Query, text};
+use crate::web::{App, Refused, busy, work};
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::RawQuery;
@@ -15,7 +16,6 @@ use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
-use percent_encoding::percent_decode;
 use rustix::io::Errno;
 use rustix::mount::{UnmountFlags, unmount};
 use serde_json::{Map, Value, json};
@@ -114,11 +114,6 @@ async fn place(places: Arc<Semaphore>) -> Result<OwnedSemaphorePermit, Refused> 
     place.ok().and_then(Result::ok).ok_or_else(busy)
 }
 
-fn busy() -> Refused {
-    let text = "Push Manager is busy. Try again in a moment.";
-    Refused::new(StatusCode::SERVICE_UNAVAILABLE, text)
-}
-
 /// `web::work` for a look at a drive. Short, but a broken drive can hang: it holds `PLACES` of the
 /// threads at most, also when the clients have gone.
 async fn look<T: Send + 'static>(
@@ -166,35 +161,8 @@ fn json_answer(value: &Value) -> Response {
     ([(CONTENT_TYPE, "application/json")], text).into_response()
 }
 
-/// Bytes that are no UTF-8 become marks, one for each byte, as Go's JSON does.
-fn text(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len());
-    for part in bytes.utf8_chunks() {
-        out.push_str(part.valid());
-        out.extend(part.invalid().iter().map(|_| '\u{fffd}'));
-    }
-    out
-}
-
-/// First value with this name. Go's url.ParseQuery: a pair with a bad % or a ; does not count.
-fn value_of(query: Option<&str>, name: &str) -> Vec<u8> {
-    let decode = |text: &str| {
-        let mut parts = text.as_bytes().split(|b| *b == b'%');
-        parts.next();
-        let good = parts.all(|p| p.len() > 1 && p[..2].iter().all(u8::is_ascii_hexdigit));
-        good.then(|| percent_decode(text.replace('+', " ").as_bytes()).collect::<Vec<u8>>())
-    };
-    let pairs = query.unwrap_or_default().split('&');
-    pairs
-        .filter(|pair| !pair.contains(';'))
-        .map(|pair| pair.split_once('=').unwrap_or((pair, "")))
-        .filter(|(key, _)| decode(key).is_some_and(|key| key == name.as_bytes()))
-        .find_map(|(_, value)| decode(value))
-        .unwrap_or_default()
-}
-
 async fn roots(s: Arc<System>, query: Option<String>) -> Result<Response, Refused> {
-    let advanced = value_of(query.as_deref(), "advanced") == b"1";
+    let advanced = Query::new(query.as_deref()).get("advanced") == b"1";
     let all = look(s.roots.clone(), move || all_roots(&s.app, advanced));
     Ok(json_answer(&all.await?))
 }
@@ -256,7 +224,8 @@ fn names(folder: &Path) -> Vec<(OsString, bool)> {
 }
 
 async fn eject(s: Arc<System>, query: Option<String>) -> Result<Response, Refused> {
-    let path = PathBuf::from(OsString::from_vec(value_of(query.as_deref(), "path")));
+    let path = Query::new(query.as_deref()).get("path").to_vec();
+    let path = PathBuf::from(OsString::from_vec(path));
     let Some(name) = drive_name(&s.app.hello.media, &path) else {
         let text = "only /run/media/* paths allowed";
         return Err(Refused::new(StatusCode::FORBIDDEN, text));

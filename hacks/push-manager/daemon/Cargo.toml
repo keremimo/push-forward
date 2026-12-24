@@ -10,7 +10,6 @@ axum = { workspace = true, features = ["multipart"] }
 flate2.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
-percent-encoding.workspace = true
 png.workspace = true
 push-draw = { path = "../../../crates/push-draw" }
 push-screen = { path = "../../../crates/push-screen" }

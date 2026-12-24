@@ -1,6 +1,7 @@
 //! files of the user: list, upload, download, copy, rename, delete.
 
 mod change;
+mod drives;
 mod form;
 mod list;
 mod place;
@@ -9,14 +10,16 @@ mod steps;
 mod transfer;
 mod zip;
 
-use crate::web::{App, Refused};
+use crate::query::{Query, text};
+use crate::web::{App, Refused, THREAD_WAIT};
 use axum::Router;
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::Request;
+use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
-use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
+use drives::{Claim, Drives, Names};
 use place::Roots;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -24,9 +27,9 @@ use std::future::poll_fn;
 use std::os::unix::ffi::OsStringExt;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
 use steps::Steps;
 use tokio::sync::OwnedMutexGuard;
+use tokio::time::Instant;
 
 /// All routes are here. false: Go answers them.
 pub const READY: bool = true;
@@ -38,8 +41,10 @@ struct Files {
     steps: Steps,
     /// Who writes, for each disk. See `turn`.
     turns: Mutex<HashMap<u64, Arc<tokio::sync::Mutex<()>>>>,
+    /// Work on drives has its own places.
+    drives: Drives,
     /// Folders without old temporary files, and when we looked, see shelf.rs.
-    swept: Mutex<Vec<((u64, u64), Instant)>>,
+    swept: Mutex<Vec<((u64, u64), std::time::Instant)>>,
 }
 
 type Turn = OwnedMutexGuard<()>;
@@ -54,6 +59,7 @@ fn routes_with(app: Arc<App>, steps: Steps) -> Router {
         roots: Roots::new(&app.hello),
         steps,
         turns: Mutex::default(),
+        drives: Drives::default(),
         swept: Mutex::default(),
         app,
     });
@@ -91,6 +97,40 @@ impl Files {
         };
         turn.lock_owned().await
     }
+
+    /// The turn of a disk, and a place on the drives that the work touches. The turn first: who
+    /// waits for it must not hold the places that a list of the same drive wants. Only a way over a
+    /// drive to the disk of /data goes the other way round: who has the turn of that disk never waits
+    /// for a drive.
+    async fn turn_on(
+        &self,
+        disk: u64,
+        names: &Names,
+    ) -> Result<(Turn, Option<Claim>, Instant), Refused> {
+        let until = || Instant::now() + THREAD_WAIT;
+        if self.steps.is_ours(disk) {
+            let claim = self.drives.claim(names, until()).await?;
+            return Ok((self.turn(disk).await, claim, until()));
+        }
+        let turn = self.turn(disk).await;
+        let until = until();
+        Ok((turn, self.drives.claim(names, until).await?, until))
+    }
+
+    /// Work that changes this disk, in its turn.
+    async fn change<T: Send + 'static>(
+        &self,
+        disk: u64,
+        names: &Names,
+        f: impl FnOnce() -> Result<T, Refused> + Send + 'static,
+    ) -> Result<T, Refused> {
+        let (turn, claim, until) = self.turn_on(disk, names).await?;
+        let f = move || {
+            let _turn = turn;
+            f()
+        };
+        drives::claimed(claim, names.clone(), until, f).await
+    }
 }
 
 /// Also after a panic of another request: that one has failed, and the next must not fail with it.
@@ -102,38 +142,8 @@ fn wrong(text: impl Into<String>) -> Refused {
     Refused::new(StatusCode::BAD_REQUEST, text)
 }
 
-/// Query as Go reads it: values are bytes, what cannot be read is left out.
-struct Query {
-    all: Vec<(Vec<u8>, Vec<u8>)>,
-    /// Something was left out.
-    bad: bool,
-}
-
+/// What all file routes read from the address.
 impl Query {
-    fn new(uri: &Uri) -> Query {
-        let mut query = Query {
-            all: Vec::new(),
-            bad: false,
-        };
-        let text = uri.query().unwrap_or("").as_bytes();
-        for pair in text.split(|b| *b == b'&').filter(|p| !p.is_empty()) {
-            let n = pair.iter().position(|b| *b == b'=');
-            let (key, value) = pair.split_at(n.unwrap_or(pair.len()));
-            let value = value.strip_prefix(b"=").unwrap_or(value);
-            match (form::unescaped(key, true), form::unescaped(value, true)) {
-                (Some(key), Some(value)) if !pair.contains(&b';') => query.all.push((key, value)),
-                _ => query.bad = true,
-            }
-        }
-        query
-    }
-
-    /// The first with this name, or "".
-    fn get(&self, key: &str) -> &[u8] {
-        let found = self.all.iter().find(|p| p.0 == key.as_bytes());
-        found.map_or(b"", |p| &p.1)
-    }
-
     fn path(&self) -> Option<OsString> {
         let path = self.get("path");
         (!path.is_empty()).then(|| OsString::from_vec(path.to_vec()))
@@ -146,16 +156,6 @@ impl Query {
     fn advanced(&self) -> bool {
         self.get("advanced") == b"1"
     }
-}
-
-/// UTF-8 for JSON. Go puts one mark for each bad byte.
-fn text(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len());
-    for chunk in bytes.utf8_chunks() {
-        out.push_str(chunk.valid());
-        out.extend(chunk.invalid().iter().map(|_| '\u{fffd}'));
-    }
-    out
 }
 
 fn json(text: String) -> Response {

@@ -401,6 +401,9 @@ Rules that must not break:
   A built program cannot be merged: build it again after a merge.
 - In the Rust part, `files/place.rs` is the only way to a file of the user. No other code opens,
   renames or deletes by a path that came from a request.
+- Blocking work of the file routes goes through `files/drives.rs`, never through `web::work` directly:
+  a drive that hangs must not take the threads of the others. Files that stay open between two works
+  are `Opened`: to close one can hang too.
 - The Rust part maps `framebuf` and `mirror` read-only (`Screen::watch`, `Mirror`) and writes to no
   file of the hook. Go is the only one that draws, until slice 2b moves that.
 - Headers between Go and Rust start with `Push-Part-`. Go removes them from each request of a client

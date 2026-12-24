@@ -1,6 +1,7 @@
 //! where new files lie until they are whole: in files-tmp, or on another disk beside their target,
 //! because a rename needs the same disk. what has no place in the end is removed.
 
+use super::drives::Names;
 use super::place::{Folder, fault, is_temporary, shown, temporary};
 use super::{Files, lock};
 use crate::log;
@@ -23,14 +24,15 @@ pub struct Shelf {
     folder: Arc<Folder>,
     mount: u64,
     disk: u64,
+    drives: Names,
     names: Arc<Mutex<Vec<OsString>>>,
     /// files-tmp needs none: the next start empties it.
     at_end: Option<AtEnd>,
 }
 
 impl Shelf {
-    /// For files that will go to `target`, or somewhere below it.
-    pub fn for_target(files: &Files, target: &Folder) -> Result<Shelf, Refused> {
+    /// For files that will go to `target`, or somewhere below it. `drives`: on the way to it.
+    pub fn for_target(files: &Files, target: &Folder, drives: Names) -> Result<Shelf, Refused> {
         let own = |e| fault(OsStr::new("temporary file"), e);
         let mount = target.mount().map_err(own)?;
         let names = Arc::new(Mutex::new(Vec::new()));
@@ -42,6 +44,7 @@ impl Shelf {
                 folder: Arc::new(ours),
                 mount,
                 disk,
+                drives,
                 names,
                 at_end: None,
             });
@@ -54,6 +57,7 @@ impl Shelf {
             folder,
             mount,
             disk,
+            drives,
             names,
             at_end: Some(at_end),
         })
@@ -65,6 +69,7 @@ impl Shelf {
             mount: folder.mount().unwrap(),
             disk: folder.stat().unwrap().st_dev,
             folder: Arc::new(folder),
+            drives: Names::default(),
             names: Arc::default(),
             at_end: None,
         }
@@ -77,6 +82,11 @@ impl Shelf {
     /// Who writes to it takes the turn of this disk.
     pub fn disk(&self) -> u64 {
         self.disk
+    }
+
+    /// Who works with it needs a place on these.
+    pub fn drives(&self) -> &Names {
+        &self.drives
     }
 
     /// Can go to `target` with a rename.

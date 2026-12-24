@@ -343,27 +343,7 @@ fn decoded(text: &[u8]) -> Option<Vec<u8>> {
     if set != b"utf-8" && set != b"us-ascii" {
         return None;
     }
-    unescaped(text, false)
-}
-
-/// %41 as A. None: a bad one. `plus`: + is a space.
-pub fn unescaped(text: &[u8], plus: bool) -> Option<Vec<u8>> {
-    let digit = |b: Option<&u8>| (*b? as char).to_digit(16);
-    let mut out = Vec::with_capacity(text.len());
-    let mut n = 0;
-    while n < text.len() {
-        match text[n] {
-            b'%' => {
-                let byte = digit(text.get(n + 1))? * 16 + digit(text.get(n + 2))?;
-                out.push(byte as u8);
-                n += 2;
-            }
-            b'+' if plus => out.push(b' '),
-            b => out.push(b),
-        }
-        n += 1;
-    }
-    Some(out)
+    crate::query::unescaped(text, false)
 }
 
 /// Finds bytes in long data, and looks at few of it (Horspool).

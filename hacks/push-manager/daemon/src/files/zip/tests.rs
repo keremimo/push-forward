@@ -1,7 +1,7 @@
 use super::sound::tests::Random;
 use super::*;
 use crate::tests::go::Folder as Temp;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{Seek, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{PermissionsExt, symlink};

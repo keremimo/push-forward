@@ -98,7 +98,7 @@ test-rust:
 	BOX_OPTIONS="--cap-add SYS_ADMIN --security-opt apparmor=unconfined" \
 	  TEST_ARGS="--bin push-manager -- --ignored --exact system::tests::real_drives" \
 	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "1 passed" >/dev/null
-	@# drives that are pulled out, full, mounted in a folder: loop devices need --privileged
+	@# drives that are pulled out, full, mounted in a folder, or hang (/dev/fuse): loop devices need --privileged
 	BOX_OPTIONS=--privileged TEST_ARGS="--bin push-manager -- --ignored real_disks" \
 	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "[1-9][0-9]* passed; 0 failed" >/dev/null
 
@@ -112,7 +112,7 @@ test-drives:
 	$(DRIVES) busybox:1.36 /t $(BUILD_DIR) drives.test "$(DRIVE_OPT) -e PUSH_TEST_DRIVE=vfat" ./drives.test -test.run 'Pulled|Drive|Disk'
 	$(DRIVES) debian:bookworm-slim /t $(BUILD_DIR) drives.test "$(DRIVE_OPT) -e PUSH_TEST_DRIVE=ext4" ./drives.test -test.run 'Pulled|Drive|Disk'
 
-# Two builds with the same requests: same answers, same files? 6 minutes, needs Docker.
+# Two builds with the same requests: same answers, same files? 10 minutes, needs Docker.
 # OLD, NEW: a program, with :go its Go code answers. NEW without :go must be Rust,
 # else it fails: a build without the Rust part needs NEW=...:go. More: test/README.md
 OLD ?= $(BINARY):go

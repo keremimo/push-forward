@@ -84,7 +84,7 @@ func TestAfterABrokenRequest(t *testing.T) {
 		{"refused, big", post("/some", 1<<20) + x(5000), nil, x(1<<20 - 5000), 413, "too big"},
 		{"killed", post("/upload", 10100) + x(10003), kill, x(97), 502, restarted},
 		{"killed, big", post("/upload", 1<<20) + x(10003), kill, x(1<<20 - 10003), 502, restarted},
-		{"part closes", post("/cut", 10100) + x(10003), nil, x(97), 502, restarted},
+		{"part closes", post("/cut", 10100) + x(10003), nil, x(97), 502, brokeOff},
 		{"client waits too long", post("/upload", 10100) + x(10003), func() { time.Sleep(1500 * time.Millisecond) }, x(97), 400, "The request was cut off: "},
 		{"wrong chunk", fmt.Sprintf(chunked, "/upload") + "3\r\nabc\r\nzz\r\n", nil, "0\r\n\r\n", 400, "The request was cut off: "},
 		{"fine", post("/upload", 10100) + x(10003), nil, x(97), 200, "10100"},

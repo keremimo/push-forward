@@ -3,6 +3,7 @@
 
 mod sound;
 
+use super::drives::{self, Names, Opened};
 use super::place::{
     Folder, Kind, LINK_OUT, NOT_PLAIN, Roots, Seen, Walk, Wanted, fault, is_temporary, missed,
     shown, walk,
@@ -13,7 +14,7 @@ use axum::http::StatusCode;
 use flate2::{Compress, Compression, Crc, FlushCompress, Status};
 use rustix::io::Errno;
 use std::ffi::{OsStr, OsString};
-use std::fs::{File, Metadata};
+use std::fs::Metadata;
 use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -382,6 +383,12 @@ pub struct Zip {
     open: Vec<Level>,
     file: Option<Reading>,
     ended: bool,
+    /// On the way to the folder. Of the caller.
+    pub drives: Names,
+    /// On the way to the file that is read now, or next.
+    more: Names,
+    /// A link that leads to one more drive: again, when there is a place on that too.
+    waits: Option<(OsString, Kind)>,
     space: Vec<u8>, // for one block
     used: Used,
 }
@@ -393,7 +400,7 @@ struct Level {
 }
 
 struct Reading {
-    file: File,
+    file: Opened,
     name: OsString,
     left: u64,
     was: Metadata,
@@ -444,12 +451,25 @@ impl Zip {
             at: Walk::new(folder),
             file: None,
             ended: false,
+            drives: Names::default(),
+            more: Names::default(),
+            waits: None,
             space: vec![0; BLOCK],
             used: Used::default(),
         })
     }
 
-    /// The next piece, about `most` bytes. Empty: that was all. Err: what came is not whole.
+    /// Drives that the next piece touches.
+    pub fn reads(&self) -> Names {
+        self.drives.and(&self.more)
+    }
+
+    /// Empty, and not the end: it needs a place on one more drive.
+    pub fn waits(&self) -> bool {
+        self.waits.is_some()
+    }
+
+    /// The next piece, about `most` bytes. Empty and not `waits`: that was all. Err: what came is not whole.
     pub fn next(&mut self, roots: &Roots, most: usize) -> Result<Piece, Refused> {
         let used = self.used.0.lock().ok().and_then(|mut u| u.pop());
         let mut out = used.unwrap_or_default();
@@ -476,10 +496,11 @@ impl Zip {
                     }
                     self.writer.end(out).map_err(own)?;
                     self.file = None;
+                    self.more = Names::default();
                     continue;
                 }
                 let block = &mut self.space[..part];
-                now.file.read_exact(block).map_err(|e| match e.kind() {
+                (&*now.file).read_exact(block).map_err(|e| match e.kind() {
                     io::ErrorKind::UnexpectedEof => spoiled(&now.name), // got shorter
                     _ => own(e),
                 })?;
@@ -492,7 +513,7 @@ impl Zip {
                 self.ended = true;
                 break;
             };
-            let Some((name, kind)) = level.left.next() else {
+            let Some((name, kind)) = self.waits.take().or_else(|| level.left.next()) else {
                 self.open.pop();
                 if !self.open.is_empty() {
                     let left = self.at.leave();
@@ -521,11 +542,19 @@ impl Zip {
                 Kind::File => folder.plain(&name)?, // another kind now: an error too
                 Kind::Link => match roots.follow(&real) {
                     Ok(file) => file,
-                    Err(why) if means_nothing(&name, &why) => {
+                    Err(why) => {
+                        if let Some(drive) = drives::missed() {
+                            self.more.add(drive);
+                            self.waits = Some((name, kind));
+                            break;
+                        }
+                        self.more = Names::default();
+                        if !means_nothing(&name, &why) {
+                            return Err(why); // it can be good: a ZIP without it would look whole
+                        }
                         left_out(&name, &why.text);
                         continue;
                     }
-                    Err(why) => return Err(why), // it can be good: a ZIP without it would look whole
                 },
                 Kind::Else => {
                     left_out(&name, NOT_PLAIN);
@@ -540,7 +569,7 @@ impl Zip {
             let size = was.len();
             self.writer.file(in_zip, size, out);
             self.file = Some(Reading {
-                file,
+                file: file.into(),
                 name,
                 left: size,
                 was,

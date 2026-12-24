@@ -11,6 +11,8 @@ mod log;
 #[cfg(target_os = "linux")]
 mod picture;
 #[cfg(target_os = "linux")]
+mod query;
+#[cfg(target_os = "linux")]
 mod rest;
 #[cfg(target_os = "linux")]
 mod system;

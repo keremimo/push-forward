@@ -227,7 +227,10 @@ func (f *front) raw(text string) (net.Conn, *bufio.Reader) {
 	return c, bufio.NewReader(c)
 }
 
-const restarted = "Push Manager restarted this part. Try again."
+const (
+	restarted = "Push Manager restarted this part. Try again."
+	brokeOff  = "The answer broke off before it began. Push Manager's log says why."
+)
 
 func openFiles(pid any) int {
 	all, _ := os.ReadDir(fmt.Sprintf("/proc/%v/fd", pid))
@@ -443,13 +446,20 @@ func TestGoParts(t *testing.T) {
 		{"# why\r\n  picture # slow\r\n\r\n", "rust", "go", ""},
 		{"files\npicture", "go", "go", "names all"},
 		{"all", "go", "go", "names all"},
-		{"Files\nnonsense\n", "rust", "rust", `"nonsense" is not known`},
+		{"nonsense\n", "rust", "rust", `"nonsense" is not known`},
+		{"Files\r\n", "go", "rust", ""},
+		{"\ufeffALL\r\n", "go", "go", "names all"},
+		{"pipe", "rust", "rust", "no plain file"},
 		{"", "rust", "rust", ""},
 		{"dir", "rust", "rust", "not read"},
 	} {
 		os.RemoveAll(file)
 		if c.text == "dir" { // also for root not readable
 			_ = os.Mkdir(file, 0o755)
+		} else if c.text == "pipe" {
+			if err := syscall.Mkfifo(file, 0o644); err != nil {
+				t.Fatal(err)
+			}
 		} else if err := os.WriteFile(file, []byte(c.text), 0o644); err != nil {
 			t.Fatal(err)
 		}
