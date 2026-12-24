@@ -526,7 +526,8 @@ struct Failing {
 }
 
 impl Failing {
-    fn new() -> Failing {
+    /// `more`: folders that are allowed too.
+    fn new(more: &[&Path]) -> Failing {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let Some(one) = steps::tests::small() else {
             panic!("no /small")
@@ -555,7 +556,10 @@ impl Failing {
         ));
         let mounted = Mounted(top.0.clone());
         fs::write(top.0.join("on-sync"), "").unwrap();
-        let p = Push::on(top, "");
+        let mut roots = vec![top.0.join("other")];
+        roots.extend(more.iter().map(|m| m.to_path_buf()));
+        let roots = serde_json::json!({ "roots": roots }).to_string();
+        let p = Push::on(top, if more.is_empty() { "" } else { &roots });
         for name in ["a", "b", "c", "d"] {
             p.write(&format!("other/{name}"), "old");
         }
@@ -592,7 +596,7 @@ impl Failing {
 #[test]
 #[ignore = "mounts: make test-rust"]
 fn real_disks_tell_an_error_to_all() {
-    let f = Failing::new();
+    let f = Failing::new(&[]);
     let p = &f.p;
     let begin = |one: &str, two: &str| {
         let data = vec![b'n'; 3 << 20];
@@ -620,14 +624,16 @@ fn real_disks_tell_an_error_to_all() {
 #[test]
 #[ignore = "mounts: make test-rust"]
 fn real_disks_tell_an_error_that_fsync_does_not() {
-    let f = Failing::new();
+    let f = Failing::new(&[]);
     let p = &f.p;
     let data = |mb: usize| vec![b'n'; mb << 20];
     let cases = [
         ("between two parts", form(&[file("a", &data(13))])),
         ("in the end", form(&[file("a", &data(6))])),
-        // no sync there. The first one is whole, so somebody waits for it meanwhile
-        ("new", form(&[file("new", &data(6)), file("more", b"x")])),
+        // no sync there
+        ("new", form(&[file("new", &data(6))])),
+        // the first one is whole, so somebody waits for it meanwhile
+        ("two", form(&[file("new", &data(3)), file("more", b"x")])),
     ];
     for (what, body) in cases {
         f.fail();
@@ -644,4 +650,65 @@ fn real_disks_tell_an_error_that_fsync_does_not() {
         p.has("other/a", "old");
         assert_eq!(p.names("other"), "a b c d", "{what}");
     }
+    // all at once: nobody has waited for its last part yet
+    f.fail();
+    p.upload("other", &form(&[file("new", &data(6))]))
+        .want(507, "Not enough space: the disk is full.");
+    f.works();
+    assert_eq!(p.names("other"), "a b c d");
+}
+
+/// They lie on the disk of /data first, and a link leads to another one: known only when all is there.
+/// What /data did not take would be zeros now, and the other disk takes those.
+#[test]
+#[ignore = "mounts: make test-rust"]
+fn real_disks_tell_an_error_before_it_moves_to_another() {
+    let away = Temp::new();
+    let f = Failing::new(&[&away.0]);
+    let p = &f.p;
+    symlink(&away.0, p.at("other/away")).unwrap();
+    let data = vec![b'n'; 6 << 20];
+    let body = form(&[file("x", &data), field("relativePath", "away/x")]);
+    for old in [false, true] {
+        if old {
+            fs::write(away.0.join("x"), "old").unwrap();
+        }
+        f.fail();
+        let mut to = p.begin("/api/upload?path=TOP/other", BOUNDARY, body.len());
+        to.write_all(&body[..body.len() - 9]).unwrap();
+        std::thread::sleep(Duration::from_secs(4));
+        for e in fs::read_dir(p.at("config/files-tmp")).unwrap() {
+            let file = File::open(e.unwrap().path()).unwrap();
+            // memory is needed for something else
+            rustix::fs::fadvise(&file, 0, None, rustix::fs::Advice::DontNeed).unwrap();
+        }
+        f.works();
+        to.write_all(&body[body.len() - 9..]).unwrap();
+        answer(to).want(507, "Not enough space: the disk is full.");
+        until("it is removed", || f.written() == 0);
+        let all = tree(&away.0).into_iter().collect::<Vec<_>>();
+        let want = [("x".to_string(), "old".to_string())];
+        assert_eq!(all, want[..usize::from(old)]);
+    }
+    p.upload("other", &body)
+        .want(200, r#"{"uploaded":["x"],"count":1}"#);
+    assert!(fs::read(away.0.join("x")).unwrap() == data);
+}
+
+/// The wait between two parts is a real one: it knows if the disk took it.
+#[test]
+#[ignore = "mounts: make test-rust"]
+fn real_disks_are_waited_for() {
+    let f = Failing::new(&[]);
+    let data = vec![b'n'; 2 << 20];
+    for (name, good) in [("good", true), ("bad", false)] {
+        let mut file = File::create(f.p.at("other").join(name)).unwrap();
+        file.write_all(&data).unwrap();
+        if !good {
+            f.fail();
+        }
+        let done = steps::tests::write_out(&file, data.len() as u64);
+        assert_eq!(done.is_ok(), good, "{done:?}");
+    }
+    f.works();
 }

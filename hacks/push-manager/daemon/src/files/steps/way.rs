@@ -14,7 +14,10 @@ use rustix::process::{Resource, getrlimit};
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::io;
+use std::mem::take;
+use std::ops::{Deref, DerefMut};
 use std::os::fd::{AsFd, OwnedFd};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -32,32 +35,72 @@ const REST: Duration = Duration::from_secs(1);
 /// says ok. So it is kept here.
 #[derive(Clone)]
 pub struct Batch {
-    error: Arc<Mutex<Option<Errno>>>,
+    told: Arc<Told>,
     way: Arc<Way>,
+}
+
+#[derive(Default)]
+struct Told {
+    error: Mutex<Option<Errno>>,
+    /// Something of it came here.
+    came: AtomicBool,
+    /// At least one full part of it.
+    big: AtomicBool,
 }
 
 impl Batch {
     pub fn new(way: &Arc<Way>) -> Batch {
         Batch {
-            error: Arc::default(),
+            told: Arc::default(),
             way: way.clone(),
         }
     }
 
     /// Err: some of it did not get to the disk, as far as we know by now.
     pub fn good(&self) -> Result<(), Refused> {
-        let error = *lock(&self.error);
+        let error = *lock(&self.told.error);
         error.map_or(Ok(()), |e| Err(fault(OsStr::new("disk"), e)))
+    }
+
+    /// Waits for all of it. For who reads it back: when the disk did not take it, the kernel throws it
+    /// out of the memory, and we would read zeros. No promise.
+    pub fn written(&self) -> Result<(), Refused> {
+        if self.told.came.load(Relaxed) {
+            let mut now = self.way.lock();
+            for i in 0..now.grows.len() {
+                if Arc::ptr_eq(&now.grows[i].told, &self.told) {
+                    self.way.start(&mut now, i);
+                }
+            }
+            let own = |p: &Part| Arc::ptr_eq(&p.told, &self.told);
+            self.way.wait_for(&mut now, own);
+        }
+        self.good()
+    }
+
+    /// The same for one that takes a while anyway. A small one does not wait: `good`.
+    pub fn good_if_big(&self) -> Result<(), Refused> {
+        match self.told.big.load(Relaxed) {
+            true => self.written(),
+            false => self.good(),
+        }
     }
 
     /// Its files that have been removed: closed, so that their space is free. Nobody waits for them.
     pub fn forget(&self) {
+        if !self.told.came.load(Relaxed) {
+            return; // the disk of /data can be slow, and we have nothing to do with it
+        }
         let gone = |p: &Part| {
-            Arc::ptr_eq(&p.error, &self.error) && fstat(&p.file).is_ok_and(|s| s.st_nlink == 0)
+            Arc::ptr_eq(&p.told, &self.told) && fstat(&p.file).is_ok_and(|s| s.st_nlink == 0)
         };
-        let mut now = lock(&self.way.now);
-        now.grows.retain(|p| !gone(p));
-        now.out.retain(|p| !gone(p));
+        let mut now = self.way.lock();
+        let (closes, grows) = take(&mut now.grows).into_iter().partition(gone);
+        now.grows = grows;
+        now.closes.extend::<Vec<_>>(closes);
+        let (closes, out) = take(&mut now.out).into_iter().partition(gone);
+        now.out = out;
+        now.closes.extend::<VecDeque<_>>(closes);
     }
 }
 
@@ -68,7 +111,7 @@ struct Part {
     number: u64,
     from: u64,
     to: u64,
-    error: Arc<Mutex<Option<Errno>>>,
+    told: Arc<Told>,
     /// Since then on its way.
     began: Instant,
 }
@@ -79,7 +122,7 @@ impl Part {
     }
 
     fn failed(&self, e: Errno) {
-        lock(&self.error).get_or_insert(e);
+        lock(&self.told.error).get_or_insert(e);
         // the request can have its answer already: then only the log has it
         let path = std::os::fd::AsRawFd::as_raw_fd(&*self.file);
         let path = std::fs::read_link(format!("/proc/self/fd/{path}")).unwrap_or_default();
@@ -97,6 +140,8 @@ struct Now {
     grows: Vec<Part>,
     /// Started, the oldest first.
     out: VecDeque<Part>,
+    /// Done with. To close a removed file can take long: see `Held`.
+    closes: Vec<Part>,
     /// Written since somebody looked at the free space.
     unseen: u64,
     /// `rest` runs.
@@ -108,6 +153,31 @@ pub struct Way {
     now: Mutex<Now>,
     sync: SyncFn,
     open: usize,
+}
+
+/// The lock. Closes files when it is free again.
+struct Held<'a>(Option<MutexGuard<'a, Now>>);
+
+impl Deref for Held<'_> {
+    type Target = Now;
+
+    fn deref(&self) -> &Now {
+        self.0.as_ref().expect("only drop takes it")
+    }
+}
+
+impl DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Now {
+        self.0.as_mut().expect("only drop takes it")
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let closes = take(&mut self.closes);
+        self.0 = None;
+        drop(closes);
+    }
 }
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -125,6 +195,10 @@ impl Way {
         }
     }
 
+    fn lock(&self) -> Held<'_> {
+        Held(Some(lock(&self.now)))
+    }
+
     /// `write` appends to the file, and gets how much may come now. True: time to look at the space.
     pub fn step(
         &self,
@@ -135,7 +209,7 @@ impl Way {
     ) -> Result<(io::Result<u64>, bool), Refused> {
         let own = |e| fault(name, e);
         batch.good()?;
-        let mut now = lock(&self.now);
+        let mut now = self.lock();
         let i = now.grows(batch, &to).map_err(own)?;
         if now.grows[i].len() >= PART {
             self.start(&mut now, i); // after a panic
@@ -147,7 +221,7 @@ impl Way {
                 break room;
             }
             if let Some(oldest) = now.out.pop_front() {
-                self.wait(oldest);
+                self.wait(&mut now, oldest);
             } else if now.bytes() > 0 {
                 self.start_all(&mut now);
             } else {
@@ -159,6 +233,7 @@ impl Way {
         let written = size.saturating_sub(now.grows[i].to);
         now.grows[i].to = size;
         if now.grows[i].len() >= PART {
+            batch.told.big.store(true, Relaxed);
             self.start(&mut now, i);
             let (number, newest) = (now.grows[i].number, now.out.len() - 1);
             let mut at = 0;
@@ -175,12 +250,12 @@ impl Way {
 
     /// Something without data. True: time to look at the space.
     pub fn one_more(&self, bytes: u64) -> bool {
-        lock(&self.now).unseen(bytes)
+        self.lock().unseen(bytes)
     }
 
     /// Nothing comes after it: the rest starts now.
     pub fn whole(self: &Arc<Self>, batch: &Batch, to: impl AsFd) -> Result<(), Errno> {
-        let mut now = lock(&self.now);
+        let mut now = self.lock();
         let i = now.grows(batch, to)?;
         self.start(&mut now, i);
         now.grows.swap_remove(i);
@@ -197,7 +272,7 @@ impl Way {
         batch: &Batch,
         sync: impl FnOnce() -> Result<(), Refused>,
     ) -> Result<(), Refused> {
-        let mut now = lock(&self.now);
+        let mut now = self.lock();
         self.start_all(&mut now);
         self.wait_for(&mut now, |_| true);
         batch.good()?;
@@ -208,7 +283,7 @@ impl Way {
     fn rest(&self) {
         loop {
             thread::sleep(REST);
-            let mut now = lock(&self.now);
+            let mut now = self.lock();
             self.wait_for(&mut now, |p| p.began.elapsed() >= REST);
             if now.out.is_empty() {
                 now.rests = false;
@@ -241,26 +316,27 @@ impl Way {
     }
 
     fn wait_for(&self, now: &mut Now, mut which: impl FnMut(&Part) -> bool) {
-        for part in std::mem::take(&mut now.out) {
+        for part in take(&mut now.out) {
             if which(&part) {
-                self.wait(part);
+                self.wait(now, part);
             } else {
                 now.out.push_back(part);
             }
         }
     }
 
-    fn wait(&self, part: Part) {
+    fn wait(&self, now: &mut Now, part: Part) {
         let what = Sync::Wait(part.from, part.len());
         if let Err(e) = (self.sync)(part.file.as_fd(), what) {
             part.failed(e);
         }
+        now.closes.push(part);
     }
 
     /// Bytes on their way, and files that we have open for that.
     #[cfg(test)]
     pub fn all(&self) -> (u64, usize) {
-        let now = lock(&self.now);
+        let now = self.lock();
         (now.bytes(), now.out.len() + now.grows.len())
     }
 }
@@ -278,6 +354,7 @@ impl Now {
             self.grows[i].to = size;
             return Ok(i);
         }
+        batch.told.came.store(true, Relaxed);
         let file = to.as_fd().try_clone_to_owned();
         let file = file.map_err(|e| Errno::from_io_error(&e).unwrap_or(Errno::IO))?;
         self.grows.push(Part {
@@ -285,7 +362,7 @@ impl Now {
             number: found.st_ino,
             from: size,
             to: size,
-            error: batch.error.clone(),
+            told: batch.told.clone(),
             began: Instant::now(),
         });
         Ok(self.grows.len() - 1)

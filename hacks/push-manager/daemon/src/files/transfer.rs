@@ -280,6 +280,7 @@ async fn receive(
             Placed::Not => {}
             Placed::Names(names) => return Ok(names),
             Placed::Elsewhere => {
+                with(upload, Upload::read_back).await?;
                 find(upload, Upload::go_there).await?;
                 while let Some(data) = fetch(upload).await? {
                     with(upload, |now| now.store(data)).await?;
@@ -556,6 +557,16 @@ impl Upload {
         Ok(Placed::Names(names))
     }
 
+    /// Before the first byte is read again: what the disk did not take would come back as zeros. A drive
+    /// tells it only in a sync.
+    fn read_back(&mut self) -> Result<(), Refused> {
+        let (steps, shelf) = (&self.files.steps, self.shelf()?);
+        match steps.drive(shelf.folder()) {
+            Some(_) => steps.settle(shelf.batch(), shelf.folder(), None),
+            None => shelf.batch().written(),
+        }
+    }
+
     /// Makes a shelf on the disk that they go to.
     fn go_there(&mut self) -> Result<(), Refused> {
         passed();
@@ -713,8 +724,8 @@ impl Upload {
     /// Power cut after a rename: the old file or the new one, never an empty one. New files have
     /// nothing to lose, and a sync costs time: one for all that replace something.
     ///
-    /// What can be lost: the disk of /data fails for the last part of a new file, up to 16 MB. We do not
-    /// wait for that, so the answer is 200, the file has zeros, and the log has the error.
+    /// What can be lost: the disk of /data fails for new files when none of them has a full part. We do not
+    /// wait for those, so the answer is 200, the file has zeros, and the log has the error.
     fn put(&self, targets: &[Target]) -> Result<(), Refused> {
         let (steps, shelf) = (&self.files.steps, self.shelf()?);
         let from = shelf.folder();
@@ -725,7 +736,7 @@ impl Upload {
                 targets.first().and_then(|t| t.only.as_ref()),
             )?;
         }
-        shelf.batch().good()?; // of new files too, what we know by now
+        shelf.batch().good_if_big()?; // of new files too
         let new: Vec<_> = targets.iter().filter(|t| !t.there).collect();
         for (n, t) in new.iter().enumerate() {
             let done = rename_new(from, &t.hidden, &t.folder, &t.name);

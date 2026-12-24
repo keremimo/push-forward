@@ -503,3 +503,86 @@ fn after_a_panic_all_is_still_waited_for() {
     let there: u64 = seen.lock().unwrap().there.values().sum();
     assert_eq!(there, 3 * MB as u64 + 1);
 }
+
+/// The kernel can say it when it begins to write, and never again.
+#[test]
+fn an_error_at_the_start_is_told_too() {
+    let t = Temp::new();
+    let folder = Folder::from(std::os::fd::OwnedFd::from(File::open(&t.0).unwrap()));
+    let steps = watched_data(File::open(&t.0).unwrap(), |_, what| match what {
+        Sync::Start(..) => Err(Errno::IO),
+        _ => Ok(()),
+    });
+    let file = File::create(t.0.join("f")).unwrap();
+    let (small, big) = (steps.batch(), steps.batch());
+    steps.write(&small, name(), &file, b"x").unwrap();
+    steps.whole(&small, name(), &file).unwrap();
+    assert!(small.good().is_err());
+    assert!(steps.settle(&small, &folder, None).is_err());
+    let data = vec![0; 5 * MB];
+    assert!(steps.write(&big, name(), &file, &data).is_err());
+}
+
+/// To read it back, or when it is a big one: all of this request, and nothing of another.
+#[test]
+fn a_request_waits_for_its_own() {
+    let t = Temp::new();
+    let (steps, seen) = data_disk(&t);
+    let new = |n: &str| File::create(t.0.join(n)).unwrap();
+    let (other, small, big) = (steps.batch(), steps.batch(), steps.batch());
+    steps.write(&other, name(), &new("other"), b"x").unwrap();
+    for (batch, size) in [(&small, 9), (&big, 5 * MB)] {
+        let file = new(&size.to_string());
+        steps.write(batch, name(), &file, &vec![0; size]).unwrap();
+        steps.whole(batch, name(), &file).unwrap();
+    }
+    // the part of the big one, its rest, the small one
+    assert_eq!(seen.lock().unwrap().out.len(), 3);
+    small.good_if_big().unwrap();
+    assert_eq!(seen.lock().unwrap().out.len(), 3);
+    big.good_if_big().unwrap();
+    assert_eq!(seen.lock().unwrap().out.len(), 1);
+    let half = new("half");
+    steps.write(&small, name(), &half, b"x").unwrap();
+    small.written().unwrap(); // also what is not whole
+    let seen = seen.lock().unwrap();
+    assert_eq!((seen.out.len(), seen.syncs.len()), (0, 0));
+    assert_eq!(seen.there.values().sum::<u64>(), 5 * MB as u64 + 10);
+    assert_eq!(steps.way.all(), (1, 2)); // `other`, and the empty place of `half`
+}
+
+/// A request that wrote to a drive only has nothing to do with a slow disk of /data.
+#[test]
+fn who_has_nothing_there_does_not_wait() {
+    let t = Temp::new();
+    let folder = Folder::from(std::os::fd::OwnedFd::from(File::open(&t.0).unwrap()));
+    let (hangs, begun) = std::sync::mpsc::channel();
+    let (go, waits) = std::sync::mpsc::channel::<()>();
+    let waits = Mutex::new(waits);
+    let steps = watched_data(File::open(&t.0).unwrap(), move |_, what| {
+        if what == Sync::Disk {
+            hangs.send(()).unwrap();
+            let _ = waits.lock().unwrap().recv();
+        }
+        Ok(())
+    });
+    thread::scope(|s| {
+        s.spawn(|| steps.settle(&steps.batch(), &folder, None).unwrap());
+        begun.recv().unwrap();
+        let (done, hears) = std::sync::mpsc::channel();
+        let batch = steps.batch();
+        s.spawn(move || {
+            batch.forget();
+            batch.written().unwrap();
+            done.send(()).unwrap();
+        });
+        let done = hears.recv_timeout(std::time::Duration::from_secs(5));
+        go.send(()).unwrap();
+        done.expect("it waited for the disk");
+    });
+}
+
+/// Writes that and waits, as between two parts of a file.
+pub fn write_out(file: &File, len: u64) -> Result<(), Errno> {
+    really(file.as_fd(), Sync::Wait(0, len))
+}

@@ -1003,6 +1003,25 @@ fn a_disk_that_hangs_stops_only_itself() {
     assert_eq!(fs::read_to_string(small.0.join("a")).unwrap(), "new");
 }
 
+/// It lies on a drive first, and a link leads away from it. A drive tells only in a sync what it did not
+/// take: before we read it back.
+#[test]
+fn what_a_drive_did_not_take_goes_nowhere() {
+    let script = "[ $1 = before ] || exit 0; [ $3 != $small ] || ! [ -e broken ]";
+    let Some((p, small, _one)) = on_two_disks(script) else {
+        return;
+    };
+    symlink(p.at("other"), small.0.join("away")).unwrap();
+    p.write("other/x", "old");
+    let body = form(&[file("x", b"new"), field("relativePath", "away/x")]);
+    fs::write(p.at("broken"), "").unwrap();
+    assert_eq!(p.upload("other/small", &body).status, 500);
+    p.has("other/x", "old");
+    fs::remove_file(p.at("broken")).unwrap();
+    assert_eq!(p.upload("other/small", &body).status, 200);
+    p.has("other/x", "new");
+}
+
 /// Each sync of the disk NAME, small or data, is a line in seen-NAME. The line N waits while there is
 /// hangs-NAME and no go-NAME-N. Not for ever: a test that fails must end.
 const HANGS: &str = "[ $1 = before ] || exit 0

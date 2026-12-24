@@ -1,5 +1,6 @@
 //! sync_file_range: writes a part of a file out, and nothing else of the disk. rustix has no safe one.
 //! it is no promise: size and place of the file can still be missing after a power cut.
+//! a kernel or disk that refuses it: uploads to /data fail. not possible on the Push (ext4, 5.15).
 #![allow(unsafe_code)]
 
 use libc::{SYNC_FILE_RANGE_WAIT_AFTER, SYNC_FILE_RANGE_WAIT_BEFORE, SYNC_FILE_RANGE_WRITE};
