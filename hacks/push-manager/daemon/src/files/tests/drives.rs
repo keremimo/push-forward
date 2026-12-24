@@ -448,6 +448,58 @@ fn real_disks_that_hang_while_uploads_clear_up() {
     d.same("in the end");
 }
 
+/// The clients of ZIPs go. Nothing else is open on this drive but their folders, and it is unmounted
+/// already: so to close them ends it, and waits for its driver. That must not happen on the one
+/// thread of the server.
+#[test]
+#[ignore = "mounts: make test-rust"]
+fn real_disks_that_hang_in_close_of_a_folder() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let p = Push::new();
+    // noise: a ZIP of it does not get small, and waits for its client with the file open
+    let mut noise = vec![0; 5 << 20];
+    let from = File::open("/dev/urandom").unwrap();
+    (&from).read_exact(&mut noise).unwrap();
+    p.write("data/music/big", noise);
+    let image = p.at("img");
+    File::create(&image).unwrap().set_len(1 << 20).unwrap();
+    let device = Command::new("losetup")
+        .args(["-f", "--show"])
+        .arg(&image)
+        .output();
+    let device = String::from_utf8(device.unwrap().stdout).unwrap();
+    let device = device.trim();
+    let drive = fuse::Drive::on(device, p.at("media/a"), p.at("data/music/big"));
+    let open = || {
+        let all = fs::read_dir(format!("/proc/{}/fd", p.go.child.id())).unwrap();
+        all.count()
+    };
+    let before = open();
+    let zips = crowd(&p, 3, &["/api/download?path=TOP/media/a"]);
+    assert_eq!(open(), before + 3 * 3); // connection, folder, file
+    drive.detach();
+    drive.freeze(true);
+    let slowest = std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(Duration::from_secs(3)); // else we would wait for ever
+            drive.freeze(false);
+        });
+        drop(zips);
+        let pings = (0..20).map(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            let begin = Instant::now();
+            assert_eq!(p.get("/ping").status, 200);
+            begin.elapsed()
+        });
+        pings.max().unwrap()
+    });
+    // and it lets go of all in the end
+    until("closed", || open() == before);
+    drop(drive);
+    run(&format!("losetup -d {device}"));
+    assert!(slowest < Duration::from_millis(100), "{slowest:?}");
+}
+
 /// Moved to another folder, many times: after the answer it has its new name only.
 #[test]
 #[ignore = "mounts: make test-rust"]
