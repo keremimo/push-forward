@@ -3,6 +3,9 @@
 
 pub mod go;
 
+use crate::link::Turn;
+use crate::owner::Owner;
+use crate::run::Stop;
 use crate::web::{self, App, Refused};
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -172,7 +175,7 @@ impl hyper::body::Body for Zeros {
 fn routes(app: Arc<App>) -> Router {
     let at = app.hello.config_dir.clone();
     std::mem::forget(app.at_end(move || _ = fs::write(at.join("at-end"), "")));
-    let more = more_routes(app.clone());
+    let more = more_routes(app.clone()).merge(plugin_routes(app.clone()));
     if app.hello.config_dir.join("wants-new").exists() {
         let tmp = app.tmp().as_raw_fd(); // first moment that a slice can make a file there
         fs::write(format!("/proc/self/fd/{tmp}/new"), "").unwrap();
@@ -279,6 +282,86 @@ fn routes(app: Arc<App>) -> Router {
             .into_response()
         }),
     )
+}
+
+/// Turns and downloads. The answer says how it went.
+fn plugin_routes(app: Arc<App>) -> Router {
+    let owner = Owner::new(&app);
+    if let Some(owner) = &owner {
+        owner.started(Ok(()));
+    }
+    let (turn, fetch, newest) = (app.clone(), app.clone(), app.clone());
+    Router::new()
+        .route(
+            "/turn/{how}",
+            any(async move |Part(how): Part<String>| {
+                let done = web::work(move || {
+                    let held = turn.link.turn(Turn::Job)?;
+                    if how == "panic" {
+                        panic!("asked for");
+                    }
+                    if how == "long" {
+                        wait_for(&turn, "go");
+                    }
+                    drop(held);
+                    Ok(format!("open={}", turn.link.open()))
+                });
+                tokio::spawn(done).await.unwrap()
+            }),
+        )
+        .route(
+            "/own",
+            any(async move || {
+                let owner = owner.clone().unwrap();
+                web::work(move || {
+                    let refuse = |now: &_| Refused::new(StatusCode::CONFLICT, format!("{now:?}"));
+                    owner.begin(Turn::Change, refuse).map(|_| "changed")
+                })
+                .await
+            }),
+        )
+        .route(
+            "/fetch/{how}",
+            any(async move |Part(how): Part<String>| {
+                web::work(move || {
+                    let (stop, start) = (Stop::default(), Instant::now());
+                    let link = &fetch.link;
+                    let mut from = link.fetch("https://a.b/c", 5, &stop).unwrap();
+                    let mut got = Vec::new();
+                    if how == "stop" {
+                        std::thread::spawn(move || {
+                            sleep(Duration::from_millis(100));
+                            stop.stop();
+                        });
+                    }
+                    let read = if how == "drop" {
+                        from.read_exact(&mut [0]).map(|()| 1)
+                    } else {
+                        from.read_to_end(&mut got)
+                    };
+                    if how == "drop" {
+                        return Ok("dropped".into());
+                    }
+                    let read = read.map_err(|e| e.to_string());
+                    let quick = start.elapsed() < Duration::from_millis(300);
+                    Ok(format!("{read:?} {:?} quick={quick}", from.end()))
+                })
+                .await
+            }),
+        )
+        .route(
+            "/newest",
+            any(async move || newest.link.newest(&["Vital".into()])),
+        )
+        .route(
+            "/plugins",
+            any(async move || {
+                let h = &app.hello;
+                let folder = h.plugins.as_ref().map(|p| p.push_display.clone());
+                let owns = (h.owns("plugins"), h.owns("files"));
+                format!("{owns:?} {folder:?} {:?} {:?}", h.recipes, h.environment)
+            }),
+        )
 }
 
 /// One event each 200 ms, 3 of them.
@@ -1050,4 +1133,244 @@ fn a_head_that_is_too_long_hears_why() {
         let (said, good, _) = post(&go, &head, 0);
         assert!(good && said.starts_with("http/1.1 431"), "{good} {said}");
     }
+}
+
+/// The next message is this one.
+#[track_caller]
+fn want(go: &Go, text: &str) -> Vec<std::os::fd::OwnedFd> {
+    let (got, with) = go.receive().expect("no message");
+    assert_eq!(got, text, "log: {}", go.log());
+    with
+}
+
+#[test]
+fn a_turn_is_asked_for_and_given_back() {
+    let t = Folder::new();
+    let go = ready(&t);
+    for (n, how) in [(1, "plain"), (2, "panic")] {
+        let mut asks = begin(&go, &format!("/turn/{how}"));
+        want(&go, &format!(r#"{{"turn":{{"n":{n},"do":"job"}}}}"#));
+        go.send(&format!(r#"{{"turn":{{"n":{n},"refused":""}}}}"#), &[]);
+        want(&go, &format!(r#"{{"turn_over":{{"n":{n}}}}}"#));
+        let got = answer(&mut asks);
+        match how {
+            "plain" => assert_eq!(got, (200, "open=true".into())),
+            _ => assert_eq!(got.0, 500),
+        }
+    }
+    // no
+    let mut asks = begin(&go, "/turn/plain");
+    want(&go, r#"{"turn":{"n":3,"do":"job"}}"#);
+    go.send(r#"{"turn":{"n":3,"refused":"An update runs."}}"#, &[]);
+    assert_eq!(answer(&mut asks), (409, "An update runs.\n".into()));
+    go.send(r#"{"turn":{"n":3,"refused":""}}"#, &[]);
+    until("logged", || {
+        go.log().contains("turn ignored: number not known")
+    });
+}
+
+#[test]
+fn a_late_yes_is_given_back() {
+    let t = Folder::new();
+    let go = ready(&t);
+    let start = Instant::now();
+    let mut asks = begin(&go, "/turn/plain");
+    want(&go, r#"{"turn":{"n":1,"do":"job"}}"#);
+    let busy = "Push Manager is busy. Try again in a moment.\n";
+    assert_eq!(answer(&mut asks), (503, busy.into()));
+    assert!(start.elapsed() < Duration::from_secs(3)); // 1 s here
+    go.send(r#"{"turn":{"n":1,"refused":""}}"#, &[]);
+    want(&go, r#"{"turn_over":{"n":1}}"#);
+    // a late no: nothing to give back
+    let mut asks = begin(&go, "/turn/plain");
+    want(&go, r#"{"turn":{"n":2,"do":"job"}}"#);
+    assert_eq!(answer(&mut asks).0, 503);
+    go.send(r#"{"turn":{"n":2,"refused":"No."}}"#, &[]);
+    assert_eq!(get_on(&mut asks, "/newest").0, 200);
+    want(&go, r#"{"newest":["Vital"]}"#);
+}
+
+#[test]
+fn the_end_of_the_link_ends_who_waits_for_a_turn() {
+    let t = Folder::new();
+    let mut go = ready(&t);
+    let _asks = begin(&go, "/turn/plain");
+    want(&go, r#"{"turn":{"n":1,"do":"job"}}"#);
+    let start = Instant::now();
+    go.link = None;
+    // work gets 500 ms: that it ended before shows that nobody waited
+    assert!(go.want_end(SOON).success());
+    assert!(
+        start.elapsed() < Duration::from_millis(450),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn wrong_answers_are_ignored() {
+    let t = Folder::new();
+    let go = ready(&t);
+    for (text, why) in [
+        (
+            r#"{"turn":{"n":9,"refused":""}}"#,
+            "turn ignored: number not known",
+        ),
+        (r#"{"turn":{"refused":""}}"#, "turn ignored: no number"),
+        (r#"{"turn":{"n":1}}"#, "turn ignored: no text"),
+        (
+            r#"{"fetched":{"n":9,"error":""}}"#,
+            "fetched ignored: number not known",
+        ),
+        (
+            r#"{"fetched":{"n":1,"error":null}}"#,
+            "fetched ignored: no text",
+        ),
+    ] {
+        go.send(text, &[]);
+        until(why, || go.log().contains(why));
+    }
+    assert_eq!(go.get("/newest").0, 200);
+}
+
+#[test]
+fn one_thing_at_a_time_here_too() {
+    let t = Folder::new();
+    let go = Go::new(part(), &t.0);
+    go.send(&with_plugins(&hello(&t.0, false)), &[]);
+    go.want_ready(READY);
+    let mut first = begin(&go, "/own");
+    want(&go, r#"{"turn":{"n":1,"do":"change"}}"#);
+    assert_eq!(go.get("/own"), (409, "Does(Change)\n".into())); // without asking Go
+    go.send(r#"{"turn":{"n":1,"refused":"Go is busy."}}"#, &[]);
+    assert_eq!(answer(&mut first), (409, "Go is busy.\n".into()));
+    let mut next = begin(&go, "/own");
+    want(&go, r#"{"turn":{"n":2,"do":"change"}}"#);
+    go.send(r#"{"turn":{"n":2,"refused":""}}"#, &[]);
+    want(&go, r#"{"turn_over":{"n":2}}"#);
+    assert_eq!(answer(&mut next), (200, "changed".into()));
+}
+
+/// hello of a Go that knows the slice.
+fn with_plugins(hello: &str) -> String {
+    let more = r#""media":"/run/media","owns":["plugins"],"plugins":{"dir":"/p","vst3":"/v","library":"/l","configs":"/c","database":"/d","folders":"/f","racks":"/r","push_display":"/data/pd","backup":"/b","marker":"/m"},"recipes":[{"id":"vital"}],"environment":["RUNLEVEL=5","A=b=c"]"#;
+    hello.replace(r#""media":"/run/media""#, more)
+}
+
+#[test]
+fn hello_can_have_plugins() {
+    let t = Folder::new();
+    let all = with_plugins(&hello(&t.0, false));
+    let go = Go::new(part(), &t.0);
+    go.send(&all, &[]);
+    go.want_ready(READY);
+    let want = r#"(true, false) Some("/data/pd") [Object {"id": String("vital")}] ["RUNLEVEL=5", "A=b=c"]"#;
+    assert_eq!(go.get("/plugins").1, want);
+    drop(go);
+    // a Go before this slice
+    assert_eq!(ready(&t).get("/plugins").1, "(false, false) None [] []");
+    for (good, bad, field) in [
+        (r#""marker":"/m""#, r#""marker":"m""#, "plugins"),
+        (r#"["plugins"]"#, r#""plugins""#, "owns"),
+        (r#""A=b=c""#, "1", "environment"),
+        (r#"[{"id":"vital"}]"#, "{}", "recipes"),
+    ] {
+        let mut go = Go::new(part(), &t.0);
+        go.send(&all.replace(good, bad), &[]);
+        assert_eq!(go.want_end(SOON).code(), Some(1));
+        assert!(
+            go.log().contains(&format!("hello: bad {field}")),
+            "{}",
+            go.log()
+        );
+    }
+}
+
+/// The write end that comes with `fetch`.
+#[track_caller]
+fn fetch(go: &Go, n: u64) -> std::os::unix::net::UnixStream {
+    let ask = format!(r#"{{"fetch":{{"n":{n},"url":"https://a.b/c","size":5}}}}"#);
+    let mut with = want(go, &ask);
+    assert_eq!(with.len(), 1);
+    with.pop().unwrap().into()
+}
+
+#[test]
+fn go_downloads_and_we_read() {
+    let t = Folder::new();
+    let go = ready(&t);
+    let word = |n, error| {
+        go.send(
+            &format!(r#"{{"fetched":{{"n":{n},"error":"{error}"}}}}"#),
+            &[],
+        )
+    };
+    // its word after the last byte
+    let mut asks = begin(&go, "/fetch/all");
+    let mut to = fetch(&go, 1);
+    to.write_all(b"hello").unwrap();
+    drop(to);
+    sleep(Duration::from_millis(100));
+    word(1, "");
+    assert_eq!(answer(&mut asks).1, "Ok(5) Ok(()) quick=true");
+    // before it
+    let mut asks = begin(&go, "/fetch/all");
+    let mut to = fetch(&go, 2);
+    word(2, "");
+    sleep(Duration::from_millis(50));
+    to.write_all(b"hello").unwrap();
+    drop(to);
+    assert_eq!(answer(&mut asks).1, "Ok(5) Ok(()) quick=true");
+    // cut
+    let mut asks = begin(&go, "/fetch/all");
+    let mut to = fetch(&go, 3);
+    to.write_all(b"he").unwrap();
+    drop(to);
+    word(3, "it broke");
+    assert_eq!(answer(&mut asks).1, r#"Ok(2) Err("it broke") quick=true"#);
+    // no word
+    let mut asks = begin(&go, "/fetch/all");
+    drop(fetch(&go, 4));
+    let none = r#"Ok(0) Err("Push Manager did not say how the download ended") quick=true"#;
+    assert_eq!(answer(&mut asks).1, none);
+    word(4, "");
+    // the numbers go on, also after a turn
+    let mut asks = begin(&go, "/turn/plain");
+    want(&go, r#"{"turn":{"n":5,"do":"job"}}"#);
+    go.send(r#"{"turn":{"n":5,"refused":"No."}}"#, &[]);
+    assert_eq!(answer(&mut asks).0, 409);
+    assert_eq!(go.log().matches("ignored").count(), 0, "{}", go.log());
+}
+
+#[test]
+fn a_download_ends_when_we_want() {
+    let t = Folder::new();
+    let go = ready(&t);
+    // silent after the first byte: 1 s here
+    let mut asks = begin(&go, "/fetch/all");
+    let mut to = fetch(&go, 1);
+    to.write_all(b"h").unwrap();
+    let (_, text) = answer(&mut asks);
+    assert!(
+        text.starts_with(r#"Err("no data came for too long")"#),
+        "{text}"
+    );
+    // then our end is closed, and Go sees it
+    until("closed", || (&to).write_all(b"e").is_err());
+    let word = r#"{"fetched":{"n":1,"error":"broken pipe"}}"#;
+    go.send(word, &[]);
+    // stopped in the middle of a read
+    let mut asks = begin(&go, "/fetch/stop");
+    let to = fetch(&go, 2);
+    assert_eq!(answer(&mut asks).1, r#"Ok(0) Err("stopped") quick=true"#);
+    until("closed", || (&to).write_all(b"e").is_err());
+    // dropped
+    let mut asks = begin(&go, "/fetch/drop");
+    let mut to = fetch(&go, 3);
+    to.write_all(b"h").unwrap();
+    assert_eq!(answer(&mut asks).1, "dropped");
+    until("closed", || (&to).write_all(b"e").is_err());
+    go.send(r#"{"fetched":{"n":3,"error":"broken pipe"}}"#, &[]);
+    assert_eq!(go.get("/newest").0, 200);
+    assert_eq!(go.log().matches("ignored").count(), 0, "{}", go.log());
 }

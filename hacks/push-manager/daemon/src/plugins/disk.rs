@@ -1,0 +1,1 @@
+//! Folders, copies and hashes.

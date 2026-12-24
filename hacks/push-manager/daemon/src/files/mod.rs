@@ -2,11 +2,11 @@
 
 mod change;
 mod drives;
-mod form;
+pub mod form;
 mod list;
-mod place;
+pub mod place;
 mod shelf;
-mod steps;
+pub mod steps;
 mod transfer;
 mod zip;
 

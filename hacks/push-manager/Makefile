@@ -93,7 +93,8 @@ rust:
 # Its tests, only on Linux (Docker)
 test-rust:
 	../../scripts/rust-program.sh --clippy push-manager
-	../../scripts/rust-program.sh --test push-manager
+	@# SYS_NICE: Live gets nice 0 back, as root on the Push can
+	BOX_OPTIONS="--cap-add SYS_NICE" ../../scripts/rust-program.sh --test push-manager
 	@# with real drives, in a container of its own: it may mount
 	BOX_OPTIONS="--cap-add SYS_ADMIN --security-opt apparmor=unconfined" \
 	  TEST_ARGS="--bin push-manager -- --ignored --exact system::tests::real_drives" \

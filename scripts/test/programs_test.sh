@@ -9,5 +9,28 @@ for P in push-manager push-catalog; do
     HAS=$("hacks/$P/$P" -version) || { echo "FAIL: $P does not run"; exit 1; }
     [ "$HAS" = "$WANT" ] || { echo "FAIL: $P is $HAS, VERSION is $WANT. Build it again: make -C hacks/$P"; exit 1; }
 done
+# An update keeps two of them on the Push
+size() { wc -c <"$1" | tr -d ' '; }
+[ "$(size hacks/push-manager/src/rustpart/program)" -le 3400000 ] || { echo "FAIL: part in Rust is over 3.4 MB"; exit 1; }
+[ "$(size hacks/push-manager/push-manager)" -le 15000000 ] || { echo "FAIL: push-manager is over 15 MB"; exit 1; }
+# Does the check see a change of what is built in? On a copy that is in order
+COPY=$(mktemp -d)
+trap 'rm -rf "$COPY"' EXIT
+mkdir -p "$COPY/hacks/push-manager/src/plugins"
+cp -R Cargo.toml Cargo.lock scripts crates core "$COPY/"
+cp -R hacks/push-manager/daemon "$COPY/hacks/push-manager/"
+for D in plugins/helper pluginracks rustpart; do cp -R "hacks/push-manager/src/$D" "$COPY/hacks/push-manager/src/$D"; done
+SOURCES=$COPY/scripts/program-sources.sh
+{ sh "$SOURCES" && sh "$SOURCES" program; } >"$COPY/hacks/push-manager/src/rustpart/program.sources"
+sh "$SOURCES" check || { echo "FAIL: check says no to a copy that is in order"; exit 1; }
+for F in hacks/push-manager/src/plugins/helper/formats.py hacks/push-manager/src/plugins/helper/unpack.py \
+    hacks/push-manager/src/plugins/helper/plugin_job.py hacks/push-manager/src/pluginracks/plugin_info.py \
+    core/livedevice/templates/vst3-instrument.adg.xml; do
+    cp "$F" "$COPY/was"
+    printf ' ' >>"$COPY/$F"
+    ! sh "$SOURCES" check 2>/dev/null || { echo "FAIL: nobody sees a change in $F"; exit 1; }
+    cp "$COPY/was" "$COPY/$F"
+done
+sh "$SOURCES" check || { echo "FAIL: check says no after all is back"; exit 1; }
 sh scripts/program-sources.sh check || { echo "FAIL: old part in Rust"; exit 1; }
 echo "programs_test: ok"

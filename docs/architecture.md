@@ -217,7 +217,11 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 |---|---|
 | `query.rs` | Reads the query of an address as Go does, for all routes |
 | `main.rs`, `web.rs` | Start and end, the server, `work` for blocking code, errors with status and text |
-| `link.rs` | The control link to Go: settings, connections, opened files |
+| `link.rs` | The control link to Go: settings, connections, opened files, the turn (Go says who may change something now), downloads that Go does for Rust |
+| `run.rs` | Starts other programs. `Run`: a helper as user `ableton`, with limits for time and output, stopped at once when asked. `Script`: `/etc/init.d/push3`, with what a boot gives it (nice 0, no ignored signal, limits of init), because Live keeps it |
+| `owner.rs` | What the plugin routes share: one change at a time here, then the turn of Go |
+| `helpers.rs` | The Python helpers and the rack template (the same files as in Go, built in), and what `plugin_info.py` says |
+| `live/`, `plugins/`, `racks/`, `folders.rs` | The Plugins page. Not finished: `READY` is `false`, so Go answers these routes |
 | `tmp.rs` | The folder `files-tmp`: one Rust part at a time (waits 2 s for the one before, else exit code 3 without a line in the log), emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
 | `rest.rs` | An answer before the whole body has come (403, 413, 507): lets Go read it before the connection closes |
 | `files/place.rs` | The only way to a file of the user: checks the path and its links, then opens folder by folder without any link |
@@ -232,7 +236,8 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 
 `make rust` (Docker) builds it into `src/rustpart/program`. This file is committed, together with the
 hashes of its sources and of itself in `program.sources`. Run `make rust` and commit both after a
-change of `daemon/`, of the crates that it uses, of `scripts/rust-program.sh`, or of the root `Cargo.toml`
+change of `daemon/`, of the crates that it uses, of the Python helpers, of the rack template
+(`core/livedevice/templates/vst3-instrument.adg.xml`), of `scripts/rust-program.sh`, or of the root `Cargo.toml`
 and `Cargo.lock`. Then run `make` and commit `push-manager` too. `make` alone needs no Rust and no Docker.
 
 `make test-rust` (Docker) runs its tests three times: as they are, with a real mount (`SYS_ADMIN`), and with

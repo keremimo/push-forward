@@ -15,7 +15,10 @@ IMAGE=rust:1.92.0-bullseye@sha256:c6d501c039204c21e9fa374f234bd41bdc8b36cfd455a4
 TARGET=x86_64-unknown-linux-musl
 # All members, cargo reads them all
 SRC=(Cargo.toml Cargo.lock crates hacks/push-display/hook hacks/push-catalog/daemon hacks/push-catalog/src/index.html
-    hacks/push-manager/daemon)
+    hacks/push-manager/daemon
+    # built into push-manager, see helpers.rs
+    hacks/push-manager/src/plugins/helper/{formats,unpack,plugin_job}.py hacks/push-manager/src/pluginracks/plugin_info.py
+    core/livedevice/templates/vst3-instrument.adg.xml)
 
 [ $# -eq 2 ] || { sed -n '4,6s/^# *//p' "$0" >&2; exit 2; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

@@ -144,6 +144,7 @@ impl IntoResponse for Refused {
     }
 }
 
+/// No thread free, or no answer from Go.
 pub fn busy() -> Refused {
     Refused::new(StatusCode::SERVICE_UNAVAILABLE, BUSY)
 }

@@ -10,10 +10,12 @@ hyper = { version = "1", default-features = false, features = ["http1", "server"
 hyper-util = { version = "0.1", default-features = false, features = ["service", "tokio"] }
 percent-encoding = "2"
 png = "0.18"
+regex-lite = "0.1"
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 rustls-native-certs = "0.8"
 serde_json = { version = "1", default-features = false, features = ["std", "preserve_order"] }
+sha2 = "0.10"
 socket2 = "0.6"
 tar = { version = "0.4", default-features = false }
 tokio = { version = "1", default-features = false, features = ["rt", "net", "signal", "sync", "time"] }

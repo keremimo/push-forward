@@ -86,9 +86,9 @@ pub enum Kind {
 /// Of new files and folders: that of the folder they go in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Owner {
-    uid: u32,
-    gid: u32,
-    setgid: bool, // new folders get it too, as from the kernel
+    pub uid: u32,
+    pub gid: u32,
+    pub setgid: bool, // new folders get it too, as from the kernel
 }
 
 /// The path as Go's filepath.Clean gives it.
