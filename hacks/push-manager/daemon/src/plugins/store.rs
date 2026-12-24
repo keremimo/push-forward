@@ -58,6 +58,8 @@ pub struct Store {
     pub(super) recipes: Vec<Recipe>,
     pub(super) disk: Disk,
     taken: Taken,
+    /// The state file at the last look of the page, and what it says.
+    seen: Mutex<Option<(Vec<u8>, Arc<State>)>>,
     /// Bundles of the user: time of the last change, and what they hold.
     pub(super) infos: Mutex<HashMap<PathBuf, (i64, Info)>>,
     /// Until we end, or are killed.
@@ -208,6 +210,7 @@ impl Store {
             recipes,
             disk: Disk::new(link, steps, user),
             taken: Taken::default(),
+            seen: Mutex::default(),
             infos: Mutex::default(),
             _owner: own(&paths.dir, link)?,
         }))
@@ -215,12 +218,38 @@ impl Store {
 
     /// No file: empty. A bad file is an error. Waits for nobody.
     pub fn load(&self) -> Result<State, String> {
-        let read = top(&self.paths.dir).and_then(|dir| disk::read(&dir, STATE.as_ref()));
-        let named = |why: String| format!("{}: {why}", self.paths.dir.join(STATE).display());
-        match read {
-            Err(Fault::Gone(_)) => Ok(State::default()),
-            read => State::read(&read.map_err(|e| named(e.into()))?).map_err(named),
+        match self.read()? {
+            None => Ok(State::default()),
+            Some(text) => State::read(&text).map_err(|e| self.named(e)),
         }
+    }
+
+    /// The same for the page, which asks often: reads the file each time, but the same bytes are
+    /// understood only once.
+    pub fn look(&self) -> Result<Arc<State>, String> {
+        let Some(text) = self.read()? else {
+            return Ok(Arc::default());
+        };
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, state)) = seen.as_ref().filter(|(before, _)| *before == text) {
+            return Ok(state.clone());
+        }
+        let state = Arc::new(State::read(&text).map_err(|e| self.named(e))?);
+        *seen = Some((text, state.clone()));
+        Ok(state)
+    }
+
+    /// None: no file.
+    fn read(&self) -> Result<Option<Vec<u8>>, String> {
+        let read = top(&self.paths.dir).and_then(|dir| disk::read(&dir, STATE.as_ref()));
+        match read {
+            Err(Fault::Gone(_)) => Ok(None),
+            read => read.map(Some).map_err(|e| self.named(e.into())),
+        }
+    }
+
+    fn named(&self, why: String) -> String {
+        format!("{}: {why}", self.paths.dir.join(STATE).display())
     }
 
     pub(super) fn save(&self, state: &State) -> Result<(), String> {

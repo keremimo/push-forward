@@ -711,6 +711,49 @@ fn start_error_shown() {
     assert!(e.starts_with(&format!("{why} ")), "{e}");
 }
 
+/// Parsing and text are kept, never what is shown: a change of the same length and time counts too.
+#[test]
+fn the_page_never_shows_an_old_state() {
+    let f = Push::new();
+    fs::write(f.top.join("p/state.json"), "").unwrap(); // the first look, too
+    assert!(!f.get()["error"].as_str().unwrap().is_empty());
+    fs::remove_file(f.top.join("p/state.json")).unwrap();
+    f.install();
+    let first = f.get();
+    assert_eq!(
+        (f.get(), &first["rows"][0]["phase"]),
+        (first.clone(), &json!("restart"))
+    );
+    let path = f.top.join("p/state.json");
+    let time = fs::metadata(&path).unwrap().modified().unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(&path, text.replace("\"restart\"", "\"removed\"")).unwrap();
+    let file = fs::File::options().append(true).open(&path).unwrap();
+    file.set_modified(time).unwrap();
+    assert_eq!(f.get()["rows"][0]["phase"], "removed");
+    fs::write(&path, "{").unwrap();
+    assert!(!f.get()["error"].as_str().unwrap().is_empty());
+    fs::write(&path, &text).unwrap();
+    assert_eq!(f.get(), first);
+
+    f.fake().scan = Scan::Off;
+    f.fake().busy = true;
+    let now = f.get();
+    assert_eq!(
+        (&now["scan"], &now["restarting"]),
+        (&json!("off"), &json!(true))
+    );
+    fs::remove_dir_all(f.vst3("Vital.vst3")).unwrap();
+    assert_eq!(f.get()["rows"][0]["installed"], false);
+    f.all.page().job.notes.push("news".into());
+    assert_eq!(
+        f.get()["job"]["notes"].as_array().unwrap().last().unwrap(),
+        "news"
+    );
+    fs::remove_file(&path).unwrap();
+    assert_eq!(f.get()["rows"][0]["managed"], false);
+}
+
 #[test]
 fn read_only_keeps_state() {
     let f = Push::new();
@@ -739,7 +782,7 @@ fn read_only_keeps_state() {
     f.touch_database(9);
     all.look();
     thread::sleep(Duration::from_millis(50));
-    assert_eq!(all.look()["rows"][0]["phase"], "restart");
+    assert_eq!(all.look().rows[0].phase, "restart");
     assert_eq!(f.fake().lists, 0);
 }
 

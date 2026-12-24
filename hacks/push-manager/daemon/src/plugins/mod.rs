@@ -23,7 +23,7 @@ mod state;
 mod store;
 mod upload;
 
-use crate::folders::{answer, body, method};
+use crate::folders::{answer, body, go_text, method};
 use crate::helpers;
 use crate::link::Turn;
 use crate::live::{Live, Scan, Work as Restart};
@@ -33,10 +33,11 @@ use crate::racks::Racks;
 use crate::run::{Run, Stop};
 use crate::web::{AtEnd, Refused, work};
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::Request;
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{Method, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use helper::Tools;
 use job::{Did, Order, panicked};
@@ -132,7 +133,7 @@ impl Others for Real {
 
 /// The job that runs, or the last one. Notes and error stay until the next one; a restart adds to
 /// them.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 struct Shown {
     running: bool,
     stopping: bool,
@@ -145,6 +146,17 @@ struct Shown {
     /// 0: not known
     total: u64,
     notes: Vec<String>,
+    error: String,
+}
+
+/// All that the page shows.
+#[derive(PartialEq)]
+struct Shows {
+    rows: Vec<Row>,
+    job: Shown,
+    scan: Scan,
+    restart_needed: bool,
+    restarting: bool,
     error: String,
 }
 
@@ -182,6 +194,8 @@ struct Plugins {
     /// Not there: its lock is not ours yet, or it can never be.
     store: OnceLock<Arc<Store>>,
     page: Mutex<Page>,
+    /// The last answer to GET. All in it is looked up each time, only the same text is not made again.
+    answered: Mutex<Option<(Shows, Bytes)>>,
 }
 
 /// Also begins the start of the owner on a thread of its own, if `hello.owns` says so.
@@ -265,6 +279,7 @@ impl Plugins {
             limits: upload::LIMITS,
             store: OnceLock::new(),
             page: Mutex::default(),
+            answered: Mutex::default(),
         })
     }
 
@@ -352,7 +367,10 @@ impl Plugins {
             if *request.method() != Method::GET {
                 return method("GET required");
             }
-            answer(work(move || Ok(all.look())).await)
+            match work(move || Ok(all.text(all.look()))).await {
+                Ok(text) => ([(CONTENT_TYPE, "application/json")], text).into_response(),
+                Err(e) => answer(Err(e)),
+            }
         };
         Router::new()
             .route("/api/plugins", any(get))
@@ -379,15 +397,15 @@ impl Plugins {
     }
 
     /// GET: writes nothing, waits for no job. The page asks every second.
-    fn look(self: &Arc<Self>) -> Value {
+    fn look(self: &Arc<Self>) -> Shows {
         let job = self.page().job.clone();
         let (now, restarting) = (self.owner.now(), self.others.busy());
-        let (mut rows, mut state) = (Vec::new(), State::default());
+        let (mut rows, mut state) = (Vec::new(), Arc::<State>::default());
         let mut error = String::new();
         match (&now, self.store.get()) {
             (Now::Broken(why), _) => error.clone_from(why),
             (_, None) => error = STARTS.into(),
-            (_, Some(store)) => match store.load() {
+            (_, Some(store)) => match store.look() {
                 Err(e) => error = e,
                 Ok(now_there) => {
                     state = now_there;
@@ -409,18 +427,24 @@ impl Plugins {
             },
         }
         let error = format!("{} {error}", self.others.trouble());
-        json!({
-            "rows": rows.iter().map(row).collect::<Vec<_>>(),
-            "job": shown(&job),
-            "scan": match self.others.scan() {
-                Scan::On => "on",
-                Scan::Off => "off",
-                Scan::Unknown => "unknown",
-            },
-            "restart_needed": state.needs_restart(),
-            "restarting": restarting,
-            "error": error.trim(),
-        })
+        Shows {
+            rows,
+            job,
+            scan: self.others.scan(),
+            restart_needed: state.needs_restart(),
+            restarting,
+            error: error.trim().into(),
+        }
+    }
+
+    fn text(&self, shows: Shows) -> Bytes {
+        let mut last = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, text)) = last.as_ref().filter(|(before, _)| *before == shows) {
+            return text.clone();
+        }
+        let text = Bytes::from(go_text(&shows.json(), 2) + "\n");
+        *last = Some((shows, text.clone()));
+        text
     }
 
     /// A cut set blocks every change. Tries to end it, not often, and gives what the last try said.
@@ -781,6 +805,23 @@ async fn texts<const N: usize>(request: Request, keys: [&str; N]) -> Result<[Str
         return Err(no(StatusCode::BAD_REQUEST, text));
     }
     Ok(keys.map(|key| all[key].as_str().unwrap_or_default().into()))
+}
+
+impl Shows {
+    fn json(&self) -> Value {
+        json!({
+            "rows": self.rows.iter().map(row).collect::<Vec<_>>(),
+            "job": shown(&self.job),
+            "scan": match self.scan {
+                Scan::On => "on",
+                Scan::Off => "off",
+                Scan::Unknown => "unknown",
+            },
+            "restart_needed": self.restart_needed,
+            "restarting": self.restarting,
+            "error": self.error,
+        })
+    }
 }
 
 fn shown(job: &Shown) -> Value {
