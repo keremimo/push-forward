@@ -885,6 +885,11 @@ impl Plugin {
         self.take_hidden(state);
     }
 
+    /// Some plugins take a state in only while they run. Before that their knobs show the old values.
+    pub fn show_values(&self) {
+        self.tell_controller(&self.window.state());
+    }
+
     pub fn take_hidden(&mut self, state: &[u8]) {
         if let Some(hidden) = &mut self.hidden {
             hidden.set_state(state);

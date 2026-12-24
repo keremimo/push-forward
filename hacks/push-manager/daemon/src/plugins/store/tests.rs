@@ -4,6 +4,7 @@
 mod apply;
 mod cuts;
 mod files;
+mod links;
 mod packs;
 mod place;
 mod recorded;

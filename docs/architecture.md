@@ -108,6 +108,7 @@ New shared code for our own programs goes into the crates.
 | `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads. Nothing opens `/dev/snd` before 30 s of uptime: `Out::open` and `listen` want a value that only `wait_settled` gives | `core/alsaseq`, buttons and encoders of `core/push3` |
 | `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`). And `Usb`: the screen while Push3 is stopped | `core/display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
 | `push-shm` | The layout of the shared files. The hook uses it too | |
+| `plugin-link` | A VST3 that Live loads in front of a real plugin. See "The live link" below | |
 | `compare` | Not a crate: the recordings of what the Go code does, and the tools that make them ([README](../crates/compare/README.md)) | |
 
 How `push-screen` works:
@@ -275,6 +276,43 @@ and `Cargo.lock`. Then run `make` and commit `push-manager` too. `make` alone ne
 `make test-rust` (Docker) runs its tests three times: as they are, with a real mount (`SYS_ADMIN`), and with
 FAT and ext4 images that are pulled out in the middle (`--privileged`, because of the loop devices). How the whole
 program is tested, Go against Rust, is in `hacks/push-manager/test/README.md`.
+
+### The live link
+
+A window of a plugin in the web page is a second copy of the plugin. `plugin-link`
+(`crates/plugin-link/`) joins it to the one in Live.
+
+- Live loads our bundle in place of the plugin. Ours loads the real one and passes everything on:
+  class IDs, names, buses, state. The sound does not go through us: Live gets the plugin's
+  own audio object. Live gets no window.
+- For each device in Live, a thread waits at a socket: `link-PID-NO.sock` in
+  `/tmp/push-link/<hash of the bundle's name>/` (`links::sockets`). It uses no processor time while no
+  window is open. Its messages are listed at the top of `src/wire.rs`.
+- A knob in the window goes through Live's own `beginEdit`, `performEdit` and `endEdit`. If
+  the window dies, we end the open edits.
+- After a whole state (a preset), the controller gets the plugin's state again after 60, 250, 1000
+  and 3000 ms, until its values are new and stay the same. Then Live reads them (`restartComponent`). The
+  reason: Surge XT takes a state in only at a later audio block, and before that it shows
+  the old values. If the device is off in Live for longer than that, the knobs stay old until the next
+  change.
+- If Live deletes a device while our call into Live hangs, Live waits 3 seconds at most.
+
+`daemon/src/plugins/links.rs` puts it in and takes it out:
+
+| Place | What |
+|---|---|
+| `/data/.vst3/X.vst3` | What Live loads: the plugin, or ours |
+| `/data/.vst3-linked/X.vst3` | Ours, ready to go in. Or the plugin, while ours is in |
+| `/data/.vst3-linked/X.vst3.new` | A newer one of ours, until the next restart of Live |
+| `/data/push-hack/plugins/links.json` | The switches that are on |
+| `/data/push-hack/plugins/plugin-link.so` | Our program. The installer does not bring it yet |
+
+`Store::set_link` turns a switch and makes our bundle, while Live runs. At the next restart of
+Live, the two bundles change places in one step of the disk, so a power cut leaves
+the one or the other. An update or a removal of the plugin takes ours out first. Our
+bundle works without Push Manager. So after an uninstall the plugin still plays, but it stays in
+`.vst3-linked`: never delete that folder. The part in Go does not know the link: it treats
+the bundle as changed by the user, and leaves it alone.
 
 ### How plugins are installed
 

@@ -6,6 +6,7 @@
 //!     POST /api/plugins/cancel                        stops the job
 //!     POST /api/plugins/remove       {"id"}           goes away at the next restart
 //!     POST /api/plugins/pack/remove  {"plugin","pack"}
+//!     POST /api/plugins/link         {"plugin","on"}  "on" or "": its window edits the one in Live
 //!     POST /api/plugins/restart                       restarts Live
 //!     /api/plugins/window...                          a plugin's own window, see window.rs
 
@@ -17,6 +18,7 @@ mod fetch;
 mod helper;
 mod install;
 mod job;
+mod links;
 mod packs;
 mod recipe;
 mod rows;
@@ -383,6 +385,7 @@ impl Plugins {
             .route("/api/plugins/add", post!(Plugins::add))
             .route("/api/plugins/cancel", post!(Plugins::cancel))
             .route("/api/plugins/remove", post!(Plugins::remove))
+            .route("/api/plugins/link", post!(Plugins::link))
             .route("/api/plugins/pack/remove", post!(Plugins::remove_pack))
             .route("/api/plugins/restart", post!(Plugins::restart))
     }
@@ -436,7 +439,8 @@ impl Plugins {
             rows,
             job,
             scan: self.others.scan(),
-            restart_needed: state.needs_restart(),
+            restart_needed: state.needs_restart()
+                || self.store.get().is_some_and(|s| s.links_wait()),
             restarting,
             error: error.trim().into(),
         }
@@ -743,6 +747,19 @@ impl Plugins {
                     "This plugin was not installed by Push Manager.",
                 )),
             }
+        })
+        .await
+    }
+
+    /// Works after the next restart of Live.
+    async fn link(self: Arc<Self>, request: Request) -> Result<Value, Refused> {
+        let [plugin, on] = texts(request, ["plugin", "on"]).await?;
+        work(move || {
+            let _turn = self.begin(Turn::Change)?;
+            self.store()?
+                .set_link(&plugin, on == "on")
+                .map_err(failed)?;
+            Ok(json!({ "ok": true }))
         })
         .await
     }

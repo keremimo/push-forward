@@ -461,11 +461,18 @@ impl<'a> Homes<'a> {
             .map_or(Ok(false), |(folder, name)| disk::there(folder, name))
     }
 
-    /// The bundle is there and has this hash. Err: that cannot be known.
+    /// The bundle is there and has this hash. Err: that cannot be known. Ours of a link is there: the
+    /// maker's one behind it counts.
     pub fn same(&self, path: &str, hash: &str, clock: Clock) -> Done<bool> {
-        self.at(path).map_or(Ok(false), |(folder, name)| {
-            disk::same_tree(folder, name, hash, clock)
-        })
+        let Some((folder, name)) = self.at(path) else {
+            return Ok(false);
+        };
+        if !self.is_staged(path)
+            && let Some(same) = self.store.same_linked(name, hash, clock)?
+        {
+            return Ok(same);
+        }
+        disk::same_tree(folder, name, hash, clock)
     }
 
     /// Renames are on the disk before the state tells of them.

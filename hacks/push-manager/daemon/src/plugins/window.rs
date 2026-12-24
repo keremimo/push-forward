@@ -2,7 +2,8 @@
 //!
 //!     GET  /api/plugins/window                       which plugins have one, and what is open
 //!     POST /api/plugins/window/pin     {"plugin"}    shows a PIN on the Push
-//!     POST /api/plugins/window/open    {"plugin","pin"}   gives {"session"}
+//!     POST /api/plugins/window/open    {"plugin","pin","device"}   gives {"session"}. device: number
+//!                                      of a linked one in Live, or ""
 //!     POST /api/plugins/window/again   {"session"}   after it has ended
 //!     POST /api/plugins/window/token   {"session"}   gives {"token"} for one WebSocket
 //!     POST /api/plugins/window/send    {"session"}   gives Live the whole sound
@@ -16,6 +17,7 @@ mod socket;
 
 use super::bundles::{bundle_name, exists, has_live_device};
 use super::disk::{base, path_in};
+use super::links::{Link, sockets};
 use super::store::Store;
 use super::{conflict, no, texts};
 use crate::folders::{answer, method};
@@ -30,6 +32,7 @@ use axum::http::{Method, StatusCode};
 use axum::routing::any;
 use rustix::rand::{GetRandomFlags, getrandom};
 use serde_json::{Map, Value, json};
+use std::fs;
 use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::ChildStdin;
@@ -86,13 +89,15 @@ struct Session {
     secret: String,
     /// name of the bundle
     plugin: String,
+    /// The linked one in Live that the user chose.
+    device: Option<u32>,
     phase: Phase,
     step: String,
     done: u64,
     total: u64,
     size: (u64, u64),
-    /// Linked copies in the Set, the window has the first. 0: no link.
-    devices: usize,
+    /// Of the device in Live.
+    linked: Option<u32>,
     /// a preset goes to Live only with the button
     manual: bool,
     /// Why it ended, for the user.
@@ -109,17 +114,18 @@ struct Session {
 }
 
 impl Session {
-    fn new(plugin: String) -> Session {
+    fn new(plugin: String, device: Option<u32>) -> Session {
         Session {
             number: 0,
             secret: secret(),
             plugin,
+            device,
             phase: Phase::Starts,
             step: "Starting".into(),
             done: 0,
             total: 0,
             size: (0, 0),
-            devices: 0,
+            linked: None,
             manual: false,
             error: String::new(),
             ended: None,
@@ -146,7 +152,7 @@ impl Session {
             "total": self.total,
             "width": self.size.0,
             "height": self.size.1,
-            "devices": self.devices,
+            "linked": self.linked,
             "manual": self.manual,
             "error": self.error,
         })
@@ -204,6 +210,29 @@ impl Store {
             && !exists(path.join("Contents/x86_64-win"))
             && !has_live_device(path)
     }
+}
+
+/// The devices of a linked plugin in this Live, with their sockets.
+fn devices(bundle: &str, live: Option<u32>) -> Vec<(u32, PathBuf)> {
+    devices_in(&sockets(bundle), live)
+}
+
+/// Files link-<number of Live>-<device>.sock.
+fn devices_in(folder: &Path, live: Option<u32>) -> Vec<(u32, PathBuf)> {
+    let Some(start) = live.map(|n| format!("link-{n}-")) else {
+        return Vec::new();
+    };
+    let device = |name: &str| {
+        name.strip_prefix(&start)?
+            .strip_suffix(".sock")?
+            .parse()
+            .ok()
+    };
+    let all = fs::read_dir(folder).into_iter().flatten().flatten();
+    let all = all.filter_map(|e| Some((device(e.file_name().to_str()?)?, e.path())));
+    let mut all: Vec<_> = all.collect();
+    all.sort_unstable();
+    all
 }
 
 impl Windows {
@@ -267,10 +296,23 @@ impl Windows {
                 return method("GET required");
             }
             let look = work(move || {
-                let plugins = with().map(|store| store.windows()).transpose();
+                let store = with();
+                let plugins = store.as_ref().map(|store| store.windows()).transpose();
                 let plugins = plugins.unwrap_or_default().unwrap_or_default(); // the page has the error
+                let links = store
+                    .and_then(|store| store.links().ok())
+                    .unwrap_or_default();
+                let live = all.live.number();
+                let link = |link: Link| {
+                    let devices = devices(&link.bundle, live);
+                    let devices: Vec<_> = devices.into_iter().map(|(number, _)| number).collect();
+                    let text = json!({ "on": link.on, "is_in": link.is_in, "devices": devices });
+                    (link.bundle, text)
+                };
+                let links: Map<_, _> = links.into_iter().map(link).collect();
                 let all = all.all();
-                Ok(json!({ "plugins": plugins, "window": all.session.as_ref().map(Session::json) }))
+                let window = all.session.as_ref().map(Session::json);
+                Ok(json!({ "plugins": plugins, "links": links, "window": window }))
             });
             answer(look.await)
         };
@@ -279,7 +321,7 @@ impl Windows {
             .route("/api/plugins/window/pin", post!(["plugin"], Windows::pin))
             .route(
                 "/api/plugins/window/open",
-                post!(["plugin", "pin"], Windows::open),
+                post!(["plugin", "pin", "device"], Windows::open),
             )
             .route(
                 "/api/plugins/window/again",
@@ -341,7 +383,7 @@ impl Windows {
     fn open(
         self: &Arc<Self>,
         store: &Arc<Store>,
-        [plugin, digits]: [String; 2],
+        [plugin, digits, device]: [String; 3],
     ) -> Result<Value, Refused> {
         let digits: String = digits.chars().filter(|c| !c.is_whitespace()).collect();
         let forbidden = |text: &str| Err(no(StatusCode::FORBIDDEN, text));
@@ -367,7 +409,7 @@ impl Windows {
             (all.wrong, all.pin) = (0, None);
         }
         let _ = self.owner.app.link.show(&[("The window opens", 2)], 1);
-        self.start(store, Session::new(plugin))
+        self.start(store, Session::new(plugin, device.parse().ok()))
     }
 
     /// In the place of the one before.
@@ -423,8 +465,8 @@ impl Windows {
         store: &Arc<Store>,
         [secret]: [String; 1],
     ) -> Result<Value, Refused> {
-        let plugin = self.mine(&secret, |s| s.plugin.clone())?;
-        let mut session = Session::new(plugin);
+        let (plugin, device) = self.mine(&secret, |s| (s.plugin.clone(), s.device))?;
+        let mut session = Session::new(plugin, device);
         session.secret = secret;
         self.start(store, session)
     }

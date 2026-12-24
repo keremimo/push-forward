@@ -2,15 +2,14 @@
 //! thread is their parent. They end with it, see `be_small` in window/src/window.rs.
 
 use super::screen::{Programs, ready};
-use super::{Phase, Windows};
+use super::{Phase, Windows, devices};
 use crate::log;
-use crate::plugins::disk::path_in;
 use crate::plugins::store::Store;
 use crate::run::User;
 use rustix::param::page_size;
 use rustix::process::{Pid, Signal, geteuid, kill_process_group};
 use std::ffi::OsString;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, chown};
@@ -88,8 +87,15 @@ pub fn window(all: &Windows, store: &Store, number: u64) -> Result<(), String> {
         return Err("The Push has not enough free memory for a window now.".into());
     }
     report("Opening the window", 0, 0);
-    let bundle = PathBuf::from(path_in(&store.vst3, &plugin));
-    let opened = Opened::new(all, number, &programs, &bundle)?;
+    // with a link, ours is in the place of the maker's one
+    let bundle = store.real_bundle(&plugin)?;
+    let chosen = all.with(number, |s| s.device).flatten();
+    let devices = devices(&plugin, all.live.number());
+    let at = devices.iter().position(|(n, _)| Some(*n) == chosen);
+    let device = devices.into_iter().nth(at.unwrap_or(0));
+    all.with(number, |s| s.linked = device.as_ref().map(|(n, _)| *n));
+    let link = device.map(|(_, socket)| socket);
+    let opened = Opened::new(all, number, &programs, (&bundle, link.as_deref()))?;
     let alive = opened.alive(all, number, &stop);
     let Opened { said, .. } = opened; // both have ended now
     if alive.is_err() {
@@ -119,7 +125,7 @@ impl Opened {
         all: &Windows,
         number: u64,
         programs: &Programs,
-        bundle: &Path,
+        (bundle, link): (&Path, Option<&Path>),
     ) -> Result<Opened, String> {
         let user = User::find("ableton").map_err(|e| e.to_string())?;
         let place = programs.home.join("run");
@@ -186,27 +192,21 @@ impl Opened {
             }
         };
 
-        // its wrapper for the link has the path of the real one
-        let link = Linked::read(bundle, all.live.number());
         let mut command = Command::new(&programs.ours);
         command
             .env_clear()
             .envs(environment.iter().map(|(k, v)| (k, v)))
             .env("DISPLAY", format!(":{}", display.trim()))
-            .stdin(Stdio::piped());
-        match &link {
-            Some(link) => command.arg(&link.real),
-            None => command.arg(bundle),
-        };
-        if let Some(socket) = link.as_ref().and_then(|link| link.socket.as_ref()) {
+            .stdin(Stdio::piped())
+            .arg(bundle);
+        if let Some(socket) = link {
             command.arg("--link").arg(socket);
         }
         let mut program = start(&mut command)?;
         let (send, news) = channel();
         listen(&mut program.0, send, &said)?;
-        let devices = link.map_or(0, |link| link.devices);
         let input = program.0.stdin.take();
-        all.with(number, |s| (s.devices, s.input) = (devices, input));
+        all.with(number, |s| s.input = input);
         Ok(Opened {
             program,
             screen,
@@ -397,73 +397,4 @@ fn available() -> Option<u64> {
     let text = fs::read_to_string("/proc/meminfo").ok()?;
     let line = text.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
     Some(line.trim().split(' ').next()?.parse::<u64>().ok()? << 10)
-}
-
-/// Our wrapper stands in front of the plugin in Live: link.txt in it names the real one and the
-/// folder of the sockets, link-<number of Live>-<device>.sock.
-struct Linked {
-    real: PathBuf,
-    /// Of the first device in the Set. None: it is in no Set now.
-    socket: Option<PathBuf>,
-    devices: usize,
-}
-
-impl Linked {
-    fn read(bundle: &Path, live: Option<u32>) -> Option<Linked> {
-        let mut text = String::new();
-        let file = File::open(bundle.join("Contents/x86_64-linux/link.txt")).ok()?;
-        file.take(8192).read_to_string(&mut text).ok()?;
-        let mut lines = text.lines().filter(|l| l.starts_with('/'));
-        let (real, folder) = (Path::new(lines.next()?), Path::new(lines.next()?));
-        // X.vst3/Contents/x86_64-linux/X.so
-        let real = real.ancestors().nth(3)?.into();
-        let start = live.map(|n| format!("link-{n}-"));
-        let device = |name: &str| -> Option<u32> {
-            name.strip_prefix(start.as_ref()?)?
-                .strip_suffix(".sock")?
-                .parse()
-                .ok()
-        };
-        let all = fs::read_dir(folder).into_iter().flatten().flatten();
-        let all = all.filter_map(|e| Some((device(e.file_name().to_str()?)?, e.path())));
-        let all: Vec<_> = all.collect();
-        Some(Linked {
-            real,
-            devices: all.len(),
-            socket: all.into_iter().min().map(|(_, path)| path),
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_wrapper_names_the_real_one_and_the_first_device() {
-        let top = std::env::temp_dir().join(format!("window-link-{}", std::process::id()));
-        let bundle = top.join("A.vst3");
-        let inner = bundle.join("Contents/x86_64-linux");
-        fs::create_dir_all(&inner).unwrap();
-        assert!(Linked::read(&bundle, Some(7)).is_none());
-        fs::write(
-            inner.join("link.txt"),
-            format!("/real/A.vst3/Contents/x86_64-linux/A.so\n{}\n", top.display()),
-        )
-        .unwrap();
-        for name in [
-            "link-7-10.sock",
-            "link-7-2.sock",
-            "link-77-0.sock",
-            "link-7-x.sock",
-        ] {
-            fs::write(top.join(name), "").unwrap();
-        }
-        let link = Linked::read(&bundle, Some(7)).unwrap();
-        assert_eq!(link.real, Path::new("/real/A.vst3"));
-        assert_eq!(link.devices, 2);
-        assert_eq!(link.socket.unwrap(), top.join("link-7-2.sock"));
-        assert!(Linked::read(&bundle, None).unwrap().socket.is_none());
-        fs::remove_dir_all(&top).unwrap();
-    }
 }

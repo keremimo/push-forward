@@ -2280,7 +2280,7 @@ function stopPlugins() {
   PLUG.visit++;
   clearTimeout(PLUG.timer);
   PLUG.seq++; // answer on its way: drop it
-  for (const id of ['plug-ask', 'plug-pick', 'win-pin']) if ($(id).open) $(id).close('');
+  for (const id of ['plug-ask', 'plug-pick', 'win-pick', 'win-pin']) if ($(id).open) $(id).close('');
 }
 
 // Gives the fresh answer, null = none. hidden: ask also when the tab is hidden.
@@ -2460,10 +2460,16 @@ function plugRowHTML(r, open, id) {
     + (r.recipe && r.installed && !r.managed ? btn('manage', 'Manage') : '')
     + (wins.length === 1 ? btn('window', 'Open window') : '')
     + (r.managed ? btn('remove', 'Remove') : '');
-  const windows = wins.length < 2 || r.phase === 'removing' ? '' : `<ul>${wins.map((w, i) => `<li>
-      <div class="plug-pack"><span class="plug-pack-name">${esc(w.replace(/\.vst3$/, ''))}</span></div>
-      <button class="plug-btn" data-act="window" data-i="${i}" data-k="window${i}" aria-label="Open window ${esc(w)}">Open window</button>
-    </li>`).join('')}</ul>`;
+  const windows = r.phase === 'removing' || !wins.length ? '' : `<ul>${wins.map((w, i) => {
+    const {on, is_in} = WIN.links[w] || {}, name = esc(winName(w));
+    const wait = !!on === !!is_in ? '' : ' Works after Restart Live.';
+    return `<li>
+      <div class="plug-pack"><span class="plug-pack-name">${wins.length > 1 ? name + ': edit' : 'Edit'} live</span>
+        <span class="plug-meta">${on ? 'On: what you change in the window changes in your Set.' : 'Off: the window is a second copy. Your Set does not change.'}${wait}</span></div>
+      ${wins.length > 1 ? `<button class="plug-btn" data-act="window" data-i="${i}" data-k="window${i}" aria-label="Open window ${name}">Open window</button>` : ''}
+      <button class="plug-btn" role="switch" aria-checked="${!!on}" data-act="link" data-i="${i}" data-k="link${i}" aria-label="Edit live ${name}">Turn ${on ? 'off' : 'on'}</button>
+    </li>`;
+  }).join('')}</ul>`;
   const packs = r.packs.map((p, i) => `<li>
       <div class="plug-pack"><span class="plug-pack-name">${esc(p.name)}</span>
         <span class="plug-meta">${plugCount(p.count)}${p.same > 0 ? `, ${plugNum(p.same)} ${p.same === 1 ? 'was' : 'were'} in your library already` : ''}</span></div>
@@ -2621,6 +2627,12 @@ const PLUG_ACTS = {
     await plugLoad();
   },
   async window(r, btn) { await winAsk((WIN.plugins[r.id] || [])[btn.dataset.i || 0]); },
+  async link(r, btn) {
+    const plugin = (WIN.plugins[r.id] || [])[btn.dataset.i], on = !(WIN.links[plugin] || {}).on;
+    if (!plugin || on && !await plugAsk(`Edit ${winName(plugin)} live? What you change in its window then changes in your Set.`, 'Turn on',
+      'Push Manager puts a small part of its own in front of this plugin when you press Restart Live. The plugin itself does not change.')) return;
+    if (await plugDo('link', {plugin, on: on ? 'on' : ''})) plugSay('It works after Restart Live.');
+  },
   async add() {
     const what = await plugDialog('plug-pick');
     if (what) $(what === 'folder' ? 'plug-folder' : 'plug-files').click();
@@ -2718,6 +2730,7 @@ document.addEventListener('visibilitychange', () => {
 // It runs on Push, noVNC shows it. The server says how far it is, once a second.
 const WIN = {
   plugins: {},       // row id -> bundles that have a window
+  links: {},         // bundle -> {on, is_in, devices}: the window can edit the one in Live
   shown: false,
   id: sessionStorage.getItem('win') || '', // secret of our window: also good after a reload
   rfb: null,
@@ -2730,9 +2743,10 @@ async function winPlugins() {
   try {
     const res = await fetch('/api/plugins/window', {signal: AbortSignal.timeout(8000)});
     if (!res.ok) return;
-    const now = (await res.json()).plugins;
-    const same = JSON.stringify(now) === JSON.stringify(WIN.plugins);
-    WIN.plugins = now;
+    const {plugins, links} = await res.json();
+    const same = JSON.stringify([plugins, links]) === JSON.stringify([WIN.plugins, WIN.links]);
+    WIN.plugins = plugins;
+    WIN.links = links;
     if (!same) plugRender();
   } catch (e) { /* the page says it for the list */ }
 }
@@ -2748,6 +2762,13 @@ async function winAsk(bundle) {
     if (!await plugAsk('Everybody in your network can open this page, and what you type goes through the network unencrypted.', 'I understand',
       'So type passwords and serial numbers only in a network that you trust. Before a window opens, the screen of your Push shows a PIN.')) return;
     localStorage.setItem('win-told', '1');
+  }
+  WIN.device = '';
+  const link = WIN.links[bundle], devices = link && link.is_in ? link.devices : [];
+  if (devices.length > 1) {
+    $('win-pick-list').innerHTML = devices.map((n, i) => `<button class="sh-btn confirm go" value="${n}">${i + 1}</button>`).join('');
+    WIN.device = await plugDialog('win-pick');
+    if (!WIN.device) return;
   }
   try { await plugPost('window/pin', {plugin: bundle}); }
   catch (e) { plugFailed(e); return; }
@@ -2766,7 +2787,7 @@ $('win-pin-form').addEventListener('submit', async e => {
   if ($('win-pin-yes').disabled) return;
   $('win-pin-yes').disabled = true;
   try {
-    winKeep((await plugPost('window/open', {plugin: WIN.bundle, pin: $('win-digits').value})).session);
+    winKeep((await plugPost('window/open', {plugin: WIN.bundle, pin: $('win-digits').value, device: WIN.device})).session);
     $('win-pin').close('yes');
   } catch (err) {
     $('win-pin-err').textContent = err.message;
@@ -2804,7 +2825,7 @@ function winDraw(w) {
   const phase = w ? w.phase : 'none', open = phase === 'open';
   if (w) plugText('win-name', w.plugin);
   $('win-again').hidden = phase !== 'ended';
-  $('win-give').hidden = !(open && w.devices && w.manual);
+  $('win-give').hidden = !(open && w.linked !== null && w.manual);
   $('win-type').hidden = !open;
   const prog = $('win-prog'), known = !!w && w.total > 0;
   prog.hidden = phase !== 'starts';
@@ -2815,8 +2836,7 @@ function winDraw(w) {
   else if (phase === 'starts') winSay(w.step + '...');
   else if (phase === 'ended') winSay(w.error || 'The window was closed.');
   else {
-    winSay(w.devices > 1 ? `Your Set has ${w.devices} of this plugin. This window belongs to the first: what you change here changes there.`
-      : w.devices ? 'Connected with the plugin in your Set: what you change here changes there.'
+    winSay(w.linked !== null ? 'Connected with the plugin in your Set: what you change here changes there.'
       : 'This is a second copy of the plugin. Your Set does not change.');
     if (!WIN.rfb && !WIN.joining) winJoin();
   }

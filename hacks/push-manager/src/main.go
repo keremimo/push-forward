@@ -572,6 +572,7 @@ var partRoutes = []struct {
 	{"plugins", "/api/plugins/remove", ours(handlePluginsRemove)},
 	{"plugins", "/api/plugins/pack/remove", ours(handlePluginsPackRemove)},
 	{"plugins", "/api/plugins/restart", ours(handlePluginsRestart)},
+	{"plugins", "/api/plugins/link", noWindow},
 	{"plugins", "/api/plugins/window", noWindow},
 	{"plugins", "/api/plugins/window/pin", noWindow},
 	{"plugins", "/api/plugins/window/open", noWindow},

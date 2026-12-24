@@ -1,4 +1,5 @@
 use super::*;
+use crate::link::Asks;
 use crate::tests::part::Part;
 
 fn windows(part: &Part) -> Arc<Windows> {
@@ -24,7 +25,7 @@ fn a_pin_can_be_guessed_five_times() {
         part.app.steps(),
     );
     let store = store.unwrap();
-    let open = |plugin: &str, pin: &str| all.open(&store, [plugin.into(), pin.into()]);
+    let open = |plugin: &str, pin: &str| all.open(&store, [plugin.into(), pin.into(), "".into()]);
     assert!(
         open("A.vst3", "123456")
             .unwrap_err()
@@ -56,7 +57,7 @@ fn a_pin_can_be_guessed_five_times() {
 fn a_token_is_for_one_socket_and_a_secret_for_one_page() {
     let part = Part::new();
     let all = windows(&part);
-    let mut session = Session::new("A.vst3".into());
+    let mut session = Session::new("A.vst3".into(), None);
     session.phase = Phase::Open;
     let secret = session.secret.clone();
     all.all().session = Some(session);
@@ -81,4 +82,24 @@ fn a_token_is_for_one_socket_and_a_secret_for_one_page() {
     assert!(said.starts_with("HTTP/1.1 403"), "{said}");
     assert!(all.all().session.as_ref().unwrap().token.is_none());
 }
-use crate::link::Asks;
+
+#[test]
+fn only_devices_of_this_live_in_their_order() {
+    let top = std::env::temp_dir().join(format!("window-devices-{}", std::process::id()));
+    fs::create_dir_all(&top).unwrap();
+    for name in [
+        "link-7-10.sock",
+        "link-7-2.sock",
+        "link-77-0.sock",
+        "link-7-x.sock",
+    ] {
+        fs::write(top.join(name), "").unwrap();
+    }
+    let numbers = |live| -> Vec<u32> {
+        let all = devices_in(&top, live).into_iter();
+        all.map(|(number, _)| number).collect()
+    };
+    assert_eq!(numbers(Some(7)), [2, 10]);
+    assert!(numbers(None).is_empty());
+    fs::remove_dir_all(&top).unwrap();
+}

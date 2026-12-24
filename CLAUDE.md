@@ -18,7 +18,7 @@ Shared facts for all Push repos (repo map, git identity, `core/` pinning, cross-
 
 `core/` is a shared Go module — extracted per `discovery/push-core-refactor.md` to kill the ALSA/HTTP/SSE triplication that had silently diverged across hacks. push-manager uses it via `require`+`replace ../../../core`. Every hack in its own repo, and `push-tethered-app`, pins a tagged version (`core/vX.Y.Z`, currently `v0.3.0`) with **no** `replace`. A `core/` change reaches them only after you tag a new `core/vX.Y.Z` and bump each consumer's pin. See [core/README.md](core/README.md).
 
-`core/` is frozen: only bug fixes go in. New shared code for our own programs goes into the Rust crates `push-draw`, `push-midi` and `push-screen` ([docs/architecture.md](docs/architecture.md), "Shared Rust crates"). `unsafe` there only in `push-midi/src/sys.rs`, `push-screen/src/map.rs` and `push-screen/src/usbfs.rs`, in `hacks/push-manager/window/src/plugin.rs` (the program that loads a plugin for its window), and in the tests that count memory (`tests/memory.rs` in `push-midi`, `push-draw` and `push-screen`). Never a reference into memory shared with Push3.
+`core/` is frozen: only bug fixes go in. New shared code for our own programs goes into the Rust crates `push-draw`, `push-midi` and `push-screen` ([docs/architecture.md](docs/architecture.md), "Shared Rust crates"). `unsafe` there only in `push-midi/src/sys.rs`, `push-screen/src/map.rs` and `push-screen/src/usbfs.rs`, in `hacks/push-manager/window/src/plugin.rs` (the program that loads a plugin for its window), and in the tests that count memory (`tests/memory.rs` in `push-midi`, `push-draw` and `push-screen`). `plugin-link` runs inside Live, `unsafe` only in its `com.rs`, `real.rs`, `wrap.rs` and in `tests.rs`. Never a reference into memory shared with Push3.
 
 **Core constraint:** Push is a live performance tool. Hacks must not crash it, hog CPU, or consume significant memory.
 
@@ -71,6 +71,7 @@ make -C hacks/push-display test-rust test-compare   # Rust hook, its Plugins scr
 cargo test -p push-draw   # drawing in Rust: must give the pixels recorded from Go. In Docker, as built for the Push: scripts/rust-program.sh --test push-draw
 cargo test -p push-midi   # MIDI in Rust: must send and read the bytes recorded from Go. On a Push, `examples/seqcheck.rs` asks the real kernel
 cargo test -p push-screen   # files shared with the hook, in Rust: the steps recorded from Go. USB and a full disk only in Docker: scripts/rust-program.sh --test push-screen
+crates/plugin-link/build.sh --test   # the live link in front of a plugin, with a made-up plugin (Docker). OUT in place of --test builds it
 make -C hacks/push-manager test-drives   # Files on made-up USB drives: pulled out, full, mounted in a folder (Docker)
 make -C hacks/push-manager test-live   # Live comes back when Push Manager is killed in a restart, or push3 hangs (Docker)
 make -C hacks/push-manager test-rust   # the part of push-manager in Rust (Docker). After a change of its sources: make -C hacks/push-manager rust
@@ -386,6 +387,12 @@ Rules that must not break:
   both, never "who is there". The owner holds `/data/push-hack/plugins/owner.lock` (`flock`) before it
   reads or writes anything of plugins, racks or plugin folders, until it ends. One thing at a time:
   jobs, restarts of Live, updates and Prepare ask for the turn, which is in Go (`src/turns.go`).
+- **Live link** (`daemon/src/plugins/links.rs`, `crates/plugin-link`): in and out is one
+  `RENAME_EXCHANGE` while Live is stopped, never two renames. The maker's bundle never changes: it is in
+  `.vst3` or in `.vst3-linked`. Ours is ours only when all its files have the hash in its `link.txt`.
+  Else never touch it. Before plugins change, ours goes out (`links_out`); if that fails, no plugin
+  changes. In `plugin-link`: nothing of ours in `process()`, no panic to Live, and if the real plugin is
+  missing, `ModuleEntry` says no.
 - No new field in `state.json`: an older release drops it at the first save. New things get a file
   of their own.
 - All stops and starts of Live for this go through `daemon/src/live/`, or through `vst3scan.Ctl`

@@ -124,7 +124,7 @@ fn program(bundle: &Path) -> Done<PathBuf> {
 
 /// Until the end of standard input, of the screen or of the link.
 fn turn(plugin: &mut Plugin, screen: &Screen, mut link: Option<Link>, out: &mut File) -> Done {
-    let opened = Instant::now();
+    let mut settles = Instant::now(); // the plugin takes a sound in, and that can need a while
     let mut alive = Instant::now();
     let mut said = String::new();
     // touched: something may have changed since `base`
@@ -178,8 +178,10 @@ fn turn(plugin: &mut Plugin, screen: &Screen, mut link: Option<Link>, out: &mut 
                     }
                     Message::State(state) => {
                         plugin.take(&state);
+                        changed = true;
                         base = None;
                         touched = None;
+                        settles = Instant::now();
                     }
                     _ => {}
                 }
@@ -191,8 +193,9 @@ fn turn(plugin: &mut Plugin, screen: &Screen, mut link: Option<Link>, out: &mut 
         if screen.touched()? {
             touched = Some(Instant::now());
         }
-        if base.is_none() && opened.elapsed() > SETTLE {
+        if base.is_none() && settles.elapsed() > SETTLE {
             plugin.run();
+            plugin.show_values();
             let (window, hidden) = plugin.states();
             let new = Base::new(&window, &hidden);
             if new.useless() && !manual {

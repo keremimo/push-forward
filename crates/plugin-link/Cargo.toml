@@ -1,0 +1,17 @@
+[package]
+name = "plugin-link"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+libc = "0.2" # dlopen, dladdr, signals of a thread
+rustix = { workspace = true, features = ["event", "net"] }
+
+[lints.rust]
+unsafe_code = "deny" # allowed in com.rs, real.rs and wrap.rs only
+unsafe_op_in_unsafe_fn = "deny"
