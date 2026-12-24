@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -761,6 +762,24 @@ func TestMostConnections(t *testing.T) {
 	}
 	if len(f.lines()) != 0 {
 		t.Errorf("log %q", f.lines())
+	}
+}
+
+// A place is in use until the answer is read to its end, not only until it begins.
+func TestSlowDownloadsKeepTheirPlace(t *testing.T) {
+	with(t, func(l *times) { l.place = time.Second })
+	f := good(t)
+	var all []chan string
+	for range 300 {
+		all = append(all, f.async("GET", "/begins?for=8s"))
+	}
+	got := map[string]int{}
+	for _, c := range all {
+		got[<-c]++
+	}
+	want := map[string]int{"200 begun": mostConns, "503 Push Manager is busy. Try again in a moment.": 300 - mostConns}
+	if !maps.Equal(got, want) {
+		t.Errorf("%v", got)
 	}
 }
 
