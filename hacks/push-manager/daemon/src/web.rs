@@ -194,9 +194,11 @@ pub fn run(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Erro
 
 /// After `run`.
 pub fn exit(e: io::Error) -> ! {
+    if e.kind() == io::ErrorKind::ResourceBusy {
+        std::process::exit(HELD) // no line: Go says it, but not each time
+    }
     log::line(&format!("ends: {e}"));
-    let held = e.kind() == io::ErrorKind::ResourceBusy;
-    std::process::exit(if held { HELD } else { 1 })
+    std::process::exit(1)
 }
 
 fn start(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Result<Infallible> {

@@ -399,13 +399,23 @@ func TestFiveEnds(t *testing.T) {
 // The part before still runs: a thread of it hangs on a drive. That is no fault of the new one.
 func TestWaitsForTheOneBefore(t *testing.T) {
 	with(t, func(l *times) {
-		l.pause = time.Millisecond
+		l.pause, l.told = time.Millisecond, 400*time.Millisecond
 		l.held = [3]time.Duration{20 * time.Millisecond, 40 * time.Millisecond, 60 * time.Millisecond}
 	})
+	old := memfdCreate
+	t.Cleanup(func() { memfdCreate = old })
+	var starts atomic.Int64
+	memfdCreate = func(name string, flags int) (int, error) { starts.Add(1); return old(name, flags) }
 	dir := t.TempDir()
 	free := hold(t, dir)
 	f := begin(t, "waits for the lock", func(c *Config, _ *http.Server) { c.Hello.ConfigDir = dir })
-	eventually(t, "8 ends", func() bool { return len(f.lines()) >= 8 })
+	eventually(t, "3 lines", func() bool { return len(f.lines()) >= 3 })
+	n := starts.Load()
+	begin := time.Now()
+	eventually(t, "a 4th line", func() bool { return len(f.lines()) >= 4 })
+	if d, more := time.Since(begin), starts.Load()-n; d < 350*time.Millisecond || more < 2 {
+		t.Errorf("after %v and %d starts", d, more)
+	}
 	if s := f.p.State()["files"]; s != "starting" {
 		t.Error(s)
 	}
@@ -419,10 +429,10 @@ func TestWaitsForTheOneBefore(t *testing.T) {
 		}
 	}
 	// after another end the pauses begin anew
-	n := len(f.lines())
+	lines := len(f.lines())
 	free = hold(t, dir, f.seen("GET", "/x", nil).Pid)
-	eventually(t, "held again", func() bool { return len(f.lines()) >= n+3 })
-	if l := f.lines()[n+1]; !strings.HasSuffix(l, "Next start in 20ms") {
+	eventually(t, "held again", func() bool { return len(f.lines()) >= lines+3 })
+	if l := f.lines()[lines+1]; !strings.HasSuffix(l, "Next start in 20ms") {
 		t.Errorf("%q", l)
 	}
 	free()

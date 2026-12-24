@@ -27,6 +27,7 @@ var limits = times{
 	ready: 5 * time.Second, // the part waits 2 s of it for files-tmp
 	pause: time.Second,
 	held:  [3]time.Duration{5 * time.Second, 10 * time.Second, 30 * time.Second},
+	told:  time.Hour,
 	ends:  5, within: 10 * time.Minute,
 	silent: 10 * time.Second, ping: 5 * time.Second,
 	still:   time.Minute,
@@ -57,6 +58,7 @@ type times struct {
 	wait         time.Duration // a slice without Go code: for the next start
 
 	held [3]time.Duration // pause if the part before still runs: first, second, all others
+	told time.Duration    // and from then on so long between two lines in the log
 }
 
 // Hello: settings for the part. Paths are absolute.
@@ -237,6 +239,7 @@ const heldCode = 3
 func (p *Part) keep() {
 	var ends []time.Time
 	held := 0 // in a row
+	var told time.Time
 	for {
 		err := p.once()
 		var last final
@@ -247,7 +250,10 @@ func (p *Part) keep() {
 		if errors.Is(err, errHeld) {
 			pause := p.lim.held[min(held, len(p.lim.held)-1)]
 			held++
-			p.c.Logf("parts: %v. Next start in %v", err, pause)
+			if held <= len(p.lim.held) || time.Since(told) >= p.lim.told {
+				told = time.Now()
+				p.c.Logf("parts: %v. Next start in %v", err, pause)
+			}
 			time.Sleep(pause)
 			continue
 		}
