@@ -943,3 +943,6 @@ F45 folders: the file is a link, a folder, a pipe | 3 a link: PUT | files change
 F37 folders: the file is a link, a folder, a pipe | 4 a folder | body.error | old "read /data/push-hack/plugin-folders.json: is a directory" | new "this is not a plain file"
 F37 folders: the file is a link, a folder, a pipe | 5 a folder: add | body.error | old "plugin-folders.json is not valid: read /data/push-hack/plugin-folders.json: is a directory" | new "plugin-folders.json is not valid: this is not a plain file"
 F37 folders: the file is a link, a folder, a pipe | 6 a folder: PUT | body.error | old "rename /data/push-hack/.plugin-folders* /data/push-hack/plugin-folders.json: file exists" | new "plugin-folders.json: this is not a plain file"
+
+F55 read: roots: other roots in hack.json | 20 ['/data']: /api/list | body.2.size | old 80 | new 60
+F55 read: list: hidden files, advanced, all kinds of entries | 7 GET /api/list?path=/data&advanced=1 | body.2.size | old 80 | new 60

@@ -440,7 +440,7 @@ To use Rust again, delete the file and restart Push Manager. Until the Go code i
 - The mirror says "nothing new" (204) at once.
 - Plugins: **Cancel** can take up to 5 minutes. The scanning switch, the racks and the folders can be changed in read-only mode. Downloads, copies and uploads wait in memory until the disk takes them. A plugin that cannot be read counts as changed by you, and Push Manager leaves it alone from then on.
 
-All differences: the lists "Wanted differences" in `plans/2026-12-23-rust-push-manager-files.md` (F1 to F33) and `plans/2026-12-24-rust-push-manager-plugins.md` (F34 to F54).
+All differences: the lists "Wanted differences" in `plans/2026-12-23-rust-push-manager-files.md` (F1 to F33) and `plans/2026-12-24-rust-push-manager-plugins.md` (F34 to F55).
 
 **One case needs a restart of the Push:** if the Rust part hangs in the kernel and Push Manager is killed at the same moment, the old part stays until the Push is turned off. Push Manager then says `failed`, and Go answers all routes.
 
