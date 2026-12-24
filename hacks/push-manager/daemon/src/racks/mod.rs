@@ -220,6 +220,8 @@ impl Racks {
         let mut first = true;
         // off was saved, then a cut: once, all that is still there goes
         let mut left = matches!(self.state().on, Some(Ok(false))) && self.has_left();
+        // on: the first look is at once, as in Go
+        let mut tick = if left { TICK } else { Duration::ZERO };
         while (self.may)() {
             let mut state = self.state();
             if let Some(on) = state.wanted.take() {
@@ -232,7 +234,8 @@ impl Racks {
                 drop(self.news.wait(state));
                 continue;
             }
-            let wait = TICK.max(calm.saturating_duration_since(Instant::now()));
+            let wait = tick.max(calm.saturating_duration_since(Instant::now()));
+            tick = TICK;
             let state = self.news.wait_timeout(state, wait);
             let state = state.unwrap_or_else(PoisonError::into_inner).0;
             if state.running || Instant::now() < calm || self.owner.app.quiet() {

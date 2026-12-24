@@ -42,7 +42,7 @@ impl Display for No {
 
 /// Where the byte is, and its value. The last marker wins.
 pub fn flag(data: &[u8]) -> Result<(usize, bool), No> {
-    let find = |w: &[u8]| w == MARKER;
+    let find = |w: &[u8]| w[0] == MARKER[0] && w == MARKER; // the first alone is fast
     let last = data.windows(MARKER.len()).rposition(find);
     let last = last.ok_or(No::Layout)?;
     let at = last + MARKER.len() + FIELDS.len();
@@ -252,7 +252,7 @@ fn read(found: &Found) -> Result<Content, No> {
     let file = found.folder.plain(NAME.as_ref());
     let file = file.map_err(|e| bad(e.text))?;
     let about = file.metadata().map_err(|e| bad(e.to_string()))?;
-    let mut data = Vec::new();
+    let mut data = Vec::with_capacity(about.len().min(MOST) as usize + 1);
     let size = file.take(MOST + 1).read_to_end(&mut data);
     if size.map_err(|e| bad(e.to_string()))? as u64 > MOST {
         return Err(bad("too big".into()));

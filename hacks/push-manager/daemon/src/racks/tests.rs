@@ -1405,6 +1405,22 @@ fn a_panic_is_only_an_error_of_the_run() {
     assert!(syn.exists());
 }
 
+/// Not one tick later: the page and Push wait for it. One of some starts is enough, a slow computer
+/// can hold us up.
+#[test]
+fn the_first_run_comes_at_once() {
+    let soon = || {
+        let env = Env::new();
+        fs::write(env.ours("settings.json"), ON).unwrap();
+        let racks = env.timer();
+        let begin = Instant::now();
+        racks.begin();
+        until("the first run", || lists(&env) == 1);
+        begin.elapsed() < TICK * 2 / 3
+    };
+    assert!((0..10).any(|_| soon()));
+}
+
 #[test]
 fn a_change_gives_one_run() {
     let env = Env::new();
