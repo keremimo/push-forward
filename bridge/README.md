@@ -47,7 +47,7 @@ editor_enabled = true
 
 `["*"]` is for all plugins. yabridge reads the file when the plugin's process starts.
 
-Plugins made with some versions of JUCE 8, such as Dexed, freeze when their editor closes. JUCE has a thread that waits for the screen with `IDXGIOutput::WaitForVBlank()`. In Wine 9.21 this function does nothing and gives an error. After an error the thread only sleeps and tries again, and never sees that it should end. JUCE waits for that thread without a limit. This also happens with plain yabridge. With the editor on, such a plugin is ended 10 s after its editor closes (next patch), and all its instances go silent.
+Plugins made with some versions of JUCE 8, such as Dexed, freeze when their editor closes. JUCE has a thread that waits for the screen with `IDXGIOutput::WaitForVBlank()`. In Wine 9.21 this function does nothing and gives an error. After an error the thread only sleeps and tries again, and never sees that it should end. JUCE waits for that thread without a limit. This also happens with plain yabridge. With the editor on, such a plugin is ended 60 s after its editor closes (next patch). Live stands still until then, and after that all its instances are silent.
 
 **`patches/0005-kill-a-frozen-plugin.patch`**
 
@@ -56,10 +56,11 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 | Calls | Limit |
 |---|---|
 | Load the plugin, make an instance, `initialize`, `setState`, `getState`, `setComponentState`, `setupProcessing`, `setActive`, `setIoMode`, `notify`, `createView`, `attached`, program and unit data | 120 s, because they may read many samples from a slow card |
+| Close an instance or its editor, and all other calls to an editor | 60 s, because they wait for the plugin's window thread, which may still load something |
 | All other calls | 10 s |
 | `process` | None |
 
-- While a long call runs, the time of short calls does not count: they may wait for it.
+- While a call with a longer limit runs, the time of the others does not count: they may wait for it.
 - yabridge counts seconds with a timer and does not compare clock times. So a computer that sleeps, or a debugger that stops Live, does not end a plugin. It also does not count while the plugin's process is stopped (`SIGSTOP`, gdb). It does not notice a stop in `winedbg`.
 - A plugin that freezes in `process` still blocks the audio thread, until its process ends.
 - When Live unloads a plugin, its process has 10 s to end.
@@ -103,6 +104,10 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 **`patches/0013-close-every-file-of-a-lost-process.patch`**
 
 - After a loss, yabridge also closes the files of its network library. Only its log stays open, one file for each lost process, until Live unloads the plugin.
+
+**`patches/0014-more-time-for-the-window-thread.patch`**
+
+- Adds the limit of 60 s. Before, closing one instance after 10 s ended the process when another one was still busy on the window thread.
 
 ## Build
 
