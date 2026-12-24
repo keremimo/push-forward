@@ -78,6 +78,10 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 - A signal that interrupts a call no longer means that the process is lost. yabridge tries again.
 - An old `errno` no longer uses up all files of Live. The library that removes yabridge's folder opened it again and again if `errno` was still `EINTR` from an earlier call.
 
+**`patches/0009-clean-up-after-a-lost-process.patch`**
+
+- When a process is lost, a thread of yabridge reaps it and closes its connections right away. Before, a zombie and 8 open files stayed until Live unloaded the plugin. The audio thread does not wait for this.
+
 ## Build
 
 You need Docker and git.

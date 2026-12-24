@@ -1,0 +1,177 @@
+Reap a lost process and close its files right away, not when the host unloads the plugin.
+
+diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
+index 81fbe06..edc4ac2 100644
+--- a/src/plugin/bridges/vst3.cpp
++++ b/src/plugin/bridges/vst3.cpp
+@@ -62,6 +62,7 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
+     // messaging mechanism is how we relay the VST3 communication protocol. As a
+     // first thing, the Wine plugin host will ask us for a copy of the
+     // configuration.
++    watch_calls();
+     host_callback_handler_ = std::jthread([&]() {
+         set_realtime_priority(true);
+         pthread_setname_np(pthread_self(), "host-callbacks");
+@@ -449,30 +450,16 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
+                 "The Wine host process has exited unexpectedly. The plugin's "
+                 "instances won't do anything anymore.");
+         }
+-    });
+ 
+-    watch_calls();
++        clean_up();
++    });
+ }
+ 
+ Vst3PluginBridge::~Vst3PluginBridge() noexcept {
+-    // After this no other thread uses the sockets anymore, so it's safe to
+-    // close them
++    // The thread will then do `clean_up()`, if it hasn't already
+     shutting_down_ = true;
+     lose_host();
+     host_callback_handler_.join();
+-
+-    try {
+-        // Drop all work make sure all sockets are closed
+-        plugin_host_->terminate();
+-    } catch (const std::system_error&) {
+-        // It could be that the sockets have already been closed or that the
+-        // process has already exited (at which point we probably won't be
+-        // executing this, but maybe if all the stars align)
+-    }
+-
+-    // `watch_calls()` runs on this thread
+-    io_context_.stop();
+-    wine_io_handler_.join();
+ }
+ 
+ Steinberg::IPluginFactory* Vst3PluginBridge::get_plugin_factory() {
+@@ -504,21 +491,53 @@ Steinberg::IPluginFactory* Vst3PluginBridge::get_plugin_factory() {
+ }
+ 
+ void Vst3PluginBridge::lose_host() noexcept {
++    const SocketUse use(*this);
+     if (!lost_.exchange(true)) {
+         sockets_.host_plugin_control_.shutdown();
+         sockets_.plugin_host_callback_.shutdown();
+     }
+ }
+ 
++void Vst3PluginBridge::clean_up() noexcept {
++    using namespace std::literals::chrono_literals;
++
++    // Calls on other sockets only end together with the process. Normally that
++    // has already happened.
++    for (int waited_ms = 0; num_socket_uses_ > 0; waited_ms++) {
++        if (waited_ms == 2000) {
++            plugin_host_->kill();
++        }
++        std::this_thread::sleep_for(1ms);
++    }
++
++    try {
++        plugin_host_->terminate();
++    } catch (const std::system_error&) {
++        // The sockets may have already been closed
++    }
++
++    // The last output may explain why the process has exited
++    if (!shutting_down_) {
++        std::this_thread::sleep_for(100ms);
++    }
++
++    // `watch_calls()` also runs on this thread
++    io_context_.stop();
++    wine_io_handler_.join();
++    plugin_host_.reset();
++}
++
+ void Vst3PluginBridge::watch_calls() {
+     watch_calls_timer_.expires_after(std::chrono::seconds(1));
+     watch_calls_timer_.async_wait([this](const std::error_code& err) {
+-        if (err) {
++        if (err || lost_) {
+             return;
+         }
+ 
+         bool frozen = false;
+         {
++            // NOTE: While there is an active call `clean_up()` won't reap the
++            //       process, so we can't kill the wrong one
+             std::lock_guard lock(active_calls_mutex_);
+             if (!active_calls_.empty() && !plugin_host_->paused()) {
+                 // Other calls may have to wait for the one that's loading
+@@ -533,11 +552,13 @@ void Vst3PluginBridge::watch_calls() {
+                     }
+                 }
+             }
++            if (frozen) {
++                plugin_host_->kill();
++            }
+         }
+ 
+         if (frozen) {
+-            generic_logger_.log("The plugin is frozen, killing it.");
+-            plugin_host_->kill();
++            generic_logger_.log("The plugin is frozen, killed it.");
+             lose_host();
+         } else {
+             watch_calls();
+diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
+index 00e84d2..3d3d812 100644
+--- a/src/plugin/bridges/vst3.h
++++ b/src/plugin/bridges/vst3.h
+@@ -270,6 +270,7 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+      */
+     template <std::invocable F>
+     std::invoke_result_t<F> send_or_fail(F&& send) noexcept {
++        const SocketUse use(*this);
+         if (!lost_) {
+             try {
+                 return send();
+@@ -290,6 +291,29 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+      */
+     void lose_host() noexcept;
+ 
++    /**
++     * Reap the Wine plugin host and close our file descriptors for it. Since
++     * the host can keep old instances around, this bridge may still exist for a
++     * long time. Runs once on `host_callback_handler_` after `lose_host()`.
++     */
++    void clean_up() noexcept;
++
++    /**
++     * Counts the threads that may be using the sockets, so `clean_up()` won't
++     * close them too early. After `lost_` has been set no one will start using
++     * them anymore. The audio thread never has to wait for anything here.
++     */
++    struct SocketUse {
++        SocketUse(Vst3PluginBridge& bridge) noexcept : bridge_(bridge) {
++            bridge_.num_socket_uses_++;
++        }
++        ~SocketUse() noexcept { bridge_.num_socket_uses_--; }
++
++        Vst3PluginBridge& bridge_;
++    };
++
++    std::atomic_int num_socket_uses_ = 0;
++
+     template <typename T>
+     static constexpr int call_limit =
+         is_any_of<T,
+diff --git a/src/plugin/host-process.cpp b/src/plugin/host-process.cpp
+index 57d68e6..3c33259 100644
+--- a/src/plugin/host-process.cpp
++++ b/src/plugin/host-process.cpp
+@@ -164,8 +164,10 @@ void IndividualHost::terminate() {
+     //       prevents us from joining our `std::jthread`s on the plugin side.
+     sockets_.close();
+ 
+-    // This will also reap the terminated process
++    // This will also reap the terminated process. After that something else can
++    // get the same process ID, so we must never use it again.
+     handle_.terminate();
++    handle_.detach();
+ }
+ 
+ GroupHost::GroupHost(asio::io_context& io_context,
