@@ -87,6 +87,13 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 - If the process ends before Live asks for the plugin's factory, the next try starts a new process. Before, the plugin stayed broken until Live unloaded it.
 - `setHostContext` after a loss goes to the new process.
 
+**`patches/0011-errors-instead-of-exceptions.patch`**
+
+- When the system refuses a thread, a socket or shared memory, Live gets an error and does not end. If there is no memory for the audio, `setActive` fails and the plugin is silent. The next `setActive` tries again.
+- A stream of Live that takes or gives fewer bytes than asked no longer ends Live.
+- Some checks (`assert`) of yabridge did real work, so it could not be built without them. That work is now outside of the checks, and our build has no checks (`NDEBUG`). A failed check would end Live. yabridge's own release has them on, and so has `--plain`.
+- If `/dev/shm` is full, Live can still end: the system refuses the memory only when it is used.
+
 ## Build
 
 You need Docker and git.

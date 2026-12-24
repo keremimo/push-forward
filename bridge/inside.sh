@@ -16,7 +16,10 @@ if [ "$KIND" = patched ]; then
     for patch in ../../patches/*.patch; do git apply "$patch"; done
 fi
 # As yabridge's own release, but no VST2-only or 32-bit extras. No download: all is here.
-meson setup build --buildtype=release --cross-file=cross-wine.conf --unity=on --unity-size=10000 \
+# NDEBUG: a failed check must not end Live. Not for plain 5.1.1: some of its checks do real work.
+NDEBUG=false
+[ "$KIND" != patched ] || NDEBUG=true
+meson setup build --buildtype=release -Db_ndebug=$NDEBUG --cross-file=cross-wine.conf --unity=on --unity-size=10000 \
     --wrap-mode=nodownload -Dbitbridge=false -Dclap=false
 ninja -C build
 cd build

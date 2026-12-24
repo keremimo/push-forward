@@ -1,0 +1,1379 @@
+When the system refuses a thread, a socket or memory, the host gets an error and does not end.
+
+diff --git a/src/common/audio-shm.cpp b/src/common/audio-shm.cpp
+index 11abbaa..b556a11 100644
+--- a/src/common/audio-shm.cpp
++++ b/src/common/audio-shm.cpp
+@@ -31,7 +31,14 @@ AudioShmBuffer::AudioShmBuffer(const Config& config)
+             "Could not create shared memory object " + config_.name);
+     }
+ 
+-    setup_mapping();
++    try {
++        setup_mapping();
++    } catch (...) {
++        // The destructor won't run. The other side may still use the object, so
++        // we can't remove that.
++        close(shm_fd_);
++        throw;
++    }
+ }
+ 
+ AudioShmBuffer::~AudioShmBuffer() noexcept {
+@@ -78,8 +85,11 @@ void AudioShmBuffer::setup_mapping() {
+     // Apparently you get a `Resource temporarily unavailable` when calling
+     // `ftruncate()` with a size of 0 on shared memory
+     if (config_.size > 0) {
+-        // I don't think this can fail
+-        assert(ftruncate(shm_fd_, config_.size) == 0);
++        if (TEMP_FAILURE_RETRY(ftruncate(shm_fd_, config_.size)) != 0) {
++            throw std::system_error(
++                std::error_code(errno, std::system_category()),
++                "Could not resize shared memory object " + config_.name);
++        }
+ 
+         // But this can, if the user does not have permissions to use (enough)
+         // locked emmory, we'll try it without locking memory and show a big
+@@ -104,14 +114,16 @@ void AudioShmBuffer::setup_mapping() {
+             // Growing into a size that we cannot lock sounds like a super rare
+             // edge case, but let's handle it anyways
+             if (old_shm_bytes) {
+-                assert(munmap(old_shm_bytes, shm_size_) == 0);
++                munmap(old_shm_bytes, shm_size_);
+             }
+             shm_bytes_ = static_cast<uint8_t*>(mmap(nullptr, config_.size,
+                                                     PROT_READ | PROT_WRITE,
+                                                     MAP_SHARED, shm_fd_, 0));
+             if (shm_bytes_ == MAP_FAILED) {
++                const int error = errno;
++                shm_bytes_ = nullptr;
+                 throw std::system_error(
+-                    std::error_code(errno, std::system_category()),
++                    std::error_code(error, std::system_category()),
+                     "Could not map shared memory");
+             }
+         }
+diff --git a/src/common/communication/common.h b/src/common/communication/common.h
+index 2052e0b..b656736 100644
+--- a/src/common/communication/common.h
++++ b/src/common/communication/common.h
+@@ -842,7 +842,12 @@ class AdHocSocketHandler {
+ 
+         // The previous acceptor has already been shut down by
+         // `AdHocSocketHandler::connect()`
+-        acceptor_.emplace(secondary_context, endpoint_);
++        try {
++            acceptor_.emplace(secondary_context, endpoint_);
++        } catch (...) {
++            currently_listening_ = false;
++            throw;
++        }
+         close_on_exec(*acceptor_);
+ 
+         // This works the exact same was as `active_plugins` and
+@@ -889,14 +894,21 @@ class AdHocSocketHandler {
+                     std::move(secondary_socket));
+             });
+ 
+-        Thread secondary_requests_handler([&]() {
+-            pthread_setname_np(pthread_self(), "adhoc-acceptor");
++        std::optional<Thread> secondary_requests_handler;
++        try {
++            secondary_requests_handler.emplace([&]() {
++                pthread_setname_np(pthread_self(), "adhoc-acceptor");
+ 
+-            // Any secondary threads should not be realtime
+-            set_realtime_priority(false);
++                // Any secondary threads should not be realtime
++                set_realtime_priority(false);
+ 
+-            secondary_context.run();
+-        });
++                secondary_context.run();
++            });
++        } catch (...) {
++            acceptor_.reset();
++            currently_listening_ = false;
++            throw;
++        }
+ 
+         // Now we'll handle reads on the primary socket in a loop until the
+         // socket shuts down
+@@ -974,7 +986,17 @@ class AdHocSocketHandler {
+                 }
+ 
+                 close_on_exec(secondary_socket);
+-                callback(std::move(secondary_socket));
++                try {
++                    callback(std::move(secondary_socket));
++                } catch (const std::exception& error) {
++                    // On the plugin side this must never take down the host.
++                    // The other side will notice that the socket got closed.
++                    if (!logger) {
++                        throw;
++                    }
++                    logger->get().log("Could not handle a callback: " +
++                                      std::string(error.what()));
++                }
+ 
+                 accept_requests(acceptor, logger, callback);
+             });
+diff --git a/src/common/linking.cpp b/src/common/linking.cpp
+index 48de9c0..1c8328c 100644
+--- a/src/common/linking.cpp
++++ b/src/common/linking.cpp
+@@ -31,8 +31,10 @@ fs::path get_this_file_location() {
+ 
+     // On success this returns a non-zero value, just to keep you on your toes
+     Dl_info info;
+-    assert(dladdr(reinterpret_cast<void*>(get_this_file_location), &info) != 0);
+-    assert(info.dli_fname);
++    if (dladdr(reinterpret_cast<void*>(get_this_file_location), &info) == 0 ||
++        !info.dli_fname) {
++        throw std::runtime_error("Could not find this library's location");
++    }
+ 
+     std::string this_file(info.dli_fname);
+ 
+diff --git a/src/common/mutual-recursion.h b/src/common/mutual-recursion.h
+index d7f166c..ae8ccf2 100644
+--- a/src/common/mutual-recursion.h
++++ b/src/common/mutual-recursion.h
+@@ -98,7 +98,8 @@ class MutualRecursionHelper {
+         // We will call the function from another thread so we can handle calls
+         // to `handle()`/`maybe_handle()` from this thread
+         std::promise<Result> response_promise{};
+-        Thread sending_thread([&]() {
++        std::optional<Thread> sending_thread;
++        const auto send = [&]() {
+             const Result response = fn();
+ 
+             // Stop accepting additional work to be run from the calling thread
+@@ -113,7 +114,17 @@ class MutualRecursionHelper {
+                 mutual_recursion_contexts_.end(), current_io_context));
+ 
+             response_promise.set_value(response);
+-        });
++        };
++        try {
++            sending_thread.emplace(send);
++        } catch (...) {
++            // Without the thread no one would ever respond to `maybe_handle()`
++            std::lock_guard lock(mutual_recursion_contexts_mutex_);
++            mutual_recursion_contexts_.erase(std::find(
++                mutual_recursion_contexts_.begin(),
++                mutual_recursion_contexts_.end(), current_io_context));
++            throw;
++        }
+ 
+         // Accept work from the other thread until we receive a response, at
+         // which point the context will be stopped
+diff --git a/src/common/process.cpp b/src/common/process.cpp
+index 173218b..5dd8cd8 100644
+--- a/src/common/process.cpp
++++ b/src/common/process.cpp
+@@ -84,9 +84,7 @@ std::vector<fs::path> get_augmented_search_path() {
+ 
+     // NOLINTNEXTLINE(concurrency-mt-unsafe)
+     const char* path_env = getenv("PATH");
+-    assert(path_env);
+-
+-    std::vector<fs::path> search_path = split_path(path_env);
++    std::vector<fs::path> search_path = split_path(path_env ? path_env : "");
+ 
+     // NOLINTNEXTLINE(concurrency-mt-unsafe)
+     if (const char* xdg_data_home = getenv("XDG_DATA_HOME")) {
+@@ -280,7 +278,9 @@ Process::StringResult Process::spawn_get_stdout_line() const {
+     // We'll read the results from a pipe. The child writes to the second pipe,
+     // we'll read from the first one.
+     int stdout_pipe_fds[2];
+-    assert(pipe(stdout_pipe_fds) == 0);
++    if (pipe(stdout_pipe_fds) != 0) {
++        return std::error_code(errno, std::system_category());
++    }
+ 
+     const auto argv = build_argv();
+     const auto envp = env_ ? env_->make_environ() : environ;
+@@ -310,19 +310,25 @@ Process::StringResult Process::spawn_get_stdout_line() const {
+     // Try to read the first line out the output until the line feed
+     std::array<char, 1024> output{0};
+     FILE* output_pipe_stream = fdopen(stdout_pipe_fds[0], "r");
+-    assert(output_pipe_stream);
+-    [[maybe_unused]] char* not_relevant =
+-        fgets(output.data(), output.size(), output_pipe_stream);
+-    fclose(output_pipe_stream);
++    if (output_pipe_stream) {
++        // A signal handler may interrupt this
++        while (!fgets(output.data(), output.size(), output_pipe_stream) &&
++               ferror(output_pipe_stream) && errno == EINTR) {
++            clearerr(output_pipe_stream);
++        }
++        fclose(output_pipe_stream);
++    } else {
++        close(stdout_pipe_fds[0]);
++    }
+ 
+     int status = 0;
+-    assert(waitpid(child_pid, &status, 0) > 0);
++    TEMP_FAILURE_RETRY(waitpid(child_pid, &status, 0));
+     if (!WIFEXITED(status) || WEXITSTATUS(status) == 127) {
+         return Process::CommandNotFound{};
+     } else {
+         // `fgets()` returns the line feed, so we'll get rid of that
+         std::string output_str(output.data());
+-        if (output_str.back() == '\n') {
++        if (output_str.ends_with('\n')) {
+             output_str.pop_back();
+         }
+ 
+@@ -344,7 +350,7 @@ Process::StatusResult Process::spawn_get_status() const {
+     }
+ 
+     int status = 0;
+-    assert(waitpid(child_pid, &status, 0) > 0);
++    TEMP_FAILURE_RETRY(waitpid(child_pid, &status, 0));
+     if (!WIFEXITED(status) || WEXITSTATUS(status) == 127) {
+         return Process::CommandNotFound{};
+     } else {
+@@ -364,8 +370,15 @@ Process::HandleResult Process::spawn_child_piped(
+     // and the child process will write to the second elements.
+     int stdout_pipe_fds[2];
+     int stderr_pipe_fds[2];
+-    assert(pipe(stdout_pipe_fds) == 0);
+-    assert(pipe(stderr_pipe_fds) == 0);
++    if (pipe(stdout_pipe_fds) != 0) {
++        return std::error_code(errno, std::system_category());
++    }
++    if (pipe(stderr_pipe_fds) != 0) {
++        const int error = errno;
++        close(stdout_pipe_fds[0]);
++        close(stdout_pipe_fds[1]);
++        return std::error_code(error, std::system_category());
++    }
+ 
+     const auto argv = build_argv();
+     const auto envp = env_ ? env_->make_environ() : environ;
+@@ -416,7 +429,7 @@ Process::HandleResult Process::spawn_child_piped(
+     // with status 127 instead. I have no idea how we'd check for that without
+     // waiting here though, so this check may not work
+     int status = 0;
+-    assert(waitpid(child_pid, &status, WNOHANG) >= 0);
++    waitpid(child_pid, &status, WNOHANG);
+     if (WIFEXITED(status) && WEXITSTATUS(status) == 127) {
+         return Process::CommandNotFound{};
+     } else {
+@@ -457,7 +470,7 @@ Process::HandleResult Process::spawn_child_redirected(
+     }
+ 
+     int status = 0;
+-    assert(waitpid(child_pid, &status, WNOHANG) >= 0);
++    waitpid(child_pid, &status, WNOHANG);
+     if (WIFEXITED(status) && WEXITSTATUS(status) == 127) {
+         return Process::CommandNotFound{};
+     } else {
+diff --git a/src/common/serialization/vst3/bstream.cpp b/src/common/serialization/vst3/bstream.cpp
+index 5388f8a..b6a0269 100644
+--- a/src/common/serialization/vst3/bstream.cpp
++++ b/src/common/serialization/vst3/bstream.cpp
+@@ -43,13 +43,24 @@ YaBStream::YaBStream(Steinberg::IBStream* stream) {
+         size -= old_position;
+ 
+         if (size > 0) {
+-            int32 num_bytes_read = 0;
+             buffer_.resize(size);
+             stream->seek(old_position,
+                          Steinberg::IBStream::IStreamSeekMode::kIBSeekSet);
+-            stream->read(buffer_.data(), static_cast<int32>(size),
+-                         &num_bytes_read);
+-            assert(num_bytes_read == 0 || num_bytes_read == size);
++
++            // The stream may give us less than what we asked for. Some
++            // implementations don't report the number of bytes at all.
++            int64 total = 0;
++            int32 num_bytes_read = 0;
++            do {
++                num_bytes_read = 0;
++                stream->read(buffer_.data() + total,
++                             static_cast<int32>(size - total), &num_bytes_read);
++                total += num_bytes_read;
++            } while (num_bytes_read > 0 && total < size);
++
++            if (total > 0 && total < size) {
++                buffer_.resize(total);
++            }
+         }
+     }
+ 
+@@ -115,8 +126,10 @@ tresult YaBStream::write_back(Steinberg::IBStream* stream) const {
+                       static_cast<int32>(buffer_.size()),
+                       &num_bytes_written) == Steinberg::kResultOk) {
+         // Some implementations will return `kResultFalse` when writing 0 bytes
+-        assert(num_bytes_written == 0 ||
+-               static_cast<size_t>(num_bytes_written) == buffer_.size());
++        if (num_bytes_written != 0 &&
++            static_cast<size_t>(num_bytes_written) != buffer_.size()) {
++            return Steinberg::kResultFalse;
++        }
+     }
+ 
+     // Write back any attributes written by the plugin if the host supports
+diff --git a/src/common/serialization/vst3/physical-ui-map-list.cpp b/src/common/serialization/vst3/physical-ui-map-list.cpp
+index b7dc746..389261f 100644
+--- a/src/common/serialization/vst3/physical-ui-map-list.cpp
++++ b/src/common/serialization/vst3/physical-ui-map-list.cpp
+@@ -16,8 +16,6 @@
+ 
+ #include "physical-ui-map-list.h"
+ 
+-#include <cassert>
+-
+ YaPhysicalUIMapList::YaPhysicalUIMapList() noexcept {}
+ 
+ YaPhysicalUIMapList::YaPhysicalUIMapList(
+@@ -32,7 +30,10 @@ Steinberg::Vst::PhysicalUIMapList YaPhysicalUIMapList::get() noexcept {
+ 
+ void YaPhysicalUIMapList::write_back(
+     Steinberg::Vst::PhysicalUIMapList& list) const {
+-    assert(list.count == maps_.size());
++    // This will be empty if the plugin could not respond
++    if (list.count != maps_.size()) {
++        return;
++    }
+ 
+     // Write the note expression IDs as updated by the plugin (if the plugin
+     // updated them) back to the original list we've read from
+diff --git a/src/plugin/bridges/common.h b/src/plugin/bridges/common.h
+index 8810c51..ce94085 100644
+--- a/src/plugin/bridges/common.h
++++ b/src/plugin/bridges/common.h
+@@ -422,19 +422,12 @@ class PluginBridge {
+ #ifndef WITH_WINEDBG
+             if (!host_exited)
+ #endif
+-            {
+-                io_context_.stop();
+                 throw;
+-            }
+         }
+ #ifndef WITH_WINEDBG
+         watchdog_handler.request_stop();
+         watchdog_handler.join();
+         if (host_exited) {
+-            // Wine's server may have inherited the pipes, in which case there
+-            // would never be an end to them
+-            io_context_.stop();
+-
+             throw std::runtime_error(
+                 "The Wine host process has exited unexpectedly. Check the "
+                 "output above for more information.");
+@@ -528,4 +521,16 @@ class PluginBridge {
+      * STDOUT and STDERR messages.
+      */
+     std::jthread wine_io_handler_;
++
++   private:
++    /**
++     * Stops `wine_io_handler_`, also when a constructor throws. Wine's server
++     * may have inherited the pipes, in which case there would never be an end
++     * to them.
++     */
++    struct StopIoContext {
++        ~StopIoContext() { io_context.stop(); }
++
++        asio::io_context& io_context;
++    } stop_io_context_{io_context_};
+ };
+diff --git a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
+index 9c60820..0d0736d 100644
+--- a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
++++ b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
+@@ -60,9 +60,11 @@ void RunLoopTasks::schedule(fu2::unique_function<void()> task) {
+     std::lock_guard eventfd_lock(tasks_mutex_);
+     tasks_.push_back(std::move(task));
+ 
++    // This can only fail when the socket's buffer is full. The host will then
++    // already call `onFDIsSet()`.
+     uint8_t notify_value = 1;
+-    assert(write(socket_write_fd_, &notify_value, sizeof(notify_value)) ==
+-           sizeof(notify_value));
++    [[maybe_unused]] const ssize_t written =
++        write(socket_write_fd_, &notify_value, sizeof(notify_value));
+ }
+ 
+ void PLUGIN_API
+@@ -78,8 +80,8 @@ RunLoopTasks::onFDIsSet(Steinberg::Linux::FileDescriptor /*fd*/) {
+         // REAPER doesn't care. And funnily enough we only have to do all of
+         // this because of REAPER.
+         uint8_t notify_value;
+-        assert(read(socket_read_fd_, &notify_value, sizeof(notify_value)) ==
+-               sizeof(notify_value));
++        [[maybe_unused]] const ssize_t num_read =
++            read(socket_read_fd_, &notify_value, sizeof(notify_value));
+     }
+ 
+     tasks_.clear();
+diff --git a/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
+index 5253a30..de66e99 100644
+--- a/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
++++ b/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
+@@ -86,10 +86,12 @@ Vst3PluginFactoryProxyImpl::createInstance(Steinberg::FIDString cid,
+         return Steinberg::kNotImplemented;
+     }
+ 
+-    std::variant<Vst3PluginProxy::ConstructArgs, UniversalTResult> result =
+-        bridge_.send_mutually_recursive_message(Vst3PluginProxy::Construct{
+-            .cid = cid_array, .requested_interface = requested_interface});
+-    if (bridge_.lost()) {
++    std::optional<
++        std::variant<Vst3PluginProxy::ConstructArgs, UniversalTResult>>
++        result = bridge_.try_send_mutually_recursive_message(
++            Vst3PluginProxy::Construct{
++                .cid = cid_array, .requested_interface = requested_interface});
++    if (bridge_.lost() || !result) {
+         return Steinberg::kInternalError;
+     }
+ 
+@@ -123,7 +125,7 @@ Vst3PluginFactoryProxyImpl::createInstance(Steinberg::FIDString cid,
+                 return Steinberg::kResultOk;
+             },
+             [&](const UniversalTResult& code) -> tresult { return code; }},
+-        std::move(result));
++        std::move(*result));
+ }
+ 
+ tresult PLUGIN_API
+diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
+index 962e33e..e1594b6 100644
+--- a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
++++ b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
+@@ -238,8 +238,8 @@ static tresult process_silence(Steinberg::Vst::ProcessData& data) noexcept {
+ tresult PLUGIN_API
+ Vst3PluginProxyImpl::process(Steinberg::Vst::ProcessData& data) {
+     // The buffers won't exist if the Wine plugin host was already gone during
+-    // `setActive()`
+-    if (bridge_.lost() || !process_buffers_) {
++    // `setActive()`, or if we could not map them
++    if (bridge_.lost() || !process_buffers_ || pending_buffers_config_) {
+         return process_silence(data);
+     }
+ 
+@@ -454,10 +454,28 @@ tresult PLUGIN_API Vst3PluginProxyImpl::setActive(TBool state) {
+     //       need to test whether this has happened any time the plugin gets
+     //       reactivated.  It's technically legal, so we need to support it.
+     if (response.updated_audio_buffers_config) {
+-        if (!process_buffers_) {
+-            process_buffers_.emplace(*response.updated_audio_buffers_config);
+-        } else {
+-            process_buffers_->resize(*response.updated_audio_buffers_config);
++        pending_buffers_config_ = response.updated_audio_buffers_config;
++    }
++    if (pending_buffers_config_) {
++        try {
++            if (!process_buffers_) {
++                process_buffers_.emplace(*pending_buffers_config_);
++            } else {
++                process_buffers_->resize(*pending_buffers_config_);
++            }
++            pending_buffers_config_.reset();
++        } catch (const std::exception& error) {
++            bridge_.logger_.log("Could not set up the audio buffers: " +
++                                std::string(error.what()));
++
++            // `process()` will now output silence. The host will consider the
++            // plugin to be inactive, so it needs to know about that.
++            if (state) {
++                bridge_.send_audio_processor_message(YaComponent::SetActive{
++                    .instance_id = instance_id(), .state = false});
++
++                return Steinberg::kResultFalse;
++            }
+         }
+     }
+ 
+@@ -525,7 +543,9 @@ tresult PLUGIN_API Vst3PluginProxyImpl::getState(Steinberg::IBStream* state) {
+             return last_state_ ? last_state_->write_back(state) : result;
+         }
+ 
+-        assert(response.state.write_back(state) == Steinberg::kResultOk);
++        if (response.state.write_back(state) != Steinberg::kResultOk) {
++            return Steinberg::kResultFalse;
++        }
+         if (result == Steinberg::kResultOk) {
+             keep_state(std::move(response.state));
+         }
+@@ -1196,9 +1216,11 @@ Vst3PluginProxyImpl::getProgramData(Steinberg::Vst::ProgramListID listId,
+                                               .program_index = programIndex,
+                                               .data = data});
+ 
+-        assert(response.data.write_back(data) == Steinberg::kResultOk);
++        const tresult written = response.data.write_back(data);
+ 
+-        return response.result;
++        return written == Steinberg::kResultOk
++                   ? response.result.operator tresult()
++                   : written;
+     } else {
+         bridge_.logger_.log(
+             "WARNING: Null pointer passed to "
+@@ -1239,9 +1261,11 @@ Vst3PluginProxyImpl::getUnitData(Steinberg::Vst::UnitID unitId,
+             bridge_.send_message(YaUnitData::GetUnitData{
+                 .instance_id = instance_id(), .unit_id = unitId, .data = data});
+ 
+-        assert(response.data.write_back(data) == Steinberg::kResultOk);
++        const tresult written = response.data.write_back(data);
+ 
+-        return response.result;
++        return written == Steinberg::kResultOk
++                   ? response.result.operator tresult()
++                   : written;
+     } else {
+         bridge_.logger_.log(
+             "WARNING: Null pointer passed to 'IUnitData::getUnitData()'");
+diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.h b/src/plugin/bridges/vst3-impls/plugin-proxy.h
+index f5c321b..789ef11 100644
+--- a/src/plugin/bridges/vst3-impls/plugin-proxy.h
++++ b/src/plugin/bridges/vst3-impls/plugin-proxy.h
+@@ -480,6 +480,13 @@ class Vst3PluginProxyImpl : public Vst3PluginProxy {
+      */
+     std::optional<AudioShmBuffer> process_buffers_;
+ 
++    /**
++     * The configuration for `process_buffers_` if we could not apply that yet.
++     * The Wine plugin host only sends it when it changes, so we need to
++     * remember it for the next `setActive()`.
++     */
++    std::optional<AudioShmBuffer::Config> pending_buffers_config_;
++
+     // Caches
+ 
+     /**
+diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
+index 545dfd9..ac45601 100644
+--- a/src/plugin/bridges/vst3.cpp
++++ b/src/plugin/bridges/vst3.cpp
+@@ -67,380 +67,406 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
+         set_realtime_priority(true);
+         pthread_setname_np(pthread_self(), "host-callbacks");
+ 
+-        sockets_.plugin_host_callback_.receive_messages(
+-            std::pair<Vst3Logger&, bool>(logger_, false),
+-            overload{
+-                [&](const Vst3ContextMenuProxy::Destruct& request)
+-                    -> Vst3ContextMenuProxy::Destruct::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    assert(proxy_object.unregister_context_menu(
+-                        request.context_menu_id));
+-
+-                    return Ack{};
+-                },
+-                [&](const WantsConfiguration& request)
+-                    -> WantsConfiguration::Response {
+-                    warn_on_version_mismatch(request.host_version);
+-
+-                    return config_;
+-                },
+-                [&](const YaComponentHandler::BeginEdit& request)
+-                    -> YaComponentHandler::BeginEdit::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    return existing(proxy_object.component_handler_)
+-                        ->beginEdit(request.id);
+-                },
+-                [&](const YaComponentHandler::PerformEdit& request)
+-                    -> YaComponentHandler::PerformEdit::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    return existing(proxy_object.component_handler_)
+-                        ->performEdit(request.id, request.value_normalized);
+-                },
+-                [&](const YaComponentHandler::EndEdit& request)
+-                    -> YaComponentHandler::EndEdit::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    return existing(proxy_object.component_handler_)
+-                        ->endEdit(request.id);
+-                },
+-                [&](const YaComponentHandler::RestartComponent& request)
+-                    -> YaComponentHandler::RestartComponent::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    // To err on the safe side, we'll just always clear out all
+-                    // of our caches whenever a plugin requests a restart
+-                    proxy_object.clear_caches();
+-
+-                    return existing(proxy_object.component_handler_)
+-                        ->restartComponent(request.flags);
+-                },
+-                [&](const YaComponentHandler2::SetDirty& request)
+-                    -> YaComponentHandler2::SetDirty::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    return existing(proxy_object.component_handler_2_)
+-                        ->setDirty(request.state);
+-                },
+-                [&](const YaComponentHandler2::RequestOpenEditor& request)
+-                    -> YaComponentHandler2::RequestOpenEditor::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    return existing(proxy_object.component_handler_2_)
+-                        ->requestOpenEditor(request.name.c_str());
+-                },
+-                [&](const YaComponentHandler2::StartGroupEdit& request)
+-                    -> YaComponentHandler2::StartGroupEdit::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    return existing(proxy_object.component_handler_2_)
+-                        ->startGroupEdit();
+-                },
+-                [&](const YaComponentHandler2::FinishGroupEdit& request)
+-                    -> YaComponentHandler2::FinishGroupEdit::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    return existing(proxy_object.component_handler_2_)
+-                        ->finishGroupEdit();
+-                },
+-                [&](const YaComponentHandler3::CreateContextMenu& request)
+-                    -> YaComponentHandler3::CreateContextMenu::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    // XXX: As mentioned elsewhere, since VST3 only supports a
+-                    //      single plug view type at the moment we'll just
+-                    //      assume that this function is called from the last
+-                    //      (and only) `IPlugView*` instance returned by the
+-                    //      plugin.
+-                    Vst3PlugViewProxyImpl* plug_view = nullptr;
+-                    {
+-                        std::lock_guard lock(plug_view_mutex_);
+-                        plug_view = proxy_object.last_created_plug_view_;
+-                    }
++        try {
++            sockets_.plugin_host_callback_.receive_messages(
++                std::pair<Vst3Logger&, bool>(logger_, false),
++                overload{
++                    [&](const Vst3ContextMenuProxy::Destruct& request)
++                        -> Vst3ContextMenuProxy::Destruct::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        proxy_object.unregister_context_menu(
++                            request.context_menu_id);
++
++                        return Ack{};
++                    },
++                    [&](const WantsConfiguration& request)
++                        -> WantsConfiguration::Response {
++                        warn_on_version_mismatch(request.host_version);
++
++                        return config_;
++                    },
++                    [&](const YaComponentHandler::BeginEdit& request)
++                        -> YaComponentHandler::BeginEdit::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        return existing(proxy_object.component_handler_)
++                            ->beginEdit(request.id);
++                    },
++                    [&](const YaComponentHandler::PerformEdit& request)
++                        -> YaComponentHandler::PerformEdit::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        return existing(proxy_object.component_handler_)
++                            ->performEdit(request.id, request.value_normalized);
++                    },
++                    [&](const YaComponentHandler::EndEdit& request)
++                        -> YaComponentHandler::EndEdit::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        return existing(proxy_object.component_handler_)
++                            ->endEdit(request.id);
++                    },
++                    [&](const YaComponentHandler::RestartComponent& request)
++                        -> YaComponentHandler::RestartComponent::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        // To err on the safe side, we'll just always clear out
++                        // all of our caches whenever a plugin requests a
++                        // restart
++                        proxy_object.clear_caches();
++
++                        return existing(proxy_object.component_handler_)
++                            ->restartComponent(request.flags);
++                    },
++                    [&](const YaComponentHandler2::SetDirty& request)
++                        -> YaComponentHandler2::SetDirty::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        return existing(proxy_object.component_handler_2_)
++                            ->setDirty(request.state);
++                    },
++                    [&](const YaComponentHandler2::RequestOpenEditor& request)
++                        -> YaComponentHandler2::RequestOpenEditor::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        return existing(proxy_object.component_handler_2_)
++                            ->requestOpenEditor(request.name.c_str());
++                    },
++                    [&](const YaComponentHandler2::StartGroupEdit& request)
++                        -> YaComponentHandler2::StartGroupEdit::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        return existing(proxy_object.component_handler_2_)
++                            ->startGroupEdit();
++                    },
++                    [&](const YaComponentHandler2::FinishGroupEdit& request)
++                        -> YaComponentHandler2::FinishGroupEdit::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        return existing(proxy_object.component_handler_2_)
++                            ->finishGroupEdit();
++                    },
++                    [&](const YaComponentHandler3::CreateContextMenu& request)
++                        -> YaComponentHandler3::CreateContextMenu::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        // XXX: As mentioned elsewhere, since VST3 only supports
++                        // a
++                        //      single plug view type at the moment we'll just
++                        //      assume that this function is called from the
++                        //      last (and only) `IPlugView*` instance returned
++                        //      by the plugin.
++                        Vst3PlugViewProxyImpl* plug_view = nullptr;
++                        {
++                            std::lock_guard lock(plug_view_mutex_);
++                            plug_view = proxy_object.last_created_plug_view_;
++                        }
+ 
+-                    Steinberg::IPtr<Steinberg::Vst::IContextMenu> context_menu =
+-                        Steinberg::owned(
+-                            existing(proxy_object.component_handler_3_)
+-                                ->createContextMenu(plug_view,
+-                                                    request.param_id
+-                                                        ? &*request.param_id
+-                                                        : nullptr));
+-
+-                    if (context_menu) {
+-                        const size_t context_menu_id =
+-                            proxy_object.register_context_menu(context_menu);
+-
+-                        return YaComponentHandler3::CreateContextMenuResponse{
+-                            .context_menu_args =
+-                                Vst3ContextMenuProxy::ConstructArgs(
+-                                    context_menu, request.owner_instance_id,
+-                                    context_menu_id)};
+-                    } else {
+-                        return YaComponentHandler3::CreateContextMenuResponse{
+-                            .context_menu_args = std::nullopt};
+-                    }
+-                },
+-                [&](const YaComponentHandlerBusActivation::RequestBusActivation&
+-                        request) -> YaComponentHandlerBusActivation::
+-                                     RequestBusActivation::Response {
+-                                         const auto& [proxy_object, _] =
+-                                             get_proxy(
+-                                                 request.owner_instance_id);
+-
+-                                         return existing(
+-                                                    proxy_object
+-                                                        .component_handler_bus_activation_)
+-                                             ->requestBusActivation(
+-                                                 request.type, request.dir,
+-                                                 request.index, request.state);
+-                                     },
+-                [&](YaContextMenu::AddItem& request)
+-                    -> YaContextMenu::AddItem::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    Vst3PluginProxyImpl::ContextMenu& context_menu =
+-                        proxy_object.context_menus_.at(request.context_menu_id);
+-
+-                    if (request.target) {
+-                        context_menu.plugin_targets[request.item.tag] =
+-                            Steinberg::owned(new YaContextMenuTargetImpl(
+-                                *this, std::move(*request.target)));
+-
+-                        return context_menu.menu->addItem(
+-                            request.item,
+-                            context_menu.plugin_targets[request.item.tag]);
+-                    } else {
+-                        return context_menu.menu->addItem(request.item,
+-                                                          nullptr);
+-                    }
+-                },
+-                [&](const YaContextMenu::RemoveItem& request)
+-                    -> YaContextMenu::RemoveItem::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    Vst3PluginProxyImpl::ContextMenu& context_menu =
+-                        proxy_object.context_menus_.at(request.context_menu_id);
+-
+-                    if (const auto it =
+-                            context_menu.plugin_targets.find(request.item.tag);
+-                        it != context_menu.plugin_targets.end()) {
+-                        return context_menu.menu->removeItem(request.item,
+-                                                             it->second);
+-                    } else {
+-                        return context_menu.menu->removeItem(request.item,
+-                                                             nullptr);
+-                    }
+-                },
+-                [&](const YaContextMenu::Popup& request)
+-                    -> YaContextMenu::Popup::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    // REAPER requires this to be run from its provided event
+-                    // loop or else it will likely segfault at some point
+-                    return Vst3PlugViewProxyImpl::run_gui_task(
+-                        *this, proxy_object.last_created_plug_view_,
+-                        [&, &proxy_object = proxy_object]() -> tresult {
+-                            return proxy_object.context_menus_
+-                                .at(request.context_menu_id)
+-                                .menu->popup(request.x, request.y);
+-                        });
+-                },
+-                [&](YaContextMenuTarget::ExecuteMenuItem& request)
+-                    -> YaContextMenuTarget::ExecuteMenuItem::Response {
+-                    const auto& [proxy, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    // This is of course only used for calling host defined
+-                    // targets from the plugin, this will never be called when
+-                    // the plugin calls their own targets for whatever reason
+-                    Steinberg::Vst::IContextMenuItem item;
+-                    Steinberg::Vst::IContextMenuTarget* target = nullptr;
+-                    Steinberg::IPtr<Steinberg::Vst::IContextMenu> menu =
+-                        proxy.context_menus_.at(request.context_menu_id).menu;
+-                    if (menu->getItem(request.item_id, item, &target) ==
+-                            Steinberg::kResultOk &&
+-                        target) {
+-                        return target->executeMenuItem(request.tag);
+-                    } else {
+-                        logger_.log(
+-                            "WARNING: A IContextMenuTarget::ExecuteMenuItem "
+-                            "from the plugin could not be handled");
+-
+-                        return Steinberg::kInvalidArgument;
+-                    }
+-                },
+-                [&](YaConnectionPoint::Notify& request)
+-                    -> YaConnectionPoint::Notify::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.instance_id);
+-
+-                    return existing(proxy_object.connection_point_proxy_)
+-                        ->notify(&request.message_ptr);
+-                },
+-                [&](const YaHostApplication::GetName& request)
+-                    -> YaHostApplication::GetName::Response {
+-                    tresult result;
+-                    Steinberg::Vst::String128 name{0};
+-
+-                    // HACK: Certain plugins may have undesirable DAW-specific
+-                    //       behaviour. Chromaphone 3 for instance has broken
+-                    //       text input dialogs when using Bitwig. We can work
+-                    //       around these issues by reporting we're running
+-                    //       under some other host. We do this here to stay
+-                    //       consistent with the VST2 version, where it has to
+-                    //       be done on the plugin's side.
+-                    if (config_.hide_daw) {
+-                        // This is the only sane-ish way to copy a c-style
+-                        // string to an UTF-16 string buffer
+-                        Steinberg::UString128(product_name_override)
+-                            .copyTo(name, 128);
+-
+-                        result = Steinberg::kResultOk;
+-                    } else {
+-                        // There can be a global host context in addition to
+-                        // plugin-specific host contexts, so we need to call the
+-                        // function on correct context
+-                        if (request.owner_instance_id) {
+-                            const auto& [proxy_object, _] =
+-                                get_proxy(*request.owner_instance_id);
+-
+-                            result = existing(proxy_object.host_application_)
+-                                         ->getName(name);
++                        Steinberg::IPtr<Steinberg::Vst::IContextMenu>
++                            context_menu = Steinberg::owned(
++                                existing(proxy_object.component_handler_3_)
++                                    ->createContextMenu(plug_view,
++                                                        request.param_id
++                                                            ? &*request.param_id
++                                                            : nullptr));
++
++                        if (context_menu) {
++                            const size_t context_menu_id =
++                                proxy_object.register_context_menu(
++                                    context_menu);
++
++                            return YaComponentHandler3::
++                                CreateContextMenuResponse{
++                                    .context_menu_args =
++                                        Vst3ContextMenuProxy::ConstructArgs(
++                                            context_menu,
++                                            request.owner_instance_id,
++                                            context_menu_id)};
+                         } else {
+-                            result = existing(existing(plugin_factory_)
+-                                                  ->host_application_)
+-                                         ->getName(name);
++                            return YaComponentHandler3::
++                                CreateContextMenuResponse{.context_menu_args =
++                                                              std::nullopt};
+                         }
+-                    }
++                    },
++                    [&](const YaComponentHandlerBusActivation::
++                            RequestBusActivation& request)
++                        -> YaComponentHandlerBusActivation::
++                            RequestBusActivation::Response {
++                                const auto& [proxy_object, _] =
++                                    get_proxy(request.owner_instance_id);
+ 
+-                    return YaHostApplication::GetNameResponse{
+-                        .result = result,
+-                        .name = tchar_pointer_to_u16string(name),
+-                    };
+-                },
+-                [&](YaPlugFrame::ResizeView& request)
+-                    -> YaPlugFrame::ResizeView::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    // XXX: As mentioned elsewhere, since VST3 only supports a
+-                    //      single plug view type at the moment we'll just
+-                    //      assume that this function is called from the last
+-                    //      (and only) `IPlugView*` instance returned by the
+-                    //      plugin.
+-                    // REAPER requires this to be run from its provided event
+-                    // loop or else it will likely segfault at some point
+-                    return Vst3PlugViewProxyImpl::run_gui_task(
+-                        *this, proxy_object.last_created_plug_view_,
+-                        [&, &proxy_object = proxy_object]() -> tresult {
+-                            // The host may have closed the editor before this
+-                            // got to run
+-                            Vst3PlugViewProxyImpl* plug_view =
+-                                proxy_object.last_created_plug_view_;
+-                            if (!plug_view) {
+-                                return Steinberg::kResultFalse;
+-                            }
++                                return existing(
++                                           proxy_object
++                                               .component_handler_bus_activation_)
++                                    ->requestBusActivation(
++                                        request.type, request.dir,
++                                        request.index, request.state);
++                            },
++                    [&](YaContextMenu::AddItem& request)
++                        -> YaContextMenu::AddItem::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        Vst3PluginProxyImpl::ContextMenu& context_menu =
++                            proxy_object.context_menus_.at(
++                                request.context_menu_id);
++
++                        if (request.target) {
++                            context_menu.plugin_targets[request.item.tag] =
++                                Steinberg::owned(new YaContextMenuTargetImpl(
++                                    *this, std::move(*request.target)));
++
++                            return context_menu.menu->addItem(
++                                request.item,
++                                context_menu.plugin_targets[request.item.tag]);
++                        } else {
++                            return context_menu.menu->addItem(request.item,
++                                                              nullptr);
++                        }
++                    },
++                    [&](const YaContextMenu::RemoveItem& request)
++                        -> YaContextMenu::RemoveItem::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        Vst3PluginProxyImpl::ContextMenu& context_menu =
++                            proxy_object.context_menus_.at(
++                                request.context_menu_id);
++
++                        if (const auto it = context_menu.plugin_targets.find(
++                                request.item.tag);
++                            it != context_menu.plugin_targets.end()) {
++                            return context_menu.menu->removeItem(request.item,
++                                                                 it->second);
++                        } else {
++                            return context_menu.menu->removeItem(request.item,
++                                                                 nullptr);
++                        }
++                    },
++                    [&](const YaContextMenu::Popup& request)
++                        -> YaContextMenu::Popup::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        // REAPER requires this to be run from its provided
++                        // event loop or else it will likely segfault at some
++                        // point
++                        return Vst3PlugViewProxyImpl::run_gui_task(
++                            *this, proxy_object.last_created_plug_view_,
++                            [&, &proxy_object = proxy_object]() -> tresult {
++                                return proxy_object.context_menus_
++                                    .at(request.context_menu_id)
++                                    .menu->popup(request.x, request.y);
++                            });
++                    },
++                    [&](YaContextMenuTarget::ExecuteMenuItem& request)
++                        -> YaContextMenuTarget::ExecuteMenuItem::Response {
++                        const auto& [proxy, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        // This is of course only used for calling host defined
++                        // targets from the plugin, this will never be called
++                        // when the plugin calls their own targets for whatever
++                        // reason
++                        Steinberg::Vst::IContextMenuItem item;
++                        Steinberg::Vst::IContextMenuTarget* target = nullptr;
++                        Steinberg::IPtr<Steinberg::Vst::IContextMenu> menu =
++                            proxy.context_menus_.at(request.context_menu_id)
++                                .menu;
++                        if (menu->getItem(request.item_id, item, &target) ==
++                                Steinberg::kResultOk &&
++                            target) {
++                            return target->executeMenuItem(request.tag);
++                        } else {
++                            logger_.log(
++                                "WARNING: A "
++                                "IContextMenuTarget::ExecuteMenuItem "
++                                "from the plugin could not be handled");
+ 
+-                            return existing(plug_view->plug_frame_)
+-                                ->resizeView(plug_view, &request.new_size);
+-                        });
+-                },
+-                [&](const YaPlugInterfaceSupport::IsPlugInterfaceSupported&
+-                        request)
+-                    -> YaPlugInterfaceSupport::IsPlugInterfaceSupported::
+-                        Response {
+-                            // TODO: For correctness' sake we should
+-                            //       automatically reject queries for interfaces
+-                            //       we don't yet or can't implement, like the
+-                            //       ARA interfaces.
++                            return Steinberg::kInvalidArgument;
++                        }
++                    },
++                    [&](YaConnectionPoint::Notify& request)
++                        -> YaConnectionPoint::Notify::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.instance_id);
++
++                        return existing(proxy_object.connection_point_proxy_)
++                            ->notify(&request.message_ptr);
++                    },
++                    [&](const YaHostApplication::GetName& request)
++                        -> YaHostApplication::GetName::Response {
++                        tresult result;
++                        Steinberg::Vst::String128 name{0};
++
++                        // HACK: Certain plugins may have undesirable
++                        // DAW-specific
++                        //       behaviour. Chromaphone 3 for instance has
++                        //       broken text input dialogs when using Bitwig. We
++                        //       can work around these issues by reporting we're
++                        //       running under some other host. We do this here
++                        //       to stay consistent with the VST2 version, where
++                        //       it has to be done on the plugin's side.
++                        if (config_.hide_daw) {
++                            // This is the only sane-ish way to copy a c-style
++                            // string to an UTF-16 string buffer
++                            Steinberg::UString128(product_name_override)
++                                .copyTo(name, 128);
++
++                            result = Steinberg::kResultOk;
++                        } else {
++                            // There can be a global host context in addition to
++                            // plugin-specific host contexts, so we need to call
++                            // the function on correct context
+                             if (request.owner_instance_id) {
+                                 const auto& [proxy_object, _] =
+                                     get_proxy(*request.owner_instance_id);
+ 
+-                                return existing(
+-                                           proxy_object.plug_interface_support_)
+-                                    ->isPlugInterfaceSupported(
+-                                        request.iid.get_native_uid().data());
++                                result =
++                                    existing(proxy_object.host_application_)
++                                        ->getName(name);
+                             } else {
+-                                return plugin_factory_->plug_interface_support_
+-                                    ->isPlugInterfaceSupported(
+-                                        request.iid.get_native_uid().data());
++                                result = existing(existing(plugin_factory_)
++                                                      ->host_application_)
++                                             ->getName(name);
+                             }
+-                        },
+-                [&](const YaProgress::Start& request)
+-                    -> YaProgress::Start::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    Steinberg::Vst::IProgress::ID out_id;
+-                    const tresult result =
+-                        existing(proxy_object.progress_)
+-                            ->start(request.type,
+-                                    request.optional_description
+-                                        ? u16string_to_tchar_pointer(
+-                                              *request.optional_description)
+-                                        : nullptr,
+-                                    out_id);
+-
+-                    return YaProgress::StartResponse{.result = result,
+-                                                     .out_id = out_id};
+-                },
+-                [&](const YaProgress::Update& request)
+-                    -> YaProgress::Update::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    return existing(proxy_object.progress_)
+-                        ->update(request.id, request.norm_value);
+-                },
+-                [&](const YaProgress::Finish& request)
+-                    -> YaProgress::Finish::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    return existing(proxy_object.progress_)->finish(request.id);
+-                },
+-                [&](const YaUnitHandler::NotifyUnitSelection& request)
+-                    -> YaUnitHandler::NotifyUnitSelection::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    return existing(proxy_object.unit_handler_)
+-                        ->notifyUnitSelection(request.unit_id);
+-                },
+-                [&](const YaUnitHandler::NotifyProgramListChange& request)
+-                    -> YaUnitHandler::NotifyProgramListChange::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    return existing(proxy_object.unit_handler_)
+-                        ->notifyProgramListChange(request.list_id,
+-                                                  request.program_index);
+-                },
+-                [&](const YaUnitHandler2::NotifyUnitByBusChange& request)
+-                    -> YaUnitHandler2::NotifyUnitByBusChange::Response {
+-                    const auto& [proxy_object, _] =
+-                        get_proxy(request.owner_instance_id);
+-
+-                    return existing(proxy_object.unit_handler_2_)
+-                        ->notifyUnitByBusChange();
+-                },
+-            });
++                        }
++
++                        return YaHostApplication::GetNameResponse{
++                            .result = result,
++                            .name = tchar_pointer_to_u16string(name),
++                        };
++                    },
++                    [&](YaPlugFrame::ResizeView& request)
++                        -> YaPlugFrame::ResizeView::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        // XXX: As mentioned elsewhere, since VST3 only supports
++                        // a
++                        //      single plug view type at the moment we'll just
++                        //      assume that this function is called from the
++                        //      last (and only) `IPlugView*` instance returned
++                        //      by the plugin.
++                        // REAPER requires this to be run from its provided
++                        // event loop or else it will likely segfault at some
++                        // point
++                        return Vst3PlugViewProxyImpl::run_gui_task(
++                            *this, proxy_object.last_created_plug_view_,
++                            [&, &proxy_object = proxy_object]() -> tresult {
++                                // The host may have closed the editor before
++                                // this got to run
++                                Vst3PlugViewProxyImpl* plug_view =
++                                    proxy_object.last_created_plug_view_;
++                                if (!plug_view) {
++                                    return Steinberg::kResultFalse;
++                                }
++
++                                return existing(plug_view->plug_frame_)
++                                    ->resizeView(plug_view, &request.new_size);
++                            });
++                    },
++                    [&](const YaPlugInterfaceSupport::IsPlugInterfaceSupported&
++                            request)
++                        -> YaPlugInterfaceSupport::IsPlugInterfaceSupported::
++                            Response {
++                                // TODO: For correctness' sake we should
++                                //       automatically reject queries for
++                                //       interfaces we don't yet or can't
++                                //       implement, like the ARA interfaces.
++                                if (request.owner_instance_id) {
++                                    const auto& [proxy_object, _] =
++                                        get_proxy(*request.owner_instance_id);
++
++                                    return existing(
++                                               proxy_object
++                                                   .plug_interface_support_)
++                                        ->isPlugInterfaceSupported(
++                                            request.iid.get_native_uid()
++                                                .data());
++                                } else {
++                                    return plugin_factory_
++                                        ->plug_interface_support_
++                                        ->isPlugInterfaceSupported(
++                                            request.iid.get_native_uid()
++                                                .data());
++                                }
++                            },
++                    [&](const YaProgress::Start& request)
++                        -> YaProgress::Start::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        Steinberg::Vst::IProgress::ID out_id;
++                        const tresult result =
++                            existing(proxy_object.progress_)
++                                ->start(request.type,
++                                        request.optional_description
++                                            ? u16string_to_tchar_pointer(
++                                                  *request.optional_description)
++                                            : nullptr,
++                                        out_id);
++
++                        return YaProgress::StartResponse{.result = result,
++                                                         .out_id = out_id};
++                    },
++                    [&](const YaProgress::Update& request)
++                        -> YaProgress::Update::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        return existing(proxy_object.progress_)
++                            ->update(request.id, request.norm_value);
++                    },
++                    [&](const YaProgress::Finish& request)
++                        -> YaProgress::Finish::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        return existing(proxy_object.progress_)
++                            ->finish(request.id);
++                    },
++                    [&](const YaUnitHandler::NotifyUnitSelection& request)
++                        -> YaUnitHandler::NotifyUnitSelection::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        return existing(proxy_object.unit_handler_)
++                            ->notifyUnitSelection(request.unit_id);
++                    },
++                    [&](const YaUnitHandler::NotifyProgramListChange& request)
++                        -> YaUnitHandler::NotifyProgramListChange::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        return existing(proxy_object.unit_handler_)
++                            ->notifyProgramListChange(request.list_id,
++                                                      request.program_index);
++                    },
++                    [&](const YaUnitHandler2::NotifyUnitByBusChange& request)
++                        -> YaUnitHandler2::NotifyUnitByBusChange::Response {
++                        const auto& [proxy_object, _] =
++                            get_proxy(request.owner_instance_id);
++
++                        return existing(proxy_object.unit_handler_2_)
++                            ->notifyUnitByBusChange();
++                    },
++                });
++        } catch (const std::exception& error) {
++            generic_logger_.log("Could not listen for callbacks: " +
++                                std::string(error.what()));
++        }
+ 
+         // The sockets are closed, so there's either no Wine plugin host anymore
+         // or we're shutting down
+diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
+index f1fb655..78944c4 100644
+--- a/src/plugin/bridges/vst3.h
++++ b/src/plugin/bridges/vst3.h
+@@ -239,8 +239,34 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+      * We use the same trick in `Vst3Bridge`.
+      */
+     template <typename T>
+-    typename T::Response send_mutually_recursive_message(const T& object) {
+-        return mutual_recursion_.fork([&]() { return send_message(object); });
++    typename T::Response send_mutually_recursive_message(
++        const T& object) noexcept {
++        auto response = try_send_mutually_recursive_message(object);
++
++        return response ? std::move(*response) : typename T::Response{};
++    }
++
++    /**
++     * The same, but this returns an `std::nullopt` if the message could not be
++     * sent because the system can't start another thread right now. The plugin
++     * is still fine in that case.
++     */
++    template <typename T>
++    std::optional<typename T::Response> try_send_mutually_recursive_message(
++        const T& object) noexcept {
++        if (lost()) {
++            return typename T::Response{};
++        }
++
++        try {
++            return mutual_recursion_.fork(
++                [&]() { return send_message(object); });
++        } catch (const std::exception& error) {
++            generic_logger_.log("Could not call the plugin: " +
++                                std::string(error.what()));
++
++            return std::nullopt;
++        }
+     }
+ 
+     /**
+diff --git a/src/plugin/utils.cpp b/src/plugin/utils.cpp
+index 441345c..b8c2869 100644
+--- a/src/plugin/utils.cpp
++++ b/src/plugin/utils.cpp
+@@ -91,7 +91,9 @@ ghc::filesystem::path PluginInfo::normalize_wine_prefix() const {
+             [](const DefaultWinePrefix&) {
+                 // NOLINTNEXTLINE(concurrency-mt-unsafe)
+                 const char* home_dir = getenv("HOME");
+-                assert(home_dir);
++                if (!home_dir) {
++                    throw std::runtime_error("$HOME is not set");
++                }
+ 
+                 return fs::path(home_dir) / ".wine";
+             },
