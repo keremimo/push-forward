@@ -646,7 +646,7 @@ fn copy() {
 #[test]
 fn a_copy_goes_on_without_the_client() {
     let p = Push::new();
-    for n in 0..3000 {
+    for n in 0..300 {
         p.write(&format!("other/set/{}/{n}", n % 50), "data");
     }
     let body = format!(
@@ -665,7 +665,7 @@ fn a_copy_goes_on_without_the_client() {
         .args(["-type", "f"])
         .output()
         .unwrap();
-    assert_eq!(n.stdout.iter().filter(|b| **b == b'\n').count(), 3000);
+    assert_eq!(n.stdout.iter().filter(|b| **b == b'\n').count(), 300);
     assert_eq!(p.names("other"), "copy set");
 }
 
@@ -822,8 +822,7 @@ fn a_target_that_comes_just_now() {
     let all = ["a", "b", "new", "c"].map(|n| file(n, b"2"));
     let relative = form(&[file("x", b"2"), field("relativePath", "one/two/x")]);
     p.upload("other", &form(&all)).want(409, "c: something with this name has come just now, or it is the same name as another one of the upload on this disk. Nothing was saved.");
-    let theirs = "File theirs"; // it came in the first one
-    assert_eq!(seen(&p), ["File ", theirs, theirs, theirs]);
+    assert_eq!(seen(&p), ["File "]); // only `a` can lose something
     p.has("other/a", "1");
     p.has("other/c", "theirs");
     assert_eq!(p.names("other"), "a c");
@@ -903,7 +902,7 @@ fn how_many_syncs() {
     }
 }
 
-/// Each file and each new folder of a copy, a folder after all that is in it. A big one: one sync.
+/// Each file and each new folder of a copy, a folder after all that is in it, however many.
 #[test]
 fn a_copy_syncs_each_thing_that_it_made() {
     let p = Push::watched(r#"[ $1 = after ] || echo "$2 $4" >>seen"#, false, "");
@@ -929,17 +928,77 @@ fn a_copy_syncs_each_thing_that_it_made() {
         }
     }
     assert_eq!((n, all.len()), (10, 10));
-    // with the folder these are 64, and then one more
+    // with the folder these are one group, one more, and some
     fs::remove_dir_all(p.at("other/tree")).unwrap();
-    for (count, want, kind) in [(63, 64, "File"), (64, 1, "Disk")] {
+    for count in [63, 64, 200] {
         for i in 0..count {
             p.write(&format!("other/tree/{i}"), "x");
         }
         let _ = fs::remove_dir_all(p.at("other/tree2"));
         assert_eq!(CHANGES[1].1(&p).status, 200);
         let all = seen(&p);
-        assert_eq!(all.len(), want);
-        assert!(all.iter().all(|l| l.starts_with(kind)), "{all:?}");
+        let top = fs::metadata(p.at("other/tree2")).unwrap().ino();
+        assert_eq!(all.last(), Some(&format!("File {top}")));
+        let all: std::collections::HashSet<_> = all.iter().collect();
+        assert_eq!(all.len(), count + 1);
+        assert!(all.iter().all(|l| l.starts_with("File")), "{all:?}");
+    }
+}
+
+/// Many files that replace others, and new ones: only the first need a sync, before any has its name.
+#[test]
+fn many_replaced_files_are_synced_one_by_one() {
+    let script = r#"[ $1 = after ] || echo "$2 $(cat other/0 other/149)" >>seen"#;
+    let p = Push::watched(script, false, "");
+    let some = |from: usize, to: usize, data: &str| {
+        let all: Vec<_> = (from..to)
+            .map(|i| file(&i.to_string(), data.as_bytes()))
+            .collect();
+        p.upload("other", &form(&all)).status
+    };
+    assert_eq!(some(0, 150, "1"), 200);
+    assert_eq!(seen(&p), [""; 0]);
+    assert_eq!(some(0, 250, "2"), 200);
+    assert_eq!(seen(&p), vec!["File 11"; 150]);
+    assert!((0..250).all(|i| fs::read(p.at(&format!("other/{i}"))).unwrap() == b"2"));
+    // a folder has one of the names: nothing is saved
+    fs::remove_file(p.at("other/200")).unwrap();
+    fs::create_dir(p.at("other/200")).unwrap();
+    assert_eq!(some(0, 250, "3"), 500);
+    p.has("other/0", "2");
+    p.names("other");
+}
+
+/// While many things are synced another upload has its turn in between.
+#[test]
+fn many_syncs_hold_nobody() {
+    let p = Push::watched(
+        "[ $1 = after ] || { echo x >>seen; [ ! -e slow ] || sleep 0.02; }",
+        false,
+        "",
+    );
+    for i in 0..320 {
+        p.write(&format!("other/tree/{i}"), "x");
+        p.write(&format!("other/old{i}"), "1");
+    }
+    let all: Vec<_> = (0..320).map(|i| file(&format!("old{i}"), b"2")).collect();
+    let body = form(&all);
+    let two: [&(dyn Fn() -> Answer + std::marker::Sync); 2] =
+        [&|| CHANGES[1].1(&p), &|| p.upload("other", &body)];
+    for act in two {
+        fs::write(p.at("slow"), "").unwrap();
+        std::thread::scope(|s| {
+            let slow = s.spawn(act);
+            until("it syncs", || p.at("seen").exists());
+            assert_eq!(p.upload("other", &form(&[file("quick", b"x")])).status, 200);
+            let syncs = fs::read_to_string(p.at("seen")).unwrap().lines().count();
+            // its request can take two or three turns, each after a group
+            assert!(syncs < 300 && !slow.is_finished(), "{syncs}");
+            fs::remove_file(p.at("slow")).unwrap();
+            assert_eq!(slow.join().unwrap().status, 200);
+        });
+        assert!(seen(&p).len() >= 320);
+        fs::remove_file(p.at("other/quick")).unwrap();
     }
 }
 

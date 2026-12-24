@@ -242,8 +242,9 @@ struct Copy {
     waits: Option<(Item, Names)>,
     shelf: Shelf,
     hidden: OsString,
-    /// Path of `made` from the shelf.
-    below: PathBuf,
+    /// The folders on the way to `made`: path from the shelf, and number.
+    open: Vec<(PathBuf, u64)>,
+    /// Whole, and not synced yet. Only on the disk of /data.
     new: Made,
 }
 
@@ -351,7 +352,7 @@ impl Copy {
             made: Walk::new(shelf.folder().again().map_err(own)?),
             from: Walk::new(from.folder),
             hidden: shelf.name(),
-            below: PathBuf::new(),
+            open: Vec::new(),
             new: Made::default(),
             shelf,
             real: from.real,
@@ -382,6 +383,7 @@ impl Copy {
         match (&self.now, &self.waits) {
             (Some((now, _)), _) if now.same_disk => Names::default(), // it does nothing then
             (Some((now, _)), _) => now.drives.clone(),
+            _ if !self.ready.is_empty() => Names::default(),
             (_, Some((_, more))) => self.drives.and(more),
             _ => self.drives.clone(),
         }
@@ -395,6 +397,9 @@ impl Copy {
             } else {
                 now.read(READ)
             };
+        }
+        if !self.ready.is_empty() {
+            return Ok(()); // others had their turn in between
         }
         let mut room = READ;
         while room > 0 && self.ready.len() < ENTRIES {
@@ -478,7 +483,20 @@ impl Copy {
                 }
                 steps.whole(batch, &now.name, to)?;
                 self.owner.give(&**to, 0o644);
+                let number = fstat(&**to).map_err(|e| fault(&now.name, e))?.st_ino;
+                let path = match self.open.last() {
+                    Some((folder, _)) => folder.join(&now.name),
+                    None => PathBuf::from(&self.hidden),
+                };
                 self.now = None;
+                if self.ours() {
+                    self.new.file(path, number);
+                }
+            }
+            // no list without an end, and others can write in between
+            if self.new.is_group() {
+                self.settle()?;
+                return Ok(true);
             }
             match self.ready.pop_front() {
                 Some(ready) => self.begin(ready)?,
@@ -499,7 +517,7 @@ impl Copy {
         };
         match ready {
             Ready::Leave => {
-                self.below.pop();
+                self.leave();
                 let left = self.made.leave();
                 left.map_err(|e| missed(OsStr::new("folder"), e))
             }
@@ -509,27 +527,51 @@ impl Copy {
                 let made = to.make_hidden(as_name, mode, self.owner);
                 let made = made.map_err(|e| own(&name, e))?;
                 let number = made.stat().map_err(|e| own(&name, e))?.st_ino;
-                self.below.push(as_name);
-                self.new.add(&self.below, number);
+                let path = match self.open.last() {
+                    Some((folder, _)) => folder.join(as_name),
+                    None => as_name.into(),
+                };
+                self.open.push((path, number));
                 self.made.enter(made).map_err(|e| missed(&name, e))
             }
             Ready::File(source) => {
                 let name = &source.name;
                 self.files.steps.one_more(name, to)?;
-                let as_name = hidden.unwrap_or(name);
-                let made = to.new_file(as_name).map_err(|e| own(name, e))?;
-                let number = fstat(&made).map_err(|e| own(name, e))?.st_ino;
-                self.new.add(self.below.join(as_name), number);
+                let made = to.new_file(hidden.unwrap_or(name));
+                let made = made.map_err(|e| own(name, e))?;
                 self.now = Some((source, made.into()));
                 Ok(())
             }
         }
     }
 
+    fn ours(&self) -> bool {
+        self.files.steps.is_ours(self.shelf.disk())
+    }
+
+    /// Nothing more comes into this folder.
+    fn leave(&mut self) {
+        if let Some((path, number)) = self.open.pop()
+            && self.ours()
+        {
+            self.new.folder(path, number);
+        }
+    }
+
+    /// What is whole by now, on a drive all.
+    fn settle(&mut self) -> Result<(), Refused> {
+        let new = std::mem::take(&mut self.new);
+        let (steps, shelf) = (&self.files.steps, &self.shelf);
+        steps.settle(shelf.batch(), shelf.folder(), New::Each(&new))
+    }
+
     /// Whole, and on the disk: only now it can be seen.
     fn place(&mut self) -> Result<(), Refused> {
+        while !self.open.is_empty() {
+            self.leave();
+        }
+        self.settle()?;
         let (steps, hidden) = (&self.files.steps, self.shelf.folder());
-        steps.settle(self.shelf.batch(), hidden, New::Each(&self.new))?;
         let mut made = self.to.make_folders(hidden)?;
         let done = rename_new(hidden, &self.hidden, made.folder(), &self.to.name);
         if let Err(e) = done {

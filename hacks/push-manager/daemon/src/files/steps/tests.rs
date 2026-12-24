@@ -364,10 +364,10 @@ fn nothing_of_ours_is_on_its_way_when_a_sync_begins() {
     assert_eq!(seen.late, 0);
 }
 
-/// Each one, the newest first, while no other file is touched. More than FEW, or one that is not ours any
-/// more: all of the disk.
+/// Each one, the newest file first, and folders after what is in them. One that is not ours any more: all
+/// of the disk.
 #[test]
-fn a_few_new_things_are_synced_one_by_one() {
+fn new_things_are_synced_one_by_one() {
     let t = Temp::new();
     let folder = Folder::from(std::os::fd::OwnedFd::from(File::open(&t.0).unwrap()));
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -379,15 +379,22 @@ fn a_few_new_things_are_synced_one_by_one() {
     let number = |p: &str| fs::symlink_metadata(t.0.join(p)).unwrap().ino();
     let settle = |all: &[(&str, u64)]| {
         let mut made = Made::default();
-        all.iter().for_each(|(p, number)| made.add(p, *number));
+        for (p, number) in all {
+            match t.0.join(p).is_dir() {
+                true => made.folder(p, *number),
+                false => made.file(p, *number),
+            }
+        }
         let batch = steps.batch();
         steps.settle(&batch, &folder, New::Each(&made)).unwrap();
         std::mem::take(&mut *log.lock().unwrap())
     };
     fs::create_dir_all(t.0.join("set/in")).unwrap();
-    fs::write(t.0.join("set/in/x"), "x").unwrap();
-    let tree = ["set", "set/in", "set/in/x"].map(|p| (p, number(p)));
-    let want: Vec<_> = tree.iter().rev().map(|t| (Sync::File, t.1)).collect();
+    for x in ["x", "y"] {
+        fs::write(t.0.join("set/in").join(x), x).unwrap();
+    }
+    let tree = ["set/in/x", "set/in/y", "set/in", "set"].map(|p| (p, number(p)));
+    let want = [1, 0, 2, 3].map(|n| (Sync::File, tree[n].1));
     assert_eq!(settle(&tree), want);
     let all = [(Sync::Disk, number("."))];
     // another file has the name, a link leads there, it is gone
@@ -398,11 +405,6 @@ fn a_few_new_things_are_synced_one_by_one() {
     std::os::unix::fs::symlink("other", t.0.join("link2")).unwrap();
     assert_eq!(settle(&[("link2", number("other"))]), all);
     assert_eq!(settle(&[("gone", 1)]), all);
-    let one = ("set", number("set"));
-    assert_eq!(settle(&vec![one; FEW]).len(), FEW);
-    for n in [1, 9999] {
-        assert_eq!(settle(&vec![one; FEW + n]), all);
-    }
 }
 
 /// Big files and small ones, of four requests at once.
@@ -495,7 +497,7 @@ fn an_error_is_told_to_the_request_it_belongs_to() {
     let want = (500, "disk: Input/output error".to_string());
     assert_eq!(text(a.good().unwrap_err()), want);
     let mut made = Made::default();
-    made.add("bad", number);
+    made.file("bad", number);
     for new in [New::All, New::One(&bad), New::Each(&made)] {
         assert_eq!(text(steps.settle(&a, &folder, new).unwrap_err()), want);
     }

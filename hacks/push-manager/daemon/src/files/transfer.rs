@@ -8,7 +8,7 @@ use super::place::{
     relative, rename_new, rename_over, shown,
 };
 use super::shelf::Shelf;
-use super::steps::{self, Made};
+use super::steps::{self, GROUP, Made};
 use super::zip::Zip;
 use super::{Files, Query, json, next, text, wrong};
 use crate::log;
@@ -202,6 +202,7 @@ pub async fn upload(files: Arc<Files>, request: Request) -> Result<Response, Ref
         field: None,
         relative: None,
         new: Vec::new(),
+        looked: 0,
         moving: None,
         old: None,
     });
@@ -275,9 +276,18 @@ async fn receive(
         }
         let done = with(upload, move |now| {
             pieces.into_iter().try_for_each(|p| now.take(p))?;
-            if whole { now.place() } else { Ok(Placed::Not) }
+            // many: others have their turn in between
+            if whole && now.new.len() <= GROUP {
+                now.place()
+            } else {
+                Ok(Placed::Not)
+            }
         });
-        match done.await? {
+        let done = match done.await? {
+            Placed::Not if whole => place(upload).await?,
+            done => done,
+        };
+        match done {
             Placed::Not => {}
             Placed::Names(names) => return Ok(names),
             Placed::Elsewhere => {
@@ -291,8 +301,7 @@ async fn receive(
                 {
                     clear(&now.files, old, ()).await;
                 }
-                let done = with(upload, Upload::place);
-                if let Placed::Names(names) = done.await? {
+                if let Placed::Names(names) = place(upload).await? {
                     return Ok(names);
                 }
                 return Err(changed());
@@ -300,6 +309,12 @@ async fn receive(
         }
     }
     Err(broken("it was cut off"))
+}
+
+/// All is there.
+async fn place(upload: &mut Option<Upload>) -> Result<Placed, Refused> {
+    while with(upload, Upload::settle_some).await? {}
+    with(upload, Upload::place).await
 }
 
 /// Takes the turn of its disk, so never call it with one. `open`: files on it, closed first.
@@ -397,6 +412,8 @@ struct Upload {
     /// Comes after the file. One counts for all files, the first.
     relative: Option<Vec<u8>>,
     new: Vec<New>,
+    /// `settle_some` has looked at so many of them.
+    looked: usize,
     moving: Option<Moving>,
     /// Before it moved.
     old: Option<Arc<Shelf>>,
@@ -408,6 +425,8 @@ struct New {
     hidden: OsString, // on the shelf
     number: u64,      // to know it again
     size: u64,
+    /// It has been synced already.
+    safe: bool,
     /// Only of the last one, many would be too many. It knows all write errors of its file.
     open: Option<Opened>,
 }
@@ -430,6 +449,8 @@ struct Target {
     folder: Rc<Folder>,
     name: OsString,
     there: bool,
+    /// See `New`.
+    safe: bool,
 }
 
 /// Another program was faster. Or two names of the form are one for the disk: FAT does not tell small
@@ -523,6 +544,43 @@ impl Upload {
         text.map_or(Ok(None), |text| relative(OsStr::from_bytes(text)))
     }
 
+    /// Of many files: syncs the next ones that replace something, before `place` does all in one turn.
+    /// false: that was the last. It decides nothing: `place` looks again, and tells what is wrong.
+    fn settle_some(&mut self) -> Result<bool, Refused> {
+        let shelf = self.shelf()?;
+        if self.new.len() <= GROUP || !self.files.steps.is_ours(shelf.disk()) {
+            return Ok(false);
+        }
+        let folder = self.files.roots.ask(&self.path, false)?;
+        let relative = self.relative()?;
+        let mut made = Made::default();
+        while !made.is_group()
+            && let Some(new) = self.new.get_mut(self.looked)
+        {
+            self.looked += 1;
+            let place = place_of(&folder, &relative, new).map(|p| p.1);
+            let Some(place) = place.ok().filter(|p| shelf.reaches(&p.folder)) else {
+                self.looked = self.new.len(); // `place` finds out more. What is marked is synced below
+                break;
+            };
+            if place.look().is_ok() {
+                let own = |e| fault(&new.name, e);
+                let file = shelf.folder().same_file(&new.hidden, new.number, new.size);
+                let owner = place.folder.owner().map_err(own)?;
+                owner.give(&file.map_err(own)?, 0o644);
+                made.file(&new.hidden, new.number);
+                new.safe = true; // an error below ends the upload
+            }
+        }
+        if made.is_empty() {
+            return Ok(false); // nothing to lose, and nobody waits for the disk
+        }
+        self.files
+            .steps
+            .settle(shelf.batch(), shelf.folder(), steps::New::Each(&made))?;
+        Ok(self.looked < self.new.len())
+    }
+
     /// All is there: each file gets its place. An error before the first rename: none does. After it:
     /// some have it, and each name has its old file or the new one, whole. An error while new names are
     /// made takes them back: old files come after them.
@@ -581,6 +639,7 @@ impl Upload {
         self.files.steps.room(&place.folder, size)?;
         let there = Arc::new(Shelf::for_target(&self.files, &place.folder, passed())?);
         let new = std::mem::take(&mut self.new);
+        self.looked = 0;
         // the turn is that of the other disk from now on
         self.old = self.shelf.replace(there.clone());
         self.moving = Some(Moving {
@@ -709,6 +768,7 @@ impl Upload {
                 folder,
                 name: place.name,
                 there,
+                safe: new.safe,
             };
             // the same name again: the last one counts
             match again {
@@ -731,9 +791,11 @@ impl Upload {
     fn put(&self, targets: &[Target]) -> Result<(), Refused> {
         let (steps, shelf) = (&self.files.steps, self.shelf()?);
         let from = shelf.folder();
-        if targets.iter().any(|t| t.there) {
+        let mut old = targets.iter().filter(|t| t.there && !t.safe).peekable();
+        while old.peek().is_some() {
             let mut made = Made::default();
-            targets.iter().for_each(|t| made.add(&t.hidden, t.number));
+            let group = old.by_ref().take(GROUP);
+            group.for_each(|t| made.file(&t.hidden, t.number));
             let only = targets.first().and_then(|t| t.only.as_ref());
             let new = only.map_or(steps::New::Each(&made), steps::New::One);
             steps.settle(shelf.batch(), from, new)?;
@@ -809,6 +871,7 @@ impl New {
             hidden,
             number: found.ino(),
             size: found.len(),
+            safe: false,
             open: Some(file),
         })
     }

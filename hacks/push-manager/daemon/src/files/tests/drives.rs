@@ -767,8 +767,8 @@ fn real_disks_lose_power_after_a_copy() {
     until("the journal has the name", || whole(&f.cut()));
 }
 
-/// What another program wrote and did not sync still waits after ours: Live would wait for it. With many
-/// things it does not, so this test sees the difference.
+/// What another program wrote and did not sync still waits after ours: Live would wait for it. A
+/// real `sync` does not, so this test sees the difference.
 #[test]
 #[ignore = "mounts: make test-rust"]
 fn real_disks_leave_what_others_wrote() {
@@ -776,7 +776,7 @@ fn real_disks_leave_what_others_wrote() {
     let p = &f.p;
     fill_tree(p);
     let theirs = "t".repeat(4 << 20);
-    let acts: [(Act, bool); 4] = [
+    let acts: [(Act, bool); 5] = [
         (CHANGES[1], true),
         (
             ("one", |p| p.upload("other", &form(&[file("a", b"new")]))),
@@ -788,8 +788,16 @@ fn real_disks_leave_what_others_wrote() {
         ),
         (
             ("many", |p| {
-                let all: Vec<_> = (0..64).map(|i| file(&i.to_string(), b"x")).collect();
-                p.upload("other", &form(&[all, vec![file("a", b"x")]].concat()))
+                let all: Vec<_> = (0..100).map(|i| file(&i.to_string(), b"x")).collect();
+                p.upload("other", &form(&all));
+                p.upload("other", &form(&all))
+            }),
+            true,
+        ),
+        (
+            ("sync", |p| {
+                run("sync");
+                p.get("/api/list?path=TOP/other")
             }),
             false,
         ),
