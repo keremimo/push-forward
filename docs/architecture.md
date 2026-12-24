@@ -280,13 +280,14 @@ set. For the user's own files (`add.go`) it does the same without a download.
 - **The restart.** `vst3scan.Ctl` is the only code that stops and starts Live for plugins
   and for the scanning switch. What the script says does not count, only what runs: Live,
   the Push app and their launcher, by their exact command lines. Before the stop, their
-  numbers and start times are written down, also those of all processes below them. After it,
-  nothing goes on until the three are gone. After 30 seconds the ones that are left get a
-  `kill -9`, the launcher first, because it would start Live again. If one is there after 5
-  more seconds, no plugin changes, and the page says so. When the three are gone, what is left
-  of the processes below them (for example `Ableton Index`) is ended too, but nobody waits for
-  it. Then come 5 seconds of pause, the plugins and the start. The start always runs, also
-  after an error, and is tried 3 times. It is done when a new Live is there and still there 3
+  numbers and start times are written down, also those of the programs in `/opt/push3/` below
+  them. After it, nothing goes on until the three are gone. After 30 seconds the ones that are
+  left get a `kill -9`, the launcher first, because it would start Live again. If one is there
+  after 5 more seconds, no plugin changes, and the page says so. When the three are gone, what
+  is left of those other programs (for example `Ableton Index`) is ended too, but nobody waits
+  for it. Other programs that Live started, such as wineserver, are never ended by us. Then
+  come 5 seconds of pause, the plugins and the start. The start always runs, also after an
+  error, and is tried 3 times. It is done when a new Live is there and still there 3
   seconds later. If only its launcher is there, it waits for Live, 60 seconds at most. If
   Live comes even later, the message goes away the next time the page asks. Each run of the
   script has 30 seconds.
@@ -316,9 +317,9 @@ set. For the user's own files (`add.go`) it does the same without a download.
 - **The next start of push-manager.** `Ctl.Recover` finds the marker, waits until the guard
   is gone and the old Live too, waits 5 seconds, and starts Live if it does not run. This
   comes before all other work on plugins. If the old Live and its launcher still run after 30
-  seconds, Live was never stopped. If only its launcher is gone, a stop had begun, and
-  `Recover` finishes it. A plugin whose place was empty then shows after one more restart of
-  Live. If the marker is from before the boot, and the boot was less than 90 seconds ago, the
+  seconds, Live was never stopped. If only its launcher is gone, a stop
+  had begun, and `Recover` finishes it. A plugin whose place was empty then shows after one
+  more restart of Live. If the marker is from before the boot, and the boot was less than 90 seconds ago, the
   order is the other way round, because the system starts Live itself: first the plugins,
   then `Recover` waits for Live.
 - **The scan flag.** Live saves `Preferences.cfg` while it runs. So the file is checked

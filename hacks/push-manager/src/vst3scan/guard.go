@@ -50,8 +50,13 @@ package vst3scan
 //         812 2345 Live                             number, start time (field 22 of
 //         830 2391 child /opt/push3/Ableton Index   stat), what it is
 //     What it is: Live, Push3, launcher, or "child " and the first word of its
-//     command line. A child is all that has one of the old ones above it (parent of
-//     parent...) while that one lives. Never one that only has the same name.
+//     command line. A child has one of the old ones above it (parent of parent...)
+//     while that one lives, and is a program in /opt/push3/. All others below them are
+//     not written down and never killed by us: wineserver, helpers of plugins. Never
+//     one that only has the same name.
+//     We look for children twice: before the stop, and right before a kill (13). A new
+//     Live or Push3 below an old one that lives is an old one from the second look on,
+//     as "Live" or "Push3": the old launcher made it.
 //     Boot id cannot be read: no marker, so no stop (1). The marker has no boot id,
 //     or the one of another boot: it still says "Live was stopped", but its other
 //     lines do not count. Nobody is an old one then, nobody is killed for it.

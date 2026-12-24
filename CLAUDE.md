@@ -389,15 +389,17 @@ Rules that must not break:
   `vst3scan/guard.go`. Never run `push3` past it: it must know the number of each script
   before the script runs, or two Lives can start.
 - **A stop is done when we have looked, never when `push3 stop` says so.** The number and
-  start time of each old process (Live, Push3, launcher, and all below them) are in the
-  marker before the stop. Nothing changes and nothing starts while one of the stack is
-  there. After 30 seconds only those in the marker, and what is below them, get a `kill -9`:
-  the launcher first. Then 5 seconds of pause before a start, whoever starts. An old one
+  start time of each old process (Live, Push3, launcher, and Ableton's programs below
+  them) are in the marker before the stop. Nothing changes and nothing starts while one of
+  the stack is there. After 30 seconds only those in the marker, and Ableton's programs below them,
+  get a `kill -9`: the launcher first. Then 5 seconds of pause before a start, whoever starts. An old one
   never counts as "Live runs".
 - **Never a kill on a guess.** Number and start time are unique only in one boot, so the
   marker has the boot id. No boot id in it, or another one: Live was stopped, but the
   numbers do not count. Right before each `kill -9`, number, start time and command line
-  must be what we wrote down. A child is known by its parent, never by its name.
+  must be what we wrote down. A child is known by its parent, never by its name
+  alone, and only programs in `/opt/push3/` count: never kill wineserver or a helper of a
+  plugin.
 - **A start is done when a new `/opt/push3/Live` is there, and 3 seconds later still.** Not
   the launcher, and not the exit code of `push3 start`: that is 0 before Live runs. While
   the launcher lives, no second start. After we gave up, `StartError` looks again: if Live
