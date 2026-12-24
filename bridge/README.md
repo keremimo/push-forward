@@ -61,6 +61,7 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 | `process` | None |
 
 - While a call with a longer limit runs, the time of the others does not count: they may wait for it.
+- While the plugin waits for an answer of Live, the time does not count. But no single call may take more than 120 s of such time: Live may be waiting for the plugin in turn, and then nobody would ever go on.
 - yabridge counts seconds with a timer and does not compare clock times. So a computer that sleeps, or a debugger that stops Live, does not end a plugin. It also does not count while the plugin's process is stopped (`SIGSTOP`, gdb). It does not notice a stop in `winedbg`.
 - A plugin that freezes in `process` still blocks the audio thread, until its process ends.
 - When Live unloads a plugin, its process has 10 s to end.
@@ -108,6 +109,10 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 **`patches/0014-more-time-for-the-window-thread.patch`**
 
 - Adds the limit of 60 s. Before, closing one instance after 10 s ended the process when another one was still busy on the window thread.
+
+**`patches/0015-do-not-count-time-in-the-host.patch`**
+
+- Adds the rule for time in which the plugin waits for Live.
 
 ## Build
 

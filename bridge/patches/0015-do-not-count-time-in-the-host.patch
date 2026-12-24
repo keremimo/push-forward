@@ -1,0 +1,123 @@
+Time in which the plugin waits for the host does not count towards its limit.
+
+diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
+index a5d9fb3..7641480 100644
+--- a/src/plugin/bridges/vst3.cpp
++++ b/src/plugin/bridges/vst3.cpp
+@@ -70,7 +70,7 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
+         try {
+             sockets_.plugin_host_callback_.receive_messages(
+                 std::pair<Vst3Logger&, bool>(logger_, false),
+-                overload{
++                count_callbacks(overload{
+                     [&](const Vst3ContextMenuProxy::Destruct& request)
+                         -> Vst3ContextMenuProxy::Destruct::Response {
+                         const auto& [proxy_object, _] =
+@@ -462,7 +462,7 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
+                         return existing(proxy_object.unit_handler_2_)
+                             ->notifyUnitByBusChange();
+                     },
+-                });
++                }));
+         } catch (const std::exception& error) {
+             generic_logger_.log("Could not listen for callbacks: " +
+                                 std::string(error.what()));
+@@ -594,13 +594,14 @@ void Vst3PluginBridge::watch_calls() {
+                 // Other calls may have to wait for the one that takes longer.
+                 // While an instance is being removed that's true for all of
+                 // them.
++                const bool in_callback = num_callbacks_ > 0;
+                 int longest_limit = 0;
+                 for (const ActiveCall* call : active_calls_) {
+-                    longest_limit = std::max(longest_limit, call->limit_);
++                    longest_limit = std::max(longest_limit, call->time_.limit);
+                 }
+                 for (ActiveCall* call : active_calls_) {
+-                    if (call->limit_ == longest_limit) {
+-                        frozen |= ++call->seconds_ > call->limit_;
++                    if (call->time_.limit == longest_limit) {
++                        frozen |= call->time_.tick(in_callback);
+                     }
+                 }
+             }
+diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
+index fbf462d..921420f 100644
+--- a/src/plugin/bridges/vst3.h
++++ b/src/plugin/bridges/vst3.h
+@@ -292,6 +292,28 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+      */
+     Vst3Logger logger_;
+ 
++    /**
++     * How long something has been waiting for the plugin, for `watch_calls()`.
++     */
++    struct WaitTime {
++        /**
++         * Add another second. While the plugin itself waits for a callback to
++         * the host this doesn't count towards `limit`. That still has to end at
++         * some point, since the host may not be able to handle the callback
++         * before the plugin returns.
++         *
++         * @return Whether the plugin is frozen.
++         */
++        bool tick(bool in_callback) noexcept {
++            return in_callback ? ++callback_seconds > loading_call_limit
++                               : ++seconds > limit;
++        }
++
++        int limit;
++        int seconds = 0;
++        int callback_seconds = 0;
++    };
++
+    private:
+     /**
+      * Every VST3 call from the host ends up in here. The host won't catch any
+@@ -405,7 +427,7 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+      */
+     struct ActiveCall {
+         ActiveCall(Vst3PluginBridge& bridge, int limit)
+-            : limit_(limit), bridge_(bridge) {
++            : time_{.limit = limit}, bridge_(bridge) {
+             std::lock_guard lock(bridge_.active_calls_mutex_);
+             bridge_.active_calls_.push_back(this);
+         }
+@@ -416,8 +438,7 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+                                                   this));
+         }
+ 
+-        const int limit_;
+-        int seconds_ = 0;
++        WaitTime time_;
+         Vst3PluginBridge& bridge_;
+     };
+ 
+@@ -432,6 +453,28 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+     llvm::SmallVector<ActiveCall*, 16> active_calls_;
+     std::mutex active_calls_mutex_;
+ 
++    /**
++     * Wrap the callback handlers so `num_callbacks_` counts them.
++     */
++    template <typename F>
++    auto count_callbacks(F&& handlers) {
++        return [this, handlers = std::forward<F>(handlers)]<typename T>(
++                   T& request) mutable -> typename T::Response {
++            struct Running {
++                Running(std::atomic_int& count) noexcept : count_(count) {
++                    count_++;
++                }
++                ~Running() noexcept { count_--; }
++
++                std::atomic_int& count_;
++            } running(num_callbacks_);
++
++            return handlers(request);
++        };
++    }
++
++    std::atomic_int num_callbacks_ = 0;
++
+     std::atomic_bool lost_ = false;
+     std::atomic_bool shutting_down_ = false;
+ 
