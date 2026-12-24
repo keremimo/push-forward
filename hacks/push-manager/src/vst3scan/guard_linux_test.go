@@ -113,7 +113,7 @@ func newMadePush(t *testing.T) *madePush {
 	if err := os.Chmod(p.path("push3"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	p.put("live", "77")
+	p.put("live", "4999999") // no real number: a script of the test can get a small one
 	t.Setenv(dirEnv, p.dir)
 	t.Cleanup(func() { // scripts that hold
 		for _, a := range []string{"stop", "start", "work"} {
