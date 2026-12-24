@@ -316,6 +316,12 @@ func (p *part) routes() http.Handler {
 		}
 		os.Exit(7)
 	})
+	// closes the connection, and ends for= later
+	mux.HandleFunc("/dies", func(_ http.ResponseWriter, r *http.Request) {
+		d, _ := time.ParseDuration(r.URL.Query().Get("for"))
+		time.AfterFunc(d, func() { os.Exit(7) })
+		panic(http.ErrAbortHandler)
+	})
 	// closes only the connection. counts
 	mux.HandleFunc("/cut", func(http.ResponseWriter, *http.Request) { p.count.Add(1); panic(http.ErrAbortHandler) })
 	mux.HandleFunc("/half", func(w http.ResponseWriter, _ *http.Request) {

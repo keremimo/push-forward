@@ -151,6 +151,13 @@ func with(t *testing.T, change func(*times)) {
 	change(&limits)
 }
 
+// now: the part that answers.
+func (f *front) now() *run {
+	f.p.mu.Lock()
+	defer f.p.mu.Unlock()
+	return f.p.ready
+}
+
 func (f *front) until(state string) {
 	f.Helper()
 	eventually(f.T, "state "+state, func() bool { return f.p.State()["files"] == state })
@@ -574,6 +581,31 @@ func TestKill(t *testing.T) {
 	if log := f.lines(); len(log) != 5 || len(slices.DeleteFunc(log, func(l string) bool { return l == line })) != 1 {
 		t.Errorf("log %q", log)
 	}
+}
+
+// It closes the connection first and ends later: the text is always that of a part that ended.
+func TestEndsAfterItsConnections(t *testing.T) {
+	with(t, func(l *times) { l.pause, l.ends = time.Millisecond, 1<<30 })
+	short := 1
+	if testing.Short() {
+		short = 10
+	}
+	var all sync.WaitGroup
+	for later, rounds := range map[string]int{"50ms": 100, "190ms": 100, "700ms": 20} { // 0.8 s: END_WAIT in web.rs
+		f := good(t)
+		all.Go(func() {
+			for i := range rounds / short {
+				old := f.now()
+				f.want("GET", "/dies?for="+later, "", 502, restarted)
+				eventually(t, "new part", func() bool { r := f.now(); return r != nil && r != old })
+				if t.Failed() {
+					t.Logf("%s, round %d", later, i)
+					return
+				}
+			}
+		})
+	}
+	all.Wait()
 }
 
 func TestHangs(t *testing.T) {

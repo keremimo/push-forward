@@ -35,6 +35,7 @@ var limits = times{
 	idle:    10 * time.Second,
 	comes:   time.Second,
 	fetched: 5 * time.Second,
+	over:    time.Second,
 	wait:    3 * time.Second,
 }
 
@@ -51,6 +52,7 @@ type times struct {
 	idle         time.Duration // a connection to the part without a request
 	comes        time.Duration // a file for its answer
 	fetched      time.Duration // a file that no answer names is closed
+	over         time.Duration // no answer: so long for the news that the part has ended
 	wait         time.Duration // a slice without Go code: for the next start
 }
 

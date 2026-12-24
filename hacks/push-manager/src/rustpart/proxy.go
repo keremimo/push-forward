@@ -362,12 +362,17 @@ func (a *answer) fail(err error) {
 	case a.ctx.Err() != nil: // client is gone. If not: it must see that this is no answer
 		panic(http.ErrAbortHandler)
 	}
-	soon := time.NewTimer(200 * time.Millisecond)
-	defer soon.Stop()
-	text := "Push Manager restarted this part. Try again."
+	// a part that ends closes its connections first, up to 0.8 s before (END_WAIT in web.rs)
+	late := time.NewTimer(a.run.p.lim.over)
+	defer late.Stop()
 	select {
-	case <-a.run.end: // its end comes to the log
-	case <-soon.C:
+	case <-a.run.end:
+	case <-late.C:
+	case <-a.ctx.Done():
+		panic(http.ErrAbortHandler)
+	}
+	text := "Push Manager restarted this part. Try again."
+	if !a.run.over() { // else its end comes to the log
 		a.run.p.c.Logf("parts: %s %s: %v", a.r.Method, a.r.URL.Path, err)
 		// it lives: a ZIP that breaks off before its first byte, for one
 		text = "The answer broke off before it began. Push Manager's log says why."

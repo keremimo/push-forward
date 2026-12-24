@@ -628,7 +628,7 @@ func TestRealLimits(t *testing.T) {
 		ready: 5 * time.Second, pause: time.Second, ends: 5, within: 10 * time.Minute,
 		silent: 10 * time.Second, ping: 5 * time.Second, still: 60 * time.Second, stall: 60 * time.Second,
 		send: 5 * time.Minute, place: 10 * time.Second,
-		idle: 10 * time.Second, comes: time.Second, fetched: 5 * time.Second, wait: 3 * time.Second,
+		idle: 10 * time.Second, comes: time.Second, fetched: 5 * time.Second, over: time.Second, wait: 3 * time.Second,
 	}
 	if limits != want {
 		t.Errorf("%+v", limits)
