@@ -409,8 +409,12 @@ impl Opened {
             if open && last.elapsed() > FROZEN {
                 return Err("The plugin does not answer any more. Live is not affected.".into());
             }
-            let wine = self.wine.as_ref();
-            let wine = wine.map_or(0, |held| held.0.memory(both[1]));
+            let wine = match self.wine.as_ref().map(|held| held.0.memory(both[1])) {
+                Some(None) if open => {
+                    return Err("The plugin has stopped. Live is not affected.".into());
+                }
+                wine => wine.flatten().unwrap_or(0),
+            };
             if self.program.memory() + self.screen.memory() + wine > MEMORY {
                 let why = "The plugin needed too much memory, so its window was closed.";
                 return Err(format!("{why} Live is not affected."));

@@ -418,6 +418,9 @@ Rules that must not break:
   must be what we wrote down. A child is known by its parent, never by its name
   alone, and only programs in `/opt/push3/` count: never kill wineserver or a helper of a
   plugin.
+- **The window of a Windows plugin** has a Wine folder and a wineserver of its own
+  (`daemon/src/plugins/window/wine.rs`). Only processes with exactly that `WINEPREFIX` may be held or
+  ended, by pidfd. Never start one of them in Live's folder.
 - push-manager finds the marker at its start, and the old launcher and any Live run: Live
   was never stopped. End nothing, a Set may be open. Only a `push3 stop` that still hangs
   is ended first, else it ends Live later.

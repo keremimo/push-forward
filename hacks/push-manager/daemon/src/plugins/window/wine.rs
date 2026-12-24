@@ -12,8 +12,8 @@ use super::super::bundles::exists;
 use super::super::disk::{read, top};
 use crate::log;
 use crate::run::User;
-use rustix::process::{Pid, PidfdFlags, Signal, geteuid, pidfd_open, pidfd_send_signal};
-use std::collections::HashMap;
+use rustix::process::{Pid, PidfdFlags, Signal, geteuid, getpgid, pidfd_open, pidfd_send_signal};
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, Permissions};
 use std::io;
@@ -21,6 +21,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, lchown, symlink};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -197,6 +198,20 @@ pub struct Crowd {
     place: PathBuf,
     /// "WINEPREFIX=...", ours alone.
     mark: Vec<u8>,
+    /// yabridge's folders in `place` until now. It can remove one and leave its shared memory.
+    folders: Arc<Mutex<BTreeSet<String>>>,
+}
+
+/// Of yabridge, in this folder.
+fn names(path: &Path) -> io::Result<Vec<String>> {
+    let all = match fs::read_dir(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        all => all?,
+    };
+    let all = all
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok());
+    Ok(all.filter(|name| name.starts_with("yabridge-")).collect())
 }
 
 impl Crowd {
@@ -206,6 +221,7 @@ impl Crowd {
         Crowd {
             place: place.into(),
             mark,
+            folders: Arc::default(),
         }
     }
 
@@ -236,8 +252,9 @@ impl Crowd {
         all
     }
 
-    /// Bytes that only they have. Libraries are shared by all of them.
-    pub fn memory(&self, but: Pid) -> u64 {
+    /// Bytes that only they have. Libraries are shared by all of them. None: the plugin's own process has
+    /// ended. It is the one that stays in the group of `program`, which does not end with it.
+    pub fn memory(&self, program: Pid) -> Option<u64> {
         let own = |pid: &Pid| {
             let path = format!("/proc/{}/statm", pid.as_raw_nonzero());
             let text = fs::read_to_string(path).unwrap_or_default();
@@ -248,7 +265,11 @@ impl Crowd {
             let (all, shared) = (pages.next().unwrap_or(0), pages.next().unwrap_or(0));
             all.saturating_sub(shared) * rustix::param::page_size() as u64
         };
-        self.look().keys().filter(|pid| **pid != but).map(own).sum()
+        let _ = self.folders(); // for the end
+        let mut all = self.look();
+        all.remove(&program);
+        let lives = all.keys().any(|pid| getpgid(Some(*pid)) == Ok(program));
+        lives.then(|| all.keys().map(own).sum())
     }
 
     /// Ends them, also what a cut left behind. Live's have another folder.
@@ -268,20 +289,16 @@ impl Crowd {
         }
     }
 
+    fn folders(&self) -> io::Result<BTreeSet<String>> {
+        let mut all = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
+        all.extend(names(&self.place)?);
+        Ok(all.clone())
+    }
+
     /// yabridge's shared memory has the name of its folder and a number. Killed, it leaves it.
     fn sweep(&self) -> io::Result<()> {
-        let names = |path: &Path| -> io::Result<Vec<String>> {
-            let all = match fs::read_dir(path) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-                all => all?,
-            };
-            let all = all
-                .flatten()
-                .filter_map(|e| e.file_name().into_string().ok());
-            Ok(all.filter(|name| name.starts_with("yabridge-")).collect())
-        };
         let shared = Path::new("/dev/shm");
-        let folders = names(&self.place)?;
+        let folders = self.folders()?;
         for name in names(shared)? {
             let is_ours = |folder: &String| {
                 let rest = name.strip_prefix(&**folder);
@@ -380,6 +397,10 @@ mod tests {
         let crowd = Crowd::of(&top);
         thread::sleep(Duration::from_millis(200));
         assert_eq!(crowd.look().len(), 1);
+        let group = getpgid(None).unwrap();
+        assert!(crowd.memory(group).is_some());
+        assert!(crowd.memory(Pid::from_child(&live)).is_none());
+        fs::remove_dir(top.join("yabridge-A-test1")).unwrap(); // seen by `memory`
         crowd.end();
         assert!(!ours.wait().unwrap().success());
         assert!(live.try_wait().unwrap().is_none());
