@@ -394,6 +394,14 @@ Rules that must not break:
   changes. In `plugin-link`: nothing of ours in `process()`, no panic to Live, and if the real plugin is
   missing, `ModuleEntry` says no. After a change there: `make -C hacks/push-manager plugin-link rust`, and
   commit both files and `plugin-link.sources`. `lib/links-out.sh` (uninstall) has the same rule for what is ours: change both.
+- **Windows plugins** (`daemon/src/plugins/windows.rs`, `daemon/src/winplugins/`): off by default. The
+  switch is `/data/push-hack/plugins/windows.json`, damaged or missing = off. A bundle is ours for Windows
+  only with `Contents/push-hack-windows` in it. Off moves them to `staged/`, only while Live is stopped.
+  Wine is deleted only when none of them is in `/data/.vst3/` and its server has ended by itself. Wine and
+  yabridge: `/data/push-hack/windows-plugins/{runtime,prefix}`, link `/data/.local/share/yabridge`, never
+  over another one. Never `wineserver -k`, never a kill of a process group with Wine in it: the plugins of
+  the open Set use the same server. All that can start Wine goes through `winplugins::run_beside`. `lib/links-out.sh` (`uninstall.sh --purge`) knows them by the same file: change both.
+  Go has no support for them and must leave them alone (`src/plugins/windows.go`).
 - No new field in `state.json`: an older release drops it at the first save. New things get a file
   of their own.
 - All stops and starts of Live for this go through `daemon/src/live/`, or through `vst3scan.Ctl`

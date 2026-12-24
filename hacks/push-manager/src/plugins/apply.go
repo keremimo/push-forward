@@ -272,7 +272,7 @@ func (s *Store) ApplyWhileStopped(ctx context.Context) error {
 	var errs error
 	var late []string
 	for _, p := range slices.Clone(st.Plugins) {
-		if p.Phase == phaseReady && len(p.Drop) == 0 {
+		if p.Phase == phaseReady && len(p.Drop) == 0 || s.staysOut(p) {
 			continue
 		}
 		same, err := s.look(ctx, p)
@@ -612,7 +612,7 @@ func (s *Store) hasEmpty(p Plugin) bool {
 func (s *Store) fillHoles(st State, only bool) (State, error) {
 	var errs error
 	for _, p := range slices.Clone(st.Plugins) {
-		if p.Phase != phaseStaged || !s.waits(p) || only && !s.hasEmpty(p) {
+		if p.Phase != phaseStaged || s.isWindows(p) || !s.waits(p) || only && !s.hasEmpty(p) {
 			continue
 		}
 		t, err := s.newTrash(context.Background())

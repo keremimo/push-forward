@@ -20,6 +20,8 @@ pub struct Package {
     pub version: String,
     pub sha256: String,
     pub size: u64,
+    /// "windows": the package holds an installer, and `bundles` are in vst3/ after it ran. Else "".
+    pub system: String,
     /// paths inside
     pub bundles: Vec<String>,
     /// one of them must be there
@@ -56,6 +58,7 @@ impl Recipe {
                 version: need(package, "version")?,
                 sha256: need(package, "sha256")?,
                 size: package["size"].as_u64()?,
+                system: text(package, "system").filter(|s| ["", "windows"].contains(&&**s))?,
                 bundles: texts(package, "bundles")?,
                 class_ids: texts(package, "class_ids")?,
             },
@@ -68,6 +71,12 @@ impl Recipe {
                     .collect::<Option<_>>()?,
             },
         })
+    }
+}
+
+impl Package {
+    pub fn is_windows(&self) -> bool {
+        self.system == "windows"
     }
 }
 
@@ -122,6 +131,12 @@ mod tests {
             Recipe::all(std::slice::from_ref(&one)).unwrap()[0].presets,
             []
         );
+        one["package"]["system"] = json!("windows");
+        let all = Recipe::all(std::slice::from_ref(&one)).unwrap();
+        assert!(all[0].package.is_windows());
+        one["package"]["system"] = json!("mac");
+        assert!(Recipe::all(std::slice::from_ref(&one)).is_err());
+        one["package"]["system"] = Value::Null;
         one["package"]["size"] = json!("7");
         assert_eq!(Recipe::all(&[one]).unwrap_err(), "bad recipe \"v\"");
     }

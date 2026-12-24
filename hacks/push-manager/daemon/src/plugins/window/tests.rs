@@ -159,3 +159,20 @@ fn the_room_of_a_page() {
         assert_eq!(Room::read(bad), None, "{bad}");
     }
 }
+
+#[test]
+fn a_windows_plugin_has_a_window_with_wine() {
+    let part = Part::new();
+    let store = store(&part);
+    let bundle = part.owner.paths.vst3.join("Win.vst3/Contents");
+    std::fs::create_dir_all(bundle.join("x86_64-linux")).unwrap();
+    std::fs::write(bundle.join(crate::plugins::windows::MARK), "").unwrap();
+    let e = store.can_open("Win.vst3").unwrap_err();
+    assert_eq!(e.status, StatusCode::NOT_FOUND);
+    let wine = home(&part.owner.paths).with_file_name("windows-plugins");
+    for path in ["runtime/bin/wine", "runtime/yabridge", "prefix/drive_c"] {
+        std::fs::create_dir_all(wine.join(path)).unwrap();
+    }
+    assert!(store.can_open("Win.vst3").is_ok());
+    assert!(store.can_open("Other.vst3").is_err());
+}

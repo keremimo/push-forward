@@ -573,6 +573,7 @@ var partRoutes = []struct {
 	{"plugins", "/api/plugins/remove", ours(handlePluginsRemove)},
 	{"plugins", "/api/plugins/pack/remove", ours(handlePluginsPackRemove)},
 	{"plugins", "/api/plugins/restart", ours(handlePluginsRestart)},
+	{"plugins", "/api/plugins/windows", noWindows},
 	{"plugins", "/api/plugins/link", noWindow},
 	{"plugins", "/api/plugins/window", noWindow},
 	{"plugins", "/api/plugins/window/pin", noWindow},
@@ -639,6 +640,7 @@ func partHello(dir string) rustpart.Hello {
 		Plugins:     pluginsPaths(),
 		Recipes:     plugins.Recipes(),
 		Environment: os.Environ(),
+		BridgeURL:   brand.BridgeURL,
 	}
 }
 

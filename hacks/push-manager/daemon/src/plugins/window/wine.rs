@@ -12,6 +12,7 @@ use super::super::bundles::exists;
 use super::super::disk::{read, top};
 use crate::log;
 use crate::run::User;
+use crate::winplugins;
 use rustix::process::{Pid, PidfdFlags, Signal, geteuid, getpgid, pidfd_open, pidfd_send_signal};
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
@@ -35,10 +36,6 @@ pub const SCREEN: (u16, u16) = (3200, 2000);
 /// Wine's points for each inch, without scale. And the largest scale: more only costs the processor.
 const POINTS: f64 = 96.0;
 const SCALE: f64 = 2.0;
-
-pub fn is_windows(bundle: &Path) -> bool {
-    exists(bundle.join(WIN))
-}
 
 /// The folder with Wine and Live's Wine folder, `runtime` and `prefix`.
 pub struct Wine {
@@ -110,7 +107,12 @@ impl Wine {
             written.map_err(|e| e.to_string())
         };
         folder(&bin)?;
-        write(bin.join(HOST), script(&runtime, &prefix).as_bytes(), 0o755)?;
+        let wine = winplugins::Wine {
+            runtime: runtime.clone(),
+            prefix: prefix.clone(),
+        };
+        // DISPLAY and XAUTHORITY come from the plugin's program
+        write(bin.join(HOST), wine.script(None).as_bytes(), 0o755)?;
         link(&runtime.join("yabridge").join(BRIDGE), bin.join(BRIDGE))?; // yabridge looks beside it
 
         write(
@@ -159,36 +161,13 @@ fn values(scale: f64) -> String {
     )
 }
 
-/// The same as for Live, see winplugins/run.rs, but with another folder. DISPLAY and XAUTHORITY come from
-/// the plugin's program.
-fn script(runtime: &Path, prefix: &Path) -> String {
-    let quoted = |path: &Path| format!("'{}'", path.display().to_string().replace('\'', r"'\''"));
-    let at = |path: &str| quoted(&runtime.join(path));
-    let values = [
-        ("HOME", "/data".into()),
-        (
-            "PATH",
-            format!("{}:/usr/local/bin:/usr/bin:/bin", at("bin")),
-        ),
-        ("WINEPREFIX", quoted(prefix)),
-        ("WINELOADER", at("bin/wine")),
-        ("WINESERVER", at("bin/wineserver")),
-        ("WINEDLLPATH", at("yabridge")),
-        ("LD_LIBRARY_PATH", at("lib64")),
-        ("WINEARCH", "win64".into()),
-        ("WINEDEBUG", "-all".into()),
-        (
-            "WINEDLLOVERRIDES",
-            "'mscoree,mshtml=;winemenubuilder.exe=d'".into(),
-        ),
-    ];
-    let mut text = String::from("#!/bin/sh\n# Made by Push Manager\nunset LD_PRELOAD\n");
-    for (name, value) in values {
-        text.push_str(&format!("export {name}={value}\n"));
+/// `place` is run/. Not while a window is open.
+pub fn forget(place: &Path) -> io::Result<()> {
+    Crowd::of(place).end(); // of a cut before
+    match fs::remove_dir_all(place.join("wine")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        done => done,
     }
-    let host = at("yabridge/yabridge-host.exe.so");
-    text.push_str(&format!("exec {} {host} \"$@\"\n", at("bin/wine")));
-    text
 }
 
 /// All processes of a window's Wine folder: yabridge's, the server, and Wine's own. They leave the
@@ -356,7 +335,6 @@ mod tests {
         let bundle = top.join("it's.vst3");
         put(bundle.join(WIN).join("it's.vst3"), "windows");
         put(bundle.join("Contents/x86_64-linux/it's.so"), "loader");
-        assert!(is_windows(&bundle));
 
         let place = top.join("plugin-window/run");
         fs::create_dir_all(&place).unwrap();
@@ -378,6 +356,9 @@ mod tests {
         let host = place.join("wine/bin").join(HOST);
         assert!(read(host.clone()).contains("/plugin-window/run/wine/prefix'"));
         assert!(!read(host).contains("DISPLAY"));
+        forget(&place).unwrap();
+        forget(&place).unwrap();
+        assert!(!place.join("wine").exists() && dir.join("prefix/drive_c/licence").exists());
         fs::remove_dir_all(top).unwrap();
     }
 

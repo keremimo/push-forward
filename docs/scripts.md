@@ -97,7 +97,7 @@ Before an AbletonOS update, the script must end with "Uninstall complete". It sa
 
 `uninstall.sh` also removes the `PushHack` folder from Live's User Library (with `--hack push-manager`, or with no `--hack`). It leaves other Remote Scripts alone. Clear the `PushHack` slot in Live's Preferences afterward.
 
-`uninstall.sh` leaves the plugins in `/data/.vst3/` and their presets in the User Library, with and without `--purge`. To remove them too, use the Plugins page before you uninstall.
+`uninstall.sh` leaves the plugins in `/data/.vst3/` and their presets in the User Library, with and without `--purge`. To remove them too, use the Plugins page before you uninstall. One thing is different with `--purge`: Windows plugins that Push Manager installed go too, and so does `/data/.local/share/yabridge` if it is a link into `/data/push-hack/`. They cannot run without the Wine in there. Live is stopped for that.
 
 `--purge` first stops Push Manager. If `/data/push-hack/plugins/replaced/` holds plugins (your own copies that **Manage** replaced), it moves them to `/data/push-hack-replaced-plugins` and prints the path. If that name is in use, it takes `-2`, `-3` and so on. If the move fails, the script stops and deletes nothing. Then it deletes `/data/push-hack/` as root.
 
@@ -154,7 +154,7 @@ For a test build with another version, set `PUSH_HACK_VERSION=0.1.99-alpha`. The
 
 - `release_keys_test.sh`: which update keys the Makefile of push-manager builds in.
 - `sign_test.sh`: `sign-release.sh`, see below.
-- `programs_test.sh`: the committed programs have the version in `VERSION`, and are no bench builds. The part of push-manager in Rust (`src/rustpart/program`) is built from the sources of now. It is 4.8 MB at most, and `push-manager` 16 MB, so that nothing grows without notice. The test also changes one byte in each file that is built into the part, on a copy, and expects that `program-sources.sh check` sees it.
+- `programs_test.sh`: the committed programs have the version in `VERSION`, and are no bench builds. The part of push-manager in Rust (`src/rustpart/program`) is built from the sources of now. It is 7 MB at most, and `push-manager` 19 MB, so that nothing grows without notice. The test also changes one byte in each file that is built into the part, on a copy, and expects that `program-sources.sh check` sees it.
 
 ## sign-release.sh
 

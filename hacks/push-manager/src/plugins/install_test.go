@@ -688,7 +688,7 @@ func TestRecipesValid(t *testing.T) {
 	seen := map[string]bool{}
 	for _, r := range Recipes() {
 		p := r.Package
-		if r.ID == "" || strings.HasPrefix(r.ID, "user-") || seen[r.ID] || r.Kind != "synth" || !https(r.Homepage) {
+		if r.ID == "" || strings.HasPrefix(r.ID, "user-") || seen[r.ID] || r.Kind != "synth" && r.Kind != "effect" || !https(r.Homepage) {
 			t.Errorf("%+v", r)
 		}
 		seen[r.ID] = true
@@ -700,7 +700,11 @@ func TestRecipesValid(t *testing.T) {
 				t.Errorf("%s: bundle %q", r.ID, b)
 			}
 		}
-		if r.Name != cleanName(r.Name) || bundleName(p.Bundles[0]) != r.Name { // presets go to that folder
+		if p.System != "" && !r.IsWindows() {
+			t.Errorf("%s: system %q", r.ID, p.System)
+		}
+		// presets go to that folder. A Windows plugin has the name that its installer gives it
+		if r.Name != cleanName(r.Name) || !r.IsWindows() && bundleName(p.Bundles[0]) != r.Name {
 			t.Errorf("name %q", r.Name)
 		}
 		for _, id := range p.ClassIDs {
@@ -722,7 +726,7 @@ func TestRecipesValid(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 2 {
+	if len(seen) != 3 {
 		t.Errorf("%d recipes", len(seen))
 	}
 }

@@ -3,10 +3,11 @@
 
 use super::pace::{Pace, SHARES};
 use super::screen::{Programs, ready};
-use super::wine::{Crowd, Held, SCREEN as WIDE, Wine, is_windows};
+use super::wine::{Crowd, Held, SCREEN as WIDE, Wine};
 use super::{Phase, Windows, devices};
 use crate::log;
 use crate::plugins::store::Store;
+use crate::plugins::windows::is_windows;
 use crate::run::User;
 use rustix::param::page_size;
 use rustix::process::{
@@ -102,6 +103,8 @@ pub fn window(all: &Windows, store: &Store, number: u64) -> Result<(), String> {
     report("Opening the window", 0, 0);
     // with a link, ours is in the place of the maker's one
     let bundle = store.real_bundle(&plugin)?;
+    // until the window has ended: Wine is not deleted
+    let _wine = is_windows(&bundle).then(|| store.use_wine());
     let chosen = all.with(number, |s| s.device).flatten();
     let devices = devices(&plugin, all.live.number());
     let at = devices.iter().position(|(n, _)| Some(*n) == chosen);

@@ -2,7 +2,9 @@
 #![allow(dead_code)] // plugins and racks need it
 
 use crate::files::place::temporary;
+use crate::plugins::windows::is_wrapped;
 use crate::run::{Run, RunError};
+use crate::winplugins::run_beside;
 use serde_json::Value;
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, Permissions};
@@ -49,7 +51,12 @@ pub fn python(dir: &Path, script: &str, run: &Run, args: &[&OsStr]) -> Result<Ve
     // -I: nothing from the user's own Python folders
     let mut all: Vec<&OsStr> = vec!["python3".as_ref(), "-I".as_ref(), path.as_ref()];
     all.extend(args);
-    run.go(&all).map_err(|e| {
+    // it loads a Windows plugin, and that starts Wine
+    let done = match args.iter().any(is_wrapped) {
+        true => run_beside(run.clone(), true, &all),
+        false => run.go(&all),
+    };
+    done.map_err(|e| {
         // it can say in its output why it failed
         if let RunError::Failed { said, .. } = &e
             && let Ok(said) = serde_json::from_slice::<Value>(said)

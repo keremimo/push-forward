@@ -69,7 +69,7 @@ If you want to remove ALL the data, add the --purge flag
 
 `./scripts/uninstall.sh --purge`
 
-This deletes the folder `/data/push-hack`. Your own plugins that Push Manager replaced (with **Manage**) are not deleted: the script moves them to `/data/push-hack-replaced-plugins` and shows the path. The installed plugins and their presets stay here too.
+This deletes the folder `/data/push-hack`. Your own plugins that Push Manager replaced (with **Manage**) are not deleted: the script moves them to `/data/push-hack-replaced-plugins` and shows the path. The installed plugins and their presets stay here too, but not the Windows plugins that you installed on the Plugins page: they cannot run without that folder.
 
 ## Updating Push Hack
 

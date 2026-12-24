@@ -86,6 +86,7 @@ type Hello struct {
 	Plugins     *Paths   `json:"plugins"` // nil: without
 	Recipes     any      `json:"recipes"`
 	Environment []string `json:"environment"` // ours, for the start of Live
+	BridgeURL   string   `json:"bridge_url"`  // of our yabridge. Empty: this build has none
 }
 
 // Paths of the slice "plugins".

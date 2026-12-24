@@ -18,7 +18,7 @@ Push Hack release.
 - **A plain download.** The address must be `https`, and it must work with no login, no
   cookie and no form. A redirect must be `https` too, and there can be 5 at most.
 - **Tested on a Push.** The plugin must be a Linux x86_64 `.vst3` that works with glibc
-  2.35. Install it on a Push, restart Live, load it, play it, and load one of its
+  2.35, or a 64-bit Windows VST3 (see [below](#a-windows-plugin)). Install it on a Push, restart Live, load it, play it, and load one of its
   presets. The newest version is not always the right one: Vital 1.6.0 needs a newer
   glibc, and 1.5.5 works.
 - **The licence allows it.** Read the licence of the plugin and of the presets before
@@ -58,13 +58,14 @@ Push Hack release.
 | Field | Meaning |
 |---|---|
 | `id` | A short, unique name in lower case. It must not start with `user-`. Never change it: the state file on each Push uses it. |
-| `name` | The name on the page. It is also the folder for the presets, under `Plugin Presets` in the User Library. It must be the name of the first bundle without `.vst3`. Never change it. |
-| `kind` | Text on the row. Today the only value is `synth`. |
+| `name` | The name on the page. It is also the folder for the presets, under `Plugin Presets` in the User Library. For a Linux plugin it must be the name of the first bundle without `.vst3`. Never change it. |
+| `kind` | Text on the row: `synth` or `effect`. |
 | `homepage` | The maker's web site, `https`. The page links to it. |
 | `package.url` | Where the plugin's file is. |
 | `package.version` | The version of that file. When you change it, a Push that has the plugin keeps its version, and the page does not offer the new one. To get it, the user presses **Remove**, then **Keep it**, then **Restart Live**. **Get presets** also brings it, if a set is missing. |
 | `package.sha256` | The SHA-256 of the file, lower case. |
 | `package.size` | The exact size in bytes. The page shows it before the download. |
+| `package.system` | `windows` for a Windows plugin. Leave it out for Linux. |
 | `package.bundles` | The `.vst3` folders inside the file, as full paths with `/`. No `*` and no `?`. All of them are installed. |
 | `package.class_ids` | Class IDs of the plugin. At least one of them must be in the package. If not, the install stops: the file holds another plugin. |
 | `presets` | The preset sets. The list can be empty. |
@@ -78,8 +79,22 @@ and the files that match `from` are unpacked. The limits are the same as on the 
 20,000 files in one job.
 
 Push Manager reads these presets: `.vital` and `.vitalbank` (Vital), `.fxp` (Surge XT),
-`.h2p` (Diva) and `.vstpreset` (any plugin). For another format, add a reader to
+`.h2p` (Diva), `.vpreset` (Valhalla Supermassive) and `.vstpreset` (any plugin). For another format, add a reader to
 `hacks/push-manager/src/plugins/helper/formats.py`, with a test in `test_formats.py`.
+
+## A Windows plugin
+
+With `"system": "windows"`, the package must hold exactly one installer (`.exe`, made with Inno Setup
+or NSIS), and no login may be needed. Push Manager runs it without a window. The paths in the recipe
+are then not those in the package, but those after the installer:
+
+| Path | What |
+|---|---|
+| `vst3/<Name>.vst3` | The plugins that it installed. Use these for `bundles` |
+| `files/<path on drive C>` | All other files that it installed. Use these in `presets[].from` |
+
+Example: `"from": "files/ProgramData/Maker/Synth/Presets/**"`. **Install** works only while Windows
+plugins are on. The recipe `supermassive` is an example.
 
 ## Find the values
 

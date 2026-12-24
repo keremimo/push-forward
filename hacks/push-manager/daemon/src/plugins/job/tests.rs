@@ -237,6 +237,7 @@ impl Bench {
             version: "1".into(),
             bundles: vec!["lib/Vital.vst3".into(), "lib/Vital FX.vst3".into()],
             class_ids: vec![VITAL.into()],
+            ..Package::default()
         };
         let (url, sha256, size) = self.serve("https://b.example/muted.zip", muted);
         let muted = Presets {

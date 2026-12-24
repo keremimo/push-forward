@@ -96,14 +96,15 @@ README, "Plugins page", has the full field list and the table of status codes.
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| GET | `/api/plugins` | | `{rows, job, scan, restart_needed, restarting, error}`, always 200, but 503 while Push Manager starts its Rust part again |
+| GET | `/api/plugins` | | `{rows, job, scan, restart_needed, restarting, windows, error}`, always 200, but 503 while Push Manager starts its Rust part again |
 | POST | `/api/plugins/install` | `{"id"}` | Starts a job: a recipe's plugin and presets, or what is missing of them |
 | POST | `/api/plugins/add` | multipart: a field `relativePath` before each file part | Starts a job with the user's files, when all of them have arrived |
 | POST | `/api/plugins/cancel` | | Stops the job, at the next moment where it can take its work back |
 | POST | `/api/plugins/remove` | `{"id"}` | The plugin goes away at the next `/restart` |
 | POST | `/api/plugins/pack/remove` | `{"plugin", "pack"}` | Removes a preset set now. The answer has `kept`: presets that stay because the user changed them |
 | POST | `/api/plugins/restart` | | Restarts Live. Plugins go in and out while it is stopped. The Live session ends |
-| POST | `/api/plugins/link` | `{"plugin", "on"}`, a bundle and `"on"` or `""` | "Edit live". Works at the next `/restart` |
+| POST | `/api/plugins/windows` | `{"on", "delete"}`, both true or false | Windows plugins. On: starts a job (`what` is `windows`). Off: works at the next `/restart`. With `delete`, plugins and Wine go too: a job at once if no Windows plugin is in Live's folder |
+| POST | `/api/plugins/link` | `{"plugin", "on"}`, a bundle and `"on"` or `""` | "Edit live". Works at the next `/restart`. 409 for a Windows plugin, as for its window |
 | GET | `/api/plugins/window` | | `{plugins, links, known, window}`. `known`: this browser needs no PIN. `plugins`: for each row's ID its bundles that have a window. `links`: for each bundle with "Edit live" `{on, is_in, devices}`; `is_in`: Live has it since its last start, `devices`: numbers of the ones in the Set. `window`: `null` or `{number, plugin, phase, step, done, total, width, height, linked, manual, error}`, `linked` is the number of the device in Live or `null`, `phase` is `starts`, `open` or `ended` |
 | POST | `/api/plugins/window/pin` | `{"plugin"}`, a bundle | `{ask, seconds}`. Shows a PIN on the Push for 90 s at most. As long as it shows, the routes that read the screen say 409 |
 | POST | `/api/plugins/window/cancel` | `{"ask"}` | Takes this PIN away |

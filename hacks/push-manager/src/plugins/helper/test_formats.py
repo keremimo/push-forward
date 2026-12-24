@@ -76,6 +76,21 @@ class ReadTest(Case):
         got = self.read("b.vitalbank", buf.getvalue())
         self.assertEqual([p.name for p in got], ["One", "Two"])
 
+    def test_supermassive(self):
+        xml = b'<ValhallaSupermassive pluginVersion="2.0.0" presetName="Big &amp; Wide" Mix="1.0"\r\n    Mode="0.6"/>'
+        head = b'<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n'
+        (p,) = self.read("Factory/ECHOES/x.vpreset", head + xml + b"\r\n")
+        self.assertEqual((p.class_id, p.style, p.name),
+                         ("565354734D617376616C68616C6C6173", "ECHOES", "Big & Wide"))
+        self.assertEqual(p.comp, b"VC2!" + struct.pack("<I", len(xml) + 1) + xml + b"\0")
+        self.assertEqual(formats.split(formats.vstpreset(p)), (p.class_id, p.comp))
+        (p,) = self.read("x.vpreset", xml.replace(b"Big &amp; Wide", b" "))
+        self.assertEqual((p.style, p.name), ("", "x"))
+        self.assertEqual(self.read("x.vpreset", head + b'<ValhallaRoom presetName="a"/>'), [])
+        for cut in (head + xml[:-20], head + xml[:-1]):
+            with self.assertRaises(ValueError):
+                self.read("x.vpreset", cut)
+
     def test_surge(self):
         chunk = surge_chunk("Deep")
         (p,) = self.read("Basses/A.fxp", fxp(chunk))

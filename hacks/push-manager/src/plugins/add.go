@@ -241,7 +241,7 @@ func (j *job) addBundles(g group) error {
 			if err := j.addBundle(b.Path); err != nil {
 				return err
 			}
-		case "windows":
+		case "windows", "windows32":
 			j.note("This is a Windows plugin. Push needs the Linux version.")
 		case "mac":
 			j.note("This is a Mac plugin. Push needs the Linux version.")
