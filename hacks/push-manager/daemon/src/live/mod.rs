@@ -73,10 +73,11 @@ fn real(environment: Vec<String>, push_display: &Path) -> Real {
     }
 }
 
-/// Not in a group of its own, see `Guard::start`. From /proc/self/exe: right also when an update has
-/// replaced the file, and we run from memory.
+/// Not in a group of its own, see `Guard::start`. From /proc/<we>/exe: right also when an update has
+/// replaced the file, and we run from memory. Not `self`: Rosetta, in tests on a Mac, says "no such file"
+/// for a program in memory.
 fn guard_command(marker: &Path, push_display: &Path, environment: &[String]) -> Command {
-    let mut command = Command::new("/proc/self/exe");
+    let mut command = Command::new(format!("/proc/{}/exe", std::process::id()));
     command
         .arg0("pm-live") // never "push-manager": scripts look for that
         .arg(GUARD)

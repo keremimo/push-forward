@@ -646,7 +646,8 @@ fn the_guard_gets_the_environment_of_hello() {
     let live = Live::new(part.owner.clone());
     let stack = live.stack();
     let command = stack.guard.as_ref().unwrap()(&stack);
-    assert_eq!(command.get_program(), "/proc/self/exe");
+    let we = format!("/proc/{}/exe", std::process::id());
+    assert_eq!(command.get_program(), we.as_str());
     let paths = &part.owner.paths;
     let want = [
         GUARD.as_ref(),
