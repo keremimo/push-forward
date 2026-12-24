@@ -145,7 +145,10 @@ take_links_out() {
 $(cat "${SCRIPT_DIR}/../lib/links-out.sh")") \
         || die "Not all plugins in ${USER_DATA}/.vst3 and ${USER_DATA}/.vst3-linked could be put back or removed. Nothing else was removed. Turn your Push off and on with its power button, then run this script again."
     while IFS= read -r name; do
-        [[ -z "${name}" ]] || warn "${name#kept }: you put another version in its place. It stays. The older one is in ${USER_DATA}/.vst3-linked."
+        case "${name}" in
+            "kept "*) warn "${name#kept }: this Windows plugin was changed, so it stays. It does not work without the Wine of ${NAME}." ;;
+            "linked "*) warn "${name#linked }: you put another version in its place. It stays. The older one is in ${USER_DATA}/.vst3-linked." ;;
+        esac
     done <<< "${kept}"
 }
 
