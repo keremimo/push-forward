@@ -1,0 +1,4995 @@
+{
+ "Racks": [
+  {
+   "UID": "56535456697461766974616C00000000",
+   "Name": "Vital",
+   "Effect": false,
+   "Knobs": null,
+   "Size": 19941,
+   "SHA256": "feeb0aba045ec370f727b20e985732b9f53fe5ed716b4161b5ebbfd69e1dcec6"
+  },
+  {
+   "UID": "56535456697461766974616C00000000",
+   "Name": "Vital",
+   "Effect": true,
+   "Knobs": null,
+   "Size": 19461,
+   "SHA256": "01f30a39500dc768c171d7d55ff6f40c7018afd352038cfeb49b515828151e61"
+  },
+  {
+   "UID": "ABCDEF019182736455463728190A0B0C",
+   "Name": "One",
+   "Effect": false,
+   "Knobs": [
+    {
+     "ID": 0,
+     "List": false
+    }
+   ],
+   "Size": 20291,
+   "SHA256": "6ef4153f9533977ab9f2ab64a2ab4a05c98245657fbfe73301294d660e14f0d1"
+  },
+  {
+   "UID": "abcdef019182736455463728190a0b0c",
+   "Name": "One",
+   "Effect": true,
+   "Knobs": [
+    {
+     "ID": 0,
+     "List": false
+    }
+   ],
+   "Size": 19811,
+   "SHA256": "90b01516a68783893225ff17d13fbda9f068e10b97c84fc3ee859a8be15d0e77"
+  },
+  {
+   "UID": "56535456697461766974616C00000000",
+   "Name": "Many",
+   "Effect": false,
+   "Knobs": [
+    {
+     "ID": 0,
+     "List": false
+    },
+    {
+     "ID": 33554431,
+     "List": true
+    },
+    {
+     "ID": 67108862,
+     "List": false
+    },
+    {
+     "ID": 100663293,
+     "List": false
+    },
+    {
+     "ID": 134217724,
+     "List": true
+    },
+    {
+     "ID": 167772155,
+     "List": false
+    },
+    {
+     "ID": 201326586,
+     "List": false
+    },
+    {
+     "ID": 234881017,
+     "List": true
+    },
+    {
+     "ID": 268435448,
+     "List": false
+    },
+    {
+     "ID": 301989879,
+     "List": false
+    },
+    {
+     "ID": 335544310,
+     "List": true
+    },
+    {
+     "ID": 369098741,
+     "List": false
+    },
+    {
+     "ID": 402653172,
+     "List": false
+    },
+    {
+     "ID": 436207603,
+     "List": true
+    },
+    {
+     "ID": 469762034,
+     "List": false
+    },
+    {
+     "ID": 503316465,
+     "List": false
+    },
+    {
+     "ID": 536870896,
+     "List": true
+    },
+    {
+     "ID": 570425327,
+     "List": false
+    },
+    {
+     "ID": 603979758,
+     "List": false
+    },
+    {
+     "ID": 637534189,
+     "List": true
+    },
+    {
+     "ID": 671088620,
+     "List": false
+    },
+    {
+     "ID": 704643051,
+     "List": false
+    },
+    {
+     "ID": 738197482,
+     "List": true
+    },
+    {
+     "ID": 771751913,
+     "List": false
+    },
+    {
+     "ID": 805306344,
+     "List": false
+    },
+    {
+     "ID": 838860775,
+     "List": true
+    },
+    {
+     "ID": 872415206,
+     "List": false
+    },
+    {
+     "ID": 905969637,
+     "List": false
+    },
+    {
+     "ID": 939524068,
+     "List": true
+    },
+    {
+     "ID": 973078499,
+     "List": false
+    },
+    {
+     "ID": 1006632930,
+     "List": false
+    },
+    {
+     "ID": 1040187361,
+     "List": true
+    },
+    {
+     "ID": 1073741792,
+     "List": false
+    },
+    {
+     "ID": 1107296223,
+     "List": false
+    },
+    {
+     "ID": 1140850654,
+     "List": true
+    },
+    {
+     "ID": 1174405085,
+     "List": false
+    },
+    {
+     "ID": 1207959516,
+     "List": false
+    },
+    {
+     "ID": 1241513947,
+     "List": true
+    },
+    {
+     "ID": 1275068378,
+     "List": false
+    },
+    {
+     "ID": 1308622809,
+     "List": false
+    },
+    {
+     "ID": 1342177240,
+     "List": true
+    },
+    {
+     "ID": 1375731671,
+     "List": false
+    },
+    {
+     "ID": 1409286102,
+     "List": false
+    },
+    {
+     "ID": 1442840533,
+     "List": true
+    },
+    {
+     "ID": 1476394964,
+     "List": false
+    },
+    {
+     "ID": 1509949395,
+     "List": false
+    },
+    {
+     "ID": 1543503826,
+     "List": true
+    },
+    {
+     "ID": 1577058257,
+     "List": false
+    },
+    {
+     "ID": 1610612688,
+     "List": false
+    },
+    {
+     "ID": 1644167119,
+     "List": true
+    },
+    {
+     "ID": 1677721550,
+     "List": false
+    },
+    {
+     "ID": 1711275981,
+     "List": false
+    },
+    {
+     "ID": 1744830412,
+     "List": true
+    },
+    {
+     "ID": 1778384843,
+     "List": false
+    },
+    {
+     "ID": 1811939274,
+     "List": false
+    },
+    {
+     "ID": 1845493705,
+     "List": true
+    },
+    {
+     "ID": 1879048136,
+     "List": false
+    },
+    {
+     "ID": 1912602567,
+     "List": false
+    },
+    {
+     "ID": 1946156998,
+     "List": true
+    },
+    {
+     "ID": 1979711429,
+     "List": false
+    },
+    {
+     "ID": 2013265860,
+     "List": false
+    },
+    {
+     "ID": 2046820291,
+     "List": true
+    },
+    {
+     "ID": 2080374722,
+     "List": false
+    },
+    {
+     "ID": 2113929153,
+     "List": false
+    },
+    {
+     "ID": 2147483584,
+     "List": true
+    },
+    {
+     "ID": 2181038015,
+     "List": false
+    },
+    {
+     "ID": 2214592446,
+     "List": false
+    },
+    {
+     "ID": 2248146877,
+     "List": true
+    },
+    {
+     "ID": 2281701308,
+     "List": false
+    },
+    {
+     "ID": 2315255739,
+     "List": false
+    },
+    {
+     "ID": 2348810170,
+     "List": true
+    },
+    {
+     "ID": 2382364601,
+     "List": false
+    },
+    {
+     "ID": 2415919032,
+     "List": false
+    },
+    {
+     "ID": 2449473463,
+     "List": true
+    },
+    {
+     "ID": 2483027894,
+     "List": false
+    },
+    {
+     "ID": 2516582325,
+     "List": false
+    },
+    {
+     "ID": 2550136756,
+     "List": true
+    },
+    {
+     "ID": 2583691187,
+     "List": false
+    },
+    {
+     "ID": 2617245618,
+     "List": false
+    },
+    {
+     "ID": 2650800049,
+     "List": true
+    },
+    {
+     "ID": 2684354480,
+     "List": false
+    },
+    {
+     "ID": 2717908911,
+     "List": false
+    },
+    {
+     "ID": 2751463342,
+     "List": true
+    },
+    {
+     "ID": 2785017773,
+     "List": false
+    },
+    {
+     "ID": 2818572204,
+     "List": false
+    },
+    {
+     "ID": 2852126635,
+     "List": true
+    },
+    {
+     "ID": 2885681066,
+     "List": false
+    },
+    {
+     "ID": 2919235497,
+     "List": false
+    },
+    {
+     "ID": 2952789928,
+     "List": true
+    },
+    {
+     "ID": 2986344359,
+     "List": false
+    },
+    {
+     "ID": 3019898790,
+     "List": false
+    },
+    {
+     "ID": 3053453221,
+     "List": true
+    },
+    {
+     "ID": 3087007652,
+     "List": false
+    },
+    {
+     "ID": 3120562083,
+     "List": false
+    },
+    {
+     "ID": 3154116514,
+     "List": true
+    },
+    {
+     "ID": 3187670945,
+     "List": false
+    },
+    {
+     "ID": 3221225376,
+     "List": false
+    },
+    {
+     "ID": 3254779807,
+     "List": true
+    },
+    {
+     "ID": 3288334238,
+     "List": false
+    },
+    {
+     "ID": 3321888669,
+     "List": false
+    },
+    {
+     "ID": 3355443100,
+     "List": true
+    },
+    {
+     "ID": 3388997531,
+     "List": false
+    },
+    {
+     "ID": 3422551962,
+     "List": false
+    },
+    {
+     "ID": 3456106393,
+     "List": true
+    },
+    {
+     "ID": 3489660824,
+     "List": false
+    },
+    {
+     "ID": 3523215255,
+     "List": false
+    },
+    {
+     "ID": 3556769686,
+     "List": true
+    },
+    {
+     "ID": 3590324117,
+     "List": false
+    },
+    {
+     "ID": 3623878548,
+     "List": false
+    },
+    {
+     "ID": 3657432979,
+     "List": true
+    },
+    {
+     "ID": 3690987410,
+     "List": false
+    },
+    {
+     "ID": 3724541841,
+     "List": false
+    },
+    {
+     "ID": 3758096272,
+     "List": true
+    },
+    {
+     "ID": 3791650703,
+     "List": false
+    },
+    {
+     "ID": 3825205134,
+     "List": false
+    },
+    {
+     "ID": 3858759565,
+     "List": true
+    },
+    {
+     "ID": 3892313996,
+     "List": false
+    },
+    {
+     "ID": 3925868427,
+     "List": false
+    },
+    {
+     "ID": 3959422858,
+     "List": true
+    },
+    {
+     "ID": 3992977289,
+     "List": false
+    },
+    {
+     "ID": 4026531720,
+     "List": false
+    },
+    {
+     "ID": 4060086151,
+     "List": true
+    },
+    {
+     "ID": 4093640582,
+     "List": false
+    },
+    {
+     "ID": 4127195013,
+     "List": false
+    },
+    {
+     "ID": 4160749444,
+     "List": true
+    },
+    {
+     "ID": 4194303875,
+     "List": false
+    },
+    {
+     "ID": 4227858306,
+     "List": false
+    },
+    {
+     "ID": 4261412737,
+     "List": true
+    }
+   ],
+   "Size": 62048,
+   "SHA256": "e69a6b9d5a60b497d7d719ead466723832396544b1d77472a44c60baf5541693"
+  },
+  {
+   "UID": "56535456697461766974616C00000000",
+   "Name": "Many",
+   "Effect": true,
+   "Knobs": [
+    {
+     "ID": 0,
+     "List": false
+    },
+    {
+     "ID": 33554431,
+     "List": true
+    },
+    {
+     "ID": 67108862,
+     "List": false
+    },
+    {
+     "ID": 100663293,
+     "List": false
+    },
+    {
+     "ID": 134217724,
+     "List": true
+    },
+    {
+     "ID": 167772155,
+     "List": false
+    },
+    {
+     "ID": 201326586,
+     "List": false
+    },
+    {
+     "ID": 234881017,
+     "List": true
+    },
+    {
+     "ID": 268435448,
+     "List": false
+    },
+    {
+     "ID": 301989879,
+     "List": false
+    },
+    {
+     "ID": 335544310,
+     "List": true
+    },
+    {
+     "ID": 369098741,
+     "List": false
+    },
+    {
+     "ID": 402653172,
+     "List": false
+    },
+    {
+     "ID": 436207603,
+     "List": true
+    },
+    {
+     "ID": 469762034,
+     "List": false
+    },
+    {
+     "ID": 503316465,
+     "List": false
+    },
+    {
+     "ID": 536870896,
+     "List": true
+    },
+    {
+     "ID": 570425327,
+     "List": false
+    },
+    {
+     "ID": 603979758,
+     "List": false
+    },
+    {
+     "ID": 637534189,
+     "List": true
+    },
+    {
+     "ID": 671088620,
+     "List": false
+    },
+    {
+     "ID": 704643051,
+     "List": false
+    },
+    {
+     "ID": 738197482,
+     "List": true
+    },
+    {
+     "ID": 771751913,
+     "List": false
+    },
+    {
+     "ID": 805306344,
+     "List": false
+    },
+    {
+     "ID": 838860775,
+     "List": true
+    },
+    {
+     "ID": 872415206,
+     "List": false
+    },
+    {
+     "ID": 905969637,
+     "List": false
+    },
+    {
+     "ID": 939524068,
+     "List": true
+    },
+    {
+     "ID": 973078499,
+     "List": false
+    },
+    {
+     "ID": 1006632930,
+     "List": false
+    },
+    {
+     "ID": 1040187361,
+     "List": true
+    },
+    {
+     "ID": 1073741792,
+     "List": false
+    },
+    {
+     "ID": 1107296223,
+     "List": false
+    },
+    {
+     "ID": 1140850654,
+     "List": true
+    },
+    {
+     "ID": 1174405085,
+     "List": false
+    },
+    {
+     "ID": 1207959516,
+     "List": false
+    },
+    {
+     "ID": 1241513947,
+     "List": true
+    },
+    {
+     "ID": 1275068378,
+     "List": false
+    },
+    {
+     "ID": 1308622809,
+     "List": false
+    },
+    {
+     "ID": 1342177240,
+     "List": true
+    },
+    {
+     "ID": 1375731671,
+     "List": false
+    },
+    {
+     "ID": 1409286102,
+     "List": false
+    },
+    {
+     "ID": 1442840533,
+     "List": true
+    },
+    {
+     "ID": 1476394964,
+     "List": false
+    },
+    {
+     "ID": 1509949395,
+     "List": false
+    },
+    {
+     "ID": 1543503826,
+     "List": true
+    },
+    {
+     "ID": 1577058257,
+     "List": false
+    },
+    {
+     "ID": 1610612688,
+     "List": false
+    },
+    {
+     "ID": 1644167119,
+     "List": true
+    },
+    {
+     "ID": 1677721550,
+     "List": false
+    },
+    {
+     "ID": 1711275981,
+     "List": false
+    },
+    {
+     "ID": 1744830412,
+     "List": true
+    },
+    {
+     "ID": 1778384843,
+     "List": false
+    },
+    {
+     "ID": 1811939274,
+     "List": false
+    },
+    {
+     "ID": 1845493705,
+     "List": true
+    },
+    {
+     "ID": 1879048136,
+     "List": false
+    },
+    {
+     "ID": 1912602567,
+     "List": false
+    },
+    {
+     "ID": 1946156998,
+     "List": true
+    },
+    {
+     "ID": 1979711429,
+     "List": false
+    },
+    {
+     "ID": 2013265860,
+     "List": false
+    },
+    {
+     "ID": 2046820291,
+     "List": true
+    },
+    {
+     "ID": 2080374722,
+     "List": false
+    },
+    {
+     "ID": 2113929153,
+     "List": false
+    },
+    {
+     "ID": 2147483584,
+     "List": true
+    },
+    {
+     "ID": 2181038015,
+     "List": false
+    },
+    {
+     "ID": 2214592446,
+     "List": false
+    },
+    {
+     "ID": 2248146877,
+     "List": true
+    },
+    {
+     "ID": 2281701308,
+     "List": false
+    },
+    {
+     "ID": 2315255739,
+     "List": false
+    },
+    {
+     "ID": 2348810170,
+     "List": true
+    },
+    {
+     "ID": 2382364601,
+     "List": false
+    },
+    {
+     "ID": 2415919032,
+     "List": false
+    },
+    {
+     "ID": 2449473463,
+     "List": true
+    },
+    {
+     "ID": 2483027894,
+     "List": false
+    },
+    {
+     "ID": 2516582325,
+     "List": false
+    },
+    {
+     "ID": 2550136756,
+     "List": true
+    },
+    {
+     "ID": 2583691187,
+     "List": false
+    },
+    {
+     "ID": 2617245618,
+     "List": false
+    },
+    {
+     "ID": 2650800049,
+     "List": true
+    },
+    {
+     "ID": 2684354480,
+     "List": false
+    },
+    {
+     "ID": 2717908911,
+     "List": false
+    },
+    {
+     "ID": 2751463342,
+     "List": true
+    },
+    {
+     "ID": 2785017773,
+     "List": false
+    },
+    {
+     "ID": 2818572204,
+     "List": false
+    },
+    {
+     "ID": 2852126635,
+     "List": true
+    },
+    {
+     "ID": 2885681066,
+     "List": false
+    },
+    {
+     "ID": 2919235497,
+     "List": false
+    },
+    {
+     "ID": 2952789928,
+     "List": true
+    },
+    {
+     "ID": 2986344359,
+     "List": false
+    },
+    {
+     "ID": 3019898790,
+     "List": false
+    },
+    {
+     "ID": 3053453221,
+     "List": true
+    },
+    {
+     "ID": 3087007652,
+     "List": false
+    },
+    {
+     "ID": 3120562083,
+     "List": false
+    },
+    {
+     "ID": 3154116514,
+     "List": true
+    },
+    {
+     "ID": 3187670945,
+     "List": false
+    },
+    {
+     "ID": 3221225376,
+     "List": false
+    },
+    {
+     "ID": 3254779807,
+     "List": true
+    },
+    {
+     "ID": 3288334238,
+     "List": false
+    },
+    {
+     "ID": 3321888669,
+     "List": false
+    },
+    {
+     "ID": 3355443100,
+     "List": true
+    },
+    {
+     "ID": 3388997531,
+     "List": false
+    },
+    {
+     "ID": 3422551962,
+     "List": false
+    },
+    {
+     "ID": 3456106393,
+     "List": true
+    },
+    {
+     "ID": 3489660824,
+     "List": false
+    },
+    {
+     "ID": 3523215255,
+     "List": false
+    },
+    {
+     "ID": 3556769686,
+     "List": true
+    },
+    {
+     "ID": 3590324117,
+     "List": false
+    },
+    {
+     "ID": 3623878548,
+     "List": false
+    },
+    {
+     "ID": 3657432979,
+     "List": true
+    },
+    {
+     "ID": 3690987410,
+     "List": false
+    },
+    {
+     "ID": 3724541841,
+     "List": false
+    },
+    {
+     "ID": 3758096272,
+     "List": true
+    },
+    {
+     "ID": 3791650703,
+     "List": false
+    },
+    {
+     "ID": 3825205134,
+     "List": false
+    },
+    {
+     "ID": 3858759565,
+     "List": true
+    },
+    {
+     "ID": 3892313996,
+     "List": false
+    },
+    {
+     "ID": 3925868427,
+     "List": false
+    },
+    {
+     "ID": 3959422858,
+     "List": true
+    },
+    {
+     "ID": 3992977289,
+     "List": false
+    },
+    {
+     "ID": 4026531720,
+     "List": false
+    },
+    {
+     "ID": 4060086151,
+     "List": true
+    },
+    {
+     "ID": 4093640582,
+     "List": false
+    },
+    {
+     "ID": 4127195013,
+     "List": false
+    },
+    {
+     "ID": 4160749444,
+     "List": true
+    },
+    {
+     "ID": 4194303875,
+     "List": false
+    },
+    {
+     "ID": 4227858306,
+     "List": false
+    },
+    {
+     "ID": 4261412737,
+     "List": true
+    }
+   ],
+   "Size": 61568,
+   "SHA256": "a07facc998f1d4abf7383a7301d3eaa483ce28b662db10417033da044f6cb14e"
+  },
+  {
+   "UID": "FFFFFFFF80000000000000007FFFFFFF",
+   "Name": "A \u0026 B \"quoted\" \u003ctag\u003e 'x'",
+   "Effect": false,
+   "Knobs": [
+    {
+     "ID": 0,
+     "List": false
+    },
+    {
+     "ID": 33554431,
+     "List": true
+    },
+    {
+     "ID": 67108862,
+     "List": false
+    },
+    {
+     "ID": 100663293,
+     "List": false
+    },
+    {
+     "ID": 134217724,
+     "List": true
+    },
+    {
+     "ID": 167772155,
+     "List": false
+    },
+    {
+     "ID": 201326586,
+     "List": false
+    },
+    {
+     "ID": 234881017,
+     "List": true
+    }
+   ],
+   "Size": 22582,
+   "SHA256": "50b61ba536f4b80804ee59c7ac4489490fce516baf7ede828df3ba3c7294e231"
+  },
+  {
+   "UID": "FFFFFFFF80000000000000007FFFFFFF",
+   "Name": "A \u0026 B \"quoted\" \u003ctag\u003e \u0026amp;",
+   "Effect": true,
+   "Knobs": null,
+   "Size": 19496,
+   "SHA256": "d1b7fa14ea2f005c6e77b29a5b7f7cc6b1d757737324c477955439fe35d6bee7"
+  },
+  {
+   "UID": "00000000000000000000000000000000",
+   "Name": "",
+   "Effect": false,
+   "Knobs": [
+    {
+     "ID": 0,
+     "List": false
+    },
+    {
+     "ID": 33554431,
+     "List": true
+    },
+    {
+     "ID": 67108862,
+     "List": false
+    },
+    {
+     "ID": 100663293,
+     "List": false
+    },
+    {
+     "ID": 134217724,
+     "List": true
+    },
+    {
+     "ID": 167772155,
+     "List": false
+    },
+    {
+     "ID": 201326586,
+     "List": false
+    },
+    {
+     "ID": 234881017,
+     "List": true
+    },
+    {
+     "ID": 268435448,
+     "List": false
+    },
+    {
+     "ID": 301989879,
+     "List": false
+    },
+    {
+     "ID": 335544310,
+     "List": true
+    },
+    {
+     "ID": 369098741,
+     "List": false
+    },
+    {
+     "ID": 402653172,
+     "List": false
+    },
+    {
+     "ID": 436207603,
+     "List": true
+    },
+    {
+     "ID": 469762034,
+     "List": false
+    },
+    {
+     "ID": 503316465,
+     "List": false
+    },
+    {
+     "ID": 536870896,
+     "List": true
+    },
+    {
+     "ID": 570425327,
+     "List": false
+    },
+    {
+     "ID": 603979758,
+     "List": false
+    },
+    {
+     "ID": 637534189,
+     "List": true
+    },
+    {
+     "ID": 671088620,
+     "List": false
+    },
+    {
+     "ID": 704643051,
+     "List": false
+    },
+    {
+     "ID": 738197482,
+     "List": true
+    },
+    {
+     "ID": 771751913,
+     "List": false
+    },
+    {
+     "ID": 805306344,
+     "List": false
+    },
+    {
+     "ID": 838860775,
+     "List": true
+    },
+    {
+     "ID": 872415206,
+     "List": false
+    },
+    {
+     "ID": 905969637,
+     "List": false
+    },
+    {
+     "ID": 939524068,
+     "List": true
+    },
+    {
+     "ID": 973078499,
+     "List": false
+    },
+    {
+     "ID": 1006632930,
+     "List": false
+    },
+    {
+     "ID": 1040187361,
+     "List": true
+    },
+    {
+     "ID": 1073741792,
+     "List": false
+    },
+    {
+     "ID": 1107296223,
+     "List": false
+    },
+    {
+     "ID": 1140850654,
+     "List": true
+    },
+    {
+     "ID": 1174405085,
+     "List": false
+    },
+    {
+     "ID": 1207959516,
+     "List": false
+    },
+    {
+     "ID": 1241513947,
+     "List": true
+    },
+    {
+     "ID": 1275068378,
+     "List": false
+    },
+    {
+     "ID": 1308622809,
+     "List": false
+    },
+    {
+     "ID": 1342177240,
+     "List": true
+    },
+    {
+     "ID": 1375731671,
+     "List": false
+    },
+    {
+     "ID": 1409286102,
+     "List": false
+    },
+    {
+     "ID": 1442840533,
+     "List": true
+    },
+    {
+     "ID": 1476394964,
+     "List": false
+    },
+    {
+     "ID": 1509949395,
+     "List": false
+    },
+    {
+     "ID": 1543503826,
+     "List": true
+    },
+    {
+     "ID": 1577058257,
+     "List": false
+    },
+    {
+     "ID": 1610612688,
+     "List": false
+    },
+    {
+     "ID": 1644167119,
+     "List": true
+    },
+    {
+     "ID": 1677721550,
+     "List": false
+    },
+    {
+     "ID": 1711275981,
+     "List": false
+    },
+    {
+     "ID": 1744830412,
+     "List": true
+    },
+    {
+     "ID": 1778384843,
+     "List": false
+    },
+    {
+     "ID": 1811939274,
+     "List": false
+    },
+    {
+     "ID": 1845493705,
+     "List": true
+    },
+    {
+     "ID": 1879048136,
+     "List": false
+    },
+    {
+     "ID": 1912602567,
+     "List": false
+    },
+    {
+     "ID": 1946156998,
+     "List": true
+    },
+    {
+     "ID": 1979711429,
+     "List": false
+    },
+    {
+     "ID": 2013265860,
+     "List": false
+    },
+    {
+     "ID": 2046820291,
+     "List": true
+    },
+    {
+     "ID": 2080374722,
+     "List": false
+    },
+    {
+     "ID": 2113929153,
+     "List": false
+    }
+   ],
+   "Size": 40899,
+   "SHA256": "cc7af017109f7f856f6a6c63de1fbd6fcb790552460a5718927b40f46fd06d24"
+  },
+  {
+   "UID": "99999999999999999999999999999999",
+   "Name": "@F0@ @NAME@ $1",
+   "Effect": true,
+   "Knobs": [
+    {
+     "ID": 0,
+     "List": false
+    },
+    {
+     "ID": 33554431,
+     "List": true
+    },
+    {
+     "ID": 67108862,
+     "List": false
+    },
+    {
+     "ID": 100663293,
+     "List": false
+    },
+    {
+     "ID": 134217724,
+     "List": true
+    },
+    {
+     "ID": 167772155,
+     "List": false
+    },
+    {
+     "ID": 201326586,
+     "List": false
+    },
+    {
+     "ID": 234881017,
+     "List": true
+    },
+    {
+     "ID": 268435448,
+     "List": false
+    },
+    {
+     "ID": 301989879,
+     "List": false
+    },
+    {
+     "ID": 335544310,
+     "List": true
+    },
+    {
+     "ID": 369098741,
+     "List": false
+    },
+    {
+     "ID": 402653172,
+     "List": false
+    },
+    {
+     "ID": 436207603,
+     "List": true
+    },
+    {
+     "ID": 469762034,
+     "List": false
+    },
+    {
+     "ID": 503316465,
+     "List": false
+    },
+    {
+     "ID": 536870896,
+     "List": true
+    },
+    {
+     "ID": 570425327,
+     "List": false
+    },
+    {
+     "ID": 603979758,
+     "List": false
+    },
+    {
+     "ID": 637534189,
+     "List": true
+    },
+    {
+     "ID": 671088620,
+     "List": false
+    },
+    {
+     "ID": 704643051,
+     "List": false
+    },
+    {
+     "ID": 738197482,
+     "List": true
+    },
+    {
+     "ID": 771751913,
+     "List": false
+    },
+    {
+     "ID": 805306344,
+     "List": false
+    },
+    {
+     "ID": 838860775,
+     "List": true
+    },
+    {
+     "ID": 872415206,
+     "List": false
+    },
+    {
+     "ID": 905969637,
+     "List": false
+    },
+    {
+     "ID": 939524068,
+     "List": true
+    },
+    {
+     "ID": 973078499,
+     "List": false
+    },
+    {
+     "ID": 1006632930,
+     "List": false
+    },
+    {
+     "ID": 1040187361,
+     "List": true
+    },
+    {
+     "ID": 1073741792,
+     "List": false
+    }
+   ],
+   "Size": 30284,
+   "SHA256": "e923a10867f50d3010571ece50fae4ab8af55b9b04b92d8583e1e90e569981a3"
+  }
+ ],
+ "Configs": [
+  {
+   "UID": "565354734D617376616C68616C6C6173",
+   "Name": "My Verb",
+   "Effect": true,
+   "Params": [
+    {
+     "id": 0,
+     "title": "Mix",
+     "flags": 0,
+     "list": false
+    }
+   ],
+   "Text": "{\n    \"id\": \"application/vnd.ableton.plugin-configuration\",\n    \"version\": \"1.0\",\n    \"device-id\": \"device:vst3:audiofx:56535473-4d61-7376-616c-68616c6c6173?n=My%20Verb\",\n    \"mpe-enabled\": false,\n    \"mpe-settings\": {\n        \"zone-type\": 0,\n        \"first-note-channel\": 1,\n        \"last-note-channel\": 15\n    },\n    \"groups\": [\n        {\n            \"name\": \"Default\",\n            \"parameters\": [\n                {\n                    \"name\": \"Mix\",\n                    \"id\": 0,\n                    \"x-slot\": 0,\n                    \"y-slot\": 0\n                }\n            ]\n        }\n    ]\n}"
+  },
+  {
+   "UID": "565354734D617376616C68616C6C6173",
+   "Name": "a/b;c,d?e",
+   "Effect": false,
+   "Params": [
+    {
+     "id": 0,
+     "title": "Mix",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 1431655765,
+     "title": "Size \"L\" \u0026 \u003cR\u003e",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 2863311530,
+     "title": "Größe",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 4294967295,
+     "title": "a\u2028b\tc\\",
+     "flags": 0,
+     "list": false
+    }
+   ],
+   "Text": "{\n    \"id\": \"application/vnd.ableton.plugin-configuration\",\n    \"version\": \"1.0\",\n    \"device-id\": \"device:vst3:instr:56535473-4d61-7376-616c-68616c6c6173?n=a%2Fb%3Bc%2Cd%3Fe\",\n    \"mpe-enabled\": false,\n    \"mpe-settings\": {\n        \"zone-type\": 0,\n        \"first-note-channel\": 1,\n        \"last-note-channel\": 15\n    },\n    \"groups\": [\n        {\n            \"name\": \"Default\",\n            \"parameters\": [\n                {\n                    \"name\": \"Mix\",\n                    \"id\": 0,\n                    \"x-slot\": 0,\n                    \"y-slot\": 0\n                },\n                {\n                    \"name\": \"Size \\\"L\\\" \\u0026 \\u003cR\\u003e\",\n                    \"id\": 1431655765,\n                    \"x-slot\": 0,\n                    \"y-slot\": 1\n                },\n                {\n                    \"name\": \"Größe\",\n                    \"id\": 2863311530,\n                    \"x-slot\": 0,\n                    \"y-slot\": 2\n                },\n                {\n                    \"name\": \"a\\u2028b\\tc\\\\\",\n                    \"id\": 4294967295,\n                    \"x-slot\": 0,\n                    \"y-slot\": 3\n                }\n            ]\n        }\n    ]\n}"
+  },
+  {
+   "UID": "565354734D617376616C68616C6C6173",
+   "Name": "$\u0026+=:@ -_.~!*'()",
+   "Effect": true,
+   "Params": [
+    {
+     "id": 0,
+     "title": "Mix",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 1431655765,
+     "title": "Size \"L\" \u0026 \u003cR\u003e",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 2863311530,
+     "title": "Größe",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 4294967295,
+     "title": "a\u2028b\tc\\",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 1431655764,
+     "title": "x\u0001\b\f",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 2863311529,
+     "title": "Mix",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 4294967294,
+     "title": "Size \"L\" \u0026 \u003cR\u003e",
+     "flags": 0,
+     "list": false
+    }
+   ],
+   "Text": "{\n    \"id\": \"application/vnd.ableton.plugin-configuration\",\n    \"version\": \"1.0\",\n    \"device-id\": \"device:vst3:audiofx:56535473-4d61-7376-616c-68616c6c6173?n=$\\u0026+=:@%20-_.~%21%2A%27%28%29\",\n    \"mpe-enabled\": false,\n    \"mpe-settings\": {\n        \"zone-type\": 0,\n        \"first-note-channel\": 1,\n        \"last-note-channel\": 15\n    },\n    \"groups\": [\n        {\n            \"name\": \"Default\",\n            \"parameters\": [\n                {\n                    \"name\": \"Mix\",\n                    \"id\": 0,\n                    \"x-slot\": 0,\n                    \"y-slot\": 0\n                },\n                {\n                    \"name\": \"Size \\\"L\\\" \\u0026 \\u003cR\\u003e\",\n                    \"id\": 1431655765,\n                    \"x-slot\": 0,\n                    \"y-slot\": 1\n                },\n                {\n                    \"name\": \"Größe\",\n                    \"id\": 2863311530,\n                    \"x-slot\": 0,\n                    \"y-slot\": 2\n                },\n                {\n                    \"name\": \"a\\u2028b\\tc\\\\\",\n                    \"id\": 4294967295,\n                    \"x-slot\": 0,\n                    \"y-slot\": 3\n                },\n                {\n                    \"name\": \"x\\u0001\\b\\f\",\n                    \"id\": 1431655764,\n                    \"x-slot\": 1,\n                    \"y-slot\": 0\n                },\n                {\n                    \"name\": \"Mix\",\n                    \"id\": 2863311529,\n                    \"x-slot\": 1,\n                    \"y-slot\": 1\n                },\n                {\n                    \"name\": \"Size \\\"L\\\" \\u0026 \\u003cR\\u003e\",\n                    \"id\": 4294967294,\n                    \"x-slot\": 1,\n                    \"y-slot\": 2\n                }\n            ]\n        }\n    ]\n}"
+  },
+  {
+   "UID": "565354734D617376616C68616C6C6173",
+   "Name": "Hall \u0026 \u003cGröße\u003e 100%",
+   "Effect": false,
+   "Params": [
+    {
+     "id": 0,
+     "title": "Mix",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 1431655765,
+     "title": "Size \"L\" \u0026 \u003cR\u003e",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 2863311530,
+     "title": "Größe",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 4294967295,
+     "title": "a\u2028b\tc\\",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 1431655764,
+     "title": "x\u0001\b\f",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 2863311529,
+     "title": "Mix",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 4294967294,
+     "title": "Size \"L\" \u0026 \u003cR\u003e",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 1431655763,
+     "title": "Größe",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 2863311528,
+     "title": "a\u2028b\tc\\",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 4294967293,
+     "title": "x\u0001\b\f",
+     "flags": 0,
+     "list": false
+    }
+   ],
+   "Text": "{\n    \"id\": \"application/vnd.ableton.plugin-configuration\",\n    \"version\": \"1.0\",\n    \"device-id\": \"device:vst3:instr:56535473-4d61-7376-616c-68616c6c6173?n=Hall%20\\u0026%20%3CGr%C3%B6%C3%9Fe%3E%20100%25\",\n    \"mpe-enabled\": false,\n    \"mpe-settings\": {\n        \"zone-type\": 0,\n        \"first-note-channel\": 1,\n        \"last-note-channel\": 15\n    },\n    \"groups\": [\n        {\n            \"name\": \"Default\",\n            \"parameters\": [\n                {\n                    \"name\": \"Mix\",\n                    \"id\": 0,\n                    \"x-slot\": 0,\n                    \"y-slot\": 0\n                },\n                {\n                    \"name\": \"Size \\\"L\\\" \\u0026 \\u003cR\\u003e\",\n                    \"id\": 1431655765,\n                    \"x-slot\": 0,\n                    \"y-slot\": 1\n                },\n                {\n                    \"name\": \"Größe\",\n                    \"id\": 2863311530,\n                    \"x-slot\": 0,\n                    \"y-slot\": 2\n                },\n                {\n                    \"name\": \"a\\u2028b\\tc\\\\\",\n                    \"id\": 4294967295,\n                    \"x-slot\": 0,\n                    \"y-slot\": 3\n                },\n                {\n                    \"name\": \"x\\u0001\\b\\f\",\n                    \"id\": 1431655764,\n                    \"x-slot\": 1,\n                    \"y-slot\": 0\n                },\n                {\n                    \"name\": \"Mix\",\n                    \"id\": 2863311529,\n                    \"x-slot\": 1,\n                    \"y-slot\": 1\n                },\n                {\n                    \"name\": \"Size \\\"L\\\" \\u0026 \\u003cR\\u003e\",\n                    \"id\": 4294967294,\n                    \"x-slot\": 1,\n                    \"y-slot\": 2\n                },\n                {\n                    \"name\": \"Größe\",\n                    \"id\": 1431655763,\n                    \"x-slot\": 1,\n                    \"y-slot\": 3\n                },\n                {\n                    \"name\": \"a\\u2028b\\tc\\\\\",\n                    \"id\": 2863311528,\n                    \"x-slot\": 2,\n                    \"y-slot\": 0\n                },\n                {\n                    \"name\": \"x\\u0001\\b\\f\",\n                    \"id\": 4294967293,\n                    \"x-slot\": 2,\n                    \"y-slot\": 1\n                }\n            ]\n        }\n    ]\n}"
+  },
+  {
+   "UID": "565354734D617376616C68616C6C6173",
+   "Name": "Q\"\\",
+   "Effect": true,
+   "Params": [
+    {
+     "id": 0,
+     "title": "Mix",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 1431655765,
+     "title": "Size \"L\" \u0026 \u003cR\u003e",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 2863311530,
+     "title": "Größe",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 4294967295,
+     "title": "a\u2028b\tc\\",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 1431655764,
+     "title": "x\u0001\b\f",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 2863311529,
+     "title": "Mix",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 4294967294,
+     "title": "Size \"L\" \u0026 \u003cR\u003e",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 1431655763,
+     "title": "Größe",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 2863311528,
+     "title": "a\u2028b\tc\\",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 4294967293,
+     "title": "x\u0001\b\f",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 1431655762,
+     "title": "Mix",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 2863311527,
+     "title": "Size \"L\" \u0026 \u003cR\u003e",
+     "flags": 0,
+     "list": false
+    },
+    {
+     "id": 4294967292,
+     "title": "Größe",
+     "flags": 0,
+     "list": false
+    }
+   ],
+   "Text": "{\n    \"id\": \"application/vnd.ableton.plugin-configuration\",\n    \"version\": \"1.0\",\n    \"device-id\": \"device:vst3:audiofx:56535473-4d61-7376-616c-68616c6c6173?n=Q%22%5C\",\n    \"mpe-enabled\": false,\n    \"mpe-settings\": {\n        \"zone-type\": 0,\n        \"first-note-channel\": 1,\n        \"last-note-channel\": 15\n    },\n    \"groups\": [\n        {\n            \"name\": \"Default\",\n            \"parameters\": [\n                {\n                    \"name\": \"Mix\",\n                    \"id\": 0,\n                    \"x-slot\": 0,\n                    \"y-slot\": 0\n                },\n                {\n                    \"name\": \"Size \\\"L\\\" \\u0026 \\u003cR\\u003e\",\n                    \"id\": 1431655765,\n                    \"x-slot\": 0,\n                    \"y-slot\": 1\n                },\n                {\n                    \"name\": \"Größe\",\n                    \"id\": 2863311530,\n                    \"x-slot\": 0,\n                    \"y-slot\": 2\n                },\n                {\n                    \"name\": \"a\\u2028b\\tc\\\\\",\n                    \"id\": 4294967295,\n                    \"x-slot\": 0,\n                    \"y-slot\": 3\n                },\n                {\n                    \"name\": \"x\\u0001\\b\\f\",\n                    \"id\": 1431655764,\n                    \"x-slot\": 1,\n                    \"y-slot\": 0\n                },\n                {\n                    \"name\": \"Mix\",\n                    \"id\": 2863311529,\n                    \"x-slot\": 1,\n                    \"y-slot\": 1\n                },\n                {\n                    \"name\": \"Size \\\"L\\\" \\u0026 \\u003cR\\u003e\",\n                    \"id\": 4294967294,\n                    \"x-slot\": 1,\n                    \"y-slot\": 2\n                },\n                {\n                    \"name\": \"Größe\",\n                    \"id\": 1431655763,\n                    \"x-slot\": 1,\n                    \"y-slot\": 3\n                },\n                {\n                    \"name\": \"a\\u2028b\\tc\\\\\",\n                    \"id\": 2863311528,\n                    \"x-slot\": 2,\n                    \"y-slot\": 0\n                },\n                {\n                    \"name\": \"x\\u0001\\b\\f\",\n                    \"id\": 4294967293,\n                    \"x-slot\": 2,\n                    \"y-slot\": 1\n                },\n                {\n                    \"name\": \"Mix\",\n                    \"id\": 1431655762,\n                    \"x-slot\": 2,\n                    \"y-slot\": 2\n                },\n                {\n                    \"name\": \"Size \\\"L\\\" \\u0026 \\u003cR\\u003e\",\n                    \"id\": 2863311527,\n                    \"x-slot\": 2,\n                    \"y-slot\": 3\n                },\n                {\n                    \"name\": \"Größe\",\n                    \"id\": 4294967292,\n                    \"x-slot\": 3,\n                    \"y-slot\": 0\n                }\n            ]\n        }\n    ]\n}"
+  }
+ ],
+ "Encoders": [
+  {
+   "UID": "",
+   "Params": [
+    "1\tM1: -",
+    "1\tM2: -",
+    "1\tM3: -",
+    "1\tM4: -",
+    "1\tM5: -",
+    "1\tM6: -",
+    "1\tM7: -",
+    "1\tM8: -",
+    "1\tSend FX 1 Return",
+    "1\tSend FX 2 Return",
+    "1\tSend FX 3 Return",
+    "1\tSend FX 4 Return",
+    "1\tGlobal Volume",
+    "1\tActive Scene",
+    "1\tScene Mode",
+    "1\tSplit Point",
+    "1\tFX Disable",
+    "1\tPolyphony Limit",
+    "1\tFX Chain Bypass",
+    "1\tFX A1 FX Type",
+    "1\tFX A1 -",
+    "1\tFX A1 -",
+    "1\tFX A1 -",
+    "1\tFX A1 -",
+    "1\tFX A1 -",
+    "1\tFX A1 -",
+    "1\tFX A1 -",
+    "1\tFX A1 -",
+    "1\tFX A1 -",
+    "1\tFX A1 -",
+    "1\tFX A1 -",
+    "1\tFX A1 -",
+    "1\tFX A2 FX Type",
+    "1\tFX A2 -",
+    "1\tFX A2 -",
+    "1\tFX A2 -",
+    "1\tFX A2 -",
+    "1\tFX A2 -",
+    "1\tFX A2 -",
+    "1\tFX A2 -",
+    "1\tFX A2 -",
+    "1\tFX A2 -",
+    "1\tFX A2 -",
+    "1\tFX A2 -",
+    "1\tFX A2 -",
+    "1\tFX B1 FX Type",
+    "1\tFX B1 -",
+    "1\tFX B1 -",
+    "1\tFX B1 -",
+    "1\tFX B1 -",
+    "1\tFX B1 -",
+    "1\tFX B1 -",
+    "1\tFX B1 -",
+    "1\tFX B1 -",
+    "1\tFX B1 -",
+    "1\tFX B1 -",
+    "1\tFX B1 -",
+    "1\tFX B1 -",
+    "1\tFX B2 FX Type",
+    "1\tFX B2 -",
+    "1\tFX B2 -",
+    "1\tFX B2 -",
+    "1\tFX B2 -",
+    "1\tFX B2 -",
+    "1\tFX B2 -",
+    "1\tFX B2 -",
+    "1\tFX B2 -",
+    "1\tFX B2 -",
+    "1\tFX B2 -",
+    "1\tFX B2 -",
+    "1\tFX B2 -",
+    "1\tFX S1 FX Type",
+    "1\tFX S1 -",
+    "1\tFX S1 -",
+    "1\tFX S1 -",
+    "1\tFX S1 -",
+    "1\tFX S1 -",
+    "1\tFX S1 -",
+    "1\tFX S1 -",
+    "1\tFX S1 -",
+    "1\tFX S1 -",
+    "1\tFX S1 -",
+    "1\tFX S1 -",
+    "1\tFX S1 -",
+    "1\tFX S2 FX Type",
+    "1\tFX S2 -",
+    "1\tFX S2 -",
+    "1\tFX S2 -",
+    "1\tFX S2 -",
+    "1\tFX S2 -",
+    "1\tFX S2 -",
+    "1\tFX S2 -",
+    "1\tFX S2 -",
+    "1\tFX S2 -",
+    "1\tFX S2 -",
+    "1\tFX S2 -",
+    "1\tFX S2 -",
+    "1\tFX G1 FX Type",
+    "1\tFX G1 -",
+    "1\tFX G1 -",
+    "1\tFX G1 -",
+    "1\tFX G1 -",
+    "1\tFX G1 -",
+    "1\tFX G1 -",
+    "1\tFX G1 -",
+    "1\tFX G1 -",
+    "1\tFX G1 -",
+    "1\tFX G1 -",
+    "1\tFX G1 -",
+    "1\tFX G1 -",
+    "1\tFX G2 FX Type",
+    "1\tFX G2 -",
+    "1\tFX G2 -",
+    "1\tFX G2 -",
+    "1\tFX G2 -",
+    "1\tFX G2 -",
+    "1\tFX G2 -",
+    "1\tFX G2 -",
+    "1\tFX G2 -",
+    "1\tFX G2 -",
+    "1\tFX G2 -",
+    "1\tFX G2 -",
+    "1\tFX G2 -",
+    "1\tFX A3 FX Type",
+    "1\tFX A3 -",
+    "1\tFX A3 -",
+    "1\tFX A3 -",
+    "1\tFX A3 -",
+    "1\tFX A3 -",
+    "1\tFX A3 -",
+    "1\tFX A3 -",
+    "1\tFX A3 -",
+    "1\tFX A3 -",
+    "1\tFX A3 -",
+    "1\tFX A3 -",
+    "1\tFX A3 -",
+    "1\tFX A4 FX Type",
+    "1\tFX A4 -",
+    "1\tFX A4 -",
+    "1\tFX A4 -",
+    "1\tFX A4 -",
+    "1\tFX A4 -",
+    "1\tFX A4 -",
+    "1\tFX A4 -",
+    "1\tFX A4 -",
+    "1\tFX A4 -",
+    "1\tFX A4 -",
+    "1\tFX A4 -",
+    "1\tFX A4 -",
+    "1\tFX B3 FX Type",
+    "1\tFX B3 -",
+    "1\tFX B3 -",
+    "1\tFX B3 -",
+    "1\tFX B3 -",
+    "1\tFX B3 -",
+    "1\tFX B3 -",
+    "1\tFX B3 -",
+    "1\tFX B3 -",
+    "1\tFX B3 -",
+    "1\tFX B3 -",
+    "1\tFX B3 -",
+    "1\tFX B3 -",
+    "1\tFX B4 FX Type",
+    "1\tFX B4 -",
+    "1\tFX B4 -",
+    "1\tFX B4 -",
+    "1\tFX B4 -",
+    "1\tFX B4 -",
+    "1\tFX B4 -",
+    "1\tFX B4 -",
+    "1\tFX B4 -",
+    "1\tFX B4 -",
+    "1\tFX B4 -",
+    "1\tFX B4 -",
+    "1\tFX B4 -",
+    "1\tFX S3 FX Type",
+    "1\tFX S3 -",
+    "1\tFX S3 -",
+    "1\tFX S3 -",
+    "1\tFX S3 -",
+    "1\tFX S3 -",
+    "1\tFX S3 -",
+    "1\tFX S3 -",
+    "1\tFX S3 -",
+    "1\tFX S3 -",
+    "1\tFX S3 -",
+    "1\tFX S3 -",
+    "1\tFX S3 -",
+    "1\tFX S4 FX Type",
+    "1\tFX S4 -",
+    "1\tFX S4 -",
+    "1\tFX S4 -",
+    "1\tFX S4 -",
+    "1\tFX S4 -",
+    "1\tFX S4 -",
+    "1\tFX S4 -",
+    "1\tFX S4 -",
+    "1\tFX S4 -",
+    "1\tFX S4 -",
+    "1\tFX S4 -",
+    "1\tFX S4 -",
+    "1\tFX G3 FX Type",
+    "1\tFX G3 -",
+    "1\tFX G3 -",
+    "1\tFX G3 -",
+    "1\tFX G3 -",
+    "1\tFX G3 -",
+    "1\tFX G3 -",
+    "1\tFX G3 -",
+    "1\tFX G3 -",
+    "1\tFX G3 -",
+    "1\tFX G3 -",
+    "1\tFX G3 -",
+    "1\tFX G3 -",
+    "1\tFX G4 FX Type",
+    "1\tFX G4 -",
+    "1\tFX G4 -",
+    "1\tFX G4 -",
+    "1\tFX G4 -",
+    "1\tFX G4 -",
+    "1\tFX G4 -",
+    "1\tFX G4 -",
+    "1\tFX G4 -",
+    "1\tFX G4 -",
+    "1\tFX G4 -",
+    "1\tFX G4 -",
+    "1\tFX G4 -",
+    "1\tCharacter",
+    "1\tA Octave",
+    "1\tA Pitch",
+    "1\tA Portamento",
+    "1\tA Play Mode",
+    "1\tA FM Routing",
+    "1\tA FM Depth",
+    "1\tA Osc Drift",
+    "1\tA Noise Color",
+    "1\tA Keytrack Root Key",
+    "1\tA Volume",
+    "1\tA Pan",
+    "1\tA Width",
+    "1\tA Send FX 1 Level",
+    "1\tA Send FX 2 Level",
+    "1\tA Send FX 3 Level",
+    "1\tA Send FX 4 Level",
+    "1\tA Pitch Bend Up Range",
+    "1\tA Pitch Bend Down Range",
+    "1\tA VCA Gain",
+    "1\tA Velocity \u003e VCA Gain",
+    "1\tA Feedback",
+    "1\tA Filter Configuration",
+    "1\tA Filter Balance",
+    "1\tA Highpass",
+    "1\tA Waveshaper Type",
+    "1\tA Waveshaper Drive",
+    "1\tA Filter 2 Offset Mode",
+    "1\tA Link Resonance",
+    "1\tA Osc 1 Type",
+    "1\tA Osc 1 Octave",
+    "1\tA Osc 1 Pitch",
+    "1\tA Osc 1 Shape",
+    "1\tA Osc 1 Width 1",
+    "1\tA Osc 1 Width 2",
+    "1\tA Osc 1 Sub Mix",
+    "1\tA Osc 1 Sync",
+    "1\tA Osc 1 Unison Detune",
+    "1\tA Osc 1 Unison Voices",
+    "1\tA Osc 1 Keytrack",
+    "1\tA Osc 1 Retrigger",
+    "1\tA Osc 2 Type",
+    "1\tA Osc 2 Octave",
+    "1\tA Osc 2 Pitch",
+    "1\tA Osc 2 Shape",
+    "1\tA Osc 2 Width 1",
+    "1\tA Osc 2 Width 2",
+    "1\tA Osc 2 Sub Mix",
+    "1\tA Osc 2 Sync",
+    "1\tA Osc 2 Unison Detune",
+    "1\tA Osc 2 Unison Voices",
+    "1\tA Osc 2 Keytrack",
+    "1\tA Osc 2 Retrigger",
+    "1\tA Osc 3 Type",
+    "1\tA Osc 3 Octave",
+    "1\tA Osc 3 Pitch",
+    "1\tA Osc 3 Shape",
+    "1\tA Osc 3 Width 1",
+    "1\tA Osc 3 Width 2",
+    "1\tA Osc 3 Sub Mix",
+    "1\tA Osc 3 Sync",
+    "1\tA Osc 3 Unison Detune",
+    "1\tA Osc 3 Unison Voices",
+    "1\tA Osc 3 Keytrack",
+    "1\tA Osc 3 Retrigger",
+    "1\tA Osc 1 Volume",
+    "1\tA Osc 1 Mute",
+    "1\tA Osc 1 Solo",
+    "1\tA Osc 1 Route",
+    "1\tA Osc 2 Volume",
+    "1\tA Osc 2 Mute",
+    "1\tA Osc 2 Solo",
+    "1\tA Osc 2 Route",
+    "1\tA Osc 3 Volume",
+    "1\tA Osc 3 Mute",
+    "1\tA Osc 3 Solo",
+    "1\tA Osc 3 Route",
+    "1\tA Ring Modulation 1x2 Volume",
+    "1\tA Ring Modulation 1x2 Mute",
+    "1\tA Ring Modulation 1x2 Solo",
+    "1\tA Ring Modulation 1x2 Route",
+    "1\tA Ring Modulation 2x3 Volume",
+    "1\tA Ring Modulation 2x3 Mute",
+    "1\tA Ring Modulation 2x3 Solo",
+    "1\tA Ring Modulation 2x3 Route",
+    "1\tA Noise Volume",
+    "1\tA Noise Mute",
+    "1\tA Noise Solo",
+    "1\tA Noise Route",
+    "1\tA Pre-Filter Gain",
+    "1\tA Filter 1 Type",
+    "1\tA Filter 1 Subtype",
+    "1\tA Filter 1 Cutoff",
+    "1\tA Filter 1 Resonance",
+    "1\tA Filter 1 FEG Mod Amount",
+    "1\tA Filter 1 Keytrack",
+    "1\tA Filter 2 Type",
+    "1\tA Filter 2 Subtype",
+    "1\tA Filter 2 Cutoff",
+    "1\tA Filter 2 Resonance",
+    "1\tA Filter 2 FEG Mod Amount",
+    "1\tA Filter 2 Keytrack",
+    "1\tA Amp EG Attack",
+    "1\tA Amp EG Attack Shape",
+    "1\tA Amp EG Decay",
+    "1\tA Amp EG Decay Shape",
+    "1\tA Amp EG Sustain",
+    "1\tA Amp EG Release",
+    "1\tA Amp EG Release Shape",
+    "1\tA Amp EG Envelope Mode",
+    "1\tA Filter EG Attack",
+    "1\tA Filter EG Attack Shape",
+    "1\tA Filter EG Decay",
+    "1\tA Filter EG Decay Shape",
+    "1\tA Filter EG Sustain",
+    "1\tA Filter EG Release",
+    "1\tA Filter EG Release Shape",
+    "1\tA Filter EG Envelope Mode",
+    "1\tA LFO 1 Type",
+    "1\tA LFO 1 Rate",
+    "1\tA LFO 1 Phase",
+    "1\tA LFO 1 Amplitude",
+    "1\tA LFO 1 Deform",
+    "1\tA LFO 1 Trigger Mode",
+    "1\tA LFO 1 Unipolar",
+    "1\tA LFO 1 Delay",
+    "1\tA LFO 1 Attack",
+    "1\tA LFO 1 Hold",
+    "1\tA LFO 1 Decay",
+    "1\tA LFO 1 Sustain",
+    "1\tA LFO 1 Release",
+    "1\tA LFO 2 Type",
+    "1\tA LFO 2 Rate",
+    "1\tA LFO 2 Phase",
+    "1\tA LFO 2 Amplitude",
+    "1\tA LFO 2 Deform",
+    "1\tA LFO 2 Trigger Mode",
+    "1\tA LFO 2 Unipolar",
+    "1\tA LFO 2 Delay",
+    "1\tA LFO 2 Attack",
+    "1\tA LFO 2 Hold",
+    "1\tA LFO 2 Decay",
+    "1\tA LFO 2 Sustain",
+    "1\tA LFO 2 Release"
+   ],
+   "Want": [
+    "A Filter 1 Cutoff",
+    "A Filter 1 Resonance",
+    "A Filter 1 FEG Mod Amount",
+    "A Waveshaper Drive",
+    "A Amp EG Attack",
+    "A Amp EG Decay",
+    "A Amp EG Sustain",
+    "A Amp EG Release",
+    "A Osc 1 Type",
+    "A Osc 1 Octave",
+    "A Osc 1 Pitch",
+    "A Osc 1 Shape",
+    "A Osc 1 Width 1",
+    "A Osc 1 Width 2",
+    "A Osc 1 Sync",
+    "A Osc 1 Unison Detune",
+    "A Osc 2 Type",
+    "A Osc 2 Octave",
+    "A Osc 2 Pitch",
+    "A Osc 2 Shape",
+    "A Osc 2 Width 1",
+    "A Osc 2 Width 2",
+    "A Osc 2 Sync",
+    "A Osc 2 Unison Detune",
+    "A Osc 3 Type",
+    "A Osc 3 Octave",
+    "A Osc 3 Pitch",
+    "A Osc 3 Shape",
+    "A Osc 3 Width 1",
+    "A Osc 3 Width 2",
+    "A Osc 3 Sync",
+    "A Osc 3 Unison Detune",
+    "A Osc 1 Volume",
+    "A Osc 2 Volume",
+    "A Osc 3 Volume",
+    "A Noise Volume",
+    "A Noise Color",
+    "A Ring Modulation 1x2 Volume",
+    "A Pan",
+    "A Width",
+    "A Filter EG Attack",
+    "A Filter EG Decay",
+    "A Filter EG Sustain",
+    "A Filter EG Release",
+    "A Filter 1 Type",
+    "A Filter 1 Keytrack",
+    "A Filter 2 Cutoff",
+    "A Filter 2 Resonance",
+    "A LFO 1 Type",
+    "A LFO 1 Rate",
+    "A LFO 1 Amplitude",
+    "A LFO 1 Phase",
+    "A LFO 2 Type",
+    "A LFO 2 Rate",
+    "A LFO 2 Amplitude",
+    "A LFO 2 Phase",
+    "A Portamento",
+    "A Play Mode",
+    "A FM Depth",
+    "A Highpass",
+    "A Feedback",
+    "A Osc Drift",
+    "A Filter Balance",
+    "Global Volume"
+   ]
+  },
+  {
+   "UID": "56535456697461766974616C00000000",
+   "Params": [
+    "1\tBeats Per Minute",
+    "1\tChorus Filter Cutoff",
+    "1\tChorus Delay 1",
+    "1\tChorus Delay 2",
+    "1\tChorus Mix",
+    "1\tChorus Feedback",
+    "1\tChorus Frequency",
+    "1\tChorus Mod Depth",
+    "1\tChorus Switch",
+    "1\tChorus Sync",
+    "1\tChorus Tempo",
+    "1\tCompressor Attack",
+    "1\tCompressor Band Gain",
+    "1\tBand Lower Ratio",
+    "1\tBand Lower Threshold",
+    "1\tBand Upper Ratio",
+    "1\tBand Upper Threshold",
+    "1\tCompressor Enabled Bands",
+    "1\tCompressor High Gain",
+    "1\tHigh Lower Ratio",
+    "1\tHigh Lower Threshold",
+    "1\tHigh Upper Ratio",
+    "1\tHigh Upper Threshold",
+    "1\tCompressor Low Gain",
+    "1\tLow Lower Ratio",
+    "1\tLow Lower Threshold",
+    "1\tLow Upper Ratio",
+    "1\tLow Upper Threshold",
+    "1\tCompressor Switch",
+    "1\tCompressor Release",
+    "1\tDelay Mix",
+    "1\tDelay Feedback",
+    "1\tDelay Filter Cutoff",
+    "1\tDelay Filter Spread",
+    "1\tDelay Frequency",
+    "1\tDelay Switch",
+    "1\tDelay Style",
+    "1\tDelay Sync",
+    "1\tDelay Tempo",
+    "1\tDistortion Drive",
+    "1\tDistortion Filter Blend",
+    "1\tDistortion Filter Cutoff",
+    "1\tDistortion Filter Order",
+    "1\tDistortion Filter Resonance",
+    "1\tDistortion Mix",
+    "1\tDistortion Switch",
+    "1\tDistortion Type",
+    "1\tEffect Chain Order",
+    "1\tEnvelope 1 Attack",
+    "1\tEnvelope 1 Attack Power",
+    "1\tEnvelope 1 Decay",
+    "1\tEnvelope 1 Decay Power",
+    "1\tEnvelope 1 Release",
+    "1\tEnvelope 1 Release Power",
+    "1\tEnvelope 1 Sustain",
+    "1\tEnvelope 2 Attack",
+    "1\tEnvelope 2 Attack Power",
+    "1\tEnvelope 2 Decay",
+    "1\tEnvelope 2 Decay Power",
+    "1\tEnvelope 2 Release",
+    "1\tEnvelope 2 Release Power",
+    "1\tEnvelope 2 Sustain",
+    "1\tEnvelope 3 Attack",
+    "1\tEnvelope 3 Attack Power",
+    "1\tEnvelope 3 Decay",
+    "1\tEnvelope 3 Decay Power",
+    "1\tEnvelope 3 Release",
+    "1\tEnvelope 3 Release Power",
+    "1\tEnvelope 3 Sustain",
+    "1\tEnvelope 4 Attack",
+    "1\tEnvelope 4 Attack Power",
+    "1\tEnvelope 4 Decay",
+    "1\tEnvelope 4 Decay Power",
+    "1\tEnvelope 4 Release",
+    "1\tEnvelope 4 Release Power",
+    "1\tEnvelope 4 Sustain",
+    "1\tEnvelope 5 Attack",
+    "1\tEnvelope 5 Attack Power",
+    "1\tEnvelope 5 Decay",
+    "1\tEnvelope 5 Decay Power",
+    "1\tEnvelope 5 Release",
+    "1\tEnvelope 5 Release Power",
+    "1\tEnvelope 5 Sustain",
+    "1\tEnvelope 6 Attack",
+    "1\tEnvelope 6 Attack Power",
+    "1\tEnvelope 6 Decay",
+    "1\tEnvelope 6 Decay Power",
+    "1\tEnvelope 6 Release",
+    "1\tEnvelope 6 Release Power",
+    "1\tEnvelope 6 Sustain",
+    "1\tEQ Band Cutoff",
+    "1\tEQ Band Gain",
+    "1\tEQ Band Resonance",
+    "1\tEQ High Cutoff",
+    "1\tEQ High Gain",
+    "1\tEQ High Mode",
+    "1\tEQ High Resonance",
+    "1\tEQ Low Cutoff",
+    "1\tEQ Low Gain",
+    "1\tEQ Low Mode",
+    "1\tEQ Low Resonance",
+    "1\tEQ Switch",
+    "1\tFilter 1 Blend",
+    "1\tFilter 1 Comb Blend Offset",
+    "1\tFilter 1 Cutoff",
+    "1\tFilter 1 Drive",
+    "1\tFilter 1 FILTER Input",
+    "1\tFilter 1 Formant Resonance",
+    "1\tFilter 1 Formant Transpose",
+    "1\tFilter 1 Formant X",
+    "1\tFilter 1 Formant Y",
+    "1\tFilter 1 Key Track",
+    "1\tFilter 1 Mix",
+    "1\tFilter 1 Model",
+    "1\tFilter 1 Switch",
+    "1\tFilter 1 Resonance",
+    "1\tFilter 1 Style",
+    "1\tFilter 2 Blend",
+    "1\tFilter 2 Comb Blend Offset",
+    "1\tFilter 2 Cutoff",
+    "1\tFilter 2 Drive",
+    "1\tFilter 2 FILTER Input",
+    "1\tFilter 2 Formant Resonance",
+    "1\tFilter 2 Formant Transpose",
+    "1\tFilter 2 Formant X",
+    "1\tFilter 2 Formant Y",
+    "1\tFilter 2 Key Track",
+    "1\tFilter 2 Mix",
+    "1\tFilter 2 Model",
+    "1\tFilter 2 Switch",
+    "1\tFilter 2 Resonance",
+    "1\tFilter 2 Style",
+    "1\tFilter fx Blend",
+    "1\tFilter fx Comb Blend Offset",
+    "1\tFilter fx Cutoff",
+    "1\tFilter fx Drive",
+    "1\tFilter fx Formant Resonance",
+    "1\tFilter fx Formant Transpose",
+    "1\tFilter fx Formant X",
+    "1\tFilter fx Formant Y",
+    "1\tFilter fx Key Track",
+    "1\tFilter fx Mix",
+    "1\tFilter fx Model",
+    "1\tFilter fx Switch",
+    "1\tFilter fx Resonance",
+    "1\tFilter fx Style",
+    "1\tFlanger Mix",
+    "1\tFlanger Feedback",
+    "1\tFlanger Frequency",
+    "1\tFlanger Mod Depth",
+    "1\tFlanger Switch",
+    "1\tFlanger Phase Offset",
+    "1\tFlanger Sync",
+    "1\tFlanger Tempo",
+    "1\tLegato",
+    "1\tLFO 1 Delay",
+    "1\tLFO 1 Fade In",
+    "1\tLFO 1 Frequency",
+    "1\tLFO 1 Phase",
+    "1\tLFO 1 Sync",
+    "1\tLFO 1 Sync Type",
+    "1\tLFO 1 Tempo",
+    "1\tLFO 2 Delay",
+    "1\tLFO 2 Fade In",
+    "1\tLFO 2 Frequency",
+    "1\tLFO 2 Phase",
+    "1\tLFO 2 Sync",
+    "1\tLFO 2 Sync Type",
+    "1\tLFO 2 Tempo",
+    "1\tLFO 3 Delay",
+    "1\tLFO 3 Fade In",
+    "1\tLFO 3 Frequency",
+    "1\tLFO 3 Phase",
+    "1\tLFO 3 Sync",
+    "1\tLFO 3 Sync Type",
+    "1\tLFO 3 Tempo",
+    "1\tLFO 4 Delay",
+    "1\tLFO 4 Fade In",
+    "1\tLFO 4 Frequency",
+    "1\tLFO 4 Phase",
+    "1\tLFO 4 Sync",
+    "1\tLFO 4 Sync Type",
+    "1\tLFO 4 Tempo",
+    "1\tLFO 5 Delay",
+    "1\tLFO 5 Fade In",
+    "1\tLFO 5 Frequency",
+    "1\tLFO 5 Phase",
+    "1\tLFO 5 Sync",
+    "1\tLFO 5 Sync Type",
+    "1\tLFO 5 Tempo",
+    "1\tLFO 6 Delay",
+    "1\tLFO 6 Fade In",
+    "1\tLFO 6 Frequency",
+    "1\tLFO 6 Phase",
+    "1\tLFO 6 Sync",
+    "1\tLFO 6 Sync Type",
+    "1\tLFO 6 Tempo",
+    "1\tLFO 7 Delay",
+    "1\tLFO 7 Fade In",
+    "1\tLFO 7 Frequency",
+    "1\tLFO 7 Phase",
+    "1\tLFO 7 Sync",
+    "1\tLFO 7 Sync Type",
+    "1\tLFO 7 Tempo",
+    "1\tLFO 8 Delay",
+    "1\tLFO 8 Fade In",
+    "1\tLFO 8 Frequency",
+    "1\tLFO 8 Phase",
+    "1\tLFO 8 Sync",
+    "1\tLFO 8 Sync Type",
+    "1\tLFO 8 Tempo",
+    "1\tMacro 1",
+    "1\tMacro 2",
+    "1\tMacro 3",
+    "1\tMacro 4",
+    "1\tModulation 10 Amount",
+    "1\tModulation 10 Bipolar",
+    "1\tModulation 10 Bypass",
+    "1\tModulation 10 Power",
+    "1\tModulation 10 Stereo",
+    "1\tModulation 11 Amount",
+    "1\tModulation 11 Bipolar",
+    "1\tModulation 11 Bypass",
+    "1\tModulation 11 Power",
+    "1\tModulation 11 Stereo",
+    "1\tModulation 12 Amount",
+    "1\tModulation 12 Bipolar",
+    "1\tModulation 12 Bypass",
+    "1\tModulation 12 Power",
+    "1\tModulation 12 Stereo",
+    "1\tModulation 13 Amount",
+    "1\tModulation 13 Bipolar",
+    "1\tModulation 13 Bypass",
+    "1\tModulation 13 Power",
+    "1\tModulation 13 Stereo",
+    "1\tModulation 14 Amount",
+    "1\tModulation 14 Bipolar",
+    "1\tModulation 14 Bypass",
+    "1\tModulation 14 Power",
+    "1\tModulation 14 Stereo",
+    "1\tModulation 15 Amount",
+    "1\tModulation 15 Bipolar",
+    "1\tModulation 15 Bypass",
+    "1\tModulation 15 Power",
+    "1\tModulation 15 Stereo",
+    "1\tModulation 16 Amount",
+    "1\tModulation 16 Bipolar",
+    "1\tModulation 16 Bypass",
+    "1\tModulation 16 Power",
+    "1\tModulation 16 Stereo",
+    "1\tModulation 17 Amount",
+    "1\tModulation 17 Bipolar",
+    "1\tModulation 17 Bypass",
+    "1\tModulation 17 Power",
+    "1\tModulation 17 Stereo",
+    "1\tModulation 18 Amount",
+    "1\tModulation 18 Bipolar",
+    "1\tModulation 18 Bypass",
+    "1\tModulation 18 Power",
+    "1\tModulation 18 Stereo",
+    "1\tModulation 19 Amount",
+    "1\tModulation 19 Bipolar",
+    "1\tModulation 19 Bypass",
+    "1\tModulation 19 Power",
+    "1\tModulation 19 Stereo",
+    "1\tModulation 1 Amount",
+    "1\tModulation 1 Bipolar",
+    "1\tModulation 1 Bypass",
+    "1\tModulation 1 Power",
+    "1\tModulation 1 Stereo",
+    "1\tModulation 20 Amount",
+    "1\tModulation 20 Bipolar",
+    "1\tModulation 20 Bypass",
+    "1\tModulation 20 Power",
+    "1\tModulation 20 Stereo",
+    "1\tModulation 21 Amount",
+    "1\tModulation 21 Bipolar",
+    "1\tModulation 21 Bypass",
+    "1\tModulation 21 Power",
+    "1\tModulation 21 Stereo",
+    "1\tModulation 22 Amount",
+    "1\tModulation 22 Bipolar",
+    "1\tModulation 22 Bypass",
+    "1\tModulation 22 Power",
+    "1\tModulation 22 Stereo",
+    "1\tModulation 23 Amount",
+    "1\tModulation 23 Bipolar",
+    "1\tModulation 23 Bypass",
+    "1\tModulation 23 Power",
+    "1\tModulation 23 Stereo",
+    "1\tModulation 24 Amount",
+    "1\tModulation 24 Bipolar",
+    "1\tModulation 24 Bypass",
+    "1\tModulation 24 Power",
+    "1\tModulation 24 Stereo",
+    "1\tModulation 25 Amount",
+    "1\tModulation 25 Bipolar",
+    "1\tModulation 25 Bypass",
+    "1\tModulation 25 Power",
+    "1\tModulation 25 Stereo",
+    "1\tModulation 26 Amount",
+    "1\tModulation 26 Bipolar",
+    "1\tModulation 26 Bypass",
+    "1\tModulation 26 Power",
+    "1\tModulation 26 Stereo",
+    "1\tModulation 27 Amount",
+    "1\tModulation 27 Bipolar",
+    "1\tModulation 27 Bypass",
+    "1\tModulation 27 Power",
+    "1\tModulation 27 Stereo",
+    "1\tModulation 28 Amount",
+    "1\tModulation 28 Bipolar",
+    "1\tModulation 28 Bypass",
+    "1\tModulation 28 Power",
+    "1\tModulation 28 Stereo",
+    "1\tModulation 29 Amount",
+    "1\tModulation 29 Bipolar",
+    "1\tModulation 29 Bypass",
+    "1\tModulation 29 Power",
+    "1\tModulation 29 Stereo",
+    "1\tModulation 2 Amount",
+    "1\tModulation 2 Bipolar",
+    "1\tModulation 2 Bypass",
+    "1\tModulation 2 Power",
+    "1\tModulation 2 Stereo",
+    "1\tModulation 30 Amount",
+    "1\tModulation 30 Bipolar",
+    "1\tModulation 30 Bypass",
+    "1\tModulation 30 Power",
+    "1\tModulation 30 Stereo",
+    "1\tModulation 31 Amount",
+    "1\tModulation 31 Bipolar",
+    "1\tModulation 31 Bypass",
+    "1\tModulation 31 Power",
+    "1\tModulation 31 Stereo",
+    "1\tModulation 32 Amount",
+    "1\tModulation 32 Bipolar",
+    "1\tModulation 32 Bypass",
+    "1\tModulation 32 Power",
+    "1\tModulation 32 Stereo",
+    "1\tModulation 3 Amount",
+    "1\tModulation 3 Bipolar",
+    "1\tModulation 3 Bypass",
+    "1\tModulation 3 Power",
+    "1\tModulation 3 Stereo",
+    "1\tModulation 4 Amount",
+    "1\tModulation 4 Bipolar",
+    "1\tModulation 4 Bypass",
+    "1\tModulation 4 Power",
+    "1\tModulation 4 Stereo",
+    "1\tModulation 5 Amount",
+    "1\tModulation 5 Bipolar",
+    "1\tModulation 5 Bypass",
+    "1\tModulation 5 Power",
+    "1\tModulation 5 Stereo",
+    "1\tModulation 6 Amount",
+    "1\tModulation 6 Bipolar",
+    "1\tModulation 6 Bypass",
+    "1\tModulation 6 Power",
+    "1\tModulation 6 Stereo",
+    "1\tModulation 7 Amount",
+    "1\tModulation 7 Bipolar",
+    "1\tModulation 7 Bypass",
+    "1\tModulation 7 Power",
+    "1\tModulation 7 Stereo",
+    "1\tModulation 8 Amount",
+    "1\tModulation 8 Bipolar",
+    "1\tModulation 8 Bypass",
+    "1\tModulation 8 Power",
+    "1\tModulation 8 Stereo",
+    "1\tModulation 9 Amount",
+    "1\tModulation 9 Bipolar",
+    "1\tModulation 9 Bypass",
+    "1\tModulation 9 Power",
+    "1\tModulation 9 Stereo",
+    "1\tOscillator 1 Detune Power",
+    "1\tOscillator 1 Detune Range",
+    "1\tOscillator 1 Distortion Amount",
+    "1\tOscillator 1 Distortion Phase",
+    "1\tOscillator 1 Distortion Spread",
+    "1\tOscillator 1 Distortion Type",
+    "1\tOscillator 1 Unison Frame Spread",
+    "1\tOscillator 1 Level",
+    "1\tOscillator 1 Midi Track",
+    "1\tOscillator 1 Switch",
+    "1\tOscillator 1 Pan",
+    "1\tOscillator 1 Phase",
+    "1\tOscillator 1 Phase Randomization",
+    "1\tOscillator 1 Smooth Interpolation",
+    "1\tOscillator 1 Stack Style",
+    "1\tOscillator 1 Stereo Spread",
+    "1\tOscillator 1 Transpose",
+    "1\tOscillator 1 Transpose Quantize",
+    "1\tOscillator 1 Tune",
+    "1\tOscillator 1 Blend",
+    "1\tOscillator 1 Unison Detune",
+    "1\tOscillator 1 Unison Voices",
+    "1\tOscillator 1 Wave Frame",
+    "1\tOscillator 2 Detune Power",
+    "1\tOscillator 2 Detune Range",
+    "1\tOscillator 2 Distortion Amount",
+    "1\tOscillator 2 Distortion Phase",
+    "1\tOscillator 2 Distortion Spread",
+    "1\tOscillator 2 Distortion Type",
+    "1\tOscillator 2 Unison Frame Spread",
+    "1\tOscillator 2 Level",
+    "1\tOscillator 2 Midi Track",
+    "1\tOscillator 2 Switch",
+    "1\tOscillator 2 Pan",
+    "1\tOscillator 2 Phase",
+    "1\tOscillator 2 Phase Randomization",
+    "1\tOscillator 2 Smooth Interpolation",
+    "1\tOscillator 2 Stack Style",
+    "1\tOscillator 2 Stereo Spread",
+    "1\tOscillator 2 Transpose",
+    "1\tOscillator 2 Transpose Quantize",
+    "1\tOscillator 2 Tune",
+    "1\tOscillator 2 Blend",
+    "1\tOscillator 2 Unison Detune",
+    "1\tOscillator 2 Unison Voices",
+    "1\tOscillator 2 Wave Frame",
+    "1\tOversampling",
+    "1\tPhaser Center",
+    "1\tPhaser Mix",
+    "1\tPhaser Feedback",
+    "1\tPhaser Frequency",
+    "1\tPhaser Mod Depth",
+    "1\tPhaser Switch",
+    "1\tPhaser Phase Offset",
+    "1\tPhaser Sync",
+    "1\tPhaser Tempo",
+    "1\tPitch Bend Range",
+    "1\tPolyphony",
+    "1\tPortamento Force",
+    "1\tPortamento Scale",
+    "1\tPortamento Slope",
+    "1\tPortamento Time",
+    "1\tReverb Chorus Amount",
+    "1\tReverb Chorus Frequency",
+    "1\tReverb Decay Time",
+    "1\tReverb Mix",
+    "1\tReverb High Cutoff",
+    "1\tReverb High Gain",
+    "1\tReverb Low Cutoff",
+    "1\tReverb Low Gain",
+    "1\tReverb Switch",
+    "1\tReverb Pre High Cutoff",
+    "1\tReverb Pre Low Cutoff",
+    "1\tSample Keytrack",
+    "1\tSample Level",
+    "1\tSample Loop",
+    "1\tSample Switch",
+    "1\tSample Pan",
+    "1\tSample Random Phase",
+    "1\tSample Transpose",
+    "1\tSample Transpose Quantize",
+    "1\tSample Tune",
+    "1\tStereo Routing",
+    "1\tVelocity Track",
+    "1\tVoice Amplitude",
+    "1\tVoice Priority",
+    "1\tVoice Tune",
+    "1\tVolume",
+    "1\tMod Wheel",
+    "1\tPitch Wheel",
+    "1\tRandom LFO 1 Frequency",
+    "1\tRandom LFO 1 Stereo",
+    "1\tRandom LFO 1 Style",
+    "1\tRandom LFO 1 Sync",
+    "1\tRandom LFO 1 Tempo",
+    "1\tRandom LFO 2 Frequency",
+    "1\tRandom LFO 2 Stereo",
+    "1\tRandom LFO 2 Style",
+    "1\tRandom LFO 2 Sync",
+    "1\tRandom LFO 2 Tempo",
+    "1\tRandom LFO 3 Frequency",
+    "1\tRandom LFO 3 Stereo",
+    "1\tRandom LFO 3 Style",
+    "1\tRandom LFO 3 Sync",
+    "1\tRandom LFO 3 Tempo",
+    "1\tRandom LFO 4 Frequency",
+    "1\tRandom LFO 4 Stereo",
+    "1\tRandom LFO 4 Style",
+    "1\tRandom LFO 4 Sync",
+    "1\tRandom LFO 4 Tempo",
+    "1\tOscillator 1 View 2D",
+    "1\tOscillator 2 View 2D",
+    "1\tLFO 1 Stereo",
+    "1\tLFO 2 Stereo",
+    "1\tLFO 3 Stereo",
+    "1\tLFO 4 Stereo",
+    "1\tLFO 5 Stereo",
+    "1\tLFO 6 Stereo",
+    "1\tLFO 7 Stereo",
+    "1\tLFO 8 Stereo",
+    "1\tOscillator 1 Frequency Morph Amount",
+    "1\tOscillator 1 Frequency Morph Spread",
+    "1\tOscillator 1 Frequency Morph Type",
+    "1\tOscillator 2 Frequency Morph Amount",
+    "1\tOscillator 2 Frequency Morph Spread",
+    "1\tOscillator 2 Frequency Morph Type",
+    "1\tOscillator 1 Destination",
+    "1\tOscillator 1 Spectral Unison",
+    "1\tOscillator 2 Destination",
+    "1\tOscillator 2 Spectral Unison",
+    "1\tOscillator 3 Destination",
+    "1\tOscillator 3 Detune Power",
+    "1\tOscillator 3 Detune Range",
+    "1\tOscillator 3 Distortion Amount",
+    "1\tOscillator 3 Distortion Phase",
+    "1\tOscillator 3 Distortion Spread",
+    "1\tOscillator 3 Distortion Type",
+    "1\tOscillator 3 Unison Frame Spread",
+    "1\tOscillator 3 Level",
+    "1\tOscillator 3 Midi Track",
+    "1\tOscillator 3 Switch",
+    "1\tOscillator 3 Pan",
+    "1\tOscillator 3 Phase",
+    "1\tOscillator 3 Phase Randomization",
+    "1\tOscillator 3 Smooth Interpolation",
+    "1\tOscillator 3 Frequency Morph Amount",
+    "1\tOscillator 3 Frequency Morph Spread",
+    "1\tOscillator 3 Frequency Morph Type",
+    "1\tOscillator 3 Spectral Unison",
+    "1\tOscillator 3 Stack Style",
+    "1\tOscillator 3 Stereo Spread",
+    "1\tOscillator 3 Transpose",
+    "1\tOscillator 3 Transpose Quantize",
+    "1\tOscillator 3 Tune",
+    "1\tOscillator 3 Blend",
+    "1\tOscillator 3 Unison Detune",
+    "1\tOscillator 3 Unison Voices",
+    "1\tOscillator 3 View 2D",
+    "1\tOscillator 3 Wave Frame",
+    "1\tSample Destination",
+    "1\tMPE Enabled",
+    "1\tEnvelope 1 Delay",
+    "1\tEnvelope 2 Delay",
+    "1\tEnvelope 3 Delay",
+    "1\tEnvelope 4 Delay",
+    "1\tEnvelope 5 Delay",
+    "1\tEnvelope 6 Delay",
+    "1\tEnvelope 1 Hold",
+    "1\tEnvelope 2 Hold",
+    "1\tEnvelope 3 Hold",
+    "1\tEnvelope 4 Hold",
+    "1\tEnvelope 5 Hold",
+    "1\tEnvelope 6 Hold",
+    "1\tFlanger Center",
+    "1\tEQ Band Mode",
+    "1\tReverb Size",
+    "1\tDelay Frequency 2",
+    "1\tDelay Sync 2",
+    "1\tDelay Tempo 2",
+    "1\tChorus Voices",
+    "1\tPhaser Blend",
+    "1\tRandom LFO 1 Sync Type",
+    "1\tRandom LFO 2 Sync Type",
+    "1\tRandom LFO 3 Sync Type",
+    "1\tRandom LFO 4 Sync Type",
+    "1\tModulation 33 Amount",
+    "1\tModulation 33 Bipolar",
+    "1\tModulation 33 Bypass",
+    "1\tModulation 33 Power",
+    "1\tModulation 33 Stereo",
+    "1\tModulation 34 Amount",
+    "1\tModulation 34 Bipolar",
+    "1\tModulation 34 Bypass",
+    "1\tModulation 34 Power",
+    "1\tModulation 34 Stereo",
+    "1\tModulation 35 Amount",
+    "1\tModulation 35 Bipolar",
+    "1\tModulation 35 Bypass",
+    "1\tModulation 35 Power",
+    "1\tModulation 35 Stereo",
+    "1\tModulation 36 Amount",
+    "1\tModulation 36 Bipolar",
+    "1\tModulation 36 Bypass",
+    "1\tModulation 36 Power",
+    "1\tModulation 36 Stereo",
+    "1\tModulation 37 Amount",
+    "1\tModulation 37 Bipolar",
+    "1\tModulation 37 Bypass",
+    "1\tModulation 37 Power",
+    "1\tModulation 37 Stereo",
+    "1\tModulation 38 Amount",
+    "1\tModulation 38 Bipolar",
+    "1\tModulation 38 Bypass",
+    "1\tModulation 38 Power",
+    "1\tModulation 38 Stereo",
+    "1\tModulation 39 Amount",
+    "1\tModulation 39 Bipolar",
+    "1\tModulation 39 Bypass",
+    "1\tModulation 39 Power",
+    "1\tModulation 39 Stereo",
+    "1\tModulation 40 Amount",
+    "1\tModulation 40 Bipolar",
+    "1\tModulation 40 Bypass",
+    "1\tModulation 40 Power",
+    "1\tModulation 40 Stereo",
+    "1\tModulation 41 Amount",
+    "1\tModulation 41 Bipolar",
+    "1\tModulation 41 Bypass",
+    "1\tModulation 41 Power",
+    "1\tModulation 41 Stereo",
+    "1\tModulation 42 Amount",
+    "1\tModulation 42 Bipolar",
+    "1\tModulation 42 Bypass",
+    "1\tModulation 42 Power",
+    "1\tModulation 42 Stereo",
+    "1\tModulation 43 Amount",
+    "1\tModulation 43 Bipolar",
+    "1\tModulation 43 Bypass",
+    "1\tModulation 43 Power",
+    "1\tModulation 43 Stereo",
+    "1\tModulation 44 Amount",
+    "1\tModulation 44 Bipolar",
+    "1\tModulation 44 Bypass",
+    "1\tModulation 44 Power",
+    "1\tModulation 44 Stereo",
+    "1\tModulation 45 Amount",
+    "1\tModulation 45 Bipolar",
+    "1\tModulation 45 Bypass",
+    "1\tModulation 45 Power",
+    "1\tModulation 45 Stereo",
+    "1\tModulation 46 Amount",
+    "1\tModulation 46 Bipolar",
+    "1\tModulation 46 Bypass",
+    "1\tModulation 46 Power",
+    "1\tModulation 46 Stereo",
+    "1\tModulation 47 Amount",
+    "1\tModulation 47 Bipolar",
+    "1\tModulation 47 Bypass",
+    "1\tModulation 47 Power",
+    "1\tModulation 47 Stereo",
+    "1\tModulation 48 Amount",
+    "1\tModulation 48 Bipolar",
+    "1\tModulation 48 Bypass",
+    "1\tModulation 48 Power",
+    "1\tModulation 48 Stereo",
+    "1\tModulation 49 Amount",
+    "1\tModulation 49 Bipolar",
+    "1\tModulation 49 Bypass",
+    "1\tModulation 49 Power",
+    "1\tModulation 49 Stereo",
+    "1\tModulation 50 Amount",
+    "1\tModulation 50 Bipolar",
+    "1\tModulation 50 Bypass",
+    "1\tModulation 50 Power",
+    "1\tModulation 50 Stereo",
+    "1\tModulation 51 Amount",
+    "1\tModulation 51 Bipolar",
+    "1\tModulation 51 Bypass",
+    "1\tModulation 51 Power",
+    "1\tModulation 51 Stereo",
+    "1\tModulation 52 Amount",
+    "1\tModulation 52 Bipolar",
+    "1\tModulation 52 Bypass",
+    "1\tModulation 52 Power",
+    "1\tModulation 52 Stereo",
+    "1\tModulation 53 Amount",
+    "1\tModulation 53 Bipolar",
+    "1\tModulation 53 Bypass",
+    "1\tModulation 53 Power",
+    "1\tModulation 53 Stereo",
+    "1\tModulation 54 Amount",
+    "1\tModulation 54 Bipolar",
+    "1\tModulation 54 Bypass",
+    "1\tModulation 54 Power",
+    "1\tModulation 54 Stereo",
+    "1\tModulation 55 Amount",
+    "1\tModulation 55 Bipolar",
+    "1\tModulation 55 Bypass",
+    "1\tModulation 55 Power",
+    "1\tModulation 55 Stereo",
+    "1\tModulation 56 Amount",
+    "1\tModulation 56 Bipolar",
+    "1\tModulation 56 Bypass",
+    "1\tModulation 56 Power",
+    "1\tModulation 56 Stereo",
+    "1\tModulation 57 Amount",
+    "1\tModulation 57 Bipolar",
+    "1\tModulation 57 Bypass",
+    "1\tModulation 57 Power",
+    "1\tModulation 57 Stereo",
+    "1\tModulation 58 Amount",
+    "1\tModulation 58 Bipolar",
+    "1\tModulation 58 Bypass",
+    "1\tModulation 58 Power",
+    "1\tModulation 58 Stereo",
+    "1\tModulation 59 Amount",
+    "1\tModulation 59 Bipolar",
+    "1\tModulation 59 Bypass",
+    "1\tModulation 59 Power",
+    "1\tModulation 59 Stereo",
+    "1\tModulation 60 Amount",
+    "1\tModulation 60 Bipolar",
+    "1\tModulation 60 Bypass",
+    "1\tModulation 60 Power",
+    "1\tModulation 60 Stereo",
+    "1\tModulation 61 Amount",
+    "1\tModulation 61 Bipolar",
+    "1\tModulation 61 Bypass",
+    "1\tModulation 61 Power",
+    "1\tModulation 61 Stereo",
+    "1\tModulation 62 Amount",
+    "1\tModulation 62 Bipolar",
+    "1\tModulation 62 Bypass",
+    "1\tModulation 62 Power",
+    "1\tModulation 62 Stereo",
+    "1\tModulation 63 Amount",
+    "1\tModulation 63 Bipolar",
+    "1\tModulation 63 Bypass",
+    "1\tModulation 63 Power",
+    "1\tModulation 63 Stereo",
+    "1\tModulation 64 Amount",
+    "1\tModulation 64 Bipolar",
+    "1\tModulation 64 Bypass",
+    "1\tModulation 64 Power",
+    "1\tModulation 64 Stereo",
+    "1\tCompressor Mix",
+    "1\tSample Bounce",
+    "1\tVoice Transpose",
+    "1\tStereo Mode",
+    "1\tChorus Filter Spread",
+    "1\tReverb Delay",
+    "1\tVoice Override",
+    "65537\tBypass",
+    "1\tLFO 1 Transpose",
+    "1\tLFO 1 Tune",
+    "1\tLFO 2 Transpose",
+    "1\tLFO 2 Tune",
+    "1\tLFO 3 Transpose",
+    "1\tLFO 3 Tune",
+    "1\tLFO 4 Transpose",
+    "1\tLFO 4 Tune",
+    "1\tLFO 5 Transpose",
+    "1\tLFO 5 Tune",
+    "1\tLFO 6 Transpose",
+    "1\tLFO 6 Tune",
+    "1\tLFO 7 Transpose",
+    "1\tLFO 7 Tune",
+    "1\tLFO 8 Transpose",
+    "1\tLFO 8 Tune",
+    "1\tRandom LFO 1 Transpose",
+    "1\tRandom LFO 1 Tune",
+    "1\tRandom LFO 2 Transpose",
+    "1\tRandom LFO 2 Tune",
+    "1\tRandom LFO 3 Transpose",
+    "1\tRandom LFO 3 Tune",
+    "1\tRandom LFO 4 Transpose",
+    "1\tRandom LFO 4 Tune",
+    "1\tFilter 1 Formant Spread",
+    "1\tFilter 2 Formant Spread",
+    "1\tFilter fx Formant Spread",
+    "1\tLFO 1 Smooth Mode",
+    "1\tLFO 1 Smooth Time",
+    "1\tLFO 2 Smooth Mode",
+    "1\tLFO 2 Smooth Time",
+    "1\tLFO 3 Smooth Mode",
+    "1\tLFO 3 Smooth Time",
+    "1\tLFO 4 Smooth Mode",
+    "1\tLFO 4 Smooth Time",
+    "1\tLFO 5 Smooth Mode",
+    "1\tLFO 5 Smooth Time",
+    "1\tLFO 6 Smooth Mode",
+    "1\tLFO 6 Smooth Time",
+    "1\tLFO 7 Smooth Mode",
+    "1\tLFO 7 Smooth Time",
+    "1\tLFO 8 Smooth Mode",
+    "1\tLFO 8 Smooth Time",
+    "1\tView Spectrogram",
+    "1\tOscillator 1 Frequency Morph Phase",
+    "1\tOscillator 2 Frequency Morph Phase",
+    "1\tOscillator 3 Frequency Morph Phase"
+   ],
+   "Want": [
+    "Filter 1 Switch",
+    "Filter 1 Cutoff",
+    "Filter 1 Resonance",
+    "Filter 1 Drive",
+    "Envelope 1 Attack",
+    "Envelope 1 Decay",
+    "Envelope 1 Sustain",
+    "Envelope 1 Release",
+    "Oscillator 1 Switch",
+    "Oscillator 1 Level",
+    "Oscillator 1 Wave Frame",
+    "Oscillator 1 Transpose",
+    "Oscillator 1 Tune",
+    "Oscillator 1 Unison Voices",
+    "Oscillator 1 Unison Detune",
+    "Oscillator 1 Distortion Amount",
+    "Oscillator 2 Switch",
+    "Oscillator 2 Level",
+    "Oscillator 2 Wave Frame",
+    "Oscillator 2 Transpose",
+    "Oscillator 2 Tune",
+    "Oscillator 2 Unison Voices",
+    "Oscillator 2 Unison Detune",
+    "Oscillator 2 Distortion Amount",
+    "Oscillator 3 Switch",
+    "Oscillator 3 Level",
+    "Oscillator 3 Wave Frame",
+    "Oscillator 3 Transpose",
+    "Oscillator 3 Tune",
+    "Oscillator 3 Unison Voices",
+    "Oscillator 3 Unison Detune",
+    "Oscillator 3 Distortion Amount",
+    "Filter 2 Switch",
+    "Filter 2 Cutoff",
+    "Filter 2 Resonance",
+    "Filter 2 Drive",
+    "Envelope 2 Attack",
+    "Envelope 2 Decay",
+    "Envelope 2 Sustain",
+    "Envelope 2 Release",
+    "LFO 1 Frequency",
+    "LFO 1 Tempo",
+    "LFO 2 Frequency",
+    "LFO 2 Tempo",
+    "Sample Switch",
+    "Sample Level",
+    "Portamento Time",
+    "Volume",
+    "Distortion Switch",
+    "Distortion Drive",
+    "Chorus Switch",
+    "Chorus Mix",
+    "Delay Switch",
+    "Delay Mix",
+    "Reverb Switch",
+    "Reverb Mix",
+    "Delay Feedback",
+    "Delay Tempo",
+    "Reverb Size",
+    "Reverb Decay Time",
+    "Macro 1",
+    "Macro 2",
+    "Macro 3",
+    "Macro 4"
+   ]
+  },
+  {
+   "UID": "",
+   "Params": [
+    "1\tBeats Per Minute",
+    "1\tChorus Filter Cutoff",
+    "1\tChorus Delay 1",
+    "1\tChorus Delay 2",
+    "1\tChorus Mix",
+    "1\tChorus Feedback",
+    "1\tChorus Frequency",
+    "1\tChorus Mod Depth",
+    "1\tChorus Switch",
+    "1\tChorus Sync",
+    "1\tChorus Tempo",
+    "1\tCompressor Attack",
+    "1\tCompressor Band Gain",
+    "1\tBand Lower Ratio",
+    "1\tBand Lower Threshold",
+    "1\tBand Upper Ratio",
+    "1\tBand Upper Threshold",
+    "1\tCompressor Enabled Bands",
+    "1\tCompressor High Gain",
+    "1\tHigh Lower Ratio",
+    "1\tHigh Lower Threshold",
+    "1\tHigh Upper Ratio",
+    "1\tHigh Upper Threshold",
+    "1\tCompressor Low Gain",
+    "1\tLow Lower Ratio",
+    "1\tLow Lower Threshold",
+    "1\tLow Upper Ratio",
+    "1\tLow Upper Threshold",
+    "1\tCompressor Switch",
+    "1\tCompressor Release",
+    "1\tDelay Mix",
+    "1\tDelay Feedback",
+    "1\tDelay Filter Cutoff",
+    "1\tDelay Filter Spread",
+    "1\tDelay Frequency",
+    "1\tDelay Switch",
+    "1\tDelay Style",
+    "1\tDelay Sync",
+    "1\tDelay Tempo",
+    "1\tDistortion Drive",
+    "1\tDistortion Filter Blend",
+    "1\tDistortion Filter Cutoff",
+    "1\tDistortion Filter Order",
+    "1\tDistortion Filter Resonance",
+    "1\tDistortion Mix",
+    "1\tDistortion Switch",
+    "1\tDistortion Type",
+    "1\tEffect Chain Order",
+    "1\tEnvelope 1 Attack",
+    "1\tEnvelope 1 Attack Power",
+    "1\tEnvelope 1 Decay",
+    "1\tEnvelope 1 Decay Power",
+    "1\tEnvelope 1 Release",
+    "1\tEnvelope 1 Release Power",
+    "1\tEnvelope 1 Sustain",
+    "1\tEnvelope 2 Attack",
+    "1\tEnvelope 2 Attack Power",
+    "1\tEnvelope 2 Decay",
+    "1\tEnvelope 2 Decay Power",
+    "1\tEnvelope 2 Release",
+    "1\tEnvelope 2 Release Power",
+    "1\tEnvelope 2 Sustain",
+    "1\tEnvelope 3 Attack",
+    "1\tEnvelope 3 Attack Power",
+    "1\tEnvelope 3 Decay",
+    "1\tEnvelope 3 Decay Power",
+    "1\tEnvelope 3 Release",
+    "1\tEnvelope 3 Release Power",
+    "1\tEnvelope 3 Sustain",
+    "1\tEnvelope 4 Attack",
+    "1\tEnvelope 4 Attack Power",
+    "1\tEnvelope 4 Decay",
+    "1\tEnvelope 4 Decay Power",
+    "1\tEnvelope 4 Release",
+    "1\tEnvelope 4 Release Power",
+    "1\tEnvelope 4 Sustain",
+    "1\tEnvelope 5 Attack",
+    "1\tEnvelope 5 Attack Power",
+    "1\tEnvelope 5 Decay",
+    "1\tEnvelope 5 Decay Power",
+    "1\tEnvelope 5 Release",
+    "1\tEnvelope 5 Release Power",
+    "1\tEnvelope 5 Sustain",
+    "1\tEnvelope 6 Attack",
+    "1\tEnvelope 6 Attack Power",
+    "1\tEnvelope 6 Decay",
+    "1\tEnvelope 6 Decay Power",
+    "1\tEnvelope 6 Release",
+    "1\tEnvelope 6 Release Power",
+    "1\tEnvelope 6 Sustain",
+    "1\tEQ Band Cutoff",
+    "1\tEQ Band Gain",
+    "1\tEQ Band Resonance",
+    "1\tEQ High Cutoff",
+    "1\tEQ High Gain",
+    "1\tEQ High Mode",
+    "1\tEQ High Resonance",
+    "1\tEQ Low Cutoff",
+    "1\tEQ Low Gain",
+    "1\tEQ Low Mode",
+    "1\tEQ Low Resonance",
+    "1\tEQ Switch",
+    "1\tFilter 1 Blend",
+    "1\tFilter 1 Comb Blend Offset",
+    "1\tFilter 1 Cutoff",
+    "1\tFilter 1 Drive",
+    "1\tFilter 1 FILTER Input",
+    "1\tFilter 1 Formant Resonance",
+    "1\tFilter 1 Formant Transpose",
+    "1\tFilter 1 Formant X",
+    "1\tFilter 1 Formant Y",
+    "1\tFilter 1 Key Track",
+    "1\tFilter 1 Mix",
+    "1\tFilter 1 Model",
+    "1\tFilter 1 Switch",
+    "1\tFilter 1 Resonance",
+    "1\tFilter 1 Style",
+    "1\tFilter 2 Blend",
+    "1\tFilter 2 Comb Blend Offset",
+    "1\tFilter 2 Cutoff",
+    "1\tFilter 2 Drive",
+    "1\tFilter 2 FILTER Input",
+    "1\tFilter 2 Formant Resonance",
+    "1\tFilter 2 Formant Transpose",
+    "1\tFilter 2 Formant X",
+    "1\tFilter 2 Formant Y",
+    "1\tFilter 2 Key Track",
+    "1\tFilter 2 Mix",
+    "1\tFilter 2 Model",
+    "1\tFilter 2 Switch",
+    "1\tFilter 2 Resonance",
+    "1\tFilter 2 Style",
+    "1\tFilter fx Blend",
+    "1\tFilter fx Comb Blend Offset",
+    "1\tFilter fx Cutoff",
+    "1\tFilter fx Drive",
+    "1\tFilter fx Formant Resonance",
+    "1\tFilter fx Formant Transpose",
+    "1\tFilter fx Formant X",
+    "1\tFilter fx Formant Y",
+    "1\tFilter fx Key Track",
+    "1\tFilter fx Mix",
+    "1\tFilter fx Model",
+    "1\tFilter fx Switch",
+    "1\tFilter fx Resonance",
+    "1\tFilter fx Style",
+    "1\tFlanger Mix",
+    "1\tFlanger Feedback",
+    "1\tFlanger Frequency",
+    "1\tFlanger Mod Depth",
+    "1\tFlanger Switch",
+    "1\tFlanger Phase Offset",
+    "1\tFlanger Sync",
+    "1\tFlanger Tempo",
+    "1\tLegato",
+    "1\tLFO 1 Delay",
+    "1\tLFO 1 Fade In",
+    "1\tLFO 1 Frequency",
+    "1\tLFO 1 Phase",
+    "1\tLFO 1 Sync",
+    "1\tLFO 1 Sync Type",
+    "1\tLFO 1 Tempo",
+    "1\tLFO 2 Delay",
+    "1\tLFO 2 Fade In",
+    "1\tLFO 2 Frequency",
+    "1\tLFO 2 Phase",
+    "1\tLFO 2 Sync",
+    "1\tLFO 2 Sync Type",
+    "1\tLFO 2 Tempo",
+    "1\tLFO 3 Delay",
+    "1\tLFO 3 Fade In",
+    "1\tLFO 3 Frequency",
+    "1\tLFO 3 Phase",
+    "1\tLFO 3 Sync",
+    "1\tLFO 3 Sync Type",
+    "1\tLFO 3 Tempo",
+    "1\tLFO 4 Delay",
+    "1\tLFO 4 Fade In",
+    "1\tLFO 4 Frequency",
+    "1\tLFO 4 Phase",
+    "1\tLFO 4 Sync",
+    "1\tLFO 4 Sync Type",
+    "1\tLFO 4 Tempo",
+    "1\tLFO 5 Delay",
+    "1\tLFO 5 Fade In",
+    "1\tLFO 5 Frequency",
+    "1\tLFO 5 Phase",
+    "1\tLFO 5 Sync",
+    "1\tLFO 5 Sync Type",
+    "1\tLFO 5 Tempo",
+    "1\tLFO 6 Delay",
+    "1\tLFO 6 Fade In",
+    "1\tLFO 6 Frequency",
+    "1\tLFO 6 Phase",
+    "1\tLFO 6 Sync",
+    "1\tLFO 6 Sync Type",
+    "1\tLFO 6 Tempo",
+    "1\tLFO 7 Delay",
+    "1\tLFO 7 Fade In",
+    "1\tLFO 7 Frequency",
+    "1\tLFO 7 Phase",
+    "1\tLFO 7 Sync",
+    "1\tLFO 7 Sync Type",
+    "1\tLFO 7 Tempo",
+    "1\tLFO 8 Delay",
+    "1\tLFO 8 Fade In",
+    "1\tLFO 8 Frequency",
+    "1\tLFO 8 Phase",
+    "1\tLFO 8 Sync",
+    "1\tLFO 8 Sync Type",
+    "1\tLFO 8 Tempo",
+    "1\tMacro 1",
+    "1\tMacro 2",
+    "1\tMacro 3",
+    "1\tMacro 4",
+    "1\tModulation 10 Amount",
+    "1\tModulation 10 Bipolar",
+    "1\tModulation 10 Bypass",
+    "1\tModulation 10 Power",
+    "1\tModulation 10 Stereo",
+    "1\tModulation 11 Amount",
+    "1\tModulation 11 Bipolar",
+    "1\tModulation 11 Bypass",
+    "1\tModulation 11 Power",
+    "1\tModulation 11 Stereo",
+    "1\tModulation 12 Amount",
+    "1\tModulation 12 Bipolar",
+    "1\tModulation 12 Bypass",
+    "1\tModulation 12 Power",
+    "1\tModulation 12 Stereo",
+    "1\tModulation 13 Amount",
+    "1\tModulation 13 Bipolar",
+    "1\tModulation 13 Bypass",
+    "1\tModulation 13 Power",
+    "1\tModulation 13 Stereo",
+    "1\tModulation 14 Amount",
+    "1\tModulation 14 Bipolar",
+    "1\tModulation 14 Bypass",
+    "1\tModulation 14 Power",
+    "1\tModulation 14 Stereo",
+    "1\tModulation 15 Amount",
+    "1\tModulation 15 Bipolar",
+    "1\tModulation 15 Bypass",
+    "1\tModulation 15 Power",
+    "1\tModulation 15 Stereo",
+    "1\tModulation 16 Amount",
+    "1\tModulation 16 Bipolar",
+    "1\tModulation 16 Bypass",
+    "1\tModulation 16 Power",
+    "1\tModulation 16 Stereo",
+    "1\tModulation 17 Amount",
+    "1\tModulation 17 Bipolar",
+    "1\tModulation 17 Bypass",
+    "1\tModulation 17 Power",
+    "1\tModulation 17 Stereo",
+    "1\tModulation 18 Amount",
+    "1\tModulation 18 Bipolar",
+    "1\tModulation 18 Bypass",
+    "1\tModulation 18 Power",
+    "1\tModulation 18 Stereo",
+    "1\tModulation 19 Amount",
+    "1\tModulation 19 Bipolar",
+    "1\tModulation 19 Bypass",
+    "1\tModulation 19 Power",
+    "1\tModulation 19 Stereo",
+    "1\tModulation 1 Amount",
+    "1\tModulation 1 Bipolar",
+    "1\tModulation 1 Bypass",
+    "1\tModulation 1 Power",
+    "1\tModulation 1 Stereo",
+    "1\tModulation 20 Amount",
+    "1\tModulation 20 Bipolar",
+    "1\tModulation 20 Bypass",
+    "1\tModulation 20 Power",
+    "1\tModulation 20 Stereo",
+    "1\tModulation 21 Amount",
+    "1\tModulation 21 Bipolar",
+    "1\tModulation 21 Bypass",
+    "1\tModulation 21 Power",
+    "1\tModulation 21 Stereo",
+    "1\tModulation 22 Amount",
+    "1\tModulation 22 Bipolar",
+    "1\tModulation 22 Bypass",
+    "1\tModulation 22 Power",
+    "1\tModulation 22 Stereo",
+    "1\tModulation 23 Amount",
+    "1\tModulation 23 Bipolar",
+    "1\tModulation 23 Bypass",
+    "1\tModulation 23 Power",
+    "1\tModulation 23 Stereo",
+    "1\tModulation 24 Amount",
+    "1\tModulation 24 Bipolar",
+    "1\tModulation 24 Bypass",
+    "1\tModulation 24 Power",
+    "1\tModulation 24 Stereo",
+    "1\tModulation 25 Amount",
+    "1\tModulation 25 Bipolar",
+    "1\tModulation 25 Bypass",
+    "1\tModulation 25 Power",
+    "1\tModulation 25 Stereo",
+    "1\tModulation 26 Amount",
+    "1\tModulation 26 Bipolar",
+    "1\tModulation 26 Bypass",
+    "1\tModulation 26 Power",
+    "1\tModulation 26 Stereo",
+    "1\tModulation 27 Amount",
+    "1\tModulation 27 Bipolar",
+    "1\tModulation 27 Bypass",
+    "1\tModulation 27 Power",
+    "1\tModulation 27 Stereo",
+    "1\tModulation 28 Amount",
+    "1\tModulation 28 Bipolar",
+    "1\tModulation 28 Bypass",
+    "1\tModulation 28 Power",
+    "1\tModulation 28 Stereo",
+    "1\tModulation 29 Amount",
+    "1\tModulation 29 Bipolar",
+    "1\tModulation 29 Bypass",
+    "1\tModulation 29 Power",
+    "1\tModulation 29 Stereo",
+    "1\tModulation 2 Amount",
+    "1\tModulation 2 Bipolar",
+    "1\tModulation 2 Bypass",
+    "1\tModulation 2 Power",
+    "1\tModulation 2 Stereo",
+    "1\tModulation 30 Amount",
+    "1\tModulation 30 Bipolar",
+    "1\tModulation 30 Bypass",
+    "1\tModulation 30 Power",
+    "1\tModulation 30 Stereo",
+    "1\tModulation 31 Amount",
+    "1\tModulation 31 Bipolar",
+    "1\tModulation 31 Bypass",
+    "1\tModulation 31 Power",
+    "1\tModulation 31 Stereo",
+    "1\tModulation 32 Amount",
+    "1\tModulation 32 Bipolar",
+    "1\tModulation 32 Bypass",
+    "1\tModulation 32 Power",
+    "1\tModulation 32 Stereo",
+    "1\tModulation 3 Amount",
+    "1\tModulation 3 Bipolar",
+    "1\tModulation 3 Bypass",
+    "1\tModulation 3 Power",
+    "1\tModulation 3 Stereo",
+    "1\tModulation 4 Amount",
+    "1\tModulation 4 Bipolar",
+    "1\tModulation 4 Bypass",
+    "1\tModulation 4 Power",
+    "1\tModulation 4 Stereo",
+    "1\tModulation 5 Amount",
+    "1\tModulation 5 Bipolar",
+    "1\tModulation 5 Bypass",
+    "1\tModulation 5 Power",
+    "1\tModulation 5 Stereo",
+    "1\tModulation 6 Amount",
+    "1\tModulation 6 Bipolar",
+    "1\tModulation 6 Bypass",
+    "1\tModulation 6 Power",
+    "1\tModulation 6 Stereo",
+    "1\tModulation 7 Amount",
+    "1\tModulation 7 Bipolar",
+    "1\tModulation 7 Bypass",
+    "1\tModulation 7 Power",
+    "1\tModulation 7 Stereo",
+    "1\tModulation 8 Amount",
+    "1\tModulation 8 Bipolar",
+    "1\tModulation 8 Bypass",
+    "1\tModulation 8 Power",
+    "1\tModulation 8 Stereo",
+    "1\tModulation 9 Amount",
+    "1\tModulation 9 Bipolar",
+    "1\tModulation 9 Bypass",
+    "1\tModulation 9 Power",
+    "1\tModulation 9 Stereo",
+    "1\tOscillator 1 Detune Power",
+    "1\tOscillator 1 Detune Range",
+    "1\tOscillator 1 Distortion Amount",
+    "1\tOscillator 1 Distortion Phase",
+    "1\tOscillator 1 Distortion Spread",
+    "1\tOscillator 1 Distortion Type",
+    "1\tOscillator 1 Unison Frame Spread",
+    "1\tOscillator 1 Level",
+    "1\tOscillator 1 Midi Track",
+    "1\tOscillator 1 Switch",
+    "1\tOscillator 1 Pan",
+    "1\tOscillator 1 Phase",
+    "1\tOscillator 1 Phase Randomization",
+    "1\tOscillator 1 Smooth Interpolation",
+    "1\tOscillator 1 Stack Style",
+    "1\tOscillator 1 Stereo Spread",
+    "1\tOscillator 1 Transpose",
+    "1\tOscillator 1 Transpose Quantize",
+    "1\tOscillator 1 Tune",
+    "1\tOscillator 1 Blend",
+    "1\tOscillator 1 Unison Detune",
+    "1\tOscillator 1 Unison Voices",
+    "1\tOscillator 1 Wave Frame",
+    "1\tOscillator 2 Detune Power",
+    "1\tOscillator 2 Detune Range",
+    "1\tOscillator 2 Distortion Amount",
+    "1\tOscillator 2 Distortion Phase",
+    "1\tOscillator 2 Distortion Spread",
+    "1\tOscillator 2 Distortion Type",
+    "1\tOscillator 2 Unison Frame Spread",
+    "1\tOscillator 2 Level",
+    "1\tOscillator 2 Midi Track",
+    "1\tOscillator 2 Switch",
+    "1\tOscillator 2 Pan",
+    "1\tOscillator 2 Phase",
+    "1\tOscillator 2 Phase Randomization",
+    "1\tOscillator 2 Smooth Interpolation",
+    "1\tOscillator 2 Stack Style",
+    "1\tOscillator 2 Stereo Spread",
+    "1\tOscillator 2 Transpose",
+    "1\tOscillator 2 Transpose Quantize",
+    "1\tOscillator 2 Tune",
+    "1\tOscillator 2 Blend",
+    "1\tOscillator 2 Unison Detune",
+    "1\tOscillator 2 Unison Voices",
+    "1\tOscillator 2 Wave Frame",
+    "1\tOversampling",
+    "1\tPhaser Center",
+    "1\tPhaser Mix",
+    "1\tPhaser Feedback",
+    "1\tPhaser Frequency",
+    "1\tPhaser Mod Depth",
+    "1\tPhaser Switch",
+    "1\tPhaser Phase Offset",
+    "1\tPhaser Sync",
+    "1\tPhaser Tempo",
+    "1\tPitch Bend Range",
+    "1\tPolyphony",
+    "1\tPortamento Force",
+    "1\tPortamento Scale",
+    "1\tPortamento Slope",
+    "1\tPortamento Time",
+    "1\tReverb Chorus Amount",
+    "1\tReverb Chorus Frequency",
+    "1\tReverb Decay Time",
+    "1\tReverb Mix",
+    "1\tReverb High Cutoff",
+    "1\tReverb High Gain",
+    "1\tReverb Low Cutoff",
+    "1\tReverb Low Gain",
+    "1\tReverb Switch",
+    "1\tReverb Pre High Cutoff",
+    "1\tReverb Pre Low Cutoff",
+    "1\tSample Keytrack",
+    "1\tSample Level",
+    "1\tSample Loop",
+    "1\tSample Switch",
+    "1\tSample Pan",
+    "1\tSample Random Phase",
+    "1\tSample Transpose",
+    "1\tSample Transpose Quantize",
+    "1\tSample Tune",
+    "1\tStereo Routing",
+    "1\tVelocity Track",
+    "1\tVoice Amplitude",
+    "1\tVoice Priority",
+    "1\tVoice Tune",
+    "1\tVolume",
+    "1\tMod Wheel",
+    "1\tPitch Wheel",
+    "1\tRandom LFO 1 Frequency",
+    "1\tRandom LFO 1 Stereo",
+    "1\tRandom LFO 1 Style",
+    "1\tRandom LFO 1 Sync",
+    "1\tRandom LFO 1 Tempo",
+    "1\tRandom LFO 2 Frequency",
+    "1\tRandom LFO 2 Stereo",
+    "1\tRandom LFO 2 Style",
+    "1\tRandom LFO 2 Sync",
+    "1\tRandom LFO 2 Tempo",
+    "1\tRandom LFO 3 Frequency",
+    "1\tRandom LFO 3 Stereo",
+    "1\tRandom LFO 3 Style",
+    "1\tRandom LFO 3 Sync",
+    "1\tRandom LFO 3 Tempo",
+    "1\tRandom LFO 4 Frequency",
+    "1\tRandom LFO 4 Stereo",
+    "1\tRandom LFO 4 Style",
+    "1\tRandom LFO 4 Sync",
+    "1\tRandom LFO 4 Tempo",
+    "1\tOscillator 1 View 2D",
+    "1\tOscillator 2 View 2D",
+    "1\tLFO 1 Stereo",
+    "1\tLFO 2 Stereo",
+    "1\tLFO 3 Stereo",
+    "1\tLFO 4 Stereo",
+    "1\tLFO 5 Stereo",
+    "1\tLFO 6 Stereo",
+    "1\tLFO 7 Stereo",
+    "1\tLFO 8 Stereo",
+    "1\tOscillator 1 Frequency Morph Amount",
+    "1\tOscillator 1 Frequency Morph Spread",
+    "1\tOscillator 1 Frequency Morph Type",
+    "1\tOscillator 2 Frequency Morph Amount",
+    "1\tOscillator 2 Frequency Morph Spread",
+    "1\tOscillator 2 Frequency Morph Type",
+    "1\tOscillator 1 Destination",
+    "1\tOscillator 1 Spectral Unison",
+    "1\tOscillator 2 Destination",
+    "1\tOscillator 2 Spectral Unison",
+    "1\tOscillator 3 Destination",
+    "1\tOscillator 3 Detune Power",
+    "1\tOscillator 3 Detune Range",
+    "1\tOscillator 3 Distortion Amount",
+    "1\tOscillator 3 Distortion Phase",
+    "1\tOscillator 3 Distortion Spread",
+    "1\tOscillator 3 Distortion Type",
+    "1\tOscillator 3 Unison Frame Spread",
+    "1\tOscillator 3 Level",
+    "1\tOscillator 3 Midi Track",
+    "1\tOscillator 3 Switch",
+    "1\tOscillator 3 Pan",
+    "1\tOscillator 3 Phase",
+    "1\tOscillator 3 Phase Randomization",
+    "1\tOscillator 3 Smooth Interpolation",
+    "1\tOscillator 3 Frequency Morph Amount",
+    "1\tOscillator 3 Frequency Morph Spread",
+    "1\tOscillator 3 Frequency Morph Type",
+    "1\tOscillator 3 Spectral Unison",
+    "1\tOscillator 3 Stack Style",
+    "1\tOscillator 3 Stereo Spread",
+    "1\tOscillator 3 Transpose",
+    "1\tOscillator 3 Transpose Quantize",
+    "1\tOscillator 3 Tune",
+    "1\tOscillator 3 Blend",
+    "1\tOscillator 3 Unison Detune",
+    "1\tOscillator 3 Unison Voices",
+    "1\tOscillator 3 View 2D",
+    "1\tOscillator 3 Wave Frame",
+    "1\tSample Destination",
+    "1\tMPE Enabled",
+    "1\tEnvelope 1 Delay",
+    "1\tEnvelope 2 Delay",
+    "1\tEnvelope 3 Delay",
+    "1\tEnvelope 4 Delay",
+    "1\tEnvelope 5 Delay",
+    "1\tEnvelope 6 Delay",
+    "1\tEnvelope 1 Hold",
+    "1\tEnvelope 2 Hold",
+    "1\tEnvelope 3 Hold",
+    "1\tEnvelope 4 Hold",
+    "1\tEnvelope 5 Hold",
+    "1\tEnvelope 6 Hold",
+    "1\tFlanger Center",
+    "1\tEQ Band Mode",
+    "1\tReverb Size",
+    "1\tDelay Frequency 2",
+    "1\tDelay Sync 2",
+    "1\tDelay Tempo 2",
+    "1\tChorus Voices",
+    "1\tPhaser Blend",
+    "1\tRandom LFO 1 Sync Type",
+    "1\tRandom LFO 2 Sync Type",
+    "1\tRandom LFO 3 Sync Type",
+    "1\tRandom LFO 4 Sync Type",
+    "1\tModulation 33 Amount",
+    "1\tModulation 33 Bipolar",
+    "1\tModulation 33 Bypass",
+    "1\tModulation 33 Power",
+    "1\tModulation 33 Stereo",
+    "1\tModulation 34 Amount",
+    "1\tModulation 34 Bipolar",
+    "1\tModulation 34 Bypass",
+    "1\tModulation 34 Power",
+    "1\tModulation 34 Stereo",
+    "1\tModulation 35 Amount",
+    "1\tModulation 35 Bipolar",
+    "1\tModulation 35 Bypass",
+    "1\tModulation 35 Power",
+    "1\tModulation 35 Stereo",
+    "1\tModulation 36 Amount",
+    "1\tModulation 36 Bipolar",
+    "1\tModulation 36 Bypass",
+    "1\tModulation 36 Power",
+    "1\tModulation 36 Stereo",
+    "1\tModulation 37 Amount",
+    "1\tModulation 37 Bipolar",
+    "1\tModulation 37 Bypass",
+    "1\tModulation 37 Power",
+    "1\tModulation 37 Stereo",
+    "1\tModulation 38 Amount",
+    "1\tModulation 38 Bipolar",
+    "1\tModulation 38 Bypass",
+    "1\tModulation 38 Power",
+    "1\tModulation 38 Stereo",
+    "1\tModulation 39 Amount",
+    "1\tModulation 39 Bipolar",
+    "1\tModulation 39 Bypass",
+    "1\tModulation 39 Power",
+    "1\tModulation 39 Stereo",
+    "1\tModulation 40 Amount",
+    "1\tModulation 40 Bipolar",
+    "1\tModulation 40 Bypass",
+    "1\tModulation 40 Power",
+    "1\tModulation 40 Stereo",
+    "1\tModulation 41 Amount",
+    "1\tModulation 41 Bipolar",
+    "1\tModulation 41 Bypass",
+    "1\tModulation 41 Power",
+    "1\tModulation 41 Stereo",
+    "1\tModulation 42 Amount",
+    "1\tModulation 42 Bipolar",
+    "1\tModulation 42 Bypass",
+    "1\tModulation 42 Power",
+    "1\tModulation 42 Stereo",
+    "1\tModulation 43 Amount",
+    "1\tModulation 43 Bipolar",
+    "1\tModulation 43 Bypass",
+    "1\tModulation 43 Power",
+    "1\tModulation 43 Stereo",
+    "1\tModulation 44 Amount",
+    "1\tModulation 44 Bipolar",
+    "1\tModulation 44 Bypass",
+    "1\tModulation 44 Power",
+    "1\tModulation 44 Stereo",
+    "1\tModulation 45 Amount",
+    "1\tModulation 45 Bipolar",
+    "1\tModulation 45 Bypass",
+    "1\tModulation 45 Power",
+    "1\tModulation 45 Stereo",
+    "1\tModulation 46 Amount",
+    "1\tModulation 46 Bipolar",
+    "1\tModulation 46 Bypass",
+    "1\tModulation 46 Power",
+    "1\tModulation 46 Stereo",
+    "1\tModulation 47 Amount",
+    "1\tModulation 47 Bipolar",
+    "1\tModulation 47 Bypass",
+    "1\tModulation 47 Power",
+    "1\tModulation 47 Stereo",
+    "1\tModulation 48 Amount",
+    "1\tModulation 48 Bipolar",
+    "1\tModulation 48 Bypass",
+    "1\tModulation 48 Power",
+    "1\tModulation 48 Stereo",
+    "1\tModulation 49 Amount",
+    "1\tModulation 49 Bipolar",
+    "1\tModulation 49 Bypass",
+    "1\tModulation 49 Power",
+    "1\tModulation 49 Stereo",
+    "1\tModulation 50 Amount",
+    "1\tModulation 50 Bipolar",
+    "1\tModulation 50 Bypass",
+    "1\tModulation 50 Power",
+    "1\tModulation 50 Stereo",
+    "1\tModulation 51 Amount",
+    "1\tModulation 51 Bipolar",
+    "1\tModulation 51 Bypass",
+    "1\tModulation 51 Power",
+    "1\tModulation 51 Stereo",
+    "1\tModulation 52 Amount",
+    "1\tModulation 52 Bipolar",
+    "1\tModulation 52 Bypass",
+    "1\tModulation 52 Power",
+    "1\tModulation 52 Stereo",
+    "1\tModulation 53 Amount",
+    "1\tModulation 53 Bipolar",
+    "1\tModulation 53 Bypass",
+    "1\tModulation 53 Power",
+    "1\tModulation 53 Stereo",
+    "1\tModulation 54 Amount",
+    "1\tModulation 54 Bipolar",
+    "1\tModulation 54 Bypass",
+    "1\tModulation 54 Power",
+    "1\tModulation 54 Stereo",
+    "1\tModulation 55 Amount",
+    "1\tModulation 55 Bipolar",
+    "1\tModulation 55 Bypass",
+    "1\tModulation 55 Power",
+    "1\tModulation 55 Stereo",
+    "1\tModulation 56 Amount",
+    "1\tModulation 56 Bipolar",
+    "1\tModulation 56 Bypass",
+    "1\tModulation 56 Power",
+    "1\tModulation 56 Stereo",
+    "1\tModulation 57 Amount",
+    "1\tModulation 57 Bipolar",
+    "1\tModulation 57 Bypass",
+    "1\tModulation 57 Power",
+    "1\tModulation 57 Stereo",
+    "1\tModulation 58 Amount",
+    "1\tModulation 58 Bipolar",
+    "1\tModulation 58 Bypass",
+    "1\tModulation 58 Power",
+    "1\tModulation 58 Stereo",
+    "1\tModulation 59 Amount",
+    "1\tModulation 59 Bipolar",
+    "1\tModulation 59 Bypass",
+    "1\tModulation 59 Power",
+    "1\tModulation 59 Stereo",
+    "1\tModulation 60 Amount",
+    "1\tModulation 60 Bipolar",
+    "1\tModulation 60 Bypass",
+    "1\tModulation 60 Power",
+    "1\tModulation 60 Stereo",
+    "1\tModulation 61 Amount",
+    "1\tModulation 61 Bipolar",
+    "1\tModulation 61 Bypass",
+    "1\tModulation 61 Power",
+    "1\tModulation 61 Stereo",
+    "1\tModulation 62 Amount",
+    "1\tModulation 62 Bipolar",
+    "1\tModulation 62 Bypass",
+    "1\tModulation 62 Power",
+    "1\tModulation 62 Stereo",
+    "1\tModulation 63 Amount",
+    "1\tModulation 63 Bipolar",
+    "1\tModulation 63 Bypass",
+    "1\tModulation 63 Power",
+    "1\tModulation 63 Stereo",
+    "1\tModulation 64 Amount",
+    "1\tModulation 64 Bipolar",
+    "1\tModulation 64 Bypass",
+    "1\tModulation 64 Power",
+    "1\tModulation 64 Stereo",
+    "1\tCompressor Mix",
+    "1\tSample Bounce",
+    "1\tVoice Transpose",
+    "1\tStereo Mode",
+    "1\tChorus Filter Spread",
+    "1\tReverb Delay",
+    "1\tVoice Override",
+    "65537\tBypass",
+    "1\tLFO 1 Transpose",
+    "1\tLFO 1 Tune",
+    "1\tLFO 2 Transpose",
+    "1\tLFO 2 Tune",
+    "1\tLFO 3 Transpose",
+    "1\tLFO 3 Tune",
+    "1\tLFO 4 Transpose",
+    "1\tLFO 4 Tune",
+    "1\tLFO 5 Transpose",
+    "1\tLFO 5 Tune",
+    "1\tLFO 6 Transpose",
+    "1\tLFO 6 Tune",
+    "1\tLFO 7 Transpose",
+    "1\tLFO 7 Tune",
+    "1\tLFO 8 Transpose",
+    "1\tLFO 8 Tune",
+    "1\tRandom LFO 1 Transpose",
+    "1\tRandom LFO 1 Tune",
+    "1\tRandom LFO 2 Transpose",
+    "1\tRandom LFO 2 Tune",
+    "1\tRandom LFO 3 Transpose",
+    "1\tRandom LFO 3 Tune",
+    "1\tRandom LFO 4 Transpose",
+    "1\tRandom LFO 4 Tune",
+    "1\tFilter 1 Formant Spread",
+    "1\tFilter 2 Formant Spread",
+    "1\tFilter fx Formant Spread",
+    "1\tLFO 1 Smooth Mode",
+    "1\tLFO 1 Smooth Time",
+    "1\tLFO 2 Smooth Mode",
+    "1\tLFO 2 Smooth Time",
+    "1\tLFO 3 Smooth Mode",
+    "1\tLFO 3 Smooth Time",
+    "1\tLFO 4 Smooth Mode",
+    "1\tLFO 4 Smooth Time",
+    "1\tLFO 5 Smooth Mode",
+    "1\tLFO 5 Smooth Time",
+    "1\tLFO 6 Smooth Mode",
+    "1\tLFO 6 Smooth Time",
+    "1\tLFO 7 Smooth Mode",
+    "1\tLFO 7 Smooth Time",
+    "1\tLFO 8 Smooth Mode",
+    "1\tLFO 8 Smooth Time",
+    "1\tView Spectrogram",
+    "1\tOscillator 1 Frequency Morph Phase",
+    "1\tOscillator 2 Frequency Morph Phase",
+    "1\tOscillator 3 Frequency Morph Phase"
+   ],
+   "Want": [
+    "Chorus Filter Cutoff",
+    "Distortion Filter Resonance",
+    "Distortion Drive",
+    "Compressor Attack",
+    "Envelope 1 Decay",
+    "Envelope 1 Sustain",
+    "Compressor Release",
+    "Oscillator 1 Distortion Type",
+    "Oscillator 1 Detune Power",
+    "Oscillator 1 Transpose",
+    "Oscillator 1 Detune Range",
+    "Oscillator 2 Distortion Type",
+    "Oscillator 2 Detune Power",
+    "Oscillator 2 Transpose",
+    "Oscillator 2 Detune Range",
+    "Oscillator 3 Distortion Type",
+    "Oscillator 3 Detune Power",
+    "Oscillator 3 Transpose",
+    "Oscillator 3 Detune Range",
+    "Oscillator 1 Level",
+    "Oscillator 2 Level",
+    "Oscillator 3 Level",
+    "Sample Pan",
+    "Delay Filter Spread",
+    "Filter 1 Model",
+    "Filter 1 Key Track",
+    "Filter 2 Cutoff",
+    "Filter 2 Formant Resonance",
+    "LFO 1 Sync Type",
+    "LFO 1 Frequency",
+    "LFO 1 Delay",
+    "LFO 2 Sync Type",
+    "LFO 2 Frequency",
+    "LFO 2 Delay",
+    "Portamento Force",
+    "EQ Low Cutoff",
+    "Volume"
+   ]
+  },
+  {
+   "UID": "56535456697461766974616C00000000",
+   "Params": [
+    "1\tBeats Per Minute",
+    "1\tChorus Filter Cutoff",
+    "1\tChorus Delay 1",
+    "1\tChorus Delay 2",
+    "1\tChorus Mix",
+    "1\tChorus Feedback",
+    "1\tChorus Frequency",
+    "1\tChorus Mod Depth",
+    "1\tChorus Switch"
+   ],
+   "Want": [
+    "Beats Per Minute",
+    "Chorus Filter Cutoff",
+    "Chorus Delay 1",
+    "Chorus Delay 2",
+    "Chorus Mix",
+    "Chorus Feedback",
+    "Chorus Frequency",
+    "Chorus Mod Depth",
+    "Chorus Switch"
+   ]
+  },
+  {
+   "UID": "",
+   "Params": [
+    "1\tMix",
+    "65537\tBypass",
+    "17\tHidden",
+    "3\tMeter",
+    "0\tFixed",
+    "32769\tProg",
+    "1\tPreset"
+   ],
+   "Want": [
+    "Prog",
+    "Mix",
+    "Preset"
+   ]
+  },
+  {
+   "UID": "",
+   "Params": [
+    "1\tMix",
+    "1\tPatch Volume",
+    "1\tPATCH number",
+    "1\tProgram"
+   ],
+   "Want": [
+    "PATCH number",
+    "Mix",
+    "Patch Volume",
+    "Program"
+   ]
+  },
+  {
+   "UID": "",
+   "Params": [
+    "1\tSlot -",
+    "1\t",
+    "1\tMIDI CC 7",
+    "1\tcc 12",
+    "1\tunused_3",
+    "1\tN/A",
+    "1\ta:-"
+   ],
+   "Want": [
+    "Slot -",
+    "",
+    "MIDI CC 7",
+    "cc 12",
+    "unused_3",
+    "N/A",
+    "a:-"
+   ]
+  },
+  {
+   "UID": "",
+   "Params": [
+    "1\tUnison Spread",
+    "1\tOsc 1 Fine",
+    "1\tOsc 1 Detune",
+    "1\tSaturation",
+    "1\tDrive",
+    "1\tAttack",
+    "1\tAmp Attack",
+    "1\tDecay",
+    "1\tVCA Decay",
+    "1\tCutoff",
+    "1\tFilter Freq",
+    "1\tResonance",
+    "1\tVCF Q",
+    "1\tEnv Depth",
+    "1\tFilter Env",
+    "1\tWidth",
+    "1\tOsc 2 Unison",
+    "1\tOsc 2 Detune",
+    "1\tVolume",
+    "1\tMaster Gain",
+    "1\tRing",
+    "1\tRing Level",
+    "1\tSustain",
+    "1\tVolume Sustain",
+    "1\tRelease",
+    "1\tAmp Release",
+    "1\tK1",
+    "1\tK2",
+    "1\tK3",
+    "1\tK4",
+    "1\tK5",
+    "1\tK6",
+    "1\tK7",
+    "1\tK8"
+   ],
+   "Want": [
+    "Filter Freq",
+    "VCF Q",
+    "Filter Env",
+    "Drive",
+    "Amp Attack",
+    "VCA Decay",
+    "Volume Sustain",
+    "Amp Release",
+    "Osc 1 Detune",
+    "Osc 1 Fine",
+    "Osc 2 Detune",
+    "Osc 2 Unison",
+    "Ring Level",
+    "Width",
+    "Master Gain"
+   ]
+  },
+  {
+   "UID": "",
+   "Params": [
+    "1\tOsc 1 Cutoff",
+    "1\tVCF 2 PW",
+    "1\tHi-Pass Sustain",
+    "1\tOsc2 Type",
+    "1\tFlt 1 Mix",
+    "1\tGlide Octave",
+    "1\tOSC B PW",
+    "1\tFilter EG Sustain",
+    "1\tGröße Pan",
+    "1\tOscillator A Mix",
+    "1\tMaster Octave",
+    "1\tLFO 1 Sustain",
+    "1\tNoise Pan",
+    "1\tLFO2 Octave",
+    "1\tSub Osc Q",
+    "1\tB LFO Pan",
+    "1\tFM Depth",
+    "1\tVCF 2 Q",
+    "1\tMono Key Track",
+    "1\tOsc 1 Pan",
+    "1\tFlt 1 Depth",
+    "1\tHi-Pass Drive",
+    "1\tOSC B Q",
+    "1\tAmp Env Key Track",
+    "1\tGröße Level",
+    "1\tOscillator A Depth",
+    "1\tFilter EG Drive",
+    "1\tOsc 3 Key Track",
+    "1\tNoise Level",
+    "1\tLFO 1 Drive",
+    "1\tRing Wave",
+    "1\tB LFO Level",
+    "1\tSub Osc Volume",
+    "1\tFilter Wave",
+    "1\tMono Decay",
+    "1\tOsc 1 Level",
+    "1\tVCF 2 Volume",
+    "1\tHi-Pass Fine",
+    "1\tOsc2 Wave",
+    "1\tAmp Env Decay",
+    "1\tGlide Color",
+    "1\tOSC B Volume",
+    "1\tFilter EG Fine",
+    "1\tOsc 3 Decay",
+    "1\tMaster Color",
+    "1\tLFO 1 Fine",
+    "1\tRing Reso",
+    "1\tLFO2 Color",
+    "1\tSub Osc Rate",
+    "1\tFilter Reso",
+    "1\tFM Sync",
+    "1\tVCF 2 Rate",
+    "1\tMono -",
+    "1\tOsc2 Reso",
+    "1\tFlt 1 Sync",
+    "1\tGlide Release",
+    "1\tOSC B Rate",
+    "1\tAmp Env -",
+    "1\tGröße Semi",
+    "1\tOscillator A Sync",
+    "1\tMaster Release",
+    "1\tOsc 3 -",
+    "1\tNoise Semi",
+    "1\tLFO2 Release",
+    "1\tRing Width",
+    "1\tB LFO Semi",
+    "1\tFM Attack",
+    "1\tFilter Width",
+    "1\tMono Detune",
+    "1\tOsc 1 Semi",
+    "1\tFlt 1 Attack",
+    "1\tHi-Pass Env Amount",
+    "1\tOsc2 Width",
+    "1\tAmp Env Detune",
+    "1\tGröße Cutoff",
+    "1\tOscillator A Attack",
+    "1\tFilter EG Env Amount",
+    "1\tOsc 3 Detune",
+    "1\tNoise Cutoff",
+    "1\tLFO 1 Env Amount",
+    "1\tRing Type",
+    "1\tB LFO Cutoff",
+    "1\tSub Osc PW",
+    "1\tFilter Type",
+    "1\tFM Mix"
+   ],
+   "Want": [
+    "Osc 1 Cutoff",
+    "VCF 2 Q",
+    "Filter EG Drive",
+    "Hi-Pass Drive",
+    "FM Attack",
+    "Amp Env Decay",
+    "Hi-Pass Sustain",
+    "Glide Release",
+    "Osc 1 Semi",
+    "Oscillator A Sync",
+    "Osc2 Type",
+    "Osc2 Wave",
+    "OSC B PW",
+    "Osc2 Width",
+    "Osc 3 Detune",
+    "Osc 1 Level",
+    "OSC B Volume",
+    "Noise Level",
+    "Ring Wave",
+    "Größe Pan",
+    "Ring Width",
+    "Flt 1 Attack",
+    "Filter EG Sustain",
+    "Filter Type",
+    "B LFO Level",
+    "Glide Octave",
+    "Mono Key Track",
+    "FM Depth"
+   ]
+  },
+  {
+   "UID": "",
+   "Params": [
+    "1\tOscillator A Decay",
+    "1\tFilter EG Color",
+    "1\tOsc 3 Fine",
+    "1\tNoise Reso",
+    "1\tLFO 1 Color",
+    "1\tRing Rate",
+    "1\tB LFO Reso",
+    "1\tSub Osc Sync",
+    "1\tFilter Rate",
+    "1\tFM -",
+    "1\tOsc 1 Reso",
+    "1\tVCF 2 Sync",
+    "1\tHi-Pass Release",
+    "1\tOsc2 Rate",
+    "1\tFlt 1 -",
+    "1\tGlide Semi",
+    "1\tOSC B Sync",
+    "1\tFilter EG Release",
+    "1\tGröße Width",
+    "1\tOscillator A -",
+    "1\tMaster Semi",
+    "1\tLFO 1 Release",
+    "1\tNoise Width",
+    "1\tLFO2 Semi",
+    "1\tSub Osc Attack",
+    "1\tB LFO Width",
+    "1\tFM Detune",
+    "1\tVCF 2 Attack",
+    "1\tMono Env Amount",
+    "1\tOsc 1 Width",
+    "1\tFlt 1 Detune",
+    "1\tGlide Cutoff",
+    "1\tOSC B Attack",
+    "1\tAmp Env Env Amount",
+    "1\tGröße Type",
+    "1\tOscillator A Detune",
+    "1\tMaster Cutoff",
+    "1\tOsc 3 Env Amount",
+    "1\tNoise Type",
+    "1\tLFO2 Cutoff",
+    "1\tRing PW",
+    "1\tB LFO Type",
+    "1\tSub Osc Mix",
+    "1\tFilter PW",
+    "1\tMono Sustain",
+    "1\tOsc 1 Type",
+    "1\tVCF 2 Mix",
+    "1\tHi-Pass Octave",
+    "1\tOsc2 PW",
+    "1\tAmp Env Sustain",
+    "1\tGlide Pan",
+    "1\tOSC B Mix",
+    "1\tFilter EG Octave",
+    "1\tOsc 3 Sustain",
+    "1\tMaster Pan",
+    "1\tLFO 1 Octave",
+    "1\tRing Q",
+    "1\tLFO2 Pan",
+    "1\tSub Osc Depth",
+    "1\tFilter Q",
+    "1\tFM Key Track",
+    "1\tVCF 2 Depth",
+    "1\tMono Drive",
+    "1\tOsc2 Q",
+    "1\tFlt 1 Key Track",
+    "1\tGlide Level",
+    "1\tOSC B Depth",
+    "1\tAmp Env Drive",
+    "1\tGröße Wave",
+    "1\tOscillator A Key Track",
+    "1\tMaster Level",
+    "1\tOsc 3 Drive",
+    "1\tNoise Wave",
+    "1\tLFO2 Level",
+    "1\tRing Volume",
+    "1\tB LFO Wave",
+    "1\tFM Decay",
+    "1\tFilter Volume",
+    "1\tMono Fine",
+    "1\tOsc 1 Wave",
+    "1\tFlt 1 Decay",
+    "1\tHi-Pass Color",
+    "1\tOsc2 Volume",
+    "1\tAmp Env Fine",
+    "1\tGröße Reso"
+   ],
+   "Want": [
+    "Glide Cutoff",
+    "Filter Q",
+    "Filter EG Color",
+    "Mono Drive",
+    "Sub Osc Attack",
+    "Oscillator A Decay",
+    "Amp Env Sustain",
+    "Hi-Pass Release",
+    "Osc 1 Type",
+    "Oscillator A Detune",
+    "Osc 1 Wave",
+    "Osc 1 Width",
+    "Osc2 PW",
+    "OSC B Sync",
+    "Osc 3 Fine",
+    "Osc2 Volume",
+    "Noise Type",
+    "Ring Volume",
+    "Glide Pan",
+    "Größe Width",
+    "VCF 2 Attack",
+    "Flt 1 Decay",
+    "Filter EG Release",
+    "Flt 1 Key Track",
+    "B LFO Type",
+    "LFO2 Level",
+    "Glide Semi",
+    "Mono Env Amount"
+   ]
+  },
+  {
+   "UID": "",
+   "Params": [
+    "1\tLFO2 Type",
+    "1\tRing Mix",
+    "1\tB LFO PW",
+    "1\tFM Sustain",
+    "1\tFilter Mix",
+    "1\tMono Octave",
+    "1\tOsc 1 PW",
+    "1\tFlt 1 Sustain",
+    "1\tHi-Pass Pan",
+    "1\tOsc2 Mix",
+    "1\tAmp Env Octave",
+    "1\tGröße Q",
+    "1\tOscillator A Sustain",
+    "1\tFilter EG Pan",
+    "1\tOsc 3 Octave",
+    "1\tNoise Q",
+    "1\tLFO 1 Pan",
+    "1\tRing Depth",
+    "1\tB LFO Q",
+    "1\tSub Osc Key Track",
+    "1\tFilter Depth",
+    "1\tFM Drive",
+    "1\tOsc 1 Q",
+    "1\tVCF 2 Key Track",
+    "1\tHi-Pass Level",
+    "1\tOsc2 Depth",
+    "1\tFlt 1 Drive",
+    "1\tGlide Wave",
+    "1\tOSC B Key Track",
+    "1\tFilter EG Level",
+    "1\tGröße Volume",
+    "1\tOscillator A Drive",
+    "1\tMaster Wave",
+    "1\tLFO 1 Level",
+    "1\tNoise Volume",
+    "1\tLFO2 Wave",
+    "1\tSub Osc Decay",
+    "1\tB LFO Volume",
+    "1\tFM Fine",
+    "1\tVCF 2 Decay",
+    "1\tMono Color",
+    "1\tOsc 1 Volume",
+    "1\tFlt 1 Fine",
+    "1\tGlide Reso",
+    "1\tOSC B Decay",
+    "1\tAmp Env Color",
+    "1\tGröße Rate",
+    "1\tOscillator A Fine",
+    "1\tMaster Reso",
+    "1\tOsc 3 Color",
+    "1\tNoise Rate",
+    "1\tLFO2 Reso",
+    "1\tRing Sync",
+    "1\tB LFO Rate",
+    "1\tSub Osc -",
+    "1\tFilter Sync",
+    "1\tMono Release",
+    "1\tOsc 1 Rate",
+    "1\tVCF 2 -",
+    "1\tHi-Pass Semi",
+    "1\tOsc2 Sync",
+    "1\tAmp Env Release",
+    "1\tGlide Width",
+    "1\tOSC B -",
+    "1\tFilter EG Semi",
+    "1\tOsc 3 Release",
+    "1\tMaster Width",
+    "1\tLFO 1 Semi",
+    "1\tRing Attack",
+    "1\tLFO2 Width",
+    "1\tSub Osc Detune",
+    "1\tFilter Attack",
+    "1\tFM Env Amount",
+    "1\tVCF 2 Detune",
+    "1\tHi-Pass Cutoff",
+    "1\tOsc2 Attack",
+    "1\tFlt 1 Env Amount",
+    "1\tGlide Type",
+    "1\tOSC B Detune",
+    "1\tFilter EG Cutoff",
+    "1\tGröße PW",
+    "1\tOscillator A Env Amount",
+    "1\tMaster Type",
+    "1\tLFO 1 Cutoff",
+    "1\tNoise PW"
+   ],
+   "Want": [
+    "Filter EG Cutoff",
+    "Glide Reso",
+    "Filter EG Pan",
+    "FM Drive",
+    "Ring Attack",
+    "Sub Osc Decay",
+    "FM Sustain",
+    "Amp Env Release",
+    "Osc 1 PW",
+    "Oscillator A Fine",
+    "OSC B Detune",
+    "Osc2 Sync",
+    "Osc 3 Octave",
+    "Osc 1 Volume",
+    "Noise Volume",
+    "Ring Mix",
+    "Hi-Pass Pan",
+    "Glide Width",
+    "Filter Attack",
+    "VCF 2 Decay",
+    "Flt 1 Sustain",
+    "VCF 2 Key Track",
+    "B LFO Rate",
+    "LFO 1 Level",
+    "LFO2 Type",
+    "Glide Wave",
+    "Mono Octave",
+    "Filter Mix"
+   ]
+  },
+  {
+   "UID": "",
+   "Params": [
+    "1\tVCF 2 Fine",
+    "1\tHi-Pass Reso",
+    "1\tOsc2 Decay",
+    "1\tFlt 1 Color",
+    "1\tGlide Rate",
+    "1\tOSC B Fine",
+    "1\tFilter EG Reso",
+    "1\tGröße Sync",
+    "1\tOscillator A Color",
+    "1\tMaster Rate",
+    "1\tLFO 1 Reso",
+    "1\tNoise Sync",
+    "1\tLFO2 Rate",
+    "1\tRing -",
+    "1\tB LFO Sync",
+    "1\tFM Release",
+    "1\tFilter -",
+    "1\tMono Semi",
+    "1\tOsc 1 Sync",
+    "1\tFlt 1 Release",
+    "1\tHi-Pass Width",
+    "1\tOsc2 -",
+    "1\tAmp Env Semi",
+    "1\tGröße Attack",
+    "1\tOscillator A Release",
+    "1\tFilter EG Width",
+    "1\tOsc 3 Semi",
+    "1\tNoise Attack",
+    "1\tLFO 1 Width",
+    "1\tRing Detune",
+    "1\tB LFO Attack",
+    "1\tSub Osc Env Amount",
+    "1\tFilter Detune",
+    "1\tMono Cutoff",
+    "1\tOsc 1 Attack",
+    "1\tVCF 2 Env Amount",
+    "1\tHi-Pass Type",
+    "1\tOsc2 Detune",
+    "1\tAmp Env Cutoff",
+    "1\tGlide PW",
+    "1\tOSC B Env Amount",
+    "1\tFilter EG Type",
+    "1\tGröße Mix",
+    "1\tOsc 3 Cutoff",
+    "1\tMaster PW",
+    "1\tLFO 1 Type",
+    "1\tNoise Mix",
+    "1\tLFO2 PW",
+    "1\tSub Osc Sustain",
+    "1\tB LFO Mix",
+    "1\tFM Octave",
+    "1\tVCF 2 Sustain",
+    "1\tMono Pan",
+    "1\tOsc 1 Mix",
+    "1\tFlt 1 Octave",
+    "1\tGlide Q",
+    "1\tOSC B Sustain",
+    "1\tAmp Env Pan",
+    "1\tGröße Depth",
+    "1\tOscillator A Octave",
+    "1\tMaster Q",
+    "1\tOsc 3 Pan",
+    "1\tNoise Depth",
+    "1\tLFO2 Q",
+    "1\tRing Key Track",
+    "1\tB LFO Depth",
+    "1\tSub Osc Drive",
+    "1\tFilter Key Track",
+    "1\tMono Level",
+    "1\tOsc 1 Depth",
+    "1\tVCF 2 Drive",
+    "1\tHi-Pass Wave",
+    "1\tOsc2 Key Track",
+    "1\tAmp Env Level",
+    "1\tGlide Volume",
+    "1\tOSC B Drive",
+    "1\tFilter EG Wave",
+    "1\tOsc 3 Level",
+    "1\tMaster Volume",
+    "1\tLFO 1 Wave",
+    "1\tRing Decay",
+    "1\tLFO2 Volume",
+    "1\tSub Osc Fine",
+    "1\tFilter Decay",
+    "1\tFM Color"
+   ],
+   "Want": [
+    "Mono Cutoff",
+    "Filter EG Reso",
+    "Filter EG Width",
+    "Sub Osc Drive",
+    "Größe Attack",
+    "Osc2 Decay",
+    "Sub Osc Sustain",
+    "FM Release",
+    "Oscillator A Octave",
+    "Osc 1 Sync",
+    "Osc2 Detune",
+    "OSC B Fine",
+    "Osc 3 Semi",
+    "Osc 3 Level",
+    "Ring Detune",
+    "Mono Pan",
+    "Hi-Pass Width",
+    "Filter Decay",
+    "VCF 2 Sustain",
+    "Flt 1 Release",
+    "Filter Key Track",
+    "LFO 1 Type",
+    "B LFO Depth",
+    "LFO2 Rate",
+    "Glide Rate",
+    "Mono Semi",
+    "Master Volume"
+   ]
+  },
+  {
+   "UID": "",
+   "Params": [
+    "1\tOscillator A Cutoff",
+    "1\tFilter EG PW",
+    "1\tOsc 3 Type",
+    "1\tMaster Mix",
+    "1\tLFO 1 PW",
+    "1\tRing Sustain",
+    "1\tLFO2 Mix",
+    "1\tSub Osc Octave",
+    "1\tFilter Sustain",
+    "1\tFM Pan",
+    "1\tVCF 2 Octave",
+    "1\tHi-Pass Q",
+    "1\tOsc2 Sustain",
+    "1\tFlt 1 Pan",
+    "1\tGlide Depth",
+    "1\tOSC B Octave",
+    "1\tFilter EG Q",
+    "1\tGröße Key Track",
+    "1\tOscillator A Pan",
+    "1\tMaster Depth",
+    "1\tLFO 1 Q",
+    "1\tNoise Key Track",
+    "1\tLFO2 Depth",
+    "1\tRing Drive",
+    "1\tB LFO Key Track",
+    "1\tFM Level",
+    "1\tFilter Drive",
+    "1\tMono Wave",
+    "1\tOsc 1 Key Track",
+    "1\tFlt 1 Level",
+    "1\tHi-Pass Volume",
+    "1\tOsc2 Drive",
+    "1\tAmp Env Wave",
+    "1\tGröße Decay",
+    "1\tOscillator A Level",
+    "1\tFilter EG Volume",
+    "1\tOsc 3 Wave",
+    "1\tNoise Decay",
+    "1\tLFO 1 Volume",
+    "1\tRing Fine",
+    "1\tB LFO Decay",
+    "1\tSub Osc Color",
+    "1\tFilter Fine",
+    "1\tMono Reso",
+    "1\tOsc 1 Decay",
+    "1\tVCF 2 Color",
+    "1\tHi-Pass Rate",
+    "1\tOsc2 Fine",
+    "1\tAmp Env Reso",
+    "1\tGlide Sync",
+    "1\tOSC B Color",
+    "1\tFilter EG Rate",
+    "1\tGröße -",
+    "1\tOsc 3 Reso",
+    "1\tMaster Sync",
+    "1\tLFO 1 Rate",
+    "1\tNoise -",
+    "1\tLFO2 Sync",
+    "1\tSub Osc Release",
+    "1\tB LFO -",
+    "1\tFM Semi",
+    "1\tVCF 2 Release",
+    "1\tMono Width",
+    "1\tOsc 1 -",
+    "1\tFlt 1 Semi",
+    "1\tGlide Attack",
+    "1\tOSC B Release",
+    "1\tAmp Env Width",
+    "1\tGröße Detune",
+    "1\tOscillator A Semi",
+    "1\tMaster Attack",
+    "1\tOsc 3 Width",
+    "1\tNoise Detune",
+    "1\tLFO2 Attack",
+    "1\tRing Env Amount",
+    "1\tB LFO Detune",
+    "1\tFM Cutoff",
+    "1\tFilter Env Amount",
+    "1\tMono Type",
+    "1\tOsc 1 Detune",
+    "1\tFlt 1 Cutoff",
+    "1\tHi-Pass PW",
+    "1\tOsc2 Env Amount",
+    "1\tAmp Env Type",
+    "1\tGlide Mix"
+   ],
+   "Want": [
+    "Flt 1 Cutoff",
+    "Filter EG Q",
+    "Filter EG PW",
+    "Ring Drive",
+    "Glide Attack",
+    "Größe Decay",
+    "Ring Sustain",
+    "Sub Osc Release",
+    "Oscillator A Semi",
+    "Osc 1 Detune",
+    "OSC B Octave",
+    "Osc2 Fine",
+    "Osc 3 Type",
+    "Osc 3 Wave",
+    "Osc 3 Width",
+    "Oscillator A Level",
+    "Ring Fine",
+    "FM Pan",
+    "Mono Width",
+    "Filter Sustain",
+    "VCF 2 Release",
+    "LFO 1 Rate",
+    "LFO2 Depth",
+    "Glide Depth",
+    "Mono Wave"
+   ]
+  },
+  {
+   "UID": "",
+   "Params": [
+    "1\tLFO2 Decay",
+    "1\tRing Color",
+    "1\tB LFO Fine",
+    "1\tFM Reso",
+    "1\tFilter Color",
+    "1\tMono Rate",
+    "1\tOsc 1 Fine",
+    "1\tFlt 1 Reso",
+    "1\tHi-Pass Sync",
+    "1\tOsc2 Color",
+    "1\tAmp Env Rate",
+    "1\tGlide -",
+    "1\tOscillator A Reso",
+    "1\tFilter EG Sync",
+    "1\tOsc 3 Rate",
+    "1\tMaster -",
+    "1\tLFO 1 Sync",
+    "1\tRing Release",
+    "1\tLFO2 -",
+    "1\tSub Osc Semi",
+    "1\tFilter Release",
+    "1\tFM Width",
+    "1\tVCF 2 Semi",
+    "1\tHi-Pass Attack",
+    "1\tOsc2 Release",
+    "1\tFlt 1 Width",
+    "1\tGlide Detune",
+    "1\tOSC B Semi",
+    "1\tFilter EG Attack",
+    "1\tGröße Env Amount",
+    "1\tOscillator A Width",
+    "1\tMaster Detune",
+    "1\tLFO 1 Attack",
+    "1\tNoise Env Amount",
+    "1\tLFO2 Detune",
+    "1\tSub Osc Cutoff",
+    "1\tB LFO Env Amount",
+    "1\tFM Type",
+    "1\tVCF 2 Cutoff",
+    "1\tMono PW",
+    "1\tOsc 1 Env Amount",
+    "1\tFlt 1 Type",
+    "1\tHi-Pass Mix",
+    "1\tOSC B Cutoff",
+    "1\tAmp Env PW",
+    "1\tGröße Sustain",
+    "1\tOscillator A Type",
+    "1\tFilter EG Mix",
+    "1\tOsc 3 PW",
+    "1\tNoise Sustain",
+    "1\tLFO 1 Mix",
+    "1\tRing Octave",
+    "1\tB LFO Sustain",
+    "1\tSub Osc Pan",
+    "1\tFilter Octave",
+    "1\tMono Q",
+    "1\tOsc 1 Sustain",
+    "1\tVCF 2 Pan",
+    "1\tHi-Pass Depth",
+    "1\tOsc2 Octave",
+    "1\tAmp Env Q",
+    "1\tGlide Key Track",
+    "1\tOSC B Pan",
+    "1\tFilter EG Depth",
+    "1\tGröße Drive",
+    "1\tOsc 3 Q",
+    "1\tMaster Key Track",
+    "1\tLFO 1 Depth",
+    "1\tNoise Drive",
+    "1\tLFO2 Key Track",
+    "1\tSub Osc Level",
+    "1\tB LFO Drive",
+    "1\tFM Wave",
+    "1\tVCF 2 Level",
+    "1\tMono Volume",
+    "1\tOsc 1 Drive",
+    "1\tFlt 1 Wave",
+    "1\tGlide Decay",
+    "1\tOSC B Level",
+    "1\tAmp Env Volume",
+    "1\tGröße Fine",
+    "1\tOscillator A Wave",
+    "1\tMaster Decay",
+    "1\tOsc 3 Volume",
+    "1\tNoise Fine"
+   ],
+   "Want": [
+    "VCF 2 Cutoff",
+    "Flt 1 Reso",
+    "Filter EG Sync",
+    "Größe Drive",
+    "Hi-Pass Attack",
+    "Glide Decay",
+    "Größe Sustain",
+    "Ring Release",
+    "Oscillator A Type",
+    "Oscillator A Wave",
+    "Oscillator A Width",
+    "Osc 1 Fine",
+    "Osc2 Octave",
+    "OSC B Semi",
+    "Osc 3 PW",
+    "OSC B Level",
+    "Osc 3 Volume",
+    "Ring Color",
+    "VCF 2 Pan",
+    "FM Width",
+    "Filter EG Attack",
+    "Filter Release",
+    "Flt 1 Type",
+    "B LFO Env Amount",
+    "Glide Detune",
+    "Mono Rate"
+   ]
+  }
+ ],
+ "Names": [
+  {
+   "In": "Vital",
+   "Safe": "Vital",
+   "ASCII": "Vital",
+   "Vendor": "Vital",
+   "Path": "Plug-In Configurations/VST3s/Vital/P Vital/Default.appc"
+  },
+  {
+   "In": "",
+   "Safe": "_",
+   "ASCII": "",
+   "Vendor": "",
+   "Path": ""
+  },
+  {
+   "In": ".",
+   "Safe": "_",
+   "ASCII": ".",
+   "Vendor": ".",
+   "Path": ""
+  },
+  {
+   "In": "..",
+   "Safe": "_",
+   "ASCII": "..",
+   "Vendor": "..",
+   "Path": ""
+  },
+  {
+   "In": "...",
+   "Safe": "_",
+   "ASCII": "...",
+   "Vendor": "...",
+   "Path": ""
+  },
+  {
+   "In": " ",
+   "Safe": "_",
+   "ASCII": " ",
+   "Vendor": " ",
+   "Path": "Plug-In Configurations/VST3s/ /P  /Default.appc"
+  },
+  {
+   "In": " a ",
+   "Safe": "a",
+   "ASCII": " a ",
+   "Vendor": " a ",
+   "Path": "Plug-In Configurations/VST3s/ a /P  a /Default.appc"
+  },
+  {
+   "In": "a/b",
+   "Safe": "a_b",
+   "ASCII": "a/b",
+   "Vendor": "a/b",
+   "Path": ""
+  },
+  {
+   "In": "../..",
+   "Safe": ".._..",
+   "ASCII": "../..",
+   "Vendor": "../..",
+   "Path": ""
+  },
+  {
+   "In": "a\\b",
+   "Safe": "a_b",
+   "ASCII": "a\\b",
+   "Vendor": "a\\b",
+   "Path": ""
+  },
+  {
+   "In": "Größe",
+   "Safe": "Gr__e",
+   "ASCII": "Gr__e",
+   "Vendor": "Größe",
+   "Path": "Plug-In Configurations/VST3s/Größe/P Größe/Default.appc"
+  },
+  {
+   "In": "日本",
+   "Safe": "__",
+   "ASCII": "__",
+   "Vendor": "日本",
+   "Path": "Plug-In Configurations/VST3s/日本/P 日本/Default.appc"
+  },
+  {
+   "In": "a\nb",
+   "Safe": "a_b",
+   "ASCII": "a_b",
+   "Vendor": "a\nb",
+   "Path": "Plug-In Configurations/VST3s/a\nb/P a\nb/Default.appc"
+  },
+  {
+   "In": "a\tb",
+   "Safe": "a_b",
+   "ASCII": "a_b",
+   "Vendor": "a\tb",
+   "Path": "Plug-In Configurations/VST3s/a\tb/P a\tb/Default.appc"
+  },
+  {
+   "In": "x.y (2)-_",
+   "Safe": "x.y (2)-_",
+   "ASCII": "x.y (2)-_",
+   "Vendor": "x.y (2)-_",
+   "Path": "Plug-In Configurations/VST3s/x.y (2)-_/P x.y (2)-_/Default.appc"
+  },
+  {
+   "In": "/",
+   "Safe": "_",
+   "ASCII": "/",
+   "Vendor": "/",
+   "Path": ""
+  },
+  {
+   "In": "Valhalla DSP, LLC",
+   "Safe": "Valhalla DSP_ LLC",
+   "ASCII": "Valhalla DSP, LLC",
+   "Vendor": "Valhalla DSP",
+   "Path": "Plug-In Configurations/VST3s/Valhalla DSP/P Valhalla DSP, LLC/Default.appc"
+  },
+  {
+   "In": "Acme Inc.",
+   "Safe": "Acme Inc.",
+   "ASCII": "Acme Inc.",
+   "Vendor": "Acme",
+   "Path": "Plug-In Configurations/VST3s/Acme/P Acme Inc./Default.appc"
+  },
+  {
+   "In": "Acme Inc",
+   "Safe": "Acme Inc",
+   "ASCII": "Acme Inc",
+   "Vendor": "Acme",
+   "Path": "Plug-In Configurations/VST3s/Acme/P Acme Inc/Default.appc"
+  },
+  {
+   "In": "Foo GmbH",
+   "Safe": "Foo GmbH",
+   "ASCII": "Foo GmbH",
+   "Vendor": "Foo",
+   "Path": "Plug-In Configurations/VST3s/Foo/P Foo GmbH/Default.appc"
+  },
+  {
+   "In": "Foo, Ltd.",
+   "Safe": "Foo_ Ltd.",
+   "ASCII": "Foo, Ltd.",
+   "Vendor": "Foo",
+   "Path": "Plug-In Configurations/VST3s/Foo/P Foo, Ltd./Default.appc"
+  },
+  {
+   "In": "Foo,  Ltd.",
+   "Safe": "Foo_  Ltd.",
+   "ASCII": "Foo,  Ltd.",
+   "Vendor": "Foo",
+   "Path": "Plug-In Configurations/VST3s/Foo/P Foo,  Ltd./Default.appc"
+  },
+  {
+   "In": "Foo LLC LLC",
+   "Safe": "Foo LLC LLC",
+   "ASCII": "Foo LLC LLC",
+   "Vendor": "Foo LLC",
+   "Path": "Plug-In Configurations/VST3s/Foo LLC/P Foo LLC LLC/Default.appc"
+  },
+  {
+   "In": "LLC",
+   "Safe": "LLC",
+   "ASCII": "LLC",
+   "Vendor": "LLC",
+   "Path": "Plug-In Configurations/VST3s/LLC/P LLC/Default.appc"
+  },
+  {
+   "In": " LLC",
+   "Safe": "LLC",
+   "ASCII": " LLC",
+   "Vendor": "",
+   "Path": ""
+  },
+  {
+   "In": ", LLC",
+   "Safe": "_ LLC",
+   "ASCII": ", LLC",
+   "Vendor": "",
+   "Path": ""
+  },
+  {
+   "In": "FooLLC",
+   "Safe": "FooLLC",
+   "ASCII": "FooLLC",
+   "Vendor": "FooLLC",
+   "Path": "Plug-In Configurations/VST3s/FooLLC/P FooLLC/Default.appc"
+  },
+  {
+   "In": "Foo Inc..",
+   "Safe": "Foo Inc..",
+   "ASCII": "Foo Inc..",
+   "Vendor": "Foo Inc..",
+   "Path": "Plug-In Configurations/VST3s/Foo Inc../P Foo Inc../Default.appc"
+  },
+  {
+   "In": "Surge Synth Team",
+   "Safe": "Surge Synth Team",
+   "ASCII": "Surge Synth Team",
+   "Vendor": "Surge Synth Team",
+   "Path": "Plug-In Configurations/VST3s/Surge Synth Team/P Surge Synth Team/Default.appc"
+  },
+  {
+   "In": "u-he",
+   "Safe": "u-he",
+   "ASCII": "u-he",
+   "Vendor": "u-he",
+   "Path": "Plug-In Configurations/VST3s/u-he/P u-he/Default.appc"
+  },
+  {
+   "In": "😀 x",
+   "Safe": "_ x",
+   "ASCII": "_ x",
+   "Vendor": "😀 x",
+   "Path": "Plug-In Configurations/VST3s/😀 x/P 😀 x/Default.appc"
+  },
+  {
+   "In": "ab",
+   "Safe": "a_b",
+   "ASCII": "a_b",
+   "Vendor": "ab",
+   "Path": "Plug-In Configurations/VST3s/ab/P ab/Default.appc"
+  }
+ ],
+ "List": {
+  "Files": [
+   "Acme/A.adg",
+   "Acme/A (2).adg",
+   "Größe/\u003c\u0026\u003e.adg",
+   "Acme Two/A.adg"
+  ],
+  "Folders": [
+   "Acme",
+   "Größe",
+   "Acme Two",
+   "Acme/Deep"
+  ],
+  "Text": "[\n  \"Acme Two/\",\n  \"Acme Two/A.adg\",\n  \"Acme/\",\n  \"Acme/A (2).adg\",\n  \"Acme/A.adg\",\n  \"Acme/Deep/\",\n  \"Größe/\",\n  \"Größe/\\u003c\\u0026\\u003e.adg\"\n]\n"
+ },
+ "State": "{\n  \"files\": {\n    \"Plug-In Configurations/VST3s/Acme/B/Default.appc\": \"cc6999099b3893f6a46a33f2f472d3ef818c757199f96eaab249afba3bf18750\",\n    \"Plug-In Configurations/VST3s/Acme/Größe \\u0026 \\u003c1\\u003e/Default.appc\": \"ad4020a4d1ebdde806e97d9d84acc439766aad808a779f66c59a21a358dae6a5\"\n  },\n  \"dirs\": {\n    \"Plug-In Configurations\": true,\n    \"Plug-In Configurations/VST3s\": true,\n    \"Plug-In Configurations/VST3s/Acme\": true,\n    \"Plug-In Configurations/VST3s/Acme/B\": true,\n    \"Plug-In Configurations/VST3s/Acme/Größe \\u0026 \\u003c1\\u003e\": true\n  }\n}",
+ "Cache": "{\"/v/0.vst3\":{\"mtime\":0,\"info\":{\"vendor\":\"\",\"classes\":null}},\"/v/A.vst3\":{\"mtime\":-1,\"info\":{\"vendor\":\"\",\"classes\":[{\"uid\":\"00000000000000000000000000000001\",\"name\":\"\",\"kind\":\"\",\"params\":null}]}},\"/v/B.vst3\":{\"mtime\":1766530000123456789,\"info\":{\"vendor\":\"Acme\",\"classes\":[{\"uid\":\"00000000000000000000000000000002\",\"name\":\"B\",\"kind\":\"effect\",\"params\":[{\"id\":7,\"title\":\"Mix \\u003c\\u0026\\u003e\",\"flags\":1,\"list\":true}]}]}}}"
+}

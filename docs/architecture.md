@@ -221,8 +221,14 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 | `run.rs` | Starts other programs. `Run`: a helper as user `ableton`, with limits for time and output, stopped at once when asked. `Script`: `/etc/init.d/push3`, with what a boot gives it (nice 0, no ignored signal, limits of init), because Live keeps it |
 | `owner.rs` | What the plugin routes share: one change at a time here, then the turn of Go |
 | `helpers.rs` | The Python helpers and the rack template (the same files as in Go, built in), and what `plugin_info.py` says |
-| `live/`, `plugins/`, `racks/`, `folders.rs` | The Plugins page. Not finished: `READY` is `false`, so Go answers these routes |
+| `live/`, `plugins/` | The Plugins page. Not finished: `READY` is `false`, so Go answers its routes, and those of the racks and folders too: all four go to Rust together |
 | `plugins/store.rs`, `plugins/{state,disk,apply,bundles,packs,rows}.rs` | What we installed, `state.json`. Every change on the disk is one step of `disk.rs`. After a power cut before any step, the next start (`fill_empty`, `clean_up`) makes the old or the new state of it. No step begins after Go has ended. `plugins/disk/cut.rs` cuts there in tests. `owner.lock` in the plugins folder: only one program changes it |
+| `folders.rs` | `/api/live/plugin-folders`: the user's folders for plugins. Go still builds the tree for the screen from the same file |
+| `racks/mod.rs` | `/api/pluginracks`: the switch, and one thread for the timer and all runs. Racks off: it sleeps without a wake-up. On: every 3 s it compares the times of Live's database, its `-wal` file and the folders. Not during a quiet start, not in the first 30 s after power on. If Live's list cannot be read, it tries again after 10 s, then after twice as long, up to 640 s |
+| `racks/sync.rs`, `racks/list.rs` | One run. New racks are written hidden, then the list `.pluginracks` with old and new names, then each rack gets its name, then old ones go: after a cut anywhere each rack of ours is on the list. A rack that the user saved leaves the list and is never touched |
+| `racks/configs.rs` | `Default.appc` for each plugin, and `configs.json` with the hash of each file we wrote |
+| `racks/params.rs`, `racks/render.rs` | Which parameters go on the encoders; the XML of a rack. The same results as Go: `testdata/recorded.json` comes from the Go code (`RECORD=1 go test ./pluginracks ./plugintree -run Recorded` in `src/`) |
+| `racks/top.rs` | A folder that racks and folders are written in: no link is followed, a file is hidden until it is whole, and one that changed meanwhile stays |
 | `tmp.rs` | The folder `files-tmp`: one Rust part at a time (waits 2 s for the one before, else exit code 3 without a line in the log), emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
 | `rest.rs` | An answer before the whole body has come (403, 413, 507): lets Go read it before the connection closes |
 | `files/place.rs` | The only way to a file of the user: checks the path and its links, then opens folder by folder without any link |

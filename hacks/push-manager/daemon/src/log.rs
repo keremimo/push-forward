@@ -13,7 +13,7 @@ pub fn line(text: &str) {
 }
 
 /// 2026/12/23 07:08:09Z
-fn stamp(secs: u64) -> String {
+pub fn stamp(secs: u64) -> String {
     // year starts in March: leap day is its last. 719468: days from 0000-03-01 to 1970-01-01
     let days = secs / 86400 + 719_468;
     let (era, day) = (days / 146_097, days % 146_097); // 400 years
