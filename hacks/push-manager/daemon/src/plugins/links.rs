@@ -22,8 +22,9 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 const SWITCHES: &str = "links.json";
-/// Ours, as it was built. In the folder of the state file; the installer brings it.
-const PROGRAM: &str = "plugin-link.so";
+/// Ours, as crates/plugin-link/build.sh built it. In our program, so a release and an update have it.
+#[cfg(not(test))]
+const PROGRAM: &[u8] = include_bytes!("plugin-link.so");
 /// In our bundle, beside the program. The plugin's program, the folder of the sockets, and the hash of
 /// all other files in our bundle. Ours reads the first two lines.
 const WHERE: &str = "link.txt";
@@ -291,7 +292,10 @@ impl Store {
 
     fn plan_link(&self, real: &Folder, bundle: &str) -> Done<New> {
         let program = program(real, bundle)?;
-        let own = disk::read(&top(&self.paths.dir)?, PROGRAM.as_ref())?;
+        #[cfg(not(test))]
+        let own = PROGRAM.to_vec();
+        #[cfg(test)]
+        let own = disk::read(&top(&self.paths.dir)?, "plugin-link.so".as_ref())?;
         let mut files = vec![(format!("{PROGRAMS}/{program}"), own)];
         for path in DEVICE {
             let (at, name) = path.rsplit_once('/').unwrap_or(("", path));

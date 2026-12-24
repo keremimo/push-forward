@@ -293,6 +293,8 @@ A window of a plugin in the web page is a second copy of the plugin. `plugin-lin
   reason: Surge XT takes a state in only at a later audio block, and before that it shows
   the old values. If the device is off in Live for longer than that, the knobs stay old until the next
   change.
+- If Live loads another state (a preset, undo, a Set) while a window is open, the window gets the
+  plugin's state as a new `S`, after 60 ms. If the state changes after that (up to 3 s), it gets it again.
 - If Live deletes a device while our call into Live hangs, Live waits 3 seconds at most.
 
 `daemon/src/plugins/links.rs` puts it in and takes it out:
@@ -303,13 +305,21 @@ A window of a plugin in the web page is a second copy of the plugin. `plugin-lin
 | `/data/.vst3-linked/X.vst3` | Ours, ready to go in. Or the plugin, while ours is in |
 | `/data/.vst3-linked/X.vst3.new` | A newer one of ours, until the next restart of Live |
 | `/data/push-hack/plugins/links.json` | The switches that are on |
-| `/data/push-hack/plugins/plugin-link.so` | Our program. The installer does not bring it yet |
 
 `Store::set_link` turns a switch and makes our bundle, while Live runs. At the next restart of
 Live, the two bundles change places in one step of the disk, so a power cut leaves
-the one or the other. An update or a removal of the plugin takes ours out first. Our
-bundle works without Push Manager. So after an uninstall the plugin still plays, but it stays in
-`.vst3-linked`: never delete that folder. The part in Go does not know the link: it treats
+the one or the other. An update or a removal of the plugin takes ours out first.
+
+Our program is built into the part in Rust (`daemon/src/plugins/plugin-link.so`, committed), so every
+install, release and update has it. After a change of `crates/plugin-link`, run
+`make -C hacks/push-manager plugin-link rust`.
+
+`uninstall.sh` stops Live and puts the plugins back before it removes anything (`lib/links-out.sh`,
+tested by `scripts/test/links_test.sh`). The shell has no exchange in one step, so it moves ours
+out and then the plugin in. After a power cut between the two, run it again. If you copied
+another version of the plugin over ours, both stay.
+
+The part in Go does not know the link: it treats
 the bundle as changed by the user, and leaves it alone.
 
 ### How plugins are installed

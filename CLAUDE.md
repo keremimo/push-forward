@@ -392,7 +392,8 @@ Rules that must not break:
   `.vst3` or in `.vst3-linked`. Ours is ours only when all its files have the hash in its `link.txt`.
   Else never touch it. Before plugins change, ours goes out (`links_out`); if that fails, no plugin
   changes. In `plugin-link`: nothing of ours in `process()`, no panic to Live, and if the real plugin is
-  missing, `ModuleEntry` says no.
+  missing, `ModuleEntry` says no. After a change there: `make -C hacks/push-manager plugin-link rust`, and
+  commit both files. `lib/links-out.sh` (uninstall) has the same rule for what is ours: change both.
 - No new field in `state.json`: an older release drops it at the first save. New things get a file
   of their own.
 - All stops and starts of Live for this go through `daemon/src/live/`, or through `vst3scan.Ctl`

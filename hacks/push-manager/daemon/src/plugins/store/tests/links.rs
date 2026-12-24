@@ -59,6 +59,9 @@ fn in_and_out() {
     let real = sh.top.join("vst3-linked").join(X).join(OWN);
     assert_eq!(lines.next(), real.to_str());
     assert_eq!(lines.next(), sockets(X).to_str());
+    // the same bundle and hash in scripts/test/links_test.sh
+    let known = "34cf47ffec763b25253cc5cea5afaf2d9ab0ab92d63976490f700b348d8eae34";
+    assert_eq!(lines.next(), Some(known));
     sh.want_file(bundle.join("Contents/Resources/livedevice.json"), "device");
     // again: nothing moves
     sh.tidied();
