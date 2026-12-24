@@ -2,7 +2,7 @@
 //! a file that somebody saved meanwhile stays.
 
 use crate::files::place::{Folder, Kind, Owner, kind, reason, rename_new, rename_over, temporary};
-use crate::files::steps::Steps;
+use crate::files::steps::{Batch, Steps};
 use crate::log;
 use crate::web::App;
 use rustix::fs::{OFlags, fsync};
@@ -57,6 +57,7 @@ pub struct New<'a> {
     top: &'a Top,
     pub path: String,
     hidden: OsString,
+    batch: Batch,
     placed: bool,
 }
 
@@ -216,25 +217,33 @@ impl Top {
             top: self,
             path: path.into(),
             hidden,
+            batch: self.steps.batch(),
             placed: false,
         };
-        let written = self.steps.write(OsStr::new("disk"), &file, data);
+        let disk = OsStr::new("disk");
+        let written = self.steps.write(&new.batch, disk, &file, data);
         written.map_err(|e| e.text)?;
         self.owner.give(&file, 0o644);
+        let whole = self.steps.whole(&new.batch, disk, &file);
+        whole.map_err(|e| e.text)?;
         Ok(new)
     }
 
     /// All are on the disk after it, with one sync.
     pub fn settle<'a>(&self, new: impl Iterator<Item = &'a New<'a>>) -> Result<(), String> {
-        let mut new = new;
-        let done = match (new.next(), new.next()) {
-            (None, _) => return Ok(()),
-            (Some(one), None) => {
-                let file = self.hidden.open_new(&one.hidden).map_err(why)?;
-                self.steps.settle(&self.hidden, Some(&file))
-            }
-            _ => self.steps.settle(&self.hidden, None),
+        let new: Vec<_> = new.collect();
+        let Some(first) = new.first() else {
+            return Ok(());
         };
+        let only = match new.len() {
+            1 => Some(self.hidden.open_new(&first.hidden).map_err(why)?),
+            _ => None,
+        };
+        let done = self
+            .steps
+            .settle(&first.batch, &self.hidden, only.as_ref())
+            // it waited for all of them, but told only of the first
+            .and_then(|()| new.iter().try_for_each(|one| one.batch.good()));
         done.map_err(|e| e.text)
     }
 
@@ -341,6 +350,7 @@ impl Drop for New<'_> {
     fn drop(&mut self) {
         if !self.placed && (self.top.may)() {
             let _ = self.top.hidden.unlink(&self.hidden);
+            self.batch.forget();
         }
     }
 }
