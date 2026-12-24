@@ -70,7 +70,7 @@ impl Tools {
                 run: run(LIMIT),
             }),
             check: Box::new(Loads {
-                dir: scripts(paths),
+                dir: paths.racks.clone(), // as Go
                 run: run(INFO_LIMIT),
             }),
             source: Box::new(link.clone()),

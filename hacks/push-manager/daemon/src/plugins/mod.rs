@@ -208,7 +208,7 @@ fn read_list(owner: &Owner) -> impl Fn() -> Result<Vec<String>, String> + use<> 
         let stop = run.stop.clone();
         let _end = owner.app.at_end(move || stop.stop());
         let paths = &owner.paths;
-        let all = helpers::listed(&paths.dir.join("helper"), &run, &paths.database)?;
+        let all = helpers::listed(&paths.racks, &run, &paths.database)?;
         Ok(all.into_iter().map(|p| p.path).collect())
     }
 }
