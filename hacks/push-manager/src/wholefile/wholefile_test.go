@@ -46,7 +46,7 @@ func TestOrder(t *testing.T) {
 // Trouble in a step: old file as it was, nothing left beside it.
 func TestTrouble(t *testing.T) {
 	defer func() { Before = nil }()
-	for _, bad := range []string{WriteNew, Sync, Rename, SyncFolder} {
+	for _, bad := range []string{WriteNew, Sync, Rename} {
 		dir := t.TempDir()
 		p := filepath.Join(dir, "a.cfg")
 		_ = os.WriteFile(p, []byte("old"), 0o600)
@@ -60,17 +60,32 @@ func TestTrouble(t *testing.T) {
 		if err := Write(p, []byte("new"), 0o600, nil); !errors.Is(err, no) {
 			t.Errorf("%s: %v", bad, err)
 		}
-		want := "old"
-		if bad == SyncFolder {
-			want = "new"
-		}
 		got, _ := os.ReadFile(p)
-		if list, _ := os.ReadDir(dir); string(got) != want || len(list) != 1 {
+		if list, _ := os.ReadDir(dir); string(got) != "old" || len(list) != 1 {
 			t.Errorf("%s: %q, %d files", bad, got, len(list))
 		}
 	}
 	if err := Write(filepath.Join(t.TempDir(), "no", "a"), nil, 0o600, nil); err == nil {
 		t.Error("no folder, no error")
+	}
+}
+
+// Last step fails, but the file is in place: nobody may say that it did not work.
+func TestOnlyFolderNotSynced(t *testing.T) {
+	defer func() { Before = nil }()
+	for name, now := range map[string]string{"ours": "new", "somebody else's": "other"} {
+		p := filepath.Join(t.TempDir(), "a.cfg")
+		no := errors.New("no")
+		Before = func(step, _ string) error {
+			if step != SyncFolder {
+				return nil
+			}
+			_ = os.WriteFile(p, []byte(now), 0o600)
+			return no
+		}
+		if err := Write(p, []byte("new"), 0o600, nil); (err == nil) != (now == "new") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 

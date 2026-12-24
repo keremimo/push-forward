@@ -3,6 +3,8 @@
 package wholefile
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -71,9 +73,20 @@ func Write(path string, data []byte, mode os.FileMode, like os.FileInfo) error {
 	}
 	_ = tmp.Close()
 	tmp = nil
-	if err := before(SyncFolder); err != nil {
-		return err
+	if err = before(SyncFolder); err == nil {
+		err = syncFolder(dir)
 	}
+	if err != nil {
+		// Too late to say no: our content is there. Only a power cut now can lose it
+		if now, bad := os.ReadFile(path); bad == nil && bytes.Equal(now, data) {
+			log.Printf("%s: in place, but its folder: %v", path, err)
+			return nil
+		}
+	}
+	return err
+}
+
+func syncFolder(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err
