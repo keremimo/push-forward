@@ -100,6 +100,11 @@ impl Part {
         receive_on(&self.go).map(|(text, _)| text)
     }
 
+    /// Next message, with its descriptors.
+    pub fn receive_with(&self) -> Option<(String, Vec<OwnedFd>)> {
+        receive_on(&self.go)
+    }
+
     /// The next message is this one. Gives its descriptors.
     #[track_caller]
     pub fn want(&self, text: &str) -> Vec<OwnedFd> {
