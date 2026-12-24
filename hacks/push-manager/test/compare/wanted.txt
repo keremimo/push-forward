@@ -15,6 +15,8 @@
 #   F21      time only: rules in cases.py
 #   F22      drive.py allows it: one framebuf and one mirror, no more
 #   F23      not tested: needs a disk that these containers may not have
+#   F32      not tested: the moment is too short
+#   F33      not compared: a ZIP is compared by names and contents
 # Screenshots beside a writer that never pauses can be torn. drive.py counts them on both sides.
 # A folder with another disk in it: both sides 409 since b6fc874.
 # A number that the plan does not have, or an unknown group, is an error (exit code 2).
@@ -455,8 +457,16 @@ F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in th
 F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | headers.x-content-type-options | old "(nothing)" | new "nosniff"
 F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | body | old {"picture": "1920x320", "pixels": "378cc213e31eac0316d5e62bbe415d4147e474dfbf23b4404b1bebd26cd78643"} | new "no mirror frame yet\n"
 
-F28 write: copy: the file gets shorter meanwhile | 1 copy: the file gets shorter | status | old 200 | new 409
-F28 write: copy: the file gets shorter meanwhile | 1 copy: the file gets shorter | left | old "a short copy" | new "nothing"
+F28 write: copy: the file gets shorter meanwhile | 2 copy on one disk: the file gets shorter | status | old 200 | new 409
+F28 write: copy: the file gets shorter meanwhile | 2 copy on one disk: the file gets shorter | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F28 write: copy: the file gets shorter meanwhile | 2 copy on one disk: the file gets shorter | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F28 write: copy: the file gets shorter meanwhile | 2 copy on one disk: the file gets shorter | body | old {"copied": "/data/Music/to/b"} | new "a: This file got shorter meanwhile. Try again.\n"
+F28 write: copy: the file gets shorter meanwhile | 2 copy on one disk: the file gets shorter | files changed./data/Music/to/b | old "file 644 1000:100 1048576 bytes time now sha256 76a5a0b72dbd4f5902f63eaac4e6d87c192531f7259d0e52553e6de6e842b31b" | new "gone"
+F28 write: copy: the file gets shorter meanwhile | 4 copy to another disk: the file gets shorter | status | old 200 | new 409
+F28 write: copy: the file gets shorter meanwhile | 4 copy to another disk: the file gets shorter | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F28 write: copy: the file gets shorter meanwhile | 4 copy to another disk: the file gets shorter | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F28 write: copy: the file gets shorter meanwhile | 4 copy to another disk: the file gets shorter | body | old {"copied": "/run/media/STICK/to/b"} | new "a: This file got shorter meanwhile. Try again.\n"
+F28 write: copy: the file gets shorter meanwhile | 4 copy to another disk: the file gets shorter | files changed./run/media/STICK/to/b | old "file 644 1000:100 1048576 bytes time now sha256 76a5a0b72dbd4f5902f63eaac4e6d87c192531f7259d0e52553e6de6e842b31b" | new "gone"
 
 F29 read: ZIP: made by which system | 1 ZIP: system (0 DOS, 3 Unix) | is | old ["0"] | new ["3"]
 F29 read: ZIP: made by which system | 2 ZIP: mode | is | old ["0o0"] | new ["0o100644"]

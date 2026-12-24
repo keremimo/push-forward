@@ -19,7 +19,7 @@ import time
 import urllib.parse
 import zlib
 
-from drive import FAKE, HACKS, MEDIA, MUSIC, OURS, OUTSIDE, SCREEN, SHELF, descriptors, meminfo, mount, only_in_box, open_files, png, processes, until
+from drive import FAKE, HACKS, MEDIA, MUSIC, OURS, OUTSIDE, SCREEN, descriptors, meminfo, mount, only_in_box, open_files, png, processes, until
 
 only_in_box()
 ALL = []
@@ -719,28 +719,41 @@ def _(t):
 
 @case("write", "copy: the file gets shorter meanwhile")
 def _(t):
-    """F28. Not by luck: a copy that ended before we could cut the file is made again."""
+    """F28. Not by luck: cut while less than half of it is there. If the copy was faster all the same, it is made
+    again. How much is there, the disk says: Go writes beside the target, Rust in a work folder."""
     import concurrent.futures
-    big, d = noise(150 << 20), M + "/to"
-    for _ in range(50):
-        subprocess.run(["rm", "-rf", d], check=True)
-        t.write(M + "/a", big)
-        t.folder(d)
-        with concurrent.futures.ThreadPoolExecutor(1) as pool:
-            job = pool.submit(t.ask, "/api/copy", "POST", {"src": M + "/a", "dst": d + "/b"}, JSON)
-            while not job.done():
-                if any(size_of(e) for at in (d, OURS + "/" + SHELF) if os.path.isdir(at) for e in os.scandir(at)):  # it has begun: Go beside the target, Rust in its work folder
-                    os.truncate(M + "/a", 1 << 20)
-                    break
-        r = job.result()
-        have = [size_of(e) for e in os.scandir(d)]
-        if have != [len(big)]:
-            break
-    else:
-        raise RuntimeError("50 copies ended before the file was cut")
-    subprocess.run(["rm", "-rf", d], check=True)
-    t.changed()
-    t.add("copy: the file gets shorter", {"status": r["status"], "left": "a short copy" if have else "nothing"})
+    big, short, from_, d = noise(150 << 20), 1 << 20, M + "/a", "/to"
+    for what, disk in ("on one disk", M), ("to another disk", t.drive("STICK", "400m")):
+        def used():
+            s = os.statvfs(disk)
+            return (s.f_blocks - s.f_bfree) * s.f_frsize
+        t.folder(disk + d)
+        t.write(from_, big)
+        copy(t, from_, disk + d + "/b", status=200)  # it is the cut that is refused, not the file
+        for _ in range(50):
+            subprocess.run(["rm", "-f", disk + d + "/b"], check=True)
+            t.write(from_, big)
+            before, cut = used(), False
+            with concurrent.futures.ThreadPoolExecutor(1) as pool:
+                job = pool.submit(t.ask, "/api/copy", "POST", {"src": from_, "dst": disk + d + "/b"}, JSON)
+                while not job.done():
+                    there = used() - before
+                    if there > 2 << 20:
+                        cut = there < len(big) / 2 and not job.done()
+                        os.truncate(from_, short)
+                        break
+            r = job.result()
+            whole = r["status"] == 200 and os.path.getsize(disk + d + "/b") == len(big)
+            if not whole:  # refused, or short
+                break
+        # Else the case tests nothing: OLD cannot be used, NEW fails
+        t.expect(cut and not whole, "%s: no copy was cut while it ran, the last one says %s" % (what, r))
+        with contextlib.suppress(FileNotFoundError):
+            if short <= os.path.getsize(disk + d + "/b") < len(big):
+                os.truncate(disk + d + "/b", short)  # Go's short copy: how long it is, is chance
+        t.add("copy %s: the file gets shorter" % what, r)
+        subprocess.run(["rm", "-rf", from_, disk + d], check=True)
+        t.changed()
 
 
 @case("write", "upload: none, one, many files")
@@ -1148,13 +1161,6 @@ def _(t):
     now = {p: v for p, v in t.seen.items() if p.startswith("/data/else")}
     t.must("nothing outside the roots changes", now == before, str(sorted(p for p in {*before, *now} if before.get(p) != now.get(p))[:3]))
     t.expect(os.path.exists(M + "/in"), "the file in the root is gone")
-
-
-def size_of(entry):
-    try:
-        return entry.stat().st_size
-    except FileNotFoundError:  # got its real name just now
-        return 0
 
 
 def at_once(t, *requests):
@@ -2131,17 +2137,28 @@ def _(t):
     mirror(flat(1), seq=2)
     t.start()
     n = t.ask("/api/display/mirror/frame", raw=True)[1]["X-Mirror-Seq"]
-    path, end, asked, slowest, got = "/api/display/mirror/frame?since=" + n, time.time() + 3, 0, 0, set()
-    same = 2
-    while time.time() < end:
-        begin = time.time()
-        same += 2
-        poke("mirror", 8, struct.pack("<I", same))  # the hook sends the same picture again, as it does all the time
-        got.add(t.ask(path, raw=True)[0])
-        asked, slowest = asked + 1, max(slowest, time.time() - begin)
+    path, held, got, stop = "/api/display/mirror/frame?since=" + n, [], set(), threading.Event()
+
+    def hook():  # sends the same picture again and again, as the real one does
+        same = 2
+        while not stop.wait(0.05):
+            same += 2
+            poke("mirror", 8, struct.pack("<I", same))
+    same = threading.Thread(target=hook)
+    same.start()
+    try:
+        end = time.time() + 4
+        while time.time() < end:
+            begin = time.time()
+            got.add(t.ask(path, raw=True)[0])
+            held.append(time.time() - begin)
+    finally:
+        stop.set()
+        same.join()
     t.must("always 204", got == {204}, str(got))
-    t.must("within 2 s", slowest < 2, "%.2f s" % slowest)  # Rust holds it for up to 1 s. And a busy machine
-    t.must("Go is not asked all the time", asked <= 3 / 0.066 + 4, "%d in 3 s" % asked, part="display/mirror/frame")
+    t.must("within 2 s", max(held) < 2, "%.2f s" % max(held))  # a busy machine
+    # The last look can have been 66 ms before
+    t.must("not before a second", min(held) > 0.9, "%.2f s, %d in 4 s" % (min(held), len(held)), part="display/mirror/frame")
     waits = []
     for n in range(5):  # a new picture goes out at once, also to a viewer who waits already
         sent = []
@@ -2158,7 +2175,8 @@ def _(t):
         hook.join()
         waits.append(got - sent[0])
         path = "/api/display/mirror/frame?since=%d" % (100000 + 2 * n)
-    t.must("a new picture goes out at once", min(waits) < 0.3, ", ".join("%.2f s" % w for w in waits))
+    # 0.8 s would be the end of the second. One can be late: a busy machine
+    t.must("a new picture goes out at once", sorted(waits)[3] < 0.4, ", ".join("%.2f s" % w for w in waits))
     t.add("nothing new", t.ask(path), status=204)
 
 

@@ -73,7 +73,8 @@ Two kinds of rules do not depend on the comparison:
 
 - real drives with FAT, exFAT or NTFS, and pulling out a drive during an action. So F23 (two names that differ only in capitals) is not covered: a disk of that kind needs more rights than these containers have
 - the battery value that comes over MIDI
-- the dates in a ZIP. They differ and mean nothing: Go writes month 0, day 0, the Rust part 1 January 1980
+- F32: another program makes a file with the same name while an upload is saved
+- F33, the dates in a ZIP. They differ and mean nothing: Go writes month 0, day 0, the Rust part 1 January 1980
 - limits of 5 minutes (a very slow download)
 - several form fields with different names (Go gives them in random order)
 - `Connection` headers, and clients that close only one direction

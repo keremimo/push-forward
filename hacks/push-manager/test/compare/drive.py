@@ -41,7 +41,7 @@ SHELF = "files-tmp"  # work folder of the Rust part. Itself not compared, what l
 # Say nothing about the answer, or differ for the same JSON
 PLAIN = {"date", "content-length", "transfer-encoding", "connection"}
 # Numbers in WANTED: "Wanted differences" and "Faults found in Go" of the plan
-NUMBERS = {"F%d" % n for n in range(1, 32)} | {"G%d" % n for n in range(1, 13)}
+NUMBERS = {"F%d" % n for n in range(1, 34)} | {"G%d" % n for n in range(1, 13)}
 GROUPS = "web", "read", "write", "links", "full", "system", "picture"
 # Other places where a program could leave something. By name, size and time only
 ELSEWHERE = "/", "/dev/shm", "/etc", "/home", "/mnt", "/opt", "/root", "/run", "/srv", "/var"
@@ -993,7 +993,7 @@ def compare(*parts):
             continue
         number, _, line = x.partition(" ")
         if number not in NUMBERS or line.split(": ")[0] not in GROUPS:
-            print("WANTED: no known number (%s) or group in front: %s" % ("F1 to F31, G1 to G12", x))
+            print("WANTED: no known number (%s) or group in front: %s" % ("F1 to F33, G1 to G12", x))
             return 2
         if line.split(":")[0] in groups:  # --only: lines of other groups do not count
             wanted[line] = number
