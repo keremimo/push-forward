@@ -121,14 +121,16 @@ func TestBelow(t *testing.T) {
 	add(11, 10, 101, "S", "/opt/push3/Push3")
 	add(12, 10, 102, "S", "/opt/push3/Live")
 	add(13, 12, 103, "S", "/opt/push3/Ableton Index", "x")
-	add(14, 13, 104, "S", "sh", "-c", "y")
+	add(14, 13, 104, "S", "/opt/push3/XCrashpadHandler", "y")
 	add(15, 12, 105, "Z")                            // dead
 	add(16, 12, 106, "S")                            // no command line, but a child
-	add(17, 16, 107, "S", "deep")                    //
-	add(18, 12, 108, "S", "two\nlines")              //
+	add(17, 16, 107, "S", "/opt/push3/deep")         //
+	add(18, 12, 108, "S", "/opt/push3/two\nlines")   //
 	add(20, 1, 109, "S", "/opt/push3/Ableton Index") // stranger
+	add(21, 12, 110, "S", "/usr/bin/wineserver")     // not Ableton's
+	add(22, 12, 111, "S", "wineserver", "/opt/push3/Live")
 	launcher := proc{10, 100, partLauncher}
-	want := []proc{{11, 101, partPush}, {12, 102, partLive}, {13, 103, index}, {14, 104, partChild + "sh"}, {17, 107, partChild + "deep"}}
+	want := []proc{{11, 101, partPush}, {12, 102, partLive}, {13, 103, index}, {14, 104, partChild + "/opt/push3/XCrashpadHandler"}, {17, 107, partChild + "/opt/push3/deep"}}
 	got := belowIn(root, []proc{launcher, want[1]})
 	slices.SortFunc(got, func(a, b proc) int { return a.pid - b.pid })
 	if !slices.Equal(got, want) {
@@ -168,7 +170,7 @@ func TestMarkerHasOldOnes(t *testing.T) {
 	const good = "12 34 Live\n13 35 " + index + "\n"
 	for text, want := range map[string][]proc{
 		"boot this-boot\n" + good: want,
-		"boot this-boot\nx\n1 5 Live\n\n0 1 Live\n-7 1 Live\n7 1 x\n" + good + "5 ": want,
+		"boot this-boot\nx\n1 5 Live\n\n0 1 Live\n-7 1 Live\n7 1 x\n8 1 child /usr/bin/wineserver\n" + good + "5 ": want,
 		"boot other-boot\n" + good:  nil, // number and time are of somebody else
 		good:                        nil, // from a version that did not write it
 		"boot \n" + good:            nil,
@@ -314,5 +316,56 @@ func TestChangesHaveAnEnd(t *testing.T) {
 	waitIdle(t, ctl)
 	if ctl.State().State != was || !strings.Contains(ctl.StartError(), "not enough time") {
 		t.Errorf("%s, then %s, page %q", was, ctl.State().State, ctl.StartError())
+	}
+}
+
+// Push Manager died before the stop, and Live crashed: the launcher has a new one.
+func TestNeverStopped(t *testing.T) {
+	var got calls
+	ctl, f := fakeCtl(t, &got, good)
+	ctl.old = slices.Clone(f.list)
+	_ = ctl.mark()
+	f.gone(partLive)
+	f.up(partLive)
+	if err := ctl.notStopped(); err != nil || exists(ctl.marker) || len(got.list) != 0 {
+		t.Errorf("%v, marker %v, calls %v", err, exists(ctl.marker), got.list)
+	}
+}
+
+// Only a shell that runs exactly "push3 stop", so nobody else is ended.
+func TestStops(t *testing.T) {
+	const script = "/etc/init.d/push3"
+	root := t.TempDir()
+	want := []int{}
+	for i, c := range []struct {
+		stop bool
+		args []string
+	}{
+		{true, []string{"/bin/sh", script, "stop"}},
+		{true, []string{"/bin/bash", "-e", script, "stop"}},
+		{true, []string{"sh", script, "stop"}},
+		{false, []string{"/bin/sh", script, "start"}},
+		{false, []string{"/bin/sh", script, "restart"}},
+		{false, []string{"/bin/sh", script}},
+		{false, []string{"/bin/sh", script, "stop", "x"}},
+		{false, []string{"/bin/sh", script + ".old", "stop"}},
+		{false, []string{"/bin/sh", "/etc/init.d/push-hack-push-manager", "stop"}},
+		{false, []string{"/bin/sh", "/etc/rc0.d/K20push3", "stop"}}, // shutdown
+		{false, []string{"sh", "-c", gate, script, "stop"}},         // still at our gate: ends by itself
+		{false, []string{"sh", "-c", script + " stop"}},             // only its caller
+		{false, []string{"vi", script, "stop"}},
+		{false, []string{"/opt/push3/Live", script, "stop"}},
+		{false, []string{script, "stop"}},
+		{false, nil},
+	} {
+		dir := filepath.Join(root, strconv.Itoa(100+i))
+		_ = os.Mkdir(dir, 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "cmdline"), []byte(strings.Join(c.args, "\x00")+strings.Repeat("\x00", min(len(c.args), 1))), 0o644)
+		if c.stop {
+			want = append(want, 100+i)
+		}
+	}
+	if got := stopsIn(root, script); !slices.Equal(got, want) {
+		t.Errorf("%v, not %v", got, want)
 	}
 }

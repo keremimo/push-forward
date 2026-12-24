@@ -40,12 +40,12 @@ var (
 // be lost for that, and somebody else may have started it. What the script says does
 // not count, only that a new Live runs.
 func (c *Ctl) tryStart() (err error) {
-	late := len(c.oldLeft()) > 0
 	if !c.oldGone(lateLooks) {
 		return errors.New("the old Live does not end")
 	}
-	if late {
+	if c.late {
 		time.Sleep(c.pause)
+		c.late = false
 	}
 	for n := range 3 {
 		if n > 0 {
@@ -116,7 +116,7 @@ func (c *Ctl) trouble(msg string) {
 const (
 	lookEvery  = 5
 	goneLooks  = 30 * lookEvery  // old ones after a stop, then we kill them
-	killLooks  = 5 * lookEvery   // and after that
+	killLooks  = 5 * lookEvery   // for the kill, and once more until all is gone
 	lateLooks  = 300 * lookEvery // before a start: old ones that no kill ends
 	upLooks    = 60 * lookEvery  // launcher is there, Live not yet
 	aloneLooks = 5 * lookEvery   // no launcher, no Live: this try failed
@@ -170,6 +170,7 @@ func (c *Ctl) awaitGone(said bool) bool {
 	}
 	if !c.looks(goneLooks, gone) {
 		if c.endOld(); !c.looks(killLooks, gone) {
+			c.late = true
 			return false
 		}
 	}
@@ -232,13 +233,25 @@ func (c *Ctl) comesUp(said bool) (up, wait bool) {
 // notStopped: a restart ended before the stop script ran. Live runs: all is well.
 // Nothing runs, so it was off before: start it.
 func (c *Ctl) notStopped() error {
-	switch left := c.oldLeft(); {
-	case has(left, partLive):
+	switch {
+	case c.stillUp():
 		c.unmark()
-	case len(left) == 0:
+	case len(c.oldLeft()) == 0:
 		return c.start()
 	}
 	return nil
+}
+
+// stillUp: the old stack runs, nobody stopped it. Its launcher and any Live: when
+// Live crashes, launcher brings a new one. Launcher gone, Live not: a stop began.
+// No launcher noted: the old Live is enough.
+func (c *Ctl) stillUp() bool {
+	left := c.oldLeft()
+	if !has(c.old, partLauncher) {
+		return has(left, partLive)
+	}
+	now, _ := c.look()
+	return has(left, partLauncher) && (has(left, partLive) || has(now, partLive))
 }
 
 // mark writes the marker with the old ones in it, safe over a power cut.
@@ -326,15 +339,17 @@ func (c *Ctl) Recover(up time.Duration) {
 		}
 		c.old = c.readOld()  // none if the marker is from another boot
 		time.Sleep(c.settle) // old version has no guard: its stop may still go on
-		if !c.oldGone(goneLooks) {
-			// died before the stop: never stopped. But launcher gone: a stop began
-			if left := c.oldLeft(); has(left, partLive) && has(left, partLauncher) == has(c.old, partLauncher) {
+		gone := c.oldGone(goneLooks)
+		c.endStop() // may hang since Push Manager died, and end Live later
+		// its last kill may still work
+		if !gone && !c.oldGone(killLooks) {
+			if c.stillUp() { // died before the stop
 				c.unmark()
 				return
 			}
 			c.endOld()
 		}
-		time.Sleep(c.pause)
+		c.late = true
 	} else { // another boot, and the system starts Live now
 		c.old = nil
 		seen := func() bool { list, _ := c.look(); return len(list) > 0 }

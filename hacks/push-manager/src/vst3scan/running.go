@@ -22,7 +22,7 @@ const (
 	partLive     = "Live"
 	partPush     = "Push3"
 	partLauncher = "launcher" // starts the two others, and starts them again
-	partChild    = "child "   // all else below the launcher, like "child /opt/push3/Ableton Index"
+	partChild    = "child "   // another one below the launcher, like "child /opt/push3/Ableton Index"
 )
 
 // proc is one process. start: field 22 of its stat. Number alone is not enough,
@@ -64,6 +64,11 @@ func nameOf(args []string) string {
 }
 
 func (p proc) child() bool { return strings.HasPrefix(p.part, partChild) }
+
+// ours: may we end this child? Only programs of Ableton itself: they come again with
+// the new Live. Never a server of Wine or a helper of a plugin: a good stop can leave
+// them too, and wineserver can lose its registry when it is killed.
+func (p proc) ours() bool { return strings.HasPrefix(p.part, partChild+"/opt/push3/") }
 
 func has(list []proc, part string) bool {
 	return slices.ContainsFunc(list, func(p proc) bool { return p.part == part })
@@ -131,7 +136,7 @@ func stackIn(root string) (list []proc, err error) {
 	return list, nil
 }
 
-// belowIn: all processes below those of the list that still live, also children of
+// belowIn: the stack and the programs of Ableton (ours) below those of the list that still live, also children of
 // children. The parent must live: else nobody knows whose child it was.
 func belowIn(root string, list []proc) (below []proc) {
 	dirs, _ := os.ReadDir(root)
@@ -149,8 +154,8 @@ func belowIn(root string, list []proc) (below []proc) {
 	for ; len(todo) > 0; todo = todo[1:] {
 		for _, p := range children[todo[0].pid] {
 			todo = append(todo, p)
-			// no command line: about to end. New line in it: would break the marker
-			if p.part != "" && !strings.Contains(p.part, "\n") {
+			// new line in it would break the marker
+			if p.ours() && !strings.Contains(p.part, "\n") || p.part != "" && !p.child() {
 				below = append(below, p)
 			}
 		}
@@ -233,7 +238,7 @@ func (c *Ctl) readOld() (old []proc) {
 		pid, err := strconv.Atoi(f[0])
 		start, err2 := strconv.ParseUint(f[1], 10, 64)
 		p := proc{pid, start, f[2]}
-		if err == nil && err2 == nil && pid > 1 && (p.child() || slices.Contains([]string{partLive, partPush, partLauncher}, p.part)) {
+		if err == nil && err2 == nil && pid > 1 && (p.ours() || slices.Contains([]string{partLive, partPush, partLauncher}, p.part)) {
 			old = append(old, p)
 		}
 	}

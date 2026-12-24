@@ -189,9 +189,20 @@ func TestRecover(t *testing.T) {
 		"old one ends after 8 s": {true, later, func(f *fakeStack) { f.in(40, func() { f.gone(all...) }) }, true, 0, ""},
 		"half of it is left":     {true, later, func(f *fakeStack) { f.gone(partLauncher, partLive) }, true, 1, ""},
 		"stop hung half way":     {true, later, func(f *fakeStack) { f.gone(partLauncher) }, true, 2, ""},
-		"boot brings it":         {true, boot, func(f *fakeStack) { f.gone(all...); f.in(3, func() { f.up(all...) }) }, false, 0, "other"},
-		"boot has the numbers":   {true, boot, never, false, 0, "other"},
-		"boot does not":          {true, boot, func(f *fakeStack) { f.gone(all...) }, true, 0, "other"},
+		// Live crashed after the note, its launcher is well: nobody stopped anything
+		"launcher brought a new Live": {true, later, func(f *fakeStack) { f.gone(partLive); f.up(partLive); f.parent[f.pid] = f.list[0].pid }, false, 0, ""},
+		"launcher brought Live and Push3": {true, later, func(f *fakeStack) { // seen on the Push: 1 s after a crash of Live
+			f.gone(partLive, partPush)
+			f.in(lookEvery, func() { f.up(partPush, partLive); f.parent[f.pid], f.parent[f.pid-1] = f.list[0].pid, f.list[0].pid })
+		}, false, 0, ""},
+		"new Live after 20 s": {true, later, func(f *fakeStack) {
+			f.gone(partLive)
+			f.in(20*lookEvery, func() { f.up(partLive); f.parent[f.pid] = f.list[0].pid })
+		}, false, 0, ""},
+		"launcher without Live": {true, later, func(f *fakeStack) { f.gone(partLive) }, true, 2, ""},
+		"boot brings it":        {true, boot, func(f *fakeStack) { f.gone(all...); f.in(3, func() { f.up(all...) }) }, false, 0, "other"},
+		"boot has the numbers":  {true, boot, never, false, 0, "other"},
+		"boot does not":         {true, boot, func(f *fakeStack) { f.gone(all...) }, true, 0, "other"},
 		// numbers of another boot belong to somebody else now
 		"other boot, look-alikes": {true, later, func(f *fakeStack) { f.gone(partLauncher, partLive) }, true, 0, "other"},
 		"other boot, Live runs":   {true, later, never, false, 0, "other"},
@@ -299,6 +310,30 @@ func TestPauseBeforeStart(t *testing.T) {
 			f.gone(partLive)
 			ctl.Recover(time.Hour)
 		},
+		"Recover, old one ends in the pause": func(ctl *Ctl, f *fakeStack) {
+			f.gone(partLauncher)
+			var end time.Time
+			kill := ctl.kill
+			ctl.kill = func(p proc) { kill(p); end = time.Now().Add(50 * time.Millisecond) }
+			ctl.lives = func(p proc) bool { return p.part == partLive && (end.IsZero() || time.Now().Before(end)) }
+			ctl.tick = 5 * time.Millisecond // 25 ms for the kill
+			ctl.stack = func(a string) error {
+				if d := time.Since(end); d < pause {
+					t.Errorf("start %v after the end", d)
+				}
+				return good(f, a)
+			}
+			ctl.Recover(time.Hour)
+		},
+		"last one ends just after we gave up": func(ctl *Ctl, f *fakeStack) {
+			f.hard = true
+			if ctl.awaitGone(true) {
+				t.Error("gone?")
+			}
+			f.gone(all...)
+			f.at[-1]()
+			_ = ctl.start()
+		},
 		"old one ends after the 35 s": func(ctl *Ctl, f *fakeStack) {
 			ctl.old, f.hard = f.list, true
 			f.in(60*lookEvery, func() { f.gone(all...); f.at[-1]() })
@@ -317,8 +352,51 @@ func TestPauseBeforeStart(t *testing.T) {
 		ctl.pause, ctl.old = pause, f.list
 		_ = ctl.mark()
 		run(ctl, f)
+		if name == "Recover, old one ends in the pause" { // looks at the time itself
+			continue
+		}
+		if ctl.late {
+			t.Errorf("%s: the next start would wait too", name)
+		}
 		if gone.IsZero() || start.IsZero() || start.Sub(gone) < pause {
 			t.Errorf("%s: start %v after the end, killed %v", name, start.Sub(gone), f.killed)
+		}
+	}
+}
+
+// Push Manager and guard died, and the stop script still hangs. It would end Live
+// later, when nobody has a marker. So it goes first, and then we look again.
+func TestRecoverEndsHungStop(t *testing.T) {
+	for name, c := range map[string]struct {
+		before, after func(f *fakeStack) // before we end the script, and with it
+		calls         []string
+		kills         int
+	}{
+		"it did nothing yet":    {func(*fakeStack) {}, func(*fakeStack) {}, nil, 0},
+		"its last kill works":   {func(*fakeStack) {}, func(f *fakeStack) { f.in(2*lookEvery, func() { f.gone(all...) }) }, []string{"start"}, 0},
+		"it ended the launcher": {func(*fakeStack) {}, func(f *fakeStack) { f.gone(partLauncher) }, []string{"start"}, 2},
+		"all are gone":          {func(f *fakeStack) { f.gone(all...) }, func(*fakeStack) {}, []string{"start"}, 0},
+	} {
+		var got calls
+		ended := 0
+		ctl, f := fakeCtl(t, &got, func(f *fakeStack, a string) error {
+			if ended != 1 {
+				t.Errorf("%s: start while the stop still runs", name)
+			}
+			return good(f, a)
+		})
+		ctl.old = f.list
+		_ = ctl.mark()
+		c.before(f)
+		ctl.endStop = func() {
+			if ended++; !exists(ctl.marker) {
+				t.Errorf("%s: marker went too early", name)
+			}
+			c.after(f)
+		}
+		ctl.Recover(time.Hour)
+		if ended != 1 || !slices.Equal(got.list, c.calls) || len(f.killed) != c.kills || exists(ctl.marker) || len(f.list) != 3 {
+			t.Errorf("%s: %d ends, calls %v, killed %v, marker %v, stack %v", name, ended, got.list, f.killed, exists(ctl.marker), f.list)
 		}
 	}
 }

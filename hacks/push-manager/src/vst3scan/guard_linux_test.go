@@ -113,7 +113,7 @@ func newMadePush(t *testing.T) *madePush {
 	if err := os.Chmod(p.path("push3"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	p.put("live", "77")
+	p.put("live", "4999999") // no real number: a script of the test can get a small one
 	t.Setenv(dirEnv, p.dir)
 	t.Cleanup(func() { // scripts that hold
 		for _, a := range []string{"stop", "start", "work"} {
@@ -488,6 +488,24 @@ func TestBothKilled(t *testing.T) {
 	p.drop("hold-stop")
 	pushCtl(p.dir).Recover(time.Hour)
 	p.back(1)
+}
+
+// Both die while the stop script hangs. It must not end Live after the next Push
+// Manager has said that all is well.
+func TestBothKilledStopHangs(t *testing.T) {
+	p := newMadePush(t)
+	p.put("hold-stop", "")
+	m := p.manager()
+	p.until("stop", 10*time.Second, func() bool { return slices.Contains(p.calls(), "stop") })
+	p.signal(p.guards()[0], syscall.SIGKILL)
+	_ = m.Process.Kill()
+	_ = m.Wait()
+	pushCtl(p.dir).Recover(time.Hour)
+	p.drop("hold-stop")
+	time.Sleep(500 * time.Millisecond)
+	if !p.has("live") || p.has("plugins/live-stopped") || !slices.Equal(p.calls(), []string{"stop"}) {
+		t.Errorf("live %v, marker %v, calls %v", p.has("live"), p.has("plugins/live-stopped"), p.calls())
+	}
 }
 
 // Live must find what a boot gives, whoever starts it. Push Manager itself runs at

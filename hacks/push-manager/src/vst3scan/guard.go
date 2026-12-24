@@ -17,9 +17,12 @@ package vst3scan
 //     guard is gone, then look for Live again. So never two starts at once.
 //     No answer in 30 s = it is frozen, go on without it.
 //  5. Input closed, or no line for 180 s after the first script: guard takes
-//     over. No script yet: Live was not stopped, end. Else it waits until the last
-//     script is gone (30 s, then kills it), does 8 and the pause after a stop, and
-//     "start Live" (9). From then on it says no "ok".
+//     over. From then on it says no "ok".
+//     No script yet: nobody stopped Live. The old stack runs (16 a.): marker goes,
+//     end. None of the ones we wrote down lives: start (9). Else: leave all as it is,
+//     with the marker.
+//     A script was told: wait until the last one is gone (30 s, then kill it), do 8
+//     and the pause after a stop, then start (9).
 //  6. Changes begin after 8 and end 60 s later. So the guard never starts Live in
 //     the middle of a change.
 //  7. Next Push Manager with a marker waits until the lock is free, then looks.
@@ -29,10 +32,12 @@ package vst3scan
 //  8. What the stop script says does not count. Before the stop we write down all
 //     processes of the old stack (Live, Push3, launcher), and their children (12).
 //     After it we look 5 times a second until none of the stack is there, 30 s at
-//     most. Then we kill (13) the ones we wrote down that still live, once, and look
-//     5 s more. Still something: no change at all, the marker stays, and we look for
-//     5 min more before the start. Pause: 5 s between the end of the last old one and
-//     the start, whoever does it and however long the end took.
+//     most. Then we kill (13) the ones we wrote down that still live, once: 5 s for
+//     them to end, and 5 s more until none of the stack is there, so 10 s at most.
+//     Still something: no change at all, the marker stays, and we look for 5 min more
+//     before the start. Pause: 5 s between the end of the last old one and
+//     the start, whoever does it and however long the end took. We gave up waiting:
+//     always make the pause right before the start, also when nobody is left by then.
 //  9. Start only when the old ones are gone. Three tries. Done = a new Live (not
 //     the launcher, not an old one) is there, and the same one 3 s later. Launcher
 //     there but no Live: wait, 60 s at most, then give up: push3 starts no second
@@ -50,8 +55,13 @@ package vst3scan
 //         812 2345 Live                             number, start time (field 22 of
 //         830 2391 child /opt/push3/Ableton Index   stat), what it is
 //     What it is: Live, Push3, launcher, or "child " and the first word of its
-//     command line. A child is all that has one of the old ones above it (parent of
-//     parent...) while that one lives. Never one that only has the same name.
+//     command line. A child has one of the old ones above it (parent of parent...)
+//     while that one lives, and is a program in /opt/push3/. All others below them are
+//     not written down and never killed by us: wineserver, helpers of plugins. Never
+//     one that only has the same name.
+//     We look for children twice: before the stop, and right before a kill (13). A new
+//     Live or Push3 below an old one that lives is an old one from the second look on,
+//     as "Live" or "Push3": the old launcher made it.
 //     Boot id cannot be read: no marker, so no stop (1). The marker has no boot id,
 //     or the one of another boot: it still says "Live was stopped", but its other
 //     lines do not count. Nobody is an old one then, nobody is killed for it.
@@ -67,10 +77,22 @@ package vst3scan
 //     marker go.
 // 16. Next Push Manager with a marker (7).
 //     Marker of this boot, or the system runs for 90 s: wait 10 s (an old version has
-//     no guard, its stop may still run), then look as after a stop (8), then start.
-//     But old Live there after 30 s, and its launcher too (or we wrote down no
-//     launcher): it was never stopped, the marker goes. Launcher gone and Live not: a
-//     stop began, so go on with it.
+//     no guard, its stop may still run). Then look until those we WROTE DOWN are gone
+//     (Live, Push3, launcher), 30 s at most. Not "none of the stack" as in 8: a new
+//     one may run already, and must stay.
+//     Then, gone or not: a stop script may still hang since Push Manager died, and
+//     would end Live later. Kill each process whose arguments are exactly a shell
+//     (sh, bash, dash, ash), its options, /etc/init.d/push3, stop. With its group, if
+//     it leads one. No other program, no "start", no "restart".
+//     Gone: pause, then start (9), and that starts nothing if a new Live or launcher is
+//     there. Not gone: look 5 s more, the last kill of the script may still work. Then:
+//       a. The launcher we wrote down lives, and any Live runs, the old one or a new
+//          one (Live crashed, the launcher made another): never stopped. Marker goes,
+//          nothing else. No launcher written down: the old Live must live.
+//       b. Launcher gone, old Live there: a stop began. Launcher there, no Live at all:
+//          there is nothing to lose. Both, and all else: kill (13), pause, start.
+//     Not solved: launcher and Live got a kill from the script, the script is gone, and
+//     both need more than 45 s to end. That looks like a.
 //     Marker of another boot and less than 90 s: the system starts Live itself. Wait
 //     for the first of its processes, 90 s of uptime at most, then 9.
 
