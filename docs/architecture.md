@@ -316,7 +316,15 @@ A window of a plugin in the web page is a second copy of the plugin. `plugin-lin
 | `/data/.vst3/X.vst3` | What Live loads: the plugin, or ours |
 | `/data/.vst3-linked/X.vst3` | Ours, ready to go in. Or the plugin, while ours is in |
 | `/data/.vst3-linked/X.vst3.new` | A newer one of ours, until the next restart of Live |
-| `/data/push-hack/plugins/links.json` | The switches that are on |
+| `/data/push-hack/plugins/links.json` | `off`: installed by us, turned off. `on`: copied by hand, turned on. `asked`: turned since the last restart of Live |
+
+The link is on for each plugin in `state.json` that is not in `off`, but never by itself for a bundle with
+`livedevice.json`. An older `links.json` had only `on`, for all: names of installed plugins there go at the next save.
+`Store::links_ready` makes our bundles while Live runs: after a restart, when Push Manager starts, and right before Live
+stops. For a plugin in `staged/` it makes them for the version that comes, so one restart brings both. Trouble with that
+goes to the log, and the plugin goes in without the link. The page asks for a restart only for a switch in `asked`.
+The check of an install loads the plugin a second time through a link in the job's folder (`Work::check_link`). If only that
+fails, the plugin goes to `off`.
 
 `Store::set_link` turns a switch and makes our bundle, while Live runs. At the next restart of
 Live, the two bundles change places in one step of the disk, so a power cut leaves

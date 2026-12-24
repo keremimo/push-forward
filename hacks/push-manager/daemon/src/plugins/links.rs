@@ -1,17 +1,18 @@
 //! The live link: `plugin-link` (crates/plugin-link) in front of a plugin, so that its window in the
-//! page edits the one in Live. A switch for each plugin, off at first.
+//! page edits the one in Live. On for each plugin that we installed, if nobody turned it off. Off for one
+//! that the user copied by hand, if nobody turned it on.
 //!
 //!     .vst3/X          what Live loads: the plugin, or ours
 //!     .vst3-linked/X   ours, ready to go in, or the plugin while ours is in
 //!     .vst3-linked/X.new   a newer one of ours
-//!     links.json       the switches
+//!     links.json       {"off": of ours, "on": copied by hand, "asked": turned, Live must restart}
 //!
 //! In and out is one step: the two change places (RENAME_EXCHANGE), only while Live is stopped. So a cut
 //! leaves the one or the other, and the disk alone says which. The folder is not below push-hack: ours
 //! needs only itself and the plugin, so a Push without Push Manager still plays it.
 
 use super::apply::join;
-use super::bundles::exists;
+use super::bundles::{exists, has_live_device, is_bundle};
 use super::disk::{self, Clock, Done, Fault, enter, hash_but, new_name, path_in, top};
 use super::state::{READY, State};
 use super::store::Store;
@@ -49,6 +50,36 @@ pub struct Link {
     /// The switch. Not the same as `is_in`: Live must restart.
     pub on: bool,
     pub is_in: bool,
+    /// Somebody turned the switch: the page says that Live must restart. Not for one that is on by itself.
+    pub waits: bool,
+}
+
+/// Names of bundles.
+type Names = BTreeSet<String>;
+
+#[derive(Clone, Default, PartialEq)]
+struct Switches {
+    /// Stays when the plugin goes: installed again, it is still off.
+    off: Names,
+    /// Only for bundles that we did not install. Before, all that were on: the others go at the next save.
+    on: Names,
+    /// Turned since the last restart of Live.
+    asked: Names,
+}
+
+impl Switches {
+    /// `ours`: bundles that we installed.
+    fn is_on(&self, ours: &Names, bundle: &str) -> bool {
+        match ours.contains(bundle) {
+            true => !self.off.contains(bundle),
+            false => self.on.contains(bundle),
+        }
+    }
+}
+
+fn ours_in(state: &State) -> Names {
+    let paths = state.plugins.iter().flat_map(|p| p.bundles.keys());
+    paths.map(|path| disk::base(path).to_owned()).collect()
 }
 
 /// The folder where the devices of this plugin wait for a window: link-PID-NO.sock.
@@ -156,81 +187,142 @@ impl Store {
         Ok(Two { vst3, linked })
     }
 
-    fn switches(&self) -> Result<BTreeSet<String>, String> {
+    fn switches(&self) -> Result<Switches, String> {
         let data = match top(&self.paths.dir).and_then(|dir| disk::read(&dir, SWITCHES.as_ref())) {
-            Err(Fault::Gone(_)) => return Ok(BTreeSet::new()),
+            Err(Fault::Gone(_)) => return Ok(Switches::default()),
             data => data?,
         };
         let all: Value = serde_json::from_slice(&data).map_err(|e| format!("{SWITCHES}: {e}"))?;
-        let names = all["on"].as_array().into_iter().flatten();
-        Ok(names.filter_map(|n| n.as_str().map(String::from)).collect())
+        let names = |key: &str| {
+            let names = all[key].as_array().into_iter().flatten();
+            names.filter_map(|n| n.as_str().map(String::from)).collect()
+        };
+        Ok(Switches {
+            off: names("off"),
+            on: names("on"),
+            asked: names("asked"),
+        })
     }
 
-    fn save_switches(&self, on: &BTreeSet<String>) -> Done {
-        let data = json!({ "on": on }).to_string();
+    fn save_switches(&self, all: &Switches, ours: &Names) -> Done {
+        let on: Names = all.on.difference(ours).cloned().collect();
+        let data = json!({ "off": all.off, "on": on, "asked": all.asked }).to_string();
         self.disk
             .write(&top(&self.paths.dir)?, SWITCHES, data.as_bytes())
     }
 
-    /// A switch was turned after the last restart of Live.
+    /// Bundles that ours stands in front of, or comes. Never the device of a hack by itself.
+    fn wanted(&self, all: &Switches, ours: &Names) -> Names {
+        let is_device = |name: &String| {
+            let staged = PathBuf::from(path_in(&self.staged, name));
+            self.places(name)
+                .iter()
+                .chain([&staged])
+                .any(|at| has_live_device(at))
+        };
+        let own = ours.difference(&all.off).filter(|name| !is_device(name));
+        own.chain(all.on.difference(ours)).cloned().collect()
+    }
+
+    /// A switch was turned after the last restart of Live. Asked each second, so it hashes nothing.
     pub fn links_wait(&self) -> bool {
-        let there = |link: &Link| exists(self.paths.vst3.join(&link.bundle));
-        self.links().is_ok_and(|all| {
-            let mut all = all.iter();
-            all.any(|link| link.on != link.is_in && there(link))
-        })
+        let look = || {
+            let (all, ours) = (self.switches()?, ours_in(&*self.look()?));
+            let mut names = all.off.iter().chain(&all.on).chain(&all.asked);
+            Ok::<_, String>(names.any(|name| self.link_waits(&all, &ours, name)))
+        };
+        look().unwrap_or(false)
     }
 
-    /// The bundle is out while Windows plugins are off, and comes back.
-    fn is_aside(&self, bundle: &str) -> bool {
-        exists(path_in(&self.staged, bundle))
+    fn link_waits(&self, all: &Switches, ours: &Names, bundle: &str) -> bool {
+        let (on, is_in) = (all.is_on(ours, bundle), self.looks_in(bundle));
+        let turned = !ours.contains(bundle) || all.asked.contains(bundle) || !on;
+        on != is_in && turned && exists(self.paths.vst3.join(bundle))
     }
 
-    /// Turns the switch of a bundle in the plugin folder ("X.vst3"). It works at the next restart of
-    /// Live. Live can run: this only writes beside.
+    /// Ours is in front, by its file alone. Only to show it.
+    fn looks_in(&self, bundle: &str) -> bool {
+        exists(self.paths.vst3.join(bundle).join(PROGRAMS).join(WHERE))
+    }
+
+    /// Turns the switch of a bundle ("X.vst3"). It works at the next restart of Live. Live can run: this
+    /// only writes beside.
     pub fn set_link(&self, bundle: &str, on: bool) -> Result<(), String> {
         let _mine = self.take();
-        let mut all = self.switches()?;
+        let (before, ours) = (self.switches()?, ours_in(&self.load()?));
         if on {
-            if !super::bundles::is_bundle(bundle) || bundle.contains('/') {
+            if !is_bundle(bundle) || bundle.contains('/') {
                 return Err(format!("{bundle} is not a plugin"));
             }
             let two = self.make_two()?;
-            if !disk::there(&two.vst3, bundle)? {
+            if !disk::there(&two.vst3, bundle)? && !self.comes(&ours, bundle) {
                 return Err(format!("{bundle} is not in the plugin folder"));
             }
-            self.prepare(&two, bundle)?;
+            self.prepare(&two, &ours, bundle)?;
         }
-        let new = match on {
-            true => all.insert(bundle.into()),
-            false => all.remove(bundle),
+        let is_in = match self.two()? {
+            Some(two) => is_ours(&two.vst3, bundle)?,
+            None => false,
         };
-        match new {
-            true => Ok(self.save_switches(&all)?),
-            false => Ok(()),
+        let mut all = before.clone();
+        let set = |names: &mut Names, there: bool| match there {
+            true => _ = names.insert(bundle.into()),
+            false => _ = names.remove(bundle),
+        };
+        let own = ours.contains(bundle);
+        set(&mut all.off, own && !on);
+        set(&mut all.on, !own && on);
+        set(&mut all.asked, on != is_in);
+        match all == before {
+            true => Ok(()),
+            false => Ok(self.save_switches(&all, &ours)?),
         }
     }
 
-    /// All switches that are on, and all plugins that ours stands in front of.
-    pub fn links(&self) -> Result<Vec<Link>, String> {
-        let on = self.switches()?;
-        let two = self.two()?;
-        let mut all = on.clone();
-        if let Some(two) = &two {
-            all.extend(self.linked_names(two)?);
-        }
-        let link = |bundle: String| {
-            let is_in = match &two {
-                Some(two) => is_ours(&two.vst3, &bundle)?,
-                None => false,
-            };
-            Ok(Link {
-                on: on.contains(&bundle),
-                is_in,
-                bundle,
-            })
+    /// For a plugin that does not load through ours. false: it was off.
+    pub(super) fn link_off(&self, bundle: &str, off: bool) -> Result<bool, String> {
+        let _mine = self.take();
+        let (mut all, ours) = (self.switches()?, ours_in(&self.load()?));
+        let new = match off {
+            true => all.off.insert(bundle.into()),
+            false => all.off.remove(bundle),
         };
-        all.into_iter().map(link).collect()
+        if new {
+            self.save_switches(&all, &ours)?;
+        }
+        Ok(new)
+    }
+
+    /// Makes ours for a bundle in the folder of a job, to try it. As `folder`/`name`.
+    pub(super) fn try_link(&self, bundle: &Path, folder: &Path, name: &str) -> Result<(), String> {
+        let (Some(from), Some(file)) = (bundle.parent(), bundle.file_name()) else {
+            return Err(format!("{} is not a plugin", bundle.display()));
+        };
+        let new = self.plan_link(&self.in_tmp(from)?, &file.to_string_lossy(), from)?;
+        Ok(self.build(&self.in_tmp(folder)?, name, &new)?)
+    }
+
+    /// It is in staged/, and goes in at a restart.
+    fn comes(&self, ours: &Names, bundle: &str) -> bool {
+        ours.contains(bundle) && exists(path_in(&self.staged, bundle))
+    }
+
+    /// All plugins that we installed, all switches that are on, and all that ours stands in front of. For
+    /// the page: hashes nothing.
+    pub fn links(&self) -> Result<Vec<Link>, String> {
+        let (all, ours) = (self.switches()?, ours_in(&*self.look()?));
+        let wanted = self.wanted(&all, &ours);
+        let mut names: Names = ours.union(&wanted).cloned().collect();
+        if let Some(two) = self.two()? {
+            names.extend(self.linked_names(&two)?);
+        }
+        let link = |bundle: String| Link {
+            on: wanted.contains(&bundle),
+            is_in: self.looks_in(&bundle),
+            waits: self.link_waits(&all, &ours, &bundle),
+            bundle,
+        };
+        Ok(names.into_iter().map(link).collect())
     }
 
     /// Where the maker's own bundle is now: for the window, which loads it too.
@@ -262,9 +354,7 @@ impl Store {
         let names = names
             .into_iter()
             .filter_map(|(name, _)| name.into_string().ok());
-        Ok(names
-            .filter(|name| super::bundles::is_bundle(name))
-            .collect())
+        Ok(names.filter(|name| is_bundle(name)).collect())
     }
 
     /// The maker's bundle that ours stands in front of has this hash. None: ours is not there.
@@ -278,13 +368,41 @@ impl Store {
         }
     }
 
+    /// Before Live stops, and while it runs: ours is ready for all that want it, also for a plugin that goes
+    /// in at the next restart. Who calls it has the store. Trouble is for the log: the plugin works without.
+    pub(super) fn links_ready(&self, state: &State) {
+        let all = || {
+            let (switches, ours) = (self.switches()?, ours_in(state));
+            let mut wanted = self.wanted(&switches, &ours);
+            wanted.retain(|name| self.comes(&ours, name) || exists(self.paths.vst3.join(name)));
+            if wanted.is_empty() {
+                return Ok(());
+            }
+            let two = self.make_two()?;
+            for name in wanted {
+                if let Err(e) = self.prepare(&two, &ours, &name) {
+                    no_link(&name, e);
+                }
+            }
+            Ok::<_, String>(())
+        };
+        if let Err(e) = all() {
+            crate::log::line(&format!("plugins: links: {e}"));
+        }
+    }
+
     /// Makes ours for this plugin, beside it. Nothing to do: it is there, and of this release.
-    fn prepare(&self, two: &Two, bundle: &str) -> Done {
+    fn prepare(&self, two: &Two, all: &Names, bundle: &str) -> Done {
         let in_place = ours(&two.vst3, bundle)?;
-        let (real, target) = match in_place {
+        let (behind, target) = match in_place {
             Some(_) => (&two.linked, format!("{bundle}{NEW}")),
             None => (&two.vst3, bundle.to_owned()),
         };
+        let staged = match self.comes(all, bundle) {
+            true => Some(enter(&top(&self.paths.dir)?, "staged")?),
+            false => None,
+        };
+        let real = staged.as_ref().unwrap_or(behind);
         if in_place.is_some() && !is_plugin(&two.linked, bundle)? {
             return Err(Fault::Gone(format!(
                 "the plugin behind the link is missing: {bundle}"
@@ -298,7 +416,7 @@ impl Store {
                 path.display()
             )));
         }
-        let new = self.plan_link(real, bundle)?;
+        let new = self.plan_link(real, bundle, &self.linked_path())?;
         let good = |text: &Option<String>| text.as_ref() == Some(&new.text);
         if good(&waits) {
             return Ok(());
@@ -327,7 +445,8 @@ impl Store {
         self.disk.remove_tree(&tmp, &gone)
     }
 
-    fn plan_link(&self, real: &Folder, bundle: &str) -> Done<New> {
+    /// `from`: where the plugin will be.
+    fn plan_link(&self, real: &Folder, bundle: &str, from: &Path) -> Done<New> {
         let program = program(real, bundle)?;
         #[cfg(not(test))]
         let own = PROGRAM.to_vec();
@@ -346,11 +465,7 @@ impl Store {
             (path.clone(), disk::hex(Sha256::new_with_prefix(data)))
         };
         let hash = disk::hash_all(files.iter().map(hash).collect());
-        let at = self
-            .linked_path()
-            .join(bundle)
-            .join(PROGRAMS)
-            .join(&program);
+        let at = from.join(bundle).join(PROGRAMS).join(&program);
         let text = format!("{}\n{}\n{hash}\n", at.display(), sockets(bundle).display());
         Ok(New { files, text })
     }
@@ -384,7 +499,10 @@ impl Store {
         let Some(two) = self.two()? else {
             return Ok(());
         };
-        let on = self.switches().map_err(Fault::Failed)?;
+        // a damaged file: only what must go out does
+        let wanted = self.switches().ok();
+        let wanted = wanted.map(|all| self.wanted(&all, &ours_in(state)));
+        let stays = |name: &String| wanted.as_ref().is_none_or(|all| all.contains(name));
         let no_windows = !self.switch().on;
         let waits = state
             .plugins
@@ -394,7 +512,7 @@ impl Store {
         let waits: BTreeSet<&str> = waits.map(|path| disk::base(path)).collect();
         let mut moved = false;
         for name in self.linked_names(&two)? {
-            if on.contains(&name) && !waits.contains(&name[..]) || !is_plugin(&two.linked, &name)? {
+            if stays(&name) && !waits.contains(&name[..]) || !is_plugin(&two.linked, &name)? {
                 continue;
             }
             until.late()?;
@@ -409,33 +527,58 @@ impl Store {
         self.sync_two(&two, moved)
     }
 
-    /// Live is stopped, after plugins changed: ours goes in where the switch is on.
-    pub(super) fn links_in(&self, until: Clock) -> Done {
+    /// Live is stopped, after plugins changed: ours goes in where the switch is on. One with trouble does not
+    /// hold up the others. Err: only for a switch that the user turned, the rest is for the log.
+    pub(super) fn links_in(&self, until: Clock) -> Result<(), String> {
         let Some(two) = self.two()? else {
             return Ok(());
         };
-        let mut moved = false;
-        for name in self.switches().map_err(Fault::Failed)? {
-            let new = format!("{name}{NEW}");
-            let (from, real) = match is_ours(&two.vst3, &name)? {
-                true => (&new, &two.linked),
-                false => (&name, &two.vst3),
-            };
-            // nothing there: the plugin is gone, or was moved by hand
-            if !disk::there(&two.vst3, &name)? {
-                continue;
-            }
-            let Some(text) = ours(&two.linked, from)? else {
-                continue;
-            };
-            // the user can have put another version there, with another program in it
-            if has_program(real, &name, &text)? {
-                until.late()?;
-                self.disk.exchange(&two.linked, from, &two.vst3, &name)?;
-                moved = true;
+        let (all, ours) = (self.switches()?, ours_in(&self.load()?));
+        let (mut moved, mut done) = (false, Ok(()));
+        for name in self.wanted(&all, &ours) {
+            match self.link_in(&two, &name, until) {
+                Ok(went) => moved |= went,
+                Err(e) if ours.contains(&name) && !all.asked.contains(&name) => no_link(&name, e),
+                Err(e) => done = join(done, Err(e.into())),
             }
         }
-        self.sync_two(&two, moved)
+        join(done, self.sync_two(&two, moved).map_err(String::from))
+    }
+
+    fn link_in(&self, two: &Two, name: &str, until: Clock) -> Done<bool> {
+        let new = format!("{name}{NEW}");
+        // nothing there: the plugin is gone, or was moved by hand
+        if !disk::there(&two.vst3, name)? {
+            return Ok(false);
+        }
+        // the user can have put another version there, with another program in it
+        let fits = |real: &Folder, from: &str| match ours(&two.linked, from)? {
+            Some(text) => has_program(real, name, &text),
+            None => Ok(false),
+        };
+        if is_ours(&two.vst3, name)? {
+            if !fits(&two.linked, &new)? {
+                return Ok(false);
+            }
+            until.late()?;
+            self.disk.exchange(&two.linked, &new, &two.vst3, name)?;
+            return Ok(true);
+        }
+        if fits(&two.vst3, &new)? {
+            // made for the plugin that has just come: first to its own name
+            until.late()?;
+            if is_ours(&two.linked, name)? {
+                self.disk.exchange(&two.linked, &new, &two.linked, name)?;
+            } else if !disk::there(&two.linked, name)? {
+                self.disk.rename(&two.linked, &new, &two.linked, name)?;
+            }
+        }
+        if !fits(&two.vst3, name)? {
+            return Ok(false);
+        }
+        until.late()?;
+        self.disk.exchange(&two.linked, name, &two.vst3, name)?;
+        Ok(true)
     }
 
     fn sync_two(&self, two: &Two, moved: bool) -> Done {
@@ -446,25 +589,37 @@ impl Store {
         self.disk.sync(&two.linked)
     }
 
-    /// Live runs: ours goes from the folder beside where nobody wants it, and a newer one gets ready. Who
-    /// calls it has the store.
-    pub(super) fn tidy_links(&self) -> Result<(), String> {
+    /// Live runs: ours goes from the folder beside where nobody wants it, and a newer one gets ready.
+    /// `restarted`: Live has just started. Who calls it has the store.
+    pub(super) fn tidy_links(&self, restarted: bool) -> Result<(), String> {
+        let state = self.load()?;
+        let done = self.drop_links(&state, restarted);
+        self.links_ready(&state);
+        done
+    }
+
+    fn drop_links(&self, state: &State, restarted: bool) -> Result<(), String> {
         let Some(two) = self.two()? else {
             return Ok(());
         };
-        let mut on = self.switches()?;
-        let before = on.len();
+        let (before, ours) = (self.switches()?, ours_in(state));
+        let mut all = before.clone();
+        if restarted {
+            all.asked.clear();
+        }
         let mut gone = Vec::new();
-        for name in &on {
+        for name in all.on.union(&all.asked) {
             let there = disk::there(&two.vst3, name)? || is_plugin(&two.linked, name)?;
-            if !there && !self.is_aside(name) {
+            if !there && !exists(path_in(&self.staged, name)) {
                 gone.push(name.clone()); // the plugin was removed
             }
         }
-        on.retain(|name| !gone.contains(name));
-        if on.len() != before {
-            self.save_switches(&on)?;
+        all.on.retain(|name| !gone.contains(name));
+        all.asked.retain(|name| !gone.contains(name));
+        if all != before {
+            self.save_switches(&all, &ours)?;
         }
+        let on = self.wanted(&all, &ours);
         let mut done = Ok(());
         let names = two
             .linked
@@ -477,15 +632,11 @@ impl Store {
                 done = join(done, self.drop_ours(&two, name).map_err(String::from));
             }
         }
-        for name in &on {
-            if self.is_aside(name) && !disk::there(&two.vst3, name)? {
-                continue;
-            }
-            let prepared = self
-                .prepare(&two, name)
-                .map_err(|e| format!("{name}: {}", String::from(e)));
-            done = join(done, prepared);
-        }
         done
     }
+}
+
+fn no_link(name: &str, e: Fault) {
+    let e = String::from(e);
+    crate::log::line(&format!("plugins: {name}: no live link: {e}"));
 }

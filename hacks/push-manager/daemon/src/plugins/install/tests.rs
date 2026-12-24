@@ -1,9 +1,11 @@
 use super::super::bundles::exists;
 use super::super::disk::cut;
-use super::super::job::tests::{Bench, PRESET1, PRESET2, classes, did, notes, quick, sum, zipped};
+use super::super::job::tests::{
+    Bench, Looks, PRESET1, PRESET2, classes, did, notes, quick, sum, zipped,
+};
 use super::super::packs::clean_name;
 use super::super::state::{REMOVING, RESTART, STAGED};
-use super::super::store::tests::shop::{SURGE, VITAL, hash_at, want_err};
+use super::super::store::tests::shop::{SO, SURGE, VITAL, hash_at, want_err};
 use super::*;
 use crate::run::Stop;
 use std::collections::BTreeMap;
@@ -159,6 +161,48 @@ fn check_fails() {
     let e = sh.try_install(&r).unwrap_err();
     assert_eq!(e, "The package of Vital does not hold No.vst3.");
     sh.nothing();
+}
+
+/// Alone it loads, through our link not: it goes in without.
+#[test]
+fn check_fails_with_the_link() {
+    let mut sh = Bench::new();
+    let r = sh.recipe();
+    sh.put(sh.dir("plugin-link.so"), "link");
+    let looks = |good: bool| -> Looks {
+        Arc::new(move |bundle: &Path| {
+            let own = std::fs::read_to_string(bundle.join(SO)).unwrap();
+            match own == "link" && !good {
+                true => Err("needs more".into()),
+                false => Ok(classes(&[VITAL])),
+            }
+        })
+    };
+    sh.looks = looks(false);
+    let got = sh.installs(&r);
+    let note =
+        "Vital does not work with Edit live, so that is off. Its window does not change your Set.";
+    assert_eq!(got.notes, [note]);
+    assert_eq!(sh.checks.lock().unwrap().len(), 4); // two bundles, each alone and with it
+    sh.restarted();
+    sh.want_file(sh.so("Vital.vst3"), "one");
+    let on = |sh: &Bench| sh.links().unwrap().iter().filter(|l| l.on).count();
+    assert_eq!(on(&sh), 0);
+
+    let mut sh = Bench::new();
+    let mut r = sh.recipe();
+    sh.put(sh.dir("plugin-link.so"), "link");
+    sh.looks = looks(false);
+    // the install fails after the check: off is taken back
+    r.package.class_ids = vec![SURGE.into()];
+    sh.try_install(&r).unwrap_err();
+    let list = std::fs::read_to_string(sh.dir("links.json")).unwrap();
+    assert_eq!(list, r#"{"off":[],"on":[],"asked":[]}"#);
+    r.package.class_ids = vec![VITAL.into()];
+    sh.looks = looks(true);
+    assert_eq!(sh.installs(&r).notes, [""; 0]);
+    sh.restarted();
+    sh.want_file(sh.so("Vital.vst3"), "link");
 }
 
 #[test]

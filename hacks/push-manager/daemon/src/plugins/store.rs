@@ -295,7 +295,7 @@ impl Store {
         self.load_finished().map(drop)
     }
 
-    /// Before Live stops: ends a cut set. If that cannot be done, `apply` says why. Err: another change
+    /// Before Live stops: ends a cut set, and makes the live links ready. If that cannot be done, `apply` says why. Err: another change
     /// takes longer than `wait`.
     pub fn hold(self: &Arc<Self>, wait: Duration) -> Result<Steady, String> {
         if !self.taken.take(Some(wait)) {
@@ -305,7 +305,10 @@ impl Store {
             store: self.clone(),
             trouble: None,
         };
-        steady.trouble = self.load_finished().err();
+        match self.load_finished() {
+            Ok(state) => self.links_ready(&state),
+            Err(e) => steady.trouble = Some(e),
+        }
         Ok(steady)
     }
 

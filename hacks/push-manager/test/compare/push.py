@@ -158,7 +158,12 @@ def newer_libc():
 # --- for each case ---
 
 def reset():
-    """Switches as at the start."""
+    """Switches as at the start. Edit live is off for all plugins of the test: Go has no such thing, and the
+    rows, files and renames are those of the plugins alone. Its own tests are in Rust."""
+    names = ["Alpha", "Bad", "Below", "Beta", "Beta FX", "Ends", "Gamma", "Hack", "Hangs", "Lead", "Mine", "Old", "Other", "Säge Ω 2", "W", *("Many %02d" % i for i in range(100))]
+    os.makedirs(P, exist_ok=True)
+    with open(P + "/links.json", "w") as f:
+        json.dump({"off": [n + ".vst3" for n in names]}, f)
     for n in os.listdir(S):
         if re.match("(hold|at|how|time)-|calls$|pid$", n):
             os.remove(S + "/" + n)

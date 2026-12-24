@@ -611,7 +611,7 @@ impl Store {
             let dropped = join(wine, self.drop_packs(&mut state, &mut out.notes));
             join(dropped, self.empty_trash(&state).map_err(String::from))
         });
-        let done = join(done, self.tidy_links());
+        let done = join(done, self.tidy_links(true));
         out.error = done.err().unwrap_or_default();
         out
     }
@@ -719,7 +719,7 @@ impl Store {
             }
         });
         let done = join(done, self.clear_jobs().map_err(String::from));
-        let done = join(done, self.tidy_links());
+        let done = join(done, self.tidy_links(false));
         out.error = done.err().unwrap_or_default();
         out
     }
@@ -819,7 +819,7 @@ impl Store {
         let clock = Clock(Some(until));
         let done = self.links_out(&self.load()?, clock);
         let done = done.map_err(String::from).and_then(|()| self.apply(until));
-        let links = self.links_in(clock).map_err(String::from);
+        let links = self.links_in(clock);
         match (done, links) {
             (Ok(mut done), Err(e)) => {
                 let both = join(

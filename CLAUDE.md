@@ -387,7 +387,9 @@ Rules that must not break:
   both, never "who is there". The owner holds `/data/push-hack/plugins/owner.lock` (`flock`) before it
   reads or writes anything of plugins, racks or plugin folders, until it ends. One thing at a time:
   jobs, restarts of Live, updates and Prepare ask for the turn, which is in Go (`src/turns.go`).
-- **Live link** (`daemon/src/plugins/links.rs`, `crates/plugin-link`): in and out is one
+- **Live link** (`daemon/src/plugins/links.rs`, `crates/plugin-link`): on for each plugin in `state.json`, only "off" is
+  stored. Off for a plugin copied by hand, never by itself for a bundle with `livedevice.json`. Trouble with the link never
+  keeps a plugin out. In and out is one
   `RENAME_EXCHANGE` while Live is stopped, never two renames. The maker's bundle never changes: it is in
   `.vst3` or in `.vst3-linked`. Ours is ours only when all its files have the hash in its `link.txt`.
   Else never touch it. Before plugins change, ours goes out (`links_out`); if that fails, no plugin

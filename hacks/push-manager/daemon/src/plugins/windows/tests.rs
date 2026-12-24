@@ -500,6 +500,7 @@ fn fill_empty_leaves_windows_out() {
 fn off_takes_its_link_out() {
     let (sh, wine) = shop();
     sh.put(sh.dir("plugin-link.so"), "link");
+    sh.set_link("Linux.vst3", false).unwrap();
     let loader = |sh: &Shop, data: &str| {
         let job = sh.new_job();
         let from = job.work.join("Win.vst3/Contents");
@@ -525,14 +526,13 @@ fn off_takes_its_link_out() {
     let hash = |sh: &Shop| hash_at(sh.real_bundle("Win.vst3").unwrap()).unwrap();
     let link = |sh: &Shop| -> Vec<_> {
         let all = sh.links().unwrap().into_iter();
-        all.map(|l| (l.on, l.is_in)).collect()
+        let win = all.filter(|l| l.bundle == "Win.vst3");
+        win.map(|l| (l.on, l.is_in)).collect()
     };
     loader(&sh, "one");
     again(&sh);
     let maker = hash(&sh);
-    sh.set_link("Win.vst3", true).unwrap();
-    assert!(sh.links_wait());
-    again(&sh);
+    // on by itself, with the same restart
     assert_eq!((link(&sh), hash(&sh)), (vec![(true, true)], maker.clone()));
 
     sh.set_switch(OFF).unwrap();

@@ -185,15 +185,19 @@ type a serial number, to log in, or to look at the plugin's presets and settings
    On a phone, use the text field below the window: **Send text**, **Enter**, **Delete**.
 4. Press **Close**.
 
-The window is a second copy of the plugin. What you change there does not change your Set, but see **Edit live**. What the
+The window is a second copy of the plugin. With **Edit live** it changes the plugin in your Set too. If the plugin is not in your Set, the changes stay in the window. What the
 plugin saves on the disk, such as a preset or a serial number, is saved in the same place as from
 Live. Some plugins look for it only when they load: restart Live, or load the plugin again.
 
-**Edit live.** Turn this switch on in the plugin's row, or in its window, and press **Restart Live**. From then on, the window
-changes the plugin in your Set: a knob, a preset. What you turn on the Push moves in the window too.
+**Edit live.** The window changes the plugin in your Set: a knob, a preset. This is on for every plugin that Push Manager
+installed, from the **Restart Live** that brings the plugin in. A plugin that you installed with an older Push Manager gets it
+at the next restart. For a plugin that you copied by hand it is off: unfold its row, turn on **Edit live** and press **Restart Live**. What you turn on the Push moves in the window too.
 If the plugin is in your Set more than once, the page asks which one: the numbers follow the order in
-which Live loaded them. Turn the switch off and restart Live, and Live has the plugin itself again. If your Set loads another
+which Live loaded them. Turn the switch off in the unfolded row and restart Live, and Live has the plugin itself again. If your Set loads another
 sound while you hold a knob in the window, let it go and press it again.
+
+When you add a plugin, Push Manager also tries it with **Edit live**. If it does not load that way, the switch is off for it, and
+the page says so. "Off" stays when you remove the plugin and install it again.
 
 A plugin with a serious error can end Live with **Edit live** where it would not without it: Live
 then also does what the window asks for.

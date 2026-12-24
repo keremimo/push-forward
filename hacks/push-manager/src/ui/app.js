@@ -2472,29 +2472,35 @@ function plugStatus(r) {
   return 'Not installed. Its presets are still here.';
 }
 
-// Open window, and the switch for the link with Live
-function winBtns(bundle, i) {
-  const name = esc(winName(bundle)), on = !!(WIN.links[bundle] || {}).on;
-  return `<button class="plug-btn" data-act="window" data-i="${i}" data-k="window${i}" aria-label="Open window ${name}">Open window</button>
-    <button class="plug-btn plug-switch" role="switch" aria-checked="${on}" data-act="link" data-i="${i}" data-k="link${i}" aria-label="Edit live ${name}">Edit live: ${on ? 'on' : 'off'}</button>`;
+const winBtn = (bundle, i) =>
+  `<button class="plug-btn" data-act="window" data-i="${i}" data-k="window${i}" aria-label="Open window ${esc(winName(bundle))}">Open window</button>`;
+
+// The switches for the link with Live, in the open row
+function winSwitches(wins) {
+  if (!wins.length) return '';
+  return `<div class="plug-live"><p>Edit live: the window changes the plugin in your Set. Turn it off if a plugin makes trouble.</p>
+    ${wins.map((w, i) => {
+    const on = !!(WIN.links[w] || {}).on, name = esc(winName(w));
+    return `<button class="plug-btn plug-switch" role="switch" aria-checked="${on}" data-act="link" data-i="${i}" data-k="link${i}" aria-label="Edit live ${name}">${wins.length > 1 ? name + ': ' : ''}${on ? 'On' : 'Off'}</button>`;
+  }).join('')}</div>`;
 }
 
 function plugRowHTML(r, open, id) {
   const total = r.packs.reduce((n, p) => n + p.count, 0);
   const meta = [r.windows ? 'Windows' : '', r.kind, !r.installed && r.size ? plugMB(r.size) : '', total ? plugCount(total) : ''].filter(Boolean).join(' · ');
   const wins = WIN.plugins[r.id] || [];
-  const waits = wins.map(w => WIN.links[w]).filter(l => l && l.on !== l.is_in);
+  const waits = wins.map(w => WIN.links[w]).filter(l => l && l.waits);
   const status = [plugStatus(r), waits.length ? `Edit live goes ${waits[0].on ? 'on' : 'off'} when you press Restart Live` : ''].filter(Boolean).join('. ');
   const btn = (act, label, cls = '') =>
     `<button class="plug-btn ${cls}" data-act="${act}" data-k="${act}" aria-label="${label} ${esc(r.name)}">${label}</button>`;
   const btns = r.phase === 'removing' ? (r.recipe ? btn('keep', 'Keep it') : '')
     : (r.recipe && r.managed && !r.installed ? btn('install', 'Install', 'go') : '')
     + (r.recipe && r.installed && !r.managed ? btn('manage', 'Manage') : '')
-    + (wins.length === 1 ? winBtns(wins[0], 0) : '')
+    + (wins.length === 1 ? winBtn(wins[0], 0) : '')
     + (r.managed ? btn('remove', 'Remove') : '');
   // more than one plugin in the row: each has its own line, always in sight
   const windows = r.phase === 'removing' || wins.length < 2 ? '' : `<ul class="plug-wins">${wins.map((w, i) => `<li>
-      <span class="plug-pack plug-pack-name">${esc(winName(w))}</span><div class="plug-btns">${winBtns(w, i)}</div></li>`).join('')}</ul>`;
+      <span class="plug-pack plug-pack-name">${esc(winName(w))}</span><div class="plug-btns">${winBtn(w, i)}</div></li>`).join('')}</ul>`;
   const packs = r.packs.map((p, i) => `<li>
       <div class="plug-pack"><span class="plug-pack-name">${esc(p.name)}</span>
         <span class="plug-meta">${plugCount(p.count)}${p.same > 0 ? `, ${plugNum(p.same)} ${p.same === 1 ? 'was' : 'were'} in your library already` : ''}</span></div>
@@ -2519,6 +2525,7 @@ function plugRowHTML(r, open, id) {
     <div class="plug-more" id="${id}"${open ? '' : ' hidden'}>
       ${packs ? `<ul>${packs}</ul>` : missing ? '' : '<p>No presets added yet.</p>'}
       ${missing}
+      ${r.phase === 'removing' ? '' : winSwitches(wins)}
       ${from || home ? `<p>${from} ${home}</p>` : ''}
     </div>`;
 }
@@ -2694,7 +2701,6 @@ const PLUG_ACTS = {
     const plugin = (WIN.plugins[r.id] || [])[btn.dataset.i];
     if (!plugin) return;
     const {on, is_in} = WIN.links[plugin] || {};
-    if (!on && !await winAskLink(plugin)) return;
     if (await plugDo('link', {plugin, on: on ? '' : 'on'}))
       plugSay(!on === !!is_in ? 'No restart is needed.' : `Edit live goes ${on ? 'off' : 'on'} when you press Restart Live.`);
   },
@@ -2799,7 +2805,7 @@ document.addEventListener('visibilitychange', () => {
 // It runs on Push, noVNC shows it. The server says how far it is, once a second.
 const WIN = {
   plugins: {},       // row id -> bundles that have a window
-  links: {},         // bundle -> {on, is_in, devices}: the window can edit the one in Live
+  links: {},         // bundle -> {on, is_in, waits, devices}: the window can edit the one in Live
   shown: false,
   id: sessionStorage.getItem('win') || '', // secret of our window: also good after a reload
   rfb: null,
@@ -2935,9 +2941,9 @@ async function winLook() {
 // What is missing until this window changes the Set: text, and the button for the next step
 function winLinkStep(link) {
   if (WIN.restarts) return ['Live is restarting...'];
-  if (!link || !link.on) return ['Changes here do not reach Live yet.', 'Edit live', 'link'];
-  if (!link.is_in) return ['Changes here do not reach Live yet. Live needs a restart.', 'Restart Live', 'restart'];
-  if (!link.devices.length) return ['Changes here do not reach Live yet. Load this plugin in your Set.'];
+  if (!link || !link.on) return ['Edit live is off. Changes stay in this window.', 'Edit live', 'link'];
+  if (!link.is_in) return ['Changes stay in this window until you restart Live.', 'Restart Live', 'restart'];
+  if (!link.devices.length) return ['Not in your Set. Changes stay in this window.'];
   return ['Changes here do not reach Live yet. The plugin is in your Set.', 'Connect', 'connect'];
 }
 

@@ -406,7 +406,7 @@ impl Windows {
                 let link = |link: Link| {
                     let devices = devices(&link.bundle, live);
                     let devices: Vec<_> = devices.into_iter().map(|(number, _)| number).collect();
-                    let text = json!({ "on": link.on, "is_in": link.is_in, "devices": devices });
+                    let text = json!({ "on": link.on, "is_in": link.is_in, "waits": link.waits, "devices": devices });
                     (link.bundle, text)
                 };
                 let links: Map<_, _> = links.into_iter().map(link).collect();
