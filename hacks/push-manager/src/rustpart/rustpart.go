@@ -24,7 +24,7 @@ var known = []string{"files", "picture"}
 
 // limits. var: tests
 var limits = times{
-	ready: 5 * time.Second,
+	ready: 5 * time.Second, // the part waits 2 s of it for files-tmp
 	pause: time.Second,
 	held:  [3]time.Duration{5 * time.Second, 10 * time.Second, 30 * time.Second},
 	ends:  5, within: 10 * time.Minute,

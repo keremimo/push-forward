@@ -37,7 +37,7 @@ const HELD: i32 = 3;
 /// Blocking code at the same time.
 const THREADS: usize = 24;
 /// For the one before us to end.
-const FOLDER_WAIT: Duration = Duration::from_secs(3);
+const FOLDER_WAIT: Duration = Duration::from_secs(2);
 /// After the link has closed: for running work, then for all. Go promises 1 s.
 const WORK_WAIT: Duration = Duration::from_millis(500);
 const END_WAIT: Duration = Duration::from_millis(800);

@@ -634,7 +634,7 @@ fn the_next_one_waits_for_the_folder() {
     let mut third = Go::start(part(), &t.0);
     let start = Instant::now();
     assert_eq!(third.want_end(SOON * 5).code(), Some(3)); // Go does not count it
-    assert!((2500..4200).contains(&start.elapsed().as_millis()));
+    assert!((1500..3200).contains(&start.elapsed().as_millis()));
     assert!(third.log().contains("files-tmp"), "{}", third.log());
 
     let mut fourth = Go::start(part(), &t.0); // Go ends while it waits

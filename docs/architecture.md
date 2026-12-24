@@ -218,7 +218,7 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 | `query.rs` | Reads the query of an address as Go does, for all routes |
 | `main.rs`, `web.rs` | Start and end, the server, `work` for blocking code, errors with status and text |
 | `link.rs` | The control link to Go: settings, connections, opened files |
-| `tmp.rs` | The folder `files-tmp`: one Rust part at a time (else exit code 3), emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
+| `tmp.rs` | The folder `files-tmp`: one Rust part at a time (waits 2 s for the one before, else exit code 3), emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
 | `rest.rs` | An answer before the whole body has come (403, 413, 507): lets Go read it before the connection closes |
 | `files/place.rs` | The only way to a file of the user: checks the path and its links, then opens folder by folder without any link |
 | `files/list.rs`, `files/change.rs` | `list`; `delete`, `copy`, `rename` |
