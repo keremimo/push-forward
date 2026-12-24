@@ -1,6 +1,8 @@
 """The cases of the comparison test. Each gets new, empty disks and a Case (drive.py).
 Expectations (status=, says= ...) are only what every good program does: they prove that a case
 tests what its name says. All else is recorded, not demanded: faults of Go are repaired one by one."""
+import collections
+import concurrent.futures
 import contextlib
 import ctypes
 import glob
@@ -11,14 +13,19 @@ import random
 import re
 import signal
 import socket
+import sqlite3
 import stat
 import struct
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
+import zipfile
 import zlib
 
+import drive
+import push
 from drive import FAKE, HACKS, MEDIA, MUSIC, OURS, OUTSIDE, SCREEN, descriptors, meminfo, mount, only_in_box, open_files, png, processes, until
 
 only_in_box()
@@ -2340,3 +2347,1209 @@ def _(t):
     t.must("screenshot and mirror come back", all(good), str(good))
     right(t, seen(t, "awake", status=200), rgb(pattern(2), 2), "awake")
     shot(t, "awake", status=200)
+
+
+# --- the Plugins page: helpers and rules. The made-up Push is in push.py ---
+
+P, VST3 = push.P, push.VST3
+TEXTS = re.compile(r"|Starting|Uploading|(Downloading|Unpacking|Looking at|Checking|Installing) .+|Adding presets from .+")
+# Go from before Task 2 breaks these rules when stop or start go wrong. Later programs may not
+REPAIRED = b"live-guard" in open(getattr(drive, "PROGRAM", drive.BOX + "/push-manager"), "rb").read()
+
+
+def push_up(t, live="12.4", scan=True, rows=(), up=True):
+    """The Push as Live left it: settings, library, database. up: Live runs."""
+    t.write("%s/Live %s/Preferences.cfg" % (push.CONFIGS, {"12.4": "12.4.17", "12.3": "12.3.8"}[live]), push.preferences(live, scan))
+    t.write(push.CONFIGS + "/Live 11.3.42/Preferences.cfg", push.preferences("12.3", not scan))  # not this one
+    for d in push.VST3, push.PRESETS, push.LIBRARY + "/Presets/Instruments", push.LIBRARY + "/Presets/Audio Effects":
+        t.folder(d)
+    push.database(t, rows)
+    for d in "/data/push-hack", HACKS, SCREEN, SCREEN + "/guard":
+        t.folder(d, owner=(0, 0))
+    t.write(push.GUARD, push.NOTE, 0o755, (0, 0))
+    t.write(push.CATALOG, push.HACKS_OFF, 0o755, (0, 0))
+    t.env["SSL_CERT_FILE"] = push.S + "/ca.pem"
+    t.mine, t.replaced, t.down, t.new_go = {}, {}, False, False
+    if up:
+        push.start_live()
+
+
+def mine(t, path, data, mode=0o644, owner=(1000, 100)):
+    """A file of the user: at the end it is as it was, at its place."""
+    t.write(path, data, mode, owner)
+    t.mine[path] = kept(path)
+
+
+def mine_bundle(t, files, at=push.VST3):
+    push.put(t, files, at)
+    t.mine.update({at + "/" + p: kept(at + "/" + p) for p in files})
+
+
+def kept(path):
+    try:
+        s = os.lstat(path)
+        return s.st_mode, s.st_uid, s.st_gid, s.st_mtime_ns, os.readlink(path) if stat.S_ISLNK(s.st_mode) else drive.content(path, s)
+    except OSError as e:
+        return type(e).__name__
+
+
+def in_replaced(t):
+    """What lies in replaced/ stays there for ever."""
+    now = {p: kept(p) for p in drive.files(t.began, (push.REPLACED,)) if not os.path.isdir(p)}
+    t.must("nothing in replaced/ changed or went", all(now.get(p) == x for p, x in t.replaced.items()), str(sorted(set(t.replaced) - set(now))))
+    t.replaced.update(now)
+
+
+def page(t):
+    """GET /api/plugins without a record."""
+    r = t.ask("/api/plugins", raw=True)
+    return json.loads(r[2]) if r != "no answer" and r[0] == 200 else {"job": {"running": True}, "restarting": True}
+
+
+def free(t, limit=60):
+    """Until a change may begin: after the start, and after the work that follows a restart."""
+    def asked():
+        r = t.ask("/api/plugins/remove", "POST", {"id": "none"}, raw=True)
+        return r != "no answer" and r[0] not in (409, 503)
+    until(asked, limit, "for the end of the clean-up")
+
+
+def follow(t, limit=60, after=None):
+    """Until the job has ended, with the rules for the time while it runs. after: called once it runs."""
+    seen, bad = {}, []
+
+    def ended():
+        nonlocal after
+        job = page(t)["job"]
+        step, done = job.get("step", ""), job.get("done", 0)
+        if not TEXTS.fullmatch(step):
+            bad.append("step %r" % step)
+        if done < seen.get(step, 0):
+            bad.append("%s: %d after %d" % (step, done, seen[step]))
+        seen[step] = done
+        if after and job["running"]:
+            after, now = None, after
+            now()
+        return not job["running"]
+    until(ended, limit, "for the end of the job")
+    t.must("while it runs, `done` never goes down and `step` is a known text", not bad, str(bad[:3]))
+
+
+def racks_done(t, limit=60):
+    until(lambda: not json.loads(t.ask("/api/pluginracks", raw=True)[2])["running"], limit, "for the racks")
+
+
+def settle(t, limit=60):
+    """Nothing goes on any more: no job, no restart, no racks, no helper."""
+    until(lambda: (lambda p: not p["job"]["running"] and not p["restarting"])(page(t)), limit, "for the end of the restart")
+    for _ in range(3):  # a look at Live's database begins after the answer
+        racks_done(t)
+        until(lambda: not [p for p in push.helpers() if ".py" in p[3]], 60, "for the helper")
+        time.sleep(0.05)
+
+
+def state_of(t):
+    """The page and the racks, without times and without the order of errors."""
+    racks = json.loads(t.ask("/api/pluginracks", raw=True)[2])
+    racks.pop("last_run", None)
+    for k in "errors", "failed":
+        if racks["last"].get(k):
+            racks["last"][k] = sorted(racks["last"][k])
+    return {"page": page(t), "racks": racks}
+
+
+def act(t, route, body=None, headers=None, method="POST", name=None, after=None, limit=60, says=(), lacks=(), job=True, **want):
+    """A request, then until all is quiet. The record: answer, page, racks and all files at the end."""
+    r = t.ask("/api/" + route, method, body, headers)
+    if job and r["status"] == 200:
+        follow(t, limit, after)
+    settle(t, limit)
+    if job:
+        free(t)
+    what = "" if not isinstance(body, dict) else " " + json.dumps(body)
+    return t.add(name or method + " " + route + what, {**r, "body": {"answer": r.get("body"), **state_of(t)}}, says, lacks, **want)
+
+
+def install(t, id="alpha", **more):
+    return act(t, "plugins/install", {"id": id}, **more)
+
+
+def add(t, *files, name=None, **more):
+    """files: (path, content). As the page sends it: the path first."""
+    body, headers = form(*(x for p, data in files for x in (("relativePath", p), ("file", os.path.basename(p), data))))
+    return act(t, "plugins/add", body, headers, name=name or "add " + ", ".join(p for p, _ in files[:4]), **more)
+
+
+def restart(t, name="Restart Live", limit=90, runs=True, route="plugins/restart", body=None, new=True, **more):
+    """Restart Live, or the scan switch. runs: Live must run after it. new: and be another one."""
+    before, began = push.live(), time.time()
+    r = t.ask("/api/" + route, "POST", body)
+    if r["status"] == 200:
+        until(lambda: not page(t)["restarting"], limit, "for Live")
+        settle(t)
+        free(t)
+        if "ok" in str(r.get("body")) or "true" in str(r.get("body")).lower():
+            with contextlib.suppress(RuntimeError):  # "start" ends before Live is there
+                until(lambda: not runs or not new or len(set(push.live()) - set(before)) == 2, 10)
+            now = push.live()
+            t.must(name + (": it is a new Live" if new else ": Live runs"), not runs or now and not (new and set(now) & set(before)), "%s %s" % (before, now), None if REPAIRED else "plugins")
+    in_replaced(t)
+    return t.add(name, {**r, "body": {"answer": r.get("body"), **state_of(t)}, "calls": [x.strip() for x in push.calls()], "marker": os.path.exists(push.MARKER)}, **more)
+
+
+def rules(t, runs=True, part=None):
+    """After each case. No line in wanted.txt can excuse them."""
+    push.let_go()
+    push.GO_ON.set()
+    if t.daemon:
+        settle(t)
+    if runs:
+        with contextlib.suppress(RuntimeError):
+            until(lambda: push.live() and not os.path.exists(push.MARKER), 40)
+        t.must("Live runs", bool(push.live()), "", part)
+        t.must("no marker", not os.path.exists(push.MARKER), "", part)
+    in_replaced(t)
+    gone = {p: (x, kept(p)) for p, x in t.mine.items() if kept(p) != x}
+    t.must("each file of the user is as it was", not gone, str(dict(list(gone.items())[:3])))
+    with contextlib.suppress(RuntimeError):
+        until(lambda: not push.helpers(), 5)
+    t.must("no helper and no pm-live is left", not push.helpers(), str(push.helpers()))
+    if t.daemon:
+        held = push.holders(drive.LOCK)
+        t.must("one owner at most", len(held) <= 1 and (bool(held) or not os.path.exists(drive.LOCK)), str(held))
+
+
+def plugin_case(group, name, *args, data="4g", runs=True, repaired=False, **up):
+    """runs: Live runs at the end. repaired: Go from before Task 2 may break that. up: for push_up."""
+    def add(f):
+        def do(t, *args):
+            push_up(t, **up)
+            f(t, *args)
+            rules(t, runs, "plugins" if repaired and not REPAIRED else None)
+        case(group, name, *args, data=data)(do)
+        return f
+    return add
+
+
+def begin(t, **more):
+    t.start(**more)
+    free(t)
+    racks_done(t)
+    t.changed()
+
+
+# A row in Live's list for each bundle that the tests use
+ROWS = {"Alpha": (push.VITAL, "Alpha", "Box", VST3 + "/Alpha.vst3", "instr"), "Beta": ("B1" * 16, "Beta", "Box", VST3 + "/Beta.vst3", "audiofx"),
+        "Beta FX": ("B2" * 16, "Beta FX", "Box", VST3 + "/Beta FX.vst3", "audiofx"), "Beta FX 1": ("B3" * 16, "Beta FX 1", "Box", VST3 + "/Beta FX.vst3", "audiofx")}
+
+
+def live_sees(t, *names, how="", more=()):
+    """Live wrote its list. Racks look every 3 s, if they are on."""
+    push.database(t, [ROWS[n] for n in names] + list(more), how)
+    time.sleep(3.4)
+    settle(t)
+
+
+# --- plugins ---
+
+@plugin_case("plugins", "install, again, update of what is there, Restart Live, remove")
+def _(t):
+    begin(t)
+    t.do("/api/plugins", status=200)
+    install(t, status=200, says=['"phase": "restart"', "could not be used", "Racks and encoders on Push are on now."])
+    t.add("what the server heard", {"heard": push.HEARD[:]})
+    install(t, name="again", says="Alpha is already installed.")
+    restart(t, says='"phase": "ready"')
+    act(t, "plugins/remove", {"id": "alpha"}, job=False, says='"phase": "removing"')
+    install(t, name="install takes the removal back", says='"phase": "ready"')
+    act(t, "plugins/remove", {"id": "alpha"}, job=False)
+    restart(t, lacks='"phase": "removing"')
+    t.expect(not os.path.exists(VST3 + "/Alpha.vst3") and not os.path.exists(push.PRESETS + "/Alpha/In"), "the plugin is still there")
+
+
+@plugin_case("plugins", "two bundles from a .deb, without presets")
+def _(t):
+    begin(t)
+    install(t, "beta", status=200, says='"phase": "restart"')
+    restart(t)
+    act(t, "plugins/remove", {"id": "beta"}, job=False)
+    restart(t)
+
+
+@plugin_case("plugins", "an update waits for Restart Live")
+def _(t):
+    old = push.ours(t, push.alpha("1"), "alpha", "Alpha", version="1", classes={push.VITAL: "Alpha.vst3"})
+    push.state(t, [old])
+    begin(t)
+    install(t, status=200, says='"phase": "staged"')
+    act(t, "plugins/remove", {"id": "alpha"}, job=False, says='"phase": "removing"')
+    install(t, name="taken back while it waits", says='"phase": "staged"')
+    restart(t, says='"phase": "ready"')
+    t.expect(open(VST3 + "/Alpha.vst3/Contents/Resources/version.txt").read() == "2", "not the new version")
+
+
+@plugin_case("plugins", "Manage: the user's own copy goes to replaced/")
+def _(t):
+    push.put(t, push.alpha("the user's"))
+    push.put(t, {"Alpha.vst3/x": b"older"}, push.REPLACED)
+    begin(t)
+    in_replaced(t)
+    install(t, status=200, says='"phase": "staged"')
+    restart(t, says="Your own copy of Alpha.vst3 is now")
+    t.expect(len(os.listdir(push.REPLACED)) == 2, "not two copies")
+    act(t, "plugins/remove", {"id": "alpha"}, job=False)
+    restart(t)
+
+
+@plugin_case("plugins", "missing presets, and a set that the user took away")
+def _(t):
+    push.HOW["o.zip"] = "none"
+    begin(t)
+    install(t, status=200, says="The presets from Out could not be downloaded")
+    push.HOW.clear()
+    install(t, name="only the missing set", says='"name": "Out"')
+    act(t, "plugins/pack/remove", {"plugin": "Alpha", "pack": "In"}, job=False, status=200)
+    t.expect('"removed": ["In"]' in json.dumps(page(t)), "not in the list of removed sets")
+    install(t, name="the set comes back")
+
+
+for id, how, says in (("a.zip", "other content", "wrong SHA-256"), ("a.zip", "longer", "the file changed"), ("a.zip", "shorter", "the file changed"), ("a.zip", "no length", None),
+                      ("a.zip", "too much", None), ("a.zip", "cut", "could not be downloaded"), ("a.zip", "none", "404"), ("a.zip", "to http://127.0.0.1:8443/a.zip", "not https"),
+                      ("a.zip", "to @/else/a.zip", None), ("a.zip", "round", "too many redirects"), ("a.zip", "slow", None), ("o.zip", "cut", "Out could not be downloaded"), ("o.zip", "other content", "wrong SHA-256")):
+    @plugin_case("plugins", "download of %s: %s" % (id, how), id, how, says)
+    def _(t, id, how, says):
+        push.HOW[id] = how
+        begin(t)
+        r = install(t, status=200, limit=100, **({"says": says} if says else {}))
+        t.expect(says or not r["body"]["page"]["job"]["error"], "it fails: %r" % r["body"]["page"]["job"]["error"])
+        t.add("what the server heard", {"heard": push.HEARD[:]})
+        push.HOW.clear()
+        install(t, name="and now a good one")
+
+
+@plugin_case("plugins", "download: silent for a minute")
+def _(t):
+    push.HOW["a.zip"] = "hold"
+    begin(t)
+    install(t, status=200, limit=90, says="no data came for too long")
+    push.GO_ON.set()
+
+
+@plugin_case("plugins", "a package that is not what the recipe says")
+def _(t):
+    begin(t)
+    install(t, "gamma", status=200, says="holds another plugin")
+    install(t, "none", status=404)
+
+
+@plugin_case("plugins", "not enough space", data="1500m")
+def _(t):
+    begin(t)
+    install(t, status=200, says="3 GB are needed")
+    add(t, ("One.vital", push.vital("One")), says="3 GB are needed")
+
+
+def cancel(t):
+    r = t.ask("/api/plugins/cancel", "POST")
+    job = page(t)["job"]
+    t.must("cancel is heard", r["status"] == 200 and (job["stopping"] or not job["running"]), str((r, job)))
+    push.let_go()
+
+
+for step in "a.zip", "unpack", "info", "digests", "convert", "try", "o.zip":
+    @plugin_case("plugins", "cancel an install at: " + step, step)
+    def _(t, step):
+        mine(t, push.PRESETS + "/Alpha/Mine/One.vstpreset", push.vstpreset())
+        begin(t)
+        if ".zip" in step:
+            push.HOW[step] = "hold"
+        else:
+            push.hold(step)
+
+        def now():
+            if ".zip" in step:
+                until(lambda: any(x.startswith(step) for x in push.HEARD), 30, "for the download")
+                time.sleep(0.4)  # some of it is there
+            else:
+                push.at(step)
+            other = [t.ask("/api/" + route, "POST", body)["status"] for route, body in (
+                ("plugins/install", {"id": "beta"}), ("plugins/remove", {"id": "alpha"}), ("plugins/restart", None), ("vst3", {"enabled": False}), ("safestart/prepare", None))]
+            t.must("nothing else begins during a job", other == [409] * 5, str(other))
+            cancel(t)
+        install(t, name="cancelled", after=now, says="The job was stopped.")
+        push.GO_ON.set()
+        push.HOW.clear()
+        t.expect(not os.path.exists(VST3 + "/Alpha.vst3"), "the plugin is there")
+        install(t, name="and now to its end")
+
+
+@plugin_case("plugins", "cancel an update: the version before stays")
+def _(t):
+    push.state(t, [push.ours(t, push.alpha("1"), "alpha", "Alpha", version="1", classes={push.VITAL: "Alpha.vst3"})])
+    begin(t)
+    push.HOW["o.zip"] = "hold"
+
+    def now():
+        until(lambda: any(x.startswith("o.zip") for x in push.HEARD), 30)
+        cancel(t)
+    install(t, name="cancelled", after=now, says=["The job was stopped.", '"phase": "ready"'])
+    t.do("/api/plugins/cancel", "POST", status=409)
+
+
+SMALL = {"Two.vital": push.vital("Two"), "s/Three.vital": push.vital("Three")}
+for what, files in (("a zip", [("x.zip", lambda: push.zipped(push.alpha()))]), ("a packed zip", [("x.zip", lambda: push.zipped(push.alpha(), zipfile.ZIP_DEFLATED))]),
+                    ("a .deb", [("x.deb", lambda: push.deb({"usr/" + k: v for k, v in push.alpha().items()}))]), ("a .deb with gzip", [("x.deb", lambda: push.deb(push.alpha(), "gz"))]),
+                    ("a .deb with zstd", [("x.deb", lambda: push.deb(push.alpha(), "zst"))]),
+                    ("a tar", [("x.tar", lambda: push.tarred(push.alpha()))]), ("a tar.gz", [("x.tar.gz", lambda: push.tarred(push.alpha(), "gz"))]), ("a tar.xz", [("x.tar.xz", lambda: push.tarred(push.alpha(), "xz"))]),
+                    ("a folder", lambda: [("down/" + k, v[0]) for k, v in push.alpha().items()]),
+                    ("a folder with a bundle, presets and an archive", lambda: [("down/" + k, v[0]) for k, v in push.alpha().items()] + [("down/a/One.vital", push.vital("One")), ("down/more.zip", push.zipped(SMALL)), ("down/.DS_Store", b"x"), ("down/readme", b"x")]),
+                    ("a plugin whose name has odd letters", lambda: [(k, v[0]) for k, v in push.plugin("Säge Ω 2").items()])):
+    @plugin_case("plugins", "add " + what, files)
+    def _(t, files):
+        begin(t)
+        add(t, *(files() if callable(files) else [(n, f()) for n, f in files]), status=200)
+        restart(t)
+        ids = [r["id"] for r in page(t)["rows"] if r["managed"]]
+        for id in ids:
+            act(t, "plugins/remove", {"id": id}, job=False)
+        restart(t, name="and out again")
+
+
+@plugin_case("plugins", "add presets of each kind")
+def _(t):
+    push.state(t, [push.ours(t, push.alpha(), "alpha", "Alpha", version="2", classes={push.VITAL: "Alpha.vst3"}), push.ours(t, push.plugin("Lead", push.SURGE), "user-lead", "Lead", classes={push.SURGE: "Lead.vst3"})])
+    mine(t, push.PRESETS + "/Alpha/Mine/Same.vstpreset", push.vstpreset())
+    begin(t)
+    add(t, ("One.vital", push.vital("One")), says="1 preset added")
+    add(t, ("Bank.vitalbank", push.zipped({"a/One.vital": push.vital("One"), "Five.vital": push.vital("Five"), "Bad.vital": b"{", "x.txt": b""})), says="already")
+    add(t, ("Lead.fxp", push.fxp()), says="Lead: 1 preset added")
+    add(t, ("Six.vstpreset", push.vstpreset(b"six")), says="1 preset added")
+    add(t, ("Again.vstpreset", push.vstpreset()), says="already")
+    add(t, *(("Set/" + n, d) for n, d in SMALL.items()), says="2 presets added")
+    add(t, ("Set/Other.vital", push.vital("Other")), name="a set whose name is used", says="Set (2)")
+    add(t, ("x.zip", push.zipped({"d/" + n: d for n, d in SMALL.items()})), says="already")
+    add(t, ("Bad.vital", push.vital("Bad", "REFUSE")), ("Good.vital", push.vital("Good")), says="could not be used")
+    add(t, ("Crash.vital", push.vital("Crash", "CRASH")), ("Last.vital", push.vital("Last")), says="could not be used")
+    add(t, ("cut.vstpreset", push.vstpreset()[:50]), ("text.txt", b"hello"))
+    add(t, ("Diva/Pads/Soft.h2p", b"/*@Meta\n#AM=Diva\n"), says="These presets need Diva")
+
+
+@plugin_case("plugins", "a preset that hangs the plugin")
+def _(t):
+    push.state(t, [push.ours(t, push.alpha(), "alpha", "Alpha", version="2", classes={push.VITAL: "Alpha.vst3"})])
+    begin(t)
+    add(t, ("a.vital", push.vital("a", "HANG")), ("b.vital", push.vital("b")), says=["could not be used", "1 preset added"])
+
+
+@plugin_case("plugins", "presets without their plugin, and with a plugin of the user")
+def _(t):
+    begin(t)
+    add(t, ("One.vital", push.vital("One")), says="These presets need Alpha")
+    add(t, ("One.vstpreset", push.vstpreset(id="C7" * 16)), says="for a plugin that is not installed")
+    mine_bundle(t, push.alpha("the user's"))
+    mine_bundle(t, push.plugin("Bad", mode=1))
+    mine_bundle(t, push.plugin("Below", push.SURGE), VST3 + "/bridge")
+    add(t, ("One.vital", push.vital("One")), says="1 preset added")
+    add(t, ("Lead.fxp", push.fxp()), says="1 preset added")
+    act(t, "plugins/pack/remove", {"plugin": "Alpha", "pack": "One"}, job=False, status=200)
+
+
+@plugin_case("plugins", "add what is no plugin for the Push")
+def _(t):
+    mine_bundle(t, push.plugin("Mine", "D1" * 16))
+    begin(t)
+    good = {k: v[0] for k, v in push.plugin("Mine", "D1" * 16, "2").items()}
+    add(t, ("W.vst3", b"MZ"), says="This is a Windows plugin")
+    add(t, ("W.vst3/Contents/x86_64-win/W.vst3", b"MZ"), says="This is a Windows plugin")
+    add(t, ("M.vst3/Contents/MacOS/M", b"x"), says="This is a Mac plugin")
+    add(t, ("O.vst3/Contents/readme", b"x"), says="holds no plugin")
+    add(t, *good.items(), says="Mine is already installed. Nothing changed.")
+    add(t, ("text.txt", b"x"), says="No plugin or known preset")
+    add(t, ("a.zip", push.zipped(SMALL)[:200]), says="could not be unpacked")
+    add(t, ("Bad.vst3/Contents/x86_64-linux/Bad.so", b"no program"), says="does not work on Push")
+    add(t, *((k, v[0]) for k, v in push.plugin("Ends", mode=1).items()), says="does not work on Push")
+    for what, files in (("a path that goes up", push.zipped({"../../x": b"x"})), ("a full path", push.tarred({"/x": b"x"})), ("a link", push.tarred({"Alpha.vst3/a": push.link("/etc")})),
+                        ("a hard link", push.tarred({"Alpha.vst3/a": push.link("b", b"1")})), ("a name twice", push.tarred({"a": b"1"})[:1024] + push.tarred({"a": b"1"})),
+                        ("33 folders deep", push.zipped({"d/" * 33 + "f": b"x"})), ("junk of a Mac", push.zipped({"__MACOSX/x": b"x", "._a": b"x", ".DS_Store": b"x"}))):
+        add(t, ("x.zip", files), name="add an archive with " + what)
+
+
+@plugin_case("plugins", "a plugin that hangs when it is loaded")
+def _(t):
+    begin(t)
+    add(t, *((k, v[0]) for k, v in push.plugin("Hangs", mode=2).items()), says="timeout after 20s")
+
+
+@plugin_case("plugins", "uploads that are wrong")
+def _(t):
+    begin(t)
+    x = ("file", "f", b"x")
+    for what, parts in (("nothing", []), ("a field only", [("relativePath", "a")]), ("a path that goes up", [("relativePath", "../a"), x]), ("a full path", [("relativePath", "/a"), x]),
+                        ("a backslash", [("relativePath", "a\\b"), x]), ("a dot", [("relativePath", "./a"), x]), ("a line break", [("relativePath", "a\nb"), x]), ("an empty path", [("relativePath", ""), x]),
+                        ("no UTF-8", [("relativePath", b"a\xff"), x]), ("a long name", [("relativePath", "n" * 256), x]), ("33 parts", [("relativePath", "d/" * 32 + "f"), x]), ("32 parts", [("relativePath", "d/" * 31 + "f"), x]),
+                        ("8193 letters", [("relativePath", "d/" * 4096 + "f"), x]), ("the same path twice", [("relativePath", "a"), x, ("relativePath", "a"), x]), ("a file that is a folder", [("relativePath", "a"), x, ("relativePath", "a/b"), x]),
+                        ("no path: the name of the file", [x])):
+        body, headers = form(*[(p[0], "f", p[2]) if len(p) == 3 else p for p in parts])
+        act(t, "plugins/add", body, headers, name="upload: " + what)
+    act(t, "plugins/add", b"x", {"Content-Type": "text/plain"}, name="upload: no form", status=400)
+    body, headers = form(("file", "f", noise(50000)))
+    act(t, "plugins/add", body[:-20], headers, name="upload: without its end", status=400)
+
+
+@plugin_case("plugins", "20,000 files, and one more")
+def _(t):
+    begin(t)
+    for n in 20001, 20000:
+        body, headers = form(*(x for i in range(n) for x in (("relativePath", "d%d/%d" % (i // 1000, i)), ("file", "f", b""))))
+        act(t, "plugins/add", body, headers, name="%d files" % n, limit=200, status=413 if n > 20000 else 200)
+    act(t, "plugins/add", *form(("file", "x.zip", push.zipped({"%d" % i: b"" for i in range(20001)}))), name="an archive with 20,001 files", limit=200)
+
+
+@plugin_case("plugins", "2 GB, and one byte more", data="5g")
+def _(t):
+    begin(t)
+    head, tail = b'--b\r\nContent-Disposition: form-data; name="file"; filename="f"\r\n\r\n', b"\r\n--b--\r\n"
+    for more in 1, 0:
+        size = (2 << 30) + more
+        with t.connect(100) as s:
+            s.sendall(t.head("/api/plugins/add", "POST", {"Content-Type": "multipart/form-data; boundary=b", "Connection": "close"}, size + len(head) + len(tail)) + head)
+            block = memoryview(bytes(4 << 20))
+            with contextlib.suppress(OSError):
+                for at in range(0, size, len(block)):
+                    s.sendall(block[:min(len(block), size - at)])
+                s.sendall(tail)
+            r = t.answer(s, "POST", "/api/plugins/add")
+        follow(t, 100)
+        settle(t)
+        t.add("2 GB and %d byte" % more, {**r, "body": {"answer": r.get("body"), **state_of(t)}}, status=413 if more else 200)
+
+
+@plugin_case("plugins", "a client that leaves, and an upload that is cancelled")
+def _(t):
+    begin(t)
+    body, headers = form(("relativePath", "a/f"), ("file", "f", noise(6 << 20)))
+    for how in "leaves", "cancelled":
+        with t.connect() as s:
+            s.sendall(t.head("/api/plugins/add", "POST", headers, len(body)))
+            for i in range(5):  # the page hears of it every 200 ms
+                s.sendall(body[i << 20:i + 1 << 20])
+                time.sleep(0.25)
+            until(lambda: page(t)["job"]["done"] > 1 << 20, 20, "for the upload")
+            if how == "cancelled":
+                cancel(t)
+                t.add("its answer", {k: v for k, v in t.answer(s, "POST", "/api/plugins/add").items() if k in ("status", "body")})
+        follow(t)
+        settle(t)
+        now = state_of(t)
+        if how == "leaves":  # the words of the reason are chance: reset or end
+            now["page"]["job"]["error"] = now["page"]["job"]["error"].partition(":")[0]
+        t.add("a client that " + how, {"body": now}, says="cut off" if how == "leaves" else "The job was stopped.")
+    add(t, ("One.vital", push.vital("One")), name="and now a good one", status=200)
+
+
+@plugin_case("plugins", "remove preset sets: changed, shared and missing files")
+def _(t):
+    push.state(t, [push.ours(t, push.alpha(), "alpha", "Alpha", version="2", classes={push.VITAL: "Alpha.vst3"})])
+    begin(t)
+    add(t, ("First/a.vital", push.vital("a")), ("First/b.vital", push.vital("b")), ("First/c.vital", push.vital("c")))
+    add(t, ("Second/a.vital", push.vital("a")), ("Second/d.vital", push.vital("d")), says="already")
+    add(t, ("Third/e.vital", push.vital("e")), ("Third/f.vital", push.vital("f")))
+    first = push.PRESETS + "/Alpha/First"
+    names = sorted(os.listdir(first))
+    mine(t, first + "/" + names[1], b"changed by the user")
+    os.remove(first + "/" + names[2])
+    mine(t, first + "/mine.vstpreset", b"put there by the user")
+    t.changed()
+    act(t, "plugins/pack/remove", {"plugin": "Alpha", "pack": "First"}, job=False, status=200)
+    act(t, "plugins/pack/remove", {"plugin": "Alpha", "pack": "First"}, job=False, name="once more", status=404)
+    act(t, "plugins/pack/remove", {"plugin": "Alpha", "pack": "Second"}, job=False, status=200)
+    act(t, "plugins/remove", {"id": "alpha"}, job=False)
+    restart(t, name="a plugin goes, the sets of the user stay")
+
+
+@plugin_case("plugins", "a bundle that the user changed is not ours any more")
+def _(t):
+    a, l = push.alpha(), push.plugin("Lead", push.SURGE)
+    push.state(t, [push.ours(t, a, "alpha", "Alpha", version="2", classes={push.VITAL: "Alpha.vst3"}), push.ours(t, l, "user-lead", "Lead", classes={push.SURGE: "Lead.vst3"})])
+    for p in {**a, **l}:
+        if p.endswith("version.txt"):
+            mine(t, VST3 + "/" + p, b"changed by the user")
+    begin(t)
+    act(t, "plugins/remove", {"id": "user-lead"}, job=False, status=200)
+    act(t, "plugins/remove", {"id": "alpha"}, job=False, status=200)
+    restart(t, says="was changed, so it stays")
+    t.mine = {p: x for p, x in t.mine.items() if "/Alpha" not in p}
+    install(t, name="Install over the changed one", says='"phase": "staged"')
+    restart(t, says="Your own copy of Alpha.vst3 is now")
+
+
+for what, text in (("no JSON", "{"), ("empty", ""), ("another version", '{"version": 2, "plugins": []}'), ("no version", "{}"), ("null", '{"version": 1, "plugins": null, "packs": null}'),
+                   ("a field more", '{"version": 1, "plugins": [], "packs": [], "x": 1}'), ("a bad note of a set", '{"version": 1, "plugins": [], "packs": [], "pending": {"plugin": "A", "name": "B", "folder": "../../x"}}')):
+    @plugin_case("plugins", "state.json: " + what, text)
+    def _(t, text):
+        mine_bundle(t, push.plugin("Mine", "D1" * 16))
+        t.write(push.STATE, text, owner=(0, 0))
+        t.start()
+        with contextlib.suppress(RuntimeError):
+            free(t, 5)
+        t.do("/api/plugins", status=200)
+        install(t)
+        act(t, "plugins/remove", {"id": "alpha"}, job=False)
+        restart(t)
+
+
+@plugin_case("plugins", "200 looks at the page during a job")
+def _(t):
+    begin(t)
+    push.HOW["a.zip"] = "hold"
+
+    def now():
+        until(lambda: push.HEARD, 20)
+        began, bad = time.time(), []
+        for _ in range(200):
+            r = t.ask("/api/plugins", raw=True)
+            if r == "no answer" or r[0] != 200 or not json.loads(r[2])["job"]["running"]:
+                bad.append(r)
+        t.must("200 good answers in 20 s", not bad and time.time() - began < 20, "%d bad, %.1f s" % (len(bad), time.time() - began))
+        push.GO_ON.set()
+    install(t, after=now, status=200)
+
+
+@plugin_case("plugins", "read-only mode")
+def _(t):
+    push.state(t, [push.ours(t, push.alpha(), "alpha", "Alpha", version="2")])
+    t.config["settings"]["read_only"] = True
+    t.start()
+    t.do("/api/plugins", status=200)
+    for route, body in ("install", {"id": "alpha"}), ("cancel", None), ("remove", {"id": "alpha"}), ("pack/remove", {"plugin": "Alpha", "pack": "In"}), ("restart", None):
+        t.post("plugins/" + route, body, status=403)
+
+
+def cut(t, n, do, pids=None):
+    """do() begins something. After rename number n in the folders of the store all of the program is
+    killed. True: it was. False: there are fewer renames."""
+    r = push.Renames([t.daemon.pid, *t.part()], n)
+    do()
+    end = time.time() + 40
+    try:
+        while not r.stopped.wait(0.05):
+            p = page(t)
+            if not p["job"]["running"] and not p["restarting"] or time.time() > end:
+                time.sleep(0.5)
+                if not r.stopped.is_set():
+                    return False
+        kill(t)
+        return True
+    finally:
+        r.end()
+
+
+def kill(t):
+    for p in [t.daemon.pid, *t.part()]:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(p, signal.SIGKILL)
+    t.daemon.wait()
+    t.daemon = None
+    until(lambda: not t.part_left(), 5, "for the end of the Rust part")
+
+
+def cuts(t, setup, do, end):
+    """Cut at each rename, then go on with the same owner and with the other one. The end is the same by value."""
+    n = 0
+    while n < 40:
+        n += 1
+        again = False
+        for first, then in ((None, None), (False, True), (True, False)):
+            t.stop()
+            for d in P, VST3, push.PRESETS, "/data/push-hack/pluginracks", push.LIBRARY + "/Presets":
+                subprocess.run(["rm", "-rf", d], check=True)
+            for d in VST3, push.PRESETS, push.LIBRARY + "/Presets/Instruments", push.LIBRARY + "/Presets/Audio Effects":
+                t.folder(d)
+            t.replaced = {}
+            setup()
+            if not push.live():
+                push.start_live()
+            t.start(go=first)
+            free(t)
+            was = cut(t, n, do)
+            again = again or was
+            if not was and first is None:
+                break
+            t.start(go=then)
+            free(t, 100)
+            in_replaced(t)
+            t.must("cut at rename %d: Live runs" % n, bool(push.live()), "")
+            end(n)
+            settle(t)
+            free(t)
+            got = {p: x for p, x in drive.files(t.began, (P, VST3, push.PRESETS)).items() if "/helper" not in p}
+            t.steps.append({"step": "after a cut at each rename and the same work again", "files": got}) if n == 1 and first is None else \
+                t.must("cut at rename %d: the same end" % n, got == next(s["files"] for s in t.steps if "files" in s), str({p: (got.get(p), x) for p, x in next(s["files"] for s in t.steps if "files" in s).items() if got.get(p) != x})[:600])
+            if not t.rust("plugins") and not (drive.NEW and not drive.GO):
+                break  # only Go here: one owner is enough
+        if not again:
+            break
+    t.changed()
+    t.must("there were renames to cut at", n > 3, str(n))
+
+
+@plugin_case("plugins", "kill -9 at each rename of an install")
+def _(t):
+    def end(n):
+        install_quiet(t)
+    cuts(t, lambda: None, lambda: t.ask("/api/plugins/install", "POST", {"id": "alpha"}), end)
+
+
+@plugin_case("plugins", "kill -9 at each rename of an update")
+def _(t):
+    def setup():
+        push.state(t, [push.ours(t, push.alpha("1"), "alpha", "Alpha", version="1", classes={push.VITAL: "Alpha.vst3"})])
+    cuts(t, setup, lambda: t.ask("/api/plugins/install", "POST", {"id": "alpha"}), lambda n: install_quiet(t))
+
+
+def install_quiet(t):
+    t.ask("/api/plugins/install", "POST", {"id": "alpha"})
+    until(lambda: not page(t)["job"]["running"], 60, "for the job")
+
+
+# --- restart ---
+
+def shuffle(t):
+    """Something of each kind for one restart: in, out, replaced, dropped, and the user's own copy."""
+    lead, old = push.plugin("Lead", push.SURGE), push.plugin("Old", "D2" * 16)
+    entries = [push.ours(t, push.alpha("1"), "alpha", "Alpha", version="1", classes={push.VITAL: "Alpha.vst3"}), push.ours(t, lead, "user-lead", "Lead", classes={push.SURGE: "Lead.vst3"}),
+               push.ours(t, old, "user-old", "Old", classes={"D2" * 16: "Old.vst3"}, there=False)]
+    push.state(t, entries)
+    push.put(t, push.plugin("Beta", "B1" * 16, "the user's", kind="effect"))
+    mine_bundle(t, push.plugin("Mine", "D1" * 16))
+
+
+def staged(t):
+    begin(t)
+    install(t, status=200, says='"phase": "staged"')
+    install(t, "beta", status=200, says='"phase": "staged"')
+    act(t, "plugins/remove", {"id": "user-lead"}, job=False, status=200)
+
+
+@plugin_case("restart", "plugins in, out, replaced, dropped")
+def _(t):
+    shuffle(t)
+    staged(t)
+    restart(t, says="Your own copy of Beta.vst3 is now")
+    t.expect(not os.path.exists(VST3 + "/Lead.vst3") and open(VST3 + "/Alpha.vst3/Contents/Resources/version.txt").read() == "2", "not all was done")
+    restart(t, name="once more, with nothing to do")
+
+
+@plugin_case("restart", "a plugin that waits was changed on the disk")
+def _(t):
+    push.state(t, [push.ours(t, push.alpha("1"), "alpha", "Alpha", version="1", classes={push.VITAL: "Alpha.vst3"})])
+    begin(t)
+    install(t, says='"phase": "staged"')
+    for p in glob.glob(P + "/staged/**/version.txt", recursive=True):
+        t.write(p, b"changed")
+    t.changed()
+    restart(t)
+    install(t, name="Install again")
+    subprocess.run(["rm", "-rf", P + "/staged"], check=True)
+    t.changed()
+    restart(t, name="the folder is gone")
+
+
+for live in "12.3", "12.4":
+    for scan in True, False:
+        @plugin_case("restart", "scanning is %s in Live %s" % ("on" if scan else "off", live), live, scan, live=live, scan=scan)
+        def _(t, live, scan):
+            shuffle(t)
+            staged(t)
+            t.do("/api/vst3", status=200, says='"state": "%s"' % ("on" if scan else "off"))
+            restart(t)
+            t.do("/api/vst3", name="Restart Live turned it on", says='"state": "on"')
+            restart(t, name="off", route="vst3", body={"enabled": False}, says='"restarting": true')
+            restart(t, name="off, as it is", route="vst3", body={"enabled": False}, says='"restarting": false', runs=False)
+            t.do("/api/vst3", name="and off", says='"state": "off"')
+            restart(t, name="on", route="vst3", body={"enabled": True}, says='"restarting": true')
+
+
+for what, data in (("broken", b"nothing"), ("missing", None), ("empty", b""), ("cut", push.preferences()[:300]), ("a wrong count", push.preferences().replace(b"\3\0\0\0", b"\7\0\0\0"))):
+    @plugin_case("restart", "Preferences.cfg is " + what, data, scan=False)
+    def _(t, data):
+        path = push.CONFIGS + "/Live 12.4.17/Preferences.cfg"
+        t.write(path, data) if data is not None else os.remove(path)
+        push.state(t, [push.ours(t, push.alpha("1"), "alpha", "Alpha", version="1", classes={push.VITAL: "Alpha.vst3"})])
+        begin(t)
+        t.do("/api/vst3", status=200)
+        before = push.live()
+        t.post("vst3", {"enabled": True})
+        time.sleep(1)
+        t.must("Live was not stopped for a switch that cannot be made", push.live() == before, "")
+        restart(t)
+
+
+@plugin_case("restart", "wrong requests")
+def _(t):
+    begin(t)
+    for body in b"", b"{", b"{}", b'{"enabled": "yes"}', b'{"enabled": null}', b'{"enabled": 1}', b'{"Enabled": true}', b'{"enabled": true} x', b'{"enabled": true, "x": 1}', b'{"enabled": true' + b" " * 5000 + b"}":
+        t.do("/api/vst3", "POST", body, {"Content-Type": "application/json"}, name="POST vst3 %r" % body[:30])
+    t.must("Live was not stopped", not push.calls(), str(push.calls()))
+
+
+# Go from before Task 2 has no time limit and believes an exit code of 0: it would wait for ever, or
+# leave the Push without Live
+FAULTS = (("stop fails", {"stop": ["fail"]}, True, False), ("stop says 1, but Live is gone", {"stop": ["gone"]}, True, False), ("stop hangs", {"stop": ["hang"]}, True, True),
+          ("start fails once", {"start": ["fail"]}, True, False), ("start fails twice", {"start": ["fail"] * 2}, True, False), ("start fails three times", {"start": ["fail"] * 9}, False, False),
+          ("start says 0 and brings no Live", {"start": ["nothing"]}, True, True), ("start says 0 three times and brings no Live", {"start": ["nothing"] * 9}, False, True),
+          ("start hangs", {"start": ["hang"]}, True, True), ("a child of start keeps the output", {"start": ["child"]}, True, True),
+          ("start-guard hangs", {"guard": ["hang"]}, True, False), ("each fault once", {"stop": ["gone"], "start": ["fail", "nothing"]}, True, True))
+for what, how, runs, new in FAULTS:
+    @plugin_case("restart", what, how, runs, new, runs=runs, repaired=True)
+    def _(t, how, runs, new):
+        if new and not REPAIRED:
+            t.add("left out: a Go without the guard cannot do this", {})
+            return
+        push.state(t, [push.ours(t, push.alpha("1"), "alpha", "Alpha", version="1", classes={push.VITAL: "Alpha.vst3"})])
+        begin(t)
+        act(t, "plugins/remove", {"id": "alpha"}, job=False)
+        for x, words in how.items():
+            push.switch(x, *words)
+        restart(t, limit=200, runs=runs, new=how.get("stop", [""])[0] not in ("fail", "hang"))
+        for x in how:
+            push.switch(x)
+        if runs:
+            restart(t, name="and now a good one")
+            return
+        t.must("the marker stays, for the next start", os.path.exists(push.MARKER))
+        t.start()
+        until(lambda: push.live() and not os.path.exists(push.MARKER), 60, "for Live")
+        free(t)
+        t.do("/api/plugins", name="the next start brings Live back", status=200)
+
+
+@plugin_case("restart", "another process with Live in its arguments", repaired=True)
+def _(t):
+    push.state(t, [push.ours(t, push.alpha("1"), "alpha", "Alpha", version="1", classes={push.VITAL: "Alpha.vst3"})])
+    others = [subprocess.Popen(a, stdin=subprocess.DEVNULL) for a in (["sleep", "1000"], ["/usr/bin/python3", "-c", "import time; time.sleep(1000)", "/opt/push3/Live"], ["tail", "-f", "/opt/push3/push3-launcher.pyc"])]
+    try:
+        begin(t)
+        act(t, "plugins/remove", {"id": "alpha"}, job=False)
+        push.switch("start", "fail")
+        push.switch("stop", "gone")
+        restart(t, name="start fails once, and the other process is no Live", runs=REPAIRED)
+        if not push.live():
+            t.must("the other process is not taken for Live", False, "", "plugins")
+            push.start_live()
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(push.MARKER)
+    finally:
+        for p in others:
+            p.kill()
+            p.wait()
+
+
+@plugin_case("restart", "no marker possible")
+def _(t):
+    push.state(t, [push.ours(t, push.alpha("1"), "alpha", "Alpha", version="1", classes={push.VITAL: "Alpha.vst3"})])
+    begin(t)
+    act(t, "plugins/remove", {"id": "alpha"}, job=False)
+    t.write(push.MARKER + "/x", b"", owner=(0, 0))
+    t.changed()
+    restart(t, runs=False)
+    t.must("no marker, no stop", "stop" not in push.calls(), str(push.calls()), None if REPAIRED else "plugins")
+    subprocess.run(["rm", "-r", push.MARKER], check=True)
+    t.changed()
+    restart(t, name="and now a good one")
+
+
+@plugin_case("restart", "a bundle that takes longer than 20 s to hash")
+def _(t):
+    push.state(t, [push.ours(t, push.alpha(), "alpha", "Alpha", version="2", classes={push.VITAL: "Alpha.vst3"}), push.ours(t, push.plugin("Lead", push.SURGE), "user-lead", "Lead", classes={push.SURGE: "Lead.vst3"})])
+    begin(t)
+    for id in "alpha", "user-lead":
+        act(t, "plugins/remove", {"id": id}, job=False)
+    big = VST3 + "/Alpha.vst3/big"
+    with push.big_files():
+        open(big, "w").close()
+        os.truncate(big, 200 << 30)  # sparse: takes no room
+    began = time.time()
+    t.ask("/api/plugins/restart", "POST")
+    until(lambda: not page(t)["restarting"], 90, "for Live")
+    took = time.time() - began
+    calls = push.calls()
+    os.remove(big)  # before the test itself reads all files
+    settle(t)
+    free(t)
+    t.must("Live is back after 20 s and what stop and start take", took < 45, "%.0f s" % took)
+    t.add("the time was not enough", {"calls": calls, **state_of(t)})
+    restart(t, name="the rest at the next restart")
+
+
+@plugin_case("restart", "only one at a time")
+def _(t):
+    push.state(t, [push.ours(t, push.alpha(), "alpha", "Alpha", version="2", classes={push.VITAL: "Alpha.vst3"})])
+    begin(t)
+    push.hold("stop")
+    t.expect(t.ask("/api/plugins/restart", "POST")["status"] == 200, "no restart")
+    push.at("stop")
+    t.must("the marker is there before the stop", os.path.exists(push.MARKER))
+    t.restarts = True
+    for route, body in ("plugins/restart", None), ("plugins/install", {"id": "beta"}), ("plugins/remove", {"id": "alpha"}), ("vst3", {"enabled": False}), ("safestart/prepare", None):
+        r = t.ask("/api/" + route, "POST", body)
+        t.add("during a restart: " + route, {k: r[k] for k in ("status", "body")}, status=409)
+    t.do("/api/plugins", name="the page meanwhile", says='"restarting": true')
+    push.let_go()
+    until(lambda: not page(t)["restarting"], 60)
+    settle(t)
+    free(t)
+    t.restarts = False
+    t.do("/api/plugins", name="after it, nothing is held open", status=200)
+
+
+for alive in True, False:
+    @plugin_case("restart", "a marker at the start of Push Manager, Live %s" % ("runs" if alive else "does not run"), alive, up=alive)
+    def _(t, alive):
+        t.write(push.MARKER, b"", owner=(0, 0))
+        t.start()
+        until(lambda: push.live() and not os.path.exists(push.MARKER), 60, "for Live")
+        free(t)
+        t.add("Live", {"calls": push.calls(), "page": page(t)})
+        t.must("a Live that runs is not started again", not alive or "start" not in push.calls(), str(push.calls()))
+
+
+# --- folders ---
+
+@plugin_case("folders", "GET, PUT, add, remove")
+def _(t):
+    t.start()
+    t.do("/api/live/plugin-folders", status=200)
+    good = {"folders": [{"name": "Synths", "plugins": ["Alpha", "Säge"], "folders": [{"name": "Old", "plugins": ["Lead"]}]}, {"name": "FX"}]}
+    t.do("/api/live/plugin-folders", "PUT", good, status=200)
+    t.do("/api/live/plugin-folders", name="and back")
+    for route, plugin, path in (("add", "Beta", ["FX"]), ("add", "Beta", ["Synths", "Old"]), ("add", "Beta", ["New", "Deep"]), ("add", "Beta", ["FX"]), ("add", "Beta", []), ("add", "", ["FX"]), ("add", "B", ["a/b"]), ("add", "B", [""]),
+                                ("add", "B", [" x"]), ("add", "B", ["ä"]), ("add", "B", ["n" * 40]), ("add", "B", ["n" * 41]), ("add", "B", ["d"] * 8), ("add", "B", ["d"] * 9), ("add", "Q\"<&>\u2028", ["FX"]),
+                                ("remove", "Beta", ["FX"]), ("remove", "Beta", ["FX"]), ("remove", "Beta", ["none"]), ("remove", "Beta", []), ("remove", "Beta", ["New", "Deep"])):
+        t.post("live/plugin-folders/" + route, {"plugin": plugin, "path": path})
+        t.do("/api/live/plugin-folders", name="then")
+
+
+@plugin_case("folders", "wrong requests")
+def _(t):
+    t.write("/data/push-hack/plugin-folders.json", '{"folders": [{"name": "A", "plugins": ["x"]}]}', owner=(0, 0))
+    t.start()
+
+    def deep(n):
+        return {"folders": [{"name": "d", **(deep(n - 1) if n > 1 else {})}]}
+    for body in (b"", b"{", b"null", b"[]", b"{}", b'{"folders": null}', b'{"folders": {}}', b'{"folders": [{"name": 1}]}', b'{"folders": [{"name": "a"}]} x', b'{"FOLDERS": [{"NAME": "a"}]}', b'{"folders": [], "x": 1}',
+                 b'{"folders": [{"name": "a", "plugins": ["\xff"]}]}', b'{"folders": [{"name": "a", "plugins": null}]}', b'{"folders": [{"name": "\\u0041"}]}', b'{"folders": [{"name": "a", "name": "b"}]}'):
+        t.do("/api/live/plugin-folders", "PUT", body, {"Content-Type": "application/json"}, name="PUT %r" % body)
+        t.do("/api/live/plugin-folders", name="then")
+    for n in 8, 9, 200:
+        t.do("/api/live/plugin-folders", "PUT", deep(n), name="PUT, %d deep" % n)
+    for name in "", " a", "a ", "a/b", "ä", "a\n", "\x7f", "~", "n" * 40, "n" * 41:
+        t.do("/api/live/plugin-folders", "PUT", {"folders": [{"name": name}]}, name="PUT, name %r" % name)
+    for size in (1 << 20) - 1, 1 << 20, (1 << 20) + 1, 3 << 20:
+        head, tail = b'{"folders": [{"name": "a", "plugins": ["', b'"]}]}'
+        t.do("/api/live/plugin-folders", "PUT", head + b"p" * (size - len(head) - len(tail)) + tail, name="PUT, %d bytes" % size)
+    for body in b"", b"{", b"{}", b'{"plugin": "a"}', b'{"plugin": 1, "path": []}', b'{"plugin": "a", "path": "b"}', b'{"plugin": "a", "path": null}', b'{"plugin": "' + b"a" * 70000 + b'", "path": ["b"]}':
+        for route in "add", "remove":
+            t.do("/api/live/plugin-folders/" + route, "POST", body, name="%s %r" % (route, body[:30]))
+
+
+for what, text in (("broken", "{"), ("empty", ""), ("null", "null"), ("a bad name", '{"folders": [{"name": "a/b"}]}'), ("too deep", '{"folders": [' * 1 + '{"name":"d","folders":[' * 9 + "]}" * 9 + "]}")):
+    @plugin_case("folders", "the file is " + what, text)
+    def _(t, text):
+        t.write("/data/push-hack/plugin-folders.json", text, owner=(0, 0))
+        t.start()
+        t.do("/api/live/plugin-folders")
+        t.post("live/plugin-folders/add", {"plugin": "a", "path": ["b"]})
+        t.post("live/plugin-folders/remove", {"plugin": "a", "path": ["b"]})
+        t.do("/api/live/plugin-folders", "PUT", {"folders": [{"name": "now good"}]})
+        t.do("/api/live/plugin-folders", name="then")
+
+
+@plugin_case("folders", "the file is a link, a folder, a pipe")
+def _(t):
+    path = "/data/push-hack/plugin-folders.json"
+    t.write("/data/push-hack/other.json", '{"folders": [{"name": "A"}]}', owner=(0, 0))
+    os.symlink("other.json", path)
+    t.start()
+    t.do("/api/live/plugin-folders")
+    t.post("live/plugin-folders/add", {"plugin": "a", "path": ["b"]})
+    os.remove(path)
+    os.mkdir(path)
+    t.changed()
+    t.do("/api/live/plugin-folders", name="a folder")
+    t.post("live/plugin-folders/add", {"plugin": "a", "path": ["b"]}, name="a folder: add")
+    t.do("/api/live/plugin-folders", "PUT", {"folders": []}, name="a folder: PUT")
+
+
+@plugin_case("folders", "40 changes at the same time")
+def _(t):
+    t.start()
+    def one(n):
+        return t.ask("/api/live/plugin-folders/add", "POST", {"plugin": "p%d" % n, "path": ["f%d" % (n % 4)]})
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        rs = list(pool.map(one, range(40)))
+    t.must("all are taken", [r["status"] for r in rs] == [200] * 40, str(rs)[:300])
+    now = json.loads(t.ask("/api/live/plugin-folders", raw=True)[2])["config"]["folders"]
+    t.must("none is lost", sorted((f["name"], p) for f in now for p in f["plugins"]) == sorted(("f%d" % (n % 4), "p%d" % n) for n in range(40)), str(now)[:300])
+    t.do("/api/live/plugin-folders", "PUT", {"folders": []})  # the order was chance
+    until(lambda: not [n for n in os.listdir("/data/push-hack") if n.endswith(".tmp")], 5)
+
+
+# --- racks ---
+
+def rack(t, on, **more):
+    r = t.ask("/api/pluginracks", "POST", {"enabled": on})
+    settle(t)
+    return t.add("racks on" if on else "racks off", {**r, "body": {"answer": r.get("body"), **state_of(t)}}, **more)
+
+
+def rebuild(t, name="rebuild", **more):
+    r = t.ask("/api/pluginracks/rebuild", "POST")
+    settle(t)
+    return t.add(name, {**r, "body": {"answer": r.get("body"), **state_of(t)}}, **more)
+
+
+def three(t):
+    mine_bundle(t, push.plugin("Alpha", push.VITAL, kind="instrument"))
+    mine_bundle(t, push.plugin("Beta", "B1" * 16, kind="effect"))
+    mine_bundle(t, push.plugin("Beta FX", ["B2" * 16, "B3" * 16], kind="effect", params=20))
+    push.database(t, list(ROWS.values()))
+
+
+@plugin_case("racks", "on, again, off, on")
+def _(t):
+    three(t)
+    begin(t)
+    rebuild(t, "rebuild while they are off", status=409)
+    made = rack(t, True, status=200)
+    t.expect(made["body"]["racks"]["last"]["written"] >= 4, "no racks: %r" % made["body"]["racks"])
+    rebuild(t)
+    rack(t, True)
+    t.start()
+    racks_done(t)
+    t.add("after a new start", state_of(t))
+    rack(t, False)
+    rebuild(t, "rebuild while they are off again", status=409)
+    rack(t, True)
+    for body in b"", b"{", b"{}", b'{"enabled": 1}', b'{"enabled": null}', b"[]", b"x" * 5000:
+        r = t.ask("/api/pluginracks", "POST", body)
+        settle(t)  # some of them start a run
+        t.add("POST pluginracks %r" % body[:20], r)
+
+
+@plugin_case("racks", "Live's list changes: a plugin more, one less, folders, an empty list")
+def _(t):
+    three(t)
+    begin(t)
+    rack(t, True)
+    mine_bundle(t, push.plugin("Lead", push.SURGE, kind="instrument"))
+    live_sees(t, *ROWS, more=[(push.SURGE, "Lead", "Säge, Ltd./x", VST3 + "/Lead.vst3", "instr")])
+    t.add("one more", state_of(t))
+    live_sees(t, "Alpha")
+    t.add("only one", state_of(t))
+    t.ask("/api/live/plugin-folders", "PUT", {"folders": [{"name": "Mine", "folders": [{"name": "Deep", "plugins": ["Alpha"]}]}]})
+    time.sleep(3.4)
+    settle(t)
+    t.add("in a folder of the user", state_of(t))
+    t.write("/data/push-hack/plugin-folders.json", "{", owner=(0, 0), when=time.time_ns())
+    time.sleep(3.4)
+    settle(t)
+    t.add("a bad file of folders: nothing goes", state_of(t))
+    os.remove("/data/push-hack/plugin-folders.json")
+    for how in "wal", "none", "no tables":
+        live_sees(t, *ROWS, how=how)
+        t.add("the database: " + how, state_of(t))
+    push.database(t, list(ROWS.values()))
+    rebuild(t)
+    t.write(push.DB, b"no database", when=time.time_ns())
+    rebuild(t, "a damaged database: nothing goes")
+    os.remove(push.DB)
+    rebuild(t, "no database: nothing goes")
+
+
+@plugin_case("racks", "the database is locked by Live")
+def _(t):
+    three(t)
+    begin(t)
+    rack(t, True)
+    with contextlib.closing(sqlite3.connect(push.DB, isolation_level=None)) as c:
+        c.execute("begin exclusive")
+        rebuild(t, "locked", status=200)
+        c.execute("rollback")
+    rebuild(t, "free again")
+
+
+@plugin_case("racks", "plugins that do not load, that hang, that are gone, that are hacks")
+def _(t):
+    three(t)
+    mine_bundle(t, push.plugin("Ends", "E1" * 16, mode=1))
+    mine_bundle(t, push.plugin("Other", "E2" * 16))
+    mine_bundle(t, push.plugin("Hack", "E3" * 16, more={"Resources/livedevice.json": b"{}"}))
+    row = lambda name, id, type="instr", *off: (id * 16, name, "Box", VST3 + "/%s.vst3" % name, type, *off)
+    push.database(t, [*ROWS.values(), row("Ends", "E1"), row("Other", "E2"), row("Hack", "E3"), row("Gone", "E4"), row("Off", "E5", "instr", 1), row("Odd", "E6", "midifx"), (push.VITAL, "Alpha", "Box", VST3 + "/Alpha.vst3", "instr"),
+                      ("E7" * 16, "In a file", "", VST3 + "/Beta.vst3/Contents/x86_64-linux/Beta.so", "audiofx")])
+    begin(t)
+    rack(t, True)
+    rebuild(t, "again")
+    mine_bundle(t, push.plugin("Ends", "E1" * 16, "2", kind="instrument"))
+    t.changed()
+    rebuild(t, "one works now")
+
+
+@plugin_case("racks", "a plugin that hangs")
+def _(t):
+    three(t)
+    mine_bundle(t, push.plugin("Hangs", "E1" * 16, mode=2))
+    push.database(t, [*ROWS.values(), ("E1" * 16, "Hangs", "Box", VST3 + "/Hangs.vst3", "instr")])
+    begin(t)
+    rack(t, True)
+
+
+@plugin_case("racks", "files of the user at our names")
+def _(t):
+    three(t)
+    top = push.RACKS["instr"]
+    mine(t, top + "/Box/Alpha.adg", b"the user's")
+    os.makedirs(push.RACKS["audiofx"] + "/Box")
+    os.symlink("/none", push.RACKS["audiofx"] + "/Box/Beta.adg")
+    os.mkfifo(push.RACKS["audiofx"] + "/Box/Beta FX.adg")
+    mine(t, push.LIBRARY + "/Defaults/Plug-In Configurations/x.txt", b"the user's")
+    begin(t)
+    rack(t, True)
+    t.expect(os.path.exists(top + "/Box/Alpha (2).adg"), "no second name")
+    rack(t, False)
+
+
+@plugin_case("racks", "saved over ours, moved, and files beside ours")
+def _(t):
+    three(t)
+    begin(t)
+    rack(t, True)
+    made = sorted(glob.glob(push.RACKS["instr"] + "/**/*.adg", recursive=True) + glob.glob(push.LIBRARY + "/Defaults/**/*.*", recursive=True))
+    t.expect(len(made) >= 2, "too few files: %r" % made)
+    for p in made:
+        t.write(p, b"saved by the user", when=time.time_ns())
+    keep = [p for p in made if not p.endswith(".adg") or REPAIRED]  # G19: Go of before writes over a rack
+    t.mine.update({p: kept(p) for p in keep})
+    mine(t, push.RACKS["audiofx"] + "/Box/mine.adg", b"beside")
+    t.changed()
+    rebuild(t, "saved over ours")
+    rack(t, False)
+    rack(t, True)
+
+
+for what in "a link to a folder", "a file", "a bad list", "a list that names other files":
+    @plugin_case("racks", "in the place of our folder: " + what, what)
+    def _(t, what):
+        three(t)
+        top = push.RACKS["instr"]
+        mine(t, "/data/outside/x.adg", b"the user's")
+        if what == "a link to a folder":
+            t.folder(top)
+            os.symlink("/data/outside", top + "/Box")
+        elif what == "a file":
+            mine(t, top + "/Box", b"a file")
+        else:
+            t.write(top + "/.pluginracks", "{" if what == "a bad list" else json.dumps(["../../../../../outside/x.adg", "/data/outside/x.adg", "Box/../../x.adg", ".pluginracks", "Box/gone.adg", "Box/"]))
+        begin(t)
+        rack(t, True)
+        rack(t, False)
+
+
+@plugin_case("racks", "30 plugins, and 371 and 775 parameters")
+def _(t):
+    rows = []
+    for i in range(30):
+        id = "%02X" % (0x20 + i) * 16
+        push.put(t, push.plugin("Many %02d" % i, id, kind="instrument" if i % 3 else "effect", params=i))
+        rows.append((id, "Many %02d" % i, "Maker %d" % (i % 5), VST3 + "/Many %02d.vst3" % i, "instr" if i % 3 else "audiofx"))
+    for name, id in ("Surge", push.SURGE), ("Vital", push.VITAL):
+        names = [x.split("\t")[1] for x in open("%s/testdata/%s-params.tsv" % (drive.BOX, name.lower()), encoding="utf-8").read().splitlines()]
+        push.put(t, push.plugin(name, id, kind="instrument", params=names))
+        rows.append((id, name, "Maker", "%s/%s.vst3" % (VST3, name), "instr"))
+    push.database(t, rows)
+    begin(t)
+    rack(t, True)
+    rebuild(t, "a second time")
+
+
+for what, text in (("no list of racks", None), ("a broken list of racks", "{")):
+    @plugin_case("racks", "a cut before: " + what, text)
+    def _(t, text):
+        three(t)
+        begin(t)
+        rack(t, True)
+        for p in glob.glob("/data/push-hack/pluginracks/c*.json"):
+            os.remove(p) if text is None else t.write(p, text, owner=(0, 0))
+        t.changed()
+        rebuild(t)
+        rack(t, False)
+
+
+# --- turns: at the same time ---
+
+TURNS = {"install": ("plugins/install", lambda n: {"id": "alpha"}), "restart": ("plugins/restart", lambda n: None), "scan": ("vst3", lambda n: {"enabled": n % 2 == 1}), "Prepare": ("safestart/prepare", lambda n: None),
+         "remove a set": ("plugins/pack/remove", lambda n: {"plugin": "Alpha", "pack": "none"})}
+
+
+def turns(t, rounds, *names):
+    """All at the same time. One gets the turn and holds it until the others have their answer."""
+    begin(t)
+    wrong, won = [], collections.Counter()
+    for n in range(rounds):
+        push.GO_ON.clear()
+        push.HOW["a.zip"] = "hold"
+        push.hold("catalog")
+        flag = (t.ask("/api/vst3")["body"]["state"] == "off") + 2  # the scan switch must have something to do
+        gate = threading.Barrier(len(names))
+
+        def one(name):
+            route, body = TURNS[name]
+            gate.wait()
+            return t.ask("/api/" + route, "POST", body(flag), limit=60)["status"]
+        with concurrent.futures.ThreadPoolExecutor(len(names)) as pool:
+            jobs = {name: pool.submit(one, name) for name in names}
+            with contextlib.suppress(RuntimeError):  # two that got the turn: one of them waits for us
+                until(lambda: sum(j.done() and j.result() != 200 for j in jobs.values()) >= len(names) - 1, 10)
+            t.ask("/api/plugins/cancel", "POST")
+            push.let_go()
+            push.GO_ON.set()
+        got = {k: j.result() for k, j in jobs.items()}
+        if sorted(got.values()) != [200] + [409] * (len(names) - 1):
+            wrong.append(got)
+        won.update(k for k, s in got.items() if s == 200)
+        until(lambda: (lambda p: not p["job"]["running"] and not p["restarting"])(page(t)), 60, "for the end")
+        free(t)
+        if got.get("Prepare") == 200:
+            t.ask("/api/safestart/on", "POST", limit=60)
+            free(t)
+    settle(t)
+    t.must("each time one gets the turn and the others get 409", not wrong, "%d of %d: %s" % (len(wrong), rounds, wrong[:3]))
+    print("turns: %s" % dict(won), file=sys.stderr)  # chance: not compared
+    subprocess.run("rm -rf %s/guard/* /data/push-hack/plugins/tmp/*" % SCREEN, shell=True)
+    t.changed()
+
+
+for rounds, names in ((500, ("install", "Prepare")), (12, ("install", "restart")), (12, ("install", "scan")), (12, ("restart", "scan")), (12, ("restart", "Prepare")), (12, ("scan", "Prepare")), (10, ("install", "restart", "scan", "Prepare"))):
+    @plugin_case("turns", " and ".join(names) + ", %d times" % rounds, rounds, names)
+    def _(t, rounds, names):
+        turns(t, rounds, *names)
+        t.add("the page", {k: v for k, v in page(t).items() if k in ("rows", "error", "restarting")})  # who won the last round is chance: scan, job
+
+
+@plugin_case("turns", "two installs, 200 times")
+def _(t):
+    begin(t)
+    wrong = []
+    for n in range(200):
+        push.GO_ON.clear()
+        push.HOW["a.zip"] = push.HOW["b.deb"] = "hold"
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            got = list(pool.map(lambda id: t.ask("/api/plugins/install", "POST", {"id": id})["status"], ("alpha", "beta")))
+        if sorted(got) != [200, 409]:
+            wrong.append(got)
+        t.ask("/api/plugins/cancel", "POST")
+        push.GO_ON.set()
+        until(lambda: not page(t)["job"]["running"], 30)
+        free(t)
+    t.must("each time one job", not wrong, str(wrong[:3]))

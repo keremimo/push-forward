@@ -3,7 +3,7 @@
 
   measure.py [OPTIONS] OLD[:go] [NEW[:go]]   compares two programs. :go: with a file go-parts that says "all"
     --folder F      where the test files go, default /data
-    --only TEXT     only lines with this text in their name. "idle": the first ones. SCALE does not change the names
+    --only TEXT     only lines with this text in their name. "idle": the first ones, "plugin": those of the Plugins page. SCALE does not change the names
     --nobody-plays  Live runs, and we cannot ask it: you say that no Set plays or records
 
 Each line gets a new start of each program, ROUNDS times (default 5), in alternating order: old new,
@@ -12,7 +12,7 @@ smallest to the largest. Then what the middle of NEW says, if it rises by more t
   WORSE     all of NEW are above all of OLD, and a second measurement says the same: one of 70 is apart by chance
   NOT SURE  they overlap, or the second one does not say the same. Measure again, with more ROUNDS
 A broken limit of the plan is measured a second time too, and must be broken again.
-"sees +N": a rise of the middle by N or less is called "same". Takes about 1 3/4 hours for two programs.
+"sees +N": a rise of the middle by N or less is called "same". Takes about 4 hours for two programs.
 Exit code: 0 nothing found, 3 NOT SURE somewhere, 4 WORSE or a limit of the plan broken, 1 it did not end.
 As soon as a Set plays or records, all stops. Ctrl-C leaves nothing behind.
 
@@ -38,6 +38,7 @@ import json
 import math
 import mmap
 import os
+import pwd
 import shutil
 import signal
 import socket
@@ -49,6 +50,10 @@ import sys
 import threading
 import time
 import urllib.parse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path += [HERE, HERE + "/compare"]  # made.py
+import made  # noqa: E402
 
 TICK = os.sysconf("SC_CLK_TCK")
 REST = float(os.environ.get("REST", "60"))
@@ -62,6 +67,7 @@ BROKEN = "BROKEN"
 SPEED = 200 * MB  # a second: more could make Live wait
 MUSIC = "/data/Music"  # as the program sees it
 FRAME = 327680
+OF_PLUGINS = "plugin", "vst3", "racks"  # lines with these words need more: see plugins_possible()
 PREFIX = "push-manager-measure-"
 BOUNDARY = b"----WebKitFormBoundary7MA4YWxkTrZu0gW3"  # as long as a browser's: a short one is dear to find
 
@@ -246,17 +252,23 @@ class Manager:
             with open(ours + "/go-parts", "w") as f:
                 f.write("all\n")
         self.draw(0)
-        # An own copy: Pss would share the pages of a file with the installed one, and look too small.
-        # Our /data can hide it: opened here, started by its number
+        # An own copy: Pss would share the pages of a file with the installed one, and look too small
         shutil.copyfile(self.program, self.folder + "/program")
         os.chmod(self.folder + "/program", 0o755)
+        self.run()
+
+    def run(self):
+        env = dict(os.environ)
+        if os.path.exists(self.folder + "/data/ca.pem"):
+            env["SSL_CERT_FILE"] = "/data/ca.pem"
+        # Our /data can hide it: opened here, started by its number
         program = os.open(self.folder + "/program", os.O_RDONLY)
         self.log = open(self.folder + "/log", "w+")
         begin = time.monotonic()
         try:
             self.process = subprocess.Popen(
                 [self.program, "-config", "/data/push-hack/hacks/push-manager/hack.json"], executable="/proc/self/fd/%d" % program, pass_fds=[program],
-                cwd="/", stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log, preexec_fn=lambda: own_disks(self.folder))
+                cwd="/", env=env, stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log, preexec_fn=lambda: own_disks(self.folder))
         except subprocess.SubprocessError:
             sys.exit("cannot give it disks of its own, so it does not start (a container needs SYS_ADMIN)")
         finally:
@@ -286,8 +298,7 @@ class Manager:
                 for pid in self.pids():
                     os.kill(pid, signal.SIGKILL)
 
-    def close(self):
-        """Can be called again, also when it was stopped in the middle."""
+    def end(self):
         if self.process:
             all = self.pids()
             if End.begun:
@@ -304,6 +315,15 @@ class Manager:
                 time.sleep(0.05)
         if self.log:
             self.log.close()
+
+    def again(self):
+        """After files were put in its place."""
+        self.end()
+        self.run()
+
+    def close(self):
+        """Can be called again, also when it was stopped in the middle."""
+        self.end()
         if os.path.isdir(self.folder):
             shutil.rmtree(self.folder)
         if self.lock is not None:
@@ -391,6 +411,112 @@ class Manager:
                 f.flush()
                 os.fdatasync(f.fileno())
                 os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+
+    # -- plugins, made here. Nothing here ever restarts Live --
+
+    def answer(self, path):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        try:
+            c.request("GET", "/api/" + path)
+            return json.loads(c.getresponse().read())
+        finally:
+            c.close()
+
+    def job(self, says=""):
+        """Until the job has ended. says: a note or an error that must come."""
+        while True:
+            job = self.answer("plugins")["job"]
+            if not job["running"]:
+                break
+            time.sleep(0.2)
+        words = " ".join([job["error"], *(job["notes"] or [])])
+        if says not in words or job["error"] and not says:
+            sys.exit("the job ended with: %r" % words)
+
+    def ready(self):
+        """The clean-up of the start is over: a change may begin."""
+        until = time.monotonic() + 60
+        while True:
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+            try:
+                c.request("POST", "/api/plugins/remove", b'{"id": "none"}')
+                if c.getresponse().status == 404:
+                    return
+            finally:
+                c.close()
+            if time.monotonic() > until:
+                sys.exit("the plugins do not get ready")
+            time.sleep(0.05)
+
+    def plugins(self, n, big=0, racks=False):
+        """n plugins on the disk, in Live's list, and in state.json. big: bytes more in the first one,
+        which is the one of the recipe."""
+        made.S, vst3, rows, entries, first = self.folder + "/data", self.folder + "/data/.vst3", [], [], None
+        os.makedirs(made.S + "/classes", exist_ok=True)
+        for i in range(n):
+            name, id = "Many %03d" % i, "%032X" % (0xA0000000 + i)
+            for path, (data, mode) in made.plugin(name, id, kind="instrument", params=20).items():
+                to = vst3 + "/" + path
+                os.makedirs(os.path.dirname(to), exist_ok=True)
+                if path.endswith(".so") and first:
+                    os.link(first, to)  # all the same: 600 of them take no room
+                    continue
+                first = first or to if path.endswith(".so") else first
+                with open(to, "wb") as f:
+                    f.write(data)
+                os.chmod(to, mode)
+            if big and not i:
+                self.file("../.vst3/%s.vst3/big" % name, big)
+            at = "/data/.vst3/%s.vst3" % name
+            rows.append((id, name, "Maker %d" % (i % 9), at, "instr"))
+            entries.append({"id": "many-%d" % i, "name": name, "version": "1", "phase": "ready", "bundles": {at: made.tree_of(vst3 + "/%s.vst3" % name)}, "classes": {id: name + ".vst3"}})
+        for path, data in ("push-hack/plugins/state.json", json.dumps({"version": 1, "plugins": entries, "packs": []}).encode()), (".local/share/Ableton/Live Database/Live-plugins-1.db", made.list_of_plugins(made.S + "/made.db", rows)[""]), \
+                ("push-hack/pluginracks/settings.json", json.dumps({"enabled": racks}).encode()):
+            os.makedirs(os.path.dirname(self.folder + "/data/" + path), exist_ok=True)
+            with open(self.folder + "/data/" + path, "wb") as f:
+                f.write(data)
+        for d in "Instruments", "Audio Effects":
+            os.makedirs(self.music + "/Ableton/User Library/Presets/" + d, exist_ok=True)
+        self.again()
+        self.ready()
+        self.racks_done()
+
+    def racks_done(self):
+        time.sleep(0.1)
+        while self.answer("pluginracks")["running"]:
+            time.sleep(0.2)
+        said = self.answer("pluginracks")["last"]
+        if said["err"] or said["errors"] or said["failed"]:
+            sys.exit("racks: %s" % str(said)[:300])
+
+    def racks(self, route, body):
+        self.json(route, body)
+        self.racks_done()
+
+    def recipe(self, mb=0, id="alpha", name="Alpha", speed=SPEED // MB, there=False):
+        """One recipe in our copy of the program, with a server here. there: plugin 0 of plugins() is it."""
+        made.S = self.folder + "/data"
+        os.makedirs(made.S + "/classes", exist_ok=True)
+        uid = "%032X" % 0xA0000000
+        made.FILES["a.zip"] = b"none" if there else made.zipped(made.plugin(name, uid, kind="instrument", more={"big": os.urandom(MB) * mb}))
+        made.HOW["a.zip"] = "speed %d" % speed
+        made.certificate()
+        made.serve(0)
+        self.end()
+        made.recipes([self.folder + "/program"], [{"id": id, "name": name, "kind": "synth", "homepage": "", "presets": [],
+                                                   "package": {"url": "@/a.zip", "version": "1", "sha256": "", "size": 0, "bundles": [name + ".vst3"], "class_ids": [uid]}}])
+        self.run()
+        self.ready()
+
+    def install(self, id="alpha", says=""):
+        self.json("plugins/install", {"id": id})
+        self.job(says)
+
+    def add(self, mb):
+        """To the Plugins page: one file that is no plugin."""
+        head = b'--%s\r\nContent-Disposition: form-data; name="relativePath"\r\n\r\nbig.bin\r\n--%s\r\nContent-Disposition: form-data; name="file"; filename="big.bin"\r\n\r\n' % (BOUNDARY, BOUNDARY)
+        self.ask("/api/plugins/add", "POST", [head, *[os.urandom(MB)] * mb, b"\r\n--%s--\r\n" % BOUNDARY], {"Content-Type": "multipart/form-data; boundary=" + BOUNDARY.decode()})
+        self.job("No plugin or known preset")
 
     # -- costs --
 
@@ -481,9 +607,9 @@ class Peak(threading.Thread):
         return self.top
 
 
-class Line(collections.namedtuple("Line", "what prepare do least small", defaults=(1, False))):
+class Line(collections.namedtuple("Line", "what prepare do least small once", defaults=(1, False, False))):
     """what: the name, also for --only, with the sizes of SCALE=1. do(i) is the request, at least `least` times.
-    small: leaves nothing big behind, so a short rest."""
+    small: leaves nothing big behind, so a short rest. once: cannot be repeated, or takes its time by itself."""
 
 
 def lines(m):
@@ -516,7 +642,24 @@ def lines(m):
     yield Line("512 MB down", lambda: m.file("down", size(512)), lambda i: m.download("down"))
     yield Line("ZIP of 500 MB", lambda: [m.file("zip/%d" % i, size(500) // 10) for i in range(10)], lambda i: m.download("zip"))
     yield Line("copy of 2048 MB", lambda: [m.file("big/%d" % i, size(2048) // 4) for i in range(4)], lambda i: m.json("copy", {"src": MUSIC + "/big", "dst": MUSIC + "/big copy %d" % i}))
-    yield Line(VIEWER, nothing, viewer)
+    yield Line(VIEWER, nothing, viewer, once=True)
+
+    def page_of_plugins(_):  # as app.js: each second while a job runs
+        seconds = max(3, 60 * SCALE)
+        m.json("plugins/install", {"id": "alpha"})
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            m.ask("/api/plugins")
+            time.sleep(1)
+        m.ask("/api/plugins/cancel", "POST", b"")
+        m.job("The job was stopped.")
+    yield Line("/api/plugins, 30 plugins", lambda: m.plugins(30), lambda i: m.ask("/api/plugins"), count(100), True)
+    yield Line("/api/vst3, 30 plugins", lambda: m.plugins(30), lambda i: m.ask("/api/vst3"), count(100), True)
+    yield Line("the page of plugins for 60 s, a job runs", lambda: [m.plugins(30), m.recipe(64, speed=1)], page_of_plugins, small=True, once=True)
+    yield Line("install of a plugin of 250 MB", lambda: m.recipe(size(250) // MB), lambda i: m.install(), once=True)
+    yield Line("a plugin of 1 GB is hashed", lambda: [m.plugins(1, size(1024)), m.recipe(id="many-0", name="Many 000", there=True)], lambda i: m.install("many-0"))
+    yield Line("racks for 600 plugins, the first time", lambda: m.plugins(count(600)), lambda i: m.racks("pluginracks", {"enabled": True}), small=True, once=True)
+    yield Line("racks for 600 plugins, again", lambda: m.plugins(count(600), racks=True), lambda i: m.racks("pluginracks/rebuild", {}), small=True)
 
 
 def times(program, where, number):
@@ -524,7 +667,7 @@ def times(program, where, number):
     Tried with the first program, and then the same for both."""
     with Manager(program, where) as m:
         line = list(lines(m))[number]
-        if line.what == VIEWER:
+        if line.once:
             return 1
         line.prepare()
 
@@ -550,13 +693,19 @@ def times(program, where, number):
         return out
 
 
-def idle(where, programs):
+IDLES = {"idle": None, "idle with 30 plugins, racks off": False, "idle with 30 plugins, racks on": True}
+
+
+def idle(where, programs, name):
     """All at the same time: they do nothing, so they do not disturb each other."""
+    label = name[5:] + (": " if IDLES[name] is not None else "")
     with contextlib.ExitStack() as stack:
         all = []
         for n in range(ROUNDS):
             for i in range(len(programs))[::-1 if n % 2 else 1]:
                 all.append((i, stack.enter_context(Manager(programs[i], where))))
+                if IDLES[name] is not None:
+                    all[-1][1].plugins(30, racks=IDLES[name])
         time.sleep(REST)
         begin = [(m.memory(), m.used(), m.wakes()) for _, m in all]
         time.sleep(IDLE)
@@ -565,7 +714,7 @@ def idle(where, programs):
             now = m.wakes()
             for what, v in (("time to the first answer, ms", m.first * 1000), ("memory %g s after the start, MB" % REST, memory), ("processor time of %g s idle, ms" % IDLE, m.used() - used),
                             ("   Go wakes up, times", now[0] - wakes[0]), ("   the Rust part wakes up, times", now[1] - wakes[1])):
-                out[i].setdefault(what, []).append(v)
+                out[i].setdefault(label + what if what[0] != " " else what, []).append(v)
     return out
 
 
@@ -673,6 +822,22 @@ def rounds(programs, one):
     return results
 
 
+def plugins_possible():
+    """For the lines about plugins: what is there on a Push, and three files beside this one."""
+    for d in HERE, HERE + "/compare":
+        if os.path.exists(d + "/livedevice.so") and os.path.exists(d + "/recipes-real.json"):
+            made.FROM, made.CLASSES = d, "/data/classes"
+            break
+    else:
+        sys.exit("livedevice.so and recipes-real.json must be beside measure.py: README.md, \"What it costs\"")
+    try:
+        pwd.getpwnam("ableton")
+    except KeyError:
+        sys.exit("no user ableton, as on a Push")
+    if not shutil.which("openssl"):
+        sys.exit("no program openssl: it makes the certificate of the server here")
+
+
 def options(text, more=()):
     p = argparse.ArgumentParser(usage=text, add_help=False)
     p.add_argument("programs", nargs="+")
@@ -693,8 +858,11 @@ def main():
     if len(o.programs) > 2:
         sys.exit(__doc__)
     names = [x.what for x in lines(None)]
-    if not any(o.only in x for x in ("idle", *names)):
-        sys.exit("--only %s: no such line. There are: idle; %s" % (o.only, "; ".join(names)))
+    if not any(o.only in x for x in (*IDLES, *names)):
+        sys.exit("--only %s: no such line. There are: %s" % (o.only, "; ".join((*IDLES, *names))))
+    if any(o.only in x and any(w in x for w in OF_PLUGINS) for x in (*IDLES, *names)):
+        plugins_possible()
+        room(o.folder, 1024 + 3072 + 2 * size(1024) // MB)  # Push Manager itself wants 3 GB for an install
     # The largest: both folders of the copy. 1 GiB stays free, Live may need it
     room(o.folder, 1024 + 2 * size(2048) // MB + 40)
     with open("/proc/meminfo") as f:
@@ -708,8 +876,9 @@ def main():
     if SCALE != 1:
         print("SCALE=%g: all is smaller and shorter than the names say" % SCALE)
     print("%-52s %s" % ("%d rounds: middle (smallest to largest)" % ROUNDS, "".join("%-34s" % ("  " + x[-30:]) for x in o.programs)), flush=True)
-    if o.only in "idle":
-        table(lambda: idle(o.folder, o.programs))
+    for name in IDLES:
+        if o.only in name:
+            table(lambda: idle(o.folder, o.programs, name))
     for number, name in enumerate(names):
         if o.only not in name:
             continue
