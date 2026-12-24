@@ -3,8 +3,9 @@
 //! on the disk of /data the journal waits for all our data that is on its way when it closes (ordered
 //! mode), and the next write of Live waits for the journal, which has only 4 MB on the Push. each sync
 //! closes it. so no sync between the steps there, and nothing of ours on its way when one begins.
-//! `way` does that. only our own new files and folders are synced, each alone: a sync of the whole disk
-//! writes what others left waiting too. drives have no Live: there a sync after each 16 MB.
+//! `way` does that. only our own new files and folders are synced: a sync of the whole disk writes what
+//! others left waiting too. a group of them with one sync, see `each`: many fill the journal, and Live
+//! waits until it is empty again. drives have no Live: there a sync after each 16 MB.
 
 mod range;
 mod way;
@@ -12,14 +13,15 @@ mod way;
 use super::place::{Folder, failed, fault, reason};
 use crate::web::Refused;
 use axum::http::StatusCode;
-use rustix::fs::{fdatasync, fstat, fstatvfs, fsync, syncfs};
+use rustix::fs::{FileType, Timespec, Timestamps, UTIME_OMIT};
+use rustix::fs::{fdatasync, fstat, fstatvfs, fsync, futimens, major, minor, syncfs};
 use rustix::io::Errno;
 use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 pub use way::Batch;
 use way::Way;
@@ -31,9 +33,7 @@ const WAITS: u64 = 16 << 20;
 const BLOCK: u64 = 4096;
 /// Stays free on the disk of /data, for Live.
 const RESERVE: u64 = 1 << 30;
-/// So many new things are synced in one go on the disk of /data, then others have their turn. ext4 of
-/// 5.15: one fsync closes the journal, the others only empty the memory of the disk. About 2 ms each on
-/// the Push.
+/// So many new things are synced in one go on the disk of /data, then others have their turn.
 pub const GROUP: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,6 +98,8 @@ type SyncFn = Arc<dyn Fn(BorrowedFd, Sync) -> Result<(), Errno> + Send + std::ma
 pub struct Steps {
     ours: u64, // number of the disk with the reserve
     reserve: u64,
+    /// That disk is ext4 with a journal, so one sync is enough for a group.
+    journal: bool,
     /// For the disk of /data.
     way: Arc<Way>,
     /// One lock for each drive: one that hangs must not stop the others.
@@ -121,6 +123,16 @@ fn really(on: BorrowedFd, what: Sync) -> Result<(), Errno> {
         Sync::Start(from, len) => range::start(on, from, len),
         Sync::Wait(from, len) => range::wait(on, from, len),
     }
+}
+
+/// Not known: false.
+fn has_journal(disk: u64) -> bool {
+    let device = format!("/sys/dev/block/{}:{}", major(disk), minor(disk));
+    let device = fs::canonicalize(device).unwrap_or_default();
+    let known = Path::new("/sys/fs/ext4").join(device.file_name().unwrap_or_default());
+    // the number of a thread, or "<none>"
+    let thread = fs::read_to_string(known.join("journal_task")).unwrap_or_default();
+    thread.trim().parse::<u32>().is_ok()
 }
 
 fn lock(waits: &Mutex<Waits>) -> MutexGuard<'_, Waits> {
@@ -148,6 +160,7 @@ impl Steps {
         Steps {
             ours,
             reserve,
+            journal: has_journal(ours),
             way: Arc::new(Way::new(sync.clone())),
             waits: Mutex::default(),
             sync,
@@ -313,7 +326,7 @@ impl Steps {
     /// All that is `new` is on the disk after it: before it takes the place of others. `on`: the shelf.
     ///
     /// On the disk of /data a sync of the whole disk writes also what others left waiting there, and
-    /// Live waits for that. So each new thing is synced alone. Many: in more than one call, see `GROUP`,
+    /// Live waits for that. So only what is new. Many: in more than one call, see `GROUP`,
     /// nobody else can write there meanwhile. On a drive: never one sync for each.
     pub fn settle(&self, batch: &Batch, on: &Folder, new: New) -> Result<(), Refused> {
         let own = |e| fault(OsStr::new("disk"), e);
@@ -337,18 +350,43 @@ impl Steps {
         (self.sync)(on.as_fd(), Sync::Disk).map_err(own)
     }
 
-    /// The newest file first: its change is in the newest part of the journal, so the first sync closes
-    /// that for all. Folders after what is in them. No sync is left out: that one is enough for all is
-    /// only how ext4 does it.
+    /// Folders after what is in them.
+    ///
+    /// ext4: one sync for all. The journal has the changes of all files in their order: names, sizes and
+    /// places. So first the data of each is written, which also gives it its place. Then the last one
+    /// changes once more: its sync takes with it all that came before, and empties the memory of the
+    /// disk, with the data. 64 syncs would be up to 64 parts of the journal, each with a flush of its own.
+    /// Any other disk promises nothing like that: a sync for each.
     fn each(&self, on: &Folder, disk: u64, made: &Made) -> Result<(), Errno> {
+        let mut last = None;
         for (path, number) in made.files.iter().rev().chain(&made.folders) {
             // opened one at a time. An error from before is in `Batch`
             let Ok(one) = on.open_made(path, disk, *number) else {
                 return (self.sync)(on.as_fd(), Sync::Disk); // somebody has moved it
             };
-            (self.sync)(one.as_fd(), Sync::File)?;
+            if !self.journal {
+                (self.sync)(one.as_fd(), Sync::File)?;
+                continue;
+            }
+            let s = fstat(&one)?;
+            if FileType::from_raw_mode(s.st_mode).is_file() {
+                (self.sync)(one.as_fd(), Sync::Wait(0, s.st_size as u64))?;
+            }
+            last = Some((one, s));
         }
-        Ok(())
+        let Some((last, s)) = last else {
+            return Ok(());
+        };
+        // the time that it has: a change too, and it takes no bit of the mode away
+        let time = |tv_sec, tv_nsec| Timespec { tv_sec, tv_nsec };
+        let same = Timestamps {
+            last_access: time(0, UTIME_OMIT),
+            last_modification: time(s.st_mtime as _, s.st_mtime_nsec as _),
+        };
+        if futimens(&last, &same).is_err() {
+            return (self.sync)(on.as_fd(), Sync::Disk);
+        }
+        (self.sync)(last.as_fd(), Sync::File)
     }
 
     /// The disk of /data.

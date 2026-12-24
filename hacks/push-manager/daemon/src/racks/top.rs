@@ -226,8 +226,8 @@ impl Top {
         Ok(new)
     }
 
-    /// All are on the disk after it. Each is synced alone, some at a time: a sync of the whole disk writes
-    /// also what others left waiting there, and Live waits for that.
+    /// All are on the disk after it, some at a time. Only these: a sync of the whole disk writes also what
+    /// others left waiting there, and Live waits for that.
     pub fn settle<'a>(&self, new: impl Iterator<Item = &'a New<'a>>) -> Result<(), String> {
         let new: Vec<_> = new.collect();
         let (steps, on) = (&self.steps, &self.hidden);
