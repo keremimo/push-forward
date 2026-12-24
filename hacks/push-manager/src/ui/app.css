@@ -863,4 +863,7 @@ body.win-on #footer { display: none; }
   .plug-what { grid-template-columns: minmax(0, 1fr); }
   .plug-status:empty, .plug-meta:empty { display: none; }
   .plug-btns { flex-direction: column; }
+  .plug-top .plug-btns { padding: 10px 0; } /* not on the line between rows */
+  #win-name { flex: 1; min-width: 0; overflow-wrap: anywhere; } /* buttons beside the name, text below: more room for the picture */
+  #win-say { order: 1; flex-basis: 100%; }
 }

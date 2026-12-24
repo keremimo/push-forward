@@ -3103,17 +3103,21 @@ $('win-find').addEventListener('input', winFind);
 $('win-find').addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); }); // else it closes
 $('win-presets').onclick = async () => {
   const button = $('win-presets');
+  let back = button;
   button.disabled = true;
   try {
     const {presets} = await plugPost('window/presets', {session: WIN.id});
     WIN.presets = presets.map((p, number) => ({...p, number, text: `${p.folder} ${p.name}`.toLowerCase()}));
     winFind();
-    const number = await plugDialog('win-list');
+    const picked = plugDialog('win-list');
+    $('win-find').select(); // the last search stays, typing replaces it
+    const number = await picked;
     if (number === '') return;
+    back = WIN.rfb || button;
     await plugPost('window/preset', {session: WIN.id, number});
     toast(`${WIN.presets[number].name} loaded.`, 'success');
   } catch (e) { plugFailed(e); }
-  finally { button.disabled = false; if (WIN.rfb) WIN.rfb.focus(); }
+  finally { button.disabled = false; back.focus(); }
 };
 $('win-done').onclick = async () => {
   try { await plugPost('window/done', {session: WIN.id}); winSay('Ending the installer...'); }
