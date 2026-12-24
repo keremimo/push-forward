@@ -1,15 +1,32 @@
 //! What we installed: the state file, and all that changes with it. One at a time.
 
-use super::job::Job;
+use super::disk::{self, Clock, Disk, Done, Fault, below, enter, new_name, path_in, text, top};
 use super::recipe::Recipe;
-use super::rows::Row;
-use super::state::{Pack, Plugin, State};
+use super::state::{READY, REMOVING, State};
+use crate::files::place::{Folder, Owner};
+use crate::files::steps::Steps;
 use crate::helpers::Info;
 use crate::link::{Link, Paths};
-use std::io;
+use crate::run::User;
+use rustix::fs::{OFlags, fstatvfs};
+use rustix::process::{getegid, geteuid};
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::fs::{DirBuilder, File, OpenOptions, TryLockError, symlink_metadata};
+use std::io::{self, ErrorKind};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+const STATE: &str = "state.json";
+const LOCK: &str = "owner.lock";
+/// Between two tries to get it.
+const LOCK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1000 });
+/// Bytes that must be free before each big write.
+const FREE: u64 = 3 << 30;
 
 /// Loads a bundle. The job gets one, so another kind of plugin brings its own.
 pub trait Check: Send + Sync {
@@ -20,9 +37,18 @@ pub trait Check: Send + Sync {
 pub type Undo = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
 pub struct Store {
-    paths: Paths,
-    recipes: Vec<Recipe>,
+    pub(super) paths: Paths,
+    /// Folders of bundles, as the state has them.
+    pub(super) vst3: String,
+    pub(super) staged: String,
+    pub(super) recipes: Vec<Recipe>,
+    pub(super) disk: Disk,
     link: Link, // closed: no new step begins
+    taken: Taken,
+    /// Bundles of the user: time of the last change, and what they hold.
+    pub(super) infos: Mutex<HashMap<PathBuf, (i64, Info)>>,
+    /// Until we end, or are killed.
+    _owner: File,
 }
 
 pub enum Change<T> {
@@ -35,10 +61,12 @@ pub enum Change<T> {
 /// The store while Live is stopped: nobody else has it, no cut set is left. Free again when dropped.
 /// Goes into `stopped` of `live::Work`, never into `after`: `tidy` there waits for the store.
 pub struct Steady {
-    store: Arc<Store>,
+    pub(super) store: Arc<Store>,
+    /// Why no plugin may change. Live can restart all the same.
+    pub(super) trouble: Option<String>,
 }
 
-/// What a restart did.
+/// What a restart or a clean-up did.
 #[derive(Debug, Default, PartialEq)]
 pub struct Applied {
     pub notes: Vec<String>,
@@ -55,113 +83,256 @@ pub struct Target {
     pub bundle: PathBuf,
 }
 
+/// Somebody has the store.
+#[derive(Default)]
+struct Taken {
+    now: Mutex<bool>,
+    free: Condvar,
+}
+
+/// The store is ours until this is dropped.
+pub(super) struct Mine<'a>(&'a Taken);
+
+impl Taken {
+    /// false: not in this time. None: waits however long.
+    fn take(&self, wait: Option<Duration>) -> bool {
+        let end = wait.map(|wait| Instant::now() + wait);
+        let mut now = self.lock();
+        while *now {
+            let left = end.map(|end| end.saturating_duration_since(Instant::now()));
+            now = match left {
+                Some(Duration::ZERO) => return false,
+                Some(left) => match self.free.wait_timeout(now, left) {
+                    Ok((now, _)) => now,
+                    Err(e) => e.into_inner().0,
+                },
+                None => self.free.wait(now).unwrap_or_else(PoisonError::into_inner),
+            };
+        }
+        *now = true;
+        true
+    }
+
+    fn give(&self) {
+        *self.lock() = false;
+        self.free.notify_one();
+    }
+
+    fn lock(&self) -> MutexGuard<'_, bool> {
+        self.now.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for Mine<'_> {
+    fn drop(&mut self) {
+        self.0.give();
+    }
+}
+
+impl Drop for Steady {
+    fn drop(&mut self) {
+        self.store.disk.at_once.store(false, Ordering::Relaxed);
+        self.store.taken.give();
+    }
+}
+
+/// P/owner.lock. Go takes the same one. Waits until its owner has ended.
+fn own(dir: &Path, link: &Link) -> io::Result<File> {
+    DirBuilder::new().recursive(true).mode(0o755).create(dir)?;
+    let path = dir.join(LOCK);
+    let named = |why: String| io::Error::other(format!("{}: {why}", path.display()));
+    if symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
+        return Err(named("not a plain file".into()));
+    }
+    let mut open = OpenOptions::new();
+    open.read(true).write(true).create(true).mode(0o644);
+    let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32;
+    let file = open.custom_flags(flags).open(&path);
+    let file = file.map_err(|e| named(e.to_string()))?;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::Error(e)) if e.kind() != ErrorKind::Interrupted => {
+                return Err(named(e.to_string()));
+            }
+            Err(_) if !link.open() => return Err(named("Push Manager has ended".into())),
+            Err(_) => sleep(LOCK_WAIT),
+        }
+    }
+}
+
 impl Store {
     /// Waits for P/owner.lock, however long. Changes nothing yet. Err: it can never work here.
-    pub fn open(paths: &Paths, recipes: Vec<Recipe>, link: &Link) -> io::Result<Arc<Store>> {
-        todo!("Task 6")
+    pub fn open(
+        paths: &Paths,
+        recipes: Vec<Recipe>,
+        link: &Link,
+        steps: Arc<Steps>,
+    ) -> io::Result<Arc<Store>> {
+        let (uid, gid) = match User::find("ableton") {
+            Err(_) if cfg!(test) => (geteuid().as_raw(), getegid().as_raw()),
+            user => user.map(|user| (user.uid, user.gid))?,
+        };
+        let user = Owner {
+            uid,
+            gid,
+            setgid: false,
+        };
+        Store::open_for(user, paths, recipes, link, steps)
+    }
+
+    pub(super) fn open_for(
+        user: Owner,
+        paths: &Paths,
+        recipes: Vec<Recipe>,
+        link: &Link,
+        steps: Arc<Steps>,
+    ) -> io::Result<Arc<Store>> {
+        Ok(Arc::new(Store {
+            vst3: text(&paths.vst3),
+            staged: text(&paths.dir.join("staged")),
+            paths: paths.clone(),
+            recipes,
+            disk: Disk::new(link, steps, user),
+            link: link.clone(),
+            taken: Taken::default(),
+            infos: Mutex::default(),
+            _owner: own(&paths.dir, link)?,
+        }))
     }
 
     /// No file: empty. A bad file is an error. Waits for nobody.
     pub fn load(&self) -> Result<State, String> {
-        todo!("Task 6")
+        let read = top(&self.paths.dir).and_then(|dir| disk::read(&dir, STATE.as_ref()));
+        let named = |why: String| format!("{}: {why}", self.paths.dir.join(STATE).display());
+        match read {
+            Err(Fault::Gone(_)) => Ok(State::default()),
+            read => State::read(&read.map_err(|e| named(e.into()))?).map_err(named),
+        }
+    }
+
+    pub(super) fn save(&self, state: &State) -> Result<(), String> {
+        let dir = top(&self.paths.dir)?;
+        Ok(self.disk.write(&dir, STATE, &state.write())?)
+    }
+
+    pub(super) fn take(&self) -> Mine<'_> {
+        self.taken.take(None);
+        Mine(&self.taken)
+    }
+
+    /// `load`, and a cut set is ended. Before each change. Who calls it has the store.
+    pub(super) fn load_finished(&self) -> Result<State, String> {
+        let mut state = self.load()?;
+        if state.pending.is_some() {
+            let done = self.finish_set(&mut state);
+            done.map_err(|e| format!("a preset pack was not finished: {e}"))?;
+        }
+        Ok(state)
     }
 
     /// Ends a cut set first, then saves what `f` changed.
     pub fn change<T>(&self, f: impl FnOnce(&mut State) -> Change<T>) -> Result<T, String> {
-        todo!("Task 6")
+        let _mine = self.take();
+        let mut state = self.load_finished()?;
+        match f(&mut state) {
+            Change::Save(value) => self.save(&state).map(|()| value),
+            Change::Same(value) => Ok(value),
+            Change::No(why) => Err(why),
+        }
     }
 
     /// Ends a cut set, or says why it cannot.
     pub fn finish(&self) -> Result<(), String> {
-        todo!("Task 6")
+        let _mine = self.take();
+        self.load_finished().map(drop)
     }
 
-    /// Before Live stops. Err: another change takes longer than `wait`.
+    /// Before Live stops: ends a cut set. If that cannot be done, `apply` says why. Err: another change
+    /// takes longer than `wait`.
     pub fn hold(self: &Arc<Self>, wait: Duration) -> Result<Steady, String> {
-        todo!("Task 6")
-    }
-
-    /// Copies checked bundles and puts them in, or into staged/ when something is there already.
-    /// `from`: finished folders, wherever they come from.
-    pub fn place(self: &Arc<Self>, job: &Job, p: Plugin, from: &[PathBuf]) -> Result<Undo, String> {
-        todo!("Task 6")
-    }
-
-    /// `from`: folder with .vstpreset files. `Pack.files` and its free name come back.
-    pub fn add_pack(
-        self: &Arc<Self>,
-        job: &Job,
-        p: Pack,
-        from: &Path,
-    ) -> Result<(Pack, Undo), String> {
-        todo!("Task 6")
-    }
-
-    /// The user takes a set away. Some: files that they had changed, and that stay. None: no such
-    /// set of ours.
-    pub fn remove_pack(&self, plugin: &str, name: &str) -> Result<Option<u64>, String> {
-        todo!("Task 6")
+        if !self.taken.take(Some(wait)) {
+            return Err("Push Manager is busy. Try again in a moment.".into());
+        }
+        let mut steady = Steady {
+            store: self.clone(),
+            trouble: None,
+        };
+        steady.trouble = self.load_finished().err();
+        Ok(steady)
     }
 
     /// Goes at the next restart. false: it is not ours.
     pub fn mark_remove(&self, id: &str) -> Result<bool, String> {
-        todo!("Task 6")
-    }
-
-    /// Paths in Live's own list. `live`: when it started. A bundle that got its place before is ready.
-    pub fn seen_by_live(&self, paths: &[String], live: SystemTime) -> Result<(), String> {
-        todo!("Task 6")
-    }
-
-    /// All bundles of `r` are where we put them. Some: the phase, a removal taken back.
-    /// `hash`: also unchanged.
-    pub fn intact(&self, p: &Plugin, r: &Recipe, hash: bool) -> Option<String> {
-        todo!("Task 6")
-    }
-
-    /// The plugin of ours with this class. "" as `id`: any.
-    pub fn managed(&self, state: &State, id: &str, class: &str) -> Option<Target> {
-        todo!("Task 6")
-    }
-
-    /// A plugin of the user with this class. Loads bundles.
-    pub fn on_disk(&self, state: &State, class: &str, check: &dyn Check) -> Option<Target> {
-        todo!("Task 6")
+        self.change(|state| {
+            let Some(i) = state.find(id, &self.recipes) else {
+                return Change::Same(false);
+            };
+            let p = &mut state.plugins[i];
+            if p.phase == REMOVING {
+                return Change::Same(true);
+            }
+            p.was = std::mem::replace(&mut p.phase, REMOVING.into());
+            Change::Save(true)
+        })
     }
 
     /// Half a sentence when there is less than 3 GB.
     pub fn room(&self) -> Result<(), String> {
-        todo!("Task 6")
+        #[cfg(test)]
+        return enough(disk::cut::free());
+        #[cfg(not(test))]
+        enough(self.free()?)
+    }
+
+    /// Bytes.
+    fn free(&self) -> Result<u64, String> {
+        let disk = top(&self.paths.dir)?;
+        let disk = fstatvfs(&disk).map_err(|e| format!("the free space cannot be read: {e}"))?;
+        Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
     }
 
     /// New folder tmp/<kind>-... with work/ for user ableton in it, for a job or an upload.
     pub fn new_folder(&self, kind: &str) -> Result<PathBuf, String> {
-        todo!("Task 6")
+        let cannot = |e: Fault| format!("The work folder cannot be made: {}", String::from(e));
+        let tmp = self.tmp().map_err(cannot)?;
+        self.room()
+            .map_err(|e| format!("Push cannot do this now: {e}"))?;
+        let name = new_name(&format!("{kind}-"));
+        let folder = self.disk.make_new(&tmp, name.as_ref()).map_err(cannot)?;
+        let work = self.disk.make_for_user(&folder, "work".as_ref(), &tmp);
+        if let Err(e) = work {
+            let _ = self.disk.remove_tree(&tmp, &name);
+            return Err(cannot(e));
+        }
+        Ok(self.paths.dir.join("tmp").join(name))
     }
 
     /// Removes one of `new_folder`.
     pub fn drop_folder(&self, folder: &Path) {
-        todo!("Task 6")
+        let names = below(&self.paths.dir.join("tmp"), folder);
+        let done = names.and_then(|names| match names[..] {
+            [name] => Ok(self.disk.remove_tree(&self.tmp()?, name)?),
+            _ => Err("not a folder of a job".into()),
+        });
+        if let Err(e) = done {
+            crate::log::line(&format!("plugins: {}: {e}", folder.display()));
+        }
     }
 
-    /// For the page. Writes nothing, waits for nobody, hashes nothing.
-    pub fn rows(&self, state: &State) -> Vec<Row> {
-        todo!("Task 6")
+    /// P/tmp. Made if it is not there.
+    pub(super) fn tmp(&self) -> Done<Folder> {
+        self.disk.make(&top(&self.paths.dir)?, "tmp")
     }
 
-    /// Bundles with an empty place, from staged/ or replaced/. Limit of 20 s. Gives notes.
-    pub fn fill_empty(&self) -> Result<Vec<String>, String> {
-        todo!("Task 6")
-    }
-
-    /// After a restart: old bundles, sets of plugins that are gone.
-    pub fn tidy(&self) -> Result<(), String> {
-        todo!("Task 6")
-    }
-
-    /// At the start, after `fill_empty`: all that a cut left. No helper of a job may run any more.
-    pub fn clean_up(&self) -> Result<Vec<String>, String> {
-        todo!("Task 6")
+    /// A folder of a job, or below it. No link on the way.
+    pub(super) fn in_tmp(&self, path: &Path) -> Done<Folder> {
+        let names = below(&self.paths.dir.join("tmp"), path).map_err(Fault::Odd)?;
+        let mut folder = enter(&top(&self.paths.dir)?, "tmp")?;
+        for name in names {
+            folder = enter(&folder, name)?;
+        }
+        Ok(folder)
     }
 
     pub fn recipes(&self) -> &[Recipe] {
@@ -173,9 +344,111 @@ impl Store {
     }
 }
 
-impl Steady {
-    /// While Live is stopped. No rename begins after `until`.
-    pub fn apply(self, until: Instant) -> Applied {
-        todo!("Task 6")
+fn enough(free: u64) -> Result<(), String> {
+    if free >= FREE {
+        return Ok(());
+    }
+    let free = free as f64 / f64::from(1 << 30);
+    Err(format!(
+        "there is not enough free space, 3 GB are needed and {free:.1} GB are free"
+    ))
+}
+
+/// The two folders of bundles, opened once for one change. None: not there.
+pub(super) struct Homes<'a> {
+    pub store: &'a Store,
+    pub vst3: Option<Folder>,
+    pub staged: Option<Folder>,
+}
+
+impl<'a> Homes<'a> {
+    pub fn open(store: &'a Store) -> Done<Homes<'a>> {
+        let (top_of, name) = store.vst3_way()?;
+        let or_none = |folder| match folder {
+            Err(Fault::Gone(_)) => Ok(None),
+            folder => folder.map(Some),
+        };
+        Ok(Homes {
+            vst3: or_none(top(top_of).and_then(|top| enter(&top, name)))?,
+            staged: or_none(top(&store.paths.dir).and_then(|dir| enter(&dir, "staged")))?,
+            store,
+        })
+    }
+
+    /// Makes those that are not there.
+    pub fn make(store: &'a Store) -> Done<Homes<'a>> {
+        let (top_of, name) = store.vst3_way()?;
+        let hidden = store.tmp()?;
+        let vst3 = store.disk.make_for_user(&top(top_of)?, name, &hidden)?;
+        Ok(Homes {
+            vst3: Some(vst3.0),
+            staged: Some(store.disk.make(&top(&store.paths.dir)?, "staged")?),
+            store,
+        })
+    }
+
+    pub fn is_staged(&self, path: &str) -> bool {
+        disk::parent(path) == self.store.staged
+    }
+
+    /// Where a staged bundle goes.
+    pub fn place_of(&self, path: &str) -> String {
+        path_in(&self.store.vst3, disk::base(path))
+    }
+
+    /// A path of the state: its folder and name. None: not in our folders, so we never touch it.
+    pub fn at<'b>(&self, path: &'b str) -> Option<(&Folder, &'b OsStr)> {
+        let name = disk::base(path);
+        let folder = match disk::parent(path) {
+            _ if matches!(name, "" | "." | "..") => None,
+            parent if parent == self.store.staged => self.staged.as_ref(),
+            parent if parent == self.store.vst3 => self.vst3.as_ref(),
+            _ => None,
+        };
+        Some((folder?, name.as_ref()))
+    }
+
+    pub fn there(&self, path: &str) -> Done<bool> {
+        self.at(path)
+            .map_or(Ok(false), |(folder, name)| disk::there(folder, name))
+    }
+
+    /// The bundle is there and has this hash. Err: that cannot be known.
+    pub fn same(&self, path: &str, hash: &str, clock: Clock) -> Done<bool> {
+        self.at(path).map_or(Ok(false), |(folder, name)| {
+            disk::same_tree(folder, name, hash, clock)
+        })
+    }
+
+    /// Renames are on the disk before the state tells of them.
+    pub fn sync(&self) -> Done {
+        let mut all = [&self.vst3, &self.staged].into_iter().flatten();
+        all.try_for_each(|folder| self.store.disk.sync(folder))
     }
 }
+
+impl Store {
+    /// The folder that the plugin folder is in, and its name.
+    fn vst3_way(&self) -> Done<(&Path, &OsStr)> {
+        let path = &self.paths.vst3;
+        let way = path.parent().zip(path.file_name());
+        way.ok_or_else(|| Fault::Odd(format!("{} is not a folder", path.display())))
+    }
+}
+
+impl Applied {
+    /// Names of plugins that waited for a restart in `before` and are in place now.
+    pub(super) fn set_newest(&mut self, before: &State, after: &State) {
+        let waited = |p: &&super::state::Plugin| {
+            p.phase == READY && {
+                let mut old = before.plugins.iter();
+                old.any(|q| q.id == p.id && q.phase != READY && q.phase != REMOVING)
+            }
+        };
+        let now = after.plugins.iter().filter(waited);
+        self.newest = now.map(|p| p.name.clone()).collect();
+    }
+}
+
+#[cfg(test)]
+mod tests;

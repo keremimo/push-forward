@@ -1,0 +1,119 @@
+[
+ {
+  "name": "one file",
+  "folders": null,
+  "files": [
+   {
+    "path": "Contents/x86_64-linux/a.so",
+    "data": "one",
+    "mode": 493
+   }
+  ],
+  "hash": "6326c47c3db87d917966d0a98ec5bca3d361605205ec556e71ff4536cf9c76d3"
+ },
+ {
+  "name": "empty file",
+  "folders": null,
+  "files": [
+   {
+    "path": "Contents/x86_64-linux/a.so",
+    "data": "",
+    "mode": 420
+   }
+  ],
+  "hash": "1f8b912ed19ca92567fd46ada1680bd08474b865995dee55c31da9e9a0e37fc7"
+ },
+ {
+  "name": "order",
+  "folders": null,
+  "files": [
+   {
+    "path": "a/b",
+    "data": "1",
+    "mode": 420
+   },
+   {
+    "path": "a.c",
+    "data": "2",
+    "mode": 420
+   },
+   {
+    "path": "B",
+    "data": "3",
+    "mode": 420
+   },
+   {
+    "path": "é",
+    "data": "4",
+    "mode": 420
+   },
+   {
+    "path": "z",
+    "data": "5",
+    "mode": 420
+   }
+  ],
+  "hash": "a1e1bcc52bf833e3314b530a27647c623d9cc0e68c6d9d1cde24ba3c0f3814cf"
+ },
+ {
+  "name": "spaces",
+  "folders": null,
+  "files": [
+   {
+    "path": " a b /c  d",
+    "data": "x",
+    "mode": 420
+   },
+   {
+    "path": "line\nbreak",
+    "data": "y",
+    "mode": 420
+   }
+  ],
+  "hash": "4dfec9a4506e59b314930da0532229255a6d5660ba2abb8abc8c62d11d1ff05e"
+ },
+ {
+  "name": "umlauts",
+  "folders": null,
+  "files": [
+   {
+    "path": "Süß/Örnek 音.txt",
+    "data": "ö",
+    "mode": 420
+   }
+  ],
+  "hash": "69fa3d2b19bfdd60330705ac58d6b399e048b212f7deed1c7372f714241ae05b"
+ },
+ {
+  "name": "empty folder",
+  "folders": [
+   "nothing/in/it"
+  ],
+  "files": [
+   {
+    "path": "Contents/x86_64-linux/a.so",
+    "data": "one",
+    "mode": 493
+   }
+  ],
+  "hash": "6326c47c3db87d917966d0a98ec5bca3d361605205ec556e71ff4536cf9c76d3"
+ },
+ {
+  "name": "other modes",
+  "folders": null,
+  "files": [
+   {
+    "path": "Contents/x86_64-linux/a.so",
+    "data": "one",
+    "mode": 384
+   }
+  ],
+  "hash": "6326c47c3db87d917966d0a98ec5bca3d361605205ec556e71ff4536cf9c76d3"
+ },
+ {
+  "name": "nothing",
+  "folders": null,
+  "files": null,
+  "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+ }
+]

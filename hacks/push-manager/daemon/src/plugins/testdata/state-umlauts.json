@@ -1,0 +1,16 @@
+{
+ "version": 1,
+ "plugins": [
+  {
+   "id": "user--rnek",
+   "name": "Örnek Süß 音",
+   "version": "",
+   "phase": "ready",
+   "bundles": {
+    "/data/.vst3/Örnek Süß 音.vst3": "6dbd11fd012e225b28a5d94a9b432bc491344f3e92158661be2ae5ae2b8b1ad8"
+   },
+   "classes": {}
+  }
+ ],
+ "packs": null
+}

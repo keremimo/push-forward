@@ -222,6 +222,7 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 | `owner.rs` | What the plugin routes share: one change at a time here, then the turn of Go |
 | `helpers.rs` | The Python helpers and the rack template (the same files as in Go, built in), and what `plugin_info.py` says |
 | `live/`, `plugins/`, `racks/`, `folders.rs` | The Plugins page. Not finished: `READY` is `false`, so Go answers these routes |
+| `plugins/store.rs`, `plugins/{state,disk,apply,bundles,packs,rows}.rs` | What we installed, `state.json`. Every change on the disk is one step of `disk.rs`. After a power cut before any step, the next start (`fill_empty`, `clean_up`) makes the old or the new state of it. No step begins after Go has ended. `plugins/disk/cut.rs` cuts there in tests. `owner.lock` in the plugins folder: only one program changes it |
 | `tmp.rs` | The folder `files-tmp`: one Rust part at a time (waits 2 s for the one before, else exit code 3 without a line in the log), emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
 | `rest.rs` | An answer before the whole body has come (403, 413, 507): lets Go read it before the connection closes |
 | `files/place.rs` | The only way to a file of the user: checks the path and its links, then opens folder by folder without any link |
