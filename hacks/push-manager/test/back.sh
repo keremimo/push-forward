@@ -123,7 +123,7 @@ BOX=manager-compare-1-back   # name that the helpers of the comparison test ask 
 MORE=; [ "$1" != memfd ] || MORE="--security-opt seccomp=$TMP/no-memfd.json"
 [ "$1" != frozen ] || MORE="--device /dev/fuse"
 BOX_USER=root sh "$TMP/box.sh" "$IMAGE" /box "$TMP/box" . \
-    "--ulimit fsize=2411724800:-1 --name $NAME-$1 --hostname $BOX -e MANAGER_COMPARE_BOX=$BOX --network none --platform linux/amd64 --cap-add SYS_ADMIN --security-opt apparmor=unconfined $MORE" \
+    "--ulimit fsize=2411724800:-1 --name $NAME-$1 --hostname $BOX -e MANAGER_COMPARE_BOX=$BOX --memory 3g --network none --platform linux/amd64 --cap-add SYS_ADMIN --security-opt apparmor=unconfined $MORE" \
     timeout 7200 python3 -B /box/test/back.py "$1" >"$TMP/out/$1" 2>&1
 echo "exit $?" >>"$TMP/out/$1"
 EOF

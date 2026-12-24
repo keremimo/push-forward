@@ -72,7 +72,7 @@ cat >"$TMP/one" <<'EOF'
 [ ! -e "$TMP/stop" ] || exit 1
 BOX=$NAME-$1-$(echo "$4" | tr . -)
 BOX_USER=root sh "$TMP/box.sh" "$IMAGE" /box "$TMP" "test $1 -C $TMP/push libc testdata livedevice.so recipes-real.json" \
-    "--ulimit fsize=3489660928:-1 --name $NAME-$1-$4 --hostname $BOX -e MANAGER_COMPARE_BOX=$BOX -e CASES=$(printf %s "${CASES:-}" | tr ' ' '?') --network none --platform linux/amd64 --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt apparmor=unconfined" \
+    "--ulimit fsize=3489660928:-1 --name $NAME-$1-$4 --hostname $BOX -e MANAGER_COMPARE_BOX=$BOX -e CASES=$(printf %s "${CASES:-}" | tr ' ' '?') --memory 3g --network none --platform linux/amd64 --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt apparmor=unconfined" \
     timeout 900 python3 -B /box/test/drive.py run "$1" "$2" "$3" "$4" "${5:-short}" >"$TMP/out/$1-$4.json"
 EOF
 export TMP NAME IMAGE
