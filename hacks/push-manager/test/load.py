@@ -11,7 +11,7 @@ action of Push Manager: its longest write() and fsync(), and the most data that 
 (`Dirty`). A long write() is where Live would drop out. Also counts new XRUN lines in Live's own logs,
 only by reading them.
 ROUNDS (default 5): each action so often, in alternating order (old new, new old), each with a new
-start. Shown as in measure.py. SCALE=0.1: smaller files, only to try this script.
+start. Shown as in measure.py, with the same exit codes. SCALE=0.1: smaller files, only to try this script.
 """
 import glob
 import os
@@ -133,6 +133,7 @@ def main():
     print("%-52s %s" % ("%d rounds: middle (smallest to largest)" % ROUNDS, "".join("%-34s" % ("  " + x[-30:]) for x in o.programs)), flush=True)
     for number in range(len(list(actions(None)))):
         table(lambda: rounds(o.programs, lambda p: one(p, o.folder, number)))
+    return len(o.programs) == 2
 
 
 if __name__ == "__main__":

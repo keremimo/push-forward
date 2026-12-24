@@ -121,9 +121,18 @@ python3 load.py ./push-manager:go ./push-manager      # 25 minutes for each prog
 
 They start a second Push Manager on its own port. It has its own view of the disks: `/data`, `/run/media` and `/tmp` are new folders, and `/dev/snd` is empty. So it cannot touch files of Live or of the installed Push Manager. All files are in one folder, `/data/push-manager-measure-...`, which is removed at the end. Ctrl-C, pressed as often as you like, leaves nothing. After `kill -9` or a power cut the folder stays. The next start names it, and you must delete it.
 
-**Several rounds:** each line gets a new start of each program, five times, in alternating order. You see the middle value, the smallest and the largest. `WORSE` means two things: the smallest value of the second program is above the largest of the first, and the middle rises enough. Enough is 3 MB for memory. For time it is 5 %, and at least 10 ms (2 ms for a single write). Such a line is measured again, five times for each program. It says `WORSE` only if both measurements do. With about 70 lines, one or the other is always apart by chance. `better` means that there is a gap of at least this size between the two programs.
+**Several rounds:** each line gets a new start of each program, five times, in alternating order. `measure.py` first tries how many requests fill half a second, and then asks both programs so often. You see the middle value, the smallest and the largest, and a word:
 
-`sees +N` is the smallest rise that this line could show. If N is too big for your question, use more rounds or a quieter machine. `limit` compares with the plan: 20 MB more memory, 50 ms for a write, 64 MB that wait for the disk. `BROKEN, by OLD too`: something else can be the reason. The number of MB that wait counts all programs of the machine.
+| Word | Meaning |
+|---|---|
+| `same` | The middle does not rise by more than `sees +N`. N is 3 MB for memory. For time it is 5 %, and at least 10 ms (2 ms for a single write) |
+| `WORSE` | The middle rises by more, and the smallest value of the second program is above the largest of the first. The line was measured again, and that was true again. With about 70 lines, one is always apart by chance |
+| `NOT SURE` | The middle rises by more, but the values overlap. Or only one of two measurements said `WORSE`. This is no fault, but it is open: measure again with `--only` and more `ROUNDS`, or on a quieter machine |
+| `better` | There is a gap of at least N between the two programs |
+
+At the end, both scripts count and name the lines with `WORSE`, `NOT SURE` and a broken limit. Exit code: 0 nothing found, 3 only `NOT SURE`, 4 `WORSE` or a broken limit, 1 the script could not go on.
+
+`limit` compares with the plan: 20 MB more memory, 50 ms for a write, 64 MB that wait for the disk. `BROKEN, by OLD too`: something else can be the reason. The number of MB that wait counts all programs of the machine.
 
 **Live comes first:**
 
