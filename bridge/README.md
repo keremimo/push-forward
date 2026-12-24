@@ -118,6 +118,10 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 
 - If the system refuses more memory for the audio, yabridge later frees only what it really has. Before, it could free memory of Live.
 
+**`patches/0017-no-lock-while-the-host-runs.patch`**
+
+- yabridge holds no lock of the editor while code of Live runs. Before, two threads could wait for each other forever. Only with the editor on.
+
 ## Build
 
 You need Docker and git.

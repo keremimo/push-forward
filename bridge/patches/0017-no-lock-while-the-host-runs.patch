@@ -1,0 +1,141 @@
+Hold no lock while code of the host runs, else two threads could wait for each other for ever.
+
+diff --git a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
+index 0d0736d..96db0dd 100644
+--- a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
++++ b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
+@@ -36,6 +36,9 @@ RunLoopTasks::RunLoopTasks(Steinberg::IPtr<Steinberg::IPlugFrame> plug_frame)
+     socket_write_fd_ = sockets[1];
+     if (run_loop_->registerEventHandler(this, socket_read_fd_) !=
+         Steinberg::kResultOk) {
++        // The destructor won't run
++        close(socket_read_fd_);
++        close(socket_write_fd_);
+         throw std::runtime_error(
+             "Failed to register an event handler with the host's run loop");
+     }
+@@ -69,22 +72,28 @@ void RunLoopTasks::schedule(fu2::unique_function<void()> task) {
+ 
+ void PLUGIN_API
+ RunLoopTasks::onFDIsSet(Steinberg::Linux::FileDescriptor /*fd*/) {
+-    std::lock_guard lock(tasks_mutex_);
+-
+-    // Run all tasks that have been submitted to our queue from the host's
+-    // calling thread (which will be the GUI thread)
+-    for (auto& task : tasks_) {
+-        task();
++    std::vector<fu2::unique_function<void()>> tasks;
++    {
++        std::lock_guard lock(tasks_mutex_);
++        tasks.swap(tasks_);
+ 
+         // This should in theory stop the host from calling this function, but
+         // REAPER doesn't care. And funnily enough we only have to do all of
+         // this because of REAPER.
+-        uint8_t notify_value;
+-        [[maybe_unused]] const ssize_t num_read =
+-            read(socket_read_fd_, &notify_value, sizeof(notify_value));
++        for (size_t i = 0; i < tasks.size(); i++) {
++            uint8_t notify_value;
++            [[maybe_unused]] const ssize_t num_read =
++                read(socket_read_fd_, &notify_value, sizeof(notify_value));
++        }
+     }
+ 
+-    tasks_.clear();
++    // Run all tasks that have been submitted to our queue from the host's
++    // calling thread (which will be the GUI thread)
++    // NOTE: These call the host, and that may do anything. So we can't hold a
++    //       lock here, and this object may not exist anymore after a task.
++    for (auto& task : tasks) {
++        task();
++    }
+ }
+ 
+ Vst3PlugViewProxyImpl::Vst3PlugViewProxyImpl(
+@@ -209,40 +218,46 @@ tresult PLUGIN_API
+ Vst3PlugViewProxyImpl::setFrame(Steinberg::IPlugFrame* frame) {
+     // Null pointers are valid here going from the reference implementations in
+     // the SDK
+-    if (frame) {
+-        // We'll store the pointer for when the plugin later makes a callback to
+-        // this component handler
+-        plug_frame_ = frame;
++    // NOTE: Creating and destroying these calls the host, so we can't do that
++    //       while holding the lock
++    Steinberg::IPtr<Steinberg::IPlugFrame> new_frame = frame;
++    std::unique_ptr<RunLoopTasks> new_tasks;
++    const auto replace_frame = [&]() {
++        std::lock_guard lock(bridge_.plug_view_mutex_);
++        std::swap(plug_frame_, new_frame);
++        std::swap(run_loop_tasks_, new_tasks);
++    };
+ 
++    if (frame) {
+         // REAPER's GUI is not thread safe, and if we don't call
+         // `IPlugFrame::resizeView()` or `IContextMenu::popup()` from a thread
+         // owned by REAPER then REAPER will eventually segfault We should thus
+         // try to call those functions from an `IRunLoop` event handler.
+         try {
+-            std::lock_guard lock(bridge_.plug_view_mutex_);
+-            run_loop_tasks_.emplace(plug_frame_);
++            new_tasks = std::make_unique<RunLoopTasks>(new_frame);
+         } catch (const std::runtime_error& error) {
+             // In case the host does not support `IRunLoop` or if we can't
+             // register an event handler, we'll throw during `RunLoopTasks`'
+             // constructor
+-            run_loop_tasks_.reset();
+-
+             bridge_.logger_.log(
+                 "The host does not support IRunLoop, falling back to naive GUI "
+                 "function execution: " +
+                 std::string(error.what()));
+         }
+ 
++        // We'll store the pointer for when the plugin later makes a callback to
++        // this component handler
++        replace_frame();
++
+         return bridge_.send_mutually_recursive_message(YaPlugView::SetFrame{
+             .owner_instance_id = owner_instance_id(),
+             .plug_frame_args = Vst3PlugFrameProxy::ConstructArgs(
+                 plug_frame_, owner_instance_id())});
+     } else {
+-        {
+-            std::lock_guard lock(bridge_.plug_view_mutex_);
+-            plug_frame_.reset();
+-            run_loop_tasks_.reset();
+-        }
++        replace_frame();
++
++        // A callback that's waiting for the old one needs to stop waiting
++        new_tasks.reset();
+ 
+         return bridge_.send_mutually_recursive_message(
+             YaPlugView::SetFrame{.owner_instance_id = owner_instance_id(),
+diff --git a/src/plugin/bridges/vst3-impls/plug-view-proxy.h b/src/plugin/bridges/vst3-impls/plug-view-proxy.h
+index daeb967..17e9214 100644
+--- a/src/plugin/bridges/vst3-impls/plug-view-proxy.h
++++ b/src/plugin/bridges/vst3-impls/plug-view-proxy.h
+@@ -55,8 +55,7 @@ class RunLoopTasks : public Steinberg::Linux::IEventHandler {
+ 
+     /**
+      * Schedule a task to be run from the host's GUI thread in an `IRunLoop`
+-     * event handler. This may block if the host is currently calling
+-     * `onFDIsSet()`.
++     * event handler.
+      *
+      * @param task The task to execute. This can be used with
+      *   `std::packaged_task` to run a computation that returns a value from the
+@@ -223,9 +222,9 @@ class Vst3PlugViewProxyImpl : public Vst3PlugViewProxy {
+      * the host's GUI thread using a run loop event handler in
+      * `Vst3PlugViewProxyImpl::run_gui_task`.
+      *
+-     * This will be an `std::nullopt` if the hostdoes not support `IRunLoop`.
++     * This will be a null pointer if the host does not support `IRunLoop`.
+      */
+-    std::optional<RunLoopTasks> run_loop_tasks_;
++    std::unique_ptr<RunLoopTasks> run_loop_tasks_;
+ 
+     // Caches
+ 
