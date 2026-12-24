@@ -478,6 +478,14 @@ func (s *Store) dropOld(p *Plugin, t *trash, same hashed) error {
 
 // takeOut moves p's bundles to trash. A changed one stays and is the user's.
 func (s *Store) takeOut(p *Plugin, t *trash, same hashed) (stays bool, errs error) {
+	// it went in, but that was not saved: ours is in its place, whatever the state says of that
+	for path, hash := range maps.Clone(p.Bundles) {
+		to := filepath.Join(s.VST3Dir, filepath.Base(path))
+		if filepath.Dir(path) == s.staged() && !exists(path) && same.is(to, hash) {
+			delete(p.Bundles, path)
+			p.Bundles[to] = hash
+		}
+	}
 	for _, path := range slices.Sorted(maps.Keys(p.Bundles)) {
 		switch {
 		case !exists(path):
