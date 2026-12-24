@@ -591,19 +591,19 @@ impl Upload {
         let folder = self.files.roots.ask(&self.path, false)?;
         let relative = self.relative()?;
         // all go to one folder: a form has one relative path
-        let place = match place_of(&folder, &relative, first) {
+        let first = match place_of(&folder, &relative, first) {
             // a link leads to a drive where we have no place: so to another disk than the shelf
             Err(_) if missed().is_some() => return Ok(Placed::Elsewhere),
-            place => place?.1,
+            first => first?,
         };
         let shelf = self.shelf()?;
-        if !shelf.reaches(&place.folder) {
+        if !shelf.reaches(&first.1.folder) {
             return Ok(Placed::Elsewhere);
         }
         let mut made = Vec::new();
         let mut names = Vec::new();
         let done = self
-            .targets(&folder, relative, &mut made, &mut names)
+            .targets(&folder, relative, first, &mut made, &mut names)
             .and_then(|targets| self.put(&targets));
         if done.is_err() {
             made.iter_mut()
@@ -708,10 +708,12 @@ impl Upload {
         Ok(())
     }
 
-    fn targets(
+    /// `first`: where the first one goes, found just now.
+    fn targets<'a>(
         &self,
-        folder: &Asked,
+        folder: &Asked<'a>,
         relative: Option<OsString>,
+        first: (Asked<'a>, Place),
         made: &mut Vec<super::place::Made>,
         names: &mut Vec<OsString>,
     ) -> Result<Vec<Target>, Refused> {
@@ -721,8 +723,10 @@ impl Upload {
         let shelf = self.shelf()?;
         let mut last_of: HashMap<PathBuf, usize> = HashMap::new();
         let mut replaced = HashSet::new();
+        let mut first = Some(first);
         for new in &self.new {
-            let (asked, place) = place_of(folder, &relative, new)?;
+            let found = first.take();
+            let (asked, place) = found.map_or_else(|| place_of(folder, &relative, new), Ok)?;
             let own = |e| not_allowed(asked.name(), e);
             let at = place.real.parent().unwrap_or(&place.real);
             let (folder, owner) = match &last {

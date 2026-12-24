@@ -164,7 +164,11 @@ func (p *part) asHyper(c net.Conn) {
 		n, _ := strconv.ParseInt(r.URL.Query().Get("read"), 10, 64)
 		read(n)
 		text := fmt.Sprintf("too big after %d", n)
-		fmt.Fprintf(c, "HTTP/1.1 413 Payload Too Large\r\nContent-Length: %d\r\n\r\n%s", len(text), text)
+		last := ""
+		if r.Header.Get("Expect") == "" { // a small body came with it: rest.rs says that no other request may come
+			last = "Connection: close\r\n"
+		}
+		fmt.Fprintf(c, "HTTP/1.1 413 Payload Too Large\r\n%sContent-Length: %d\r\n\r\n%s", last, len(text), text)
 		return
 	}
 }

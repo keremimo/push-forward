@@ -171,16 +171,68 @@ func TestRefusedAsHyperDoes(t *testing.T) {
 	f.refused("/x?read=1", 413, "too big after 1", 40)
 }
 
-// Refused at once: nobody asks the client for its body.
+// Refused at once: nobody asks the client for its body, if it is not a small one.
 func TestRefusedBodyIsNotTouched(t *testing.T) {
 	f := good(t)
 	in := httptest.NewRequest("POST", "/refuse", nil)
-	in.ContentLength = 100
+	in.ContentLength = smallBody + 1
 	in.Body = io.NopCloser(readFunc(func([]byte) (int, error) { t.Error("read"); return 0, io.EOF }))
 	w := httptest.NewRecorder()
 	f.p.Route("files", nil)(w, in)
 	if w.Code != 403 || w.Header().Get("Connection") != "close" {
 		t.Errorf("%d %q %v", w.Code, w.Body, w.Header())
+	}
+}
+
+// A small body goes with its request, on a connection that is used again. One that comes slowly: as a
+// big one, so that the part can refuse it.
+func TestSmallBodies(t *testing.T) {
+	f := good(t)
+	for _, size := range []int{1, 5000, smallBody} {
+		for range 5 {
+			if s := f.seen("POST", "/x", strings.NewReader(strings.Repeat("x", size))); s.Body != int64(size) {
+				t.Errorf("%d bytes, not %d", s.Body, size)
+			}
+		}
+	}
+	f.p.mu.Lock()
+	r := f.p.ready
+	f.p.mu.Unlock()
+	r.mu.Lock()
+	if n := len(r.conns); n != 1 {
+		t.Errorf("%d connections", n)
+	}
+	r.mu.Unlock()
+	head := "POST %s HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n"
+	_, a := f.raw(fmt.Sprintf(head, "/refuse") + "abc")
+	begin := time.Now()
+	if code, text := read(a); code != 403 || time.Since(begin) > 5*time.Second {
+		t.Errorf("%d %q after %v", code, text, time.Since(begin))
+	}
+	w, a := f.raw(fmt.Sprintf(head, "/upload") + "abc")
+	for range 3 {
+		time.Sleep(soon)
+		_, _ = io.WriteString(w, "de")
+	}
+	_, _ = io.WriteString(w, strings.Repeat("x", 991))
+	if code, text := read(a); code != 200 || text != "1000" {
+		t.Errorf("%d %q", code, text)
+	}
+	if n := f.more("slow", w, a); n != 20 {
+		t.Errorf("%d more", n)
+	}
+	// cut off by the client
+	w, _ = f.raw(fmt.Sprintf(head, "/upload") + "abc")
+	w.Close()
+	f.want("GET", "/ping", "", 200, "ok")
+	// Go's own code gets the whole body too when the part has just ended
+	in := httptest.NewRequest("POST", "/x", nil)
+	rec := httptest.NewRecorder()
+	last := &answer{ResponseWriter: rec, r: in, ctx: in.Context(), run: r, rc: http.NewResponseController(rec), body: &body{used: true}, whole: []byte("abc"),
+		own: func(w http.ResponseWriter, r *http.Request) { io.Copy(w, r.Body) }}
+	last.fail(errNotSent)
+	if rec.Body.String() != "abc" {
+		t.Errorf("own got %q", rec.Body)
 	}
 }
 

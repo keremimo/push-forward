@@ -498,15 +498,22 @@ impl<'a> Asked<'a> {
 
     /// To act on the name itself: a link is only a link. Never with advanced.
     pub fn to_write(&self) -> Result<Place, Refused> {
-        let root = self.roots.allowed.contains(&self.path);
-        let mut place = self.roots.find(&self.path, root, false)?;
+        let mut place = self.to_name()?;
         place.protected = self.roots.protects(&place.real);
         Ok(place)
     }
 
     /// The same for something new. Refused if its drive is not there: it would lie in memory.
     pub fn to_make(&self) -> Result<Place, Refused> {
-        self.on_a_drive(self.to_write()?, false)
+        let mut place = self.to_name()?;
+        place.protected = true; // nobody has looked: `may_go` is not for this one
+        self.on_a_drive(place, false)
+    }
+
+    /// The name itself, but a root that is a link is its target.
+    fn to_name(&self) -> Result<Place, Refused> {
+        let root = self.roots.allowed.contains(&self.path);
+        self.roots.find(&self.path, root, false)
     }
 
     /// The same for a new name of something that is there.
