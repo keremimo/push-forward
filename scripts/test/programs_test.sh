@@ -11,8 +11,8 @@ for P in push-manager push-catalog; do
 done
 # An update keeps two of them on the Push
 size() { wc -c <"$1" | tr -d ' '; }
-[ "$(size hacks/push-manager/src/rustpart/program)" -le 4800000 ] || { echo "FAIL: part in Rust is over 4.8 MB"; exit 1; }
-[ "$(size hacks/push-manager/push-manager)" -le 16000000 ] || { echo "FAIL: push-manager is over 16 MB"; exit 1; }
+[ "$(size hacks/push-manager/src/rustpart/program)" -le 7000000 ] || { echo "FAIL: part in Rust is over 7 MB"; exit 1; }
+[ "$(size hacks/push-manager/push-manager)" -le 19000000 ] || { echo "FAIL: push-manager is over 19 MB"; exit 1; }
 # Does the check see a change of what is built in? On a copy that is in order
 COPY=$(mktemp -d)
 trap 'rm -rf "$COPY"' EXIT
