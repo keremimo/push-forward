@@ -10,7 +10,6 @@ use crate::helpers::{self, Info, PLUGIN_INFO, PLUGIN_JOB};
 use crate::link::{Link, Paths};
 use crate::log;
 use crate::run::{Run, Stop};
-use rustix::fs::{fstatvfs, syncfs};
 use rustix::process::{Pid, Signal, getpgrp, kill_process_group};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -20,16 +19,12 @@ use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 /// Of one command, and of one look into a bundle.
 const LIMIT: Duration = Duration::from_secs(5 * 60);
 const INFO_LIMIT: Duration = Duration::from_secs(20);
-/// A helper writes by itself. So often we look how much, and after so much the disk gets it.
-const LOOK: Duration = Duration::from_millis(100);
-const MUCH: u64 = 16 << 20;
 /// Left-over helpers get this long to go.
 const GONE: Duration = Duration::from_secs(1);
 
@@ -90,18 +85,9 @@ pub struct Python {
 
 impl Helper for Python {
     fn run(&self, args: &[&OsStr]) -> Result<Vec<u8>, String> {
-        let go = || helpers::python(&self.dir.join("helper"), PLUGIN_JOB, &self.run, args);
-        if args[0] != "unpack" {
-            return go();
-        }
-        let disk = fs::File::open(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
-        let free = || {
-            fstatvfs(&disk)
-                .ok()
-                .map(|s| s.f_bavail.saturating_mul(s.f_frsize))
-        };
-        let sync = || _ = syncfs(&disk);
-        paced(&free, &sync, go)
+        // it writes in small parts by itself: `Calm` in unpack.py. Never a sync of the disk here: Live
+        // would wait for what others left there
+        helpers::python(&self.dir.join("helper"), PLUGIN_JOB, &self.run, args)
     }
 }
 
@@ -114,34 +100,6 @@ impl Check for Loads {
     fn info(&self, bundle: &Path) -> Result<Info, String> {
         helpers::info(&self.dir, &self.run, bundle)
     }
-}
-
-/// Calls `sync` each time that `f` has filled `MUCH` of the disk: Live records there, and must not wait
-/// for all of it at once.
-fn paced<T>(
-    free: &(dyn Fn() -> Option<u64> + Sync),
-    sync: &(dyn Fn() + Sync),
-    f: impl FnOnce() -> T,
-) -> T {
-    thread::scope(|all| {
-        let (runs, over) = channel::<()>();
-        let watch = move || {
-            let mut last = free().unwrap_or(0);
-            while over.recv_timeout(LOOK) == Err(RecvTimeoutError::Timeout) {
-                let now = free().unwrap_or(last);
-                if last.saturating_sub(now) >= MUCH {
-                    sync();
-                    last = now;
-                }
-                last = last.max(now); // somebody deleted
-            }
-        };
-        if let Err(e) = thread::Builder::new().spawn_scoped(all, watch) {
-            log::line(&format!("plugins: nobody watches the helper: {e}"));
-        }
-        let _runs = runs; // also gone after a panic
-        f()
-    })
 }
 
 /// Ends helpers of a Push Manager that died: they would go on writing into tmp/.

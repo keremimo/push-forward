@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import formats
-from unpack import CHUNK, HEADER_MAX, MAX_BYTES, MAX_FILES, JobError, matcher, unpack
+from unpack import CHUNK, HEADER_MAX, MAX_BYTES, MAX_FILES, Calm, JobError, matcher, unpack
 
 PRESET_MAX = 64 << 20     # bigger is no preset (banks aside)
 STALL = 10.0
@@ -154,43 +154,44 @@ def convert(top, out, glob=None, known=None, max_bytes=MAX_BYTES, max_files=MAX_
     used, made, bad, same_ids = {}, [], [], {}
     total, new_files, new_folders = 0, [], []
     try:
-        for rel, path in files_under(top):
-            if not wanted(rel) or os.path.basename(rel).startswith("._"):
-                continue
-            for name, p in presets_in(path, rel):
-                if isinstance(p, ValueError):
-                    bad.append({"file": name, "why": str(p)})
+        with Calm() as calm:
+            for rel, path in files_under(top):
+                if not wanted(rel) or os.path.basename(rel).startswith("._"):
                     continue
-                d = formats.digest(p)
-                if d in have:
-                    same_ids[p.class_id] = same_ids.get(p.class_id, 0) + 1
-                    if d in old:
-                        in_known.setdefault(p.class_id, set()).add(d)
-                    continue
-                have.add(d)
-                data = None
-                if name == rel:  # plain file
-                    with open(path, "rb") as f:
-                        if f.read(4) == b"VST3":
-                            data = b"VST3" + f.read()  # ready preset: as is
-                data = data or formats.vstpreset(p)
-                total += len(data)
-                if len(made) >= max_files:
-                    raise JobError("There are too many presets.")
-                if total > max_bytes:
-                    raise JobError("The presets are too big in total.")
-                folder = os.path.join(out, p.class_id)
-                if p.class_id not in used:
-                    for need in (out, folder):
-                        if not os.path.isdir(need):
-                            os.makedirs(need)
-                            new_folders.append(need)
-                    used[p.class_id] = {n.casefold() for n in os.listdir(folder)}
-                target = os.path.join(folder, formats.file_name(p, used[p.class_id]))
-                with open(target, "xb") as f:
-                    new_files.append(target)
-                    f.write(data)
-                made.append({"file": target, "class_id": p.class_id, "digest": d})
+                for name, p in presets_in(path, rel):
+                    if isinstance(p, ValueError):
+                        bad.append({"file": name, "why": str(p)})
+                        continue
+                    d = formats.digest(p)
+                    if d in have:
+                        same_ids[p.class_id] = same_ids.get(p.class_id, 0) + 1
+                        if d in old:
+                            in_known.setdefault(p.class_id, set()).add(d)
+                        continue
+                    have.add(d)
+                    data = None
+                    if name == rel:  # plain file
+                        with open(path, "rb") as f:
+                            if f.read(4) == b"VST3":
+                                data = b"VST3" + f.read()  # ready preset: as is
+                    data = data or formats.vstpreset(p)
+                    total += len(data)
+                    if len(made) >= max_files:
+                        raise JobError("There are too many presets.")
+                    if total > max_bytes:
+                        raise JobError("The presets are too big in total.")
+                    folder = os.path.join(out, p.class_id)
+                    if p.class_id not in used:
+                        for need in (out, folder):
+                            if not os.path.isdir(need):
+                                os.makedirs(need)
+                                new_folders.append(need)
+                        used[p.class_id] = {n.casefold() for n in os.listdir(folder)}
+                    target = os.path.join(folder, formats.file_name(p, used[p.class_id]))
+                    with open(target, "xb") as f:
+                        new_files.append(target)
+                        calm.write(f, [data])
+                    made.append({"file": target, "class_id": p.class_id, "digest": d})
     except BaseException:
         for target in new_files:
             os.unlink(target)

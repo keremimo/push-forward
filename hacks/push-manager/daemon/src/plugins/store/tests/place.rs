@@ -405,3 +405,37 @@ fn add_to_hand_copied() {
     assert_eq!(sh.on_disk(&state, VITAL, &good), found);
     assert_eq!(asked(&good).len(), 2);
 }
+
+/// Each new file and folder is synced alone before the state names it, a set with its own folder too.
+/// Never the whole disk: that would write what others left waiting, and Live waits for it.
+#[test]
+fn only_our_own_things_are_synced() {
+    let mut sh = Shop::new();
+    let script = r#"[ $1 = after ] || echo "$2 $4" >>seen"#;
+    fs::write(sh.top.join("on-sync"), script).unwrap();
+    let top = fs::File::open(&sh.top).unwrap();
+    sh.open_with(Arc::new(steps::tests::with_script(top, sh.top.clone())));
+    let check = |folder: &Path| {
+        let seen = fs::read_to_string(sh.top.join("seen")).unwrap();
+        fs::remove_file(sh.top.join("seen")).unwrap();
+        assert!(!seen.contains("Disk"), "{seen}");
+        let at = |path: &Path| {
+            let line = format!("File {}", fs::metadata(path).unwrap().ino());
+            let at = seen.lines().position(|l| l == line);
+            at.unwrap_or_else(|| panic!("{path:?} was not synced: {seen}"))
+        };
+        for path in tree(folder) {
+            let path = folder.join(path);
+            assert!(at(&path) < at(path.parent().unwrap()), "{path:?}");
+        }
+    };
+    sh.install_bare("1", FIRST);
+    check(&sh.top.join("vst3/Vital.vst3"));
+    // more than two groups
+    let names: Vec<_> = (0..150).map(|i| i.to_string()).collect();
+    let names: Vec<_> = names.iter().map(|n| &n[..]).collect();
+    sh.add("Vital", "Many", &names);
+    let set = sh.preset("Vital/Many");
+    assert_eq!(tree(&set).len(), 150);
+    check(&set);
+}
