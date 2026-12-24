@@ -2594,7 +2594,7 @@ const plugAskRestart = going => plugAsk('Restart Live now? The open Set closes, 
   going.length ? `${plugAnd(going.map(r => r.name))} ${going.length === 1 ? 'goes' : 'go'} away. If the open Set uses one of these, load another Set first. If Push asks to recover your Set, answer No.`
     : 'Live may then ask to recover your work. If you saved, choose No.');
 
-const plugAskWine = () => plugAsk(`This downloads Wine and yabridge (${plugMB(PLUG.data.windows.download)}) from winehq.org, launchpad.net and github.com. A plugin's installer runs on your Push. Add only files from the maker's own site.`, 'Turn on',
+const plugAskWine = () => plugAsk(`This downloads Wine and yabridge (${plugMB(PLUG.data.windows.download)}) from the internet. A plugin's installer runs on your Push. Add only files from the maker's own site.`, 'Turn on',
   'Plugins that need a serial number, a login or a click in their own window do not work yet.');
 
 // A Windows plugin cannot come in while they are off. Asks to turn them on, and that is all. true: it may
@@ -2607,6 +2607,10 @@ async function plugWineFirst(r) {
 
 const PLUG_ACTS = {
   async wineOn() {
+    if (PLUG.data.windows.ready) { // only the switch
+      if (await plugDo('windows', {on: true, delete: false})) plugReveal('plug-bar');
+      return;
+    }
     if (await plugAskWine() && await plugDo('windows', {on: true, delete: false})) plugReveal('plug-job');
   },
   async wineRepair() {
@@ -2618,7 +2622,7 @@ const PLUG_ACTS = {
     if (what && await plugDo('windows', {on: false, delete: what === 'delete'})) plugReveal('plug-bar');
   },
   async wineDelete() {
-    if (await plugAsk('Delete Wine, all Windows plugins and the presets that came with them?', 'Delete', 'Sets that use them open without them.', true)
+    if (await plugAsk('Delete Wine, all Windows plugins and the presets that came with them?', 'Delete', 'This also deletes the settings, licenses and presets that you saved in these plugins. Sets that use them open without them.', true)
         && await plugDo('windows', {on: false, delete: true})) plugReveal('plug-job');
   },
   open(r) { if (!PLUG.open.delete(r.id)) PLUG.open.add(r.id); plugRender(); },
