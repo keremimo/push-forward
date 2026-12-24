@@ -122,6 +122,10 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 
 - yabridge holds no lock of the editor while code of Live runs. Before, two threads could wait for each other forever. Only with the editor on.
 
+**`patches/0018-errors-of-streams.patch`**
+
+- If a stream of Live refuses the plugin's state, `getState` says so. Before, it reported success.
+
 ## Build
 
 You need Docker and git.
