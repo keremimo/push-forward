@@ -1,5 +1,17 @@
 //! Windows plugins: Wine and yabridge on the Push, and the installers of plugins.
 
+mod deb;
+mod host;
+mod installer;
+mod priority;
+mod run;
+#[cfg(test)]
+mod tests;
+
+pub use host::{DOWNLOAD, Host};
+pub use priority::watch;
+pub use run::run_beside;
+
 use std::path::{Path, PathBuf};
 
 pub trait Windows: Send + Sync {
@@ -15,7 +27,7 @@ pub trait Windows: Send + Sync {
         stop: &dyn Fn() -> bool,
         report: &dyn Fn(&str, u64, u64),
     ) -> Result<(), String>;
-    /// Runtime, prefix, and the link if it is ours.
+    /// Runtime, prefix, and the link if it is ours. Not while a program uses them.
     fn delete(&self) -> Result<(), String>;
     /// Runs `exe` silently. What it added: out/vst3/<Name>.vst3, out/files/<path under drive_c>.
     fn install(&self, exe: &Path, out: &Path, stop: &dyn Fn() -> bool) -> Result<(), String>;

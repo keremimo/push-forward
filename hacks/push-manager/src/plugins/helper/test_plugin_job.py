@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from unittest import mock
 
@@ -253,6 +254,26 @@ class TryTest(Case):
                 os.close(saved)
                 err.seek(0)
                 self.noise = err.read()
+
+    def test_try_leaves_wine(self):
+        """What the child started: ended with it, but not for a Windows plugin."""
+        root, fake = os.path.join(self.dir, "in"), os.path.join(self.dir, "fake.py")
+        os.makedirs(root)
+        with open(os.path.join(root, "a.vstpreset"), "wb") as f:
+            f.write(b"x")
+        with open(fake, "w") as f:
+            f.write("import subprocess, sys\nsys.stdin.read()\n"
+                    "p = subprocess.Popen(['sleep', '60'], stdout=2)\n"
+                    "open(%r, 'w').write(str(p.pid))\nprint('{\"done\": true}', flush=True)\nimport time; time.sleep(60)\n" % (fake + ".pid"))
+        for alone in False, True:
+            plugin_job.try_presets(root, [sys.executable, fake], alone=alone)
+            with open(fake + ".pid") as f:
+                pid = int(f.read())
+            time.sleep(0.2)
+            lives = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True).stdout.strip()
+            self.assertEqual(bool(lives) and not lives.startswith(b"Z"), alone)
+            if alone:
+                os.kill(pid, signal.SIGKILL)
 
     def test_try_all(self):
         self.assertEqual(self.attempt([b"a", b"no"]),

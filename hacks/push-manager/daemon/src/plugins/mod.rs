@@ -14,9 +14,9 @@
 mod add;
 mod apply;
 mod bundles;
-mod disk;
-mod fetch;
-mod helper;
+pub(crate) mod disk;
+pub(crate) mod fetch;
+pub(crate) mod helper;
 mod install;
 mod job;
 mod links;
@@ -26,8 +26,8 @@ mod rows;
 mod state;
 mod store;
 mod upload;
-mod window;
-mod windows;
+pub(crate) mod window;
+pub(crate) mod windows;
 
 use crate::folders::{answer, body, go_text, method};
 use crate::helpers;
@@ -38,7 +38,7 @@ use crate::owner::{Busy, Now, Owner};
 use crate::racks::Racks;
 use crate::run::{Run, Stop};
 use crate::web::{AtEnd, Refused, work};
-use crate::winplugins::Windows;
+use crate::winplugins::{self, Windows};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::Request;
@@ -220,8 +220,14 @@ pub fn routes(
     let list = Box::new(read_list(&owner));
     let begins = owner.app.hello.owns("plugins");
     let windows = window::Windows::new(&owner, live.clone());
-    let others = Box::new(Real(live, racks));
+    let others = Box::new(Real(live.clone(), racks));
     let all = Plugins::new(owner, others, Box::new(tools), list, wine);
+    if all.wine.is_some() {
+        let (ours, other) = (all.clone(), all.clone());
+        // off: nobody looks for Live
+        let find = move || other.windows_are_on().then(|| live.number()).flatten();
+        winplugins::watch(find, move || ours.windows_are_on());
+    }
     if begins {
         let all = all.clone();
         let begun = thread::Builder::new().name("start".into());
@@ -805,6 +811,10 @@ impl Plugins {
         .await
     }
 
+    fn windows_are_on(&self) -> bool {
+        self.store.get().is_some_and(|store| store.switch().on)
+    }
+
     fn windows_on(self: &Arc<Self>) -> Result<Value, Refused> {
         let none = || conflict("This version of Push Manager cannot run Windows plugins.");
         let wine = self.store()?.wine().cloned().ok_or_else(none)?;
@@ -932,7 +942,7 @@ impl Shows {
                 "ready": self.windows.ready,
                 "installed": self.windows.installed,
                 "bytes": self.windows.bytes,
-                "download": windows::DOWNLOAD,
+                "download": winplugins::DOWNLOAD,
                 "waits": self.windows.waits,
             },
             "error": self.error,

@@ -1077,7 +1077,7 @@ fn with_wine(says: impl FnOnce(&mut Value)) -> (Push, Arc<Wine>) {
 
 fn windows_of(f: &Push) -> Value {
     let mut all = f.get()["windows"].take();
-    assert_eq!(all["download"].take(), super::windows::DOWNLOAD);
+    assert_eq!(all["download"].take(), crate::winplugins::DOWNLOAD);
     all
 }
 

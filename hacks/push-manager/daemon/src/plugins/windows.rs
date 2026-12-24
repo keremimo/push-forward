@@ -25,8 +25,6 @@ const SWITCH: &str = "windows.json";
 pub const MARK: &str = "push-hack-windows";
 const WIN: &str = "x86_64-win";
 const LINUX: &str = "x86_64-linux";
-/// Wine and yabridge, as they come over the net.
-pub const DOWNLOAD: u64 = 222_625_043;
 
 pub const TURN_ON: &str =
     "This is a Windows plugin. Turn on Windows plugins first, then add it again.";

@@ -112,6 +112,8 @@ pub struct Hello {
     pub recipes: Vec<Value>,
     /// Go's own, "A=b", to start Live with.
     pub environment: Vec<String>,
+    /// Of our yabridge, see `winplugins`. "": this build has none.
+    pub bridge_url: String,
 }
 
 /// Of the slice "plugins". All absolute.
@@ -660,6 +662,10 @@ impl Hello {
             plugins,
             recipes: list("recipes")?,
             environment: texts("environment")?,
+            bridge_url: match &from["bridge_url"] {
+                Value::Null => String::new(), // a Go before this
+                url => url.as_str().map(String::from).ok_or("bridge_url")?,
+            },
         })
     }
 

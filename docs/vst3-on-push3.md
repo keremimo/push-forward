@@ -228,8 +228,8 @@ Not yet tested on a Push from this page.
 
 Push can also run 64-bit VST3 plugins made for Windows, with Wine and yabridge. This is off at first.
 
-1. At the end of the Plugins page, under **Windows plugins**, press **Turn on**. It downloads about 223 MB
-   from `winehq.org`, `launchpad.net` and `github.com`, and needs 2.6 GB on the Push.
+1. At the end of the Plugins page, under **Windows plugins**, press **Turn on**. It downloads about 220 MB
+   from `winehq.org`, `launchpad.net` and our own address, and needs 2.6 GB on the Push.
 2. Press **Install** for a plugin in the list, or **Add...** and choose the maker's Windows download: a
    `.vst3`, or an installer (`.exe`), also in a `.zip`. An installer runs on your Push without a
    window. Its presets come too, if Push Manager can read them.

@@ -640,6 +640,7 @@ func partHello(dir string) rustpart.Hello {
 		Plugins:     pluginsPaths(),
 		Recipes:     plugins.Recipes(),
 		Environment: os.Environ(),
+		BridgeURL:   brand.BridgeURL,
 	}
 }
 

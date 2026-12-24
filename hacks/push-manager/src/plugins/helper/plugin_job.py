@@ -411,9 +411,10 @@ def events(child, stall):
             yield json.loads(line)
 
 
-def try_presets(top, command, stall=STALL, max_deaths=MAX_DEATHS):
+def try_presets(top, command, stall=STALL, max_deaths=MAX_DEATHS, alone=False):
     """Run command as child over all presets under top (see serve). A file
-    that kills or stalls it is bad; a new child goes on after it."""
+    that kills or stalls it is bad; a new child goes on after it.
+    alone: kill only the child, not what it started."""
     need_folder(top)
     files = [rel for rel, _ in files_under(top) if rel.lower().endswith(EXT)]
     files.sort(key=lambda rel: (os.path.basename(rel), rel))
@@ -448,7 +449,7 @@ def try_presets(top, command, stall=STALL, max_deaths=MAX_DEATHS):
             how = "the plugin did not answer in %d seconds" % stall
         finally:
             try:
-                os.killpg(child.pid, signal.SIGKILL)
+                (os.kill if alone else os.killpg)(child.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
             child.wait()
@@ -467,7 +468,9 @@ def try_presets(top, command, stall=STALL, max_deaths=MAX_DEATHS):
 
 
 def try_bundle(bundle, class_id, top):
-    return try_presets(top, [sys.executable, os.path.abspath(__file__), "_try", bundle, class_id, top])
+    # Windows plugin: Wine's own programs can be in the group, and Live's plugins can use them by now
+    alone = os.path.exists(os.path.join(bundle, "Contents", "push-hack-windows"))
+    return try_presets(top, [sys.executable, os.path.abspath(__file__), "_try", bundle, class_id, top], alone=alone)
 
 
 # ---- command line ----

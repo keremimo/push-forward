@@ -11,4 +11,5 @@ var (
 	CatalogURL string
 	HomeURL    string
 	HelpURL    string
+	BridgeURL  string // of our yabridge, for the part in Rust. Empty: this build has none
 )
