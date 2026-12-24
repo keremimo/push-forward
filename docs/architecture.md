@@ -283,7 +283,7 @@ set. For the user's own files (`add.go`) it does the same without a download.
   numbers and start times are written down, also those of the programs in `/opt/push3/` below
   them. After it, nothing goes on until the three are gone. After 30 seconds the ones that are
   left get a `kill -9`, the launcher first, because it would start Live again. If one is there
-  after 5 more seconds, no plugin changes, and the page says so. When the three are gone, what
+  after 10 more seconds, no plugin changes, and the page says so. When the three are gone, what
   is left of those other programs (for example `Ableton Index`) is ended too, but nobody waits
   for it. Other programs that Live started, such as wineserver, are never ended by us. Then
   come 5 seconds of pause, the plugins and the start. The start always runs, also after an
@@ -316,8 +316,8 @@ set. For the user's own files (`add.go`) it does the same without a download.
   alone. All rules: top of `vst3scan/guard.go`.
 - **The next start of push-manager.** `Ctl.Recover` finds the marker, waits until the guard
   is gone and the old Live too, waits 5 seconds, and starts Live if it does not run. This
-  comes before all other work on plugins. If the old Live and its launcher still run after 30
-  seconds, Live was never stopped. If only its launcher is gone, a stop
+  comes before all other work on plugins. If the old launcher and any Live still run after 30
+  seconds, Live was never stopped, and nothing is ended. If only its launcher is gone, a stop
   had begun, and `Recover` finishes it. A plugin whose place was empty then shows after one
   more restart of Live. If the marker is from before the boot, and the boot was less than 90 seconds ago, the
   order is the other way round, because the system starts Live itself: first the plugins,

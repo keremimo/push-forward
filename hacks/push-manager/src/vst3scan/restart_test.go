@@ -189,9 +189,16 @@ func TestRecover(t *testing.T) {
 		"old one ends after 8 s": {true, later, func(f *fakeStack) { f.in(40, func() { f.gone(all...) }) }, true, 0, ""},
 		"half of it is left":     {true, later, func(f *fakeStack) { f.gone(partLauncher, partLive) }, true, 1, ""},
 		"stop hung half way":     {true, later, func(f *fakeStack) { f.gone(partLauncher) }, true, 2, ""},
-		"boot brings it":         {true, boot, func(f *fakeStack) { f.gone(all...); f.in(3, func() { f.up(all...) }) }, false, 0, "other"},
-		"boot has the numbers":   {true, boot, never, false, 0, "other"},
-		"boot does not":          {true, boot, func(f *fakeStack) { f.gone(all...) }, true, 0, "other"},
+		// Live crashed after the note, its launcher is well: nobody stopped anything
+		"launcher brought a new Live": {true, later, func(f *fakeStack) { f.gone(partLive); f.up(partLive); f.parent[f.pid] = f.list[0].pid }, false, 0, ""},
+		"new Live after 20 s": {true, later, func(f *fakeStack) {
+			f.gone(partLive)
+			f.in(20*lookEvery, func() { f.up(partLive); f.parent[f.pid] = f.list[0].pid })
+		}, false, 0, ""},
+		"launcher without Live": {true, later, func(f *fakeStack) { f.gone(partLive) }, true, 2, ""},
+		"boot brings it":        {true, boot, func(f *fakeStack) { f.gone(all...); f.in(3, func() { f.up(all...) }) }, false, 0, "other"},
+		"boot has the numbers":  {true, boot, never, false, 0, "other"},
+		"boot does not":         {true, boot, func(f *fakeStack) { f.gone(all...) }, true, 0, "other"},
 		// numbers of another boot belong to somebody else now
 		"other boot, look-alikes": {true, later, func(f *fakeStack) { f.gone(partLauncher, partLive) }, true, 0, "other"},
 		"other boot, Live runs":   {true, later, never, false, 0, "other"},
@@ -299,6 +306,30 @@ func TestPauseBeforeStart(t *testing.T) {
 			f.gone(partLive)
 			ctl.Recover(time.Hour)
 		},
+		"Recover, old one ends in the pause": func(ctl *Ctl, f *fakeStack) {
+			f.gone(partLauncher)
+			var end time.Time
+			kill := ctl.kill
+			ctl.kill = func(p proc) { kill(p); end = time.Now().Add(50 * time.Millisecond) }
+			ctl.lives = func(p proc) bool { return p.part == partLive && (end.IsZero() || time.Now().Before(end)) }
+			ctl.tick = 5 * time.Millisecond // 25 ms for the kill
+			ctl.stack = func(a string) error {
+				if d := time.Since(end); d < pause {
+					t.Errorf("start %v after the end", d)
+				}
+				return good(f, a)
+			}
+			ctl.Recover(time.Hour)
+		},
+		"last one ends just after we gave up": func(ctl *Ctl, f *fakeStack) {
+			f.hard = true
+			if ctl.awaitGone(true) {
+				t.Error("gone?")
+			}
+			f.gone(all...)
+			f.at[-1]()
+			_ = ctl.start()
+		},
 		"old one ends after the 35 s": func(ctl *Ctl, f *fakeStack) {
 			ctl.old, f.hard = f.list, true
 			f.in(60*lookEvery, func() { f.gone(all...); f.at[-1]() })
@@ -317,6 +348,12 @@ func TestPauseBeforeStart(t *testing.T) {
 		ctl.pause, ctl.old = pause, f.list
 		_ = ctl.mark()
 		run(ctl, f)
+		if name == "Recover, old one ends in the pause" { // looks at the time itself
+			continue
+		}
+		if ctl.late {
+			t.Errorf("%s: the next start would wait too", name)
+		}
 		if gone.IsZero() || start.IsZero() || start.Sub(gone) < pause {
 			t.Errorf("%s: start %v after the end, killed %v", name, start.Sub(gone), f.killed)
 		}

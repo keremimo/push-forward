@@ -318,3 +318,16 @@ func TestChangesHaveAnEnd(t *testing.T) {
 		t.Errorf("%s, then %s, page %q", was, ctl.State().State, ctl.StartError())
 	}
 }
+
+// Push Manager died before the stop, and Live crashed: the launcher has a new one.
+func TestNeverStopped(t *testing.T) {
+	var got calls
+	ctl, f := fakeCtl(t, &got, good)
+	ctl.old = slices.Clone(f.list)
+	_ = ctl.mark()
+	f.gone(partLive)
+	f.up(partLive)
+	if err := ctl.notStopped(); err != nil || exists(ctl.marker) || len(got.list) != 0 {
+		t.Errorf("%v, marker %v, calls %v", err, exists(ctl.marker), got.list)
+	}
+}

@@ -29,10 +29,11 @@ package vst3scan
 //  8. What the stop script says does not count. Before the stop we write down all
 //     processes of the old stack (Live, Push3, launcher), and their children (12).
 //     After it we look 5 times a second until none of the stack is there, 30 s at
-//     most. Then we kill (13) the ones we wrote down that still live, once, and look
-//     5 s more. Still something: no change at all, the marker stays, and we look for
+//     most. Then we kill (13) the ones we wrote down that still live, once: 5 s for
+//     them to end, and 5 s more until none of the stack is there, so 10 s at most. Still something: no change at all, the marker stays, and we look for
 //     5 min more before the start. Pause: 5 s between the end of the last old one and
-//     the start, whoever does it and however long the end took.
+//     the start, whoever does it and however long the end took. We gave up waiting:
+//     always make the pause right before the start, also when nobody is left by then.
 //  9. Start only when the old ones are gone. Three tries. Done = a new Live (not
 //     the launcher, not an old one) is there, and the same one 3 s later. Launcher
 //     there but no Live: wait, 60 s at most, then give up: push3 starts no second
@@ -72,10 +73,17 @@ package vst3scan
 //     marker go.
 // 16. Next Push Manager with a marker (7).
 //     Marker of this boot, or the system runs for 90 s: wait 10 s (an old version has
-//     no guard, its stop may still run), then look as after a stop (8), then start.
-//     But old Live there after 30 s, and its launcher too (or we wrote down no
-//     launcher): it was never stopped, the marker goes. Launcher gone and Live not: a
-//     stop began, so go on with it.
+//     no guard, its stop may still run). Then look until those we WROTE DOWN are gone
+//     (Live, Push3, launcher), 30 s at most. Not "none of the stack" as in 8: a new
+//     one may run already, and must stay. Gone: pause, then start (9), and that starts
+//     nothing if a new Live or launcher is there. Not gone after 30 s:
+//       a. The launcher we wrote down lives, and any Live runs, the old one or a new
+//          one (Live crashed, the launcher made another): never stopped. Marker goes,
+//          nothing else. No launcher written down: the old Live must live.
+//       b. Launcher gone, old Live there: a stop began. Launcher there, no Live at all:
+//          there is nothing to lose. Both, and all else: kill (13), pause, start.
+//     The guard with no script yet (5) goes by a. too. Not a., and one we wrote down
+//     lives: it leaves all as it is, with the marker.
 //     Marker of another boot and less than 90 s: the system starts Live itself. Wait
 //     for the first of its processes, 90 s of uptime at most, then 9.
 
