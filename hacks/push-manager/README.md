@@ -409,7 +409,7 @@ If the Rust part ends, Push Manager starts it again after 1 second. A request th
 
 A USB drive that hangs can keep an old Rust part alive after Push Manager itself was restarted. Then the new part cannot start, because only one may use `files-tmp/`. This does not count as one of the five ends. Push Manager tries again after 5 seconds, after 10 seconds, and then every 30 seconds, until the drive answers or is pulled out. Go answers meanwhile. A route that has no Go code says 503 `Push Manager is starting this part again. Try again in a moment.` at once. The log says `the part before this one still runs` for the first three tries, and then once an hour.
 
-A drive can also hold the Rust part of this Push Manager, so that its process cannot end. Then the log says `its process cannot end: a drive hangs`, and the next one starts when it is gone.
+A drive can also hold the Rust part of this Push Manager, so that its process cannot end. Then the log says `its process cannot end: perhaps a drive hangs`, and the next one starts when it is gone.
 
 An upload that stops for 60 seconds gets 400 `The request was cut off: ...`. A download may take as long as it needs, and the client may pause it for almost 5 minutes. If 256 requests are running and none ends within 10 seconds, the next one gets 503 `Push Manager is busy. Try again in a moment.` If an answer breaks off in the middle, the connection closes, so a download never looks complete when it is not.
 

@@ -452,6 +452,18 @@ func TestWaitsForTheOneBefore(t *testing.T) {
 	f.noParts()
 }
 
+// "ready" and the end are both there when we look, and any of them can win. Each end counts.
+func TestReadyAndTheEndAtOnce(t *testing.T) {
+	with(t, func(l *times) { l.pause, l.doze, l.ends = time.Millisecond, 100*time.Millisecond, 12 })
+	f := begin(t, "ends soon with 3", nil)
+	f.until("failed")
+	for _, l := range f.lines() {
+		if strings.Contains(l, "before this one") {
+			t.Errorf("%q", l)
+		}
+	}
+}
+
 // Held no more: another end or a good start, and requests wait for the next start again.
 func TestHeldNoMore(t *testing.T) {
 	with(t, func(l *times) {

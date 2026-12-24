@@ -59,6 +59,7 @@ type times struct {
 
 	held [3]time.Duration // pause if the part before still runs: first, second, all others
 	told time.Duration    // and from then on so long between two lines in the log
+	doze time.Duration    // before we look at a start, only in a test
 }
 
 // Hello: settings for the part. Paths are absolute.
@@ -331,6 +332,7 @@ func (p *Part) once() error {
 	late := time.NewTimer(p.lim.ready)
 	defer late.Stop()
 	came := false // "ready"
+	time.Sleep(p.lim.doze)
 	select {
 	case names := <-r.names:
 		came = true
@@ -363,7 +365,7 @@ func (p *Part) untilGone(r *run, ended <-chan struct{}) {
 		return
 	case <-time.After(p.lim.over):
 	}
-	p.c.Logf("parts: %s, but its process cannot end: a drive hangs. Next start after it", r.why)
+	p.c.Logf("parts: %s, but its process cannot end: perhaps a drive hangs. Next start after it", r.why)
 	p.hold(true)
 	<-ended
 	p.hold(false)
