@@ -388,11 +388,23 @@ Rules that must not break:
   push-manager dies or hangs while Live is stopped. Its rules are at the top of
   `vst3scan/guard.go`. Never run `push3` past it: it must know the number of each script
   before the script runs, or two Lives can start.
-- Nothing that Live reads changes later than 60 seconds after the stop: from 120 seconds
-  on, the guard may start Live. Look at the time right before each rename.
-- "Live runs" is a look at the exact command line of each process (`isLive` in
-  `vst3scan/running.go`), never a search for a text in it, and never the exit code of
-  `push3 start`: that is 0 before Live runs.
+- **A stop is done when we have looked, never when `push3 stop` says so.** The number and
+  start time of each old process (Live, Push3, launcher) are in the marker before the stop.
+  Nothing changes and nothing starts while one of the stack is there. After 30 seconds only
+  those in the marker get a `kill -9`. An old one never counts as "Live runs".
+- **A start is done when a new `/opt/push3/Live` is there, and 3 seconds later still.** Not
+  the launcher, and not the exit code of `push3 start`: that is 0 before Live runs. While
+  the launcher lives, no second start.
+- The look is at the exact command line of each process (`partOf` in
+  `vst3scan/running.go`), never a search for a text in it.
+- **Live gets what a boot gives it** (`vst3scan/boot.go`): nice 0, no ignored signal, limits
+  of init, umask 022, own session, environment of the boot. push-manager runs at nice 19
+  with SIGINT ignored, and a plain child inherits both. Seen on the Push on 2026-12-24: all
+  of Live at nice 19. Each new way to start Live from push-manager must go through this.
+- Nothing that Live reads changes later than 60 seconds after the old Live is gone: from
+  180 seconds after the stop on, the guard may start Live. Look at the time right before
+  each rename.
+- No start while the system goes down (init is `init [0]` or `init [6]`).
 - `push3` runs with a limit (30 seconds) and its output goes to a file, never to a pipe:
   a child that keeps a pipe open would hold us.
 - A rack in our folders is ours only if `.pluginracks` lists it **and** no plugin state is

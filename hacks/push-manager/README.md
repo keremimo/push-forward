@@ -30,7 +30,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/update/dismiss` | Body `{"version":"0.1.11-alpha"}`. Hides the bar for that version. |
 | `GET`/`POST` | `/api/update/settings` | `{"auto_check":bool,"include_prerelease":bool}`; POST takes either or both. |
 | `GET` | `/api/stats` | System stats: CPU %, memory, disk, IP addresses, battery, uptime, hotspot password |
-| `GET` | `/api/vst3` | VST3 scanning: `{state, file, plugins, busy, error}`. `state` is `on`, `off` or `unknown` (the `Preferences.cfg` layout is not the expected one). `plugins` counts `.vst3` folders in `/data/.vst3`. |
+| `GET` | `/api/vst3` | VST3 scanning: `{state, file, plugins, busy, error}`. `state` is `on`, `off` or `unknown` (the `Preferences.cfg` layout is not the expected one). `error` says why the file cannot be read, or what the last restart of Live could not do. `plugins` counts `.vst3` folders in `/data/.vst3`. |
 | `POST` | `/api/vst3` | Body `{"enabled": bool}`. Sets the flag `AreSystemPathsEnabled` and restarts the Push stack (`restarting: true`). If the flag has this value already, nothing happens. 409 while a restart runs, while a job of the [Plugins page](#plugins-page) runs, while a plugin or preset set is being removed, or while Push Hack updates itself. 422 when the file is missing or its layout is wrong. **The Live session ends.** |
 | `GET` | `/api/safestart` | Is Push Hack's screen on, why not, and what the next start does. See [Safe start](#safe-start). |
 | `POST` | `/api/safestart/prepare` | Prepare for a system update: the hacks go off now, the screen from the next start. |
@@ -176,11 +176,11 @@ Live reads the flag only at start. Live has no call to scan again, and a change 
 2. Check the byte layout. If it is wrong, stop with an error. Live keeps running.
 3. If the flag has the wanted value, stop. Nothing restarts.
 4. Copy the file to `/data/push-hack/backup/Preferences.cfg.bak`. If this fails, stop with an error.
-5. Answer the HTTP request. Then write the file `live-stopped` and start the guard (see below). If one of them fails, stop: Live keeps running, and the page says "Live could not be restarted safely, so nothing was changed. Try again." Then turn MIDI intercept off and close the Shadow UI (the same two steps as `/api/display/mode`), run `/etc/init.d/push3 stop`, and wait 5 seconds.
+5. Answer the HTTP request. Then write the file `live-stopped` and start the guard (see below). If one of them fails, stop: Live keeps running, and the page says "Live could not be restarted safely, so nothing was changed. Try again." Then turn MIDI intercept off and close the Shadow UI (the same two steps as `/api/display/mode`), run `/etc/init.d/push3 stop`, wait until no process of the old Live is there, and wait 5 seconds more. After 30 seconds, end what is left of the old Live. If that does not help in 5 seconds, change nothing.
 6. Read the file again, because Live saves it while it runs. Do steps 2 to 4 with the new content. If the layout is wrong now, do not touch the file. Change the one flag byte through a temporary file, a sync and a rename. Keep owner and mode. Read the file again. If it is not what was written, write the old content back.
-7. Run `/etc/init.d/push3 start`, and look for up to 5 seconds if Live runs. This runs after an error too, so Push does not stay without Live. If Live does not run, it is tried again, 3 times in all.
+7. Run `/etc/init.d/push3 start`, and wait until a new Live is there and stays for 3 seconds. This runs after an error too, so Push does not stay without Live. If neither Live nor its launcher is there after 5 seconds, it is tried again, 3 times in all. If only the launcher is there, wait up to 60 seconds.
 
-Each run of `push3` has 30 seconds.
+Each run of `push3` has 30 seconds. Live starts at normal priority, as at a boot. Only push-manager itself runs at nice 19.
 
 While Live is stopped, the file `/data/push-hack/plugins/live-stopped` exists, and a second process of push-manager runs, the guard (`pm-live`). If push-manager dies in that time, the guard starts Live. If the guard cannot do it either, the next start of push-manager finds the file and starts Live. More: [docs/architecture.md](../../docs/architecture.md), "How plugins are installed".
 

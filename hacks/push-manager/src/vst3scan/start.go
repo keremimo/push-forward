@@ -1,7 +1,7 @@
 package vst3scan
 
-// start.go: Live must come back. Start is tried again when Live does not run, and
-// a marker file tells the guard (guard.go) and the next push-manager when this one
+// start.go: Live must come back. We wait until the old one is gone, start is tried
+// again when no new Live comes, and a marker file tells the guard (guard.go) and the next push-manager when this one
 // dies while Live is stopped.
 
 import (
@@ -9,38 +9,15 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
 
-// start tries three times. It looks for Live before each try: no Set may be lost
-// for that, and somebody else may have started it. What the script says does not
-// count, only that Live runs. The last error is kept for the page, and the marker
-// for the next start of push-manager. The guard uses this too.
+// start brings Live back. The last error is kept for the page, and the marker for
+// the next start of push-manager. The guard uses this too.
 func (c *Ctl) start() error {
-	var err error
-	for n := range 3 {
-		if n > 0 {
-			time.Sleep(c.retry)
-		}
-		if c.running() {
-			err = nil
-			break
-		}
-		c.planned() // each start uses the note up
-		err = c.stack("start")
-		if err != nil {
-			log.Printf("vst3: %v", err)
-		}
-		if c.comesUp(err == nil) {
-			err = nil
-			break
-		}
-		if err == nil {
-			err = errors.New("Live did not come up")
-			log.Printf("vst3: push3 start said yes, but %v", err)
-		}
-	}
+	err := c.tryStart()
 	msg := ""
 	if err != nil {
 		msg = "Live could not be started again: " + sentence(err) + " Turn Push off and on."
@@ -50,6 +27,51 @@ func (c *Ctl) start() error {
 	c.mu.Lock()
 	c.startErr = msg
 	c.mu.Unlock()
+	return err
+}
+
+var (
+	errNotUp = errors.New("Live did not come up")
+	errDown  = errors.New("the system goes down")
+)
+
+// tryStart: three tries, but only when nothing of the old Live is there: push3
+// does not start over it. A new stack that is on its way is waited for: no Set may
+// be lost for that, and somebody else may have started it. What the script says does
+// not count, only that a new Live runs.
+func (c *Ctl) tryStart() (err error) {
+	if !c.oldGone(lateLooks) {
+		return errors.New("the old Live does not end")
+	}
+	for n := range 3 {
+		if n > 0 {
+			time.Sleep(c.retry)
+		}
+		there, _ := c.lookNew()
+		comes, said := has(there, partLive) || has(there, partLauncher), false
+		if !comes {
+			c.end(there) // Push3 alone, from the try before: there would be two
+			if c.goingDown != nil && c.goingDown() {
+				return errDown
+			}
+			c.planned() // each start uses the note up
+			if err = c.stack("start"); err != nil {
+				log.Printf("vst3: %v", err)
+			}
+			said = err == nil
+		}
+		up, wait := c.comesUp(said)
+		if up {
+			return nil
+		}
+		if err == nil {
+			err = errNotUp
+		}
+		if wait { // launcher is there: push3 would not start another one
+			return errNotUp
+		}
+		log.Printf("vst3: Live did not come up")
+	}
 	return err
 }
 
@@ -73,41 +95,105 @@ func (c *Ctl) trouble(msg string) {
 	c.stepErr = msg
 }
 
-const lookEvery, lookTimes, upTimes = 5, 15, 25 // per tick, in all: 3 s, 5 s
+// How often we look, 5 times per tick (a second).
+const (
+	lookEvery  = 5
+	goneLooks  = 30 * lookEvery  // old ones after a stop, then we kill them
+	killLooks  = 5 * lookEvery   // and after that
+	lateLooks  = 300 * lookEvery // before a start: old ones that no kill ends
+	upLooks    = 60 * lookEvery  // launcher is there, Live not yet
+	aloneLooks = 5 * lookEvery   // no launcher, no Live: this try failed
+	stayLooks  = 3 * lookEvery   // Live is there: does it stay?
+)
 
-// gone: no Live, for sure. Looks for 3 s: a kill leaves processes for a
-// moment. Not known = false.
-func (c *Ctl) gone() bool {
-	for n := range lookTimes + 1 {
-		if n > 0 {
-			time.Sleep(c.tick / lookEvery)
+// looks asks ok up to n times more, until it is true.
+func (c *Ctl) looks(n int, ok func() bool) bool {
+	for ; !ok(); n-- {
+		if n <= 0 {
+			return false
 		}
-		if runs, err := c.look(); err == nil && !runs {
-			return true
-		}
+		time.Sleep(c.tick / lookEvery)
 	}
-	return false
+	return true
 }
 
-// comesUp looks for Live for 5 s after a start. said: script said yes. Counts
-// only when no look is possible.
-func (c *Ctl) comesUp(said bool) bool {
-	for n := range upTimes + 1 {
+func (c *Ctl) oldGone(n int) bool {
+	return c.looks(n, func() bool { return len(c.oldLeft()) == 0 })
+}
+
+// awaitGone: after a stop, whatever it said, until nothing of the stack is there.
+// Old ones that stay are killed once, and only those that we saw before the stop.
+// false: something is there. said: the stop said yes. Counts only when no look is
+// possible.
+func (c *Ctl) awaitGone(said bool) bool {
+	if _, err := c.look(); err != nil {
+		return said
+	}
+	gone := func() bool {
+		list, err := c.look()
+		return err == nil && len(list) == 0 && len(c.oldLeft()) == 0
+	}
+	if c.looks(goneLooks, gone) {
+		return true
+	}
+	c.end(c.oldLeft())
+	return c.looks(killLooks, gone)
+}
+
+// end kills them, and waits a moment.
+func (c *Ctl) end(list []proc) {
+	for _, p := range list {
+		c.kill(p)
+	}
+	c.looks(killLooks, func() bool { return !slices.ContainsFunc(list, func(p proc) bool { return c.lives(p) }) })
+}
+
+// comesUp waits for a new Live that stays for 3 s. wait: launcher is still there,
+// but no Live after 60 s. said: script said yes. Counts only when no look is
+// possible.
+func (c *Ctl) comesUp(said bool) (up, wait bool) {
+	last, stays, alone := proc{}, 0, 0
+	for n := 0; n <= upLooks || last.pid != 0; n++ {
 		if n > 0 {
 			time.Sleep(c.tick / lookEvery)
 		}
-		runs, err := c.look()
+		list, err := c.lookNew()
 		if err != nil {
-			return said
+			return said, false
 		}
-		if runs {
-			return true
+		i := slices.IndexFunc(list, func(p proc) bool { return p.part == partLive })
+		switch {
+		case i >= 0 && list[i] == last:
+			if stays++; stays >= stayLooks {
+				return true, false
+			}
+		case i >= 0:
+			last, stays, alone = list[i], 0, 0
+		case has(list, partLauncher):
+			last, alone = proc{}, 0
+		default:
+			last = proc{}
+			if alone++; alone > aloneLooks {
+				return false, false
+			}
 		}
 	}
-	return false
+	return false, true
 }
 
-// mark writes the marker, safe over a power cut.
+// notStopped: a restart ended before the stop script ran. Live runs: all is well.
+// Nothing runs, so it was off before: start it.
+func (c *Ctl) notStopped() error {
+	switch left := c.oldLeft(); {
+	case has(left, partLive):
+		c.unmark()
+	case len(left) == 0:
+		return c.start()
+	}
+	return nil
+}
+
+// mark writes the marker with the old ones in it, safe over a power cut.
 func (c *Ctl) mark() error {
 	if c.marker == "" {
 		return nil
@@ -120,7 +206,8 @@ func (c *Ctl) mark() error {
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(f.Sync(), f.Close()); err != nil {
+	_, err = f.WriteString(oldText(c.old))
+	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
 	d, err := os.Open(dir)
@@ -129,20 +216,6 @@ func (c *Ctl) mark() error {
 	}
 	defer d.Close()
 	return d.Sync()
-}
-
-// look: does Live run, or what starts it? Error: not known.
-func (c *Ctl) look() (bool, error) {
-	if c.Running == nil {
-		return false, errors.New("no way to look")
-	}
-	return c.Running()
-}
-
-// running: for sure. Not known = false, so that Live is started.
-func (c *Ctl) running() bool {
-	runs, err := c.look()
-	return err == nil && runs
 }
 
 func (c *Ctl) unmark() {
@@ -193,18 +266,23 @@ func (c *Ctl) Recover(up time.Duration) {
 		if !c.marked() {
 			return // guard started Live
 		}
+		c.old = c.readOld()
 		time.Sleep(c.settle) // old version has no guard: its stop may still go on
+		if !c.oldGone(goneLooks) {
+			if has(c.oldLeft(), partLive) { // died before the stop: never stopped
+				c.unmark()
+				return
+			}
+			c.end(c.oldLeft())
+		}
+	} else { // numbers from before the boot say nothing
+		c.old = nil
+		seen := func() bool { list, _ := c.look(); return len(list) > 0 }
+		for ; up < bootTime && !seen(); up += time.Second {
+			time.Sleep(c.tick)
+		}
 	}
-	alive := c.running()
-	for ; !alive && up < bootTime; up += time.Second {
-		time.Sleep(c.tick)
-		alive = c.running()
-	}
-	if alive {
-		c.unmark()
-		return
-	}
-	log.Printf("vst3: Live was stopped and not started again; starting it")
+	log.Printf("vst3: Live was stopped and not started again")
 	if err := c.start(); err != nil {
 		log.Printf("vst3: %v", err)
 	}

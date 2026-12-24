@@ -10,17 +10,37 @@ package vst3scan
 //     (flock) on the marker as long as it lives.
 //  3. Lines on its input:  "stop N", "start N"  script with number N comes next.
 //                          "done"               all is well, end.
-//     Lines on its output: "ready" once, "ok" after each script line.
+//     Lines on its output: "ready" once, "ok" after each script line, "mine"
+//     when it takes over.
 //  4. A script runs only after "ok". It waits at a gate for that (stack.go).
-//     No "ok" for a stop: no stop. For a start: wait until "ok" or until the
+//     No "ok" for a stop in 2 s: no stop. For a start: "mine" = wait until the
 //     guard is gone, then look for Live again. So never two starts at once.
-//  5. Input closed, or no line for 120 s after the first script: guard takes
-//     over. It waits until the last script is gone (30 s, then kills it), after a
-//     stop also for the pause, and does "start Live" (start.go). From then on it
-//     says no "ok".
-//  6. No plugin and no setting changes later than 60 s after the stop. So the
-//     guard never starts Live in the middle of a change.
+//     No answer in 30 s = it is frozen, go on without it.
+//  5. Input closed, or no line for 180 s after the first script: guard takes
+//     over. No script yet: Live was not stopped, end. Else it waits until the last
+//     script is gone (30 s, then kills it), does 8 and the pause after a stop, and
+//     "start Live" (9). From then on it says no "ok".
+//  6. Changes begin after 8 and end 60 s later. So the guard never starts Live in
+//     the middle of a change.
 //  7. Next Push Manager with a marker waits until the lock is free, then looks.
+//
+// Stop and start (start.go), the same for Push Manager and guard:
+//
+//  8. What the stop script says does not count. Before the stop we write down all
+//     processes of the old stack (Live, Push3, launcher) with number and start time,
+//     as lines of the marker. After it we look 5 times a second until none of the
+//     stack is there, 30 s at most. Then kill -9 for the ones in the marker that
+//     still live, once, and 5 s more. Still something: no change at all, the marker
+//     stays, and we look for 5 min more before the start.
+//  9. Start only when the old ones are gone. Three tries. Done = a new Live (not
+//     the launcher, not an old one) is there, and the same one 3 s later. Launcher
+//     there but no Live: wait, 60 s at most, then give up: push3 starts no second
+//     one. No launcher and no Live for 5 s: next try, and before it a Push3 that is
+//     left alone is killed.
+// 10. Live gets what a boot gives (boot.go): nice 0, no ignored signal, limits of
+//     init, umask 022, folder /, a session of its own, environment of the boot.
+// 11. System goes down (init is "init [0]" or "init [6]"): no start. The marker
+//     stays, the next boot starts Live.
 
 import (
 	"bufio"
@@ -43,6 +63,7 @@ const GuardFlag = "live-guard"
 
 var (
 	errNoGuard = errors.New("the guard for Live does not answer")
+	errMine    = fmt.Errorf("%w: it starts Live itself", errNoGuard)
 	errRuns    = errors.New("Live runs")
 )
 
@@ -68,6 +89,9 @@ type link struct {
 func (c *Ctl) protect() error {
 	_, err := os.Lstat(c.marker)
 	fresh := err != nil // else Live is off since a restart before: marker must stay
+	if c.old, err = c.look(); err != nil {
+		log.Printf("vst3: %v", err)
+	}
 	if err = c.mark(); err == nil {
 		err = c.startGuard()
 	}
@@ -128,6 +152,9 @@ func (l *link) end() {
 func (l *link) hear(word string, limit time.Duration) error {
 	_ = l.from.SetReadDeadline(time.Now().Add(limit))
 	got, err := l.lines.ReadString('\n')
+	if got == "mine\n" {
+		return errMine
+	}
 	if err != nil || strings.TrimSpace(got) != word {
 		return fmt.Errorf("%w: %q %v", errNoGuard, got, err)
 	}
@@ -142,8 +169,8 @@ func (c *Ctl) tell(action string, pid int) error {
 		return nil
 	}
 	limit := c.answer
-	if action == "start" { // it may be at work itself
-		limit = c.guardWork
+	if action == "start" {
+		limit = c.frozen
 	}
 	_, err := fmt.Fprintf(l.to, "%s %d\n", action, pid)
 	if err == nil {
@@ -154,9 +181,13 @@ func (c *Ctl) tell(action string, pid int) error {
 	if err == nil || action != "start" {
 		return err
 	}
-	// Live must come back, also with no guard. But guard may have done it
 	log.Printf("vst3: %v", err)
-	if c.running() {
+	if errors.Is(err, errMine) { // until it is gone
+		_ = l.from.SetReadDeadline(time.Now().Add(c.guardWork))
+		_, _ = io.Copy(io.Discard, l.lines)
+	}
+	// Live must come back, also with no guard. But guard may have done it
+	if there, _ := c.lookNew(); has(there, partLive) || has(there, partLauncher) {
 		return errRuns
 	}
 	return nil
@@ -178,6 +209,7 @@ func (c *Ctl) Guard(in io.Reader, out io.Writer) int {
 		return 1
 	}
 	defer lock.Close()
+	c.old = c.readOld()
 
 	words := make(chan string)
 	go func() {
@@ -216,13 +248,17 @@ func (c *Ctl) Guard(in io.Reader, out io.Writer) int {
 	}
 
 	log.Printf("vst3: Push Manager is gone or hangs while it restarts Live")
-	if pid > 0 {
+	fmt.Fprintln(out, "mine")
+	begin := c.start
+	if pid == 0 {
+		begin = c.notStopped
+	} else {
 		c.awaitScript(action, pid)
 	}
-	if action == "stop" {
-		time.Sleep(c.pause) // killed Live needs a moment, it would count as "runs"
+	if action == "stop" && c.awaitGone(true) {
+		time.Sleep(c.pause)
 	}
-	if err := c.start(); err != nil {
+	if err := begin(); err != nil {
 		log.Printf("vst3: %v", err)
 		return 1
 	}

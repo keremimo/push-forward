@@ -17,14 +17,17 @@ import (
 // gate: script begins only when we write a line. Before that the guard learns
 // its number. We die before that: end of input, script never runs. So no
 // script runs that the guard does not know. exec keeps the number.
-const gate = `read -r go && exec "$0" "$1"`
+// While it waits it also gets what a boot gives (boot.go).
+const gate = `umask 022; read -r go && exec "$0" "$1"`
 
 // push3 runs the script with "stop" or "start". Error also when it takes longer
 // than c.limit.
 func (c *Ctl) push3(action string) error {
 	cmd := exec.Command("sh", "-c", gate, c.script, action)
-	// Group of its own: signal to our group does not cut it in the middle.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Session and group of its own: signal to our group does not cut it in the middle.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Env, cmd.Dir = bootEnv(os.Environ()), "/"
+	defaultSignals()
 	// Output into a file with no name, not a pipe: Wait would wait for each child
 	// that keeps the pipe open. No file: no text, but Live is more important.
 	out, err := os.CreateTemp("", "push3-*")
@@ -43,6 +46,7 @@ func (c *Ctl) push3(action string) error {
 	ended := make(chan error, 1)
 	go func() { ended <- cmd.Wait() }()
 
+	asBoot(cmd.Process.Pid)
 	if err := c.tell(action, cmd.Process.Pid); err != nil {
 		_ = begin.Close()
 		if errors.Is(err, errRuns) {

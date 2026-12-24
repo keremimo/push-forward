@@ -177,18 +177,23 @@ type Ctl struct {
 	// Planned runs before each stop and start: they are ours, no failed starts.
 	// Its error is logged only. Optional.
 	Planned func() error
-	// Running: does Live run, or what starts it? Error or nil: not known.
-	Running func() (bool, error)
-	marker  string        // file, there while we have Live stopped. "" = none
-	retry   time.Duration // before another start
-	settle  time.Duration // see Recover
-	tick    time.Duration // a second; 0 in tests
-	limit   time.Duration // one run of push3
-	changes time.Duration // from the stop on, for all that changes while Live is stopped
+	// The processes of Live, see running.go. stackNow nil: not known.
+	stackNow  func() ([]proc, error)
+	lives     func(proc) bool
+	kill      func(proc)
+	goingDown func() bool
+	old       []proc        // seen before the stop. Never counts as "Live is back"
+	marker    string        // file, there while we have Live stopped. "" = none
+	retry     time.Duration // before another start
+	settle    time.Duration // see Recover
+	tick      time.Duration // a second; 0 in tests
+	limit     time.Duration // one run of push3
+	changes   time.Duration // for all that changes while Live is stopped
 	// The guard, see guard.go
 	guardCmd  func() *exec.Cmd // nil: no guard, only in tests
 	link      *link            // while a restart goes on
 	answer    time.Duration    // for its answers
+	frozen    time.Duration    // no answer for a start: go on without it
 	silence   time.Duration    // no word from us: it takes over
 	guardWork time.Duration    // it needs at most
 	startErr  string
@@ -204,7 +209,10 @@ func New() *Ctl {
 		backupPath: "/data/push-hack/backup/Preferences.cfg.bak",
 		pluginDir:  "/data/.vst3",
 		script:     "/etc/init.d/push3",
-		Running:    func() (bool, error) { return liveRuns("/proc") },
+		stackNow:   func() ([]proc, error) { return stackIn("/proc") },
+		lives:      func(p proc) bool { return p.livesIn("/proc") },
+		kill:       func(p proc) { p.killIn("/proc") },
+		goingDown:  func() bool { return goingDown("/proc") },
 		pause:      5 * time.Second,
 		marker:     "/data/push-hack/plugins/live-stopped",
 		retry:      3 * time.Second,
@@ -214,8 +222,9 @@ func New() *Ctl {
 		changes:    60 * time.Second,
 		guardCmd:   guardCmd,
 		answer:     2 * time.Second,
-		silence:    120 * time.Second, // more than changes, and than one try to start
-		guardWork:  180 * time.Second, // limit, pause, three tries
+		frozen:     30 * time.Second,
+		silence:    180 * time.Second, // more than limit + 35 s + pause + changes, and than one try to start
+		guardWork:  12 * time.Minute,  // limit, 35 s, pause, 5 min for an old Live, three tries
 	}
 	c.stack = c.push3
 	return c
@@ -226,7 +235,7 @@ type State struct {
 	File    string `json:"file,omitempty"`
 	Plugins int    `json:"plugins"`
 	Busy    bool   `json:"busy"`
-	Error   string `json:"error,omitempty"`
+	Error   string `json:"error,omitempty"` // file not readable, or what the last restart could not do
 }
 
 func (c *Ctl) State() State {
@@ -253,11 +262,13 @@ func (c *Ctl) State() State {
 	}
 	if _, on, err := Flag(d); err != nil {
 		st.Error = err.Error()
+		return st
 	} else if on {
 		st.State = "on"
 	} else {
 		st.State = "off"
 	}
+	st.Error = c.StartError()
 	return st
 }
 
@@ -323,8 +334,8 @@ func (c *Ctl) flagStep(want bool) step {
 }
 
 // restart: stop, all steps, start. Start always runs, also after an error or
-// a panic, so Push never stays without Live. Stop failed: no steps, unless
-// Live is known to be gone. No marker or no guard: Live is not stopped at all.
+// a panic, so Push never stays without Live. Steps run only when nothing of the
+// old Live is there. No marker or no guard: Live is not stopped at all.
 func (c *Ctl) restart(steps ...step) error {
 	c.trouble("")
 	if err := c.protect(); err != nil {
@@ -336,26 +347,26 @@ func (c *Ctl) restart(steps ...step) error {
 		c.BeforeStop()
 	}
 	c.planned()
-	ctx, cancel := context.WithTimeout(context.Background(), c.changes)
-	defer cancel()
 	err := c.stack("stop")
 	if errors.Is(err, errNoGuard) { // it did not run
 		c.trouble(notSafe)
-		return errors.Join(err, c.start())
+		return errors.Join(err, c.notStopped())
 	}
-	stopped := err == nil
-	if !stopped {
-		if stopped = c.gone(); stopped {
-			log.Printf("vst3: %v; Live is gone all the same", err)
-			err = nil
-		} else {
-			c.trouble("Live could not be stopped, so no plugin changed.")
-		}
+	if err != nil {
+		log.Printf("vst3: %v", err)
 	}
-	if stopped {
+	if c.awaitGone(err == nil) {
+		err = nil
+		ctx, cancel := context.WithTimeout(context.Background(), c.changes)
+		defer cancel()
 		time.Sleep(c.pause)
 		for _, step := range steps {
 			err = errors.Join(err, caught(func() error { return step(ctx) }))
+		}
+	} else {
+		c.trouble("Live could not be stopped, so no plugin changed.")
+		if err == nil {
+			err = errors.New("the old Live does not end")
 		}
 	}
 	return errors.Join(err, c.start())

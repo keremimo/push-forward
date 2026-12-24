@@ -6,6 +6,7 @@ package vst3scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -20,18 +21,23 @@ import (
 
 const dirEnv = "PUSH_TEST_LIVE"
 
-// Made-up /etc/init.d/push3. Live is the file "live". The test puts files there
-// that make it hold, fail once, or leave a child with the output open.
+// Made-up /etc/init.d/push3. Live is the file "live" with the number of its start
+// script. The test puts files there that make the script hold, fail once, or leave a
+// child with the output open. late-stop: seconds that Live needs to end.
 const push3Script = `#!/bin/sh
+was="$(pwd)"
 cd "$(dirname "$0")" || exit 9
 echo "$1" >>calls
 [ ! -e "child-$1" ] || sleep 4 &
 while [ -e "hold-$1" ]; do sleep 0.02; done
-[ ! -e "look-$1" ] || { env | sort; pwd; grep -E '^Sig(Ign|Blk)' /proc/self/status; ls /proc/$$/fd | wc -l; } >"look-$1"
+[ ! -e "look-$1" ] || {
+    env | sort | grep -v '^_='; echo "folder $was"; echo "umask $(umask)"; echo "nice $(nice)"
+    echo "oom $(cat /proc/$$/oom_score_adj)"; [ "$(cut -d' ' -f6 /proc/$$/stat)" != $$ ] || echo "own session"
+    grep -E '^Sig(Ign|Blk)' /proc/self/status; ls /proc/$$/fd | wc -l; cat /proc/$$/limits; } >"look-$1"
 [ ! -e "fail-$1" ] || { rm "fail-$1"; echo "no way"; exit 1; }
 case $1 in
-    stop) if [ -e late-stop ]; then { sleep 0.1; rm -f live; } & else rm -f live; fi ;;
-    start) [ ! -e live ] || { echo two >>twice; exit 1; }; echo "$1" >live
+    stop) if [ -e late-stop ]; then { sleep "$(cat late-stop)"; rm -f live; } & else rm -f live; fi ;;
+    start) [ ! -e live ] || { echo two >>twice; exit 1; }; echo $$ >live
         [ ! -e linger-start ] || { sleep 5 & echo $! >livepid; while sleep 0.05; do :; done; } ;;
 esac
 `
@@ -40,9 +46,28 @@ func pushCtl(dir string) *Ctl {
 	c := New()
 	c.configRoot, c.backupPath, c.pluginDir = dir+"/config", dir+"/backup/bak", dir
 	c.marker, c.script = dir+"/plugins/live-stopped", dir+"/push3"
-	c.Running = func() (bool, error) { return exists(dir + "/live"), nil }
+	live := func() (p proc) {
+		raw, _ := os.ReadFile(dir + "/live")
+		if n, _ := strconv.Atoi(strings.TrimSpace(string(raw))); n > 0 {
+			p = proc{n, 1, partLive}
+		}
+		return p
+	}
+	c.stackNow = func() ([]proc, error) {
+		if p := live(); p.pid > 0 {
+			return []proc{p}, nil
+		}
+		return nil, nil
+	}
+	c.lives = func(p proc) bool { return live() == p }
+	c.kill = func(p proc) {
+		if live() == p {
+			_ = os.WriteFile(dir+"/killed", nil, 0o644)
+			_ = os.Remove(dir + "/live")
+		}
+	}
 	c.pause, c.retry, c.settle, c.tick = 200*time.Millisecond, 100*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond
-	c.limit, c.changes, c.silence, c.guardWork = time.Second, 1500*time.Millisecond, 3*time.Second, 8*time.Second
+	c.limit, c.changes, c.frozen, c.silence, c.guardWork = time.Second, 1500*time.Millisecond, time.Second, 7*time.Second, 20*time.Second
 	return c
 }
 
@@ -88,7 +113,7 @@ func newMadePush(t *testing.T) *madePush {
 	if err := os.Chmod(p.path("push3"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	p.put("live", "")
+	p.put("live", "77")
 	t.Setenv(dirEnv, p.dir)
 	t.Cleanup(func() { // scripts that hold
 		for _, a := range []string{"stop", "start", "work"} {
@@ -170,17 +195,19 @@ func TestGuardStartsLive(t *testing.T) {
 		starts int
 	}{
 		"in the stop script":     {[]string{"hold-stop"}, "calls stop", "hold-stop", 1},
-		"stop script hangs":      {[]string{"hold-stop"}, "calls stop", "", 0}, // ended before it stopped Live
+		"stop script hangs":      {[]string{"hold-stop"}, "calls stop", "", 1},
 		"while plugins change":   {[]string{"hold-work"}, "working", "", 1},
 		"in the start script":    {[]string{"hold-start"}, "calls start", "hold-start", 1},
-		"Live dies slowly":       {[]string{"late-stop", "hold-stop"}, "calls stop", "hold-stop", 1},
+		"Live dies slowly":       {[]string{"late-stop 1.5", "hold-stop"}, "calls stop", "hold-stop", 1},
+		"Live does not die":      {[]string{"late-stop 60", "hold-stop"}, "calls stop", "hold-stop", 1},
 		"between two tries":      {[]string{"fail-start"}, "calls start", "", 2},
 		"two kills of the group": {[]string{"hold-work"}, "working", "", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newMadePush(t)
 			for _, f := range c.files {
-				p.put(f, "")
+				f, text, _ := strings.Cut(f, " ")
+				p.put(f, text)
 			}
 			m := p.manager()
 			p.until(c.when, 10*time.Second, func() bool {
@@ -203,6 +230,9 @@ func TestGuardStartsLive(t *testing.T) {
 				p.drop(c.drop)
 			}
 			p.back(c.starts)
+			if p.has("killed") != (name == "stop script hangs" || name == "Live does not die") {
+				t.Errorf("killed %v", p.has("killed"))
+			}
 		})
 	}
 }
@@ -327,7 +357,8 @@ func TestGuardAnswersNobody(t *testing.T) {
 	if err := c.mark(); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.startGuard(); err != nil {
+	c.old, _ = c.look()
+	if err := errors.Join(c.mark(), c.startGuard()); err != nil {
 		t.Fatal(err)
 	}
 	l := c.link
@@ -362,12 +393,11 @@ func TestGuardFromBefore(t *testing.T) {
 
 // Script hangs, or leaves a child that keeps the output open.
 func TestStackHangs(t *testing.T) {
-	const noStop = "Live could not be stopped, so no plugin changed."
 	for name, c := range map[string]struct {
 		file, drop, page string
 		calls            []string
 	}{
-		"stop hangs":        {"hold-stop", "", noStop, []string{"stop"}},
+		"stop hangs":        {"hold-stop", "", "", []string{"stop", "start"}},
 		"start hangs once":  {"hold-start", "start", "", []string{"stop", "start", "start"}},
 		"child of stop":     {"child-stop", "", "", []string{"stop", "start"}},
 		"child of start":    {"child-start", "", "", []string{"stop", "start"}},
@@ -384,8 +414,11 @@ func TestStackHangs(t *testing.T) {
 			begin := time.Now()
 			_ = ctl.restart()
 			most := 3500 * time.Millisecond
+			if c.file == "hold-stop" { // and the time until the old one is killed
+				most += 3 * time.Second
+			}
 			if strings.HasPrefix(name, "child") { // nobody waits for it, not even until the limit
-				most = ctl.limit
+				most = ctl.limit + 500*time.Millisecond
 			}
 			if d := time.Since(begin); d > most {
 				t.Errorf("took %v", d)
@@ -419,18 +452,45 @@ func TestStackHangs(t *testing.T) {
 	p.until("no guard", time.Second, func() bool { return len(p.guards()) == 0 })
 }
 
-// Live must find the same surroundings, whoever starts it: environment, folder,
-// signals that are ignored, open files.
+// The next Push Manager reads in the marker who was there: a Live that dies slowly
+// is not "Live runs". The one before died, and so did its guard.
+func TestBothKilled(t *testing.T) {
+	p := newMadePush(t)
+	p.put("late-stop", "2")
+	p.put("hold-stop", "")
+	m := p.manager()
+	p.until("stop", 10*time.Second, func() bool { return slices.Contains(p.calls(), "stop") })
+	p.signal(p.guards()[0], syscall.SIGKILL)
+	_ = m.Process.Kill()
+	_ = m.Wait()
+	p.drop("hold-stop")
+	pushCtl(p.dir).Recover(time.Hour)
+	p.back(1)
+}
+
+// Live must find what a boot gives, whoever starts it. Push Manager itself runs at
+// nice 19 with SIGINT ignored, as its service script starts it.
 func TestSameSurroundings(t *testing.T) {
-	look := func(kill bool) string {
+	root := os.Getenv("PUSH_TEST_ROOT") != "" // only root can go back from nice 19
+	look := func(kill bool, env ...string) string {
 		p := newMadePush(t)
 		p.put("look-start", "")
 		p.put("hold-work", "")
-		m := p.manager()
+		me, _ := os.Executable()
+		cmd := exec.Command("sh", "-c", `trap "" INT; umask 077; ulimit -c 7; echo 300 >/proc/self/oom_score_adj; exec nice -n 19 "$0" manager`, me)
+		cmd.Env = append([]string{dirEnv + "=" + p.dir, "PATH=" + os.Getenv("PATH"), "HOME=/root", "SSH_TTY=x"}, env...)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
 		p.until("work", 10*time.Second, func() bool { return p.has("working") })
+		if nice, _ := syscall.Getpriority(syscall.PRIO_PROCESS, cmd.Process.Pid); nice != 1 { // the call says 20 - nice
+			t.Errorf("Push Manager is at %d", 20-nice)
+		}
 		if kill {
-			_ = m.Process.Kill()
-			_ = m.Wait()
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		} else {
+			defer cmd.Wait()
 		}
 		p.drop("hold-work")
 		p.back(1)
@@ -438,7 +498,33 @@ func TestSameSurroundings(t *testing.T) {
 		return strings.ReplaceAll(string(data), p.dir, "DIR")
 	}
 	ours, guards := look(false), look(true)
-	if ours != guards || !strings.Contains(ours, "SigIgn") {
+	if ours != guards {
 		t.Errorf("from us:\n%s\nfrom the guard:\n%s", ours, guards)
+	}
+	want := []string{"HOME=/", "TERM=linux", "folder /", "umask 0022", "own session"}
+	if root {
+		init, _ := os.ReadFile("/proc/1/limits")
+		want = append(want, "nice 0", "oom 0")
+		if !strings.Contains(ours, string(init)) {
+			t.Errorf("not the limits of init:\n%s", init)
+		}
+	}
+	for _, w := range want {
+		if !strings.Contains("\n"+ours, "\n"+w+"\n") {
+			t.Errorf("no %q in\n%s", w, ours)
+		}
+	}
+	for _, line := range strings.Split(ours, "\n") {
+		if hex, ok := strings.CutPrefix(line, "SigIgn:"); ok {
+			if n, err := strconv.ParseUint(strings.TrimSpace(hex), 16, 64); err != nil || n&^(1<<33) != 0 { // 34: Docker itself ignores it
+				t.Errorf("ignored: %s", hex)
+			}
+		}
+	}
+	if strings.Contains(ours, "SSH_TTY") {
+		t.Error("environment of a login")
+	}
+	if boot := look(false, "RUNLEVEL=5", "LANG=x"); !strings.Contains(boot, "LANG=x") || !strings.Contains(boot, "RUNLEVEL=5") {
+		t.Errorf("environment of the boot is lost:\n%s", boot)
 	}
 }

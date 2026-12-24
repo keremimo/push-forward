@@ -172,7 +172,7 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 | `src/plugins_http.go`, `src/plugins_job.go`, `src/plugins_upload.go` | The Plugins page: the `/api/plugins` routes, the state of the one job, and the upload, which goes to disk as it comes in. `plugins_job.go` holds the real paths and what happens at start: fill empty places, start Live if we left it stopped, then clean up. An install also turns on Push's Plugins category and the plugin racks. |
 | `src/plugins/` | The work behind that page. No Linux-only code, so `make test-manager` tests it on any computer. See "How plugins are installed" below. |
 | `src/plugins/helper/` | Python helpers, built into the binary: `formats.py` (preset formats, also used by `scripts/VST/`), `unpack.py` (archives) and `plugin_job.py` (the command: `unpack`, `scan`, `convert`, `digests`, `try`). |
-| `src/vst3.go`, `src/vst3scan/` | The VST3 scanning switch and the restart of Live. `Ctl.Restart` stops Live, runs a function, and starts Live again. `stack.go` runs `/etc/init.d/push3` with a limit, `running.go` looks if Live runs, `start.go` starts it, `guard.go` is the second process that starts Live if push-manager dies. See "How plugins are installed" below. |
+| `src/vst3.go`, `src/vst3scan/` | The VST3 scanning switch and the restart of Live. `Ctl.Restart` stops Live, runs a function, and starts Live again. `stack.go` runs `/etc/init.d/push3` with a limit, `boot.go` gives it what a boot gives, `running.go` looks which processes of Live are there, `start.go` waits for the end of the old Live and starts a new one, `guard.go` is the second process that starts Live if push-manager dies. See "How plugins are installed" below. |
 | `src/wholefile/` | `Write` replaces a file so that a power cut leaves the whole old or the whole new one: write, sync, rename, sync of the folder. Used for `Preferences.cfg`, its backup and `plugin-folders.json`. |
 | `src/safestart_http.go`, `src/ui_safestart.go`, `src/safestart/` | Safe start: the `/api/safestart` routes, "Prepare for update" (its button on the SYSTEM tab: `ui_safestart.go`), and the quiet start (web page only) when the Push is prepared and the Push app runs without the hook. `safestart` reads and writes the state files of `push-display/guard/` and tests off the device. |
 | `src/plugintree/` | Pure Go, no Linux code, so it tests on any computer (`make test-manager`). Reads and writes `plugin-folders.json` and builds the folder tree from Live's flat plugin list: file order, unscanned plugins skipped, empty folders hidden, a plugin in no folder grouped by vendor. |
@@ -276,27 +276,35 @@ set. For the user's own files (`add.go`) it does the same without a download.
   there already, the new one waits in `staged/`. It is swapped in with a rename while Live
   is stopped. All hashing for a plugin is done before its first rename. This part has 20
   seconds; what is left waits for the next **Restart Live**. No bundle moves later than 60
-  seconds after the stop. Slow deletes come after Live's start.
+  seconds after the old Live is gone. Slow deletes come after Live's start.
 - **The restart.** `vst3scan.Ctl` is the only code that stops and starts Live for plugins
-  and for the scanning switch. A failed stop looks for up to 3 seconds if Live is gone all
-  the same. If not, no plugin changes, and the page says so. The start always runs, also
-  after an error, and is tried 3 times: look if Live runs, run `push3 start`, look for 5
-  seconds. Only a running Live counts, not what the script says. Each run of the script has
-  30 seconds. "Live runs" means a process with the exact command line of Live, of the Push
-  app or of its launcher.
+  and for the scanning switch. What the script says does not count, only what runs: Live,
+  the Push app and their launcher, by their exact command lines. Before the stop, their
+  numbers and start times are written down. After it, nothing goes on until all of them are
+  gone. After 30 seconds the ones that are left get a `kill -9`. If one is there after 5 more
+  seconds, no plugin changes, and the page says so. Then come 5 seconds of pause, the plugins
+  and the start. The start always runs, also after an error, and is tried 3 times. It is done
+  when a new Live is there and still there 3 seconds later. If only its launcher is there, it
+  waits for Live, 60 seconds at most. Each run of the script has 30 seconds.
+- **Live starts as at a boot.** push-manager runs at nice 19 and with one signal ignored, and
+  a program inherits both from the one that starts it. So the script gets nice 0, default
+  signals, the limits of init, umask 022, the folder `/`, a session of its own and the
+  environment of the boot (`boot.go`).
 - **Not during an update.** A Push Hack update restarts push-manager. So it does not start
   while a plugin job or a restart of Live runs, and no job starts during an update.
 - **The marker.** `vst3scan` writes the file `live-stopped` before it stops Live, and
-  removes it when Live runs. If the marker cannot be written, Live is not stopped.
+  removes it when Live runs. The old processes are in it, one line for each. If the marker
+  cannot be written, Live is not stopped.
 - **The guard.** Nothing starts a dead push-manager again by itself. So before the stop,
   push-manager starts itself a second time as a guard (`pm-live`, from `/proc/self/exe`, so
   an update of the file does not matter). No guard: Live is not stopped. The guard holds a
   lock (`flock`) on the marker and listens on a pipe. push-manager tells it the number of
   each `push3` script before the script may run, and `done` at the end. If the pipe closes
-  (push-manager died), or nothing comes for 120 seconds (it hangs), the guard waits until
-  the last script is gone, 30 seconds at most, and then starts Live with the same steps.
+  (push-manager died), or nothing comes for 180 seconds (it hangs), the guard waits until
+  the last script is gone, 30 seconds at most, and then does the same steps as above.
   From then on it gives no more permission, so there are never two starts at the same time.
-  If the guard dies, push-manager goes on alone. All rules: top of `vst3scan/guard.go`.
+  When the system goes down, it starts nothing. If the guard dies, push-manager goes on
+  alone. All rules: top of `vst3scan/guard.go`.
 - **The next start of push-manager.** `Ctl.Recover` finds the marker, waits until the guard
   is gone, and starts Live if it does not run. This comes before all other work on plugins.
   A plugin whose place was empty then shows after one more restart of Live. In the first 90
