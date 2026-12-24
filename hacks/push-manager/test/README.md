@@ -117,7 +117,7 @@ Both scripts run on Linux as root, on a Push or in a container with `SYS_ADMIN`:
 
 ```sh
 python3 measure.py ./push-manager:go ./push-manager   # about 1 3/4 hours. With :go the Go code answers
-python3 load.py ./push-manager:go ./push-manager      # 25 minutes for each program
+python3 load.py ./push-manager:go ./push-manager      # 30 minutes for each program
 ```
 
 They start a second Push Manager on its own port. It has its own view of the disks: `/data`, `/run/media` and `/tmp` are new folders, and `/dev/snd` is empty. So it cannot touch files of Live or of the installed Push Manager. All files are in one folder, `/data/push-manager-measure-...`, which is removed at the end. Ctrl-C, pressed as often as you like, leaves nothing. After `kill -9` or a power cut the folder stays. The next start names it, and you must delete it.
