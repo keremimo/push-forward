@@ -459,6 +459,26 @@ fn a_rename_never_replaces() {
     b.has("other/new", "a");
 }
 
+/// A name is one name: no way to another folder.
+#[test]
+fn no_path_as_a_name() {
+    let b = Box::new();
+    let from = b.ask("data/music/a.txt").unwrap().to_write().unwrap();
+    let (folder, a) = (&from.folder, OsStr::new("a.txt"));
+    for bad in ["", ".", "..", "/", "../new", "x/y", "a.txt/"] {
+        let bad = OsStr::new(bad);
+        let want = (bad != ".").then_some(Errno::INVAL); // a root is asked by that name
+        assert_eq!(folder.look(bad).err(), want, "{bad:?}");
+        for (old, new) in [(a, bad), (bad, OsStr::new("new"))] {
+            let done = rename_new(folder, old, folder, new);
+            assert_eq!(done, Err(Errno::INVAL), "{bad:?}");
+            let done = rename_over(folder, old, folder, new);
+            assert_eq!(done, Err(Errno::INVAL), "{bad:?}");
+        }
+    }
+    b.has("data/music/a.txt", "a");
+}
+
 #[test]
 fn temporary_names() {
     let name = temporary();
