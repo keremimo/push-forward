@@ -440,6 +440,10 @@ impl Opened {
                                 all.all().give_screen(number, own.clone());
                             }
                         }
+                        Some("class") => {
+                            let class = words.next().unwrap_or_default().to_owned();
+                            all.with(number, |s| s.class = class);
+                        }
                         Some("manual") => _ = all.with(number, |s| s.manual = true),
                         _ => {}
                     }

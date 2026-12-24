@@ -833,11 +833,19 @@ body.win-on #footer { display: none; }
 #win-link-msg { min-width: 0; overflow-wrap: anywhere; }
 #win-prog { margin: 0; flex-shrink: 0; }
 #win-screen { flex: 1; min-height: 0; }
-#win-text, #win-digits {
+#win-text, #win-digits, #win-find {
   min-height: 40px; padding: 6px 10px; font: inherit; font-size: 16px; /* smaller: iPhone zooms in */
   background: var(--grey); color: var(--black); border: 1px solid var(--grey-mid); border-radius: 5px;
 }
 #win-text { flex: 1 1 160px; min-width: 0; }
+#win-find { width: 100%; }
+#win-found { max-height: 50dvh; overflow-y: auto; margin: 8px 0; }
+#win-found button {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 12px; width: 100%; padding: 10px 4px;
+  background: none; border: 0; border-bottom: 1px solid var(--border); color: inherit; font: inherit; text-align: left;
+  cursor: pointer; overflow-wrap: anywhere;
+}
+#win-found small { color: var(--grey-mid); text-align: right; }
 #win-digits { width: 9em; font-size: 24px; letter-spacing: 0.1em; font-variant-numeric: tabular-nums; }
 
 @media (min-width: 601px) {

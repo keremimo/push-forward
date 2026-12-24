@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 const NICE: i32 = 15;
 const ALIVE: Duration = Duration::from_secs(2);
 const AGAIN: &str = "PLUGIN_WINDOW_AGAIN";
+/// Of a preset.
+const PRESET: u64 = 64 << 20;
 /// With a link: how often we look for a held knob.
 const LOOK: Duration = Duration::from_millis(20);
 /// After the last touch: did more than parameters change?
@@ -81,6 +83,7 @@ pub fn main(args: &[OsString]) -> Done {
     }
     screen.focus();
     let name = plugin.name.replace(char::is_control, " ");
+    writeln!(out, "class {}", plugin.class_id())?;
     writeln!(out, "open {width} {height} {name}")?;
 
     // not Stdin: it keeps what it has read, and then nothing wakes us
@@ -147,6 +150,14 @@ fn be_small() {
         one.set(last);
         let _ = rustix::thread::sched_setaffinity(us, &one);
     }
+}
+
+/// None: it is gone, or too large.
+fn read_preset(path: &Path) -> Option<Vec<u8>> {
+    let mut state = Vec::new();
+    let file = File::open(path).ok()?;
+    file.take(PRESET + 1).read_to_end(&mut state).ok()?;
+    (!state.is_empty() && state.len() as u64 <= PRESET).then_some(state)
 }
 
 /// "2560 1464 2.000"
@@ -332,7 +343,7 @@ fn turn(
         // first a question to the screen: with its answer, all presses that the plugin has seen are here
         let down = screen.down()?;
         screen.events()?;
-        let mut send = false;
+        let (mut send, mut loads) = (false, None::<String>);
         if news[1] {
             let mut piece = [0; 256];
             let n = input.read(&mut piece)?;
@@ -345,8 +356,26 @@ fn turn(
                 if let Some(room) = said[..end].strip_prefix("size ").and_then(read_room) {
                     plugin.fit(room);
                 }
+                loads = said[..end]
+                    .strip_prefix("load ")
+                    .map(String::from)
+                    .or(loads);
                 said.drain(..=end);
             }
+        }
+        if let Some(state) = loads.and_then(|path| read_preset(Path::new(&path))) {
+            // as a state from Live, and Live gets it too
+            if let Some(link) = &mut link {
+                for end in gate.close() {
+                    link.send(&end)?;
+                }
+                link.send(&Message::State(state.clone()))?;
+            }
+            plugin.take(&state);
+            plugin.run();
+            plugin.show_values();
+            plugin.edits();
+            (base, touched, settles) = (None, None, Instant::now());
         }
         let edits = plugin.edits();
         let Some(link) = &mut link else { continue };

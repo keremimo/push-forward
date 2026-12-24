@@ -2970,6 +2970,7 @@ function winDraw(w) {
   $('win-again').hidden = phase !== 'ended';
   $('win-give').hidden = !(open && w.linked !== null && w.manual);
   $('win-type').hidden = !open;
+  $('win-presets').hidden = !(open && w.presets);
   const prog = $('win-prog'), known = !!w && w.total > 0;
   prog.hidden = phase !== 'starts';
   prog.classList.toggle('any', !known);
@@ -3076,6 +3077,37 @@ $('win-step').onclick = async () => {
 $('win-give').onclick = async () => {
   try { await plugPost('window/send', {session: WIN.id}); toast('Sent to Live.', 'success'); }
   catch (e) { plugFailed(e); }
+};
+// The plugin's presets in the User Library. The server knows the files, we only their numbers
+const WIN_ROWS = 200;
+function winFind() {
+  const words = $('win-find').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const all = WIN.presets.filter(p => words.every(w => p.text.includes(w)));
+  $('win-found').replaceChildren(...all.slice(0, WIN_ROWS).map(p => {
+    const row = document.createElement('button'), folder = document.createElement('small');
+    row.value = p.number;
+    folder.textContent = p.folder;
+    row.append(p.name, folder);
+    return row;
+  }));
+  plugText('win-found-msg', !WIN.presets.length ? 'Your User Library has no presets for this plugin.' : !all.length ? 'No preset with this name.'
+    : all.length > WIN_ROWS ? `${WIN_ROWS} of ${all.length}. Search to see the others.` : '');
+}
+$('win-find').addEventListener('input', winFind);
+$('win-find').addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); }); // else it closes
+$('win-presets').onclick = async () => {
+  const button = $('win-presets');
+  button.disabled = true;
+  try {
+    const {presets} = await plugPost('window/presets', {session: WIN.id});
+    WIN.presets = presets.map((p, number) => ({...p, number, text: `${p.folder} ${p.name}`.toLowerCase()}));
+    winFind();
+    const number = await plugDialog('win-list');
+    if (number === '') return;
+    await plugPost('window/preset', {session: WIN.id, number});
+    toast(`${WIN.presets[number].name} loaded.`, 'success');
+  } catch (e) { plugFailed(e); }
+  finally { button.disabled = false; if (WIN.rfb) WIN.rfb.focus(); }
 };
 $('win-done').onclick = async () => {
   try { await plugPost('window/done', {session: WIN.id}); winSay('Ending the installer...'); }

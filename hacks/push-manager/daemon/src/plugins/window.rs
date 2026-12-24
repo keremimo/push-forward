@@ -12,6 +12,9 @@
 //!     POST /api/plugins/window/size    {"session","room"}   the page has another size
 //!     POST /api/plugins/window/token   {"session"}   gives {"token"} for one WebSocket
 //!     POST /api/plugins/window/send    {"session"}   gives Live the whole sound
+//!     POST /api/plugins/window/presets {"session"}   gives {"presets": [{"name","folder"}]}: those of
+//!                                      its plugin in the User Library
+//!     POST /api/plugins/window/preset  {"session","number"}   loads one of this list
 //!     POST /api/plugins/window/close   {"session"}
 //!     POST /api/plugins/window/done    {"session"}   the user is done with the installer
 //!
@@ -22,6 +25,7 @@
 mod awake;
 mod known;
 mod pace;
+mod presets;
 mod run;
 pub(crate) mod screen;
 mod setup;
@@ -29,7 +33,7 @@ mod socket;
 mod wine;
 
 use super::bundles::{bundle_name, exists, has_live_device};
-use super::disk::{base, path_in};
+use super::disk::{base, path_in, top};
 use super::links::{Link, sockets};
 use super::store::Store;
 use super::windows::is_windows;
@@ -71,6 +75,8 @@ const AGAIN: Duration = Duration::from_secs(15 * 60);
 /// In the place of a plugin's name.
 const SETUP: &str = ":setup";
 const SETUP_OVER: &str = "The installer has ended.";
+/// The state for `load`, in our folder: only we write there.
+const PRESET: &str = "preset";
 const OTHER: &str = "This window belongs to another page now, or it was closed.";
 
 pub struct Windows {
@@ -142,6 +148,10 @@ struct Session {
     /// Room in the page. None: the plugin keeps its own size.
     room: Option<Room>,
     gpu: bool,
+    /// Class ID, from the plugin's program. "": not known yet.
+    class: String,
+    /// As the page has seen them.
+    presets: Vec<presets::Preset>,
 }
 
 /// In real pixels, and how many of them make one of the page.
@@ -195,6 +205,8 @@ impl Session {
             touch: pace::Touch::default(),
             room: None,
             gpu: false,
+            class: String::new(),
+            presets: Vec::new(),
         }
     }
 
@@ -215,6 +227,7 @@ impl Session {
             "height": self.size.1,
             "linked": self.linked,
             "manual": self.manual,
+            "presets": !self.class.is_empty(),
             "error": self.error,
         })
     }
@@ -486,6 +499,14 @@ impl Windows {
                 post!(["session"], Windows::send),
             )
             .route(
+                "/api/plugins/window/presets",
+                post!(["session"], Windows::presets),
+            )
+            .route(
+                "/api/plugins/window/preset",
+                post!(["session", "number"], Windows::preset),
+            )
+            .route(
                 "/api/plugins/window/close",
                 post!(["session"], Windows::close),
             )
@@ -654,6 +675,7 @@ impl Windows {
             if !why.is_empty() {
                 log::line(&format!("window: {why}"));
             }
+            let _ = fs::remove_file(home(&store.paths).join(PRESET));
             all.with(number, |s| {
                 s.phase = Phase::Ended;
                 s.error = why;
@@ -705,6 +727,42 @@ impl Windows {
 
     fn send(self: &Arc<Self>, _: &Store, [secret]: [String; 1]) -> Result<Value, Refused> {
         self.tell(&secret, "send\n")
+    }
+
+    /// Reads the User Library each time: sets come and go.
+    fn presets(self: &Arc<Self>, store: &Store, [mine]: [String; 1]) -> Result<Value, Refused> {
+        let class = self.mine(&mine, |s| s.class.clone())?;
+        if class.is_empty() {
+            return Err(conflict("The window is not open."));
+        }
+        let all = presets::find(&store.paths.library, &class);
+        let all =
+            all.map_err(|e| super::failed(format!("The User Library cannot be read: {e}")))?;
+        let one = |p: &presets::Preset| json!({ "name": p.name, "folder": p.folder });
+        let shown: Vec<_> = all.iter().map(one).collect();
+        self.mine(&mine, |s| s.presets = all)?;
+        Ok(json!({ "presets": shown }))
+    }
+
+    /// Into the window, and into Live if they are linked.
+    fn preset(
+        self: &Arc<Self>,
+        store: &Store,
+        [mine, number]: [String; 2],
+    ) -> Result<Value, Refused> {
+        let (class, preset) = self.mine(&mine, |s| {
+            let i = number.parse::<usize>().ok();
+            (s.class.clone(), i.and_then(|i| s.presets.get(i)).cloned())
+        })?;
+        let preset = preset.ok_or_else(|| conflict("Open the list of presets again."))?;
+        let put = presets::read(&store.paths.library, &preset, &class).and_then(|state| {
+            let home = home(&store.paths);
+            store.disk.write(&top(&home)?, PRESET, &state)?;
+            Ok(home.join(PRESET))
+        });
+        let failed = |e| super::failed(format!("{} could not be loaded: {e}", preset.name));
+        let file = put.map_err(failed)?;
+        self.tell(&mine, &format!("load {}\n", file.display()))
     }
 
     fn size(self: &Arc<Self>, _: &Store, [secret, room]: [String; 2]) -> Result<Value, Refused> {

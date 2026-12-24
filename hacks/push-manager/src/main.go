@@ -585,6 +585,8 @@ var partRoutes = []struct {
 	{"plugins", "/api/plugins/window/token", noWindow},
 	{"plugins", "/api/plugins/window/send", noWindow},
 	{"plugins", "/api/plugins/window/done", noWindow},
+	{"plugins", "/api/plugins/window/presets", noWindow},
+	{"plugins", "/api/plugins/window/preset", noWindow},
 	{"plugins", "/api/plugins/window/close", noWindow},
 	{"plugins", "/api/live/plugin-folders", ours(handleLivePluginFolders)},
 	{"plugins", "/api/live/plugin-folders/add", ours(handleLivePluginFoldersAdd)},

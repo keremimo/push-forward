@@ -117,7 +117,7 @@ fn bytes(all: &[Message]) -> Vec<u8> {
 fn only_the_user_changes_the_set() {
     let path = std::env::temp_dir().join(format!("plugin-window-turn-{}", std::process::id()));
     let listener = UnixListener::bind(&path).unwrap();
-    let (user, (stdin, input)) = (Arc::new(Shared::default()), UnixStream::pair().unwrap());
+    let (user, (mut stdin, input)) = (Arc::new(Shared::default()), UnixStream::pair().unwrap());
     let (shared, there) = (user.clone(), path.clone());
     let runs = spawn(move || {
         let link = Link::open(&there).unwrap().0;
@@ -161,6 +161,18 @@ fn only_the_user_changes_the_set() {
     user.pressed.store(true, Ordering::SeqCst);
     user.turns.store(true, Ordering::SeqCst);
     assert_eq!(heard(&mut live), bytes(&turned));
+
+    // a preset goes to both, and what the plugin says then is not the user's
+    let _ = heard(&mut live);
+    std::fs::write(&path, "preset").unwrap();
+    let mut line = format!("load {}\n", path.display()).into_bytes();
+    stdin.write_all(&line).unwrap();
+    let preset = Message::State(b"preset".into());
+    assert_eq!(heard(&mut live), bytes(&[Message::End(9), preset]));
+    std::fs::remove_file(&path).unwrap();
+    line.insert(5, b'/'); // not there
+    stdin.write_all(&line).unwrap();
+    assert_eq!(heard(&mut live), b"");
     drop(stdin);
     assert_eq!(runs.join().unwrap(), Ok(()));
 }

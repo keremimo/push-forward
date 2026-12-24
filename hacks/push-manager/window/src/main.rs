@@ -6,8 +6,9 @@
 //!     plugin-window --run PROGRAM ARGUMENTS...    another program (Xvnc) with the same limits
 //!
 //! Standard output, one line each: `open W H NAME`, `alive` every 2 s from the window's loop,
-//! `manual`: the state cannot be compared, so a preset goes to Live only when asked.
-//! Standard input: `send` gives Live the whole state, `size W H SCALE` is the room in the page, in real
+//! `class HEX` before `open`, `manual`: the state cannot be compared, so a preset goes to Live only when asked.
+//! Standard input: `send` gives Live the whole state, `load FILE` takes this state in and gives it to Live,
+//! `size W H SCALE` is the room in the page, in real
 //! pixels. Its end ends us.
 #![deny(unsafe_code)] // allowed only in plugin.rs
 

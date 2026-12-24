@@ -143,6 +143,7 @@
       <b id="win-name"></b>
       <span id="win-say" role="status" aria-live="polite"></span>
       <button class="plug-btn go" id="win-again" hidden>Open again</button>
+      <button class="plug-btn" id="win-presets" hidden>Presets</button>
       <button class="plug-btn" id="win-give" hidden>Send sound to Live</button>
       <button class="plug-btn go" id="win-done" hidden>Done</button>
       <button class="plug-btn" id="win-close">Close</button>
@@ -692,6 +693,15 @@
   <form method="dialog" class="plug-sheet">
     <p id="win-pick-msg">Your Set has this plugin more than once. Which one do you want to open? 1 was loaded first.</p>
     <div class="sh-btns" id="win-pick-list"></div>
+    <div class="sh-btns"><button class="sh-btn cancel" value="">Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="win-list" class="plug-dlg" aria-labelledby="win-list-msg">
+  <form method="dialog" class="plug-sheet">
+    <p id="win-list-msg">Presets in your User Library</p>
+    <input id="win-find" type="search" placeholder="Search" aria-label="Search presets" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div id="win-found"></div>
+    <p id="win-found-msg" role="status"></p>
     <div class="sh-btns"><button class="sh-btn cancel" value="">Cancel</button></div>
   </form>
 </dialog>
