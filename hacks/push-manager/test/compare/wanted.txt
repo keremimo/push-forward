@@ -454,3 +454,39 @@ F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in th
 F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | headers.x-mirror-seq | old "8" | new "(nothing)"
 F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | headers.x-content-type-options | old "(nothing)" | new "nosniff"
 F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | body | old {"picture": "1920x320", "pixels": "378cc213e31eac0316d5e62bbe415d4147e474dfbf23b4404b1bebd26cd78643"} | new "no mirror frame yet\n"
+
+F28 write: copy: the file gets shorter meanwhile | 1 copy: the file gets shorter | status | old 200 | new 409
+F28 write: copy: the file gets shorter meanwhile | 1 copy: the file gets shorter | left | old "a short copy" | new "nothing"
+
+F29 read: ZIP: made by which system | 1 ZIP: system (0 DOS, 3 Unix) | is | old ["0"] | new ["3"]
+F29 read: ZIP: made by which system | 2 ZIP: mode | is | old ["0o0"] | new ["0o100644"]
+
+F30 web: addresses that are a little wrong | 15 GET /api/%6cist?path=/data/Music | status | old 200 | new 404
+F30 web: addresses that are a little wrong | 15 GET /api/%6cist?path=/data/Music | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F30 web: addresses that are a little wrong | 15 GET /api/%6cist?path=/data/Music | body | old [{"extension": ".wav", "is_dir": false, "mod_time": 1750000000123456789, "name": "a.wav", "path": "/data/Music/a.wav", "size": 5}] | new "404 page not found\n"
+F30 web: addresses that are a little wrong | 16 POST /api/%6cist?path=/data/Music 0 bytes | status | old 200 | new 404
+F30 web: addresses that are a little wrong | 16 POST /api/%6cist?path=/data/Music 0 bytes | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F30 web: addresses that are a little wrong | 16 POST /api/%6cist?path=/data/Music 0 bytes | body | old [{"extension": ".wav", "is_dir": false, "mod_time": 1750000000123456789, "name": "a.wav", "path": "/data/Music/a.wav", "size": 5}] | new "404 page not found\n"
+
+F31 web: copy: bodies that are a little wrong | 18 copy: half an escape | status | old 200 | new 400
+F31 web: copy: bodies that are a little wrong | 18 copy: half an escape | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F31 web: copy: bodies that are a little wrong | 18 copy: half an escape | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F31 web: copy: bodies that are a little wrong | 18 copy: half an escape | body | old {"copied": "/data/Music/half\ufffd"} | new "invalid request body\n"
+F31 web: copy: bodies that are a little wrong | 18 copy: half an escape | files changed./data/Music/half\ufffd | old "file 644 1000:100 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F31 web: copy: bodies that are a little wrong | 19 copy: bytes that are no text | status | old 200 | new 400
+F31 web: copy: bodies that are a little wrong | 19 copy: bytes that are no text | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F31 web: copy: bodies that are a little wrong | 19 copy: bytes that are no text | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F31 web: copy: bodies that are a little wrong | 19 copy: bytes that are no text | body | old {"copied": "/data/Music/b\ufffd"} | new "invalid request body\n"
+F31 web: copy: bodies that are a little wrong | 19 copy: bytes that are no text | files changed./data/Music/b\ufffd | old "file 644 1000:100 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F31 web: rename: bodies that are a little wrong | 18 rename: half an escape | status | old 200 | new 400
+F31 web: rename: bodies that are a little wrong | 18 rename: half an escape | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F31 web: rename: bodies that are a little wrong | 18 rename: half an escape | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F31 web: rename: bodies that are a little wrong | 18 rename: half an escape | body | old {"renamed": "/data/Music/half\ufffd"} | new "invalid request body\n"
+F31 web: rename: bodies that are a little wrong | 18 rename: half an escape | files changed./data/Music/a | old "gone" | new "(nothing)"
+F31 web: rename: bodies that are a little wrong | 18 rename: half an escape | files changed./data/Music/half\ufffd | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F31 web: rename: bodies that are a little wrong | 19 rename: bytes that are no text | status | old 200 | new 400
+F31 web: rename: bodies that are a little wrong | 19 rename: bytes that are no text | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F31 web: rename: bodies that are a little wrong | 19 rename: bytes that are no text | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F31 web: rename: bodies that are a little wrong | 19 rename: bytes that are no text | body | old {"renamed": "/data/Music/b\ufffd"} | new "invalid request body\n"
+F31 web: rename: bodies that are a little wrong | 19 rename: bytes that are no text | files changed./data/Music/a | old "gone" | new "(nothing)"
+F31 web: rename: bodies that are a little wrong | 19 rename: bytes that are no text | files changed./data/Music/b\ufffd | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"

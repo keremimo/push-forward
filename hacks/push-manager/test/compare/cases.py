@@ -19,7 +19,7 @@ import time
 import urllib.parse
 import zlib
 
-from drive import FAKE, HACKS, MEDIA, MUSIC, OURS, OUTSIDE, SCREEN, descriptors, meminfo, mount, only_in_box, open_files, png, processes, until
+from drive import FAKE, HACKS, MEDIA, MUSIC, OURS, OUTSIDE, SCREEN, SHELF, descriptors, meminfo, mount, only_in_box, open_files, png, processes, until
 
 only_in_box()
 ALL = []
@@ -700,7 +700,48 @@ def _(t):
     slow("download: the file gets short", M + "/f/a", lambda: os.truncate(M + "/f/a", 50 << 20), lambda data: data == big)
 
 
+@case("read", "ZIP: made by which system")
+def _(t):
+    """F29. The other cases compare only names and contents."""
+    import io
+    import zipfile
+    for f in "f/a", "f/ä/日本", "f/empty":
+        t.write(M + "/" + f, "" if f == "f/empty" else "sound" * 100)
+    r = t.ask("/api/download?path=" + M + "/f", raw=True)
+    with zipfile.ZipFile(io.BytesIO(r[2])) as z:
+        all = z.infolist()
+    t.expect(len(all) >= 3, "not all files")
+    for what, get in (("system (0 DOS, 3 Unix)", lambda i: i.create_system), ("mode", lambda i: oct(i.external_attr >> 16)), ("names are UTF-8", lambda i: bool(i.flag_bits & 0x800) or i.filename.isascii())):
+        t.add("ZIP: " + what, {"is": sorted({str(get(i)) for i in all})})
+
+
 # --- write ---
+
+@case("write", "copy: the file gets shorter meanwhile")
+def _(t):
+    """F28. Not by luck: a copy that ended before we could cut the file is made again."""
+    import concurrent.futures
+    big, d = noise(150 << 20), M + "/to"
+    for _ in range(50):
+        subprocess.run(["rm", "-rf", d], check=True)
+        t.write(M + "/a", big)
+        t.folder(d)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            job = pool.submit(t.ask, "/api/copy", "POST", {"src": M + "/a", "dst": d + "/b"}, JSON)
+            while not job.done():
+                if any(size_of(e) for at in (d, OURS + "/" + SHELF) if os.path.isdir(at) for e in os.scandir(at)):  # it has begun: Go beside the target, Rust in its work folder
+                    os.truncate(M + "/a", 1 << 20)
+                    break
+        r = job.result()
+        have = [size_of(e) for e in os.scandir(d)]
+        if have != [len(big)]:
+            break
+    else:
+        raise RuntimeError("50 copies ended before the file was cut")
+    subprocess.run(["rm", "-rf", d], check=True)
+    t.changed()
+    t.add("copy: the file gets shorter", {"status": r["status"], "left": "a short copy" if have else "nothing"})
+
 
 @case("write", "upload: none, one, many files")
 def _(t):
@@ -1107,6 +1148,13 @@ def _(t):
     now = {p: v for p, v in t.seen.items() if p.startswith("/data/else")}
     t.must("nothing outside the roots changes", now == before, str(sorted(p for p in {*before, *now} if before.get(p) != now.get(p))[:3]))
     t.expect(os.path.exists(M + "/in"), "the file in the root is gone")
+
+
+def size_of(entry):
+    try:
+        return entry.stat().st_size
+    except FileNotFoundError:  # got its real name just now
+        return 0
 
 
 def at_once(t, *requests):

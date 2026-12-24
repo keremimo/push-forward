@@ -53,9 +53,9 @@ Two kinds of rules do not depend on the comparison:
 | `GET /api/roots` | drives, swap folder, folder without a mount, other roots in `hack.json` |
 | `GET /api/list` | hidden files, `advanced`, all kinds of entries, hard names, 10,000 entries, order, links |
 | `GET /api/download` (file) | ranges and conditions, hard names, not there, not allowed, pipe, device, socket, 3 GB, client that leaves, slow reader, links |
-| `GET /api/download` (ZIP) | nested, empty, many and large files, links, pipe, files that go away or get short while they are read |
+| `GET /api/download` (ZIP) | nested, empty, many and large files, links, pipe, files that go away or get short while they are read, the system that made it |
 | `POST /api/upload` | none to many files, names, `relativePath`, places, owner and mode, replacing, limit, client that leaves, 80 MB with a look half way, bad forms, slow and silent clients, full disk, `umask` 077 |
-| `POST /api/copy` | files, folders, into itself, links, pipe, other disk inside, 3,000 folders, 250 levels, bad JSON, hard names, full disk |
+| `POST /api/copy` | files, folders, into itself, links, pipe, other disk inside, 3,000 folders, 250 levels, bad JSON, hard names, full disk, a file that gets shorter meanwhile |
 | `POST /api/rename` | files, folders, drives, to another disk, other disk inside, bad JSON, hard names, links |
 | `DELETE /api/delete` | files, folders, trees, roots, drives, other disk and bind mount inside, links, hard names |
 | all file routes | `advanced=1` gives no right to write; two clients with the same target; a folder and a link change places all the time; a drive can be ejected after each action |
@@ -73,6 +73,7 @@ Two kinds of rules do not depend on the comparison:
 
 - real drives with FAT, exFAT or NTFS, and pulling out a drive during an action. So F23 (two names that differ only in capitals) is not covered: a disk of that kind needs more rights than these containers have
 - the battery value that comes over MIDI
+- the dates in a ZIP. They differ and mean nothing: Go writes month 0, day 0, the Rust part 1 January 1980
 - limits of 5 minutes (a very slow download)
 - several form fields with different names (Go gives them in random order)
 - `Connection` headers, and clients that close only one direction
