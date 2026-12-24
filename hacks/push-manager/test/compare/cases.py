@@ -6,6 +6,7 @@ import concurrent.futures
 import contextlib
 import ctypes
 import glob
+import hashlib
 import json
 import mmap
 import os
@@ -1997,7 +1998,6 @@ def seen(t, name, query="", **want):
 
 
 def right(t, record, rows, what):
-    import hashlib
     body = record.get("body")
     t.expect(isinstance(body, dict) and body.get("pixels") == hashlib.sha256(b"".join(rows)).hexdigest(), what + ": other pixels than in the file")
 
@@ -2352,7 +2352,7 @@ def _(t):
 # --- the Plugins page: helpers and rules. The made-up Push is in push.py ---
 
 P, VST3 = push.P, push.VST3
-TEXTS = re.compile(r"|Starting|Uploading|(Downloading|Unpacking|Looking at|Checking|Installing) .+|Adding presets from .+")
+TEXTS = re.compile(r"|Starting|Uploading|(Downloading|Unpacking|Looking at|Checking|Installing) .+|Adding presets (from|to) .+")
 # Go from before Task 2 breaks these rules when stop or start go wrong. Later programs may not
 REPAIRED = b"live-guard" in open(getattr(drive, "PROGRAM", drive.BOX + "/push-manager"), "rb").read()
 
@@ -2398,6 +2398,16 @@ def in_replaced(t):
     now = {p: kept(p) for p in drive.files(t.began, (push.REPLACED,)) if not os.path.isdir(p)}
     t.must("nothing in replaced/ changed or went", all(now.get(p) == x for p, x in t.replaced.items()), str(sorted(set(t.replaced) - set(now))))
     t.replaced.update(now)
+
+
+def originals(t):
+    """F58. Files for the browsers of the plugins: those of the list, no other. A set that is not done may lack some."""
+    sets = json.load(open(drive.ORIGINALS))["sets"] if os.path.exists(drive.ORIGINALS) else []
+    want = {p: x for s in sets for p, x in s["files"].items()}
+    there = {p: hashlib.sha256(open(p, "rb").read()).hexdigest() for d in drive.IN_WINDOWS for r, _, all in os.walk(d) for p in (os.path.join(r, n) for n in all)}
+    lacks = [p for s in sets if s["done"] and not s["away"] for p in s["files"] if p not in there]
+    wrong = sorted(p for p, x in there.items() if want.get(p) != x)
+    t.must("the originals are those of the list", not lacks and not wrong, str((lacks[:3], wrong[:3])))
 
 
 def page(t):
@@ -2509,6 +2519,7 @@ def rules(t, runs=True, part=None):
         t.must("Live runs", bool(push.live()), "", part)
         t.must("no marker", not os.path.exists(push.MARKER), "", part)
     in_replaced(t)
+    originals(t)
     gone = {p: (x, kept(p)) for p, x in t.mine.items() if kept(p) != x}
     t.must("each file of the user is as it was", not gone, str(dict(list(gone.items())[:3])))
     with contextlib.suppress(RuntimeError):
@@ -2963,7 +2974,7 @@ def cuts(t, setup, do, end):
         again = False
         for first, then in ((None, None), (False, True), (True, False)):
             t.stop()
-            for d in P, VST3, push.PRESETS, "/data/push-hack/pluginracks", push.LIBRARY + "/Presets":
+            for d in P, VST3, push.PRESETS, "/data/push-hack/pluginracks", push.LIBRARY + "/Presets", *drive.IN_WINDOWS:
                 subprocess.run(["rm", "-rf", d], check=True)
             for d in VST3, push.PRESETS, push.LIBRARY + "/Presets/Instruments", push.LIBRARY + "/Presets/Audio Effects":
                 t.folder(d)
@@ -2984,7 +2995,8 @@ def cuts(t, setup, do, end):
             end(n)
             settle(t)
             free(t)
-            got = {p: x for p, x in drive.files(t.began, (P, VST3, push.PRESETS)).items() if "/helper" not in p}
+            got = {p: x for p, x in drive.files(t.began, (P, VST3, push.PRESETS)).items() if "/helper" not in p and p != drive.ORIGINALS}
+            originals(t)
             t.steps.append({"step": "after a cut at each rename and the same work again", "files": got}) if n == 1 and first is None else \
                 t.must("cut at rename %d: the same end" % n, got == next(s["files"] for s in t.steps if "files" in s), str({p: (got.get(p), x) for p, x in next(s["files"] for s in t.steps if "files" in s).items() if got.get(p) != x})[:600])
             if not t.rust("plugins") and not (drive.NEW and not drive.GO):

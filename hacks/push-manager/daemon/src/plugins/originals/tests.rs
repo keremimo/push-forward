@@ -154,33 +154,36 @@ fn the_way_over_leaves_what_is_there() {
     assert!(!two.exists());
 }
 
-/// Only what a cut left out comes again.
+/// Cut before each step: the next start finishes the set by itself, with the same end.
 #[test]
 fn after_a_cut_the_rest_comes() {
     let sh = Bench::new();
     sh.vital_and_set();
-    sh.forget();
-    fs::remove_dir_all(sh.share("vital")).unwrap();
     let p = sh.state().packs[0].clone();
-    let order = sh.order(&Stop::default());
+    let whole = (tree(sh.share("vital")), sh.sets());
+    let fresh = || {
+        sh.clean();
+        sh.forget();
+        fs::remove_dir_all(sh.share("vital")).unwrap();
+        sh.order(&Stop::default())
+    };
+    let order = fresh();
     let ((), steps) = cut::steps(|| old_pack(order, &p).unwrap());
-    let last = steps
-        .iter()
-        .rposition(|step| step.starts_with("rename ") && !step.contains("over"));
-    let last = last.expect("a step") + 1;
-    sh.clean();
-    sh.forget();
-    fs::remove_dir_all(sh.share("vital")).unwrap();
-    let order = sh.order(&Stop::default());
-    let (done, _) = cut::at(cut::How::Kill, last, || old_pack(order, &p));
-    assert!(!matches!(done, Some(Ok(()))));
-    sh.clean();
-    assert!(sh.share(ONE_FILE).exists() && !sh.share(TWO_FILE).exists());
-    assert_eq!((sh.sets()[0].files.len(), sh.sets()[0].done), (2, false));
-
-    sh.way_over();
-    sh.want_file(sh.share(TWO_FILE), &short(PRESET2));
-    assert_eq!((sh.sets()[0].files.len(), sh.sets()[0].done), (2, true));
+    let mut half = 0;
+    for how in [cut::How::Kill, cut::How::Fail] {
+        for at in 1..=steps.len() {
+            let order = fresh();
+            let _ = cut::at(how, at, || old_pack(order, &p));
+            // as a start does
+            for job in fs::read_dir(sh.dir("tmp")).unwrap().flatten() {
+                fs::remove_dir_all(job.path()).unwrap();
+            }
+            half += usize::from(sh.sets().iter().any(|set| !set.done));
+            sh.way_over();
+            assert_eq!((tree(sh.share("vital")), sh.sets()), whole, "{how:?} {at}");
+        }
+    }
+    assert!(half > 3, "{half}");
     // the user takes one away
     fs::remove_file(sh.share(ONE_FILE)).unwrap();
     sh.way_over();

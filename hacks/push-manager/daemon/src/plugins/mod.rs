@@ -1065,10 +1065,9 @@ impl Shows {
 }
 
 fn shown(job: &Shown) -> Value {
-    json!({
+    let mut all = json!({
         "running": job.running,
         "stopping": job.stopping,
-        "setup": job.setup,
         "what": job.what,
         "id": job.id,
         "step": job.step,
@@ -1076,7 +1075,11 @@ fn shown(job: &Shown) -> Value {
         "total": job.total,
         "notes": job.notes,
         "error": job.error,
-    })
+    });
+    if !job.setup.is_empty() {
+        all["setup"] = job.setup.as_str().into();
+    }
+    all
 }
 
 fn row(row: &Row) -> Value {

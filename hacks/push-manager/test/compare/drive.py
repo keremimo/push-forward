@@ -47,7 +47,7 @@ SHELF = "files-tmp"  # work folder of the Rust part. Itself not compared, what l
 # Say nothing about the answer, or differ for the same JSON
 PLAIN = {"date", "content-length", "transfer-encoding", "connection"}
 # Numbers in WANTED: "Wanted differences" and "Faults found in Go" of the plan
-NUMBERS = {"F%d" % n for n in range(1, 58)} | {"G%d" % n for n in range(1, 39)}
+NUMBERS = {"F%d" % n for n in range(1, 59)} | {"G%d" % n for n in range(1, 39)}
 WITH_PUSH = "web", "plugins", "racks", "restart", "folders", "turns"  # these get the made-up Push
 GROUPS = "read", "write", "links", "full", "system", "picture", *WITH_PUSH
 RECIPES = "plugins", "restart", "turns"  # with the recipes of the test in the program
@@ -1070,13 +1070,24 @@ STOPPED = "the case could not go on"
 NO_WINDOWS = {"on": False, "ready": False, "installed": False, "bytes": 0, "waits": False}
 
 
+# F58: the makers' own preset files, for the browser in a plugin's window. Only Rust makes them. The rule
+# "the originals are those of the list" in cases.py looks at them
+ORIGINALS = "/data/push-hack/plugins/originals.json"
+IN_WINDOWS = "/data/.local/share/vital", "/data/Documents/Surge XT/Patches"
+
+
+def is_original(path):
+    return isinstance(path, str) and path.startswith("/") and (
+        path == ORIGINALS or any((path + "/").startswith(d + "/") or d.startswith(path + "/") for d in IN_WINDOWS))
+
+
 def differences(old, new, at=()):
     if isinstance(old, dict) and isinstance(new, dict):
         shown = new.get("windows")
         if "rows" in old and "restart_needed" in old and "windows" not in old and isinstance(shown, dict):
             if {k: v for k, v in shown.items() if k != "download"} == NO_WINDOWS and type(shown.get("download")) is int and shown["download"] > 0:
                 new = {k: v for k, v in new.items() if k != "windows"}
-        for k in [*old, *(k for k in new if k not in old)]:
+        for k in [*old, *(k for k in new if k not in old and not is_original(k))]:
             yield from differences(old.get(k, ABSENT), new.get(k, ABSENT), (*at, k))
     elif isinstance(old, list) and isinstance(new, list) and len(old) == len(new) and any(isinstance(x, dict) for x in old):
         for i, (a, b) in enumerate(zip(old, new)):
@@ -1112,7 +1123,7 @@ def compare(*parts):
             continue
         number, _, line = x.partition(" ")
         if number not in NUMBERS or line.split(": ")[0] not in GROUPS:
-            print("WANTED: no known number (%s) or group in front: %s" % ("F1 to F57, G1 to G38", x))
+            print("WANTED: no known number (%s) or group in front: %s" % ("F1 to F58, G1 to G38", x))
             return 2
         if line.split(":")[0] in groups:  # --only: lines of other groups do not count
             wanted[line] = number
