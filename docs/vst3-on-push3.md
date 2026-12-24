@@ -258,7 +258,7 @@ then open without it.
 | Plugins that keep a serial number or a login only in the Windows registry | What you type in their window is gone when it closes. A licence file stays |
 | Plugins with iLok | Not tried |
 | Installers that are not made with Inno Setup or NSIS (`.msi` for example) | Look for a `.zip` or a `.vst3` |
-| **Open window** and **Edit live** | For Linux plugins only |
+| **Open window** and **Edit live** | Work too. The window has its own copy of the Windows registry: a licence that a plugin keeps there is gone when the window closes |
 | Your own yabridge beside it | Take it away first: there can be only one |
 
 If the page says "Wine is damaged", press **Repair**. Until then, no Windows plugin that waits goes in.

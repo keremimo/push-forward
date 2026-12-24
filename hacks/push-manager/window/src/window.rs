@@ -56,11 +56,11 @@ pub fn main(args: &[OsString]) -> Done {
     let link = link.map(|path| Link::open(&path)).transpose()?;
     let screen = Rc::new(Screen::open().map_err(|e| format!("no screen: {e}"))?);
     let mut plugin = Plugin::load(&program(Path::new(bundle))?, class, screen.clone())?;
+    plugin.windows = windows;
     let link = link.map(|(link, state, controller)| {
         plugin.link(&state, &controller);
         link
     });
-    plugin.windows = windows;
     let (width, height) = plugin.show(room)?;
     // JUCE reads the size of the screen once, when it loads, and keeps its menus inside, but it forgets
     // our scale there. So such a plugin starts a second time, on a screen of its size without scale

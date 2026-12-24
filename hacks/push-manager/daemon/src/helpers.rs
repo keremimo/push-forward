@@ -294,7 +294,9 @@ mod tests {
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 4); // no temporary one
         let racks = t.0.join("racks");
         put(&racks, PLUGIN_INFO).unwrap();
-        let names = fs::read_dir(&racks).unwrap().map(|e| e.unwrap().file_name());
+        let names = fs::read_dir(&racks)
+            .unwrap()
+            .map(|e| e.unwrap().file_name());
         assert_eq!(names.collect::<Vec<_>>(), [PLUGIN_INFO]);
     }
 
@@ -314,9 +316,17 @@ mod tests {
         fs::create_dir(&sets).unwrap();
         fs::write(sets.join("one.vstpreset"), "x").unwrap();
         let class = "0".repeat(32);
-        let tried = ["try".as_ref(), missing.as_ref(), class.as_ref(), sets.as_ref()];
+        let tried = [
+            "try".as_ref(),
+            missing.as_ref(),
+            class.as_ref(),
+            sets.as_ref(),
+        ];
         let e = python(&dir, PLUGIN_JOB, &as_ableton(), &tried).unwrap_err();
-        assert!(e.contains("did not load") && !e.contains("No module"), "{e}");
+        assert!(
+            e.contains("did not load") && !e.contains("No module"),
+            "{e}"
+        );
         let e = info(&dir, &as_ableton(), &t.0.join("no.vst3")).unwrap_err();
         assert!(e.starts_with("exit status 1: "), "{e}");
     }

@@ -624,6 +624,8 @@ impl Component {
 pub struct Plugin {
     /// of its window, before we asked for another size
     pub natural: (i32, i32),
+    /// Of a new window, before a state came.
+    first: (i32, i32),
     /// Its size is not the natural one, because we asked.
     pub scaled: Cell<bool>,
     /// Through yabridge. Windows says how large it draws, in the registry (window/wine.rs in the daemon).
@@ -719,6 +721,19 @@ fn size(view: &ComPtr<IPlugView>) -> (i32, i32) {
     (size.right - size.left, size.bottom - size.top)
 }
 
+fn is_empty((width, height): (i32, i32)) -> bool {
+    width < 1 || height < 1
+}
+
+fn rect((right, bottom): (i32, i32)) -> ViewRect {
+    ViewRect {
+        left: 0,
+        top: 0,
+        right,
+        bottom,
+    }
+}
+
 impl Plugin {
     /// `class`: None takes the first one that makes or changes sound.
     pub fn load(so: &Path, class: Option<[u8; 16]>, screen: Rc<Screen>) -> Result<Plugin, String> {
@@ -775,6 +790,7 @@ impl Plugin {
                 scaled: Cell::new(false),
                 windows: false,
                 natural: (0, 0),
+                first: (0, 0),
                 view: None,
                 exit: symbol(library, c"ModuleExit"),
             })
@@ -783,6 +799,11 @@ impl Plugin {
 
     /// The states of the plugin in Live, and the hidden copy.
     pub fn link(&mut self, state: &[u8], controller: &[u8]) {
+        if self.windows {
+            // Valhalla keep the size of their window in the state. Never open in Live: 0 x 0, all black
+            let view = unsafe { ComPtr::from_raw(self.controller.createView(ViewType::kEditor)) };
+            self.first = view.as_ref().map(size).unwrap_or_default();
+        }
         self.window.set_state(state);
         self.tell_controller(state);
         if !controller.is_empty() {
@@ -822,10 +843,17 @@ impl Plugin {
             let frame = self.host.as_com_ref::<IPlugFrame>();
             view.setFrame(frame.map_or(null_mut(), |f| f.as_ptr()));
             self.natural = size(&view);
+            if is_empty(self.natural) && !is_empty(self.first) {
+                self.natural = self.first;
+                view.onSize(&mut rect(self.first));
+            }
             if let Some(room) = room {
                 self.scale(&view, room.scale);
             }
-            let (width, height) = size(&view);
+            let (width, height) = match size(&view) {
+                now if is_empty(now) => self.natural,
+                now => now,
+            };
             let screen = &self.host.screen;
             screen
                 .make(&self.name, width, height, !self.windows)
@@ -839,6 +867,9 @@ impl Plugin {
             if self.windows
                 && let Some(view) = &self.view
             {
+                if is_empty(size(view)) && !is_empty(self.natural) {
+                    view.onSize(&mut rect(self.natural));
+                }
                 // yabridge can never draw more than the screen had until now
                 let (width, height) = size(view);
                 self.host.screen.resize(width, height);

@@ -486,11 +486,15 @@ fn recipes_valid() {
     let all: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("../../../../src/plugins/recipes.json")).unwrap();
     let all = Recipe::all(&all).unwrap();
-    assert_eq!(all.len(), 2);
+    assert_eq!(all.len(), 3);
     let https = |url: &str| url.starts_with("https://");
     let hash = |text: &str| text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit());
     for r in &all {
-        assert!(!r.id.starts_with("user-") && r.kind == "synth" && https(&r.homepage));
+        assert!(
+            !r.id.starts_with("user-")
+                && ["synth", "effect"].contains(&&*r.kind)
+                && https(&r.homepage)
+        );
         assert!(https(&r.package.url) && hash(&r.package.sha256) && r.package.size > 0);
         for b in &r.package.bundles {
             assert!(super::super::bundles::is_bundle(b) && !b.contains(['*', '?']));
