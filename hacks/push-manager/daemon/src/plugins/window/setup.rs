@@ -7,8 +7,10 @@ use crate::log;
 use crate::plugins::windows::Shows;
 use crate::run::Stop;
 use crate::winplugins::{self, Brought, Own, Wish};
+use std::fs;
 use std::path::Path;
 use std::sync::mpsc::{Sender, channel};
+use std::thread;
 use std::time::{Duration, Instant};
 
 /// So long nobody has to open it.
@@ -68,6 +70,18 @@ impl Windows {
         }
     }
 
+    /// The window says why a moment after its installer has gone.
+    fn why_lost(&self) -> Option<String> {
+        for _ in 0..8 {
+            let lost = self.all().setup.as_ref().and_then(|s| s.lost.clone());
+            if lost.is_some() {
+                return lost;
+            }
+            thread::sleep(LOOK);
+        }
+        None
+    }
+
     fn screen_for(&self, file: &str, stop: &Stop) -> Result<Own, String> {
         let (screen, screens) = channel();
         self.all().setup = Some(Setup {
@@ -112,8 +126,14 @@ impl Shows for Windows {
             let _ends = Ends(self);
             let own = self.screen_for(&file, stop);
             let done = own.and_then(|own| wine.show(exe, out, &own, &|| self.wish(stop)));
-            let lost = self.all().setup.as_ref().and_then(|s| s.lost.clone());
-            match lost.filter(|_| done.is_err()) {
+            // without its screen it ends too, and what it had brought by then counts
+            let nothing =
+                || fs::read_dir(out.join("vst3")).is_ok_and(|mut all| all.next().is_none());
+            let lost = match done.is_err() || nothing() {
+                true => self.why_lost(),
+                false => None,
+            };
+            match lost {
                 Some(why) => Err(why),
                 None => done,
             }
