@@ -90,6 +90,8 @@ impl Windows for Wine {
         Ok(())
     }
 
+    fn clean_up(&self) {}
+
     fn install(&self, exe: &Path, out: &Path, _: &dyn Fn() -> bool) -> Result<(), String> {
         assert!(names(out).is_empty() && out.is_dir());
         self.say(format!("run {}", exe.file_name().unwrap().display()));

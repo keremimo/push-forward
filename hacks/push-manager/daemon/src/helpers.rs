@@ -2,7 +2,7 @@
 #![allow(dead_code)] // plugins and racks need it
 
 use crate::files::place::temporary;
-use crate::plugins::windows::is_wrapped;
+use crate::plugins::windows::is_windows;
 use crate::run::{Run, RunError};
 use crate::winplugins::run_beside;
 use serde_json::Value;
@@ -52,7 +52,7 @@ pub fn python(dir: &Path, script: &str, run: &Run, args: &[&OsStr]) -> Result<Ve
     let mut all: Vec<&OsStr> = vec!["python3".as_ref(), "-I".as_ref(), path.as_ref()];
     all.extend(args);
     // it loads a Windows plugin, and that starts Wine
-    let done = match args.iter().any(is_wrapped) {
+    let done = match args.iter().any(is_windows) {
         true => run_beside(run.clone(), true, &all),
         false => run.go(&all),
     };

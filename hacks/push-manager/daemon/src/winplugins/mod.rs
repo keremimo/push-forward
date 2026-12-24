@@ -10,12 +10,12 @@ mod tests;
 
 pub use host::{DOWNLOAD, Host};
 pub use priority::watch;
-pub use run::run_beside;
+pub use run::{JOB, end_dead, run_beside};
 
 use std::path::{Path, PathBuf};
 
 pub trait Windows: Send + Sync {
-    /// Version file is ours, link is ours, loader is there.
+    /// Version file is ours, link is ours, loader and Windows drive are there.
     fn ready(&self) -> bool;
     /// runtime/ or prefix/ exists.
     fn installed(&self) -> bool;
@@ -29,6 +29,8 @@ pub trait Windows: Send + Sync {
     ) -> Result<(), String>;
     /// Runtime, prefix, and the link if it is ours. Not while a program uses them.
     fn delete(&self) -> Result<(), String>;
+    /// Once, at the start: what a cut `turn_on` left. Slow, on a thread of its own.
+    fn clean_up(&self);
     /// Runs `exe` silently. What it added: out/vst3/<Name>.vst3, out/files/<path under drive_c>.
     fn install(&self, exe: &Path, out: &Path, stop: &dyn Fn() -> bool) -> Result<(), String>;
     /// libyabridge-chainloader-vst3.so

@@ -224,7 +224,7 @@ Tried on one Push 3 with Vital. Most checks ran in a container on a computer, wi
 
 ### Windows plugins
 
-Not yet tested on a Push from this page.
+Tested on one Push 3 with Valhalla Supermassive.
 
 Push can also run 64-bit VST3 plugins made for Windows, with Wine and yabridge. This is off at first.
 
@@ -243,7 +243,8 @@ then open without it.
 - **Turn off**: the Windows plugins leave Live's folder, but stay on the Push. Turn them on again, restart
   Live, and they are back. Wine stays too.
 - **Turn off and delete everything**: the plugins, the presets that came with them and Wine are deleted.
-  Presets that you added stay.
+  Presets that you added stay. This also deletes the settings, licenses and presets that you saved in
+  these plugins, because they are on Wine's drive.
 
 | Does not work | |
 |---|---|

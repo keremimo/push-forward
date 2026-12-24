@@ -4,7 +4,7 @@ use super::deb::{Kind, Take, Unpack};
 use super::host::{Host, Part};
 use super::installer::{KIND, WAITS, arguments};
 use super::priority::{Watch, higher};
-use super::run::{Programs, Runner, Wine, ours};
+use super::run::{Programs, Runner, Wine, ours, shared};
 use super::*;
 use crate::files::place::Owner;
 use crate::files::steps::Steps;
@@ -214,6 +214,10 @@ impl Runner for Played {
         self.calls.lock().unwrap().push("rest".into());
         Ok(())
     }
+
+    fn end(&self, wine: &Wine) {
+        assert!(wine.prefix.ends_with("prefix.new"));
+    }
 }
 
 /// Files by address.
@@ -299,10 +303,13 @@ impl Bench {
             net.files.insert(url, data);
             part
         });
+        let parts = parts.collect();
+        let t = Folder::new();
+        fs::create_dir(t.0.join("home")).unwrap();
         Bench {
-            parts: parts.collect(),
+            parts,
             net,
-            t: Folder::new(),
+            t,
             calls: Arc::default(),
             play: Arc::new(wine),
         }
@@ -539,6 +546,8 @@ impl Runner for InUse {
     fn rest(&self, _: &Wine, limit: Duration, _: &Stop) -> Result<(), RunError> {
         Err(RunError::Late(limit))
     }
+
+    fn end(&self, _: &Wine) {}
 }
 
 #[test]
@@ -818,6 +827,97 @@ fn kill_leaves_others() {
     }
 }
 
+#[test]
+fn only_wines_own_get_nice_0() {
+    let mine = b"PUSH_HACK_JOB=job-1\0";
+    for line in [
+        &b"/data/push-hack/windows-plugins/runtime/bin/wineserver\0"[..],
+        br"C:\windows\system32\services.exe",
+    ] {
+        assert!(shared(line, mine, "job-1") && !shared(line, mine, "job-2"));
+    }
+    for line in [
+        &b"python3\0-I\0/data/push-hack/plugins/helper/plugin_job.py\0_try\0"[..],
+        br"C:\windows\Temp\a.exe",
+        br"Z:\data\setup.exe",
+        b"",
+    ] {
+        assert!(!shared(line, mine, "job-1"));
+    }
+}
+
+/// Of a drive that is not finished: also Wine's own programs, as nobody else has it.
+#[test]
+fn a_cut_drive_has_no_programs_left() {
+    let run = |prefix: &str| {
+        let mut command = std::process::Command::new("sleep");
+        command.arg("60").env("WINEPREFIX", prefix).spawn().unwrap()
+    };
+    let t = Folder::new();
+    let path = |name: &str| t.0.join(name).to_str().unwrap().to_owned();
+    let (mut new, mut old) = (run(&path("prefix.new")), run(&path("prefix")));
+    let wine = Wine {
+        runtime: t.0.clone(),
+        prefix: t.0.join("prefix.new"),
+    };
+    // we are its parent: it is dead, but there until we ask
+    Programs {
+        user: None,
+        slow: 1,
+    }
+    .end(&wine);
+    assert!(!new.wait().unwrap().success());
+    assert!(old.try_wait().unwrap().is_none());
+    old.kill().unwrap();
+    old.wait().unwrap();
+}
+
+#[test]
+fn start_removes_what_a_cut_left() {
+    let bench = Bench::new();
+    let host = bench.host();
+    host.clean_up(); // nothing there
+    go(&host).unwrap();
+    for name in [
+        "runtime.new/lib64/a",
+        "runtime.old/b",
+        "prefix.new/drive_c/c",
+    ] {
+        put(&bench.dir(), name);
+    }
+    symlink("/etc", bench.dir().join("prefix.new/link")).unwrap();
+    host.clean_up();
+    assert_eq!(bench.names(), ["prefix", "runtime"]);
+    assert!(host.ready() && Path::new("/etc/passwd").exists());
+    fs::remove_dir_all(bench.dir().join("prefix")).unwrap();
+    assert!(!host.ready());
+}
+
+/// User ableton owns these places, and we are root.
+#[test]
+fn no_links_of_the_user() {
+    let bench = Bench::new();
+    let away = bench.t.0.join("away");
+    fs::create_dir(&away).unwrap();
+    symlink(&away, bench.t.0.join("home/.local")).unwrap();
+    let e = go(&bench.host()).unwrap_err();
+    assert!(
+        e.ends_with("yabridge cannot be made: .local is a link"),
+        "{e}"
+    );
+    assert_eq!(fs::read_dir(&away).unwrap().count(), 0);
+
+    let bench = with_installer(|drive| {
+        let away = drive.join("../../../away");
+        put(&away, "ProgramData/secret");
+        fs::rename(drive, drive.with_extension("old")).unwrap();
+        symlink(away, drive).unwrap();
+        Ok(())
+    });
+    let (done, all) = install(&bench);
+    assert!(done.is_err() && all.is_empty(), "{all:?}");
+}
+
 /// With real processes: a shell plays Wine.
 #[test]
 fn a_run_ends_what_it_brought() {
@@ -831,7 +931,7 @@ fn a_run_ends_what_it_brought() {
     let script = r#"#!/bin/bash
 (exec -a 'Z:\setup.exe' sleep 300) >/dev/null 2>&1 &
 (exec -a 'C:\windows\system32\services.exe' sleep 299) >/dev/null 2>&1 &
-sleep 0.3; nice; [ "$1" != wait ] || sleep 60
+sleep 2.3; nice; cut -d" " -f19 /proc/$!/stat; [ "$1" != wait ] || sleep 60
 "#;
     fs::write(wine.program(), script).unwrap();
     fs::set_permissions(wine.program(), fs::Permissions::from_mode(0o755)).unwrap();
@@ -869,11 +969,11 @@ sleep 0.3; nice; [ "$1" != wait ] || sleep 60
         all
     };
     let stop = Stop::default();
-    for (arg, limit) in [("go", 20), ("wait", 1)] {
+    for (arg, limit) in [("go", 20), ("wait", 3)] {
         let limit = Duration::from_secs(limit);
         let done = programs.run(&wine, limit, true, &[arg.as_ref()], &stop);
         match arg {
-            "go" => assert_eq!(done.unwrap(), b"19\n"),
+            "go" => assert_eq!(done.unwrap(), b"19\n0\n"),
             _ => assert!(matches!(done, Err(RunError::Late(_)))),
         }
         std::thread::sleep(Duration::from_millis(100));

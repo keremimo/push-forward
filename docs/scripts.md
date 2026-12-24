@@ -97,7 +97,7 @@ Before an AbletonOS update, the script must end with "Uninstall complete". It sa
 
 `uninstall.sh` also removes the `PushHack` folder from Live's User Library (with `--hack push-manager`, or with no `--hack`). It leaves other Remote Scripts alone. Clear the `PushHack` slot in Live's Preferences afterward.
 
-`uninstall.sh` leaves the plugins in `/data/.vst3/` and their presets in the User Library, with and without `--purge`. To remove them too, use the Plugins page before you uninstall. One thing is different with `--purge`: Windows plugins that Push Manager installed go too, and so does `/data/.local/share/yabridge` if it is a link into `/data/push-hack/`. They cannot run without the Wine in there. Live is stopped for that.
+`uninstall.sh` leaves the plugins in `/data/.vst3/` and their presets in the User Library, with and without `--purge`. To remove them too, use the Plugins page before you uninstall. One thing is different with `--purge`: Windows plugins that Push Manager installed go too, and so does `/data/.local/share/yabridge` if it is a link into `/data/push-hack/`. They cannot run without the Wine in there. One that you changed stays, and the script says so. Live is stopped for that.
 
 `--purge` first stops Push Manager. If `/data/push-hack/plugins/replaced/` holds plugins (your own copies that **Manage** replaced), it moves them to `/data/push-hack-replaced-plugins` and prints the path. If that name is in use, it takes `-2`, `-3` and so on. If the move fails, the script stops and deletes nothing. Then it deletes `/data/push-hack/` as root.
 

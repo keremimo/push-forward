@@ -50,6 +50,7 @@ use helper::Tools;
 use job::{Did, Order, panicked};
 use recipe::Recipe;
 use rows::{Missing, Row, RowPack};
+use rustix::process::setpriority_process;
 use serde_json::{Value, json};
 use state::{RESTART, State};
 use std::fs;
@@ -354,6 +355,17 @@ impl Plugins {
             recover();
         }
         helper::end_left_over(&self.owner.paths); // else it writes into what we empty now
+        winplugins::end_dead();
+        if let Some(wine) = self.wine.clone() {
+            // up to 2.6 GB of a cut: slowly, and nobody waits
+            let begun = thread::Builder::new().name("wine".into()).spawn(move || {
+                let _ = setpriority_process(None, 19); // this thread
+                wine.clean_up();
+            });
+            if let Err(e) = begun {
+                log::line(&format!("wine: {e}"));
+            }
+        }
         self.begins("clean up", || store.clean_up());
         self.others.racks_begin();
         self.owner.started(Ok(()));
@@ -818,6 +830,15 @@ impl Plugins {
     fn windows_on(self: &Arc<Self>) -> Result<Value, Refused> {
         let none = || conflict("This version of Push Manager cannot run Windows plugins.");
         let wine = self.store()?.wine().cloned().ok_or_else(none)?;
+        let on = windows::Switch {
+            on: true,
+            delete: false,
+        };
+        if wine.ready() {
+            let _turn = self.begin(Turn::Change)?;
+            self.store()?.set_switch(on).map_err(failed)?;
+            return Ok(json!({ "ok": true }));
+        }
         let claimed = self.claim("windows", "", "Starting")?;
         Plugins::run(claimed, false, move |order| {
             if !wine.installed() {
@@ -830,10 +851,7 @@ impl Plugins {
                 return Err("The job was stopped.".into());
             }
             done.map_err(|e| format!("Windows plugins could not be turned on: {e}"))?;
-            order.store.set_switch(windows::Switch {
-                on: true,
-                delete: false,
-            })?;
+            order.store.set_switch(on)?;
             Ok(Did::default())
         })
     }

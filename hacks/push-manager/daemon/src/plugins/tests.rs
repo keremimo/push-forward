@@ -1108,6 +1108,11 @@ fn turns_windows_plugins_on_and_off() {
     f.restart();
     assert_eq!(windows_of(&f), shown(false, true, 2_600_000_000, false));
     assert_eq!(f.get()["restart_needed"], false);
+    // Wine is whole: only the switch, no job
+    f.post("/windows", ON, 200);
+    assert_eq!(windows_of(&f)["on"], true);
+    f.post("/windows", OFF, 200);
+    f.restart();
     // nothing in place: all of it goes at once
     assert_eq!(wine.asked(), ["on"]);
     f.post("/windows", ALL_GOES, 200);

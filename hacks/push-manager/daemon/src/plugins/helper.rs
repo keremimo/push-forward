@@ -10,7 +10,8 @@ use crate::helpers::{self, Info, PLUGIN_INFO, PLUGIN_JOB};
 use crate::link::{Link, Paths};
 use crate::log;
 use crate::run::{Run, Stop};
-use rustix::process::{Pid, Signal, getpgrp, kill_process_group};
+use crate::winplugins::JOB;
+use rustix::process::{Pid, Signal, getpgrp, kill_process, kill_process_group};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
@@ -102,7 +103,8 @@ impl Check for Loads {
     }
 }
 
-/// Ends helpers of a Push Manager that died: they would go on writing into tmp/.
+/// Ends helpers of a Push Manager that died: they would go on writing into tmp/. One with a mark can
+/// have programs of Wine in its group: only it ends, and `winplugins::end_dead` does the rest.
 pub fn end_left_over(paths: &Paths) {
     let ours = [&scripts(paths), &paths.racks].map(|dir| {
         [PLUGIN_JOB, PLUGIN_INFO].map(|script| dir.join(script).as_os_str().as_bytes().to_vec())
@@ -111,8 +113,11 @@ pub fn end_left_over(paths: &Paths) {
     let end = Instant::now() + GONE;
     loop {
         let groups = left_over(&ours);
-        for group in &groups {
-            let _ = kill_process_group(*group, Signal::KILL);
+        for left in &groups {
+            let _ = match left {
+                Left::Group(group) => kill_process_group(*group, Signal::KILL),
+                Left::One(number) => kill_process(*number, Signal::KILL),
+            };
         }
         if groups.is_empty() || Instant::now() >= end {
             return;
@@ -122,8 +127,13 @@ pub fn end_left_over(paths: &Paths) {
     }
 }
 
-/// Groups of processes that run one of these scripts with our limit.
-fn left_over(scripts: &[Vec<u8>]) -> Vec<Pid> {
+enum Left {
+    Group(Pid),
+    One(Pid),
+}
+
+/// Processes that run one of these scripts with our limit.
+fn left_over(scripts: &[Vec<u8>]) -> Vec<Left> {
     let mut groups = Vec::new();
     for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
         let dir = entry.path();
@@ -136,6 +146,13 @@ fn left_over(scripts: &[Vec<u8>]) -> Vec<Pid> {
         {
             continue;
         }
+        let mark = |pair: &[u8]| pair.starts_with(format!("{JOB}=").as_bytes());
+        if has(&read("environ"), &mark) {
+            let number = entry.file_name();
+            let number = number.to_str().and_then(|n| Pid::from_raw(n.parse().ok()?));
+            groups.extend(number.map(Left::One));
+            continue;
+        }
         // 12 (name with anything) S parent group
         let stat = String::from_utf8_lossy(&read("stat")).into_owned();
         let group = stat
@@ -143,7 +160,8 @@ fn left_over(scripts: &[Vec<u8>]) -> Vec<Pid> {
             .next()
             .and_then(|rest| rest.split(' ').nth(3));
         let group = group.and_then(|g| Pid::from_raw(g.parse().ok()?));
-        groups.extend(group.filter(|g| *g != getpgrp() && !g.is_init()));
+        let group = group.filter(|g| *g != getpgrp() && !g.is_init());
+        groups.extend(group.map(Left::Group));
     }
     groups
 }
