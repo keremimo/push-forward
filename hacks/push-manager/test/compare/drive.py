@@ -47,7 +47,7 @@ SHELF = "files-tmp"  # work folder of the Rust part. Itself not compared, what l
 # Say nothing about the answer, or differ for the same JSON
 PLAIN = {"date", "content-length", "transfer-encoding", "connection"}
 # Numbers in WANTED: "Wanted differences" and "Faults found in Go" of the plan
-NUMBERS = {"F%d" % n for n in range(1, 54)} | {"G%d" % n for n in range(1, 39)}
+NUMBERS = {"F%d" % n for n in range(1, 55)} | {"G%d" % n for n in range(1, 39)}
 WITH_PUSH = "web", "plugins", "racks", "restart", "folders", "turns"  # these get the made-up Push
 GROUPS = "read", "write", "links", "full", "system", "picture", *WITH_PUSH
 RECIPES = "plugins", "restart", "turns"  # with the recipes of the test in the program
@@ -290,6 +290,8 @@ def by_value(path):
         if path in (STORE + "/state.json", "/data/push-hack/plugin-folders.json") or path.endswith("/.pluginracks") or path.startswith("/data/push-hack/pluginracks/") and path.endswith(".json"):
             with open(path, "rb") as f:
                 v = json.loads(f.read())
+            if path == STORE + "/state.json":  # F54: null for these two lists
+                v.update({k: [] for k in ("plugins", "packs") if k in v and v[k] is None})
             if path.endswith("/cache.json"):
                 v = {k: dict(x, mtime="there" if x.get("mtime") else x.get("mtime")) for k, x in v.items()}
             return "value " + short(json.dumps(v, sort_keys=True))
@@ -1075,7 +1077,7 @@ def compare(*parts):
             continue
         number, _, line = x.partition(" ")
         if number not in NUMBERS or line.split(": ")[0] not in GROUPS:
-            print("WANTED: no known number (%s) or group in front: %s" % ("F1 to F53, G1 to G38", x))
+            print("WANTED: no known number (%s) or group in front: %s" % ("F1 to F54, G1 to G38", x))
             return 2
         if line.split(":")[0] in groups:  # --only: lines of other groups do not count
             wanted[line] = number
