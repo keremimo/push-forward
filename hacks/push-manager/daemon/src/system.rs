@@ -156,7 +156,7 @@ async fn apart<T: Send + 'static>(
 }
 
 /// Go's httpx.JSON.
-fn json_answer(value: &Value) -> Response {
+pub fn json_answer(value: &Value) -> Response {
     let text = format!("{value:#}\n");
     ([(CONTENT_TYPE, "application/json")], text).into_response()
 }
