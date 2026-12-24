@@ -803,8 +803,9 @@ def guard_rows():
         push.let_go()
         quiet()
         check("kill -9 of the guard alone: Live runs", alive() and not os.path.exists(push.MARKER), push.calls())
+        rust = rust_owns()  # before the end: then nobody answers
         m.end()
-        if not rust_owns():
+        if not rust:
             t = machine()
             m = Manager(env=t.env)
             quiet()
