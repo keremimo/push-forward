@@ -72,6 +72,7 @@ cargo test -p push-draw   # drawing in Rust: must give the pixels recorded from 
 cargo test -p push-midi   # MIDI in Rust: must send and read the bytes recorded from Go. On a Push, `examples/seqcheck.rs` asks the real kernel
 cargo test -p push-screen   # files shared with the hook, in Rust: the steps recorded from Go. USB and a full disk only in Docker: scripts/rust-program.sh --test push-screen
 make -C hacks/push-manager test-drives   # Files on made-up USB drives: pulled out, full, mounted in a folder (Docker)
+make -C hacks/push-manager test-live   # Live comes back when Push Manager is killed in a restart, or push3 hangs (Docker)
 make -C hacks/push-manager test-rust   # the part of push-manager in Rust (Docker). After a change of its sources: make -C hacks/push-manager rust
 crates/push-screen/tests/hook.sh   # push-screen against the real hook: shows our picture, holds the buttons (Docker). After make -C hacks/push-display rust also with that file
 crates/compare/fonts.sh --check    # crates/push-draw/src/fonts.bin is still what Go draws (Go, Docker). After a change of a font: fonts.sh
@@ -380,14 +381,25 @@ Rules that must not break:
   download, no copy, no big delete. A plugin that is in `/data/.vst3` already is replaced
   or removed only in that time.
 - All stops and starts of Live for this go through `vst3scan.Ctl`. It writes the marker
-  `/data/push-hack/plugins/live-stopped` before the stop and removes it after the start.
-  At push-manager's start, the marker means: start Live if it does not run. Do not stop
-  Live without it.
-- `Preferences.cfg` is read again when Live is stopped, and only that content gets the new
-  flag. Files of the user are replaced with `wholefile.Write` (sync, then rename).
+  `/data/push-hack/plugins/live-stopped` before the stop and removes it when Live runs.
+  At push-manager's start, the marker means: start Live if it does not run.
+- **No marker or no guard, no stop.** The guard is a second process of push-manager
+  (`push-manager -live-guard`, name `pm-live`), in its own session. It starts Live when
+  push-manager dies or hangs while Live is stopped. Its rules are at the top of
+  `vst3scan/guard.go`. Never run `push3` past it: it must know the number of each script
+  before the script runs, or two Lives can start.
+- Nothing that Live reads changes later than 60 seconds after the stop: from 120 seconds
+  on, the guard may start Live. Look at the time right before each rename.
+- "Live runs" is a look at the exact command line of each process (`isLive` in
+  `vst3scan/running.go`), never a search for a text in it, and never the exit code of
+  `push3 start`: that is 0 before Live runs.
+- `push3` runs with a limit (30 seconds) and its output goes to a file, never to a pipe:
+  a child that keeps a pipe open would hold us.
 - A rack in our folders is ours only if `.pluginracks` lists it **and** no plugin state is
   in it (`isBareRack` in `pluginracks`). Else the user saved it: never write over it, never
   delete it, take it off the list.
+- `Preferences.cfg` is read again when Live is stopped, and only that content gets the new
+  flag. Files of the user are replaced with `wholefile.Write` (sync, then rename).
 - No plugins and no presets in this repo or its releases. A recipe has a fixed version,
   size and SHA-256, and the maker's own `https` address
   ([docs/plugin-recipes.md](docs/plugin-recipes.md)).

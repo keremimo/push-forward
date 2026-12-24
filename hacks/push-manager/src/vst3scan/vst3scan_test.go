@@ -185,6 +185,7 @@ func testCtl(t *testing.T, flags map[string]byte, c *calls) *Ctl {
 		backupPath: filepath.Join(t.TempDir(), "backup", "Preferences.cfg.bak"),
 		pluginDir:  t.TempDir(),
 		stack:      func(a string) error { c.list = append(c.list, a); return nil },
+		changes:    time.Minute,
 	}
 }
 

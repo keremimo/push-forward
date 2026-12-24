@@ -22,6 +22,7 @@ import (
 	"push-manager/brand"
 	"push-manager/rustpart"
 	"push-manager/update"
+	"push-manager/vst3scan"
 )
 
 //go:embed ui/index.html ui/app.css ui/app.js
@@ -672,6 +673,7 @@ func main() {
 	showProduct := flag.Bool("product", false, "print the name of the product and exit")
 	showKeys := flag.Bool("release-keys", false, "print the numbers of the keys that updates must be signed with, one per line, and exit")
 	finishUpdate := flag.Bool("finish-update", false, "internal: restart services after an update and check them")
+	liveGuard := flag.Bool(vst3scan.GuardFlag, false, "internal: start Live again if Push Manager dies while it has Live stopped")
 	updateDir := flag.String("update-dir", "", "internal: the update directory, with -finish-update")
 	flag.Parse()
 	if *showVersion {
@@ -691,6 +693,9 @@ func main() {
 			fmt.Println(update.KeyNumber(k))
 		}
 		return
+	}
+	if *liveGuard { // a second process, beside us (vst3scan/guard.go)
+		os.Exit(vst3.Guard(os.Stdin, os.Stdout))
 	}
 	if *finishUpdate {
 		os.Exit(runFinishUpdate(*updateDir))

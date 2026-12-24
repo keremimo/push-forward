@@ -25,11 +25,14 @@ import (
 var (
 	pushDisplayDir   = "/data/push-hack/hacks/push-display"
 	pluginsRecipes   = plugins.Recipes
-	pluginsRestartFn = func(scan bool, whileStopped func() error) error { return vst3.Restart(scan, whileStopped) }
+	pluginsRestartFn = func(scan bool, whileStopped func(context.Context) error) error {
+		return vst3.Restart(scan, whileStopped)
+	}
 	pluginsBusyFn    = func() bool { return vst3.Busy() }
 	pluginsScanFn    = func() string { return vst3.State().State }
 	pluginsStartErr  = func() string { return vst3.StartError() }
 	pluginsRecoverFn = func() { vst3.Recover(uptime()) }
+	pluginsLiveFirst = func() bool { return vst3.LiveFirst(uptime()) }
 	pluginsDBTimeFn  = func() time.Time { return newestMTime(pluginracksDB, pluginracksDB+"-wal") }
 	pluginsListFn    = func() ([]pluginracks.Plugin, error) { return pluginracks.ExecRunner{}.List(pluginracksDB) }
 )
@@ -102,7 +105,9 @@ func startPlugins() {
 }
 
 // beginPlugins: plugins in place, then Live, then the slow rest. Jobs are
-// accepted after all of it.
+// accepted after all of it. But when we died while Live was stopped, and no boot
+// brings it, Live comes first: hashing a big plugin takes time. That plugin then
+// shows after one more restart.
 func beginPlugins(s *plugins.Store, err error) {
 	if s != nil {
 		s.Note = addPluginNote
@@ -111,12 +116,16 @@ func beginPlugins(s *plugins.Store, err error) {
 	st.Lock()
 	st.store, st.err, st.ready = s, err, false
 	st.Unlock()
-	if err == nil {
+	liveFirst := pluginsLiveFirst()
+	if err == nil && !liveFirst {
 		logged("empty places", s.FillEmpty)
 	}
 	pluginsRecoverFn() // Live, when we died while it was stopped
 	if err != nil {
 		return
+	}
+	if liveFirst {
+		logged("empty places", s.FillEmpty)
 	}
 	logged("clean up", s.CleanUp)
 	st.Lock()

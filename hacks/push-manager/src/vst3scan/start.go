@@ -1,7 +1,8 @@
 package vst3scan
 
-// start.go: Live must come back. Start is tried again when it fails, and a
-// marker file tells the next push-manager when this one dies while Live is stopped.
+// start.go: Live must come back. Start is tried again when Live does not run, and
+// a marker file tells the guard (guard.go) and the next push-manager when this one
+// dies while Live is stopped.
 
 import (
 	"errors"
@@ -12,22 +13,32 @@ import (
 	"time"
 )
 
-// start tries three times. A failed start looks for Live before anything else:
-// it fails also when Live runs, and no Set may be lost for that. The last error is kept for the page, and the
-// marker for the next start of push-manager.
+// start tries three times. It looks for Live before each try: no Set may be lost
+// for that, and somebody else may have started it. What the script says does not
+// count, only that Live runs. The last error is kept for the page, and the marker
+// for the next start of push-manager. The guard uses this too.
 func (c *Ctl) start() error {
 	var err error
-	for range 3 {
-		c.planned() // each start uses the note up
-		if err = c.stack("start"); err == nil {
-			break
+	for n := range 3 {
+		if n > 0 {
+			time.Sleep(c.retry)
 		}
-		log.Printf("vst3: %v", err)
-		time.Sleep(c.retry)
 		if c.running() {
-			log.Printf("vst3: Live runs all the same")
 			err = nil
 			break
+		}
+		c.planned() // each start uses the note up
+		err = c.stack("start")
+		if err != nil {
+			log.Printf("vst3: %v", err)
+		}
+		if c.comesUp(err == nil) {
+			err = nil
+			break
+		}
+		if err == nil {
+			err = errors.New("Live did not come up")
+			log.Printf("vst3: push3 start said yes, but %v", err)
 		}
 	}
 	msg := ""
@@ -62,19 +73,34 @@ func (c *Ctl) trouble(msg string) {
 	c.stepErr = msg
 }
 
-const lookEvery, lookTimes = 5, 15 // per tick, in all: 3 s
+const lookEvery, lookTimes, upTimes = 5, 15, 25 // per tick, in all: 3 s, 5 s
 
 // gone: no Live, for sure. Looks for 3 s: a kill leaves processes for a
 // moment. Not known = false.
 func (c *Ctl) gone() bool {
-	if c.Running == nil {
-		return false
-	}
 	for n := range lookTimes + 1 {
 		if n > 0 {
 			time.Sleep(c.tick / lookEvery)
 		}
-		if !c.Running() {
+		if runs, err := c.look(); err == nil && !runs {
+			return true
+		}
+	}
+	return false
+}
+
+// comesUp looks for Live for 5 s after a start. said: script said yes. Counts
+// only when no look is possible.
+func (c *Ctl) comesUp(said bool) bool {
+	for n := range upTimes + 1 {
+		if n > 0 {
+			time.Sleep(c.tick / lookEvery)
+		}
+		runs, err := c.look()
+		if err != nil {
+			return said
+		}
+		if runs {
 			return true
 		}
 	}
@@ -105,7 +131,19 @@ func (c *Ctl) mark() error {
 	return d.Sync()
 }
 
-func (c *Ctl) running() bool { return c.Running != nil && c.Running() }
+// look: does Live run, or what starts it? Error: not known.
+func (c *Ctl) look() (bool, error) {
+	if c.Running == nil {
+		return false, errors.New("no way to look")
+	}
+	return c.Running()
+}
+
+// running: for sure. Not known = false, so that Live is started.
+func (c *Ctl) running() bool {
+	runs, err := c.look()
+	return err == nil && runs
+}
 
 func (c *Ctl) unmark() {
 	if c.marker == "" {
@@ -120,13 +158,22 @@ func (c *Ctl) unmark() {
 // (S20, push3 is S21), so "not running" means nothing yet.
 const bootTime = 90 * time.Second
 
-// Recover starts Live when push-manager died while it had Live stopped. Call
-// it at start, in a goroutine. up: how long the system runs.
-func (c *Ctl) Recover(up time.Duration) {
+func (c *Ctl) marked() bool {
 	if c.marker == "" {
-		return
+		return false
 	}
-	if _, err := os.Stat(c.marker); err != nil {
+	_, err := os.Stat(c.marker)
+	return err == nil
+}
+
+// LiveFirst: we left Live stopped, and the system does not start it. So nothing
+// may come before Recover.
+func (c *Ctl) LiveFirst(up time.Duration) bool { return c.marked() && up >= bootTime }
+
+// Recover starts Live when push-manager died while it had Live stopped, and the
+// guard could not. Call it at start, in a goroutine. up: how long the system runs.
+func (c *Ctl) Recover(up time.Duration) {
+	if !c.marked() {
 		return
 	}
 	c.mu.Lock()
@@ -142,7 +189,11 @@ func (c *Ctl) Recover(up time.Duration) {
 		c.mu.Unlock()
 	}()
 	if up >= bootTime {
-		time.Sleep(c.settle) // the stop of the old process may still go on
+		c.awaitGuard()
+		if !c.marked() {
+			return // guard started Live
+		}
+		time.Sleep(c.settle) // old version has no guard: its stop may still go on
 	}
 	alive := c.running()
 	for ; !alive && up < bootTime; up += time.Second {

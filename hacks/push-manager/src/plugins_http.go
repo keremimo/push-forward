@@ -12,6 +12,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -202,7 +203,7 @@ func handlePluginsRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scan := state.InPhase("restart", "ready", "staged") && pluginsScanFn() == "off"
-	err = pluginsRestartFn(scan, func() (err error) {
+	err = pluginsRestartFn(scan, func(ctx context.Context) (err error) {
 		defer func() {
 			if r := recover(); r != nil {
 				err = fmt.Errorf("panic: %v", r)
@@ -216,7 +217,7 @@ func handlePluginsRestart(w http.ResponseWriter, r *http.Request) {
 			go pluginsAfterRestart(s, pluginsBusyFn)
 		}()
 		defer keepNewest(s, state) // safestart_http.go
-		return s.ApplyWhileStopped()
+		return s.ApplyWhileStopped(ctx)
 	})
 	switch {
 	case err == nil:

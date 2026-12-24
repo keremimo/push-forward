@@ -1,6 +1,7 @@
 package vst3scan
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -25,7 +26,7 @@ func TestRestart(t *testing.T) {
 	var c calls
 	ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 0}, &c)
 	ctl.BeforeStop = func() { c.list = append(c.list, "before") }
-	if err := ctl.Restart(false, func() error { c.list = append(c.list, "work"); return nil }); err != nil {
+	if err := ctl.Restart(false, func(context.Context) error { c.list = append(c.list, "work"); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	// shares busy with Set
@@ -47,9 +48,9 @@ func TestRestart(t *testing.T) {
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 func TestRestartStartsLiveAfterError(t *testing.T) {
-	for name, work := range map[string]func() error{
-		"error": func() error { return errors.New("boom") },
-		"panic": func() error { panic("boom") },
+	for name, work := range map[string]func(context.Context) error{
+		"error": func(context.Context) error { return errors.New("boom") },
+		"panic": func(context.Context) error { panic("boom") },
 	} {
 		var c calls
 		ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 1}, &c)
@@ -71,7 +72,7 @@ func TestRestartStartsLiveAfterError(t *testing.T) {
 		}
 		return nil
 	}
-	if err := ctl.Restart(true, func() error { c.list = append(c.list, "work"); return nil }); err != nil {
+	if err := ctl.Restart(true, func(context.Context) error { c.list = append(c.list, "work"); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	waitIdle(t, ctl)
@@ -84,7 +85,7 @@ func TestRestartWithScan(t *testing.T) {
 	var c calls
 	ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 0}, &c)
 	seen := ""
-	if err := ctl.Restart(true, func() error { seen = ctl.State().State; return nil }); err != nil {
+	if err := ctl.Restart(true, func(context.Context) error { seen = ctl.State().State; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	waitIdle(t, ctl)
@@ -189,12 +190,12 @@ func TestRecover(t *testing.T) {
 			_ = os.WriteFile(ctl.marker, nil, 0o644)
 		}
 		looks := 0
-		ctl.Running = func() bool {
+		ctl.Running = func() (bool, error) {
 			if !ctl.Busy() {
 				t.Errorf("%s: not busy", name)
 			}
 			looks++
-			return c.alive >= 0 && looks > c.alive
+			return c.alive >= 0 && looks > c.alive || len(got.list) > 0, nil // a start brings it
 		}
 		ctl.Recover(c.up)
 		if c.start != slices.Equal(got.list, []string{"start"}) || !c.start && len(got.list) != 0 {
@@ -227,13 +228,13 @@ func TestStartLooksForLive(t *testing.T) {
 		"runs all the same":  {false, 1, []string{"stop", "work", "start"}},
 		"runs after the 3rd": {false, 3, []string{"stop", "work", "start", "start", "start"}},
 		"does not run":       {false, -1, []string{"stop", "work", "start", "start", "start"}},
-		"was never stopped":  {true, 0, []string{"stop", "start"}},
+		"was never stopped":  {true, 0, []string{"stop"}},
 	} {
 		var got calls
 		ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 1}, &got)
 		ctl.marker = filepath.Join(t.TempDir(), "live-stopped")
 		starts := 0
-		ctl.Running = func() bool { return c.runsAfter >= 0 && starts >= c.runsAfter }
+		ctl.Running = func() (bool, error) { return c.runsAfter >= 0 && starts >= c.runsAfter, nil }
 		ctl.stack = func(a string) error {
 			got.list = append(got.list, a)
 			if a == "stop" && !c.stopFails {
@@ -244,7 +245,7 @@ func TestStartLooksForLive(t *testing.T) {
 			}
 			return errors.New("already running")
 		}
-		if err := ctl.Restart(false, func() error { got.list = append(got.list, "work"); return nil }); err != nil {
+		if err := ctl.Restart(false, func(context.Context) error { got.list = append(got.list, "work"); return nil }); err != nil {
 			t.Fatal(err)
 		}
 		waitIdle(t, ctl)
@@ -267,17 +268,18 @@ func TestStopFails(t *testing.T) {
 	}{
 		"gone":      {true, 0, []string{"stop", "work", "start"}, ""},
 		"gone soon": {true, 5, []string{"stop", "work", "start"}, ""},
-		"runs":      {true, -1, []string{"stop", "start"}, why},
+		"runs":      {true, -1, []string{"stop"}, why},
 		"who knows": {false, 0, []string{"stop", "start"}, why},
 	} {
 		var got calls
 		ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 1}, &got)
-		fails, looks := true, 0
+		fails, looks, started := true, 0, false
 		if c.known {
-			ctl.Running = func() bool { looks++; return c.gone < 0 || looks <= c.gone }
+			ctl.Running = func() (bool, error) { looks++; return started || c.gone < 0 || looks <= c.gone, nil }
 		}
 		ctl.stack = func(a string) error {
 			got.list = append(got.list, a)
+			started = a == "start"
 			if a == "stop" && fails {
 				return errors.New("killall: no process")
 			}
@@ -285,7 +287,7 @@ func TestStopFails(t *testing.T) {
 		}
 		restart := func() {
 			t.Helper()
-			if err := ctl.Restart(false, func() error { got.list = append(got.list, "work"); return nil }); err != nil {
+			if err := ctl.Restart(false, func(context.Context) error { got.list = append(got.list, "work"); return nil }); err != nil {
 				t.Fatal(err)
 			}
 			waitIdle(t, ctl)
@@ -303,6 +305,9 @@ func TestStopFails(t *testing.T) {
 	if c := New(); c.tick/lookEvery*lookTimes != 3*time.Second {
 		t.Error("does not look for 3 s")
 	}
+	if c := New(); c.tick/lookEvery*upTimes != 5*time.Second {
+		t.Error("does not look for 5 s")
+	}
 }
 
 func TestFlagFailsIsShown(t *testing.T) {
@@ -316,7 +321,7 @@ func TestFlagFailsIsShown(t *testing.T) {
 		}
 		return nil
 	}
-	if err := ctl.Restart(true, func() error { c.list = append(c.list, "work"); return nil }); err != nil {
+	if err := ctl.Restart(true, func(context.Context) error { c.list = append(c.list, "work"); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	waitIdle(t, ctl)
