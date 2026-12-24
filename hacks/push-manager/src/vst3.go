@@ -40,16 +40,16 @@ var errHeld = errors.New("Something else is being changed. Try again in a moment
 
 var errPluginJob = errors.New("A plugin job is running. Try again when it is done.")
 
-// switchVst3: the one way to the switch, for the page and the Shadow UI.
+// switchVst3: the one way to the switch in our own code, for the page and the Shadow UI.
 // Not during a plugin job: it would lose Live in the middle of its work.
 func switchVst3(want bool) (restarting bool, err error) {
 	st := &pluginsState
 	st.Lock()
 	defer st.Unlock() // no job may start before busy is set
-	if st.job.Running {
+	if turn.job() {
 		return false, errPluginJob
 	}
-	if st.held {
+	if turn.held() {
 		return false, heldErr()
 	}
 	if updateRunningFn() { // it restarts us: Live would stay stopped

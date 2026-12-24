@@ -96,7 +96,7 @@ README, "Plugins page", has the full field list and the table of status codes.
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| GET | `/api/plugins` | | `{rows, job, scan, restart_needed, restarting, error}`, always 200 |
+| GET | `/api/plugins` | | `{rows, job, scan, restart_needed, restarting, error}`, always 200, but 503 while Push Manager starts its Rust part again |
 | POST | `/api/plugins/install` | `{"id"}` | Starts a job: a recipe's plugin and presets, or what is missing of them |
 | POST | `/api/plugins/add` | multipart: a field `relativePath` before each file part | Starts a job with the user's files, when all of them have arrived |
 | POST | `/api/plugins/cancel` | | Stops the job at its next step |

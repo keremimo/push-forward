@@ -170,6 +170,7 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 | `src/pluginracks/` | Writes one rack per scanned VST3 plugin into two root folders in the User Library, with a manifest, a cache, and a Python helper run as user `ableton` that reads each plugin's parameters. Removes only files the manifest lists, and only while they have no plugin state in them: a rack that the user saved under the same name is no longer ours. It leaves the manifest, and our rack is written beside it as "Name (2)". |
 | `src/origin.go` | The check around all routes: a page of another web site cannot change anything and cannot read files or system data (403). It also lists the routes that act on `GET`. |
 | `src/plugins_http.go`, `src/plugins_job.go`, `src/plugins_upload.go` | The Plugins page: the `/api/plugins` routes, the state of the one job, and the upload, which goes to disk as it comes in. `plugins_job.go` holds the real paths and what happens at start: fill empty places, start Live if we left it stopped, then clean up. An install also turns on Push's Plugins category and the plugin racks. |
+| `src/turns.go` | One thing at a time: jobs, changes and restarts of the Rust part and of our own code, updates, Prepare. And who owns the plugins (`ownPlugins`, `ours`): see "The part in Rust" |
 | `src/plugins/` | The work behind that page. No Linux-only code, so `make test-manager` tests it on any computer. See "How plugins are installed" below. |
 | `src/plugins/helper/` | Python helpers, built into the binary: `formats.py` (preset formats, also used by `scripts/VST/`), `unpack.py` (archives) and `plugin_job.py` (the command: `unpack`, `scan`, `convert`, `digests`, `try`). |
 | `src/vst3.go`, `src/vst3scan/` | The VST3 scanning switch and the restart of Live. `Ctl.Restart` stops Live, runs a function, and starts Live again. `stack.go` runs `/etc/init.d/push3` with a limit, `boot.go` gives it what a boot gives, `running.go` looks which processes of Live are there, `start.go` waits for the end of the old Live and starts a new one, `guard.go` is the second process that starts Live if push-manager dies. See "How plugins are installed" below. |
@@ -200,12 +201,25 @@ and Go sends it. This saves processor time.
 The Rust part writes to no file of the hook. It keeps `framebuf` and `mirror` open, each once, and
 only for reading. In the list of processes it is called `pm-parts`.
 
+The slice `plugins` has one owner, Rust or Go (`single` in `rustpart.go`). Go's own code answers it only
+when the Rust part never comes back (`failed`), or is not used for it (`go-parts`). Before that it gets the
+lock of `src/plugins/owner.go`. The Rust part asks Go over the control link:
+
+| Message | What Go does |
+|---|---|
+| `turn` with `job`, `change`, `restart` or `recover`, `turn_over` | Says yes, or why not (`src/turns.go`). Before a yes to `restart` it gives MIDI and the screen back. When the process of the part is gone, its turn is free |
+| `newest` | Notes the plugins that Live loaded for the first time, for Safe start |
+| `fetch` with a socket | Downloads (https only) into the socket, closes it, then says `fetched` with an error or `""`. The part closes its end to stop it. The part checks size and SHA-256 |
+
+These messages are in [the plan](../plans/2026-12-24-rust-push-manager-plugins.md), "Interfaces". Go never
+works in the goroutine that reads the link.
+
 The Go side is `src/rustpart/`. The routes of each slice are in one table, `partRoutes` in `main.go`.
 
 | File in `src/rustpart/` | Role |
 |---|---|
-| `rustpart.go` | Start, new start after an end, the state for `/api/status`, `Route`. Exit code 3 of a part that never said `ready` means that the one before it still runs: it waits longer, this end does not count, the log has the first three and then one an hour, and a route without Go code says 503 at once |
-| `link.go` | One run of the part: the control link, connections, opened files, `/ping` when the part is silent |
+| `rustpart.go` | Start, new start after an end, the state for `/api/status`, `Route`, `Ask` (a request from inside, for the PLUGINS tab), `TakeOver`. Exit code 3 of a part that never said `ready` means that the one before it still runs: it waits longer, this end does not count, the log has the first three and then one an hour, and a route without Go code says 503 at once |
+| `link.go` | One run of the part: the control link, connections, opened files, turns, downloads, `/ping` when the part is silent |
 | `proxy.go` | One request: private headers, time limits, 256 requests at once, bigger pieces for big answers (4 at most), sending an opened file. Never sends a request twice, and never lets a 200 out that the part did not give: without a true answer it says 502 or 400, or closes the connection. Before a 502 it waits up to 1 s for the news that the part has ended, so that the text is right |
 | `start_linux.go` | The program in memory (`go:embed`, `memfd`), socket pairs, descriptors |
 | `goparts.go` | The file `go-parts` |
@@ -250,7 +264,8 @@ set. For the user's own files (`add.go`) it does the same without a download.
 |---|---|
 | `recipes.json`, `recipes.go` | The plugins we can install. See [plugin-recipes.md](plugin-recipes.md) |
 | `install.go`, `add.go`, `job.go` | The two jobs, their limits and their notes. A job that fails or is stopped takes back what it did |
-| `fetch.go`, `helper.go` | Downloads (https, size, SHA-256) and the Python helpers |
+| `fetch.go`, `helper.go` | Downloads (https, size, SHA-256) and the Python helpers. `Get` is the download alone, also for the Rust part |
+| `owner.go` | The lock `owner.lock`: one program works with the plugins |
 | `bundles.go`, `packs.go`, `disk.go` | Put a plugin or a preset set in place. File access that does not follow links |
 | `apply.go` | What happens to plugins while Live is stopped, and after a power cut |
 | `state.go`, `rows.go` | The state file, and the list for the page |

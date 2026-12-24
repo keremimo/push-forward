@@ -48,23 +48,16 @@ func httpsOnly(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// fetch downloads address to file and checks it. Bad file does not stay.
-// Errors are half sentences, for after a colon.
-func (s *Store) fetch(ctx context.Context, address, sum string, size int64, file string, progress func(done, total int64)) (err error) {
-	client := downloads
-	if s.HTTP != nil {
-		client = s.HTTP
-	}
+// Get downloads size bytes from address to a writer. Not checked here: the SHA-256, and if data
+// still comes. Errors are half sentences, for after a colon.
+func Get(ctx context.Context, address string, size int64, to io.Writer) error {
+	return get(ctx, downloads, address, size, func() (io.Writer, error) { return to, nil })
+}
+
+// get: open comes when the answer is good.
+func get(ctx context.Context, client *http.Client, address string, size int64, open func() (io.Writer, error)) error {
 	safe := *client
 	safe.CheckRedirect = httpsOnly
-
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	defer func() {
-		if err != nil && errors.Is(context.Cause(ctx), errStalled) {
-			err = errStalled
-		}
-	}()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return err
@@ -88,41 +81,69 @@ func (s *Store) fetch(ctx context.Context, address, sum string, size int64, file
 	if n := resp.ContentLength; n >= 0 && n != size {
 		return fmt.Errorf("the file changed: it has %d bytes, not %d", n, size)
 	}
-
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	to, err := open()
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err = errors.Join(err, f.Close()); err != nil {
-			os.Remove(file)
-		}
-	}()
-	if err := f.Chmod(0o644); err != nil { // umask; helper reads it
-		return err
-	}
-	stall := time.AfterFunc(stallTime, func() { cancel(errStalled) })
-	defer stall.Stop()
-	h := sha256.New()
-	var done int64
-	last := time.Now()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(readFunc(func(b []byte) (int, error) {
-		n, err := resp.Body.Read(b)
-		if n > 0 {
-			stall.Reset(stallTime)
-			done += int64(n)
-			if now := time.Now(); now.Sub(last) >= reportEvery {
-				last = now
-				progress(done, size)
-			}
-		}
-		return n, err
-	}), size))
+	n, err := io.Copy(to, io.LimitReader(resp.Body, size))
 	if err != nil {
 		return err
 	}
 	if n != size {
 		return fmt.Errorf("the download ended early, at %d of %d bytes", n, size)
+	}
+	return nil
+}
+
+// fetch downloads address to file and checks it. Bad file does not stay.
+func (s *Store) fetch(ctx context.Context, address, sum string, size int64, file string, progress func(done, total int64)) (err error) {
+	client := downloads
+	if s.HTTP != nil {
+		client = s.HTTP
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	defer func() {
+		if err != nil && errors.Is(context.Cause(ctx), errStalled) {
+			err = errStalled
+		}
+	}()
+	var f *os.File
+	defer func() {
+		if f == nil {
+			return
+		}
+		if err = errors.Join(err, f.Close()); err != nil {
+			os.Remove(file)
+		}
+	}()
+	h := sha256.New()
+	err = get(ctx, client, address, size, func() (io.Writer, error) {
+		var err error
+		if f, err = os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644); err != nil {
+			f = nil
+			return nil, err
+		}
+		if err := f.Chmod(0o644); err != nil { // umask; helper reads it
+			return nil, err
+		}
+		stall := time.AfterFunc(stallTime, func() { cancel(errStalled) })
+		context.AfterFunc(ctx, func() { stall.Stop() })
+		var done int64
+		last := time.Now()
+		return writeFunc(func(b []byte) (int, error) {
+			stall.Reset(stallTime)
+			n, err := io.MultiWriter(f, h).Write(b)
+			done += int64(n)
+			if now := time.Now(); now.Sub(last) >= reportEvery {
+				last = now
+				progress(done, size)
+			}
+			return n, err
+		}), nil
+	})
+	if err != nil {
+		return err
 	}
 	if hex.EncodeToString(h.Sum(nil)) != sum {
 		return errors.New("the file is not the one we tested (wrong SHA-256)")
@@ -130,6 +151,6 @@ func (s *Store) fetch(ctx context.Context, address, sum string, size int64, file
 	return nil
 }
 
-type readFunc func([]byte) (int, error)
+type writeFunc func([]byte) (int, error)
 
-func (f readFunc) Read(b []byte) (int, error) { return f(b) }
+func (f writeFunc) Write(b []byte) (int, error) { return f(b) }

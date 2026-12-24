@@ -325,6 +325,24 @@ func (c *Ctl) lock() (*os.File, error) {
 	return f, nil
 }
 
+// Guarded: somebody who had Live stopped is gone, and its guard may be at work: the marker is
+// younger than this, or a guard has it. Only looks. Not while a restart runs: a new guard could
+// meet our look at the lock.
+func (c *Ctl) Guarded(young time.Duration) bool {
+	st, err := os.Stat(c.marker)
+	if err != nil {
+		return false
+	}
+	if age := time.Since(st.ModTime()); age >= 0 && age < young { // below 0: the clock was changed
+		return true
+	}
+	f, err := c.lock()
+	if err == nil {
+		f.Close()
+	}
+	return errors.Is(err, syscall.EWOULDBLOCK)
+}
+
 // awaitGuard: guard of a Push Manager that died may be at work. Until it is
 // gone, c.guardWork at most.
 func (c *Ctl) awaitGuard() {

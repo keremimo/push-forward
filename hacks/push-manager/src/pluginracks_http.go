@@ -261,10 +261,11 @@ func pluginracksTick() {
 	runClaimed(pluginracksSyncFn, true)
 }
 
-// startPluginracks: once now, then every tick. Call after waitForBootSettle.
+// startPluginracks: once now, then every tick, if we own the plugins. Call after waitForBootSettle.
 func startPluginracks() {
-	pluginracksTick()
 	go func() {
+		<-pluginsOurs
+		pluginracksTick()
 		for range time.Tick(pluginracksTickEvery) {
 			pluginracksTick()
 		}

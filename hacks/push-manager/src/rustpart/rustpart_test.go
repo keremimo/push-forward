@@ -57,6 +57,7 @@ func TestMain(m *testing.M) {
 	self.Close()
 	if dir := os.Getenv("RUSTPART_REAL"); dir != "" {
 		program = real
+		withoutPlugins()
 		fmt.Println(realFront(dir))
 		select {}
 	}
@@ -68,12 +69,18 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// withoutPlugins: the built program has not this slice yet. When it has, the tests with the real one
+// fail, because it says one name too many: then take this away.
+func withoutPlugins() { known = []string{"files", "picture"} }
+
 type front struct {
 	*testing.T
 	p    *Part
 	addr string
 	url  string
 	own  atomic.Int64 // answers of Go's own code
+
+	owned atomic.Int64 // the same, of the slice with one owner
 
 	lines func() []string // log
 }
@@ -99,6 +106,10 @@ func newFront(name string, change func(*Config, *http.Server), logf func(string,
 		fmt.Fprintf(w, "own %d", n)
 	}))
 	mux.HandleFunc("/nogo", f.p.Route("files", nil))
+	mux.HandleFunc("/one/", http.StripPrefix("/one", f.p.Route("plugins", func(w http.ResponseWriter, r *http.Request) {
+		f.owned.Add(1)
+		fmt.Fprint(w, "own plugins")
+	})).ServeHTTP)
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { // as webHandler
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -250,14 +261,14 @@ func TestStart(t *testing.T) {
 	t.Setenv("SECRET", "1")
 	f := begin(t, "good", nil)
 	f.until("rust")
-	if got := f.p.State(); !maps.Equal(got, map[string]string{"files": "rust", "picture": "rust"}) {
+	if got := f.p.State(); !maps.Equal(got, map[string]string{"files": "rust", "picture": "rust", "plugins": "rust"}) {
 		t.Error(got)
 	}
 	s := f.seen("GET", "/x", nil)
 	if len(s.Env) != 1 || !strings.HasPrefix(s.Env[0], "PATH=/") || s.Dir != "/" || s.Comm != "pm-parts\x00" {
 		t.Errorf("env %q, dir %q, name %q", s.Env, s.Dir, s.Comm)
 	}
-	want := `{"version":"1.2.3","name":"good","config_dir":"/tmp","roots":["/data/Music"],"show_hidden":false,"read_only":false,"max_upload_mb":512,"quiet":false,"files":"/data","media":"/run/media"}`
+	want := `{"version":"1.2.3","name":"good","config_dir":"/tmp","roots":["/data/Music"],"show_hidden":false,"read_only":false,"max_upload_mb":512,"quiet":false,"files":"/data","media":"/run/media","owns":["plugins"],"plugins":null,"recipes":null,"environment":[]}`
 	if string(s.Hello) != want {
 		t.Errorf("hello %s", s.Hello)
 	}
@@ -314,7 +325,7 @@ func TestAnswersBeforeReady(t *testing.T) {
 func TestOneStartOnly(t *testing.T) {
 	for _, c := range []struct{ name, state, log string }{
 		{"empty", "go", "no slice is finished in Rust"},
-		{"other", "failed", `it has the slices ["files"], not files, picture`},
+		{"other", "failed", `it has the slices ["files"], not files, picture, plugins`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			with(t, func(l *times) { l.pause = time.Millisecond })
@@ -547,9 +558,10 @@ func TestRealProgramWaits(t *testing.T) {
 	if runtime.GOARCH != "amd64" || testing.Short() {
 		t.Skip("only for amd64, 90 s")
 	}
-	old := program
+	old, all := program, known
 	program = real
-	t.Cleanup(func() { program = old })
+	withoutPlugins()
+	t.Cleanup(func() { program, known = old, all })
 	dir := t.TempDir()
 	if err := os.Mkdir(dir+"/files-tmp", 0o700); err != nil {
 		t.Fatal(err)
@@ -646,17 +658,18 @@ func TestNoiseOnTheLink(t *testing.T) {
 
 func TestGoParts(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "go-parts")
-	for _, c := range []struct{ text, files, picture, log string }{
-		{"files\n", "go", "rust", ""},
-		{"# why\r\n  picture # slow\r\n\r\n", "rust", "go", ""},
-		{"files\npicture", "go", "go", "names all"},
-		{"all", "go", "go", "names all"},
-		{"nonsense\n", "rust", "rust", `"nonsense" is not known`},
-		{"Files\r\n", "go", "rust", ""},
-		{"\ufeffALL\r\n", "go", "go", "names all"},
-		{"pipe", "rust", "rust", "no plain file"},
-		{"", "rust", "rust", ""},
-		{"dir", "rust", "rust", "not read"},
+	for _, c := range []struct{ text, files, picture, plugins, log string }{
+		{"files\n", "go", "rust", "rust", ""},
+		{"plugins\n", "rust", "rust", "go", ""},
+		{"# why\r\n  picture # slow\r\n\r\n", "rust", "go", "rust", ""},
+		{"files\npicture\nplugins", "go", "go", "go", "names all"},
+		{"all", "go", "go", "go", "names all"},
+		{"nonsense\n", "rust", "rust", "rust", `"nonsense" is not known`},
+		{"Files\r\n", "go", "rust", "rust", ""},
+		{"\ufeffALL\r\n", "go", "go", "go", "names all"},
+		{"pipe", "rust", "rust", "rust", "no plain file"},
+		{"", "rust", "rust", "rust", ""},
+		{"dir", "rust", "rust", "rust", "not read"},
 	} {
 		os.RemoveAll(file)
 		if c.text == "dir" { // also for root not readable
@@ -669,7 +682,7 @@ func TestGoParts(t *testing.T) {
 			t.Fatal(err)
 		}
 		f := begin(t, "good", func(c *Config, _ *http.Server) { c.GoParts = file })
-		want := map[string]string{"files": c.files, "picture": c.picture}
+		want := map[string]string{"files": c.files, "picture": c.picture, "plugins": c.plugins}
 		eventually(t, fmt.Sprintf("%q: %v", c.text, want), func() bool { return maps.Equal(f.p.State(), want) })
 		if log := strings.Join(f.lines(), "\n"); (log == "") != (c.log == "") || !strings.Contains(log, c.log) {
 			t.Errorf("%q: log %q", c.text, log)
@@ -1324,9 +1337,10 @@ func TestRealProgram(t *testing.T) {
 	}
 	t.Logf("gone after %v, log %q", time.Since(start), log)
 
-	old := program
+	old, all := program, known
 	program = real
-	t.Cleanup(func() { program = old })
+	withoutPlugins()
+	t.Cleanup(func() { program, known = old, all })
 	g := begin(t, "good", func(c *Config, _ *http.Server) { c.Hello.ConfigDir = dir })
 	eventually(t, "refused or used", func() bool { return g.p.State()["files"] != "starting" })
 	t.Logf("%v %q", g.p.State(), g.lines())

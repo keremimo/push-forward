@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -121,6 +120,9 @@ func beginPlugins(s *plugins.Store, err error) {
 		logged("empty places", s.FillEmpty)
 	}
 	pluginsRecoverFn() // Live, when we died while it was stopped
+	st.Lock()
+	turn.left = false // it runs, or we could not help
+	st.Unlock()
 	if err != nil {
 		return
 	}
@@ -170,15 +172,10 @@ func pluginsBlocked() (code int, err error) {
 	case st.err != nil:
 		return http.StatusServiceUnavailable, st.err
 	case !st.ready:
-		return http.StatusConflict, errors.New("Push Manager is still starting. Try again in a moment.")
-	case st.job.Running:
-		return http.StatusConflict, errors.New("Another job is running.")
-	case updateRunningFn():
-		return http.StatusConflict, errUpdateRuns
-	case pluginsBusyFn():
-		return http.StatusConflict, errors.New("Live is restarting.")
-	case st.held:
-		return http.StatusConflict, heldErr()
+		return http.StatusConflict, errStarting
+	}
+	if err := turn.blocked(); err != nil {
+		return http.StatusConflict, err
 	}
 	return 0, nil
 }

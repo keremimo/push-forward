@@ -44,7 +44,7 @@ func handlePlugins(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err != nil:
 	case s == nil:
-		err = errors.New("Push Manager is still starting. Try again in a moment.")
+		err = errStarting
 	default:
 		if state, err = s.Load(); err == nil {
 			rows = s.Rows(state, pluginsRecipes())

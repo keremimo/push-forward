@@ -138,11 +138,11 @@ func guardUpdate(start func() error) error {
 	st.Lock()
 	defer st.Unlock() // no job may start before the update counts as running
 	switch {
-	case st.job.Running:
+	case turn.job():
 		return errPluginJob
-	case st.held:
+	case turn.held():
 		return heldErr()
-	case pluginsBusyFn():
+	case turn.live():
 		return errors.New("Live is restarting. Try again when it is done.")
 	}
 	return start()
