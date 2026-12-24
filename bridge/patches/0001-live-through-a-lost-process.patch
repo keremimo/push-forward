@@ -1,0 +1,790 @@
+Live through a lost Wine process: no exception reaches the host, calls fail at once, audio is
+silent, new instances get a new process. Also sets our version.
+
+diff --git a/meson.build b/meson.build
+index 9e69128..7731a43 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1,7 +1,7 @@
+ project(
+   'yabridge',
+   'cpp',
+-  version : '5.1.1',
++  version : '5.1.1-push-hack-1',
+   meson_version : '>=0.56',
+   default_options : [
+     'warning_level=3',
+diff --git a/src/chainloader/vst3-chainloader.cpp b/src/chainloader/vst3-chainloader.cpp
+index 91fc614..c9872ea 100644
+--- a/src/chainloader/vst3-chainloader.cpp
++++ b/src/chainloader/vst3-chainloader.cpp
+@@ -121,8 +121,9 @@ bool initialize_library() {
+ 
+ extern "C" YABRIDGE_EXPORT bool ModuleEntry(void*) {
+     // This function can be called multiple times, so we should make sure to
+-    // only initialize the bridge on the first call
+-    if (active_instances.fetch_add(1, std::memory_order_seq_cst) == 0) {
++    // only initialize the bridge on the first call. A failed call doesn't count,
++    // so the host can try again without unloading this library first.
++    if (!bridge) {
+         if (!initialize_library()) {
+             return false;
+         }
+@@ -138,13 +139,15 @@ extern "C" YABRIDGE_EXPORT bool ModuleEntry(void*) {
+         }
+     }
+ 
++    active_instances.fetch_add(1, std::memory_order_seq_cst);
++
+     return true;
+ }
+ 
+ extern "C" YABRIDGE_EXPORT bool ModuleExit() {
+     // We'll free the bridge when this exits brings the reference count back to
+-    // zero
+-    if (active_instances.fetch_sub(1, std::memory_order_seq_cst) == 1) {
++    // zero. Some hosts also call this after `ModuleEntry()` failed.
++    if (bridge && active_instances.fetch_sub(1, std::memory_order_seq_cst) == 1) {
+         bridge.reset();
+     }
+ 
+@@ -152,8 +155,11 @@ extern "C" YABRIDGE_EXPORT bool ModuleExit() {
+ }
+ 
+ extern "C" YABRIDGE_EXPORT PluginFactory* GetPluginFactory() {
+-    // The host should have called `InitModule()` first
+-    assert(bridge);
++    // The host should have called `InitModule()` first, but it may have ignored
++    // that that failed
++    if (!bridge) {
++        return nullptr;
++    }
+ 
+     return yabridge_module_get_plugin_factory(bridge.get());
+ }
+diff --git a/src/common/communication/common.h b/src/common/communication/common.h
+index 7fd490f..238c871 100644
+--- a/src/common/communication/common.h
++++ b/src/common/communication/common.h
+@@ -20,6 +20,8 @@
+ #include <mutex>
+ #include <variant>
+ 
++#include <fcntl.h>
++
+ #include <bitsery/adapter/buffer.h>
+ #include <bitsery/bitsery.h>
+ #include <bitsery/traits/vector.h>
+@@ -116,6 +118,16 @@ inline ASIO_MUTABLE_BUFFER buffer(llvm::SmallVectorImpl<PodType>& data,
+ 
+ }  // namespace asio
+ 
++/**
++ * Prevent programs started by the plugin from inheriting a socket. Those can
++ * outlive the Wine plugin host, and the other side would then keep on waiting
++ * for a response since the socket never gets closed.
++ */
++template <typename Socket>
++inline void close_on_exec(Socket& socket) {
++    fcntl(socket.native_handle(), F_SETFD, FD_CLOEXEC);
++}
++
+ /**
+  * Serialize an object using bitsery and write it to a socket. This will write
+  * both the size of the serialized object and the object itself over the socket.
+@@ -575,6 +587,7 @@ class AdHocSocketHandler {
+             ghc::filesystem::create_directories(
+                 ghc::filesystem::path(endpoint.path()).parent_path());
+             acceptor_.emplace(io_context, endpoint);
++            close_on_exec(*acceptor_);
+         }
+     }
+ 
+@@ -597,6 +610,17 @@ class AdHocSocketHandler {
+         } else {
+             socket_.connect(endpoint_);
+         }
++
++        close_on_exec(socket_);
++    }
++
++    /**
++     * Shut down the primary socket without closing it. Unlike with `close()`,
++     * other threads may still be using the socket. They will be thrown a
++     * `std::system_error`.
++     */
++    void shutdown() noexcept {
++        ::shutdown(socket_.native_handle(), SHUT_RDWR);
+     }
+ 
+     /**
+@@ -665,6 +689,7 @@ class AdHocSocketHandler {
+                 asio::local::stream_protocol::socket secondary_socket(
+                     io_context_);
+                 secondary_socket.connect(endpoint_);
++                close_on_exec(secondary_socket);
+ 
+                 return callback(secondary_socket);
+             } catch (const std::system_error&) {
+@@ -738,6 +763,7 @@ class AdHocSocketHandler {
+         // The previous acceptor has already been shut down by
+         // `AdHocSocketHandler::connect()`
+         acceptor_.emplace(secondary_context, endpoint_);
++        close_on_exec(*acceptor_);
+ 
+         // This works the exact same was as `active_plugins` and
+         // `next_plugin_id` in `GroupBridge`
+@@ -755,7 +781,18 @@ class AdHocSocketHandler {
+                 active_secondary_requests[request_id] = Thread(
+                     [&, request_id](
+                         asio::local::stream_protocol::socket secondary_socket) {
+-                        secondary_callback(secondary_socket);
++                        try {
++                            secondary_callback(secondary_socket);
++                        } catch (const std::exception& error) {
++                            // On the plugin side this must never take down the
++                            // host. The other side will notice that the socket
++                            // got closed.
++                            if (!logger) {
++                                throw;
++                            }
++                            logger->get().log("Failure during a callback: " +
++                                              std::string(error.what()));
++                        }
+ 
+                         // When we have processed this request, we'll join the
+                         // thread again with the thread that's handling
+@@ -790,6 +827,14 @@ class AdHocSocketHandler {
+                 // This happens when the sockets got closed because the plugin
+                 // is being shut down
+                 break;
++            } catch (const std::exception& error) {
++                // See above
++                if (!logger) {
++                    throw;
++                }
++                logger->get().log("Failure during a callback: " +
++                                  std::string(error.what()));
++                break;
+             }
+         }
+ 
+@@ -848,6 +893,7 @@ class AdHocSocketHandler {
+                     return;
+                 }
+ 
++                close_on_exec(secondary_socket);
+                 callback(std::move(secondary_socket));
+ 
+                 accept_requests(acceptor, logger, callback);
+diff --git a/src/common/process.cpp b/src/common/process.cpp
+index d9f407d..15fd562 100644
+--- a/src/common/process.cpp
++++ b/src/common/process.cpp
+@@ -220,6 +220,14 @@ pid_t Process::Handle::pid() const noexcept {
+ }
+ 
+ bool Process::Handle::running() const noexcept {
++    // `pid_running()` sometimes fails while the process is replacing itself
++    // using `exec()`, and `yabridge-host.exe` does that a couple of times. Since
++    // this is our own child process we can ask for its status without reaping it.
++    siginfo_t info{};
++    if (waitid(P_PID, pid_, &info, WEXITED | WNOHANG | WNOWAIT) == 0) {
++        return info.si_pid == 0;
++    }
++
+     return pid_running(pid_);
+ }
+ 
+diff --git a/src/common/serialization/common.h b/src/common/serialization/common.h
+index 9b25e10..f54ac4f 100644
+--- a/src/common/serialization/common.h
++++ b/src/common/serialization/common.h
+@@ -63,7 +63,7 @@ class PrimitiveResponse {
+     }
+ 
+    private:
+-    T value_;
++    T value_{};
+ };
+ 
+ /**
+diff --git a/src/plugin/bridges/common.h b/src/plugin/bridges/common.h
+index 8a54b89..0b5d6a4 100644
+--- a/src/plugin/bridges/common.h
++++ b/src/plugin/bridges/common.h
+@@ -361,12 +361,12 @@ class PluginBridge {
+     }
+ 
+     /**
+-     * Connect the sockets, while starting another thread that will terminate
+-     * the plugin (through `std::terminate`/SIGABRT) when the host process fails
+-     * to start. This is the only way to stop listening on our sockets without
+-     * moving everything over to asynchronous listeners (which may actually be a
+-     * good idea just for this use case). Otherwise the plugin would be stuck
+-     * loading indefinitely when Wine is not configured correctly.
++     * Connect the sockets, while another thread watches the Wine host process.
++     * When that fails to start, then the thread connects to our own sockets so
++     * we'll stop waiting for them. Otherwise the plugin would be stuck loading
++     * indefinitely when Wine is not configured correctly.
++     *
++     * @throw std::runtime_error If the Wine host process has exited.
+      *
+      * TODO: Asynchronously connect our sockets so we can interrupt it, maybe
+      */
+@@ -378,28 +378,30 @@ class PluginBridge {
+         // and throw when it is not. The alternative would be to rewrite this to
+         // using `async_accept`, Asio timers, and another IO context, but
+         // I feel like this a much simpler solution.
+-        host_watchdog_handler_ = std::jthread([&](std::stop_token st) {
++        std::atomic_bool host_exited = false;
++        std::jthread watchdog_handler([&](std::stop_token st) {
+             using namespace std::literals::chrono_literals;
+ 
+             pthread_setname_np(pthread_self(), "watchdog");
+ 
+             while (!st.stop_requested()) {
++                // NOTE: This keeps going until `sockets_.connect()` is done, as
++                //       that waits for the sockets one by one
+                 if (!plugin_host_->running()) {
+-                    generic_logger_.log(
+-                        "The Wine host process has exited unexpectedly. Check "
+-                        "the output above for more information.");
+-
+-                    // Also show a desktop notification so users running from
+-                    // the GUI get a heads up
+-                    send_notification(
+-                        "Failed to start the Wine plugin host",
+-                        "Check yabridge's output for more information on what "
+-                        "went wrong. You may need to rerun your DAW from a "
+-                        "terminal and restart the plugin scanning process to "
+-                        "see the error.",
+-                        info_.native_library_path_);
+-
+-                    std::terminate();
++                    host_exited = true;
++
++                    try {
++                        for (const auto& entry :
++                             ghc::filesystem::directory_iterator(
++                                 sockets_.base_dir_)) {
++                            std::error_code err;
++                            asio::local::stream_protocol::socket(io_context_)
++                                .connect(entry.path().string(), err);
++                        }
++                    } catch (const ghc::filesystem::filesystem_error&) {
++                        // The other thread removes the socket files, so this
++                        // can happen. We'll then try again.
++                    }
+                 }
+ 
+                 std::this_thread::sleep_for(20ms);
+@@ -409,7 +411,17 @@ class PluginBridge {
+ 
+         sockets_.connect();
+ #ifndef WITH_WINEDBG
+-        host_watchdog_handler_.request_stop();
++        watchdog_handler.request_stop();
++        watchdog_handler.join();
++        if (host_exited) {
++            // Wine's server may have inherited the pipes, in which case there
++            // would never be an end to them
++            io_context_.stop();
++
++            throw std::runtime_error(
++                "The Wine host process has exited unexpectedly. Check the "
++                "output above for more information.");
++        }
+ #endif
+     }
+ 
+@@ -499,14 +511,4 @@ class PluginBridge {
+      * STDOUT and STDERR messages.
+      */
+     std::jthread wine_io_handler_;
+-
+-   private:
+-    /**
+-     * A thread used during the initialisation process to terminate listening on
+-     * the sockets if the Wine process cannot start for whatever reason. This
+-     * has to be defined here instead of in the constructor we can't simply
+-     * detach the thread as it has to check whether the VST host is still
+-     * running.
+-     */
+-    std::jthread host_watchdog_handler_;
+ };
+diff --git a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
+index 4a44d31..1a6043c 100644
+--- a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
++++ b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
+@@ -93,9 +93,6 @@ Vst3PlugViewProxyImpl::Vst3PlugViewProxyImpl(
+ Vst3PlugViewProxyImpl::~Vst3PlugViewProxyImpl() noexcept {
+     // Also drop the plug view smart pointer on the Wine side when this gets
+     // dropped
+-    // NOTE: This can actually throw (e.g. out of memory or the socket got
+-    //       closed). But if that were to happen, then we wouldn't be able to
+-    //       recover from it anyways.
+     bridge_.send_mutually_recursive_message(
+         Vst3PlugViewProxy::Destruct{.owner_instance_id = owner_instance_id()});
+ }
+diff --git a/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
+index 87d7b1c..38f19d6 100644
+--- a/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
++++ b/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
+@@ -47,6 +47,20 @@ Vst3PluginFactoryProxyImpl::createInstance(Steinberg::FIDString cid,
+         return Steinberg::kInvalidArgument;
+     }
+ 
++    // The plugin factory outlives the Wine plugin host if that crashes, and the
++    // host will still expect to be able to create new instances with it
++    *obj = nullptr;
++    if (bridge_.lost()) {
++        try {
++            return bridge_.successor_factory()->createInstance(cid, _iid, obj);
++        } catch (const std::exception& error) {
++            bridge_.logger_.log("Could not restart the Wine host process: " +
++                                std::string(error.what()));
++
++            return Steinberg::kInternalError;
++        }
++    }
++
+     Steinberg::TUID cid_array;
+     std::copy(cid, cid + std::extent_v<Steinberg::TUID>, cid_array);
+ 
+@@ -75,6 +89,9 @@ Vst3PluginFactoryProxyImpl::createInstance(Steinberg::FIDString cid,
+     std::variant<Vst3PluginProxy::ConstructArgs, UniversalTResult> result =
+         bridge_.send_mutually_recursive_message(Vst3PluginProxy::Construct{
+             .cid = cid_array, .requested_interface = requested_interface});
++    if (bridge_.lost()) {
++        return Steinberg::kInternalError;
++    }
+ 
+     return std::visit(
+         overload{
+@@ -85,6 +102,10 @@ Vst3PluginFactoryProxyImpl::createInstance(Steinberg::FIDString cid,
+                 // `Steinberg::owned()` to adopt it to an `IPtr<T>`.
+                 Vst3PluginProxyImpl* proxy_object =
+                     new Vst3PluginProxyImpl(bridge_, std::move(args));
++                if (bridge_.lost()) {
++                    proxy_object->release();
++                    return Steinberg::kInternalError;
++                }
+ 
+                 // We return a properly downcasted version of the proxy object
+                 // we just created
+diff --git a/src/plugin/bridges/vst3-impls/plugin-factory-proxy.h b/src/plugin/bridges/vst3-impls/plugin-factory-proxy.h
+index e6d893a..b2f2ca3 100644
+--- a/src/plugin/bridges/vst3-impls/plugin-factory-proxy.h
++++ b/src/plugin/bridges/vst3-impls/plugin-factory-proxy.h
+@@ -40,6 +40,12 @@ class Vst3PluginFactoryProxyImpl : public Vst3PluginFactoryProxy {
+                                       void** obj) override;
+     tresult PLUGIN_API setHostContext(Steinberg::FUnknown* context) override;
+ 
++    /**
++     * An host context if we get passed one through
++     * `IPluginFactory3::setHostContext()`.
++     */
++    Steinberg::IPtr<Steinberg::FUnknown> host_context_;
++
+     // The following pointers are cast from `host_context` if
+     // `IPluginFactory3::setHostContext()` has been called
+ 
+@@ -49,10 +55,4 @@ class Vst3PluginFactoryProxyImpl : public Vst3PluginFactoryProxy {
+ 
+    private:
+     Vst3PluginBridge& bridge_;
+-
+-    /**
+-     * An host context if we get passed one through
+-     * `IPluginFactory3::setHostContext()`.
+-     */
+-    Steinberg::IPtr<Steinberg::FUnknown> host_context_;
+ };
+diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
+index e47ce3b..caafeb1 100644
+--- a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
++++ b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
+@@ -16,6 +16,8 @@
+ 
+ #include "plugin-proxy.h"
+ 
++#include <cstring>
++
+ #include <pluginterfaces/vst/ivstmidicontrollers.h>
+ 
+ #include "plug-view-proxy.h"
+@@ -48,9 +50,6 @@ Vst3PluginProxyImpl::Vst3PluginProxyImpl(Vst3PluginBridge& bridge,
+ }
+ 
+ Vst3PluginProxyImpl::~Vst3PluginProxyImpl() noexcept {
+-    // NOTE: This can actually throw (e.g. out of memory or the socket got
+-    //       closed). But if that were to happen, then we wouldn't be able to
+-    //       recover from it anyways.
+     bridge_.send_message(
+         Vst3PluginProxy::Destruct{.instance_id = instance_id()});
+     bridge_.unregister_plugin_proxy(*this);
+@@ -210,8 +209,40 @@ tresult PLUGIN_API Vst3PluginProxyImpl::setProcessing(TBool state) {
+         .instance_id = instance_id(), .state = state});
+ }
+ 
++/**
++ * What `IAudioProcessor::process()` does without a Wine plugin host: write
++ * silence to all outputs, and tell the host that everything's fine.
++ */
++static tresult process_silence(Steinberg::Vst::ProcessData& data) noexcept {
++    const size_t sample_size =
++        data.symbolicSampleSize == Steinberg::Vst::kSample64 ? sizeof(double)
++                                                             : sizeof(float);
++    for (int bus = 0; data.outputs && bus < data.numOutputs; bus++) {
++        Steinberg::Vst::AudioBusBuffers& output = data.outputs[bus];
++        output.silenceFlags = ~static_cast<uint64>(0);
++
++        // This is a union, so it doesn't matter which one we use here
++        for (int channel = 0;
++             output.channelBuffers32 && channel < output.numChannels;
++             channel++) {
++            if (output.channelBuffers32[channel]) {
++                std::memset(output.channelBuffers32[channel], 0,
++                            data.numSamples * sample_size);
++            }
++        }
++    }
++
++    return Steinberg::kResultOk;
++}
++
+ tresult PLUGIN_API
+ Vst3PluginProxyImpl::process(Steinberg::Vst::ProcessData& data) {
++    // The buffers won't exist if the Wine plugin host was already gone during
++    // `setActive()`
++    if (bridge_.lost() || !process_buffers_) {
++        return process_silence(data);
++    }
++
+     // We'll synchronize the scheduling priority of the audio thread on the Wine
+     // plugin host with that of the host's audio thread every once in a while
+     std::optional<int> new_realtime_priority = std::nullopt;
+@@ -225,7 +256,6 @@ Vst3PluginProxyImpl::process(Steinberg::Vst::ProcessData& data) {
+     // We reuse this existing object to avoid allocations.
+     // `YaProcessData::repopulate()` will write the input audio to the shared
+     // audio buffers, so they're not stored within the request object itself.
+-    assert(process_buffers_);
+     process_request_.instance_id = instance_id();
+     process_request_.data.repopulate(data, *process_buffers_);
+     process_request_.new_realtime_priority = new_realtime_priority;
+@@ -246,9 +276,11 @@ Vst3PluginProxyImpl::process(Steinberg::Vst::ProcessData& data) {
+ 
+     // We'll also receive the response into an existing object so we can also
+     // avoid heap allocations there
+-    bridge_.receive_audio_processor_message_into(
+-        MessageReference<YaAudioProcessor::Process>(process_request_),
+-        process_response_);
++    if (!bridge_.receive_audio_processor_message_into(
++            MessageReference<YaAudioProcessor::Process>(process_request_),
++            process_response_)) {
++        return process_silence(data);
++    }
+ 
+     // At this point the shared audio buffers should contain the output audio,
+     // so we'll write that back to the host along with any metadata (which in
+@@ -369,7 +401,8 @@ Vst3PluginProxyImpl::getBusInfo(Steinberg::Vst::MediaType type,
+ 
+     bus = response.bus;
+ 
+-    {
++    // The cache can only store successful results
++    if (response.result == Steinberg::kResultOk) {
+         std::lock_guard lock(processing_bus_cache_mutex_);
+         if (processing_bus_cache_) {
+             processing_bus_cache_->bus_info[args] = response.bus;
+@@ -498,7 +531,13 @@ tresult PLUGIN_API Vst3PluginProxyImpl::connect(IConnectionPoint* other) {
+     // issues when using multiple instances of the plugin. If we cannot figure
+     // out which object the plugins are connected to, we'll still proxy the
+     // host's connection proxy.
+-    if (auto other_instance = dynamic_cast<Vst3PluginProxy*>(other)) {
++    if (auto other_instance = dynamic_cast<Vst3PluginProxyImpl*>(other)) {
++        // The instance IDs are only valid within the same Wine plugin host. That
++        // may have crashed and restarted between creating the two instances.
++        if (&other_instance->bridge_ != &bridge_) {
++            return Steinberg::kResultFalse;
++        }
++
+         connected_instance_id_ = other_instance->instance_id();
+ 
+         return bridge_.send_message(
+@@ -596,6 +635,11 @@ Vst3PluginProxyImpl::notify(Steinberg::Vst::IMessage* message) {
+                     *reinterpret_cast<Vst3PluginProxyImpl*>(
+                         static_cast<size_t>(other_object_ptr));
+ 
++                // See `connect()`
++                if (&other_object.bridge_ != &bridge_) {
++                    return Steinberg::kResultFalse;
++                }
++
+                 other_object.connected_instance_id_ = instance_id();
+ 
+                 return Steinberg::kResultOk;
+@@ -1044,6 +1088,11 @@ tresult PLUGIN_API Vst3PluginProxyImpl::initialize(FUnknown* context) {
+                 .host_context_args = Vst3HostContextProxy::ConstructArgs(
+                     host_context_, instance_id())});
+ 
++        // Without a response there are no interfaces to update to
++        if (bridge_.lost()) {
++            return response.result;
++        }
++
+         // HACK: For some reason, Waves plugins will only allow querying the
+         //       `IEditController` interface after this point, so we need to
+         //       update the list of interfaces we support for this object.
+diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
+index a7e995f..8c978f7 100644
+--- a/src/plugin/bridges/vst3.cpp
++++ b/src/plugin/bridges/vst3.cpp
+@@ -36,7 +36,8 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
+                                              .string()),
+                   true);
+           }),
+-      logger_(generic_logger_) {
++      logger_(generic_logger_),
++      plugin_path_(plugin_path) {
+     log_init_message();
+ 
+     // This will block until all sockets have been connected to by the Wine VST
+@@ -408,10 +409,25 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
+                         ->notifyUnitByBusChange();
+                 },
+             });
++
++        // The sockets are closed, so there's either no Wine plugin host anymore
++        // or we're shutting down
++        lose_host();
++        if (!shutting_down_) {
++            generic_logger_.log(
++                "The Wine host process has exited unexpectedly. The plugin's "
++                "instances won't do anything anymore.");
++        }
+     });
+ }
+ 
+ Vst3PluginBridge::~Vst3PluginBridge() noexcept {
++    // After this no other thread uses the sockets anymore, so it's safe to
++    // close them
++    shutting_down_ = true;
++    lose_host();
++    host_callback_handler_.join();
++
+     try {
+         // Drop all work make sure all sockets are closed
+         plugin_host_->terminate();
+@@ -435,9 +451,11 @@ Steinberg::IPluginFactory* Vst3PluginBridge::get_plugin_factory() {
+         // have started before this since the Wine plugin host will request a
+         // copy of the configuration during its initialization.
+         Vst3PluginFactoryProxy::ConstructArgs factory_args =
+-            sockets_.host_plugin_control_.send_message(
+-                Vst3PluginFactoryProxy::Construct{},
+-                std::pair<Vst3Logger&, bool>(logger_, true));
++            send_message(Vst3PluginFactoryProxy::Construct{});
++        if (lost()) {
++            return nullptr;
++        }
++
+         plugin_factory_ = Steinberg::owned(
+             new Vst3PluginFactoryProxyImpl(*this, std::move(factory_args)));
+     }
+@@ -449,8 +467,38 @@ Steinberg::IPluginFactory* Vst3PluginBridge::get_plugin_factory() {
+     return plugin_factory_;
+ }
+ 
++void Vst3PluginBridge::lose_host() noexcept {
++    if (!lost_.exchange(true)) {
++        sockets_.host_plugin_control_.shutdown();
++        sockets_.plugin_host_callback_.shutdown();
++    }
++}
++
++Steinberg::IPtr<Vst3PluginFactoryProxyImpl>
++Vst3PluginBridge::successor_factory() {
++    std::lock_guard lock(successor_mutex_);
++    if (!successor_) {
++        auto bridge = std::make_unique<Vst3PluginBridge>(plugin_path_);
++        if (Steinberg::IPluginFactory* factory = bridge->get_plugin_factory()) {
++            // `bridge` also holds on to this
++            factory->release();
++        } else {
++            throw std::runtime_error("The Wine host process has exited");
++        }
++
++        if (plugin_factory_->host_context_) {
++            bridge->plugin_factory_->setHostContext(
++                plugin_factory_->host_context_);
++        }
++
++        successor_ = std::move(bridge);
++    }
++
++    return successor_->plugin_factory_;
++}
++
+ std::pair<Vst3PluginProxyImpl&, std::shared_lock<std::shared_mutex>>
+-Vst3PluginBridge::get_proxy(size_t instance_id) noexcept {
++Vst3PluginBridge::get_proxy(size_t instance_id) {
+     std::shared_lock lock(plugin_proxies_mutex_);
+ 
+     return std::pair<Vst3PluginProxyImpl&, std::shared_lock<std::shared_mutex>>(
+@@ -468,7 +516,12 @@ void Vst3PluginBridge::register_plugin_proxy(
+     // be run in the audio processing loop
+     if (proxy_object.YaAudioProcessor::supported() ||
+         proxy_object.YaComponent::supported()) {
+-        sockets_.add_audio_processor_and_connect(proxy_object.instance_id());
++        send_or_fail([&]() {
++            sockets_.add_audio_processor_and_connect(
++                proxy_object.instance_id());
++
++            return Ack{};
++        });
+     }
+ }
+ 
+diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
+index 2dc40f2..5a4aa14 100644
+--- a/src/plugin/bridges/vst3.h
++++ b/src/plugin/bridges/vst3.h
+@@ -85,9 +85,13 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+      * instance's lifetime. This is mostly just to save some boilerplate
+      * everywhere. Use C++17's structured binding as syntactic sugar to not have
+      * to deal with the lock handle.
++     *
++     * @throw std::out_of_range If the instance no longer exists. This can happen
++     *   when the Wine plugin host was killed right after it did a callback,
++     *   since we then don't wait for it when destroying the instance.
+      */
+     std::pair<Vst3PluginProxyImpl&, std::shared_lock<std::shared_mutex>>
+-    get_proxy(size_t instance_id) noexcept;
++    get_proxy(size_t instance_id);
+ 
+     /**
+      * Add a `Vst3PluginProxyImpl` to the list of registered proxy objects so we
+@@ -125,8 +129,10 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+      */
+     template <typename T>
+     typename T::Response send_message(const T& object) {
+-        return sockets_.host_plugin_control_.send_message(
+-            object, std::pair<Vst3Logger&, bool>(logger_, true));
++        return send_or_fail([&]() {
++            return sockets_.host_plugin_control_.send_message(
++                object, std::pair<Vst3Logger&, bool>(logger_, true));
++        });
+     }
+ 
+     /**
+@@ -137,8 +143,10 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+      */
+     template <typename T>
+     typename T::Response send_audio_processor_message(const T& object) {
+-        return sockets_.send_audio_processor_message(
+-            object, std::pair<Vst3Logger&, bool>(logger_, true));
++        return send_or_fail([&]() {
++            return sockets_.send_audio_processor_message(
++                object, std::pair<Vst3Logger&, bool>(logger_, true));
++        });
+     }
+ 
+     /**
+@@ -146,16 +154,40 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+      * plugin instance, receiving the results into an existing object. This is
+      * similar to the `send_audio_processor_message()` above, but this lets us
+      * avoid allocations in response objects that contain heap data.
++     *
++     * @return Whether we got a response. If not, then `response_object` may
++     *   contain anything and should not be used.
+      */
+     template <typename T>
+-    typename T::Response& receive_audio_processor_message_into(
++    bool receive_audio_processor_message_into(
+         const T& object,
+         typename T::Response& response_object) {
+-        return sockets_.receive_audio_processor_message_into(
+-            object, response_object,
+-            std::pair<Vst3Logger&, bool>(logger_, true));
++        return send_or_fail([&]() {
++            sockets_.receive_audio_processor_message_into(
++                object, response_object,
++                std::pair<Vst3Logger&, bool>(logger_, true));
++
++            return true;
++        });
+     }
+ 
++    /**
++     * Whether the Wine plugin host is gone. This never changes back. All of the
++     * functions above will then immediately return a default initialized
++     * response, which means `kResultFalse`, 0, or an empty object.
++     */
++    bool lost() const noexcept { return lost_; }
++
++    /**
++     * Start a new Wine plugin host after this bridge lost its own, and get the
++     * plugin factory from there. The host doesn't know about any of this and
++     * keeps using this bridge's factory to create new instances, so that will
++     * then use this one. Existing instances stay with this bridge.
++     *
++     * @throw std::runtime_error If the Wine plugin host could not be started.
++     */
++    Steinberg::IPtr<Vst3PluginFactoryProxyImpl> successor_factory();
++
+     /**
+      * Send a message, and allow other threads to call functions on _this
+      * thread_ while we're waiting for a response. This lets us execute
+@@ -197,6 +229,51 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+     Vst3Logger logger_;
+ 
+    private:
++    /**
++     * Every VST3 call from the host ends up in here. The host won't catch any
++     * exceptions, so this is where they need to stop. After the first failure
++     * we can no longer know what's still in the sockets, so then the Wine
++     * plugin host is considered to be lost. Later calls won't touch the sockets
++     * anymore, so they cannot block or allocate.
++     */
++    template <std::invocable F>
++    std::invoke_result_t<F> send_or_fail(F&& send) noexcept {
++        if (!lost_) {
++            try {
++                return send();
++            } catch (const std::exception&) {
++                // No logging, this may be the audio thread.
++                // `host_callback_handler_` will do that.
++                lose_host();
++            }
++        }
++
++        return std::invoke_result_t<F>{};
++    }
++
++    /**
++     * Set `lost_`, and shut down the main sockets. If the Wine plugin host is
++     * somehow still running then it will exit because of that, and other threads
++     * waiting for a response will stop waiting.
++     */
++    void lose_host() noexcept;
++
++    std::atomic_bool lost_ = false;
++    std::atomic_bool shutting_down_ = false;
++
++    /**
++     * The path passed to the constructor, for `successor_factory()`.
++     */
++    const ghc::filesystem::path plugin_path_;
++
++    /**
++     * Only used after `lost_` has been set. Can in turn also get a successor.
++     *
++     * @see successor_factory
++     */
++    std::unique_ptr<Vst3PluginBridge> successor_;
++    std::mutex successor_mutex_;
++
+     /**
+      * Handles callbacks from the plugin to the host over the
+      * `plugin_host_callback_` sockets.

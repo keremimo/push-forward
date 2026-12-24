@@ -55,3 +55,6 @@ core/livedevice/vst3/.build/
 
 # Rust build output
 target/
+
+# Sources and scratch of our yabridge build
+bridge/.build/

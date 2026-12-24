@@ -210,6 +210,10 @@ This script runs one command in a new Docker container, on a copy of the files. 
 
 The release check on GitHub builds the program again before it builds the release. If the result is not the committed program, it stops and shows no number.
 
+## bridge/build.sh and bridge/test.sh
+
+`bridge/build.sh OUT` builds our version of yabridge in Docker. `bridge/test.sh OUT` kills the processes of Windows plugins in many ways and checks that the host lives on. See [bridge/README.md](../bridge/README.md).
+
 ## name_test.sh
 
 ```bash

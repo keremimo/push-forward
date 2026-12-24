@@ -78,6 +78,8 @@ crates/compare/fonts.sh --check    # crates/push-draw/src/fonts.bin is still wha
 crates/compare/record.sh --check   # what the Go code draws, sends and stores is still what crates/compare/rec/ says (Go, Docker). After a wanted change: record.sh
 ```
 
+`bridge/` holds our patches to yabridge 5.1.1 (Windows plugins), so that a plugin's process that ends never takes Live with it. No source of yabridge and no program goes into the repo. After a change of a patch: `bridge/build.sh OUT`, then `bridge/test.sh OUT` (Docker, about 5 minutes). See [bridge/README.md](bridge/README.md).
+
 Tests and builds in Docker get their files as a copy (`scripts/box.sh`, tar on stdin), never from a
 mounted repo: on a Mac a mounted folder shows old state for a moment after a change, so a test could
 say ok to old files.

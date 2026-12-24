@@ -1,0 +1,830 @@
+// Small VST3 host that kills the plugin's process and looks if it lives on itself.
+//   host CASE PLUGIN.so [OTHER.so]     exit 0: all good. 1: wrong answer. 99: hang. signal: crash
+// PLUGIN.so is yabridge's chainloader in a bundle.
+#include <X11/Xlib.h>
+#include <dirent.h>
+#include <dlfcn.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <pluginterfaces/base/ibstream.h>
+#include <pluginterfaces/base/ipluginbase.h>
+#include <pluginterfaces/gui/iplugview.h>
+#include <pluginterfaces/gui/iplugviewcontentscalesupport.h>
+#include <pluginterfaces/vst/ivstaudioprocessor.h>
+#include <pluginterfaces/vst/ivstcomponent.h>
+#include <pluginterfaces/vst/ivsteditcontroller.h>
+#include <pluginterfaces/vst/ivstevents.h>
+#include <pluginterfaces/vst/ivsthostapplication.h>
+#include <pluginterfaces/vst/ivstmessage.h>
+#include <pluginterfaces/vst/ivstmidicontrollers.h>
+#include <pluginterfaces/vst/ivstunits.h>
+
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+using Clock = std::chrono::steady_clock;
+
+static double ms_since(Clock::time_point t) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - t).count();
+}
+static void nap(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+[[noreturn]] static void fail(const char* format, ...) {
+    va_list args;
+    va_start(args, format);
+    fprintf(stderr, "FAIL: ");
+    vfprintf(stderr, format, args);
+    fprintf(stderr, "\n");
+    _exit(1);
+}
+
+// What the audio thread asks from malloc
+static thread_local bool counting = false;
+static std::atomic_long allocations{0};
+extern "C" void* __libc_malloc(size_t);
+extern "C" void* malloc(size_t size) {
+    if (counting) allocations++;
+    return __libc_malloc(size);
+}
+
+#define REFS(CLASS_IID, CLASS)                                               \
+    uint32 PLUGIN_API addRef() override { return 1000; }                     \
+    uint32 PLUGIN_API release() override { return 1000; }                    \
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override { \
+        QUERY_INTERFACE(iid, obj, FUnknown::iid, CLASS)                      \
+        QUERY_INTERFACE(iid, obj, CLASS_IID, CLASS)                          \
+        *obj = nullptr;                                                      \
+        return kNoInterface;                                                 \
+    }
+
+struct App : IHostApplication {
+    REFS(IHostApplication::iid, IHostApplication)
+    tresult PLUGIN_API getName(String128 name) override {
+        name[0] = u'T';
+        name[1] = 0;
+        return kResultOk;
+    }
+    tresult PLUGIN_API createInstance(TUID, TUID, void** obj) override {
+        *obj = nullptr;
+        return kNotImplemented;
+    }
+} app;
+
+struct Handler : IComponentHandler {
+    std::atomic_long edits{0};
+    REFS(IComponentHandler::iid, IComponentHandler)
+    tresult PLUGIN_API beginEdit(ParamID) override { return kResultOk; }
+    tresult PLUGIN_API performEdit(ParamID, ParamValue) override {
+        edits++;
+        return kResultOk;
+    }
+    tresult PLUGIN_API endEdit(ParamID) override { return kResultOk; }
+    tresult PLUGIN_API restartComponent(int32) override { return kResultOk; }
+} handler;
+
+struct Memory : IBStream {
+    std::vector<char> data;
+    size_t at = 0;
+    REFS(IBStream::iid, IBStream)
+    tresult PLUGIN_API read(void* to, int32 n, int32* done) override {
+        const size_t some = std::min<size_t>(n, data.size() - at);
+        memcpy(to, data.data() + at, some);
+        at += some;
+        if (done) *done = some;
+        return kResultOk;
+    }
+    tresult PLUGIN_API write(void* from, int32 n, int32* done) override {
+        data.resize(std::max(data.size(), at + n));
+        if (n) memcpy(data.data() + at, from, n);
+        at += n;
+        if (done) *done = n;
+        return kResultOk;
+    }
+    tresult PLUGIN_API seek(int64 pos, int32 mode, int64* now) override {
+        at = pos + (mode == kIBSeekSet ? 0 : mode == kIBSeekCur ? at : data.size());
+        if (now) *now = at;
+        return kResultOk;
+    }
+    tresult PLUGIN_API tell(int64* now) override {
+        *now = at;
+        return kResultOk;
+    }
+};
+
+struct Note : IEventList {
+    int32 count = 0;
+    REFS(IEventList::iid, IEventList)
+    int32 PLUGIN_API getEventCount() override { return count; }
+    tresult PLUGIN_API getEvent(int32, Event& e) override {
+        e = {};
+        e.type = Event::kNoteOnEvent;
+        e.noteOn.pitch = 60;
+        e.noteOn.velocity = 0.9f;
+        e.noteOn.noteId = -1;
+        return kResultOk;
+    }
+    tresult PLUGIN_API addEvent(Event&) override { return kResultOk; }
+};
+
+// Host window with a run loop, as Live has. Only the main thread runs it.
+struct Frame : IPlugFrame, Linux::IRunLoop {
+    std::map<Linux::IEventHandler*, int> handlers;
+    std::atomic_long resizes{0};
+    uint32 PLUGIN_API addRef() override { return 1000; }
+    uint32 PLUGIN_API release() override { return 1000; }
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+        QUERY_INTERFACE(iid, obj, FUnknown::iid, IPlugFrame)
+        QUERY_INTERFACE(iid, obj, IPlugFrame::iid, IPlugFrame)
+        QUERY_INTERFACE(iid, obj, Linux::IRunLoop::iid, Linux::IRunLoop)
+        *obj = nullptr;
+        return kNoInterface;
+    }
+    tresult PLUGIN_API resizeView(IPlugView* view, ViewRect* size) override {
+        resizes++;
+        return view->onSize(size);
+    }
+    tresult PLUGIN_API registerEventHandler(Linux::IEventHandler* h, Linux::FileDescriptor fd) override {
+        handlers[h] = fd;
+        return kResultOk;
+    }
+    tresult PLUGIN_API unregisterEventHandler(Linux::IEventHandler* h) override {
+        handlers.erase(h);
+        return kResultOk;
+    }
+    tresult PLUGIN_API registerTimer(Linux::ITimerHandler*, Linux::TimerInterval) override { return kNotImplemented; }
+    tresult PLUGIN_API unregisterTimer(Linux::ITimerHandler*) override { return kNotImplemented; }
+    void run(int ms) {
+        const auto start = Clock::now();
+        while (ms_since(start) < ms) {
+            const auto now = handlers;
+            for (auto& [h, fd] : now) {
+                pollfd p{fd, POLLIN, 0};
+                if (poll(&p, 1, 0) > 0 && handlers.count(h)) h->onFDIsSet(fd);
+            }
+            nap(1);
+        }
+    }
+} frame;
+
+static Display* display;
+static Window window;
+
+// ---- processes
+
+static std::string slurp(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+static char state_of(int pid) {
+    const std::string stat = slurp("/proc/" + std::to_string(pid) + "/stat");
+    const size_t end = stat.rfind(')');
+    return end == std::string::npos ? 0 : stat[end + 2];
+}
+static bool lives(int pid) {
+    const char state = state_of(pid);
+    return state && state != 'Z' && state != 'X';
+}
+// Our living children that run yabridge-host for a plugin with this in its path
+static std::vector<int> hosts_of(const std::string& name) {
+    std::vector<int> found;
+    DIR* proc = opendir("/proc");
+    while (dirent* entry = readdir(proc)) {
+        const int pid = atoi(entry->d_name);
+        if (pid <= 0 || !lives(pid)) continue;
+        const std::string stat = slurp("/proc/" + std::to_string(pid) + "/stat");
+        const size_t end = stat.rfind(')');
+        if (end == std::string::npos || atoi(stat.c_str() + end + 4) != getpid()) continue;
+        const std::string cmd = slurp("/proc/" + std::to_string(pid) + "/cmdline");
+        if (cmd.find("yabridge-host") != std::string::npos && cmd.find(name) != std::string::npos) found.push_back(pid);
+    }
+    closedir(proc);
+    return found;
+}
+
+// ---- plugin
+
+struct Module {
+    std::string path, name;
+    void* lib = nullptr;
+    IPluginFactory* factory = nullptr;
+    explicit Module(const std::string& p) : path(p) {
+        name = p.substr(p.rfind('/') + 1);
+        name = name.substr(0, name.rfind('.'));
+    }
+    bool open() {
+        lib = dlopen(path.c_str(), RTLD_NOW);
+        if (!lib) fail("dlopen: %s", dlerror());
+        if (!reinterpret_cast<bool (*)(void*)>(dlsym(lib, "ModuleEntry"))(lib)) return false;
+        factory = reinterpret_cast<IPluginFactory* (*)()>(dlsym(lib, "GetPluginFactory"))();
+        return factory != nullptr;
+    }
+    void close() {
+        if (factory) factory->release();
+        factory = nullptr;
+        reinterpret_cast<bool (*)()>(dlsym(lib, "ModuleExit"))();
+        dlclose(lib);
+        lib = nullptr;
+    }
+    // kill -9. wait: until the kernel is done with it.
+    void kill9(bool wait = true) {
+        const auto pids = hosts_of(name);
+        if (pids.empty()) fail("no process to kill for %s", name.c_str());
+        for (int pid : pids) kill(pid, SIGKILL);
+        if (wait) gone(pids);
+    }
+    static void gone(const std::vector<int>& pids) {
+        for (int pid : pids) {
+            const auto start = Clock::now();
+            while (lives(pid)) {
+                if (ms_since(start) > 5000) fail("process %d does not end", pid);
+                nap(1);
+            }
+        }
+    }
+};
+
+constexpr int kBlock = 128;
+
+struct Instance {
+    Module& module;
+    IComponent* comp = nullptr;
+    IAudioProcessor* proc = nullptr;
+    IEditController* ctrl = nullptr;
+    IConnectionPoint *cp1 = nullptr, *cp2 = nullptr;
+    IPlugView* view = nullptr;
+    bool attached = false;
+    float left[kBlock], right[kBlock];
+    explicit Instance(Module& m) : module(m) {}
+
+    template <typename T>
+    static T* ask(FUnknown* from) {
+        void* obj = nullptr;
+        return from && from->queryInterface(T::iid, &obj) == kResultOk ? static_cast<T*>(obj) : nullptr;
+    }
+
+    // First class with this category
+    bool make(const char* category, const TUID iid, void** obj) {
+        for (int32 i = 0; i < module.factory->countClasses(); i++) {
+            PClassInfo info;
+            if (module.factory->getClassInfo(i, &info) == kResultOk && !strcmp(info.category, category)) {
+                return module.factory->createInstance(info.cid, iid, obj) == kResultOk && *obj;
+            }
+        }
+        return false;
+    }
+    // Goes on after errors, as a careless host does. Returns if all went well.
+    bool open(bool editor) {
+        bool good = make(kVstAudioEffectClass, IComponent::iid, reinterpret_cast<void**>(&comp));
+        if (!comp) return false;
+        good &= comp->initialize(&app) == kResultOk;
+        proc = ask<IAudioProcessor>(comp);
+        ctrl = ask<IEditController>(comp);
+        if (!ctrl) {
+            TUID cid;
+            if (comp->getControllerClassId(cid) == kResultOk) {
+                good &= module.factory->createInstance(cid, IEditController::iid, reinterpret_cast<void**>(&ctrl)) == kResultOk;
+                if (ctrl) good &= ctrl->initialize(&app) == kResultOk;
+            }
+        }
+        if (ctrl) {
+            ctrl->setComponentHandler(&handler);
+            cp1 = ask<IConnectionPoint>(comp);
+            cp2 = ask<IConnectionPoint>(ctrl);
+            if (cp1 && cp2 && cp1 != cp2) {
+                cp1->connect(cp2);
+                cp2->connect(cp1);
+            }
+        }
+        if (!proc) return false;
+        SpeakerArrangement stereo = SpeakerArr::kStereo;
+        proc->setBusArrangements(nullptr, 0, &stereo, 1);
+        ProcessSetup setup{kRealtime, kSample32, kBlock, 48000};
+        good &= proc->setupProcessing(setup) == kResultOk;
+        comp->activateBus(kAudio, kOutput, 0, true);
+        good &= comp->setActive(true) == kResultOk;
+        proc->setProcessing(true);
+        if (editor && ctrl) good &= open_editor();
+        return good && ctrl;
+    }
+    bool open_editor() {
+        view = ctrl->createView(ViewType::kEditor);
+        if (!view) return false;
+        view->setFrame(&frame);
+        attached = view->attached(reinterpret_cast<void*>(window), kPlatformTypeX11EmbedWindowID) == kResultOk;
+        // Plugins ask for their size now, and wait until we answer
+        if (!getenv("BRIDGE_RESIZE")) frame.run(100);
+        return attached;
+    }
+    void close_editor() {
+        if (!view) return;
+        view->setFrame(nullptr);
+        view->removed();
+        view->release();
+        view = nullptr;
+    }
+    void close() {
+        close_editor();
+        if (proc) proc->setProcessing(false);
+        if (comp) comp->setActive(false);
+        if (cp1 && cp2 && cp1 != cp2) {
+            cp1->disconnect(cp2);
+            cp2->disconnect(cp1);
+        }
+        if (cp1) cp1->release();
+        if (cp2) cp2->release();
+        if (ctrl) {
+            ctrl->setComponentHandler(nullptr);
+            ctrl->terminate();
+            ctrl->release();
+        }
+        if (comp) comp->terminate();
+        if (proc) proc->release();
+        if (comp) comp->release();
+        comp = nullptr;
+        proc = nullptr;
+        ctrl = nullptr;
+        cp1 = cp2 = nullptr;
+    }
+
+    // Loudest sample of one block. Fills the buffer with rubbish first.
+    float block(bool note = false) {
+        std::fill_n(left, kBlock, 99.f);
+        std::fill_n(right, kBlock, 99.f);
+        float* channels[2] = {left, right};
+        AudioBusBuffers out;
+        out.numChannels = 2;
+        out.channelBuffers32 = channels;
+        Note events;
+        events.count = note;
+        ProcessData data;
+        data.processMode = kRealtime;
+        data.symbolicSampleSize = kSample32;
+        data.numSamples = kBlock;
+        data.numOutputs = 1;
+        data.outputs = &out;
+        data.inputEvents = &events;
+        ProcessContext context{};
+        context.sampleRate = 48000;
+        data.processContext = &context;
+        if (proc->process(data) != kResultOk) return -1;
+        float loud = 0;
+        for (int i = 0; i < kBlock; i++) loud = std::max({loud, std::fabs(left[i]), std::fabs(right[i])});
+        return loud;
+    }
+    bool sounds() {
+        for (int i = 0; i < 400; i++) {
+            const float loud = block(i % 100 == 0);
+            if (loud > 0.001f && loud < 50) return true;
+        }
+        return false;
+    }
+};
+
+// A plain new instance has to play
+static void must_work(Module& module, const char* when) {
+    Instance fresh(module);
+    const auto start = Clock::now();
+    if (!fresh.open(!getenv("BRIDGE_NO_EDITOR"))) fail("new instance %s: does not open", when);
+    if (!fresh.sounds()) fail("new instance %s: no sound", when);
+    fprintf(stderr, "  new instance %s: plays after %.0f ms\n", when, ms_since(start));
+    fresh.close();
+}
+
+static void timed(const char* what, const std::function<void()>& call) {
+    const auto start = Clock::now();
+    call();
+    const double took = ms_since(start);
+    if (took > 1000) fail("%s took %.0f ms", what, took);
+}
+
+// ---- the cases
+
+// true: the answer is not one of a living plugin
+using Call = std::function<bool(Instance&)>;
+static bool bad(tresult result) { return result != kResultOk; }
+static std::vector<std::pair<std::string, Call>> calls() {
+    static Memory state;
+    static ViewRect rect(0, 0, 200, 100);
+    static BusInfo bus;
+    static RoutingInfo route;
+    static SpeakerArrangement arr = SpeakerArr::kStereo;
+    static ProcessSetup setup{kRealtime, kSample32, kBlock, 48000};
+    static TUID cid;
+    static String128 text{};
+    static ParamValue value;
+    static ParameterInfo param;
+    static ParamID id;
+    state.data.assign(1 << 20, 'y');
+    state.at = 0;
+    return {
+        {"attached", [](Instance& i) { return bad(i.view->attached(reinterpret_cast<void*>(window), kPlatformTypeX11EmbedWindowID)); }},
+        {"createView", [](Instance& i) { return i.ctrl->createView(ViewType::kEditor) == nullptr; }},
+        {"viewRelease", [](Instance& i) { i.view->release(); i.view = nullptr; return true; }},
+        {"viewRemoved", [](Instance& i) { return bad(i.view->removed()); }},
+        {"viewSupported", [](Instance& i) { return bad(i.view->isPlatformTypeSupported(kPlatformTypeX11EmbedWindowID)); }},
+        {"viewWheel", [](Instance& i) { return bad(i.view->onWheel(1)); }},
+        {"viewKeyDown", [](Instance& i) { return bad(i.view->onKeyDown('a', 0, 0)); }},
+        {"viewKeyUp", [](Instance& i) { return bad(i.view->onKeyUp('a', 0, 0)); }},
+        {"viewGetSize", [](Instance& i) { return bad(i.view->getSize(&rect)); }},
+        {"viewOnSize", [](Instance& i) { return bad(i.view->onSize(&rect)); }},
+        {"viewFocus", [](Instance& i) { return bad(i.view->onFocus(true)); }},
+        {"viewSetFrame", [](Instance& i) { return bad(i.view->setFrame(&frame)); }},
+        {"viewCanResize", [](Instance& i) { return bad(i.view->canResize()); }},
+        {"viewConstraint", [](Instance& i) { return bad(i.view->checkSizeConstraint(&rect)); }},
+        {"getState", [](Instance& i) { Memory out; return bad(i.comp->getState(&out)); }},
+        {"setState", [](Instance& i) { state.at = 0; return bad(i.comp->setState(&state)); }},
+        {"getControllerClassId", [](Instance& i) { return bad(i.comp->getControllerClassId(cid)); }},
+        {"setIoMode", [](Instance& i) { return bad(i.comp->setIoMode(0)); }},
+        {"getBusCount", [](Instance& i) { return i.comp->getBusCount(kEvent, kInput) == 0; }},
+        {"getBusInfo", [](Instance& i) { return bad(i.comp->getBusInfo(kAudio, kOutput, 0, bus)) && bad(i.comp->getBusInfo(kAudio, kOutput, 0, bus)); }},
+        {"getRoutingInfo", [](Instance& i) { return bad(i.comp->getRoutingInfo(route, route)); }},
+        {"activateBus", [](Instance& i) { return bad(i.comp->activateBus(kAudio, kOutput, 0, true)); }},
+        {"setActiveOn", [](Instance& i) { return bad(i.comp->setActive(true)); }},
+        {"setActiveOff", [](Instance& i) { return bad(i.comp->setActive(false)); }},
+        {"initialize", [](Instance& i) { return bad(i.comp->initialize(&app)); }},
+        {"terminate", [](Instance& i) { return bad(i.comp->terminate()); }},
+        {"ctrlTerminate", [](Instance& i) { return bad(i.ctrl->terminate()); }},
+        {"process", [](Instance& i) { return i.block(true) == 0; }},
+        {"setBusArrangements", [](Instance& i) { return bad(i.proc->setBusArrangements(nullptr, 0, &arr, 1)); }},
+        {"getBusArrangement", [](Instance& i) { return bad(i.proc->getBusArrangement(kOutput, 0, arr)); }},
+        {"canProcessSampleSize", [](Instance& i) { return bad(i.proc->canProcessSampleSize(kSample32)); }},
+        {"getLatencySamples", [](Instance& i) { return i.proc->getLatencySamples() == 0; }},
+        {"getTailSamples", [](Instance& i) { return i.proc->getTailSamples() == 0; }},
+        {"setupProcessing", [](Instance& i) { return bad(i.proc->setupProcessing(setup)); }},
+        {"setProcessing", [](Instance& i) { return bad(i.proc->setProcessing(false)); }},
+        {"ctrlSetComponentState", [](Instance& i) { state.at = 0; return bad(i.ctrl->setComponentState(&state)); }},
+        {"ctrlSetState", [](Instance& i) { state.at = 0; return bad(i.ctrl->setState(&state)); }},
+        {"ctrlGetState", [](Instance& i) { Memory out; return bad(i.ctrl->getState(&out)); }},
+        {"getParameterCount", [](Instance& i) { return i.ctrl->getParameterCount() == 0; }},
+        {"getParameterInfo", [](Instance& i) { return bad(i.ctrl->getParameterInfo(0, param)); }},
+        {"getParamStringByValue", [](Instance& i) { return bad(i.ctrl->getParamStringByValue(0, 0.5, text)); }},
+        {"getParamValueByString", [](Instance& i) { return bad(i.ctrl->getParamValueByString(0, text, value)); }},
+        {"normalizedParamToPlain", [](Instance& i) { return i.ctrl->normalizedParamToPlain(0, 0.5) == 0; }},
+        {"plainParamToNormalized", [](Instance& i) { return i.ctrl->plainParamToNormalized(0, 0.5) == 0; }},
+        {"getParamNormalized", [](Instance& i) { return i.ctrl->getParamNormalized(0) == 0; }},
+        {"setParamNormalized", [](Instance& i) { return bad(i.ctrl->setParamNormalized(0, 0.5)); }},
+        {"setComponentHandler", [](Instance& i) { return bad(i.ctrl->setComponentHandler(&handler)); }},
+        {"connect", [](Instance& i) { return bad(i.cp1->connect(i.cp2)); }},
+        {"disconnect", [](Instance& i) { return bad(i.cp1->disconnect(i.cp2)); }},
+        {"openHelp", [](Instance& i) { auto* c = Instance::ask<IEditController2>(i.ctrl); if (!c) return false; const bool b = bad(c->openHelp(true)); c->release(); return b; }},
+        {"getUnitCount", [](Instance& i) { auto* u = Instance::ask<IUnitInfo>(i.ctrl); if (!u) return false; const bool b = u->getUnitCount() == 0; u->release(); return b; }},
+        {"getProgramName", [](Instance& i) { auto* u = Instance::ask<IUnitInfo>(i.ctrl); if (!u) return false; const bool b = bad(u->getProgramName(0, 0, text)); u->release(); return b; }},
+        {"midiMapping", [](Instance& i) { auto* m = Instance::ask<IMidiMapping>(i.ctrl); if (!m) return false; const bool b = bad(m->getMidiControllerAssignment(0, 0, 1, id)); m->release(); return b; }},
+        {"release", [](Instance& i) {
+             // As Live does it: just drop everything
+             i.view->release();
+             i.cp1->release();
+             i.cp2->release();
+             i.ctrl->release();
+             i.proc->release();
+             i.comp->release();
+             i.view = nullptr; i.cp1 = i.cp2 = nullptr; i.ctrl = nullptr; i.proc = nullptr; i.comp = nullptr;
+             return true;
+         }},
+    };
+}
+
+static void case_call(Module& module, const std::string& name) {
+    for (auto& [call, run] : calls()) {
+        if (call != name) continue;
+        Instance one(module);
+        if (!one.open(true)) fail("does not open");
+        module.kill9();
+        bool ok = false;
+        timed(name.c_str(), [&] { ok = run(one); });
+        if (!ok) fail("%s: answer of a living plugin", name.c_str());
+        timed("closing", [&] { one.close(); });
+        must_work(module, "in the same module");
+        return;
+    }
+    fail("no call %s", name.c_str());
+}
+
+// All calls after one kill
+static void case_all(Module& module) {
+    for (bool wait : {true, false}) {
+        Instance one(module);
+        if (!one.open(true)) fail("does not open");
+        module.kill9(wait);
+        for (auto& [call, run] : calls()) {
+            if (call == "viewRelease" || call == "release") continue;
+            if (call == "openHelp" || call == "getUnitCount" || call == "getProgramName" || call == "midiMapping") continue;
+            bool ok = false;
+            timed(call.c_str(), [&] { ok = run(one); });
+            if (!ok && wait) fprintf(stderr, "  %s: answer looks alive\n", call.c_str());
+        }
+        timed("closing", [&] { one.close(); });
+        must_work(module, "in the same module");
+    }
+}
+
+struct Player {
+    Instance& one;
+    std::atomic_bool stop{false};
+    std::atomic<float> loud{0};
+    std::atomic_long blocks{0};
+    std::atomic<double> longest{0};
+    std::thread thread;
+    explicit Player(Instance& i) : one(i), thread([this] {
+        counting = true;
+        while (!stop) {
+            const auto start = Clock::now();
+            loud = one.block(blocks % 200 == 0);
+            const double took = ms_since(start);
+            if (took > longest) longest = took;
+            blocks++;
+            std::this_thread::sleep_for(std::chrono::microseconds(2600));
+        }
+    }) {}
+    ~Player() {
+        stop = true;
+        thread.join();
+    }
+};
+
+static void case_audio(Module& module) {
+    Instance one(module);
+    if (!one.open(false) || !one.sounds()) fail("does not play");
+    {
+        Player player(one);
+        nap(1000);
+        const double before = player.longest;
+        player.longest = 0;
+        module.kill9();
+        nap(100);
+        const double at_kill = player.longest;
+        const long had = allocations;
+        const long blocks = player.blocks;
+        player.longest = 0;
+        nap(1500);
+        const long asked = allocations - had;
+        fprintf(stderr, "  longest block: %.1f ms alive, %.1f ms at the kill, %.2f ms after. %ld blocks after, %ld mallocs\n",
+                before, at_kill, double(player.longest), long(player.blocks) - blocks, asked);
+        if (player.loud != 0) fail("not silent after the kill: %f", float(player.loud));
+        if (player.blocks - blocks < 100) fail("audio stands still");
+        if (at_kill > 100) fail("audio thread waited %.0f ms", at_kill);
+        if (asked) fail("%ld mallocs in the audio thread", asked);
+    }
+    one.close();
+    must_work(module, "in the same module");
+}
+
+// Many threads in calls while the process goes. Three rounds.
+static void case_threads(Module& module) {
+    for (int round = 0; round < 3; round++) {
+        Instance one(module), two(module);
+        if (!one.open(true) || !two.open(false)) fail("does not open");
+        std::atomic_bool stop{false};
+        std::vector<std::thread> threads;
+        {
+            Player a(one), b(two);
+            for (int t = 0; t < 4; t++) {
+                threads.emplace_back([&, t] {
+                    while (!stop) {
+                        Memory out;
+                        (t & 1 ? one : two).ctrl->getParamNormalized(0);
+                        if (t == 2) one.comp->getState(&out);
+                        if (t == 3) two.proc->getLatencySamples();
+                    }
+                });
+            }
+            nap(300);
+            module.kill9(false);
+            for (int i = 0; i < 50; i++) one.view->onFocus(i & 1);
+            nap(200);
+            stop = true;
+            for (auto& thread : threads) thread.join();
+        }
+        one.close();
+        // Second one still open while a new one comes
+        must_work(module, "next to a dead one");
+        two.close();
+    }
+}
+
+static void case_two(Module& module, Module& other) {
+    if (!other.open()) fail("other plugin does not load");
+    Instance one(module), two(module), third(other);
+    if (!one.open(true) || !two.open(false) || !third.open(false)) fail("does not open");
+    if (!one.sounds() || !two.sounds() || !third.sounds()) fail("does not play");
+    module.kill9();
+    if (one.block(true) != 0 || two.block(true) != 0) fail("not silent");
+    if (!third.sounds()) fail("the other plugin went silent too");
+    timed("closing the first", [&] { one.close(); });
+    must_work(module, "next to a dead one");
+    if (two.block(true) != 0) fail("a dead one came back to life");
+    timed("closing the second", [&] { two.close(); });
+    if (!third.sounds()) fail("the other plugin went silent too");
+    must_work(module, "with all dead ones gone");
+    third.close();
+    other.close();
+}
+
+// Process goes while the module loads. After each: a normal load works.
+static void case_load(Module& module, int delay) {
+    std::thread killer([&] {
+        const auto start = Clock::now();
+        std::vector<int> pids;
+        while ((pids = hosts_of(module.name)).empty()) {
+            if (ms_since(start) > 20000) return;
+            nap(1);
+        }
+        nap(delay);
+        for (int pid : pids) kill(pid, SIGKILL);
+        fprintf(stderr, "  killed %d ms after its start\n", delay);
+    });
+    const bool loaded = module.open();
+    fprintf(stderr, "  module %s\n", loaded ? "loaded" : "refused");
+    killer.join();
+    if (loaded) {
+        Instance one(module);
+        one.open(true);
+        one.close();
+    }
+    module.close();
+    if (!module.open()) fail("module does not load again");
+    must_work(module, "after a new load");
+}
+
+// Host does not unload a module that failed, and tries it again
+static void case_reload(Module& module) {
+    setenv("BRIDGE_DIE", "module", 1);
+    if (module.open()) fail("a module that ends itself loaded");
+    unsetenv("BRIDGE_DIE");
+    auto get = reinterpret_cast<IPluginFactory* (*)()>(dlsym(module.lib, "GetPluginFactory"));
+    if (get()) fail("factory without a process");
+    if (!module.open()) fail("second try does not load");
+    must_work(module, "after the second try");
+}
+
+// Process goes at some moment while instances are made
+static void case_making(Module& module) {
+    int failed = 0;
+    for (int round = 0; round < 24; round++) {
+        // Makes sure that there is a process
+        Instance before(module);
+        if (!before.open(false)) fail("does not open");
+        std::thread killer([&] {
+            std::this_thread::sleep_for(std::chrono::microseconds(round * 300));
+            for (int pid : hosts_of(module.name)) kill(pid, SIGKILL);
+        });
+        Instance one(module);
+        failed += !one.open(round & 1);
+        killer.join();
+        one.close();
+        before.close();
+        // Not noticed yet at once
+        nap(50);
+    }
+    fprintf(stderr, "  24 rounds, %d did not open\n", failed);
+    must_work(module, "after 24 kills");
+}
+
+// Plugin ends itself inside a method, once
+static void case_die(Module& module) {
+    const auto pids = hosts_of(module.name);
+    Instance one(module);
+    const bool opened = one.open(true);
+    Memory out;
+    if (one.proc && opened) one.block();
+    if (one.comp) one.comp->getState(&out);
+    Module::gone(pids);
+    timed("closing", [&] { one.close(); });
+    must_work(module, "in the same module");
+}
+
+// Plugin calls the host from many threads while its process goes
+static void case_storm(Module& module) {
+    for (int round = 0; round < 8; round++) {
+        Instance one(module);
+        if (!one.open(false)) fail("does not open");
+        handler.edits = 0;
+        const auto start = Clock::now();
+        while (handler.edits < 200 && ms_since(start) < 5000) nap(1);
+        if (handler.edits < 200) fail("no storm: %ld", long(handler.edits));
+        nap(round * 7);
+        module.kill9(false);
+        timed("closing", [&] { one.close(); });
+    }
+    unsetenv("BRIDGE_STORM");
+    nap(200);
+    must_work(module, "after the storm");
+}
+
+// Plugin waits for the host's window thread while its process goes
+static void case_resize(Module& module) {
+    for (int round = 0; round < 6; round++) {
+        Instance one(module);
+        if (!one.open(true)) fail("does not open");
+        frame.resizes = 0;
+        frame.run(200);
+        if (!frame.resizes) fail("no resizes");
+        nap(20);  // next one waits for us now
+        module.kill9();
+        if (round & 1) frame.run(20);
+        timed("closing", [&] { one.close(); });
+    }
+    unsetenv("BRIDGE_RESIZE");
+    must_work(module, "after the resizes");
+}
+
+// Program started by the plugin lives on. It must not keep our sockets open.
+static void case_child(Module& module) {
+    Instance one(module);
+    if (!one.open(false)) fail("does not open");
+    std::thread killer([&] {
+        nap(100);
+        module.kill9();
+    });
+    const auto start = Clock::now();
+    while (ms_since(start) < 1000) timed("getParamNormalized", [&] { one.ctrl->getParamNormalized(0); });
+    killer.join();
+    timed("process", [&] {
+        if (one.block() != 0) fail("not silent");
+    });
+    timed("closing", [&] { one.close(); });
+    unsetenv("BRIDGE_CHILD");
+    must_work(module, "next to the child");
+}
+
+// xerror.so in the plugin's process makes X errors. Process must stay.
+static void case_xerror(Module& module) {
+    Instance one(module);
+    if (!one.open(true)) fail("does not open");
+    const auto pids = hosts_of(module.name);
+    frame.run(3000);
+    for (int pid : pids) {
+        if (!lives(pid)) fail("an X error ended the plugin's process");
+    }
+    if (!one.sounds()) fail("no sound after X errors");
+    one.close();
+}
+
+static void case_plain(Module& module) {
+    must_work(module, "plain");
+    must_work(module, "once more");
+}
+
+int main(int argc, char** argv) {
+    if (argc == 2 && !strcmp(argv[1], "list")) {
+        for (auto& [name, run] : calls()) puts(name.c_str());
+        return 0;
+    }
+    if (argc < 3) return 2;
+    const std::string what = argv[1];
+    signal(SIGALRM, [](int) {
+        const char text[] = "FAIL: hang\n";
+        (void)!write(2, text, sizeof(text) - 1);
+        _exit(99);
+    });
+    alarm(getenv("BRIDGE_LIMIT") ? atoi(getenv("BRIDGE_LIMIT")) : 90);
+
+    XInitThreads();
+    display = XOpenDisplay(nullptr);
+    if (!display) fail("no X display");
+    window = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, 800, 600, 0, 0, 0);
+    XMapWindow(display, window);
+    XSync(display, False);
+
+    Module module(argv[2]);
+    if (what.rfind("load:", 0) == 0) {
+        case_load(module, atoi(what.c_str() + 5));
+    } else if (what == "reload") {
+        case_reload(module);
+    } else {
+        if (!module.open()) fail("module does not load");
+        if (what.rfind("call:", 0) == 0) case_call(module, what.substr(5));
+        else if (what == "all") case_all(module);
+        else if (what == "audio") case_audio(module);
+        else if (what == "threads") case_threads(module);
+        else if (what == "two") { Module other(argv[3]); case_two(module, other); }
+        else if (what == "making") case_making(module);
+        else if (what == "die") case_die(module);
+        else if (what == "storm") case_storm(module);
+        else if (what == "resize") case_resize(module);
+        else if (what == "child") case_child(module);
+        else if (what == "xerror") case_xerror(module);
+        else if (what == "plain") case_plain(module);
+        else fail("no case %s", what.c_str());
+    }
+    module.close();
+    if (!hosts_of(module.name).empty()) fail("processes left over");
+    fprintf(stderr, "  ok\n");
+    return 0;
+}

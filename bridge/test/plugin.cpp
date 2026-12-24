@@ -1,0 +1,356 @@
+// Tiny Windows VST3 plugin: plays 0.25 on both outputs. Dies or makes noise when told by environment:
+//   BRIDGE_DIE=<method>  process ends itself inside that method, as a crashing plugin does
+//   BRIDGE_STORM=1       four threads call the host without a pause while active
+//   BRIDGE_RESIZE=1      asks for a new size from a thread, all the time, while the editor is open
+//   BRIDGE_CHILD=1       starts a program that lives on after us
+#include <windows.h>
+
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <thread>
+#include <vector>
+
+#include <pluginterfaces/base/ibstream.h>
+#include <pluginterfaces/base/ipluginbase.h>
+#include <pluginterfaces/gui/iplugview.h>
+#include <pluginterfaces/vst/ivstaudioprocessor.h>
+#include <pluginterfaces/vst/ivstcomponent.h>
+#include <pluginterfaces/vst/ivsteditcontroller.h>
+#include <pluginterfaces/vst/ivstmessage.h>
+#include <pluginterfaces/vst/ivstmidicontrollers.h>
+#include <pluginterfaces/vst/ivstunits.h>
+
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+
+static bool on(const char* name) { return std::getenv(name) != nullptr; }
+
+static void here(const char* method) {
+    const char* die = std::getenv("BRIDGE_DIE");
+    if (die && !strcmp(die, method)) {
+        // File there: only die once. So that the next instance can live.
+        const char* once = std::getenv("BRIDGE_DIE_ONCE");
+        if (once) {
+            HANDLE f = CreateFileA(once, GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
+            if (f == INVALID_HANDLE_VALUE) return;
+            CloseHandle(f);
+        }
+        TerminateProcess(GetCurrentProcess(), 3);
+    }
+}
+
+static const FUID kCompId(0x50555348, 0x4252, 0x4944, 0x47450001);
+static const FUID kCtrlId(0x50555348, 0x4252, 0x4944, 0x47450002);
+
+#define REFS                                                  \
+    std::atomic<int32> refs{1};                               \
+    uint32 PLUGIN_API addRef() override { return ++refs; }    \
+    uint32 PLUGIN_API release() override {                    \
+        const int32 left = --refs;                            \
+        if (left == 0) delete this;                           \
+        return left;                                          \
+    }
+
+struct Component : IComponent, IAudioProcessor, IConnectionPoint {
+    REFS
+    virtual ~Component() {}
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+        QUERY_INTERFACE(iid, obj, FUnknown::iid, IComponent)
+        QUERY_INTERFACE(iid, obj, IPluginBase::iid, IComponent)
+        QUERY_INTERFACE(iid, obj, IComponent::iid, IComponent)
+        QUERY_INTERFACE(iid, obj, IAudioProcessor::iid, IAudioProcessor)
+        QUERY_INTERFACE(iid, obj, IConnectionPoint::iid, IConnectionPoint)
+        *obj = nullptr;
+        return kNoInterface;
+    }
+    tresult PLUGIN_API initialize(FUnknown*) override {
+        here("initialize");
+        if (on("BRIDGE_CHILD")) {
+            STARTUPINFOA start{};
+            start.cb = sizeof(start);
+            PROCESS_INFORMATION info{};
+            char cmd[] = "C:\\windows\\system32\\cmd.exe /c pause";
+            // false: hands over no Windows handles. Linux files are another matter.
+            if (CreateProcessA(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE, nullptr,
+                               nullptr, &start, &info)) {
+                WaitForInputIdle(info.hProcess, 3000);
+            }
+        }
+        return kResultOk;
+    }
+    tresult PLUGIN_API terminate() override { return kResultOk; }
+    tresult PLUGIN_API getControllerClassId(TUID id) override {
+        kCtrlId.toTUID(id);
+        return kResultOk;
+    }
+    tresult PLUGIN_API setIoMode(IoMode) override { return kResultOk; }
+    int32 PLUGIN_API getBusCount(MediaType type, BusDirection dir) override {
+        return type == kAudio && dir == kOutput ? 1 : 0;
+    }
+    tresult PLUGIN_API getBusInfo(MediaType type, BusDirection dir, int32 index, BusInfo& bus) override {
+        if (type != kAudio || dir != kOutput || index != 0) return kInvalidArgument;
+        bus = {};
+        bus.mediaType = kAudio;
+        bus.direction = kOutput;
+        bus.channelCount = 2;
+        bus.busType = kMain;
+        bus.flags = BusInfo::kDefaultActive;
+        return kResultOk;
+    }
+    tresult PLUGIN_API getRoutingInfo(RoutingInfo&, RoutingInfo&) override { return kNotImplemented; }
+    tresult PLUGIN_API activateBus(MediaType, BusDirection, int32, TBool) override { return kResultOk; }
+    tresult PLUGIN_API setActive(TBool state) override {
+        here("setActive");
+        (void)state;
+        return kResultOk;
+    }
+    tresult PLUGIN_API setState(IBStream*) override { return kResultOk; }
+    tresult PLUGIN_API getState(IBStream* stream) override {
+        here("getState");
+        // Big: more than a socket takes at once
+        std::vector<char> data(1 << 20, 'x');
+        return stream->write(data.data(), static_cast<int32>(data.size()), nullptr);
+    }
+
+    tresult PLUGIN_API setBusArrangements(SpeakerArrangement*, int32, SpeakerArrangement*, int32) override {
+        return kResultOk;
+    }
+    tresult PLUGIN_API getBusArrangement(BusDirection dir, int32, SpeakerArrangement& arr) override {
+        arr = 3;
+        return dir == kOutput ? kResultOk : kInvalidArgument;
+    }
+    tresult PLUGIN_API canProcessSampleSize(int32 size) override {
+        return size == kSample32 ? kResultOk : kResultFalse;
+    }
+    uint32 PLUGIN_API getLatencySamples() override { return 7; }
+    tresult PLUGIN_API setupProcessing(ProcessSetup&) override { return kResultOk; }
+    tresult PLUGIN_API setProcessing(TBool) override { return kResultOk; }
+    tresult PLUGIN_API process(ProcessData& data) override {
+        here("process");
+        for (int32 bus = 0; bus < data.numOutputs; bus++) {
+            for (int32 ch = 0; ch < data.outputs[bus].numChannels; ch++) {
+                for (int32 i = 0; i < data.numSamples; i++) data.outputs[bus].channelBuffers32[ch][i] = 0.25f;
+            }
+        }
+        return kResultOk;
+    }
+    uint32 PLUGIN_API getTailSamples() override { return 9; }
+
+    tresult PLUGIN_API connect(IConnectionPoint*) override { return kResultOk; }
+    tresult PLUGIN_API disconnect(IConnectionPoint*) override { return kResultOk; }
+    tresult PLUGIN_API notify(IMessage*) override { return kResultOk; }
+};
+
+struct View : IPlugView {
+    REFS
+    HWND window = nullptr;
+    IPlugFrame* frame = nullptr;
+    std::atomic_bool stop{false};
+    std::thread resizer;
+    virtual ~View() { quiet(); }
+    void quiet() {
+        stop = true;
+        if (resizer.joinable()) resizer.detach();
+    }
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+        QUERY_INTERFACE(iid, obj, FUnknown::iid, IPlugView)
+        QUERY_INTERFACE(iid, obj, IPlugView::iid, IPlugView)
+        *obj = nullptr;
+        return kNoInterface;
+    }
+    tresult PLUGIN_API isPlatformTypeSupported(FIDString type) override {
+        return strcmp(type, kPlatformTypeHWND) ? kResultFalse : kResultOk;
+    }
+    tresult PLUGIN_API attached(void* parent, FIDString) override {
+        here("attached");
+        window = CreateWindowExA(0, "STATIC", "bridge test", WS_CHILD | WS_VISIBLE, 0, 0, 200, 100,
+                                 static_cast<HWND>(parent), nullptr, nullptr, nullptr);
+        if (on("BRIDGE_RESIZE") && frame) {
+            resizer = std::thread([this] {
+                while (!stop) {
+                    ViewRect size(0, 0, 200, 100);
+                    frame->resizeView(this, &size);
+                }
+            });
+        }
+        return window ? kResultOk : kResultFalse;
+    }
+    tresult PLUGIN_API removed() override {
+        quiet();
+        DestroyWindow(window);
+        return kResultOk;
+    }
+    tresult PLUGIN_API onWheel(float) override { return kResultOk; }
+    tresult PLUGIN_API onKeyDown(char16, int16, int16) override { return kResultOk; }
+    tresult PLUGIN_API onKeyUp(char16, int16, int16) override { return kResultOk; }
+    tresult PLUGIN_API getSize(ViewRect* size) override {
+        *size = ViewRect(0, 0, 200, 100);
+        return kResultOk;
+    }
+    tresult PLUGIN_API onSize(ViewRect*) override { return kResultOk; }
+    tresult PLUGIN_API onFocus(TBool) override { return kResultOk; }
+    tresult PLUGIN_API setFrame(IPlugFrame* f) override {
+        frame = f;
+        return kResultOk;
+    }
+    tresult PLUGIN_API canResize() override { return kResultOk; }
+    tresult PLUGIN_API checkSizeConstraint(ViewRect*) override { return kResultOk; }
+};
+
+struct Controller : IEditController, IEditController2, IConnectionPoint, IMidiMapping, IUnitInfo {
+    REFS
+    IComponentHandler* handler = nullptr;
+    std::atomic_bool stop{false};
+    std::vector<std::thread> storm;
+    virtual ~Controller() { quiet(); }
+    void quiet() {
+        stop = true;
+        for (auto& thread : storm) thread.join();
+        storm.clear();
+    }
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+        QUERY_INTERFACE(iid, obj, FUnknown::iid, IEditController)
+        QUERY_INTERFACE(iid, obj, IPluginBase::iid, IEditController)
+        QUERY_INTERFACE(iid, obj, IEditController::iid, IEditController)
+        QUERY_INTERFACE(iid, obj, IEditController2::iid, IEditController2)
+        QUERY_INTERFACE(iid, obj, IConnectionPoint::iid, IConnectionPoint)
+        QUERY_INTERFACE(iid, obj, IMidiMapping::iid, IMidiMapping)
+        QUERY_INTERFACE(iid, obj, IUnitInfo::iid, IUnitInfo)
+        *obj = nullptr;
+        return kNoInterface;
+    }
+    tresult PLUGIN_API initialize(FUnknown*) override {
+        here("ctrlInitialize");
+        return kResultOk;
+    }
+    tresult PLUGIN_API terminate() override {
+        quiet();
+        return kResultOk;
+    }
+    tresult PLUGIN_API setComponentState(IBStream*) override { return kResultOk; }
+    tresult PLUGIN_API setState(IBStream*) override { return kResultOk; }
+    tresult PLUGIN_API getState(IBStream*) override { return kResultOk; }
+    int32 PLUGIN_API getParameterCount() override { return 2; }
+    tresult PLUGIN_API getParameterInfo(int32 index, ParameterInfo& info) override {
+        if (index < 0 || index > 1) return kInvalidArgument;
+        info = {};
+        info.id = index;
+        info.title[0] = u'P';
+        info.flags = ParameterInfo::kCanAutomate;
+        return kResultOk;
+    }
+    tresult PLUGIN_API getParamStringByValue(ParamID, ParamValue, String128 string) override {
+        string[0] = u'v';
+        string[1] = 0;
+        return kResultOk;
+    }
+    tresult PLUGIN_API getParamValueByString(ParamID, TChar*, ParamValue& value) override {
+        value = 0.5;
+        return kResultOk;
+    }
+    ParamValue PLUGIN_API normalizedParamToPlain(ParamID, ParamValue value) override { return value; }
+    ParamValue PLUGIN_API plainParamToNormalized(ParamID, ParamValue value) override { return value; }
+    ParamValue PLUGIN_API getParamNormalized(ParamID) override { return 0.5; }
+    tresult PLUGIN_API setParamNormalized(ParamID, ParamValue) override { return kResultOk; }
+    tresult PLUGIN_API setComponentHandler(IComponentHandler* h) override {
+        handler = h;
+        if (h && on("BRIDGE_STORM") && storm.empty()) {
+            for (int i = 0; i < 4; i++) {
+                storm.emplace_back([this, i] {
+                    while (!stop) handler->performEdit(i & 1, 0.5);
+                });
+            }
+        }
+        return kResultOk;
+    }
+    IPlugView* PLUGIN_API createView(FIDString) override {
+        here("createView");
+        return new View;
+    }
+    tresult PLUGIN_API setKnobMode(KnobMode) override { return kResultOk; }
+    tresult PLUGIN_API openHelp(TBool) override { return kResultOk; }
+    tresult PLUGIN_API openAboutBox(TBool) override { return kResultOk; }
+
+    tresult PLUGIN_API connect(IConnectionPoint*) override { return kResultOk; }
+    tresult PLUGIN_API disconnect(IConnectionPoint*) override { return kResultOk; }
+    tresult PLUGIN_API notify(IMessage*) override { return kResultOk; }
+
+    tresult PLUGIN_API getMidiControllerAssignment(int32, int16, CtrlNumber, ParamID& id) override {
+        id = 1;
+        return kResultOk;
+    }
+
+    int32 PLUGIN_API getUnitCount() override { return 1; }
+    tresult PLUGIN_API getUnitInfo(int32, UnitInfo& info) override {
+        info = {};
+        return kResultOk;
+    }
+    int32 PLUGIN_API getProgramListCount() override { return 1; }
+    tresult PLUGIN_API getProgramListInfo(int32, ProgramListInfo& info) override {
+        info = {};
+        return kResultOk;
+    }
+    tresult PLUGIN_API getProgramName(ProgramListID, int32, String128 name) override {
+        name[0] = u'n';
+        name[1] = 0;
+        return kResultOk;
+    }
+    tresult PLUGIN_API getProgramInfo(ProgramListID, int32, Vst::CString, String128) override { return kResultFalse; }
+    tresult PLUGIN_API hasProgramPitchNames(ProgramListID, int32) override { return kResultFalse; }
+    tresult PLUGIN_API getProgramPitchName(ProgramListID, int32, int16, String128) override { return kResultFalse; }
+    UnitID PLUGIN_API getSelectedUnit() override { return 0; }
+    tresult PLUGIN_API selectUnit(UnitID) override { return kResultOk; }
+    tresult PLUGIN_API getUnitByBus(MediaType, BusDirection, int32, int32, UnitID&) override { return kResultFalse; }
+    tresult PLUGIN_API setUnitProgramData(int32, int32, IBStream*) override { return kResultFalse; }
+};
+
+struct Factory : IPluginFactory {
+    uint32 PLUGIN_API addRef() override { return 1; }
+    uint32 PLUGIN_API release() override { return 1; }
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+        QUERY_INTERFACE(iid, obj, FUnknown::iid, IPluginFactory)
+        QUERY_INTERFACE(iid, obj, IPluginFactory::iid, IPluginFactory)
+        *obj = nullptr;
+        return kNoInterface;
+    }
+    tresult PLUGIN_API getFactoryInfo(PFactoryInfo* info) override {
+        strcpy(info->vendor, "push-hack");
+        return kResultOk;
+    }
+    int32 PLUGIN_API countClasses() override { return 2; }
+    tresult PLUGIN_API getClassInfo(int32 index, PClassInfo* info) override {
+        *info = {};
+        (index ? kCtrlId : kCompId).toTUID(info->cid);
+        info->cardinality = PClassInfo::kManyInstances;
+        strcpy(info->category, index ? kVstComponentControllerClass : kVstAudioEffectClass);
+        strcpy(info->name, "Bridge Test");
+        return kResultOk;
+    }
+    tresult PLUGIN_API createInstance(FIDString cid, FIDString iid, void** obj) override {
+        here("create");
+        FUnknown* made = nullptr;
+        if (kCompId == FUID::fromTUID(cid)) {
+            made = static_cast<IComponent*>(new Component);
+        } else if (kCtrlId == FUID::fromTUID(cid)) {
+            made = static_cast<IEditController*>(new Controller);
+        } else {
+            return kInvalidArgument;
+        }
+        const tresult result = made->queryInterface(iid, obj);
+        made->release();
+        return result;
+    }
+};
+
+extern "C" {
+__declspec(dllexport) bool InitDll() {
+    here("module");
+    return true;
+}
+__declspec(dllexport) bool ExitDll() { return true; }
+__declspec(dllexport) IPluginFactory* PLUGIN_API GetPluginFactory() {
+    static Factory factory;
+    return &factory;
+}
+}

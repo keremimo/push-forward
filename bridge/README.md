@@ -1,0 +1,75 @@
+# Our build of yabridge
+
+[yabridge](https://github.com/robbert-vdh/yabridge) by Robbert van der Helm lets Live use Windows VST3 plugins. Each plugin runs in its own process, under Wine. Live talks to it through a library, `libyabridge-vst3.so`.
+
+In yabridge 5.1.1, Live crashes when a plugin's process ends. In our build Live keeps running. This folder holds our patches and the scripts to build and test them. It holds no source of yabridge and no program. Nothing installs this build yet.
+
+## What we changed
+
+Version: `5.1.1-push-hack-1`, from the tag 5.1.1. The changes are of 24 December 2026.
+
+**`patches/0001-live-through-a-lost-process.patch`**
+
+- All calls from Live to a plugin go through one place in `Vst3PluginBridge`. No error gets past it now. After the first error the process counts as lost, and all later calls return at once: a failure for normal calls, silence for audio.
+- Errors in callbacks from the plugin no longer end Live.
+- If the process ends while the plugin loads, the plugin fails to load. Before, yabridge ended Live on purpose.
+- A new instance gets a new process. The old instances stay silent until you delete them.
+- yabridge sometimes took a process for dead while it was still starting, and then ended Live. Now it asks the system in a safe way.
+- Programs that a plugin starts no longer keep yabridge's connections open. Before, Live could wait forever.
+
+**`patches/0002-ignore-x11-errors.patch`**
+
+- An X11 error (a failed drawing request, for example) no longer ends the plugin's process. The first 20 are logged.
+
+A plugin that hangs but does not end can still make Live wait.
+
+## Build
+
+You need Docker and git.
+
+```bash
+bridge/build.sh OUT           # with our patches, into OUT/yabridge
+bridge/build.sh --plain OUT   # 5.1.1 without them, to compare
+```
+
+The build runs in Ubuntu 22.04 with Wine Staging 9.21. The same source gives the same bytes. `sources.txt` has the address, commit and SHA-256 of each source. The Wine packages and their SHA-256 are in `Dockerfile`. The first run downloads about 1 GB and takes some minutes.
+
+Always use the files of one build together: the two libraries, `yabridge-host.exe` and `yabridge-host.exe.so`. The copy of `libyabridge-chainloader-vst3.so` in each plugin's folder must be from this build too.
+
+There is no 32-bit, VST2 or CLAP support in this build.
+
+## Test
+
+```bash
+bridge/test.sh OUT                    # all cases
+bridge/test.sh OUT audio call:process # only these
+VERBOSE=1 bridge/test.sh OUT child    # with the log of each failed case
+BRIDGE_PLUGINS=FOLDER bridge/test.sh OUT   # also with the .vst3 bundles in FOLDER
+```
+
+`test/host.cpp` is a small VST3 host. `test/plugin.cpp` is a small Windows plugin. The host kills the plugin's process with `kill -9` at a chosen moment, makes the call, and then checks that a new instance plays. Each case runs in its own process, under Wine and a virtual screen.
+
+| Case | What happens |
+|---|---|
+| `plain` | Nothing is killed |
+| `call:<name>` | The process is killed just before this call |
+| `all` | The process is killed, then all calls run |
+| `audio` | The process is killed while audio plays. The case also measures the time of each block and counts memory requests |
+| `threads` | The process is killed while several threads make calls |
+| `two` | Two instances of one plugin and one of another. The other one must keep playing |
+| `making`, `load:<ms>` | The process is killed while an instance is made, or while the plugin loads |
+| `die:<name>` | The plugin ends its own process inside this call |
+| `storm`, `resize` | The process is killed during many callbacks, or while it asks for a new size |
+| `child` | The plugin started a program that lives on |
+| `reload` | Loading fails, then the host tries again |
+| `xerror` | 100 X11 errors in the plugin's process |
+
+With `--plain` all cases but `plain` fail.
+
+Dexed waits forever when its editor closes on the virtual screen, also with plain 5.1.1 and with nothing killed. So `Dexed: plain` fails with both builds, and its other cases open no editor in the new instance.
+
+## License
+
+yabridge is free software under the GNU General Public License, version 3 or later. So are our patches. The build puts the license (`COPYING`) next to the programs.
+
+Who gives this build to others must also offer its source. The source is: the sources listed in `sources.txt`, plus this folder at the same commit. A release must carry these source archives (`bridge/fetch.sh FOLDER` collects them) or link to them next to the program.

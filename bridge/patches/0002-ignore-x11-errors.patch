@@ -1,0 +1,94 @@
+Log X11 errors in the plugin's process and go on, Xlib would end it.
+
+diff --git a/meson.build b/meson.build
+index 7731a43..412d716 100644
+--- a/meson.build
++++ b/meson.build
+@@ -280,7 +280,9 @@ rt_dep = declare_dependency(link_args : '-lrt')
+ 
+ wine_ole32_dep = declare_dependency(link_args : '-lole32')
+ # The SDK includes a comment pragma that would link to this on MSVC
+-wine_shell32_dep = declare_dependency(link_args : '-lshell32')
++# This loads Wine's X11 driver as soon as it gets loaded itself. Delaying that
++# allows `host.cpp` to install its X11 error handler first.
++wine_shell32_dep = declare_dependency(link_args : ['-lshell32', '-Wl,-delayload,shell32.dll'])
+ # The built in threads dependency does not know how to handle winegcc
+ wine_threads_dep = declare_dependency(link_args : '-lpthread')
+ wine_uuid_dep = declare_dependency(link_args : '-luuid')
+diff --git a/src/wine-host/host.cpp b/src/wine-host/host.cpp
+index 072c003..d1c888f 100644
+--- a/src/wine-host/host.cpp
++++ b/src/wine-host/host.cpp
+@@ -14,9 +14,12 @@
+ // You should have received a copy of the GNU General Public License
+ // along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ 
++#include <atomic>
+ #include <iostream>
+ #include <thread>
+ 
++#include <dlfcn.h>
++
+ // Generated inside of the build directory
+ #include <config.h>
+ #include <version.h>
+@@ -38,6 +41,59 @@ static const std::string host_name = "yabridge host version " +
+ #endif
+     ;
+ 
++/**
++ * The same as Xlib's `XErrorEvent`. `Xlib.h` conflicts with `windows.h`.
++ */
++struct XlibErrorEvent {
++    int type;
++    void* display;
++    unsigned long resource_id;
++    unsigned long serial;
++    unsigned char error_code;
++    unsigned char request_code;
++    unsigned char minor_code;
++};
++
++/**
++ * Print the first couple of X11 errors, and then continue like nothing happened.
++ */
++static int log_x11_error(void* /*display*/, XlibErrorEvent* event) {
++    constexpr int max_logged_errors = 20;
++    static std::atomic_int num_errors = 0;
++
++    // The first check prevents this from ever overflowing
++    if (num_errors < max_logged_errors && ++num_errors <= max_logged_errors) {
++        std::cerr << "Ignoring X11 error " << +event->error_code
++                  << ", request " << +event->request_code << "."
++                  << +event->minor_code << ", resource 0x" << std::hex
++                  << event->resource_id << std::dec << std::endl;
++    }
++
++    return 0;
++}
++
++/**
++ * Xlib's default error handler exits the process, and some plugins cause
++ * harmless errors while drawing. Wine's X11 driver installs its own error
++ * handler that passes everything it doesn't expect on to the previous handler.
++ * That one has to stay in front, so this needs to run before the driver gets
++ * loaded. The `LoadCursor()` for a global in `editor.cpp` already does that, so
++ * this needs a priority that makes it run before all globals. Loading
++ * `shell32.dll` also does that, see `meson.build`.
++ */
++__attribute__((constructor(101))) static void ignore_x11_errors() {
++    // The driver uses this same library. If it's missing then there won't be any
++    // X11 errors either.
++    if (void* xlib = dlopen("libX11.so.6", RTLD_NOW | RTLD_GLOBAL)) {
++        using ErrorHandler = int (*)(void*, XlibErrorEvent*);
++        using SetErrorHandler = ErrorHandler (*)(ErrorHandler);
++        if (const auto set_error_handler = reinterpret_cast<SetErrorHandler>(
++                dlsym(xlib, "XSetErrorHandler"))) {
++            set_error_handler(log_x11_error);
++        }
++    }
++}
++
+ /**
+  * This is the universal plugin host application. This can either load an
+  * individual plugin, or spawn a group host server This can either load a

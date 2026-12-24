@@ -25,6 +25,7 @@ between minor versions).
 - `core/livedevice.RenderRack` writes a rack for any VST3 plugin from its real parameter IDs. `RenderPreset` gives the same output as before.
 - `scripts/VST/vital-to-vstpreset.py` turns Vital presets (`.vital`, `.vitalbank`) into `.vstpreset` files for the Push User Library.
 - `scripts/VST/diva-h2p-to-vstpreset.py` turns u-he Diva `.h2p` patches into `.vstpreset` files for the Push User Library. Docs: Diva (Linux build) runs on Push as a VST3. Its license is the file `com.u-he.Diva.user.txt` in `/data/.u-he/Diva/Support/`.
+- `bridge/`: our own build of yabridge 5.1.1, for Windows plugins. When a plugin's process ends, the host lives on: the plugin goes silent, and a new instance works. X11 errors no longer end a plugin's process. Tested in Docker, not yet on a Push. Nothing installs it yet. See `bridge/README.md`.
 
 ### Changed
 
