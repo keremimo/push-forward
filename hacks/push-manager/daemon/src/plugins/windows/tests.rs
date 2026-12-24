@@ -97,7 +97,7 @@ impl Windows for Wine {
 
     fn install(&self, exe: &Path, out: &Path, _: &dyn Fn() -> bool) -> Result<Brought, Trouble> {
         if self.asks.load(Relaxed) {
-            return Err(Trouble::Asks("it asks".into()));
+            return Err(Trouble::Asks("it asks".into(), Vec::new()));
         }
         assert!(names(out).is_empty() && out.is_dir());
         self.say(format!("run {}", exe.file_name().unwrap().display()));

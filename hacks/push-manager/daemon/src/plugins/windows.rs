@@ -256,10 +256,10 @@ impl Work<'_> {
         let out = self.new_out()?;
         let done = wine.install(exe, &out, &|| self.job.stop.stopped());
         self.job.stopped()?;
-        let why = match done {
+        let (why, others) = match done {
             Ok(brought) => return Ok((out, brought)),
             Err(Trouble::Failed(e)) => return Err(e),
-            Err(Trouble::Asks(why)) => why,
+            Err(Trouble::Asks(why, others)) => (why, others),
         };
         let Some(shows) = self.store.shows.get() else {
             return Err(why);
@@ -270,7 +270,11 @@ impl Work<'_> {
         let done = shows.show(wine, exe, &out, &self.job.stop);
         self.job.stopped()?;
         self.job.step(&format!("Looking for what {file} brought"))?;
-        done.map(|brought| (out, brought))
+        let mut brought = done?;
+        if brought.others.is_empty() {
+            brought.others = others;
+        }
+        Ok((out, brought))
     }
 
     /// A new folder for what an installer brings.

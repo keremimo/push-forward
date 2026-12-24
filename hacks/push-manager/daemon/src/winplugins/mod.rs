@@ -26,7 +26,8 @@ pub struct Brought {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Trouble {
     /// It can work when the user sees it.
-    Asks(String),
+    /// Why, and what it brought all the same: a second run may not bring it again.
+    Asks(String, Vec<String>),
     Failed(String),
 }
 

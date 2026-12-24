@@ -142,21 +142,22 @@ impl Install<'_> {
                 .into_iter()
                 .chain([&*path, "/qn".as_ref(), "/norestart".as_ref()])
                 .collect(),
-            How::Unknown => return Err(Trouble::Asks(UNKNOWN.into())),
+            How::Unknown => return Err(Trouble::Asks(UNKNOWN.into(), Vec::new())),
         };
         let since = self.now()?;
         let (runner, wine) = (self.runner, &self.wine);
         let ran = runner.run(wine, LIMIT, Screen::Push, &args, self.stop);
         self.collect(since, out, self.stop, |found| match ran {
             Ok(_) if found.plugins.is_empty() => {
-                let text = [NOTHING.into(), found.others.join(", ")].join(". It brought: ");
-                let text = text.trim_end_matches(". It brought: ").into();
-                Err(Trouble::Asks(text))
+                Err(Trouble::Asks(NOTHING.into(), found.others.clone()))
             }
             Ok(_) => Ok(()),
             Err(RunError::Stopped) => Err(Trouble::Failed("stopped".into())),
-            Err(RunError::Late(_)) => Err(Trouble::Asks(WAITS.into())),
-            Err(e) => Err(Trouble::Asks(format!("by itself it failed: {e}"))),
+            Err(RunError::Late(_)) => Err(Trouble::Asks(WAITS.into(), Vec::new())),
+            Err(e) => {
+                let why = format!("by itself it failed: {e}");
+                Err(Trouble::Asks(why, Vec::new()))
+            }
         })
     }
 

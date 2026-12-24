@@ -779,7 +779,7 @@ fn install_no_links() {
 
 #[test]
 fn install_that_fails() {
-    let asks = |text: &str| Trouble::Asks(text.into());
+    let asks = |text: &str| Trouble::Asks(text.into(), Vec::new());
     for (error, want) in [
         (0, asks("by itself it failed: exit status 5")),
         (1, asks(WAITS)),
@@ -831,7 +831,7 @@ fn installer_with_the_user() {
         let host = bench.host();
         let done = host.install(&exe, &out, &|| false);
         let why = if silent.is_empty() { UNKNOWN } else { NOTHING };
-        assert_eq!(done, Err(Trouble::Asks(why.into())));
+        assert_eq!(done, Err(Trouble::Asks(why.into(), Vec::new())));
         let want: Vec<_> = [silent.replace("FILE", &file)].into();
         assert_eq!(bench.calls(), &want[usize::from(silent.is_empty())..]);
         let done = host.show(&exe, &out, &own, &|| Wish::Go);
@@ -857,8 +857,8 @@ fn installer_says_what_else_it_brought() {
         Ok(())
     });
     let want = ["the AAX plugin Foo", "the VST2 plugin Foo"];
-    let text = format!("{NOTHING}. It brought: {}", want.join(", "));
-    assert_eq!(install(&bench).0, Err(Trouble::Asks(text)));
+    let want = want.map(String::from).to_vec();
+    assert_eq!(install(&bench).0, Err(Trouble::Asks(NOTHING.into(), want)));
 }
 
 #[test]
