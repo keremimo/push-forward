@@ -114,17 +114,17 @@ impl Store {
             new: make("new")?,
             old: make("old")?,
         };
-        let copies = self.disk.copies(job);
+        let mut copies = self.disk.copies(job, &room.new);
         let mut hashes = BTreeMap::new();
         for path in from {
             let (Some(at), Some(name)) = (path.parent(), path.file_name().and_then(OsStr::to_str))
             else {
                 return Err(format!("{} is not a bundle", path.display()));
             };
-            let hash = copies.tree(&self.in_tmp(at)?, &room.new, name.as_ref())?;
+            let hash = copies.tree(&self.in_tmp(at)?, name.as_ref())?;
             hashes.insert(name.to_owned(), hash);
         }
-        copies.settle(&room.new)?; // the state must not list half files after a power cut
+        copies.settle()?; // the state must not list half files after a power cut
 
         let _mine = self.take();
         let mut state = self.load_finished()?;

@@ -1,12 +1,13 @@
 use super::super::job::run;
 use super::super::job::tests::{Bench, PRESET1, as_me};
 use super::super::state::Pack;
-use super::super::store::tests::shop::{ONE, SURGE, VITAL, tree, want_err};
+use super::super::store::tests::shop::{ONE, SURGE, Shop, VITAL, tree, want_err};
 use super::*;
+use crate::files::steps::tests::with_script;
 use crate::tests::go::until;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 impl Bench {
@@ -213,7 +214,7 @@ fn runs(sh: &Bench) -> usize {
     left_over(&[script.as_os_str().as_bytes().to_vec()]).len()
 }
 
-/// A real helper in the middle of its work is gone at once, with the thread that watches.
+/// A real helper in the middle of its work is gone at once.
 #[test]
 fn stop_ends_the_helper() {
     let sh = Bench::new();
@@ -268,26 +269,85 @@ fn left_over_helpers_end() {
     }
 }
 
+fn sh(what: &str) {
+    let done = Command::new("sh").args(["-ec", what]).status();
+    assert!(done.unwrap().success(), "{what}");
+}
+
+struct Mounted(PathBuf);
+
+impl Drop for Mounted {
+    fn drop(&mut self) {
+        let _ = Command::new("umount").arg("-ld").arg(&self.0).status();
+    }
+}
+
+/// What another program wrote and did not sync still waits after we unpack and install: Live would wait
+/// for it. A real `sync` does not leave it, so this test sees the difference.
 #[test]
-fn syncs_after_each_part() {
-    let left = AtomicU64::new(100 << 20);
-    let syncs = AtomicUsize::new(0);
-    let free = || Some(left.load(Ordering::Relaxed));
-    let sync = || _ = syncs.fetch_add(1, Ordering::Relaxed);
-    let wait = || thread::sleep(LOOK * 3);
-    let done = paced(&free, &sync, || {
-        wait();
-        left.fetch_sub(MUCH - 1, Ordering::Relaxed);
-        wait();
-        assert_eq!(syncs.load(Ordering::Relaxed), 0);
-        left.fetch_sub(1, Ordering::Relaxed);
-        wait();
-        assert_eq!(syncs.load(Ordering::Relaxed), 1);
-        left.fetch_add(MUCH, Ordering::Relaxed); // somebody deletes
-        wait();
-        left.fetch_sub(MUCH, Ordering::Relaxed);
-        wait();
-        7
-    });
-    assert_eq!((done, syncs.load(Ordering::Relaxed)), (7, 2));
+#[ignore = "mounts: make test-rust"]
+fn real_disks_keep_what_others_left_waiting() {
+    let mut shop = Shop::new();
+    let away = crate::tests::go::Folder::new();
+    let (image, top) = (away.0.join("img"), shop.top.clone());
+    sh(&format!(
+        "cd {}; truncate -s 200M img; mkfs.ext4 -q img; mount -t ext4 -o loop img {}
+        mkdir -p A.vst3/more; head -c 20000000 /dev/urandom >A.vst3/big
+        for i in $(seq 100); do echo $i >A.vst3/more/$i; done; tar -czf a.tgz A.vst3",
+        away.0.display(),
+        top.display()
+    ));
+    let _mounted = Mounted(top.clone());
+    for name in ["vst3", "library", "p/tmp"] {
+        fs::create_dir_all(top.join(name)).unwrap();
+    }
+    fs::write(top.join("on-sync"), "").unwrap();
+    let on = fs::File::open(&top).unwrap();
+    shop.open_with(Arc::new(with_script(on, top.clone())));
+    let mut run = Run::helper(Duration::from_secs(60));
+    run.user = Some(as_me());
+    let dir = shop.dir("");
+    let python = Python { dir, run };
+    let archive = away.0.join("a.tgz");
+    let out = top.join("p/tmp/out");
+    let unpack = || {
+        let _ = fs::remove_dir_all(&out);
+        let args = ["unpack".as_ref(), archive.as_ref(), out.as_ref()];
+        python.run(&args).unwrap();
+    };
+    let install = || {
+        let job = shop.new_job();
+        let new = shop.vital("1", &[("A.vst3", "")]);
+        let undo = shop.place(&job, new, &[out.join("A.vst3")]).unwrap();
+        undo.run().unwrap();
+        shop.drop_folder(&job.dir);
+    };
+    let presets = || {
+        let names: Vec<_> = (0..100).map(|i| i.to_string()).collect();
+        let names: Vec<_> = names.iter().map(|n| &n[..]).collect();
+        shop.add("Vital", "Many", &names);
+    };
+    let sync = || sh("sync");
+    let mut turn = 0;
+    let mut waits = |act: &dyn Fn()| {
+        turn += 1; // the image keeps the old ones
+        let block = format!("theirs {turn:04} ").repeat(1024);
+        let _ = fs::remove_file(top.join("theirs"));
+        sh("sync");
+        fs::write(top.join("theirs"), block.repeat(256)).unwrap();
+        act();
+        let all = fs::read(&image).unwrap();
+        !all.chunks(4096).any(|now| now == &block.as_bytes()[..4096])
+    };
+    let acts: [(&str, &dyn Fn(), bool); 4] = [
+        ("unpack", &unpack, true),
+        ("install", &install, true),
+        ("presets", &presets, true),
+        ("sync", &sync, false),
+    ];
+    for (what, act, want) in acts {
+        // the kernel writes it too after a while, and for a `sync` in any other container: once more then
+        let tries = if want { 10 } else { 1 };
+        assert_eq!((0..tries).any(|_| waits(act)), want, "{what}");
+    }
 }

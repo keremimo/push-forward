@@ -293,15 +293,15 @@ impl Store {
             self.save(&noted)?;
             let to = self.disk.make_new(folder, temp.as_ref())?;
             made = true;
-            let copies = self.disk.copies(job);
+            let mut copies = self.disk.copies(job, &to);
             let home = self.preset_root().join(&p.plugin).join(&p.name);
             for name in names {
-                let hash = copies.file(from, &to, name)?;
+                let hash = copies.file(from, name)?;
                 p.files.insert(disk::text(&home.join(name)), hash);
             }
             // last: until here nobody else could change a name in it
             self.disk.user.give(&to, 0o755);
-            copies.settle(&to)?;
+            copies.settle()?;
             let mut state = noted.clone();
             state.packs.push(p.clone());
             self.save(&state)?;

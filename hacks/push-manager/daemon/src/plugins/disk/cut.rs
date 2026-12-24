@@ -160,13 +160,10 @@ pub fn wrote(file: &File) {
     now(|n| n.files.push(file.try_clone().unwrap()));
 }
 
-/// None: all.
-pub fn synced(file: Option<&File>) {
-    let number = |file: &File| file.metadata().unwrap().ino();
-    now(|n| match file.map(number) {
-        Some(one) => n.files.retain(|file| number(file) != one),
-        None => n.files.clear(),
-    });
+/// Files and folders with these numbers.
+pub fn synced(numbers: &[u64]) {
+    let waits = |file: &File| !numbers.contains(&file.metadata().unwrap().ino());
+    now(|n| n.files.retain(waits));
 }
 
 /// `new`: a step that does not begin when Go has ended.

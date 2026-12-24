@@ -77,6 +77,12 @@ impl Made {
     pub fn is_group(&self) -> bool {
         self.files.len() + self.folders.len() >= GROUP
     }
+
+    #[cfg(test)]
+    pub fn numbers(&self) -> Vec<u64> {
+        let all = self.files.iter().chain(&self.folders);
+        all.map(|(_, number)| *number).collect()
+    }
 }
 
 /// For `settle`.

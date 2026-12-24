@@ -3,7 +3,7 @@
 
 use super::job::Job;
 use crate::files::place::{Folder, NOT_PLAIN, Owner, reason, rename_new, rename_over, temporary};
-use crate::files::steps::{Batch, New, Steps};
+use crate::files::steps::{Batch, Made, New, Steps};
 use crate::link::Link;
 use crate::log;
 use crate::web::Refused;
@@ -357,7 +357,7 @@ impl Disk {
             false => self.steps.settle(&self.steps.batch(), folder, New::One(file))?,
         }
         #[cfg(test)]
-        cut::synced(Some(file));
+        cut::synced(&[file.metadata().unwrap().ino()]);
         Ok(())
     }
 
@@ -397,12 +397,14 @@ impl Disk {
         Err(e)
     }
 
-    /// For all that one job copies: `settle` ends it.
-    pub fn copies<'a>(&'a self, job: &'a Job) -> Copies<'a> {
+    /// For all that one job copies into `on`: `settle` ends it.
+    pub fn copies<'a>(&'a self, job: &'a Job, on: &'a Folder) -> Copies<'a> {
         Copies {
             disk: self,
             job,
+            on,
             batch: self.steps.batch(),
+            made: Made::default(),
         }
     }
 }
@@ -411,13 +413,21 @@ impl Disk {
 pub struct Copies<'a> {
     disk: &'a Disk,
     job: &'a Job,
+    on: &'a Folder,
     batch: Batch,
+    /// Whole, and not synced yet.
+    made: Made,
 }
 
 impl Copies<'_> {
     /// To a new file for the user. Gives the hash of what was written. A copy and no rename: the source
     /// can have a second name, or be open for writing.
-    pub fn file(&self, from: &Folder, to: &Folder, name: &OsStr) -> Done<String> {
+    pub fn file(&mut self, from: &Folder, name: &OsStr) -> Done<String> {
+        self.one(from, self.on, name, name.as_ref())
+    }
+
+    /// `path`: the new one's, from `on`.
+    fn one(&mut self, from: &Folder, to: &Folder, name: &OsStr, path: &Path) -> Done<String> {
         let Disk { steps, user, .. } = self.disk;
         let mut old = plain(from, name)?;
         self.disk.begin("copy", to, name)?;
@@ -432,21 +442,25 @@ impl Copies<'_> {
         steps.whole(&self.batch, name, &new)?;
         let runs = old.metadata().is_ok_and(|m| m.mode() & 0o100 != 0);
         user.give(&new, if runs { 0o755 } else { 0o644 });
+        let number = new.metadata().map_err(|e| Fault::Failed(e.to_string()))?;
+        self.made.file(path, number.ino());
+        self.sync_some()?;
         Ok(hash)
     }
 
-    /// The bundle `name` in `from`, to a new one in `to`, for the user. Gives its hash.
-    pub fn tree(&self, from: &Folder, to: &Folder, name: &OsStr) -> Done<String> {
-        let mut files = Vec::new();
-        self.level(&enter(from, name)?, to, name, "", 0, &mut files)?;
+    /// The bundle `name` in `from`, to a new one, for the user. Gives its hash.
+    pub fn tree(&mut self, from: &Folder, name: &OsStr) -> Done<String> {
+        let (from, mut files) = (enter(from, name)?, Vec::new());
+        self.level(&from, self.on, name.as_ref(), "", 0, &mut files)?;
         Ok(hash_all(files))
     }
 
+    /// `at`: the path in the bundle, "" for all of `top`.
     fn level(
-        &self,
+        &mut self,
         from: &Folder,
         to: &Folder,
-        name: &OsStr,
+        top: &Path,
         at: &str,
         deep: usize,
         files: &mut Vec<(String, String)>,
@@ -456,6 +470,8 @@ impl Copies<'_> {
             let text = format!("{at} has too many folders inside each other");
             return Err(Fault::Odd(text));
         }
+        let whole = top.join(at);
+        let name = whole.file_name().unwrap_or_default();
         let new = self.disk.make_new(to, name)?;
         self.disk.steps.one_more(name, &new)?;
         for (name, kind) in from.names().map_err(|e| fault(name, e))? {
@@ -468,25 +484,48 @@ impl Copies<'_> {
                 at => format!("{at}/{text}"),
             };
             match kind {
-                Kind::File => files.push((path, self.file(from, &new, &name)?)),
+                Kind::File => {
+                    let hash = self.one(from, &new, &name, &top.join(&path))?;
+                    files.push((path, hash));
+                }
                 Kind::Folder => {
-                    self.level(&enter(from, &name)?, &new, &name, &path, deep + 1, files)?;
+                    let from = enter(from, &name)?;
+                    self.level(&from, &new, top, &path, deep + 1, files)?;
                 }
                 _ => return Err(Fault::Odd(format!("{path} is a link or special file"))),
             }
         }
         // last: until here nobody else could change a name in it
         self.disk.user.give(&new, 0o755);
+        let number = new.stat().map_err(|e| fault(name, e))?.st_ino;
+        self.made.folder(&whole, number);
+        self.sync_some()
+    }
+
+    /// Many: some at a time, and others have their turn.
+    fn sync_some(&mut self) -> Done {
+        match self.made.is_group() {
+            true => self.sync_made(),
+            false => Ok(()),
+        }
+    }
+
+    /// Each new thing alone. A sync of the whole disk would write what others left waiting there, and
+    /// Live waits for that.
+    fn sync_made(&mut self) -> Done {
+        let made = std::mem::take(&mut self.made);
+        self.disk.begin("settle", self.on, ".".as_ref())?;
+        let steps = &self.disk.steps;
+        steps.settle(&self.batch, self.on, New::Each(&made))?;
+        #[cfg(test)]
+        cut::synced(&made.numbers());
         Ok(())
     }
 
-    /// All of it is on the disk after this: before the state names it.
-    pub fn settle(self, on: &Folder) -> Done {
-        self.disk.begin("settle", on, ".".as_ref())?;
-        self.disk.steps.settle(&self.batch, on, New::All)?;
-        #[cfg(test)]
-        cut::synced(None);
-        Ok(())
+    /// All of it is on the disk after this, with its names: before the state tells of it.
+    pub fn settle(mut self) -> Done {
+        self.sync_made()?;
+        self.disk.sync(self.on)
     }
 }
 

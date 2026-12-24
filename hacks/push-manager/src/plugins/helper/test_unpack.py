@@ -255,6 +255,60 @@ class UnpackTest(Case):
         for args in ((), ("nope",), ("unpack",), ("-h",), ("scan", os.path.join(self.dir, "none"))):
             self.assertIn("error", self.run_job(*args), args)
 
+    def disk(self):
+        """What goes to the disk, and what waits there: (flags, length, bytes on their way, files)."""
+        self.addCleanup(setattr, unpack.Calm, "call", staticmethod(unpack.Calm.call))
+        log, out = [], {}
+
+        def call(fd, begin, length, flags):
+            key = os.fstat(fd).st_ino, begin
+            self.assertGreaterEqual(os.fstat(fd).st_size, begin + length)  # not in our own buffer
+            if flags == unpack.Calm.START:
+                out[key] = length
+            else:
+                self.assertEqual((flags, out.pop(key)), (unpack.Calm.WAIT, length))
+            log.append((flags, length, sum(out.values()), len(out)))
+            return 0
+        unpack.Calm.call = staticmethod(call)
+        return log, out
+
+    def fds(self):
+        return len(os.listdir("/dev/fd"))
+
+    def test_little_waits_for_the_disk(self):
+        log, out = self.disk()
+        big, small = 3 * unpack.PART + 5, 100
+        members = [("big", b"b" * big)] + [("s/%d" % i, b"s" * 10) for i in range(small)] + [("empty", b"")]
+        archive, before = self.put("pkg", tar(members)), self.fds()
+        unpack.unpack(archive, os.path.join(self.dir, "out"))
+        started = [x[1] for x in log if x[0] == unpack.Calm.START]
+        self.assertEqual(started, [unpack.PART] * 3 + [5] + [10] * small)
+        self.assertEqual(out, {})  # all is there at the end
+        self.assertLessEqual(max(x[2] for x in log), 2 * unpack.PART)
+        self.assertEqual(max(x[3] for x in log), unpack.OPEN + 1)
+        self.assertEqual(self.fds(), before)
+
+    def test_disk_does_not_take_it(self):
+        self.disk()
+
+        def bad(_fd, _begin, _length, flags):
+            unpack.ctypes.set_errno(unpack.errno.EIO)
+            return 0 if flags == unpack.Calm.START else -1
+        unpack.Calm.call = staticmethod(bad)
+        archive, out = self.put("pkg", tar([("a", b"x"), ("b", b"x")])), os.path.join(self.dir, "out")
+        before = self.fds()
+        with self.assertRaisesRegex(OSError, "Input/output error"):
+            unpack.unpack(archive, out)
+        self.assertFalse(os.path.exists(out))
+        self.assertEqual(self.fds(), before)
+
+    @unittest.skipUnless(sys.platform == "linux", "only there")
+    def test_real_call(self):
+        self.assertTrue(unpack.Calm.call)
+        archive = self.put("pkg", tar([("a", b"x" * 5000000)]))
+        got = self.run_job("unpack", archive, os.path.join(self.dir, "out"))
+        self.assertEqual(got, {"files": 1, "bytes": 5000000})
+
 
 if __name__ == "__main__":
     unittest.main()

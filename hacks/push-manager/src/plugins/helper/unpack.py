@@ -3,6 +3,9 @@
 unpack(archive, dir, only, max_bytes, max_files) -> {"files": n, "bytes": n}.
 Regular files and folders only. On any refusal nothing is left.
 """
+import collections
+import ctypes
+import errno
 import lzma
 import os
 import re
@@ -22,6 +25,8 @@ HEADER_MAX = 1 << 20      # one tar header block (long name, pax)
 HEADERS_MAX = 4 << 20     # all header blocks of one member
 ZIP_DIRECTORY_MAX = 16 << 20
 MAX_DEPTH = 32            # path parts; rmtree of clean-up recurses
+PART = 4 << 20            # so much goes to the disk at once
+OPEN = 64                 # small files on their way, each one is open
 
 
 class JobError(Exception):
@@ -56,12 +61,86 @@ def matcher(globs):
     return lambda name: any(r.fullmatch(name) for r in res)
 
 
+# ---- to the disk ----
+
+def _sync_file_range():
+    """fd, from, length, flags. None: not Linux."""
+    call = getattr(ctypes.CDLL(None, use_errno=True), "sync_file_range", None)
+    if call:
+        call.argtypes = ctypes.c_int, ctypes.c_int64, ctypes.c_int64, ctypes.c_uint
+    return call
+
+
+class Calm:
+    """Live records to this disk. The kernel would keep all we write and then write it at once, and Live
+    waits. So: one part on its way, one that fills. Only our own bytes. Never sync, syncfs or fsync here:
+    those close the journal, with data of others in it, and Live waits for that. No promise after a power
+    cut: who gives a file its real name syncs it.
+    with Calm() as calm: at the end all is written."""
+    START, WAIT = 2, 1 | 2 | 4  # SYNC_FILE_RANGE_...
+    call = staticmethod(_sync_file_range())
+
+    def __init__(self):
+        self.out, self.bytes = collections.deque(), 0
+
+    def _range(self, part, flags):
+        while self.call and self.call(*part, flags):
+            e = ctypes.get_errno()
+            if e != errno.EINTR:
+                raise OSError(e, os.strerror(e))
+
+    def write(self, f, chunks):
+        """All chunks to f, a new file."""
+        begun = at = 0
+        for chunk in chunks:
+            f.write(chunk)
+            at += len(chunk)
+            if at - begun >= PART:
+                self._start(f, begun, at)
+                begun = at
+        self._start(f, begun, at)
+
+    def _start(self, f, begin, end):
+        if begin == end:
+            return  # length 0 would be all of the file
+        f.flush()
+        part = os.dup(f.fileno()), begin, end - begin
+        self.out.append(part)
+        self.bytes += part[2]
+        self._range(part, self.START)
+        while self.bytes > PART and len(self.out) > 1 or len(self.out) > OPEN:
+            self._wait()
+
+    def _wait(self):
+        try:
+            self._range(self.out[0], self.WAIT)
+        finally:
+            self._drop()
+
+    def _drop(self):
+        fd, _, size = self.out.popleft()
+        self.bytes -= size
+        os.close(fd)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, *_):
+        try:
+            while self.out and kind is None:
+                self._wait()
+        finally:
+            while self.out:
+                self._drop()
+
+
 # ---- unpack ----
 
 class Out:
     """Writes into empty folder. Counts real bytes. Never follows a link."""
 
-    def __init__(self, top, only, max_bytes, max_files):
+    def __init__(self, top, only, max_bytes, max_files, calm):
+        self.calm = calm
         self.top, self.max_bytes, self.max_files = top, max_bytes, max_files
         self.wanted = matcher(only)
         self.files = self.folders = self.bytes = 0
@@ -104,11 +183,14 @@ class Out:
             raise JobError("The archive lists a name twice: %s" % name[:200])
         with os.fdopen(fd, "wb") as f:
             os.fchmod(fd, 0o755 if executable else 0o644)
-            for chunk in chunks:
-                self.bytes += len(chunk)
-                if self.bytes > self.max_bytes:
-                    raise JobError("The unpacked files are too big.")
-                f.write(chunk)
+            self.calm.write(f, self._counted(chunks))
+
+    def _counted(self, chunks):
+        for chunk in chunks:
+            self.bytes += len(chunk)
+            if self.bytes > self.max_bytes:
+                raise JobError("The unpacked files are too big.")
+            yield chunk
 
 
 class Slice:
@@ -302,17 +384,18 @@ def unpack(archive, top, only=None, max_bytes=MAX_BYTES, max_files=MAX_FILES):
         head = f.read(512)
         if made:
             os.makedirs(top)
-        out = Out(top, only, max_bytes, max_files)
         try:
-            f.seek(0)
-            if head.startswith((b"PK\x03\x04", b"PK\x05\x06")):
-                unpack_zip(f, out)
-            elif head.startswith(b"!<arch>\n"):
-                unpack_tar(deb_data(f, os.fstat(f.fileno()).st_size), out)
-            elif head.startswith((b"\xfd7zXZ\0", b"\x1f\x8b")) or head[257:262] == b"ustar":
-                unpack_tar(f, out)
-            else:
-                raise JobError("This is not a zip, tar.gz, tar.xz or deb file.")
+            with Calm() as calm:
+                out = Out(top, only, max_bytes, max_files, calm)
+                f.seek(0)
+                if head.startswith((b"PK\x03\x04", b"PK\x05\x06")):
+                    unpack_zip(f, out)
+                elif head.startswith(b"!<arch>\n"):
+                    unpack_tar(deb_data(f, os.fstat(f.fileno()).st_size), out)
+                elif head.startswith((b"\xfd7zXZ\0", b"\x1f\x8b")) or head[257:262] == b"ustar":
+                    unpack_tar(f, out)
+                else:
+                    raise JobError("This is not a zip, tar.gz, tar.xz or deb file.")
         except BaseException as e:
             clear(top, made)
             if isinstance(e, lzma.LZMAError) and "emory" in str(e):
