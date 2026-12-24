@@ -28,7 +28,7 @@ You need Docker, Go and Python 3. A run takes about 10 minutes. The exit code is
 | `hang` | The Rust part is stopped (SIGSTOP) five times |
 | `memfd` | The kernel refuses a program in memory |
 | `service` | Push Manager is killed, ended and restarted, also by its service script |
-| `stuck` | The Rust part hangs and Push Manager is killed at the same time |
+| `stuck` | The Rust part hangs and Push Manager is killed at the same time. The next Push Manager waits for it, Go answers, and Rust answers again when the old part is gone |
 | `frozen` | A made-up USB drive whose driver hangs, 26 and 200 requests for it, then two such drives and copies: all other routes answer as before |
 | `updates` | Real updates with signed bench releases: to a release with the Rust part, to one whose Rust part ends at once, and back to one without it |
 

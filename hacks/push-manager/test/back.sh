@@ -54,7 +54,7 @@ var how string
 func main() {
 	switch how {
 	case "ends":
-		os.Exit(3)
+		os.Exit(1) // 3 would say: the one before still runs
 	case "list":
 		_, _ = syscall.Write(0, []byte(`{"ready":["files"]}`))
 	} // never: says nothing

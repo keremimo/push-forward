@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 const NAME: &str = "files-tmp";
 
 /// Makes the folder if needed, puts its owner and mode right, and waits for the Rust part
-/// before us. Lock is gone with the file.
+/// before us. Lock is gone with the file. ResourceBusy: it still runs, see `web::exit`.
 /// Second: names that the one before left there.
 pub fn take(config_dir: &Path, wait: Duration) -> io::Result<(File, Vec<OsString>)> {
     let path = config_dir.join(NAME);
@@ -51,7 +51,7 @@ pub fn take(config_dir: &Path, wait: Duration) -> io::Result<(File, Vec<OsString
             }
             Err(_) if start.elapsed() >= wait => {
                 let why = "the Rust part before this one still runs";
-                return Err(named(io::Error::other(why)));
+                return Err(named(io::Error::new(ErrorKind::ResourceBusy, why)));
             }
             Err(_) => sleep(Duration::from_millis(20)),
         }

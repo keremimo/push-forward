@@ -88,7 +88,12 @@ func Main() {
 	}
 	switch hello.Name {
 	case "ends at once":
-		os.Exit(3)
+		os.Exit(4)
+	case "waits for the lock": // as the real one: 3 if another one has it
+		f, err := os.Open(hello.Dir)
+		if err != nil || unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+			os.Exit(3)
+		}
 	case "never ready":
 		time.Sleep(time.Hour)
 	case "empty":

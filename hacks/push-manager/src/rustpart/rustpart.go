@@ -26,6 +26,7 @@ var known = []string{"files", "picture"}
 var limits = times{
 	ready: 5 * time.Second,
 	pause: time.Second,
+	held:  [3]time.Duration{5 * time.Second, 10 * time.Second, 30 * time.Second},
 	ends:  5, within: 10 * time.Minute,
 	silent: 10 * time.Second, ping: 5 * time.Second,
 	still:   time.Minute,
@@ -54,6 +55,8 @@ type times struct {
 	fetched      time.Duration // a file that no answer names is closed
 	over         time.Duration // no answer: so long for the news that the part has ended
 	wait         time.Duration // a slice without Go code: for the next start
+
+	held [3]time.Duration // pause if the part before still runs: first, second, all others
 }
 
 // Hello: settings for the part. Paths are absolute.
@@ -223,9 +226,17 @@ type final struct {
 	error
 }
 
+// errHeld: a thread of the part before hangs on a drive, so it cannot end, and has files-tmp. That
+// is no fault of the new one, and it passes when the drive is back.
+var errHeld = errors.New("the part before this one still runs")
+
+// heldCode: exit code for it, see daemon/src/web.rs.
+const heldCode = 3
+
 // keep starts the part again and again, until it is hopeless.
 func (p *Part) keep() {
 	var ends []time.Time
+	held := 0 // in a row
 	for {
 		err := p.once()
 		var last final
@@ -233,6 +244,14 @@ func (p *Part) keep() {
 			p.giveUp(last.state, err.Error())
 			return
 		}
+		if errors.Is(err, errHeld) {
+			pause := p.lim.held[min(held, len(p.lim.held)-1)]
+			held++
+			p.c.Logf("parts: %v. Next start in %v", err, pause)
+			time.Sleep(pause)
+			continue
+		}
+		held = 0
 		now := time.Now()
 		ends = slices.DeleteFunc(append(ends, now), func(t time.Time) bool { return now.Sub(t) > p.lim.within })
 		if len(ends) >= p.lim.ends {
@@ -297,6 +316,9 @@ func (p *Part) once() error {
 	case <-ended:
 	}
 	<-ended
+	if cmd.ProcessState.ExitCode() == heldCode {
+		return fmt.Errorf("%w (%v)", errHeld, cmd.ProcessState)
+	}
 	return fmt.Errorf("%s (%v)", r.why, cmd.ProcessState)
 }
 

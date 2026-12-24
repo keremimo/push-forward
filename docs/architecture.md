@@ -203,7 +203,7 @@ The Go side is `src/rustpart/`. The routes of each slice are in one table, `part
 
 | File in `src/rustpart/` | Role |
 |---|---|
-| `rustpart.go` | Start, new start after an end, the state for `/api/status`, `Route` |
+| `rustpart.go` | Start, new start after an end, the state for `/api/status`, `Route`. Exit code 3 of the part means that the one before it still runs: it waits longer, and this end does not count |
 | `link.go` | One run of the part: the control link, connections, opened files, `/ping` when the part is silent |
 | `proxy.go` | One request: private headers, time limits, 256 requests at once, bigger pieces for big answers (4 at most), sending an opened file. Never sends a request twice, and never lets a 200 out that the part did not give: without a true answer it says 502 or 400, or closes the connection. Before a 502 it waits up to 1 s for the news that the part has ended, so that the text is right |
 | `start_linux.go` | The program in memory (`go:embed`, `memfd`), socket pairs, descriptors |
@@ -218,7 +218,7 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 | `query.rs` | Reads the query of an address as Go does, for all routes |
 | `main.rs`, `web.rs` | Start and end, the server, `work` for blocking code, errors with status and text |
 | `link.rs` | The control link to Go: settings, connections, opened files |
-| `tmp.rs` | The folder `files-tmp`: one Rust part at a time, emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
+| `tmp.rs` | The folder `files-tmp`: one Rust part at a time (else exit code 3), emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
 | `rest.rs` | An answer before the whole body has come (403, 413, 507): lets Go read it before the connection closes |
 | `files/place.rs` | The only way to a file of the user: checks the path and its links, then opens folder by folder without any link |
 | `files/list.rs`, `files/change.rs` | `list`; `delete`, `copy`, `rename` |
