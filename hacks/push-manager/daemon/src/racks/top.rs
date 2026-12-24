@@ -2,7 +2,7 @@
 //! a file that somebody saved meanwhile stays.
 
 use crate::files::place::{Folder, Kind, Owner, kind, reason, rename_new, rename_over, temporary};
-use crate::files::steps::{self, Batch, Steps};
+use crate::files::steps::{self, Batch, GROUP, Made, Steps};
 use crate::log;
 use crate::web::App;
 use rustix::fs::{OFlags, RenameFlags, Stat, fstat, fsync, renameat_with};
@@ -58,6 +58,7 @@ pub struct New<'a> {
     top: &'a Top,
     pub path: String,
     hidden: OsString,
+    number: u64,
     batch: Batch,
     placed: bool,
 }
@@ -211,6 +212,7 @@ impl Top {
         let new = New {
             top: self,
             path: path.into(),
+            number: fstat(&file).map_err(why)?.st_ino,
             hidden,
             batch: self.steps.batch(),
             placed: false,
@@ -224,22 +226,31 @@ impl Top {
         Ok(new)
     }
 
-    /// All are on the disk after it, with one sync.
+    /// All are on the disk after it. Each is synced alone, some at a time: a sync of the whole disk writes
+    /// also what others left waiting there, and Live waits for that.
     pub fn settle<'a>(&self, new: impl Iterator<Item = &'a New<'a>>) -> Result<(), String> {
         let new: Vec<_> = new.collect();
-        let Some(first) = new.first() else {
-            return Ok(());
+        let (steps, on) = (&self.steps, &self.hidden);
+        let done = match new[..] {
+            [] => return Ok(()),
+            [one] => {
+                let file = on.open_new(&one.hidden).map_err(why)?;
+                steps.settle(&one.batch, on, steps::New::One(&file))
+            }
+            _ => new.chunks(GROUP).try_for_each(|some| {
+                let mut made = Made::default();
+                some.iter()
+                    .for_each(|one| made.file(&one.hidden, one.number));
+                steps.settle(&some[0].batch, on, steps::New::Each(&made))
+            }),
         };
-        let only = match new.len() {
-            1 => Some(self.hidden.open_new(&first.hidden).map_err(why)?),
-            _ => None,
-        };
-        let done = self
-            .steps
-            .settle(&first.batch, &self.hidden, only.as_ref().map_or(steps::New::All, steps::New::One))
-            // it waited for all of them, but told only of the first
-            .and_then(|()| new.iter().try_for_each(|one| one.batch.good()));
-        done.map_err(|e| e.text)
+        // it waited for all of them, but told only of the first
+        done.and_then(|()| new.iter().try_for_each(|one| one.batch.good()))
+            .map_err(|e| e.text)?;
+        match new.len() {
+            1 => Ok(()), // `put` syncs the folder that it goes to
+            _ => fsync(on).map_err(why),
+        }
     }
 
     /// Replaces a file of ours in one step: old or new, also after a power cut.
@@ -449,3 +460,6 @@ fn look(folder: &Folder, name: &OsStr, most: u64) -> Result<(There, Duration), S
 fn errno(e: io::Error) -> Errno {
     Errno::from_io_error(&e).unwrap_or(Errno::INVAL)
 }
+
+#[cfg(test)]
+mod tests;
