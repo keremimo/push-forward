@@ -183,7 +183,7 @@ def go_parts():
             check("go-parts %r: no Rust part runs" % text, not left(), left())
         if "nonsense" in text:
             check("nonsense is in the log", "'nonsense' is not known" in m.log().replace('"', "'"), m.log()[-800:])
-        check("go-parts %r: file is as before" % text, open(OURS + "/go-parts").read() == text)
+        check("go-parts %r: file is as before" % text, open(OURS + "/go-parts", newline="").read() == text)
         m.end()
     os.remove(OURS + "/go-parts")
     m = Manager()
