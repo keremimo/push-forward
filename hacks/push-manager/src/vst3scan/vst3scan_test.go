@@ -186,6 +186,7 @@ func testCtl(t *testing.T, flags map[string]byte, c *calls) *Ctl {
 		pluginDir:  t.TempDir(),
 		stack:      func(a string) error { c.list = append(c.list, a); return nil },
 		changes:    time.Minute,
+		bootID:     func() string { return "this-boot" },
 	}
 }
 

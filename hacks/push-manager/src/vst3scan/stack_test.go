@@ -16,6 +16,7 @@ type fakeStack struct {
 	looks  int
 	asked  proc           // since the last look at all
 	at     map[int]func() // what happens before a look with this number
+	parent map[int]int    // of those that a launcher of ours started
 	killed []proc
 	hard   bool // no kill ends them
 	blind  bool // no look possible
@@ -23,12 +24,28 @@ type fakeStack struct {
 
 var all = []string{partLauncher, partPush, partLive}
 
+const index, web = partChild + "/opt/push3/Ableton Index", partChild + "/opt/push3/PushWebServiceCli"
+
+// up: they come. After a launcher: it starts them.
 func (f *fakeStack) up(parts ...string) {
+	launcher := 0
 	for _, p := range parts {
 		f.pid++
 		f.list = append(f.list, proc{f.pid, uint64(f.pid) * 10, p})
+		if launcher > 0 {
+			f.parent[f.pid] = launcher
+		}
+		if p == partLauncher {
+			launcher = f.pid
+		}
 	}
 }
+
+func (f *fakeStack) runs(pid int) bool {
+	return slices.ContainsFunc(f.list, func(p proc) bool { return p.pid == pid })
+}
+
+func isChild(p proc) bool { return p.child() }
 
 // in: do it so many looks from now.
 func (f *fakeStack) in(looks int, do func()) {
@@ -47,7 +64,7 @@ func (f *fakeStack) gone(parts ...string) {
 func fakeCtl(t *testing.T, got *calls, do func(f *fakeStack, action string) error) (*Ctl, *fakeStack) {
 	ctl := testCtl(t, map[string]byte{"Live 12.4.25b1": 0}, got)
 	ctl.marker = filepath.Join(t.TempDir(), "live-stopped")
-	f := &fakeStack{pid: 100, at: map[int]func(){}}
+	f := &fakeStack{pid: 100, at: map[int]func(){}, parent: map[int]int{}}
 	f.up(all...)
 	tick := func() {
 		f.looks++
@@ -61,7 +78,15 @@ func fakeCtl(t *testing.T, got *calls, do func(f *fakeStack, action string) erro
 		if f.blind {
 			return nil, errors.New("no /proc")
 		}
-		return slices.Clone(f.list), nil
+		return slices.DeleteFunc(slices.Clone(f.list), isChild), nil
+	}
+	ctl.below = func(list []proc) (below []proc) {
+		for _, p := range f.list {
+			if up := f.parent[p.pid]; f.runs(up) && slices.ContainsFunc(list, func(l proc) bool { return l.pid == up }) {
+				below = append(below, p)
+			}
+		}
+		return below
 	}
 	ctl.lives = func(p proc) bool {
 		if p == f.asked {
@@ -160,6 +185,117 @@ func TestOldLiveEndsLate(t *testing.T) {
 		if back := slices.Contains(c.calls, "start"); exists(ctl.marker) == back || back && len(f.list) != 3 {
 			t.Errorf("%s: marker %v, stack %v", name, exists(ctl.marker), f.list)
 		}
+	}
+}
+
+// When we kill, the launcher goes first: it would start Live again. Then all that
+// was below it, also what came after the stop. Nobody else, whatever its name is.
+func TestKillTakesChildrenToo(t *testing.T) {
+	for name, c := range map[string]struct {
+		stop   func(f *fakeStack)
+		killed []string
+	}{
+		"stop did nothing": {func(*fakeStack) {}, []string{partLauncher, partPush, partLive, index, web}},
+		"one came later": {func(f *fakeStack) {
+			f.up(partChild + "late")
+			f.parent[f.pid] = f.list[1].pid // 0 is the stranger
+		}, []string{partLauncher, partPush, partLive, index, web, partChild + "late"}},
+		"launcher brought a new Live": {func(f *fakeStack) {
+			f.gone(partLive)
+			f.up(partLive)
+			f.parent[f.pid] = f.list[1].pid
+		}, []string{partLauncher, partPush, partLive, index, web}},
+		"launcher gone, Live not":  {func(f *fakeStack) { f.gone(partLauncher, partPush) }, []string{partLive, index, web}},
+		"only children are left":   {func(f *fakeStack) { f.gone(all...) }, []string{index, web}},
+		"stop did all of its work": {func(f *fakeStack) { f.list = f.list[:1] }, nil},
+	} {
+		var got calls
+		ctl, f := fakeCtl(t, &got, nil)
+		f.list = nil
+		f.up(index) // stranger with the same name
+		stranger := f.list[0]
+		f.up(partLauncher, partPush, partLive, index, web)
+		ctl.stack = func(a string) error {
+			if got.list = append(got.list, a); a == "stop" {
+				c.stop(f)
+			} else if len(f.list) != 1 {
+				t.Errorf("%s: start beside %v", name, f.list)
+			} else {
+				f.up(partLauncher, partPush, partLive, index, web)
+			}
+			return nil
+		}
+		restarted(t, ctl, &got)
+		var parts []string
+		for _, p := range f.killed {
+			parts = append(parts, p.part)
+		}
+		if first := len(parts) > 0 && slices.Contains(parts, partLauncher) && parts[0] != partLauncher; first {
+			t.Errorf("%s: launcher is not the first: %v", name, parts)
+		}
+		slices.Sort(parts)
+		slices.Sort(c.killed)
+		if !slices.Equal(parts, c.killed) || !slices.Contains(f.list, stranger) || len(f.list) != 6 || exists(ctl.marker) {
+			t.Errorf("%s: killed %v, stack %v, marker %v", name, parts, f.list, exists(ctl.marker))
+		}
+	}
+}
+
+// A child that no kill ends does not keep Live off.
+func TestChildDoesNotHold(t *testing.T) {
+	var got calls
+	ctl, f := fakeCtl(t, &got, nil)
+	f.list = nil
+	f.up(partLauncher, partPush, partLive, index)
+	f.hard = true
+	ctl.stack = func(a string) error { got.list = append(got.list, a); return good(f, a) }
+	restarted(t, ctl, &got)
+	if !slices.Equal(got.list, []string{"stop", "work", "start"}) || exists(ctl.marker) || f.looks > 30*lookEvery || len(f.killed) == 0 {
+		t.Errorf("calls %v, marker %v, %d looks, killed %v", got.list, exists(ctl.marker), f.looks, f.killed)
+	}
+	// Also not when we kill: 30 s, and no 5 s more for the child
+	ctl, f = fakeCtl(t, &got, nil)
+	f.list = nil
+	f.up(partLauncher, partPush, partLive, index)
+	kill := ctl.kill
+	ctl.kill = func(p proc) { f.hard = p.child(); kill(p) }
+	stopped := 0
+	ctl.stack = func(a string) error {
+		if a == "stop" {
+			stopped = f.looks
+		} else if took := f.looks - stopped; took > (30+3)*lookEvery {
+			t.Errorf("start after %d looks", took)
+		} else {
+			f.up(all...)
+		}
+		return nil
+	}
+	if restarted(t, ctl, &got); exists(ctl.marker) || !has(f.killed, index) {
+		t.Errorf("marker %v, killed %v", exists(ctl.marker), f.killed)
+	}
+}
+
+// Before another try: Push3 that is alone goes, with its children.
+func TestAloneGoesWithChildren(t *testing.T) {
+	var got calls
+	n := 0
+	ctl, f := fakeCtl(t, &got, func(f *fakeStack, a string) error {
+		if a == "stop" {
+			f.gone(all...)
+			return nil
+		}
+		if n++; n == 2 {
+			if len(f.list) != 0 {
+				t.Errorf("start beside %v", f.list)
+			}
+			return good(f, a)
+		}
+		f.up(partPush, web)
+		f.parent[f.pid] = f.pid - 1
+		return nil
+	})
+	if restarted(t, ctl, &got); n != 2 || len(f.list) != 3 {
+		t.Errorf("%d starts, %v", n, f.list)
 	}
 }
 
@@ -276,7 +412,7 @@ func TestLimits(t *testing.T) {
 	if try := c.limit + c.answer + 63*c.tick + c.retry; c.silence < try+20*c.tick {
 		t.Errorf("guard takes over in the middle of a good start: %v", try)
 	}
-	if most := 2*c.limit + 35*c.tick + c.pause + 300*c.tick + 3*(c.limit+c.answer+68*c.tick+c.retry); c.guardWork < most {
+	if most := 2*c.limit + 35*c.tick + 300*c.tick + c.pause + 3*(c.limit+c.answer+68*c.tick+c.retry); c.guardWork < most {
 		t.Errorf("guard may need %v", most)
 	}
 }

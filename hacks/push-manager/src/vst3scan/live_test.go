@@ -90,23 +90,105 @@ func TestLives(t *testing.T) {
 	if (proc{78, 1, partLive}).livesIn(root) {
 		t.Error("no such process")
 	}
+	// It has a command line: it must be the noted one
+	_ = os.WriteFile(filepath.Join(root, "77", "stat"), []byte(stat(77, "S", 30, 4711)), 0o644)
+	child := proc{77, 4711, index}
+	for line, want := range map[string]proc{"/opt/push3/Live\x00": old, "/opt/push3/Ableton Index\x00-x\x00": child, "important\x00program\x00": {}, "sh\x00/opt/push3/Live\x00": {}} {
+		_ = os.WriteFile(filepath.Join(root, "77", "cmdline"), []byte(line), 0o644)
+		if old.livesIn(root) != (want == old) || child.livesIn(root) != (want == child) {
+			t.Errorf("%q", line)
+		}
+	}
+}
+
+// All below the launcher, also grandchildren. Not what only has the same name, not
+// what is below somebody who has the number now.
+func TestBelow(t *testing.T) {
+	root := t.TempDir()
+	add := func(pid, parent, start int, state string, args ...string) {
+		dir := filepath.Join(root, strconv.Itoa(pid))
+		_ = os.Mkdir(dir, 0o755)
+		line := ""
+		if len(args) > 0 {
+			line = strings.Join(args, "\x00") + "\x00"
+		}
+		_ = os.WriteFile(filepath.Join(dir, "cmdline"), []byte(line), 0o644)
+		text := strings.Replace(stat(pid, state, 1, start), state+" 1 ", fmt.Sprintf("%s %d ", state, parent), 1)
+		_ = os.WriteFile(filepath.Join(dir, "stat"), []byte(text), 0o644)
+	}
+	add(1, 0, 1, "S", "init")
+	add(10, 1, 100, "S", "/opt/push3/XPython3Exe", "/opt/push3/push3-launcher.pyc")
+	add(11, 10, 101, "S", "/opt/push3/Push3")
+	add(12, 10, 102, "S", "/opt/push3/Live")
+	add(13, 12, 103, "S", "/opt/push3/Ableton Index", "x")
+	add(14, 13, 104, "S", "sh", "-c", "y")
+	add(15, 12, 105, "Z")                            // dead
+	add(16, 12, 106, "S")                            // no command line, but a child
+	add(17, 16, 107, "S", "deep")                    //
+	add(18, 12, 108, "S", "two\nlines")              //
+	add(20, 1, 109, "S", "/opt/push3/Ableton Index") // stranger
+	launcher := proc{10, 100, partLauncher}
+	want := []proc{{11, 101, partPush}, {12, 102, partLive}, {13, 103, index}, {14, 104, partChild + "sh"}, {17, 107, partChild + "deep"}}
+	got := belowIn(root, []proc{launcher, want[1]})
+	slices.SortFunc(got, func(a, b proc) int { return a.pid - b.pid })
+	if !slices.Equal(got, want) {
+		t.Errorf("%v", got)
+	}
+	if got := belowIn(root, []proc{{10, 99, partLauncher}, {99, 1, partLive}}); got != nil {
+		t.Errorf("not alive: %v", got)
+	}
+	if bootIDIn(root) != "" {
+		t.Error("made up")
+	}
 }
 
 // The marker has the old ones in it, for the guard and the next push-manager.
 func TestMarkerHasOldOnes(t *testing.T) {
 	var got calls
 	ctl, f := fakeCtl(t, &got, nil)
+	f.list = nil
+	f.up(partLauncher, partPush, partLive, index)
 	want := slices.Clone(f.list)
 	ctl.stack = func(a string) error {
+		got.list = append(got.list, a)
 		if old := ctl.readOld(); !slices.Equal(old, want) {
 			t.Errorf("at %s: %v", a, old)
+		}
+		if a == "stop" {
+			f.list = nil
 		}
 		return good(f, a)
 	}
 	restarted(t, ctl, &got)
-	_ = os.WriteFile(ctl.marker, []byte("x\n1 5 Live\n\n12 34 Live\n5 "), 0o644)
-	if old := ctl.readOld(); !slices.Equal(old, []proc{{12, 34, partLive}}) {
+	want = []proc{{12, 34, partLive}, {13, 35, index}}
+	const good = "12 34 Live\n13 35 " + index + "\n"
+	for text, want := range map[string][]proc{
+		"boot this-boot\n" + good: want,
+		"boot this-boot\nx\n1 5 Live\n\n0 1 Live\n-7 1 Live\n7 1 x\n" + good + "5 ": want,
+		"boot other-boot\n" + good:  nil, // number and time are of somebody else
+		good:                        nil, // from a version that did not write it
+		"boot \n" + good:            nil,
+		"boot\n" + good:             nil,
+		"\nboot this-boot\n" + good: nil,
+		"boot this-boot-2\n" + good: nil,
+		"boot this-boo\n" + good:    nil,
+		"":                          nil,
+	} {
+		_ = os.WriteFile(ctl.marker, []byte(text), 0o644)
+		if old := ctl.readOld(); !slices.Equal(old, want) {
+			t.Errorf("%q: %v", text, old)
+		}
+	}
+	// number of the boot not known: nothing in the marker counts, and no stop
+	ctl.bootID = func() string { return "" }
+	_ = os.WriteFile(ctl.marker, []byte("boot \n"+good), 0o644)
+	if old := ctl.readOld(); old != nil {
 		t.Errorf("%v", old)
+	}
+	ctl.unmark()
+	got.list = nil
+	if err := ctl.restart(); err == nil || len(got.list) != 0 || len(f.killed) != 0 || exists(ctl.marker) || ctl.StartError() != notSafe {
+		t.Errorf("%v, calls %v, killed %v, page %q", err, got.list, f.killed, ctl.StartError())
 	}
 }
 
@@ -198,6 +280,10 @@ func TestLiveFirst(t *testing.T) {
 	if err := ctl.mark(); err != nil {
 		t.Fatal(err)
 	}
+	if !ctl.LiveFirst(20*time.Second) || !ctl.LiveFirst(10*time.Minute) {
+		t.Error("stopped in this boot: nobody else starts it")
+	}
+	ctl.bootID = func() string { return "next-boot" }
 	if ctl.LiveFirst(20*time.Second) || !ctl.LiveFirst(10*time.Minute) {
 		t.Error("the uptime says who starts Live")
 	}

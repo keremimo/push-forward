@@ -50,7 +50,9 @@ func (c *Ctl) tryStart() (err error) {
 		there, _ := c.lookNew()
 		comes, said := has(there, partLive) || has(there, partLauncher), false
 		if !comes {
-			c.end(there) // Push3 alone, from the try before: there would be two
+			if len(there) > 0 { // Push3 alone, from the try before: there would be two
+				c.end(append(there, c.below(there)...))
+			}
 			if c.goingDown != nil && c.goingDown() {
 				return errDown
 			}
@@ -118,7 +120,25 @@ func (c *Ctl) looks(n int, ok func() bool) bool {
 }
 
 func (c *Ctl) oldGone(n int) bool {
-	return c.looks(n, func() bool { return len(c.oldLeft()) == 0 })
+	if !c.looks(n, func() bool { return len(c.oldLeft()) == 0 }) {
+		return false
+	}
+	c.endChildren()
+	return true
+}
+
+// endChildren: a good stop has ended them too. The noted ones that are still there
+// would run beside the new ones. Nobody waits for them: they do not hold Live.
+func (c *Ctl) endChildren() {
+	for _, p := range c.left(true) {
+		c.kill(p)
+	}
+}
+
+// endOld kills the old ones, with all that is below them now.
+func (c *Ctl) endOld() {
+	c.noteBelow()
+	c.end(append(c.oldLeft(), c.left(true)...))
 }
 
 // awaitGone: after a stop, whatever it said, until nothing of the stack is there.
@@ -133,19 +153,32 @@ func (c *Ctl) awaitGone(said bool) bool {
 		list, err := c.look()
 		return err == nil && len(list) == 0 && len(c.oldLeft()) == 0
 	}
-	if c.looks(goneLooks, gone) {
-		return true
+	if !c.looks(goneLooks, gone) {
+		if c.endOld(); !c.looks(killLooks, gone) {
+			return false
+		}
 	}
-	c.end(c.oldLeft())
-	return c.looks(killLooks, gone)
+	c.endChildren()
+	return true
 }
 
-// end kills them, and waits a moment.
+// end kills them, and waits a moment. Launcher first: it would start the others
+// again.
 func (c *Ctl) end(list []proc) {
+	first := func(p proc) bool { return p.part == partLauncher }
 	for _, p := range list {
-		c.kill(p)
+		if first(p) {
+			c.kill(p)
+		}
 	}
-	c.looks(killLooks, func() bool { return !slices.ContainsFunc(list, func(p proc) bool { return c.lives(p) }) })
+	for _, p := range list {
+		if !first(p) {
+			c.kill(p)
+		}
+	}
+	c.looks(killLooks, func() bool {
+		return !slices.ContainsFunc(list, func(p proc) bool { return !p.child() && c.lives(p) })
+	})
 }
 
 // comesUp waits for a new Live that stays for 3 s. wait: launcher is still there,
@@ -198,6 +231,10 @@ func (c *Ctl) mark() error {
 	if c.marker == "" {
 		return nil
 	}
+	boot := c.bootID() // without it nobody could use the numbers later
+	if boot == "" {
+		return errors.New("the boot has no number")
+	}
 	dir := filepath.Dir(c.marker)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -206,7 +243,7 @@ func (c *Ctl) mark() error {
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(oldText(c.old))
+	_, err = f.WriteString(markText(boot, c.old))
 	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
@@ -241,7 +278,13 @@ func (c *Ctl) marked() bool {
 
 // LiveFirst: we left Live stopped, and the system does not start it. So nothing
 // may come before Recover.
-func (c *Ctl) LiveFirst(up time.Duration) bool { return c.marked() && up >= bootTime }
+func (c *Ctl) LiveFirst(up time.Duration) bool { return c.marked() && c.leftOff(up) }
+
+// leftOff: marker is there. Can Live be off because of us, in this boot?
+func (c *Ctl) leftOff(up time.Duration) bool {
+	_, ours := c.readMark()
+	return ours || up >= bootTime
+}
 
 // Recover starts Live when push-manager died while it had Live stopped, and the
 // guard could not. Call it at start, in a goroutine. up: how long the system runs.
@@ -261,21 +304,21 @@ func (c *Ctl) Recover(up time.Duration) {
 		c.busy = false
 		c.mu.Unlock()
 	}()
-	if up >= bootTime {
+	if c.leftOff(up) {
 		c.awaitGuard()
 		if !c.marked() {
 			return // guard started Live
 		}
-		c.old = c.readOld()
+		c.old = c.readOld()  // none if the marker is from another boot
 		time.Sleep(c.settle) // old version has no guard: its stop may still go on
 		if !c.oldGone(goneLooks) {
 			if has(c.oldLeft(), partLive) { // died before the stop: never stopped
 				c.unmark()
 				return
 			}
-			c.end(c.oldLeft())
+			c.endOld()
 		}
-	} else { // numbers from before the boot say nothing
+	} else { // another boot, and the system starts Live now
 		c.old = nil
 		seen := func() bool { list, _ := c.look(); return len(list) > 0 }
 		for ; up < bootTime && !seen(); up += time.Second {

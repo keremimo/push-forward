@@ -27,20 +27,46 @@ package vst3scan
 // Stop and start (start.go), the same for Push Manager and guard:
 //
 //  8. What the stop script says does not count. Before the stop we write down all
-//     processes of the old stack (Live, Push3, launcher) with number and start time,
-//     as lines of the marker. After it we look 5 times a second until none of the
-//     stack is there, 30 s at most. Then kill -9 for the ones in the marker that
-//     still live, once, and 5 s more. Still something: no change at all, the marker
-//     stays, and we look for 5 min more before the start.
+//     processes of the old stack (Live, Push3, launcher), and their children (12).
+//     After it we look 5 times a second until none of the stack is there, 30 s at
+//     most. Then we kill (13) the ones we wrote down that still live, once, and look
+//     5 s more. Still something: no change at all, the marker stays, and we look for
+//     5 min more before the start. Pause: 5 s.
 //  9. Start only when the old ones are gone. Three tries. Done = a new Live (not
 //     the launcher, not an old one) is there, and the same one 3 s later. Launcher
 //     there but no Live: wait, 60 s at most, then give up: push3 starts no second
 //     one. No launcher and no Live for 5 s: next try, and before it a Push3 that is
-//     left alone is killed.
+//     left alone is killed, with its children.
 // 10. Live gets what a boot gives (boot.go): nice 0, no ignored signal, limits of
 //     init, umask 022, folder /, a session of its own, environment of the boot.
 // 11. System goes down (init is "init [0]" or "init [6]"): no start. The marker
 //     stays, the next boot starts Live.
+//
+// Who is an old one, and who may be killed (running.go). Never a kill on a guess:
+//
+// 12. Marker, written before the stop:
+//         boot 0f1e...-...                          /proc/sys/kernel/random/boot_id
+//         812 2345 Live                             number, start time (field 22 of
+//         830 2391 child /opt/push3/Ableton Index   stat), what it is
+//     What it is: Live, Push3, launcher, or "child " and the first word of its
+//     command line. A child is all that has one of the old ones above it (parent of
+//     parent...) while that one lives. Never one that only has the same name.
+//     Boot id cannot be read: no marker, so no stop (1). The marker has no boot id,
+//     or the one of another boot: it still says "Live was stopped", but its other
+//     lines do not count. Nobody is an old one then, nobody is killed for it.
+// 13. An old one lives = the number is there, with the same start time, and its
+//     command line, if it still has one, is what we wrote down. Look at that right
+//     before each kill -9 too. Order: look for children once more, launcher first (it
+//     would start Live again), then the others, then the children.
+// 14. Children do not count for "Live is gone" and nobody waits for them. When the
+//     old stack is gone, by itself or by us, those we wrote down that still live get
+//     the kill -9: a good push3 stop ends them too.
+// 15. Next Push Manager with a marker (7).
+//     Marker of this boot, or the system runs for 90 s: wait 10 s (an old version has
+//     no guard, its stop may still run), then look as after a stop (8), then start.
+//     Old Live there after 30 s: it was never stopped, the marker goes.
+//     Marker of another boot and less than 90 s: the system starts Live itself. Wait
+//     for the first of its processes, 90 s of uptime at most, then 9.
 
 import (
 	"bufio"
@@ -91,6 +117,8 @@ func (c *Ctl) protect() error {
 	fresh := err != nil // else Live is off since a restart before: marker must stay
 	if c.old, err = c.look(); err != nil {
 		log.Printf("vst3: %v", err)
+	} else {
+		c.noteBelow()
 	}
 	if err = c.mark(); err == nil {
 		err = c.startGuard()

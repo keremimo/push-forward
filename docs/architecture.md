@@ -280,12 +280,15 @@ set. For the user's own files (`add.go`) it does the same without a download.
 - **The restart.** `vst3scan.Ctl` is the only code that stops and starts Live for plugins
   and for the scanning switch. What the script says does not count, only what runs: Live,
   the Push app and their launcher, by their exact command lines. Before the stop, their
-  numbers and start times are written down. After it, nothing goes on until all of them are
-  gone. After 30 seconds the ones that are left get a `kill -9`. If one is there after 5 more
-  seconds, no plugin changes, and the page says so. Then come 5 seconds of pause, the plugins
-  and the start. The start always runs, also after an error, and is tried 3 times. It is done
-  when a new Live is there and still there 3 seconds later. If only its launcher is there, it
-  waits for Live, 60 seconds at most. Each run of the script has 30 seconds.
+  numbers and start times are written down, also those of all processes below them. After it,
+  nothing goes on until the three are gone. After 30 seconds the ones that are left get a
+  `kill -9`, the launcher first, because it would start Live again. If one is there after 5
+  more seconds, no plugin changes, and the page says so. When the three are gone, what is left
+  of the processes below them (for example `Ableton Index`) is ended too, but nobody waits for
+  it. Then come 5 seconds of pause, the plugins and the start. The start always runs, also
+  after an error, and is tried 3 times. It is done when a new Live is there and still there 3
+  seconds later. If only its launcher is there, it waits for Live, 60 seconds at most. Each
+  run of the script has 30 seconds.
 - **Live starts as at a boot.** push-manager runs at nice 19 and with one signal ignored, and
   a program inherits both from the one that starts it. So the script gets nice 0, default
   signals, the limits of init, umask 022, the folder `/`, a session of its own and the
@@ -293,8 +296,12 @@ set. For the user's own files (`add.go`) it does the same without a download.
 - **Not during an update.** A Push Hack update restarts push-manager. So it does not start
   while a plugin job or a restart of Live runs, and no job starts during an update.
 - **The marker.** `vst3scan` writes the file `live-stopped` before it stops Live, and
-  removes it when Live runs. The old processes are in it, one line for each. If the marker
-  cannot be written, Live is not stopped.
+  removes it when Live runs. The first line is the boot id
+  (`/proc/sys/kernel/random/boot_id`), then comes one line for each old process. After
+  another boot the same numbers can belong to other programs. So a marker with another boot
+  id, or with none, says only "Live was stopped", and nothing is ended because of it. Before
+  each `kill -9`, the number, the start time and the command line must be the ones that were
+  written down. If the marker cannot be written, or there is no boot id, Live is not stopped.
 - **The guard.** Nothing starts a dead push-manager again by itself. So before the stop,
   push-manager starts itself a second time as a guard (`pm-live`, from `/proc/self/exe`, so
   an update of the file does not matter). No guard: Live is not stopped. The guard holds a
@@ -306,10 +313,11 @@ set. For the user's own files (`add.go`) it does the same without a download.
   When the system goes down, it starts nothing. If the guard dies, push-manager goes on
   alone. All rules: top of `vst3scan/guard.go`.
 - **The next start of push-manager.** `Ctl.Recover` finds the marker, waits until the guard
-  is gone, and starts Live if it does not run. This comes before all other work on plugins.
-  A plugin whose place was empty then shows after one more restart of Live. In the first 90
-  seconds after a boot the order is the other way round, because the system starts Live
-  itself: first the plugins, then `Recover` waits for Live.
+  is gone and starts Live if it does not run. This
+  comes before all other work on plugins. A plugin whose place was empty then shows after one more restart of
+  Live. If the marker is from before the boot, and the boot was less than 90 seconds ago, the
+  order is the other way round, because the system starts Live itself: first the plugins,
+  then `Recover` waits for Live.
 - **The scan flag.** Live saves `Preferences.cfg` while it runs. So the file is checked
   before the stop, and read again when Live is stopped. Only that content gets the new flag.
 

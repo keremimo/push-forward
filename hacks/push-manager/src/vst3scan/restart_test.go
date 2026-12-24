@@ -1,6 +1,7 @@
 package vst3scan
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -178,26 +179,46 @@ func TestRecover(t *testing.T) {
 		now    func(f *fakeStack) // the stack is up, and in the marker
 		start  bool
 		kills  int
+		boot   string // in the marker, else the one of now
 	}{
-		"no marker":              {false, later, never, false, 0},
-		"stopped":                {true, later, func(f *fakeStack) { f.gone(all...) }, true, 0},
-		"died before the stop":   {true, later, never, false, 0},
-		"new one runs":           {true, later, func(f *fakeStack) { f.gone(all...); f.up(all...) }, false, 0},
-		"new one comes":          {true, later, func(f *fakeStack) { f.gone(all...); f.up(partLauncher); f.in(99, func() { f.up(partLive) }) }, false, 0},
-		"old one ends after 8 s": {true, later, func(f *fakeStack) { f.in(40, func() { f.gone(all...) }) }, true, 0},
-		"half of it is left":     {true, later, func(f *fakeStack) { f.gone(partLauncher, partLive) }, true, 1},
-		"boot brings it":         {true, boot, func(f *fakeStack) { f.gone(all...); f.in(3, func() { f.up(all...) }) }, false, 0},
-		"boot has the numbers":   {true, boot, never, false, 0},
-		"boot does not":          {true, boot, func(f *fakeStack) { f.gone(all...) }, true, 0},
+		"no marker":              {false, later, never, false, 0, ""},
+		"stopped":                {true, later, func(f *fakeStack) { f.gone(all...) }, true, 0, ""},
+		"died before the stop":   {true, later, never, false, 0, ""},
+		"new one runs":           {true, later, func(f *fakeStack) { f.gone(all...); f.up(all...) }, false, 0, ""},
+		"new one comes":          {true, later, func(f *fakeStack) { f.gone(all...); f.up(partLauncher); f.in(99, func() { f.up(partLive) }) }, false, 0, ""},
+		"old one ends after 8 s": {true, later, func(f *fakeStack) { f.in(40, func() { f.gone(all...) }) }, true, 0, ""},
+		"half of it is left":     {true, later, func(f *fakeStack) { f.gone(partLauncher, partLive) }, true, 1, ""},
+		"boot brings it":         {true, boot, func(f *fakeStack) { f.gone(all...); f.in(3, func() { f.up(all...) }) }, false, 0, "other"},
+		"boot has the numbers":   {true, boot, never, false, 0, "other"},
+		"boot does not":          {true, boot, func(f *fakeStack) { f.gone(all...) }, true, 0, "other"},
+		// numbers of another boot belong to somebody else now
+		"other boot, look-alikes": {true, later, func(f *fakeStack) { f.gone(partLauncher, partLive) }, true, 0, "other"},
+		"other boot, Live runs":   {true, later, never, false, 0, "other"},
+		"old marker, Live runs":   {true, later, never, false, 0, "none"},
+		"old marker, Live off":    {true, later, func(f *fakeStack) { f.gone(all...) }, true, 0, "none"},
+		"same boot, but early":    {true, boot, func(f *fakeStack) { f.gone(partLauncher, partLive) }, true, 1, ""},
 	} {
 		var got calls
 		ctl, f := fakeCtl(t, &got, good)
 		if c.marker {
-			_ = os.WriteFile(ctl.marker, []byte(oldText(f.list)), 0o644)
+			ctl.old = f.list
+			if err := ctl.mark(); err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := os.ReadFile(ctl.marker)
+			if ctl.old = nil; c.boot == "other" {
+				raw = bytes.Replace(raw, []byte("this-boot"), []byte("other-boot"), 1)
+			} else if _, rest, _ := bytes.Cut(raw, []byte("\n")); c.boot == "none" {
+				raw = rest
+			}
+			_ = os.WriteFile(ctl.marker, raw, 0o644)
 		}
 		ctl.BeforeStop = func() { t.Error("stop") }
 		c.now(f)
 		ctl.Recover(c.up)
+		if name == "other boot, look-alikes" { // left alone Push3 goes before a start, by its command line, not by the marker
+			f.killed = slices.DeleteFunc(f.killed, func(p proc) bool { return p.part == partPush })
+		}
 		if c.start != slices.Equal(got.list, []string{"start"}) || !c.start && len(got.list) != 0 || len(f.killed) != c.kills {
 			t.Errorf("%s: calls %v, killed %v", name, got.list, f.killed)
 		}
