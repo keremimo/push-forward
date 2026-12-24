@@ -11,7 +11,7 @@ IMAGE=rust:1.92.0-bullseye@sha256:c6d501c039204c21e9fa374f234bd41bdc8b36cfd455a4
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../.." && pwd)
 BEFORE=2a5126d # last commit whose push-manager has no Rust part
-GROUPS_ALL="go-parts kill five never list ends hang memfd service stuck updates"
+GROUPS_ALL="go-parts kill five never list ends hang memfd service stuck frozen updates"
 
 ASKED=$GROUPS_ALL
 if [ "${1:-}" = --only ]; then
@@ -114,6 +114,7 @@ cat >"$TMP/one" <<'EOF'
 [ ! -e "$TMP/stop" ] || exit 1
 BOX=manager-compare-1-back   # name that the helpers of the comparison test ask for
 MORE=; [ "$1" != memfd ] || MORE="--security-opt seccomp=$TMP/no-memfd.json"
+[ "$1" != frozen ] || MORE="--device /dev/fuse"
 BOX_USER=root sh "$TMP/box.sh" "$IMAGE" /box "$TMP/box" . \
     "--name $NAME-$1 --hostname $BOX -e MANAGER_COMPARE_BOX=$BOX --network none --platform linux/amd64 --cap-add SYS_ADMIN --security-opt apparmor=unconfined $MORE" \
     timeout 1500 python3 -B /box/test/back.py "$1" >"$TMP/out/$1" 2>&1

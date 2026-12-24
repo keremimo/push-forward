@@ -1,6 +1,7 @@
 """The way back, the part in the container. back.sh starts it: back.py GROUP. One group, one container.
 Who answers is not asked but seen: a letter of the route as a percent sign gives 404 only in Rust (F30)."""
 import contextlib
+import ctypes
 import glob
 import hashlib
 import http.client
@@ -12,6 +13,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -172,7 +174,7 @@ def failed_and_works(m, what, limit, starts):
 # --- the groups: rows of the table ---
 
 def go_parts():
-    for text, want in ("files", {"files": "go", "picture": "rust"}), ("picture\n", {"files": "rust", "picture": "go"}), ("all", GO), ("# mine\nfiles # why\npicture\n", GO), ("nonsense\nFILES\n\0\xff\n", RUST), ("", RUST):
+    for text, want in ("files", {"files": "go", "picture": "rust"}), ("picture\n", {"files": "rust", "picture": "go"}), ("all", GO), ("# mine\nfiles # why\npicture\n", GO), ("nonsense\nfile\n\0\xff\n", RUST), ("\ufeffALL\r\n", GO), ("", RUST):
         m = Manager(go_parts=text)
         s = m.state(want, 20)
         check("go-parts %r: %s" % (text, want), s is not None and seen() == want, (parts(), seen()))
@@ -198,6 +200,11 @@ def go_parts():
     m = Manager()
     check("go-parts not readable: Rust answers", m.state(RUST) is not None and seen() == RUST, parts())
     check("go-parts not readable: is in the log", "go-parts not read" in m.log(), m.log()[-800:])
+    m.end()
+    os.rmdir(OURS + "/go-parts")
+    os.mkfifo(OURS + "/go-parts")
+    m = Manager()
+    check("go-parts is a pipe: it starts, Rust answers", m.state(RUST) is not None and seen() == RUST, parts())
     m.end()
 
 
@@ -435,6 +442,109 @@ class Releases(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class Frozen(threading.Thread):
+    """A drive with one file, `one`, whose driver can hang (FUSE)."""
+
+    def __init__(self, at):
+        super().__init__(daemon=True)
+        os.makedirs(at, exist_ok=True)
+        self.at, self.go = at, threading.Event()
+        self.go.set()
+        self.f = os.open("/dev/fuse", os.O_RDWR)
+        if ctypes.CDLL(None, use_errno=True).mount(b"none", at.encode(), b"fuse", 0, b"fd=%d,rootmode=40000,user_id=0,group_id=0,allow_other" % self.f):
+            raise OSError(ctypes.get_errno(), "mount")
+        self.start()
+
+    def run(self):
+        def about(node):
+            return struct.pack("<6Q10I", node, 0 if node == 1 else 3, 0, 10**9, 10**9, 10**9, 0, 0, 0, 0o40755 if node == 1 else 0o100644, 1, 0, 0, 0, 4096, 0)
+        while True:
+            try:
+                b = os.read(self.f, 1 << 20)
+            except OSError:
+                return  # unmounted
+            self.go.wait()
+            _, what, number, node = struct.unpack_from("<2I2Q", b)
+            at = struct.unpack_from("<Q", b, 48)[0] if what in (15, 28) else 0
+            if what in (2, 36, 42):
+                continue
+            error, out = 0, b""
+            if what == 26:
+                out = struct.pack("<6I", 7, 22, 0, 0, 0, 65536)
+            elif what == 1 and b[40:-1] == b"one":
+                out = struct.pack("<5Q", 2, 0, 0, 0, 0) + about(2)
+            elif what == 1:
+                error = -2
+            elif what == 3:
+                out = struct.pack("<2Q", 0, 0) + about(node)
+            elif what in (14, 27):
+                out = bytes(16)
+            elif what == 15:
+                out = b"one"[at:]
+            elif what == 28 and not at:
+                out = struct.pack("<2Q2I", 2, 1, 3, 8) + b"one" + bytes(5)
+            elif what == 17:
+                out = struct.pack("<5Q4I", 9, 9, 9, 9, 9, 4096, 255, 4096, 0) + bytes(24)
+            elif what not in (18, 25, 28, 29):
+                error = -38
+            with contextlib.suppress(OSError):
+                os.write(self.f, struct.pack("<IiQ", 16 + len(out), error, number) + out)
+
+
+def frozen():
+    """A drive that hangs: all else answers as before. Go is in front, with its own limit of 256."""
+    a, b = Frozen("/run/media/a"), Frozen("/run/media/b")
+    os.symlink("/run/media/a", MUSIC + "/to-a")
+    open(MUSIC + "/song", "w").write("song")
+    m = Manager()
+    check("Rust answers", m.state(RUST) is not None, parts())
+    lists = ["/api/list?path=/run/media/a", "/api/list?path=" + MUSIC + "/to-a"]
+    check("the drive is good", all(b"one" in ask(p)[1] for p in lists), [ask(p) for p in lists])
+    others = ["/api/list?path=" + MUSIC, "/api/download?path=" + MUSIC + "/song", "/api/stats", "/api/display/screenshot", "/api/display/mirror/frame"]
+
+    def rest(what):
+        for path in others:
+            began = time.time()
+            s, took = ask(path)[0], time.time() - began
+            check("%s: %s answers" % (what, path.split("?")[0]), s == 200 and took < 3, (s, took))
+
+    def crowd(n, paths):
+        out = []
+        for i in range(n):
+            threading.Thread(target=lambda p=paths[i % len(paths)]: out.append(ask(p)[0]), daemon=True).start()
+        time.sleep(2)
+        return out
+    part = m.part()
+    for n in 26, 200:
+        a.go.clear()
+        out = crowd(n, lists)
+        rest("%d requests for a frozen drive" % n)
+        until(lambda: len(out) >= n - 3, 40, "for the 503")
+        check("%d requests: those that wait hear 503" % n, set(out) == {503}, out)
+        rest("%d requests, 3 stay" % n)
+        a.go.set()
+        until(lambda: len(out) == n, 20, "for the thaw")
+        check("%d requests: the drive is good again" % n, ask(lists[0])[0] == 200, out[-3:])
+    a.go.clear()
+    b.go.clear()
+    out = crowd(60, lists + ["/api/list?path=/run/media/b", "/api/list?path=/run/media", "/api/roots"])
+    rest("two frozen drives")
+    out2 = []
+    for src, dst in ("/run/media/a/one", MUSIC + "/copy"), (MUSIC + "/song", "/run/media/a/x"), ("/run/media/b/one", "/run/media/a/y"):
+        threading.Thread(target=lambda s=src, d=dst: out2.append(post("copy", src=s, dst=d)[0]), daemon=True).start()
+    time.sleep(1)
+    rest("copies from and to them")
+    check("a copy on /data works", post("copy", src=MUSIC + "/song", dst=MUSIC + "/song2")[0] == 200)
+    a.go.set()
+    b.go.set()
+    until(lambda: len(out) == 60 and len(out2) == 3, 40, "for the thaw")
+    check("all good after it", all(ask("/api/list?path=/run/media/" + d)[0] == 200 for d in "ab") and ask("/api/roots")[0] == 200)
+    check("the Rust part has not ended", m.part() == part and parts() == RUST, (part, m.part(), parts()))
+    m.end()
+    for d in "ab":
+        subprocess.run(["umount", "-l", "/run/media/" + d], check=False)
+
+
 def version():
     with contextlib.suppress(ValueError):
         s, body = ask("/api/status", limit=5)
@@ -517,7 +627,7 @@ def main(group):
     cases.mirror(cases.flat(1), seq=2)
     try:
         {"go-parts": go_parts, "kill": kill, "five": five, "never": lambda: from_the_start("never", 60, 5), "list": lambda: from_the_start("list", 10, 1),
-         "ends": lambda: from_the_start("ends", 20, 5), "hang": hang, "memfd": memfd, "service": service, "stuck": stuck, "updates": updates}[group]()
+         "ends": lambda: from_the_start("ends", 20, 5), "hang": hang, "memfd": memfd, "service": service, "stuck": stuck, "frozen": frozen, "updates": updates}[group]()
     except Exception:
         print(open(LOG, errors="replace").read()[-3000:])
         raise

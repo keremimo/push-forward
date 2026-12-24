@@ -21,7 +21,7 @@ You need Docker, Go and Python 3. A run takes about 10 minutes. The exit code is
 
 | Group | What happens |
 |---|---|
-| `go-parts` | The file `go-parts` with one name, both, `all`, nonsense, nothing, and not readable |
+| `go-parts` | The file `go-parts` with one name, both, `all`, capitals and a BOM, nonsense, nothing, a pipe, and not readable |
 | `kill` | `kill -9` of the Rust part while idle, during an upload, a download, a ZIP and a copy |
 | `five` | Five ends in a row: `failed`, no sixth start, all routes work |
 | `never`, `list`, `ends` | Builds with another part inside: it never says ready, names other slices, or ends at once |
@@ -29,6 +29,7 @@ You need Docker, Go and Python 3. A run takes about 10 minutes. The exit code is
 | `memfd` | The kernel refuses a program in memory |
 | `service` | Push Manager is killed, ended and restarted, also by its service script |
 | `stuck` | The Rust part hangs and Push Manager is killed at the same time |
+| `frozen` | A made-up USB drive whose driver hangs, 26 and 200 requests for it, then two such drives and copies: all other routes answer as before |
 | `updates` | Real updates with signed bench releases: to a release with the Rust part, to one whose Rust part ends at once, and back to one without it |
 
 The test does not ask Push Manager who answers. It sends a route with a percent sign in it, which only the Rust part refuses. The group `updates` needs the commit in `BEFORE` in the git history, so it does not work in a clone with `--depth 1`.
@@ -42,7 +43,7 @@ test/compare/run.sh --only links OLD NEW           # one group only
 test/compare/run.sh --rust files,-stats OLD NEW    # only these must be Rust
 ```
 
-You need Docker. A run takes up to 6 minutes. It needs no internet when the image is there.
+You need Docker. A run takes about 10 minutes. It needs no internet when the image is there.
 
 `OLD` and `NEW` are programs. With `:go` at the end, the test writes a file `go-parts` with the text `all`, so the Go code answers. A program that does not know this file ignores it.
 
