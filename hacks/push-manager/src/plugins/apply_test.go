@@ -314,14 +314,14 @@ func TestRemoveAfterFailedSave(t *testing.T) {
 	sh := newShop(t)
 	r := sh.recipe()
 	sh.install(r)
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	r.Package.Version = "2"
 	r.Package.URL, r.Package.SHA256, r.Package.Size = sh.serve("/2.zip", zipped(t, "lib/Vital.vst3"+so, "two", "lib/Vital FX.vst3"+so, "fx2"))
 	sh.install(r)
 	sh.wantPhase("vital", "staged")
 	block := filepath.Join(sh.Dir, "state.json.tmp")
 	sh.put(filepath.Join(block, "x"), "")
-	if err := sh.ApplyWhileStopped(); err == nil {
+	if err := sh.ApplyWhileStopped(context.Background()); err == nil {
 		t.Error("no error")
 	}
 	sh.ok(os.RemoveAll(block))
@@ -329,7 +329,7 @@ func TestRemoveAfterFailedSave(t *testing.T) {
 	sh.wantPhase("vital", "staged")
 	sh.ok(sh.MarkRemove("vital"))
 	notes := sh.noted()
-	sh.ok(sh.ApplyWhileStopped())
+	sh.ok(sh.ApplyWhileStopped(context.Background()))
 	sh.wantPhase("vital", "")
 	if left := tree(t, sh.VST3Dir); len(left)+len(*notes) != 0 {
 		t.Errorf("%q, %q", left, *notes)
