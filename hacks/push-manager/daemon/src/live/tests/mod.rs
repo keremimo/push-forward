@@ -1,6 +1,7 @@
 pub mod made;
 
 use super::*;
+use crate::run::Stop;
 use crate::tests::go::until;
 use crate::tests::part::Part;
 use crate::web::busy;
@@ -287,6 +288,17 @@ fn vst3_refused_while_something_goes_on() {
         text,
         "Push Manager is still starting. Try again in a moment."
     );
+}
+
+/// The switch is so already: an installer that waits for the user goes on.
+#[test]
+fn a_switch_that_changes_nothing_ends_nothing() {
+    let b = Bench::new(Some(0), blind());
+    let stop = Stop::default();
+    let _job = b.part.owner.begin(Turn::Job, |_| busy()).unwrap();
+    let _lent = b.part.owner.lend(&stop);
+    assert!(matches!(b.live.switch(false), Ok(false)));
+    assert!(!stop.stopped());
 }
 
 // ── restart, as restart_test.go ────────────────────────────────────────────

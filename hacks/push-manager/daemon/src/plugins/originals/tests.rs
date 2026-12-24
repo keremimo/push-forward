@@ -1,4 +1,5 @@
 use super::super::add::tests::adds;
+use super::super::disk::cut;
 use super::super::job::tests::{Bench, PRESET1, PRESET2, classes};
 use super::super::store::tests::shop::{SO, tree};
 use super::*;
@@ -105,10 +106,10 @@ fn they_go_with_the_plugin_and_come_back() {
 }
 
 #[test]
-fn the_way_over_takes_what_is_there() {
+fn the_way_over_leaves_what_is_there() {
     let sh = Bench::new();
     sh.vital_and_set();
-    // by hand under another name, and a set that no state knows
+    // by hand under another name: not ours, and no second file
     let by_hand = sh.share("vital/Mine/Presets/By hand.vital");
     fs::rename(sh.share(ONE_FILE), &by_hand).unwrap();
     fs::remove_dir(sh.share("vital/Mine/Presets/Bass")).unwrap();
@@ -120,14 +121,49 @@ fn the_way_over_takes_what_is_there() {
     sh.want_file(&two, &short(PRESET2));
     assert!(!sh.share(ONE_FILE).exists());
     let sets = sh.sets();
-    let files = [disk::text(&by_hand), disk::text(&two)];
-    assert_eq!(sets[0].files.keys().cloned().collect::<Vec<_>>(), files);
+    let files: Vec<_> = sets[0].files.keys().collect();
+    assert_eq!((files, sets[0].done), (vec![&disk::text(&two)], true));
 
     sh.remove_pack("Vital", "Mine").unwrap();
     sh.tidy_originals();
+    sh.want_file(&by_hand, &short(PRESET1));
     let left = tree(sh.share("vital"));
     assert_eq!(left.last().unwrap(), "Vital Presets/Presets/Old.vital");
-    assert_eq!(left.len(), 3);
+    assert!(!two.exists());
+}
+
+/// Only what a cut left out comes again.
+#[test]
+fn after_a_cut_the_rest_comes() {
+    let sh = Bench::new();
+    sh.vital_and_set();
+    sh.forget();
+    fs::remove_dir_all(sh.share("vital")).unwrap();
+    let p = sh.state().packs[0].clone();
+    let order = sh.order(&Stop::default());
+    let ((), steps) = cut::steps(|| old_pack(order, &p).unwrap());
+    let last = steps
+        .iter()
+        .rposition(|step| step.starts_with("rename ") && !step.contains("over"));
+    let last = last.expect("a step") + 1;
+    sh.clean();
+    sh.forget();
+    fs::remove_dir_all(sh.share("vital")).unwrap();
+    let order = sh.order(&Stop::default());
+    let (done, _) = cut::at(cut::How::Kill, last, || old_pack(order, &p));
+    assert!(!matches!(done, Some(Ok(()))));
+    sh.clean();
+    assert!(sh.share(ONE_FILE).exists() && !sh.share(TWO_FILE).exists());
+    assert_eq!((sh.sets()[0].files.len(), sh.sets()[0].done), (2, false));
+
+    sh.way_over();
+    sh.want_file(sh.share(TWO_FILE), &short(PRESET2));
+    assert_eq!((sh.sets()[0].files.len(), sh.sets()[0].done), (2, true));
+    // the user takes one away
+    fs::remove_file(sh.share(ONE_FILE)).unwrap();
+    sh.way_over();
+    old_pack(sh.order(&Stop::default()), &p).unwrap();
+    assert!(!sh.share(ONE_FILE).exists() && sh.share(TWO_FILE).exists());
 }
 
 #[test]
@@ -170,7 +206,7 @@ fn a_stopped_add_leaves_nothing() {
     sh.forget();
     fs::remove_dir_all(sh.share("vital")).unwrap();
     let done = run(sh.order(&Stop::default()), None, |work| {
-        work.originals(&p, false)?;
+        work.originals(&p, true)?;
         assert!(sh.share(ONE_FILE).exists());
         Err("no".into())
     });

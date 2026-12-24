@@ -57,7 +57,7 @@ use state::{RESTART, State};
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -216,6 +216,8 @@ struct Plugins {
     /// Not there: its lock is not ours yet, or it can never be.
     store: OnceLock<Arc<Store>>,
     page: Mutex<Page>,
+    /// `old_packs` has the turn: it gives it to all who ask.
+    aside: AtomicBool,
     /// The last answer to GET. All in it is looked up each time, only the same text is not made again.
     answered: Mutex<Option<(Shows, Bytes)>>,
 }
@@ -328,6 +330,7 @@ impl Plugins {
             shows: OnceLock::new(),
             store: OnceLock::new(),
             page: Mutex::default(),
+            aside: AtomicBool::default(),
             answered: Mutex::default(),
         })
     }
@@ -396,7 +399,7 @@ impl Plugins {
     }
 
     /// Gives sets of before their originals, see originals.rs. Late, slowly, one set at a time, and
-    /// each one begins again when somebody needs the Push. Trouble is only for the log.
+    /// each one begins again when somebody needs the turn. Trouble is only for the log.
     fn old_packs(&self) {
         let app = &self.owner.app;
         let Some(store) = self.store.get().filter(|_| !app.hello.read_only) else {
@@ -425,6 +428,10 @@ impl Plugins {
         store.tidy_originals();
         for p in store.without_originals() {
             while quiet() {
+                let Ok(turn) = self.begin(Turn::Job) else {
+                    thread::sleep(QUIET);
+                    continue;
+                };
                 let stop = Stop::default();
                 let ends = stop.clone();
                 let _end = app.at_end(move || ends.stop());
@@ -435,20 +442,11 @@ impl Plugins {
                     report: Box::new(|_, _, _| {}),
                     limits: job::LIMITS,
                 };
-                let (over, is_over) = mpsc::channel::<()>();
-                let ends = &stop;
-                let done = thread::scope(|all| {
-                    all.spawn(move || {
-                        while is_over.recv_timeout(QUIET) == Err(RecvTimeoutError::Timeout) {
-                            if !self.idle() {
-                                return ends.stop();
-                            }
-                        }
-                    });
-                    let done = caught(|| originals::old_pack(order, &p)).and_then(|done| done);
-                    drop(over);
-                    done
-                });
+                let way = self.owner.yields(&stop);
+                self.aside.store(true, Relaxed);
+                let done = caught(|| originals::old_pack(order, &p)).and_then(|done| done);
+                self.aside.store(false, Relaxed);
+                drop((way, turn));
                 if done.is_err() && stop.stopped() {
                     continue;
                 }
@@ -655,6 +653,9 @@ impl Plugins {
     /// Our own state first, then Go. Blocks.
     fn begin(&self, what: Turn) -> Result<Busy, Refused> {
         let live = || conflict(LIVE);
+        if self.aside.load(Relaxed) {
+            self.owner.clear_the_way();
+        }
         if self.owner.now() == Now::Nothing && self.others.busy() {
             return Err(live());
         }

@@ -478,6 +478,24 @@ fn busy() {
     drop(turn);
 }
 
+/// Nobody asked for the originals of old sets: each one who asks for the turn gets it.
+#[test]
+fn the_way_over_gives_way() {
+    let f = Push::new();
+    let turn = f.all.begin(Turn::Job).ok().unwrap();
+    let stop = Stop::default();
+    let way = f.all.owner.yields(&stop);
+    f.all.aside.store(true, Relaxed);
+    let waits = thread::spawn(move || {
+        while !stop.stopped() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        drop((way, turn));
+    });
+    assert!(f.all.begin(Turn::Change).is_ok());
+    waits.join().unwrap();
+}
+
 /// The page sees the end of a job: the next one can begin at once.
 #[test]
 fn the_turn_is_free_when_the_job_ends() {

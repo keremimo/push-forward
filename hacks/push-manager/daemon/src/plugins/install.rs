@@ -291,7 +291,7 @@ impl Work<'_> {
         }
         self.packs.push(p.name.clone());
         if c.files > 0
-            && let Err(e) = self.originals(&p, false)
+            && let Err(e) = self.originals(&p, true)
         {
             self.job.stopped()?;
             self.not_in_window(&p.plugin, &e);
