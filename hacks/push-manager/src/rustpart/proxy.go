@@ -30,11 +30,11 @@ const (
 const mostConns = 256
 
 // smallBody: up to here a body goes with its request, on a connection that is used again. A new one, and
-// the question for the body, cost as much as the upload of a small file. It must be here within soon:
+// the question for the body, cost as much as the upload of a small file. It must be here within atOnce:
 // else it goes as a big one, and the part can refuse it without waiting for the client.
 const (
 	smallBody = 64 << 10
-	soon      = 100 * time.Millisecond
+	atOnce    = 100 * time.Millisecond
 )
 
 func (r *run) setProxy() {
@@ -126,9 +126,13 @@ func (r *run) begin(out *http.Request) (*http.Response, error) {
 		e := newEarly(b, out.ContentLength)
 		if whole := e.whole(); whole != nil {
 			out.Context().Value(answerKey{}).(*answer).whole = whole
-			// GetBody: if the part has just closed this connection, it goes again on another one
-			out.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(whole)), nil }
-			out.Body, _ = out.GetBody()
+			again := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(whole)), nil }
+			out.Body, _ = again()
+			// If the part has just closed this connection, it goes again on another one. Not with
+			// these: Transport sends them again also when the part has seen them, see rewrite
+			if !sentAgain(out.Method) {
+				out.GetBody = again
+			}
 			out.Header.Del("Expect") // of the client: it has sent all
 			b = nil
 		} else {
@@ -177,11 +181,8 @@ func (r *run) rewrite(q *httputil.ProxyRequest) {
 	}
 	// Transport sends some requests again when a connection breaks, and here also a GET deletes.
 	// Not with these: a body that is not empty for sure, no key
-	switch out.Method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
-		if out.Body == nil {
-			out.Body = nothing{}
-		}
+	if out.Body == nil && sentAgain(out.Method) {
+		out.Body = nothing{}
 	}
 	out.Header.Del("Idempotency-Key")
 	out.Header.Del("X-Idempotency-Key")
@@ -190,6 +191,15 @@ func (r *run) rewrite(q *httputil.ProxyRequest) {
 			out.Header.Set(batteryHeader, fmt.Sprintf("%d;%s", percent, status))
 		}
 	}
+}
+
+// sentAgain: Transport may send these twice when it can have the body again, or there is none.
+func sentAgain(method string) bool {
+	switch method {
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
+		return true
+	}
+	return false
 }
 
 // nothing: an empty body.
@@ -642,7 +652,7 @@ func newEarly(b *body, size int64) *early {
 
 // whole: nil if it is not here soon, or broken. Then Read gives what comes, and the error.
 func (e *early) whole() []byte {
-	late := time.NewTimer(soon)
+	late := time.NewTimer(atOnce)
 	defer late.Stop()
 	select {
 	case <-e.end:

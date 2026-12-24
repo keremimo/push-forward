@@ -212,7 +212,7 @@ func TestSmallBodies(t *testing.T) {
 	}
 	w, a := f.raw(fmt.Sprintf(head, "/upload") + "abc")
 	for range 3 {
-		time.Sleep(soon)
+		time.Sleep(atOnce)
 		_, _ = io.WriteString(w, "de")
 	}
 	_, _ = io.WriteString(w, strings.Repeat("x", 991))

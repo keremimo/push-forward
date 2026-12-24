@@ -903,11 +903,22 @@ func TestRequestArrivesAsItIs(t *testing.T) {
 // A request must never be sent twice, also when an old connection breaks.
 func TestNeverTwice(t *testing.T) {
 	f := good(t)
-	for i, method := range []string{"GET", "HEAD", "OPTIONS", "TRACE", "DELETE", "POST"} {
-		f.want("GET", "/ping", "", 200, "ok") // leaves a connection
-		code, _, _ := f.ask(method, "/cut", nil, "Idempotency-Key", "1", "X-Idempotency-Key", "1")
-		if n := f.numbers()[0]; code != 502 || n != int64(i+1) {
-			t.Errorf("%s: %d, came %d times", method, code, n-int64(i))
+	came := int64(0)
+	for _, method := range []string{"GET", "HEAD", "OPTIONS", "TRACE", "DELETE", "POST"} {
+		for _, text := range []string{"", "small"} {
+			var body io.Reader
+			if text != "" {
+				if method == "TRACE" {
+					continue // a client of Go cannot send one
+				}
+				body = strings.NewReader(text)
+			}
+			f.want("GET", "/ping", "", 200, "ok") // leaves a connection
+			code, _, _ := f.ask(method, "/cut", body, "Idempotency-Key", "1", "X-Idempotency-Key", "1")
+			if n := f.numbers()[0]; code != 502 || n != came+1 {
+				t.Errorf("%s %q: %d, came %d times", method, text, code, n-came)
+			}
+			came = f.numbers()[0]
 		}
 	}
 	const count = "/dev/shm/testpart-crash"
