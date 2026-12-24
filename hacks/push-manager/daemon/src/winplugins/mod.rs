@@ -9,7 +9,7 @@ mod run;
 mod tests;
 
 pub use host::{DOWNLOAD, Host};
-pub use installer::DESKTOP_SIZE;
+pub use installer::{DESKTOP_SIZE, FULL, KIND, is_full};
 pub use priority::watch;
 pub use run::{JOB, Own, Wine, end_dead, memory, new_job, run_beside};
 

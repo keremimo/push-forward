@@ -27,6 +27,7 @@ pub const MARK: &str = "push-hack-windows";
 const WIN: &str = "x86_64-win";
 const LINUX: &str = "x86_64-linux";
 
+const STAYS: &str = "If it has written files, they stay on the Windows drive.";
 pub const TURN_ON: &str =
     "This is a Windows plugin. Turn on Windows plugins first, then add it again.";
 pub const WINDOW_OPEN: &str = "Close the window of the Windows plugin first.";
@@ -254,11 +255,19 @@ impl Work<'_> {
         self.job.step(&format!("Running {file}"))?;
         self.store.room()?;
         let out = self.new_out()?;
+        let stays = |e: String| match e == crate::winplugins::KIND {
+            true => e, // it did not run
+            false => format!("{}. {STAYS}", e.trim_end_matches('.')),
+        };
+        let stopped = || {
+            let done = self.job.stopped();
+            done.inspect_err(|_| self.job.note(&format!("{file} was stopped. {STAYS}")))
+        };
         let done = wine.install(exe, &out, &|| self.job.stop.stopped());
-        self.job.stopped()?;
+        stopped()?;
         let (why, others) = match done {
             Ok(brought) => return Ok((out, brought)),
-            Err(Trouble::Failed(e)) => return Err(e),
+            Err(Trouble::Failed(e)) => return Err(stays(e)),
             Err(Trouble::Asks(why, others)) => (why, others),
         };
         let Some(shows) = self.store.shows.get() else {
@@ -268,9 +277,9 @@ impl Work<'_> {
         self.job.step(&format!("{file} needs you"))?;
         let out = self.new_out()?;
         let done = shows.show(wine, exe, &out, &self.job.stop);
-        self.job.stopped()?;
+        stopped()?;
         self.job.step(&format!("Looking for what {file} brought"))?;
-        let mut brought = done?;
+        let mut brought = done.map_err(stays)?;
         if brought.others.is_empty() {
             brought.others = others;
         }

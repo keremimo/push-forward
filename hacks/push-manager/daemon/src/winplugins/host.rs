@@ -2,7 +2,7 @@
 //! the user's settings and licenses. New ones are made beside them and change places at the end.
 
 use super::deb::{Kind, Take, Unpack};
-use super::installer::Install;
+use super::installer::{FULL, Install, is_full};
 use super::run::{HOME, Programs, Runner, Screen, Wine};
 use super::{Brought, Own, Trouble, Windows, Wish};
 use crate::files::place::{self, Folder, Owner, rename_new};
@@ -16,6 +16,7 @@ use crate::web::App;
 use rustix::fs::{RenameFlags, fstatvfs, readlinkat, renameat_with, symlinkat};
 use rustix::io::Errno;
 use rustix::process::{getegid, geteuid};
+use std::cell::Cell;
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder};
 use std::io::{ErrorKind, Seek};
@@ -422,7 +423,15 @@ impl Windows for Host {
     }
 
     fn install(&self, exe: &Path, out: &Path, stop: &dyn Fn() -> bool) -> Result<Brought, Trouble> {
-        self.with_install(stop, |install| install.go(exe, out))
+        let full = Cell::new(false);
+        let ends = || {
+            full.set(full.get() || is_full(&self.dir));
+            full.get() || stop()
+        };
+        match self.with_install(&ends, |install| install.go(exe, out)) {
+            Err(_) if full.get() => Err(Trouble::Failed(FULL.into())),
+            done => done,
+        }
     }
 
     fn show(

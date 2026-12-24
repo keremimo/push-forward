@@ -7,6 +7,8 @@ use crate::files::steps::Steps;
 use crate::plugins::disk::{enter, fault, plain, there, top};
 use crate::run::{RunError, Stop};
 use rustix::fs::Stat;
+#[cfg(not(test))]
+use rustix::fs::statvfs;
 use rustix::io::Errno;
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
@@ -22,6 +24,11 @@ pub const NOTHING: &str = "by itself it brought no VST3 plugin";
 const LIMIT: Duration = Duration::from_secs(180);
 /// While the user clicks: the window has its own limits.
 const LONG: Duration = Duration::from_secs(24 * 3600);
+/// To start Wine's server.
+const START: Duration = Duration::from_secs(60);
+/// While an installer runs, so much stays free on the disk for Live.
+const FREE: u64 = 1536 << 20;
+pub const FULL: &str = "There is less than 1.5 GB free on the Push, so the installer was ended.";
 /// The page shows it larger, each point as some whole ones.
 pub const DESKTOP_SIZE: (u16, u16) = (1024, 768);
 /// Of a library that we look into, and how many we look into.
@@ -91,6 +98,15 @@ pub fn how(exe: &Path) -> Result<How, String> {
     }
 }
 
+/// `path`: on the same disk.
+pub fn is_full(path: &Path) -> bool {
+    #[cfg(test)]
+    let free = Some(crate::plugins::disk::cut::free()).filter(|_| path.exists());
+    #[cfg(not(test))]
+    let free = statvfs(path).ok().map(|s| s.f_bavail * s.f_frsize);
+    free.is_some_and(|free| free < FREE)
+}
+
 /// As Windows sees it.
 fn windows_path(path: &Path) -> OsString {
     let mut all = OsString::from("Z:");
@@ -118,6 +134,7 @@ struct Found {
     files: Vec<(Folder, Vec<OsString>, u64)>,
     /// Other plugins, for the user.
     others: Vec<String>,
+    /// That we looked into.
     libraries: usize,
 }
 
@@ -147,7 +164,8 @@ impl Install<'_> {
         let since = self.now()?;
         let (runner, wine) = (self.runner, &self.wine);
         let ran = runner.run(wine, LIMIT, Screen::Push, &args, self.stop);
-        self.collect(since, out, self.stop, |found| match ran {
+        let stopped = matches!(ran, Err(RunError::Stopped));
+        self.collect(since, out, stopped, self.stop, |found| match ran {
             Ok(_) if found.plugins.is_empty() => {
                 Err(Trouble::Asks(NOTHING.into(), found.others.clone()))
             }
@@ -179,24 +197,31 @@ impl Install<'_> {
         args.push(&path);
         let since = self.now()?;
         let (runner, wine) = (self.runner, &self.wine);
-        let ran = runner.run(wine, LONG, Screen::Own(on), &args, self.stop);
+        // the first program starts the server, and plugins in Live use its screen after that: never the
+        // one of this window, which goes away
+        let ver = ["cmd", "/c", "ver"].map(OsStr::new);
+        let ran = runner
+            .run(wine, START, Screen::Push, &ver, self.stop)
+            .and_then(|_| runner.run(wine, LONG, Screen::Own(on), &args, self.stop));
         // its own word on how it went is not better than what we find
-        self.collect(since, out, &Stop::default(), |_| match ran {
-            _ if wish() == Wish::Cancel => Err("stopped".to_string()),
+        let cancelled = wish() == Wish::Cancel;
+        self.collect(since, out, cancelled, &Stop::default(), |_| match ran {
+            _ if cancelled => Err("stopped".to_string()),
             Err(RunError::Start(e)) => Err(format!("Wine does not start: {e}")),
             _ => Ok(()),
         })
     }
 
-    /// What is new goes to `out` if `good` says so.
+    /// What is new goes to `out` if `good` says so. `cancelled`: nobody wants to know what else is there.
     fn collect<E: From<String>>(
         &self,
         since: Time,
         out: &Path,
+        cancelled: bool,
         stop: &Stop,
         good: impl FnOnce(&Found) -> Result<(), E>,
     ) -> Result<Brought, E> {
-        let found = self.find(since);
+        let found = self.find(since, !cancelled);
         let none = Found::default();
         let done = good(found.as_ref().unwrap_or(&none)).and_then(|()| {
             let found = found.as_ref().map_err(Clone::clone)?;
@@ -228,8 +253,11 @@ impl Install<'_> {
         Ok(changed(&s))
     }
 
-    fn find(&self, since: Time) -> Result<Found, String> {
-        let mut found = Found::default();
+    fn find(&self, since: Time, others: bool) -> Result<Found, String> {
+        let mut found = Found {
+            libraries: if others { 0 } else { LIBRARIES },
+            ..Found::default()
+        };
         // user ableton can put a link there, and we are root
         let drive = enter(&top(&self.wine.prefix)?, "drive_c")?;
         self.look(&drive, &mut Vec::new(), since, &mut found)?;
@@ -381,9 +409,21 @@ fn is_vst2(folder: &Folder, name: &OsStr) -> bool {
     let Ok(file) = plain(folder, name) else {
         return false;
     };
-    let mut data = Vec::new();
-    let read = file.take(LIBRARY).read_to_end(&mut data);
-    read.is_ok() && data.windows(VST2.len()).any(|w| w == VST2)
+    let (mut file, mut piece) = (file.take(LIBRARY), vec![0; BUFFER]);
+    let mut data: Vec<u8> = Vec::new();
+    loop {
+        match file.read(&mut piece) {
+            Ok(0) => return false,
+            Ok(n) => data.extend(&piece[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return false,
+        }
+        if data.windows(VST2.len()).any(|w| w == VST2) {
+            return true;
+        }
+        // the name can begin at the end of this piece
+        data.drain(..data.len().saturating_sub(VST2.len()));
+    }
 }
 
 /// Wine's own files, and what installers leave in their work folder.
