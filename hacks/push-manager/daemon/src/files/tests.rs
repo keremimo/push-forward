@@ -895,6 +895,22 @@ fn how_many_syncs() {
     }
 }
 
+/// A copy on the disk of /data: only one sync, in the end, when each part has been waited for.
+#[test]
+fn a_copy_syncs_when_all_is_written() {
+    let script = |what: &str| format!(r#"[ $1 = {what} ] || exit 0; echo "$2 $4 $5" >>seen"#);
+    let p = Push::watched(&script("before").replace(" $4 $5", ""), false, "");
+    fs::write(p.at("on-range"), script("after")).unwrap();
+    p.write("other/tree/big", vec![1; 9 << 20]);
+    p.write("other/tree/small", "x");
+    assert_eq!(CHANGES[1].1(&p).status, 200);
+    let mut all = seen(&p);
+    assert_eq!(all.pop().as_deref(), Some("Disk"));
+    let (starts, waits): (Vec<_>, Vec<_>) = all.iter().partition(|l| l.starts_with("Start"));
+    assert_eq!((starts.len(), waits.len()), (4, 4), "{all:?}");
+    p.has("other/tree2/small", "x");
+}
+
 #[test]
 fn a_drive_that_fails_is_told() {
     let p = Push::watched("[ $1 = before ] || [ $2 = Disk ] || exit 1", true, "");
@@ -1286,12 +1302,17 @@ fn temporary_files_are_not_copied() {
 #[test]
 fn a_file_that_changes_while_it_is_copied() {
     let copy = r#"{"src":"TOP/other/x","dst":"TOP/other/y"}"#;
-    let p = Push::watched("[ $1$2 != beforeData ] || echo new >>other/x", false, "");
+    let p = Push::watched("", false, "");
+    fs::write(
+        p.at("on-range"),
+        "[ $1$2 != beforeStart ] || echo new >>other/x",
+    )
+    .unwrap();
     p.write("other/x", vec![1; 40 << 20]);
     assert_eq!(p.json("/api/copy", copy).status, 200); // a recording: as long as it was
     assert!(fs::read(p.at("other/y")).unwrap() == vec![1; 40 << 20]);
     fs::remove_file(p.at("other/y")).unwrap();
-    fs::write(p.at("on-sync"), "[ $1$2 != beforeData ] || : >other/x").unwrap();
+    fs::write(p.at("on-range"), "[ $1$2 != beforeStart ] || : >other/x").unwrap();
     p.json("/api/copy", copy)
         .want(409, "x: This file got shorter meanwhile. Try again.");
     assert_eq!(p.names("other"), "x");

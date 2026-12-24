@@ -1,4 +1,12 @@
 //! writing in small steps. Live records to the same disk: when much waits there, its writes wait too.
+//!
+//! on the disk of /data the journal waits for all our data that is on its way when it closes (ordered
+//! mode), and the next write of Live waits for the journal, which has only 4 MB on the Push. each sync
+//! closes it. so no sync between the steps there, and nothing of ours on its way when one begins.
+//! `way` does that. drives have no Live: there a sync after each 16 MB.
+
+mod range;
+mod way;
 
 use super::place::{Folder, failed, fault, reason};
 use crate::web::Refused;
@@ -11,8 +19,11 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::sync::{Arc, Mutex, MutexGuard};
+pub use way::Batch;
+use way::Way;
 
-/// Written and not on the disk yet, at most, on each disk by all that we do.
+/// Written and not on the disk yet, at most, on each disk by all that we do. A look at the free space
+/// comes after so much too.
 const WAITS: u64 = 16 << 20;
 /// A small file or a folder counts as that much.
 const BLOCK: u64 = 4096;
@@ -27,14 +38,20 @@ pub enum Sync {
     File,
     /// Whole disk that it is on.
     Disk,
+    /// From, length: begins to write that, no promise. Only on the disk of /data.
+    Start(u64, u64),
+    /// Until that is written, no promise.
+    Wait(u64, u64),
 }
 
-type SyncFn = Box<dyn Fn(BorrowedFd, Sync) -> Result<(), Errno> + Send + std::marker::Sync>;
+type SyncFn = Arc<dyn Fn(BorrowedFd, Sync) -> Result<(), Errno> + Send + std::marker::Sync>;
 
 pub struct Steps {
     ours: u64, // number of the disk with the reserve
     reserve: u64,
-    /// One lock for each disk: one that hangs must not stop the others.
+    /// For the disk of /data.
+    way: Arc<Way>,
+    /// One lock for each drive: one that hangs must not stop the others.
     waits: Mutex<HashMap<u64, Arc<Mutex<Waits>>>>,
     sync: SyncFn,
 }
@@ -52,6 +69,8 @@ fn really(on: BorrowedFd, what: Sync) -> Result<(), Errno> {
         Sync::Data => fdatasync(on),
         Sync::File => fsync(on),
         Sync::Disk => syncfs(on),
+        Sync::Start(from, len) => range::start(on, from, len),
+        Sync::Wait(from, len) => range::wait(on, from, len),
     }
 }
 
@@ -72,12 +91,23 @@ fn errno(e: &io::Error) -> Errno {
 impl Steps {
     /// `ours`: on the disk that Live records to.
     pub fn new(ours: impl AsFd) -> Steps {
+        let ours = fstat(ours).map_or(0, |s| s.st_dev);
+        Steps::with(ours, RESERVE, Arc::new(really))
+    }
+
+    fn with(ours: u64, reserve: u64, sync: SyncFn) -> Steps {
         Steps {
-            ours: fstat(ours).map_or(0, |s| s.st_dev),
-            reserve: RESERVE,
+            ours,
+            reserve,
+            way: Arc::new(Way::new(sync.clone())),
             waits: Mutex::default(),
-            sync: Box::new(really),
+            sync,
         }
+    }
+
+    /// For a new request.
+    pub fn batch(&self) -> Batch {
+        Batch::new(&self.way)
     }
 
     fn waits(&self, disk: u64) -> Arc<Mutex<Waits>> {
@@ -108,9 +138,15 @@ impl Steps {
     }
 
     /// `name` is for the error text.
-    pub fn write(&self, name: &OsStr, mut to: &File, mut piece: &[u8]) -> Result<(), Refused> {
+    pub fn write(
+        &self,
+        batch: &Batch,
+        name: &OsStr,
+        mut to: &File,
+        mut piece: &[u8],
+    ) -> Result<(), Refused> {
         while !piece.is_empty() {
-            self.step(name, to, |left| {
+            self.step(batch, name, to, |left| {
                 let (now, later) = piece.split_at(piece.len().min(left as usize));
                 to.write_all(now)?;
                 piece = later;
@@ -121,11 +157,18 @@ impl Steps {
     }
 
     /// Copies up to `most` bytes, in the kernel if it can. Less: that was the end.
-    pub fn copy(&self, name: &OsStr, from: &File, to: &File, most: u64) -> Result<u64, Refused> {
+    pub fn copy(
+        &self,
+        batch: &Batch,
+        name: &OsStr,
+        from: &File,
+        to: &File,
+        most: u64,
+    ) -> Result<u64, Refused> {
         let mut done = 0;
         while done < most {
             let mut end = false;
-            done += self.step(name, to, |left| {
+            done += self.step(batch, name, to, |left| {
                 let part = left.min(most - done);
                 let (mut from, mut to) = (from.take(part), to);
                 let n = io::copy(&mut from, &mut to)?;
@@ -141,12 +184,55 @@ impl Steps {
 
     /// A new file or folder: many small ones are much too.
     pub fn one_more(&self, name: &OsStr, on: impl AsFd) -> Result<(), Refused> {
-        self.step(name, on, |_| Ok(BLOCK)).map(drop)
+        let disk = fstat(&on).map_err(|e| fault(name, e))?.st_dev;
+        if !self.is_ours(disk) {
+            return self.step_on_drive(name, on, |_| Ok(BLOCK)).map(drop);
+        }
+        match self.way.one_more(BLOCK) {
+            true => self.room(on, 0),
+            false => Ok(()),
+        }
+    }
+
+    /// All of this file is written: the disk begins with the rest of it.
+    pub fn whole(&self, batch: &Batch, name: &OsStr, file: &File) -> Result<(), Refused> {
+        let own = |e| fault(name, e);
+        match self.is_ours(fstat(file).map_err(own)?.st_dev) {
+            true => self.way.whole(batch, file).map_err(own),
+            false => Ok(()),
+        }
+    }
+
+    /// `write` gets how much may come now, and appends it to the file.
+    fn step(
+        &self,
+        batch: &Batch,
+        name: &OsStr,
+        to: impl AsFd,
+        write: impl FnOnce(u64) -> io::Result<u64>,
+    ) -> Result<u64, Refused> {
+        if !self.is_ours(fstat(&to).map_err(|e| fault(name, e))?.st_dev) {
+            return self.step_on_drive(name, to, write);
+        }
+        let (n, look) = self.way.step(batch, name, &to, write)?;
+        let n = n.map_err(|e| self.not_written(name, &to, errno(&e)))?;
+        if look {
+            self.room(&to, 0)?;
+        }
+        Ok(n)
+    }
+
+    fn not_written(&self, name: &OsStr, to: impl AsFd, e: Errno) -> Refused {
+        let numbers = match e {
+            Errno::NOSPC => self.room(to, WAITS).err(), // better with numbers
+            _ => None,
+        };
+        numbers.unwrap_or_else(|| fault(name, e))
     }
 
     /// `write` gets how much may come now. In one lock, so that nobody of us
     /// writes to this disk beside it.
-    fn step(
+    fn step_on_drive(
         &self,
         name: &OsStr,
         to: impl AsFd,
@@ -164,11 +250,7 @@ impl Steps {
         // an error: we do not know how much came. The next step syncs sooner
         let n = write(WAITS - waits.bytes).inspect_err(|_| waits.bytes = WAITS - 1);
         waits.bytes += *n.as_ref().unwrap_or(&0);
-        let n = n.map_err(|e| match errno(&e) {
-            // better with numbers
-            Errno::NOSPC => self.room(&to, WAITS).err().unwrap_or(own(Errno::NOSPC)),
-            e => own(e),
-        })?;
+        let n = n.map_err(|e| self.not_written(name, &to, errno(&e)))?;
         if waits.bytes >= WAITS {
             let what = waits.only.map_or(Sync::Disk, |_| Sync::Data);
             waits.bytes = 0;
@@ -181,12 +263,19 @@ impl Steps {
 
     /// All files are on the disk after it: before they take the place of others. One file, or None:
     /// many, all on the disk of `on`. Never one sync for each.
-    pub fn settle(&self, on: &Folder, only: Option<&File>) -> Result<(), Refused> {
+    pub fn settle(&self, batch: &Batch, on: &Folder, only: Option<&File>) -> Result<(), Refused> {
         let own = |e| fault(OsStr::new("disk"), e);
+        let disk = on.stat().map_err(own)?.st_dev;
+        if self.is_ours(disk) {
+            return self.way.settle(batch, || {
+                let (on, what) = only.map_or((on.as_fd(), Sync::Disk), |f| (f.as_fd(), Sync::File));
+                (self.sync)(on, what).map_err(own)
+            });
+        }
         if let Some(file) = only {
             return (self.sync)(file.as_fd(), Sync::File).map_err(own);
         }
-        let waits = self.waits(on.stat().map_err(own)?.st_dev);
+        let waits = self.waits(disk);
         let mut waits = lock(&waits);
         waits.bytes = 0;
         (self.sync)(on.as_fd(), Sync::Disk).map_err(own)

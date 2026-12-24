@@ -1,6 +1,6 @@
 //! Rust part of Push Manager. Go starts it from memory and passes it single HTTP connections, over
 //! standard input. Messages: plans/2026-12-23-rust-push-manager-files.md, "Interfaces".
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)] // allowed only in files/steps/range.rs
 
 #[cfg(target_os = "linux")]
 mod files;
