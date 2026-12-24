@@ -67,6 +67,12 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 
 - When Wine cannot load a plugin's DLL, loading fails. Before, Live waited forever.
 
+**`patches/0007-survive-errors-in-callbacks.patch`**
+
+- An error in a callback of a living plugin only fails that callback. Before, all instances of the plugin went silent. This happened when a plugin asked for a new size while Live closed its editor, or changed a parameter of an instance that Live had just deleted.
+- Only an error of the connection means that the process is lost.
+- yabridge forgets an editor when Live deletes it. Before, it could use its memory after that.
+
 ## Build
 
 You need Docker and git.
