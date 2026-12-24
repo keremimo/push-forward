@@ -177,6 +177,32 @@ fn a_panic_does_not_stop_the_next_one() {
     assert_eq!(file.metadata().unwrap().len(), 17 * MB as u64 + 1);
 }
 
+/// What came before it was not counted: the next byte syncs, and all of the disk.
+#[test]
+fn after_a_panic_the_count_is_not_trusted() {
+    let t = Temp::new();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let seen = log.clone();
+    let steps = watched(move |_, what| {
+        seen.lock().unwrap().push(what);
+        Ok(())
+    });
+    let file = File::create(t.0.join("f")).unwrap();
+    let broken = thread::scope(|s| {
+        s.spawn(|| {
+            steps.step(name(), &file, |_| {
+                (&file).write_all(&vec![1; 8 * MB]).unwrap();
+                panic!("test")
+            })
+        })
+        .join()
+    });
+    assert!(broken.is_err());
+    assert_eq!(*log.lock().unwrap(), []);
+    steps.write(name(), &file, b"x").unwrap();
+    assert_eq!(*log.lock().unwrap(), [Sync::Disk]);
+}
+
 #[test]
 fn space_is_kept_free() {
     let t = Temp::new();

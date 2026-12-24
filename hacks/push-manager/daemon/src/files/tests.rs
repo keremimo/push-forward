@@ -999,22 +999,42 @@ fn a_disk_that_hangs_stops_only_itself() {
     assert_eq!(fs::read_to_string(small.0.join("a")).unwrap(), "new");
 }
 
+/// Each sync of the disk NAME, small or data, is a line in seen-NAME. The line N waits while there is
+/// hangs-NAME and no go-NAME-N. Not for ever: a test that fails must end.
+const HANGS: &str = "[ $1 = before ] || exit 0
+d=data; [ $3 != $small ] || d=small
+echo x >>seen-$d
+n=$(wc -l <seen-$d)
+for i in $(seq 100); do
+    [ -e hangs-$d ] && [ ! -e go-$d-$n ] || exit 0
+    sleep 0.1
+done";
+
+/// Temporary files and folders in it.
+fn hidden(folder: &Path) -> usize {
+    let all = fs::read_dir(folder).unwrap();
+    all.filter(|e| place::is_temporary(&e.as_ref().unwrap().file_name()))
+        .count()
+}
+
+/// Longer than what must not wait takes.
+const A_WHILE: Duration = Duration::from_millis(700);
+
 /// While another request writes to a disk: what changes it waits, what only reads for it does not.
 #[test]
 fn each_change_waits_for_its_turn() {
-    let script = "[ $3 != $small ] || while [ -e hangs ]; do echo x >>seen; sleep 0.1; done";
-    let Some((p, small, _one)) = on_two_disks(script) else {
+    let Some((p, small, _one)) = on_two_disks(HANGS) else {
         return;
     };
     p.write("other/source/x", "x");
     for name in ["gone", "old", "tree/x"] {
         p.write(&format!("other/small/{name}"), "x");
     }
-    fs::write(p.at("hangs"), "").unwrap();
+    fs::write(p.at("hangs-small"), "").unwrap();
     let json = |route: &str, body: &str| p.json(route, body).status;
     std::thread::scope(|s| {
         let slow = s.spawn(|| p.upload("other/small", &two("1", "1")).status);
-        until("it hangs", || p.at("seen").exists());
+        until("it hangs", || p.at("seen-small").exists());
         let waits = [
             s.spawn(|| p.get("/api/delete?path=TOP/other/small/gone").status),
             s.spawn(|| {
@@ -1034,24 +1054,142 @@ fn each_change_waits_for_its_turn() {
                 )
             }),
         ];
-        std::thread::sleep(Duration::from_millis(700));
+        std::thread::sleep(A_WHILE);
         // from one disk to another: refused, and waits for none
         let start = Instant::now();
-        let away = r#"{"old":"TOP/other/small/old","new":"TOP/other/away"}"#;
-        p.json("/api/rename", away)
-            .want(500, "old: Invalid cross-device link");
+        for (old, new) in [("small/old", "away"), ("source/x", "small/away")] {
+            let body = format!(r#"{{"old":"TOP/other/{old}","new":"TOP/other/{new}"}}"#);
+            let name = old.rsplit('/').next().unwrap();
+            p.json("/api/rename", &body)
+                .want(500, &format!("{name}: Invalid cross-device link"));
+        }
         assert!(start.elapsed() < Duration::from_secs(2));
         for name in ["gone", "tree/x", "old"] {
             assert!(small.0.join(name).exists(), "{name}");
         }
         // the copy has read it already
         fs::remove_dir_all(p.at("other/source")).unwrap();
-        fs::remove_file(p.at("hangs")).unwrap();
+        fs::remove_file(p.at("hangs-small")).unwrap();
         assert_eq!(slow.join().unwrap(), 200);
         assert_eq!(waits.map(|w| w.join().unwrap()), [200; 4]);
     });
     assert_eq!(p.names("other/small"), "a b copy new");
     p.has("other/small/copy/x", "x");
+}
+
+/// It gives its turn back when what it changed is on the disk, not before.
+#[test]
+fn each_change_syncs_in_its_turn() {
+    let acts: [Act; 5] = [
+        ("form", |p| p.upload("other/small", &two("1", "1"))),
+        ("copy", |p| {
+            p.json(
+                "/api/copy",
+                r#"{"src":"TOP/other/small/tree","dst":"TOP/other/small/tree2"}"#,
+            )
+        }),
+        ("rename", |p| {
+            p.json(
+                "/api/rename",
+                r#"{"old":"TOP/other/small/o","new":"TOP/other/small/o2"}"#,
+            )
+        }),
+        ("delete", |p| p.get("/api/delete?path=TOP/other/small/o")),
+        ("delete tree", |p| {
+            p.get("/api/delete?path=TOP/other/small/tree&recursive=true")
+        }),
+    ];
+    for (what, act) in acts {
+        let Some((p, small, _one)) = on_two_disks(HANGS) else {
+            return;
+        };
+        for name in ["next", "o", "tree/x"] {
+            p.write(&format!("other/small/{name}"), "x");
+        }
+        fs::write(p.at("hangs-small"), "").unwrap();
+        std::thread::scope(|s| {
+            let first = s.spawn(|| act(&p).status);
+            until("it hangs", || p.at("seen-small").exists());
+            let next = s.spawn(|| p.get("/api/delete?path=TOP/other/small/next").status);
+            std::thread::sleep(A_WHILE);
+            assert!(small.0.join("next").exists(), "{what}");
+            fs::remove_file(p.at("hangs-small")).unwrap();
+            assert_eq!(
+                (first.join().unwrap(), next.join().unwrap()),
+                (200, 200),
+                "{what}"
+            );
+        });
+        assert!(!small.0.join("next").exists());
+    }
+}
+
+/// A copy whose source gets shorter removes what it has made: that waits too.
+#[test]
+fn a_failed_copy_clears_up_in_its_turn() {
+    let Some((p, small, _one)) = on_two_disks(HANGS) else {
+        return;
+    };
+    p.write("other/source", vec![1; 30 << 20]);
+    fs::write(p.at("hangs-small"), "").unwrap();
+    std::thread::scope(|s| {
+        let copy = r#"{"src":"TOP/other/source","dst":"TOP/other/small/copy"}"#;
+        let copy = s.spawn(|| p.json("/api/copy", copy));
+        until("the copy hangs", || p.at("seen-small").exists());
+        fs::write(p.at("other/source"), "").unwrap();
+        let next = s.spawn(|| p.upload("other/small", &two("1", "1")).status);
+        std::thread::sleep(A_WHILE); // it stands in the line now
+        fs::write(p.at("go-small-1"), "").unwrap();
+        until("the upload hangs", || {
+            fs::read(p.at("seen-small")).unwrap().len() == 4
+        });
+        std::thread::sleep(A_WHILE);
+        assert_eq!(hidden(&small.0), 1);
+        assert!(!copy.is_finished() && !next.is_finished());
+        fs::remove_file(p.at("hangs-small")).unwrap();
+        copy.join()
+            .unwrap()
+            .want(409, "source: This file got shorter meanwhile. Try again.");
+        assert_eq!(next.join().unwrap(), 200);
+    });
+    assert_eq!(
+        (p.names("other/small"), hidden(&small.0)),
+        ("a b".into(), 0)
+    );
+}
+
+/// All is on the other disk: what lay on the disk of /data goes in the turn of that one.
+#[test]
+fn a_moved_upload_clears_up_in_its_turn() {
+    let Some((p, small, _one)) = on_two_disks(HANGS) else {
+        return;
+    };
+    let tmp = p.at("config/files-tmp");
+    assert_eq!(p.upload("other", &two("1", "1")).status, 200);
+    fs::write(p.at("hangs-small"), "").unwrap();
+    std::thread::scope(|s| {
+        let body = form(&[
+            file("x", &vec![1; 20 << 20]),
+            field("relativePath", "small/new/x"),
+        ]);
+        let moves = s.spawn(|| {
+            let body = body; // of this thread
+            p.upload("other", &body).status
+        });
+        until("it hangs on the other disk", || p.at("seen-small").exists());
+        let _ = fs::remove_file(p.at("seen-data"));
+        fs::write(p.at("hangs-data"), "").unwrap();
+        let next = s.spawn(|| p.upload("other", &two("2", "2")).status);
+        until("the next hangs", || p.at("seen-data").exists());
+        fs::remove_file(p.at("hangs-small")).unwrap();
+        std::thread::sleep(A_WHILE);
+        assert_eq!(hidden(&tmp), 3); // two of the next
+        assert!(!moves.is_finished() && !next.is_finished());
+        fs::remove_file(p.at("hangs-data")).unwrap();
+        assert_eq!((moves.join().unwrap(), next.join().unwrap()), (200, 200));
+    });
+    assert_eq!((hidden(&tmp), hidden(&small.0)), (0, 0));
+    assert_eq!(fs::metadata(small.0.join("new/x")).unwrap().len(), 20 << 20);
 }
 
 /// The relative path comes after the files, and can lead to another disk.
@@ -1068,12 +1206,6 @@ fn an_upload_that_moves_to_another_disk() {
             &form(&[file("x", data), field("relativePath", path)]),
         )
     };
-    let left = || {
-        let all = fs::read_dir(&small.0)
-            .unwrap()
-            .map(|e| e.unwrap().file_name());
-        all.filter(|n| place::is_temporary(n)).count()
-    };
     let data: Vec<u8> = (0..20_000_000u32).map(|n| (n / 7) as u8).collect();
     to("small/new/x", &data).want(200, r#"{"uploaded":["x"],"count":1}"#);
     assert!(fs::read(small.0.join("new/x")).unwrap() == data);
@@ -1083,7 +1215,7 @@ fn an_upload_that_moves_to_another_disk() {
     fs::write(p.at("cut"), "").unwrap();
     assert_eq!(to("small/new/x", &vec![1; 25 << 20]).status, 500);
     assert_eq!(fs::metadata(small.0.join("new/x")).unwrap().len(), 0);
-    assert_eq!((p.names("other"), left()), ("small".into(), 0));
+    assert_eq!((p.names("other"), hidden(&small.0)), ("small".into(), 0));
 }
 
 /// Its name is "." for us: links in it are still found where they are.

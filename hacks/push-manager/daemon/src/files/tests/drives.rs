@@ -288,38 +288,121 @@ cp img $n; until cmp -s img $n; do cp img $n; done";
         let flush = if worst { "FLUSH=1\n" } else { "" };
         let d = Drive::new(kind, &format!("{flush}{script}"));
         d.fill();
+        let before = d.pull();
         fs::create_dir(d.p.at("pulls")).unwrap();
         assert_eq!(d.p.upload("media/stick", &body).status, 200);
         let pulls = d.p.names("pulls");
         let pulls: Vec<_> = pulls.split(' ').collect();
         // one before all, one for each rename, two at the end
         assert_eq!(pulls.len(), 2 * (1 + renames + 2));
-        let (mut news, mut broken) = (Vec::new(), 0);
+        // in the order of their renames
+        let names: Vec<_> = match renames {
+            1 => vec!["old3".into()],
+            _ => (0..renames).map(|i| format!("old{i}")).collect(),
+        };
+        let mut broken = 0;
         for (n, pull) in pulls.iter().enumerate() {
-            let all = d.read(&format!("pulls/{pull}"));
-            let count = |text: &str| {
-                (0..8)
-                    .filter(|i| all[&format!("old{i}")] == many(text))
-                    .count()
+            let mut all = d.read(&format!("pulls/{pull}"));
+            let what = format!("{kind} {pull}");
+            // before the sync of a file that has its name just now
+            let now = (n % 2 == 0).then(|| names.get((n / 2).wrapping_sub(1)));
+            let now = now.flatten();
+            let done = (n.saturating_sub(1) / 2).min(renames);
+            let mut want = before.clone();
+            for name in &names[..done] {
+                want.insert(name.clone(), many("n"));
+            }
+            if let Some(name) = now {
+                let text = &all[name];
+                if *text != many("o") && *text != many("n") {
+                    assert_eq!(kind, "vfat", "{what}: {name}");
+                    broken += 1;
+                }
+                want.insert(name.clone(), text.clone());
+            }
+            let temporary = |name: &str| place::is_temporary(name.as_ref());
+            let waits: Vec<_> = all.extract_if(.., |name, _| temporary(name)).collect();
+            // before the first sync they can be anything. On FAT the name can stay after the rename
+            if n > 0 {
+                let least = renames - done - usize::from(now.is_some());
+                assert!((least..=renames).contains(&waits.len()), "{what}");
+                assert!(waits.iter().all(|(_, text)| *text == many("n")), "{what}");
+            }
+            let short = |all: Tree| -> Vec<_> {
+                all.into_iter()
+                    .map(|(p, t)| (p, t.len(), t.get(..1).map(String::from)))
+                    .collect()
             };
-            let (old, new) = (count("o"), count("n"));
-            // the sync of this file has not come yet
-            let may_break = kind == "vfat" && n % 2 == 0 && (1..=renames).contains(&(n / 2));
-            let bad = 8 - old - new;
             assert!(
-                bad == 0 || bad == 1 && may_break,
-                "{kind} {pull}: {old} old, {new} new"
+                all == want,
+                "{what}: {:?} not {:?}",
+                short(all),
+                short(want)
             );
-            broken += bad;
-            news.push(new);
         }
-        assert!(news[0] == 0 && news.is_sorted(), "{news:?}");
         assert!(
             !worst || broken > 0,
             "the test does not show the moment that it is about"
         );
         d.same("in the end");
     }
+}
+
+/// While it is there nothing can change the stick.
+struct Frozen(PathBuf);
+
+impl Frozen {
+    fn new(at: PathBuf) -> Frozen {
+        run(&format!("fsfreeze -f {}", at.display()));
+        Frozen(at)
+    }
+}
+
+impl Drop for Frozen {
+    fn drop(&mut self) {
+        let _ = Command::new("fsfreeze").arg("-u").arg(&self.0).status();
+    }
+}
+
+/// Uploads that end wrongly remove what they have written: on a stick that hangs only one of them
+/// has a thread for it.
+#[test]
+#[ignore = "mounts: make test-rust"]
+fn real_disks_that_hang_while_uploads_clear_up() {
+    let d = Drive::new("ext4", "");
+    d.fill();
+    let stick = d.p.at("media/stick");
+    let begins = file("x", &vec![1; 100_000]);
+    let ends = field("a name with \x01", "x");
+    let open = || {
+        let length = begins.len() + ends.len();
+        let mut to =
+            d.p.begin("/api/upload?path=TOP/media/stick", BOUNDARY, length);
+        to.write_all(&begins).unwrap();
+        to
+    };
+    // more than there are threads
+    let mut all: Vec<_> = (0..30).map(|_| open()).collect();
+    until("all have data on it", || {
+        let files = fs::read_dir(&stick).unwrap().map(|e| e.unwrap());
+        let files = files.filter(|e| place::is_temporary(&e.file_name()));
+        files.filter(|e| e.metadata().unwrap().len() > 0).count() == 30
+    });
+    let frozen = Frozen::new(stick.clone());
+    all.iter_mut().for_each(|to| to.write_all(&ends).unwrap());
+    std::thread::sleep(A_WHILE);
+    let start = Instant::now();
+    assert_eq!(d.p.get("/api/list?path=TOP/other").status, 200);
+    assert_eq!(d.p.upload("other", &two("1", "1")).status, 200);
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(hidden(&stick), 30);
+    drop(frozen);
+    for to in all {
+        assert_eq!(answer(to).status, 400);
+    }
+    assert_eq!(hidden(&stick), 0);
+    d.flush(); // after an error nothing has to be on the disk
+    d.same("in the end");
 }
 
 /// Moved to another folder, many times: after the answer it has its new name only.

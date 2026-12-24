@@ -160,12 +160,17 @@ pub async fn copy(files: Arc<Files>, request: Request) -> Result<Response, Refus
         let mut copy = work(move || Copy::new(all, &src, &dst)).await?;
         loop {
             // without the turn: where we read from can be another disk, and hang
-            copy = work(move || copy.step(Copy::read).map(|(copy, ())| copy)).await?;
+            let read;
+            (copy, read) = work(move || {
+                let read = copy.read();
+                Ok((copy, read))
+            })
+            .await?;
             // no thread is held while it waits for its turn
             let turn = files.turn(copy.shelf.disk()).await;
             let step = work(move || {
                 let _turn = turn;
-                copy.step(Copy::write)
+                copy.step(read)
             });
             let more;
             (copy, more) = step.await?;
@@ -340,11 +345,9 @@ impl Copy {
         })
     }
 
-    fn step<T>(
-        mut self,
-        f: impl FnOnce(&mut Copy) -> Result<T, Refused>,
-    ) -> Result<(Copy, T), Refused> {
-        match f(&mut self) {
+    /// In the turn, also after a `read` that failed: to clear up changes the disk too.
+    fn step(mut self, read: Result<(), Refused>) -> Result<(Copy, bool), Refused> {
+        match read.and_then(|()| self.write()) {
             Ok(done) => Ok((self, done)),
             Err(e) => {
                 self.now = None;

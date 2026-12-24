@@ -59,6 +59,17 @@ impl Shelf {
         })
     }
 
+    #[cfg(test)]
+    pub fn on(folder: Folder) -> Shelf {
+        Shelf {
+            mount: folder.mount().unwrap(),
+            disk: folder.stat().unwrap().st_dev,
+            folder: Arc::new(folder),
+            names: Arc::default(),
+            at_end: None,
+        }
+    }
+
     pub fn folder(&self) -> &Folder {
         &self.folder
     }

@@ -193,11 +193,7 @@ pub async fn upload(files: Arc<Files>, request: Request) -> Result<Response, Ref
     if done.is_err()
         && let Some(upload) = upload
     {
-        let _ = work(move || {
-            upload.clear();
-            Ok(())
-        })
-        .await;
+        upload.clear().await;
     }
     let names: Vec<_> = done?.iter().map(|n| text(n.as_bytes())).collect();
     let count = names.len();
@@ -273,6 +269,11 @@ async fn receive(
                 while let Some(data) = with(upload, None, Upload::fetch).await? {
                     with(upload, turn(upload).await, |now| now.store(data)).await?;
                 }
+                if let Some(now) = upload
+                    && let Some(old) = now.old.take()
+                {
+                    clear(&now.files, old, ()).await;
+                }
                 let done = with(upload, turn(upload).await, Upload::place);
                 if let Placed::Names(names) = done.await? {
                     return Ok(names);
@@ -289,6 +290,18 @@ async fn turn(upload: &Option<Upload>) -> Option<Turn> {
     let upload = upload.as_ref()?;
     let (files, disk) = (upload.files.clone(), upload.shelf.as_ref()?.disk());
     Some(files.turn(disk).await)
+}
+
+/// Takes the turn of its disk, so never call it with one. `open`: files on it, closed first.
+async fn clear(files: &Files, shelf: Arc<Shelf>, open: impl Send + 'static) {
+    let turn = files.turn(shelf.disk()).await;
+    let done = work(move || {
+        let _turn = turn;
+        drop(open);
+        shelf.clear();
+        Ok(())
+    });
+    let _ = done.await; // no thread: the shelf does it when it goes
 }
 
 /// `f` on a thread, and the upload is there again after it.
@@ -506,8 +519,6 @@ impl Upload {
             let Some(new) = moving.left.next() else {
                 self.new = std::mem::take(&mut moving.done);
                 self.moving = None;
-                old.clear();
-                self.old = None;
                 return Ok(None);
             };
             let from = old.folder().same_file(&new.hidden, new.number, new.size);
@@ -668,10 +679,13 @@ impl Upload {
         Ok(())
     }
 
-    fn clear(self) {
-        drop((self.file, self.moving));
-        for shelf in [self.shelf, self.old].into_iter().flatten() {
-            shelf.clear();
+    /// One disk after the other, each in its own turn. The one of /data first: the other can hang.
+    async fn clear(self) {
+        if let Some(old) = self.old {
+            clear(&self.files, old, ()).await;
+        }
+        if let Some(shelf) = self.shelf {
+            clear(&self.files, shelf, (self.file, self.moving, self.new)).await;
         }
     }
 }
@@ -682,8 +696,7 @@ fn take_back(shelf: &Shelf, t: &Target) {
     let on = shelf.folder();
     let mut done = rename_new(&t.folder, &t.name, on, &t.hidden);
     if done.is_ok() && on.same_file(&t.hidden, t.number, t.size).is_err() {
-        shelf.placed(&t.hidden); // not ours: never removed
-        done = rename_new(on, &t.hidden, &t.folder, &t.name);
+        done = give_back(shelf, t);
     }
     if let Err(e) = done
         && e != Errno::NOENT
@@ -694,6 +707,12 @@ fn take_back(shelf: &Shelf, t: &Target) {
             reason(e)
         ));
     }
+}
+
+/// Not ours: never removed, and it replaces nothing. If its name is taken it stays on the shelf.
+fn give_back(shelf: &Shelf, t: &Target) -> Result<(), Errno> {
+    shelf.placed(&t.hidden);
+    rename_new(shelf.folder(), &t.hidden, &t.folder, &t.name)
 }
 
 impl New {
@@ -730,3 +749,6 @@ fn place_of<'a>(
     let place = asked.to_make().map_err(|e| not_allowed(asked.name(), e))?;
     Ok((asked, place))
 }
+
+#[cfg(test)]
+mod tests;
