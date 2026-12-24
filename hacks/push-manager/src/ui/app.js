@@ -2296,6 +2296,8 @@ async function plugLoad(hidden = false) {
   } catch (e) { /* data stays null */ }
   if (seq !== PLUG.seq) return data; // a newer one draws
   if (data) {
+    // plugins come in with Add: a recipe alone is no row. What is here keeps its row
+    data.rows = data.rows.filter(r => !r.recipe || r.installed || r.managed || r.packs.length);
     // Live starts, then reads its plugins: restart_needed ends a bit later
     if (PLUG.data && PLUG.data.restarting && !data.restarting) PLUG.settle = Date.now() + 60000;
     // something new waits for a restart: offer it at once
@@ -2472,7 +2474,7 @@ function plugStatus(r) {
   if (r.phase === 'restart') return restart;
   if (r.managed) return some ? 'Installed, some presets missing' : 'Installed';
   if (r.installed) return 'Installed, copied by hand';
-  return r.recipe ? '' : 'Not installed. Its presets are still here.';
+  return 'Not installed. Its presets are still here.';
 }
 
 // Open window, and the switch for the link with Live
@@ -2491,7 +2493,7 @@ function plugRowHTML(r, open, id) {
   const btn = (act, label, cls = '') =>
     `<button class="plug-btn ${cls}" data-act="${act}" data-k="${act}" aria-label="${label} ${esc(r.name)}">${label}</button>`;
   const btns = r.phase === 'removing' ? (r.recipe ? btn('keep', 'Keep it') : '')
-    : (r.recipe && !r.installed ? btn('install', 'Install', 'go') : '')
+    : (r.recipe && r.managed && !r.installed ? btn('install', 'Install', 'go') : '')
     + (r.recipe && r.installed && !r.managed ? btn('manage', 'Manage') : '')
     + (wins.length === 1 ? winBtns(wins[0], 0) : '')
     + (r.managed ? btn('remove', 'Remove') : '');
