@@ -407,6 +407,56 @@ fn new_things_are_synced_one_by_one() {
     assert_eq!(settle(&[("gone", 1)]), all);
 }
 
+/// ext4: the data of each, the newest file first, then only one sync, of the last one. It changed before.
+#[test]
+fn a_group_needs_one_sync_if_there_is_a_journal() {
+    let t = Temp::new();
+    let folder = Folder::from(std::os::fd::OwnedFd::from(File::open(&t.0).unwrap()));
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let seen = log.clone();
+    let mut steps = watched_data(File::open(&t.0).unwrap(), move |on, what| {
+        let s = fstat(on).unwrap();
+        let changed = (s.st_ctime, s.st_ctime_nsec);
+        seen.lock().unwrap().push((what, s.st_ino, changed));
+        Ok(())
+    });
+    steps.journal = true;
+    let about = |p: &str| fs::symlink_metadata(t.0.join(p)).unwrap();
+    let settle = |files: &[&str], folders: &[&str]| {
+        let mut made = Made::default();
+        files.iter().for_each(|p| made.file(p, about(p).ino()));
+        folders.iter().for_each(|p| made.folder(p, about(p).ino()));
+        let last = about(folders.last().or(files.first()).unwrap());
+        thread::sleep(std::time::Duration::from_millis(20));
+        let batch = steps.batch();
+        steps.settle(&batch, &folder, New::Each(&made)).unwrap();
+        let mut seen = std::mem::take(&mut *log.lock().unwrap());
+        let end = seen.pop().unwrap();
+        assert_eq!((end.0, end.1), (Sync::File, last.ino()));
+        assert_ne!(end.2, (last.ctime(), last.ctime_nsec() as _), "no change");
+        let now = about(folders.last().or(files.first()).unwrap());
+        assert_eq!(
+            (now.modified().unwrap(), now.mode()),
+            (last.modified().unwrap(), last.mode())
+        );
+        seen.into_iter()
+            .map(|(what, n, _)| (what, n))
+            .collect::<Vec<_>>()
+    };
+    fs::create_dir_all(t.0.join("set/in")).unwrap();
+    for (name, text) in [("set/x", "x"), ("set/in/y", "yyy")] {
+        fs::write(t.0.join(name), text).unwrap();
+    }
+    let (x, y) = (about("set/x").ino(), about("set/in/y").ino());
+    let want = [(Sync::Wait(0, 3), y), (Sync::Wait(0, 1), x)];
+    let files = ["set/x", "set/in/y"];
+    assert_eq!(settle(&files, &["set/in", "set"]), want);
+    assert_eq!(settle(&files, &[]), want);
+    assert_eq!(settle(&[], &["set"]), []);
+}
+
+mod power;
+
 /// Big files and small ones, of four requests at once.
 #[test]
 fn no_sync_between_the_steps_on_data_and_little_on_its_way() {

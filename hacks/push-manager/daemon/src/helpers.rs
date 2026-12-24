@@ -8,8 +8,8 @@ use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::path::Path;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 pub const PLUGIN_JOB: &str = "plugin_job.py";
 pub const PLUGIN_INFO: &str = "plugin_info.py";
@@ -38,7 +38,8 @@ const FILES: [(&str, &str); 4] = [
 pub const RACK: &str =
     include_str!("../../../../core/livedevice/templates/vst3-instrument.adg.xml");
 
-static WRITES: Mutex<()> = Mutex::new(());
+/// One writes at a time. Folders that were synced since our start.
+static SYNCED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// Runs one of the scripts from `dir`, a folder of ours that user ableton can read. Writes what it
 /// needs and is not there or differs. Gives its output, one line of JSON.
@@ -61,7 +62,7 @@ pub fn python(dir: &Path, script: &str, run: &Run, args: &[&OsStr]) -> Result<Ve
 }
 
 fn put(dir: &Path, script: &str) -> io::Result<()> {
-    let _one = WRITES.lock();
+    let mut synced = SYNCED.lock().unwrap_or_else(PoisonError::into_inner);
     // PLUGIN_INFO needs no other one. PLUGIN_JOB needs all, PLUGIN_INFO too
     let needs = |name: &str| script != PLUGIN_INFO || name == PLUGIN_INFO;
     for (name, text) in FILES.into_iter().filter(|(name, _)| needs(name)) {
@@ -69,6 +70,7 @@ fn put(dir: &Path, script: &str) -> io::Result<()> {
         if fs::read(&path).is_ok_and(|now| now == text.as_bytes()) {
             continue;
         }
+        synced.retain(|there| there != dir);
         DirBuilder::new().recursive(true).mode(0o755).create(dir)?;
         let new = dir.join(temporary());
         let written = (|| {
@@ -83,7 +85,14 @@ fn put(dir: &Path, script: &str) -> io::Result<()> {
             return Err(e);
         }
     }
-    File::open(dir)?.sync_all()
+    // racks start a helper for each plugin, and Live waits for each sync
+    if !synced.iter().any(|there| there == dir) {
+        #[cfg(test)]
+        tests::SYNCS.with(|n| n.set(n.get() + 1));
+        File::open(dir)?.sync_all()?;
+        synced.push(dir.into());
+    }
+    Ok(())
 }
 
 /// What `plugin_info.py info` reads from one bundle.
@@ -223,6 +232,33 @@ mod tests {
     use crate::tests::go::Folder;
     use std::os::unix::fs::MetadataExt;
     use std::time::Duration;
+
+    thread_local! {
+        /// Of folders, by this thread.
+        pub static SYNCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Only after a change, and once for each folder.
+    #[test]
+    fn the_folder_is_synced_once() {
+        let t = Folder::new();
+        let dir = t.0.join("helper");
+        let syncs = |script| {
+            SYNCS.set(0);
+            put(&dir, script).unwrap();
+            SYNCS.get()
+        };
+        assert_eq!([PLUGIN_INFO, PLUGIN_INFO].map(syncs), [1, 0]);
+        assert_eq!([PLUGIN_JOB, PLUGIN_JOB, PLUGIN_INFO].map(syncs), [1, 0, 0]);
+        fs::write(dir.join(PLUGIN_INFO), "old").unwrap();
+        assert_eq!([PLUGIN_INFO, PLUGIN_INFO].map(syncs), [1, 0]);
+        // there before our start: one that died can have left it unsynced
+        let left = t.0.join("left");
+        fs::rename(&dir, &left).unwrap();
+        SYNCS.set(0);
+        put(&left, PLUGIN_INFO).unwrap();
+        assert_eq!(SYNCS.get(), 1);
+    }
 
     fn as_ableton() -> Run {
         let mut run = Run::helper(Duration::from_secs(60));

@@ -510,7 +510,7 @@ impl Copies<'_> {
         }
     }
 
-    /// Each new thing alone. A sync of the whole disk would write what others left waiting there, and
+    /// Only what is new. A sync of the whole disk would write what others left waiting there, and
     /// Live waits for that.
     fn sync_made(&mut self) -> Done {
         let made = std::mem::take(&mut self.made);
