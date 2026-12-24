@@ -1,0 +1,202 @@
+Stop waiting when a plugin cannot load. Before, the host waited forever.
+
+diff --git a/src/common/communication/clap.h b/src/common/communication/clap.h
+index 56e036e..23014fc 100644
+--- a/src/common/communication/clap.h
++++ b/src/common/communication/clap.h
+@@ -153,6 +153,11 @@ class ClapSockets final : public Sockets {
+         plugin_host_main_thread_callback_.connect();
+     }
+ 
++    void stop_connecting() noexcept override {
++        host_plugin_main_thread_control_.stop_connecting();
++        plugin_host_main_thread_callback_.stop_connecting();
++    }
++
+     void close() override {
+         // Manually close all sockets so we break out of any blocking operations
+         // that may still be active
+diff --git a/src/common/communication/common.h b/src/common/communication/common.h
+index 238c871..eae34c8 100644
+--- a/src/common/communication/common.h
++++ b/src/common/communication/common.h
+@@ -345,6 +345,14 @@ class Sockets {
+      */
+     virtual void connect() = 0;
+ 
++    /**
++     * Make a `connect()` that's running on another thread, and every later one,
++     * throw a `std::system_error` when it would have to wait for the other
++     * side. This doesn't use the socket files, since a Wine plugin host that
++     * fails to load its plugin removes those.
++     */
++    virtual void stop_connecting() noexcept = 0;
++
+     /**
+      * Shut down and close all sockets. Called during the destructor and also
+      * explicitly called when shutting down a plugin in a group host process.
+@@ -402,6 +410,15 @@ class SocketHandler {
+         }
+     }
+ 
++    /**
++     * @see Sockets::stop_connecting
++     */
++    void stop_connecting() noexcept {
++        if (acceptor_) {
++            ::shutdown(acceptor_->native_handle(), SHUT_RDWR);
++        }
++    }
++
+     /**
+      * Close the socket. Both sides that are actively listening will be thrown a
+      * `std::system_error` when this happens.
+@@ -605,7 +622,10 @@ class AdHocSocketHandler {
+             // recreated in `receive_multi()` on another context, and
+             // potentially on the other side of the connection in the case
+             // where we're handling `plugin_host_callback_` VST2 events
+-            acceptor_.reset();
++            {
++                std::lock_guard lock(acceptor_mutex_);
++                acceptor_.reset();
++            }
+             ghc::filesystem::remove(endpoint_.path());
+         } else {
+             socket_.connect(endpoint_);
+@@ -614,6 +634,16 @@ class AdHocSocketHandler {
+         close_on_exec(socket_);
+     }
+ 
++    /**
++     * @see Sockets::stop_connecting
++     */
++    void stop_connecting() noexcept {
++        std::lock_guard lock(acceptor_mutex_);
++        if (acceptor_) {
++            ::shutdown(acceptor_->native_handle(), SHUT_RDWR);
++        }
++    }
++
+     /**
+      * Shut down the primary socket without closing it. Unlike with `close()`,
+      * other threads may still be using the socket. They will be thrown a
+@@ -922,6 +952,12 @@ class AdHocSocketHandler {
+      */
+     std::optional<asio::local::stream_protocol::acceptor> acceptor_;
+ 
++    /**
++     * Prevents `stop_connecting()` from using an acceptor that `connect()` is
++     * closing on another thread.
++     */
++    std::mutex acceptor_mutex_;
++
+     /**
+      * After the socket gets closed, we do some cleanup at the end of
+      * `receive_multi()`. To prevent use-after-frees, we should wait for this
+diff --git a/src/common/communication/vst2.h b/src/common/communication/vst2.h
+index 0e06920..bdbcb80 100644
+--- a/src/common/communication/vst2.h
++++ b/src/common/communication/vst2.h
+@@ -381,6 +381,14 @@ class Vst2Sockets final : public Sockets {
+         host_plugin_control_.connect();
+     }
+ 
++    void stop_connecting() noexcept override {
++        host_plugin_dispatch_.stop_connecting();
++        plugin_host_callback_.stop_connecting();
++        host_plugin_parameters_.stop_connecting();
++        host_plugin_process_replacing_.stop_connecting();
++        host_plugin_control_.stop_connecting();
++    }
++
+     void close() override {
+         // Manually close all sockets so we break out of any blocking operations
+         // that may still be active
+diff --git a/src/common/communication/vst3.h b/src/common/communication/vst3.h
+index 6dc0d96..04cb4df 100644
+--- a/src/common/communication/vst3.h
++++ b/src/common/communication/vst3.h
+@@ -84,6 +84,11 @@ class Vst3Sockets final : public Sockets {
+         plugin_host_callback_.connect();
+     }
+ 
++    void stop_connecting() noexcept override {
++        host_plugin_control_.stop_connecting();
++        plugin_host_callback_.stop_connecting();
++    }
++
+     void close() override {
+         // Manually close all sockets so we break out of any blocking operations
+         // that may still be active
+diff --git a/src/plugin/bridges/common.h b/src/plugin/bridges/common.h
+index 07d435f..8810c51 100644
+--- a/src/plugin/bridges/common.h
++++ b/src/plugin/bridges/common.h
+@@ -372,9 +372,9 @@ class PluginBridge {
+ 
+     /**
+      * Connect the sockets, while another thread watches the Wine host process.
+-     * When that fails to start, then the thread connects to our own sockets so
+-     * we'll stop waiting for them. Otherwise the plugin would be stuck loading
+-     * indefinitely when Wine is not configured correctly.
++     * When that fails to start or can't load the plugin, then the thread makes
++     * us stop waiting for the sockets. Otherwise the plugin would be stuck
++     * loading indefinitely when Wine is not configured correctly.
+      *
+      * @throw std::runtime_error If the Wine host process has exited.
+      *
+@@ -397,29 +397,18 @@ class PluginBridge {
+             // The plugin may also freeze while it's being loaded
+             int loading_time_ms = 0;
+             while (!st.stop_requested()) {
+-                if (loading_time_ms >= loading_call_limit * 1000) {
++                const bool frozen =
++                    loading_time_ms >= loading_call_limit * 1000;
++                if (frozen) {
+                     plugin_host_->kill();
+                 } else if (!plugin_host_->paused()) {
+                     loading_time_ms += 20;
+                 }
+ 
+-                // NOTE: This keeps going until `sockets_.connect()` is done, as
+-                //       that waits for the sockets one by one
+-                if (!plugin_host_->running()) {
++                if (frozen || !plugin_host_->running()) {
+                     host_exited = true;
+-
+-                    try {
+-                        for (const auto& entry :
+-                             ghc::filesystem::directory_iterator(
+-                                 sockets_.base_dir_)) {
+-                            std::error_code err;
+-                            asio::local::stream_protocol::socket(io_context_)
+-                                .connect(entry.path().string(), err);
+-                        }
+-                    } catch (const ghc::filesystem::filesystem_error&) {
+-                        // The other thread removes the socket files, so this
+-                        // can happen. We'll then try again.
+-                    }
++                    sockets_.stop_connecting();
++                    return;
+                 }
+ 
+                 std::this_thread::sleep_for(20ms);
+@@ -427,7 +416,17 @@ class PluginBridge {
+         });
+ #endif
+ 
+-        sockets_.connect();
++        try {
++            sockets_.connect();
++        } catch (const std::system_error&) {
++#ifndef WITH_WINEDBG
++            if (!host_exited)
++#endif
++            {
++                io_context_.stop();
++                throw;
++            }
++        }
+ #ifndef WITH_WINEDBG
+         watchdog_handler.request_stop();
+         watchdog_handler.join();

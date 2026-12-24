@@ -61,7 +61,11 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 - yabridge counts seconds with a timer and does not compare clock times. So a computer that sleeps, or a debugger that stops Live, does not end a plugin. It also does not count while the plugin's process is stopped (`SIGSTOP`, gdb). It does not notice a stop in `winedbg`.
 - A plugin that freezes in `process` still blocks the audio thread, until its process ends.
 - When Live unloads a plugin, its process has 10 s to end.
-- There is no limit for plugin groups (`group` in `yabridge.toml`).
+- For plugin groups (`group` in `yabridge.toml`) only loading has a limit.
+
+**`patches/0006-stop-waiting-for-a-plugin-that-does-not-load.patch`**
+
+- When Wine cannot load a plugin's DLL, loading fails. Before, Live waited forever.
 
 ## Build
 
