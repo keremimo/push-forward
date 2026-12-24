@@ -14,6 +14,9 @@ mod wire;
 mod com;
 #[allow(unsafe_code)]
 mod real;
+#[cfg(test)]
+#[allow(unsafe_code)]
+mod tests;
 #[allow(unsafe_code)]
 mod wrap;
 

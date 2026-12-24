@@ -214,7 +214,7 @@ impl Factory {
             }
             let (class, real) = (*class, *out);
             match *id {
-                COMPONENT => *out = calm(real, || Component::wrap(real)),
+                COMPONENT => *out = calm(real, || Component::wrap(real, sockets())),
                 CONTROLLER => *out = calm(real, || Controller::wrap(real, link_for(&class))),
                 // Live asks for a component first. another host: the real one, without a link
                 _ => {}
@@ -224,8 +224,16 @@ impl Factory {
     }
 }
 
+fn sockets() -> PathBuf {
+    let loaded = lock(&LOADED);
+    loaded
+        .as_ref()
+        .map(|l| l.folder.clone())
+        .unwrap_or_default()
+}
+
 /// the device whose component names this class as its controller
-fn link_for(class: &Id) -> Option<Arc<Link>> {
+pub(crate) fn link_for(class: &Id) -> Option<Arc<Link>> {
     Link::without_controller(|c| {
         let mut named = Id::default();
         // SAFETY: living object, room for an ID
@@ -236,7 +244,7 @@ fn link_for(class: &Id) -> Option<Arc<Link>> {
 // ---- component and controller: ours in front, one real object each
 
 #[repr(C)]
-struct Front<V: Table, L> {
+pub(crate) struct Front<V: Table, L> {
     /// read by Live
     #[allow(dead_code)]
     table: &'static V,
@@ -245,8 +253,8 @@ struct Front<V: Table, L> {
     link: L,
 }
 
-type Component = Front<ComponentV, Arc<Link>>;
-type Controller = Front<ControllerV, Option<Arc<Link>>>;
+pub(crate) type Component = Front<ComponentV, Arc<Link>>;
+pub(crate) type Controller = Front<ControllerV, Option<Arc<Link>>>;
 
 impl<V: Table, L> Front<V, L> {
     fn give(table: &'static V, real: Com<V>, link: L) -> Me {
@@ -318,11 +326,7 @@ table_of!(CONTROLLER_V: ControllerV for Controller, on {
 impl Component {
     /// # Safety
     /// `real`: IComponent, its one reference goes to us
-    unsafe fn wrap(real: Me) -> Me {
-        let folder = lock(&LOADED)
-            .as_ref()
-            .map(|l| l.folder.clone())
-            .unwrap_or_default();
+    pub(crate) unsafe fn wrap(real: Me, folder: PathBuf) -> Me {
         // SAFETY: caller promises
         match unsafe { Com::own(real) } {
             Some(real) => Front::give(&COMPONENT_V, real.clone(), Link::new(folder, real)),
@@ -375,7 +379,7 @@ impl Component {
 impl Controller {
     /// # Safety
     /// `real`: IEditController, its one reference goes to us
-    unsafe fn wrap(real: Me, link: Option<Arc<Link>>) -> Me {
+    pub(crate) unsafe fn wrap(real: Me, link: Option<Arc<Link>>) -> Me {
         // SAFETY: caller promises
         let Some(real) = (unsafe { Com::own(real) }) else {
             return null_mut();

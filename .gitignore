@@ -14,6 +14,7 @@ hacks/*/src/vendor/
 # ARE git-tracked (see below): they ship pre-built so install.sh works with
 # no Go/Docker toolchain out of the box. Rebuild + recommit them on release.
 hacks/*/build/
+crates/plugin-link/build/
 hacks/*/automation
 hacks/*/src/push-manager
 hacks/*/src/automation

@@ -534,6 +534,7 @@ impl Store {
             let dropped = self.drop_packs(&mut state, &mut out.notes);
             join(dropped, self.empty_trash(&state).map_err(String::from))
         });
+        let done = join(done, self.tidy_links());
         out.error = done.err().unwrap_or_default();
         out
     }
@@ -640,6 +641,7 @@ impl Store {
             }
         });
         let done = join(done, self.clear_jobs().map_err(String::from));
+        let done = join(done, self.tidy_links());
         out.error = done.err().unwrap_or_default();
         out
     }
@@ -718,7 +720,7 @@ impl Steady {
         self.store.disk.at_once.store(true, Ordering::Relaxed);
         let done = match &self.trouble {
             Some(why) => Err(why.clone()),
-            None => self.store.apply(until),
+            None => self.store.apply_all(until),
         };
         done.unwrap_or_else(|error| Applied {
             error,
@@ -728,6 +730,28 @@ impl Steady {
 }
 
 impl Store {
+    /// `apply` sees the makers' bundles in their places, never ours of a link.
+    fn apply_all(&self, until: Instant) -> Result<Applied, String> {
+        let clock = Clock(Some(until));
+        let done = self.links_out(&self.load()?, clock);
+        let done = done.map_err(String::from).and_then(|()| self.apply(until));
+        let links = self.links_in(clock).map_err(String::from);
+        match (done, links) {
+            (Ok(mut done), Err(e)) => {
+                let both = join(
+                    Err(e),
+                    match done.error.is_empty() {
+                        true => Ok(()),
+                        false => Err(done.error),
+                    },
+                );
+                done.error = both.err().unwrap_or_default();
+                Ok(done)
+            }
+            (done, _) => done,
+        }
+    }
+
     fn apply(&self, until: Instant) -> Result<Applied, String> {
         let before = self.load()?;
         let mut state = before.clone();
@@ -815,7 +839,7 @@ fn trash_in(tmp: &Folder) -> Done<Vec<OsString>> {
 }
 
 /// Both errors, if there are two.
-fn join(a: Result<(), String>, b: Result<(), String>) -> Result<(), String> {
+pub(super) fn join(a: Result<(), String>, b: Result<(), String>) -> Result<(), String> {
     match (a, b) {
         (Err(a), Err(b)) => Err(format!("{a}; {b}")),
         (a, b) => a.and(b),

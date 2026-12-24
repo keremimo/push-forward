@@ -16,6 +16,8 @@ mod fetch;
 mod helper;
 mod install;
 mod job;
+#[allow(dead_code)] // the page has no switch for it yet
+mod links;
 mod packs;
 mod recipe;
 mod rows;
