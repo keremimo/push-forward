@@ -255,14 +255,27 @@ func TestStart(t *testing.T) {
 		t.Errorf("hello %s", s.Hello)
 	}
 	// 0 link, 1, 2, its connections, epoll and event of Go. No memfd, nothing of ours
-	for _, fd := range links(s.Pid) {
-		if strings.Contains(fd, "memfd") && runtime.GOARCH != "amd64" || strings.Contains(fd, "inet") { // an emulator for amd64 keeps it
-			t.Errorf("the part has %s", fd)
+	soon(t, "the part has what it should not", func() []string {
+		return slices.DeleteFunc(links(s.Pid), func(fd string) bool {
+			return !strings.Contains(fd, "inet") && (!strings.Contains(fd, "memfd") || runtime.GOARCH == "amd64") // an emulator for amd64 keeps it
+		})
+	})
+	soon(t, "we still have", func() []string { // also from a part of another test that begins again just now
+		return slices.DeleteFunc(links("self"), func(fd string) bool { return !strings.Contains(fd, "memfd") })
+	})
+}
+
+// soon: what is wrong now can be right in a moment. It has 2 s.
+func soon(t *testing.T, what string, wrong func() []string) {
+	t.Helper()
+	for start := time.Now(); ; time.Sleep(5 * time.Millisecond) {
+		all := wrong()
+		if len(all) == 0 {
+			return
 		}
-	}
-	for _, fd := range links("self") {
-		if strings.Contains(fd, "memfd") {
-			t.Errorf("we still have %s", fd)
+		if time.Since(start) > 2*time.Second {
+			t.Errorf("%s: %q", what, all)
+			return
 		}
 	}
 }
@@ -434,9 +447,12 @@ func TestNoiseOnTheLink(t *testing.T) {
 		t.Errorf("%d lines: %q", n, f.lines())
 	}
 	// link, listener and little else
-	if n := openFiles("self") - before; n > 4 {
-		t.Errorf("%d more open: %q", n, links("self"))
-	}
+	soon(t, "more than 4 are new", func() []string {
+		if all := links("self"); len(all) > before+4 {
+			return all
+		}
+		return nil
+	})
 }
 
 func TestGoParts(t *testing.T) {
