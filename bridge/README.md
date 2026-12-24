@@ -47,7 +47,21 @@ editor_enabled = true
 
 `["*"]` is for all plugins. yabridge reads the file when the plugin's process starts.
 
-A plugin that hangs but does not end can still make Live wait.
+**`patches/0005-kill-a-frozen-plugin.patch`**
+
+A plugin that lives but does not come back from a call made Live wait forever. Now yabridge ends the plugin's process, and all goes on as after a crash. This silences all instances of that plugin.
+
+| Calls | Limit |
+|---|---|
+| Load the plugin, make an instance, `initialize`, `setState`, `getState`, `setComponentState`, `setupProcessing`, `setActive`, `setIoMode`, `notify`, `createView`, `attached`, program and unit data | 120 s, because they may read many samples from a slow card |
+| All other calls | 10 s |
+| `process` | None |
+
+- While a long call runs, the time of short calls does not count: they may wait for it.
+- yabridge counts seconds with a timer and does not compare clock times. So a computer that sleeps, or a debugger that stops Live, does not end a plugin. It also does not count while the plugin's process is stopped (`SIGSTOP`, gdb). It does not notice a stop in `winedbg`.
+- A plugin that freezes in `process` still blocks the audio thread, until its process ends.
+- When Live unloads a plugin, its process has 10 s to end.
+- There is no limit for plugin groups (`group` in `yabridge.toml`).
 
 ## Build
 
@@ -89,10 +103,12 @@ BRIDGE_PLUGINS=FOLDER bridge/test.sh OUT   # also with the .vst3 bundles in FOLD
 | `child` | The plugin started a program that lives on |
 | `reload` | Loading fails, then the host tries again |
 | `state:<name>` | What `getState` of a lost plugin gives, byte for byte |
+| `freeze:<name>` | The plugin never comes back from this call. `freeze:exit`: its process is stopped when Live unloads it |
+| `slow:<name>` | A slow plugin, a stopped process and a sleeping computer: nothing may be killed |
 | `noeditor` | The editor is off: no view, and no new window on the X server |
 | `xerror` | 100 X11 errors in the plugin's process |
 
-With `--plain` most cases fail. `plain` passes.
+With `--plain` most cases fail. `plain` and the `slow` cases show that the rest still works, so they pass.
 
 The plugins in `BRIDGE_PLUGINS` run without an editor, as they do on a Push. Only `call:attached` and `plain, editor` open it.
 

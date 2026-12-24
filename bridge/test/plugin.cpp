@@ -1,5 +1,7 @@
 // Tiny Windows VST3 plugin: plays 0.25 on both outputs. Dies or makes noise when told by environment:
 //   BRIDGE_DIE=<method>  process ends itself inside that method, as a crashing plugin does
+//   BRIDGE_FREEZE=<method>  never comes back from that method
+//   BRIDGE_SLOW=<method>    needs 16 s for it
 //   BRIDGE_STORM=1       four threads call the host without a pause while active
 //   BRIDGE_RESIZE=1      asks for a new size from a thread, all the time, while the editor is open
 //   BRIDGE_CHILD=1       starts a program that lives on after us
@@ -9,6 +11,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -27,7 +30,20 @@ using namespace Steinberg::Vst;
 
 static bool on(const char* name) { return std::getenv(name) != nullptr; }
 
+static bool is(const char* name, const char* method) {
+    const char* value = std::getenv(name);
+    return value && !strcmp(value, method);
+}
+
+// One lock for all of the plugin, as many have. So a slow call holds up a quick one.
+static std::mutex busy;
+
 static void here(const char* method) {
+    if (is("BRIDGE_FREEZE", method)) Sleep(INFINITE);
+    if (is("BRIDGE_SLOW", method)) {
+        std::lock_guard lock(busy);
+        Sleep(16000);
+    }
     const char* die = std::getenv("BRIDGE_DIE");
     if (die && !strcmp(die, method)) {
         // File there: only die once. So that the next instance can live.
@@ -101,7 +117,10 @@ struct Component : IComponent, IAudioProcessor, IConnectionPoint {
         }
         return kResultOk;
     }
-    tresult PLUGIN_API terminate() override { return kResultOk; }
+    tresult PLUGIN_API terminate() override {
+        here("terminate");
+        return kResultOk;
+    }
     tresult PLUGIN_API getControllerClassId(TUID id) override {
         kCtrlId.toTUID(id);
         return kResultOk;
@@ -198,6 +217,7 @@ struct View : IPlugView {
         return window ? kResultOk : kResultFalse;
     }
     tresult PLUGIN_API removed() override {
+        here("removed");
         quiet();
         DestroyWindow(window);
         return kResultOk;
@@ -273,7 +293,11 @@ struct Controller : IEditController, IEditController2, IConnectionPoint, IMidiMa
     }
     ParamValue PLUGIN_API normalizedParamToPlain(ParamID, ParamValue value) override { return value; }
     ParamValue PLUGIN_API plainParamToNormalized(ParamID, ParamValue value) override { return value; }
-    ParamValue PLUGIN_API getParamNormalized(ParamID) override { return 0.5; }
+    ParamValue PLUGIN_API getParamNormalized(ParamID) override {
+        here("getParamNormalized");
+        std::lock_guard lock(busy);
+        return 0.5;
+    }
     tresult PLUGIN_API setParamNormalized(ParamID, ParamValue value) override {
         state.data.push_back(static_cast<char>(value * 100));
         return kResultOk;

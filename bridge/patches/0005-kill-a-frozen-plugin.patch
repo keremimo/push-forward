@@ -1,0 +1,332 @@
+Kill a plugin that lives but does not come back from a call, so that the host does not freeze.
+
+diff --git a/src/common/process.cpp b/src/common/process.cpp
+index 15fd562..b963678 100644
+--- a/src/common/process.cpp
++++ b/src/common/process.cpp
+@@ -17,7 +17,10 @@
+ #include "process.h"
+ 
+ #include <cassert>
++#include <chrono>
++#include <fstream>
+ #include <iostream>
++#include <thread>
+ 
+ #include <spawn.h>
+ #include <sys/wait.h>
+@@ -235,8 +238,26 @@ void Process::Handle::detach() noexcept {
+     detached_ = true;
+ }
+ 
++bool Process::Handle::paused() const noexcept {
++    // The state comes after the name, which may also contain parentheses
++    std::ifstream stat_file("/proc/" + std::to_string(pid_) + "/stat");
++    std::string stat;
++    std::getline(stat_file, stat);
++    const size_t name_end = stat.rfind(')');
++
++    return name_end != std::string::npos &&
++           stat.find_first_of("Tt", name_end) == name_end + 2;
++}
++
+ void Process::Handle::terminate() const noexcept {
+     kill(pid_, SIGINT);
++    for (int i = 0; i < 1000 && running(); i++) {
++        std::this_thread::sleep_for(std::chrono::milliseconds(10));
++    }
++    if (running()) {
++        kill(pid_, SIGKILL);
++    }
++
+     wait();
+ }
+ 
+diff --git a/src/common/process.h b/src/common/process.h
+index a076d5a..ee65c73 100644
+--- a/src/common/process.h
++++ b/src/common/process.h
+@@ -178,8 +178,13 @@ class Process {
+         void detach() noexcept;
+ 
+         /**
+-         * Forcefully terminate the process by sending `SIGKILL`. Will reap the
+-         * process zombie after sending the signal.
++         * Whether something paused the process, for instance a debugger.
++         */
++        bool paused() const noexcept;
++
++        /**
++         * Terminate the process by sending `SIGINT`, and `SIGKILL` if it's still
++         * running 10 seconds later. Will reap the process zombie after that.
+          */
+         void terminate() const noexcept;
+ 
+diff --git a/src/plugin/bridges/common.h b/src/plugin/bridges/common.h
+index 5b48f3f..07d435f 100644
+--- a/src/plugin/bridges/common.h
++++ b/src/plugin/bridges/common.h
+@@ -48,6 +48,13 @@ constexpr int memlock_min_safe_threshold = 256 << 20;
+  */
+ constexpr int rttime_min_safe_threshold = 30'000'000;
+ 
++/**
++ * The number of seconds after which a plugin is considered to be frozen. The
++ * first one is for loading the plugin and for calls that may load large files.
++ */
++constexpr int loading_call_limit = 120;
++constexpr int short_call_limit = 10;
++
+ /**
+  * Handles all common operations for hosting plugins such as initializing up the
+  * plugin host process, setting up the logger, and logging debug information on
+@@ -387,7 +394,15 @@ class PluginBridge {
+ 
+             pthread_setname_np(pthread_self(), "watchdog");
+ 
++            // The plugin may also freeze while it's being loaded
++            int loading_time_ms = 0;
+             while (!st.stop_requested()) {
++                if (loading_time_ms >= loading_call_limit * 1000) {
++                    plugin_host_->kill();
++                } else if (!plugin_host_->paused()) {
++                    loading_time_ms += 20;
++                }
++
+                 // NOTE: This keeps going until `sockets_.connect()` is done, as
+                 //       that waits for the sockets one by one
+                 if (!plugin_host_->running()) {
+diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
+index 8c978f7..da98b37 100644
+--- a/src/plugin/bridges/vst3.cpp
++++ b/src/plugin/bridges/vst3.cpp
+@@ -419,6 +419,8 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
+                 "instances won't do anything anymore.");
+         }
+     });
++
++    watch_calls();
+ }
+ 
+ Vst3PluginBridge::~Vst3PluginBridge() noexcept {
+@@ -431,12 +433,15 @@ Vst3PluginBridge::~Vst3PluginBridge() noexcept {
+     try {
+         // Drop all work make sure all sockets are closed
+         plugin_host_->terminate();
+-        io_context_.stop();
+     } catch (const std::system_error&) {
+         // It could be that the sockets have already been closed or that the
+         // process has already exited (at which point we probably won't be
+         // executing this, but maybe if all the stars align)
+     }
++
++    // `watch_calls()` runs on this thread
++    io_context_.stop();
++    wine_io_handler_.join();
+ }
+ 
+ Steinberg::IPluginFactory* Vst3PluginBridge::get_plugin_factory() {
+@@ -474,6 +479,41 @@ void Vst3PluginBridge::lose_host() noexcept {
+     }
+ }
+ 
++void Vst3PluginBridge::watch_calls() {
++    watch_calls_timer_.expires_after(std::chrono::seconds(1));
++    watch_calls_timer_.async_wait([this](const std::error_code& err) {
++        if (err) {
++            return;
++        }
++
++        bool frozen = false;
++        {
++            std::lock_guard lock(active_calls_mutex_);
++            if (!active_calls_.empty() && !plugin_host_->paused()) {
++                // Other calls may have to wait for the one that's loading
++                const bool loading = std::any_of(
++                    active_calls_.begin(), active_calls_.end(),
++                    [](const ActiveCall* call) {
++                        return call->limit_ == loading_call_limit;
++                    });
++                for (ActiveCall* call : active_calls_) {
++                    if (!loading || call->limit_ == loading_call_limit) {
++                        frozen |= ++call->seconds_ > call->limit_;
++                    }
++                }
++            }
++        }
++
++        if (frozen) {
++            generic_logger_.log("The plugin is frozen, killing it.");
++            plugin_host_->kill();
++            lose_host();
++        } else {
++            watch_calls();
++        }
++    });
++}
++
+ Steinberg::IPtr<Vst3PluginFactoryProxyImpl>
+ Vst3PluginBridge::successor_factory() {
+     std::lock_guard lock(successor_mutex_);
+@@ -517,6 +557,7 @@ void Vst3PluginBridge::register_plugin_proxy(
+     if (proxy_object.YaAudioProcessor::supported() ||
+         proxy_object.YaComponent::supported()) {
+         send_or_fail([&]() {
++            const ActiveCall call(*this, loading_call_limit);
+             sockets_.add_audio_processor_and_connect(
+                 proxy_object.instance_id());
+ 
+diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
+index 325a9aa..b8e79e9 100644
+--- a/src/plugin/bridges/vst3.h
++++ b/src/plugin/bridges/vst3.h
+@@ -16,9 +16,13 @@
+ 
+ #pragma once
+ 
++#include <algorithm>
+ #include <shared_mutex>
+ #include <thread>
+ 
++#include <asio/steady_timer.hpp>
++#include <llvm/small-vector.h>
++
+ #include "../../common/communication/vst3.h"
+ #include "../../common/logging/vst3.h"
+ #include "../../common/mutual-recursion.h"
+@@ -28,6 +32,9 @@
+ // Forward declarations
+ class Vst3PluginProxyImpl;
+ 
++template <typename T, typename... Us>
++inline constexpr bool is_any_of = (std::is_same_v<T, Us> || ...);
++
+ /**
+  * This handles the communication between the native host and a VST3 plugin
+  * hosted in our Wine plugin host. VST3 is handled very differently from VST2
+@@ -130,6 +137,7 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+     template <typename T>
+     typename T::Response send_message(const T& object) {
+         return send_or_fail([&]() {
++            const ActiveCall call(*this, call_limit<T>);
+             return sockets_.host_plugin_control_.send_message(
+                 object, std::pair<Vst3Logger&, bool>(logger_, true));
+         });
+@@ -144,6 +152,7 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+     template <typename T>
+     typename T::Response send_audio_processor_message(const T& object) {
+         return send_or_fail([&]() {
++            const ActiveCall call(*this, call_limit<T>);
+             return sockets_.send_audio_processor_message(
+                 object, std::pair<Vst3Logger&, bool>(logger_, true));
+         });
+@@ -265,6 +274,60 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+      */
+     void lose_host() noexcept;
+ 
++    template <typename T>
++    static constexpr int call_limit =
++        is_any_of<T,
++                  Vst3PluginFactoryProxy::Construct,
++                  Vst3PluginProxy::Construct,
++                  Vst3PluginProxy::Initialize,
++                  Vst3PluginProxy::SetState,
++                  Vst3PluginProxy::GetState,
++                  YaAudioProcessor::SetupProcessing,
++                  YaComponent::SetActive,
++                  YaComponent::SetIoMode,
++                  YaConnectionPoint::Notify,
++                  YaEditController::CreateView,
++                  YaEditController::SetComponentState,
++                  YaPlugView::Attached,
++                  YaProgramListData::SetProgramData,
++                  YaUnitData::SetUnitData,
++                  YaUnitInfo::SetUnitProgramData>
++            ? loading_call_limit
++            : short_call_limit;
++
++    /**
++     * A function call that's waiting for the plugin, for `watch_calls()`. Not
++     * used for `IAudioProcessor::process()`.
++     */
++    struct ActiveCall {
++        ActiveCall(Vst3PluginBridge& bridge, int limit)
++            : limit_(limit), bridge_(bridge) {
++            std::lock_guard lock(bridge_.active_calls_mutex_);
++            bridge_.active_calls_.push_back(this);
++        }
++        ~ActiveCall() noexcept {
++            std::lock_guard lock(bridge_.active_calls_mutex_);
++            bridge_.active_calls_.erase(std::find(bridge_.active_calls_.begin(),
++                                                  bridge_.active_calls_.end(),
++                                                  this));
++        }
++
++        const int limit_;
++        int seconds_ = 0;
++        Vst3PluginBridge& bridge_;
++    };
++
++    /**
++     * Kill the Wine plugin host if a call reaches its limit, since the host
++     * would otherwise stay frozen as well. This counts seconds instead of using
++     * a clock, so it doesn't matter if the system sleeps. Runs on `io_context_`.
++     */
++    void watch_calls();
++
++    asio::steady_timer watch_calls_timer_{io_context_};
++    llvm::SmallVector<ActiveCall*, 16> active_calls_;
++    std::mutex active_calls_mutex_;
++
+     std::atomic_bool lost_ = false;
+     std::atomic_bool shutting_down_ = false;
+ 
+diff --git a/src/plugin/host-process.cpp b/src/plugin/host-process.cpp
+index 7518da8..57d68e6 100644
+--- a/src/plugin/host-process.cpp
++++ b/src/plugin/host-process.cpp
+@@ -148,6 +148,14 @@ bool IndividualHost::running() {
+     return handle_.running();
+ }
+ 
++bool IndividualHost::paused() {
++    return handle_.paused();
++}
++
++void IndividualHost::kill() {
++    ::kill(handle_.pid(), SIGKILL);
++}
++
+ void IndividualHost::terminate() {
+     // NOTE: This technically shouldn't be needed, but in Wine 6.5 sending
+     //       SIGKILL to a Wine process no longer terminates the threads spawned
+diff --git a/src/plugin/host-process.h b/src/plugin/host-process.h
+index cf6ace8..45f12e4 100644
+--- a/src/plugin/host-process.h
++++ b/src/plugin/host-process.h
+@@ -52,6 +52,16 @@ class HostProcess {
+      */
+     virtual bool running() = 0;
+ 
++    /**
++     * Whether something paused the process, for instance a debugger.
++     */
++    virtual bool paused() { return false; }
++
++    /**
++     * Kill a frozen process. Not supported for plugin groups.
++     */
++    virtual void kill() {}
++
+     /**
+      * Kill the process or cause the plugin that's being hosted to exit.
+      */
+@@ -149,6 +159,8 @@ class IndividualHost : public HostProcess {
+ 
+     ghc::filesystem::path path() override;
+     bool running() override;
++    bool paused() override;
++    void kill() override;
+     void terminate() override;
+ 
+    private:

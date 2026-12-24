@@ -58,7 +58,7 @@ run() { # <words> <case> <plugin> [VAR=value...]
     WORDS=$1 CASE=$2 NAME=$3
     shift 3
     CODE=0
-    env "$@" BRIDGE_LIMIT="${LIMIT:-120}" timeout -k 5 150 $T/host "$CASE" "$(so "$NAME")" "$(so Two)" >$T/log 2>&1 || CODE=$?
+    env "$@" BRIDGE_LIMIT="${LIMIT:-120}" timeout -k 5 $((${LIMIT:-120} + 30)) $T/host "$CASE" "$(so "$NAME")" "$(so Two)" >$T/log 2>&1 || CODE=$?
     if [ "$CASE$CODE" = xerror0 ]; then
         # 100 errors, 20 lines, and Wine's own handler still in front
         { grep -aq 'first handler in .*winex11.so' $T/log && grep -aq 'xerror: still here' $T/log &&
@@ -77,6 +77,10 @@ ours() { # <case>
     state:combined) run "$1" "$1" One BRIDGE_COMBINED=1 ;;
     state:crash) run "$1" "$1" One BRIDGE_DIE=setState ;;
     state:*) run "$1" "$1" One ;;
+    freeze:exit) run "$1" "$1" One ;;
+    freeze:*) LIMIT=200 run "$1" "$1" One BRIDGE_FREEZE="${1#freeze:}" ;;
+    slow:asleep) run "$1" "$1" One BRIDGE_SLOW=getParamNormalized ;;
+    slow:*) run "$1" "$1" One BRIDGE_SLOW="${1#slow:}" ;;
     noeditor) DIR=off; run "$1" "$1" One BRIDGE_NO_EDITOR=1; DIR=vst3 ;;
     storm) run "$1" storm One BRIDGE_STORM=1 ;;
     resize) run "$1" resize One BRIDGE_RESIZE=1 ;;
@@ -91,6 +95,8 @@ else
     ALL="$ALL load:0 load:50 load:150 load:300 load:500 load:800 load:1200 load:1800"
     ALL="$ALL die:initialize die:ctrlInitialize die:create die:setActive die:process die:getState die:createView die:attached"
     for state in set read changed never two combined refused crash dead again; do ALL="$ALL state:$state"; done
+    ALL="$ALL freeze:getParamNormalized freeze:removed freeze:terminate freeze:process freeze:exit freeze:setState freeze:module"
+    ALL="$ALL slow:setState slow:paused slow:asleep"
     for call in $($T/host list); do ALL="$ALL call:$call"; done
 fi
 for case in $ALL; do ours "$case"; done

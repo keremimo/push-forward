@@ -922,6 +922,112 @@ static void case_state(Module& module, const std::string& name) {
     must_work(module, "in the same module");
 }
 
+// ---- a plugin that lives, but does not come back from a call
+
+static double took(const std::function<void()>& call) {
+    const auto start = Clock::now();
+    call();
+    return ms_since(start) / 1000;
+}
+static void within(const char* what, double s, double low, double high) {
+    fprintf(stderr, "  %s took %.1f s\n", what, s);
+    if (s < low || s > high) fail("%s: not between %.0f and %.0f s", what, low, high);
+}
+
+static void case_freeze(Module& module, const std::string& name) {
+    const std::string a = some_state('a', 5000);
+    if (name == "module") {
+        within("loading", took([&] { if (module.open()) fail("a frozen module loaded"); }), 115, 150);
+        unsetenv("BRIDGE_FREEZE");
+        if (!module.open()) fail("second try does not load");
+        must_work(module, "after the second try");
+        return;
+    }
+    if (name == "exit") {
+        // Nobody calls it any more. Unloading must end it.
+        for (int pid : hosts_of(module.name)) kill(pid, SIGSTOP);
+        within("unloading", took([&] { module.close(); }), 9, 25);
+        if (!module.open()) fail("module does not load again");
+        must_work(module, "after a new load");
+        return;
+    }
+    Instance one(module), two(module);
+    if (!one.open(true) || !two.open(false)) fail("does not open");
+    if (name != "setState") set_state(two.comp, a);
+    const auto pids = hosts_of(module.name);
+    if (name == "getParamNormalized") {
+        within("call", took([&] { one.ctrl->getParamNormalized(0); }), 9, 14);
+        expect_state(two.comp, a, "other instance");
+    } else if (name == "setState") {
+        within("call", took([&] { if (set_state(one.comp, a)) fail("a frozen setState worked"); }), 115, 130);
+        expect_state(one.comp, a, "component");
+    } else if (name == "process") {
+        // No limit there. Only shows what happens.
+        Player player(one);
+        nap(3000);
+        const long blocks = player.blocks;
+        const double quick = took([&] { one.ctrl->getParamNormalized(0); });
+        fprintf(stderr, "  audio thread: %ld blocks in 3 s, stands still. Another call took %.3f s\n", blocks, quick);
+        const double off = took([&] { one.proc->setProcessing(false); one.comp->setActive(false); });
+        fprintf(stderr, "  setProcessing and setActive took %.3f s\n", off);
+        nap(12000);
+        fprintf(stderr, "  after 15 s: %ld blocks, process %s\n", long(player.blocks), lives(pids[0]) ? "lives" : "gone");
+        module.kill9();
+        nap(500);
+        fprintf(stderr, "  after kill -9: %ld blocks in 0.5 s\n", long(player.blocks) - blocks);
+        if (player.blocks < blocks + 50) fail("audio stands still after the kill");
+    } else {  // removed, terminate
+        within("closing", took([&] { one.close(); }), 9, 14);
+    }
+    Module::gone(pids);
+    if (two.block() != 0) fail("not silent");
+    unsetenv("BRIDGE_FREEZE");
+    timed("closing", [&] { one.close(); two.close(); });
+    must_work(module, "in the same module");
+}
+
+// Must all live: a plugin that is slow with good reason, or time that does not count
+static void case_slow(Module& module, const std::string& name) {
+    Instance one(module);
+    if (!one.open(false)) fail("does not open");
+    const auto pids = hosts_of(module.name);
+    if (name == "setState") {
+        // A quick call has to wait for it, that is fine too
+        std::thread quick([&] {
+            nap(500);
+            within("quick call", took([&] { one.ctrl->getParamNormalized(0); }), 13, 25);
+        });
+        within("setState", took([&] { if (!set_state(one.comp, "a")) fail("setState failed"); }), 15, 25);
+        quick.join();
+    } else if (name == "paused") {
+        // As a debugger on the plugin
+        std::thread pauser([&] {
+            for (int pid : pids) kill(pid, SIGSTOP);
+            nap(15000);
+            for (int pid : pids) kill(pid, SIGCONT);
+        });
+        nap(100);
+        within("call", took([&] { one.ctrl->getParamNormalized(0); }), 13, 20);
+        pauser.join();
+    } else if (name == "asleep") {
+        // As a computer that sleeps: we stand still for 13 s of these 16
+        if (fork() == 0) {
+            usleep(1500000);
+            kill(getppid(), SIGSTOP);
+            sleep(13);
+            kill(getppid(), SIGCONT);
+            _exit(0);
+        }
+        within("call", took([&] { one.ctrl->getParamNormalized(0); }), 14, 25);
+    }
+    for (int pid : pids) {
+        if (!lives(pid)) fail("process is gone");
+    }
+    if (one.ctrl && !one.sounds()) fail("no sound");
+    unsetenv("BRIDGE_SLOW");
+    one.close();
+}
+
 static int visible_windows(Window at) {
     Window root, parent, *children = nullptr;
     unsigned count = 0;
@@ -986,6 +1092,8 @@ int main(int argc, char** argv) {
         case_load(module, atoi(what.c_str() + 5));
     } else if (what == "reload") {
         case_reload(module);
+    } else if (what == "freeze:module") {
+        case_freeze(module, "module");
     } else {
         if (!module.open()) fail("module does not load");
         if (what.rfind("call:", 0) == 0) case_call(module, what.substr(5));
@@ -1000,6 +1108,8 @@ int main(int argc, char** argv) {
         else if (what == "child") case_child(module);
         else if (what == "xerror") case_xerror(module);
         else if (what == "plain") case_plain(module);
+        else if (what.rfind("freeze:", 0) == 0) case_freeze(module, what.substr(7));
+        else if (what.rfind("slow:", 0) == 0) case_slow(module, what.substr(5));
         else if (what == "noeditor") case_noeditor(module);
         else if (what.rfind("state:", 0) == 0) case_state(module, what.substr(6));
         else fail("no case %s", what.c_str());
