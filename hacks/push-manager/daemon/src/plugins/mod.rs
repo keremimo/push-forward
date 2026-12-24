@@ -13,9 +13,9 @@
 mod add;
 mod apply;
 mod bundles;
-mod disk;
-mod fetch;
-mod helper;
+pub(crate) mod disk;
+pub(crate) mod fetch;
+pub(crate) mod helper;
 mod install;
 mod job;
 mod links;
@@ -25,7 +25,7 @@ mod rows;
 mod state;
 mod store;
 mod upload;
-mod window;
+pub(crate) mod window;
 
 use crate::folders::{answer, body, go_text, method};
 use crate::helpers;

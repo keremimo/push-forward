@@ -1,0 +1,705 @@
+//! Wine and yabridge in windows-plugins/: runtime/ can be replaced, prefix/ is the Windows drive with
+//! the user's settings and licenses. New ones are made beside them and change places at the end.
+
+use super::Windows;
+use super::deb::{Kind, Take, Unpack};
+use super::installer::Install;
+use super::run::{Programs, Runner, Wine};
+use crate::files::place::{self, Folder, Owner, rename_new};
+use crate::files::steps::{Batch, Made, New, Steps};
+use crate::log;
+use crate::plugins::disk::{Clock, enter, fault, hash_file, plain, there, top};
+use crate::plugins::fetch::{Wanted, fetch};
+use crate::plugins::helper::Source;
+use crate::run::{RunError, Stop, User};
+use crate::web::App;
+use rustix::fs::{RenameFlags, fstatvfs, renameat_with, symlinkat};
+use rustix::process::{getegid, geteuid};
+use std::ffi::OsStr;
+use std::fs::{self, DirBuilder};
+use std::io::{ErrorKind, Seek};
+use std::os::unix::fs::{DirBuilderExt, chown};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+/// In runtime/version. Other parts or another way to prepare them: another text.
+const VERSION: &str = "wine-9.21 yabridge-5.1.1-push-hack-5 1";
+/// All parts together.
+pub const DOWNLOAD: u64 = 219_786_935;
+/// Must be free before the start.
+const FREE: u64 = 3 << 30;
+
+const LINK: &str = "/data/.local/share/yabridge";
+const LOADER: &str = "libyabridge-chainloader-vst3.so";
+const NO_BRIDGE: &str = "This build has no address for its Wine bridge yet.";
+const STOPPED: &str = "stopped";
+
+const RUNTIME: &str = "runtime";
+const PREFIX: &str = "prefix";
+const NEW_RUNTIME: &str = "runtime.new";
+const NEW_PREFIX: &str = "prefix.new";
+/// Packages that somebody put there, to save the download.
+const PARTS: &str = "parts";
+
+/// For the Windows drive, for one change of its registry, and until Wine has ended by itself.
+const PREPARE: Duration = Duration::from_secs(120);
+const SHORT: Duration = Duration::from_secs(20);
+const REST: Duration = Duration::from_secs(30);
+/// Between two looks at the caller's `stop`.
+const LOOK: Duration = Duration::from_millis(100);
+
+/// One download.
+#[derive(Clone)]
+pub struct Part {
+    pub name: &'static str,
+    /// Empty: this build has none.
+    pub url: String,
+    pub sha256: String,
+    pub size: u64,
+    pub kind: Kind,
+    pub takes: &'static [Take],
+}
+
+fn parts(bridge_url: &str) -> Vec<Part> {
+    const POOL: &str = "https://dl.winehq.org/wine-builds/ubuntu/pool/main/w/wine-staging/";
+    let deb = |folder: &str, name: &'static str, size, sha256: &str, takes| Part {
+        name,
+        url: format!("{folder}{name}"),
+        sha256: sha256.into(),
+        size,
+        kind: Kind::Deb,
+        takes,
+    };
+    vec![
+        deb(
+            POOL,
+            "wine-staging-amd64_9.21~jammy-1_amd64.deb",
+            109_015_358,
+            "a38ce8d2a370c5795ff635002484d8b0a3e1bad79412e5ae192d90c28a58d577",
+            &[
+                ("opt/wine-staging/bin", "bin"),
+                ("opt/wine-staging/lib64", "lib64"),
+            ],
+        ),
+        deb(
+            POOL,
+            "wine-staging_9.21~jammy-1_amd64.deb",
+            4_702_698,
+            "7dfbecc1dd366beab284148a0862041450780d4397606c6a2f64c346bc1e541b",
+            &[
+                ("opt/wine-staging/bin", "bin"),
+                ("opt/wine-staging/share", "share"),
+            ],
+        ),
+        // for 32-bit installers. Without its programs for Linux: Push has no libraries for them
+        deb(
+            POOL,
+            "wine-staging-i386_9.21~jammy-1_i386.deb",
+            104_501_052,
+            "1ecad43f41320cd95227026b0fed450f26565552a1a6e78bdc81dd065a5698a1",
+            &[(
+                "opt/wine-staging/lib/wine/i386-windows",
+                "lib64/wine/i386-windows",
+            )],
+        ),
+        deb(
+            "https://launchpad.net/ubuntu/+archive/primary/+files/",
+            "libunwind8_1.3.2-2build2_amd64.deb",
+            54_502,
+            "475ae509da614dd5d7210f605fd5894a3c98b6fb8c18738b16d8d4b700553c30",
+            &[
+                (
+                    "usr/lib/x86_64-linux-gnu/libunwind.so.8",
+                    "lib64/libunwind.so.8",
+                ),
+                (
+                    "usr/lib/x86_64-linux-gnu/libunwind.so.8.0.1",
+                    "lib64/libunwind.so.8.0.1",
+                ),
+            ],
+        ),
+        // ours, made by bridge/build.sh and bridge/pack.sh
+        Part {
+            name: "yabridge-5.1.1-push-hack-5.tar.gz",
+            url: bridge_url.into(),
+            sha256: "622d7abfd354c1bdb2241006cdcb52e29fe353e8b9acdf73bf8aab7f8e058c7f".into(),
+            size: 1_513_325,
+            kind: Kind::TarGz,
+            takes: &[("yabridge", "yabridge")],
+        },
+    ]
+}
+
+type Report<'a> = dyn Fn(&str, u64, u64) + 'a;
+
+pub struct Host {
+    /// windows-plugins/, its parent is there
+    pub(super) dir: PathBuf,
+    /// Where yabridge looks for itself.
+    pub(super) link: PathBuf,
+    pub(super) parts: Vec<Part>,
+    pub(super) source: Box<dyn Source + Send + Sync>,
+    pub(super) steps: Arc<Steps>,
+    pub(super) runner: Box<dyn Runner>,
+    /// None: ableton
+    pub(super) user: Option<User>,
+    /// Free bytes that `turn_on` wants.
+    pub(super) free: u64,
+    /// One change at a time.
+    pub(super) work: Mutex<()>,
+    pub(super) counted: Mutex<Option<u64>>,
+}
+
+impl Host {
+    /// `home`: /data/push-hack.
+    pub fn new(app: &App, home: &Path) -> Host {
+        Host {
+            dir: home.join("windows-plugins"),
+            link: LINK.into(),
+            parts: parts(&app.hello.bridge_url),
+            source: Box::new(app.link.clone()),
+            steps: app.steps(),
+            runner: Box::new(Programs {
+                user: None,
+                slow: 1,
+            }),
+            user: None,
+            free: FREE,
+            work: Mutex::default(),
+            counted: Mutex::default(),
+        }
+    }
+
+    fn yabridge(&self) -> PathBuf {
+        self.dir.join(RUNTIME).join("yabridge")
+    }
+
+    /// Ok(true): ours is there. Ok(false): nothing is.
+    fn our_link(&self) -> Result<bool, String> {
+        match fs::read_link(&self.link) {
+            Ok(target) if target == self.yabridge() => Ok(true),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            _ => {
+                let link = self.link.display();
+                Err(format!(
+                    "Another yabridge is installed at {link}. Remove it first."
+                ))
+            }
+        }
+    }
+
+    fn user(&self) -> Result<User, String> {
+        let user = self.user.clone();
+        user.map_or_else(|| User::find("ableton").map_err(|e| e.to_string()), Ok)
+    }
+
+    fn make(&self, stop: &Stop, tell: &Report) -> Result<(), String> {
+        let _one = lock(&self.work);
+        self.our_link()?;
+        let user = self.user()?;
+        self.open_dir()?;
+        let dir = top(&self.dir)?;
+        for left in [NEW_RUNTIME, NEW_PREFIX] {
+            remove(&dir, left)?; // of a cut before
+        }
+        self.room(&dir)?;
+        let made = Make {
+            host: self,
+            dir: &dir,
+            batch: self.steps.batch(),
+            user: Owner {
+                uid: user.uid,
+                gid: user.gid,
+                setgid: false,
+            },
+            stop,
+            tell,
+        };
+        let done = made.all();
+        if done.is_err() {
+            for left in [NEW_RUNTIME, NEW_PREFIX] {
+                if let Err(e) = remove(&dir, left) {
+                    log::line(&format!("wine: {e}"));
+                }
+            }
+            made.batch.forget();
+        }
+        *lock(&self.counted) = None;
+        match stop.stopped() {
+            true => done.map_err(|_| STOPPED.into()),
+            false => done,
+        }
+    }
+
+    fn open_dir(&self) -> Result<(), String> {
+        let made = DirBuilder::new().mode(0o755).create(&self.dir);
+        match made {
+            Err(e) if e.kind() != ErrorKind::AlreadyExists => {
+                Err(format!("{}: {e}", self.dir.display()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn room(&self, dir: &Folder) -> Result<(), String> {
+        let disk = fstatvfs(dir).map_err(|e| format!("the free space cannot be read: {e}"))?;
+        let free = disk.f_bavail.saturating_mul(disk.f_frsize);
+        if free >= self.free {
+            return Ok(());
+        }
+        let gb = |n: u64| n as f64 / f64::from(1 << 30);
+        Err(format!(
+            "Push cannot do this now: there is not enough free space, {:.0} GB are needed and {:.1} GB are free",
+            gb(self.free),
+            gb(free)
+        ))
+    }
+
+    /// The folders above it belong to the user, as all in there.
+    fn make_link(&self) -> Result<(), String> {
+        if self.our_link()? {
+            return Ok(());
+        }
+        let user = self.user()?;
+        let own = |e: std::io::Error| format!("{}: {e}", self.link.display());
+        let above: Vec<_> = self.link.ancestors().skip(1).collect();
+        for folder in above.into_iter().rev().filter(|f| !f.exists()) {
+            fs::create_dir(folder).map_err(own)?;
+            chown(folder, Some(user.uid), Some(user.gid)).map_err(own)?;
+        }
+        std::os::unix::fs::symlink(self.yabridge(), &self.link).map_err(own)
+    }
+}
+
+impl Windows for Host {
+    fn ready(&self) -> bool {
+        let version = fs::read_to_string(self.dir.join(RUNTIME).join("version"));
+        version.is_ok_and(|v| v == VERSION)
+            && self.our_link() == Ok(true)
+            && self.loader().is_file()
+    }
+
+    fn installed(&self) -> bool {
+        [RUNTIME, PREFIX]
+            .iter()
+            .any(|name| self.dir.join(name).exists())
+    }
+
+    fn bytes(&self) -> u64 {
+        if !self.installed() {
+            return 0;
+        }
+        *lock(&self.counted).get_or_insert_with(|| {
+            let text = fs::read_to_string(self.dir.join(RUNTIME).join("bytes"));
+            text.ok().and_then(|n| n.parse().ok()).unwrap_or(0)
+        })
+    }
+
+    fn turn_on(&self, stop: &dyn Fn() -> bool, report: &Report) -> Result<(), String> {
+        beside(stop, report, |stop, tell| self.make(stop, tell))
+    }
+
+    fn delete(&self) -> Result<(), String> {
+        let _one = lock(&self.work);
+        if self.our_link() == Ok(true) {
+            // first: from now on nobody finds it
+            fs::remove_file(&self.link).map_err(|e| format!("{}: {e}", self.link.display()))?;
+        }
+        *lock(&self.counted) = None;
+        if !self.dir.exists() {
+            return Ok(());
+        }
+        let dir = top(&self.dir)?;
+        let all = [RUNTIME, PREFIX, NEW_RUNTIME, NEW_PREFIX];
+        all.into_iter().try_for_each(|name| remove(&dir, name))
+    }
+
+    fn install(&self, exe: &Path, out: &Path, stop: &dyn Fn() -> bool) -> Result<(), String> {
+        beside(stop, &|_, _, _| {}, |stop, _| {
+            let _one = lock(&self.work);
+            let install = Install {
+                runner: &*self.runner,
+                wine: Wine {
+                    runtime: self.dir.join(RUNTIME),
+                    prefix: self.dir.join(PREFIX),
+                },
+                dir: &top(&self.dir)?,
+                steps: &self.steps,
+                owner: root(),
+                stop,
+            };
+            install.go(exe, out)
+        })
+    }
+
+    fn loader(&self) -> PathBuf {
+        self.yabridge().join(LOADER)
+    }
+}
+
+/// One `turn_on`.
+struct Make<'a> {
+    host: &'a Host,
+    dir: &'a Folder,
+    batch: Batch,
+    user: Owner,
+    stop: &'a Stop,
+    tell: &'a Report<'a>,
+}
+
+impl Make<'_> {
+    fn all(&self) -> Result<(), String> {
+        let files = self.here()?;
+        let new = self.folder(NEW_RUNTIME, root())?;
+        let files = self.download(&new, files)?;
+        self.unpack(&new, files)?;
+        (self.tell)("Preparing Wine", 0, 0);
+        let drive = self.drive()?;
+        let bytes = count(&new)? + count(&drive)?;
+        self.write(&new, "bytes", bytes.to_string().as_bytes(), false)?;
+        self.write(&new, "version", VERSION.as_bytes(), false)?;
+        // all of it, before it gets its name: after a cut that name has no half files
+        self.settle(&drive)?;
+        self.settle(&new)?;
+        if self.stop.stopped() {
+            return Err(STOPPED.into());
+        }
+        self.swap()
+    }
+
+    /// A folder of its own, that is not there yet.
+    fn folder(&self, name: &str, owner: Owner) -> Result<Folder, String> {
+        let made = self.dir.make_hidden(name.as_ref(), 0o755, owner);
+        made.map_err(|e| fault(name.as_ref(), e).into())
+    }
+
+    /// Those that lie in parts/. An address that is missing stops us before the long download.
+    fn here(&self) -> Result<Vec<Option<fs::File>>, String> {
+        let parts = match there(self.dir, PARTS)? {
+            true => Some(enter(self.dir, PARTS)?),
+            false => None,
+        };
+        let mut files = Vec::new();
+        for part in &self.host.parts {
+            let name = part.name.as_ref();
+            let file = parts.as_ref().and_then(|parts| {
+                let file = plain(parts, name).ok()?;
+                let fits = file.metadata().is_ok_and(|m| m.len() == part.size)
+                    && hash_file(parts, name, Clock(None)).is_ok_and(|sum| sum == part.sha256);
+                fits.then_some(file)
+            });
+            if file.is_none() && part.url.is_empty() {
+                return Err(NO_BRIDGE.into());
+            }
+            files.push(file);
+        }
+        Ok(files)
+    }
+
+    fn download(
+        &self,
+        new: &Folder,
+        files: Vec<Option<fs::File>>,
+    ) -> Result<Vec<fs::File>, String> {
+        let steps = &*self.host.steps;
+        let missing = |i: usize| files[i].is_none();
+        let parts = || self.host.parts.iter().enumerate();
+        let step = |part: &Part| match part.kind {
+            Kind::Deb => "Downloading Wine",
+            Kind::TarGz => "Downloading yabridge",
+        };
+        let mut fetched = Vec::new();
+        for (i, part) in parts().filter(|(i, _)| missing(*i)) {
+            let same = parts().filter(|(j, p)| missing(*j) && p.kind == part.kind);
+            let total = same.clone().map(|(_, p)| p.size).sum();
+            let before: u64 = same.take_while(|(j, _)| *j < i).map(|(_, p)| p.size).sum();
+            (self.tell)(step(part), before, total);
+            let wanted = Wanted {
+                url: &part.url,
+                sha256: &part.sha256,
+                size: part.size,
+            };
+            let from = (&*self.host.source as &dyn Source, self.stop);
+            let told = |n| (self.tell)(step(part), before + n, total);
+            let name = OsStr::new(part.name);
+            fetch(from, steps, wanted, new, name, told).map_err(|e| {
+                let name = part.name;
+                format!("{name} could not be downloaded: {e}. Is the Push on the internet?")
+            })?;
+            fetched.push(plain(new, name)?);
+            // its space is free as soon as it is closed
+            new.unlink(name).map_err(|e| String::from(fault(name, e)))?;
+        }
+        let mut fetched = fetched.into_iter();
+        let files = files
+            .into_iter()
+            .map(|file| file.or_else(|| fetched.next()));
+        files
+            .collect::<Option<_>>()
+            .ok_or("a part is missing".into())
+    }
+
+    fn unpack(&self, new: &Folder, files: Vec<fs::File>) -> Result<(), String> {
+        let total = self.host.parts.iter().map(|p| p.size).sum();
+        let mut done = 0;
+        let unpack = Unpack {
+            steps: &self.host.steps,
+            batch: &self.batch,
+            to: new,
+            owner: root(),
+            stop: self.stop,
+        };
+        for (part, mut file) in self.host.parts.iter().zip(files) {
+            (self.tell)("Unpacking Wine", done, total);
+            file.rewind().map_err(|e| e.to_string())?;
+            let unpacked = unpack.package(file, part.kind, part.takes);
+            unpacked.map_err(|e| format!("{}: {e}", part.name))?;
+            done += part.size;
+        }
+        let bin = enter(new, "bin")?;
+        let linked = symlinkat("wine64", &bin, "wine");
+        linked.map_err(|e| String::from(fault("wine".as_ref(), e)))?;
+        // its own start script looks for things that can be missing
+        let bridge = enter(new, "yabridge")?;
+        let script = "yabridge-host.exe";
+        let old = bridge.unlink(script.as_ref());
+        old.map_err(|e| String::from(fault(script.as_ref(), e)))?;
+        let wine = Wine {
+            runtime: self.host.dir.join(RUNTIME),
+            prefix: self.host.dir.join(PREFIX),
+        };
+        self.write(&bridge, script, wine.host_script().as_bytes(), true)
+    }
+
+    fn write(&self, to: &Folder, name: &str, mut data: &[u8], runs: bool) -> Result<(), String> {
+        let unpack = Unpack {
+            steps: &self.host.steps,
+            batch: &self.batch,
+            to,
+            owner: root(),
+            stop: &Stop::default(),
+        };
+        unpack.file(to, name.as_ref(), &mut data, runs)
+    }
+
+    /// Makes the Windows drive, or brings the one that is there up to date.
+    fn drive(&self) -> Result<Folder, String> {
+        let old = there(self.dir, PREFIX)?;
+        let name = if old { PREFIX } else { NEW_PREFIX };
+        let drive = match old {
+            true => enter(self.dir, PREFIX)?,
+            false => self.folder(NEW_PREFIX, self.user)?,
+        };
+        let wine = Wine {
+            runtime: self.host.dir.join(NEW_RUNTIME),
+            prefix: self.host.dir.join(name),
+        };
+        let run = |limit, display, args: &[&str]| {
+            let args: Vec<_> = args.iter().map(OsStr::new).collect();
+            let runner = &self.host.runner;
+            let done = runner.run(&wine, limit, display, &args, self.stop);
+            done.map_err(|e| format!("Wine does not start: {e}"))
+        };
+        run(PREPARE, false, &["wineboot", if old { "-u" } else { "-i" }])?;
+        self.own_folders(&drive)?;
+        // Push's X server has no monitor: Wine would ask it for ever
+        for value in ["UseXRandR", "UseXVidMode"] {
+            let key = r"HKCU\Software\Wine\X11 Driver";
+            run(
+                SHORT,
+                false,
+                &["reg", "add", key, "/v", value, "/d", "N", "/f"],
+            )?;
+        }
+        // the server of a start without a screen gives none to the next program
+        self.rest(&wine, old)?;
+        run(SHORT, true, &["cmd", "/c", "ver"])?;
+        self.rest(&wine, old)?;
+        Ok(drive)
+    }
+
+    /// Live's plugins can hold an old drive open: then its server had a screen before us.
+    fn rest(&self, wine: &Wine, old: bool) -> Result<(), String> {
+        match self.host.runner.rest(wine, REST, self.stop) {
+            Err(RunError::Late(_)) if old => Ok(()),
+            done => done.map_err(|e| format!("Wine does not come to rest: {e}")),
+        }
+    }
+
+    /// Wine makes links from Documents, Desktop and more to folders of the user. An installer would write
+    /// there, outside of the drive, and we would not find it.
+    fn own_folders(&self, drive: &Folder) -> Result<(), String> {
+        let users = match drive
+            .open("drive_c".as_ref())
+            .and_then(|c| c.open("users".as_ref()))
+        {
+            Ok(users) => users,
+            Err(rustix::io::Errno::NOENT) => return Ok(()),
+            Err(e) => return Err(fault("users".as_ref(), e).into()),
+        };
+        for (user, kind) in users.names().map_err(|e| e.to_string())? {
+            if kind != place::Kind::Folder {
+                continue;
+            }
+            let user = enter(&users, &user)?;
+            for (name, kind) in user.names().map_err(|e| e.to_string())? {
+                if kind == place::Kind::Link {
+                    let made = user
+                        .unlink(&name)
+                        .and_then(|()| user.make_hidden(&name, 0o755, self.user));
+                    made.map_err(|e| String::from(fault(&name, e)))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// All below it is on the disk after this. In groups with one sync each: Live records there.
+    fn settle(&self, top: &Folder) -> Result<(), String> {
+        let mut made = Made::default();
+        self.settle_in(top, top, &mut PathBuf::new(), &mut made)?;
+        self.sync(top, New::Each(&made))?;
+        let file = top.again().map_err(|e| e.to_string())?;
+        self.sync_one(file)
+    }
+
+    fn settle_in(
+        &self,
+        top: &Folder,
+        folder: &Folder,
+        at: &mut PathBuf,
+        made: &mut Made,
+    ) -> Result<(), String> {
+        for (name, kind) in folder.names().map_err(|e| e.to_string())? {
+            let number = |name: &OsStr| folder.look(name).map(|s| s.st_ino);
+            let number = match number(&name) {
+                Ok(number) => number,
+                Err(rustix::io::Errno::NOENT) => continue, // Live's plugins change the drive too
+                Err(e) => return Err(fault(&name, e).into()),
+            };
+            at.push(&name);
+            match kind {
+                place::Kind::File => made.file(at.clone(), number),
+                place::Kind::Folder => {
+                    let next = enter(folder, &name)?;
+                    self.settle_in(top, &next, at, made)?;
+                    made.folder(at.clone(), number);
+                }
+                _ => {}
+            }
+            at.pop();
+            if made.is_group() {
+                if self.stop.stopped() {
+                    return Err(STOPPED.into());
+                }
+                self.sync(top, New::Each(&std::mem::take(made)))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn sync(&self, on: &Folder, new: New) -> Result<(), String> {
+        let done = self.host.steps.settle(&self.batch, on, new);
+        done.map_err(|e| e.text)
+    }
+
+    fn sync_one(&self, folder: Folder) -> Result<(), String> {
+        use std::os::fd::AsFd;
+        let file = folder.as_fd().try_clone_to_owned();
+        let file = file.map_err(|e| e.to_string())?.into();
+        self.sync(&folder, New::One(&file))
+    }
+
+    /// The new ones get their names. After a cut in between: a drive without a runtime, and the next
+    /// `turn_on` keeps that drive.
+    fn swap(&self) -> Result<(), String> {
+        let own = |name: &'static str| move |e| String::from(fault(name.as_ref(), e));
+        if there(self.dir, NEW_PREFIX)? {
+            let done = rename_new(self.dir, NEW_PREFIX.as_ref(), self.dir, PREFIX.as_ref());
+            done.map_err(own(PREFIX))?;
+        }
+        if there(self.dir, RUNTIME)? {
+            // in one step: a plugin that starts now finds the old or the new one
+            let flags = RenameFlags::EXCHANGE;
+            let done = renameat_with(self.dir, NEW_RUNTIME, self.dir, RUNTIME, flags);
+            done.map_err(own(RUNTIME))?;
+        } else {
+            let done = rename_new(self.dir, NEW_RUNTIME.as_ref(), self.dir, RUNTIME.as_ref());
+            done.map_err(own(RUNTIME))?;
+        }
+        self.sync_one(self.dir.again().map_err(|e| e.to_string())?)?;
+        self.host.make_link()?;
+        if let Err(e) = remove(self.dir, NEW_RUNTIME) {
+            log::line(&format!("wine: the old one stays for now: {e}"));
+        }
+        Ok(())
+    }
+}
+
+fn root() -> Owner {
+    Owner {
+        uid: geteuid().as_raw(),
+        gid: getegid().as_raw(),
+        setgid: false,
+    }
+}
+
+/// Not there: fine.
+fn remove(dir: &Folder, name: &str) -> Result<(), String> {
+    match there(dir, name)? {
+        true => dir.remove_tree(name.as_ref()).map_err(|e| e.text),
+        false => Ok(()),
+    }
+}
+
+/// Bytes on the disk of all below it.
+fn count(folder: &Folder) -> Result<u64, String> {
+    let mut bytes = 0;
+    for (name, kind) in folder.names().map_err(|e| e.to_string())? {
+        let Ok(s) = folder.look(&name) else { continue };
+        bytes += s.st_blocks as u64 * 512;
+        if kind == place::Kind::Folder {
+            bytes += count(&enter(folder, &name)?)?;
+        }
+    }
+    Ok(bytes)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Does `work` on a thread of its own. This one asks the caller if it must stop, and tells how far it is:
+/// both functions belong to it alone.
+fn beside<T: Send>(
+    stop: &dyn Fn() -> bool,
+    report: &Report,
+    work: impl FnOnce(&Stop, &Report) -> T + Send,
+) -> T {
+    let ends = Stop::default();
+    thread::scope(|all| {
+        let (send, news) = channel::<(String, u64, u64)>();
+        let ours = &ends;
+        let work = all.spawn(move || {
+            let tell = |step: &str, done: u64, total: u64| {
+                let _ = send.send((step.into(), done, total));
+            };
+            work(ours, &tell)
+        });
+        loop {
+            match news.recv_timeout(LOOK) {
+                Ok((step, done, total)) => report(&step, done, total),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            if !ends.stopped() && stop() {
+                ends.stop();
+            }
+        }
+        work.join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}

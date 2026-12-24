@@ -1,0 +1,970 @@
+//! As root, in a container. Packages are small ones, Wine is played. The last one is real.
+
+use super::deb::{Kind, Take, Unpack};
+use super::host::{Host, Part};
+use super::installer::{KIND, WAITS, arguments};
+use super::priority::{Watch, higher};
+use super::run::{Programs, Runner, Wine, ours};
+use super::*;
+use crate::files::place::Owner;
+use crate::files::steps::Steps;
+use crate::plugins::disk::{hex, top};
+use crate::plugins::helper::Source;
+use crate::run::{RunError, Stop, User};
+use crate::tests::go::Folder;
+use rustix::process::Rlimit;
+use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+use sha2::{Digest, Sha256};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const OLD_LOADER: &[u8] = b"/lib64/ld-linux-x86-64.so.2\0";
+const PUSH_LOADER: &[u8] = b"/lib/ld-linux-x86-64.so.2\0\0\0";
+
+enum Is<'a> {
+    File(&'a [u8]),
+    Link(&'a str),
+}
+use Is::{File, Link};
+
+/// Names are written as they are, also bad ones.
+fn tar(entries: &[(&str, Is)]) -> Vec<u8> {
+    let mut all = tar::Builder::new(Vec::new());
+    for (name, is) in entries {
+        let mut head = tar::Header::new_ustar();
+        head.as_mut_bytes()[..name.len()].copy_from_slice(name.as_bytes());
+        let data = match is {
+            File(data) => {
+                head.set_mode(0o755);
+                *data
+            }
+            Link(to) => {
+                head.set_entry_type(tar::EntryType::Symlink);
+                head.set_link_name_literal(to).unwrap();
+                b""
+            }
+        };
+        head.set_size(data.len() as u64);
+        head.set_cksum();
+        all.append(&head, data).unwrap();
+    }
+    all.into_inner().unwrap()
+}
+
+fn deb(entries: &[(&str, Is)]) -> Vec<u8> {
+    let mut all = b"!<arch>\n".to_vec();
+    let data = compress_to_vec(&tar(entries)[..], CompressionLevel::Fastest);
+    // the first one has an odd length
+    for (name, data) in [("debian-binary", &b"2.0"[..]), ("data.tar.zst", &data)] {
+        let size = data.len();
+        writeln!(
+            all,
+            "{name:<16}{:<12}{:<6}{:<6}{:<8}{size:<10}`",
+            0, 0, 0, 100644
+        )
+        .unwrap();
+        all.extend(data);
+        all.resize(all.len() + size % 2, b'\n');
+    }
+    all
+}
+
+fn targz(entries: &[(&str, Is)]) -> Vec<u8> {
+    let mut all = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    all.write_all(&tar(entries)).unwrap();
+    all.finish().unwrap()
+}
+
+fn root() -> Owner {
+    Owner {
+        uid: 0,
+        gid: 0,
+        setgid: false,
+    }
+}
+
+/// Into an empty folder. Gives what is there: path and content, or -> and target.
+fn unpack(package: &[u8], takes: &[Take]) -> Result<HashMap<String, Vec<u8>>, String> {
+    let t = Folder::new();
+    let (from, to) = (t.0.join("package"), t.0.join("to"));
+    fs::write(&from, package).unwrap();
+    fs::create_dir(&to).unwrap();
+    let to = top(&to).unwrap();
+    let steps = Steps::new(&to);
+    let unpack = Unpack {
+        steps: &steps,
+        batch: &steps.batch(),
+        to: &to,
+        owner: root(),
+        stop: &Stop::default(),
+    };
+    let done = unpack.package(fs::File::open(from).unwrap(), Kind::Deb, takes);
+    let mut all = HashMap::new();
+    tree(&t.0.join("to"), "", &mut all);
+    done.map(|()| all)
+}
+
+fn tree(folder: &Path, at: &str, all: &mut HashMap<String, Vec<u8>>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = format!("{at}{}", path.file_name().unwrap().to_str().unwrap());
+        if let Ok(target) = fs::read_link(&path) {
+            all.insert(name, format!("-> {}", target.display()).into_bytes());
+        } else if path.is_dir() {
+            tree(&path, &format!("{name}/"), all);
+        } else {
+            all.insert(name, fs::read(&path).unwrap());
+        }
+    }
+}
+
+const BIN: &[Take] = &[("opt/w/bin", "bin")];
+
+#[test]
+fn unpack_deb() {
+    let good = [
+        ("./opt/w/bin/a", File(b"A")),
+        ("./opt/w/bin/deep/b", Link("../a")),
+        ("./opt/w/binary", File(b"no")),
+        ("./usr/share/c", File(b"no")),
+    ];
+    let all = unpack(&deb(&good), BIN).unwrap();
+    let want = [("bin/a", &b"A"[..]), ("bin/deep/b", b"-> ../a")];
+    let want = want.map(|(name, data)| (name.to_owned(), data.to_vec()));
+    assert_eq!(all, HashMap::from(want));
+
+    let one = |name, is| unpack(&deb(&[("./opt/w/bin/a", File(b"A")), (name, is)]), BIN);
+    for name in ["../x", "./opt/w/bin/../../../../x", "/etc/x"] {
+        let e = one(name, File(b"x")).unwrap_err();
+        assert!(e.ends_with("leads out of the package"), "{name}: {e}");
+    }
+    for target in ["/etc/passwd", "../../x", "x/../../../y"] {
+        let e = one("./opt/w/bin/l", Link(target)).unwrap_err();
+        assert_eq!(e, "the link ./opt/w/bin/l leads out", "{target}");
+    }
+    // through a link that the package has made
+    let through = [
+        ("./opt/w/bin/l", Link("x")),
+        ("./opt/w/bin/l/y", File(b"y")),
+    ];
+    assert!(unpack(&deb(&through), BIN).is_err());
+    let e = unpack(&deb(&[("./a", File(b"A"))]), BIN).unwrap_err();
+    assert_eq!(e, "opt/w/bin is not in the package");
+    let e = unpack(b"PK..", BIN).unwrap_err();
+    assert!(!e.is_empty());
+}
+
+#[test]
+fn loader_path() {
+    let program = [b"\x7fELF....", OLD_LOADER, b"rest"].concat();
+    let big = [&program[..], &vec![7; 600 << 10]].concat();
+    let text = [b"#!/bin/sh ", OLD_LOADER].concat();
+    let all = unpack(
+        &deb(&[
+            ("./opt/w/bin/program", File(&program)),
+            ("./opt/w/bin/big", File(&big)),
+            ("./opt/w/bin/library", File(b"\x7fELF without one")),
+            ("./opt/w/bin/text", File(&text)),
+        ]),
+        BIN,
+    )
+    .unwrap();
+    let changed = [b"\x7fELF....", PUSH_LOADER, b"rest"].concat();
+    assert_eq!(all["bin/program"], changed);
+    assert_eq!(all["bin/big"].len(), big.len());
+    assert!(all["bin/big"].starts_with(&changed));
+    assert_eq!(all["bin/library"], b"\x7fELF without one");
+    assert_eq!(all["bin/text"], text);
+}
+
+type Play = dyn Fn(&Wine, &[String], &Stop) -> Result<(), RunError> + Send + Sync;
+
+/// Writes down all calls. `play` does what the program would do.
+#[derive(Clone)]
+struct Played {
+    calls: Arc<Mutex<Vec<String>>>,
+    play: Arc<Play>,
+}
+
+impl Runner for Played {
+    fn run(
+        &self,
+        wine: &Wine,
+        _: Duration,
+        display: bool,
+        args: &[&OsStr],
+        stop: &Stop,
+    ) -> Result<Vec<u8>, RunError> {
+        let args: Vec<_> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let on = if display { " (display)" } else { "" };
+        self.calls.lock().unwrap().push(args.join(" ") + on);
+        (self.play)(wine, &args, stop).map(|()| Vec::new())
+    }
+
+    fn rest(&self, _: &Wine, _: Duration, _: &Stop) -> Result<(), RunError> {
+        self.calls.lock().unwrap().push("rest".into());
+        Ok(())
+    }
+}
+
+/// Files by address.
+#[derive(Clone, Default)]
+struct Net {
+    files: HashMap<String, Vec<u8>>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Source for Net {
+    fn open(&self, url: &str, _: u64, _: &Stop) -> io::Result<Box<dyn Read>> {
+        self.asked.lock().unwrap().push(url.into());
+        let file = self.files.get(url).cloned();
+        let file = file.ok_or_else(|| io::Error::other("no such file"))?;
+        Ok(Box::new(io::Cursor::new(file)))
+    }
+}
+
+struct Bench {
+    t: Folder,
+    net: Net,
+    parts: Vec<Part>,
+    calls: Arc<Mutex<Vec<String>>>,
+    play: Arc<Play>,
+}
+
+fn failed(why: &str) -> RunError {
+    RunError::Failed {
+        said: Vec::new(),
+        why: why.into(),
+    }
+}
+
+/// What Wine does.
+fn wine(wine: &Wine, args: &[String], _: &Stop) -> Result<(), RunError> {
+    assert!(wine.program().exists());
+    if args[0] == "wineboot" {
+        let user = wine.prefix.join("drive_c/users/ableton");
+        fs::create_dir_all(&user).unwrap();
+        let _ = symlink("/data", user.join("Documents"));
+    }
+    Ok(())
+}
+
+impl Bench {
+    fn new() -> Bench {
+        let program = [b"\x7fELF", OLD_LOADER].concat();
+        let packages = [
+            (
+                "wine.deb",
+                Kind::Deb,
+                BIN,
+                deb(&[("./opt/w/bin/wine64", File(&program))]),
+            ),
+            (
+                "lib.deb",
+                Kind::Deb,
+                &[("usr/l", "lib64/l")][..],
+                deb(&[("./usr/l", File(b"library"))]),
+            ),
+            (
+                "bridge.tar.gz",
+                Kind::TarGz,
+                &[("yabridge", "yabridge")][..],
+                targz(&[
+                    ("yabridge/yabridge-host.exe", File(b"theirs")),
+                    ("yabridge/yabridge-host.exe.so", File(b"so")),
+                    ("yabridge/libyabridge-chainloader-vst3.so", File(b"loader")),
+                ]),
+            ),
+        ];
+        let mut net = Net::default();
+        let parts = packages.into_iter().map(|(name, kind, takes, data)| {
+            let url = format!("https://a/{name}");
+            let part = Part {
+                name,
+                url: url.clone(),
+                sha256: hex(Sha256::new_with_prefix(&data)),
+                size: data.len() as u64,
+                kind,
+                takes,
+            };
+            net.files.insert(url, data);
+            part
+        });
+        Bench {
+            parts: parts.collect(),
+            net,
+            t: Folder::new(),
+            calls: Arc::default(),
+            play: Arc::new(wine),
+        }
+    }
+
+    fn host(&self) -> Host {
+        Host {
+            dir: self.dir(),
+            link: self.t.0.join("home/.local/share/yabridge"),
+            parts: self.parts.clone(),
+            source: Box::new(self.net.clone()),
+            steps: Arc::new(Steps::new(fs::File::open(&self.t.0).unwrap())),
+            runner: Box::new(Played {
+                calls: self.calls.clone(),
+                play: self.play.clone(),
+            }),
+            user: Some(ableton()),
+            free: 0,
+            work: Mutex::default(),
+            counted: Mutex::default(),
+        }
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.t.0.join("windows-plugins")
+    }
+
+    fn names(&self) -> Vec<String> {
+        let names = fs::read_dir(self.dir()).unwrap();
+        let mut names: Vec<_> = names
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn calls(&self) -> Vec<String> {
+        std::mem::take(&mut *self.calls.lock().unwrap())
+    }
+
+    fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut *self.net.asked.lock().unwrap())
+    }
+}
+
+fn ableton() -> User {
+    User {
+        name: "ableton".into(),
+        uid: 1000,
+        gid: 100,
+        home: "/data".into(),
+    }
+}
+
+fn go(host: &Host) -> Result<(), String> {
+    host.turn_on(&|| false, &|_, _, _| {})
+}
+
+#[test]
+fn turn_on() {
+    let bench = Bench::new();
+    let host = bench.host();
+    assert!(!host.ready() && !host.installed());
+    let steps = RefCell::new(Vec::new());
+    let report = |step: &str, _, _| {
+        let mut steps = steps.borrow_mut();
+        if steps.last().is_none_or(|last| last != step) {
+            steps.push(step.to_owned());
+        }
+    };
+    host.turn_on(&|| false, &report).unwrap();
+    let want = [
+        "Downloading Wine",
+        "Downloading yabridge",
+        "Unpacking Wine",
+        "Preparing Wine",
+    ];
+    assert_eq!(*steps.borrow(), want);
+    let want = [
+        "wineboot -i",
+        r"reg add HKCU\Software\Wine\X11 Driver /v UseXRandR /d N /f",
+        r"reg add HKCU\Software\Wine\X11 Driver /v UseXVidMode /d N /f",
+        "rest",
+        "cmd /c ver (display)",
+        "rest",
+    ];
+    assert_eq!(bench.calls(), want);
+    assert_eq!(bench.names(), ["prefix", "runtime"]);
+    let dir = bench.dir();
+    let version = fs::read_to_string(dir.join("runtime/version")).unwrap();
+    assert_eq!(version, "wine-9.21 yabridge-5.1.1-push-hack-5 1");
+    let wine = fs::read_link(dir.join("runtime/bin/wine")).unwrap();
+    assert_eq!(wine, Path::new("wine64"));
+    let program = fs::read(dir.join("runtime/bin/wine64")).unwrap();
+    assert_eq!(program, [b"\x7fELF", PUSH_LOADER].concat());
+    let link = fs::read_link(&host.link).unwrap();
+    assert_eq!(link, dir.join("runtime/yabridge"));
+    let owner = |path: &Path| fs::symlink_metadata(path).unwrap().uid();
+    assert_eq!(owner(&dir.join("prefix")), 1000);
+    assert_eq!(owner(host.link.parent().unwrap()), 1000);
+    assert_eq!(owner(&dir.join("runtime/bin")), 0);
+    // an installer must not write into the user's own folder
+    let documents = dir.join("prefix/drive_c/users/ableton/Documents");
+    assert!(fs::symlink_metadata(&documents).unwrap().is_dir());
+    assert_eq!(owner(&documents), 1000);
+    assert!(host.ready() && host.installed() && host.bytes() > 0);
+    assert_eq!(bench.host().bytes(), host.bytes()); // after a restart
+    assert!(host.loader().is_file());
+
+    host.delete().unwrap();
+    assert!(!host.ready() && !host.installed() && host.bytes() == 0);
+    assert!(fs::symlink_metadata(&host.link).is_err());
+    assert!(bench.names().is_empty());
+}
+
+#[test]
+fn cut_short_keeps_old() {
+    let mut bench = Bench::new();
+    go(&bench.host()).unwrap();
+    let mark = bench.dir().join("runtime/old");
+    fs::write(&mark, "").unwrap();
+    let state = |bench: &Bench| {
+        let mut all = HashMap::new();
+        tree(&bench.dir(), "", &mut all);
+        all
+    };
+    let before = state(&bench);
+
+    let third = bench.parts[2].url.clone();
+    let file = bench.net.files.remove(&third).unwrap();
+    let e = go(&bench.host()).unwrap_err();
+    assert!(
+        e.contains("bridge.tar.gz could not be downloaded: no such file"),
+        "{e}"
+    );
+    assert_eq!(state(&bench), before);
+    // another file than the one that we tested
+    bench.net.files.insert(third.clone(), vec![0; file.len()]);
+    let e = go(&bench.host()).unwrap_err();
+    assert!(e.contains("wrong SHA-256"), "{e}");
+    assert_eq!(state(&bench), before);
+    bench.net.files.insert(third, file);
+
+    for bad in ["wineboot", "reg", "cmd"] {
+        bench.play = Arc::new(move |w, args, stop| match args[0] == bad {
+            true => Err(failed("no")),
+            false => wine(w, args, stop),
+        });
+        let e = go(&bench.host()).unwrap_err();
+        assert_eq!(e, "Wine does not start: no");
+        assert_eq!(state(&bench), before, "{bad}");
+    }
+    assert!(bench.host().ready());
+
+    // the power went while it unpacked
+    bench.play = Arc::new(wine);
+    fs::create_dir_all(bench.dir().join("runtime.new/bin")).unwrap();
+    fs::create_dir_all(bench.dir().join("prefix.new/drive_c")).unwrap();
+    go(&bench.host()).unwrap();
+    assert!(!mark.exists());
+    assert_eq!(bench.names(), ["prefix", "runtime"]);
+
+    // the first time: nothing stays
+    let mut bench = Bench::new();
+    bench.play = Arc::new(|_, _, _| Err(failed("no")));
+    go(&bench.host()).unwrap_err();
+    assert!(bench.names().is_empty() && !bench.host().installed());
+}
+
+#[test]
+fn stop_ends_it() {
+    let mut bench = Bench::new();
+    bench.play = Arc::new(|_, _, stop| {
+        while !stop.stopped() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Err(RunError::Stopped)
+    });
+    let prepares = std::cell::Cell::new(false);
+    let report = |step: &str, _, _| prepares.set(step == "Preparing Wine");
+    let e = bench.host().turn_on(&|| prepares.get(), &report);
+    assert_eq!(e.unwrap_err(), "stopped");
+    assert!(bench.names().is_empty());
+}
+
+#[test]
+fn repair_keeps_prefix() {
+    let bench = Bench::new();
+    go(&bench.host()).unwrap();
+    let license = bench.dir().join("prefix/drive_c/license");
+    fs::write(&license, "mine").unwrap();
+    fs::remove_file(
+        bench
+            .dir()
+            .join("runtime/yabridge/libyabridge-chainloader-vst3.so"),
+    )
+    .unwrap();
+    assert!(!bench.host().ready());
+    bench.calls();
+    go(&bench.host()).unwrap();
+    assert!(bench.host().ready());
+    assert_eq!(bench.calls()[0], "wineboot -u");
+    assert_eq!(fs::read(license).unwrap(), b"mine");
+}
+
+#[test]
+fn foreign_link() {
+    let bench = Bench::new();
+    let host = bench.host();
+    let link = &host.link;
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    let want = format!(
+        "Another yabridge is installed at {}. Remove it first.",
+        link.display()
+    );
+    symlink("/data/push-hack/wine-test/yabridge", link).unwrap();
+    assert_eq!(go(&host).unwrap_err(), want);
+    host.delete().unwrap();
+    assert!(fs::read_link(link).is_ok()); // not ours
+    fs::remove_file(link).unwrap();
+    fs::create_dir(link).unwrap();
+    assert_eq!(go(&host).unwrap_err(), want);
+    assert!(bench.asked().is_empty() && !bench.dir().exists());
+}
+
+#[test]
+fn parts_save_the_download() {
+    let mut bench = Bench::new();
+    let parts = bench.dir().join("parts");
+    let put = |name: &str, data: &[u8]| {
+        fs::create_dir_all(&parts).unwrap();
+        fs::write(parts.join(name), data).unwrap();
+    };
+    let bridge = bench.net.files[&bench.parts[2].url].clone();
+    put("wine.deb", &bench.net.files[&bench.parts[0].url]);
+    put("lib.deb", b"another one");
+    bench.parts[2].url.clear();
+    // no address, and not there: before any download
+    let e = go(&bench.host()).unwrap_err();
+    assert_eq!(e, "This build has no address for its Wine bridge yet.");
+    assert!(bench.asked().is_empty());
+    put("bridge.tar.gz", &bridge);
+    go(&bench.host()).unwrap();
+    assert_eq!(bench.asked(), ["https://a/lib.deb"]);
+    assert!(bench.host().ready());
+    assert_eq!(bench.names(), ["parts", "prefix", "runtime"]);
+}
+
+#[test]
+fn full_disk() {
+    let bench = Bench::new();
+    let mut host = bench.host();
+    host.free = 1 << 60;
+    let e = go(&host).unwrap_err();
+    assert!(
+        e.starts_with("Push cannot do this now: there is not enough free space"),
+        "{e}"
+    );
+    assert!(bench.asked().is_empty());
+}
+
+#[test]
+fn host_script() {
+    let bench = Bench::new();
+    go(&bench.host()).unwrap();
+    let runtime = bench.dir().join("runtime");
+    let path = runtime.join("yabridge/yabridge-host.exe");
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("#!/bin/sh\n"), "{text}");
+    let last = text.lines().last().unwrap();
+    assert!(
+        last.starts_with("exec ") && last.contains("yabridge-host.exe.so'"),
+        "{last}"
+    );
+    // it needs nothing but Wine: run it with a Wine that says what it got
+    let fake = "#!/bin/sh\necho \"$@\"; env; ";
+    fs::write(runtime.join("bin/wine64"), fake).unwrap();
+    let mode = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(runtime.join("bin/wine64"), mode).unwrap();
+    let said = std::process::Command::new(&path)
+        .args(["a b", "c"])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("PYTHONHOME", "/x")
+        .env("PYTHONPATH", "/x")
+        .env("XDG_RUNTIME_DIR", "/run/u")
+        .output()
+        .unwrap();
+    assert!(said.status.success(), "{said:?}");
+    let said = String::from_utf8(said.stdout).unwrap();
+    let so = format!("{} a b c", path.with_extension("exe.so").display());
+    assert_eq!(said.lines().next(), Some(&*so));
+    let has = |line: &str| said.lines().any(|l| l == line);
+    assert!(has("DISPLAY=:0") && has("HOME=/data") && has("XDG_RUNTIME_DIR=/run/u"));
+    let prefix = bench.dir().join("prefix");
+    assert!(has(&format!("WINEPREFIX={}", prefix.display())));
+    assert!(!said.contains("PYTHON"));
+}
+
+const INNO: &[u8] = b"MZ....Inno Setup Setup Data (6.2.0)";
+
+#[test]
+fn installer_args() {
+    let t = Folder::new();
+    let ask = |data: &[u8]| {
+        let path = t.0.join("setup.exe");
+        fs::write(&path, data).unwrap();
+        arguments(&path)
+    };
+    let inno = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"];
+    assert_eq!(ask(INNO).unwrap(), inno);
+    // over the end of a piece
+    let mut far = vec![0; (256 << 10) - 10];
+    far[..2].copy_from_slice(b"MZ");
+    far.extend(&INNO[6..]);
+    assert_eq!(ask(&far).unwrap(), inno);
+    assert_eq!(ask(b"MZ....NullsoftInst").unwrap(), ["/S"]);
+    for other in [
+        &b"MZ another one"[..],
+        b"\xd0\xcf\x11\xe0 an MSI, Inno Setup Setup Data",
+        b"",
+    ] {
+        assert_eq!(ask(other).unwrap_err(), KIND);
+    }
+}
+
+/// A bench with Wine, `play` for the installer, and an empty out/.
+fn with_installer(play: impl Fn(&Path) -> Result<(), RunError> + Send + Sync + 'static) -> Bench {
+    let mut bench = Bench::new();
+    bench.play = Arc::new(move |w, args, stop| match args[0].ends_with("setup.exe") {
+        true => play(&w.prefix.join("drive_c")),
+        false => wine(w, args, stop),
+    });
+    go(&bench.host()).unwrap();
+    fs::write(bench.t.0.join("setup.exe"), INNO).unwrap();
+    fs::create_dir(bench.t.0.join("out")).unwrap();
+    bench.calls();
+    bench
+}
+
+fn install(bench: &Bench) -> (Result<(), String>, Vec<String>) {
+    let out = bench.t.0.join("out");
+    let exe = bench.t.0.join("setup.exe");
+    let done = bench.host().install(&exe, &out, &|| false);
+    let mut all = HashMap::new();
+    tree(&out, "", &mut all);
+    let mut all: Vec<_> = all.into_keys().collect();
+    all.sort();
+    (done, all)
+}
+
+fn put(drive: &Path, path: &str) {
+    let path = drive.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, "x").unwrap();
+}
+
+#[test]
+fn install_collects() {
+    let bench = with_installer(|drive| {
+        put(drive, "Program Files/Common Files/VST3/Maker/A.vst3");
+        put(
+            drive,
+            "Program Files/Common Files/VST3/B.vst3/Contents/x86_64-win/B.vst3",
+        );
+        put(drive, "Program Files (x86)/Common Files/VST3/A.vst3");
+        put(drive, "Program Files/VstPlugins/A.dll");
+        put(drive, "windows/temp/C.vst3");
+        put(drive, "users/ableton/AppData/Local/Temp/is-1/setup.tmp");
+        put(drive, "users/ableton/Documents/A/user.vstpreset");
+        put(drive, "ProgramData/A/one.vpreset");
+        let old = fs::File::open(drive.join("ProgramData/A/one.vpreset")).unwrap();
+        old.set_modified(std::time::UNIX_EPOCH).unwrap();
+        Ok(())
+    });
+    let drive = bench.dir().join("prefix/drive_c");
+    put(&drive, "ProgramData/A/before");
+    put(&drive, "Program Files/Common Files/VST3/Before.vst3");
+    std::thread::sleep(Duration::from_millis(30)); // the clock of a disk is slow
+    let (done, all) = install(&bench);
+    done.unwrap();
+    let want = [
+        "files/ProgramData/A/one.vpreset",
+        "files/users/ableton/Documents/A/user.vstpreset",
+        "vst3/A.vst3",
+        "vst3/B.vst3/Contents/x86_64-win/B.vst3",
+    ];
+    assert_eq!(all, want);
+    let exe = bench.t.0.join("setup.exe").display().to_string();
+    let call = format!("{exe} /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- (display)");
+    assert_eq!(bench.calls(), [call]);
+    let mut left = HashMap::new();
+    tree(&drive, "", &mut left);
+    let mut plugins: Vec<_> = left.keys().filter(|n| n.contains(".vst3")).collect();
+    plugins.sort();
+    let want = [
+        "Program Files/Common Files/VST3/Before.vst3",
+        "windows/temp/C.vst3",
+    ];
+    assert_eq!(plugins, want);
+    // the plugin looks for them there
+    assert!(left.contains_key("ProgramData/A/one.vpreset"));
+}
+
+#[test]
+fn install_no_links() {
+    let bench = with_installer(|drive| {
+        put(drive, "ProgramData/A/good");
+        symlink("/etc/passwd", drive.join("ProgramData/A/link")).unwrap();
+        symlink("/etc", drive.join("ProgramData/A/folder")).unwrap();
+        symlink("/etc", drive.join("Program Files.vst3")).unwrap();
+        Ok(())
+    });
+    let (done, all) = install(&bench);
+    done.unwrap();
+    assert_eq!(all, ["files/ProgramData/A/good"]);
+    let bench = with_installer(|drive| {
+        put(drive, "ProgramData/big");
+        let big = fs::File::create(drive.join("ProgramData/big")).unwrap();
+        big.set_len((2 << 30) + 1).unwrap(); // takes no space
+        Ok(())
+    });
+    let (done, all) = install(&bench);
+    assert!(done.unwrap_err().contains("more than 2 GB"));
+    assert!(all.is_empty());
+}
+
+#[test]
+fn install_that_fails() {
+    for (error, want) in [
+        (0, "the installer failed: exit status 5"),
+        (1, WAITS),
+        (2, "stopped"),
+    ] {
+        let bench = with_installer(move |drive| {
+            put(drive, "Program Files/A.vst3");
+            Err(match error {
+                0 => failed("exit status 5"),
+                1 => RunError::Late(Duration::ZERO),
+                _ => RunError::Stopped,
+            })
+        });
+        let (done, all) = install(&bench);
+        assert_eq!(done.unwrap_err(), want);
+        assert!(all.is_empty());
+        // the next installer would bring it too
+        let plugin = bench.dir().join("prefix/drive_c/Program Files/A.vst3");
+        assert!(!plugin.exists());
+    }
+}
+
+#[test]
+fn kill_leaves_others() {
+    let mine = b"HOME=/data\0PUSH_HACK_JOB=job-1\0";
+    for line in [
+        &br"C:\users\ableton\AppData\Local\Temp\is-1.tmp\setup.tmp"[..],
+        br"Z:\data\setup.exe",
+        br"C:\windows\system32\msiexec.exe",
+        b"C:\\windows\\syswow64\\msiexec.exe\0/i\0a.msi",
+        br"C:\windows\Temp\a.exe",
+    ] {
+        let text = String::from_utf8_lossy(line);
+        assert!(ours(line, mine, "job-1"), "{text}");
+        assert!(!ours(line, b"HOME=/data\0", "job-1"), "{text}");
+        assert!(!ours(line, b"PUSH_HACK_JOB=job-12\0", "job-1"), "{text}");
+    }
+    for line in [
+        &b"/data/push-hack/windows-plugins/runtime/bin/wineserver"[..],
+        br"C:\windows\system32\services.exe",
+        br"C:\windows\system32\winedevice.exe",
+        br"C:\windows\explorer.exe",
+        b"C:\\windows\\system32\\explorer.exe\0/desktop",
+        b"",
+    ] {
+        assert!(
+            !ours(line, mine, "job-1"),
+            "{}",
+            String::from_utf8_lossy(line)
+        );
+    }
+}
+
+/// With real processes: a shell plays Wine.
+#[test]
+fn a_run_ends_what_it_brought() {
+    let t = Folder::new();
+    fs::create_dir(t.0.join("bin")).unwrap();
+    let wine = Wine {
+        runtime: t.0.clone(),
+        prefix: t.0.join("prefix"),
+    };
+    // names as Wine shows them. sleep stays in the group of its parent
+    let script = r#"#!/bin/bash
+(exec -a 'Z:\setup.exe' sleep 300) >/dev/null 2>&1 &
+(exec -a 'C:\windows\system32\services.exe' sleep 299) >/dev/null 2>&1 &
+sleep 0.3; nice; [ "$1" != wait ] || sleep 60
+"#;
+    fs::write(wine.program(), script).unwrap();
+    fs::set_permissions(wine.program(), fs::Permissions::from_mode(0o755)).unwrap();
+    // as root: a container may not read the environment of others, on the Push root can
+    let programs = Programs {
+        user: Some(User {
+            uid: 0,
+            gid: 0,
+            ..ableton()
+        }),
+        slow: 1,
+    };
+    let left = || {
+        let mut all = Vec::new();
+        for entry in fs::read_dir("/proc").unwrap().flatten() {
+            let read = |name: &str| fs::read(entry.path().join(name)).unwrap_or_default();
+            let environ = String::from_utf8_lossy(&read("environ")).into_owned();
+            if !environ.contains(&*t.0.to_string_lossy()) {
+                continue;
+            }
+            let line = String::from_utf8_lossy(&read("cmdline")).replace('\0', " ");
+            let stat = String::from_utf8_lossy(&read("stat")).into_owned();
+            let nice = stat
+                .rsplit(')')
+                .next()
+                .unwrap()
+                .split(' ')
+                .nth(17)
+                .unwrap()
+                .to_owned();
+            if !line.is_empty() {
+                all.push((entry.file_name().into_string().unwrap(), line, nice));
+            }
+        }
+        all
+    };
+    let stop = Stop::default();
+    for (arg, limit) in [("go", 20), ("wait", 1)] {
+        let limit = Duration::from_secs(limit);
+        let done = programs.run(&wine, limit, true, &[arg.as_ref()], &stop);
+        match arg {
+            "go" => assert_eq!(done.unwrap(), b"19\n"),
+            _ => assert!(matches!(done, Err(RunError::Late(_)))),
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let all = left();
+        let services: Vec<_> = all
+            .iter()
+            .filter(|(_, l, _)| l.contains("services"))
+            .collect();
+        assert!(
+            !all.iter().any(|(_, line, _)| line.contains("setup")),
+            "{all:?}"
+        );
+        assert_eq!(services.len(), 1, "{all:?}");
+        assert_eq!(services[0].2, "0"); // others need it
+        for (number, _, _) in all {
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &number])
+                .status();
+        }
+    }
+}
+
+#[test]
+fn watch_sets_limits_once() {
+    let (mut watch, set) = (Watch::default(), RefCell::new(Vec::new()));
+    let mut look = |live, on| {
+        watch.look(live, || on, |number| set.borrow_mut().push(number));
+        std::mem::take(&mut *set.borrow_mut())
+    };
+    assert!(look(None, true).is_empty());
+    assert_eq!(look(Some(7), true), [7]);
+    assert!(look(Some(7), true).is_empty());
+    assert_eq!(look(Some(8), true), [8]);
+    assert!(look(None, true).is_empty());
+    assert_eq!(look(Some(8), true), [8]);
+    assert!(look(Some(9), false).is_empty());
+    assert_eq!(look(Some(9), true), [9]); // switched on while Live runs
+
+    let limit = |current, maximum| Rlimit { current, maximum };
+    assert_eq!(
+        higher(limit(Some(0), Some(0)), 60),
+        limit(Some(60), Some(60))
+    );
+    assert_eq!(higher(limit(Some(99), None), 60), limit(Some(99), None));
+}
+
+/// The real packages, in PUSH_TEST_PARTS. Needs a system with glibc 2.35, as the Push. With
+/// PUSH_TEST_EXE also an installer.
+#[test]
+#[ignore = "needs 218 MB of packages"]
+fn real_packages() {
+    let home = Path::new("/data/push-hack");
+    fs::create_dir_all(home.join("windows-plugins")).unwrap();
+    chown("/data", Some(1000), Some(100)).unwrap();
+    let parts = std::env::var("PUSH_TEST_PARTS").unwrap();
+    copy_parts(Path::new(&parts), &home.join("windows-plugins/parts"));
+    let part = crate::tests::part::Part::new();
+    let mut host = Host::new(&part.app, home);
+    host.user = Some(ableton());
+    host.runner = Box::new(Programs {
+        user: Some(ableton()),
+        slow: 6,
+    });
+    let begun = std::time::Instant::now();
+    let last = RefCell::new(String::new());
+    let report = |step: &str, done, total| {
+        if *last.borrow() != step {
+            eprintln!("{:?} {step} {done} {total}", begun.elapsed());
+            *last.borrow_mut() = step.into();
+        }
+    };
+    host.turn_on(&|| false, &report).unwrap();
+    eprintln!("{:?} on, {} MB", begun.elapsed(), host.bytes() >> 20);
+    assert!(host.ready());
+    let Ok(exe) = std::env::var("PUSH_TEST_EXE") else {
+        return;
+    };
+    let wine = Wine {
+        runtime: host.dir.join("runtime"),
+        prefix: host.dir.join("prefix"),
+    };
+    let stop = Stop::default();
+    // no X server here
+    let args = [
+        "reg",
+        "add",
+        r"HKCU\Software\Wine\Drivers",
+        "/v",
+        "Graphics",
+        "/d",
+        "null",
+        "/f",
+    ];
+    let limit = Duration::from_secs(20);
+    host.runner
+        .run(&wine, limit, false, &args.map(OsStr::new), &stop)
+        .unwrap();
+    let out = home.join("out");
+    fs::create_dir(&out).unwrap();
+    let done = host.install(Path::new(&exe), &out, &|| false);
+    let mut all = HashMap::new();
+    tree(&out, "", &mut all);
+    let mut all: Vec<_> = all.into_keys().collect();
+    all.sort();
+    eprintln!(
+        "{:?} installed: {} files, {:?}",
+        begun.elapsed(),
+        all.len(),
+        &all[..all.len().min(5)]
+    );
+    eprintln!(
+        "{:?}",
+        all.iter()
+            .filter(|n| n.starts_with("vst3/"))
+            .collect::<Vec<_>>()
+    );
+    done.unwrap();
+}
+
+/// Copies: a link there is no plain file.
+fn copy_parts(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        fs::copy(&path, to.join(path.file_name().unwrap())).unwrap();
+    }
+}

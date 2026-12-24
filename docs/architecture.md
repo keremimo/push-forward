@@ -29,8 +29,10 @@ Every script that connects to the Push calls it, most through
 
 `brand.env` in the repo root holds the product's name and all its addresses, as
 plain `KEY="value"` lines: `NAME`, `SLUG`, `REPO`, `UPDATE_URL`, `CATALOG_URL`,
-`HOME_URL`, `HELP_URL`. An empty `UPDATE_URL` means: this build never asks for
-updates. An empty `REPO` means: we have no repo at GitHub yet.
+`HOME_URL`, `HELP_URL`, `BRIDGE_URL`. An empty `UPDATE_URL` means: this build never asks for
+updates. An empty `REPO` means: we have no repo at GitHub yet. An empty
+`BRIDGE_URL` means: Windows plugins cannot be turned on, except with the file in
+`parts/` (see "Wine and yabridge").
 
 - The Makefile of push-manager stamps them into the program (package `brand`).
   The one of push-catalog stamps the name.
@@ -437,6 +439,55 @@ creates to match its parent directory's owner. This keeps ownership at
 **USB drives:** these auto-mount to `/run/media/<label>-<device>`. After a
 `syscall.Unmount`, push-manager deletes `/tmp/.automount-<name>` so the drive
 can re-mount after a replug.
+
+### Wine and yabridge
+
+Windows plugins need Wine and yabridge. The Rust module `daemon/src/winplugins/` puts them on the
+Push and runs the installers of plugins. The switch and the plugins themselves belong to
+`daemon/src/plugins/`, which knows only the trait `Windows`.
+
+```
+/data/push-hack/windows-plugins/
+  runtime/    Wine 9.21, libunwind and our yabridge. Can be replaced. Belongs to root
+  prefix/     Wine's Windows drive: settings and licenses of the plugins. Belongs to ableton
+  parts/      optional: packages that you put there by hand
+/data/.local/share/yabridge -> runtime/yabridge
+```
+
+**Turn on** (`host.rs`), also to repair:
+
+1. It stops if another yabridge is at the place of the link, if less than 3 GB are free, or if this
+   build has no address for our yabridge.
+2. It downloads four packages of Wine and Ubuntu and our yabridge ([bridge/README.md](../bridge/README.md)),
+   220 MB. Size and SHA-256 of each are in the code. A file in `parts/` with the right name, size
+   and SHA-256 is not downloaded.
+3. It unpacks them into `runtime.new`. Programs get the loader path of the Push,
+   because the Push has no `/lib64`.
+4. It makes the Windows drive in `prefix.new`, or brings the one that is there up to date. The first
+   start of Wine has no screen. All later programs need one, and a Wine server that was started
+   without a screen gives none. So it waits until Wine has ended (`wineserver -w`) before it uses
+   the screen.
+5. It writes all of it to the disk, in groups of 64 files with one sync each. Then the new folders get
+   their names. An error or a power cut before that leaves the old state.
+
+Wine makes links from `Documents`, `Desktop` and others to `/data`. Push Manager replaces them
+with real folders. Without this, an installer would write into the user's own folder.
+
+**Programs of Wine** (`run.rs`) run as user `ableton`, nice 19, in a process group of their own, with a time
+limit. Plugins in Live use the same Wine server. So Push Manager never ends the server, and never kills
+the group. After a run it looks for processes with its mark (`PUSH_HACK_JOB`) and kills only the
+programs that the installer brought. Wine's own programs from that run stay, with nice 0.
+
+`yabridge-host.exe` is a start script. Push Manager writes it. All its variables are in the script, and it
+writes no log, so no other file can be missing.
+
+**Installers** (`installer.rs`): Inno Setup and NSIS, without questions. Others are refused. Limit:
+180 s. New `.vst3` files and folders move out of the Windows drive. New files in `ProgramData` and
+`users` are copied (2 GB and 20,000 files at most). It follows no links.
+
+**Priority** (`priority.rs`): Live's limit for realtime priority is 0. `watch` raises it to 60, and the
+limit for locked memory to 256 MB, soon after each start of Live. The plugins' processes get
+the same limits.
 
 ## Push Display (`hacks/push-display/`)
 

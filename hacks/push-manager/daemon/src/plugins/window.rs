@@ -20,7 +20,7 @@ mod awake;
 mod known;
 mod pace;
 mod run;
-mod screen;
+pub(crate) mod screen;
 mod socket;
 
 use super::bundles::{bundle_name, exists, has_live_device};

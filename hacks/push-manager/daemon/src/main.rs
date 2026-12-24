@@ -36,6 +36,9 @@ mod tests;
 mod tmp;
 #[cfg(target_os = "linux")]
 mod web;
+#[cfg(target_os = "linux")]
+#[allow(dead_code)] // the switch on the page needs it
+mod winplugins;
 
 #[cfg(target_os = "linux")]
 fn main() {
