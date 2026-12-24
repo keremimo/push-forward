@@ -468,9 +468,10 @@ static std::vector<std::pair<std::string, Call>> calls() {
         {"getTailSamples", [](Instance& i) { return i.proc->getTailSamples() == 0; }},
         {"setupProcessing", [](Instance& i) { return bad(i.proc->setupProcessing(setup)); }},
         {"setProcessing", [](Instance& i) { return bad(i.proc->setProcessing(false)); }},
+        // Before ctrlSetState: a dead plugin gives back what it was given
+        {"ctrlGetState", [](Instance& i) { Memory out; return bad(i.ctrl->getState(&out)); }},
         {"ctrlSetComponentState", [](Instance& i) { state.at = 0; return bad(i.ctrl->setComponentState(&state)); }},
         {"ctrlSetState", [](Instance& i) { state.at = 0; return bad(i.ctrl->setState(&state)); }},
-        {"ctrlGetState", [](Instance& i) { Memory out; return bad(i.ctrl->getState(&out)); }},
         {"getParameterCount", [](Instance& i) { return i.ctrl->getParameterCount() == 0; }},
         {"getParameterInfo", [](Instance& i) { return bad(i.ctrl->getParameterInfo(0, param)); }},
         {"getParamStringByValue", [](Instance& i) { return bad(i.ctrl->getParamStringByValue(0, 0.5, text)); }},
@@ -776,6 +777,146 @@ static void case_xerror(Module& module) {
     one.close();
 }
 
+// ---- states. A dead plugin gives its last one, so that saving does not lose the user's sound.
+
+static std::string some_state(char seed, size_t size) {
+    std::string bytes(size, 0);
+    unsigned x = seed;
+    for (char& c : bytes) c = static_cast<char>((x = x * 1103515245 + 12345) >> 16);
+    bytes[0] = seed;  // never '!', the plugin refuses that
+    return bytes;
+}
+// Component and controller have these with the same words, but share no interface
+template <typename T>
+static bool set_state(T* object, const std::string& bytes) {
+    Memory in;
+    in.data.assign(bytes.begin(), bytes.end());
+    return object->setState(&in) == kResultOk;
+}
+// false: failed, and wrote nothing. A host may have own data in front, that must stay.
+template <typename T>
+static bool get_state(T* object, std::string& bytes) {
+    Memory out;
+    out.data = {'h', 'o', 's', 't'};
+    out.at = 4;
+    tresult result = kResultFalse;
+    timed("getState", [&] { result = object->getState(&out); });
+    if (std::string(out.data.data(), 4) != "host") fail("getState wrote over the host's data");
+    bytes.assign(out.data.begin() + 4, out.data.end());
+    if (result != kResultOk && !bytes.empty()) fail("getState failed but wrote %zu bytes", bytes.size());
+    return result == kResultOk;
+}
+template <typename T>
+static void expect_state(T* object, const std::string& want, const char* what) {
+    for (int i = 0; i < 2; i++) {
+        std::string got;
+        if (!get_state(object, got)) fail("%s: no state", what);
+        if (got != want) fail("%s: wrong state, %zu bytes, not %zu", what, got.size(), want.size());
+    }
+}
+
+static void case_state(Module& module, const std::string& name) {
+    const std::string a = some_state('a', 3000000), b = some_state('b', 70), c = some_state('c', 5000), d = some_state('d', 1);
+    std::string comp, ctrl;
+    Instance one(module), two(module);
+    if (!one.open(false)) fail("does not open");
+    if (name == "set") {
+        if (!set_state(one.comp, a) || !set_state(one.ctrl, b)) fail("refused");
+        // Processor's state, given to the controller. Is not the controller's own.
+        Memory in;
+        in.data.assign(a.begin(), a.end());
+        one.ctrl->setComponentState(&in);
+        module.kill9();
+        expect_state(one.comp, a, "component");
+        expect_state(one.ctrl, b, "controller");
+    } else if (name == "read") {
+        // Also for real plugins. Some have no state in the controller.
+        const bool comp_ok = get_state(one.comp, comp), ctrl_ok = get_state(one.ctrl, ctrl);
+        if (!comp_ok) fail("no state from a living plugin");
+        fprintf(stderr, "  component %zu bytes, controller %zu\n", comp.size(), ctrl.size());
+        module.kill9();
+        expect_state(one.comp, comp, "component");
+        if (ctrl_ok) expect_state(one.ctrl, ctrl, "controller");
+    } else if (name == "changed") {
+        set_state(one.comp, a);
+        set_state(one.ctrl, b);
+        one.comp->setIoMode(1);
+        one.ctrl->setParamNormalized(0, 0.5);
+        if (!get_state(one.comp, comp) || !get_state(one.ctrl, ctrl)) fail("no state from a living plugin");
+        if (comp.size() != a.size() + 1 || ctrl.size() != b.size() + 1) fail("test plugin did not change its state");
+        one.comp->setIoMode(2);
+        one.ctrl->setParamNormalized(0, 0.7);
+        module.kill9();
+        // Last change is lost, nobody read it
+        expect_state(one.comp, comp, "component");
+        expect_state(one.ctrl, ctrl, "controller");
+    } else if (name == "never") {
+        set_state(one.comp, a);
+        module.kill9();
+        expect_state(one.comp, a, "component");
+        if (get_state(one.ctrl, ctrl)) fail("controller: a state from nowhere");
+    } else if (name == "two") {
+        if (!two.open(false)) fail("does not open");
+        set_state(one.comp, a);
+        set_state(two.comp, c);
+        set_state(one.ctrl, b);
+        set_state(two.ctrl, d);
+        module.kill9();
+        expect_state(one.comp, a, "first component");
+        Instance fresh(module);
+        if (!fresh.open(false)) fail("new instance does not open");
+        if (!set_state(fresh.comp, d)) fail("new instance refuses a state");
+        expect_state(one.comp, a, "first component");
+        expect_state(two.comp, c, "second component");
+        expect_state(one.ctrl, b, "first controller");
+        expect_state(two.ctrl, d, "second controller");
+        expect_state(fresh.comp, d, "new component");
+        fresh.close();
+        two.close();
+    } else if (name == "combined") {
+        if (!set_state(one.comp, a)) fail("refused");
+        expect_state(one.ctrl, a, "living controller");
+        if (!set_state(one.ctrl, c)) fail("refused");
+        module.kill9();
+        expect_state(one.comp, c, "component");
+        expect_state(one.ctrl, c, "controller");
+    } else if (name == "refused") {
+        set_state(one.comp, a);
+        set_state(one.ctrl, b);
+        if (set_state(one.comp, "!no") || set_state(one.ctrl, "!no")) fail("test plugin did not refuse");
+        module.kill9();
+        expect_state(one.comp, a, "component");
+        expect_state(one.ctrl, b, "controller");
+    } else if (name == "crash") {
+        // Plugin ends itself in setState. What the Set had must not get lost.
+        get_state(one.comp, comp);
+        if (set_state(one.comp, a)) fail("setState worked, so nothing died");
+        expect_state(one.comp, a, "component");
+        unsetenv("BRIDGE_DIE");
+    } else if (name == "dead") {
+        set_state(one.comp, a);
+        module.kill9();
+        if (set_state(one.comp, c) || set_state(one.ctrl, b)) fail("a dead plugin took a state");
+        expect_state(one.comp, c, "component");
+        expect_state(one.ctrl, b, "controller");
+        set_state(one.comp, "");
+        expect_state(one.comp, c, "component after an empty state");
+    } else if (name == "again") {
+        set_state(one.comp, a);
+        set_state(one.ctrl, b);
+        one.comp->setActive(false);
+        one.comp->terminate();
+        if (one.comp->initialize(&app) != kResultOk) fail("second initialize");
+        module.kill9();
+        if (get_state(one.comp, comp)) fail("component: state from before the second initialize");
+        expect_state(one.ctrl, b, "controller");
+    } else {
+        fail("no case state:%s", name.c_str());
+    }
+    timed("closing", [&] { one.close(); });
+    must_work(module, "in the same module");
+}
+
 static void case_plain(Module& module) {
     must_work(module, "plain");
     must_work(module, "once more");
@@ -821,6 +962,7 @@ int main(int argc, char** argv) {
         else if (what == "child") case_child(module);
         else if (what == "xerror") case_xerror(module);
         else if (what == "plain") case_plain(module);
+        else if (what.rfind("state:", 0) == 0) case_state(module, what.substr(6));
         else fail("no case %s", what.c_str());
     }
     module.close();

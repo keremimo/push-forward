@@ -1,0 +1,144 @@
+Give back the last state of a lost plugin, so that saving does not lose the user's sound. Also sets
+our version.
+
+diff --git a/meson.build b/meson.build
+index 412d716..e77ae38 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1,7 +1,7 @@
+ project(
+   'yabridge',
+   'cpp',
+-  version : '5.1.1-push-hack-1',
++  version : '5.1.1-push-hack-2',
+   meson_version : '>=0.56',
+   default_options : [
+     'warning_level=3',
+diff --git a/src/common/serialization/vst3/bstream.h b/src/common/serialization/vst3/bstream.h
+index 6ca8ac1..f8a59d4 100644
+--- a/src/common/serialization/vst3/bstream.h
++++ b/src/common/serialization/vst3/bstream.h
+@@ -53,6 +53,13 @@ class YaBStream : public Steinberg::IBStream,
+      */
+     YaBStream(Steinberg::IBStream* stream);
+ 
++    // The destructor would otherwise prevent this from being movable, and these
++    // buffers can be large
++    YaBStream(const YaBStream&) = default;
++    YaBStream(YaBStream&&) = default;
++    YaBStream& operator=(const YaBStream&) = default;
++    YaBStream& operator=(YaBStream&&) = default;
++
+     virtual ~YaBStream() noexcept;
+ 
+     DECLARE_FUNKNOWN_METHODS
+diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
+index caafeb1..c931f92 100644
+--- a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
++++ b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
+@@ -464,6 +464,14 @@ tresult PLUGIN_API Vst3PluginProxyImpl::setActive(TBool state) {
+     return response.result;
+ }
+ 
++void Vst3PluginProxyImpl::keep_state(YaBStream&& state) {
++    state.file_name_.reset();
++    state.attributes_.reset();
++
++    std::lock_guard lock(last_state_mutex_);
++    last_state_ = std::move(state);
++}
++
+ tresult PLUGIN_API Vst3PluginProxyImpl::setState(Steinberg::IBStream* state) {
+     if (state) {
+         // Since both interfaces contain this function, this is used for both
+@@ -474,9 +482,19 @@ tresult PLUGIN_API Vst3PluginProxyImpl::setState(Steinberg::IBStream* state) {
+         //       GUI thread. So if the GUI is active, we'll use the mutual
+         //       recursion mechanism to allow this resize call to also be
+         //       performed from the GUI thread.
+-        return bridge_.send_mutually_recursive_message(
+-            Vst3PluginProxy::SetState{.instance_id = instance_id(),
+-                                      .state = state});
++        Vst3PluginProxy::SetState request{.instance_id = instance_id(),
++                                          .state = state};
++        const tresult result = bridge_.send_mutually_recursive_message(request);
++
++        // A state the plugin refused is not its state. But if there's no plugin
++        // (anymore) to refuse it, then this is still what the host wants to be
++        // saved. The plugin may have crashed on it while loading a project.
++        if (result == Steinberg::kResultOk ||
++            (bridge_.lost() && request.state.size() > 0)) {
++            keep_state(std::move(request.state));
++        }
++
++        return result;
+     } else {
+         bridge_.logger_.log(
+             "WARNING: Null pointer passed to "
+@@ -496,13 +514,23 @@ tresult PLUGIN_API Vst3PluginProxyImpl::getState(Steinberg::IBStream* state) {
+         //       so when changing a parameter also resizes the GUI we can run
+         //       into a situation where we need mutually recursive function
+         //       calls.
+-        const GetStateResponse response =
++        GetStateResponse response =
+             bridge_.send_mutually_recursive_message(Vst3PluginProxy::GetState{
+                 .instance_id = instance_id(), .state = state});
+ 
++        // `lost()` can already be true after a valid response
++        const tresult result = response.result;
++        if (result != Steinberg::kResultOk && bridge_.lost()) {
++            std::lock_guard lock(last_state_mutex_);
++            return last_state_ ? last_state_->write_back(state) : result;
++        }
++
+         assert(response.state.write_back(state) == Steinberg::kResultOk);
++        if (result == Steinberg::kResultOk) {
++            keep_state(std::move(response.state));
++        }
+ 
+-        return response.result;
++        return result;
+     } else {
+         bridge_.logger_.log(
+             "WARNING: Null pointer passed to "
+@@ -1093,6 +1121,12 @@ tresult PLUGIN_API Vst3PluginProxyImpl::initialize(FUnknown* context) {
+             return response.result;
+         }
+ 
++        // A plugin that gets initialized again starts from scratch
++        {
++            std::lock_guard lock(last_state_mutex_);
++            last_state_.reset();
++        }
++
+         // HACK: For some reason, Waves plugins will only allow querying the
+         //       `IEditController` interface after this point, so we need to
+         //       update the list of interfaces we support for this object.
+diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.h b/src/plugin/bridges/vst3-impls/plugin-proxy.h
+index 4cb6b30..f5c321b 100644
+--- a/src/plugin/bridges/vst3-impls/plugin-proxy.h
++++ b/src/plugin/bridges/vst3-impls/plugin-proxy.h
+@@ -568,4 +568,24 @@ class Vst3PluginProxyImpl : public Vst3PluginProxy {
+      */
+     FunctionResultCache function_result_cache_;
+     std::mutex function_result_cache_mutex_;
++
++    /**
++     * Remember a state for `getState()`. Only the data is kept. The attributes
++     * describe the stream it came from, and not the one we'll later write to.
++     */
++    void keep_state(YaBStream&& state);
++
++    /**
++     * The last state the plugin gave us or accepted from the host. When the Wine
++     * plugin host is lost, `getState()` returns this. Otherwise the host would
++     * save an empty state, and the user would lose their sound.
++     *
++     * This does not contain the argument from
++     * `IEditController::setComponentState()`. That is the processor's state,
++     * and the edit controller's `getState()` never returns that.
++     *
++     * @see keep_state
++     */
++    std::optional<YaBStream> last_state_;
++    std::mutex last_state_mutex_;
+ };

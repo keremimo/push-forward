@@ -69,6 +69,9 @@ ours() { # <case>
     case $1 in
     call:* | load:* | plain | all | audio | threads | two | making | reload) run "$1" "$1" One ;;
     die:*) rm -f $T/once; run "$1" die One BRIDGE_DIE="${1#die:}" BRIDGE_DIE_ONCE="Z:$T/once" ;;
+    state:combined) run "$1" "$1" One BRIDGE_COMBINED=1 ;;
+    state:crash) run "$1" "$1" One BRIDGE_DIE=setState ;;
+    state:*) run "$1" "$1" One ;;
     storm) run "$1" storm One BRIDGE_STORM=1 ;;
     resize) run "$1" resize One BRIDGE_RESIZE=1 ;;
     child) run "$1" child One BRIDGE_CHILD=1 ;;
@@ -81,6 +84,7 @@ else
     ALL="plain audio two threads all making storm resize child xerror reload"
     ALL="$ALL load:0 load:50 load:150 load:300 load:500 load:800 load:1200 load:1800"
     ALL="$ALL die:initialize die:ctrlInitialize die:create die:setActive die:process die:getState die:createView die:attached"
+    for state in set read changed never two combined refused crash dead again; do ALL="$ALL state:$state"; done
     for call in $($T/host list); do ALL="$ALL call:$call"; done
 fi
 for case in $ALL; do ours "$case"; done
@@ -97,7 +101,7 @@ for dir in plugins/*.vst3; do
         EDITOR=BRIDGE_NO_EDITOR=1
         run "$name: plain, no editor" plain "$name" $EDITOR
     fi
-    for case in audio call:attached call:release two making; do run "$name: $case" "$case" "$name" $EDITOR; done
+    for case in audio call:attached call:release two making state:read; do run "$name: $case" "$case" "$name" $EDITOR; done
 done
 echo "$BAD not ok"
 [ "$BAD" = 0 ]

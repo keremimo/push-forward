@@ -6,7 +6,7 @@ In yabridge 5.1.1, Live crashes when a plugin's process ends. In our build Live 
 
 ## What we changed
 
-Version: `5.1.1-push-hack-1`, from the tag 5.1.1. The changes are of 24 December 2026.
+Version: `5.1.1-push-hack-2`, from the tag 5.1.1. The changes are of 24 December 2026.
 
 **`patches/0001-live-through-a-lost-process.patch`**
 
@@ -20,6 +20,19 @@ Version: `5.1.1-push-hack-1`, from the tag 5.1.1. The changes are of 24 December
 **`patches/0002-ignore-x11-errors.patch`**
 
 - An X11 error (a failed drawing request, for example) no longer ends the plugin's process. The first 20 are logged.
+
+**`patches/0003-keep-the-last-state.patch`**
+
+Before, a Set saved after a plugin's process ended held an empty state for it, and the sound was gone from the file. Now a lost plugin gives back its last state.
+
+- The last state is what Live got from the last `getState`, or what the plugin took in the last `setState`. The processor and the controller each have their own.
+- Changes after that (a turned knob, another program) are not in it. yabridge cannot know them without asking the plugin.
+- A state that a living plugin refused does not count.
+- A state that Live gives to a lost plugin counts, also if the process ended inside that call. So a Set that crashes its plugin while loading keeps its sound. The call itself still fails. An empty state does not replace a kept one.
+- `setComponentState` does not count: it gives the controller a copy of the processor's state, not its own.
+- After a second `initialize`, the old state is gone.
+- Only the bytes are kept, not the attributes of the stream.
+- If there never was a state, `getState` fails.
 
 A plugin that hangs but does not end can still make Live wait.
 
@@ -62,6 +75,7 @@ BRIDGE_PLUGINS=FOLDER bridge/test.sh OUT   # also with the .vst3 bundles in FOLD
 | `storm`, `resize` | The process is killed during many callbacks, or while it asks for a new size |
 | `child` | The plugin started a program that lives on |
 | `reload` | Loading fails, then the host tries again |
+| `state:<name>` | What `getState` of a lost plugin gives, byte for byte |
 | `xerror` | 100 X11 errors in the plugin's process |
 
 With `--plain` all cases but `plain` fail.

@@ -3,6 +3,7 @@
 //   BRIDGE_STORM=1       four threads call the host without a pause while active
 //   BRIDGE_RESIZE=1      asks for a new size from a thread, all the time, while the editor is open
 //   BRIDGE_CHILD=1       starts a program that lives on after us
+//   BRIDGE_COMBINED=1    one object is both component and controller
 #include <windows.h>
 
 #include <atomic>
@@ -43,6 +44,25 @@ static void here(const char* method) {
 static const FUID kCompId(0x50555348, 0x4252, 0x4944, 0x47450001);
 static const FUID kCtrlId(0x50555348, 0x4252, 0x4944, 0x47450002);
 
+// What setState gave, else a default. Refuses a state that starts with '!'.
+struct State {
+    std::vector<char> data;
+    tresult set(IBStream* stream) {
+        here("setState");
+        std::vector<char> all;
+        char some[4096];
+        int32 n = 0;
+        while (stream->read(some, sizeof(some), &n) == kResultOk && n > 0) all.insert(all.end(), some, some + n);
+        if (!all.empty() && all[0] == '!') return kResultFalse;
+        data = std::move(all);
+        return kResultOk;
+    }
+    tresult get(IBStream* stream) {
+        here("getState");
+        return stream->write(data.data(), static_cast<int32>(data.size()), nullptr);
+    }
+};
+
 #define REFS                                                  \
     std::atomic<int32> refs{1};                               \
     uint32 PLUGIN_API addRef() override { return ++refs; }    \
@@ -54,6 +74,8 @@ static const FUID kCtrlId(0x50555348, 0x4252, 0x4944, 0x47450002);
 
 struct Component : IComponent, IAudioProcessor, IConnectionPoint {
     REFS
+    // Big: more than a socket takes at once
+    State state{std::vector<char>(1 << 20, 'x')};
     virtual ~Component() {}
     tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
         QUERY_INTERFACE(iid, obj, FUnknown::iid, IComponent)
@@ -84,7 +106,11 @@ struct Component : IComponent, IAudioProcessor, IConnectionPoint {
         kCtrlId.toTUID(id);
         return kResultOk;
     }
-    tresult PLUGIN_API setIoMode(IoMode) override { return kResultOk; }
+    // Stands for a turned knob: changes the state
+    tresult PLUGIN_API setIoMode(IoMode mode) override {
+        state.data.push_back(static_cast<char>(mode));
+        return kResultOk;
+    }
     int32 PLUGIN_API getBusCount(MediaType type, BusDirection dir) override {
         return type == kAudio && dir == kOutput ? 1 : 0;
     }
@@ -105,13 +131,8 @@ struct Component : IComponent, IAudioProcessor, IConnectionPoint {
         (void)state;
         return kResultOk;
     }
-    tresult PLUGIN_API setState(IBStream*) override { return kResultOk; }
-    tresult PLUGIN_API getState(IBStream* stream) override {
-        here("getState");
-        // Big: more than a socket takes at once
-        std::vector<char> data(1 << 20, 'x');
-        return stream->write(data.data(), static_cast<int32>(data.size()), nullptr);
-    }
+    tresult PLUGIN_API setState(IBStream* stream) override { return state.set(stream); }
+    tresult PLUGIN_API getState(IBStream* stream) override { return state.get(stream); }
 
     tresult PLUGIN_API setBusArrangements(SpeakerArrangement*, int32, SpeakerArrangement*, int32) override {
         return kResultOk;
@@ -200,6 +221,7 @@ struct View : IPlugView {
 
 struct Controller : IEditController, IEditController2, IConnectionPoint, IMidiMapping, IUnitInfo {
     REFS
+    State state{{'c', 't', 'l'}};
     IComponentHandler* handler = nullptr;
     std::atomic_bool stop{false};
     std::vector<std::thread> storm;
@@ -229,8 +251,8 @@ struct Controller : IEditController, IEditController2, IConnectionPoint, IMidiMa
         return kResultOk;
     }
     tresult PLUGIN_API setComponentState(IBStream*) override { return kResultOk; }
-    tresult PLUGIN_API setState(IBStream*) override { return kResultOk; }
-    tresult PLUGIN_API getState(IBStream*) override { return kResultOk; }
+    tresult PLUGIN_API setState(IBStream* stream) override { return state.set(stream); }
+    tresult PLUGIN_API getState(IBStream* stream) override { return state.get(stream); }
     int32 PLUGIN_API getParameterCount() override { return 2; }
     tresult PLUGIN_API getParameterInfo(int32 index, ParameterInfo& info) override {
         if (index < 0 || index > 1) return kInvalidArgument;
@@ -252,7 +274,10 @@ struct Controller : IEditController, IEditController2, IConnectionPoint, IMidiMa
     ParamValue PLUGIN_API normalizedParamToPlain(ParamID, ParamValue value) override { return value; }
     ParamValue PLUGIN_API plainParamToNormalized(ParamID, ParamValue value) override { return value; }
     ParamValue PLUGIN_API getParamNormalized(ParamID) override { return 0.5; }
-    tresult PLUGIN_API setParamNormalized(ParamID, ParamValue) override { return kResultOk; }
+    tresult PLUGIN_API setParamNormalized(ParamID, ParamValue value) override {
+        state.data.push_back(static_cast<char>(value * 100));
+        return kResultOk;
+    }
     tresult PLUGIN_API setComponentHandler(IComponentHandler* h) override {
         handler = h;
         if (h && on("BRIDGE_STORM") && storm.empty()) {
@@ -305,6 +330,21 @@ struct Controller : IEditController, IEditController2, IConnectionPoint, IMidiMa
     tresult PLUGIN_API setUnitProgramData(int32, int32, IBStream*) override { return kResultFalse; }
 };
 
+struct Combined : Component, Controller {
+    uint32 PLUGIN_API addRef() override { return Component::addRef(); }
+    uint32 PLUGIN_API release() override { return Component::release(); }
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+        return Component::queryInterface(iid, obj) == kResultOk ? kResultOk : Controller::queryInterface(iid, obj);
+    }
+    tresult PLUGIN_API initialize(FUnknown* host) override { return Component::initialize(host); }
+    tresult PLUGIN_API terminate() override { return Controller::terminate(); }
+    tresult PLUGIN_API setState(IBStream* stream) override { return Component::setState(stream); }
+    tresult PLUGIN_API getState(IBStream* stream) override { return Component::getState(stream); }
+    tresult PLUGIN_API connect(IConnectionPoint*) override { return kResultOk; }
+    tresult PLUGIN_API disconnect(IConnectionPoint*) override { return kResultOk; }
+    tresult PLUGIN_API notify(IMessage*) override { return kResultOk; }
+};
+
 struct Factory : IPluginFactory {
     uint32 PLUGIN_API addRef() override { return 1; }
     uint32 PLUGIN_API release() override { return 1; }
@@ -331,7 +371,7 @@ struct Factory : IPluginFactory {
         here("create");
         FUnknown* made = nullptr;
         if (kCompId == FUID::fromTUID(cid)) {
-            made = static_cast<IComponent*>(new Component);
+            made = on("BRIDGE_COMBINED") ? static_cast<IComponent*>(new Combined) : new Component;
         } else if (kCtrlId == FUID::fromTUID(cid)) {
             made = static_cast<IEditController*>(new Controller);
         } else {
