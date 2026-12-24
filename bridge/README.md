@@ -73,6 +73,11 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 - Only an error of the connection means that the process is lost.
 - yabridge forgets an editor when Live deletes it. Before, it could use its memory after that.
 
+**`patches/0008-retry-after-a-signal.patch`**
+
+- A signal that interrupts a call no longer means that the process is lost. yabridge tries again.
+- An old `errno` no longer uses up all files of Live. The library that removes yabridge's folder opened it again and again if `errno` was still `EINTR` from an earlier call.
+
 ## Build
 
 You need Docker and git.

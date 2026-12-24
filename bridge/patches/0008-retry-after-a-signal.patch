@@ -1,0 +1,164 @@
+Try again when a signal interrupts a call. Before, the plugin counted as lost.
+
+diff --git a/src/common/communication/common.h b/src/common/communication/common.h
+index 8db3b0a..2052e0b 100644
+--- a/src/common/communication/common.h
++++ b/src/common/communication/common.h
+@@ -16,6 +16,7 @@
+ 
+ #pragma once
+ 
++#include <cerrno>
+ #include <iostream>
+ #include <mutex>
+ #include <variant>
+@@ -128,6 +129,47 @@ inline void close_on_exec(Socket& socket) {
+     fcntl(socket.native_handle(), F_SETFD, FD_CLOEXEC);
+ }
+ 
++/**
++ * Asio's blocking functions fail with `EINTR` when a signal handler runs in the
++ * meantime. That's not an error for us, so we'll then try again.
++ *
++ * @param operation A function that takes an `std::error_code&`.
++ *
++ * @throw std::system_error For all other errors.
++ */
++template <typename F>
++inline void retry_interrupted(F&& operation) {
++    std::error_code err;
++    do {
++        err.clear();
++        operation(err);
++    } while (err == asio::error::interrupted);
++
++    if (err) {
++        throw std::system_error(err);
++    }
++}
++
++/**
++ * `asio::write()` for an entire buffer, but it won't be interrupted by signals.
++ */
++template <typename Socket>
++inline void write_all(Socket& socket, asio::const_buffer buffer) {
++    retry_interrupted([&](std::error_code& err) {
++        buffer += asio::write(socket, buffer, asio::transfer_all(), err);
++    });
++}
++
++/**
++ * `asio::read()` for an entire buffer, but it won't be interrupted by signals.
++ */
++template <typename Socket>
++inline void read_all(Socket& socket, asio::mutable_buffer buffer) {
++    retry_interrupted([&](std::error_code& err) {
++        buffer += asio::read(socket, buffer, asio::transfer_all(), err);
++    });
++}
++
+ /**
+  * Serialize an object using bitsery and write it to a socket. This will write
+  * both the size of the serialized object and the object itself over the socket.
+@@ -158,10 +200,9 @@ inline void write_object(Socket& socket,
+     //       bit bridge. This won't make any function difference aside from the
+     //       32-bit host application having to convert between 64 and 32 bit
+     //       integers.
+-    asio::write(socket, asio::buffer(std::array<uint64_t, 1>{size}));
+-    const size_t bytes_written =
+-        asio::write(socket, asio::buffer(buffer, size));
+-    assert(bytes_written == size);
++    const std::array<uint64_t, 1> message_length{size};
++    write_all(socket, asio::buffer(message_length));
++    write_all(socket, asio::buffer(buffer, size));
+ }
+ 
+ /**
+@@ -199,8 +240,7 @@ inline T& read_object(Socket& socket,
+                       SerializationBufferBase& buffer) {
+     // See the note above on the use of `uint64_t` instead of `size_t`
+     std::array<uint64_t, 1> message_length;
+-    asio::read(socket, asio::buffer(message_length),
+-               asio::transfer_exactly(sizeof(message_length)));
++    read_all(socket, asio::buffer(message_length));
+ 
+     // Make sure the buffer is large enough
+     const size_t size = message_length[0];
+@@ -209,7 +249,7 @@ inline T& read_object(Socket& socket,
+     // `asio::read/write` will handle all the packet splitting and
+     // merging for us, since local domain sockets have packet limits somewhere
+     // in the hundreds of kilobytes
+-    asio::read(socket, asio::buffer(buffer), asio::transfer_exactly(size));
++    read_all(socket, asio::buffer(buffer, size));
+ 
+     auto [_, success] =
+         bitsery::quickDeserialization<InputAdapter<SerializationBufferBase>>(
+@@ -314,6 +354,10 @@ class Sockets {
+             //       we'll have it!
+             const ghc::filesystem::path temp_dir = get_temporary_directory();
+             if (base_dir_.string().starts_with(temp_dir.string())) {
++                // This version of the library opens the directory in a loop
++                // for as long as `errno` is `EINTR`, but it never clears it. An
++                // old value would use up all of our file descriptors.
++                errno = 0;
+                 ghc::filesystem::remove_all(base_dir_);
+             } else {
+                 Logger logger = Logger::create_exception_logger();
+@@ -404,9 +448,11 @@ class SocketHandler {
+      */
+     void connect() {
+         if (acceptor_) {
+-            acceptor_->accept(socket_);
++            retry_interrupted(
++                [&](std::error_code& err) { acceptor_->accept(socket_, err); });
+         } else {
+-            socket_.connect(endpoint_);
++            retry_interrupted(
++                [&](std::error_code& err) { socket_.connect(endpoint_, err); });
+         }
+     }
+ 
+@@ -616,7 +662,8 @@ class AdHocSocketHandler {
+      */
+     void connect() {
+         if (acceptor_) {
+-            acceptor_->accept(socket_);
++            retry_interrupted(
++                [&](std::error_code& err) { acceptor_->accept(socket_, err); });
+ 
+             // As mentioned in `acceptor's` docstring, this acceptor will be
+             // recreated in `receive_multi()` on another context, and
+@@ -628,7 +675,8 @@ class AdHocSocketHandler {
+             }
+             ghc::filesystem::remove(endpoint_.path());
+         } else {
+-            socket_.connect(endpoint_);
++            retry_interrupted(
++                [&](std::error_code& err) { socket_.connect(endpoint_, err); });
+         }
+ 
+         close_on_exec(socket_);
+@@ -718,7 +766,9 @@ class AdHocSocketHandler {
+             try {
+                 asio::local::stream_protocol::socket secondary_socket(
+                     io_context_);
+-                secondary_socket.connect(endpoint_);
++                retry_interrupted([&](std::error_code& err) {
++                    secondary_socket.connect(endpoint_, err);
++                });
+                 close_on_exec(secondary_socket);
+ 
+                 return callback(secondary_socket);
+diff --git a/src/common/process.cpp b/src/common/process.cpp
+index b963678..173218b 100644
+--- a/src/common/process.cpp
++++ b/src/common/process.cpp
+@@ -265,7 +265,7 @@ std::optional<int> Process::Handle::wait() const noexcept {
+     // This may fail if we've already reaped the process and terminate gets
+     // called another time, so we won't check the result here
+     int status = 0;
+-    waitpid(pid_, &status, 0);
++    TEMP_FAILURE_RETRY(waitpid(pid_, &status, 0));
+ 
+     if (WIFEXITED(status)) {
+         return WEXITSTATUS(status);
