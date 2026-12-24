@@ -8,6 +8,8 @@ import concurrent.futures
 import contextlib
 import datetime
 import errno
+import fnmatch
+import gzip
 import hashlib
 import http.client
 import io
@@ -37,13 +39,18 @@ SYS = ("/sys/module", "/sys/class")
 LOG = BOX + "/log"
 FAKE = "/fake"  # first in PATH: modprobe
 PORT = 7701
+HAS_PUSH = False
 OLD_TIME = 1750000000123456789  # of all files the cases make
+STORE = "/data/push-hack/plugins"
+LOCK = STORE + "/owner.lock"  # its owner holds it open all the time
 SHELF = "files-tmp"  # work folder of the Rust part. Itself not compared, what lies in it is
 # Say nothing about the answer, or differ for the same JSON
 PLAIN = {"date", "content-length", "transfer-encoding", "connection"}
 # Numbers in WANTED: "Wanted differences" and "Faults found in Go" of the plan
-NUMBERS = {"F%d" % n for n in range(1, 34)} | {"G%d" % n for n in range(1, 13)}
-GROUPS = "web", "read", "write", "links", "full", "system", "picture"
+NUMBERS = {"F%d" % n for n in range(1, 54)} | {"G%d" % n for n in range(1, 39)}
+WITH_PUSH = "web", "plugins", "racks", "restart", "folders", "turns"  # these get the made-up Push
+GROUPS = "read", "write", "links", "full", "system", "picture", *WITH_PUSH
+RECIPES = "plugins", "restart", "turns"  # with the recipes of the test in the program
 # Other places where a program could leave something. By name, size and time only
 ELSEWHERE = "/", "/dev/shm", "/etc", "/home", "/mnt", "/opt", "/root", "/run", "/srv", "/var"
 REASONS = {os.strerror(n).lower() for n in errno.errorcode}
@@ -81,6 +88,8 @@ def same_value(v, began):
         return out
     if isinstance(v, list):
         return [same_value(x, began) for x in v]
+    if isinstance(v, str):
+        return re.sub(r"/\.plugin-folders[^/: ]+", "/.plugin-folders*", v)  # a random name
     return int(v) if isinstance(v, float) and v.is_integer() else v
 
 
@@ -267,6 +276,28 @@ def content(path, s):
     return HASHES[key]
 
 
+def by_value(path):
+    """Files where not the bytes count: JSON of the plugin pages, racks (packed XML), SQLite's own ones."""
+    if path.endswith(("-wal", "-shm")) and "/Live Database/" in path:
+        return "of SQLite"  # numbers by chance
+    try:
+        if path == STORE + "/live-stopped":
+            with open(path, "rb") as f:  # lines with process number, start time, part of Live
+                return "value " + short(re.sub(rb"(?m)^\d+ \d+ ", b"N N ", f.read()).decode("utf-8", "replace"))
+        if path.endswith(".adg"):
+            with gzip.open(path) as f:
+                return "xml sha256 %s" % hashlib.sha256(f.read()).hexdigest()
+        if path in (STORE + "/state.json", "/data/push-hack/plugin-folders.json") or path.endswith("/.pluginracks") or path.startswith("/data/push-hack/pluginracks/") and path.endswith(".json"):
+            with open(path, "rb") as f:
+                v = json.loads(f.read())
+            if path.endswith("/cache.json"):
+                v = {k: dict(x, mtime="there" if x.get("mtime") else x.get("mtime")) for k, x in v.items()}
+            return "value " + short(json.dumps(v, sort_keys=True))
+    except (OSError, ValueError, EOFError, AttributeError, zlib.error):
+        pass  # not what its name says: by its bytes
+    return None
+
+
 def describe(path, began, parent):
     s = os.lstat(path)
     own = "%d:%d" % (s.st_uid, s.st_gid)
@@ -281,6 +312,9 @@ def describe(path, began, parent):
         return text, s
     if s.st_nlink > 1:
         text += " names=%d" % s.st_nlink
+    value = by_value(path)
+    if value:
+        return "%s time %s %s" % (text, moment(s.st_mtime_ns, began), value), s
     return "%s %d bytes time %s %s" % (text, s.st_size, moment(s.st_mtime_ns, began), content(path, s)), s
 
 
@@ -345,7 +379,7 @@ def open_files(top, once=()):
                 with contextlib.suppress(OSError):
                     f = os.readlink("/proc/%d/fd/%s" % (pid, n))
                     # rosetta: the emulation on a Mac
-                    if f.startswith(tuple(r + "/" for r in ROOTS) + ROOTS) and not f.startswith("/tmp/rosetta.") and f != OURS + "/" + SHELF:
+                    if f.startswith(tuple(r + "/" for r in ROOTS) + ROOTS) and not f.startswith("/tmp/rosetta.") and f not in (OURS + "/" + SHELF, LOCK):
                         name = f.replace(" (deleted)", "")  # replaced: the new one comes with the next request
                         if pid in parts and name in once:
                             once.remove(name)
@@ -386,9 +420,9 @@ def elsewhere():
 
 
 def until(what, seconds=20, name=""):
-    end = time.time() + seconds
+    end = time.monotonic() + seconds  # Docker's clock can jump on a Mac
     while not what():
-        if time.time() > end:
+        if time.monotonic() > end:
             raise RuntimeError(("waited too long " + name).strip())
         time.sleep(0.01)
 
@@ -454,7 +488,12 @@ PROBES = [("files", "roots", "GET", "", None), ("files", "list", "GET", "", None
           ("files", "download", "GET", ZIP, None), ("files", "upload", "POST", "?path=/none", b"x"), ("files", "delete", "DELETE", "?path=/none", None),
           ("files", "rename", "POST", "", b"{}"), ("files", "copy", "POST", "", b"{}"), ("files", "unmount", "POST", "?path=/none", None),
           ("files", "stats", "GET", "", None), ("files", "input/usbhid", "POST", "", b"x"), ("files", "input/usbhid/status", "GET", "", None),
-          ("picture", "display/screenshot", "GET", "", None), ("picture", "display/mirror", "GET", "", None), ("picture", "display/mirror/frame", "GET", "", None)]
+          ("picture", "display/screenshot", "GET", "", None), ("picture", "display/mirror", "GET", "", None), ("picture", "display/mirror/frame", "GET", "", None),
+          # GET: a POST would begin a job or a restart when it is answered late
+          ("plugins", "plugins", "GET", "", None), ("plugins", "plugins/install", "GET", "", None), ("plugins", "plugins/add", "GET", "", None), ("plugins", "plugins/cancel", "GET", "", None),
+          ("plugins", "plugins/remove", "GET", "", None), ("plugins", "plugins/pack/remove", "GET", "", None), ("plugins", "plugins/restart", "GET", "", None), ("plugins", "vst3", "GET", "", None),
+          ("plugins", "pluginracks", "GET", "", None), ("plugins", "pluginracks/rebuild", "GET", "", None), ("plugins", "live/plugin-folders", "GET", "", None),
+          ("plugins", "live/plugin-folders/add", "GET", "", None), ("plugins", "live/plugin-folders/remove", "GET", "", None)]
 
 
 def good_requests(n):
@@ -477,7 +516,14 @@ def good_requests(n):
               ("rename", "a file", "POST", "", pair("old", "new", at + "/old", at + "/new"), 200), ("rename", "a folder", "POST", "", pair("old", "new", at + "/oldf", at + "/newf"), 200),
               ("rename", "outside", "POST", "", pair("old", "new", "/data/else/keep", at + "/no"), 500),
               ("unmount", "a drive", "POST", "?path=%s/OUT%d" % (MEDIA, n), None, 200), ("input/usbhid", "on", "POST", "", b'{"enabled": true}', 200), ("input/usbhid", "off", "POST", "", b'{"enabled": false}', 200),
-              ("display/screenshot", "a picture", "GET", "", None, 200), ("display/mirror/frame", "a picture", "GET", "", None, 200), ("display/mirror/frame", "since", "GET", "?since=2", None, 204)):
+              ("display/screenshot", "a picture", "GET", "", None, 200), ("display/mirror/frame", "a picture", "GET", "", None, 200), ("display/mirror/frame", "since", "GET", "?since=2", None, 204),
+              ("plugins", "the page", "GET", "", None, 200), ("plugins/install", "unknown", "POST", "", b'{"id": "none"}', 404), ("plugins/remove", "unknown", "POST", "", b'{"id": "none"}', 404),
+              ("plugins/pack/remove", "unknown", "POST", "", b'{"plugin": "none", "pack": "none"}', 404), ("plugins/cancel", "nothing runs", "POST", "", None, 409), ("vst3", "state", "GET", "", None, 200),
+              ("vst3", "as it is", "POST", "", b'{"enabled": true}', 200), ("pluginracks", "state", "GET", "", None, 200), ("pluginracks/rebuild", "off", "POST", "", None, 409),
+              ("live/plugin-folders", "the file", "GET", "", None, 200), ("live/plugin-folders", "a new file", "PUT", "", b'{"folders": [{"name": "A"}]}', 200),
+              ("live/plugin-folders/add", "a plugin", "POST", "", b'{"plugin": "P", "path": ["A"]}', 200), ("live/plugin-folders/remove", "a plugin", "POST", "", b'{"plugin": "P", "path": ["A"]}', 200)):
+        if next(p[0] for p in PROBES if p[1] == x[0]) == "plugins" and not HAS_PUSH:
+            continue
         yield (next(p[0] for p in PROBES if p[1] == x[0]), *x)
 
 
@@ -498,6 +544,8 @@ def probe(long):
     cases.modprobe(c)
     cases.framebuf(cases.flat(1))
     cases.mirror(cases.flat(1), seq=2)
+    if HAS_PUSH:
+        cases.push_up(c)
     c.start()
     if not c.daemon:
         return ["the program does not start"]
@@ -524,13 +572,16 @@ class Case:
     def __init__(self):
         self.began = time.time()
         self.steps, self.unexpected, self.notes, self.daemon, self.seen, self.ends = [], [], [], None, {}, []
-        self.parts, self.part_pid, self.part_ends, self.tired = {}, None, [], False
+        self.parts, self.part_pid, self.part_ends, self.tired, self.go, self.restarts = {}, None, [], False, None, False
         self.other = elsewhere()
         self.config = {"id": "push-manager", "name": "Push Manager", "version": "0.1.0", "port": PORT, "binary": "push-manager",
                        "allowed_roots": [MUSIC, MEDIA],
                        "settings": {"max_upload_size_mb": 512, "show_hidden_files": False, "read_only": False}}
         # Not UTC: a time without its offset is seen
         self.env = {"PATH": FAKE + ":/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "TZ": "America/St_Johns"}
+
+    def all_go(self):
+        return GO or bool(self.go)
 
     # -- files of the case --
 
@@ -583,7 +634,7 @@ class Case:
         slices = {x[1]: x[0] for x in PROBES}
         part = slices.get(what, what)
         stay = [r for r in RUST["go"] if r == what or what == part and slices.get(r) == part]
-        return not GO and not stay and (part in RUST if NEW else self.parts.get(part) == "rust")
+        return not self.all_go() and not stay and (part in RUST if NEW else self.parts.get(part) == "rust")
 
     def changed(self):
         """Files that are not as at the last look."""
@@ -608,7 +659,7 @@ class Case:
             time.sleep(0.02)
 
     def open_files(self):
-        if not self.daemon:
+        if not self.daemon or self.restarts:  # the guard and the script hold what they need until Live runs
             return []
         return open_files(self.daemon.pid, (SCREEN + "/framebuf", SCREEN + "/mirror") if self.parts.get("picture") == "rust" else ())
 
@@ -741,15 +792,19 @@ class Case:
 
     # -- the program --
 
-    def start(self, text=None, umask=-1):
-        """text: hack.json as it is."""
+    def start(self, text=None, umask=-1, go=None):
+        """text: hack.json as it is. go: from now on Go (True) or Rust answers, for NEW with Rust."""
         self.stop()
+        self.go = self.go if go is None else go
         self.folder(OURS)
         with open(OURS + "/hack.json", "w") as f:
             f.write(json.dumps(self.config) if text is None else text)
-        if GO:
+        if self.all_go():
             with open(OURS + "/go-parts", "w") as f:
                 f.write("all\n")
+        elif self.go is not None:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(OURS + "/go-parts")
         with open(LOG, "a") as log:
             self.daemon = subprocess.Popen([PROGRAM, "-config", OURS + "/hack.json"], env=self.env, cwd="/", stdin=subprocess.DEVNULL,
                                            stdout=log, stderr=log, start_new_session=True, preexec_fn=lambda: os.umask(umask) if umask >= 0 else None)
@@ -788,7 +843,7 @@ class Case:
     def part_state(self):
         """The Rust part must live all the time: after its end Go answers, and nobody would see it."""
         now = self.which()
-        if GO:
+        if self.all_go():
             return "as asked" if "rust" not in now.values() and not self.part() else "NOT all by Go, in spite of go-parts"
         if now != self.parts or self.part() != self.part_pid:
             return "THE RUST PART ENDED in the middle of the case"
@@ -823,7 +878,7 @@ class Case:
                         got = s.recv(4096)
                     except OSError:
                         got = b""
-                    if got and not got.startswith(b"HTTP/1.1 502 "):
+                    if got and not got.startswith(b"HTTP/1.1 502 ") and not (got.startswith(b"HTTP/1.1 503 ") and b"\r\nRetry-After: 1\r\n" in got):  # F52
                         out.append(links[waiting[s]][0])
                     del waiting[s]
                 if pids and not killed and not any(p in self.part() for p in pids):
@@ -913,6 +968,9 @@ def fresh(data):
     shutil.rmtree(FAKE, ignore_errors=True)
     os.mkdir(FAKE)
     HASHES.clear()
+    if HAS_PUSH:
+        import push
+        push.reset()
     open(LOG, "w").close()
 
 
@@ -935,7 +993,7 @@ def network():
 
 
 def run(side, go, rust, part, long="short"):
-    global PROGRAM, GO, RUST, NEW
+    global PROGRAM, GO, RUST, NEW, HAS_PUSH
     only_in_box()
     PROGRAM, GO, NEW = "%s/%s/push-manager" % (BOX, side), go == "go", side == "new"
     names = rust.split(",")
@@ -945,13 +1003,17 @@ def run(side, go, rust, part, long="short"):
         sys.exit("--rust: no such route: " + ", ".join(sorted(unknown)))
     import cases
     os.umask(0o022)
+    wanted, i, n = part.split(".")
+    HAS_PUSH = wanted in WITH_PUSH
+    if HAS_PUSH:
+        import push
+        push.begin([PROGRAM] if wanted in RECIPES else [])
     network()
     out, go_routes = [], []
     if NEW and not GO:
         fresh("1500m")
         go_routes = probe(long == "long")
-    wanted, i, n = part.split(".")
-    for group, name, data, todo in [c for c in cases.ALL if c[0] == wanted][int(i) - 1::int(n)]:
+    for group, name, data, todo in [c for c in cases.ALL if c[0] == wanted and fnmatch.fnmatchcase(c[1], "*%s*" % os.environ.get("CASES", ""))][int(i) - 1::int(n)]:
         began = time.time()
         fresh(data)
         c = Case()
@@ -1013,7 +1075,7 @@ def compare(*parts):
             continue
         number, _, line = x.partition(" ")
         if number not in NUMBERS or line.split(": ")[0] not in GROUPS:
-            print("WANTED: no known number (%s) or group in front: %s" % ("F1 to F33, G1 to G12", x))
+            print("WANTED: no known number (%s) or group in front: %s" % ("F1 to F53, G1 to G38", x))
             return 2
         if line.split(":")[0] in groups:  # --only: lines of other groups do not count
             wanted[line] = number
@@ -1030,7 +1092,7 @@ def compare(*parts):
                     sb["holds"] = "no"
             bodies = [x.get("body") for x in (sa, sb)]
             if all(isinstance(x, dict) and "hack_version" in x for x in bodies) and "parts" in bodies[1]:
-                sa["body"] = {"parts": {"files": "go", "picture": "go"}, **bodies[0]}  # /api/status before the parts: all Go
+                sa["body"] = {"parts": dict.fromkeys(bodies[1]["parts"] or [], "go"), **bodies[0]}  # /api/status before the parts: all Go
             if "holds" in sa:  # a rule: never excused by OLD
                 sa["holds"] = "yes"
             name = "%d %s" % (i + 1, sa.get("step") or sb.get("step"))

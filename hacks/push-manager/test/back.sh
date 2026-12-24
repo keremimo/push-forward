@@ -11,7 +11,8 @@ IMAGE=rust:1.92.0-bullseye@sha256:c6d501c039204c21e9fa374f234bd41bdc8b36cfd455a4
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../.." && pwd)
 BEFORE=2a5126d # last commit whose push-manager has no Rust part
-GROUPS_ALL="go-parts kill five never list ends hang memfd service stuck frozen updates"
+OLDER=8b57ba1  # last commit whose push-manager starts Live without a guard
+GROUPS_ALL="go-parts kill five never list ends hang memfd service stuck frozen updates live owners turns"
 
 ASKED=$GROUPS_ALL
 if [ "${1:-}" = --only ]; then
@@ -27,7 +28,7 @@ end() {
     touch "$TMP/stop"
     for g in $ASKED; do docker rm -f "$NAME-$g"; done >/dev/null 2>&1
     [ -z "$WORK" ] || wait "$WORK" 2>/dev/null
-    for g in $ASKED; do docker rm -f "$NAME-$g"; done >/dev/null 2>&1
+    for g in $ASKED libc; do docker rm -f "$NAME-$g"; done >/dev/null 2>&1
     rm -rf "$TMP"
 }
 trap end EXIT
@@ -35,7 +36,7 @@ trap 'exit 2' INT TERM
 fail() { echo "test could not run: $*"; exit 2; }
 
 mkdir "$TMP/out" "$TMP/box" "$TMP/box/test" "$TMP/now" "$TMP/part"
-cp "$HERE"/back.py "$HERE"/compare/*.py "$TMP/box/test" && cp "$PROGRAM" "$TMP/box/push-manager" &&
+cp "$HERE"/back.py "$HERE"/compare/*.py "$TMP/box/test" && cp "$HERE/compare/recipes.json" "$TMP/box/test" && cp "$PROGRAM" "$TMP/box/push-manager" &&
     cp "$REPO/scripts/box.sh" "$TMP" && chmod 755 "$TMP/box/push-manager" || exit 2
 # Only the committed files, as they are now
 (cd "$REPO" && git ls-files -z | COPYFILE_DISABLE=1 tar --null --no-xattrs -T - -cf -) | tar -xf - -C "$TMP/now" || fail "copy of the repo"
@@ -76,7 +77,13 @@ for how in never list ends; do
         cp "$TMP/now/hacks/push-manager/push-manager" "$TMP/box/$how" || { cat "$TMP/log"; fail "build with a part that is \"$how\""; }
 done
 
-case " $ASKED " in *" updates "*)
+. "$HERE/compare/push.sh"
+case " $ASKED " in *" live "*|*" owners "*|*" turns "*)
+    push_files "$REPO" "$TMP/box" "$NAME-libc" || fail "files for the made-up Push"
+    git -C "$REPO" show "$OLDER:hacks/push-manager/push-manager" >"$TMP/box/older" && chmod 755 "$TMP/box/older" || fail "the program of $OLDER" ;;
+esac
+
+case " $ASKED " in *" updates "*|*" turns "*)
     git -C "$REPO" cat-file -e "$BEFORE^{commit}" 2>/dev/null || fail "no commit $BEFORE here"
     K=$REPO/hacks/push-manager/src/update/testdata/sign/test-only-release
     PUSH_HACK_UPDATE_URL=http://127.0.0.1:8099/releases.json PUSH_HACK_RELEASE_KEYS=$(sed -n 2p "$K.pub")
@@ -116,8 +123,8 @@ BOX=manager-compare-1-back   # name that the helpers of the comparison test ask 
 MORE=; [ "$1" != memfd ] || MORE="--security-opt seccomp=$TMP/no-memfd.json"
 [ "$1" != frozen ] || MORE="--device /dev/fuse"
 BOX_USER=root sh "$TMP/box.sh" "$IMAGE" /box "$TMP/box" . \
-    "--name $NAME-$1 --hostname $BOX -e MANAGER_COMPARE_BOX=$BOX --network none --platform linux/amd64 --cap-add SYS_ADMIN --security-opt apparmor=unconfined $MORE" \
-    timeout 1500 python3 -B /box/test/back.py "$1" >"$TMP/out/$1" 2>&1
+    "--ulimit fsize=2411724800:-1 --name $NAME-$1 --hostname $BOX -e MANAGER_COMPARE_BOX=$BOX --network none --platform linux/amd64 --cap-add SYS_ADMIN --security-opt apparmor=unconfined $MORE" \
+    timeout 7200 python3 -B /box/test/back.py "$1" >"$TMP/out/$1" 2>&1
 echo "exit $?" >>"$TMP/out/$1"
 EOF
 printf '%s\n' $ASKED | xargs -P "${JOBS:-2}" -n 1 sh "$TMP/one" &

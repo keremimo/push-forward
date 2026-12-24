@@ -106,7 +106,8 @@ def works():
 # --- the program ---
 
 class Manager:
-    def __init__(self, program="push-manager", go_parts=None):
+    def __init__(self, program="push-manager", go_parts=None, env=None):
+        self.env = env or {}
         os.makedirs(OURS, exist_ok=True)
         json.dump(CONFIG, open(OURS + "/hack.json", "w"))
         if go_parts is not None:
@@ -118,7 +119,7 @@ class Manager:
         self.log_at = os.path.getsize(LOG)
         self.began = time.time()
         # Not UTC, as on a Push
-        env = {"PATH": drive.FAKE + ":/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "TZ": "America/St_Johns"}
+        env = {"PATH": drive.FAKE + ":/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "TZ": "America/St_Johns", **self.env}
         with open(LOG, "a") as log:
             self.p = subprocess.Popen([self.program, "-config", OURS + "/hack.json"], env=env, cwd="/", stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
         until(lambda: parts() is not None, name="for the port")
@@ -626,17 +627,328 @@ def updates():
     initd("push-catalog", "stop")
 
 
+# --- Live is stopped, and we die ---
+# The made-up Push is in compare/push.py. Who owns the plugins is asked from /api/status: Rust, or Go
+
+def plugins():
+    s, body = ask("/api/plugins", limit=10)
+    return json.loads(body) if s == 200 else None
+
+
+def quiet(limit=120):
+    """No job, no restart, and a change may begin."""
+    def now():
+        p = plugins()
+        return p and not p["job"]["running"] and not p["restarting"] and post("plugins/remove", id="none")[0] == 404
+    until(now, limit, "for the plugins")
+
+
+def job(route, **body):
+    s, text = post("plugins/" + route, **body)
+    if s != 200:
+        raise RuntimeError("%s: %s %r" % (route, s, text))
+    quiet()
+    if plugins()["job"]["error"]:
+        raise RuntimeError(plugins()["job"]["error"])
+
+
+def alive():
+    """Go of before does not look: Live comes a moment after its start."""
+    with contextlib.suppress(RuntimeError):
+        until(push.live, 10)
+    return push.live()
+
+
+def rust_owns():
+    return "plugins" in (parts() or {}) and (parts() or {})["plugins"] == "rust"
+
+
+def machine():
+    """A Push whose next restart does something of each kind: replaced, out, in, and the user's own copy."""
+    drive.kill_all()
+    drive.fresh("4g")
+    os.makedirs(OURS, exist_ok=True)
+    push.reset()
+    t = drive.Case()
+    cases.push_up(t, scan=False)
+    cases.shuffle(t)
+    return t
+
+
+def bundles():
+    """{name: hash of the whole bundle}"""
+    return {n: push.tree_of(push.VST3 + "/" + n) for n in sorted(os.listdir(push.VST3))}
+
+
+def cut_at(point, t, m):
+    """Restart Live, and wait for this point. Leaves with the program stopped, or about to be killed."""
+    held = {"3 the planned note": "guard", "4 in the stop": "stop", "8 in the start": "start"}.get(point)
+    count = None
+    who = [m.p.pid, *left()]
+    if point.startswith("6"):
+        count = push.Renames(who, 1, (push.CONFIGS + "/Live 12.4.17",))
+    elif point.startswith("7"):
+        count = push.Renames(who, int(point.split()[-1]))
+    elif held:
+        push.hold(held)
+    elif point.startswith("8 between"):
+        push.switch("start", "fail")
+    if post("plugins/restart")[0] != 200:
+        raise RuntimeError("no restart")
+    if count:
+        try:
+            return count.stopped.wait(40)
+        finally:
+            count.end()
+    if held:
+        push.at(held)
+    elif point.startswith("5"):
+        push.at_end("stop")
+        time.sleep(1)
+    elif point.startswith("8 between"):
+        until(lambda: push.calls().count("start") == 1, 40)
+        time.sleep(1)
+    elif point.startswith("9"):
+        until(lambda: "start" in push.calls() and push.live(), 40)
+    elif point.startswith("10"):
+        until(lambda: "start" in push.calls() and push.live() and not os.path.exists(push.MARKER), 40)
+    return True
+
+
+POINTS = ["1 after the answer", "3 the planned note", "4 in the stop", "5 in the pause", "6 the scan flag", *("7 plugins, rename %d" % n for n in range(1, 31)),
+          "8 in the start", "8 between two starts", "9 Live is there", "10 the marker is gone"]
+
+
+def live():
+    new, old = push.tree(push.alpha()), push.tree(push.alpha("1"))
+    betas = [push.tree({k: v for k, v in b.items() if k.startswith("Beta.vst3")}) for b in (push.beta(), push.plugin("Beta", "B1" * 16, "the user's", kind="effect"))]
+    fewer = False
+    for point in POINTS:
+        if fewer and point.startswith("7 "):
+            continue
+        for kill in "Go", "Rust", "both":
+            t = machine()
+            m = Manager(env=t.env)
+            quiet()
+            if kill != "Go" and not rust_owns():
+                break  # only Go here
+            job("install", id="alpha")
+            job("install", id="beta")
+            post("plugins/remove", id="user-lead")
+            before = push.live()
+            what = "%s, kill -9 of %s" % (point, kill)
+            if not cut_at(point, t, m):
+                check("%s: there are no more renames" % point, point.startswith("7 ") and int(point.split()[-1]) > 5, point)
+                fewer = True
+                m.end(signal.SIGKILL)
+                break
+            began = time.time()
+            for pid in {"Go": [m.p.pid], "Rust": left(), "both": [m.p.pid, *left()]}[kill]:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+            if kill != "Rust":
+                m.p.wait()
+            time.sleep(1)
+            push.let_go()
+            if point.startswith("1 "):
+                time.sleep(3)  # nothing may happen
+            with contextlib.suppress(RuntimeError):
+                until(lambda: push.live() and not os.path.exists(push.MARKER) and not push.helpers(), 30)
+            check("%s: Live runs within 30 s, nobody starts Push Manager" % what, push.live(), push.calls())
+            check("%s: no marker" % what, not os.path.exists(push.MARKER))
+            check("%s: no pm-live and no helper" % what, not push.helpers(), push.helpers())
+            check("%s: Live was stopped once at most" % what, push.calls().count("stop") <= 1, push.calls())
+            print("     Live was there after %.1f s" % (time.time() - began))
+            if push.live():
+                time.sleep(4)  # time for a second start, which must not come
+                check("%s: one Live and one Push3" % what, len(push.live()) == 2, (push.live(), push.calls()))
+            here = push.live()
+            if point.startswith("1 "):
+                check("%s: Live was never touched" % what, push.live() == before, push.calls())
+            if kill != "Rust":
+                m.start()
+            quiet()
+            has = bundles()
+            check("%s: after the next start Live runs" % what, alive() and not os.path.exists(push.MARKER), push.calls())
+            check("%s: the next start leaves a Live that runs alone" % what, not here or push.live() == here, (here, push.live(), push.calls()))
+            check("%s: each plugin is old or new, none is lost" % what, has.get("Alpha.vst3") in (old, new) and has.get("Beta.vst3") in betas, has)
+            post("plugins/restart")
+            quiet()
+            has = bundles()
+            rows = {r["id"]: r["phase"] for r in plugins()["rows"]}
+            check("%s: one more restart, and all is done" % what, has.get("Alpha.vst3") == new and "Lead.vst3" not in has and rows["alpha"] == rows["beta"] == "ready" and alive(), (has, rows, plugins()["error"]))
+            check("%s: the user's files are as before" % what, all(cases.kept(p) == x for p, x in t.mine.items()) and len(os.listdir(push.REPLACED)) == 1, os.listdir(push.REPLACED))
+            m.end()
+    guard_rows()
+
+
+def guard_rows():
+    """The guard alone, no guard possible, and the service script in the middle."""
+    if cases.REPAIRED:
+        t = machine()
+        m = Manager(env=t.env)
+        quiet()
+        push.hold("stop")
+        post("plugins/restart")
+        push.at("stop")
+        guards = [p[0] for p in push.helpers()]
+        check("one guard while Live is stopped", len(guards) == 1, push.helpers())
+        for p in guards:
+            os.kill(p, signal.SIGKILL)
+        push.let_go()
+        quiet()
+        check("kill -9 of the guard alone: Live runs", alive() and not os.path.exists(push.MARKER), push.calls())
+        m.end()
+        if not rust_owns():
+            t = machine()
+            m = Manager(env=t.env)
+            quiet()
+            os.chmod(m.program, 0)  # /proc/self/exe cannot be started now
+            before = push.live()
+            post("plugins/restart")
+            quiet()
+            os.chmod(m.program, 0o755)
+            check("no guard possible: Live is not stopped, and the page says why", push.live() == before and plugins()["error"], (push.calls(), plugins()["error"]))
+            m.end()
+    shutil.copy(BOX + "/push-manager.initd", INITD)
+    os.chmod(INITD, 0o755)
+    for action in "restart", "stop":
+        t = machine()
+        json.dump(CONFIG, open(OURS + "/hack.json", "w"))
+        shutil.copy(BOX + "/push-manager", OURS + "/push-manager")
+        initd("push-manager", "start")
+        until(lambda: parts() is not None, 20)
+        quiet()
+        post("plugins/restart")
+        push.at_end("stop")
+        initd("push-manager", action)
+        with contextlib.suppress(RuntimeError):
+            until(lambda: push.live() and not os.path.exists(push.MARKER), 40)
+        check("the service script says %s while Live is stopped: Live runs" % action, push.live() and not os.path.exists(push.MARKER), push.calls())
+        initd("push-manager", "stop")
+
+
+def owners():
+    """One owner stages, the next one applies. In all orders."""
+    m = Manager()
+    kinds = {"an older release": ("older", ""), "go-parts": ("push-manager", "plugins\n")}
+    if "plugins" in (parts() or {}):
+        kinds["Rust"] = ("push-manager", "")
+    m.end()
+    ends = {}
+    for first in kinds:
+        for then in kinds:
+            what = "%s, then %s" % (first, then)
+            t = machine()
+            m = Manager(kinds[first][0], kinds[first][1], env=t.env)
+            quiet()
+            job("install", id="alpha")
+            post("plugins/remove", id="user-lead")
+            said = plugins()["rows"]
+            m.end()
+            m = Manager(kinds[then][0], kinds[then][1], env=t.env)
+            quiet()
+            check("%s: the page shows the same" % what, plugins()["rows"] == said, (said, plugins()["rows"]))
+            check("%s: one owner at most" % what, len(push.holders(drive.LOCK)) <= 1, push.holders(drive.LOCK))
+            job("install", id="beta")
+            post("plugins/restart")
+            quiet()
+            rows, has = {r["id"]: r["phase"] for r in plugins()["rows"]}, bundles()
+            check("%s: Restart Live does what the first one began" % what, has.get("Alpha.vst3") == push.tree(push.alpha()) and "Lead.vst3" not in has and rows["alpha"] == rows["beta"] == "ready" and alive(), (has, rows))
+            m.end()
+            m = Manager(kinds[first][0], kinds[first][1], env=t.env)  # and back
+            quiet()
+            check("%s, and back: all is ready" % what, plugins()["rows"] and all(r["phase"] in ("", "ready") for r in plugins()["rows"]) and bundles() == has, plugins()["rows"])
+            m.end()
+            ends[what] = drive.by_value(push.STATE), has
+            check("%s: the user's files are as before" % what, all(cases.kept(p) == x for p, x in t.mine.items()), "")
+    one = next(iter(ends.values()))
+    check("state.json is the same at the end of each order", all(x == one for x in ends.values()), ends)
+
+
+def turns():
+    """An update and something else at the same moment. The rest of the pairs is in compare/: only a bench
+    build knows an address for updates."""
+    for name in ("add", "restart", "scan", "Prepare") * 2:
+        t = machine()
+        for id in "push-manager", "push-catalog":
+            os.makedirs(HACKS + "/" + id, exist_ok=True)
+            shutil.copy("%s/%s.initd" % (BOX, id), "/etc/init.d/push-hack-" + id)
+            os.chmod("/etc/init.d/push-hack-" + id, 0o755)
+        shutil.copy("/etc/init.d/push-hack-push-catalog", "/etc/init.d/push-hack-push-display")
+        json.dump(CONFIG, open(OURS + "/hack.json", "w"))
+        json.dump({"id": "push-catalog", "name": "Catalog", "version": "0.1.0", "port": 7702, "binary": "push-catalog", "allowed_roots": [], "settings": {"registry": "file:///none"}}, open(HACKS + "/push-catalog/hack.json", "w"))
+        subprocess.run("cd /tmp && tar -xzf %s/releases/9.0.2-bench/*.tar.gz && for p in push-manager push-catalog push-display; do mkdir -p %s/$p; cp */$p/* %s/$p/; done" % (BOX, HACKS, HACKS), shell=True, check=True)
+        shutil.move(push.CATALOG, "/data/catalog")  # the real one, behind one that waits when told
+        push.script(push.CATALOG, "#!/bin/sh\ncase $1 in -suspend) WHAT=catalog NAME=catalog\n%s;; esac\nexec /data/catalog \"$@\"\n" % push.SHELL)
+        push.script(push.GUARD, push.NOTE)
+        OFFER[:] = ["9.0.4-bench"]
+        initd("push-catalog", "start")
+        initd("push-manager", "start")
+        until(lambda: version() == "9.0.2-bench", 20)
+        quiet()
+        until(lambda: ask("/api/update/check", "POST")[0] != 429 or time.sleep(2), 90)
+        check("update and %s: it is offered" % name, json.loads(ask("/api/update/status")[1])["available"])
+        push.hold("catalog")
+        go, gate, got = threading.Event(), threading.Barrier(2), {}
+        body, headers = form("One.vital", push.vital("One"))
+
+        def slowly():
+            yield body[:60]
+            go.wait(30)
+            yield body[60:]
+
+        def other():
+            gate.wait()
+            got[name] = {"add": lambda: ask("/api/plugins/add", "POST", slowly(), {**headers, "Content-Length": str(len(body))}), "restart": lambda: post("plugins/restart"),
+                         "scan": lambda: post("vst3", enabled=True), "Prepare": lambda: post("safestart/prepare")}[name]()
+
+        def new():
+            gate.wait()
+            got["update"] = ask("/api/update/apply", "POST", json.dumps({"version": "9.0.4-bench"}))
+        both = [threading.Thread(target=f) for f in (other, new)]
+        for x in both:
+            x.start()
+        with contextlib.suppress(RuntimeError):  # both got the turn: one of them waits for us
+            until(lambda: any(v[0] not in (200, 202) for v in list(got.values())), 10)
+        go.set()
+        push.let_go()
+        for x in both:
+            x.join()
+        s = {k: v[0] for k, v in got.items()}
+        check("update and %s: one gets the turn" % name, s["update"] == 202 and s[name] in (409, "broken") or s["update"] == 409 and s[name] == 200, got)
+        print("     %s" % s)
+        if s["update"] == 202:
+            with contextlib.suppress(RuntimeError):
+                until(lambda: version() == "9.0.4-bench" and not os.path.exists("/data/push-hack/update/pending.json"), 90)
+            check("update and %s: the update is in" % name, version() == "9.0.4-bench", version())
+        else:
+            quiet()
+        check("update and %s: Live runs, no marker" % name, alive() and not os.path.exists(push.MARKER), push.calls())
+        check("update and %s: Live was not stopped by an update" % name, s["update"] != 202 or "stop" not in push.calls(), push.calls())
+        initd("push-manager", "stop")
+        initd("push-catalog", "stop")
+
+
 def main(group):
     drive.only_in_box()
+    if group in ("live", "owners", "turns"):
+        global push, cases
+        import push
+        push.begin([BOX + "/push-manager", BOX + "/older"])
+        drive.PROGRAM = BOX + "/push-manager"
+        drive.GO = drive.NEW = False
     os.umask(0o022)
     drive.fresh("2500m")
     os.makedirs(OURS)
     import cases
     cases.framebuf(cases.flat(1))
     cases.mirror(cases.flat(1), seq=2)
+    if group == "turns":
+        threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", 8099), Releases).serve_forever, daemon=True).start()
     try:
         {"go-parts": go_parts, "kill": kill, "five": five, "never": lambda: from_the_start("never", 60, 5), "list": lambda: from_the_start("list", 10, 1),
-         "ends": lambda: from_the_start("ends", 20, 5), "hang": hang, "memfd": memfd, "service": service, "stuck": stuck, "frozen": frozen, "updates": updates}[group]()
+         "ends": lambda: from_the_start("ends", 20, 5), "hang": hang, "memfd": memfd, "service": service, "stuck": stuck, "frozen": frozen, "updates": updates, "live": live, "owners": owners, "turns": turns}[group]()
     except Exception:
         print(open(LOG, errors="replace").read()[-3000:])
         raise

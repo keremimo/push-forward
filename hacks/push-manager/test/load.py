@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What Live feels while Push Manager writes. Linux only, as root. Takes 25 minutes a program.
+"""What Live feels while Push Manager writes. Linux only, as root. Takes 40 minutes a program.
 
   load.py [OPTIONS] OLD[:go] [NEW[:go]]   as measure.py, with the same second Push Manager
     --folder F        where the test files go, default /data
@@ -20,7 +20,7 @@ import threading
 import time
 
 sys.dont_write_bytecode = True
-from measure import MB, MUSIC, ROUNDS, SCALE, Manager, Peak, Watch, count, leftovers, options, room, rounds, size, start, table  # noqa: E402
+from measure import MB, MUSIC, ROUNDS, SCALE, Manager, Peak, Watch, count, leftovers, options, plugins_possible, room, rounds, size, start, table  # noqa: E402
 
 RATE = 6 * MB
 PIECE = 64 * 1024
@@ -98,6 +98,9 @@ def actions(m):
     yield "ZIP of %d MB" % (size(500) // MB), lambda: [m.file("zip/%d" % i, size(500) // 10) for i in range(10)], lambda: m.download("zip")
     yield "%d small files up" % many, nothing, lambda: [m.upload(MUSIC + "/many", "%d" % i, b"x" * 20000) for i in range(many)]
     yield "delete of %d folders" % folders, lambda: [m.file("tree/%d/%d/f" % (i % 60, i), 100) for i in range(folders)], lambda: m.delete("tree")
+    yield "install of a plugin of %d MB" % (size(250) // MB), lambda: m.recipe(size(250) // MB), lambda: m.install()
+    yield "%d MB up to the page of plugins" % (size(500) // MB), lambda: m.ready(), lambda: m.add(size(500) // MB)
+    yield "racks for %d plugins" % count(600), lambda: m.plugins(count(600)), lambda: m.racks("pluginracks", {"enabled": True})
 
 
 def one(program, where, number):
@@ -126,7 +129,8 @@ def main():
     o = options(__doc__, [("--test-set-plays", {"action": "store_true"})])
     if len(o.programs) > 2:
         sys.exit(__doc__)
-    room(o.folder, 1024 + 2 * size(2048) // MB + LIMIT // MB + 40)
+    plugins_possible()
+    room(o.folder, 3072 + 1024 + 2 * size(2048) // MB + LIMIT // MB + 40)
     leftovers(o.folder)
     if not o.test_set_plays:
         Watch(o.nobody_plays)
