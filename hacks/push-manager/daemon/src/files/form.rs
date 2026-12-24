@@ -26,6 +26,7 @@ pub struct Form {
     rest: Bytes,   // came, and is not enough yet
     at: At,
     parts: usize,
+    most: usize, // parts
 }
 
 enum At {
@@ -55,7 +56,14 @@ impl Form {
             rest: Bytes::new(),
             at: At::Between(false),
             parts: 0,
+            most: PARTS,
         })
+    }
+
+    /// For who counts the files: no limit for parts.
+    pub fn any_parts(mut self) -> Form {
+        self.most = usize::MAX;
+        self
     }
 
     /// The last line was there. What comes after it does not count.
@@ -114,7 +122,7 @@ impl Form {
                     }
                     if rest == self.line_end() {
                         self.parts += 1;
-                        if self.parts > PARTS {
+                        if self.parts > self.most {
                             return Err("it has more than 1000 parts");
                         }
                         self.at = At::Head(Vec::new());
