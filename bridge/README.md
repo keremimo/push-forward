@@ -107,6 +107,16 @@ BRIDGE_PLUGINS=FOLDER bridge/test.sh OUT   # also with the .vst3 bundles in FOLD
 | `slow:<name>` | A slow plugin, a stopped process and a sleeping computer: nothing may be killed |
 | `noeditor` | The editor is off: no view, and no new window on the X server |
 | `xerror` | 100 X11 errors in the plugin's process |
+| `noload`, `missing` | The plugin's DLL refuses to load, or a DLL that it needs is not there. With `:next`: only in the process that comes after a loss |
+| `factory`, `context` | The process ends before the host asks for the factory, or before it calls `setHostContext` |
+| `closeresize`, `late:<name>` | The plugin asks for a new size while its editor closes, or makes a callback for something that the host has deleted |
+| `eintr`, `eintr:main` | Signals hit the audio thread or the main thread all the time |
+| `eintr:unload` | `errno` is still `EINTR` when yabridge cleans up |
+| `leftovers` | 7 processes are killed. No zombie, thread or shared memory may stay, and at most one file each |
+| `adding` | Audio plays while the host adds and removes other instances |
+| `refused:<name>` | The system refuses a thread, shared memory or a socket |
+| `streams` | A stream of the host that gives only a few bytes at a time, and one that is full |
+| `crash` | A real crash (a bad pointer) in `process` |
 
 With `--plain` most cases fail. `plain` and the `slow` cases show that the rest still works, so they pass.
 

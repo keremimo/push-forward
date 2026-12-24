@@ -4,8 +4,11 @@
 #include <X11/Xlib.h>
 #include <dirent.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -63,6 +66,44 @@ extern "C" void* malloc(size_t size) {
     return __libc_malloc(size);
 }
 
+// The system says no to one of these, for all of our process
+static std::atomic<const char*> refused{""};
+static bool refuse(const char* what) { return !strcmp(refused, what); }
+#define REAL(NAME) reinterpret_cast<decltype(&NAME)>(dlsym(RTLD_NEXT, #NAME))
+// yabridge asks this right before it removes its folder
+static std::atomic_bool old_errno{false};
+extern "C" char* getenv(const char* name) noexcept {
+    const size_t length = strlen(name);
+    char* found = nullptr;
+    for (char** at = environ; at && *at && !found; at++) {
+        if (!strncmp(*at, name, length) && (*at)[length] == '=') found = *at + length + 1;
+    }
+    if (old_errno) errno = EINTR;
+    return found;
+}
+extern "C" int pthread_create(pthread_t* id, const pthread_attr_t* attr, void* (*run)(void*), void* arg) noexcept {
+    static const auto real = REAL(pthread_create);
+    return refuse("thread") ? EAGAIN : real(id, attr, run, arg);
+}
+extern "C" int shm_open(const char* name, int flags, mode_t mode) {
+    static const auto real = REAL(shm_open);
+    if (refuse("shm")) {
+        errno = EMFILE;
+        return -1;
+    }
+    return real(name, flags, mode);
+}
+// Only the second one for callbacks, yabridge makes that in a thread
+extern "C" int bind(int fd, const sockaddr* address, socklen_t size) noexcept {
+    static const auto real = REAL(bind);
+    static std::atomic_int times{0};
+    if (refuse("socket") && strstr(reinterpret_cast<const sockaddr_un*>(address)->sun_path, "callback") && ++times == 2) {
+        errno = EMFILE;
+        return -1;
+    }
+    return real(fd, address, size);
+}
+
 #define REFS(CLASS_IID, CLASS)                                               \
     uint32 PLUGIN_API addRef() override { return 1000; }                     \
     uint32 PLUGIN_API release() override { return 1000; }                    \
@@ -74,8 +115,10 @@ extern "C" void* malloc(size_t size) {
     }
 
 struct App : IHostApplication {
+    std::atomic_int asked{0};
     REFS(IHostApplication::iid, IHostApplication)
     tresult PLUGIN_API getName(String128 name) override {
+        asked++;
         name[0] = u'T';
         name[1] = 0;
         return kResultOk;
@@ -227,10 +270,13 @@ struct Module {
         name = p.substr(p.rfind('/') + 1);
         name = name.substr(0, name.rfind('.'));
     }
-    bool open() {
+    bool enter() {
         lib = dlopen(path.c_str(), RTLD_NOW);
         if (!lib) fail("dlopen: %s", dlerror());
-        if (!reinterpret_cast<bool (*)(void*)>(dlsym(lib, "ModuleEntry"))(lib)) return false;
+        return reinterpret_cast<bool (*)(void*)>(dlsym(lib, "ModuleEntry"))(lib);
+    }
+    bool open() { return enter() && get(); }
+    bool get() {
         factory = reinterpret_cast<IPluginFactory* (*)()>(dlsym(lib, "GetPluginFactory"))();
         return factory != nullptr;
     }
@@ -270,6 +316,7 @@ struct Instance {
     IPlugView* view = nullptr;
     bool attached = false;
     float left[kBlock], right[kBlock];
+    std::function<void()> before_active;
     explicit Instance(Module& m) : module(m) {}
 
     template <typename T>
@@ -317,6 +364,7 @@ struct Instance {
         ProcessSetup setup{kRealtime, kSample32, kBlock, 48000};
         good &= proc->setupProcessing(setup) == kResultOk;
         comp->activateBus(kAudio, kOutput, 0, true);
+        if (before_active) before_active();
         good &= comp->setActive(true) == kResultOk;
         proc->setProcessing(true);
         if (editor && ctrl) good &= open_editor();
@@ -1028,6 +1076,333 @@ static void case_slow(Module& module, const std::string& name) {
     one.close();
 }
 
+// ---- a plugin that cannot load
+
+// what: noload (says no itself) or missing (needs a DLL that is not there). next: as the process
+// after a lost one.
+static void case_noload(Module& module, bool missing, bool next) {
+    // The Windows file of the plugin
+    std::string file = module.path.substr(0, module.path.rfind("x86_64-linux")) + "x86_64-win/" + module.name + ".vst3";
+    auto put = [&](const char* from) {
+        const std::string bytes = slurp(from);
+        unlink(file.c_str());
+        std::ofstream(file, std::ios::binary) << bytes;
+    };
+    auto spoil = [&] { missing ? put(getenv("BRIDGE_BAD_DLL")) : (void)setenv("BRIDGE_NOLOAD", "1", 1); };
+    auto repair = [&] { missing ? put(getenv("BRIDGE_GOOD_DLL")) : (void)unsetenv("BRIDGE_NOLOAD"); };
+    if (!next) {
+        spoil();
+        within("loading", took([&] { if (module.open()) fail("it loaded"); }), 0, 20);
+        repair();
+        if (!module.open()) fail("second try does not load");
+    } else {
+        if (!module.open()) fail("module does not load");
+        Instance one(module);
+        if (!one.open(false)) fail("does not open");
+        module.kill9();
+        nap(50);
+        spoil();
+        Instance two(module);
+        within("a new instance", took([&] { if (two.open(false)) fail("it opened"); }), 0, 20);
+        repair();
+        one.close();
+        two.close();
+    }
+    must_work(module, "after that");
+}
+
+// The process ends after ModuleEntry, before the host asks for the factory
+static void case_factory(Module& module) {
+    if (!module.enter()) fail("module does not load");
+    module.kill9();
+    nap(50);
+    if (!module.get()) fail("no factory");
+    must_work(module, "from the new factory");
+}
+
+static void case_context(Module& module) {
+    auto* factory = Instance::ask<IPluginFactory3>(module.factory);
+    if (!factory) fail("no IPluginFactory3");
+    App first, second, third;
+    factory->setHostContext(&first);
+    if (first.asked != 1) fail("living plugin did not get the context");
+    module.kill9();
+    nap(50);
+    // No new process yet: it gets this one later
+    if (factory->setHostContext(&second) != kResultOk) fail("context refused");
+    must_work(module, "after the kill");
+    if (second.asked != 1 || first.asked != 1) fail("new process did not get the last context");
+    factory->setHostContext(&third);
+    if (third.asked != 1) fail("new process did not get a new context");
+    factory->release();
+}
+
+// ---- a living plugin that calls at a bad moment. Nothing may go silent.
+
+static void still_plays(Instance& other, const char* when) {
+    if (other.block() == 0) fail("%s: a living plugin is silent", when);
+}
+// Close the editor while its resize request waits for our window thread
+static void case_closeresize(Module& module) {
+    for (int round = 0; round < 5; round++) {
+        Instance one(module), two(module);
+        if (!two.open(false) || !one.open(true) || !two.sounds()) fail("does not open");
+        frame.run(50);
+        nap(30);
+        one.close_editor();
+        nap(50);
+        still_plays(two, "closed editor");
+        one.close();
+        two.close();
+    }
+}
+static void case_late(Module& module, const std::string& name) {
+    Instance one(module), two(module);
+    if (!two.open(false) || !one.open(name == "view") || !two.sounds()) fail("does not open");
+    if (name == "view") {
+        one.close_editor();
+    } else if (name == "handler") {
+        // We took the handler back, but keep the instance
+        one.ctrl->setComponentHandler(nullptr);
+        one.ctrl->terminate();
+    } else {
+        one.close();
+    }
+    frame.run(300);
+    still_plays(two, "late call");
+    one.close();
+    two.close();
+}
+
+// ---- signals
+
+static void case_eintr(Module& module, bool main_thread) {
+    struct sigaction action {};
+    action.sa_handler = [](int) {};
+    sigaction(SIGUSR2, &action, nullptr);
+    std::atomic_bool stop{false};
+    if (main_thread) {
+        std::thread shooter([&, target = pthread_self()] {
+            while (!stop) {
+                pthread_kill(target, SIGUSR2);
+                std::this_thread::sleep_for(std::chrono::microseconds(500));
+            }
+        });
+        if (!module.open()) fail("module does not load");
+        Instance one(module);
+        if (!one.open(true) || !one.sounds()) fail("does not open");
+        const std::string big = some_state('a', 3000000);
+        std::string back;
+        for (int i = 0; i < 10; i++) {
+            if (!set_state(one.comp, big) || !get_state(one.comp, back) || back != big) fail("state is broken");
+        }
+        still_plays(one, "signals");
+        one.close();
+        stop = true;
+        shooter.join();
+        return;
+    }
+    if (!module.open()) fail("module does not load");
+    Instance one(module);
+    if (!one.open(false) || !one.sounds()) fail("does not open");
+    std::atomic_bool dead{false};
+    std::thread audio([&] {
+        while (!stop && !dead) dead = one.block() == 0;
+    });
+    const auto target = audio.native_handle();
+    for (int i = 0; i < 2000 && !dead; i++) {
+        pthread_kill(target, SIGUSR2);
+        usleep(500);
+    }
+    stop = true;
+    audio.join();
+    if (dead) fail("a signal made a living plugin silent");
+    one.close();
+}
+
+// An old errno must not matter when yabridge cleans up.
+static void case_eintr_unload(Module& module) {
+    if (!module.open()) fail("module does not load");
+    Instance one(module);
+    if (!one.open(false) || !one.sounds()) fail("does not open");
+    one.close();
+    old_errno = true;
+    module.close();
+    old_errno = false;
+    const int file = open("/dev/null", O_RDONLY);
+    if (file < 0) fail("no files left: %s", strerror(errno));
+    close(file);
+    if (!module.open()) fail("module does not load again");
+    must_work(module, "after that");
+}
+
+// ---- things that must not add up
+
+static void each_in(const char* folder, const std::function<void(const char*)>& call) {
+    DIR* dir = opendir(folder);
+    while (dirent* entry = readdir(dir)) {
+        if (entry->d_name[0] != '.') call(entry->d_name);
+    }
+    closedir(dir);
+}
+static void case_leftovers(Module& module) {
+    int first = 0;
+    for (int round = 0; round < 7; round++) {
+        Instance one(module);
+        if (!one.open(true) || !one.sounds()) fail("does not open");
+        module.kill9();
+        nap(400);
+        int zombies = 0, files = 0, memories = 0, threads = 0;
+        each_in("/proc", [&](const char* name) {
+            const int pid = atoi(name);
+            if (pid <= 0 || state_of(pid) != 'Z') return;
+            const std::string stat = slurp("/proc/" + std::to_string(pid) + "/stat");
+            zombies += atoi(stat.c_str() + stat.rfind(')') + 4) == getpid();
+        });
+        one.close();
+        std::string open;
+        each_in("/proc/self/fd", [&](const char* name) {
+            char to[200] = "";
+            if (readlink((std::string("/proc/self/fd/") + name).c_str(), to, sizeof(to) - 1) < 0) return;
+            files++;
+            open += std::string(" ") + to;
+        });
+        each_in("/dev/shm", [&](const char*) { memories++; });
+        each_in("/proc/self/task", [&](const char*) { threads++; });
+        fprintf(stderr, "  kill %d: %d zombies, %d files, %d shared memories, %d threads\n", round + 1, zombies, files, memories, threads);
+        if (zombies || memories || threads > 1) fail("left over after a kill");
+        if (!first) first = files;
+        // yabridge's log is a file too, and old instances still need it
+        if (files > first + round) fail("files stay open:%s", open.c_str());
+    }
+}
+
+// One plays while others come and go
+static void case_adding(Module& module) {
+    Instance one(module);
+    if (!one.open(false) || !one.sounds()) fail("does not open");
+    std::atomic_bool stop{false}, silent{false};
+    std::atomic_long blocks{0};
+    std::thread audio([&] {
+        while (!stop && !silent) {
+            silent = one.block() == 0;
+            blocks++;
+        }
+    });
+    for (int round = 0; round < 3 && !silent; round++) {
+        std::vector<IComponent*> many(140);
+        for (auto& comp : many) {
+            TUID cid;
+            PClassInfo info;
+            module.factory->getClassInfo(0, &info);
+            memcpy(cid, info.cid, sizeof(cid));
+            if (module.factory->createInstance(cid, IComponent::iid, reinterpret_cast<void**>(&comp)) != kResultOk) break;
+        }
+        for (auto* comp : many) {
+            if (comp) comp->release();
+        }
+    }
+    stop = true;
+    audio.join();
+    fprintf(stderr, "  %ld blocks\n", long(blocks));
+    if (silent) fail("a new instance silenced a living one");
+    one.close();
+}
+
+// ---- the system refuses something
+
+static void case_refused(Module& module, const std::string& name) {
+    if (name == "socket") {
+        refused = "socket";
+        const bool loaded = module.open();
+        refused = "";
+        fprintf(stderr, "  module %s\n", loaded ? "loaded" : "refused");
+        if (!loaded && !module.open()) fail("second try does not load");
+        must_work(module, "after that");
+        return;
+    }
+    if (!module.open()) fail("module does not load");
+    if (name == "callback") {
+        // The plugin calls from four threads, we get no thread to answer
+        Instance one(module);
+        if (!one.open(false)) fail("does not open");
+        refused = "thread";
+        nap(300);
+        refused = "";
+        one.close();
+        unsetenv("BRIDGE_STORM");
+        nap(300);
+        must_work(module, "after that");
+        return;
+    }
+    Instance one(module), two(module);
+    if (!two.open(false) || !two.sounds()) fail("does not open");
+    if (name == "shm") {
+        one.before_active = [] { refused = "shm"; };
+        if (one.open(false)) fail("active without memory");
+        refused = "";
+        if (one.block() != 0) fail("not silent");
+        if (one.comp->setActive(true) != kResultOk || !one.sounds()) fail("second try is silent");
+    } else {
+        if (!one.open(true)) fail("does not open");
+        ViewRect size;
+        refused = "thread";
+        if (one.view->getSize(&size) == kResultOk) fail("an answer without a thread");
+        IComponent* comp = nullptr;
+        if (one.make(kVstAudioEffectClass, IComponent::iid, reinterpret_cast<void**>(&comp))) fail("an instance without a thread");
+        one.close_editor();
+        refused = "";
+        if (!one.open_editor()) fail("editor does not open again");
+        still_plays(two, "refused thread");
+        module.kill9();
+        nap(50);
+        refused = "thread";
+        one.close_editor();
+        refused = "";
+        one.close();
+        two.close();
+        must_work(module, "after that");
+        return;
+    }
+    still_plays(two, "refused memory");
+    one.close();
+    two.close();
+}
+
+// Streams that give or take less than asked
+struct Slow : Memory {
+    tresult PLUGIN_API read(void* to, int32 n, int32* done) override { return Memory::read(to, std::min(n, 1000), done); }
+};
+struct Full : Memory {
+    tresult PLUGIN_API write(void* from, int32 n, int32* done) override { return Memory::write(from, std::min(n, 10), done); }
+};
+static void case_streams(Module& module) {
+    Instance one(module);
+    if (!one.open(false)) fail("does not open");
+    const std::string want = some_state('a', 5000);
+    Slow slow;
+    slow.data.assign(want.begin(), want.end());
+    if (one.comp->setState(&slow) != kResultOk) fail("setState failed");
+    expect_state(one.comp, want, "state from a slow stream");
+    Full full;
+    if (one.comp->getState(&full) == kResultOk) fail("a cut state is called good");
+    if (!one.sounds()) fail("no sound");
+    one.close();
+}
+
+// Dies by a bad pointer in process: Wine takes a moment to end it
+static void case_crash(Module& module) {
+    Instance one(module);
+    if (!one.open(false)) fail("does not open");
+    float loud = 0;
+    within("the audio call", took([&] { loud = one.block(); }), 0, 2);
+    if (loud != 0) fail("not silent");
+    unsetenv("BRIDGE_DIE");
+    one.close();
+    nap(50);
+    must_work(module, "after the crash");
+}
+
 static int visible_windows(Window at) {
     Window root, parent, *children = nullptr;
     unsigned count = 0;
@@ -1092,6 +1467,16 @@ int main(int argc, char** argv) {
         case_load(module, atoi(what.c_str() + 5));
     } else if (what == "reload") {
         case_reload(module);
+    } else if (what.rfind("noload", 0) == 0 || what.rfind("missing", 0) == 0) {
+        case_noload(module, what[0] == 'm', what.find(":next") != std::string::npos);
+    } else if (what == "factory") {
+        case_factory(module);
+    } else if (what == "eintr:unload") {
+        case_eintr_unload(module);
+    } else if (what.rfind("eintr", 0) == 0) {
+        case_eintr(module, what == "eintr:main");
+    } else if (what.rfind("refused:", 0) == 0) {
+        case_refused(module, what.substr(8));
     } else if (what == "freeze:module") {
         case_freeze(module, "module");
     } else {
@@ -1110,6 +1495,13 @@ int main(int argc, char** argv) {
         else if (what == "plain") case_plain(module);
         else if (what.rfind("freeze:", 0) == 0) case_freeze(module, what.substr(7));
         else if (what.rfind("slow:", 0) == 0) case_slow(module, what.substr(5));
+        else if (what == "context") case_context(module);
+        else if (what == "closeresize") case_closeresize(module);
+        else if (what.rfind("late:", 0) == 0) case_late(module, what.substr(5));
+        else if (what == "leftovers") case_leftovers(module);
+        else if (what == "adding") case_adding(module);
+        else if (what == "streams") case_streams(module);
+        else if (what == "crash") case_crash(module);
         else if (what == "noeditor") case_noeditor(module);
         else if (what.rfind("state:", 0) == 0) case_state(module, what.substr(6));
         else fail("no case %s", what.c_str());

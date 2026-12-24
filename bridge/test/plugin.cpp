@@ -5,6 +5,10 @@
 //   BRIDGE_STORM=1       four threads call the host without a pause while active
 //   BRIDGE_RESIZE=1      asks for a new size from a thread, all the time, while the editor is open
 //   BRIDGE_CHILD=1       starts a program that lives on after us
+//   BRIDGE_CRASH=1       with BRIDGE_DIE: by a bad pointer, not by TerminateProcess
+//   BRIDGE_NOLOAD=1      refuses to load
+//   BRIDGE_LATE=1        calls the host a moment after it is told to stop: performEdit after
+//                        terminate, resizeView after removed
 //   BRIDGE_COMBINED=1    one object is both component and controller
 #include <windows.h>
 
@@ -23,6 +27,7 @@
 #include <pluginterfaces/vst/ivsteditcontroller.h>
 #include <pluginterfaces/vst/ivstmessage.h>
 #include <pluginterfaces/vst/ivstmidicontrollers.h>
+#include <pluginterfaces/vst/ivsthostapplication.h>
 #include <pluginterfaces/vst/ivstunits.h>
 
 using namespace Steinberg;
@@ -53,6 +58,7 @@ static void here(const char* method) {
             if (f == INVALID_HANDLE_VALUE) return;
             CloseHandle(f);
         }
+        if (on("BRIDGE_CRASH")) *(volatile int*)0 = 1;
         TerminateProcess(GetCurrentProcess(), 3);
     }
 }
@@ -186,6 +192,7 @@ struct View : IPlugView {
     REFS
     HWND window = nullptr;
     IPlugFrame* frame = nullptr;
+    IPlugFrame* last = nullptr;
     std::atomic_bool stop{false};
     std::thread resizer;
     virtual ~View() { quiet(); }
@@ -210,7 +217,7 @@ struct View : IPlugView {
             resizer = std::thread([this] {
                 while (!stop) {
                     ViewRect size(0, 0, 200, 100);
-                    frame->resizeView(this, &size);
+                    last->resizeView(this, &size);
                 }
             });
         }
@@ -220,6 +227,13 @@ struct View : IPlugView {
         here("removed");
         quiet();
         DestroyWindow(window);
+        if (on("BRIDGE_LATE") && last) {
+            std::thread([f = last, view = this] {
+                Sleep(150);
+                ViewRect size(0, 0, 200, 100);
+                f->resizeView(view, &size);
+            }).detach();
+        }
         return kResultOk;
     }
     tresult PLUGIN_API onWheel(float) override { return kResultOk; }
@@ -233,6 +247,10 @@ struct View : IPlugView {
     tresult PLUGIN_API onFocus(TBool) override { return kResultOk; }
     tresult PLUGIN_API setFrame(IPlugFrame* f) override {
         frame = f;
+        if (f) {
+            last = f;
+            f->addRef();
+        }
         return kResultOk;
     }
     tresult PLUGIN_API canResize() override { return kResultOk; }
@@ -243,6 +261,7 @@ struct Controller : IEditController, IEditController2, IConnectionPoint, IMidiMa
     REFS
     State state{{'c', 't', 'l'}};
     IComponentHandler* handler = nullptr;
+    IComponentHandler* last = nullptr;
     std::atomic_bool stop{false};
     std::vector<std::thread> storm;
     virtual ~Controller() { quiet(); }
@@ -268,6 +287,12 @@ struct Controller : IEditController, IEditController2, IConnectionPoint, IMidiMa
     }
     tresult PLUGIN_API terminate() override {
         quiet();
+        if (on("BRIDGE_LATE") && last) {
+            std::thread([h = last] {
+                Sleep(150);
+                h->performEdit(0, 0.5);
+            }).detach();
+        }
         return kResultOk;
     }
     tresult PLUGIN_API setComponentState(IBStream*) override { return kResultOk; }
@@ -304,6 +329,10 @@ struct Controller : IEditController, IEditController2, IConnectionPoint, IMidiMa
     }
     tresult PLUGIN_API setComponentHandler(IComponentHandler* h) override {
         handler = h;
+        if (h) {
+            last = h;
+            h->addRef();
+        }
         if (h && on("BRIDGE_STORM") && storm.empty()) {
             for (int i = 0; i < 4; i++) {
                 storm.emplace_back([this, i] {
@@ -373,12 +402,14 @@ struct Combined : Component, Controller {
     tresult PLUGIN_API notify(IMessage*) override { return kResultOk; }
 };
 
-struct Factory : IPluginFactory {
+struct Factory : IPluginFactory3 {
     uint32 PLUGIN_API addRef() override { return 1; }
     uint32 PLUGIN_API release() override { return 1; }
     tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
         QUERY_INTERFACE(iid, obj, FUnknown::iid, IPluginFactory)
         QUERY_INTERFACE(iid, obj, IPluginFactory::iid, IPluginFactory)
+        QUERY_INTERFACE(iid, obj, IPluginFactory2::iid, IPluginFactory2)
+        QUERY_INTERFACE(iid, obj, IPluginFactory3::iid, IPluginFactory3)
         *obj = nullptr;
         return kNoInterface;
     }
@@ -394,6 +425,16 @@ struct Factory : IPluginFactory {
         strcpy(info->category, index ? kVstComponentControllerClass : kVstAudioEffectClass);
         strcpy(info->name, "Bridge Test");
         return kResultOk;
+    }
+    tresult PLUGIN_API getClassInfo2(int32, PClassInfo2*) override { return kNotImplemented; }
+    tresult PLUGIN_API getClassInfoUnicode(int32, PClassInfoW*) override { return kNotImplemented; }
+    // Asks for the name, so that the host sees which process got the context
+    tresult PLUGIN_API setHostContext(FUnknown* context) override {
+        IHostApplication* app = nullptr;
+        if (context) context->queryInterface(IHostApplication::iid, reinterpret_cast<void**>(&app));
+        if (!app) return kResultFalse;
+        String128 name;
+        return app->getName(name);
     }
     tresult PLUGIN_API createInstance(FIDString cid, FIDString iid, void** obj) override {
         here("create");
@@ -412,9 +453,15 @@ struct Factory : IPluginFactory {
 };
 
 extern "C" {
+#ifdef BRIDGE_GONE
+__declspec(dllimport) void gone();
+#endif
 __declspec(dllexport) bool InitDll() {
+#ifdef BRIDGE_GONE
+    gone();
+#endif
     here("module");
-    return true;
+    return !on("BRIDGE_NOLOAD");
 }
 __declspec(dllexport) bool ExitDll() { return true; }
 __declspec(dllexport) IPluginFactory* PLUGIN_API GetPluginFactory() {

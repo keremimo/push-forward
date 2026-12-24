@@ -14,6 +14,11 @@ IIDS="test/iids.cpp $SDK/pluginterfaces/base/funknown.cpp $SDK/pluginterfaces/ba
 g++ -std=c++17 -O1 -g -DRELEASE -w -I$SDK -o $T/host test/host.cpp $IIDS -lX11 -ldl -lpthread
 x86_64-w64-mingw32-g++-posix -std=c++17 -O1 -DRELEASE -w -I$SDK -shared -static -o $T/plugin.vst3 \
     test/plugin.cpp $IIDS -lole32
+# The same, but it needs a DLL that is not there
+echo 'extern "C" __declspec(dllexport) void gone() {}' >$T/gone.cpp
+x86_64-w64-mingw32-g++-posix -shared -static -o $T/gone.dll $T/gone.cpp -Wl,--out-implib,$T/libgone.a
+x86_64-w64-mingw32-g++-posix -std=c++17 -O1 -DRELEASE -DBRIDGE_GONE -w -I$SDK -shared -static -o $T/missing.vst3 \
+    test/plugin.cpp $IIDS -L$T -lgone -lole32
 gcc -O1 -shared -fPIC -o $T/xerror.so test/xerror.c -ldl -lpthread
 
 # Every plugin is there twice: in vst3/ with its editor, in off/ as it is by default
@@ -29,6 +34,7 @@ DIR=vst3
 so() { echo "$T/$DIR/$1.vst3/Contents/x86_64-linux/$1.so"; }
 bundle $T/plugin.vst3 One
 bundle $T/plugin.vst3 Two
+bundle $T/plugin.vst3 Swap
 
 Xvfb :9 -screen 0 1024x768x24 -nolisten tcp >$T/xvfb.log 2>&1 &
 export DISPLAY=:9
@@ -72,7 +78,7 @@ run() { # <words> <case> <plugin> [VAR=value...]
 
 ours() { # <case>
     case $1 in
-    call:* | load:* | plain | all | audio | threads | two | making | reload) run "$1" "$1" One ;;
+    call:* | load:* | plain | all | audio | threads | two | making | reload | factory | context | adding | streams) run "$1" "$1" One ;;
     die:*) rm -f $T/once; run "$1" die One BRIDGE_DIE="${1#die:}" BRIDGE_DIE_ONCE="Z:$T/once" ;;
     state:combined) run "$1" "$1" One BRIDGE_COMBINED=1 ;;
     state:crash) run "$1" "$1" One BRIDGE_DIE=setState ;;
@@ -81,6 +87,15 @@ ours() { # <case>
     freeze:*) LIMIT=200 run "$1" "$1" One BRIDGE_FREEZE="${1#freeze:}" ;;
     slow:asleep) run "$1" "$1" One BRIDGE_SLOW=getParamNormalized ;;
     slow:*) run "$1" "$1" One BRIDGE_SLOW="${1#slow:}" ;;
+    noload*) LIMIT=60 run "$1" "$1" One ;;
+    missing*) LIMIT=60 run "$1" "$1" Swap BRIDGE_BAD_DLL=$T/missing.vst3 BRIDGE_GOOD_DLL=$T/plugin.vst3 ;;
+    closeresize) run "$1" "$1" One BRIDGE_RESIZE=1 ;;
+    # Freed memory is filled, so that its use shows
+    late:*) run "$1" "$1" One BRIDGE_LATE=1 MALLOC_PERTURB_=165 ;;
+    eintr* | leftovers) run "$1" "$1" One ;;
+    refused:callback) run "$1" "$1" One BRIDGE_STORM=1 ;;
+    refused:*) run "$1" "$1" One ;;
+    crash) run "$1" "$1" One BRIDGE_DIE=process BRIDGE_CRASH=1 ;;
     noeditor) DIR=off; run "$1" "$1" One BRIDGE_NO_EDITOR=1; DIR=vst3 ;;
     storm) run "$1" storm One BRIDGE_STORM=1 ;;
     resize) run "$1" resize One BRIDGE_RESIZE=1 ;;
@@ -97,6 +112,8 @@ else
     for state in set read changed never two combined refused crash dead again; do ALL="$ALL state:$state"; done
     ALL="$ALL freeze:getParamNormalized freeze:removed freeze:terminate freeze:process freeze:exit freeze:setState freeze:module"
     ALL="$ALL slow:setState slow:paused slow:asleep"
+    ALL="$ALL noload noload:next missing missing:next factory context closeresize late:view late:handler late:instance"
+    ALL="$ALL eintr eintr:main eintr:unload leftovers adding refused:thread refused:callback refused:shm refused:socket streams crash"
     for call in $($T/host list); do ALL="$ALL call:$call"; done
 fi
 for case in $ALL; do ours "$case"; done
