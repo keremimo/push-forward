@@ -122,6 +122,10 @@ impl App {
         }
     }
 
+    pub fn set_quiet(&self, on: bool) {
+        self.quiet.store(on, Ordering::Relaxed);
+    }
+
     /// The functions of `at_end`, as when Go ends.
     pub fn run_ends(&self) {
         let all = {
@@ -413,6 +417,18 @@ mod tests {
     // from outside not to be seen: waiting work goes with its connection too
     #[test]
     fn the_end_lets_no_work_begin() {
+        let name = "web::tests::the_end_in_a_process_of_its_own";
+        let out = std::process::Command::new("/proc/self/exe")
+            .args(["--exact", name, "--ignored"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}");
+    }
+
+    #[test]
+    #[ignore = "another one starts it: no work can begin here any more"]
+    fn the_end_in_a_process_of_its_own() {
         end(&Mutex::default());
         let runtime = tokio::runtime::Builder::new_current_thread().build();
         let done = runtime.unwrap().block_on(work(|| -> Result<(), _> {

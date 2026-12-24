@@ -1,11 +1,16 @@
 //! For tests of one module, in this process: an `App` and an `Owner` with the real link, and the end
-//! of Go to play with. No server: call the functions, or `oneshot` a router.
+//! of Go to play with. No server: call the functions, or `Part::ask` a router.
 #![allow(dead_code)] // each test uses its part
 
 use super::go::{Folder, hello, receive_on, send_on, until};
-use crate::link::{Hello, Link};
+use crate::link::{Hello, Link, Message};
 use crate::owner::Owner;
 use crate::web::App;
+use axum::Router;
+use axum::body::{Body, Bytes, to_bytes};
+use axum::http::{Request, Response};
+use hyper::service::Service;
+use hyper_util::service::TowerToHyperService;
 use rustix::net::{Shutdown, shutdown};
 use serde_json::{Value, json};
 use std::fs;
@@ -56,9 +61,15 @@ impl Part {
         let hello = Hello::read(hello).unwrap();
         let (tmp, _) = crate::tmp::take(&top, Duration::ZERO).unwrap();
         let (link, go) = Link::for_tests();
-        let ears = link.clone();
-        thread::spawn(move || ears.listen(|_| {}));
         let app = Arc::new(App::for_tests(hello, link, tmp));
+        let ears = app.clone();
+        thread::spawn(move || {
+            ears.link.listen(|message| {
+                if let Message::Quiet(on) = message {
+                    ears.set_quiet(on);
+                }
+            })
+        });
         let owner = Owner::new(&app).unwrap();
         owner.started(Ok(()));
         Part {
@@ -68,6 +79,16 @@ impl Part {
             go: Arc::new(go),
             heard: Arc::default(),
         }
+    }
+
+    /// Asks a router, without a connection. Not from async code.
+    pub fn ask(router: Router, request: Request<Body>) -> Response<Bytes> {
+        let mut runtime = tokio::runtime::Builder::new_current_thread();
+        runtime.enable_all().build().unwrap().block_on(async {
+            let answer = TowerToHyperService::new(router).call(request).await;
+            let (head, body) = answer.unwrap().into_parts();
+            Response::from_parts(head, to_bytes(body, usize::MAX).await.unwrap())
+        })
     }
 
     pub fn send(&self, text: &str) {
@@ -90,13 +111,14 @@ impl Part {
     /// From now on Go says yes to each turn. Not together with `receive` and `want`: ask `said`.
     pub fn agree(&self) {
         let (go, heard) = (self.go.clone(), self.heard.clone());
+        let link = self.app.link.clone();
         thread::spawn(move || {
             loop {
                 let Some((text, _)) = receive_on(&go) else {
-                    if Arc::strong_count(&go) == 1 {
-                        return; // the test is over
+                    if !link.open() {
+                        return;
                     }
-                    continue;
+                    continue; // nothing for 5 s
                 };
                 let message: Value = serde_json::from_str(&text).unwrap();
                 lock(&heard).push(text);
@@ -131,6 +153,34 @@ impl Drop for Part {
     fn drop(&mut self) {
         let _ = shutdown(&self.go, Shutdown::Both); // ends both threads
     }
+}
+
+#[test]
+fn asks_a_router_and_hears_the_end_of_quiet() {
+    use crate::web::work;
+    use axum::routing::post;
+    let part = Part::with(|hello| hello["quiet"] = json!(true));
+    let app = part.app.clone();
+    let quiet = async move |body: String| work(move || Ok(format!("{body} {}", app.quiet()))).await;
+    let router = Router::new().route("/quiet", post(quiet));
+    let ask = || {
+        let request = Request::post("/quiet").body("is it".into()).unwrap();
+        let answer = Part::ask(router.clone(), request);
+        assert_eq!(answer.status(), 200);
+        String::from_utf8(answer.into_body().to_vec()).unwrap()
+    };
+    assert_eq!(ask(), "is it true");
+    part.send(r#"{"quiet":false}"#);
+    until("quiet is over", || ask() == "is it false");
+}
+
+#[test]
+fn who_agrees_stops_when_the_link_closes() {
+    let part = Part::new();
+    part.agree();
+    assert!(Arc::strong_count(&part.go) > 1);
+    part.end();
+    until("its thread is gone", || Arc::strong_count(&part.go) == 1);
 }
 
 fn lock<T>(all: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
