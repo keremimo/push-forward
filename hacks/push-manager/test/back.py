@@ -235,6 +235,8 @@ def killed(what, m, before):
     """After the end of the part: a new one, no leftover, all works."""
     s = m.state(RUST)
     check("%s: a new part is ready" % what, s is not None, parts())
+    with contextlib.suppress(RuntimeError):  # the part clears up after it is ready
+        until(lambda: not in_shelf(), 10)
     check("%s: no leftover" % what, not in_shelf() and sorted(os.listdir(MUSIC)) == before, (in_shelf(), os.listdir(MUSIC)))
     check("%s: the next requests work, in Rust" % what, not works() and seen() == RUST, (works(), seen()))
     shutil.rmtree(MUSIC + "/works")
