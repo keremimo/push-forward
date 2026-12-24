@@ -2911,6 +2911,11 @@ function renderVst3() {
   $('vst3-state').textContent = on ? 'on' : 'off';
   btn.textContent = on ? 'Turn off' : 'Turn on';
   btn.disabled = !!s.busy;
+  if (s.error && !s.busy) { // what the last restart could not do
+    msg.classList.add('err');
+    msg.textContent = s.error;
+    return;
+  }
   msg.textContent = s.busy ? 'Restarting Live...'
     : on ? 'Live scans /data/.vst3 at start.'
          : 'Live does not scan for VST3 plugins.';
@@ -2935,19 +2940,19 @@ async function vst3Toggle() {
   }
   _vst3Restarting = true;
   msg.textContent = 'Restarting Live...';
-  const until = Date.now() + 180000;
-  let seenBusy = false;
+  const until = Date.now() + 12 * 60000; // an old Live that does not end takes minutes
   while (Date.now() < until) {
     await new Promise(r => setTimeout(r, 2000));
     try {
-      const s = await api('GET', '/api/vst3');
-      if (s.busy) seenBusy = true;
-      if (!s.busy && (seenBusy || s.state === what)) { _vst3 = s; break; }
+      _vst3 = await api('GET', '/api/vst3'); // busy since the answer above
+      if (!_vst3.busy) break;
     } catch (e) { /* push-manager may be busy */ }
   }
   _vst3Restarting = false;
   renderVst3();
-  toast('VST3 scanning is ' + (_vst3 ? _vst3.state : what), 'success');
+  if (_vst3.busy) toast('Live is still restarting', 'error');
+  else if (_vst3.error || _vst3.state !== what) toast(_vst3.error || 'VST3 scanning is still ' + _vst3.state, 'error');
+  else toast('VST3 scanning is ' + what, 'success');
 }
 
 // ── Plugin racks (Push's own browser) ──────────────────────────────────────

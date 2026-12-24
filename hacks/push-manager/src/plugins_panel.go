@@ -78,7 +78,7 @@ func (p *PluginsPanel) refresh() {
 	p.lastRefresh = time.Now()
 	p.vst3State, p.vst3Busy = st.State, st.Busy
 	if !st.Busy && p.status == vst3RestartMsg {
-		p.status = ""
+		p.status = asciiOnly(vst3.StartError()) // why it did not work, else empty
 	}
 	if err != nil {
 		p.status = "PushHack offline or too old?"
