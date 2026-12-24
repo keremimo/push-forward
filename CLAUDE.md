@@ -405,6 +405,8 @@ Rules that must not break:
   Go has no support for them and must leave them alone (`src/plugins/windows.go`).
 - No new field in `state.json`: an older release drops it at the first save. New things get a file
   of their own.
+- The makers' own preset files outside the User Library (`plugins/originals.rs`) are ours only when `originals.json`
+  lists them with their hash. The record is written before the file gets its name, no file is ever replaced.
 - All stops and starts of Live for this go through `daemon/src/live/`, or through `vst3scan.Ctl`
   when Go is the owner. Both follow the same rules, at the top of `vst3scan/guard.go`: a fix
   goes into both. It writes the marker `/data/push-hack/plugins/live-stopped` before the stop and

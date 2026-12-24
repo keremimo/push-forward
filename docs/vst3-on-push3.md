@@ -95,6 +95,30 @@ where it is and belongs to that other set from then on.
 After you remove a set that came with the plugin, the row says only **Installed**.
 **Get presets** in the opened row brings the set back.
 
+### Presets in the plugin's own browser
+
+Live needs `.vstpreset` files, but the browser in a plugin's own window reads the maker's format. So
+Push Manager also writes each new preset in that format, where the plugin looks:
+
+| Plugin | Folder |
+|---|---|
+| Vital | `/data/.local/share/vital/<Set>/Presets/<Style>/` |
+| Surge XT | `/data/Documents/Surge XT/Patches/<Set>/<Style>/` |
+| Surge XT, when its `.deb` is added | all its data (patches, wavetables, skins; 380 MB) in `/data/.local/share/surge-xt/` |
+| Valhalla Supermassive | `ProgramData/Valhalla DSP, LLC/ValhallaSupermassive/Presets/User/<Set>/` on Wine's drive C, if the installer did not bring the preset |
+
+- They are made from the `.vstpreset` files: the sound is the same, small things in the file can differ.
+- A file that is there already never changes, and Push Manager writes through no link.
+- Sets from before this version get their files by themselves, five minutes or more after the Push
+  was turned on, while no job runs and Live does not restart. Files that are there with the same
+  content count as Push Manager's from then on. Sets that are not on the Plugins page do not change.
+- **Remove** takes the files of a set away, and the removal of a plugin all files of its sets. A file
+  that you changed stays.
+- Diva (`.h2p`) and other plugins get no such files. Use **Presets** in the
+  [window](#a-plugins-own-window).
+
+A window that is open shows new files only after it was opened again.
+
 ### When Live must restart
 
 Live looks for plugins only when it starts. So these changes wait for a restart:
@@ -184,6 +208,10 @@ type a serial number, to log in, or to look at the plugin's presets and settings
 3. Use the window with the mouse, or touch it. To type, press on a text field of the plugin first.
    On a phone, use the text field below the window: **Send text**, **Enter**, **Delete**.
 4. Press **Close**.
+
+**Presets**, above the picture, lists all presets of this plugin in your User Library, with a search.
+Press one, and the plugin loads it, also a plugin that has no browser. With **Edit live**, the plugin in your Set
+loads it too.
 
 The window is a second copy of the plugin. What you change there does not change your Set, but see **Edit live**. What the
 plugin saves on the disk, such as a preset or a serial number, is saved in the same place as from
