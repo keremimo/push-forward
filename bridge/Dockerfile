@@ -20,10 +20,12 @@ RUN set -e; \
     cd /var/cache/apt/archives; \
     apt-get install -y --no-install-recommends --print-uris -o Acquire::ForceHash=SHA256 "$@" | \
         sed -n "s/^'\(http[^']*\)' \([^ ]*\) [0-9]* SHA256:/\1 \2 /p" | LC_ALL=C sort >/tmp/uris; \
+    [ -s /tmp/uris ] || { echo 'apt gave no list of packages'; exit 1; }; \
     awk '{ print $3 "  " $2 }' /tmp/uris >/tmp/sums; \
     echo "$LIST  /tmp/sums" | sha256sum -c - || { sha256sum /tmp/sums; exit 1; }; \
     xargs -P 12 -L 1 sh -c 'now=http://archive.ubuntu.com/ubuntu/pool/${0#*/pool/}; \
-        curl -fsSL -o "$1" "$now" || curl -fsSL --retry 9 -o "$1" "$0"' </tmp/uris; \
+        curl -fsSL -o "$1" "$now" || curl -fsSL --retry 9 -o "$1" "$0" || \
+        { echo "$1: not on archive.ubuntu.com and not on snapshot.ubuntu.com"; exit 1; }' </tmp/uris; \
     sha256sum --quiet -c /tmp/sums; \
     apt-get install -y --no-install-recommends "$@"; \
     apt-get clean; \
