@@ -623,9 +623,11 @@ def verdict(what, old, new):
         return set(), "only shown"
     sets = [(what, old[i:i + ROUNDS], new[i:i + ROUNDS]) for i in range(0, len(old), ROUNDS)]
     words = {look(*x) for x in sets}
-    rise = statistics.median(new) - statistics.median(old)
-    word = words.pop() if len(words) == 1 else NOT_SURE if words & {"WORSE", NOT_SURE} and rise > 0 else "same"
-    found, out = {word}, word + (" %+.1f" % rise if word in ("WORSE", NOT_SURE) else "") + ", sees +%.1f" % least(what, old)
+    # WORSE once stays open: a second set with much noise must not wipe it out
+    doubt = "WORSE" in words or NOT_SURE in words and statistics.median(new) > statistics.median(old)
+    word = words.pop() if len(words) == 1 else NOT_SURE if doubt else "same"
+    rise = ", then".join(" %+.1f" % (statistics.median(n) - statistics.median(o)) for _, o, n in sets)
+    found, out = {word}, word + (rise if word in ("WORSE", NOT_SURE) else "") + ", sees +%.1f" % least(what, old)
     if limit(*sets[0]):
         most, says = limit(*sets[0])[0], {limit(*x)[1] for x in sets}
         says = says.pop() if len(says) == 1 else NOT_SURE if BROKEN in says else BROKEN + ", by OLD too"
