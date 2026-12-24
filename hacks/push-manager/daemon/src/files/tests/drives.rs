@@ -348,6 +348,49 @@ cp img $n; until cmp -s img $n; do cp img $n; done";
     }
 }
 
+/// Pulled in the middle of a save, back after two days, and then an upload to the same folder. On FAT
+/// the temporary name still leads to the data of the file that has its place already: it stays.
+#[test]
+#[ignore = "mounts: make test-rust"]
+fn real_disks_with_something_left_by_a_pull() {
+    for kind in ["vfat", "ext4"] {
+        let script = "n=pulls/$(printf %03d $(ls pulls | wc -l))
+cp img $n; until cmp -s img $n; do cp img $n; done";
+        let d = Drive::new(kind, script);
+        d.fill();
+        let mut want = d.pull();
+        fs::create_dir(d.p.at("pulls")).unwrap();
+        assert_eq!(d.p.upload("media/stick", &eight()).status, 200);
+        // after the first rename and its sync
+        let top = d.p.top.0.display();
+        run(&format!(
+            "umount -d {top}/media/stick; cp {top}/pulls/003 {top}/img
+mount -t {kind} -o loop {top}/img {top}/media/stick
+touch -d '2 days ago' {top}/media/stick/.push-upload-*"
+        ));
+        let left = hidden(&d.p.at("media/stick"));
+        // else it does not show what it is about
+        assert_eq!(left, if kind == "vfat" { 8 } else { 7 });
+        std::thread::sleep(Duration::from_millis(1100)); // it looks at a folder again after 1 s
+        let status =
+            d.p.upload("media/stick", &form(&[file("next", b"x")]))
+                .status;
+        want.insert("old0".into(), many("n"));
+        want.insert("next".into(), "x".into());
+        let mut all = d.pull();
+        let stays = all.extract_if(.., |name, _| place::is_temporary(name.as_ref()));
+        let stays = stays.count();
+        let bad: Vec<_> = want
+            .iter()
+            .filter(|(p, t)| all.get(*p) != Some(t))
+            .collect();
+        let bad: Vec<_> = bad.into_iter().map(|(p, _)| p).collect();
+        assert!(all == want, "{kind}: {status}, not whole: {bad:?}");
+        assert_eq!(status, 200);
+        assert_eq!(stays, if kind == "vfat" { left } else { 0 }, "{kind}");
+    }
+}
+
 /// While it is there nothing can change the stick.
 struct Frozen(PathBuf);
 

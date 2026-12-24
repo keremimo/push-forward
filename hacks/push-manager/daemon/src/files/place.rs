@@ -577,7 +577,7 @@ impl Folder {
         self.open(OsStr::new("."))
     }
 
-    fn has_numbers(&self) -> bool {
+    pub fn has_numbers(&self) -> bool {
         fstatfs(&self.0).is_ok_and(|s| !NO_NUMBERS.contains(&(s.f_type as u64)))
     }
 

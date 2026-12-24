@@ -133,6 +133,11 @@ fn clear(folder: &Folder, names: &Mutex<Vec<OsString>>) {
 
 /// Removes what a power cut or a pulled drive has left in a folder. Not each time: it can be a big one.
 fn sweep(files: &Files, folder: &Folder) {
+    // FAT and exFAT: pulled after a rename, both names can lead to the same data. To remove the
+    // one left would break the file of the user
+    if !folder.has_numbers() {
+        return;
+    }
     let Ok(this) = folder.stat().map(|s| (s.st_dev, s.st_ino)) else {
         return;
     };
