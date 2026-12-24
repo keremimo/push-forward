@@ -76,6 +76,43 @@ eq "in .vst3" "$(cat "$V/$X/$SO")" "ours 1"
 eq "real one" "$(cat "$L/$X/$SO")" real
 [ -d "$R/data/push-hack" ] || fail "removed"
 
+# What Push Manager makes for Windows, and what looks like it
+windows() {
+    push 3.23
+    run scripts/install.sh --yes || fail "install: exit $?"
+    mkdir -p "$V/Win.vst3/Contents/x86_64-win" "$V/Hand.vst3/Contents/x86_64-win" "$R/data/.local/share"
+    : >"$V/Win.vst3/Contents/push-hack-windows"
+    plugin "$V/$X" real
+    ln -s "$1" "$R/data/.local/share/yabridge"
+}
+Y="$R/data/.local/share/yabridge"
+
+CASE="uninstall: Windows plugins stay"
+windows "$R/data/push-hack/windows-plugins/runtime/yabridge"
+run scripts/uninstall.sh --yes || fail "exit $?"
+[ -e "$V/Win.vst3" ] && [ -L "$Y" ] || fail "removed"
+eq "stops of Live" "$(app | grep -o stop | wc -l | tr -d ' ')" 1
+
+CASE="uninstall --hack push-manager --purge: Windows plugins stay, push-hack does too"
+windows "$R/data/push-hack/windows-plugins/runtime/yabridge"
+run scripts/uninstall.sh --yes --hack push-manager --purge || fail "exit $?"
+[ -e "$V/Win.vst3" ] && [ -L "$Y" ] || fail "removed"
+
+CASE="uninstall --purge: only ours of them go, while Live is stopped"
+windows "$R/data/push-hack/windows-plugins/runtime/yabridge"
+run scripts/uninstall.sh --yes --purge || fail "exit $?"
+[ ! -e "$V/Win.vst3" ] && [ ! -L "$Y" ] || fail "still there"
+[ -d "$V/Hand.vst3" ] || fail "the user's own is gone"
+eq "in .vst3" "$(cat "$V/$X/$SO")" real
+eq "stops of Live" "$(app | grep -o stop | wc -l | tr -d ' ')" 2
+
+CASE="uninstall --purge: a link of the user to another yabridge stays"
+windows "$R/data/my-yabridge"
+rm -rf "$V/Win.vst3"
+run scripts/uninstall.sh --yes --purge || fail "exit $?"
+[ -L "$Y" ] || fail "link is gone"
+eq "stops of Live" "$(app | grep -o stop | wc -l | tr -d ' ')" 1
+
 end_app
 rm -rf "$R"
 echo "links_test: ok"

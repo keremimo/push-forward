@@ -131,13 +131,19 @@ wifi_as_before() {
 
 # ── Live links ────────────────────────────────────────────────────────────────
 # Push Manager can put a bundle of ours in front of a plugin. The plugin itself is in .vst3-linked then.
+# With --purge its Windows plugins go too: without Wine, which is in push-hack, they do nothing.
 take_links_out() {
-    local kept name
-    push_exec_root "[ -d '${USER_DATA}/.vst3-linked' ]" 2>/dev/null || return 0
-    info "Putting your plugins back that a live link stands in front of..."
-    kept=$(push_exec_root "DATA='${USER_DATA}'
+    local kept name purge=""
+    # With --hack, push-hack and the Wine in it stay
+    [[ "${PURGE}" != true || -n "${SPECIFIC_HACK}" ]] || purge=1
+    if push_exec_root "[ -d '${USER_DATA}/.vst3-linked' ]" 2>/dev/null; then
+        info "Putting your plugins back that a live link stands in front of..."
+    elif [[ -z "${purge}" ]]; then
+        return 0
+    fi
+    kept=$(push_exec_root "DATA='${USER_DATA}' PURGE='${purge}'
 $(cat "${SCRIPT_DIR}/../lib/links-out.sh")") \
-        || die "Not all plugins could be put back from ${USER_DATA}/.vst3-linked. Nothing else was removed. Turn your Push off and on with its power button, then run this script again."
+        || die "Not all plugins in ${USER_DATA}/.vst3 and ${USER_DATA}/.vst3-linked could be put back or removed. Nothing else was removed. Turn your Push off and on with its power button, then run this script again."
     while IFS= read -r name; do
         [[ -z "${name}" ]] || warn "${name#kept }: you put another version in its place. It stays. The older one is in ${USER_DATA}/.vst3-linked."
     done <<< "${kept}"
