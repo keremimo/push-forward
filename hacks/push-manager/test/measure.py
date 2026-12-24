@@ -3,7 +3,7 @@
 
   measure.py [OPTIONS] OLD[:go] [NEW[:go]]   compares two programs. :go: with a file go-parts that says "all"
     --folder F      where the test files go, default /data
-    --only TEXT     only lines with this text in their name
+    --only TEXT     only lines with this text in their name. "idle": the first ones. SCALE does not change the names
     --nobody-plays  Live runs, and we cannot ask it: you say that no Set plays or records
 
 Each line gets a new start of each program, ROUNDS times (default 5), in alternating order: old new,
@@ -11,6 +11,7 @@ new old, old new. The requests are as many as fill 0.7 s. Shown: the middle, and
 smallest to the largest. Then what the middle of NEW says, if it rises by more than 5 % and 10 ms, memory 3 MB:
   WORSE     all of NEW are above all of OLD, and a second measurement says the same: one of 70 is apart by chance
   NOT SURE  they overlap, or the second one does not say the same. Measure again, with more ROUNDS
+A broken limit of the plan is measured a second time too, and must be broken again.
 "sees +N": a rise of the middle by N or less is called "same". Takes about 1 3/4 hours for two programs.
 Exit code: 0 nothing found, 3 NOT SURE somewhere, 4 WORSE or a limit of the plan broken, 1 it did not end.
 As soon as a Set plays or records, all stops. Ctrl-C leaves nothing behind.
@@ -18,8 +19,11 @@ As soon as a Set plays or records, all stops. Ctrl-C leaves nothing behind.
 The programs run beside the installed one, on their own ports. They see other disks: /data and
 /run/media are a new folder in F, /dev/snd is empty, /tmp is a new one of the same kind. So they touch
 no file of Live, of the hook or of the installed one, and the folder is removed at the end. We write
-at most 200 MB/s, and the time of an upload is without these waits. (A copy by the program itself is as
-fast as the program is: that is measured.)
+at most 200 MB/s, uploads too: a program that is slower but still so fast looks the same in the time of
+an upload. "time the program held us up" is that time without our waits: only shown, a pause in it often
+costs nothing. (A copy by the program itself is as fast as the program is: that is measured.)
+/api/stats waits about 250 ms by design, and its time is mostly that: look at its processor time. The time
+of "the page opened" is without it, all else there is with it.
 REST=s after each large line (60, small ones a sixth), IDLE=s for the idle line (600), SCALE=0.1 (1: the sizes of the plan):
 shorter, to try this script. Such numbers are good for nothing else.
 """
@@ -53,7 +57,8 @@ ROUNDS = int(os.environ.get("ROUNDS", "5"))
 SCALE = float(os.environ.get("SCALE", "1"))
 MB = 1 << 20
 LONG, LONG_CPU = 0.7, 100  # s, ms: a round of a line. The try can be twice too slow: then still 0.35 s
-NOT_SURE, VIEWER = "NOT SURE", "picture of the screen"
+NOT_SURE, UP, HELD, VIEWER = "NOT SURE", "512 MB up", "   time the program held us up, ms", "picture of the screen, one viewer for 20 s"
+BROKEN = "BROKEN"
 SPEED = 200 * MB  # a second: more could make Live wait
 MUSIC = "/data/Music"  # as the program sees it
 FRAME = 327680
@@ -205,7 +210,8 @@ class Manager:
     def __init__(self, program, where="/data"):
         self.go = program.endswith(":go")
         self.program = os.path.abspath(program[:-3] if self.go else program)
-        self.process, self.log, self.lock, self.waited = None, None, None, 0
+        self.process, self.log, self.lock = None, None, None
+        self.waited, self.apart = 0, 0  # s: we held an upload back; requests that are not timed
         self.folder = where + "/" + PREFIX + secrets.token_hex(4)
 
     def __enter__(self):
@@ -319,8 +325,8 @@ class Manager:
     # -- requests --
 
     def clock(self):
-        """Stands still while we hold an upload back: that would hide a slower program."""
-        return time.monotonic() - self.waited
+        """Without the requests that are not timed."""
+        return time.monotonic() - self.apart
 
     def ask(self, path, method="GET", body=None, headers=None, good=(200,)):
         """Answer as (bytes read, last piece). body: bytes, or a list of pieces."""
@@ -476,14 +482,18 @@ class Peak(threading.Thread):
 
 
 class Line(collections.namedtuple("Line", "what prepare do least small", defaults=(1, False))):
-    """do(i) is the request, at least `least` times. small: leaves nothing big behind, so a short rest."""
+    """what: the name, also for --only, with the sizes of SCALE=1. do(i) is the request, at least `least` times.
+    small: leaves nothing big behind, so a short rest."""
 
 
 def lines(m):
     """The lines of the plan. m None: only the names."""
     def page(_):  # what the page asks when it opens
         for p in "/", "/app.css", "/app.js", "/api/roots", "/api/list?path=" + MUSIC + "/small", "/api/stats", "/api/status", "/api/display/status", "/api/ui/tabs", "/api/hacks/installed", "/api/live/script", "/api/update/status", "/api/safestart":
+            begin = time.monotonic()
             m.ask(p)
+            if p == "/api/stats":  # its wait would hide all the others
+                m.apart += time.monotonic() - begin
 
     def viewer(_):
         end, n, since = time.monotonic() + max(3, 20 * SCALE), 1, 0
@@ -502,11 +512,11 @@ def lines(m):
     yield Line("roots", nothing, lambda i: m.ask("/api/roots"), count(1000), True)
     yield Line("a small folder", small, lambda i: m.ask("/api/list?path=" + MUSIC + "/small"), count(1000), True)
     yield Line("the page opened", small, page, count(100), True)
-    yield Line("%d MB up" % (size(512) // MB), nothing, lambda i: m.upload(MUSIC, "up", size(512) // MB))
-    yield Line("%d MB down" % (size(512) // MB), lambda: m.file("down", size(512)), lambda i: m.download("down"))
-    yield Line("ZIP of %d MB" % (size(500) // MB), lambda: [m.file("zip/%d" % i, size(500) // 10) for i in range(10)], lambda i: m.download("zip"))
-    yield Line("copy of %d MB" % (size(2048) // MB), lambda: [m.file("big/%d" % i, size(2048) // 4) for i in range(4)], lambda i: m.json("copy", {"src": MUSIC + "/big", "dst": MUSIC + "/big copy %d" % i}))
-    yield Line("%s, one viewer for %d s" % (VIEWER, max(3, 20 * SCALE)), nothing, viewer)
+    yield Line(UP, nothing, lambda i: m.upload(MUSIC, "up", size(512) // MB))
+    yield Line("512 MB down", lambda: m.file("down", size(512)), lambda i: m.download("down"))
+    yield Line("ZIP of 500 MB", lambda: [m.file("zip/%d" % i, size(500) // 10) for i in range(10)], lambda i: m.download("zip"))
+    yield Line("copy of 2048 MB", lambda: [m.file("big/%d" % i, size(2048) // 4) for i in range(4)], lambda i: m.json("copy", {"src": MUSIC + "/big", "dst": MUSIC + "/big copy %d" % i}))
+    yield Line(VIEWER, nothing, viewer)
 
 
 def times(program, where, number):
@@ -514,14 +524,14 @@ def times(program, where, number):
     Tried with the first program, and then the same for both."""
     with Manager(program, where) as m:
         line = list(lines(m))[number]
-        if line.what.startswith(VIEWER):
+        if line.what == VIEWER:
             return 1
         line.prepare()
 
         def room():  # each copy is a new folder. 1 GiB stays free
             return (mb_free(where) - 1100) // (size(2048) // MB) if line.what.startswith("copy") else 1 << 30
         n, i, took, used, real = 1, 0, 0, 0, time.monotonic()
-        while took < LONG / 2 and time.monotonic() - real < 5 and room() > 0:  # an upload can be nearly all waits
+        while took < LONG / 2 and time.monotonic() - real < 5 and room() > 0:
             if i > 1:
                 n = max(n + 1, int(n * min(10, LONG / max(took, 0.001))))
             n = min(n, room())
@@ -565,12 +575,15 @@ def one(program, where, number, n):
         line = list(lines(m))[number]
         line.prepare()
         time.sleep(1)
-        before, peak, begin = m.used(), Peak(m.memory), m.clock()
+        before, peak, waited, begin = m.used(), Peak(m.memory), m.waited, m.clock()
         for i in range(n):
             line.do(i)
         took = m.clock() - begin
         time.sleep(0.3)  # what is left to do after the answer
-        out = {line.what + (", %d times" % n if n > 1 else "") + ", ms": took * 1000, "   processor time, ms": m.used() - before, "   memory at its peak, MB": peak.stop()}
+        out = {line.what + (", %d times" % n if n > 1 else "") + ", ms": took * 1000}
+        if line.what == UP:
+            out[HELD] = (took - m.waited + waited) * 1000
+        out |= {"   processor time, ms": m.used() - before, "   memory at its peak, MB": peak.stop()}
         rest = round(REST / 6, 1) if line.small else REST
         time.sleep(rest)
         out["   memory %g s after it, MB" % rest] = m.memory()
@@ -597,28 +610,38 @@ def look(what, old, new):
     return "better" if min(old) - max(new) >= least(what, old) else "same"
 
 
-def verdict(what, old, new):
-    """(word, text, a limit of the plan is broken). Of two sets, both must say the same."""
-    words = {look(what, old[i:i + ROUNDS], new[i:i + ROUNDS]) for i in range(0, len(old), ROUNDS)}
-    word = words.pop() if len(words) == 1 else NOT_SURE if words & {"WORSE", NOT_SURE} else "same"
-    a, b = statistics.median(old), statistics.median(new)
-    out = word + (" %+.1f" % (b - a) if word in ("WORSE", NOT_SURE) else "") + ", sees +%.1f" % least(what, old)
-    broken = False
-    for name, limit, of_old, of_new in ("memory", 20, 0, b - a), ("write()", 50, max(old), max(new)), ("waited", 64, max(old), max(new)):
+def limit(what, old, new):
+    """(the limit of the plan, what one set says about it), or None."""
+    for name, most, of_old, of_new in ("memory", 20, 0, statistics.median(new) - statistics.median(old)), ("write()", 50, max(old), max(new)), ("waited", 64, max(old), max(new)):
         if name in what:
-            broken = of_new > limit >= of_old
-            out += ", limit %s: %s" % ("+20" if name == "memory" else limit, "BROKEN" if broken else "kept" if of_new <= limit else "BROKEN, by OLD too")
-    return word, out, broken
+            return "+20" if name == "memory" else most, "kept" if of_new <= most else BROKEN if of_old <= most else BROKEN + ", by OLD too"
 
 
-FOUND = {}  # "WORSE", NOT_SURE, "LIMIT BROKEN": the lines
+def verdict(what, old, new):
+    """(what counts at the end, text). Of two sets, both must say the same."""
+    if what == HELD:  # most of it is no loss: we would have waited anyway
+        return set(), "only shown"
+    sets = [(what, old[i:i + ROUNDS], new[i:i + ROUNDS]) for i in range(0, len(old), ROUNDS)]
+    words = {look(*x) for x in sets}
+    rise = statistics.median(new) - statistics.median(old)
+    word = words.pop() if len(words) == 1 else NOT_SURE if words & {"WORSE", NOT_SURE} and rise > 0 else "same"
+    found, out = {word}, word + (" %+.1f" % rise if word in ("WORSE", NOT_SURE) else "") + ", sees +%.1f" % least(what, old)
+    if limit(*sets[0]):
+        most, says = limit(*sets[0])[0], {limit(*x)[1] for x in sets}
+        says = says.pop() if len(says) == 1 else NOT_SURE if BROKEN in says else BROKEN + ", by OLD too"
+        found.add("LIMIT " + says if says == BROKEN else says)
+        out += ", limit %s: %s" % (most, says)
+    return found & {"WORSE", "LIMIT BROKEN", NOT_SURE}, out
+
+
+FOUND = {}  # "WORSE", "LIMIT BROKEN", NOT_SURE: the lines
 
 
 def table(measure):
-    """measure() gives {line: values} for each program. Is a line WORSE, all is measured once more:
-    of about 70 lines, one is often apart by chance. Not twice."""
+    """measure() gives {line: values} for each program. Is a line WORSE or a limit broken, all is measured
+    once more: of about 70 lines, one is often apart by chance. Not twice."""
     results = measure()
-    if len(results) == 2 and any(look(what, *(r[what] for r in results)) == "WORSE" for what in results[0]):
+    if len(results) == 2 and any(verdict(what, *(r[what] for r in results))[0] - {NOT_SURE} for what in results[0]):
         for r, more in zip(results, measure()):
             for what, values in more.items():
                 r[what] += values
@@ -626,8 +649,8 @@ def table(measure):
     for what in results[0]:
         all, text = [r[what] for r in results], ""
         if len(all) == 2:
-            word, text, broken = verdict(what, *all)
-            for x in [word] * (word in ("WORSE", NOT_SURE)) + ["LIMIT BROKEN"] * broken:
+            found, text = verdict(what, *all)
+            for x in found:
                 FOUND.setdefault(x, []).append(what.strip() if what == first else "%s: %s" % (first, what.strip()))
         print("%-52s %s" % (what, "".join("%-34s" % middle(v) for v in all) + text), flush=True)
 
@@ -668,6 +691,8 @@ def main():
     if len(o.programs) > 2:
         sys.exit(__doc__)
     names = [x.what for x in lines(None)]
+    if not any(o.only in x for x in ("idle", *names)):
+        sys.exit("--only %s: no such line. There are: idle; %s" % (o.only, "; ".join(names)))
     # The largest: both folders of the copy. 1 GiB stays free, Live may need it
     room(o.folder, 1024 + 2 * size(2048) // MB + 40)
     with open("/proc/meminfo") as f:
@@ -678,6 +703,8 @@ def main():
     for p in o.programs:
         with Manager(p, o.folder) as m:
             print("%s: %s" % (p, m.parts() or "Go, no Rust part"))
+    if SCALE != 1:
+        print("SCALE=%g: all is smaller and shorter than the names say" % SCALE)
     print("%-52s %s" % ("%d rounds: middle (smallest to largest)" % ROUNDS, "".join("%-34s" % ("  " + x[-30:]) for x in o.programs)), flush=True)
     if o.only in "idle":
         table(lambda: idle(o.folder, o.programs))
