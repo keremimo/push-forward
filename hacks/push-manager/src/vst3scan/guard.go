@@ -17,9 +17,12 @@ package vst3scan
 //     guard is gone, then look for Live again. So never two starts at once.
 //     No answer in 30 s = it is frozen, go on without it.
 //  5. Input closed, or no line for 180 s after the first script: guard takes
-//     over. No script yet: Live was not stopped, end. Else it waits until the last
-//     script is gone (30 s, then kills it), does 8 and the pause after a stop, and
-//     "start Live" (9). From then on it says no "ok".
+//     over. From then on it says no "ok".
+//     No script yet: nobody stopped Live. The old stack runs (16 a.): marker goes,
+//     end. None of the ones we wrote down lives: start (9). Else: leave all as it is,
+//     with the marker.
+//     A script was told: wait until the last one is gone (30 s, then kill it), do 8
+//     and the pause after a stop, then start (9).
 //  6. Changes begin after 8 and end 60 s later. So the guard never starts Live in
 //     the middle of a change.
 //  7. Next Push Manager with a marker waits until the lock is free, then looks.
