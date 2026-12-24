@@ -588,7 +588,7 @@ impl Store {
         if !state.plugins.iter().any(|p| waits(&p)) {
             return Ok(Applied::default());
         }
-        let homes = Homes::make(self)?;
+        let homes = Homes::to_put_in(self)?;
         let mut change = Change::new(self, homes, clock, Clock(None), true);
         for old in state.plugins.clone().iter().filter(waits) {
             if only && !change.homes.has_empty(old)? {
@@ -735,7 +735,7 @@ impl Store {
         #[cfg(test)]
         let stop = disk::cut::hash_time().map_or(stop, |time| until.min(Instant::now() + time));
         let homes = match before.plugins.iter().any(|p| p.phase == STAGED) {
-            true => Homes::make(self)?,
+            true => Homes::to_put_in(self)?,
             false => Homes::open(self)?,
         };
         let clocks = (Clock(Some(stop)), Clock(Some(until)));

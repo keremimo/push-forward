@@ -3273,6 +3273,7 @@ def _(t):
     t.start()
     t.do("/api/live/plugin-folders")
     t.post("live/plugin-folders/add", {"plugin": "a", "path": ["b"]})
+    t.do("/api/live/plugin-folders", "PUT", {"folders": []}, name="a link: PUT")
     os.remove(path)
     os.mkdir(path)
     t.changed()

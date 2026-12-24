@@ -213,6 +213,8 @@ fn apply_power_cut() {
         sh.restarted();
         sh.want_file(sh.so("Vital.vst3"), after);
         assert_eq!(tree(sh.dir("staged")), [""; 0]);
+        // nothing goes in there: it is not made again
+        assert_eq!(sh.dir("staged").exists(), name != "nothing staged");
     }
 }
 

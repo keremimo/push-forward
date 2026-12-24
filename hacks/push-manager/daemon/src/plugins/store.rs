@@ -388,13 +388,21 @@ impl<'a> Homes<'a> {
 
     /// Makes those that are not there.
     pub fn make(store: &'a Store) -> Done<Homes<'a>> {
+        let staged = store.disk.make(&top(&store.paths.dir)?, "staged")?;
+        Ok(Homes {
+            staged: Some(staged),
+            ..Homes::to_put_in(store)?
+        })
+    }
+
+    /// Bundles go out of staged/: only the folder that they go to is made.
+    pub fn to_put_in(store: &'a Store) -> Done<Homes<'a>> {
         let (top_of, name) = store.vst3_way()?;
         let hidden = store.tmp()?;
         let vst3 = store.disk.make_for_user(&top(top_of)?, name, &hidden)?;
         Ok(Homes {
             vst3: Some(vst3.0),
-            staged: Some(store.disk.make(&top(&store.paths.dir)?, "staged")?),
-            store,
+            ..Homes::open(store)?
         })
     }
 

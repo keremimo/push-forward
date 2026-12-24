@@ -1258,6 +1258,7 @@ fn a_while() {
 fn off_by_default_and_then_on() {
     let env = Env::new();
     let syn = env.syn();
+    let _ = fs::remove_dir(env.ours(""));
     let racks = env.timer();
     racks.begin();
     let get = || env.racks(&racks, Method::GET, STATE, "");
@@ -1266,6 +1267,7 @@ fn off_by_default_and_then_on() {
     assert_eq!(get(), (200, want));
     let post = |path, body| env.racks(&racks, Method::POST, path, body);
     assert_eq!(post(REBUILD, "").0, 409);
+    assert!(!env.ours("").exists()); // only looked
     assert_eq!(
         post(STATE, ON),
         (200, json!({ "enabled": true, "ok": true }))

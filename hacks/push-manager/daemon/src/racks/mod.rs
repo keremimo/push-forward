@@ -19,6 +19,7 @@ use axum::response::Response;
 use axum::routing::any;
 use serde_json::{Value, json};
 use std::fs;
+use std::io::ErrorKind;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -187,6 +188,12 @@ impl Racks {
     }
 
     fn read_switch(&self) -> Result<bool, String> {
+        // never on: do not make the folder only to look
+        if let Err(e) = fs::symlink_metadata(&self.owner.paths.racks)
+            && e.kind() == ErrorKind::NotFound
+        {
+            return Ok(false);
+        }
         match self.ours()?.read(SETTINGS, top::MOST)? {
             There::Nothing => Ok(false),
             There::Else => Err("this is not a plain file".into()),

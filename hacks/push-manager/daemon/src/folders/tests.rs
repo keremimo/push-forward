@@ -120,8 +120,14 @@ fn a_missing_file_is_empty_and_a_bad_one_an_error() {
         assert!(load().is_err(), "{bad}");
     }
     fs::remove_file(file(&part)).unwrap();
-    symlink("/etc/passwd", file(&part)).unwrap();
+    let other = file(&part).with_file_name("other.json");
+    fs::write(&other, "mine").unwrap();
+    symlink(&other, file(&part)).unwrap();
     assert!(load().is_err());
+    let e = open(&part).save(&Tree::default()).unwrap_err();
+    assert!(e.ends_with("this is not a plain file"), "{e}");
+    assert_eq!(fs::read_link(file(&part)).unwrap(), other);
+    assert_eq!(fs::read(&other).unwrap(), b"mine");
 }
 
 #[test]

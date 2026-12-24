@@ -219,6 +219,8 @@ impl Tree {
     }
 }
 
+const ODD: &str = "this is not a plain file";
+
 /// The file, in its opened folder.
 pub struct File {
     top: Top,
@@ -239,7 +241,7 @@ impl File {
     pub fn load(&self) -> Result<Tree, String> {
         match self.top.read(&self.name, 16 * MOST as u64)? {
             There::Nothing => Ok(Tree::default()),
-            There::Else => Err("this is not a plain file".into()),
+            There::Else => Err(ODD.into()),
             There::File(text) => {
                 let all = serde_json::from_slice(&text).map_err(|e| e.to_string())?;
                 Tree::read(&all)
@@ -248,6 +250,10 @@ impl File {
     }
 
     fn save(&self, tree: &Tree) -> Result<(), String> {
+        // a link of the user stays. A file that cannot be read may be replaced
+        if let Ok(There::Else) = self.top.read(&self.name, 16 * MOST as u64) {
+            return Err(format!("{}: {ODD}", self.name));
+        }
         let text = go_text(&tree.json(), 2) + "\n";
         self.top.put(&self.name, text.as_bytes())
     }
