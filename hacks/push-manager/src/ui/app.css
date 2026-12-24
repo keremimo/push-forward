@@ -786,6 +786,9 @@ body.has-update-bar { padding-bottom: 52px; }
 .plug-meta { font-size: 13px; color: var(--grey-mid); }
 .plug-status { font-size: 13px; }
 .plug-btns { display: flex; gap: 8px; flex-shrink: 0; }
+.plug-switch[aria-checked="true"] { background: var(--blue); border-color: var(--blue); color: #fff; }
+.plug-wins { list-style: none; padding: 0 0 8px 20px; }
+.plug-wins li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; }
 .plug-more { padding: 0 0 12px 20px; font-size: 13px; color: var(--grey-mid); }
 .plug-more ul { list-style: none; }
 .plug-more li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
@@ -818,6 +821,10 @@ body.win-on #footer { display: none; }
 #view-window :focus-visible, #win-digits:focus-visible { outline: 2px solid var(--black); outline-offset: 2px; }
 .win-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px var(--px); }
 #win-say { flex: 1 1 200px; min-width: 0; font-size: 13px; color: var(--grey-mid); overflow-wrap: anywhere; }
+#win-browsers { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; font-size: 13px; color: var(--grey-mid); }
+#win-browsers[hidden] { display: none; }
+#win-link { background: var(--yellow); color: rgb(22, 22, 24); font-size: 14px; font-weight: 600; }
+#win-link-msg { min-width: 0; overflow-wrap: anywhere; }
 #win-prog { margin: 0; flex-shrink: 0; }
 #win-screen { flex: 1; min-height: 0; }
 #win-text, #win-digits {

@@ -117,6 +117,10 @@
     </div>
     <p id="plug-info" class="plug-info" hidden></p>
     <div id="plug-rows"></div>
+    <div id="win-browsers" hidden>
+      <span>A browser that had a right PIN opens plugin windows without one, until it was not used for 90 days.</span>
+      <button class="plug-btn" data-act="forget">Forget all browsers</button>
+    </div>
   </div>
 
   <!-- A plugin's own window -->
@@ -127,6 +131,10 @@
       <button class="plug-btn go" id="win-again" hidden>Open again</button>
       <button class="plug-btn" id="win-give" hidden>Send sound to Live</button>
       <button class="plug-btn" id="win-close">Close</button>
+    </div>
+    <div id="win-link" class="win-bar" hidden>
+      <span id="win-link-msg" role="status" aria-live="polite"></span>
+      <button class="plug-btn go" id="win-step"></button>
     </div>
     <div id="win-prog" class="plug-prog" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" hidden><div></div></div>
     <div id="win-screen"></div>

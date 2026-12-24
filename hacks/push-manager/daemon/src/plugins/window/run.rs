@@ -1,7 +1,7 @@
 //! One window from its start to its end: Xvnc and the plugin's program, both as user ableton. This
 //! thread is their parent. They end with it, see `be_small` in window/src/window.rs.
 
-use super::pace::Pace;
+use super::pace::{Pace, SHARES};
 use super::screen::{Programs, ready};
 use super::{Phase, Windows, devices};
 use crate::log;
@@ -11,11 +11,12 @@ use rustix::param::page_size;
 use rustix::process::{
     Pid, Resource, Rlimit, Signal, geteuid, getrlimit, kill_process_group, setrlimit,
 };
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::Shutdown;
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, chown};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, chown};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -38,8 +39,12 @@ const FROZEN: Duration = Duration::from_secs(60);
 const ALONE: Duration = Duration::from_secs(30);
 /// Without input, in seconds. Xvnc looks itself.
 const IDLE: &str = "900";
-/// This file in plugin-window/ turns the graphics chip on, for the next window.
-const GPU: &str = "gpu";
+/// This file in plugin-window/ turns the graphics chip off, for the next window.
+const NO_GPU: &str = "no-gpu";
+const GPU: &str = "/dev/dri/renderD128";
+const DRIVERS: &str = "/usr/lib/dri";
+/// Ended so soon after it was open: with the graphics chip, we try it without.
+const SOON: Duration = Duration::from_secs(15);
 /// Nice 15, as the kernel counts it for its limit.
 const BACK: u64 = 5;
 const LOOK: Duration = Duration::from_secs(1);
@@ -102,8 +107,48 @@ pub fn window(all: &Windows, store: &Store, number: u64) -> Result<(), String> {
     let device = devices.into_iter().nth(at.unwrap_or(0));
     all.with(number, |s| s.linked = device.as_ref().map(|(n, _)| *n));
     let link = device.map(|(_, socket)| socket);
-    let opened = Opened::new(all, number, &programs, (&bundle, link.as_deref()))?;
-    let alive = opened.alive(all, number, &stop);
+    let gpu = has_gpu(&programs.home) && !all.all().no_gpu.contains(&plugin);
+    let what = (&*bundle, link.as_deref());
+    let (ended, soon) = one(all, number, &programs, what, gpu, &stop);
+    if !(gpu && soon) || stop.stopped() {
+        return ended;
+    }
+    log::line(&format!(
+        "window: {plugin}: again without the graphics chip"
+    ));
+    all.all().no_gpu.insert(plugin);
+    all.with(number, |s| {
+        (s.phase, s.manual) = (Phase::Starts, false);
+        (s.token, s.socket, s.input, s.alone) = (None, None, None, None);
+        if let Some(viewer) = s.viewer.take() {
+            let _ = viewer.shutdown(Shutdown::Both);
+        }
+    });
+    report("Opening the window without the graphics chip", 0, 0);
+    one(all, number, &programs, what, false, &stop).0
+}
+
+/// All users can open it: the programs run as one without groups.
+fn has_gpu(home: &Path) -> bool {
+    let open = fs::metadata(GPU).is_ok_and(|m| m.mode() & 0o6 == 0o6);
+    open && Path::new(DRIVERS).is_dir() && !home.join(NO_GPU).exists()
+}
+
+/// true: a program ended by itself, before the window was open or soon after.
+fn one(
+    all: &Windows,
+    number: u64,
+    programs: &Programs,
+    what: (&Path, Option<&Path>),
+    gpu: bool,
+    stop: &crate::run::Stop,
+) -> (Result<(), String>, bool) {
+    let opened = match Opened::new(all, number, programs, what, gpu) {
+        Ok(opened) => opened,
+        Err(e) => return (Err(e), true),
+    };
+    let (alive, soon) = opened.alive(all, number, stop);
+    let plugin = what.0.file_name().unwrap_or_default().to_string_lossy();
     let Opened { said, .. } = opened; // both have ended now
     if alive.is_err() {
         let said = said
@@ -115,7 +160,7 @@ pub fn window(all: &Windows, store: &Store, number: u64) -> Result<(), String> {
             log::line(&format!("window: {plugin}: {line}"));
         }
     }
-    alive
+    (alive, soon)
 }
 
 struct Opened {
@@ -125,6 +170,10 @@ struct Opened {
     news: Receiver<News>,
     said: Said,
     socket: PathBuf,
+    gpu: bool,
+    /// Live, and the socket of the device in it.
+    link: Option<(u32, PathBuf)>,
+    begun: Instant,
 }
 
 type Said = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
@@ -135,6 +184,7 @@ impl Opened {
         number: u64,
         programs: &Programs,
         (bundle, link): (&Path, Option<&Path>),
+        gpu: bool,
     ) -> Result<Opened, String> {
         let user = User::find("ableton").map_err(|e| e.to_string())?;
         let place = programs.home.join("run");
@@ -171,28 +221,42 @@ impl Opened {
         let environment = environment(all.live.number(), &user);
         let said = Said::default();
 
-        // a switch to try, not finished: with the graphics chip Xvnc also needs the Push's own driver,
-        // else it cannot take the pictures that a plugin has drawn there
-        let gpu = programs.home.join(GPU).exists();
-        let mut drivers = programs.xvnc.clone().into_os_string();
-        if gpu {
-            drivers.push(":/usr/lib/dri");
-        }
-        let gpu = if gpu { "/dev/dri/renderD128" } else { "" };
+        // Xvnc needs the Push's own driver for the chip, to take the pictures that a plugin draws there
+        let ours = programs.xvnc.as_os_str();
+        let (node, drivers) = match gpu {
+            true => (
+                GPU,
+                [OsStr::new(DRIVERS), OsStr::new(":"), ours]
+                    .into_iter()
+                    .collect(),
+            ),
+            false => ("", ours.to_owned()),
+        };
+
+        // a large picture only with the chip: without it, each point costs the processor
+        let room = all.with(number, |s| {
+            s.gpu = gpu;
+            s.room.filter(|_| gpu)
+        });
+        let room = room.flatten();
+        // some plugins take their size from the screen: Vital takes four fifths
+        let first = room.map_or((800, 600), |r| (r.width / 4 * 5, r.height / 4 * 5));
 
         let mut command = Command::new(&programs.ours);
         command
             .env_clear()
             .envs(environment.iter().map(|(k, v)| (k, v)))
             .env("LD_LIBRARY_PATH", programs.xvnc.join("lib"))
-            .env("LIBGL_DRIVERS_PATH", drivers)
+            .env("LIBGL_DRIVERS_PATH", &drivers as &OsString)
+            .env("GBM_DRIVERS_PATH", DRIVERS)
             .arg("--run")
             .arg(programs.xvnc.join("Xvnc"))
             .args(["-displayfd", "1", "-Log", "*:stderr:0", "-auth"])
             .arg(&cookie)
             .args([
+                "-noreset",
                 "-geometry",
-                "800x600",
+                &format!("{}x{}", first.0, first.1),
                 "-depth",
                 "24",
                 "-rfbport",
@@ -206,7 +270,7 @@ impl Opened {
                 "-nolisten",
                 "tcp",
                 "-rendernode",
-                gpu,
+                node,
             ])
             .args(["-MaxIdleTime", IDLE, "-xkbdir", "/usr/share/X11/xkb"])
             .stdin(Stdio::null());
@@ -232,6 +296,9 @@ impl Opened {
         if let Some(socket) = link {
             command.arg("--link").arg(socket);
         }
+        if let Some(room) = room {
+            command.arg("--room").arg(room.text());
+        }
         let mut program = start(&mut command)?;
         let (send, news) = channel();
         listen(&mut program.0, send, &said)?;
@@ -243,13 +310,38 @@ impl Opened {
             news,
             said,
             socket,
+            gpu,
+            link: all.live.number().zip(link.map(Path::to_path_buf)),
+            begun: Instant::now(),
         })
     }
 
     /// Until one of them ends or must end.
-    fn alive(&self, all: &Windows, number: u64, stop: &crate::run::Stop) -> Result<(), String> {
+    /// true: see `one`.
+    fn alive(
+        &self,
+        all: &Windows,
+        number: u64,
+        stop: &crate::run::Stop,
+    ) -> (Result<(), String>, bool) {
+        let mut opened = None;
+        let mut fell = false;
+        let ended = self.watch(all, number, stop, &mut opened, &mut fell);
+        let soon = opened.is_none_or(|at: Instant| at.elapsed() < SOON);
+        (ended, fell && soon && !self.lost_live())
+    }
+
+    fn watch(
+        &self,
+        all: &Windows,
+        number: u64,
+        stop: &crate::run::Stop,
+        opened: &mut Option<Instant>,
+        fell: &mut bool,
+    ) -> Result<(), String> {
         let both = [&self.screen, &self.program].map(|p| Pid::from_child(&p.0));
-        let _pace = Pace::hold(both);
+        let touch = all.with(number, |s| s.touch.clone()).unwrap_or_default();
+        let _pace = Pace::hold(both, SHARES[usize::from(!self.gpu)], touch);
         let begun = Instant::now();
         let (mut open, mut last) = (false, Instant::now());
         loop {
@@ -266,6 +358,7 @@ impl Opened {
                                 || words.next().and_then(|n| n.parse().ok()).unwrap_or(0);
                             let size = (size(), size());
                             open = true;
+                            *opened = Some(Instant::now());
                             all.with(number, |s| {
                                 (s.phase, s.size) = (Phase::Open, size);
                                 s.socket = Some(self.socket.clone());
@@ -278,6 +371,7 @@ impl Opened {
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Ok(News::Over) | Err(RecvTimeoutError::Disconnected) => {
+                    *fell = true;
                     return Err(self.why(open));
                 }
             }
@@ -298,14 +392,38 @@ impl Opened {
         }
     }
 
+    /// It ends with the device that it is connected with.
+    fn lost_live(&self) -> bool {
+        self.link
+            .as_ref()
+            .is_some_and(|(_, socket)| !socket.exists())
+            || self.live_ended()
+    }
+
+    fn live_ended(&self) -> bool {
+        self.link.as_ref().is_some_and(|(live, _)| {
+            let state = fs::read_to_string(format!("/proc/{live}/stat"));
+            !state.is_ok_and(|s| !is_zombie(&s))
+        })
+    }
+
     /// The plugin's program has ended.
     fn why(&self, open: bool) -> String {
         // Xvnc ends first when nobody touches it. A moment, for its own end to be seen
         thread::sleep(Duration::from_millis(200));
+        if self.live_ended() {
+            return "Live was restarted or has stopped, so this window was closed. Open it again when Live runs.".into();
+        }
+        if self.lost_live() {
+            return "This plugin is not in your Set any more, so its window was closed.".into();
+        }
         let state = fs::read_to_string(format!("/proc/{}/stat", self.screen.0.id()));
-        let gone = state.is_ok_and(|s| s.rsplit(')').next().is_some_and(|s| s.starts_with(" Z")));
-        if gone && open {
-            return "The window was closed: nobody used it for 15 minutes.".into();
+        if open && state.is_ok_and(|s| is_zombie(&s)) {
+            return match self.begun.elapsed() > Duration::from_secs(14 * 60) {
+                true => "The window was closed: nobody used it for 15 minutes.",
+                false => "The screen program has stopped. Live is not affected.",
+            }
+            .into();
         }
         if open {
             return "The plugin has stopped. Live is not affected.".into();
@@ -318,6 +436,11 @@ impl Opened {
         let last = said.lines().last().unwrap_or("it stopped");
         format!("The plugin cannot show its window: {last}. Live is not affected.")
     }
+}
+
+/// From /proc/.../stat: ended, and its parent has not looked yet.
+fn is_zombie(stat: &str) -> bool {
+    stat.rsplit(')').next().is_some_and(|s| s.starts_with(" Z"))
 }
 
 /// Lines of its output, and the end of its error text.

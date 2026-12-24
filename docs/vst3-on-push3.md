@@ -188,8 +188,8 @@ The row then says **Installed, copied by hand** again.
 **Open window** shows a plugin's own window in the web page, on a computer or a phone. Use it to
 type a serial number, to log in, or to look at the plugin's presets and settings.
 
-1. Press **Open window** at an installed plugin. Your Push shows a PIN.
-2. Type the PIN in the page. The first time, Push Manager downloads a program of 15 MB for the
+1. Press **Open window** at an installed plugin. The first time in a browser, your Push shows a PIN.
+2. Type the PIN in the page. Also the first time, Push Manager downloads a program of 15 MB for the
    picture, so the Push must be on the internet.
 3. Use the window with the mouse, or touch it. To type, press on a text field of the plugin first.
    On a phone, use the text field below the window: **Send text**, **Enter**, **Delete**.
@@ -199,7 +199,7 @@ The window is a second copy of the plugin. What you change there does not change
 plugin saves on the disk, such as a preset or a serial number, is saved in the same place as from
 Live. Some plugins look for it only when they load: restart Live, or load the plugin again.
 
-**Edit live.** Turn this switch on at a plugin and press **Restart Live**. From then on, the window
+**Edit live.** Turn this switch on in the plugin's row, or in its window, and press **Restart Live**. From then on, the window
 changes the plugin in your Set: a knob, a preset. What you turn on the Push moves in the window too.
 If the plugin is in your Set more than once, the page asks which one: the numbers follow the order in
 which Live loaded them. Turn the switch off and restart Live, and Live has the plugin itself again.
@@ -211,9 +211,9 @@ The window closes by itself after 15 minutes without use, 30 seconds after you l
 when the plugin crashes or needs too much memory. Live runs on.
 
 Only plugins for Linux have the button. Zoom, copy and paste, and Windows plugins do not work yet.
-A window gets only the processor time that Live leaves, and 30 % of one core at most. So a plugin
-that draws all the time, such as Vital, moves slowly in it.
-Tested in a container on a computer, with Surge XT and Vital. Not yet tested in full on a Push.
+A window gets only the processor time that Live leaves. The graphics chip of the Push draws it if it
+can. Without the chip, a plugin that draws all the time, such as Vital, moves slowly.
+Tried on one Push 3 with Vital. Most checks ran in a container on a computer, with Surge XT and Vital.
 
 ### If you uninstall Push Hack
 

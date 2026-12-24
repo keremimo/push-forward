@@ -622,6 +622,10 @@ impl Component {
 }
 
 pub struct Plugin {
+    /// of its window, before we asked for another size
+    pub natural: (i32, i32),
+    /// Its size is not the natural one, because we asked.
+    pub scaled: Cell<bool>,
     pub name: String,
     class: TUID,
     factory: ComPtr<IPluginFactory>,
@@ -692,6 +696,26 @@ pub fn be_idle() {
     unsafe { libc::sched_setscheduler(0, libc::SCHED_IDLE, &none) };
 }
 
+/// In the page, in real pixels.
+#[derive(Clone, Copy)]
+pub struct Room {
+    pub width: f64,
+    pub height: f64,
+    /// real pixels for one of the page
+    pub scale: f64,
+}
+
+fn size(view: &ComPtr<IPlugView>) -> (i32, i32) {
+    let mut size = ViewRect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    unsafe { view.getSize(&mut size) };
+    (size.right - size.left, size.bottom - size.top)
+}
+
 impl Plugin {
     /// `class`: None takes the first one that makes or changes sound.
     pub fn load(so: &Path, class: Option<[u8; 16]>, screen: Rc<Screen>) -> Result<Plugin, String> {
@@ -745,6 +769,8 @@ impl Plugin {
                 hidden: None,
                 controller,
                 separate,
+                scaled: Cell::new(false),
+                natural: (0, 0),
                 view: None,
                 exit: symbol(library, c"ModuleExit"),
             })
@@ -778,7 +804,7 @@ impl Plugin {
     }
 
     /// Makes the window. Gives its size.
-    pub fn show(&mut self) -> Result<(i32, i32), String> {
+    pub fn show(&mut self, room: Option<Room>) -> Result<(i32, i32), String> {
         if self.hidden.is_none() {
             let state = self.window.state();
             self.tell_controller(&state);
@@ -791,9 +817,11 @@ impl Plugin {
             }
             let frame = self.host.as_com_ref::<IPlugFrame>();
             view.setFrame(frame.map_or(null_mut(), |f| f.as_ptr()));
-            let mut size: ViewRect = std::mem::zeroed();
-            view.getSize(&mut size);
-            let (width, height) = (size.right - size.left, size.bottom - size.top);
+            self.natural = size(&view);
+            if let Some(room) = room {
+                self.scale(&view, room.scale);
+            }
+            let (width, height) = size(&view);
             let screen = &self.host.screen;
             screen
                 .make(&self.name, width, height)
@@ -804,7 +832,59 @@ impl Plugin {
             if done != kResultOk {
                 return Err("the plugin cannot open its window".into());
             }
-            Ok((width, height))
+        }
+        if let Some(room) = room {
+            self.fit(room);
+            let now = self.view.as_ref().map(size);
+            self.scaled.set(now.is_some_and(|now| now != self.natural));
+        }
+        Ok(self.view.as_ref().map(size).unwrap_or_default())
+    }
+
+    /// Not every plugin can do it.
+    fn scale(&self, view: &ComPtr<IPlugView>, scale: f64) -> bool {
+        let Some(can) = view.cast::<IPlugViewContentScaleSupport>() else {
+            return false;
+        };
+        unsafe { can.setContentScaleFactor(scale as f32) == kResultOk }
+    }
+
+    /// As large as the page has room, in the proportions that the plugin wants.
+    pub fn fit(&self, room: Room) {
+        let Some(view) = &self.view else { return };
+        let (width, height) = self.natural;
+        if width < 1 || height < 1 {
+            return;
+        }
+        let most = (room.width / f64::from(width)).min(room.height / f64::from(height));
+        if unsafe { view.canResize() } != kResultTrue {
+            // its size follows only from the scale
+            if self.scale(view, most.max(1.0)) {
+                let (width, height) = size(view);
+                self.host.screen.resize(width, height);
+            }
+            return;
+        }
+        self.scale(view, room.scale);
+        let mut factor = most;
+        for _ in 0..20 {
+            let mut rect = ViewRect {
+                left: 0,
+                top: 0,
+                right: (f64::from(width) * factor) as i32,
+                bottom: (f64::from(height) * factor) as i32,
+            };
+            unsafe { view.checkSizeConstraint(&mut rect) };
+            let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+            let fits = f64::from(w) <= room.width && f64::from(h) <= room.height;
+            if fits || factor < 0.2 {
+                if w > 0 && h > 0 && (w, h) != size(view) {
+                    self.host.screen.resize(w, h);
+                    unsafe { view.onSize(&mut rect) };
+                }
+                return;
+            }
+            factor *= 0.95; // it has steps
         }
     }
 

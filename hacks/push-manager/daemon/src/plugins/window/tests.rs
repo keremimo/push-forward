@@ -15,18 +15,59 @@ fn with_pin(all: &Windows, digits: &str) {
     });
 }
 
-#[test]
-fn a_pin_can_be_guessed_five_times() {
-    let part = Part::new();
-    let all = windows(&part);
-    let store = Store::open(
+pub fn store(part: &Part) -> Arc<Store> {
+    Store::open(
         &part.owner.paths,
         Vec::new(),
         &part.app.link,
         part.app.steps(),
-    );
-    let store = store.unwrap();
-    let open = |plugin: &str, pin: &str| all.open(&store, [plugin.into(), pin.into(), "".into()]);
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_right_pin_is_asked_once() {
+    let part = Part::new();
+    let all = windows(&part);
+    let store = store(&part);
+    let bundle = part.owner.paths.vst3.join("A.vst3/Contents/x86_64-linux");
+    std::fs::create_dir_all(bundle).unwrap();
+    let open = |pin: &str, secret: Option<&str>| {
+        all.open(
+            &store,
+            ["A.vst3".into(), pin.into(), "".into(), "".into()],
+            secret,
+        )
+    };
+    assert!(open("", None).is_err());
+    assert!(open("", Some(&"0".repeat(64))).is_err());
+    assert_eq!(all.all().wrong, 0);
+    with_pin(&all, "123456");
+    let (_, secret) = open("123 456", None).unwrap();
+    let secret = secret.unwrap();
+    let (session, again) = open("", Some(&secret)).unwrap();
+    assert_eq!(again.as_ref(), Some(&secret));
+    // our own window stays, the one of another browser does not
+    let session = session["session"].as_str().unwrap().to_owned();
+    all.forget(&store, [session.clone()]).unwrap();
+    assert!(all.mine(&session, |_| ()).is_ok());
+    assert!(open("", Some(&secret)).is_err());
+    all.forget(&store, ["".into()]).unwrap();
+    assert!(all.mine(&session, |_| ()).is_err());
+}
+
+#[test]
+fn a_pin_can_be_guessed_five_times() {
+    let part = Part::new();
+    let all = windows(&part);
+    let store = store(&part);
+    let open = |plugin: &str, pin: &str| {
+        all.open(
+            &store,
+            [plugin.into(), pin.into(), "".into(), "".into()],
+            None,
+        )
+    };
     assert!(
         open("A.vst3", "123456")
             .unwrap_err()
@@ -41,7 +82,12 @@ fn a_pin_can_be_guessed_five_times() {
             .contains("too old")
     );
     for _ in 1..TRIES {
-        assert!(open("A.vst3", "").unwrap_err().text.contains("not the PIN"));
+        assert!(
+            open("A.vst3", "1")
+                .unwrap_err()
+                .text
+                .contains("not the PIN")
+        );
     }
     assert!(
         open("A.vst3", "123457")
@@ -103,4 +149,13 @@ fn only_devices_of_this_live_in_their_order() {
     assert_eq!(numbers(Some(7)), [2, 10]);
     assert!(numbers(None).is_empty());
     fs::remove_dir_all(&top).unwrap();
+}
+
+#[test]
+fn the_room_of_a_page() {
+    let room = Room::read("2614 1464.5 2").unwrap();
+    assert_eq!(room.text(), "2560 1464 2.000");
+    for bad in ["", "1", "1 2", "a b c", "NaN 5 1", "-1 5 1", "9 9 0"] {
+        assert_eq!(Room::read(bad), None, "{bad}");
+    }
 }

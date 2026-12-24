@@ -2,7 +2,7 @@
 
 use crate::compare::Base;
 use crate::link::{Link, Message};
-use crate::plugin::Plugin;
+use crate::plugin::{Plugin, Room};
 use crate::screen::Screen;
 use rustix::process::{Pid, Resource, Rlimit, Signal};
 use rustix::thread::CpuSet;
@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 const NICE: i32 = 15;
 const ALIVE: Duration = Duration::from_secs(2);
+const AGAIN: &str = "PLUGIN_WINDOW_AGAIN";
 /// With a link: how often we look for a held knob.
 const LOOK: Duration = Duration::from_millis(20);
 /// After the last touch: did more than parameters change?
@@ -33,11 +34,12 @@ pub fn main(args: &[OsString]) -> Done {
         let (program, args) = args[1..].split_first().ok_or("which program?")?;
         return Err(Command::new(program).args(args).exec().into());
     }
-    let (mut link, mut class) = (None, None);
+    let (mut link, mut class, mut room) = (None, None, None);
     let (bundle, rest) = args.split_first().ok_or("which plugin?")?;
     for pair in rest.chunks(2) {
         match (pair[0].to_str(), pair.get(1)) {
             (Some("--link"), Some(path)) => link = Some(PathBuf::from(path)),
+            (Some("--room"), Some(text)) => room = text.to_str().and_then(read_room),
             (Some("--class"), Some(hex)) => {
                 class = Some(read_class(hex.to_str()).ok_or("bad class")?)
             }
@@ -55,7 +57,19 @@ pub fn main(args: &[OsString]) -> Done {
         plugin.link(&state, &controller);
         link
     });
-    let (width, height) = plugin.show()?;
+    let (width, height) = plugin.show(room)?;
+    // JUCE reads the size of the screen once, when it loads, and keeps its menus inside, but it forgets
+    // our scale there. So such a plugin starts a second time, on a screen of its size without scale
+    if plugin.scaled.get() && std::env::var_os(AGAIN).is_none() {
+        screen.resize(plugin.natural.0, plugin.natural.1);
+        rustix::stdio::dup2_stdout(&out)?;
+        let program = std::env::current_exe()?;
+        return Err(Command::new(program)
+            .args(args)
+            .env(AGAIN, "1")
+            .exec()
+            .into());
+    }
     screen.focus();
     let name = plugin.name.replace(char::is_control, " ");
     writeln!(out, "open {width} {height} {name}")?;
@@ -94,6 +108,19 @@ fn be_small() {
         one.set(last);
         let _ = rustix::thread::sched_setaffinity(us, &one);
     }
+}
+
+/// "2560 1464 2.000"
+fn read_room(text: &str) -> Option<Room> {
+    let all: Vec<f64> = text.split(' ').filter_map(|n| n.parse().ok()).collect();
+    let [width, height, scale] = all[..] else {
+        return None;
+    };
+    Some(Room {
+        width,
+        height,
+        scale,
+    })
 }
 
 fn read_class(hex: Option<&str>) -> Option<[u8; 16]> {
@@ -161,6 +188,9 @@ fn turn(plugin: &mut Plugin, screen: &Screen, mut link: Option<Link>, out: &mut 
             said.push_str(&String::from_utf8_lossy(&piece[..n]));
             while let Some(end) = said.find('\n') {
                 send |= said[..end] == *"send";
+                if let Some(room) = said[..end].strip_prefix("size ").and_then(read_room) {
+                    plugin.fit(room);
+                }
                 said.drain(..=end);
             }
         }

@@ -1,45 +1,78 @@
 //! A window may not eat the processor beside Live: some plugins draw all the time, without the graphics
 //! chip a whole core of it. So both programs together get a share of one core. When they have used it
-//! up they are stopped for a moment. No cgroup: that would change a setting of the whole Push.
+//! up they are stopped for a moment. Not while the user turns a knob: then the picture must follow.
+//! No cgroup: that would change a setting of the whole Push.
 
 use rustix::param::clock_ticks_per_second;
 use rustix::process::{Pid, Signal, kill_process_group};
 use std::fs;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, LazyLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-/// Of one core.
-const SHARE: f64 = 0.30;
+/// Of one core: with the graphics chip, and without.
+pub const SHARES: [f64; 2] = [0.60, 0.30];
+/// After a key, a click or a move of the mouse they are not held for so long.
+const FREE: Duration = Duration::from_millis(400);
+/// They owe not more than this after it, in seconds of the processor.
+const OWED: f64 = 0.05;
 /// Seconds of the processor that they can save up: a click is answered at once.
 const SAVED: f64 = 0.3;
 /// The same for the start, when a plugin loads.
 const START: f64 = 3.0;
 /// They go on when they have this again.
-const AGAIN: f64 = 0.02;
-const LOOK: Duration = Duration::from_millis(20);
+const AGAIN: f64 = 0.004;
+/// Short: a long stop is a jump in the picture.
+const LOOK: Duration = Duration::from_millis(5);
 /// While they do little.
-const CALM: Duration = Duration::from_millis(100);
+const CALM: Duration = Duration::from_millis(50);
+
+/// When the page has sent input. The time counts from the first use.
+#[derive(Clone, Default)]
+pub struct Touch(Arc<AtomicU64>);
+
+static BEGUN: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+impl Touch {
+    fn now() -> u64 {
+        BEGUN.elapsed().as_millis() as u64 + 1
+    }
+
+    pub fn now_touched(&self) {
+        self.0.store(Self::now(), Ordering::Relaxed);
+    }
+
+    fn is_fresh(&self) -> bool {
+        let at = self.0.load(Ordering::Relaxed);
+        at != 0 && Self::now().saturating_sub(at) < FREE.as_millis() as u64
+    }
+}
 
 /// What they still have, in seconds of the processor.
 struct Purse {
+    share: f64,
     left: f64,
     held: bool,
 }
 
 impl Purse {
-    fn new() -> Purse {
+    fn new(share: f64) -> Purse {
         Purse {
+            share,
             left: START,
             held: false,
         }
     }
 
     /// `past` seconds later, `used` of the processor. true: hold them now.
-    fn look(&mut self, past: f64, used: f64) -> bool {
+    fn look(&mut self, past: f64, used: f64, free: bool) -> bool {
         let most = self.left.max(SAVED); // what is left of START may be used, not grow
-        self.left = (self.left + past * SHARE).min(most) - used;
+        self.left = (self.left + past * self.share).min(most) - used;
+        self.left = self.left.max(-OWED);
         self.held = match self.held {
+            _ if free => false,
             true => self.left < AGAIN,
             false => self.left < 0.0,
         };
@@ -52,7 +85,7 @@ pub struct Pace(Option<(Sender<()>, JoinHandle<()>)>);
 
 impl Pace {
     /// `programs`: each the first of its process group, and children of ours that nobody has waited for.
-    pub fn hold(programs: [Pid; 2]) -> Pace {
+    pub fn hold(programs: [Pid; 2], share: f64, touch: Touch) -> Pace {
         let (end, ends) = channel::<()>();
         let send = move |signal| {
             for pid in programs {
@@ -60,13 +93,13 @@ impl Pace {
             }
         };
         let run = move || {
-            let (mut purse, mut last) = (Purse::new(), Instant::now());
+            let (mut purse, mut last) = (Purse::new(share), Instant::now());
             let mut before = used(&programs);
             let mut wait = LOOK;
             while ends.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
                 let (now, was) = (used(&programs), purse.held);
                 let part = (now - before).max(0.0);
-                purse.look(last.elapsed().as_secs_f64(), part);
+                purse.look(last.elapsed().as_secs_f64(), part, touch.is_fresh());
                 (before, last) = (now, Instant::now());
                 if purse.held != was {
                     send(if purse.held {
@@ -120,21 +153,24 @@ mod tests {
 
     #[test]
     fn a_plugin_that_always_draws_gets_its_share() {
-        let mut purse = Purse::new();
+        let mut purse = Purse::new(0.30);
         let (mut had, mut held) = (0.0, false);
         for n in 0..1500 {
             let used = if held { 0.0 } else { 0.02 };
             had += if n >= 500 { used } else { 0.0 };
-            held = purse.look(0.02, used);
+            held = purse.look(0.02, used, false);
         }
         assert!((0.27..0.33).contains(&(had / 20.0)), "{had}");
     }
 
     #[test]
     fn a_calm_one_is_never_held() {
-        let mut purse = Purse::new();
-        assert!(!(0..5000).any(|_| purse.look(0.02, 0.02 * 0.25)));
-        assert!(!(0..10).any(|_| purse.look(0.02, 0.02)), "a click");
+        let mut purse = Purse::new(0.30);
+        assert!(!(0..5000).any(|_| purse.look(0.02, 0.02 * 0.25, false)));
+        assert!(!(0..10).any(|_| purse.look(0.02, 0.02, false)), "a click");
+        assert!(!(0..500).any(|_| purse.look(0.02, 0.02, true)), "a drag");
+        assert!(purse.look(0.02, 0.02, false));
+        assert!(!(0..10).all(|_| purse.look(0.02, 0.0, false)), "not long");
     }
 
     #[test]
@@ -149,7 +185,7 @@ mod tests {
         busy.args(["-c", "while :; do :; done"]).process_group(0);
         let mut busy = busy.spawn().unwrap();
         let pid = Pid::from_child(&busy);
-        let pace = Pace::hold([pid, pid]); // counts twice: it gets 15 %
+        let pace = Pace::hold([pid, pid], 0.30, Touch::default()); // counts twice: it gets 15 %
         thread::sleep(Duration::from_secs(4));
         let before = used(&[pid]);
         thread::sleep(Duration::from_secs(3));

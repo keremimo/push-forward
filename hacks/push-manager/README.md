@@ -193,7 +193,7 @@ push-manager keeps running while Push3 stops. The screen and MIDI come back abou
 
 **Open window** on the Plugins page shows the plugin's own window. For the user's view, see [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md#a-plugins-own-window). Routes: [docs/api-reference.md](../../docs/api-reference.md). Design: [plans/2026-12-24-plugin-window.md](../../plans/2026-12-24-plugin-window.md).
 
-Two programs run while a window is open, both as user `ableton`, on the last processor core, and only when nobody else wants it (nice 15, `SCHED_IDLE`). Together they get 30 % of one core: some plugins draw all the time, Vital needs a whole core for it. When they have used it up, Push Manager stops them for a moment (`window/pace.rs`):
+Two programs run while a window is open, both as user `ableton`, on the last processor core, and only when nobody else wants it (nice 15, `SCHED_IDLE`). Together they get 60 % of one core with the graphics chip and 30 % without it: some plugins draw all the time, and Vital needs a whole core for it without the chip. When they have used it up, Push Manager stops them for a moment (`window/pace.rs`), but not while the user turns something:
 
 - **Xvnc** from TigerVNC 1.16.2, the screen. It is fetched on first use (15 MB, fixed SHA-256) into `/data/push-hack/plugin-window/xvnc-1.16.2/`. It opens no network port, only a Unix socket, and needs a key. If the Push lacks one of its libraries, the page names it. A folder `lib/` beside `Xvnc` is searched first.
 - **`plugin-window`** ([window/](window)), which loads the plugin and shows its window there. It is built into `push-manager`.
@@ -202,11 +202,15 @@ The page is [noVNC](src/ui/novnc/README.md). Its WebSocket is taken by Go and gi
 
 One window at a time. It ends when: the user closes it, no page shows it for 30 seconds, nobody uses it for 15 minutes, the plugin gives no sign of life for 60 seconds, both programs together need more than 800 MB, or Push Manager ends. It does not open with less than 1000 MB of free memory.
 
-**The PIN** keeps others in the network out of the window. It does not encrypt what is typed. It goes away at once with a right PIN, with **Cancel** and when the page closes, else after 90 seconds. It is drawn again each second. The log says `PIN shown` and `PIN gone`. While it is on the screen, `/api/display/screenshot` and `/api/display/mirror` say 409.
+**The PIN** keeps others in the network out of the window. Each browser needs it once: after a right PIN it gets a random secret as a cookie. The Push keeps only its SHA-256, in `/data/push-hack/plugins/window-browsers.json` (20 browsers at most; one that was not used for 90 days is forgotten). **Forget all browsers** on the Plugins page empties it. It does not encrypt what is typed. It goes away at once with a right PIN, with **Cancel** and when the page closes, else after 90 seconds. It is drawn again each second. The log says `PIN shown` and `PIN gone`. While it is on the screen, `/api/display/screenshot` and `/api/display/mirror` say 409.
 
-**Edit live** (a switch at each Linux plugin, off at first) puts our link in front of the plugin at the next restart of Live, see "The live link" in [docs/architecture.md](../../docs/architecture.md). Then the window edits the plugin in the Set. With more than one in the Set, the page asks for its number.
+**Edit live** (a switch in the row of each Linux plugin, off at first; the window view offers it too) puts our link in front of the plugin at the next restart of Live, see "The live link" in [docs/architecture.md](../../docs/architecture.md). Then the window edits the plugin in the Set. With more than one in the Set, the page asks for its number.
 
-**The graphics chip** is not used. To try it: make an empty file `/data/push-hack/plugin-window/gpu` and open a window again. Not finished: in our first try the picture stayed black.
+**The graphics chip** draws the windows if `/dev/dri/renderD128` is open to all users. If the window ends by itself within 15 seconds, it opens again without the chip, and this plugin stays without it until Push Manager restarts. To never use the chip, make an empty file `/data/push-hack/plugin-window/no-gpu`.
+
+**The size.** The page says how much room it has, in real pixels. With the graphics chip, the plugin's window gets as large as that, in its own proportions (at most 2560x1600). The plugin must support a scale or another size for it; such a plugin loads twice, because JUCE reads the size of the screen only then and puts its menus by it. Vital supports neither, but takes four fifths of the screen when it opens, so the screen starts larger. It keeps this size until its window opens again. Without the chip, a plugin keeps its own size. The page shows each point as 1, 2 or 3 whole pixels, so the picture stays sharp; only a picture larger than the page is made smaller. It is sent without loss.
+
+**Wi-Fi.** The Wi-Fi of the Push sleeps between packets, and then a click needs up to 2 seconds. While a page on Wi-Fi shows a window, Push Manager switches the power saving off (`iw dev wlan0 set power_save off`), and on again after that. If it was off already, nothing changes. The file `plugin-window/wifi-power-save` says that it must be switched on again: the next start of Push Manager and `uninstall.sh` look at it. A restart of the Push does it too. If `iw` does not work, one small packet goes to the viewer each 20 ms instead.
 
 ### Plugins page
 

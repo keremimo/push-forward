@@ -104,11 +104,13 @@ README, "Plugins page", has the full field list and the table of status codes.
 | POST | `/api/plugins/pack/remove` | `{"plugin", "pack"}` | Removes a preset set now. The answer has `kept`: presets that stay because the user changed them |
 | POST | `/api/plugins/restart` | | Restarts Live. Plugins go in and out while it is stopped. The Live session ends |
 | POST | `/api/plugins/link` | `{"plugin", "on"}`, a bundle and `"on"` or `""` | "Edit live". Works at the next `/restart` |
-| GET | `/api/plugins/window` | | `{plugins, links, window}`. `plugins`: for each row's ID its bundles that have a window. `links`: for each bundle with "Edit live" `{on, is_in, devices}`; `is_in`: Live has it since its last start, `devices`: numbers of the ones in the Set. `window`: `null` or `{number, plugin, phase, step, done, total, width, height, linked, manual, error}`, `linked` is the number of the device in Live or `null`, `phase` is `starts`, `open` or `ended` |
+| GET | `/api/plugins/window` | | `{plugins, links, known, window}`. `known`: this browser needs no PIN. `plugins`: for each row's ID its bundles that have a window. `links`: for each bundle with "Edit live" `{on, is_in, devices}`; `is_in`: Live has it since its last start, `devices`: numbers of the ones in the Set. `window`: `null` or `{number, plugin, phase, step, done, total, width, height, linked, manual, error}`, `linked` is the number of the device in Live or `null`, `phase` is `starts`, `open` or `ended` |
 | POST | `/api/plugins/window/pin` | `{"plugin"}`, a bundle | `{ask, seconds}`. Shows a PIN on the Push for 90 s at most. As long as it shows, the routes that read the screen say 409 |
 | POST | `/api/plugins/window/cancel` | `{"ask"}` | Takes this PIN away |
-| POST | `/api/plugins/window/open` | `{"plugin", "pin", "device"}`, `device` is one of `devices`, or `""` for the first | `{session}`. Ends the window that was open. 5 wrong PINs: 403, then 429 for a minute |
-| POST | `/api/plugins/window/again` | `{"session"}` | Opens it again without a PIN, up to 15 minutes after it ended by itself |
+| POST | `/api/plugins/window/open` | `{"plugin", "pin", "device", "room"}`. `device`: one of `devices`, or `""` for the first. `pin` may be `""` for a browser that had a right PIN: it has a cookie then (`window_browser`, 90 days from the last use). `room`: `"W H SCALE"`, the room in the page in real pixels and its `devicePixelRatio`, or `""` | `{session}`. Ends the window that was open. 5 wrong PINs: 403, then 429 for a minute |
+| POST | `/api/plugins/window/forget` | `{"session"}` | All browsers need a PIN again. Closes the open window if it is not of this session |
+| POST | `/api/plugins/window/again` | `{"session", "device"}` | Opens it again without a PIN, up to 15 minutes after it ended by itself. `device`: `""` = as before |
+| POST | `/api/plugins/window/size` | `{"session", "room"}` | The page has another size |
 | POST | `/api/plugins/window/token` | `{"session"}` | `{token}` for one WebSocket, good for 30 s |
 | POST | `/api/plugins/window/send` | `{"session"}` | With a link: Live takes the whole sound |
 | POST | `/api/plugins/window/close` | `{"session"}` | Ends it |

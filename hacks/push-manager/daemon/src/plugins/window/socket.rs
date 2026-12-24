@@ -1,12 +1,16 @@
 //! WebSocket (RFC 6455) between the page and Xvnc's Unix socket. Only binary messages. What goes
 //! through is never logged: it can be a password.
 
-use super::{Windows, same};
+use super::pace::Touch;
+use super::{Windows, awake, home, same};
 use crate::link::Asks;
+use crate::log;
 use sha1::{Digest, Sha1};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::sync::mpsc::channel;
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,7 +33,7 @@ pub fn serve(all: &Windows, asks: &Asks, mut page: TcpStream) {
     let _ = page.set_write_timeout(Some(SEND));
     let _ = page.set_read_timeout(Some(QUIET));
     let _ = page.set_nodelay(true);
-    let Some((number, screen)) = admit(all, asks, &page) else {
+    let Some((number, screen, touch)) = admit(all, asks, &page) else {
         let refused = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         let _ = page.write_all(refused.as_bytes());
         return;
@@ -39,7 +43,7 @@ pub fn serve(all: &Windows, asks: &Asks, mut page: TcpStream) {
         accept(&asks.key)
     );
     if page.write_all(hello.as_bytes()).is_ok() {
-        let _ = relay(&page, &screen);
+        let _ = relay(&home(&all.owner), &page, &screen, &touch);
     }
     let _ = page.shutdown(Shutdown::Both);
     let _ = screen.shutdown(Shutdown::Both);
@@ -63,7 +67,7 @@ fn is_own(asks: &Asks) -> bool {
     !asks.host.is_empty() && from.is_some_and(|from| from.eq_ignore_ascii_case(&asks.host))
 }
 
-fn admit(all: &Windows, asks: &Asks, page: &TcpStream) -> Option<(u64, UnixStream)> {
+fn admit(all: &Windows, asks: &Asks, page: &TcpStream) -> Option<(u64, UnixStream, Touch)> {
     if !is_own(asks) {
         return None;
     }
@@ -79,7 +83,7 @@ fn admit(all: &Windows, asks: &Asks, page: &TcpStream) -> Option<(u64, UnixStrea
         let _ = old.shutdown(Shutdown::Both);
     }
     session.alone = None;
-    Some((session.number, screen))
+    Some((session.number, screen, session.touch.clone()))
 }
 
 fn accept(key: &str) -> String {
@@ -100,7 +104,7 @@ fn accept(key: &str) -> String {
     out
 }
 
-fn relay(page: &TcpStream, screen: &UnixStream) -> io::Result<()> {
+fn relay(home: &Path, page: &TcpStream, screen: &UnixStream, touch: &Touch) -> io::Result<()> {
     let to_page = Mutex::new(page);
     let send = |kind: u8, data: &[u8]| {
         let mut to = to_page.lock().unwrap_or_else(PoisonError::into_inner);
@@ -118,8 +122,15 @@ fn relay(page: &TcpStream, screen: &UnixStream) -> io::Result<()> {
             }
             let _ = page.shutdown(Shutdown::Both); // also ends the read below
         });
-        let done = down.and_then(|_| up(page, screen, send));
+        let (ends, end) = channel::<()>();
+        let radio = thread::Builder::new().name("window radio".into());
+        let radio = radio.spawn_scoped(scope, move || awake::keep(home, page, &end));
+        if let Err(e) = radio {
+            log::line(&format!("window: {e}"));
+        }
+        let done = down.and_then(|_| up(page, screen, touch, send));
         let _ = screen.shutdown(Shutdown::Both);
+        drop(ends);
         done
     })
 }
@@ -144,6 +155,7 @@ fn head(kind: u8, size: usize) -> Vec<u8> {
 fn up(
     page: &TcpStream,
     mut screen: &UnixStream,
+    touch: &Touch,
     send: impl Fn(u8, &[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut from = Patient {
@@ -173,7 +185,14 @@ fn up(
             }
             PING => send(PONG, &data)?,
             PONG => {}
-            _ => screen.write_all(&data)?, // a cut message too: Xvnc sees only the bytes
+            // a cut message too: Xvnc sees only the bytes
+            _ => {
+                // key, mouse, key with its place: noVNC sends each in a frame of its own
+                if matches!(data.first(), Some(4 | 5 | 255)) {
+                    touch.now_touched();
+                }
+                screen.write_all(&data)?;
+            }
         }
     }
 }
@@ -249,7 +268,8 @@ mod tests {
         let mut page = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let ours = listener.accept().unwrap().0;
         let (mut xvnc, screen) = UnixStream::pair().unwrap();
-        let runs = thread::spawn(move || relay(&ours, &screen));
+        let runs =
+            thread::spawn(move || relay(Path::new("/nowhere"), &ours, &screen, &Touch::default()));
         // "Hello" masked, from the RFC, and one that is cut in two
         let hello = [
             0x82, 0x85, 0x37, 0xfa, 0x21, 0x3d, 0x7f, 0x9f, 0x4d, 0x51, 0x58,

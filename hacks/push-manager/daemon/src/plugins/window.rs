@@ -3,15 +3,21 @@
 //!     GET  /api/plugins/window                       which plugins have one, and what is open
 //!     POST /api/plugins/window/pin     {"plugin"}    shows a PIN on the Push, gives {"ask"}
 //!     POST /api/plugins/window/cancel  {"ask"}       takes this PIN away
-//!     POST /api/plugins/window/open    {"plugin","pin","device"}   gives {"session"}. device: number
-//!                                      of a linked one in Live, or ""
-//!     POST /api/plugins/window/again   {"session"}   after it has ended
+//!     POST /api/plugins/window/open    {"plugin","pin","device","room"}   gives {"session"}. device:
+//!                                      number of a linked one in Live, or "". room: see Room, or ""
+//!                                      pin "": for a browser that had a right one, see known.rs
+//!     POST /api/plugins/window/forget  {"session"}   no browser is known. Its own window stays
+//!     POST /api/plugins/window/again   {"session","device"}   after it has ended, or to
+//!                                      connect with Live. device "": as before
+//!     POST /api/plugins/window/size    {"session","room"}   the page has another size
 //!     POST /api/plugins/window/token   {"session"}   gives {"token"} for one WebSocket
 //!     POST /api/plugins/window/send    {"session"}   gives Live the whole sound
 //!     POST /api/plugins/window/close   {"session"}
 //!
 //! The WebSocket itself comes from Go, see `App::on_socket` and window/socket.rs.
 
+mod awake;
+mod known;
 mod pace;
 mod run;
 mod screen;
@@ -30,10 +36,12 @@ use crate::run::Stop;
 use crate::web::{Refused, work};
 use axum::Router;
 use axum::extract::Request;
+use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::{Method, StatusCode};
 use axum::routing::any;
 use rustix::rand::{GetRandomFlags, getrandom};
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
 use std::fs;
 use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
@@ -69,6 +77,8 @@ struct All {
     pause: Option<Instant>,
     number: u64,
     session: Option<Session>,
+    /// Bundles that ended soon with the graphics chip. Until we end.
+    no_gpu: HashSet<String>,
 }
 
 struct Pin {
@@ -115,6 +125,36 @@ struct Session {
     /// No viewer since.
     alone: Option<Instant>,
     input: Option<ChildStdin>,
+    touch: pace::Touch,
+    /// Room in the page. None: the plugin keeps its own size.
+    room: Option<Room>,
+    gpu: bool,
+}
+
+/// In real pixels, and how many of them make one of the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Room {
+    width: u16,
+    height: u16,
+    scale: f64,
+}
+
+impl Room {
+    /// "2614 1464 2"
+    fn read(text: &str) -> Option<Room> {
+        let mut words = text.split(' ').map(|w| w.parse::<f64>().ok());
+        let mut next = || words.next()?.filter(|n| n.is_finite() && *n > 0.0);
+        let (width, height, scale) = (next()?, next()?, next()?);
+        Some(Room {
+            width: width.clamp(100.0, 2560.0) as u16,
+            height: height.clamp(100.0, 1600.0) as u16,
+            scale: scale.clamp(1.0, 4.0),
+        })
+    }
+
+    fn text(self) -> String {
+        format!("{} {} {:.3}", self.width, self.height, self.scale)
+    }
 }
 
 impl Session {
@@ -139,6 +179,9 @@ impl Session {
             viewer: None,
             alone: None,
             input: None,
+            touch: pace::Touch::default(),
+            room: None,
+            gpu: false,
         }
     }
 
@@ -180,6 +223,11 @@ fn same(a: &str, b: &str) -> bool {
         .zip(b.bytes())
         .fold(0, |all, (a, b)| all | (a ^ b));
     a.len() == b.len() && differs == 0
+}
+
+fn cookie_of(request: &Request) -> Option<String> {
+    let cookie = request.headers().get(COOKIE)?;
+    cookie.to_str().ok().map(String::from)
 }
 
 impl Store {
@@ -239,8 +287,15 @@ fn devices_in(folder: &Path, live: Option<u32>) -> Vec<(u32, PathBuf)> {
     all
 }
 
+/// Our folder. It may not be there yet.
+fn home(owner: &Owner) -> PathBuf {
+    let parent = owner.paths.dir.parent().unwrap_or(&owner.paths.dir);
+    parent.join("plugin-window")
+}
+
 impl Windows {
     pub fn new(owner: &Owner, live: Arc<Live>) -> Arc<Windows> {
+        awake::repair(&home(owner));
         let all = Arc::new(Windows {
             owner: owner.clone(),
             live,
@@ -299,8 +354,12 @@ impl Windows {
             if *request.method() != Method::GET {
                 return method("GET required");
             }
+            let cookie = cookie_of(&request);
             let look = work(move || {
                 let store = with();
+                let secret = cookie.as_deref().and_then(known::secret_in);
+                let is_known = |store: &Arc<Store>| known::is_known(store, secret, known::now());
+                let known = store.as_ref().is_some_and(is_known);
                 let plugins = store.as_ref().map(|store| store.windows()).transpose();
                 let plugins = plugins.unwrap_or_default().unwrap_or_default(); // the page has the error
                 let links = store
@@ -316,9 +375,40 @@ impl Windows {
                 let links: Map<_, _> = links.into_iter().map(link).collect();
                 let all = all.all();
                 let window = all.session.as_ref().map(Session::json);
-                Ok(json!({ "plugins": plugins, "links": links, "window": window }))
+                Ok(json!({ "plugins": plugins, "links": links, "known": known, "window": window }))
             });
             answer(look.await)
+        };
+        let (all, with) = (self.clone(), store.clone());
+        // like `post`, and with the cookie
+        let open = async move |request: Request| {
+            if *request.method() != Method::POST {
+                return method("POST required");
+            }
+            if all.owner.app.hello.read_only {
+                return answer(Err(no(StatusCode::FORBIDDEN, "read-only mode")));
+            }
+            let cookie = cookie_of(&request);
+            let texts = match texts(request, ["plugin", "pin", "device", "room"]).await {
+                Ok(texts) => texts,
+                Err(e) => return answer(Err(e)),
+            };
+            let done = work(move || {
+                let store = with().ok_or_else(|| conflict(super::STARTS))?;
+                let secret = cookie.as_deref().and_then(known::secret_in);
+                all.open(&store, texts, secret)
+            });
+            match done.await {
+                Ok((session, secret)) => {
+                    let mut answer = answer(Ok(session));
+                    let cookie = secret.and_then(|s| known::cookie(&s).parse().ok());
+                    if let Some(cookie) = cookie {
+                        answer.headers_mut().insert(SET_COOKIE, cookie);
+                    }
+                    answer
+                }
+                Err(e) => answer(Err(e)),
+            }
         };
         Router::new()
             .route("/api/plugins/window", any(get))
@@ -327,13 +417,18 @@ impl Windows {
                 "/api/plugins/window/cancel",
                 post!(["ask"], Windows::cancel),
             )
+            .route("/api/plugins/window/open", any(open))
             .route(
-                "/api/plugins/window/open",
-                post!(["plugin", "pin", "device"], Windows::open),
+                "/api/plugins/window/forget",
+                post!(["session"], Windows::forget),
             )
             .route(
                 "/api/plugins/window/again",
-                post!(["session"], Windows::again),
+                post!(["session", "device"], Windows::again),
+            )
+            .route(
+                "/api/plugins/window/size",
+                post!(["session", "room"], Windows::size),
             )
             .route(
                 "/api/plugins/window/token",
@@ -406,33 +501,65 @@ impl Windows {
     fn open(
         self: &Arc<Self>,
         store: &Arc<Store>,
-        [plugin, digits, device]: [String; 3],
-    ) -> Result<Value, Refused> {
+        [plugin, digits, device, room]: [String; 4],
+        secret: Option<&str>,
+    ) -> Result<(Value, Option<String>), Refused> {
         let digits: String = digits.chars().filter(|c| !c.is_whitespace()).collect();
+        let now = known::now();
+        let secret = if digits.is_empty() {
+            if !known::renew(store, secret, now) {
+                return Err(no(StatusCode::FORBIDDEN, "Type the PIN on the Push."));
+            }
+            if !store.has_window(&plugin) || plugin.contains('/') {
+                let text = "There is no such plugin with a window.";
+                return Err(no(StatusCode::NOT_FOUND, text));
+            }
+            secret.map(String::from)
+        } else {
+            self.check(&plugin, &digits)?;
+            let new = known::add(store, now);
+            // the window opens all the same, and the next one asks again
+            new.inspect_err(|e| log::line(&format!("window: {e}"))).ok()
+        };
+        let mut session = Session::new(plugin, device.parse().ok());
+        session.room = Room::read(&room);
+        Ok((self.start(store, session)?, secret))
+    }
+
+    fn check(&self, plugin: &str, digits: &str) -> Result<(), Refused> {
         let forbidden = |text: &str| Err(no(StatusCode::FORBIDDEN, text));
-        {
-            let mut all = self.all();
-            let good = all
-                .pin
-                .as_ref()
-                .filter(|p| p.until > Instant::now() && p.plugin == plugin);
-            let Some(pin) = good else {
-                return forbidden("This PIN is too old. Ask for a new one.");
-            };
-            if !same(&pin.digits, &digits) {
-                all.wrong += 1;
-                if all.wrong < TRIES {
-                    return forbidden("This is not the PIN on the Push.");
-                }
-                (all.wrong, all.pin) = (0, None);
-                all.pause = Some(Instant::now() + PAUSE);
-                self.hide_pin();
-                return forbidden("Too many wrong PINs. Wait a minute, then ask for a new one.");
+        let mut all = self.all();
+        let good = all
+            .pin
+            .as_ref()
+            .filter(|p| p.until > Instant::now() && p.plugin == plugin);
+        let Some(pin) = good else {
+            return forbidden("This PIN is too old. Ask for a new one.");
+        };
+        if !same(&pin.digits, digits) {
+            all.wrong += 1;
+            if all.wrong < TRIES {
+                return forbidden("This is not the PIN on the Push.");
             }
             (all.wrong, all.pin) = (0, None);
+            all.pause = Some(Instant::now() + PAUSE);
             self.hide_pin();
+            return forbidden("Too many wrong PINs. Wait a minute, then ask for a new one.");
         }
-        self.start(store, Session::new(plugin, device.parse().ok()))
+        (all.wrong, all.pin) = (0, None);
+        self.hide_pin();
+        Ok(())
+    }
+
+    /// Also closes the window of another browser.
+    fn forget(self: &Arc<Self>, store: &Store, [mine]: [String; 1]) -> Result<Value, Refused> {
+        known::forget_all(store).map_err(super::failed)?;
+        let mut all = self.all();
+        if let Some(s) = all.session.as_mut().filter(|s| !same(&s.secret, &mine)) {
+            s.secret = secret(); // nobody gets it
+            s.stop.stop();
+        }
+        Ok(json!({ "ok": true }))
     }
 
     /// In the place of the one before.
@@ -486,11 +613,13 @@ impl Windows {
     fn again(
         self: &Arc<Self>,
         store: &Arc<Store>,
-        [secret]: [String; 1],
+        [secret, device]: [String; 2],
     ) -> Result<Value, Refused> {
-        let (plugin, device) = self.mine(&secret, |s| (s.plugin.clone(), s.device))?;
+        let (plugin, before, room) =
+            self.mine(&secret, |s| (s.plugin.clone(), s.device, s.room))?;
+        let device = device.parse().ok().or(before);
         let mut session = Session::new(plugin, device);
-        session.secret = secret;
+        (session.secret, session.room) = (secret, room);
         self.start(store, session)
     }
 
@@ -506,13 +635,30 @@ impl Windows {
     }
 
     fn send(self: &Arc<Self>, _: &Store, [secret]: [String; 1]) -> Result<Value, Refused> {
-        let input = self.mine(&secret, |s| s.input.take().map(|input| (s.number, input)))?;
-        let Some((number, mut input)) = input else {
-            return Err(conflict("The window is not open."));
-        };
-        let sent = std::io::Write::write_all(&mut input, b"send\n"); // a few bytes: never waits
-        self.with(number, |s| s.input = Some(input));
-        sent.map_err(|_| conflict("The window is not open."))?;
+        self.tell(&secret, "send\n")
+    }
+
+    fn size(self: &Arc<Self>, _: &Store, [secret, room]: [String; 2]) -> Result<Value, Refused> {
+        let bad = || no(StatusCode::BAD_REQUEST, "bad size");
+        let room = Room::read(&room).ok_or_else(bad)?;
+        let news = self.mine(&secret, |s| {
+            let news = s.gpu && s.input.is_some() && s.room != Some(room);
+            s.room = Some(room);
+            news
+        })?;
+        match news {
+            true => self.tell(&secret, &format!("size {}\n", room.text())),
+            false => Ok(json!({ "ok": true })),
+        }
+    }
+
+    /// One line for the plugin's program. A few bytes: never waits long.
+    fn tell(&self, secret: &str, line: &str) -> Result<Value, Refused> {
+        let sent = self.mine(secret, |s| {
+            let input = s.input.as_mut()?;
+            std::io::Write::write_all(input, line.as_bytes()).ok()
+        })?;
+        sent.ok_or_else(|| conflict("The window is not open."))?;
         Ok(json!({ "ok": true }))
     }
 

@@ -379,6 +379,10 @@ impl Disk {
 
     /// Replaces a small file of ours. After a cut it is the old or the new one.
     pub fn write(&self, folder: &Folder, name: &str, data: &[u8]) -> Done {
+        self.write_as(folder, name, data, 0o644)
+    }
+
+    pub fn write_as(&self, folder: &Folder, name: &str, data: &[u8], mode: u32) -> Done {
         let new = OsString::from(format!("{name}.tmp"));
         let own = |e| fault(&new, e);
         self.begin("write", folder, &new)?;
@@ -391,7 +395,7 @@ impl Disk {
             #[cfg(test)]
             cut::wrote(&file);
             let done = file.write_all(data);
-            let done = done.and_then(|()| file.set_permissions(Permissions::from_mode(0o644)));
+            let done = done.and_then(|()| file.set_permissions(Permissions::from_mode(mode)));
             done.map_err(|e| own(Errno::from_io_error(&e).unwrap_or(Errno::IO)))?;
             self.begin("sync", folder, &new)?;
             self.sync_now(folder, &file)?;
