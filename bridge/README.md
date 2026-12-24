@@ -10,7 +10,7 @@ Version: `5.1.1-push-hack-3`, from the tag 5.1.1. The changes are of 24 December
 
 **`patches/0001-live-through-a-lost-process.patch`**
 
-- All calls from Live to a plugin go through one place in `Vst3PluginBridge`. No error gets past it now. After the first error the process counts as lost, and all later calls return at once: a failure for normal calls, silence for audio.
+- All calls from Live to a plugin go through one place in `Vst3PluginBridge`, which catches errors of the connection. After the first one the process counts as lost, and all later calls return at once: a failure for normal calls, silence for audio.
 - Errors in callbacks from the plugin no longer end Live.
 - If the process ends while the plugin loads, the plugin fails to load. Before, yabridge ended Live on purpose.
 - A new instance gets a new process. The old instances stay silent until you delete them.
@@ -36,7 +36,7 @@ Before, a Set saved after a plugin's process ended held an empty state for it, a
 
 **`patches/0004-no-editor-by-default.patch`**
 
-Live opens the editor of each plugin on a screen that nobody sees. Some plugins freeze when it closes (Dexed). So plugins have no editor now: `createView` gives nothing and does not ask the plugin. `openHelp` and `openAboutBox` fail, because they open windows too. A window that a plugin opens by itself still opens.
+Live opens the editor of each plugin on a screen that nobody sees. Some plugins freeze when it closes (see below). So plugins have no editor now: `createView` gives nothing and does not ask the plugin. `openHelp` and `openAboutBox` fail, because they open windows too. A window that a plugin opens by itself still opens.
 
 To bring the editor back, write a `yabridge.toml` in the folder of the plugins, or in a folder above it:
 
@@ -46,6 +46,8 @@ editor_enabled = true
 ```
 
 `["*"]` is for all plugins. yabridge reads the file when the plugin's process starts.
+
+Plugins made with some versions of JUCE 8, such as Dexed, freeze when their editor closes. JUCE has a thread that waits for the screen with `IDXGIOutput::WaitForVBlank()`. In Wine 9.21 this function does nothing and gives an error. After an error the thread only sleeps and tries again, and never sees that it should end. JUCE waits for that thread without a limit. This also happens with plain yabridge. With the editor on, such a plugin is ended 10 s after its editor closes (next patch), and all its instances go silent.
 
 **`patches/0005-kill-a-frozen-plugin.patch`**
 
@@ -163,6 +165,6 @@ The plugins in `BRIDGE_PLUGINS` run without an editor, as they do on a Push. Onl
 
 ## License
 
-yabridge is free software under the GNU General Public License, version 3 or later. So are our patches. The build puts the license (`COPYING`) next to the programs.
+yabridge is free software under the GNU General Public License, version 3 or later. So are our patches. The build puts these files next to the programs: the license (`COPYING`), the licenses of the libraries inside them (`NOTICES`), and what we changed and where the source is (`CHANGES`). Keep them together.
 
 Who gives this build to others must also offer its source. The source is: the sources listed in `sources.txt`, plus this folder at the same commit. A release must carry these source archives (`bridge/fetch.sh FOLDER` collects them) or link to them next to the program.

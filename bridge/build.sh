@@ -20,8 +20,8 @@ SEND=$(mktemp -d "$WORK/send/XXXXXX")
 trap 'rm -rf "$SEND"' EXIT
 mkdir "$SEND/sources"
 cp "$WORK"/sources/*.tar "$SEND/sources/"
-cp -R "$HERE/patches" "$HERE/inside.sh" "$SEND/"
-BOX_USER=root sh "$HERE/../scripts/box.sh" bridge-box /w "$SEND" "sources patches inside.sh" \
+cp -R "$HERE/patches" "$HERE/inside.sh" "$HERE/sources.txt" "$SEND/"
+BOX_USER=root sh "$HERE/../scripts/box.sh" bridge-box /w "$SEND" "sources patches inside.sh sources.txt" \
     "--platform linux/amd64 --name bridge-build-$KIND --network none" \
     sh inside.sh "$KIND" >"$SEND/out.tar"
 rm -rf "$OUT/yabridge"
