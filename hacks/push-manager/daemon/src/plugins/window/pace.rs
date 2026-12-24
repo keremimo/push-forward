@@ -3,9 +3,12 @@
 //! up they are stopped for a moment. Not while the user turns a knob: then the picture must follow.
 //! No cgroup: that would change a setting of the whole Push.
 
+use super::wine::Crowd;
 use rustix::param::clock_ticks_per_second;
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, kill_process_group, pidfd_send_signal};
+use std::collections::HashMap;
 use std::fs;
+use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, LazyLock};
@@ -26,6 +29,8 @@ const START: f64 = 3.0;
 const AGAIN: f64 = 0.004;
 /// Short: a long stop is a jump in the picture.
 const LOOK: Duration = Duration::from_millis(5);
+/// Wine starts more programs, and few of them are busy.
+const COUNT: Duration = Duration::from_secs(1);
 /// While they do little.
 const CALM: Duration = Duration::from_millis(50);
 
@@ -85,34 +90,57 @@ pub struct Pace(Option<(Sender<()>, JoinHandle<()>)>);
 
 impl Pace {
     /// `programs`: each the first of its process group, and children of ours that nobody has waited for.
-    pub fn hold(programs: [Pid; 2], share: f64, touch: Touch) -> Pace {
+    /// `crowd`: more, in other groups.
+    pub fn hold(programs: [Pid; 2], crowd: Option<Crowd>, share: f64, touch: Touch) -> Pace {
         let (end, ends) = channel::<()>();
-        let send = move |signal| {
+        let send = move |more: &HashMap<Pid, OwnedFd>, signal| {
             for pid in programs {
                 let _ = kill_process_group(pid, signal);
+            }
+            for handle in more.values() {
+                let _ = pidfd_send_signal(handle, signal);
             }
         };
         let run = move || {
             let (mut purse, mut last) = (Purse::new(share), Instant::now());
-            let mut before = used(&programs);
+            let mut clock = Clock::default();
+            clock.spent(&programs);
             let mut wait = LOOK;
+            let (mut more, mut busy) = (HashMap::new(), programs.to_vec());
+            let mut counted = None::<Instant>;
             while ends.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
-                let (now, was) = (used(&programs), purse.held);
-                let part = (now - before).max(0.0);
+                let was = purse.held;
+                let mut part = clock.spent(&busy);
+                let mut new = false;
+                if let Some(crowd) = &crowd
+                    && counted.is_none_or(|at| at.elapsed() > COUNT)
+                {
+                    more = crowd.look();
+                    (counted, new) = (Some(Instant::now()), true);
+                    busy = programs.to_vec();
+                    for pid in more.keys().filter(|pid| !programs.contains(pid)) {
+                        let its = clock.spent(&[*pid]);
+                        part += its;
+                        if its > 0.0 {
+                            busy.push(*pid);
+                        }
+                    }
+                }
                 purse.look(last.elapsed().as_secs_f64(), part, touch.is_fresh());
-                (before, last) = (now, Instant::now());
-                if purse.held != was {
-                    send(if purse.held {
+                last = Instant::now();
+                if purse.held != was || purse.held && new {
+                    let signal = if purse.held {
                         Signal::STOP
                     } else {
                         Signal::CONT
-                    });
+                    };
+                    send(&more, signal);
                 }
                 let calm = !purse.held && purse.left >= SAVED * 0.9;
                 wait = if calm { CALM } else { LOOK };
             }
             if purse.held {
-                send(Signal::CONT);
+                send(&more, Signal::CONT);
             }
         };
         let begun = thread::Builder::new().name("window pace".into()).spawn(run);
@@ -129,12 +157,32 @@ impl Drop for Pace {
     }
 }
 
+/// Ticks of each that was looked at.
+#[derive(Default)]
+struct Clock(HashMap<Pid, u64>);
+
+impl Clock {
+    /// Seconds of the processor since the last look. One that is new here counts from now.
+    fn spent(&mut self, programs: &[Pid]) -> f64 {
+        let mut all = 0;
+        for pid in programs {
+            let now = ticks_of(*pid);
+            let before = self.0.insert(*pid, now).unwrap_or(now);
+            all += now.saturating_sub(before);
+        }
+        all as f64 / clock_ticks_per_second() as f64
+    }
+}
+
+fn ticks_of(pid: Pid) -> u64 {
+    let text = fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_nonzero()));
+    ticks(&text.unwrap_or_default())
+}
+
 /// Seconds of the processor that they have had.
+#[cfg(test)]
 fn used(programs: &[Pid]) -> f64 {
-    let ticks = programs.iter().map(|pid| {
-        let text = fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_nonzero()));
-        ticks(&text.unwrap_or_default())
-    });
+    let ticks = programs.iter().map(|pid| ticks_of(*pid));
     ticks.sum::<u64>() as f64 / clock_ticks_per_second() as f64
 }
 
@@ -185,7 +233,7 @@ mod tests {
         busy.args(["-c", "while :; do :; done"]).process_group(0);
         let mut busy = busy.spawn().unwrap();
         let pid = Pid::from_child(&busy);
-        let pace = Pace::hold([pid, pid], 0.30, Touch::default()); // counts twice: it gets 15 %
+        let pace = Pace::hold([pid, pid], None, 0.15, Touch::default());
         thread::sleep(Duration::from_secs(4));
         let before = used(&[pid]);
         thread::sleep(Duration::from_secs(3));

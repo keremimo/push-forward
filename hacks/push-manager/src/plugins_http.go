@@ -41,6 +41,7 @@ func handlePlugins(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, restarting := []plugins.Row{}, pluginsBusyFn()
 	var state plugins.State
+	needs := false
 	switch {
 	case err != nil:
 	case s == nil:
@@ -48,6 +49,7 @@ func handlePlugins(w http.ResponseWriter, r *http.Request) {
 	default:
 		if state, err = s.Load(); err == nil {
 			rows = s.Rows(state, pluginsRecipes())
+			needs = s.Moving(state).NeedsRestart()
 			if job.Running { // it may be getting them
 				for i := range rows {
 					rows[i].Missing = plugins.NoneMissing()
@@ -67,7 +69,7 @@ func handlePlugins(w http.ResponseWriter, r *http.Request) {
 		msg = strings.TrimSpace(msg + " " + err.Error())
 	}
 	jsonResponse(w, map[string]any{
-		"rows": rows, "job": job, "scan": pluginsScanFn(), "restart_needed": state.NeedsRestart(),
+		"rows": rows, "job": job, "scan": pluginsScanFn(), "restart_needed": needs,
 		"restarting": restarting, "error": msg,
 	})
 }
@@ -103,6 +105,10 @@ func handlePluginsInstall(w http.ResponseWriter, r *http.Request) {
 		folderFail(w, http.StatusNotFound, "There is no such plugin in the list.")
 		return
 	}
+	if rs[i].IsWindows() {
+		folderFail(w, http.StatusConflict, plugins.ErrWindows.Error())
+		return
+	}
 	ctx, s, code, err := claimPluginJob("install", rs[i].ID, "Starting")
 	if err != nil {
 		folderFail(w, code, err.Error())
@@ -110,6 +116,11 @@ func handlePluginsInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	go runPluginJob(true, func() (plugins.Result, error) { return s.Install(ctx, rs[i], reportPluginJob) })
 	jsonResponse(w, map[string]any{"ok": true})
+}
+
+// noWindows: the Rust part never answers here.
+func noWindows(w http.ResponseWriter, r *http.Request) {
+	folderFail(w, http.StatusConflict, plugins.ErrWindows.Error())
 }
 
 // POST /api/plugins/cancel: the job ends at its next step. A helper that
@@ -202,7 +213,7 @@ func handlePluginsRestart(w http.ResponseWriter, r *http.Request) {
 		folderFail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	scan := state.InPhase("restart", "ready", "staged") && pluginsScanFn() == "off"
+	scan := s.Moving(state).InPhase("restart", "ready", "staged") && pluginsScanFn() == "off"
 	err = pluginsRestartFn(scan, func(ctx context.Context) (err error) {
 		defer func() {
 			if r := recover(); r != nil {

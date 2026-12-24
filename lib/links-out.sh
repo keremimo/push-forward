@@ -1,6 +1,9 @@
 # Runs on the Push as root, from uninstall.sh: every plugin that our live link stands in front of goes
 # back to .vst3, ours goes away. DATA=/data is set before it. Nothing to do: Live is not touched.
-# Says "kept NAME" for one that the user changed. Exit not 0: nothing is lost, run it again.
+# PURGE=1: Windows plugins go too, those that Push Manager made (daemon/src/plugins/windows.rs), and the
+# link to our yabridge. Same stop of Live for all.
+# Says "kept NAME" for a Windows plugin that the user changed, "linked NAME" for one that the user put over
+# our link. Exit not 0: nothing is lost, run it again.
 # Which bundle is ours: same rule as daemon/src/plugins/links.rs, all files must have the hash in link.txt.
 LC_ALL=C
 export LC_ALL
@@ -34,7 +37,26 @@ live_runs() { # only the first two words: our own command line has these names i
 }
 planned() { sh "$DATA/push-hack/hacks/push-display/start-guard" planned >/dev/null 2>&1; }
 
-[ -d "$LINKED" ] || exit 0
+windows() { [ ! -L "$1" ] && [ -f "$1/Contents/push-hack-windows" ]; }
+as_we_made_it() { # state.json has its hash. Not there: not ours any more. $2: it is behind our link, there
+    H=$(hash_of "${2:-$1}") && [ -z "$(find "${2:-$1}" ! -type f ! -type d)" ] &&
+        grep -qF -e "\"$1\": \"$H\"" -e "\"$1\":\"$H\"" "$DATA/push-hack/plugins/state.json" 2>/dev/null
+}
+
+YABRIDGE=$DATA/.local/share/yabridge
+DROP=
+if [ -n "${PURGE:-}" ]; then
+    for B in "$VST3"/*.vst3; do
+        windows "$B" || continue
+        REAL=$B
+        ! ours "$B" || ! there "$LINKED/${B##*/}" || REAL=$LINKED/${B##*/}
+        if as_we_made_it "$B" "$REAL"; then DROP=1; else echo "kept ${B##*/}"; fi
+    done
+    case $(readlink "$YABRIDGE") in "$DATA/push-hack/"*) ;; *) YABRIDGE= ;; esac
+else
+    YABRIDGE=
+fi
+[ -d "$LINKED" ] || [ -n "$DROP$YABRIDGE" ] || exit 0
 # Two may not change the same bundles
 [ ! -x /etc/init.d/push-hack-push-manager ] || /etc/init.d/push-hack-push-manager stop >/dev/null 2>&1
 N=0
@@ -44,7 +66,7 @@ while pidof push-manager >/dev/null 2>&1; do
     sleep 1
 done
 
-MOVE=
+MOVE=$DROP
 for B in "$LINKED"/*.vst3; do
     there "$B" && ! ours "$B" && MOVE=1
 done
@@ -75,11 +97,17 @@ for B in "$LINKED"/*.vst3; do
         mv "$VST3/$NAME" "$OUT" || { BAD=1; continue; }
         mv "$B" "$VST3/$NAME" || { mv "$OUT" "$VST3/$NAME"; BAD=1; }
     elif there "$VST3/$NAME"; then
-        echo "kept $NAME"
+        echo "linked $NAME"
     else
         mv "$B" "$VST3/$NAME" || BAD=1
     fi
 done
+if [ -n "$DROP" ]; then
+    for B in "$VST3"/*.vst3; do
+        ! windows "$B" || ! as_we_made_it "$B" || rm -rf "$B" || BAD=1
+    done
+fi
+[ -z "$YABRIDGE" ] || rm -f "$YABRIDGE" || BAD=1
 sync
 
 if [ -n "$WAS" ]; then

@@ -19,6 +19,7 @@
 #   F32      not tested: the moment is too short
 #   F33      not compared: a ZIP is compared by names and contents
 #   F54      drive.py takes null and [] as equal, for the two lists of state.json
+#   F56      drive.py takes it away: only from GET /api/plugins of Rust, only with these exact values
 # Screenshots beside a writer that never pauses can be torn. drive.py counts them on both sides.
 # A folder with another disk in it: both sides 409 since b6fc874.
 # A number that the plan does not have, or an unknown group, is an error (exit code 2).
@@ -946,3 +947,6 @@ F37 folders: the file is a link, a folder, a pipe | 6 a folder: PUT | body.error
 
 F55 read: roots: other roots in hack.json | 20 ['/data']: /api/list | body.2.size | old 80 | new 60
 F55 read: list: hidden files, advanced, all kinds of entries | 7 GET /api/list?path=/data&advanced=1 | body.2.size | old 80 | new 60
+
+F57 plugins: add what is no plugin for the Push | 2 add W.vst3 | body.page.job.notes | old ["This is a Windows plugin. Push needs the Linux version."] | new ["This is a Windows plugin. Turn on Windows plugins first, then add it again."]
+F57 plugins: add what is no plugin for the Push | 4 add W.vst3/Contents/x86_64-win/W.vst3 | body.page.job.notes | old ["This is a Windows plugin. Push needs the Linux version."] | new ["This is a Windows plugin. Turn on Windows plugins first, then add it again."]

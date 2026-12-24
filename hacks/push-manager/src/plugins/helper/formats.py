@@ -6,6 +6,8 @@
                    VST2 bank 'CcnK' 'FBCh' 'Vita', then JSON + zero + end mark.
   .vitalbank       zip of .vital files.
   .h2p (Diva)      text. Comp state = '#pgm=<file>.h2p' line + text. Cont = Comp.
+  .vpreset         XML text (Valhalla Supermassive). Comp state = 'VC2!' + size (little-endian, with
+                   end zero) + the element without the <?xml?> line + zero.
   .vstpreset       'VST3', version 1, class ID as 32 ASCII hex digits, offset of
                    chunk list, chunks 'Comp', 'Cont', 'Info' (MetaInfo XML), list.
 """
@@ -16,6 +18,7 @@ import os
 import re
 import struct
 import zipfile
+from xml.etree import ElementTree
 
 # class_id: 32 upper-case hex digits. comp: state bytes. info: MetaInfo XML
 Preset = collections.namedtuple("Preset", "class_id style name comp info")
@@ -23,6 +26,7 @@ Preset = collections.namedtuple("Preset", "class_id style name comp info")
 SURGE_XT_CLASS_ID = "ABCDEF019182FAEB566D624153675854"
 VITAL_CLASS_ID = "56535456697461766974616C00000000"
 DIVA_CLASS_ID = "D39D5B69D6AF42FA1234567844695661"
+SUPERMASSIVE_CLASS_ID = "565354734D617376616C68616C6C6173"
 VITAL_VERSION = 0x00010505
 JUCE_END_MARK = bytes(16) + b"JUCEPrivateData"
 EXT = ".vstpreset"
@@ -44,6 +48,7 @@ def _info_xml(category, plugin, vendor):
 SURGE_XT_INFO = _info_xml("Instrument|Synth", "Surge XT", "Surge Synth Team")
 VITAL_INFO = _info_xml("Instrument|Synth", "Vital", "Vital Audio")
 DIVA_INFO = _info_xml("Instrument|u-he", "Diva", "u-he")
+SUPERMASSIVE_INFO = _info_xml("Fx|Reverb", "ValhallaSupermassive", "Valhalla DSP, LLC")
 
 
 def fxp_chunk(data):
@@ -138,6 +143,19 @@ def diva_comp(filename, h2p):
     return b"#pgm=" + filename.encode("utf-8") + b"\n" + h2p
 
 
+def supermassive(data, stem, style):
+    """Presets in one .vpreset: [] = of another plugin. ValueError when cut or damaged."""
+    xml = re.sub(rb"^(\xef\xbb\xbf)?\s*<\?xml[^>]*\?>", b"", data).strip()
+    if not re.match(rb"<ValhallaSupermassive\s", xml):
+        return []
+    try:
+        name = ElementTree.fromstring(xml).get("presetName") or ""  # expat: no files, no net
+    except ElementTree.ParseError as e:
+        raise ValueError("damaged .vpreset: %s" % e) from e
+    comp = b"VC2!" + struct.pack("<I", len(xml) + 1) + xml + b"\0"
+    return [Preset(SUPERMASSIVE_CLASS_ID, style, name.strip() or stem, comp, SUPERMASSIVE_INFO)]
+
+
 def vstpreset(p):
     """.vstpreset bytes. Cont = Comp for Diva state (by content, any class ID), else empty."""
     cont = p.comp if p.comp.startswith(b"#pgm=") else b""
@@ -221,6 +239,8 @@ def _read(path, rel):
             chunk = fxp_chunk(whole())
             return [Preset(SURGE_XT_CLASS_ID, folder or "Patches", patch_name(chunk, stem),
                            surge_comp(chunk), SURGE_XT_INFO)]
+        if ext == ".vpreset":
+            return supermassive(whole(), stem, folder)
         if ext == ".vital":
             return [_vital(filename, whole())]
         if head[:2] == b"PK" or ext == ".vitalbank":

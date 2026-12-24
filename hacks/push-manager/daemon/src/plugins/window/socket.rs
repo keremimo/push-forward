@@ -43,7 +43,7 @@ pub fn serve(all: &Windows, asks: &Asks, mut page: TcpStream) {
         accept(&asks.key)
     );
     if page.write_all(hello.as_bytes()).is_ok() {
-        let _ = relay(&home(&all.owner), &page, &screen, &touch);
+        let _ = relay(&home(&all.owner.paths), &page, &screen, &touch);
     }
     let _ = page.shutdown(Shutdown::Both);
     let _ = screen.shutdown(Shutdown::Both);

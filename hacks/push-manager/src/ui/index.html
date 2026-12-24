@@ -96,7 +96,7 @@
       <h1 class="page-title">Plugins</h1>
       <button class="plug-btn go" id="plug-add" data-act="add">Add...</button>
     </div>
-    <p class="page-desc" id="plug-takes">Add takes plugins for Linux (a .vst3 folder, .zip, .deb, .tar.gz, .tar.xz) and presets (.vital, .vitalbank, .fxp, .h2p, .vstpreset). You can also drop them on this page.</p>
+    <p class="page-desc" id="plug-takes">Add takes plugins for Linux (a .vst3 folder, .zip, .deb, .tar.gz, .tar.xz) and presets (.vital, .vitalbank, .fxp, .h2p, .vpreset, .vstpreset). When Windows plugins are on, it takes those too (.vst3 or an .exe installer, also in a .zip). You can also drop them on this page.</p>
     <div id="plug-say" class="plug-sr" role="status" aria-live="polite"></div>
     <div id="plug-bar" class="plug-bar" tabindex="-1" hidden>
       <span id="plug-bar-msg"></span>
@@ -117,6 +117,18 @@
     </div>
     <p id="plug-info" class="plug-info" hidden></p>
     <div id="plug-rows"></div>
+    <section id="plug-wine" class="plug-wine" aria-labelledby="plug-wine-title" hidden>
+      <div>
+        <h2 id="plug-wine-title">Windows plugins</h2>
+        <p id="plug-wine-say"></p>
+      </div>
+      <div class="plug-btns">
+        <button class="plug-btn" id="plug-wine-on" data-act="wineOn" aria-describedby="plug-wine-title">Turn on</button>
+        <button class="plug-btn" id="plug-wine-repair" data-act="wineRepair" aria-describedby="plug-wine-title">Repair</button>
+        <button class="plug-btn" id="plug-wine-off" data-act="wineOff" aria-describedby="plug-wine-title">Turn off</button>
+        <button class="plug-btn" id="plug-wine-delete" data-act="wineDelete" aria-describedby="plug-wine-title">Delete</button>
+      </div>
+    </section>
     <div id="win-browsers" hidden>
       <span>A browser that had a right PIN opens plugin windows without one, until it was not used for 90 days.</span>
       <button class="plug-btn" data-act="forget">Forget all browsers</button>
@@ -649,6 +661,17 @@
     <div class="sh-btns">
       <button class="sh-btn cancel" value="">Cancel</button>
       <button class="sh-btn confirm" id="plug-ask-yes" value="yes"></button>
+    </div>
+  </form>
+</dialog>
+<dialog id="plug-wine-ask" class="plug-dlg" aria-labelledby="plug-wine-msg" aria-describedby="plug-wine-more">
+  <form method="dialog" class="plug-sheet">
+    <p id="plug-wine-msg">Windows plugins go away when you press Restart Live. Sets that use them open without them.</p>
+    <p id="plug-wine-more">Turn off and delete everything: This also deletes the settings, licenses and presets that you saved in these plugins.</p>
+    <div class="sh-btns">
+      <button class="sh-btn confirm go" value="off">Turn off</button>
+      <button class="sh-btn confirm" value="delete">Turn off and delete everything</button>
+      <button class="sh-btn cancel" value="">Cancel</button>
     </div>
   </form>
 </dialog>

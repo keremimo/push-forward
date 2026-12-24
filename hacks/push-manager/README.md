@@ -41,6 +41,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/plugins/cancel` | Stops the job at its next step. |
 | `POST` | `/api/plugins/remove` | `{"id"}`. Marks a plugin. It goes away at the next `/api/plugins/restart`. |
 | `POST` | `/api/plugins/pack/remove` | `{"plugin", "pack"}`. Removes one preset set now. |
+| `POST` | `/api/plugins/windows` | `{"on", "delete"}`. Turns Windows plugins on (a job) or off. |
 | `POST` | `/api/plugins/restart` | Restarts Live. Plugins go in and out while it is stopped. **The Live session ends.** |
 | | `/api/plugins/window` and below | A plugin's own window. See [Plugin windows](#plugin-windows). |
 | `GET` | `/api/display/status` | Display hook status: `{connected, direct, mode, frame_seq, width, height}`. `connected` is also true while `direct` is on. |
@@ -206,6 +207,8 @@ One window at a time. It ends when: the user closes it, no page shows it for 30 
 
 **Edit live** (a switch in the row of each Linux plugin, off at first; the window view offers it too) puts our link in front of the plugin at the next restart of Live, see "The live link" in [docs/architecture.md](../../docs/architecture.md). Then the window edits the plugin in the Set. With more than one in the Set, the page asks for its number.
 
+**Windows plugins** (`daemon/src/plugins/window/wine.rs`) need `windows-plugins/runtime` and `windows-plugins/prefix` beside our folder, else they have no button. The window gets a Wine folder of its own in `plugin-window/run/wine/`, new each time, with its own `wineserver`: Push Manager holds and ends that one, and never the one that Live's plugins use. Its drive C is a link to Live's. Its registry is a copy, and changes in it are dropped at the end. yabridge's editor is on only for this copy (`yabridge.toml` beside a bundle of links), so Live never opens one. All programs with this Wine folder count for the processor share and the memory limit, and are ended with the window. `LogPixels` in the copy gives the plugin the sharpness of the page, twice at most. `Managed`=`N` there matters: without a window manager Wine else waits 2 seconds at each window that closes, and a menu has five. While a menu reaches over the edge, the screen is larger and the page shows all of it smaller.
+
 **The graphics chip** draws the windows if `/dev/dri/renderD128` is open to all users. If the window ends by itself within 15 seconds, it opens again without the chip, and this plugin stays without it until Push Manager restarts. To never use the chip, make an empty file `/data/push-hack/plugin-window/no-gpu`.
 
 **The size.** The page says how much room it has, in real pixels. With the graphics chip, the plugin's window gets as large as that, in its own proportions (at most 2560x1600). The plugin must support a scale or another size for it; such a plugin loads twice, because JUCE reads the size of the screen only then and puts its menus by it. Vital supports neither, but takes four fifths of the screen when it opens, so the screen starts larger. It keeps this size until its window opens again. Without the chip, a plugin keeps its own size. The page shows each point as 1, 2 or 3 whole pixels, so the picture stays sharp; only a picture larger than the page is made smaller. It is sent without loss.
@@ -232,6 +235,7 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
       "managed": true,
       "installed": true,
       "recipe": true,
+      "windows": false,
       "packs": [
         {"plugin": "Vital", "name": "My presets", "source": "user", "count": 12, "same": 2}
       ],
@@ -257,6 +261,14 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
   "scan": "on",
   "restart_needed": false,
   "restarting": false,
+  "windows": {
+    "on": false,
+    "ready": false,
+    "installed": false,
+    "bytes": 0,
+    "download": 219786935,
+    "waits": false
+  },
   "error": ""
 }
 ```
@@ -271,11 +283,13 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
 | `managed` | Push Manager installed it. |
 | `installed` | The plugin is on the disk, or waits in `staged/`. |
 | `recipe` | It has a recipe, so `/install` works. |
+| `windows` of a row | It is a Windows plugin, or a recipe for one. |
 | `packs` | The preset sets. `source` is `recipe` or `user`. `count` is all presets of the set, with the `same` ones that were in the User Library already. When another set that holds such a file is removed, the file goes to this set, and `same` gets smaller by one. |
 | `missing` | What `/install` would download now, for a managed plugin with a recipe that is on the disk. `names`: the preset sets that are not here. `size` and `hosts` count the plugin's own file too when it is needed: a set is inside it, or the plugin itself must come again. So `names` can be empty with a `size` that is not 0. `removed`: those of `names` that the user removed. The others failed to download or are new in the recipe. All of it is empty while a job runs. A plugin that was changed by hand is not seen here. |
-| `job` | The job that runs, or the last one. `what` is `install`, `add` or `""`. `id` is the recipe, for `install`. `done` and `total` are bytes; `total` 0 means not known. `notes` are sentences for the user, `error` is one. They stay until the next job starts. A Live restart adds to them. |
+| `job` | The job that runs, or the last one. `what` is `install`, `add`, `windows` or `""`. `id` is the recipe, for `install`. `done` and `total` are bytes; `total` 0 means not known. `notes` are sentences for the user, `error` is one. They stay until the next job starts. A Live restart adds to them. |
 | `scan` | The VST3 scanning switch: `on`, `off` or `unknown`. |
-| `restart_needed` | A plugin waits for `/restart`. |
+| `restart_needed` | A plugin waits for `/restart`. Windows plugins that are off and out of the way do not count. |
+| `windows` | The switch for Windows plugins. `on`: the switch. `ready`: Wine and yabridge are whole. `installed`: they are on the disk. `bytes`: how much they use. `download`: what turning on downloads. `waits`: it is off, and a Windows plugin is still in Live's folder, until `/restart`. Missing while Go answers. |
 | `restarting` | A Live restart is going on. |
 | `error` | Why nothing can change now, or what went wrong at the last restart: Live could not be stopped (then no plugin changed), scanning could not be switched, or Live did not start again. It stays until the next restart. `""` if all is well. |
 
@@ -306,6 +320,8 @@ curl -F 'relativePath=Lead.vital' -F 'file=@Lead.vital' http://push.local:7701/a
 ```
 
 **The question before Restart Live** names each plugin that goes away. Push Manager does not know if the open Set uses it: the PushHack Remote Script has no call that lists the devices of a whole Set.
+
+**Windows plugins** are only in the Rust part (`daemon/src/plugins/windows.rs`). How they work: [docs/architecture.md](../../docs/architecture.md), "Windows plugins". While Go answers, it leaves them where they are, and `/windows` and an install of a Windows recipe say 409.
 
 **A restart** stops Live, puts plugins in and takes them out (20 seconds at most), and starts Live again. Then, with Live back, it deletes the old plugins and the presets that came with a removed plugin. If scanning is off and a managed plugin needs it, the same restart turns it on. The start is tried 3 times, until Live really runs. If push-manager dies while Live is stopped, a second process starts Live (see "VST3 scanning switch" above).
 

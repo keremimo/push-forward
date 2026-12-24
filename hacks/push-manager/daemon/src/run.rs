@@ -132,6 +132,8 @@ pub struct Run {
     /// of its output
     pub most: usize,
     pub stop: Stop,
+    /// Only the program itself is killed, what it has started lives on. For Wine: others use its server.
+    pub alone: bool,
 }
 
 #[derive(Debug)]
@@ -181,6 +183,7 @@ impl Run {
             limit,
             most: MOST,
             stop: Stop::default(),
+            alone: false,
         }
     }
 
@@ -217,14 +220,16 @@ impl Run {
         }
         let child = start(command, self.nice)?;
         let group = Pid::from_child(&child);
-        let on = self
-            .stop
-            .on(move || _ = kill_process_group(group, Signal::KILL));
+        let kill = match self.alone {
+            true => kill_process,
+            false => kill_process_group,
+        };
+        let on = self.stop.on(move || _ = kill(group, Signal::KILL));
         let mut said = Said::default();
         let ended = self.listen(group, out, errors, &mut said);
         // also when it ended well: what it left behind could still write. nobody has waited for it
         // yet, so the number is still its own
-        let _ = kill_process_group(group, Signal::KILL);
+        let _ = kill(group, Signal::KILL);
         drop(on);
         let status = reap(child);
         if self.stop.stopped() {
@@ -517,7 +522,7 @@ fn as_boot(number: Pid) {
 }
 
 /// /proc/<n>/limits: name, soft, hard, unit. Two spaces or more between.
-fn limits(text: &str) -> Vec<(Resource, Rlimit)> {
+pub fn limits(text: &str) -> Vec<(Resource, Rlimit)> {
     let names = [
         ("Max cpu time", Resource::Cpu),
         ("Max file size", Resource::Fsize),

@@ -123,7 +123,8 @@ impl State {
         })
     }
 
-    /// Something waits for the next restart of Live.
+    /// Something waits for the next restart of Live. `Store::needs_restart` knows more.
+    #[cfg(test)]
     pub fn needs_restart(&self) -> bool {
         self.plugins.iter().any(|p| p.phase != READY)
     }

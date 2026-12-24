@@ -158,7 +158,7 @@ fn unpack(
 }
 
 /// In the head of a program. A library has none.
-fn loader(data: &mut [u8]) {
+pub(crate) fn loader(data: &mut [u8]) {
     let head = data.len().min(4096);
     let at = data[..head].windows(LOADER.len()).position(|w| w == LOADER);
     if let Some(at) = at {

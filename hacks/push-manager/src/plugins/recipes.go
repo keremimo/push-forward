@@ -24,8 +24,9 @@ type Package struct {
 	Version  string   `json:"version"`
 	SHA256   string   `json:"sha256"`
 	Size     int64    `json:"size"`
-	Bundles  []string `json:"bundles"`   // paths inside
-	ClassIDs []string `json:"class_ids"` // one of them must be there
+	System   string   `json:"system,omitempty"` // "windows": holds an installer. Bundles are in vst3/, presets in files/ after it ran
+	Bundles  []string `json:"bundles"`          // paths inside
+	ClassIDs []string `json:"class_ids"`        // one of them must be there
 }
 
 // PresetSource: one pack. No URL = inside the package.

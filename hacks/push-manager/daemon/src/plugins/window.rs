@@ -20,15 +20,18 @@ mod awake;
 mod known;
 mod pace;
 mod run;
-mod screen;
+pub(crate) mod screen;
 mod socket;
+mod wine;
 
 use super::bundles::{bundle_name, exists, has_live_device};
 use super::disk::{base, path_in};
 use super::links::{Link, sockets};
 use super::store::Store;
+use super::windows::is_windows;
 use super::{conflict, no, texts};
 use crate::folders::{answer, method};
+use crate::link::Paths;
 use crate::live::Live;
 use crate::log;
 use crate::owner::Owner;
@@ -255,13 +258,38 @@ impl Store {
         Ok(all)
     }
 
-    /// It is in Live's folder now, and is for Linux. A Windows plugin needs more, later.
+    /// It is in Live's folder now. A Windows plugin also needs Wine.
     fn has_window(&self, name: &str) -> bool {
         let path = path_in(&self.vst3, name);
         let path = Path::new(&path);
         exists(path.join("Contents/x86_64-linux"))
-            && !exists(path.join("Contents/x86_64-win"))
             && !has_live_device(path)
+            && (self.wine_is_there() || !self.is_for_windows(name))
+    }
+
+    /// The maker's one can be behind the link.
+    fn is_for_windows(&self, name: &str) -> bool {
+        self.places(name).iter().any(is_windows)
+    }
+
+    fn wine_is_there(&self) -> bool {
+        wine::Wine::beside(&home(&self.paths)).is_there()
+    }
+
+    /// Wine is deleted: the window's folder has a copy of its registry. None is open.
+    pub(super) fn forget_wine(&self) -> Result<(), String> {
+        wine::forget(&home(&self.paths).join("run"))
+            .map_err(|e| format!("The window's Wine folder: {e}"))
+    }
+
+    fn can_open(&self, name: &str) -> Result<(), Refused> {
+        match !name.contains('/') && self.has_window(name) {
+            true => Ok(()),
+            false => Err(no(
+                StatusCode::NOT_FOUND,
+                "There is no such plugin with a window.",
+            )),
+        }
     }
 }
 
@@ -289,15 +317,21 @@ fn devices_in(folder: &Path, live: Option<u32>) -> Vec<(u32, PathBuf)> {
 }
 
 /// Our folder. It may not be there yet.
-fn home(owner: &Owner) -> PathBuf {
-    let parent = owner.paths.dir.parent().unwrap_or(&owner.paths.dir);
+fn home(paths: &Paths) -> PathBuf {
+    let parent = paths.dir.parent().unwrap_or(&paths.dir);
     parent.join("plugin-window")
 }
 
 impl Windows {
     pub fn new(owner: &Owner, live: Arc<Live>) -> Arc<Windows> {
-        let folder = home(owner);
+        let folder = home(&owner.paths);
         awake::repair(&folder);
+        // Wine's programs do not end with us
+        if exists(folder.join("run/wine"))
+            && let Err(e) = wine::forget(&folder.join("run"))
+        {
+            log::line(&format!("window: {e}"));
+        }
         let all = Arc::new(Windows {
             owner: owner.clone(),
             live,
@@ -448,13 +482,7 @@ impl Windows {
     }
 
     fn pin(self: &Arc<Self>, store: &Store, [plugin]: [String; 1]) -> Result<Value, Refused> {
-        let known = !plugin.contains('/') && store.has_window(&plugin);
-        if !known {
-            return Err(no(
-                StatusCode::NOT_FOUND,
-                "There is no such plugin with a window.",
-            ));
-        }
+        store.can_open(&plugin)?;
         let digits = u64::from_le_bytes(random()) % 1_000_000;
         let digits = format!("{digits:06}");
         let ask = secret();
@@ -513,10 +541,7 @@ impl Windows {
             if !known::renew(store, secret, now) {
                 return Err(no(StatusCode::FORBIDDEN, "Type the PIN on the Push."));
             }
-            if !store.has_window(&plugin) || plugin.contains('/') {
-                let text = "There is no such plugin with a window.";
-                return Err(no(StatusCode::NOT_FOUND, text));
-            }
+            store.can_open(&plugin)?;
             secret.map(String::from)
         } else {
             self.check(&plugin, &digits)?;

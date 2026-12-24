@@ -39,5 +39,23 @@
       {"name": "Factory", "from": "usr/share/surge-xt/patches_factory/**"},
       {"name": "Third party", "from": "usr/share/surge-xt/patches_3rdparty/**"}
     ]
+  },
+  {
+    "id": "supermassive",
+    "name": "Valhalla Supermassive",
+    "kind": "effect",
+    "homepage": "https://valhalladsp.com/shop/reverb/valhalla-supermassive/",
+    "package": {
+      "url": "https://valhallaproduction.s3.us-west-2.amazonaws.com/supermassive/ValhallaSupermassiveWin_V6_0_1.zip",
+      "version": "6.0.1",
+      "sha256": "60e39b3628c7f6e0fe5f0e5e5a34e96badcfa5a314b2e0621f5712c31d32c1a6",
+      "size": 3159342,
+      "system": "windows",
+      "bundles": ["vst3/ValhallaSupermassive.vst3"],
+      "class_ids": ["565354734D617376616C68616C6C6173"]
+    },
+    "presets": [
+      {"name": "Factory", "from": "files/ProgramData/Valhalla DSP, LLC/ValhallaSupermassive/Presets/Factory/**"}
+    ]
   }
 ]

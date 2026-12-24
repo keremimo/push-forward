@@ -43,6 +43,7 @@ You can install these plugins with one press:
 |---|---|---|
 | Vital 1.5.5 | 33 MB from `builds.vital.audio` | muted.io, 14 MB from `muted.io` |
 | Surge XT 1.3.4, with Surge XT Effects | 223 MB from `github.com` | Factory and Third party, from the same file |
+| Valhalla Supermassive 6.0.1, an effect. A [Windows plugin](#windows-plugins) | 3.2 MB from `valhallaproduction.s3.us-west-2.amazonaws.com` | Factory (224), from the same file |
 
 The files come from the maker's own address, over `https`. Push Manager checks the
 size and the SHA-256 of each file. It then loads the plugin once, outside Live. A
@@ -69,10 +70,12 @@ Press **Add...** and choose files or a folder. You can also drop them on the pag
 | You add | What happens |
 |---|---|
 | A Linux plugin: a `.vst3` folder, or a `.zip`, `.deb`, `.tar.gz`, `.tar.xz` or `.tar` file that holds one | It is checked and installed. Then press **Restart Live** |
-| A Windows or Mac plugin | It is refused. The page says that Push needs the Linux version |
+| A Windows plugin: a `.vst3`, or an installer (`.exe`), also in a `.zip` | It is installed when [Windows plugins](#windows-plugins) are on. If not, the page says so |
+| A Mac plugin | It is refused. The page says that Push needs the Linux version |
 | `.vital`, `.vitalbank` | Presets for Vital |
 | `.fxp` | Presets for Surge XT. An `.fxp` of another plugin is not known |
 | `.h2p` | Presets for Diva. An `.h2p` of another u-he plugin is not known |
+| `.vpreset` | Presets for Valhalla Supermassive. A `.vpreset` of another Valhalla plugin is not known |
 | `.vstpreset` | Presets for the plugin that is named in the file |
 | Another file | It is not used, and the page says so |
 
@@ -214,10 +217,51 @@ only keeps others out of the window. Type passwords only in a network that you t
 The window closes by itself after 15 minutes without use, 30 seconds after you leave the page, and
 when the plugin crashes or needs too much memory. Live runs on.
 
-Only plugins for Linux have the button. Zoom, copy and paste, and Windows plugins do not work yet.
+**Windows plugins** have the button too, when Wine is set up on the Push. In the window and in Live the
+plugin uses the same drive C, so a licence file, a preset or a settings file from the window is there
+in Live too. Changes in the Windows registry are **not** kept: a plugin that saves its serial number only
+there asks again. The window is as large as the plugin wants it. Many Windows plugins can be made larger
+at their lower right corner.
+
+Zoom, and copy and paste, do not work yet.
 A window gets only the processor time that Live leaves. The graphics chip of the Push draws it if it
 can. Without the chip, a plugin that draws all the time, such as Vital, moves slowly.
 Tried on one Push 3 with Vital. Most checks ran in a container on a computer, with Surge XT and Vital.
+
+### Windows plugins
+
+Tested on one Push 3 with Valhalla Supermassive.
+
+Push can also run 64-bit VST3 plugins made for Windows, with Wine and yabridge. This is off at first.
+
+1. At the end of the Plugins page, under **Windows plugins**, press **Turn on**. It downloads about 220 MB
+   from `winehq.org`, `launchpad.net` and our own address, and needs 2.6 GB on the Push.
+2. Press **Install** for a plugin in the list, or **Add...** and choose the maker's Windows download: a
+   `.vst3`, or an installer (`.exe`), also in a `.zip`. An installer runs on your Push without a
+   window. Its presets come too, if Push Manager can read them.
+3. Press **Restart Live**.
+
+An installer is a program, and it runs on your Push. Add only files from the maker's own site.
+
+**Turn off** has two choices. Both work at the next **Restart Live**, and Sets that use a Windows plugin
+then open without it.
+
+- **Turn off**: the Windows plugins leave Live's folder, but stay on the Push. Turn them on again, restart
+  Live, and they are back. Wine stays too.
+- **Turn off and delete everything**: the plugins, the presets that came with them and Wine are deleted.
+  Presets that you added stay. This also deletes the settings, licenses and presets that you saved in
+  these plugins, because they are on Wine's drive.
+
+| Does not work | |
+|---|---|
+| 32-bit plugins | The page says so |
+| Plugins that keep a serial number or a login only in the Windows registry | What you type in their window is gone when it closes. A licence file stays |
+| Plugins with iLok | Not tried |
+| Installers that are not made with Inno Setup or NSIS (`.msi` for example) | Look for a `.zip` or a `.vst3` |
+| **Open window** and **Edit live** | Work too. The window has its own copy of the Windows registry: a licence that a plugin keeps there is gone when the window closes |
+| Your own yabridge beside it | Take it away first: there can be only one |
+
+If the page says "Wine is damaged", press **Repair**. Until then, no Windows plugin that waits goes in.
 
 ### If you uninstall Push Hack
 
@@ -1064,7 +1108,7 @@ characters, then UTF-16LE text. It sits after the two flag bytes of
 
 ## Known limits
 
-- Linux plugins only. Windows and macOS plugins do not load, and the Plugins page refuses them.
+- macOS plugins do not load, and the Plugins page refuses them. Windows plugins need [Wine](#windows-plugins).
 - A plugin's own window cannot show on the 960x160 screen.
 - Plugins run inside Live, so a heavy plugin uses Live's audio CPU time.
 - A Push OS update can replace `Preferences.cfg` or reset the flag. If the plugin is no

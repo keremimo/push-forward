@@ -2,7 +2,9 @@
 #![allow(dead_code)] // plugins and racks need it
 
 use crate::files::place::temporary;
+use crate::plugins::windows::is_windows;
 use crate::run::{Run, RunError};
+use crate::winplugins::run_beside;
 use serde_json::Value;
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, Permissions};
@@ -49,7 +51,12 @@ pub fn python(dir: &Path, script: &str, run: &Run, args: &[&OsStr]) -> Result<Ve
     // -I: nothing from the user's own Python folders
     let mut all: Vec<&OsStr> = vec!["python3".as_ref(), "-I".as_ref(), path.as_ref()];
     all.extend(args);
-    run.go(&all).map_err(|e| {
+    // it loads a Windows plugin, and that starts Wine
+    let done = match args.iter().any(is_windows) {
+        true => run_beside(run.clone(), true, &all),
+        false => run.go(&all),
+    };
+    done.map_err(|e| {
         // it can say in its output why it failed
         if let RunError::Failed { said, .. } = &e
             && let Ok(said) = serde_json::from_slice::<Value>(said)
@@ -287,7 +294,9 @@ mod tests {
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 4); // no temporary one
         let racks = t.0.join("racks");
         put(&racks, PLUGIN_INFO).unwrap();
-        let names = fs::read_dir(&racks).unwrap().map(|e| e.unwrap().file_name());
+        let names = fs::read_dir(&racks)
+            .unwrap()
+            .map(|e| e.unwrap().file_name());
         assert_eq!(names.collect::<Vec<_>>(), [PLUGIN_INFO]);
     }
 
@@ -307,9 +316,17 @@ mod tests {
         fs::create_dir(&sets).unwrap();
         fs::write(sets.join("one.vstpreset"), "x").unwrap();
         let class = "0".repeat(32);
-        let tried = ["try".as_ref(), missing.as_ref(), class.as_ref(), sets.as_ref()];
+        let tried = [
+            "try".as_ref(),
+            missing.as_ref(),
+            class.as_ref(),
+            sets.as_ref(),
+        ];
         let e = python(&dir, PLUGIN_JOB, &as_ableton(), &tried).unwrap_err();
-        assert!(e.contains("did not load") && !e.contains("No module"), "{e}");
+        assert!(
+            e.contains("did not load") && !e.contains("No module"),
+            "{e}"
+        );
         let e = info(&dir, &as_ableton(), &t.0.join("no.vst3")).unwrap_err();
         assert!(e.starts_with("exit status 1: "), "{e}");
     }

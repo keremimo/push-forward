@@ -263,7 +263,7 @@ func TestStart(t *testing.T) {
 	if len(s.Env) != 1 || !strings.HasPrefix(s.Env[0], "PATH=/") || s.Dir != "/" || s.Comm != "pm-parts\x00" {
 		t.Errorf("env %q, dir %q, name %q", s.Env, s.Dir, s.Comm)
 	}
-	want := `{"version":"1.2.3","name":"good","config_dir":"/tmp","roots":["/data/Music"],"show_hidden":false,"read_only":false,"max_upload_mb":512,"quiet":false,"files":"/data","media":"/run/media","owns":["plugins"],"plugins":null,"recipes":null,"environment":[]}`
+	want := `{"version":"1.2.3","name":"good","config_dir":"/tmp","roots":["/data/Music"],"show_hidden":false,"read_only":false,"max_upload_mb":512,"quiet":false,"files":"/data","media":"/run/media","owns":["plugins"],"plugins":null,"recipes":null,"environment":[],"bridge_url":""}`
 	if string(s.Hello) != want {
 		t.Errorf("hello %s", s.Hello)
 	}

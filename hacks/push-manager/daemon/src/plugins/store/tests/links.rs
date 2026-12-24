@@ -77,6 +77,37 @@ fn in_and_out() {
     assert_eq!(sh.links(), Ok(vec![]));
 }
 
+/// The store and the uninstaller know it by its mark, also while ours is in front.
+#[test]
+fn a_windows_plugin_keeps_its_mark() {
+    let sh = shop();
+    let mark = sh
+        .top
+        .join("vst3")
+        .join(X)
+        .join("Contents/push-hack-windows");
+    sh.put(mark.clone(), "");
+    sh.put(
+        sh.top
+            .join("vst3")
+            .join(X)
+            .join("Contents/x86_64-win")
+            .join(X),
+        "exe",
+    );
+    sh.set_link(X, true).unwrap();
+    sh.restarted();
+    assert_eq!(programs(&sh), ["ours 1", "surge"]);
+    sh.want_file(mark, "");
+    assert!(
+        !sh.top
+            .join("vst3")
+            .join(X)
+            .join("Contents/x86_64-win")
+            .exists()
+    );
+}
+
 /// Another version by hand, after the switch: its program has another name.
 #[test]
 fn ours_stays_out_when_it_would_not_find_the_plugin() {

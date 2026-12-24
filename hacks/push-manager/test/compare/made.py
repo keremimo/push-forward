@@ -234,19 +234,22 @@ def packages():
 
 def recipes(programs, rs=None):
     """rs, or our recipes.json, in the place of the real ones. The same length: spaces fill up. So exactly the
-    program that was given is tested, only with other data."""
+    program that was given is tested, only with other data. A program of an older commit has the real ones of
+    that commit beside it: PROGRAM-recipes.json."""
     rs = rs or json.load(open(os.path.dirname(os.path.abspath(__file__)) + "/recipes.json"))
     for r in rs:
         for p in [r["package"], *(x for x in r["presets"] if "url" in x)]:
             data = FILES[p["url"][2:]]
             p.update(url="https://127.0.0.1:%d/%s" % (SERVER, p["url"][2:]), sha256=hashlib.sha256(data).hexdigest(), size=len(data))
-    text, real = json.dumps(rs, separators=(",", ":")).encode(), open(FROM + "/recipes-real.json", "rb").read()
-    if len(text) > len(real):
-        raise ValueError("the recipes of the test are too long: %d, not %d" % (len(text), len(real)))
+    text = json.dumps(rs, separators=(",", ":")).encode()
     for path in programs:
+        own = path + "-recipes.json"
+        real = open(own if os.path.exists(own) else FROM + "/recipes-real.json", "rb").read()
+        if len(text) > len(real):
+            raise ValueError("the recipes of the test are too long: %d, not %d" % (len(text), len(real)))
         data = open(path, "rb").read()
         if data.count(real) != 1:
-            raise ValueError("%s does not hold the recipes.json of this repo" % path)
+            raise ValueError("%s does not hold its recipes.json" % path)
         with open(path, "wb") as f:
             f.write(data.replace(real, text.ljust(len(real))))
 

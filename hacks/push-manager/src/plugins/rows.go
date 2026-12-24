@@ -24,6 +24,7 @@ type Row struct {
 	Managed   bool      `json:"managed"`
 	Installed bool      `json:"installed"` // a bundle is there, or waits for the restart
 	Recipe    bool      `json:"recipe"`
+	Windows   bool      `json:"windows"` // a Windows plugin, or a recipe for one
 	Packs     []RowPack `json:"packs"`
 	Missing   Missing   `json:"missing"`
 }
@@ -89,6 +90,7 @@ func (s *Store) Rows(st State, rs []Recipe) []Row {
 	}
 	manage := func(row *Row, p Plugin) {
 		row.Phase, row.Managed, row.Installed = p.Phase, true, row.Installed || p.onDisk()
+		row.Windows = row.Windows || s.isWindows(p)
 		shown[p.ID] = true
 		for path := range p.Bundles {
 			shown[path] = true
@@ -97,7 +99,7 @@ func (s *Store) Rows(st State, rs []Recipe) []Row {
 
 	var first, rest []Row
 	for _, r := range rs {
-		row := Row{ID: r.ID, Name: r.Name, Kind: r.Kind, Homepage: r.Homepage, Size: r.Package.Size, Hosts: hosts(r), Recipe: true, Missing: NoneMissing()}
+		row := Row{ID: r.ID, Name: r.Name, Kind: r.Kind, Homepage: r.Homepage, Size: r.Package.Size, Hosts: hosts(r), Recipe: true, Windows: r.IsWindows(), Missing: NoneMissing()}
 		for _, p := range r.Presets {
 			if p.URL != "" {
 				row.Size += p.Size

@@ -12,7 +12,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
 const UNKNOWN: &str = "No plugin or known preset in this file.";
-const WINDOWS: &str = "This is a Windows plugin. Push needs the Linux version.";
 const MAC: &str = "This is a Mac plugin. Push needs the Linux version.";
 
 type Files<'a> = &'a [(&'a str, &'a [u8])];
@@ -38,6 +37,10 @@ impl Bench {
         self.clean();
         done.unwrap()
     }
+}
+
+pub fn adds(bench: &Bench, files: Files) -> Did {
+    bench.adds(files)
 }
 
 /// A small .vstpreset of this class.
@@ -105,9 +108,9 @@ fn unknown() {
 #[test]
 fn windows() {
     let sh = Bench::new();
-    assert_eq!(sh.adds(&[("Foo.vst3", b"MZ")]), notes(&[WINDOWS]));
+    assert_eq!(sh.adds(&[("Foo.vst3", b"MZ")]), notes(&[TURN_ON]));
     let inside = "Foo.vst3/Contents/x86_64-win/Foo.vst3";
-    assert_eq!(sh.adds(&[(inside, b"MZ")]), notes(&[WINDOWS]));
+    assert_eq!(sh.adds(&[(inside, b"MZ")]), notes(&[TURN_ON]));
     let zip = zipped(&[("Foo.vst3/Contents/MacOS/Foo", b"x"), ("r.txt", b"x")]);
     let want = notes(&[MAC, "1 file was not recognised."]);
     assert_eq!(sh.adds(&[("f.zip", &zip)]), want);

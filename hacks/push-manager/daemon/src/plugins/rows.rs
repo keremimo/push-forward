@@ -25,6 +25,8 @@ pub struct Row {
     /// a bundle is there, or waits for the restart
     pub installed: bool,
     pub recipe: bool,
+    /// a Windows plugin, or a recipe for one
+    pub windows: bool,
     pub packs: Vec<RowPack>,
     /// Task 8 empties it while a job runs
     pub missing: Missing,
@@ -70,6 +72,7 @@ impl Store {
                         .chain(r.presets.iter().map(|p| &p.url)),
                 ),
                 recipe: true,
+                windows: r.package.is_windows(),
                 ..Row::default()
             };
             let own = r.presets.iter().filter(|p| !p.url.is_empty());
@@ -84,6 +87,7 @@ impl Store {
             if let Some(i) = state.find(&r.id, &self.recipes) {
                 let p = &state.plugins[i];
                 shown.manage(&mut row, p);
+                row.windows |= self.is_windows(p);
                 names.push(clean(&p.name));
                 if row.installed {
                     row.missing = self.missing(state, p, r);
@@ -102,6 +106,7 @@ impl Store {
             if !shown.plugins.contains(&p.id) {
                 let mut row = named(p.id.clone(), &p.name);
                 shown.manage(&mut row, p);
+                row.windows = self.is_windows(p);
                 row.packs = shown.packs(state, &[clean(&p.name)]);
                 rows.push(row);
             }
@@ -113,6 +118,7 @@ impl Store {
             let name = bundle_name(&path);
             let mut row = named(format!("disk:{}", &path[self.vst3.len() + 1..]), name);
             row.installed = true;
+            row.windows = super::windows::is_windows(&path);
             row.packs = shown.packs(state, &[clean(name)]);
             rows.push(row);
         }

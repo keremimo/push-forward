@@ -834,6 +834,11 @@ def guard_rows():
         initd("push-manager", "stop")
 
 
+def no_windows(rows):
+    """An older release does not have the field `windows`. Here it can only be false."""
+    return [{k: v for k, v in r.items() if (k, v) != ("windows", False)} for r in rows]
+
+
 def owners():
     """One owner stages, the next one applies. In all orders."""
     m = Manager()
@@ -854,7 +859,8 @@ def owners():
             m.end()
             m = Manager(kinds[then][0], kinds[then][1], env=t.env)
             quiet()
-            check("%s: the page shows the same" % what, plugins()["rows"] == said, (said, plugins()["rows"]))
+            now = plugins()["rows"]
+            check("%s: the page shows the same" % what, no_windows(now) == no_windows(said), (said, now))
             check("%s: one owner at most" % what, len(push.holders(drive.LOCK)) <= 1, push.holders(drive.LOCK))
             job("install", id="beta")
             post("plugins/restart")

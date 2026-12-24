@@ -36,6 +36,8 @@ mod tests;
 mod tmp;
 #[cfg(target_os = "linux")]
 mod web;
+#[cfg(target_os = "linux")]
+mod winplugins;
 
 #[cfg(target_os = "linux")]
 fn main() {
@@ -67,6 +69,7 @@ fn main() {
             .merge(picture::routes(app.clone()));
         let owner = owner::Owner::new(&app).filter(|_| plugins);
         let Some(owner) = owner else { return routes };
+        let wine = winplugins::Host::new(&owner.app, std::path::Path::new("/data/push-hack"));
         let (live, racks) = (
             live::Live::new(owner.clone()),
             racks::Racks::new(owner.clone()),
@@ -75,7 +78,12 @@ fn main() {
             .merge(live::routes(live.clone()))
             .merge(racks::routes(racks.clone()))
             .merge(folders::routes(owner.clone()))
-            .merge(plugins::routes(owner, live, racks))
+            .merge(plugins::routes(
+                owner,
+                live,
+                racks,
+                Some(std::sync::Arc::new(wine)),
+            ))
     };
     web::exit(web::run(&ready, routes))
 }

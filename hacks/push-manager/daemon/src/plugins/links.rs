@@ -11,7 +11,8 @@
 //! needs only itself and the plugin, so a Push without Push Manager still plays it.
 
 use super::apply::join;
-use super::disk::{self, Clock, Done, Fault, enter, hash_but, new_name, top};
+use super::bundles::exists;
+use super::disk::{self, Clock, Done, Fault, enter, hash_but, new_name, path_in, top};
 use super::state::{READY, State};
 use super::store::Store;
 use crate::files::place::{Folder, Kind};
@@ -32,11 +33,12 @@ const PROGRAMS: &str = "Contents/x86_64-linux";
 const NEW: &str = ".new";
 /// Sockets: gone at a boot. Ours makes it.
 const SOCKETS: &str = "/tmp/push-link";
-/// The racks look for these in a bundle.
-const DEVICE: [&str; 3] = [
+/// The racks look for these in a bundle, and the store for the last: it marks a Windows plugin.
+const SAME: [&str; 4] = [
     "livedevice.json",
     "Resources/livedevice.json",
     "Contents/Resources/livedevice.json",
+    "Contents/push-hack-windows",
 ];
 
 /// For the page.
@@ -172,8 +174,16 @@ impl Store {
 
     /// A switch was turned after the last restart of Live.
     pub fn links_wait(&self) -> bool {
-        self.links()
-            .is_ok_and(|all| all.iter().any(|link| link.on != link.is_in))
+        let there = |link: &Link| exists(self.paths.vst3.join(&link.bundle));
+        self.links().is_ok_and(|all| {
+            let mut all = all.iter();
+            all.any(|link| link.on != link.is_in && there(link))
+        })
+    }
+
+    /// The bundle is out while Windows plugins are off, and comes back.
+    fn is_aside(&self, bundle: &str) -> bool {
+        exists(path_in(&self.staged, bundle))
     }
 
     /// Turns the switch of a bundle in the plugin folder ("X.vst3"). It works at the next restart of
@@ -233,6 +243,14 @@ impl Store {
             true => self.linked_path().join(bundle),
             false => self.paths.vst3.join(bundle),
         })
+    }
+
+    /// Where the bundle can be, in Live's folder and behind the link.
+    pub fn places(&self, bundle: &str) -> [PathBuf; 2] {
+        [
+            self.paths.vst3.join(bundle),
+            self.linked_path().join(bundle),
+        ]
     }
 
     /// Bundles in the folder beside.
@@ -316,7 +334,7 @@ impl Store {
         #[cfg(test)]
         let own = disk::read(&top(&self.paths.dir)?, "plugin-link.so".as_ref())?;
         let mut files = vec![(format!("{PROGRAMS}/{program}"), own)];
-        for path in DEVICE {
+        for path in SAME {
             let (at, name) = path.rsplit_once('/').unwrap_or(("", path));
             let data = walk(enter(real, bundle)?, at).and_then(|at| disk::read(&at, name.as_ref()));
             match data {
@@ -367,10 +385,11 @@ impl Store {
             return Ok(());
         };
         let on = self.switches().map_err(Fault::Failed)?;
+        let no_windows = !self.switch().on;
         let waits = state
             .plugins
             .iter()
-            .filter(|p| p.phase != READY || !p.drop.is_empty());
+            .filter(|p| p.phase != READY || !p.drop.is_empty() || no_windows && self.is_windows(p));
         let waits = waits.flat_map(|p| p.bundles.keys().chain(&p.drop));
         let waits: BTreeSet<&str> = waits.map(|path| disk::base(path)).collect();
         let mut moved = false;
@@ -437,7 +456,8 @@ impl Store {
         let before = on.len();
         let mut gone = Vec::new();
         for name in &on {
-            if !disk::there(&two.vst3, name)? && !is_plugin(&two.linked, name)? {
+            let there = disk::there(&two.vst3, name)? || is_plugin(&two.linked, name)?;
+            if !there && !self.is_aside(name) {
                 gone.push(name.clone()); // the plugin was removed
             }
         }
@@ -458,6 +478,9 @@ impl Store {
             }
         }
         for name in &on {
+            if self.is_aside(name) && !disk::there(&two.vst3, name)? {
+                continue;
+            }
             let prepared = self
                 .prepare(&two, name)
                 .map_err(|e| format!("{name}: {}", String::from(e)));

@@ -1,6 +1,7 @@
 use super::super::bundles::exists;
 use super::super::disk::cut;
 use super::super::job::tests::{Bench, PRESET1, PRESET2, classes, did, notes, quick, sum, zipped};
+use super::super::packs::clean_name;
 use super::super::state::{REMOVING, RESTART, STAGED};
 use super::super::store::tests::shop::{SURGE, VITAL, hash_at, want_err};
 use super::*;
@@ -486,17 +487,23 @@ fn recipes_valid() {
     let all: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("../../../../src/plugins/recipes.json")).unwrap();
     let all = Recipe::all(&all).unwrap();
-    assert_eq!(all.len(), 2);
+    assert_eq!(all.len(), 3);
     let https = |url: &str| url.starts_with("https://");
     let hash = |text: &str| text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit());
     for r in &all {
-        assert!(!r.id.starts_with("user-") && r.kind == "synth" && https(&r.homepage));
+        assert!(
+            !r.id.starts_with("user-")
+                && ["synth", "effect"].contains(&&*r.kind)
+                && https(&r.homepage)
+        );
         assert!(https(&r.package.url) && hash(&r.package.sha256) && r.package.size > 0);
         for b in &r.package.bundles {
             assert!(super::super::bundles::is_bundle(b) && !b.contains(['*', '?']));
         }
+        // presets go to the folder with this name. A Windows plugin has the name that its installer gives it
+        assert_eq!(r.name, clean_name(r.name.as_ref()));
         let first = super::super::bundles::bundle_name(&r.package.bundles[0]);
-        assert_eq!(first, r.name); // presets go to that folder
+        assert!(r.package.is_windows() || first == r.name);
         let mut names = BTreeMap::new();
         for set in &r.presets {
             assert!(names.insert(&set.name, ()).is_none() && !set.from.is_empty());

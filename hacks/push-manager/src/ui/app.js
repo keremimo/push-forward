@@ -2280,7 +2280,7 @@ function stopPlugins() {
   PLUG.visit++;
   clearTimeout(PLUG.timer);
   PLUG.seq++; // answer on its way: drop it
-  for (const id of ['plug-ask', 'plug-pick', 'win-pick', 'win-pin']) if ($(id).open) $(id).close('');
+  for (const id of ['plug-ask', 'plug-wine-ask', 'plug-pick', 'win-pick', 'win-pin']) if ($(id).open) $(id).close('');
 }
 
 // Gives the fresh answer, null = none. hidden: ask also when the tab is hidden.
@@ -2300,7 +2300,7 @@ async function plugLoad(hidden = false) {
     if (PLUG.data && PLUG.data.restarting && !data.restarting) PLUG.settle = Date.now() + 60000;
     // something new waits for a restart: offer it at once
     if (!data.restart_needed || data.job.running || data.restarting
-        || data.rows.some(r => r.phase === 'removing' || r.phase === 'staged')) PLUG.settle = 0;
+        || data.rows.some(r => r.phase === 'removing' || r.phase === 'staged') || (data.windows || {}).waits) PLUG.settle = 0;
     PLUG.data = data;
     PLUG.lost = 0;
   } else {
@@ -2385,6 +2385,7 @@ function plugRender() {
   $('plug-info').hidden = !$('plug-info').textContent;
 
   plugRenderRows(d ? d.rows : []);
+  plugRenderWine(d && d.windows);
 
   // aria-disabled, not disabled: focus stays where it is
   const off = plugOff();
@@ -2398,7 +2399,7 @@ function plugRender() {
   if (mine && (!focus.isConnected || !focus.offsetParent)) {
     const row = at && at.isConnected ? at : null;
     const next = row ? row.querySelector(`[data-k="${key}"]`) || row.querySelector('.plug-open')
-      : [$('plug-job'), $('plug-bar'), $('plug-err')].find(el => el.contains(focus) && !el.hidden) || $('plug-add');
+      : $('plug-wine').contains(focus) && $('plug-wine').querySelector('button:not([hidden])') || [$('plug-job'), $('plug-bar'), $('plug-err')].find(el => el.contains(focus) && !el.hidden) || $('plug-add');
     next.focus({preventScroll: true});
   }
 
@@ -2416,6 +2417,21 @@ function plugScanOff(d) {
     return 'Plugins are switched off in Live. They are switched on at the next Restart Live after an install.';
   return d.restart_needed ? 'Plugins are switched off in Live. Restart Live switches them on.'
     : 'Plugins are switched off in Live, so these do not load. Turn on Scanning under VST3 Plugins in System.';
+}
+
+// Windows plugins: Wine and yabridge on the Push. null: a part of Push Manager does not run
+function plugRenderWine(w) {
+  $('plug-wine').hidden = !w;
+  if (!w) return;
+  const size = w.bytes ? ` (${plugMB(w.bytes)})` : '';
+  plugText('plug-wine-say', w.on ? (w.ready ? "On. Add the maker's Windows download with the button above." : 'Wine is damaged.')
+    : w.waits ? 'Off after you press Restart Live.'
+    : w.installed ? `Off. Wine is still on Push${size}.`
+    : `Off. Turn this on to use plugins made for Windows. It downloads ${plugMB(w.download)} and needs 2.6 GB on Push.`);
+  $('plug-wine-on').hidden = w.on;
+  $('plug-wine-repair').hidden = !w.on || w.ready;
+  $('plug-wine-off').hidden = !w.on;
+  $('plug-wine-delete').hidden = w.on || w.waits || !w.installed;
 }
 
 function plugRenderRows(rows) {
@@ -2440,6 +2456,11 @@ function plugStatus(r) {
   if (r.phase === 'removing') return 'Goes away when you press Restart Live.' + (r.recipe ? '' : ' Add its file again to keep it.');
   // taken away by the user: no nagging. A download that failed must be seen
   const some = r.missing.names.some(n => !r.missing.removed.includes(n));
+  if (r.windows && r.managed) {
+    const w = (PLUG.data || {}).windows;
+    if (w && !w.on) return 'Off, with Windows plugins';
+    if (w && !w.ready && r.phase === 'staged') return 'Not in use, because Wine is damaged. Press Repair below.';
+  }
   const restart = 'Restart Live to use it.' + (some ? ' Some presets are missing.' : '');
   if (r.phase === 'staged') return restart;
   if (r.managed && !r.installed) return `Its files are gone. ${r.recipe ? 'Install it again' : 'Add its file again'} or remove it.`;
@@ -2458,7 +2479,7 @@ function winBtns(bundle, i) {
 
 function plugRowHTML(r, open, id) {
   const total = r.packs.reduce((n, p) => n + p.count, 0);
-  const meta = [r.kind, !r.installed && r.size ? plugMB(r.size) : '', total ? plugCount(total) : ''].filter(Boolean).join(' · ');
+  const meta = [r.windows ? 'Windows' : '', r.kind, !r.installed && r.size ? plugMB(r.size) : '', total ? plugCount(total) : ''].filter(Boolean).join(' · ');
   const wins = WIN.plugins[r.id] || [];
   const waits = wins.map(w => WIN.links[w]).filter(l => l && l.on !== l.is_in);
   const status = [plugStatus(r), waits.length ? `Edit live goes ${waits[0].on ? 'on' : 'off'} when you press Restart Live` : ''].filter(Boolean).join('. ');
@@ -2570,13 +2591,44 @@ function plugReveal(id) { if (!$(id).hidden) $(id).scrollIntoView({block: 'neare
 
 // going: rows that the restart takes away
 const plugAskRestart = going => plugAsk('Restart Live now? The open Set closes, so save it first. The screen comes back after about 30 seconds.', 'Restart Live',
-  going.length ? `${plugAnd(going.map(r => r.name))} ${going.length === 1 ? 'goes' : 'go'} away. If the open Set uses one of these, load another Set first. If Live asks to recover your work, choose No.`
+  going.length ? `${plugAnd(going.map(r => r.name))} ${going.length === 1 ? 'goes' : 'go'} away. If the open Set uses one of these, load another Set first. If Push asks to recover your Set, answer No.`
     : 'Live may then ask to recover your work. If you saved, choose No.');
 
+const plugAskWine = () => plugAsk(`This downloads Wine and yabridge (${plugMB(PLUG.data.windows.download)}) from the internet. A plugin's installer runs on your Push. Add only files from the maker's own site.`, 'Turn on',
+  'A serial number or a login that you type in a plugin\'s window can be gone when the window closes.');
+
+// A Windows plugin cannot come in while they are off. Asks to turn them on, and that is all. true: it may
+async function plugWineFirst(r) {
+  const w = PLUG.data.windows;
+  if (!r.windows || !w || w.on) return true;
+  if (await plugAsk(`${r.name} is a Windows plugin. Turn on Windows plugins first, then install it.`, 'Turn on...')) await PLUG_ACTS.wineOn();
+  return false;
+}
+
 const PLUG_ACTS = {
+  async wineOn() {
+    if (PLUG.data.windows.ready) { // only the switch
+      if (await plugDo('windows', {on: true, delete: false})) plugReveal('plug-bar');
+      return;
+    }
+    if (await plugAskWine() && await plugDo('windows', {on: true, delete: false})) plugReveal('plug-job');
+  },
+  async wineRepair() {
+    if (await plugAsk(`Repair Wine? This can download it again (${plugMB(PLUG.data.windows.download)}).`, 'Repair')
+        && await plugDo('windows', {on: true, delete: false})) plugReveal('plug-job');
+  },
+  async wineOff() {
+    const what = await plugDialog('plug-wine-ask');
+    if (what && await plugDo('windows', {on: false, delete: what === 'delete'})) plugReveal('plug-bar');
+  },
+  async wineDelete() {
+    if (await plugAsk('Delete Wine, all Windows plugins and the presets that came with them?', 'Delete', 'This also deletes the settings, licenses and presets that you saved in these plugins. Sets that use them open without them.', true)
+        && await plugDo('windows', {on: false, delete: true})) plugReveal('plug-job');
+  },
   open(r) { if (!PLUG.open.delete(r.id)) PLUG.open.add(r.id); plugRender(); },
   again() { plugLoad(); },
   async install(r) {
+    if (!await plugWineFirst(r)) return;
     if (await plugAsk(`Install ${r.name}? This downloads ${plugMB(r.size)} from ${plugAnd(r.hosts)}.`, 'Install')
         && await plugDo('install', {id: r.id})) plugReveal('plug-job');
   },
@@ -2586,11 +2638,13 @@ const PLUG_ACTS = {
   },
   async keep(r) {
     if (!r.installed) return PLUG_ACTS.install(r); // files gone: all of it comes again
+    if (!await plugWineFirst(r)) return;
     const m = r.missing;
     if (m.size > 0 && !await plugAsk(`Keep ${r.name}${m.names.length ? ' and get its missing presets' : ''}? This downloads ${plugMB(m.size)} from ${plugAnd(m.hosts)}.`, 'Keep it')) return;
     if (await plugDo('install', {id: r.id}) && m.size > 0) plugReveal('plug-job');
   },
   async missing(r) {
+    if (!await plugWineFirst(r)) return;
     if (await plugAsk(`Get the missing presets? This downloads ${plugMB(r.missing.size)} from ${plugAnd(r.missing.hosts)}.`, 'Get presets')
         && await plugDo('install', {id: r.id})) plugReveal('plug-job');
   },
@@ -2618,7 +2672,8 @@ const PLUG_ACTS = {
       const d = await plugFresh('Restart Live when it is done.');
       if (!d) return;
       if (!d.restart_needed) { plugFail('Live needs no restart any more.', 'info'); return; }
-      const going = d.rows.filter(r => r.phase === 'removing');
+      const off = !!d.windows && d.windows.waits;
+      const going = d.rows.filter(r => r.phase === 'removing' || off && r.windows && r.managed && r.phase !== 'staged');
       if (told && going.every(r => told.has(r.id))) break; // answered, and nothing new to tell
       if (!await plugAskRestart(going)) return;
       told = new Set(going.map(r => r.id));
