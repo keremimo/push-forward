@@ -39,7 +39,7 @@ const LIMIT: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 3000 });
 /// Of the Push. The time after a cold start belongs to others.
 const UPTIME: Duration = Duration::from_secs(30);
-/// Live's list could not be read: once more after this, then after twice as long.
+/// Live's list could not be read, or a rack is empty just now: once more after this, then after twice as long.
 const AGAIN: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 10_000 });
 const AGAIN_MOST: Duration = Duration::from_secs(640);
 /// Of a request.
@@ -67,7 +67,7 @@ struct State {
     last_run: Option<SystemTime>,
     /// Times of what we watch, right before the last run.
     seen: Option<Times>,
-    /// The last run could not read Live's list: when to try again, and how long that was.
+    /// The last run could not do all: when to try again, and how long that was.
     again: Option<(Instant, Duration)>,
 }
 
@@ -211,22 +211,30 @@ impl Racks {
         let up = up.map_or(UPTIME, Duration::from_secs_f64);
         let calm = Instant::now() + UPTIME.saturating_sub(up);
         let mut first = true;
+        // off was saved, then a cut: once, all that is still there goes
+        let mut left = matches!(self.state().on, Some(Ok(false))) && self.has_left();
         while (self.may)() {
             let mut state = self.state();
             if let Some(on) = state.wanted.take() {
                 drop(state);
                 self.run(on);
-                first = false;
+                (first, left) = (false, false);
                 continue;
             }
-            if !state.is_on() {
+            if !state.is_on() && !left {
                 drop(self.news.wait(state));
                 continue;
             }
             let wait = TICK.max(calm.saturating_duration_since(Instant::now()));
             let state = self.news.wait_timeout(state, wait);
             let state = state.unwrap_or_else(PoisonError::into_inner).0;
-            if state.running || !state.is_on() || Instant::now() < calm || self.owner.app.quiet() {
+            if state.running || Instant::now() < calm || self.owner.app.quiet() {
+                continue;
+            }
+            if !state.is_on() {
+                if left {
+                    self.want(state, false);
+                }
                 continue;
             }
             let again = state.again.is_some_and(|(at, _)| at <= Instant::now());
@@ -262,6 +270,14 @@ impl Racks {
         state.last = done;
         state.last_run = Some(SystemTime::now());
         state.running = false;
+    }
+
+    fn has_left(&self) -> bool {
+        let paths = &self.owner.paths;
+        paths.racks.join(configs::STATE).exists()
+            || sync::ROOTS
+                .iter()
+                .any(|root| paths.library.join(root).join(list::NAME).exists())
     }
 
     fn times(&self) -> Times {

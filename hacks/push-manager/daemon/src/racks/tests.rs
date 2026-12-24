@@ -248,6 +248,20 @@ fn unzip(path: &Path) -> String {
     xml
 }
 
+/// Written long ago.
+fn old(path: &Path) {
+    let file = fs::File::options().write(true).open(path).unwrap();
+    let time = SystemTime::now() - Duration::from_secs(60);
+    file.set_modified(time).unwrap();
+}
+
+/// As the user saves: whole, in one step.
+fn save(path: &Path, data: &[u8]) {
+    let new = path.with_extension("user");
+    fs::write(&new, data).unwrap();
+    fs::rename(new, path).unwrap();
+}
+
 /// What Live writes when the user saves this rack.
 fn saved_by_live(path: &Path) -> Vec<u8> {
     let state = "<ProcessorState>\n\t0011AABB\n</ProcessorState>";
@@ -758,6 +772,91 @@ fn saved_while_a_run_goes() {
     }
 }
 
+fn top_of(env: &Env) -> Top {
+    let app = &env.part.app;
+    Top::at(app, &never(), &env.library(""), None).unwrap()
+}
+
+/// `ours` is the look at the file, so the user saves right after the first look, and once more after
+/// the second.
+#[test]
+fn saved_right_after_the_look() {
+    for replace in [true, false] {
+        for saves in 1..=2 {
+            let env = Env::new();
+            let (top, file) = (top_of(&env), env.library("a"));
+            fs::write(&file, "ours").unwrap();
+            let looks = AtomicIsize::new(0);
+            let look = |now: &[u8], _: Duration| {
+                let n = looks.fetch_add(1, Ordering::Relaxed) + 1;
+                if n <= saves {
+                    save(&file, format!("user {n}").as_bytes());
+                }
+                now == b"ours"
+            };
+            if replace {
+                assert!(top.hide("a", b"new").unwrap().place(look).is_err());
+            } else {
+                assert_eq!(top.remove("a", look), Ok(false));
+            }
+            let now = fs::read_to_string(&file).unwrap();
+            assert_eq!(now, format!("user {saves}"), "replace: {replace}");
+            let tmp = env.part.owner.paths.library.with_file_name("files-tmp");
+            assert_eq!(files(&tmp), [""; 0]);
+        }
+    }
+}
+
+/// The same with somebody who really saves at any moment.
+#[test]
+fn a_second_writer_loses_nothing() {
+    let env = Env::new();
+    let (top, file) = (top_of(&env), env.library("a"));
+    let ours = render::pack(&"ours ".repeat(20_000)).unwrap();
+    let look = |now: &[u8], _: Duration| {
+        let mut text = String::new();
+        let _ = GzDecoder::new(now).read_to_string(&mut text);
+        text.starts_with("ours")
+    };
+    for n in 0..400 {
+        fs::write(&file, &ours).unwrap();
+        thread::scope(|all| {
+            all.spawn(|| {
+                thread::sleep(Duration::from_micros(n % 100 * 5));
+                save(&file, b"user");
+            });
+            if n % 200 < 100 {
+                let _ = top.hide("a", &ours).unwrap().place(look);
+            } else {
+                let _ = top.remove("a", look);
+            }
+        });
+        assert!(fs::read(&file).unwrap() == b"user", "{n}");
+    }
+}
+
+/// Who truncates first and then writes.
+#[test]
+fn a_rack_that_is_empty_just_now_is_left_alone() {
+    let env = Env::new();
+    let syn = env.syn();
+    env.good();
+    let listed = || env.list(INSTRUMENTS).files.contains("Acme/Syn.adg");
+    fs::write(&syn, "").unwrap();
+    for out in [env.sync(), env.clear(), env.sync()] {
+        assert!(out.again);
+        assert_eq!((out.written, out.removed, out.errors.len()), (0, 0, 1));
+        assert!(fs::read(&syn).unwrap().is_empty() && listed());
+        assert!(!syn.with_file_name("Syn (2).adg").exists());
+    }
+    fs::write(env.library(INSTRUMENTS).join(NAME), "broken").unwrap();
+    assert_eq!(env.sync().written, 0);
+    assert!(fs::read(&syn).unwrap().is_empty() && listed());
+    old(&syn);
+    assert_eq!(env.good().written, 1);
+    assert!(syn.metadata().unwrap().len() > 0);
+}
+
 #[test]
 fn a_bare_or_empty_rack_stays_ours() {
     for data in [
@@ -769,10 +868,12 @@ fn a_bare_or_empty_rack_stays_ours() {
         env.good();
         let ours = fs::read(&syn).unwrap();
         fs::write(&syn, &data).unwrap();
+        old(&syn);
         assert_eq!(env.good().written, 1);
         assert!(fs::read(&syn).unwrap() == ours);
         assert!(!syn.with_file_name("Syn (2).adg").exists());
         fs::write(&syn, &data).unwrap();
+        old(&syn);
         assert_eq!(env.clear().removed, 1);
         assert!(!syn.exists());
     }
@@ -858,7 +959,8 @@ fn no_link_on_the_way_is_followed() {
 fn the_list_cannot_lead_out() {
     let env = Env::new();
     let victim = env.library("victim.adg");
-    fs::write(&victim, "").unwrap(); // empty would be ours
+    fs::write(&victim, "").unwrap();
+    old(&victim); // empty would be ours
     fs::create_dir_all(env.library(INSTRUMENTS)).unwrap();
     let list = r#"["../../../victim.adg","/etc/passwd","a/../../../../victim.adg","..\\x"]"#;
     fs::write(env.library(INSTRUMENTS).join(NAME), list).unwrap();
@@ -1371,6 +1473,44 @@ fn a_quiet_start_has_no_run() {
     until("a run", || lists(&env) == 1);
 }
 
+/// Off was saved, then a cut: the racks are still there.
+#[test]
+fn what_off_has_left_goes_at_the_next_start() {
+    let env = Env {
+        part: Part::with(|hello| hello["quiet"] = json!(true)),
+        live: Shared::default(),
+    };
+    let syn = env.syn();
+    env.good();
+    fs::write(env.ours("settings.json"), OFF).unwrap();
+    let racks = env.timer();
+    racks.begin();
+    a_while();
+    assert!(syn.exists());
+    env.part.send(r#"{"quiet":false}"#);
+    until("gone", || racks.state().last.removed == 1);
+    assert!(!syn.exists() && !racks.is_on());
+    // only once
+    let time = racks.state().last_run;
+    env.good();
+    a_while();
+    assert!(syn.exists() && racks.state().last_run == time);
+}
+
+/// Only parameter files are left: the cut was late.
+#[test]
+fn a_state_alone_is_enough_to_clean_up() {
+    let env = Env::new();
+    env.add(A, "Verb", "Acme", "effect", vec![param(1, "Mix")]);
+    env.good();
+    fs::remove_dir_all(env.library("Presets")).unwrap();
+    let racks = env.timer();
+    racks.begin();
+    until("gone", || !env.ours("configs.json").exists());
+    done(&racks);
+    assert_eq!(files(&env.library("")), [""; 0]);
+}
+
 #[test]
 fn the_end_stops_a_run() {
     let env = Env::new();
@@ -1406,8 +1546,13 @@ fn off_costs_nothing() {
 #[ignore = "another one starts it: it looks for the only thread with this name"]
 fn off_in_a_process_of_its_own() {
     let env = Env::new();
+    let syn = env.syn();
+    env.good();
     let racks = env.timer();
     racks.begin();
+    until("cleaned up", || !syn.exists());
+    done(&racks);
+    let runs = lists(&env);
     let switches = || {
         let mut all = fs::read_dir("/proc/self/task").unwrap().flatten();
         let path = all.find(|t| fs::read_to_string(t.path().join("comm")).unwrap() == "racks\n");
@@ -1423,5 +1568,5 @@ fn off_in_a_process_of_its_own() {
     let before = switches();
     thread::sleep(TICK * 25); // more than 60 s on a Push
     assert_eq!(switches(), before);
-    assert_eq!(lists(&env), 0);
+    assert_eq!(lists(&env), runs);
 }

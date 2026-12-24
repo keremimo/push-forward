@@ -15,7 +15,7 @@ const ROOT: &str = "Defaults";
 const ABOVE: &str = "Plug-In Configurations";
 const FOLDER: &str = "Plug-In Configurations/VST3s";
 /// What we wrote, in our own folder.
-const STATE: &str = "configs.json";
+pub const STATE: &str = "configs.json";
 /// Encoders in a row.
 const ROW: usize = 4;
 
@@ -284,7 +284,7 @@ fn files(
     }
     for (file, ours) in new {
         let path = file.path.clone();
-        match file.place(|now| state.is_ours(&path, &hex(&hash(now)))) {
+        match file.place(|now: &[u8], _| state.is_ours(&path, &hex(&hash(now)))) {
             Ok(()) => {
                 state.set(path, ours);
                 out.written += 1;
@@ -299,7 +299,9 @@ fn files(
         .cloned()
         .collect();
     for path in gone {
-        match top.remove(&path, |now| state.is_ours(&path, &hex(&hash(now)))) {
+        match top.remove(&path, |now: &[u8], _| {
+            state.is_ours(&path, &hex(&hash(now)))
+        }) {
             Ok(removed) => {
                 out.removed += usize::from(removed);
                 state.forget(&path);
