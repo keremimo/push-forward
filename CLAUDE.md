@@ -400,7 +400,8 @@ Rules that must not break:
   must be what we wrote down. A child is known by its parent, never by its name.
 - **A start is done when a new `/opt/push3/Live` is there, and 3 seconds later still.** Not
   the launcher, and not the exit code of `push3 start`: that is 0 before Live runs. While
-  the launcher lives, no second start.
+  the launcher lives, no second start. After we gave up, `StartError` looks again: if Live
+  came late, the message and the marker go.
 - The look is at the exact command line of each process (`partOf` in
   `vst3scan/running.go`), never a search for a text in it.
 - **Live gets what a boot gives it** (`vst3scan/boot.go`): nice 0, no ignored signal, limits

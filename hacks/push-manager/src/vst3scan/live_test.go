@@ -137,7 +137,11 @@ func TestBelow(t *testing.T) {
 	if got := belowIn(root, []proc{{10, 99, partLauncher}, {99, 1, partLive}}); got != nil {
 		t.Errorf("not alive: %v", got)
 	}
-	if bootIDIn(root) != "" {
+	_ = os.WriteFile(filepath.Join(root, "uptime"), []byte("4.52 9.00\n"), 0o644)
+	if age := launcher.ageIn(root); age.Round(time.Millisecond) != 3520*time.Millisecond {
+		t.Error(age)
+	}
+	if bootIDIn(root) != "" || launcher.ageIn(t.TempDir()) != 0 {
 		t.Error("made up")
 	}
 }

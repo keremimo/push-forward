@@ -213,7 +213,7 @@ Library. Live can still use them. To remove them too, use the page before you un
 | Its files are gone | Somebody deleted the plugin by hand. Install it again or add its file again, or press **Remove** |
 | ... could not be replaced: the new files are gone. Install it again. | Press **Install** or **Manage** if the row has it. If not, press **Remove**, then **Keep it**: this downloads the plugin again |
 | Plugins are switched off in Live | VST3 scanning is off. The page says what turns it on |
-| Live could not be started again | Turn the Push off and on |
+| Live could not be started again | Wait a minute and load the page again: if Live came late, the message is gone. If not, turn the Push off and on |
 | Live could not be stopped, so no plugin changed | Wait a minute: Live may still come back. Press **Restart Live** again. If it says the same, turn the Push off and on, then press it again |
 | Live could not be restarted safely, so nothing was changed | Live still runs. Press the button again. If it says the same, the disk of the Push can be full: delete something, or turn the Push off and on |
 | Plugin scanning could not be switched on | Turn on **Scanning** under **VST3 Plugins** in **System**. The page gives the reason |

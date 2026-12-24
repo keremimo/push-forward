@@ -62,7 +62,10 @@ package vst3scan
 // 14. Children do not count for "Live is gone" and nobody waits for them. When the
 //     old stack is gone, by itself or by us, those we wrote down that still live get
 //     the kill -9: a good push3 stop ends them too.
-// 15. Next Push Manager with a marker (7).
+// 15. We gave up (9), and Live comes later: each time somebody asks for the state, and
+//     no restart runs, look again. A new Live that runs for 3 s or more: message and
+//     marker go.
+// 16. Next Push Manager with a marker (7).
 //     Marker of this boot, or the system runs for 90 s: wait 10 s (an old version has
 //     no guard, its stop may still run), then look as after a stop (8), then start.
 //     But old Live there after 30 s, and its launcher too (or we wrote down no

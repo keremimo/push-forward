@@ -92,7 +92,18 @@ func sentence(err error) string {
 func (c *Ctl) StartError() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.startErr != "" && !c.busy && c.cameLate() {
+		log.Printf("vst3: Live came after all")
+		c.startErr = ""
+		c.unmark()
+	}
 	return strings.TrimSpace(c.stepErr + " " + c.startErr)
+}
+
+// cameLate: we gave up, but a new Live is there now, for 3 s at least.
+func (c *Ctl) cameLate() bool {
+	list, _ := c.lookNew()
+	return slices.ContainsFunc(list, func(p proc) bool { return p.part == partLive && c.age(p) >= stayLooks*time.Second/lookEvery })
 }
 
 func (c *Ctl) trouble(msg string) {

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 // fakeStack: made-up processes of Live. Each look is a fifth of a second. A look
@@ -18,6 +19,7 @@ type fakeStack struct {
 	at     map[int]func() // what happens before a look with this number
 	parent map[int]int    // of those that a launcher of ours started
 	killed []proc
+	young  bool // all came just now
 	hard   bool // no kill ends them
 	blind  bool // no look possible
 }
@@ -87,6 +89,12 @@ func fakeCtl(t *testing.T, got *calls, do func(f *fakeStack, action string) erro
 			}
 		}
 		return below
+	}
+	ctl.age = func(proc) time.Duration {
+		if f.young {
+			return 2900 * time.Millisecond
+		}
+		return 3 * time.Second
 	}
 	ctl.lives = func(p proc) bool {
 		if p == f.asked {
@@ -296,6 +304,44 @@ func TestAloneGoesWithChildren(t *testing.T) {
 	})
 	if restarted(t, ctl, &got); n != 2 || len(f.list) != 3 {
 		t.Errorf("%d starts, %v", n, f.list)
+	}
+}
+
+// We gave up after 60 s, and then Live came. The page must not say "Turn Push off
+// and on" for ever, and the marker goes.
+func TestLiveComesAfterWeGaveUp(t *testing.T) {
+	var got calls
+	ctl, f := fakeCtl(t, &got, func(f *fakeStack, a string) error {
+		if f.gone(all...); a == "start" {
+			f.up(partLauncher, partPush)
+		}
+		return nil
+	})
+	old := f.list[2]
+	restarted(t, ctl, &got)
+	still := func(when string) {
+		t.Helper()
+		if ctl.State().Error == "" || ctl.StartError() == "" || !exists(ctl.marker) {
+			t.Errorf("%s: page %q, marker %v", when, ctl.StartError(), exists(ctl.marker))
+		}
+	}
+	still("no Live")
+	f.list = append(f.list, old)
+	still("only the old one")
+	f.gone(partLive)
+	f.up(partLive)
+	f.young = true
+	still("not 3 s old")
+	f.young, f.blind = false, true
+	still("no look possible")
+	f.blind, ctl.busy = false, true
+	still("a restart goes on")
+	ctl.busy = false
+	if page := ctl.State().Error; page != "" || exists(ctl.marker) {
+		t.Errorf("page %q, marker %v", page, exists(ctl.marker))
+	}
+	if f.gone(all...); ctl.StartError() != "" { // Live ended later: other story
+		t.Error("message is back")
 	}
 }
 

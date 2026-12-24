@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // Parts of the stack that push3 starts.
@@ -156,6 +157,17 @@ func belowIn(root string, list []proc) (below []proc) {
 		delete(children, todo[0].pid)
 	}
 	return below
+}
+
+// ageIn: how long it runs. Start time is in hundredths of a second since the boot.
+func (p proc) ageIn(root string) time.Duration {
+	raw, _ := os.ReadFile(filepath.Join(root, "uptime"))
+	up, _, _ := strings.Cut(string(raw), " ")
+	sec, err := strconv.ParseFloat(up, 64)
+	if err != nil {
+		return 0
+	}
+	return time.Duration(sec*float64(time.Second)) - time.Duration(p.start)*(time.Second/100)
 }
 
 // bootIDIn: the kernel makes a new one at each boot.

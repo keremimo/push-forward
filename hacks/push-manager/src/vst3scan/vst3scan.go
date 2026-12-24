@@ -182,15 +182,16 @@ type Ctl struct {
 	lives     func(proc) bool
 	kill      func(proc)
 	goingDown func() bool
-	below     func([]proc) []proc // all that runs below the ones that still live
-	bootID    func() string       // other after each boot. "" = not known
-	old       []proc              // seen before the stop. Never counts as "Live is back"
-	marker    string              // file, there while we have Live stopped. "" = none
-	retry     time.Duration       // before another start
-	settle    time.Duration       // see Recover
-	tick      time.Duration       // a second; 0 in tests
-	limit     time.Duration       // one run of push3
-	changes   time.Duration       // for all that changes while Live is stopped
+	below     func([]proc) []proc      // all that runs below the ones that still live
+	age       func(proc) time.Duration // how long it runs
+	bootID    func() string            // other after each boot. "" = not known
+	old       []proc                   // seen before the stop. Never counts as "Live is back"
+	marker    string                   // file, there while we have Live stopped. "" = none
+	retry     time.Duration            // before another start
+	settle    time.Duration            // see Recover
+	tick      time.Duration            // a second; 0 in tests
+	limit     time.Duration            // one run of push3
+	changes   time.Duration            // for all that changes while Live is stopped
 	// The guard, see guard.go
 	guardCmd  func() *exec.Cmd // nil: no guard, only in tests
 	link      *link            // while a restart goes on
@@ -216,6 +217,7 @@ func New() *Ctl {
 		kill:       func(p proc) { p.killIn("/proc") },
 		goingDown:  func() bool { return goingDown("/proc") },
 		below:      func(list []proc) []proc { return belowIn("/proc", list) },
+		age:        func(p proc) time.Duration { return p.ageIn("/proc") },
 		bootID:     func() string { return bootIDIn("/proc") },
 		pause:      5 * time.Second,
 		marker:     "/data/push-hack/plugins/live-stopped",

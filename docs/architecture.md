@@ -287,8 +287,9 @@ set. For the user's own files (`add.go`) it does the same without a download.
   of the processes below them (for example `Ableton Index`) is ended too, but nobody waits for
   it. Then come 5 seconds of pause, the plugins and the start. The start always runs, also
   after an error, and is tried 3 times. It is done when a new Live is there and still there 3
-  seconds later. If only its launcher is there, it waits for Live, 60 seconds at most. Each
-  run of the script has 30 seconds.
+  seconds later. If only its launcher is there, it waits for Live, 60 seconds at most. If
+  Live comes even later, the message goes away the next time the page asks. Each run of the
+  script has 30 seconds.
 - **Live starts as at a boot.** push-manager runs at nice 19 and with one signal ignored, and
   a program inherits both from the one that starts it. So the script gets nice 0, default
   signals, the limits of init, umask 022, the folder `/`, a session of its own and the

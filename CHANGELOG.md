@@ -75,7 +75,7 @@ between minor versions).
 - Push Manager: after a restart, "Live runs" was believed when the start script said so, or when any program had the path of Live in its command line (for example `tail -f`). Now only a new Live counts that is still there after 3 seconds. If there is none, Push Manager starts it again.
 - Push Manager: a restart no longer goes on while the old Live is still there. If Live needs long to end, Push Manager waits for it. After 30 seconds it ends Live and the programs that Live started.
 - Push Manager: after **Restart Live** or a change of the VST3 scanning switch, Live and the Push app ran at the lowest priority until the Push was turned off and on. They now run as after a normal start.
-- Push Manager: if a restart of Live failed, the **VST3 PLUGINS** card showed "Restarting Live..." for three minutes and then a green message. It now shows the reason.
+- Push Manager: if a restart of Live failed, the **VST3 PLUGINS** card showed "Restarting Live..." for three minutes and then a green message. It now shows the reason. If Live comes later than Push Manager waits for it, the message goes away.
 - Push Manager: if it was started again while Live was stopped, it first checked waiting plugins, which can take long. Live now comes first.
 - Push Manager: the VST3 scanning switch read Live's `Preferences.cfg` before it stopped Live, and wrote that old copy back. Settings that Live saved in between were lost.
 - Push Manager: a power cut right after a change of the VST3 scanning switch or of the plugin folders could leave an empty `Preferences.cfg` or `plugin-folders.json`. The new file is now on the disk before it replaces the old one. The backup of `Preferences.cfg` is written the same way.
