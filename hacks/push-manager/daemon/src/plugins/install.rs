@@ -83,7 +83,7 @@ impl Work<'_> {
             };
             let mut got = self.download(name, name, file, &only)?;
             if is_windows {
-                got = self.from_installer(name, &got)?;
+                got = self.run_package(name, &got)?;
             }
             package = Some(got);
         }
@@ -153,7 +153,7 @@ impl Work<'_> {
     }
 
     /// Runs the installer that the package holds. Gives what it brought.
-    fn from_installer(&mut self, name: &str, package: &Path) -> Result<PathBuf, String> {
+    fn run_package(&mut self, name: &str, package: &Path) -> Result<PathBuf, String> {
         let what = format!("{name} could not be installed");
         let wine = self.wine().ok_or(TURN_ON)?;
         let got = self.scan(package).map_err(|e| self.failed(&what, e))?;

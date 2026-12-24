@@ -19,6 +19,7 @@
 #   F32      not tested: the moment is too short
 #   F33      not compared: a ZIP is compared by names and contents
 #   F54      drive.py takes null and [] as equal, for the two lists of state.json
+#   F56      drive.py takes it away: only from GET /api/plugins of Rust, only with these exact values
 # Screenshots beside a writer that never pauses can be torn. drive.py counts them on both sides.
 # A folder with another disk in it: both sides 409 since b6fc874.
 # A number that the plan does not have, or an unknown group, is an error (exit code 2).
