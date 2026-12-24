@@ -12,7 +12,7 @@ fn apply_restart_is_ready() {
         &sh.want_phase("vital", READY),
         &["Vital.vst3", "Vital FX.vst3"],
     );
-    assert_eq!(sh.restarted(), Applied::default());
+    assert_eq!(sh.restarted(), Went::default());
 }
 
 #[test]
@@ -608,4 +608,56 @@ fn records_go_before_bundles() {
     assert_ne!(tree(sh.dir("tmp")), [""; 0]);
     sh.start();
     sh.clean();
+}
+
+/// One error at any step of a restart, also in its save. Then the user removes the plugin: it goes.
+#[test]
+fn remove_after_a_failed_restart() {
+    type Ready<'a> = (&'a str, &'a dyn Fn(&Shop));
+    let ready: [Ready; 4] = [
+        ("over a copy of the user", &|sh| {
+            sh.put(sh.so("Vital.vst3"), HAND);
+            sh.install_bare("1", LONE);
+        }),
+        ("an update", &|sh| {
+            sh.install_bare("1", FIRST);
+            sh.restarted();
+            sh.install_bare("2", SECOND);
+        }),
+        ("an update with a bundle less", &|sh| {
+            sh.install_bare("1", FIRST);
+            sh.restarted();
+            sh.install_bare("2", &[("Vital.vst3", "two")]);
+        }),
+        ("a removal", &|sh| {
+            sh.install_bare("1", FIRST);
+            sh.restarted();
+            sh.mark_remove("vital").unwrap();
+        }),
+    ];
+    for (name, ready) in ready {
+        let shop = || {
+            let sh = Shop::new();
+            ready(&sh);
+            sh
+        };
+        let sh = shop();
+        let (_, all) = cut::steps(|| sh.restarted());
+        assert!(all.len() > 4, "{name}: {all:?}");
+        for n in 1..=all.len() {
+            let at = format!("{name}: {n}, {}", all[n - 1]);
+            let sh = shop();
+            let _ = cut::at(How::Fail, n, || sh.restart());
+            if !sh.state().plugins.is_empty() {
+                sh.mark_remove("vital").unwrap();
+                assert_eq!(sh.restarted().notes, [""; 0], "{at}");
+            }
+            sh.want_phase("vital", "");
+            let left = tree(sh.top.join("vst3")).into_iter();
+            for path in left.filter(|path| path.ends_with(".so")) {
+                sh.want_file(sh.top.join("vst3").join(path), HAND);
+            }
+            assert_eq!(tree(sh.dir("staged")), [""; 0], "{at}");
+        }
+    }
 }

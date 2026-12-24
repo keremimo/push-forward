@@ -95,7 +95,7 @@ impl Pending {
     /// Written by us.
     fn is_good(&self) -> bool {
         let same = |name: &str| clean_name(name.as_bytes()) == name;
-        self.folder.strip_suffix(TEMP).is_some_and(same) && same(&self.plugin)
+        self.folder.strip_suffix(TEMP).is_some_and(same) && same(&self.plugin) && same(&self.name)
     }
 }
 
@@ -224,7 +224,8 @@ impl Store {
             return Err("there are no presets to add".into());
         }
         let same = |name: &str| {
-            let is = |q: &Pack| q.class_id == p.class_id && q.source == p.source;
+            // not one that goes: the next `tidy` would take this one too
+            let is = |q: &Pack| !q.removing && q.class_id == p.class_id && q.source == p.source;
             old.pack(&p.plugin, name).filter(|i| is(&old.packs[*i]))
         };
         let taken = |name: &str| same(name).is_none() && old.taken(&p.plugin, name);
@@ -242,7 +243,7 @@ impl Store {
         let all = [&was.shares[..], &p.shares].concat();
         let shares = next.only_shared(&all, &was.files);
         if shares.len() == was.shares.len() {
-            return Ok((was, Box::new(|| Ok(()))));
+            return Ok((was, Undo::new(|| Ok(()))));
         }
         let now = &mut next.packs[i];
         now.same = now.same.max(shares.len() as u64);
@@ -259,12 +260,12 @@ impl Store {
                 None => Change::Same(()),
             })
         };
-        Ok((now, Box::new(undo)))
+        Ok((now, Undo::new(undo)))
     }
 
     fn undo_new(self: &Arc<Self>, p: &Pack) -> Undo {
         let (store, plugin, name) = (self.clone(), p.plugin.clone(), p.name.clone());
-        Box::new(move || store.take_pack(&plugin, &name, false).map(drop))
+        Undo::new(move || store.take_pack(&plugin, &name, false).map(drop))
     }
 
     /// Saves what it will do, writes a hidden folder, saves the set, gives the folder its name, clears

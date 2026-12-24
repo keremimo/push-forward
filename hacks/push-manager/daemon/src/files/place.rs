@@ -679,7 +679,11 @@ impl Folder {
         fstatfs(&self.0).is_ok_and(|s| !NO_NUMBERS.contains(&(s.f_type as u64)))
     }
 
+    /// Only what is in it. "." is the folder: a root has that name.
     pub fn look(&self, name: &OsStr) -> Result<Stat, Errno> {
+        if name != "." {
+            one_name(name)?;
+        }
         statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)
     }
 
@@ -1019,8 +1023,18 @@ impl Owner {
     }
 }
 
+/// No path, and no way to another folder.
+fn one_name(name: &OsStr) -> Result<(), Errno> {
+    match name.as_encoded_bytes() {
+        b"" | b"." | b".." => Err(Errno::INVAL),
+        name if name.contains(&b'/') => Err(Errno::INVAL),
+        _ => Ok(()),
+    }
+}
+
 /// Never replaces: EXIST. Also from one root to another.
 pub fn rename_new(from: &Folder, old: &OsStr, to: &Folder, new: &OsStr) -> Result<(), Errno> {
+    one_name(old).and(one_name(new))?;
     match renameat_with(from, old, to, new, RenameFlags::NOREPLACE) {
         // this disk cannot
         Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => look_and_rename(from, old, to, new),
@@ -1043,6 +1057,7 @@ fn free(found: Result<Stat, Errno>) -> Result<(), Errno> {
 }
 
 pub fn rename_over(from: &Folder, old: &OsStr, to: &Folder, new: &OsStr) -> Result<(), Errno> {
+    one_name(old).and(one_name(new))?;
     renameat(from, old, to, new)
 }
 

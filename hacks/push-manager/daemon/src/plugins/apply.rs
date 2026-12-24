@@ -320,6 +320,15 @@ impl<'a> Change<'a> {
     /// Takes the bundles of `p` out. A changed one stays and is the user's. Gives false if nothing of
     /// `p` is left.
     fn take_out(&mut self, p: &mut Plugin, same: &Same) -> bool {
+        // it went in, but that was not saved: ours is in its place, whatever the state says of that
+        for (path, hash) in p.bundles.clone() {
+            let (to, homes) = (self.homes.place_of(&path), &self.homes);
+            let gone = homes.is_staged(&path) && homes.there(&path) == Ok(false);
+            if gone && same.contains(&(to.clone(), hash.clone())) {
+                p.bundles.remove(&path);
+                p.bundles.insert(to, hash);
+            }
+        }
         for (path, hash) in p.bundles.clone() {
             let done = match self.homes.there(&path) {
                 Ok(true) if self.homes.is_staged(&path) || same.contains(&(path.clone(), hash)) => {

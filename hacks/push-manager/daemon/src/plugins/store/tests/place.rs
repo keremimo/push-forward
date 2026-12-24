@@ -231,7 +231,7 @@ fn undo_leaves_what_it_cannot_read() {
     let job = sh.new_job();
     let undo = sh.place_as(&job, sh.vital("1", FIRST), FIRST).unwrap();
     let before = (sh.state(), tree(&sh.top));
-    let done = cut::unreadable(sh.vst3("Vital.vst3"), undo);
+    let done = cut::unreadable(sh.vst3("Vital.vst3"), || undo.run());
     want_err(done, "Input/output error");
     assert_eq!((sh.state(), tree(&sh.top)), before);
 }
@@ -246,7 +246,7 @@ fn undo_brings_the_last_version_back() {
     let job = sh.new_job();
     let undo = sh.place_as(&job, sh.vital("2", SECOND), SECOND).unwrap();
     sh.want_file(sh.staged_so("Vital.vst3"), "two");
-    undo().unwrap();
+    undo.run().unwrap();
     assert_eq!(sh.state(), state);
     sh.want_file(sh.staged_so("Vital.vst3"), "one");
     sh.want_file(sh.staged_so("Vital FX.vst3"), "fx");

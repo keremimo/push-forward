@@ -61,6 +61,13 @@ pub fn recipe() -> Recipe {
     }
 }
 
+/// A restart without an error.
+#[derive(Debug, Default, PartialEq)]
+pub struct Went {
+    pub notes: Vec<String>,
+    pub newest: Vec<String>,
+}
+
 pub fn no_sync() -> Arc<Steps> {
     Arc::new(steps::tests::watched(|_, _| Ok(())))
 }
@@ -368,10 +375,13 @@ impl Shop {
     }
 
     #[track_caller]
-    pub fn restarted(&self) -> Applied {
+    pub fn restarted(&self) -> Went {
         let done = self.restart();
         assert_eq!(done.error, "");
-        done
+        Went {
+            notes: done.notes,
+            newest: done.newest,
+        }
     }
 
     #[track_caller]

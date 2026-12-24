@@ -150,7 +150,7 @@ impl Store {
             crate::log::line(&format!("plugins: {}", String::from(e)));
         }
         let store = self.clone();
-        Ok(Box::new(move || {
+        Ok(Undo::new(move || {
             let _mine = store.take();
             let state = store.load_finished()?;
             store.move_back(&room, &moves, &before, state)

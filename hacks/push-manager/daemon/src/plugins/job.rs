@@ -74,7 +74,7 @@ pub fn take_back(undos: Vec<Undo>) -> String {
     let failed: Vec<_> = undos
         .into_iter()
         .rev()
-        .filter_map(|undo| undo().err())
+        .filter_map(|undo| undo.run().err())
         .collect();
     failed.join("; ")
 }

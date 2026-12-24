@@ -309,6 +309,33 @@ func TestApplyFailedRenameKeepsOld(t *testing.T) {
 	sh.wantPhase("vital", "ready")
 }
 
+// The new version went in, but the state could not be saved. Then the user removes the plugin: it goes.
+func TestRemoveAfterFailedSave(t *testing.T) {
+	sh := newShop(t)
+	r := sh.recipe()
+	sh.install(r)
+	sh.ok(sh.ApplyWhileStopped())
+	r.Package.Version = "2"
+	r.Package.URL, r.Package.SHA256, r.Package.Size = sh.serve("/2.zip", zipped(t, "lib/Vital.vst3"+so, "two", "lib/Vital FX.vst3"+so, "fx2"))
+	sh.install(r)
+	sh.wantPhase("vital", "staged")
+	block := filepath.Join(sh.Dir, "state.json.tmp")
+	sh.put(filepath.Join(block, "x"), "")
+	if err := sh.ApplyWhileStopped(); err == nil {
+		t.Error("no error")
+	}
+	sh.ok(os.RemoveAll(block))
+	sh.wantFile(sh.vst3("Vital.vst3"+so), "two")
+	sh.wantPhase("vital", "staged")
+	sh.ok(sh.MarkRemove("vital"))
+	notes := sh.noted()
+	sh.ok(sh.ApplyWhileStopped())
+	sh.wantPhase("vital", "")
+	if left := tree(t, sh.VST3Dir); len(left)+len(*notes) != 0 {
+		t.Errorf("%q, %q", left, *notes)
+	}
+}
+
 func TestSeenByLive(t *testing.T) {
 	sh := newShop(t)
 	sh.install(sh.recipe())
