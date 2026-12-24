@@ -92,6 +92,19 @@ fn is_ours(folder: &Folder, name: &str) -> Done<bool> {
     ours(folder, name).map(|text| text.is_some())
 }
 
+/// The program that `link.txt` names is in this bundle: else ours would not find it.
+fn has_program(folder: &Folder, bundle: &str, text: &str) -> Done<bool> {
+    let program = Path::new(text.lines().next().unwrap_or_default()).file_name();
+    let there = |program| {
+        let at = walk(enter(folder, bundle)?, PROGRAMS)?;
+        disk::there(&at, program)
+    };
+    match program.map_or(Ok(false), there) {
+        Err(Fault::Gone(_) | Fault::Odd(_)) => Ok(false),
+        there => there,
+    }
+}
+
 /// There, and not ours.
 fn is_plugin(folder: &Folder, name: &str) -> Done<bool> {
     Ok(disk::there(folder, name)? && !is_ours(folder, name)?)
@@ -388,12 +401,19 @@ impl Store {
         let mut moved = false;
         for name in self.switches().map_err(Fault::Failed)? {
             let new = format!("{name}{NEW}");
-            let from = match is_ours(&two.vst3, &name)? {
-                true => &new,
-                false => &name,
+            let (from, real) = match is_ours(&two.vst3, &name)? {
+                true => (&new, &two.linked),
+                false => (&name, &two.vst3),
             };
             // nothing there: the plugin is gone, or was moved by hand
-            if disk::there(&two.vst3, &name)? && is_ours(&two.linked, from)? {
+            if !disk::there(&two.vst3, &name)? {
+                continue;
+            }
+            let Some(text) = ours(&two.linked, from)? else {
+                continue;
+            };
+            // the user can have put another version there, with another program in it
+            if has_program(real, &name, &text)? {
                 until.late()?;
                 self.disk.exchange(&two.linked, from, &two.vst3, &name)?;
                 moved = true;

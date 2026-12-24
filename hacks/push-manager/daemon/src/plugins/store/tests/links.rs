@@ -77,6 +77,22 @@ fn in_and_out() {
     assert_eq!(sh.links(), Ok(vec![]));
 }
 
+/// Another version by hand, after the switch: its program has another name.
+#[test]
+fn ours_stays_out_when_it_would_not_find_the_plugin() {
+    let sh = shop();
+    sh.set_link(X, true).unwrap();
+    let own = sh.top.join("vst3").join(X).join(OWN);
+    let other = own.with_file_name("Surge.so");
+    fs::rename(&own, &other).unwrap();
+    sh.restarted();
+    sh.want_file(&other, "surge");
+    assert_eq!(programs(&sh), ["-", "ours 1"]);
+    fs::rename(&other, &own).unwrap();
+    sh.restarted();
+    assert_eq!(programs(&sh), ["ours 1", "surge"]);
+}
+
 #[test]
 fn no_switch_no_folder() {
     let sh = shop();

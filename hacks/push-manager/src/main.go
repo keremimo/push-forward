@@ -12,6 +12,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -793,6 +794,8 @@ func main() {
 	startUpdateChecker(*configPath, mux)
 	registerRoutes(mux)
 
+	go endWell()
+
 	handler := webHandler(mux) // origin.go: no changes from other web sites
 
 	addr := fmt.Sprintf(":%d", config.Port)
@@ -804,4 +807,14 @@ func main() {
 	if err := srv.ListenAndServe(); err != nil {
 		log.Fatalf("server error: %v", err)
 	}
+}
+
+// endWell: SIGTERM ends us as before, but no PIN stays on the screen.
+func endWell() {
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	<-term
+	giveScreenBack()
+	signal.Reset(syscall.SIGTERM)
+	syscall.Kill(os.Getpid(), syscall.SIGTERM) //nolint:errcheck
 }

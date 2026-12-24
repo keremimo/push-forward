@@ -59,6 +59,12 @@ impl Drop for Off<'_> {
     }
 }
 
+/// We end, and the viewers' threads with us.
+pub fn end(home: &Path) {
+    let _one = OFF.lock().unwrap_or_else(PoisonError::into_inner);
+    repair(home);
+}
+
 /// The mark is there: on again. Also at our start, after a crash.
 pub fn repair(home: &Path) {
     let mark: PathBuf = home.join(MARK);

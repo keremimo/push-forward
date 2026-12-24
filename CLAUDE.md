@@ -393,7 +393,7 @@ Rules that must not break:
   Else never touch it. Before plugins change, ours goes out (`links_out`); if that fails, no plugin
   changes. In `plugin-link`: nothing of ours in `process()`, no panic to Live, and if the real plugin is
   missing, `ModuleEntry` says no. After a change there: `make -C hacks/push-manager plugin-link rust`, and
-  commit both files. `lib/links-out.sh` (uninstall) has the same rule for what is ours: change both.
+  commit both files and `plugin-link.sources`. `lib/links-out.sh` (uninstall) has the same rule for what is ours: change both.
 - **Windows plugins** (`daemon/src/plugins/windows.rs`, `daemon/src/winplugins/`): off by default. The
   switch is `/data/push-hack/plugins/windows.json`, damaged or missing = off. A bundle is ours for Windows
   only with `Contents/push-hack-windows` in it. Off moves them to `staged/`, only while Live is stopped.

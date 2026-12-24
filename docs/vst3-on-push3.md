@@ -205,7 +205,11 @@ Live. Some plugins look for it only when they load: restart Live, or load the pl
 **Edit live.** Turn this switch on in the plugin's row, or in its window, and press **Restart Live**. From then on, the window
 changes the plugin in your Set: a knob, a preset. What you turn on the Push moves in the window too.
 If the plugin is in your Set more than once, the page asks which one: the numbers follow the order in
-which Live loaded them. Turn the switch off and restart Live, and Live has the plugin itself again.
+which Live loaded them. Turn the switch off and restart Live, and Live has the plugin itself again. If your Set loads another
+sound while you hold a knob in the window, let it go and press it again.
+
+A plugin with a serious error can end Live with **Edit live** where it would not without it: Live
+then also does what the window asks for.
 
 **Everybody in your network can open Push Manager, and what you type is not encrypted.** The PIN
 only keeps others out of the window. Type passwords only in a network that you trust.

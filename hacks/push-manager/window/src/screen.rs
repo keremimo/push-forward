@@ -7,6 +7,7 @@ use x11rb::COPY_DEPTH_FROM_PARENT;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::randr::{self, ConnectionExt as _, ModeInfo};
+use x11rb::protocol::xinput::{self, ConnectionExt as _, EventMask as Raw, XIEventMask};
 use x11rb::protocol::xproto::{
     AtomEnum, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, InputFocus,
     PropMode, Window, WindowClass,
@@ -22,6 +23,8 @@ pub struct Screen {
     root: Window,
     pub window: Window,
     size: Cell<(u16, u16)>,
+    /// A button, the wheel or a key since `pressed`.
+    pressed: Cell<bool>,
 }
 
 type Done<T = ()> = Result<T, Box<dyn Error>>;
@@ -36,6 +39,7 @@ impl Screen {
             root,
             window,
             size: Cell::default(),
+            pressed: Cell::default(),
         })
     }
 
@@ -59,6 +63,17 @@ impl Screen {
         let sees = EventMask::SUBSTRUCTURE_NOTIFY;
         let aux = x11rb::protocol::xproto::ChangeWindowAttributesAux::new().event_mask(sees);
         self.x.change_window_attributes(self.root, &aux)?;
+        // raw events come to us too, whatever window has the mouse. A click of a phone or the wheel is
+        // over before we look at the buttons
+        self.x.xinput_xi_query_version(2, 2)?.reply()?;
+        let presses = XIEventMask::RAW_BUTTON_PRESS | XIEventMask::RAW_KEY_PRESS;
+        let masters = Raw {
+            deviceid: xinput::Device::ALL_MASTER.into(),
+            mask: vec![presses],
+        };
+        self.x
+            .xinput_xi_select_events(self.root, &[masters])?
+            .check()?;
         self.fit(width, height);
         x11rb::wrapper::ConnectionExt::sync(&self.x)?;
         Ok(())
@@ -162,6 +177,9 @@ impl Screen {
     pub fn events(&self) -> Done {
         while let Some(event) = self.x.poll_for_event()? {
             match event {
+                Event::XinputRawButtonPress(_) | Event::XinputRawKeyPress(_) => {
+                    self.pressed.set(true);
+                }
                 Event::MapNotify(e) if e.window != self.window && !e.override_redirect => {
                     self.focus_on(e.window);
                 }
@@ -178,8 +196,13 @@ impl Screen {
         Ok(())
     }
 
+    /// The user has pressed something since the last call. After `events`.
+    pub fn pressed(&self) -> bool {
+        self.pressed.take()
+    }
+
     /// A button or a key is down.
-    pub fn touched(&self) -> Done<bool> {
+    pub fn down(&self) -> Done<bool> {
         let pointer = self.x.query_pointer(self.root)?.reply()?;
         let keys = self.x.query_keymap()?.reply()?;
         Ok(u16::from(pointer.mask) & 0x1f00 != 0 || keys.keys.iter().any(|k| *k != 0))

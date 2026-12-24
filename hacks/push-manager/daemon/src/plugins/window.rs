@@ -34,7 +34,7 @@ use crate::live::Live;
 use crate::log;
 use crate::owner::Owner;
 use crate::run::Stop;
-use crate::web::{Refused, work};
+use crate::web::{AtEnd, Refused, work};
 use axum::Router;
 use axum::extract::Request;
 use axum::http::header::{COOKIE, SET_COOKIE};
@@ -69,6 +69,7 @@ pub struct Windows {
     all: Mutex<All>,
     /// The thread of a window has it until nothing of it runs.
     one: Mutex<()>,
+    _at_end: AtEnd,
 }
 
 #[derive(Default)]
@@ -307,12 +308,14 @@ fn home(owner: &Owner) -> PathBuf {
 
 impl Windows {
     pub fn new(owner: &Owner, live: Arc<Live>) -> Arc<Windows> {
-        awake::repair(&home(owner));
+        let folder = home(owner);
+        awake::repair(&folder);
         let all = Arc::new(Windows {
             owner: owner.clone(),
             live,
             all: Mutex::default(),
             one: Mutex::default(),
+            _at_end: owner.app.at_end(move || awake::end(&folder)),
         });
         let sockets = all.clone();
         owner.app.on_socket(move |asks, stream| {

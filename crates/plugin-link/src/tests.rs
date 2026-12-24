@@ -423,3 +423,109 @@ fn a_call_that_hangs_does_not_hold_live() {
     until(|| !folder.join("x").exists() && std::fs::read_dir(&folder).unwrap().count() == 0);
     let _ = std::fs::remove_dir(folder);
 }
+
+/// a plugin's file: says when it starts and ends
+const PLUGIN: &str = r#"
+#include <stdio.h>
+static void say(const char *what) { FILE *f = fopen(SAID, "a"); fputs(what, f); fclose(f); }
+static int no(void *me, const void *id, void **out) { *out = 0; return -1; }
+static unsigned one(void *me) { return 1; }
+static int info(void *me, void *out) { return 0; }
+static int count(void *me) { return 42; }
+static void *table[] = { no, one, one, info, count };
+static void *factory = table;
+int ModuleEntry(void *h) { say("in "); return 1; }
+int ModuleExit(void) { say("out "); return 1; }
+void *GetPluginFactory(void) { return &factory; }
+"#;
+
+/// ModuleExit ends all links, so these two run in processes of their own
+fn alone(test: &str) {
+    let folder = std::env::temp_dir().join(format!("plugin-link-{}-{test}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let at = |name: &str| folder.join(name);
+    std::fs::write(at("p.c"), PLUGIN).unwrap();
+    let cc = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(at("p.so"))
+        .arg(format!("-DSAID=\"{}\"", at("said").display()))
+        .arg(at("p.c"))
+        .status();
+    assert!(cc.unwrap().success());
+    let text = format!("{}\n{}\n", at("p.so").display(), folder.display());
+    std::fs::write(at("link.txt"), text).unwrap();
+    std::fs::write(at("said"), "").unwrap();
+    // link.txt is looked for beside the program
+    std::fs::copy(std::env::current_exe().unwrap(), at("tests")).unwrap();
+    let done = std::process::Command::new(at("tests"))
+        .args([&format!("tests::{test}"), "--exact", "--ignored"])
+        .env("SAID", at("said"))
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&done.stdout).into_owned();
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(done.status.success() && text.contains("1 passed"), "{text}");
+}
+
+fn module_said() -> String {
+    std::fs::read_to_string(std::env::var_os("SAID").unwrap()).unwrap()
+}
+
+/// the plugin behind ours answers
+fn plays() -> bool {
+    // SAFETY: the factory is never freed
+    unsafe {
+        Com::<FactoryV>::share(crate::wrap::GetPluginFactory())
+            .is_some_and(|f| (f.table().count)(f.me()) == 42)
+    }
+}
+
+#[test]
+fn only_the_last_exit_closes() {
+    alone("entry_entry_exit_exit");
+}
+
+#[test]
+#[ignore = "alone() runs it"]
+fn entry_entry_exit_exit() {
+    use crate::wrap::{ModuleEntry, ModuleExit};
+    assert!(ModuleEntry(null_mut()) && ModuleEntry(null_mut()));
+    assert!(ModuleExit() && plays());
+    assert_eq!(module_said(), "in ");
+    assert!(ModuleExit() && !plays());
+    assert_eq!(module_said(), "in out ");
+    assert!(ModuleEntry(null_mut()) && plays() && ModuleExit());
+    assert_eq!(module_said(), "in out in out ");
+}
+
+#[test]
+fn a_plugin_stays_under_a_call_that_hangs() {
+    alone("exit_while_a_call_hangs");
+}
+
+#[test]
+#[ignore = "alone() runs it"]
+fn exit_while_a_call_hangs() {
+    use crate::wrap::{ModuleEntry, ModuleExit};
+    assert!(ModuleEntry(null_mut()));
+    let live = Live::new("exit");
+    *lock(&live.world.hang) = Duration::from_secs(5);
+    let mut window = live.window();
+    window.write_all(&change(KNOB, 0.5)).unwrap();
+    until(|| !live.said().is_empty());
+    let from = Instant::now();
+    // SAFETY: living objects, in Live's order. the first waits, and gives up
+    unsafe {
+        (live.controller.table().terminate)(live.controller.me());
+        (live.component.table().terminate)(live.component.me());
+    }
+    drop((live.component, live.controller));
+    assert!(ModuleExit());
+    assert!(from.elapsed() < Duration::from_secs(4));
+    assert_eq!(module_said(), "in ");
+    // the call has come back: now it can go
+    std::thread::sleep(Duration::from_secs(6).saturating_sub(from.elapsed()));
+    assert!(ModuleEntry(null_mut()) && ModuleExit());
+    assert_eq!(module_said(), "in out ");
+    let _ = std::fs::remove_dir(&live.folder);
+}

@@ -297,7 +297,15 @@ A window of a plugin in the web page is a second copy of the plugin. `plugin-lin
   change.
 - If Live loads another state (a preset, undo, a Set) while a window is open, the window gets the
   plugin's state as a new `S`, after 60 ms. If the state changes after that (up to 3 s), it gets it again.
-- If Live deletes a device while our call into Live hangs, Live waits 3 seconds at most.
+- If Live deletes a device while our call into Live hangs, Live waits 3 seconds at most. The plugin's
+  file stays loaded until that call has ended.
+- A host may load us more than once: only the last `ModuleExit` closes the plugin.
+- The window sends nothing before the user has pressed a button or a key, and again after each state from
+  Live (`Gate` in `window/src/window.rs`). A plugin also reports its knobs when it takes a state in,
+  and that would turn knobs back in Live or end their automation. A knob that is held then is let go
+  in Live: press it again.
+- **Known limit:** a C++ exception that a plugin throws in a call from our own thread ends Live. That
+  thread runs only what a window asks for. In calls from Live, an exception goes on to Live, as without us.
 
 `daemon/src/plugins/links.rs` puts it in and takes it out:
 
@@ -314,7 +322,11 @@ the one or the other. An update or a removal of the plugin takes ours out first.
 
 Our program is built into the part in Rust (`daemon/src/plugins/plugin-link.so`, committed), so every
 install, release and update has it. After a change of `crates/plugin-link`, run
-`make -C hacks/push-manager plugin-link rust`.
+`make -C hacks/push-manager plugin-link rust`, and commit `plugin-link.sources` too: with it,
+`program-sources.sh check` sees an old one.
+
+If the program that `link.txt` names is not in the plugin's bundle (a version copied by hand, with another
+name), ours stays out at that restart.
 
 `uninstall.sh` stops Live and puts the plugins back before it removes anything (`lib/links-out.sh`,
 tested by `scripts/test/links_test.sh`). The shell has no exchange in one step, so it moves ours
