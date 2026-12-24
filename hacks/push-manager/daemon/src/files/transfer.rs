@@ -280,6 +280,7 @@ async fn receive(
             Placed::Not => {}
             Placed::Names(names) => return Ok(names),
             Placed::Elsewhere => {
+                with(upload, Upload::read_back).await?;
                 find(upload, Upload::go_there).await?;
                 while let Some(data) = fetch(upload).await? {
                     with(upload, |now| now.store(data)).await?;
@@ -471,7 +472,8 @@ impl Upload {
             Piece::Field(name) => self.field = Some((name, Vec::new())),
             Piece::Data(data) => {
                 if let Some((file, (name, _))) = &self.file {
-                    self.files.steps.write(name, file, &data)?;
+                    let shelf = self.shelf()?;
+                    self.files.steps.write(shelf.batch(), name, file, &data)?;
                 } else if let Some((_, value)) = &mut self.field {
                     let left = RELATIVE - value.len();
                     value.extend(&data[..data.len().min(left)]);
@@ -479,6 +481,9 @@ impl Upload {
             }
             Piece::End => {
                 if let Some((file, (name, hidden))) = self.file.take() {
+                    self.files
+                        .steps
+                        .whole(self.shelf()?.batch(), &name, &file)?;
                     keep(&mut self.new, New::of(name, hidden, file)?);
                 }
                 if let Some((name, value)) = self.field.take()
@@ -552,6 +557,16 @@ impl Upload {
         Ok(Placed::Names(names))
     }
 
+    /// Before the first byte is read again: what the disk did not take would come back as zeros. A drive
+    /// tells it only in a sync.
+    fn read_back(&mut self) -> Result<(), Refused> {
+        let (steps, shelf) = (&self.files.steps, self.shelf()?);
+        match steps.drive(shelf.folder()) {
+            Some(_) => steps.settle(shelf.batch(), shelf.folder(), None),
+            None => shelf.batch().written(),
+        }
+    }
+
     /// Makes a shelf on the disk that they go to.
     fn go_there(&mut self) -> Result<(), Refused> {
         passed();
@@ -621,8 +636,10 @@ impl Upload {
                 to.map_err(|e| fault(&new.name, e))?.into()
             }
         };
-        self.files.steps.write(&new.name, &to, &data)?;
+        let (steps, batch) = (&self.files.steps, moving.shelf.batch());
+        steps.write(batch, &new.name, &to, &data)?;
         if left == 0 {
+            steps.whole(batch, &new.name, &to)?;
             keep(&mut moving.done, New::of(new.name, new.hidden, to)?);
         } else {
             moving.now = Some((new, from, Some(to), left));
@@ -707,17 +724,19 @@ impl Upload {
     /// Power cut after a rename: the old file or the new one, never an empty one. New files have
     /// nothing to lose, and a sync costs time: one for all that replace something.
     ///
-    /// What can be lost: the disk of /data fails when a new file is written back, before or after our
-    /// answer. The answer is 200, and the file has zeros. To ask for known errors,
-    /// `sync_file_range` with WAIT_BEFORE alone would do: it waits only for pages of this file that
-    /// are on their way already. But only `unsafe` code can call it. A sync would write now, and hold
-    /// up what Live records.
+    /// What can be lost: the disk of /data fails for new files when none of them has a full part. We do not
+    /// wait for those, so the answer is 200, the file has zeros, and the log has the error.
     fn put(&self, targets: &[Target]) -> Result<(), Refused> {
         let (steps, shelf) = (&self.files.steps, self.shelf()?);
         let from = shelf.folder();
         if targets.iter().any(|t| t.there) {
-            steps.settle(from, targets.first().and_then(|t| t.only.as_ref()))?;
+            steps.settle(
+                shelf.batch(),
+                from,
+                targets.first().and_then(|t| t.only.as_ref()),
+            )?;
         }
+        shelf.batch().good_if_big()?; // of new files too
         let new: Vec<_> = targets.iter().filter(|t| !t.there).collect();
         for (n, t) in new.iter().enumerate() {
             let done = rename_new(from, &t.hidden, &t.folder, &t.name);

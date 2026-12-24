@@ -3,6 +3,7 @@
 
 use super::drives::Names;
 use super::place::{Folder, fault, is_temporary, shown, temporary};
+use super::steps::Batch;
 use super::{Files, lock};
 use crate::log;
 use crate::web::{AtEnd, Refused};
@@ -26,6 +27,8 @@ pub struct Shelf {
     disk: u64,
     drives: Names,
     names: Arc<Mutex<Vec<OsString>>>,
+    /// What the request writes to it.
+    batch: Batch,
     /// files-tmp needs none: the next start empties it.
     at_end: Option<AtEnd>,
 }
@@ -36,6 +39,7 @@ impl Shelf {
         let own = |e| fault(OsStr::new("temporary file"), e);
         let mount = target.mount().map_err(own)?;
         let names = Arc::new(Mutex::new(Vec::new()));
+        let batch = files.steps.batch();
         let ours = Folder::of(files.app.tmp()).and_then(|f| f.anew());
         let ours = ours.map_err(own)?;
         let disk = target.stat().map_err(own)?.st_dev;
@@ -46,19 +50,21 @@ impl Shelf {
                 disk,
                 drives,
                 names,
+                batch,
                 at_end: None,
             });
         }
         let folder = Arc::new(target.anew().map_err(own)?);
         sweep(files, &folder);
-        let (at, all) = (folder.clone(), names.clone());
-        let at_end = files.app.at_end(move || clear(&at, &all));
+        let (at, all, wrote) = (folder.clone(), names.clone(), batch.clone());
+        let at_end = files.app.at_end(move || clear(&at, &all, &wrote));
         Ok(Shelf {
             folder,
             mount,
             disk,
             drives,
             names,
+            batch,
             at_end: Some(at_end),
         })
     }
@@ -66,6 +72,7 @@ impl Shelf {
     #[cfg(test)]
     pub fn on(folder: Folder) -> Shelf {
         Shelf {
+            batch: super::steps::Steps::new(&folder).batch(),
             mount: folder.mount().unwrap(),
             disk: folder.stat().unwrap().st_dev,
             folder: Arc::new(folder),
@@ -77,6 +84,10 @@ impl Shelf {
 
     pub fn folder(&self) -> &Folder {
         &self.folder
+    }
+
+    pub fn batch(&self) -> &Batch {
+        &self.batch
     }
 
     /// Who writes to it takes the turn of this disk.
@@ -107,7 +118,7 @@ impl Shelf {
 
     /// Removes all that has no place. So the space is free again when the user reads the answer.
     pub fn clear(&self) {
-        clear(&self.folder, &self.names);
+        clear(&self.folder, &self.names, &self.batch);
     }
 }
 
@@ -118,9 +129,10 @@ impl Drop for Shelf {
             return;
         }
         let (folder, names) = (self.folder.clone(), self.names.clone());
+        let batch = self.batch.clone();
         let at_end = self.at_end.take();
         let begun = thread::Builder::new().spawn(move || {
-            clear(&folder, &names);
+            clear(&folder, &names, &batch);
             drop(at_end); // until then the end of the program does it too
         });
         if let Err(e) = begun {
@@ -129,8 +141,11 @@ impl Drop for Shelf {
     }
 }
 
-fn clear(folder: &Folder, names: &Mutex<Vec<OsString>>) {
+fn clear(folder: &Folder, names: &Mutex<Vec<OsString>>, batch: &Batch) {
     let all = lock(names).clone();
+    if all.is_empty() {
+        return;
+    }
     for name in all {
         if let Err(e) = folder.remove_tree(&name)
             && e.status != StatusCode::NOT_FOUND
@@ -139,6 +154,7 @@ fn clear(folder: &Folder, names: &Mutex<Vec<OsString>>) {
         }
         lock(names).retain(|n| *n != name);
     }
+    batch.forget();
 }
 
 /// Removes what a power cut or a pulled drive has left in a folder. Not each time: it can be a big one.

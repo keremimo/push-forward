@@ -452,15 +452,15 @@ impl Copy {
         let mut bytes = 0;
         loop {
             if let Some((now, to)) = &mut self.now {
-                let steps = &self.files.steps;
-                steps.write(&now.name, to, &now.data)?;
+                let (steps, batch) = (&self.files.steps, self.shelf.batch());
+                steps.write(batch, &now.name, to, &now.data)?;
                 now.data.clear();
                 while let Some(from) = now.from.as_ref().filter(|_| now.same_disk)
                     && now.left > 0
                     && bytes < BYTES
                 {
                     let most = now.left.min(BYTES - bytes);
-                    let n = steps.copy(&now.name, from, to, most)?;
+                    let n = steps.copy(batch, &now.name, from, to, most)?;
                     if n < most {
                         return Err(shorter(&now.name));
                     }
@@ -470,6 +470,7 @@ impl Copy {
                 if now.left > 0 {
                     return Ok(true);
                 }
+                steps.whole(batch, &now.name, to)?;
                 self.owner.give(&**to, 0o644);
                 self.now = None;
             }
@@ -515,7 +516,7 @@ impl Copy {
     /// Whole, and on the disk: only now it can be seen.
     fn place(&mut self) -> Result<(), Refused> {
         let (steps, hidden) = (&self.files.steps, self.shelf.folder());
-        steps.settle(hidden, None)?;
+        steps.settle(self.shelf.batch(), hidden, None)?;
         let mut made = self.to.make_folders(hidden)?;
         let done = rename_new(hidden, &self.hidden, made.folder(), &self.to.name);
         if let Err(e) = done {

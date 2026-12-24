@@ -568,45 +568,88 @@ fn real_disks_with_two_names_for_a_file() {
     d.same("the one that came first is not left on it");
 }
 
+/// The disk of /data is an image on /small. When that is full, what is written back fails.
+struct Failing {
+    p: Push,
+    _mounted: Mounted,
+    small: Temp,
+    _small: steps::tests::Small,
+    _one: MutexGuard<'static, ()>,
+}
+
+impl Failing {
+    /// `more`: folders that are allowed too.
+    fn new(more: &[&Path]) -> Failing {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(one) = steps::tests::small() else {
+            panic!("no /small")
+        };
+        let small = Temp(one.path().join(place::temporary()));
+        fs::create_dir(&small.0).unwrap();
+        let image = small.0.join("img");
+        File::create(&image).unwrap().set_len(48 << 20).unwrap();
+        let top = Temp::new();
+        run(&format!(
+            "mkfs.ext4 -q -F -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 {}",
+            image.display()
+        ));
+        let all = fs::read(&image).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&image)
+            .unwrap()
+            .write_all(&all)
+            .unwrap(); // no holes
+        drop(all);
+        run(&format!(
+            "mount -o loop {} {}",
+            image.display(),
+            top.0.display()
+        ));
+        let mounted = Mounted(top.0.clone());
+        fs::write(top.0.join("on-sync"), "").unwrap();
+        let mut roots = vec![top.0.join("other")];
+        roots.extend(more.iter().map(|m| m.to_path_buf()));
+        let roots = serde_json::json!({ "roots": roots }).to_string();
+        let p = Push::on(top, if more.is_empty() { "" } else { &roots });
+        for name in ["a", "b", "c", "d"] {
+            p.write(&format!("other/{name}"), "old");
+        }
+        run("sync");
+        // only free blocks lose their place: the journal must go on, else ext4 refuses all after an error
+        run(&format!("fstrim {}", p.top.0.display()));
+        Failing {
+            p,
+            _mounted: mounted,
+            small,
+            _small: one,
+            _one,
+        }
+    }
+
+    /// No place left under the image: what is written back fails.
+    fn fail(&self) {
+        let mut all = File::create(self.small.0.join("full")).unwrap();
+        while all.write(&[1; 4096]).is_ok_and(|n| n > 0) {}
+    }
+
+    fn works(&self) {
+        fs::remove_file(self.small.0.join("full")).unwrap();
+    }
+
+    /// Bytes of temporary files.
+    fn written(&self) -> u64 {
+        let all = fs::read_dir(self.p.at("config/files-tmp")).unwrap();
+        all.map(|e| e.unwrap().metadata().unwrap().len()).sum()
+    }
+}
+
 /// The disk of /data fails while two forms are on the way. Both hear of it, also the second.
 #[test]
 #[ignore = "mounts: make test-rust"]
 fn real_disks_tell_an_error_to_all() {
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(one) = steps::tests::small() else {
-        panic!("no /small")
-    };
-    let small = Temp(one.path().join(place::temporary()));
-    fs::create_dir(&small.0).unwrap();
-    let image = small.0.join("img");
-    File::create(&image).unwrap().set_len(48 << 20).unwrap();
-    let top = Temp::new();
-    run(&format!(
-        "mkfs.ext4 -q -F -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 {}",
-        image.display()
-    ));
-    let all = fs::read(&image).unwrap();
-    fs::OpenOptions::new()
-        .write(true)
-        .open(&image)
-        .unwrap()
-        .write_all(&all)
-        .unwrap(); // no holes
-    drop(all);
-    run(&format!(
-        "mount -o loop {} {}",
-        image.display(),
-        top.0.display()
-    ));
-    let mounted = Mounted(top.0.clone());
-    fs::write(top.0.join("on-sync"), "").unwrap();
-    let p = Push::on(top, "");
-    for name in ["a", "b", "c", "d"] {
-        p.write(&format!("other/{name}"), "old");
-    }
-    run("sync");
-    // only free blocks lose their place: the journal must go on, else ext4 refuses all after an error
-    run(&format!("fstrim {}", p.top.0.display()));
+    let f = Failing::new(&[]);
+    let p = &f.p;
     let begin = |one: &str, two: &str| {
         let data = vec![b'n'; 3 << 20];
         let body = form(&[file(one, &data), file(two, &data)]);
@@ -614,27 +657,110 @@ fn real_disks_tell_an_error_to_all() {
         to.write_all(&body[..body.len() - 9]).unwrap();
         (to, body[body.len() - 9..].to_vec())
     };
-    // no place left under the image: what is written back fails
-    let full = small.0.join("full");
-    let mut all = File::create(&full).unwrap();
-    while all.write(&[1; 4096]).is_ok_and(|n| n > 0) {}
+    f.fail();
     let (mut a, rest) = begin("a", "b");
     let (mut b, _) = begin("c", "d");
-    let size = || {
-        let all = fs::read_dir(p.at("config/files-tmp")).unwrap();
-        all.map(|e| e.unwrap().metadata().unwrap().len())
-            .sum::<u64>()
-    };
-    until("all is written", || size() == 4 * (3 << 20));
+    until("all is written", || f.written() == 4 * (3 << 20));
     b.write_all(&rest).unwrap();
     assert_ne!(answer(b).status, 200);
-    fs::remove_file(&full).unwrap(); // the disk works again
-    drop(all);
+    f.works();
     a.write_all(&rest).unwrap();
     answer(a).want(507, "Not enough space: the disk is full."); // what the image says
     for name in ["a", "b", "c", "d"] {
         p.has(&format!("other/{name}"), "old");
     }
-    drop(p);
-    drop(mounted);
+}
+
+/// The kernel tells it once for an opened file, and we hear it when we wait for a part. The disk works
+/// again, and fsync in the end says ok: the user must hear it all the same.
+#[test]
+#[ignore = "mounts: make test-rust"]
+fn real_disks_tell_an_error_that_fsync_does_not() {
+    let f = Failing::new(&[]);
+    let p = &f.p;
+    let data = |mb: usize| vec![b'n'; mb << 20];
+    let cases = [
+        ("between two parts", form(&[file("a", &data(13))])),
+        ("in the end", form(&[file("a", &data(6))])),
+        // no sync there
+        ("new", form(&[file("new", &data(6))])),
+        // the first one is whole, so somebody waits for it meanwhile
+        ("two", form(&[file("new", &data(3)), file("more", b"x")])),
+    ];
+    for (what, body) in cases {
+        f.fail();
+        let mut to = p.begin("/api/upload?path=TOP/other", BOUNDARY, body.len());
+        let sent = to.write_all(&body[..body.len() - 9]); // it may answer in the middle
+        std::thread::sleep(Duration::from_secs(4));
+        f.works();
+        let _ = sent.and_then(|()| to.write_all(&body[body.len() - 9..]));
+        let a = answer(to);
+        let text = String::from_utf8_lossy(&a.body);
+        assert_eq!(a.status, 507, "{what}: {text}");
+        assert!(text.contains("the disk is full"), "{what}: {text}");
+        until("it is removed", || f.written() == 0);
+        p.has("other/a", "old");
+        assert_eq!(p.names("other"), "a b c d", "{what}");
+    }
+    // all at once: nobody has waited for its last part yet
+    f.fail();
+    p.upload("other", &form(&[file("new", &data(6))]))
+        .want(507, "Not enough space: the disk is full.");
+    f.works();
+    assert_eq!(p.names("other"), "a b c d");
+}
+
+/// They lie on the disk of /data first, and a link leads to another one: known only when all is there.
+/// What /data did not take would be zeros now, and the other disk takes those.
+#[test]
+#[ignore = "mounts: make test-rust"]
+fn real_disks_tell_an_error_before_it_moves_to_another() {
+    let away = Temp::new();
+    let f = Failing::new(&[&away.0]);
+    let p = &f.p;
+    symlink(&away.0, p.at("other/away")).unwrap();
+    let data = vec![b'n'; 6 << 20];
+    let body = form(&[file("x", &data), field("relativePath", "away/x")]);
+    for old in [false, true] {
+        if old {
+            fs::write(away.0.join("x"), "old").unwrap();
+        }
+        f.fail();
+        let mut to = p.begin("/api/upload?path=TOP/other", BOUNDARY, body.len());
+        to.write_all(&body[..body.len() - 9]).unwrap();
+        std::thread::sleep(Duration::from_secs(4));
+        for e in fs::read_dir(p.at("config/files-tmp")).unwrap() {
+            let file = File::open(e.unwrap().path()).unwrap();
+            // memory is needed for something else
+            rustix::fs::fadvise(&file, 0, None, rustix::fs::Advice::DontNeed).unwrap();
+        }
+        f.works();
+        to.write_all(&body[body.len() - 9..]).unwrap();
+        answer(to).want(507, "Not enough space: the disk is full.");
+        until("it is removed", || f.written() == 0);
+        let all = tree(&away.0).into_iter().collect::<Vec<_>>();
+        let want = [("x".to_string(), "old".to_string())];
+        assert_eq!(all, want[..usize::from(old)]);
+    }
+    p.upload("other", &body)
+        .want(200, r#"{"uploaded":["x"],"count":1}"#);
+    assert!(fs::read(away.0.join("x")).unwrap() == data);
+}
+
+/// The wait between two parts is a real one: it knows if the disk took it.
+#[test]
+#[ignore = "mounts: make test-rust"]
+fn real_disks_are_waited_for() {
+    let f = Failing::new(&[]);
+    let data = vec![b'n'; 2 << 20];
+    for (name, good) in [("good", true), ("bad", false)] {
+        let mut file = File::create(f.p.at("other").join(name)).unwrap();
+        file.write_all(&data).unwrap();
+        if !good {
+            f.fail();
+        }
+        let done = steps::tests::write_out(&file, data.len() as u64);
+        assert_eq!(done.is_ok(), good, "{done:?}");
+    }
+    f.works();
 }
