@@ -3,18 +3,26 @@
 //   BRIDGE_FREEZE=<method>  never comes back from that method
 //   BRIDGE_SLOW=<method>    needs 16 s for it
 //   BRIDGE_STORM=1       four threads call the host without a pause while active
-//   BRIDGE_RESIZE=1      asks for a new size from a thread, all the time, while the editor is open
+//   BRIDGE_RESIZE=<n>    asks for a new size from n threads, all the time, while the editor is open
 //   BRIDGE_CHILD=1       starts a program that lives on after us
 //   BRIDGE_CRASH=1       with BRIDGE_DIE: by a bad pointer, not by TerminateProcess
 //   BRIDGE_NOLOAD=1      refuses to load
 //   BRIDGE_LATE=1        calls the host a moment after it is told to stop: performEdit after
 //                        terminate, resizeView after removed
 //   BRIDGE_COMBINED=1    one object is both component and controller
+//   BRIDGE_RESTART=1     setParamNormalized calls the host's restartComponent and waits for it
+// A component's state that starts with one of these letters changes only that instance:
+//   B  busy for 14 s on the window thread, a moment after setState
+//   F  process never comes back
+//   S  process needs 8 s, two times
+//   L  process needs 14 s, once
+//   C  process calls the host's restartComponent, once
 #include <windows.h>
 
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -94,8 +102,15 @@ struct State {
         return left;                                          \
     }
 
+static IComponentHandler* any_handler = nullptr;
+static void CALLBACK be_busy(HWND, UINT, UINT_PTR id, DWORD) {
+    KillTimer(nullptr, id);
+    Sleep(14000);
+}
+
 struct Component : IComponent, IAudioProcessor, IConnectionPoint {
     REFS
+    int slow_blocks = 0;
     // Big: more than a socket takes at once
     State state{std::vector<char>(1 << 20, 'x')};
     virtual ~Component() {}
@@ -156,8 +171,30 @@ struct Component : IComponent, IAudioProcessor, IConnectionPoint {
         (void)state;
         return kResultOk;
     }
-    tresult PLUGIN_API setState(IBStream* stream) override { return state.set(stream); }
+    tresult PLUGIN_API setState(IBStream* stream) override {
+        const tresult result = state.set(stream);
+        mood = state.data.empty() ? 0 : state.data[0];
+        if (mood == 'B') SetTimer(nullptr, 0, 10, be_busy);
+        return result;
+    }
     tresult PLUGIN_API getState(IBStream* stream) override { return state.get(stream); }
+    std::atomic_char mood{0};
+    void act() {
+        const char now = mood;
+        if (now == 'F') Sleep(INFINITE);
+        if (now == 'S') {
+            Sleep(8000);
+            if (++slow_blocks == 2) mood = 0;
+        }
+        if (now == 'L') {
+            mood = 0;
+            Sleep(14000);
+        }
+        if (now == 'C') {
+            mood = 0;
+            any_handler->restartComponent(0);
+        }
+    }
 
     tresult PLUGIN_API setBusArrangements(SpeakerArrangement*, int32, SpeakerArrangement*, int32) override {
         return kResultOk;
@@ -174,6 +211,7 @@ struct Component : IComponent, IAudioProcessor, IConnectionPoint {
     tresult PLUGIN_API setProcessing(TBool) override { return kResultOk; }
     tresult PLUGIN_API process(ProcessData& data) override {
         here("process");
+        act();
         for (int32 bus = 0; bus < data.numOutputs; bus++) {
             for (int32 ch = 0; ch < data.outputs[bus].numChannels; ch++) {
                 for (int32 i = 0; i < data.numSamples; i++) data.outputs[bus].channelBuffers32[ch][i] = 0.25f;
@@ -193,12 +231,14 @@ struct View : IPlugView {
     HWND window = nullptr;
     IPlugFrame* frame = nullptr;
     IPlugFrame* last = nullptr;
-    std::atomic_bool stop{false};
-    std::thread resizer;
+    // The threads can outlive us
+    std::shared_ptr<std::atomic_bool> stop = std::make_shared<std::atomic_bool>(false);
+    std::vector<std::thread> resizers;
     virtual ~View() { quiet(); }
     void quiet() {
-        stop = true;
-        if (resizer.joinable()) resizer.detach();
+        *stop = true;
+        for (auto& thread : resizers) thread.detach();
+        resizers.clear();
     }
     tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
         QUERY_INTERFACE(iid, obj, FUnknown::iid, IPlugView)
@@ -214,12 +254,14 @@ struct View : IPlugView {
         window = CreateWindowExA(0, "STATIC", "bridge test", WS_CHILD | WS_VISIBLE, 0, 0, 200, 100,
                                  static_cast<HWND>(parent), nullptr, nullptr, nullptr);
         if (on("BRIDGE_RESIZE") && frame) {
-            resizer = std::thread([this] {
-                while (!stop) {
-                    ViewRect size(0, 0, 200, 100);
-                    last->resizeView(this, &size);
-                }
-            });
+            for (int i = 0; i < atoi(std::getenv("BRIDGE_RESIZE")); i++) {
+                resizers.emplace_back([f = last, view = this, stop = stop] {
+                    while (!*stop) {
+                        ViewRect size(0, 0, 200, 100);
+                        f->resizeView(view, &size);
+                    }
+                });
+            }
         }
         return window ? kResultOk : kResultFalse;
     }
@@ -324,13 +366,14 @@ struct Controller : IEditController, IEditController2, IConnectionPoint, IMidiMa
         return 0.5;
     }
     tresult PLUGIN_API setParamNormalized(ParamID, ParamValue value) override {
+        if (on("BRIDGE_RESTART")) return handler->restartComponent(0);
         state.data.push_back(static_cast<char>(value * 100));
         return kResultOk;
     }
     tresult PLUGIN_API setComponentHandler(IComponentHandler* h) override {
         handler = h;
         if (h) {
-            last = h;
+            last = any_handler = h;
             h->addRef();
         }
         if (h && on("BRIDGE_STORM") && storm.empty()) {

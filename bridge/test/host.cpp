@@ -7,11 +7,13 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -24,6 +26,7 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <pluginterfaces/base/ibstream.h>
@@ -93,6 +96,15 @@ extern "C" int shm_open(const char* name, int flags, mode_t mode) {
     }
     return real(name, flags, mode);
 }
+extern "C" int ftruncate(int fd, off_t size) noexcept {
+    static const auto real = REAL(ftruncate);
+    if (refuse("grow")) {
+        errno = EFBIG;
+        return -1;
+    }
+    return real(fd, size);
+}
+extern "C" int ftruncate64(int fd, off64_t size) noexcept { return ftruncate(fd, size); }
 // Only the second one for callbacks, yabridge makes that in a thread
 extern "C" int bind(int fd, const sockaddr* address, socklen_t size) noexcept {
     static const auto real = REAL(bind);
@@ -138,7 +150,11 @@ struct Handler : IComponentHandler {
         return kResultOk;
     }
     tresult PLUGIN_API endEdit(ParamID) override { return kResultOk; }
-    tresult PLUGIN_API restartComponent(int32) override { return kResultOk; }
+    std::function<void()> restarting;
+    tresult PLUGIN_API restartComponent(int32) override {
+        if (restarting) restarting();
+        return kResultOk;
+    }
 } handler;
 
 struct Memory : IBStream {
@@ -189,6 +205,7 @@ struct Note : IEventList {
 struct Frame : IPlugFrame, Linux::IRunLoop {
     std::map<Linux::IEventHandler*, int> handlers;
     std::atomic_long resizes{0};
+    std::function<void()> during;
     uint32 PLUGIN_API addRef() override { return 1000; }
     uint32 PLUGIN_API release() override { return 1000; }
     tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
@@ -200,6 +217,7 @@ struct Frame : IPlugFrame, Linux::IRunLoop {
     }
     tresult PLUGIN_API resizeView(IPlugView* view, ViewRect* size) override {
         resizes++;
+        if (during) std::exchange(during, nullptr)();
         return view->onSize(size);
     }
     tresult PLUGIN_API registerEventHandler(Linux::IEventHandler* h, Linux::FileDescriptor fd) override {
@@ -594,6 +612,13 @@ struct Player {
     std::atomic<float> loud{0};
     std::atomic_long blocks{0};
     std::atomic<double> longest{0};
+    std::atomic<float> times[512]{};
+    // Of the last blocks: half of them needed less, in us
+    double middle() {
+        std::vector<float> all(times, times + std::min<long>(blocks, 512));
+        std::nth_element(all.begin(), all.begin() + all.size() / 2, all.end());
+        return all[all.size() / 2];
+    }
     std::thread thread;
     explicit Player(Instance& i) : one(i), thread([this] {
         counting = true;
@@ -602,6 +627,7 @@ struct Player {
             loud = one.block(blocks % 200 == 0);
             const double took = ms_since(start);
             if (took > longest) longest = took;
+            times[blocks % 512] = took * 1000;
             blocks++;
             std::this_thread::sleep_for(std::chrono::microseconds(2600));
         }
@@ -619,6 +645,7 @@ static void case_audio(Module& module) {
         Player player(one);
         nap(1000);
         const double before = player.longest;
+        const double usual = player.middle();
         player.longest = 0;
         module.kill9();
         nap(100);
@@ -628,6 +655,7 @@ static void case_audio(Module& module) {
         player.longest = 0;
         nap(1500);
         const long asked = allocations - had;
+        fprintf(stderr, "  a block needs %.1f us\n", usual);
         fprintf(stderr, "  longest block: %.1f ms alive, %.1f ms at the kill, %.2f ms after. %ld blocks after, %ld mallocs\n",
                 before, at_kill, double(player.longest), long(player.blocks) - blocks, asked);
         if (player.loud != 0) fail("not silent after the kill: %f", float(player.loud));
@@ -982,6 +1010,20 @@ static void within(const char* what, double s, double low, double high) {
     if (s < low || s > high) fail("%s: not between %.0f and %.0f s", what, low, high);
 }
 
+// The plugin freezes in process while audio plays. The audio thread must go on after some seconds.
+static void until_silent(Instance& one) {
+    if (!one.sounds()) fail("no sound");
+    Player player(one);
+    nap(100);
+    if (!set_state(one.comp, "F")) fail("setState failed");
+    nap(100);
+    const long blocks = player.blocks;
+    within("audio stood still, that", took([&] { while (player.blocks == blocks) nap(5); }), 9, 14);
+    nap(500);
+    if (player.loud != 0) fail("not silent");
+    if (player.blocks < blocks + 50) fail("audio stands still again");
+}
+
 static void case_freeze(Module& module, const std::string& name) {
     const std::string a = some_state('a', 5000);
     if (name == "module") {
@@ -1001,7 +1043,7 @@ static void case_freeze(Module& module, const std::string& name) {
     }
     Instance one(module), two(module);
     if (!one.open(true) || !two.open(false)) fail("does not open");
-    if (name != "setState") set_state(two.comp, a);
+    if (name != "setState" && name != "beside") set_state(two.comp, a);
     const auto pids = hosts_of(module.name);
     if (name == "getParamNormalized") {
         within("call", took([&] { one.ctrl->getParamNormalized(0); }), 9, 14);
@@ -1010,22 +1052,22 @@ static void case_freeze(Module& module, const std::string& name) {
         within("call", took([&] { if (set_state(one.comp, a)) fail("a frozen setState worked"); }), 115, 130);
         expect_state(one.comp, a, "component");
     } else if (name == "process") {
-        // No limit there. Only shows what happens.
-        Player player(one);
-        nap(3000);
-        const long blocks = player.blocks;
-        const double quick = took([&] { one.ctrl->getParamNormalized(0); });
-        fprintf(stderr, "  audio thread: %ld blocks in 3 s, stands still. Another call took %.3f s\n", blocks, quick);
-        const double off = took([&] { one.proc->setProcessing(false); one.comp->setActive(false); });
-        fprintf(stderr, "  setProcessing and setActive took %.3f s\n", off);
-        nap(12000);
-        fprintf(stderr, "  after 15 s: %ld blocks, process %s\n", long(player.blocks), lives(pids[0]) ? "lives" : "gone");
-        module.kill9();
-        nap(500);
-        fprintf(stderr, "  after kill -9: %ld blocks in 0.5 s\n", long(player.blocks) - blocks);
-        if (player.blocks < blocks + 50) fail("audio stands still after the kill");
+        until_silent(one);
+    } else if (name == "beside") {
+        // The other one plays on, that must not hide it
+        Player other(two);
+        nap(200);
+        if (other.loud == 0) fail("no sound");
+        until_silent(one);
+        if (other.loud != 0) fail("other instance is not silent");
+    } else if (name == "callback") {
+        // The host cannot answer before the call is over: nobody would ever wake up
+        std::atomic_bool over{false};
+        handler.restarting = [&] { while (!over) nap(10); };
+        within("call", took([&] { one.ctrl->setParamNormalized(0, 1); }), 115, 130);
+        over = true;
     } else {  // removed, terminate
-        within("closing", took([&] { one.close(); }), 9, 14);
+        within("closing", took([&] { one.close(); }), 58, 66);
     }
     Module::gone(pids);
     if (two.block() != 0) fail("not silent");
@@ -1067,6 +1109,44 @@ static void case_slow(Module& module, const std::string& name) {
             _exit(0);
         }
         within("call", took([&] { one.ctrl->getParamNormalized(0); }), 14, 25);
+    } else if (name == "gui") {
+        // It loads something after setState has returned. Closing another instance must wait.
+        Instance two(module);
+        if (!two.open(false) || !set_state(one.comp, "B")) fail("does not open");
+        nap(500);
+        within("closing another one", took([&] { two.close(); }), 12, 20);
+    } else if (name == "host") {
+        // Not the plugin is slow, we are
+        handler.restarting = [] { nap(14000); };
+        within("call", took([&] { one.ctrl->setParamNormalized(0, 1); }), 13, 20);
+    } else if (name == "process" || name == "callback" || name == "stopped" || name == "loading" || name == "offline") {
+        Instance two(module);
+        if (!two.open(false) || !one.sounds()) fail("does not open");
+        handler.restarting = [] { nap(14000); };
+        if (name == "loading") set_state(one.comp, "L");
+        if (name == "offline") {
+            // As for an export: then the plugin's window thread does process
+            one.proc->setProcessing(false);
+            one.comp->setActive(false);
+            ProcessSetup setup{kOffline, kSample32, kBlock, 48000};
+            one.proc->setupProcessing(setup);
+            one.comp->setActive(true);
+            one.proc->setProcessing(true);
+        }
+        Player player(one);
+        nap(100);
+        if (name == "process") set_state(one.comp, "S");
+        if (name == "callback") set_state(one.comp, "C");
+        if (name == "offline") set_state(one.comp, "B");
+        if (name == "stopped") for (int pid : pids) kill(pid, SIGSTOP);
+        if (name == "loading") set_state(two.comp, "a");
+        nap(name == "process" ? 18000 : 15000);
+        for (int pid : pids) kill(pid, SIGCONT);
+        nap(500);
+        fprintf(stderr, "  longest block %.1f s\n", player.longest / 1000);
+        if (player.longest < 7500) fail("it was not slow");
+        if (player.loud == 0) fail("a living plugin is silent");
+        two.close();
     }
     for (int pid : pids) {
         if (!lives(pid)) fail("process is gone");
@@ -1155,6 +1235,34 @@ static void case_closeresize(Module& module) {
         one.close();
         two.close();
     }
+}
+// Inside of a resize, while another request waits: we take our window away and give it back, or make
+// a second editor
+static void case_closeinside(Module& module, bool second) {
+    Instance one(module), two(module);
+    if (!two.open(false) || !one.open(true) || !two.sounds()) fail("does not open");
+    IPlugView* other = nullptr;
+    for (int round = 0; round < (second ? 1 : 5); round++) {
+        bool done = false;
+        frame.during = [&] {
+            nap(100);
+            if (second) {
+                other = one.ctrl->createView(ViewType::kEditor);
+            } else {
+                one.view->setFrame(nullptr);
+                one.view->setFrame(&frame);
+            }
+            done = true;
+        };
+        frame.run(300);
+        if (!done) fail("no resize");
+    }
+    one.close_editor();
+    if (other) other->release();
+    nap(50);
+    still_plays(two, "changed window");
+    one.close();
+    two.close();
 }
 static void case_late(Module& module, const std::string& name) {
     Instance one(module), two(module);
@@ -1335,6 +1443,35 @@ static void case_refused(Module& module, const std::string& name) {
         must_work(module, "after that");
         return;
     }
+    if (name == "grow") {
+        // More memory for longer blocks: no. Then the end of the instance must free only its own.
+        Instance one(module);
+        if (!one.open(false) || !one.sounds()) fail("does not open");
+        std::ifstream maps("/proc/self/maps");
+        std::string line;
+        unsigned long from = 0, to = 0;
+        while (std::getline(maps, line)) {
+            if (line.find("/dev/shm/yabridge") != std::string::npos) sscanf(line.c_str(), "%lx-%lx", &from, &to);
+        }
+        if (!to) fail("no shared memory");
+        // All that follows is in use: by us, or by others already
+        auto page = [&](int i) { return reinterpret_cast<void*>(to + i * 4096); };
+        for (int i = 0; i < 15; i++) mmap(page(i), 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+        one.proc->setProcessing(false);
+        one.comp->setActive(false);
+        ProcessSetup setup{kRealtime, kSample32, 8192, 48000};
+        one.proc->setupProcessing(setup);
+        refused = "grow";
+        if (one.comp->setActive(true) == kResultOk) fail("active without memory");
+        if (one.block() != 0) fail("not silent");
+        one.close();
+        refused = "";
+        for (int i = 0; i < 15; i++) {
+            if (msync(page(i), 4096, MS_ASYNC)) fail("freed memory of others");
+        }
+        must_work(module, "after that");
+        return;
+    }
     Instance one(module), two(module);
     if (!two.open(false) || !two.sounds()) fail("does not open");
     if (name == "shm") {
@@ -1376,6 +1513,12 @@ struct Slow : Memory {
 struct Full : Memory {
     tresult PLUGIN_API write(void* from, int32 n, int32* done) override { return Memory::write(from, std::min(n, 10), done); }
 };
+struct Closed : Memory {
+    tresult PLUGIN_API write(void*, int32, int32* done) override {
+        if (done) *done = 0;
+        return kResultFalse;
+    }
+};
 static void case_streams(Module& module) {
     Instance one(module);
     if (!one.open(false)) fail("does not open");
@@ -1386,6 +1529,8 @@ static void case_streams(Module& module) {
     expect_state(one.comp, want, "state from a slow stream");
     Full full;
     if (one.comp->getState(&full) == kResultOk) fail("a cut state is called good");
+    Closed closed;
+    if (one.comp->getState(&closed) == kResultOk) fail("a state that nobody took is called good");
     if (!one.sounds()) fail("no sound");
     one.close();
 }
@@ -1497,6 +1642,7 @@ int main(int argc, char** argv) {
         else if (what.rfind("slow:", 0) == 0) case_slow(module, what.substr(5));
         else if (what == "context") case_context(module);
         else if (what == "closeresize") case_closeresize(module);
+        else if (what.rfind("closeinside", 0) == 0) case_closeinside(module, what == "closeinside:second");
         else if (what.rfind("late:", 0) == 0) case_late(module, what.substr(5));
         else if (what == "leftovers") case_leftovers(module);
         else if (what == "adding") case_adding(module);

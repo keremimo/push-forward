@@ -144,19 +144,20 @@ BRIDGE_PLUGINS=FOLDER bridge/test.sh OUT   # also with the .vst3 bundles in FOLD
 | `child` | The plugin started a program that lives on |
 | `reload` | Loading fails, then the host tries again |
 | `state:<name>` | What `getState` of a lost plugin gives, byte for byte |
-| `freeze:<name>` | The plugin never comes back from this call. `freeze:exit`: its process is stopped when Live unloads it |
-| `slow:<name>` | A slow plugin, a stopped process and a sleeping computer: nothing may be killed |
+| `freeze:<name>` | The plugin never comes back from this call. `freeze:exit`: its process is stopped when Live unloads it. `freeze:beside`: in `process`, while another instance plays. `freeze:callback`: the host waits for the plugin and the plugin for the host |
+| `slow:<name>` | A slow plugin, a slow host, a stopped process and a sleeping computer: nothing may be killed |
 | `noeditor` | The editor is off: no view, and no new window on the X server |
 | `xerror` | 100 X11 errors in the plugin's process |
 | `noload`, `missing` | The plugin's DLL refuses to load, or a DLL that it needs is not there. With `:next`: only in the process that comes after a loss |
 | `factory`, `context` | The process ends before the host asks for the factory, or before it calls `setHostContext` |
 | `closeresize`, `late:<name>` | The plugin asks for a new size while its editor closes, or makes a callback for something that the host has deleted |
+| `closeinside` | The host changes the editor's window, or makes a second editor (`:second`), inside of a resize |
 | `eintr`, `eintr:main` | Signals hit the audio thread or the main thread all the time |
 | `eintr:unload` | `errno` is still `EINTR` when yabridge cleans up |
 | `leftovers` | 7 processes are killed. No zombie, thread or shared memory may stay, and at most one file each |
 | `adding` | Audio plays while the host adds and removes other instances |
 | `refused:<name>` | The system refuses a thread, shared memory or a socket |
-| `streams` | A stream of the host that gives only a few bytes at a time, and one that is full |
+| `streams` | A stream of the host that gives only a few bytes at a time, one that is full, and one that refuses all |
 | `crash` | A real crash (a bad pointer) in `process` |
 
 With `--plain` most cases fail. `plain` and the `slow` cases show that the rest still works, so they pass.

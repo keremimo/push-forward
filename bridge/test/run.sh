@@ -83,13 +83,18 @@ ours() { # <case>
     state:combined) run "$1" "$1" One BRIDGE_COMBINED=1 ;;
     state:crash) run "$1" "$1" One BRIDGE_DIE=setState ;;
     state:*) run "$1" "$1" One ;;
-    freeze:exit) run "$1" "$1" One ;;
+    freeze:exit | freeze:process | freeze:beside) run "$1" "$1" One ;;
+    freeze:callback) LIMIT=200 run "$1" "$1" One BRIDGE_RESTART=1 ;;
     freeze:*) LIMIT=200 run "$1" "$1" One BRIDGE_FREEZE="${1#freeze:}" ;;
+    slow:gui | slow:process | slow:callback | slow:stopped | slow:offline) run "$1" "$1" One ;;
+    slow:host) run "$1" "$1" One BRIDGE_RESTART=1 ;;
+    slow:loading) run "$1" "$1" One BRIDGE_SLOW=setState ;;
     slow:asleep) run "$1" "$1" One BRIDGE_SLOW=getParamNormalized ;;
     slow:*) run "$1" "$1" One BRIDGE_SLOW="${1#slow:}" ;;
     noload*) LIMIT=60 run "$1" "$1" One ;;
     missing*) LIMIT=60 run "$1" "$1" Swap BRIDGE_BAD_DLL=$T/missing.vst3 BRIDGE_GOOD_DLL=$T/plugin.vst3 ;;
     closeresize) run "$1" "$1" One BRIDGE_RESIZE=1 ;;
+    closeinside*) run "$1" "$1" One BRIDGE_RESIZE=2 ;;
     # Freed memory is filled, so that its use shows
     late:*) run "$1" "$1" One BRIDGE_LATE=1 MALLOC_PERTURB_=165 ;;
     eintr* | leftovers) run "$1" "$1" One ;;
@@ -110,10 +115,10 @@ else
     ALL="$ALL load:0 load:50 load:150 load:300 load:500 load:800 load:1200 load:1800"
     ALL="$ALL die:initialize die:ctrlInitialize die:create die:setActive die:process die:getState die:createView die:attached"
     for state in set read changed never two combined refused crash dead again; do ALL="$ALL state:$state"; done
-    ALL="$ALL freeze:getParamNormalized freeze:removed freeze:terminate freeze:process freeze:exit freeze:setState freeze:module"
-    ALL="$ALL slow:setState slow:paused slow:asleep"
-    ALL="$ALL noload noload:next missing missing:next factory context closeresize late:view late:handler late:instance"
-    ALL="$ALL eintr eintr:main eintr:unload leftovers adding refused:thread refused:callback refused:shm refused:socket streams crash"
+    ALL="$ALL freeze:getParamNormalized freeze:removed freeze:terminate freeze:process freeze:exit freeze:setState freeze:module freeze:beside freeze:callback"
+    ALL="$ALL slow:setState slow:paused slow:asleep slow:gui slow:host slow:process slow:callback slow:stopped slow:loading slow:offline"
+    ALL="$ALL noload noload:next missing missing:next factory context closeresize closeinside closeinside:second late:view late:handler late:instance"
+    ALL="$ALL eintr eintr:main eintr:unload leftovers adding refused:thread refused:callback refused:shm refused:grow refused:socket streams crash"
     for call in $($T/host list); do ALL="$ALL call:$call"; done
 fi
 for case in $ALL; do ours "$case"; done
@@ -128,7 +133,8 @@ for dir in plugins/*.vst3; do
     done
     DIR=vst3
     run "$name: call:attached" call:attached "$name"
-    run "$name: plain, editor" plain "$name"
+    # Dexed freezes two times, 60 s each
+    LIMIT=200 run "$name: plain, editor" plain "$name"
 done
 echo "$BAD not ok"
 [ "$BAD" = 0 ]
