@@ -6,7 +6,7 @@ In yabridge 5.1.1, Live crashes when a plugin's process ends. In our build Live 
 
 ## What we changed
 
-Version: `5.1.1-push-hack-2`, from the tag 5.1.1. The changes are of 24 December 2026.
+Version: `5.1.1-push-hack-3`, from the tag 5.1.1. The changes are of 24 December 2026.
 
 **`patches/0001-live-through-a-lost-process.patch`**
 
@@ -97,6 +97,10 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 **`patches/0012-look-up-audio-sockets-safely.patch`**
 
 - The audio thread finds its connection safely while Live adds or removes other instances. A connection that is not there fails one call, and the process does not count as lost. The lock is held only for the search in the list.
+
+**`patches/0013-close-every-file-of-a-lost-process.patch`**
+
+- After a loss, yabridge also closes the files of its network library. Only its log stays open, one file for each lost process, until Live unloads the plugin.
 
 ## Build
 

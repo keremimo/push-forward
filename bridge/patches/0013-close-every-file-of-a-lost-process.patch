@@ -1,0 +1,128 @@
+Also close the files that asio holds for a lost process.
+
+diff --git a/meson.build b/meson.build
+index e77ae38..fb85580 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1,7 +1,7 @@
+ project(
+   'yabridge',
+   'cpp',
+-  version : '5.1.1-push-hack-2',
++  version : '5.1.1-push-hack-3',
+   meson_version : '>=0.56',
+   default_options : [
+     'warning_level=3',
+diff --git a/src/plugin/bridges/common.h b/src/plugin/bridges/common.h
+index ce94085..c5ef876 100644
+--- a/src/plugin/bridges/common.h
++++ b/src/plugin/bridges/common.h
+@@ -88,12 +88,15 @@ class PluginBridge {
+     PluginBridge(PluginType plugin_type,
+                  const ghc::filesystem::path& plugin_path,
+                  F&& create_socket_instance)
+-        : io_context_(),
++        : io_context_storage_(std::make_unique<asio::io_context>()),
++          io_context_(*io_context_storage_),
+           // This works for both individual files (VST2 and CLAP) and entire
+           // directories (VST3)
+           config_(load_config_for(plugin_path)),
+           info_(plugin_type, plugin_path, config_.vst3_prefer_32bit),
+-          sockets_(create_socket_instance(io_context_, info_)),
++          sockets_storage_(
++              new TSockets(create_socket_instance(io_context_, info_))),
++          sockets_(*sockets_storage_),
+           generic_logger_(Logger::create_from_environment(
+               create_logger_prefix(sockets_.base_dir_))),
+           plugin_host_(
+@@ -460,7 +463,13 @@ class PluginBridge {
+         }
+     }
+ 
+-    asio::io_context io_context_;
++    /**
++     * This, the sockets and the Wine host process are on the heap so that a
++     * bridge that's no longer used can close all file descriptors. See
++     * `Vst3PluginBridge::clean_up()`.
++     */
++    std::unique_ptr<asio::io_context> io_context_storage_;
++    asio::io_context& io_context_;
+ 
+     /**
+      * The configuration for this instance of yabridge. Set based on the values
+@@ -483,7 +492,8 @@ class PluginBridge {
+      *
+      * @see PluginBridge::connect_sockets_guarded
+      */
+-    TSockets sockets_;
++    std::unique_ptr<TSockets> sockets_storage_;
++    TSockets& sockets_;
+ 
+     /**
+      * The logging facility used for this instance of yabridge. See
+@@ -529,8 +539,12 @@ class PluginBridge {
+      * to them.
+      */
+     struct StopIoContext {
+-        ~StopIoContext() { io_context.stop(); }
++        ~StopIoContext() {
++            if (io_context) {
++                io_context->stop();
++            }
++        }
+ 
+-        asio::io_context& io_context;
+-    } stop_io_context_{io_context_};
++        const std::unique_ptr<asio::io_context>& io_context;
++    } stop_io_context_{io_context_storage_};
+ };
+diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
+index ac45601..8267d23 100644
+--- a/src/plugin/bridges/vst3.cpp
++++ b/src/plugin/bridges/vst3.cpp
+@@ -569,12 +569,18 @@ void Vst3PluginBridge::clean_up() noexcept {
+     // `watch_calls()` also runs on this thread
+     io_context_.stop();
+     wine_io_handler_.join();
++
++    // All of these use `io_context_`. After this `sockets_` and `io_context_`
++    // don't exist anymore, but no one will use them once `lost_` has been set.
++    watch_calls_timer_.reset();
+     plugin_host_.reset();
++    sockets_storage_.reset();
++    io_context_storage_.reset();
+ }
+ 
+ void Vst3PluginBridge::watch_calls() {
+-    watch_calls_timer_.expires_after(std::chrono::seconds(1));
+-    watch_calls_timer_.async_wait([this](const std::error_code& err) {
++    watch_calls_timer_->expires_after(std::chrono::seconds(1));
++    watch_calls_timer_->async_wait([this](const std::error_code& err) {
+         if (err || lost_) {
+             return;
+         }
+@@ -689,6 +695,10 @@ void Vst3PluginBridge::unregister_plugin_proxy(
+     plugin_proxies_.erase(proxy_object.instance_id());
+     if (proxy_object.YaAudioProcessor::supported() ||
+         proxy_object.YaComponent::supported()) {
+-        sockets_.remove_audio_processor(proxy_object.instance_id());
++        send_or_fail([&]() {
++            sockets_.remove_audio_processor(proxy_object.instance_id());
++
++            return Ack{};
++        });
+     }
+ }
+diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
+index bc3024a..7fecf9e 100644
+--- a/src/plugin/bridges/vst3.h
++++ b/src/plugin/bridges/vst3.h
+@@ -404,7 +404,7 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+      */
+     void watch_calls();
+ 
+-    asio::steady_timer watch_calls_timer_{io_context_};
++    std::optional<asio::steady_timer> watch_calls_timer_{io_context_};
+     llvm::SmallVector<ActiveCall*, 16> active_calls_;
+     std::mutex active_calls_mutex_;
+ 
