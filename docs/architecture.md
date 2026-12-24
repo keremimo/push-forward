@@ -203,7 +203,7 @@ The Go side is `src/rustpart/`. The routes of each slice are in one table, `part
 
 | File in `src/rustpart/` | Role |
 |---|---|
-| `rustpart.go` | Start, new start after an end, the state for `/api/status`, `Route`. Exit code 3 of a part that never said `ready` means that the one before it still runs: it waits longer, this end does not count, and the log has the first three and then one an hour |
+| `rustpart.go` | Start, new start after an end, the state for `/api/status`, `Route`. Exit code 3 of a part that never said `ready` means that the one before it still runs: it waits longer, this end does not count, the log has the first three and then one an hour, and a route without Go code says 503 at once |
 | `link.go` | One run of the part: the control link, connections, opened files, `/ping` when the part is silent |
 | `proxy.go` | One request: private headers, time limits, 256 requests at once, bigger pieces for big answers (4 at most), sending an opened file. Never sends a request twice, and never lets a 200 out that the part did not give: without a true answer it says 502 or 400, or closes the connection. Before a 502 it waits up to 1 s for the news that the part has ended, so that the text is right |
 | `start_linux.go` | The program in memory (`go:embed`, `memfd`), socket pairs, descriptors |

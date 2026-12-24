@@ -101,6 +101,7 @@ type Part struct {
 
 	mu      sync.Mutex
 	state   string
+	held    bool // starting, but a drive that hangs holds us up, and that can take days
 	quiet   bool
 	talks   *run          // had hello
 	ready   *run          // answers
@@ -188,7 +189,7 @@ func (p *Part) running(ctx context.Context, wait bool) *run {
 	var late <-chan time.Time
 	for {
 		p.mu.Lock()
-		r, changed, over := p.ready, p.changed, p.state != starting
+		r, changed, over := p.ready, p.changed, p.state != starting || p.held
 		p.mu.Unlock()
 		if r != nil || over || !wait {
 			return r
@@ -211,6 +212,21 @@ func (p *Part) running(ctx context.Context, wait bool) *run {
 // change sets what requests see. Lock held.
 func (p *Part) change(state string, ready *run) {
 	p.state, p.ready = state, ready
+	if ready != nil {
+		p.held = false
+	}
+	p.wake()
+}
+
+func (p *Part) hold(on bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.held = on
+	p.wake()
+}
+
+// wake: who waits looks again. Lock held.
+func (p *Part) wake() {
 	close(p.changed)
 	p.changed = make(chan struct{})
 }
@@ -254,10 +270,12 @@ func (p *Part) keep() {
 				told = time.Now()
 				p.c.Logf("parts: %v. Next start in %v", err, pause)
 			}
+			p.hold(true)
 			time.Sleep(pause)
 			continue
 		}
 		held = 0
+		p.hold(false)
 		now := time.Now()
 		ends = slices.DeleteFunc(append(ends, now), func(t time.Time) bool { return now.Sub(t) > p.lim.within })
 		if len(ends) >= p.lim.ends {
@@ -330,11 +348,25 @@ func (p *Part) once() error {
 		r.stop(fmt.Sprintf("not ready after %v", p.lim.ready))
 	case <-ended:
 	}
-	<-ended
+	p.untilGone(r, ended)
 	if !came && len(r.names) == 0 && cmd.ProcessState.ExitCode() == heldCode {
 		return fmt.Errorf("%w (%v)", errHeld, cmd.ProcessState)
 	}
 	return fmt.Errorf("%s (%v)", r.why, cmd.ProcessState)
+}
+
+// untilGone waits for the end of a run, and then for its process: one of ours can hang on a drive too.
+func (p *Part) untilGone(r *run, ended <-chan struct{}) {
+	<-r.end
+	select {
+	case <-ended:
+		return
+	case <-time.After(p.lim.over):
+	}
+	p.c.Logf("parts: %s, but its process cannot end: a drive hangs. Next start after it", r.why)
+	p.hold(true)
+	<-ended
+	p.hold(false)
 }
 
 // match: all slices or nothing. Both halves are in one file, so another start

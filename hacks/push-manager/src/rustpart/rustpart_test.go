@@ -420,6 +420,11 @@ func TestWaitsForTheOneBefore(t *testing.T) {
 		t.Error(s)
 	}
 	f.want("GET", "/x", "", 200, "own 0")
+	// no Go code: it can last for days, so nobody waits 3 s for it
+	begin = time.Now()
+	if code, _, h := f.ask("GET", "/nogo", nil); code != 503 || h.Get("Retry-After") != "1" || time.Since(begin) > time.Second {
+		t.Errorf("no Go code: %d %v after %v", code, h, time.Since(begin))
+	}
 	free()
 	f.until("rust")
 	for i, l := range f.lines() {
@@ -428,7 +433,7 @@ func TestWaitsForTheOneBefore(t *testing.T) {
 			t.Errorf("line %d: %q, not %q", i, l, want)
 		}
 	}
-	// after another end the pauses begin anew
+	// after another end the pauses begin anew, and for a normal start it waits again
 	lines := len(f.lines())
 	free = hold(t, dir, f.seen("GET", "/x", nil).Pid)
 	eventually(t, "held again", func() bool { return len(f.lines()) >= lines+3 })
@@ -437,7 +442,75 @@ func TestWaitsForTheOneBefore(t *testing.T) {
 	}
 	free()
 	f.until("rust")
+	f.p.lim.pause = 300 * time.Millisecond
+	r := f.now()
+	_ = syscall.Kill(f.seen("GET", "/x", nil).Pid, syscall.SIGKILL)
+	eventually(t, "the end", func() bool { return f.now() != r })
+	if code, _, _ := f.ask("GET", "/nogo", nil); code != 200 {
+		t.Errorf("a normal start: %d", code)
+	}
 	f.noParts()
+}
+
+// Held no more: another end or a good start, and requests wait for the next start again.
+func TestHeldNoMore(t *testing.T) {
+	with(t, func(l *times) {
+		l.pause, l.held = 10*time.Second, [3]time.Duration{20 * time.Millisecond, 20 * time.Millisecond, 20 * time.Millisecond}
+	})
+	old := memfdCreate
+	t.Cleanup(func() { memfdCreate = old })
+	var broken atomic.Bool
+	memfdCreate = func(name string, flags int) (int, error) {
+		if broken.Load() {
+			return -1, syscall.EMFILE
+		}
+		return old(name, flags)
+	}
+	dir := t.TempDir()
+	free := hold(t, dir)
+	defer free()
+	f := begin(t, "waits for the lock", func(c *Config, _ *http.Server) { c.Hello.ConfigDir = dir })
+	held := func() bool { f.p.mu.Lock(); defer f.p.mu.Unlock(); return f.p.held }
+	eventually(t, "held", held)
+	broken.Store(true)
+	eventually(t, "another end", func() bool { return !held() })
+
+	p := &Part{lim: limits, state: starting, changed: make(chan struct{})}
+	p.hold(true)
+	p.mu.Lock()
+	p.change("rust", &run{p: p})
+	p.mu.Unlock()
+	if p.held {
+		t.Error("it answers, and is still held")
+	}
+}
+
+// Ours, and it cannot be killed: a thread of it hangs on a drive.
+func TestDoesNotGo(t *testing.T) {
+	with(t, func(l *times) { l.over = 100 * time.Millisecond })
+	p := &Part{lim: limits, c: Config{Logf: t.Logf}, state: starting, changed: make(chan struct{})}
+	r := &run{p: p, end: make(chan struct{})}
+	ended, back := make(chan struct{}), make(chan struct{})
+	go func() { p.untilGone(r, ended); close(back) }()
+	waits := make(chan struct{})
+	go func() { p.running(context.Background(), true); close(waits) }()
+	time.Sleep(200 * time.Millisecond)
+	select {
+	case <-waits:
+		t.Error("it runs, and nobody waits for it")
+	default:
+	}
+	close(r.end)
+	begin := time.Now()
+	<-waits
+	if d := time.Since(begin); d < 50*time.Millisecond || d > time.Second {
+		t.Errorf("waits %v", d)
+	}
+	close(ended)
+	<-back
+	if p.held {
+		t.Error("gone, and still held")
+	}
 }
 
 // hold takes the lock of a folder. kill: the one that has it now.
