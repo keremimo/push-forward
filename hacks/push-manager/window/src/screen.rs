@@ -1,7 +1,8 @@
 //! Our window on Xvnc's screen. There is no window manager: size and focus are ours to set.
 
 use rustix::fd::{AsFd, BorrowedFd};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::error::Error;
 use x11rb::COPY_DEPTH_FROM_PARENT;
 use x11rb::connection::Connection;
@@ -17,6 +18,8 @@ use x11rb::rust_connection::RustConnection;
 /// A message of a small plugin needs room too.
 const LEAST: (u16, u16) = (640, 480);
 const MOST: u16 = 4096;
+/// Thinner: nothing to type in.
+const SHADOW: u16 = 16;
 
 pub struct Screen {
     x: RustConnection,
@@ -25,6 +28,11 @@ pub struct Screen {
     size: Cell<(u16, u16)>,
     /// A button, the wheel or a key since `pressed`.
     pressed: Cell<bool>,
+    /// Open menus and dialogs: how far they reach to the right and down. A Windows plugin does not learn that the
+    /// screen is small.
+    menus: RefCell<HashMap<Window, (u16, u16)>>,
+    /// Of all since the first of them opened.
+    reach: Cell<(u16, u16)>,
 }
 
 type Done<T = ()> = Result<T, Box<dyn Error>>;
@@ -40,10 +48,13 @@ impl Screen {
             window,
             size: Cell::default(),
             pressed: Cell::default(),
+            menus: RefCell::default(),
+            reach: Cell::default(),
         })
     }
 
-    pub fn make(&self, name: &str, width: i32, height: i32) -> Done {
+    /// `fits`: the screen gets its size now, else with the first `resize`.
+    pub fn make(&self, name: &str, width: i32, height: i32, fits: bool) -> Done {
         let (width, height) = limits(width, height);
         let input = WindowClass::INPUT_OUTPUT;
         let aux = CreateWindowAux::new().background_pixel(0);
@@ -74,7 +85,9 @@ impl Screen {
         self.x
             .xinput_xi_select_events(self.root, &[masters])?
             .check()?;
-        self.fit(width, height);
+        if fits {
+            self.fit(width, height);
+        }
         x11rb::wrapper::ConnectionExt::sync(&self.x)?;
         Ok(())
     }
@@ -95,7 +108,10 @@ impl Screen {
     /// The screen gets the size of the window: the page shows all of it, and nothing else.
     fn fit(&self, width: u16, height: u16) {
         self.size.set((width, height));
-        if let Err(e) = self.set_mode(width.max(LEAST.0), height.max(LEAST.1)) {
+        let first = (width.max(LEAST.0), height.max(LEAST.1));
+        let reach = self.reach.get();
+        let (width, height) = (first.0.max(reach.0), first.1.max(reach.1));
+        if let Err(e) = self.set_mode(width, height) {
             eprintln!("size of the screen: {e}");
         }
     }
@@ -173,6 +189,44 @@ impl Screen {
         let _ = self.x.flush();
     }
 
+    /// A menu that opened, moved, or None: closed.
+    fn menu(&self, window: Window, at: Option<(i16, i16, u16, u16)>) {
+        // in steps: its shadow is some more windows, a little larger
+        let reach = |at: i16, size: u16| {
+            let end = (i32::from(at) + i32::from(size)).clamp(0, MOST.into()) as u16;
+            end.next_multiple_of(64)
+        };
+        let mut menus = self.menus.borrow_mut();
+        match at {
+            // helpers of Wine
+            Some((.., w, h)) if w < 8 || h < 8 => {}
+            Some((x, y, w, h)) => _ = menus.insert(window, (reach(x, w), reach(y, h))),
+            None => _ = menus.remove(&window),
+        }
+    }
+
+    /// While menus reach over the edge, the screen is larger, until all are closed.
+    fn room_for_menus(&self) {
+        let (width, height) = self.size.get();
+        let was = self.reach.get();
+        let menus = self.menus.borrow();
+        let now = match menus.is_empty() {
+            true => (0, 0),
+            false => menus
+                .values()
+                .fold(was, |all, menu| (all.0.max(menu.0), all.1.max(menu.1))),
+        };
+        drop(menus);
+        if now == was {
+            return;
+        }
+        self.reach.set(now);
+        if width > 0 {
+            self.fit(width, height); // else still as large as at the start
+            let _ = self.x.flush();
+        }
+    }
+
     /// A dialog of the plugin gets the keys, and gives them back when it closes.
     pub fn events(&self) -> Done {
         while let Some(event) = self.x.poll_for_event()? {
@@ -180,10 +234,29 @@ impl Screen {
                 Event::XinputRawButtonPress(_) | Event::XinputRawKeyPress(_) => {
                     self.pressed.set(true);
                 }
-                Event::MapNotify(e) if e.window != self.window && !e.override_redirect => {
-                    self.focus_on(e.window);
+                Event::MapNotify(e) if e.window != self.window && e.event == self.root => {
+                    // it can be gone by now. Wine has one over the whole screen that shows nothing
+                    let (at, is) = (
+                        self.x.get_geometry(e.window)?,
+                        self.x.get_window_attributes(e.window)?,
+                    );
+                    let (Ok(at), Ok(is)) = (at.reply(), is.reply()) else {
+                        continue;
+                    };
+                    if is.class == WindowClass::INPUT_ONLY {
+                        continue;
+                    }
+                    self.menu(e.window, Some((at.x, at.y, at.width, at.height)));
+                    // the shadow of a menu is a window too
+                    if !e.override_redirect && at.width.min(at.height) >= SHADOW {
+                        self.focus_on(e.window);
+                    }
+                }
+                Event::ConfigureNotify(e) if self.menus.borrow().contains_key(&e.window) => {
+                    self.menu(e.window, Some((e.x, e.y, e.width, e.height)));
                 }
                 Event::UnmapNotify(e) if e.window != self.window && e.event == self.root => {
+                    self.menu(e.window, None);
                     let focus = self.x.get_input_focus()?.reply()?.focus;
                     // 0: none, 1: the root. a menu had no focus
                     if focus <= 1 || focus == self.root || focus == e.window {
@@ -193,6 +266,7 @@ impl Screen {
                 _ => {}
             }
         }
+        self.room_for_menus();
         Ok(())
     }
 

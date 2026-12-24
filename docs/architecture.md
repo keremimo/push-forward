@@ -333,6 +333,10 @@ tested by `scripts/test/links_test.sh`). The shell has no exchange in one step, 
 out and then the plugin in. After a power cut between the two, run it again. If you copied
 another version of the plugin over ours, both stay.
 
+A Windows plugin works in the same way: yabridge's loader is then the plugin behind the link, and it finds
+the Windows file beside itself, in `.vst3-linked`. Our bundle has a copy of `Contents/push-hack-windows`,
+the mark of a Windows plugin, but no `x86_64-win`.
+
 The part in Go does not know the link: it treats
 the bundle as changed by the user, and leaves it alone.
 

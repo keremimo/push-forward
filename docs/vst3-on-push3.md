@@ -214,7 +214,13 @@ only keeps others out of the window. Type passwords only in a network that you t
 The window closes by itself after 15 minutes without use, 30 seconds after you leave the page, and
 when the plugin crashes or needs too much memory. Live runs on.
 
-Only plugins for Linux have the button. Zoom, copy and paste, and Windows plugins do not work yet.
+**Windows plugins** have the button too, when Wine is set up on the Push. In the window and in Live the
+plugin uses the same drive C, so a licence file, a preset or a settings file from the window is there
+in Live too. Changes in the Windows registry are **not** kept: a plugin that saves its serial number only
+there asks again. The window is as large as the plugin wants it. Many Windows plugins can be made larger
+at their lower right corner.
+
+Zoom, and copy and paste, do not work yet.
 A window gets only the processor time that Live leaves. The graphics chip of the Push draws it if it
 can. Without the chip, a plugin that draws all the time, such as Vital, moves slowly.
 Tried on one Push 3 with Vital. Most checks ran in a container on a computer, with Surge XT and Vital.

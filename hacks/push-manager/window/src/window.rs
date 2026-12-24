@@ -36,12 +36,13 @@ pub fn main(args: &[OsString]) -> Done {
         let (program, args) = args[1..].split_first().ok_or("which program?")?;
         return Err(Command::new(program).args(args).exec().into());
     }
-    let (mut link, mut class, mut room) = (None, None, None);
+    let (mut link, mut class, mut room, mut windows) = (None, None, None, false);
     let (bundle, rest) = args.split_first().ok_or("which plugin?")?;
     for pair in rest.chunks(2) {
         match (pair[0].to_str(), pair.get(1)) {
             (Some("--link"), Some(path)) => link = Some(PathBuf::from(path)),
             (Some("--room"), Some(text)) => room = text.to_str().and_then(read_room),
+            (Some("--kind"), Some(kind)) => windows = kind == "windows",
             (Some("--class"), Some(hex)) => {
                 class = Some(read_class(hex.to_str()).ok_or("bad class")?)
             }
@@ -59,6 +60,7 @@ pub fn main(args: &[OsString]) -> Done {
         plugin.link(&state, &controller);
         link
     });
+    plugin.windows = windows;
     let (width, height) = plugin.show(room)?;
     // JUCE reads the size of the screen once, when it loads, and keeps its menus inside, but it forgets
     // our scale there. So such a plugin starts a second time, on a screen of its size without scale

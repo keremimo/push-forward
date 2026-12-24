@@ -32,11 +32,12 @@ const PROGRAMS: &str = "Contents/x86_64-linux";
 const NEW: &str = ".new";
 /// Sockets: gone at a boot. Ours makes it.
 const SOCKETS: &str = "/tmp/push-link";
-/// The racks look for these in a bundle.
-const DEVICE: [&str; 3] = [
+/// The racks look for these in a bundle, and the store for the last: it marks a Windows plugin.
+const SAME: [&str; 4] = [
     "livedevice.json",
     "Resources/livedevice.json",
     "Contents/Resources/livedevice.json",
+    "Contents/push-hack-windows",
 ];
 
 /// For the page.
@@ -235,6 +236,14 @@ impl Store {
         })
     }
 
+    /// Where the bundle can be, in Live's folder and behind the link.
+    pub fn places(&self, bundle: &str) -> [PathBuf; 2] {
+        [
+            self.paths.vst3.join(bundle),
+            self.linked_path().join(bundle),
+        ]
+    }
+
     /// Bundles in the folder beside.
     fn linked_names(&self, two: &Two) -> Done<Vec<String>> {
         let names = two
@@ -316,7 +325,7 @@ impl Store {
         #[cfg(test)]
         let own = disk::read(&top(&self.paths.dir)?, "plugin-link.so".as_ref())?;
         let mut files = vec![(format!("{PROGRAMS}/{program}"), own)];
-        for path in DEVICE {
+        for path in SAME {
             let (at, name) = path.rsplit_once('/').unwrap_or(("", path));
             let data = walk(enter(real, bundle)?, at).and_then(|at| disk::read(&at, name.as_ref()));
             match data {

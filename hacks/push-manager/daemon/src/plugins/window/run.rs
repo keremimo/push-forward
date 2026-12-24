@@ -3,6 +3,7 @@
 
 use super::pace::{Pace, SHARES};
 use super::screen::{Programs, ready};
+use super::wine::{Crowd, Held, SCREEN as WIDE, Wine, is_windows};
 use super::{Phase, Windows, devices};
 use crate::log;
 use crate::plugins::store::Store;
@@ -167,6 +168,8 @@ struct Opened {
     // in this order they end
     program: Program,
     screen: Program,
+    /// Of a Windows plugin.
+    wine: Option<Held>,
     news: Receiver<News>,
     said: Said,
     socket: PathBuf,
@@ -188,7 +191,25 @@ impl Opened {
     ) -> Result<Opened, String> {
         let user = User::find("ableton").map_err(|e| e.to_string())?;
         let place = programs.home.join("run");
-        let cookie = room(&place, &user).map_err(|e| format!("{}: {e}", place.display()))?;
+        let crowd = Crowd::of(&place);
+        crowd.end(); // of a cut before
+        // a large picture only with the chip: without it, each point costs the processor
+        let room = all.with(number, |s| {
+            s.gpu = gpu;
+            s.room.filter(|_| gpu)
+        });
+        let room = room.flatten();
+        let own = |e: io::Error| format!("{}: {e}", place.display());
+        let cookie = make_room(&place).map_err(own)?;
+        let wine = match is_windows(bundle) {
+            true => {
+                let wine = Wine::beside(&programs.home);
+                let scale = room.map_or(1.0, |room| room.scale);
+                Some(wine.ready(&place, bundle, scale, &user)?)
+            }
+            false => None,
+        };
+        give(&place, &cookie, &user).map_err(own)?;
         let socket = place.join("vnc.sock");
         let start = |command: &mut Command| {
             command.current_dir("/").process_group(0);
@@ -233,14 +254,12 @@ impl Opened {
             false => ("", ours.to_owned()),
         };
 
-        // a large picture only with the chip: without it, each point costs the processor
-        let room = all.with(number, |s| {
-            s.gpu = gpu;
-            s.room.filter(|_| gpu)
-        });
-        let room = room.flatten();
         // some plugins take their size from the screen: Vital takes four fifths
-        let first = room.map_or((800, 600), |r| (r.width / 4 * 5, r.height / 4 * 5));
+        let first = match room {
+            _ if wine.is_some() => WIDE,
+            Some(r) => (r.width / 4 * 5, r.height / 4 * 5),
+            None => (800, 600),
+        };
 
         let mut command = Command::new(&programs.ours);
         command
@@ -291,8 +310,15 @@ impl Opened {
             .env_clear()
             .envs(environment.iter().map(|(k, v)| (k, v)))
             .env("DISPLAY", format!(":{}", display.trim()))
-            .stdin(Stdio::piped())
-            .arg(bundle);
+            .stdin(Stdio::piped());
+        match &wine {
+            Some(wine) => {
+                let more = wine.environment.iter().map(|(k, v)| (k, v));
+                command.envs(more).arg(&wine.bundle);
+                command.args(["--kind", "windows"]);
+            }
+            None => _ = command.arg(bundle),
+        }
         if let Some(socket) = link {
             command.arg("--link").arg(socket);
         }
@@ -307,6 +333,7 @@ impl Opened {
         Ok(Opened {
             program,
             screen,
+            wine: wine.map(|wine| Held(wine.crowd)),
             news,
             said,
             socket,
@@ -341,7 +368,8 @@ impl Opened {
     ) -> Result<(), String> {
         let both = [&self.screen, &self.program].map(|p| Pid::from_child(&p.0));
         let touch = all.with(number, |s| s.touch.clone()).unwrap_or_default();
-        let _pace = Pace::hold(both, SHARES[usize::from(!self.gpu)], touch);
+        let crowd = self.wine.as_ref().map(|held| held.0.clone());
+        let _pace = Pace::hold(both, crowd, SHARES[usize::from(!self.gpu)], touch);
         let begun = Instant::now();
         let (mut open, mut last) = (false, Instant::now());
         loop {
@@ -381,7 +409,9 @@ impl Opened {
             if open && last.elapsed() > FROZEN {
                 return Err("The plugin does not answer any more. Live is not affected.".into());
             }
-            if self.program.memory() + self.screen.memory() > MEMORY {
+            let wine = self.wine.as_ref();
+            let wine = wine.map_or(0, |held| held.0.memory(both[1]));
+            if self.program.memory() + self.screen.memory() + wine > MEMORY {
                 let why = "The plugin needed too much memory, so its window was closed.";
                 return Err(format!("{why} Live is not affected."));
             }
@@ -493,8 +523,8 @@ fn no_screen(said: &Said) -> String {
     }
 }
 
-/// An empty folder for `user` alone, with the key of the screen in it. Gives the path of the key.
-fn room(place: &Path, user: &User) -> io::Result<PathBuf> {
+/// An empty folder, still for root alone, with the key of the screen in it. Gives the path of the key.
+fn make_room(place: &Path) -> io::Result<PathBuf> {
     match fs::remove_dir_all(place) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
@@ -513,11 +543,16 @@ fn room(place: &Path, user: &User) -> io::Result<PathBuf> {
         key.extend(part);
     }
     file.write_all(&key)?;
+    Ok(path)
+}
+
+/// From now on it is the user's.
+fn give(place: &Path, key: &Path, user: &User) -> io::Result<()> {
     if user.uid != geteuid().as_raw() {
-        chown(&path, Some(user.uid), Some(user.gid))?;
+        chown(key, Some(user.uid), Some(user.gid))?;
         chown(place, Some(user.uid), Some(user.gid))?;
     }
-    Ok(path)
+    Ok(())
 }
 
 /// A licence must land where the plugin in Live looks. So the same home as Live, and its other

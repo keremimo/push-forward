@@ -22,6 +22,7 @@ mod pace;
 mod run;
 mod screen;
 mod socket;
+mod wine;
 
 use super::bundles::{bundle_name, exists, has_live_device};
 use super::disk::{base, path_in};
@@ -255,13 +256,25 @@ impl Store {
         Ok(all)
     }
 
-    /// It is in Live's folder now, and is for Linux. A Windows plugin needs more, later.
+    /// It is in Live's folder now. A Windows plugin also needs Wine.
     fn has_window(&self, name: &str) -> bool {
         let path = path_in(&self.vst3, name);
         let path = Path::new(&path);
         exists(path.join("Contents/x86_64-linux"))
-            && !exists(path.join("Contents/x86_64-win"))
             && !has_live_device(path)
+            && (self.wine_is_there() || !self.is_for_windows(name))
+    }
+}
+
+impl Store {
+    /// The maker's one can be behind the link.
+    fn is_for_windows(&self, name: &str) -> bool {
+        self.places(name).iter().any(|path| wine::is_windows(path))
+    }
+
+    fn wine_is_there(&self) -> bool {
+        let parent = self.paths.dir.parent().unwrap_or(&self.paths.dir);
+        wine::Wine::beside(&parent.join("plugin-window")).is_there()
     }
 }
 
