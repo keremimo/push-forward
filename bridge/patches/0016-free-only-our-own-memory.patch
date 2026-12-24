@@ -1,0 +1,26 @@
+Free only our own memory after a refused change of its size.
+
+diff --git a/src/common/audio-shm.cpp b/src/common/audio-shm.cpp
+index b556a11..c5be8cb 100644
+--- a/src/common/audio-shm.cpp
++++ b/src/common/audio-shm.cpp
+@@ -46,7 +46,10 @@ AudioShmBuffer::~AudioShmBuffer() noexcept {
+     // removed, so we'll do it on both sides to reduce the chance that we leak
+     // shared memory
+     if (!is_moved_) {
+-        munmap(shm_bytes_, config_.size);
++        // `config_` may already contain a size we could not resize to
++        if (shm_bytes_) {
++            munmap(shm_bytes_, shm_size_);
++        }
+         close(shm_fd_);
+         shm_unlink(config_.name.c_str());
+     }
+@@ -122,6 +125,7 @@ void AudioShmBuffer::setup_mapping() {
+             if (shm_bytes_ == MAP_FAILED) {
+                 const int error = errno;
+                 shm_bytes_ = nullptr;
++                shm_size_ = 0;
+                 throw std::system_error(
+                     std::error_code(error, std::system_category()),
+                     "Could not map shared memory");

@@ -114,6 +114,10 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 
 - Adds the rule for time in which the plugin waits for Live.
 
+**`patches/0016-free-only-our-own-memory.patch`**
+
+- If the system refuses more memory for the audio, yabridge later frees only what it really has. Before, it could free memory of Live.
+
 ## Build
 
 You need Docker and git.
