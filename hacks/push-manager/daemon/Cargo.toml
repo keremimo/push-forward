@@ -17,5 +17,7 @@ push-screen = { path = "../../../crates/push-screen" }
 regex-lite.workspace = true
 rustix = { workspace = true, features = ["event", "mount", "net", "param", "pipe", "rand", "stdio", "system", "thread", "time"] }
 serde_json.workspace = true
+sha1 = "0.10" # WebSocket
 sha2.workspace = true
+tar.workspace = true
 tokio.workspace = true

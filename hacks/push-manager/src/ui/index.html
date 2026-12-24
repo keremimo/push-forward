@@ -119,6 +119,25 @@
     <div id="plug-rows"></div>
   </div>
 
+  <!-- A plugin's own window -->
+  <div id="view-window" style="display:none">
+    <div class="win-bar">
+      <b id="win-name"></b>
+      <span id="win-say" role="status" aria-live="polite"></span>
+      <button class="plug-btn go" id="win-again" hidden>Open again</button>
+      <button class="plug-btn" id="win-give" hidden>Send sound to Live</button>
+      <button class="plug-btn" id="win-close">Close</button>
+    </div>
+    <div id="win-prog" class="plug-prog" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" hidden><div></div></div>
+    <div id="win-screen"></div>
+    <form id="win-type" class="win-bar">
+      <input id="win-text" type="text" placeholder="Type or paste text here" aria-label="Text for the plugin" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <button class="plug-btn" type="submit">Send text</button>
+      <button class="plug-btn" type="button" id="win-enter">Enter</button>
+      <button class="plug-btn" type="button" id="win-del">Delete</button>
+    </form>
+  </div>
+
   <!-- Stats -->
   <div id="view-stats" style="display:none">
     <p class="page-title" style="margin-top:24px">System</p>
@@ -632,6 +651,17 @@
       <button class="sh-btn confirm go" value="files">Files</button>
       <button class="sh-btn confirm go" id="plug-pick-folder" value="folder">A folder</button>
       <button class="sh-btn cancel" value="">Cancel</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="win-pin" class="plug-dlg" aria-labelledby="win-pin-msg">
+  <form method="dialog" class="plug-sheet" id="win-pin-form">
+    <p id="win-pin-msg">Type the PIN that the screen of your Push shows now.</p>
+    <p><input id="win-digits" type="text" inputmode="numeric" autocomplete="off" maxlength="7" aria-label="PIN" aria-describedby="win-pin-err"></p>
+    <p id="win-pin-err" class="plug-bad" role="alert"></p>
+    <div class="sh-btns">
+      <button class="sh-btn cancel" type="button" id="win-pin-no">Cancel</button>
+      <button class="sh-btn confirm go" id="win-pin-yes" value="yes">Open window</button>
     </div>
   </form>
 </dialog>

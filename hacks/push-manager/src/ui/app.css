@@ -807,6 +807,26 @@ body.has-update-bar { padding-bottom: 52px; }
 .plug-sheet p:empty { display: none; }
 .plug-sheet .sh-btn.go { background: var(--blue); color: #fff; }
 
+/* ── A plugin's own window: all below the header ── */
+body.win-on { height: 100dvh; overflow: hidden; }
+body.win-on #footer { display: none; }
+#view-window {
+  position: fixed; inset: calc(53px + var(--safe-top)) 0 0; z-index: 10; display: flex; flex-direction: column;
+  background: var(--white); padding-bottom: var(--safe-bot);
+}
+#view-window [hidden] { display: none; }
+#view-window :focus-visible, #win-digits:focus-visible { outline: 2px solid var(--black); outline-offset: 2px; }
+.win-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px var(--px); }
+#win-say { flex: 1 1 200px; min-width: 0; font-size: 13px; color: var(--grey-mid); overflow-wrap: anywhere; }
+#win-prog { margin: 0; flex-shrink: 0; }
+#win-screen { flex: 1; min-height: 0; }
+#win-text, #win-digits {
+  min-height: 40px; padding: 6px 10px; font: inherit; font-size: 16px; /* smaller: iPhone zooms in */
+  background: var(--grey); color: var(--black); border: 1px solid var(--grey-mid); border-radius: 5px;
+}
+#win-text { flex: 1 1 160px; min-width: 0; }
+#win-digits { width: 9em; font-size: 24px; letter-spacing: 0.1em; font-variant-numeric: tabular-nums; }
+
 @media (min-width: 601px) {
   .plug-open { align-items: center; }
   .plug-top .plug-btns { min-width: 84px; justify-content: flex-end; } /* same columns in all rows */

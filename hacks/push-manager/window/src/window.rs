@@ -38,7 +38,9 @@ pub fn main(args: &[OsString]) -> Done {
     for pair in rest.chunks(2) {
         match (pair[0].to_str(), pair.get(1)) {
             (Some("--link"), Some(path)) => link = Some(PathBuf::from(path)),
-            (Some("--class"), Some(hex)) => class = Some(read_class(hex.to_str()).ok_or("bad class")?),
+            (Some("--class"), Some(hex)) => {
+                class = Some(read_class(hex.to_str()).ok_or("bad class")?)
+            }
             _ => return Err("not known, see main.rs".into()),
         }
     }
@@ -110,7 +112,10 @@ fn program(bundle: &Path) -> Done<PathBuf> {
         return Ok(named);
     }
     let all = fs::read_dir(&folder).map_err(|_| "this is no plugin for Linux")?;
-    let mut all = all.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "so"));
+    let mut all = all
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "so"));
     match (all.next(), all.next()) {
         (Some(only), None) => Ok(only),
         _ => Err("this plugin has no program with its name".into()),

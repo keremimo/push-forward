@@ -183,6 +183,31 @@ To use your copy again, for example Vital:
 
 The row then says **Installed, copied by hand** again.
 
+### A plugin's own window
+
+**Open window** shows a plugin's own window in the web page, on a computer or a phone. Use it to
+type a serial number, to log in, or to look at the plugin's presets and settings.
+
+1. Press **Open window** at an installed plugin. Your Push shows a PIN.
+2. Type the PIN in the page. The first time, Push Manager downloads a program of 15 MB for the
+   picture, so the Push must be on the internet.
+3. Use the window with the mouse, or touch it. To type, press on a text field of the plugin first.
+   On a phone, use the text field below the window: **Send text**, **Enter**, **Delete**.
+4. Press **Close**.
+
+The window is a second copy of the plugin. What you change there does not change your Set. What the
+plugin saves on the disk, such as a preset or a serial number, is saved in the same place as from
+Live. Some plugins look for it only when they load: restart Live, or load the plugin again.
+
+**Everybody in your network can open Push Manager, and what you type is not encrypted.** The PIN
+only keeps others out of the window. Type passwords only in a network that you trust.
+
+The window closes by itself after 15 minutes without use, 30 seconds after you leave the page, and
+when the plugin crashes or needs too much memory. Live runs on.
+
+Only plugins for Linux have the button. Zoom, copy and paste, and Windows plugins do not work yet.
+Tested only in a container on a computer, with Surge XT. Not yet tested on a Push.
+
 ### If you uninstall Push Hack
 
 `./scripts/uninstall.sh` leaves the plugins in `/data/.vst3/` and all presets in the User

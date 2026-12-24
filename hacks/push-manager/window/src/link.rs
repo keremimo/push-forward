@@ -44,7 +44,9 @@ impl Message {
             b'E' => id().map(Message::End),
             b'P' if data.len() == 12 => {
                 let v = f64::from_le_bytes(data[4..].try_into().ok()?);
-                (0.0..=1.0).contains(&v).then_some(Message::Change(id()?, v))
+                (0.0..=1.0)
+                    .contains(&v)
+                    .then_some(Message::Change(id()?, v))
             }
             b'S' => Some(Message::State(data.into())),
             b'K' => Some(Message::Controller(data.into())),

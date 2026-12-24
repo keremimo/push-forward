@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, ErrorKind, IoSlice, IoSliceMut, Read};
 use std::mem::MaybeUninit;
+use std::net::TcpStream;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -138,10 +139,32 @@ pub struct Paths {
     pub marker: PathBuf,
 }
 
+/// A WebSocket request, from its header and its address.
+pub struct Asks {
+    pub host: String,
+    pub origin: String,
+    pub key: String,
+    pub token: String,
+}
+
+impl Asks {
+    fn read(from: &Value) -> Option<Asks> {
+        let text = |key: &str| from[key].as_str().map(String::from);
+        Some(Asks {
+            host: text("host")?,
+            origin: text("origin")?,
+            key: text("key")?,
+            token: text("token")?,
+        })
+    }
+}
+
 /// After hello.
 pub enum Message {
     Conn(UnixStream),
     Quiet(bool),
+    /// a browser's own connection, before our answer to its WebSocket request
+    Socket(Asks, TcpStream),
 }
 
 impl Link {
@@ -203,6 +226,10 @@ impl Link {
                     stream(fd).map(|conn| Some(Message::Conn(conn)))
                 }
                 ("conn", _, _) => Err("not one connection with it"),
+                ("socket", _, Some(fd)) if with.is_empty() => {
+                    let asks = Asks::read(&value).ok_or("a field is missing");
+                    asks.map(|asks| Some(Message::Socket(asks, fd.into())))
+                }
                 ("quiet", Value::Bool(on), None) => Ok(Some(Message::Quiet(*on))),
                 ("turn", _, None) => self.turned(&value).map(|()| None),
                 ("fetched", _, None) => self.fetched(&value).map(|()| None),
@@ -304,6 +331,16 @@ impl Link {
         if let Err(e) = self.send(&json!({ "newest": names }), None) {
             log::line(&format!("control link: newest: {e}"));
         }
+    }
+
+    /// Lines on the Push's screen, each with its size, for so many seconds. Go draws.
+    pub fn show(&self, lines: &[(&str, u8)], seconds: u64) -> io::Result<()> {
+        let line = |(text, scale): &(&str, u8)| json!({ "text": text, "scale": scale });
+        let lines: Vec<_> = lines.iter().map(line).collect();
+        self.send(
+            &json!({ "show": { "lines": lines, "seconds": seconds } }),
+            None,
+        )
     }
 
     fn asked(&self) -> MutexGuard<'_, Asked> {

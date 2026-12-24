@@ -96,7 +96,10 @@ impl Screen {
             _ => return Err("no output".into()),
         };
         let name = format!("{width}x{height}");
-        let known = all.modes.iter().find(|m| (m.width, m.height) == (width, height));
+        let known = all
+            .modes
+            .iter()
+            .find(|m| (m.width, m.height) == (width, height));
         let mode = match known {
             Some(mode) => mode.id,
             None => {
@@ -117,7 +120,9 @@ impl Screen {
         let mm = |n: u16| u32::from(n) * 254 / 960;
         // the screen may never be smaller than what the output shows
         let (w, h) = (now.width.max(width), now.height.max(height));
-        self.x.randr_set_screen_size(self.root, w, h, mm(w), mm(h))?.check()?;
+        self.x
+            .randr_set_screen_size(self.root, w, h, mm(w), mm(h))?
+            .check()?;
         let set = self.x.randr_set_crtc_config(
             crtc,
             0,
@@ -129,14 +134,20 @@ impl Screen {
             &[output],
         )?;
         set.reply()?;
-        let size = self.x.randr_set_screen_size(self.root, width, height, mm(width), mm(height));
+        let size = self
+            .x
+            .randr_set_screen_size(self.root, width, height, mm(width), mm(height));
         size?.check()?;
         Ok(())
     }
 
     /// Without it, the first click on a menu does nothing.
     pub fn focus(&self) {
-        let inner = self.x.query_tree(self.window).ok().and_then(|q| q.reply().ok());
+        let inner = self
+            .x
+            .query_tree(self.window)
+            .ok()
+            .and_then(|q| q.reply().ok());
         let inner = inner.and_then(|tree| tree.children.last().copied());
         self.focus_on(inner.unwrap_or(self.window));
     }

@@ -319,6 +319,7 @@ function show(v) {
   $('view-home').style.display    = v==='home'    ? '' : 'none';
   $('view-dir').style.display     = v==='dir'     ? '' : 'none';
   $('view-plugins').style.display = v==='plugins' ? '' : 'none';
+  $('view-window').style.display  = v==='window'  ? '' : 'none';
   $('view-stats').style.display   = v==='stats'   ? '' : 'none';
   $('view-display').style.display = v==='display' ? '' : 'none';
   $('view-midi').style.display    = v==='midi'    ? '' : 'none';
@@ -327,7 +328,9 @@ function show(v) {
   $('btn-stats').classList.toggle('active', v==='stats');
   $('btn-display').classList.toggle('active', v==='display');
   $('btn-browser').classList.toggle('active', v==='browser');
+  document.body.classList.toggle('win-on', v === 'window');
   if (v === 'plugins') startPlugins();         else stopPlugins();
+  if (v === 'window')  startWindow();          else stopWindow();
   if (v === 'stats')   startStatsPolling();   else stopStatsPolling();
   if (v === 'display') startDisplayPolling(); else stopDisplayPolling();
   if (v === 'midi')    startMidiStream();      else stopMidiStream();
@@ -531,6 +534,11 @@ window.addEventListener('popstate', async e => {
     }
   } else if (state.view === 'plugins') {
     show('plugins');
+    $('btn-back').className = 'visible';
+    $('header-sep').style.display = 'none';
+    $('header-nav').style.display = 'none';
+  } else if (state.view === 'window') {
+    show('window');
     $('btn-back').className = 'visible';
     $('header-sep').style.display = 'none';
     $('header-nav').style.display = 'none';
@@ -2272,7 +2280,7 @@ function stopPlugins() {
   PLUG.visit++;
   clearTimeout(PLUG.timer);
   PLUG.seq++; // answer on its way: drop it
-  for (const id of ['plug-ask', 'plug-pick']) if ($(id).open) $(id).close('');
+  for (const id of ['plug-ask', 'plug-pick', 'win-pin']) if ($(id).open) $(id).close('');
 }
 
 // Gives the fresh answer, null = none. hidden: ask also when the tab is hidden.
@@ -2281,6 +2289,7 @@ async function plugLoad(hidden = false) {
   if (!PLUG.shown || document.hidden && !hidden) return null;
   const seq = ++PLUG.seq;
   let data = null;
+  winPlugins();
   try {
     const res = await fetch('/api/plugins', {signal: AbortSignal.timeout(8000)});
     if (res.ok) data = await res.json();
@@ -2443,13 +2452,18 @@ function plugStatus(r) {
 function plugRowHTML(r, open, id) {
   const total = r.packs.reduce((n, p) => n + p.count, 0);
   const meta = [r.kind, !r.installed && r.size ? plugMB(r.size) : '', total ? plugCount(total) : ''].filter(Boolean).join(' · ');
-  const status = plugStatus(r);
+  const status = plugStatus(r), wins = WIN.plugins[r.id] || [];
   const btn = (act, label, cls = '') =>
     `<button class="plug-btn ${cls}" data-act="${act}" data-k="${act}" aria-label="${label} ${esc(r.name)}">${label}</button>`;
   const btns = r.phase === 'removing' ? (r.recipe ? btn('keep', 'Keep it') : '')
     : (r.recipe && !r.installed ? btn('install', 'Install', 'go') : '')
     + (r.recipe && r.installed && !r.managed ? btn('manage', 'Manage') : '')
+    + (wins.length === 1 ? btn('window', 'Open window') : '')
     + (r.managed ? btn('remove', 'Remove') : '');
+  const windows = wins.length < 2 || r.phase === 'removing' ? '' : `<ul>${wins.map((w, i) => `<li>
+      <div class="plug-pack"><span class="plug-pack-name">${esc(w.replace(/\.vst3$/, ''))}</span></div>
+      <button class="plug-btn" data-act="window" data-i="${i}" data-k="window${i}" aria-label="Open window ${esc(w)}">Open window</button>
+    </li>`).join('')}</ul>`;
   const packs = r.packs.map((p, i) => `<li>
       <div class="plug-pack"><span class="plug-pack-name">${esc(p.name)}</span>
         <span class="plug-meta">${plugCount(p.count)}${p.same > 0 ? `, ${plugNum(p.same)} ${p.same === 1 ? 'was' : 'were'} in your library already` : ''}</span></div>
@@ -2471,6 +2485,7 @@ function plugRowHTML(r, open, id) {
       <div class="plug-btns">${btns}</div>
     </div>
     <div class="plug-more" id="${id}"${open ? '' : ' hidden'}>
+      ${windows}
       ${packs ? `<ul>${packs}</ul>` : missing ? '' : '<p>No presets added yet.</p>'}
       ${missing}
       ${from || home ? `<p>${from} ${home}</p>` : ''}
@@ -2605,6 +2620,7 @@ const PLUG_ACTS = {
     if (up) up.abort();
     await plugLoad();
   },
+  async window(r, btn) { await winAsk((WIN.plugins[r.id] || [])[btn.dataset.i || 0]); },
   async add() {
     const what = await plugDialog('plug-pick');
     if (what) $(what === 'folder' ? 'plug-folder' : 'plug-files').click();
@@ -2697,6 +2713,163 @@ window.addEventListener('drop', async e => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) clearTimeout(PLUG.timer); else plugLoad();
 });
+
+// ── A plugin's own window ──────────────────────────────────────────────────
+// It runs on Push, noVNC shows it. The server says how far it is, once a second.
+const WIN = {
+  plugins: {},       // row id -> bundles that have a window
+  shown: false,
+  id: sessionStorage.getItem('win') || '', // secret of our window: also good after a reload
+  rfb: null,
+  joining: false,
+  timer: null, seq: 0,
+};
+const winName = bundle => bundle.replace(/\.vst3$/, '');
+
+async function winPlugins() {
+  try {
+    const res = await fetch('/api/plugins/window', {signal: AbortSignal.timeout(8000)});
+    if (!res.ok) return;
+    const now = (await res.json()).plugins;
+    const same = JSON.stringify(now) === JSON.stringify(WIN.plugins);
+    WIN.plugins = now;
+    if (!same) plugRender();
+  } catch (e) { /* the page says it for the list */ }
+}
+
+function winKeep(id) {
+  WIN.id = id;
+  if (id) sessionStorage.setItem('win', id); else sessionStorage.removeItem('win');
+}
+
+async function winAsk(bundle) {
+  if (!bundle) return;
+  if (!localStorage.getItem('win-told')) {
+    if (!await plugAsk('Everybody in your network can open this page, and what you type goes through the network unencrypted.', 'I understand',
+      'So type passwords and serial numbers only in a network that you trust. Before a window opens, the screen of your Push shows a PIN.')) return;
+    localStorage.setItem('win-told', '1');
+  }
+  try { await plugPost('window/pin', {plugin: bundle}); }
+  catch (e) { plugFailed(e); return; }
+  $('win-digits').value = '';
+  $('win-pin-err').textContent = '';
+  WIN.bundle = bundle;
+  if (await plugDialog('win-pin') !== 'yes') return;
+  $('win-name').textContent = winName(bundle);
+  $('win-say').textContent = '';
+  history.pushState({view: 'window'}, '');
+  show('window');
+}
+$('win-pin-no').onclick = () => $('win-pin').close('');
+$('win-pin-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  if ($('win-pin-yes').disabled) return;
+  $('win-pin-yes').disabled = true;
+  try {
+    winKeep((await plugPost('window/open', {plugin: WIN.bundle, pin: $('win-digits').value})).session);
+    $('win-pin').close('yes');
+  } catch (err) {
+    $('win-pin-err').textContent = err.message;
+    $('win-digits').select();
+  } finally { $('win-pin-yes').disabled = false; }
+});
+
+function startWindow() { WIN.shown = true; winLook(); }
+function stopWindow() {
+  WIN.shown = false;
+  WIN.seq++;
+  clearTimeout(WIN.timer);
+  if (WIN.rfb) WIN.rfb.disconnect(); // Push closes it when nobody comes back
+}
+
+function winSay(text) { plugText('win-say', text); }
+
+async function winLook() {
+  clearTimeout(WIN.timer);
+  if (!WIN.shown) return;
+  const seq = ++WIN.seq;
+  let w = null, lost = false;
+  try {
+    const res = await fetch('/api/plugins/window', {signal: AbortSignal.timeout(8000)});
+    lost = !res.ok;
+    if (res.ok) w = (await res.json()).window;
+  } catch (e) { lost = true; }
+  if (seq !== WIN.seq) return;
+  if (lost) winSay(PLUG_LOST);
+  else winDraw(WIN.id ? w : null);
+  WIN.timer = setTimeout(winLook, w && w.phase === 'open' && WIN.rfb ? 3000 : 1000);
+}
+
+function winDraw(w) {
+  const phase = w ? w.phase : 'none', open = phase === 'open';
+  if (w) plugText('win-name', w.plugin);
+  $('win-again').hidden = phase !== 'ended';
+  $('win-give').hidden = !(open && w.devices && w.manual);
+  $('win-type').hidden = !open;
+  const prog = $('win-prog'), known = !!w && w.total > 0;
+  prog.hidden = phase !== 'starts';
+  prog.classList.toggle('any', !known);
+  prog.firstElementChild.style.width = known ? Math.min(100, w.done / w.total * 100) + '%' : '';
+  if (known) prog.setAttribute('aria-valuenow', Math.round(w.done / w.total * 100)); else prog.removeAttribute('aria-valuenow');
+  if (phase === 'none') winSay('This window is closed. Open it from the Plugins page.');
+  else if (phase === 'starts') winSay(w.step + '...');
+  else if (phase === 'ended') winSay(w.error || 'The window was closed.');
+  else {
+    winSay(w.devices > 1 ? `Your Set has ${w.devices} of this plugin. This window belongs to the first: what you change here changes there.`
+      : w.devices ? 'Connected with the plugin in your Set: what you change here changes there.'
+      : 'This is a second copy of the plugin. Your Set does not change.');
+    if (!WIN.rfb && !WIN.joining) winJoin();
+  }
+}
+
+async function winJoin() {
+  WIN.joining = true;
+  try {
+    const {default: RFB} = await import('/novnc/core/rfb.js');
+    const {token} = await plugPost('window/token', {session: WIN.id});
+    if (!WIN.shown) return;
+    const to = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/plugins/window/ws?token=${token}`;
+    const rfb = WIN.rfb = new RFB($('win-screen'), to, {shared: true});
+    rfb.scaleViewport = true;
+    rfb.background = 'transparent';
+    rfb.qualityLevel = 8;
+    rfb.addEventListener('connect', () => rfb.focus());
+    rfb.addEventListener('disconnect', () => {
+      if (WIN.rfb === rfb) WIN.rfb = null;
+      WIN.timer = setTimeout(winLook, 500); // it says why
+    });
+  } catch (e) {
+    if (/belongs to another page/.test(e.message)) winKeep('');
+    else if (!e.busy) plugFailed(e);
+  } finally { WIN.joining = false; }
+}
+
+$('win-again').onclick = async () => {
+  try { await plugPost('window/again', {session: WIN.id}); }
+  catch (e) { plugFailed(e); }
+  winLook();
+};
+$('win-give').onclick = async () => {
+  try { await plugPost('window/send', {session: WIN.id}); toast('Sent to Live.', 'success'); }
+  catch (e) { plugFailed(e); }
+};
+$('win-close').onclick = async () => {
+  const id = WIN.id;
+  winKeep('');
+  if (id) plugPost('window/close', {session: id}).catch(() => {}); // it ends by itself too
+  history.back();
+};
+$('win-type').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!WIN.rfb) return;
+  for (const c of $('win-text').value) {
+    const p = c.codePointAt(0);
+    WIN.rfb.sendKey(p < 256 ? p : 0x1000000 | p, null); // X11's number for it
+  }
+  $('win-text').value = '';
+});
+$('win-enter').onclick = () => { if (WIN.rfb) WIN.rfb.sendKey(0xff0d, 'Enter'); };
+$('win-del').onclick = () => { if (WIN.rfb) WIN.rfb.sendKey(0xff08, 'Backspace'); };
 
 // ── Boot ───────────────────────────────────────────────────────────────────
 history.replaceState({view:'home'}, '');

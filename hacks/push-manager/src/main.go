@@ -26,7 +26,7 @@ import (
 	"push-manager/vst3scan"
 )
 
-//go:embed ui/index.html ui/app.css ui/app.js
+//go:embed ui/index.html ui/app.css ui/app.js ui/novnc
 var embeddedUI embed.FS
 
 // HackConfig mirrors hack.json structure
@@ -572,6 +572,13 @@ var partRoutes = []struct {
 	{"plugins", "/api/plugins/remove", ours(handlePluginsRemove)},
 	{"plugins", "/api/plugins/pack/remove", ours(handlePluginsPackRemove)},
 	{"plugins", "/api/plugins/restart", ours(handlePluginsRestart)},
+	{"plugins", "/api/plugins/window", noWindow},
+	{"plugins", "/api/plugins/window/pin", noWindow},
+	{"plugins", "/api/plugins/window/open", noWindow},
+	{"plugins", "/api/plugins/window/again", noWindow},
+	{"plugins", "/api/plugins/window/token", noWindow},
+	{"plugins", "/api/plugins/window/send", noWindow},
+	{"plugins", "/api/plugins/window/close", noWindow},
 	{"plugins", "/api/live/plugin-folders", ours(handleLivePluginFolders)},
 	{"plugins", "/api/live/plugin-folders/add", ours(handleLivePluginFoldersAdd)},
 	{"plugins", "/api/live/plugin-folders/remove", ours(handleLivePluginFoldersRemove)},
@@ -598,6 +605,7 @@ func startParts(configPath string) {
 				log.Printf("safestart: newest plugins: %v", err)
 			}
 		},
+		Show:     showLines,
 		Fetch:    plugins.Get,
 		TakeOver: ownPlugins,
 		Battery: func() (int, string, bool) {
@@ -635,8 +643,17 @@ func registerRoutes(mux interface {
 	HandleFunc(string, func(http.ResponseWriter, *http.Request))
 }) {
 	for _, r := range partRoutes {
-		mux.HandleFunc(r.path, parts.Route(r.slice, r.own))
+		h := parts.Route(r.slice, r.own)
+		switch {
+		case r.path == "/api/plugins/window/pin":
+			h = needsScreen(h)
+		case r.slice == "picture":
+			h = hidesPIN(h)
+		}
+		mux.HandleFunc(r.path, h)
 	}
+	mux.HandleFunc("/api/plugins/window/ws", parts.Socket)
+	mux.HandleFunc("/novnc/", handleNoVNC)
 	mux.HandleFunc("/", handleUI)
 	mux.HandleFunc("/api/status", handleStatus)
 	mux.HandleFunc("/api/hacks/installed", handleHacksInstalled)

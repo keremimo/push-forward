@@ -1,0 +1,465 @@
+//! A plugin's own window in the web page. Design: plans/2026-12-24-plugin-window.md. One at a time.
+//!
+//!     GET  /api/plugins/window                       which plugins have one, and what is open
+//!     POST /api/plugins/window/pin     {"plugin"}    shows a PIN on the Push
+//!     POST /api/plugins/window/open    {"plugin","pin"}   gives {"session"}
+//!     POST /api/plugins/window/again   {"session"}   after it has ended
+//!     POST /api/plugins/window/token   {"session"}   gives {"token"} for one WebSocket
+//!     POST /api/plugins/window/send    {"session"}   gives Live the whole sound
+//!     POST /api/plugins/window/close   {"session"}
+//!
+//! The WebSocket itself comes from Go, see `App::on_socket` and window/socket.rs.
+
+mod run;
+mod screen;
+mod socket;
+
+use super::bundles::{bundle_name, exists, has_live_device};
+use super::disk::{base, path_in};
+use super::store::Store;
+use super::{conflict, no, texts};
+use crate::folders::{answer, method};
+use crate::live::Live;
+use crate::log;
+use crate::owner::Owner;
+use crate::run::Stop;
+use crate::web::{Refused, work};
+use axum::Router;
+use axum::extract::Request;
+use axum::http::{Method, StatusCode};
+use axum::routing::any;
+use rustix::rand::{GetRandomFlags, getrandom};
+use serde_json::{Map, Value, json};
+use std::net::{Shutdown, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::ChildStdin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// The PIN is on the screen, and good.
+const PIN: Duration = Duration::from_secs(90);
+/// Wrong ones, then no new PIN for `PAUSE`.
+const TRIES: u32 = 5;
+const PAUSE: Duration = Duration::from_secs(60);
+/// From the token to its WebSocket.
+const TOKEN: Duration = Duration::from_secs(30);
+/// After its end a session can open its window again without a PIN.
+const AGAIN: Duration = Duration::from_secs(15 * 60);
+
+const OTHER: &str = "This window belongs to another page now, or it was closed.";
+
+pub struct Windows {
+    owner: Owner,
+    live: Arc<Live>,
+    all: Mutex<All>,
+    /// The thread of a window has it until nothing of it runs.
+    one: Mutex<()>,
+}
+
+#[derive(Default)]
+struct All {
+    pin: Option<Pin>,
+    wrong: u32,
+    pause: Option<Instant>,
+    number: u64,
+    session: Option<Session>,
+}
+
+struct Pin {
+    digits: String,
+    plugin: String,
+    until: Instant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Phase {
+    Starts,
+    Open,
+    Ended,
+}
+
+/// From the right PIN on.
+struct Session {
+    /// changes with each start
+    number: u64,
+    secret: String,
+    /// name of the bundle
+    plugin: String,
+    phase: Phase,
+    step: String,
+    done: u64,
+    total: u64,
+    size: (u64, u64),
+    /// Linked copies in the Set, the window has the first. 0: no link.
+    devices: usize,
+    /// a preset goes to Live only with the button
+    manual: bool,
+    /// Why it ended, for the user.
+    error: String,
+    ended: Option<Instant>,
+    stop: Stop,
+    token: Option<(String, Instant)>,
+    /// Xvnc's.
+    socket: Option<PathBuf>,
+    viewer: Option<TcpStream>,
+    /// No viewer since.
+    alone: Option<Instant>,
+    input: Option<ChildStdin>,
+}
+
+impl Session {
+    fn new(plugin: String) -> Session {
+        Session {
+            number: 0,
+            secret: secret(),
+            plugin,
+            phase: Phase::Starts,
+            step: "Starting".into(),
+            done: 0,
+            total: 0,
+            size: (0, 0),
+            devices: 0,
+            manual: false,
+            error: String::new(),
+            ended: None,
+            stop: Stop::default(),
+            token: None,
+            socket: None,
+            viewer: None,
+            alone: None,
+            input: None,
+        }
+    }
+
+    fn json(&self) -> Value {
+        json!({
+            "number": self.number,
+            "plugin": bundle_name(&self.plugin),
+            "phase": match self.phase {
+                Phase::Starts => "starts",
+                Phase::Open => "open",
+                Phase::Ended => "ended",
+            },
+            "step": self.step,
+            "done": self.done,
+            "total": self.total,
+            "width": self.size.0,
+            "height": self.size.1,
+            "devices": self.devices,
+            "manual": self.manual,
+            "error": self.error,
+        })
+    }
+}
+
+fn random<const N: usize>() -> [u8; N] {
+    let mut random = [0; N];
+    while getrandom(&mut random, GetRandomFlags::empty()) != Ok(N) {}
+    random
+}
+
+fn secret() -> String {
+    random::<16>().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// In the same time for each wrong one.
+fn same(a: &str, b: &str) -> bool {
+    let differs = a
+        .bytes()
+        .zip(b.bytes())
+        .fold(0, |all, (a, b)| all | (a ^ b));
+    a.len() == b.len() && differs == 0
+}
+
+impl Store {
+    /// For each row of the page: its bundles that can show a window.
+    fn windows(&self) -> Result<Map<String, Value>, String> {
+        let state = self.look()?;
+        let mut all = Map::new();
+        for row in self.rows(&state) {
+            let mut bundles = Vec::new();
+            if let Some(r) = self.recipes.iter().find(|r| r.id == row.id) {
+                bundles.extend(r.package.bundles.iter().map(|b| base(b).to_owned()));
+            }
+            if let Some(p) = state.plugins.iter().find(|p| p.id == row.id) {
+                bundles.extend(p.bundles.keys().map(|b| base(b).to_owned()));
+            }
+            bundles.extend(row.id.strip_prefix("disk:").map(String::from));
+            bundles.sort_unstable();
+            bundles.dedup();
+            bundles.retain(|name| self.has_window(name));
+            if !bundles.is_empty() {
+                all.insert(row.id, bundles.into());
+            }
+        }
+        Ok(all)
+    }
+
+    /// It is in Live's folder now, and is for Linux. A Windows plugin needs more, later.
+    fn has_window(&self, name: &str) -> bool {
+        let path = path_in(&self.vst3, name);
+        let path = Path::new(&path);
+        exists(path.join("Contents/x86_64-linux"))
+            && !exists(path.join("Contents/x86_64-win"))
+            && !has_live_device(path)
+    }
+}
+
+impl Windows {
+    pub fn new(owner: &Owner, live: Arc<Live>) -> Arc<Windows> {
+        let all = Arc::new(Windows {
+            owner: owner.clone(),
+            live,
+            all: Mutex::default(),
+            one: Mutex::default(),
+        });
+        let sockets = all.clone();
+        owner.app.on_socket(move |asks, stream| {
+            let all = sockets.clone();
+            let begun = thread::Builder::new().name("window socket".into());
+            if let Err(e) = begun.spawn(move || socket::serve(&all, &asks, stream)) {
+                log::line(&format!("window: {e}"));
+            }
+        });
+        all
+    }
+
+    fn all(&self) -> MutexGuard<'_, All> {
+        self.all.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `f` on the session with this number, if it is still the one.
+    fn with<T>(&self, number: u64, f: impl FnOnce(&mut Session) -> T) -> Option<T> {
+        let mut all = self.all();
+        all.session.as_mut().filter(|s| s.number == number).map(f)
+    }
+
+    pub fn router(
+        self: Arc<Self>,
+        store: impl Fn() -> Option<Arc<Store>> + Clone + Send + Sync + 'static,
+    ) -> Router {
+        macro_rules! post {
+            ([$($key:literal),*], $f:expr) => {{
+                let (all, store) = (self.clone(), store.clone());
+                any(async move |request: Request| {
+                    if *request.method() != Method::POST {
+                        return method("POST required");
+                    }
+                    if all.owner.app.hello.read_only {
+                        return answer(Err(no(StatusCode::FORBIDDEN, "read-only mode")));
+                    }
+                    let texts = match texts(request, [$($key),*]).await {
+                        Ok(texts) => texts,
+                        Err(e) => return answer(Err(e)),
+                    };
+                    let done = work(move || {
+                        let store = store().ok_or_else(|| conflict(super::STARTS))?;
+                        $f(&all, &store, texts)
+                    });
+                    answer(done.await)
+                })
+            }};
+        }
+        let (all, with) = (self.clone(), store.clone());
+        let get = async move |request: Request| {
+            if *request.method() != Method::GET {
+                return method("GET required");
+            }
+            let look = work(move || {
+                let plugins = with().map(|store| store.windows()).transpose();
+                let plugins = plugins.unwrap_or_default().unwrap_or_default(); // the page has the error
+                let all = all.all();
+                Ok(json!({ "plugins": plugins, "window": all.session.as_ref().map(Session::json) }))
+            });
+            answer(look.await)
+        };
+        Router::new()
+            .route("/api/plugins/window", any(get))
+            .route("/api/plugins/window/pin", post!(["plugin"], Windows::pin))
+            .route(
+                "/api/plugins/window/open",
+                post!(["plugin", "pin"], Windows::open),
+            )
+            .route(
+                "/api/plugins/window/again",
+                post!(["session"], Windows::again),
+            )
+            .route(
+                "/api/plugins/window/token",
+                post!(["session"], Windows::token),
+            )
+            .route(
+                "/api/plugins/window/send",
+                post!(["session"], Windows::send),
+            )
+            .route(
+                "/api/plugins/window/close",
+                post!(["session"], Windows::close),
+            )
+    }
+
+    fn pin(self: &Arc<Self>, store: &Store, [plugin]: [String; 1]) -> Result<Value, Refused> {
+        let known = !plugin.contains('/') && store.has_window(&plugin);
+        if !known {
+            return Err(no(
+                StatusCode::NOT_FOUND,
+                "There is no such plugin with a window.",
+            ));
+        }
+        let digits = u64::from_le_bytes(random()) % 1_000_000;
+        let digits = format!("{digits:06}");
+        {
+            let mut all = self.all();
+            if let Some(left) = all
+                .pause
+                .and_then(|p| p.checked_duration_since(Instant::now()))
+            {
+                let left = left.as_secs() + 1;
+                let text = format!("Too many wrong PINs. Try again in {left} seconds.");
+                return Err(no(StatusCode::TOO_MANY_REQUESTS, text));
+            }
+            all.pin = Some(Pin {
+                digits: digits.clone(),
+                plugin: plugin.clone(),
+                until: Instant::now() + PIN,
+            });
+        }
+        // the font of the screen has only ASCII
+        let name = bundle_name(&plugin)
+            .chars()
+            .filter(|c| (' '..='~').contains(c));
+        let title = format!("Open the window of {}", name.take(40).collect::<String>());
+        let digits = format!("{} {}", &digits[..3], &digits[3..]);
+        let note = "Type this PIN in the web page";
+        let lines = [(&*title, 2), (&*digits, 5), (note, 2)];
+        let shown = self.owner.app.link.show(&lines, PIN.as_secs());
+        shown.map_err(|_| crate::web::busy())?;
+        Ok(json!({ "ok": true, "seconds": PIN.as_secs() }))
+    }
+
+    fn open(
+        self: &Arc<Self>,
+        store: &Arc<Store>,
+        [plugin, digits]: [String; 2],
+    ) -> Result<Value, Refused> {
+        let digits: String = digits.chars().filter(|c| !c.is_whitespace()).collect();
+        let forbidden = |text: &str| Err(no(StatusCode::FORBIDDEN, text));
+        {
+            let mut all = self.all();
+            let good = all
+                .pin
+                .as_ref()
+                .filter(|p| p.until > Instant::now() && p.plugin == plugin);
+            let Some(pin) = good else {
+                return forbidden("This PIN is too old. Ask for a new one.");
+            };
+            if !same(&pin.digits, &digits) {
+                all.wrong += 1;
+                if all.wrong < TRIES {
+                    return forbidden("This is not the PIN on the Push.");
+                }
+                (all.wrong, all.pin) = (0, None);
+                all.pause = Some(Instant::now() + PAUSE);
+                let _ = self.owner.app.link.show(&[("Too many wrong PINs", 2)], 2);
+                return forbidden("Too many wrong PINs. Wait a minute, then ask for a new one.");
+            }
+            (all.wrong, all.pin) = (0, None);
+        }
+        let _ = self.owner.app.link.show(&[("The window opens", 2)], 1);
+        self.start(store, Session::new(plugin))
+    }
+
+    /// In the place of the one before.
+    fn start(self: &Arc<Self>, store: &Arc<Store>, mut session: Session) -> Result<Value, Refused> {
+        let secret = session.secret.clone();
+        let mut all = self.all();
+        all.number += 1;
+        let number = all.number;
+        session.number = number;
+        let old = all.session.replace(session);
+        drop(all);
+        if let Some(old) = old {
+            old.stop.stop();
+            if let Some(viewer) = old.viewer {
+                let _ = viewer.shutdown(Shutdown::Both);
+            }
+        }
+        let (all, store) = (self.clone(), store.clone());
+        let begun = thread::Builder::new().name("window".into()).spawn(move || {
+            let _one = all.one.lock().unwrap_or_else(PoisonError::into_inner);
+            let ended = super::caught(|| run::window(&all, &store, number));
+            let why = ended.and_then(|ended| ended).err().unwrap_or_default();
+            if !why.is_empty() {
+                log::line(&format!("window: {why}"));
+            }
+            all.with(number, |s| {
+                s.phase = Phase::Ended;
+                s.error = why;
+                s.ended = Some(Instant::now());
+                (s.token, s.socket, s.input) = (None, None, None);
+                if let Some(viewer) = s.viewer.take() {
+                    let _ = viewer.shutdown(Shutdown::Both);
+                }
+            });
+        });
+        begun.map_err(|e| super::failed(format!("The window could not begin: {e}")))?;
+        Ok(json!({ "session": secret }))
+    }
+
+    /// The session with this secret.
+    fn mine<T>(&self, secret: &str, f: impl FnOnce(&mut Session) -> T) -> Result<T, Refused> {
+        let mut all = self.all();
+        let session = all.session.as_mut().filter(|s| {
+            same(&s.secret, secret) && s.ended.is_none_or(|ended| ended.elapsed() < AGAIN)
+        });
+        session
+            .map(f)
+            .ok_or_else(|| no(StatusCode::FORBIDDEN, OTHER))
+    }
+
+    fn again(
+        self: &Arc<Self>,
+        store: &Arc<Store>,
+        [secret]: [String; 1],
+    ) -> Result<Value, Refused> {
+        let plugin = self.mine(&secret, |s| s.plugin.clone())?;
+        let mut session = Session::new(plugin);
+        session.secret = secret;
+        self.start(store, session)
+    }
+
+    fn token(self: &Arc<Self>, _: &Store, [secret_]: [String; 1]) -> Result<Value, Refused> {
+        self.mine(&secret_, |s| {
+            if s.phase != Phase::Open {
+                return Err(conflict("The window is not open."));
+            }
+            let token = secret();
+            s.token = Some((token.clone(), Instant::now() + TOKEN));
+            Ok(json!({ "token": token }))
+        })?
+    }
+
+    fn send(self: &Arc<Self>, _: &Store, [secret]: [String; 1]) -> Result<Value, Refused> {
+        let input = self.mine(&secret, |s| s.input.take().map(|input| (s.number, input)))?;
+        let Some((number, mut input)) = input else {
+            return Err(conflict("The window is not open."));
+        };
+        let sent = std::io::Write::write_all(&mut input, b"send\n"); // a few bytes: never waits
+        self.with(number, |s| s.input = Some(input));
+        sent.map_err(|_| conflict("The window is not open."))?;
+        Ok(json!({ "ok": true }))
+    }
+
+    fn close(self: &Arc<Self>, _: &Store, [old]: [String; 1]) -> Result<Value, Refused> {
+        self.mine(&old, |s| {
+            s.secret = secret(); // nobody gets it
+            s.stop.clone()
+        })?
+        .stop();
+        Ok(json!({ "ok": true }))
+    }
+}
+
+#[cfg(test)]
+mod tests;

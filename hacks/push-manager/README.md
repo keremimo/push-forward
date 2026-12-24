@@ -42,6 +42,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/plugins/remove` | `{"id"}`. Marks a plugin. It goes away at the next `/api/plugins/restart`. |
 | `POST` | `/api/plugins/pack/remove` | `{"plugin", "pack"}`. Removes one preset set now. |
 | `POST` | `/api/plugins/restart` | Restarts Live. Plugins go in and out while it is stopped. **The Live session ends.** |
+| | `/api/plugins/window` and below | A plugin's own window. See [Plugin windows](#plugin-windows). |
 | `GET` | `/api/display/status` | Display hook status: `{connected, direct, mode, frame_seq, width, height}`. `connected` is also true while `direct` is on. |
 | `POST` | `/api/display/direct` | JSON body `{"enabled": true\|false}`. `true` claims the screen over USB, so push-manager drives it without Push3. Every frame push-manager writes then goes to the screen, whatever `mode` is. Only works while Push3 is stopped (409 otherwise). Set `false` before you start Push3 again: the call returns after the screen is released. |
 | `POST` | `/api/display/mode` | Set display mode. JSON body: `{"mode": 0\|1\|2}` (0=passthrough, 1=bar overlay, 2=custom). Entering mode 2 clears framebuf to black — no stale pixels from a previous session. |
@@ -187,6 +188,23 @@ While Live is stopped, the file `/data/push-hack/plugins/live-stopped` exists, a
 The switch does nothing while a plugin job runs (409). **Restart Live** on the Plugins page uses the same code, and turns scanning on when an installed plugin needs it.
 
 push-manager keeps running while Push3 stops. The screen and MIDI come back about 30 seconds after the start. The page asks for a confirmation first, because the Live set is lost. Turning scanning off keeps `/data/.vst3`, the plugin database and all presets. A preset for a plugin that Live does not scan fails to load. An Ableton OS update can reset the flag. Press the button again then. More: [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md).
+
+### Plugin windows
+
+**Open window** on the Plugins page shows the plugin's own window. For the user's view, see [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md#a-plugins-own-window). Routes: [docs/api-reference.md](../../docs/api-reference.md). Design: [plans/2026-12-24-plugin-window.md](../../plans/2026-12-24-plugin-window.md).
+
+Two programs run while a window is open, both as user `ableton` with nice 15, on the last processor core:
+
+- **Xvnc** from TigerVNC 1.16.2, the screen. It is fetched on first use (15 MB, fixed SHA-256) into `/data/push-hack/plugin-window/xvnc-1.16.2/`. It opens no network port, only a Unix socket, and needs a key. If the Push lacks one of its libraries, the page names it. A folder `lib/` beside `Xvnc` is searched first.
+- **`plugin-window`** ([window/](window)), which loads the plugin and shows its window there. It is built into `push-manager`.
+
+The page is [noVNC](src/ui/novnc/README.md). Its WebSocket is taken by Go and given to the Rust part, which checks the origin and a token that works once.
+
+One window at a time. It ends when: the user closes it, no page shows it for 30 seconds, nobody uses it for 15 minutes, the plugin gives no sign of life for 20 seconds, both programs together need more than 800 MB, or Push Manager ends. It does not open with less than 1000 MB of free memory.
+
+**The PIN** keeps others in the network out of the window. It does not encrypt what is typed. While it is on the screen, `/api/display/screenshot` and `/api/display/mirror` say 409.
+
+If the plugin in Live has the link in front (`link.txt` in its bundle, see `crates/plugin-link`), the window connects with the first device of that plugin in the Set.
 
 ### Plugins page
 

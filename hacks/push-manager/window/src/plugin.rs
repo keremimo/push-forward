@@ -74,7 +74,11 @@ impl IHostApplicationTrait for Host {
             None
         };
         unsafe { *obj = made.unwrap_or(null_mut()) };
-        if made.is_some() { kResultOk } else { kNoInterface }
+        if made.is_some() {
+            kResultOk
+        } else {
+            kNoInterface
+        }
     }
 }
 
@@ -108,11 +112,13 @@ impl IComponentHandlerTrait for Host {
 
 impl IPlugFrameTrait for Host {
     unsafe fn resizeView(&self, view: *mut IPlugView, size: *mut ViewRect) -> tresult {
-        let (Some(view), Some(rect)) = (unsafe { ComRef::from_raw(view) }, unsafe { size.as_ref() })
+        let (Some(view), Some(rect)) =
+            (unsafe { ComRef::from_raw(view) }, unsafe { size.as_ref() })
         else {
             return kInvalidArgument;
         };
-        self.screen.resize(rect.right - rect.left, rect.bottom - rect.top);
+        self.screen
+            .resize(rect.right - rect.left, rect.bottom - rect.top);
         unsafe { view.onSize(size) }
     }
 }
@@ -128,8 +134,16 @@ impl IRunLoopTrait for Host {
 
     unsafe fn unregisterEventHandler(&self, h: *mut IEventHandler) -> tresult {
         // dropped after the borrow: its end can call us
-        let gone: Vec<_> = self.readers.borrow_mut().extract_if(.., |r| r.0.as_ptr() == h).collect();
-        if gone.is_empty() { kInvalidArgument } else { kResultOk }
+        let gone: Vec<_> = self
+            .readers
+            .borrow_mut()
+            .extract_if(.., |r| r.0.as_ptr() == h)
+            .collect();
+        if gone.is_empty() {
+            kInvalidArgument
+        } else {
+            kResultOk
+        }
     }
 
     unsafe fn registerTimer(&self, h: *mut ITimerHandler, ms: TimerInterval) -> tresult {
@@ -146,9 +160,16 @@ impl IRunLoopTrait for Host {
     }
 
     unsafe fn unregisterTimer(&self, h: *mut ITimerHandler) -> tresult {
-        let gone: Vec<_> =
-            self.timers.borrow_mut().extract_if(.., |t| t.handler.as_ptr() == h).collect();
-        if gone.is_empty() { kInvalidArgument } else { kResultOk }
+        let gone: Vec<_> = self
+            .timers
+            .borrow_mut()
+            .extract_if(.., |t| t.handler.as_ptr() == h)
+            .collect();
+        if gone.is_empty() {
+            kInvalidArgument
+        } else {
+            kResultOk
+        }
     }
 }
 
@@ -172,7 +193,9 @@ impl List {
         if id.is_null() {
             return kInvalidArgument;
         }
-        self.0.borrow_mut().insert(unsafe { CStr::from_ptr(id) }.into(), item);
+        self.0
+            .borrow_mut()
+            .insert(unsafe { CStr::from_ptr(id) }.into(), item);
         kResultOk
     }
 
@@ -180,7 +203,11 @@ impl List {
         if id.is_null() {
             return kInvalidArgument;
         }
-        let there = self.0.borrow().get(unsafe { CStr::from_ptr(id) }).is_some_and(take);
+        let there = self
+            .0
+            .borrow()
+            .get(unsafe { CStr::from_ptr(id) })
+            .is_some_and(take);
         if there { kResultOk } else { kResultFalse }
     }
 }
@@ -339,7 +366,10 @@ impl IBStreamTrait for Memory {
         if data.len() < at + n {
             data.resize(at + n, 0);
         }
-        unsafe { from.cast::<u8>().copy_to_nonoverlapping(data[at..].as_mut_ptr(), n) };
+        unsafe {
+            from.cast::<u8>()
+                .copy_to_nonoverlapping(data[at..].as_mut_ptr(), n)
+        };
         self.at.set(at + n);
         if let Some(done) = unsafe { done.as_mut() } {
             *done = size;
@@ -409,7 +439,9 @@ impl IParameterChangesTrait for Changes {
     unsafe fn getParameterData(&self, index: int32) -> *mut IParamValueQueue {
         let all = self.0.borrow();
         let queue = usize::try_from(index).ok().and_then(|i| all.get(i));
-        queue.and_then(|q| q.as_com_ref()).map_or(null_mut(), |q| q.as_ptr())
+        queue
+            .and_then(|q| q.as_com_ref())
+            .map_or(null_mut(), |q| q.as_ptr())
     }
 
     unsafe fn addParameterData(&self, _: *const ParamID, _: *mut int32) -> *mut IParamValueQueue {
@@ -620,7 +652,9 @@ fn open_library(path: &OsStr) -> Result<*mut c_void, String> {
     if why.is_null() {
         return Err("it cannot be loaded".into());
     }
-    Err(unsafe { CStr::from_ptr(why) }.to_string_lossy().into_owned())
+    Err(unsafe { CStr::from_ptr(why) }
+        .to_string_lossy()
+        .into_owned())
 }
 
 unsafe extern "C" fn x_error(_: *mut c_void, _: *mut c_void) -> i32 {
@@ -660,8 +694,10 @@ impl Plugin {
             {
                 return Err("the plugin does not start".into());
             }
-            let get =
-                symbol::<unsafe extern "C" fn() -> *mut IPluginFactory>(library, c"GetPluginFactory");
+            let get = symbol::<unsafe extern "C" fn() -> *mut IPluginFactory>(
+                library,
+                c"GetPluginFactory",
+            );
             let factory = get.and_then(|get| ComPtr::from_raw(get()));
             let factory = factory.ok_or("this is no VST3 plugin")?;
             let host = ComWrapper::new(Host {
@@ -749,7 +785,9 @@ impl Plugin {
             view.getSize(&mut size);
             let (width, height) = (size.right - size.left, size.bottom - size.top);
             let screen = &self.host.screen;
-            screen.make(&self.name, width, height).map_err(|e| e.to_string())?;
+            screen
+                .make(&self.name, width, height)
+                .map_err(|e| e.to_string())?;
             let parent = std::ptr::without_provenance_mut(screen.window as usize);
             let done = view.attached(parent, kPlatformTypeX11EmbedWindowID);
             self.view = Some(view);
@@ -795,7 +833,12 @@ impl Plugin {
         };
         for handler in due {
             // one before it may have taken it away
-            let there = self.host.timers.borrow().iter().any(|t| t.handler.as_ptr() == handler.as_ptr());
+            let there = self
+                .host
+                .timers
+                .borrow()
+                .iter()
+                .any(|t| t.handler.as_ptr() == handler.as_ptr());
             if there {
                 unsafe { handler.onTimer() };
             }
@@ -879,7 +922,10 @@ fn context(host: &ComWrapper<Host>) -> *mut FUnknown {
     app.map_or(null_mut(), |app| app.as_ptr().cast())
 }
 
-unsafe fn create<I: Interface>(factory: &ComPtr<IPluginFactory>, class: &TUID) -> Option<ComPtr<I>> {
+unsafe fn create<I: Interface>(
+    factory: &ComPtr<IPluginFactory>,
+    class: &TUID,
+) -> Option<ComPtr<I>> {
     let mut made = null_mut();
     let iid = I::IID.as_ptr().cast();
     let done = unsafe { factory.createInstance(class.as_ptr(), iid, &mut made) };
@@ -897,7 +943,11 @@ fn find(factory: &ComPtr<IPluginFactory>, class: Option<[u8; 16]>) -> Option<(TU
                 continue;
             }
             let text = |all: &[c_char]| {
-                let bytes: Vec<u8> = all.iter().map(|c| *c as u8).take_while(|c| *c != 0).collect();
+                let bytes: Vec<u8> = all
+                    .iter()
+                    .map(|c| *c as u8)
+                    .take_while(|c| *c != 0)
+                    .collect();
                 String::from_utf8_lossy(&bytes).into_owned()
             };
             let wanted = class.is_none_or(|class| class == info.cid.map(|c| c as u8));
@@ -919,7 +969,8 @@ unsafe fn other_half(
         if component.getControllerClassId(&mut id) != kResultOk {
             return Err("this plugin has no window".into());
         }
-        let controller = create::<IEditController>(factory, &id).ok_or("this plugin has no window")?;
+        let controller =
+            create::<IEditController>(factory, &id).ok_or("this plugin has no window")?;
         if controller.initialize(context(host)) != kResultOk {
             return Err("the plugin refuses to start".into());
         }

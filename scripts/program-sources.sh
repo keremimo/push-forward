@@ -1,5 +1,5 @@
 #!/bin/sh
-# program-sources.sh: SHA-256 over all that push-manager's part in Rust is built from: its package,
+# program-sources.sh: SHA-256 over all that push-manager's part in Rust is built from: its package, the window program,
 # the crates it uses, the helpers in Python and the rack that it has built in, the workspace's Cargo
 # files and the build script.
 # program-sources.sh program: SHA-256 of the built program, src/rustpart/program.
@@ -13,7 +13,7 @@ P=hacks/push-manager
 FILES="Cargo.toml Cargo.lock scripts/rust-program.sh $P/src/plugins/helper/formats.py
     $P/src/plugins/helper/unpack.py $P/src/plugins/helper/plugin_job.py $P/src/pluginracks/plugin_info.py
     core/livedevice/templates/vst3-instrument.adg.xml"
-FOLDERS="crates/push-draw crates/push-screen crates/push-shm $P/daemon"
+FOLDERS="crates/push-draw crates/push-screen crates/push-shm $P/daemon $P/window"
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 sources() {
     for F in $FILES; do [ -f "$F" ] || { echo "$F is missing" >&2; return 1; }; done

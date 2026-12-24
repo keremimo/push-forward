@@ -7,6 +7,7 @@
 //!     POST /api/plugins/remove       {"id"}           goes away at the next restart
 //!     POST /api/plugins/pack/remove  {"plugin","pack"}
 //!     POST /api/plugins/restart                       restarts Live
+//!     /api/plugins/window...                          a plugin's own window, see window.rs
 
 mod add;
 mod apply;
@@ -22,6 +23,7 @@ mod rows;
 mod state;
 mod store;
 mod upload;
+mod window;
 
 use crate::folders::{answer, body, go_text, method};
 use crate::helpers;
@@ -204,6 +206,7 @@ pub fn routes(owner: Owner, live: Arc<Live>, racks: Arc<Racks>) -> Router {
     let tools = move |stop: &Stop| Tools::new(&paths, &link, stop);
     let list = Box::new(read_list(&owner));
     let begins = owner.app.hello.owns("plugins");
+    let windows = window::Windows::new(&owner, live.clone());
     let all = Plugins::new(owner, Box::new(Real(live, racks)), Box::new(tools), list);
     if begins {
         let all = all.clone();
@@ -212,7 +215,9 @@ pub fn routes(owner: Owner, live: Arc<Live>, racks: Arc<Racks>) -> Router {
             log::line(&format!("plugins: {e}"));
         }
     }
+    let store = all.clone();
     all.router()
+        .merge(windows.router(move || store.store.get().cloned()))
 }
 
 fn read_list(owner: &Owner) -> impl Fn() -> Result<Vec<String>, String> + use<> {
