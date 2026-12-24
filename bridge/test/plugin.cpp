@@ -14,6 +14,7 @@
 // A component's state that starts with one of these letters changes only that instance:
 //   B  busy for 14 s on the window thread, a moment after setState
 //   F  process never comes back
+//   G  the same, but only after 100 blocks
 //   S  process needs 8 s, two times
 //   L  process needs 14 s, once
 //   C  process calls the host's restartComponent, once
@@ -111,6 +112,7 @@ static void CALLBACK be_busy(HWND, UINT, UINT_PTR id, DWORD) {
 struct Component : IComponent, IAudioProcessor, IConnectionPoint {
     REFS
     int slow_blocks = 0;
+    std::atomic_int blocks_left{0};
     // Big: more than a socket takes at once
     State state{std::vector<char>(1 << 20, 'x')};
     virtual ~Component() {}
@@ -173,6 +175,7 @@ struct Component : IComponent, IAudioProcessor, IConnectionPoint {
     }
     tresult PLUGIN_API setState(IBStream* stream) override {
         const tresult result = state.set(stream);
+        blocks_left = 100;
         mood = state.data.empty() ? 0 : state.data[0];
         if (mood == 'B') SetTimer(nullptr, 0, 10, be_busy);
         return result;
@@ -181,6 +184,7 @@ struct Component : IComponent, IAudioProcessor, IConnectionPoint {
     std::atomic_char mood{0};
     void act() {
         const char now = mood;
+        if (now == 'G' && --blocks_left == 0) Sleep(INFINITE);
         if (now == 'F') Sleep(INFINITE);
         if (now == 'S') {
             Sleep(8000);

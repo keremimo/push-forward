@@ -84,9 +84,10 @@ ours() { # <case>
     state:crash) run "$1" "$1" One BRIDGE_DIE=setState ;;
     state:*) run "$1" "$1" One ;;
     freeze:exit | freeze:process | freeze:beside) run "$1" "$1" One ;;
+    freeze:first) LIMIT=200 run "$1" "$1" One ;;
     freeze:callback) LIMIT=200 run "$1" "$1" One BRIDGE_RESTART=1 ;;
     freeze:*) LIMIT=200 run "$1" "$1" One BRIDGE_FREEZE="${1#freeze:}" ;;
-    slow:gui | slow:process | slow:callback | slow:stopped | slow:offline) run "$1" "$1" One ;;
+    slow:gui | slow:process | slow:callback | slow:stopped | slow:offline | slow:first) run "$1" "$1" One ;;
     slow:host) run "$1" "$1" One BRIDGE_RESTART=1 ;;
     slow:loading) run "$1" "$1" One BRIDGE_SLOW=setState ;;
     slow:asleep) run "$1" "$1" One BRIDGE_SLOW=getParamNormalized ;;
@@ -115,8 +116,8 @@ else
     ALL="$ALL load:0 load:50 load:150 load:300 load:500 load:800 load:1200 load:1800"
     ALL="$ALL die:initialize die:ctrlInitialize die:create die:setActive die:process die:getState die:createView die:attached"
     for state in set read changed never two combined refused crash dead again; do ALL="$ALL state:$state"; done
-    ALL="$ALL freeze:getParamNormalized freeze:removed freeze:terminate freeze:process freeze:exit freeze:setState freeze:module freeze:beside freeze:callback"
-    ALL="$ALL slow:setState slow:paused slow:asleep slow:gui slow:host slow:process slow:callback slow:stopped slow:loading slow:offline"
+    ALL="$ALL freeze:getParamNormalized freeze:removed freeze:terminate freeze:process freeze:exit freeze:setState freeze:module freeze:beside freeze:first freeze:callback"
+    ALL="$ALL slow:setState slow:paused slow:asleep slow:gui slow:host slow:process slow:callback slow:stopped slow:loading slow:offline slow:first"
     ALL="$ALL noload noload:next missing missing:next factory context closeresize closeinside closeinside:second late:view late:handler late:instance"
     ALL="$ALL eintr eintr:main eintr:unload leftovers adding refused:thread refused:callback refused:shm refused:grow refused:socket streams crash"
     for call in $($T/host list); do ALL="$ALL call:$call"; done

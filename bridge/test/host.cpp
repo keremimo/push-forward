@@ -1011,14 +1011,15 @@ static void within(const char* what, double s, double low, double high) {
 }
 
 // The plugin freezes in process while audio plays. The audio thread must go on after some seconds.
-static void until_silent(Instance& one) {
+// first: in the first block after setState, where it could still be loading.
+static void until_silent(Instance& one, bool first = false) {
     if (!one.sounds()) fail("no sound");
     Player player(one);
     nap(100);
-    if (!set_state(one.comp, "F")) fail("setState failed");
-    nap(100);
+    if (!set_state(one.comp, first ? "F" : "G")) fail("setState failed");
+    nap(first ? 100 : 1500);
     const long blocks = player.blocks;
-    within("audio stood still, that", took([&] { while (player.blocks == blocks) nap(5); }), 9, 14);
+    within("audio stood still, that", took([&] { while (player.blocks == blocks) nap(5); }), first ? 58 : 8, first ? 66 : 14);
     nap(500);
     if (player.loud != 0) fail("not silent");
     if (player.blocks < blocks + 50) fail("audio stands still again");
@@ -1051,8 +1052,8 @@ static void case_freeze(Module& module, const std::string& name) {
     } else if (name == "setState") {
         within("call", took([&] { if (set_state(one.comp, a)) fail("a frozen setState worked"); }), 115, 130);
         expect_state(one.comp, a, "component");
-    } else if (name == "process") {
-        until_silent(one);
+    } else if (name == "process" || name == "first") {
+        until_silent(one, name == "first");
     } else if (name == "beside") {
         // The other one plays on, that must not hide it
         Player other(two);
@@ -1119,7 +1120,7 @@ static void case_slow(Module& module, const std::string& name) {
         // Not the plugin is slow, we are
         handler.restarting = [] { nap(14000); };
         within("call", took([&] { one.ctrl->setParamNormalized(0, 1); }), 13, 20);
-    } else if (name == "process" || name == "callback" || name == "stopped" || name == "loading" || name == "offline") {
+    } else if (name == "process" || name == "callback" || name == "stopped" || name == "loading" || name == "offline" || name == "first") {
         Instance two(module);
         if (!two.open(false) || !one.sounds()) fail("does not open");
         handler.restarting = [] { nap(14000); };
@@ -1137,6 +1138,7 @@ static void case_slow(Module& module, const std::string& name) {
         nap(100);
         if (name == "process") set_state(one.comp, "S");
         if (name == "callback") set_state(one.comp, "C");
+        if (name == "first") set_state(one.comp, "L");
         if (name == "offline") set_state(one.comp, "B");
         if (name == "stopped") for (int pid : pids) kill(pid, SIGSTOP);
         if (name == "loading") set_state(two.comp, "a");

@@ -1,0 +1,93 @@
+The first block of audio after a call that loads gets 60 s, because the plugin may still load in the background.
+
+diff --git a/src/plugin/bridges/common.h b/src/plugin/bridges/common.h
+index 4b14e2d..f07a209 100644
+--- a/src/plugin/bridges/common.h
++++ b/src/plugin/bridges/common.h
+@@ -52,7 +52,8 @@ constexpr int rttime_min_safe_threshold = 30'000'000;
+  * The number of seconds after which a plugin is considered to be frozen. The
+  * first one is for loading the plugin and for calls that may load large files.
+  * The second one is for calls that have to wait for the plugin's GUI thread,
+- * which may still be busy with something else.
++ * which may still be busy with something else, and for the first block of audio
++ * after a loading call.
+  */
+ constexpr int loading_call_limit = 120;
+ constexpr int gui_call_limit = 60;
+diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
+index ce8c4eb..2707cdb 100644
+--- a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
++++ b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
+@@ -284,10 +284,14 @@ Vst3PluginProxyImpl::process(Steinberg::Vst::ProcessData& data) {
+     // There's only a single audio thread, so this doesn't need to be a (slower)
+     // atomic addition
+     const uint32_t count = process_watch_.count.load(std::memory_order_relaxed);
++    const uint32_t num_loading_calls =
++        bridge_.num_loading_calls_.load(std::memory_order_relaxed);
+     process_watch_.count.store(count + 1, std::memory_order_relaxed);
+     const bool processed = bridge_.receive_audio_processor_message_into(
+         MessageReference<YaAudioProcessor::Process>(process_request_),
+         process_response_);
++    process_watch_.num_loading_calls.store(num_loading_calls,
++                                           std::memory_order_relaxed);
+     process_watch_.count.store(count + 2, std::memory_order_release);
+     if (!processed) {
+         return process_silence(data);
+diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
+index 4cebcdf..c4fcccb 100644
+--- a/src/plugin/bridges/vst3.cpp
++++ b/src/plugin/bridges/vst3.cpp
+@@ -604,7 +604,10 @@ void Vst3PluginBridge::watch_calls() {
+                     ProcessWatch& watch = proxy.get().process_watch_;
+                     const uint32_t count = watch.count;
+                     if (count % 2 == 1 && count == watch.last_count) {
+-                        watch.time.limit = watch.limit;
++                        const bool after_loading =
++                            watch.num_loading_calls != num_loading_calls_;
++                        watch.time.limit =
++                            after_loading ? gui_call_limit : +watch.limit;
+                         waiting.push_back(&watch.time);
+                     } else {
+                         watch.last_count = count;
+diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
+index 0cb1331..a830b8a 100644
+--- a/src/plugin/bridges/vst3.h
++++ b/src/plugin/bridges/vst3.h
+@@ -326,12 +326,26 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+          */
+         std::atomic_uint32_t count = 0;
+         std::atomic_int limit = short_call_limit;
++        /**
++         * The value of `num_loading_calls_` when the last finished block
++         * started. If that has changed, then the plugin may still be loading
++         * something in the background and the next block may have to wait for
++         * that.
++         */
++        std::atomic_uint32_t num_loading_calls = 0;
+ 
+         // Only used by `watch_calls()`
+         uint32_t last_count = 0;
+         WaitTime time{};
+     };
+ 
++    /**
++     * The number of finished calls with `loading_call_limit`, for all instances
++     * together. The plugin's processor and its edit controller can be different
++     * instances, and instances may share what they load.
++     */
++    std::atomic_uint32_t num_loading_calls_ = 0;
++
+    private:
+     /**
+      * Every VST3 call from the host ends up in here. The host won't catch any
+@@ -451,6 +465,10 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+             bridge_.active_calls_.push_back(this);
+         }
+         ~ActiveCall() noexcept {
++            if (time_.limit == loading_call_limit) {
++                bridge_.num_loading_calls_++;
++            }
++
+             std::lock_guard lock(bridge_.active_calls_mutex_);
+             bridge_.active_calls_.erase(std::find(bridge_.active_calls_.begin(),
+                                                   bridge_.active_calls_.end(),

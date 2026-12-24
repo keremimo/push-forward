@@ -58,12 +58,13 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 | Load the plugin, make an instance, `initialize`, `setState`, `getState`, `setComponentState`, `setupProcessing`, `setActive`, `setIoMode`, `notify`, `createView`, `attached`, program and unit data | 120 s, because they may read many samples from a slow card |
 | Close an instance or its editor, and all other calls to an editor | 60 s, because they wait for the plugin's window thread, which may still load something |
 | All other calls | 10 s |
-| `process` | 10 s for one block. In an export 60 s, because then the window thread does it |
+| `process` | 10 s for one block. 60 s for the first block after a call of the first kind, because the plugin may still load in the background. 60 s in an export, because then the window thread does it |
 
 - While a call with a longer limit runs, the time of the others does not count: they may wait for it.
 - While the plugin waits for an answer of Live, the time does not count. But no single call may take more than 120 s of such time: Live may be waiting for the plugin in turn, and then nobody would ever go on.
 - yabridge counts seconds with a timer and does not compare clock times. So a computer that sleeps, or a debugger that stops Live, does not end a plugin. It also does not count while the plugin's process is stopped (`SIGSTOP`, gdb). It does not notice a stop in `winedbg`.
-- When a plugin freezes in `process`, all audio of Live stands still until the limit is over (up to 12 s). After that the plugin is silent and the rest plays on.
+- When a plugin freezes in `process`, all audio of Live stands still until the limit is over (up to 12 s, or 62 s for a first block). After that the plugin is silent and the rest plays on.
+- To delete an instance that is frozen in `process` takes 60 s: that call waits for the frozen block, and it has the longer limit.
 - When Live unloads a plugin, its process has 10 s to end.
 - For plugin groups (`group` in `yabridge.toml`) only loading has a limit.
 
@@ -130,6 +131,10 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 
 - Adds the limit for `process`. The audio thread only adds to a counter. A timer looks at the counters once a second, one for each instance.
 
+**`patches/0020-more-time-for-the-first-block.patch`**
+
+- Adds the 60 s for the first block after a call that loads (such as `setState` or `setActive`) of any instance of the plugin. Only the first one: a plugin that starts to load later, and then holds up a block for more than 10 s, is still ended.
+
 ## Build
 
 You need Docker and git.
@@ -170,7 +175,7 @@ BRIDGE_PLUGINS=FOLDER bridge/test.sh OUT   # also with the .vst3 bundles in FOLD
 | `child` | The plugin started a program that lives on |
 | `reload` | Loading fails, then the host tries again |
 | `state:<name>` | What `getState` of a lost plugin gives, byte for byte |
-| `freeze:<name>` | The plugin never comes back from this call. `freeze:exit`: its process is stopped when Live unloads it. `freeze:beside`: in `process`, while another instance plays. `freeze:callback`: the host waits for the plugin and the plugin for the host |
+| `freeze:<name>` | The plugin never comes back from this call. `freeze:exit`: its process is stopped when Live unloads it. `freeze:process`, `freeze:first`: in a later block, or in the first one after `setState`. `freeze:beside`: in `process`, while another instance plays. `freeze:callback`: the host waits for the plugin and the plugin for the host |
 | `slow:<name>` | A slow plugin, a slow host, a stopped process and a sleeping computer: nothing may be killed |
 | `noeditor` | The editor is off: no view, and no new window on the X server |
 | `xerror` | 100 X11 errors in the plugin's process |
