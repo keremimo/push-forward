@@ -9,8 +9,8 @@ own README has full request/response detail for every route below.
 **Routes:**
 
 `/api/list`, `/api/download` (and `/api/roots`) accept `?advanced=1`: any path under `/data`, read-only; `/api/upload`, `/api/delete`, `/api/rename`,
-`/api/copy`, `/api/unmount`, `/api/stats`, `/api/vst3` (GET: VST3 scan state; POST `{enabled}`: change it and restart the Push stack; 409 while a restart, a plugin job or an update of Push Hack runs), `/api/safestart` (GET) and `/api/safestart/{prepare,on}` (POST, see "Safe start" below), `/api/update/{status,check,dismiss,settings,apply,ack}` (`disabled` in the status says why this build never updates, or is empty; then `check` and `apply` answer 409)
-(see push-manager's README, "Push Hack update"; `/api/status` also returns `hack_version`, and `parts`: who answers Files and the screen picture, `rust`, `go`, `starting` or `failed`), `/api/assets/<path>`,
+`/api/copy`, `/api/unmount`, `/api/stats`, `/api/vst3` (GET: VST3 scan state; POST `{enabled}`: change it and restart the Push stack; 403 in read-only mode, 409 while a restart, a plugin job or an update of Push Hack runs, or while push-manager is still starting), `/api/safestart` (GET) and `/api/safestart/{prepare,on}` (POST, see "Safe start" below), `/api/update/{status,check,dismiss,settings,apply,ack}` (`disabled` in the status says why this build never updates, or is empty; then `check` and `apply` answer 409)
+(see push-manager's README, "Push Hack update"; `/api/status` also returns `hack_version`, and `parts`: who answers Files (`files`), the screen picture (`picture`) and the plugin routes (`plugins`): `rust`, `go`, `starting` or `failed`), `/api/assets/<path>`,
 `/api/display/{status,mode,image,screenshot,direct}` (`screenshot` is a GET
 `/api/display/{status,mode,image,frame,screenshot}` (`frame` takes one raw
 BGR565 frame, see push-manager's README) (`screenshot` is a GET
@@ -99,7 +99,7 @@ README, "Plugins page", has the full field list and the table of status codes.
 | GET | `/api/plugins` | | `{rows, job, scan, restart_needed, restarting, error}`, always 200, but 503 while Push Manager starts its Rust part again |
 | POST | `/api/plugins/install` | `{"id"}` | Starts a job: a recipe's plugin and presets, or what is missing of them |
 | POST | `/api/plugins/add` | multipart: a field `relativePath` before each file part | Starts a job with the user's files, when all of them have arrived |
-| POST | `/api/plugins/cancel` | | Stops the job at its next step |
+| POST | `/api/plugins/cancel` | | Stops the job, at the next moment where it can take its work back |
 | POST | `/api/plugins/remove` | `{"id"}` | The plugin goes away at the next `/restart` |
 | POST | `/api/plugins/pack/remove` | `{"plugin", "pack"}` | Removes a preset set now. The answer has `kept`: presets that stay because the user changed them |
 | POST | `/api/plugins/restart` | | Restarts Live. Plugins go in and out while it is stopped. The Live session ends |
@@ -116,7 +116,10 @@ phase:   "" | "restart" | "staged" | "ready" | "removing"
 - Status codes: 400 bad request, 403 another web site or read-only mode, 404 not known,
   405 wrong method, 409 not now (a job, a restart, a removal, an update of Push Hack, or
   push-manager is still starting), 422 scanning cannot be turned on, 500 file error, 503 not possible on this
-  system. Only `/add`: 408 too slow, 413 too big, 507 not enough space.
+  system, or the Rust part starts again (plain text, `Retry-After: 1`). Only `/add`: 408 too slow, 413 too big, 507 not enough space.
+- `/api/vst3`, `/api/pluginracks*` and `/api/live/plugin-folders*` follow the same rules: 403 for a
+  change in read-only mode, 503 while the Rust part starts again. JSON keys must be exact, and nothing
+  may follow the JSON (400).
 - There is one job at a time. Do not send a request again by yourself after a 409: a late
   restart can cost the user an unsaved Set.
 - **Cross-site rule:** see "Requests from web pages" above.

@@ -30,9 +30,8 @@ during a job.
 ### Install a plugin
 
 1. Press **Install**. The page tells you how much it downloads, and from where.
-2. Wait. The page shows each step. **Cancel** stops the job at the next step, and
-   Push Manager takes back what the job did. Some steps can take up to 5 minutes
-   to end.
+2. Wait. The page shows each step. **Cancel** stops the job within about a second,
+   and Push Manager takes back what the job did.
 3. Save your Set. Then press **Restart Live**. The open Set closes. The screen
    comes back after about 30 seconds.
 4. On the Push, select a MIDI track and open **Add Device > Plugins**. The plugin is
@@ -216,6 +215,9 @@ Library. Live can still use them. To remove them too, use the page before you un
 | Live could not be started again | Wait a minute and load the page again: if Live came late, the message is gone. If not, turn the Push off and on |
 | Live could not be stopped, so no plugin changed | Wait a minute: Live may still come back. Press **Restart Live** again. If it says the same, turn the Push off and on, then press it again |
 | Live could not be restarted safely, so nothing was changed | Live still runs. Press the button again. If it says the same, the disk of the Push can be full: delete something, or turn the Push off and on |
+| ... could not be read, so it did not change. Press Restart Live again. | The disk gave an error for a file of this plugin. Nothing was changed. Press **Restart Live** again. If it says the same, remove the plugin and install it again |
+| Push Manager is starting this part again | Wait a moment and press the button again. Nothing was changed. After **Add...**, add the files again |
+| Push Manager is still starting | Wait a minute. If Push Manager was stopped while Live was off, it brings Live back first |
 | Plugin scanning could not be switched on | Turn on **Scanning** under **VST3 Plugins** in **System**. The page gives the reason |
 
 **Live does not come up after an install.** Push Manager runs without Live, so the page

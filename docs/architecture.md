@@ -189,9 +189,9 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 ### The part in Rust
 
 `hacks/push-manager/daemon/` is the part of Push Manager in Rust. It answers Files, the state of the
-Push (`/api/stats`, drives, USB input) and the picture of the screen. The program is embedded in
-`push-manager`. Go starts it from memory, stays in front on port 7701, and passes the routes to it.
-If the part is not there, Go's own code answers. The messages between the two are in
+Push (`/api/stats`, drives, USB input), the picture of the screen, and all about plugins (the Plugins
+page, VST3 scanning, plugin racks, plugin folders). The program is embedded in `push-manager`. Go starts it from memory, stays in front on port 7701, and passes the routes to it.
+If the part is not there, Go's own code answers, but see below for the plugins. The messages between the two are in
 [the plan](../plans/2026-12-23-rust-push-manager-files.md), "Interfaces". What a user sees of it is in
 the README of Push Manager, "The part in Rust".
 
@@ -236,7 +236,7 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 | `run.rs` | Starts other programs. `Run`: a helper as user `ableton`, with limits for time and output, stopped at once when asked. `Script`: `/etc/init.d/push3`, with what a boot gives it (nice 0, no ignored signal, limits of init), because Live keeps it |
 | `owner.rs` | What the plugin routes share: one change at a time here, then the turn of Go |
 | `helpers.rs` | The Python helpers and the rack template (the same files as in Go, built in), and what `plugin_info.py` says |
-| `live/mod.rs` | `/api/vst3`, and the one way to restart Live: `Live::restart` (work to do while Live is off, and after it), `Live::recover` for our start. Go answers these routes as long as one `READY` of `live/`, `plugins/`, `racks/` and `folders.rs` is `false`: all four are in Rust together |
+| `live/mod.rs` | `/api/vst3`, and the one way to restart Live: `Live::restart` (work to do while Live is off, and after it), `Live::recover` for our start. `live/`, `plugins/`, `racks/` and `folders.rs` make one slice, `plugins` |
 | `live/stack.rs` | One restart: marker, stop, wait until the old Live is gone, changes, start until a new Live stays. The rules are at the top of `src/vst3scan/guard.go`, for Go and Rust |
 | `live/guard.rs` | The guard: this program again with `live-guard`, in a session of its own. It starts Live when Push Manager dies or hangs while Live is stopped |
 | `live/look.rs` | Which processes are Live, by command line and start time. Kills only what was noted before the stop |
@@ -276,7 +276,13 @@ program is tested, Go against Rust, is in `hacks/push-manager/test/README.md`.
 
 ### How plugins are installed
 
-The package `plugins` (type `Store`) does all of it. For a recipe it downloads,
+The Rust part does this work (`daemon/src/plugins/`, `live/`, `racks/`, see "The part in Rust").
+Go's code does the same when it is the owner: when `go-parts` says so, or when the Rust part has
+failed. Both keep the same files in the same form, and the rules below are for both. The names of
+files and types here are those of Go; the table of `daemon/src/` has the ones of Rust. One thing
+is only in Go: the download itself (https). Rust gets the bytes, writes them and checks them.
+
+In Go, the package `plugins` (type `Store`) does all of it. For a recipe it downloads,
 unpacks, checks the plugin, puts it in place, then converts, tries and adds each preset
 set. For the user's own files (`add.go`) it does the same without a download.
 
@@ -340,8 +346,9 @@ set. For the user's own files (`add.go`) it does the same without a download.
   each `kill -9`, the number, the start time and the command line must be the ones that were
   written down. If the marker cannot be written, or there is no boot id, Live is not stopped.
 - **The guard.** Nothing starts a dead push-manager again by itself. So before the stop,
-  push-manager starts itself a second time as a guard (`pm-live`, from `/proc/self/exe`, so
-  an update of the file does not matter). No guard: Live is not stopped. The guard holds a
+  push-manager starts itself a second time as a guard (`pm-live`, from its own running program and
+  not from the file, so an update of the file does not matter). If Rust is the owner, the guard is a
+  second process of the Rust part. No guard: Live is not stopped. The guard holds a
   lock (`flock`) on the marker and listens on a pipe. push-manager tells it the number of
   each `push3` script before the script may run, and `done` at the end. If the pipe closes
   (push-manager died), or nothing comes for 180 seconds (it hangs), the guard waits until
@@ -366,6 +373,7 @@ set. For the user's own files (`add.go`) it does the same without a download.
 ├── state.json      the plugins and preset sets we installed, with the hash of each
 ├── live-stopped    only there while we have Live stopped
 ├── helper/         the Python helpers, written from the binary
+├── owner.lock      empty. Who works with the plugins holds a lock on it
 ├── staged/         plugins that wait for the next Restart Live
 ├── replaced/       the user's own copies that Manage replaced; never deleted by us
 └── tmp/            work folders of jobs and uploads (job-*, upload-*), and old plugins

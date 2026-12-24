@@ -366,8 +366,8 @@ A hack that wants its engines in Live as devices uses `core/livedevice`
 
 ## Installing plugins (the Plugins page)
 
-Push Manager installs VST3 plugins with their presets (`hacks/push-manager/src/plugins/`;
-how it works: [docs/architecture.md](docs/architecture.md), "How plugins are installed").
+Push Manager installs VST3 plugins with their presets (`hacks/push-manager/daemon/src/plugins/`, and
+`src/plugins/` in Go; how it works: [docs/architecture.md](docs/architecture.md), "How plugins are installed").
 Rules that must not break:
 
 - Never delete, move or change a plugin or preset that `state.json` does not list, or
@@ -380,11 +380,19 @@ Rules that must not break:
 - While Live is stopped, plugins are only hashed and renamed, 20 seconds at most. No
   download, no copy, no big delete. A plugin that is in `/data/.vst3` already is replaced
   or removed only in that time.
-- All stops and starts of Live for this go through `vst3scan.Ctl`. It writes the marker
-  `/data/push-hack/plugins/live-stopped` before the stop and removes it when Live runs.
+- **One owner.** Rust, or Go only when `go-parts` names `plugins` or the Rust part has failed. Never
+  both, never "who is there". The owner holds `/data/push-hack/plugins/owner.lock` (`flock`) before it
+  reads or writes anything of plugins, racks or plugin folders, until it ends. One thing at a time:
+  jobs, restarts of Live, updates and Prepare ask for the turn, which is in Go (`src/turns.go`).
+- No new field in `state.json`: an older release drops it at the first save. New things get a file
+  of their own.
+- All stops and starts of Live for this go through `daemon/src/live/`, or through `vst3scan.Ctl`
+  when Go is the owner. Both follow the same rules, at the top of `vst3scan/guard.go`: a fix
+  goes into both. It writes the marker `/data/push-hack/plugins/live-stopped` before the stop and
+  removes it when Live runs.
   At push-manager's start, the marker means: start Live if it does not run.
-- **No marker or no guard, no stop.** The guard is a second process of push-manager
-  (`push-manager -live-guard`, name `pm-live`), in its own session. It starts Live when
+- **No marker or no guard, no stop.** The guard is a second process of the owner
+  (name `pm-live`), in its own session. It starts Live when
   push-manager dies or hangs while Live is stopped. Its rules are at the top of
   `vst3scan/guard.go`. Never run `push3` past it: it must know the number of each script
   before the script runs, or two Lives can start.
@@ -431,13 +439,14 @@ Rules that must not break:
 
 ## The part of Push Manager in Rust
 
-Rust answers Files, `/api/stats`, drives, USB input and the picture of the screen
+Rust answers Files, `/api/stats`, drives, USB input, the picture of the screen and all about plugins
 (`hacks/push-manager/daemon/`; how it works: [docs/architecture.md](docs/architecture.md),
-"The part in Rust"). Go starts it from memory and answers itself when it is not there.
+"The part in Rust"). Go starts it from memory and answers itself when it is not there (not for plugins: "One owner" above).
 Rules that must not break:
 
 - After a change of `daemon/`, of `crates/push-draw`, `push-screen` or `push-shm`, of the root
-  `Cargo.toml` or `Cargo.lock`, or of `scripts/rust-program.sh`: run
+  `Cargo.toml` or `Cargo.lock`, of `scripts/rust-program.sh`, or of a Python helper of the Plugins page
+  (`src/plugins/helper/*.py`, `src/pluginracks/plugin_info.py`, built in): run
   `make -C hacks/push-manager rust`, then `make -C hacks/push-manager`, and commit
   `src/rustpart/program`, `src/rustpart/program.sources` and `push-manager` in the same commit.
   A built program cannot be merged: build it again after a merge.
@@ -453,10 +462,11 @@ Rules that must not break:
 - The Rust part is called `pm-parts`, as `argv[0]` and as `comm`. Its command line never contains
   `push-manager`: `/api/stats` and scripts find programs by that text.
 - As long as the Go code of a route is there, a fix goes into both. A wanted difference between them
-  gets a number in the plan (`plans/2026-12-23-rust-push-manager-files.md`, "Wanted differences") and
+  gets a number in the plan ("Wanted differences" in `plans/2026-12-23-rust-push-manager-files.md`, and
+  `plans/2026-12-24-rust-push-manager-plugins.md` for plugins) and
   its lines in `test/compare/wanted.txt`.
 - Before a commit of a new `program`: `make -C hacks/push-manager test-rust test-compare test-back`
-  (Docker, about 30 minutes).
+  (Docker, about 2 hours).
 
 ## Adding a New Hack
 

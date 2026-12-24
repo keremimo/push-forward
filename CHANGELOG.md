@@ -28,8 +28,10 @@ between minor versions).
 
 ### Changed
 
-- Push Manager answers Files, the System page's numbers and the picture of the screen with a new part, written in Rust. It is inside `push-manager`: there is still one file to install. If this part stops, it is started again, and Go's code answers meanwhile. `GET /api/status` has a new field `parts` that says who answers. To use only the Go code, write `all` into a file `go-parts` beside `hack.json` and restart Push Manager. A USB drive that hangs stops only the requests for that drive: at most 3 at the same time work on it. If Push Manager is restarted while a drive hangs, Go's code answers until the drive answers again or is pulled out, then the new part starts by itself. See "The part in Rust" in `hacks/push-manager/README.md`.
-- Push Manager can give the routes of the Plugins page, VST3 scanning, plugin racks and plugin folders to its Rust part. These have one owner at a time: while this part starts again, they say 503 `Push Manager is starting this part again. Try again in a moment.` and change nothing. `go-parts` knows the name `plugins`, and `parts` in `GET /api/status` shows it.
+- Push Manager answers Files, the System page's numbers, the picture of the screen, the Plugins page, VST3 scanning, plugin racks and plugin folders with a new part, written in Rust. It is inside `push-manager`: there is still one file to install. If this part stops, it is started again, and Go's code answers meanwhile. `GET /api/status` has a new field `parts` that says who answers. To use only the Go code, write `all` into a file `go-parts` beside `hack.json` and restart Push Manager. A USB drive that hangs stops only the requests for that drive: at most 3 at the same time work on it. If Push Manager is restarted while a drive hangs, Go's code answers until the drive answers again or is pulled out, then the new part starts by itself. See "The part in Rust" in `hacks/push-manager/README.md`.
+- Plugins page: **Cancel** stops a job within about a second. Before, it could take 5 minutes.
+- Plugins page: a download, a copy or an upload goes to the disk in small steps, so that a recording in Live does not wait long for the disk.
+- The routes of the Plugins page, VST3 scanning, plugin racks and plugin folders have one owner at a time: Rust, or Go when the file `go-parts` says so or the Rust part has failed. While the Rust part starts again, they say 503 `Push Manager is starting this part again. Try again in a moment.` and change nothing. `go-parts` knows the name `plugins`, and `parts` in `GET /api/status` shows it.
 - Files: an upload goes directly to the disk where it will be, no longer through the Push's memory first. An upload or a copy that fails leaves nothing behind.
 - Files: 1 GiB of the Push's disk stays free for Live. An upload or a copy that needs more gets 507 with the numbers. Push Manager writes in small parts and waits for each, and it syncs only its own files and folders, so that a recording in Live does not wait long for the disk. If the disk does not take a part, the upload or copy fails with an error.
 - Files: uploads of small files (up to 64 KiB) need less processor time than with the first version of the Rust part.
@@ -52,6 +54,8 @@ between minor versions).
 - `uninstall.sh` says "Uninstall complete" only when no running Push app has Push Hack's screen. Otherwise it says what to do. With `--hack` it no longer says that the Push is clean.
 - The `push-display` service never restarts the Push app at boot.
 - Push Catalog runs one changing action at a time. A second one is answered "Something else is running in Push Catalog."
+- Read-only mode: the VST3 scanning switch, plugin racks and plugin folders can no longer be changed (403).
+- For scripts that use the routes for plugins: JSON keys must be exact, and nothing may follow the JSON (400).
 - `POST /api/vst3` (the VST3 scanning switch) answers 409 while a plugin job or an update of Push Hack runs. A Push Hack update does not start while a plugin job or a restart of Live runs (409). If Live does not start after a restart, Push Manager tries again, 3 times in all.
 - `surge-fxp-to-vstpreset.py`, `vital-to-vstpreset.py` and `diva-h2p-to-vstpreset.py` use the same code as the Plugins page (`hacks/push-manager/src/plugins/helper/formats.py`).
 - `scripts/VST/vst3_params.py` is now `hacks/push-manager/src/pluginracks/plugin_info.py`. `make-vst3-preset.py` uses it.
@@ -72,6 +76,10 @@ between minor versions).
 
 ### Fixed
 
+- Plugins page: a disk error while a plugin was read counted as "you changed it", and Push Manager left the plugin alone for ever. It now stays as it is, with a note.
+- Plugins page: a plugin that was removed and installed again showed as ready before Live had loaded it.
+- Plugin racks: after a power cut in the middle of a scan, racks could be there twice, the second one as "Name (2)". A damaged list of racks stopped the racks for good. If Live's list of plugins was empty for a moment, all racks were deleted and written again.
+- Push Manager: a request with a small body could be sent twice to the Rust part when a connection broke.
 - Plugins page: **Remove** now also works after an update that went in while the disk was full. Before, the plugin stayed and could not be removed from the page any more.
 - Push Manager: Live stayed off until you turned the Push off and on if Push Manager itself died in the middle of **Restart Live** or of a change of the VST3 scanning switch. A second small process now waits beside Push Manager while Live is stopped, and starts Live if Push Manager is gone or hangs. If this process ends too, the next start of Push Manager brings Live back, also when the stop script still hangs. If this process or the note on the disk cannot be made, Live is not stopped, and the page says so.
 - Push Manager: a start or stop script of Live that hung, or that left a program behind, blocked the Plugins page for ever, and Live stayed off. Each run now has 30 seconds.
