@@ -191,6 +191,10 @@ func TestRecover(t *testing.T) {
 		"stop hung half way":     {true, later, func(f *fakeStack) { f.gone(partLauncher) }, true, 2, ""},
 		// Live crashed after the note, its launcher is well: nobody stopped anything
 		"launcher brought a new Live": {true, later, func(f *fakeStack) { f.gone(partLive); f.up(partLive); f.parent[f.pid] = f.list[0].pid }, false, 0, ""},
+		"launcher brought Live and Push3": {true, later, func(f *fakeStack) { // seen on the Push: 1 s after a crash of Live
+			f.gone(partLive, partPush)
+			f.in(lookEvery, func() { f.up(partPush, partLive); f.parent[f.pid], f.parent[f.pid-1] = f.list[0].pid, f.list[0].pid })
+		}, false, 0, ""},
 		"new Live after 20 s": {true, later, func(f *fakeStack) {
 			f.gone(partLive)
 			f.in(20*lookEvery, func() { f.up(partLive); f.parent[f.pid] = f.list[0].pid })
