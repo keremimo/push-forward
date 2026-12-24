@@ -37,6 +37,9 @@ func (s *Store) Install(ctx context.Context, r Recipe, report Report) (Result, e
 }
 
 func (j *job) install(r Recipe) error {
+	if r.IsWindows() {
+		return ErrWindows
+	}
 	s := j.s
 	st, err := s.settled()
 	if err != nil {

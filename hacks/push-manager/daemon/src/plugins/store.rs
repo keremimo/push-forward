@@ -8,6 +8,7 @@ use crate::files::steps::Steps;
 use crate::helpers::Info;
 use crate::link::{Link, Paths};
 use crate::run::User;
+use crate::winplugins::Windows;
 use rustix::fs::{OFlags, fstatvfs};
 use rustix::process::{getegid, geteuid};
 use std::collections::HashMap;
@@ -17,7 +18,7 @@ use std::io::{self, ErrorKind};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -56,6 +57,8 @@ pub struct Store {
     pub(super) vst3: String,
     pub(super) staged: String,
     pub(super) recipes: Vec<Recipe>,
+    /// See windows.rs. Not there: no Windows plugins.
+    pub(super) wine: OnceLock<Arc<dyn Windows>>,
     pub(super) disk: Disk,
     taken: Taken,
     /// The state file at the last look of the page, and what it says.
@@ -208,6 +211,7 @@ impl Store {
             staged: text(&paths.dir.join("staged")),
             paths: paths.clone(),
             recipes,
+            wine: OnceLock::new(),
             disk: Disk::new(link, steps, user),
             taken: Taken::default(),
             seen: Mutex::default(),

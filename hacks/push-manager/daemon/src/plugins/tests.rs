@@ -3,6 +3,7 @@
 use super::job::tests::{Bench, classes, quick};
 use super::recipe::Presets;
 use super::store::tests::shop::{SO, Shop, VITAL, tree};
+use super::windows::tests::{Wine, put_in};
 use super::*;
 use crate::link::Hello;
 use crate::tests::go::{answer as answer_of, until};
@@ -16,6 +17,7 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::RwLock;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 /// What the made-up Live does.
@@ -142,6 +144,7 @@ fn vital(bench: &Bench) -> Recipe {
             version: "1".into(),
             bundles: vec!["lib/Vital.vst3".into()],
             class_ids: vec![VITAL.into()],
+            ..Default::default()
         },
         ..Recipe::default()
     }
@@ -194,6 +197,7 @@ impl Push {
             Box::new(Played(fake.clone())),
             Box::new(move |stop| tools.read().unwrap().tools(stop)),
             Box::new(list),
+            None,
         );
         let mut all = Arc::into_inner(all).unwrap();
         let mut known = recipe.clone();
@@ -676,7 +680,7 @@ fn update_and_job() {
     let fake = f.fake.clone();
     let tools = |_: &Stop| -> Tools { panic!("no job may run") };
     let list = Box::new(|| Ok(Vec::new()));
-    let all = Plugins::new(owner, Box::new(Played(fake)), Box::new(tools), list);
+    let all = Plugins::new(owner, Box::new(Played(fake)), Box::new(tools), list, None);
     let mut all = Arc::into_inner(all).unwrap();
     all.recipes = f.all.recipes.clone();
     let _ = all.store.set(f.all.store.get().unwrap().clone());
@@ -776,7 +780,7 @@ fn read_only_keeps_state() {
     };
     let tools = |_: &Stop| -> Tools { panic!("no job may run") };
     let others = Box::new(Played(f.fake.clone()));
-    let all = Plugins::new(owner, others, Box::new(tools), Box::new(list));
+    let all = Plugins::new(owner, others, Box::new(tools), Box::new(list), None);
     let _ = all.store.set(f.all.store.get().unwrap().clone());
     f.fake().started = Some(SystemTime::now());
     f.touch_database(9);
@@ -944,6 +948,7 @@ impl Push {
             Box::new(Played(self.fake.clone())),
             Box::new(move |stop| tools.read().unwrap().tools(stop)),
             Box::new(list),
+            None,
         );
         let mut all = Arc::into_inner(all).unwrap();
         all.recipes = self.all.recipes.clone();
@@ -1059,4 +1064,120 @@ fn start_brings_live_back_anyway() {
     f.all.start();
     assert_eq!(f.fake().did, ["recover", "racks"]);
     assert_eq!(f.all.owner.now(), Now::Nothing);
+}
+
+/// With a made-up Wine, not installed yet.
+fn with_wine(says: impl FnOnce(&mut Value)) -> (Push, Arc<Wine>) {
+    let f = Push::with(|_, _| {}, says);
+    let wine = Wine::new(&f.top);
+    wine.installed.store(false, Ordering::Relaxed);
+    f.all.store().ok().unwrap().set_wine(wine.clone());
+    (f, wine)
+}
+
+fn windows_of(f: &Push) -> Value {
+    let mut all = f.get()["windows"].take();
+    assert_eq!(all["download"].take(), super::windows::DOWNLOAD);
+    all
+}
+
+const ON: &str = r#"{"on":true,"delete":false}"#;
+const OFF: &str = r#"{"on":false,"delete":false}"#;
+const ALL_GOES: &str = r#"{"on":false,"delete":true}"#;
+
+#[test]
+fn turns_windows_plugins_on_and_off() {
+    let (f, wine) = with_wine(|_| {});
+    let shown = |on, there, bytes: u64, waits| {
+        json!({"on": on, "ready": there, "installed": there, "bytes": bytes,
+            "download": null, "waits": waits})
+    };
+    assert_eq!(windows_of(&f), shown(false, false, 0, false));
+    f.post("/windows", ON, 200);
+    assert_eq!(f.all.page().job.what, "windows");
+    assert_eq!(f.wait().error, "");
+    let on = shown(true, true, 2_600_000_000, false);
+    assert_eq!(windows_of(&f), on);
+    // one that is in: off waits for the restart
+    put_in(&f.bench.read().unwrap().shop, "Win", "w");
+    assert_eq!(f.get()["rows"][1]["windows"], true);
+    assert_eq!(f.get()["rows"][0]["windows"], false);
+    f.post("/windows", OFF, 200);
+    assert_eq!(windows_of(&f), shown(false, true, 2_600_000_000, true));
+    assert_eq!(f.get()["restart_needed"], true);
+    f.restart();
+    assert_eq!(windows_of(&f), shown(false, true, 2_600_000_000, false));
+    assert_eq!(f.get()["restart_needed"], false);
+    // nothing in place: all of it goes at once
+    assert_eq!(wine.asked(), ["on"]);
+    f.post("/windows", ALL_GOES, 200);
+    assert_eq!(f.wait().error, "");
+    assert_eq!(wine.asked(), ["delete []"]);
+    assert_eq!(windows_of(&f), shown(false, false, 0, false));
+    assert_eq!(f.get()["rows"].as_array().unwrap().len(), 1);
+}
+
+/// Scanning is not turned on for plugins that Live must not get.
+#[test]
+fn off_needs_no_restart() {
+    let (f, _) = with_wine(|_| {});
+    f.post("/windows", ON, 200);
+    f.wait();
+    put_in(&f.bench.read().unwrap().shop, "Win", "w");
+    f.fake().scan = Scan::Off;
+    f.restart();
+    f.post("/windows", OFF, 200);
+    f.restart();
+    assert_eq!(f.get()["restart_needed"], false);
+    f.restart();
+    assert_eq!(f.fake().restarts, [Some(true), None, None]);
+    f.post("/windows", ON, 200);
+    f.wait();
+    f.restart();
+    assert_eq!(f.fake().restarts[3], Some(true));
+}
+
+#[test]
+fn turn_on_fails() {
+    let (f, wine) = with_wine(|_| {});
+    *wine.fails.lock().unwrap() = "no net".into();
+    f.post("/windows", ON, 200);
+    let e = "Windows plugins could not be turned on: no net";
+    assert_eq!(f.wait().error, e);
+    assert_eq!(windows_of(&f)["on"], false);
+    assert!(!f.top.join("p/windows.json").exists());
+}
+
+#[test]
+fn windows_route() {
+    let (f, wine) = with_wine(|_| {});
+    for bad in ["{}", r#"{"on":true}"#, r#"{"on":"on","delete":false}"#] {
+        f.post("/windows", bad, 400);
+    }
+    let (go, began) = f.blocks();
+    f.post("/install", r#"{"id":"vital"}"#, 200);
+    began.recv().unwrap();
+    for ask in [ON, OFF, ALL_GOES] {
+        assert_eq!(f.post("/windows", ask, 409), "Another job is running.");
+    }
+    go.send(()).unwrap();
+    f.wait();
+    f.fake().busy = true;
+    assert_eq!(f.post("/windows", OFF, 409), LIVE);
+    f.fake().busy = false;
+    assert_eq!(wine.asked(), [""; 0]);
+
+    // and the two that are for Linux only
+    f.post("/windows", ON, 200);
+    f.wait();
+    put_in(&f.bench.read().unwrap().shop, "Win", "w");
+    let link = r#"{"plugin":"Win.vst3","on":"on"}"#;
+    assert_eq!(f.post("/link", link, 409), super::windows::NOT_YET);
+
+    let (f, wine) = with_wine(|hello| hello["read_only"] = json!(true));
+    assert_eq!(f.post("/windows", ON, 403), "read-only mode");
+    assert_eq!(wine.asked(), [""; 0]);
+    let f = Push::new(); // without Wine
+    f.post("/windows", ON, 409);
+    f.post("/windows", OFF, 200);
 }

@@ -4,6 +4,7 @@ import ctypes
 import json
 import os
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,11 @@ def preset(comp, class_id=VITAL, cont=False):
     if cont:  # a Cont chunk formats.vstpreset() would not write
         data = formats.vstpreset(formats.Preset(class_id, "", "a", b"#pgm=" + comp, b"<x/>"))
     return data
+
+
+def program(machine):
+    """Head of a Windows program."""
+    return b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0" + struct.pack("<H", machine) + bytes(18)
 
 
 def vital(style, volume=1.0):
@@ -79,7 +85,25 @@ class ScanTest(Case):
         for i, arch in enumerate(("x86_64-win", "x86-win", "arm64-win", "arm64ec-win", "arm64x-win")):
             self.put("%d.vst3/Contents/%s/a.vst3" % (i, arch))
         got = self.run_job("scan", self.dir)
-        self.assertEqual([b["system"] for b in got["bundles"]], ["windows"] * 5)
+        self.assertEqual([b["system"] for b in got["bundles"]], ["windows", "windows32", "other", "other", "other"])
+
+    def test_windows_bits(self):
+        self.put("a/Old.vst3", program(0x14c))
+        self.put("a/Arm.vst3", program(0xaa64))
+        self.put("a/New.vst3", program(0x8664))
+        self.put("b/Old.vst3/Contents/x86_64-win/Old.vst3", program(0x14c))
+        got = self.run_job("scan", self.dir)
+        self.assertEqual([(b["name"], b["system"]) for b in got["bundles"]],
+                         [("Arm", "other"), ("New", "windows"), ("Old", "windows32"), ("Old", "windows32")])
+
+    def test_installers(self):
+        one = self.put("in/Setup.EXE", program(0x14c))
+        self.put("in/text.exe", b"hello")
+        self.put("in/._Setup.exe", b"MZ")
+        self.put("P.vst3/Contents/x86_64-win/P.vst3", program(0x8664))
+        self.put("P.vst3/Contents/Resources/tool.exe", program(0x14c))
+        got = self.run_job("scan", self.dir)
+        self.assertEqual((got["installers"], got["unknown"]), ([one], 1))
 
     def test_scan_root(self):
         # like /data/.vst3 on Push: root named .vst3 is not a bundle

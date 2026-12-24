@@ -27,6 +27,7 @@ use super::bundles::{bundle_name, exists, has_live_device};
 use super::disk::{base, path_in};
 use super::links::{Link, sockets};
 use super::store::Store;
+use super::windows::{NOT_YET, is_windows};
 use super::{conflict, no, texts};
 use crate::folders::{answer, method};
 use crate::live::Live;
@@ -258,9 +259,20 @@ impl Store {
     fn has_window(&self, name: &str) -> bool {
         let path = path_in(&self.vst3, name);
         let path = Path::new(&path);
-        exists(path.join("Contents/x86_64-linux"))
-            && !exists(path.join("Contents/x86_64-win"))
-            && !has_live_device(path)
+        exists(path.join("Contents/x86_64-linux")) && !is_windows(path) && !has_live_device(path)
+    }
+
+    fn can_open(&self, name: &str) -> Result<(), Refused> {
+        if !name.contains('/') && is_windows(path_in(&self.vst3, name)) {
+            return Err(no(StatusCode::CONFLICT, NOT_YET));
+        }
+        match !name.contains('/') && self.has_window(name) {
+            true => Ok(()),
+            false => Err(no(
+                StatusCode::NOT_FOUND,
+                "There is no such plugin with a window.",
+            )),
+        }
     }
 }
 
@@ -445,13 +457,7 @@ impl Windows {
     }
 
     fn pin(self: &Arc<Self>, store: &Store, [plugin]: [String; 1]) -> Result<Value, Refused> {
-        let known = !plugin.contains('/') && store.has_window(&plugin);
-        if !known {
-            return Err(no(
-                StatusCode::NOT_FOUND,
-                "There is no such plugin with a window.",
-            ));
-        }
+        store.can_open(&plugin)?;
         let digits = u64::from_le_bytes(random()) % 1_000_000;
         let digits = format!("{digits:06}");
         let ask = secret();
@@ -510,10 +516,7 @@ impl Windows {
             if !known::renew(store, secret, now) {
                 return Err(no(StatusCode::FORBIDDEN, "Type the PIN on the Push."));
             }
-            if !store.has_window(&plugin) || plugin.contains('/') {
-                let text = "There is no such plugin with a window.";
-                return Err(no(StatusCode::NOT_FOUND, text));
-            }
+            store.can_open(&plugin)?;
             secret.map(String::from)
         } else {
             self.check(&plugin, &digits)?;

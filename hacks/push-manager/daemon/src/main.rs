@@ -36,6 +36,8 @@ mod tests;
 mod tmp;
 #[cfg(target_os = "linux")]
 mod web;
+#[cfg(target_os = "linux")]
+mod winplugins;
 
 #[cfg(target_os = "linux")]
 fn main() {
@@ -75,7 +77,7 @@ fn main() {
             .merge(live::routes(live.clone()))
             .merge(racks::routes(racks.clone()))
             .merge(folders::routes(owner.clone()))
-            .merge(plugins::routes(owner, live, racks))
+            .merge(plugins::routes(owner, live, racks, None))
     };
     web::exit(web::run(&ready, routes))
 }

@@ -140,8 +140,8 @@ impl<'a> Change<'a> {
         false
     }
 
-    /// All the hashing for one plugin, before anything of it moves.
-    fn look(&self, p: &Plugin) -> Done<Same> {
+    /// All the hashing for one plugin, before anything of it moves. `all`: also of one that is in.
+    fn look(&self, p: &Plugin, all: bool) -> Done<Same> {
         let mut same = Same::new();
         let mut ask = |path: &str, hash: &str| -> Done<bool> {
             let is = self.homes.same(path, hash, self.clock)?;
@@ -150,7 +150,7 @@ impl<'a> Change<'a> {
             }
             Ok(is)
         };
-        if p.phase == RESTART || p.phase == READY {
+        if !all && (p.phase == RESTART || p.phase == READY) {
             for path in &p.drop {
                 ask(path, p.bundles.get(path).map_or("", String::as_str))?;
             }
@@ -317,10 +317,8 @@ impl<'a> Change<'a> {
         }
     }
 
-    /// Takes the bundles of `p` out. A changed one stays and is the user's. Gives false if nothing of
-    /// `p` is left.
-    fn take_out(&mut self, p: &mut Plugin, same: &Same) -> bool {
-        // it went in, but that was not saved: ours is in its place, whatever the state says of that
+    /// It went in, but that was not saved: ours is in its place, whatever the state says of that.
+    fn came_in(&self, p: &mut Plugin, same: &Same) {
         for (path, hash) in p.bundles.clone() {
             let (to, homes) = (self.homes.place_of(&path), &self.homes);
             let gone = homes.is_staged(&path) && homes.there(&path) == Ok(false);
@@ -329,16 +327,94 @@ impl<'a> Change<'a> {
                 p.bundles.insert(to, hash);
             }
         }
+    }
+
+    /// Windows plugins are off: the bundles of `p` go to staged/, and come back by `put_in`. The state
+    /// is saved first, with both places: a cut leaves one of them full. A changed bundle stays and is
+    /// the user's. Gives false if nothing of `p` is left.
+    fn take_aside(&mut self, state: &mut State, p: &mut Plugin, same: &Same) -> bool {
+        let is = |path: &str, hash: &str| same.contains(&(path.into(), hash.into()));
+        self.came_in(p, same);
+        self.drop_old(p, same);
+        let mut moves = Vec::new();
+        for (path, hash) in p.bundles.clone() {
+            if self.homes.is_staged(&path) {
+                continue;
+            }
+            let aside = path_in(&self.store.staged, disk::base(&path));
+            if self.homes.there(&path) == Ok(false) {
+                if p.bundles.contains_key(&aside) {
+                    p.bundles.remove(&path); // cut after the rename
+                }
+                continue;
+            }
+            if !is(&path, &hash) {
+                self.notes.push(stays(&path));
+                p.bundles.remove(&path);
+                continue;
+            }
+            let newer = p.bundles.get(&aside).is_some_and(|new| is(&aside, new));
+            if newer {
+                let gone = self.take_if_there(&path);
+                if self.went(gone) {
+                    p.bundles.remove(&path);
+                }
+                continue;
+            }
+            // left by a cut, or damaged
+            match self.homes.there(&aside) {
+                Ok(true) => {
+                    let gone = self.take_if_there(&aside);
+                    if !self.went(gone) {
+                        continue;
+                    }
+                    if p.bundles.contains_key(&aside) {
+                        p.version.clear(); // so that Install does it again
+                    }
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    self.went(Err(e));
+                    continue;
+                }
+            }
+            p.bundles.insert(aside, hash);
+            moves.push(path);
+        }
+        if self.waits(p) {
+            p.phase = STAGED.into();
+        }
+        if moves.is_empty() || !self.save(state, p.clone(), true) {
+            return !p.bundles.is_empty();
+        }
+        for path in moves {
+            let aside = path_in(&self.store.staged, disk::base(&path));
+            let homes = &self.homes;
+            let done = self.trash.late().and_then(|()| {
+                let (Some((from, name)), Some((to, _))) = (homes.at(&path), homes.at(&aside))
+                else {
+                    return Err(Fault::Gone(format!("{path}: no such folder")));
+                };
+                self.store.disk.rename(from, name, to, name)
+            });
+            if self.went(done) {
+                p.bundles.remove(&path);
+            }
+        }
+        true
+    }
+
+    /// Takes the bundles of `p` out. A changed one stays and is the user's. Gives false if nothing of
+    /// `p` is left.
+    fn take_out(&mut self, p: &mut Plugin, same: &Same) -> bool {
+        self.came_in(p, same);
         for (path, hash) in p.bundles.clone() {
             let done = match self.homes.there(&path) {
                 Ok(true) if self.homes.is_staged(&path) || same.contains(&(path.clone(), hash)) => {
                     self.take_if_there(&path)
                 }
                 Ok(true) => {
-                    self.notes.push(format!(
-                        "{} was changed, so it stays. Push Manager does not manage it any more.",
-                        disk::base(&path)
-                    ));
+                    self.notes.push(stays(&path));
                     Ok(())
                 }
                 Ok(false) => Ok(()),
@@ -352,8 +428,8 @@ impl<'a> Change<'a> {
     }
 
     /// Its bundles have moved: `p` replaces its entry, or that goes. One save for each plugin: an old
-    /// bundle is in the trash until the state knows.
-    fn save(&mut self, state: &mut State, p: Plugin, stays: bool) {
+    /// bundle is in the trash until the state knows. false: it could not be saved.
+    fn save(&mut self, state: &mut State, p: Plugin, stays: bool) -> bool {
         if let Some(i) = state.plugins.iter().position(|q| q.id == p.id) {
             match stays {
                 true => state.plugins[i] = p,
@@ -362,9 +438,9 @@ impl<'a> Change<'a> {
         }
         let synced = self.homes.sync();
         self.went(synced);
-        if let Err(e) = self.store.save(state) {
-            self.errors.push(e);
-        }
+        let saved = self.store.save(state);
+        self.errors.extend(saved.clone().err());
+        saved.is_ok()
     }
 
     fn end(self, newest: Vec<String>) -> Applied {
@@ -531,7 +607,8 @@ impl Store {
         let _mine = self.take();
         let mut out = Applied::default();
         let done = self.load_finished().and_then(|mut state| {
-            let dropped = self.drop_packs(&mut state, &mut out.notes);
+            let wine = self.wine_goes(&mut state, &mut out.notes);
+            let dropped = join(wine, self.drop_packs(&mut state, &mut out.notes));
             join(dropped, self.empty_trash(&state).map_err(String::from))
         });
         let done = join(done, self.tidy_links());
@@ -585,7 +662,8 @@ impl Store {
 
     /// A cut between two renames left no bundle at all. `only`: not the plugins without such a place.
     fn fill(&self, state: &mut State, clock: Clock, only: bool) -> Done<Applied> {
-        let waits = |p: &&Plugin| p.phase == STAGED && self.waits(p);
+        let go = self.windows_go();
+        let waits = |p: &&Plugin| p.phase == STAGED && self.waits(p) && (go || !self.is_windows(p));
         if !state.plugins.iter().any(|p| waits(&p)) {
             return Ok(Applied::default());
         }
@@ -595,7 +673,7 @@ impl Store {
             if only && !change.homes.has_empty(old)? {
                 continue;
             }
-            let same = match change.look(old) {
+            let same = match change.look(old, false) {
                 Ok(same) => same,
                 Err(Fault::Late) => {
                     crate::log::line(&format!("plugins: no time to look at {}", old.name));
@@ -689,6 +767,12 @@ impl Store {
     }
 }
 
+impl Change<'_> {
+    fn all_staged(&self, p: &Plugin) -> bool {
+        p.bundles.keys().all(|path| self.homes.is_staged(path))
+    }
+}
+
 impl Homes<'_> {
     /// A staged bundle has nothing in its place.
     fn has_empty(&self, p: &Plugin) -> Done<bool> {
@@ -758,19 +842,28 @@ impl Store {
         let stop = until.min(Instant::now() + HASH_TIME);
         #[cfg(test)]
         let stop = disk::cut::hash_time().map_or(stop, |time| until.min(Instant::now() + time));
-        let homes = match before.plugins.iter().any(|p| p.phase == STAGED) {
-            true => Homes::to_put_in(self)?,
-            false => Homes::open(self)?,
+        let (on, go) = (self.switch().on, self.windows_go());
+        let is_off = |p: &Plugin| p.phase != REMOVING && !go && self.is_windows(p);
+        let mut all = before.plugins.iter();
+        let homes = if !on && all.any(|p| is_off(p) && self.in_place(p)) {
+            Homes::make(self)?
+        } else if before.plugins.iter().any(|p| p.phase == STAGED) {
+            Homes::to_put_in(self)?
+        } else {
+            Homes::open(self)?
         };
         let clocks = (Clock(Some(stop)), Clock(Some(until)));
         let mut change = Change::new(self, homes, clocks.0, clocks.1, false);
         let mut late = Vec::new();
         for old in &before.plugins {
             let mut p = old.clone();
-            if p.phase == READY && p.drop.is_empty() {
+            let off = is_off(&p);
+            let aside = off && !on && (self.in_place(&p) || !change.all_staged(&p));
+            let stays_out = off && !aside && (!on || p.phase == STAGED);
+            if stays_out || !aside && p.phase == READY && p.drop.is_empty() {
                 continue;
             }
-            let same = match change.look(old) {
+            let same = match change.look(old, aside) {
                 Ok(same) => same,
                 Err(Fault::Late) => {
                     late.push(p.name);
@@ -784,6 +877,7 @@ impl Store {
             change.late = false;
             let mut stays = true;
             match p.phase.as_str() {
+                _ if aside => stays = change.take_aside(&mut state, &mut p, &same),
                 RESTART | READY => {
                     p.phase = READY.into();
                     change.drop_old(&mut p, &same);
@@ -800,7 +894,7 @@ impl Store {
             if change.late {
                 late.push(p.name.clone());
             }
-            if !stays || p != *old {
+            if aside || !stays || p != *old {
                 change.save(&mut state, p, stays);
             }
         }
@@ -814,6 +908,37 @@ impl Store {
         out.set_newest(&before, &state);
         Ok(out)
     }
+}
+
+impl Store {
+    /// All Windows plugins and their sets of recipes. None is in the plugin folder.
+    pub(super) fn drop_windows(
+        &self,
+        state: &mut State,
+        notes: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let homes = Homes::open(self)?;
+        let mut change = Change::new(self, homes, Clock(None), Clock(None), false);
+        for old in state.plugins.clone().iter().filter(|p| self.is_windows(p)) {
+            let mut p = old.clone();
+            let stays = change.take_out(&mut p, &Same::new());
+            if !stays {
+                state.drop_recipe_packs(&p);
+            }
+            change.save(state, p, stays);
+        }
+        let done = change.end(Vec::new());
+        notes.extend(done.notes);
+        match done.error.is_empty() {
+            true => Ok(()),
+            false => Err(done.error),
+        }
+    }
+}
+
+fn stays(path: &str) -> String {
+    let name = disk::base(path);
+    format!("{name} was changed, so it stays. Push Manager does not manage it any more.")
 }
 
 impl State {

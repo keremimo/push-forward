@@ -7,6 +7,7 @@
 //!     POST /api/plugins/remove       {"id"}           goes away at the next restart
 //!     POST /api/plugins/pack/remove  {"plugin","pack"}
 //!     POST /api/plugins/link         {"plugin","on"}  "on" or "": its window edits the one in Live
+//!     POST /api/plugins/windows      {"on","delete"}  Windows plugins, see windows.rs. On: a job
 //!     POST /api/plugins/restart                       restarts Live
 //!     /api/plugins/window...                          a plugin's own window, see window.rs
 
@@ -26,6 +27,7 @@ mod state;
 mod store;
 mod upload;
 mod window;
+mod windows;
 
 use crate::folders::{answer, body, go_text, method};
 use crate::helpers;
@@ -36,6 +38,7 @@ use crate::owner::{Busy, Now, Owner};
 use crate::racks::Racks;
 use crate::run::{Run, Stop};
 use crate::web::{AtEnd, Refused, work};
+use crate::winplugins::Windows;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::Request;
@@ -48,7 +51,7 @@ use job::{Did, Order, panicked};
 use recipe::Recipe;
 use rows::{Missing, Row, RowPack};
 use serde_json::{Value, json};
-use state::{READY as IS_READY, RESTART, STAGED, State};
+use state::{RESTART, State};
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -161,6 +164,7 @@ struct Shows {
     scan: Scan,
     restart_needed: bool,
     restarting: bool,
+    windows: windows::Shown,
     error: String,
 }
 
@@ -195,6 +199,8 @@ struct Plugins {
     tools: NewTools,
     list: ReadList,
     limits: upload::Limits,
+    /// None: this build has no Wine for the Push.
+    wine: Option<Arc<dyn Windows>>,
     /// Not there: its lock is not ours yet, or it can never be.
     store: OnceLock<Arc<Store>>,
     page: Mutex<Page>,
@@ -203,13 +209,19 @@ struct Plugins {
 }
 
 /// Also begins the start of the owner on a thread of its own, if `hello.owns` says so.
-pub fn routes(owner: Owner, live: Arc<Live>, racks: Arc<Racks>) -> Router {
+pub fn routes(
+    owner: Owner,
+    live: Arc<Live>,
+    racks: Arc<Racks>,
+    wine: Option<Arc<dyn Windows>>,
+) -> Router {
     let (link, paths) = (owner.app.link.clone(), owner.paths.clone());
     let tools = move |stop: &Stop| Tools::new(&paths, &link, stop);
     let list = Box::new(read_list(&owner));
     let begins = owner.app.hello.owns("plugins");
     let windows = window::Windows::new(&owner, live.clone());
-    let all = Plugins::new(owner, Box::new(Real(live, racks)), Box::new(tools), list);
+    let others = Box::new(Real(live, racks));
+    let all = Plugins::new(owner, others, Box::new(tools), list, wine);
     if begins {
         let all = all.clone();
         let begun = thread::Builder::new().name("start".into());
@@ -276,7 +288,13 @@ impl Drop for Claimed {
 }
 
 impl Plugins {
-    fn new(owner: Owner, others: Box<dyn Others>, tools: NewTools, list: ReadList) -> Arc<Plugins> {
+    fn new(
+        owner: Owner,
+        others: Box<dyn Others>,
+        tools: NewTools,
+        list: ReadList,
+        wine: Option<Arc<dyn Windows>>,
+    ) -> Arc<Plugins> {
         Arc::new(Plugins {
             recipes: Recipe::all(&owner.app.hello.recipes),
             owner,
@@ -284,6 +302,7 @@ impl Plugins {
             tools,
             list,
             limits: upload::LIMITS,
+            wine,
             store: OnceLock::new(),
             page: Mutex::default(),
             answered: Mutex::default(),
@@ -315,6 +334,9 @@ impl Plugins {
                 return self.owner.started(Err(e));
             }
         };
+        if let Some(wine) = &self.wine {
+            store.set_wine(wine.clone());
+        }
         let _ = self.store.set(store.clone());
         let fill = || self.begins("empty places", || store.fill_empty());
         // Live finds a plugin only if it is in place before. But it never waits for that when it is off
@@ -386,6 +408,7 @@ impl Plugins {
             .route("/api/plugins/cancel", post!(Plugins::cancel))
             .route("/api/plugins/remove", post!(Plugins::remove))
             .route("/api/plugins/link", post!(Plugins::link))
+            .route("/api/plugins/windows", post!(Plugins::switch_windows))
             .route("/api/plugins/pack/remove", post!(Plugins::remove_pack))
             .route("/api/plugins/restart", post!(Plugins::restart))
     }
@@ -435,13 +458,14 @@ impl Plugins {
             },
         }
         let error = format!("{} {error}", self.others.trouble());
+        let store = self.store.get();
         Shows {
             rows,
             job,
             scan: self.others.scan(),
-            restart_needed: state.needs_restart()
-                || self.store.get().is_some_and(|s| s.links_wait()),
+            restart_needed: store.is_some_and(|s| s.needs_restart(&state) || s.links_wait()),
             restarting,
+            windows: store.map(|s| s.windows_shown(&state)).unwrap_or_default(),
             error: error.trim().into(),
         }
     }
@@ -756,12 +780,74 @@ impl Plugins {
         let [plugin, on] = texts(request, ["plugin", "on"]).await?;
         work(move || {
             let _turn = self.begin(Turn::Change)?;
-            self.store()?
-                .set_link(&plugin, on == "on")
-                .map_err(failed)?;
+            let done = self.store()?.set_link(&plugin, on == "on");
+            done.map_err(|e| match e == windows::NOT_YET {
+                true => conflict(e),
+                false => failed(e),
+            })?;
             Ok(json!({ "ok": true }))
         })
         .await
+    }
+
+    /// On: a job, it can take minutes. Off: at the next restart of Live. Off with `delete`: all of it
+    /// goes too, at once if no plugin of it is in the plugin folder.
+    async fn switch_windows(self: Arc<Self>, request: Request) -> Result<Value, Refused> {
+        let all = body(request, BODY, &["on", "delete"]).await?;
+        let (Some(on), Some(delete)) = (all["on"].as_bool(), all["delete"].as_bool()) else {
+            let text = "bad JSON: on and delete must be true or false";
+            return Err(no(StatusCode::BAD_REQUEST, text));
+        };
+        work(move || match on {
+            true => self.windows_on(),
+            false => self.windows_off(delete),
+        })
+        .await
+    }
+
+    fn windows_on(self: &Arc<Self>) -> Result<Value, Refused> {
+        let none = || conflict("This version of Push Manager cannot run Windows plugins.");
+        let wine = self.store()?.wine().cloned().ok_or_else(none)?;
+        let claimed = self.claim("windows", "", "Starting")?;
+        Plugins::run(claimed, false, move |order| {
+            if !wine.installed() {
+                let room = order.store.room();
+                room.map_err(|e| format!("Push cannot do this now: {e}"))?;
+            }
+            let stop = || order.stop.stopped();
+            let done = wine.turn_on(&stop, &order.report);
+            if stop() {
+                return Err("The job was stopped.".into());
+            }
+            done.map_err(|e| format!("Windows plugins could not be turned on: {e}"))?;
+            order.store.set_switch(windows::Switch {
+                on: true,
+                delete: false,
+            })?;
+            Ok(Did::default())
+        })
+    }
+
+    fn windows_off(self: &Arc<Self>, delete: bool) -> Result<Value, Refused> {
+        let new = windows::Switch { on: false, delete };
+        let store = self.store()?;
+        if !delete || !store.can_delete_wine() {
+            let _turn = self.begin(Turn::Change)?;
+            store.set_switch(new).map_err(failed)?;
+            return Ok(json!({ "ok": true }));
+        }
+        let claimed = self.claim("windows", "", "Deleting Wine")?;
+        store.set_switch(new).map_err(failed)?;
+        Plugins::run(claimed, false, move |order| {
+            let done = order.store.tidy();
+            match done.error.is_empty() {
+                true => Ok(Did {
+                    notes: done.notes,
+                    ..Did::default()
+                }),
+                false => Err(done.error),
+            }
+        })
     }
 
     async fn remove_pack(self: Arc<Self>, request: Request) -> Result<Value, Refused> {
@@ -782,7 +868,7 @@ impl Plugins {
             let turn = self.begin(Turn::Restart)?;
             let store = self.store()?;
             let state = store.load().map_err(failed)?;
-            let needs = state.in_phase(&[RESTART, IS_READY, STAGED]);
+            let needs = store.needs_scan(&state);
             let scan = (needs && self.others.scan() == Scan::Off).then_some(true);
             // now: nothing may wait for it when Live is off
             let steady = store.hold(HOLD).map_err(conflict)?;
@@ -841,6 +927,14 @@ impl Shows {
             },
             "restart_needed": self.restart_needed,
             "restarting": self.restarting,
+            "windows": {
+                "on": self.windows.on,
+                "ready": self.windows.ready,
+                "installed": self.windows.installed,
+                "bytes": self.windows.bytes,
+                "download": windows::DOWNLOAD,
+                "waits": self.windows.waits,
+            },
             "error": self.error,
         })
     }
@@ -881,6 +975,7 @@ fn row(row: &Row) -> Value {
         "managed": row.managed,
         "installed": row.installed,
         "recipe": row.recipe,
+        "windows": row.windows,
         "packs": row.packs.iter().map(pack).collect::<Vec<_>>(),
         "missing": {
             "names": row.missing.names,

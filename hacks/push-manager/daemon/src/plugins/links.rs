@@ -172,6 +172,9 @@ impl Store {
             if !super::bundles::is_bundle(bundle) || bundle.contains('/') {
                 return Err(format!("{bundle} is not a plugin"));
             }
+            if super::windows::is_windows(self.paths.vst3.join(bundle)) {
+                return Err(super::windows::NOT_YET.into());
+            }
             let two = self.make_two()?;
             if !disk::there(&two.vst3, bundle)? {
                 return Err(format!("{bundle} is not in the plugin folder"));

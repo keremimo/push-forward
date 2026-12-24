@@ -1,6 +1,7 @@
 //! Install: the plugin of a recipe, and its presets.
 
-use super::disk::base;
+use super::bundles::exists;
+use super::disk::{base, below};
 use super::fetch::Wanted;
 use super::helper::Converted;
 use super::job::{Did, Order, Work, run};
@@ -8,9 +9,10 @@ use super::packs::count;
 use super::recipe::Recipe;
 use super::state::{Pack, Plugin, State};
 use super::store::{Change, Target};
+use super::windows::TURN_ON;
 use crate::log;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// U-he's Diva has no recipe, but the helper reads its presets.
 const DIVA: &str = "D39D5B69D6AF42FA1234567844695661";
@@ -39,6 +41,10 @@ impl Work<'_> {
             .settled()
             .map_err(|e| format!("The list of installed plugins cannot be changed: {e}"))?;
         notes.iter().for_each(|note| self.job.note(note));
+        let is_windows = r.package.is_windows();
+        if is_windows && self.wine().is_none() {
+            return Err(TURN_ON.into());
+        }
         let mut have = false;
         if let Some(p) = state.plugins.iter().find(|p| p.id == r.id)
             && let Some(phase) = self.store.intact(p, r, true)
@@ -66,18 +72,34 @@ impl Work<'_> {
         }
 
         let mut package = None;
+        if is_windows && !only.is_empty() {
+            only = vec!["**/*.exe".into()]; // it holds all the rest
+        }
         if !only.is_empty() {
             let file = Wanted {
                 url: &r.package.url,
                 sha256: &r.package.sha256,
                 size: r.package.size,
             };
-            package = Some(self.download(name, name, file, &only)?);
+            let mut got = self.download(name, name, file, &only)?;
+            if is_windows {
+                got = self.from_installer(name, &got)?;
+            }
+            package = Some(got);
         }
         if !have {
             let package = package.as_deref().unwrap_or(Path::new(""));
             let bundles = r.package.bundles.iter().map(|b| package.join(b));
-            let bundles: Vec<_> = bundles.collect();
+            let mut bundles: Vec<_> = bundles.collect();
+            if let Some(wine) = self.wine().filter(|_| is_windows) {
+                for bundle in &mut bundles {
+                    if exists(&bundle) {
+                        let done = self.wrap(&*wine, bundle);
+                        let what = format!("{name} could not be installed");
+                        *bundle = done.map_err(|e| self.failed(what, e))?;
+                    } // else `check` says it
+                }
+            }
             let p = Plugin {
                 id: r.id.clone(),
                 name: name.clone(),
@@ -128,6 +150,19 @@ impl Work<'_> {
             log::line(&format!("plugins: {e}")); // no reason to take the plugin back
         }
         Ok(())
+    }
+
+    /// Runs the installer that the package holds. Gives what it brought.
+    fn from_installer(&mut self, name: &str, package: &Path) -> Result<PathBuf, String> {
+        let what = format!("{name} could not be installed");
+        let wine = self.wine().ok_or(TURN_ON)?;
+        let got = self.scan(package).map_err(|e| self.failed(&what, e))?;
+        let exe = match &got.installers[..] {
+            [exe] if below(package, Path::new(exe)).is_ok() => exe,
+            _ => return Err(format!("{what}: the package does not hold one installer")),
+        };
+        let out = self.run_installer(&*wine, Path::new(exe));
+        out.map_err(|e| self.failed(what, e))
     }
 
     fn plugin_for(&self, whose: &For, class: &str) -> Option<Target> {

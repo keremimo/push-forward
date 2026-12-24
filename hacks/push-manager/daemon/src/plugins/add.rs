@@ -6,9 +6,11 @@ use super::helper::{each, number, text as field};
 use super::install::For;
 use super::job::{Did, Order, Work, run};
 use super::packs::clean_name;
-use super::state::{Plugin, REMOVING};
+use super::state::{Plugin, REMOVING, State};
 use super::store::Store;
+use super::windows::TURN_ON;
 use crate::files::place::{Folder, Kind};
+use crate::winplugins::Windows;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Read;
@@ -38,9 +40,11 @@ struct Group {
 }
 
 #[derive(Default)]
-struct Scanned {
+pub struct Scanned {
     /// path, system
-    bundles: Vec<(String, String)>,
+    pub bundles: Vec<(String, String)>,
+    /// Windows programs that are no plugin
+    pub installers: Vec<String>,
     presets: u64,
     unknown: u64,
 }
@@ -200,18 +204,29 @@ impl Work<'_> {
         Ok(())
     }
 
-    fn scan(&self, dir: &Path) -> Result<Scanned, String> {
+    pub fn scan(&self, dir: &Path) -> Result<Scanned, String> {
         let said = self.ask(&["scan".as_ref(), dir.as_ref()])?;
         let bundles = each(&said, "bundles")?.iter();
         let bundles = bundles.map(|b| Ok((field(b, "path")?, field(b, "system")?)));
         Ok(Scanned {
             bundles: bundles.collect::<Result<_, String>>()?,
+            installers: match said["installers"].as_array() {
+                Some(all) => all
+                    .iter()
+                    .filter_map(|p| p.as_str().map(String::from))
+                    .collect(),
+                None => Vec::new(),
+            },
             presets: number(&said, "presets")?,
             unknown: number(&said, "unknown")?,
         })
     }
 
     fn add_bundles(&mut self, group: &Group) -> Result<(), String> {
+        let linux = |path: &str| {
+            let mut all = group.got.bundles.iter();
+            all.any(|(p, system)| system == "linux" && bundle_name(p) == bundle_name(path))
+        };
         for (path, system) in &group.got.bundles {
             let inside = below(&group.dir, Path::new(path));
             let good = inside.is_ok_and(|names| !names.is_empty()) && is_bundle(base(path));
@@ -221,12 +236,93 @@ impl Work<'_> {
                     self.add_bundle(path)?;
                     continue;
                 }
-                "windows" => "This is a Windows plugin. Push needs the Linux version.".into(),
+                "windows" | "windows32" if linux(path) => continue,
+                "windows" => match self.wine() {
+                    Some(wine) => {
+                        self.add_windows(&*wine, path)?;
+                        continue;
+                    }
+                    None => TURN_ON.into(),
+                },
+                "windows32" => {
+                    let name = bundle_name(path);
+                    format!("{name} is a 32-bit plugin. Push needs the 64-bit version.")
+                }
                 "mac" => "This is a Mac plugin. Push needs the Linux version.".into(),
                 _ => format!("{} holds no plugin that Push can use.", base(path)),
             };
             self.job.note(&text);
         }
+        // beside a plugin it is a program to take that away, or the same plugin again
+        let known = |system: &str| ["linux", "windows", "windows32"].contains(&system);
+        if !group.got.bundles.iter().any(|(_, system)| known(system)) {
+            for exe in &group.got.installers {
+                match self.wine() {
+                    Some(wine) => self.add_installer(&*wine, &group.dir, Path::new(exe))?,
+                    None => self.job.note(TURN_ON),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Trouble is a note.
+    fn add_windows(&mut self, wine: &dyn Windows, path: &str) -> Result<(), String> {
+        let Some((name, state)) = self.new_bundle(path)? else {
+            return Ok(());
+        };
+        let done = self.wrap(wine, Path::new(path));
+        self.job.stopped()?;
+        match done {
+            Ok(bundle) => self.put_bundle(name, &state, bundle),
+            Err(e) => {
+                let text = format!("{name} could not be installed: {e}");
+                self.job.note(&text);
+                Ok(())
+            }
+        }
+    }
+
+    /// Its plugins, then its presets.
+    fn add_installer(&mut self, wine: &dyn Windows, dir: &Path, exe: &Path) -> Result<(), String> {
+        let file = exe.file_name().unwrap_or_default().to_string_lossy();
+        if !below(dir, exe).is_ok_and(|names| !names.is_empty()) {
+            let text = format!("{file} could not be read: bad helper output");
+            self.job.note(&text);
+            return Ok(());
+        }
+        let done = self.run_installer(wine, exe);
+        let done = done.and_then(|out| Ok((self.scan(&out.join("vst3"))?, out)));
+        self.job.stopped()?;
+        let (got, out) = match done {
+            Ok(done) => done,
+            Err(e) => {
+                self.job
+                    .note(&format!("{file} could not be installed: {e}"));
+                return Ok(());
+            }
+        };
+        let of = |system: &str| {
+            let all = got.bundles.iter().filter(|(_, s)| s == system);
+            all.map(|(path, _)| path).collect::<Vec<_>>()
+        };
+        for path in of("windows") {
+            self.add_windows(wine, path)?;
+        }
+        if let Some(path) = of("windows").first() {
+            let presets = out.join("files");
+            if exists(&presets) {
+                self.presets(bundle_name(path), &presets, "", For::User)?;
+            }
+            return Ok(());
+        }
+        self.job.note(&match of("windows32").first() {
+            Some(path) => format!(
+                "{} is a 32-bit plugin. Push needs the 64-bit version.",
+                bundle_name(path)
+            ),
+            None => format!("{file} holds no VST3 plugin."),
+        });
         Ok(())
     }
 
@@ -247,11 +343,19 @@ impl Work<'_> {
 
     /// Puts in a plugin that has no recipe. Trouble is a note.
     fn add_bundle(&mut self, path: &str) -> Result<(), String> {
+        match self.new_bundle(path)? {
+            Some((name, state)) => self.put_bundle(name, &state, path.into()),
+            None => Ok(()),
+        }
+    }
+
+    /// Its name, and the state. None: it cannot come in, or is there already. That is a note.
+    fn new_bundle<'p>(&mut self, path: &'p str) -> Result<Option<(&'p str, State)>, String> {
         let (file, name) = (base(path), bundle_name(path));
         if clean_name(file.as_bytes()) != file {
             let text = format!("A plugin has a name that cannot be used: {file:?}");
             self.job.note(&text);
-            return Ok(());
+            return Ok(None);
         }
         let state = self
             .store
@@ -265,16 +369,20 @@ impl Work<'_> {
             self.set_phase(&p.id, &phase)
                 .map_err(|e| format!("{} could not be installed: {e}", p.name))?;
             self.job.note(&format!("{} stays installed.", p.name));
-            return Ok(());
+            return Ok(None);
         }
         let there = fs::read_dir(&self.store.paths().vst3);
         let mut there = there.into_iter().flatten().flatten();
         if ours.is_some() || there.any(|e| e.file_name().to_str().is_some_and(same)) {
             let text = format!("{name} is already installed. Nothing changed.");
             self.job.note(&text);
-            return Ok(());
+            return Ok(None);
         }
-        let bundle = [PathBuf::from(path)];
+        Ok(Some((name, state)))
+    }
+
+    fn put_bundle(&mut self, name: &str, state: &State, bundle: PathBuf) -> Result<(), String> {
+        let bundle = [bundle];
         let done = self.check(name, &bundle, &[]).and_then(|classes| {
             let p = Plugin {
                 id: state.user_id(name),
@@ -324,7 +432,14 @@ fn stem(name: &str) -> &str {
 /// By what is in it. The helper reads the same kinds.
 fn is_archive(folder: &Folder, name: &str) -> bool {
     // one preset or plugin, whatever it looks like
-    const NOT: [&str; 5] = [".vitalbank", ".vital", ".fxp", ".vstpreset", ".vst3"];
+    const NOT: [&str; 6] = [
+        ".vitalbank",
+        ".vital",
+        ".fxp",
+        ".vstpreset",
+        ".vst3",
+        ".exe",
+    ];
     if NOT.iter().any(|end| ending(name).eq_ignore_ascii_case(end)) {
         return false;
     }
@@ -357,4 +472,4 @@ fn junk_in(dir: &Path, top: bool) -> u64 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -159,3 +159,16 @@ fn the_room_of_a_page() {
         assert_eq!(Room::read(bad), None, "{bad}");
     }
 }
+
+#[test]
+fn no_window_for_a_windows_plugin() {
+    let part = Part::new();
+    let (all, store) = (windows(&part), store(&part));
+    let bundle = part.owner.paths.vst3.join("Win.vst3/Contents");
+    std::fs::create_dir_all(bundle.join("x86_64-linux")).unwrap();
+    std::fs::write(bundle.join(crate::plugins::windows::MARK), "").unwrap();
+    let e = all.pin(&store, ["Win.vst3".into()]).unwrap_err();
+    assert_eq!((e.status, &e.text[..]), (StatusCode::CONFLICT, NOT_YET));
+    let e = all.pin(&store, ["Other.vst3".into()]).unwrap_err();
+    assert_eq!(e.status, StatusCode::NOT_FOUND);
+}

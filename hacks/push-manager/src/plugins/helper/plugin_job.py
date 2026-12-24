@@ -89,6 +89,36 @@ def presets_in(path, rel):
         yield rel, ValueError(str(e))
 
 
+def pe_machine(path):
+    """Of a Windows program: 0x8664 = x86_64. 0 = cannot be read."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(64)
+            if len(head) < 64 or head[:2] != b"MZ":
+                return 0
+            f.seek(struct.unpack("<I", head[60:])[0])
+            pe = f.read(6)
+            return struct.unpack("<H", pe[4:])[0] if len(pe) == 6 and pe[:4] == b"PE\0\0" else 0
+    except OSError:
+        return 0
+
+
+def windows_system(path):
+    """Cannot be read: windows. The look into the plugin says more."""
+    return {0: "windows", 0x8664: "windows", 0xaa64: "other"}.get(pe_machine(path), "windows32")
+
+
+def windows_bundle(contents, arches):
+    """Contents of a bundle, and its *-win folders."""
+    by_name = {a.lower(): a for a in arches}
+    if "x86_64-win" in by_name:
+        folder = os.path.join(contents, by_name["x86_64-win"])
+        files = [os.path.join(folder, n) for n in sorted(os.listdir(folder)) if is_vst3(n)]
+        files = [f for f in files if stat.S_ISREG(os.lstat(f).st_mode)]
+        return windows_system(files[0]) if files else "windows"
+    return "windows32" if "x86-win" in by_name else "other"
+
+
 def bundle_system(path):
     def inside(*sub):
         return os.path.join(path, "Contents", *sub)
@@ -98,9 +128,13 @@ def bundle_system(path):
     if os.path.isdir(inside("MacOS")):
         return "mac"
     arches = os.listdir(inside()) if os.path.isdir(inside()) else []
-    if any(a.lower().endswith("-win") and os.path.isdir(inside(a)) for a in arches):
-        return "windows"
-    return "other"
+    arches = [a for a in arches if a.lower().endswith("-win") and os.path.isdir(inside(a))]
+    return windows_bundle(inside(), arches) if arches else "other"
+
+
+def is_program(path):
+    with open(path, "rb") as f:
+        return f.read(2) == b"MZ"
 
 
 def is_vst3(name):
@@ -109,7 +143,7 @@ def is_vst3(name):
 
 def scan(top):
     need_folder(top)
-    bundles, class_ids = [], set()
+    bundles, installers, class_ids = [], [], set()
     presets = unknown = 0
 
     def bundle(path, system):
@@ -130,7 +164,10 @@ def scan(top):
             if name.startswith("._") or not stat.S_ISREG(os.lstat(path).st_mode):
                 continue
             if not within and is_vst3(name):
-                bundle(path, "windows")  # one-file plugin: Windows way
+                bundle(path, windows_system(path))  # one-file plugin: Windows way
+                continue
+            if not within and name.lower().endswith(".exe") and is_program(path):
+                installers.append(path)
                 continue
             found = 0
             for _, p in presets_in(path, os.path.relpath(path, top)):
@@ -139,7 +176,8 @@ def scan(top):
                     class_ids.add(p.class_id)
             presets += found
             unknown += not found and not within
-    return {"bundles": bundles, "presets": presets, "class_ids": sorted(class_ids), "unknown": unknown}
+    return {"bundles": bundles, "installers": installers, "presets": presets,
+            "class_ids": sorted(class_ids), "unknown": unknown}
 
 
 def convert(top, out, glob=None, known=None, max_bytes=MAX_BYTES, max_files=MAX_FILES):

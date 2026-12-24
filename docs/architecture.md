@@ -324,6 +324,35 @@ another version of the plugin over ours, both stay.
 The part in Go does not know the link: it treats
 the bundle as changed by the user, and leaves it alone.
 
+## Windows plugins
+
+Live on the Push loads a Windows plugin through yabridge, which runs it in Wine. Push Manager makes one
+bundle that holds all of it (`daemon/src/plugins/windows.rs`):
+
+| In `X.vst3/Contents/` | What |
+|---|---|
+| `x86_64-win/X.vst3` | The maker's plugin. The rest of the maker's bundle is beside it |
+| `x86_64-linux/X.so` | A copy of yabridge's loader. Live loads this |
+| `push-hack-windows` | An empty file. A bundle is a Windows plugin of ours if it has this |
+
+From there on it is a bundle like all others: checked, copied, put in place, updated and removed by the
+same code. An installer runs first, and gives a folder with `vst3/` and `files/`. The code for Wine is
+behind the trait `Windows` in `daemon/src/winplugins/`.
+
+The switch is in `/data/push-hack/plugins/windows.json` (`windows_on`, `windows_delete`), not in
+`state.json`. A missing or damaged file means off.
+
+- **Off:** while Live is stopped, Windows bundles go from `/data/.vst3/` to `plugins/staged/`, phase
+  `staged`. The state is saved first, with both places, so a power cut leaves the bundle in one of them and
+  the next restart goes on. A bundle that the user changed stays.
+- **On again:** they come back as every staged plugin does. While Wine is damaged, none goes in.
+- **Delete:** after a restart, with Live back, `tidy` deletes the staged Windows plugins and their recipe
+  presets, then Wine. Never while one of our Windows bundles is in `/data/.vst3/`. If it fails, the next
+  restart tries again.
+
+The part in Go has no Windows plugins. It leaves the bundles where they are, and removes one only when the
+user asks for it.
+
 ### How plugins are installed
 
 The Rust part does this work (`daemon/src/plugins/`, `live/`, `racks/`, see "The part in Rust").
