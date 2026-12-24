@@ -15,8 +15,8 @@ without a third-party plugin: see [Live devices from hacks](live-devices.md).
 ## The Plugins page
 
 Open `http://push.local:7701` in a web browser and press **Plugins** at the top.
-The page lists the plugins that Push Manager can download, and the plugins that
-are on the Push already. Press a row to open it. It then shows the plugin's
+The page lists the plugins that are on the Push. **Add...** brings in a new one: any
+plugin that you downloaded from its maker. Press a row to open it. It then shows the plugin's
 preset sets.
 
 Tested on a Push 3 Standalone (AbletonOS 3.23, Live 12.4.17, 2026-12-22): Vital and
@@ -29,7 +29,8 @@ during a job.
 
 ### Install a plugin
 
-1. Press **Install**. The page tells you how much it downloads, and from where.
+1. Download the plugin from its maker's site. Press **Add...** and choose the file, or drop it
+   on the page.
 2. Wait. The page shows each step. **Cancel** stops the job within about a second,
    and Push Manager takes back what the job did.
 3. Save your Set. Then press **Restart Live**. The open Set closes. The screen
@@ -37,21 +38,9 @@ during a job.
 4. On the Push, select a MIDI track and open **Add Device > Plugins**. The plugin is
    there, with its presets.
 
-You can install these plugins with one press:
-
-| Plugin | Download | Presets |
-|---|---|---|
-| Vital 1.5.5 | 33 MB from `builds.vital.audio` | muted.io, 14 MB from `muted.io` |
-| Surge XT 1.3.4, with Surge XT Effects | 223 MB from `github.com` | Factory and Third party, from the same file |
-| Valhalla Supermassive 6.0.1, an effect. A [Windows plugin](#windows-plugins) | 3.2 MB from `valhallaproduction.s3.us-west-2.amazonaws.com` | Factory (224), from the same file |
-
-The files come from the maker's own address, over `https`. Push Manager checks the
-size and the SHA-256 of each file. It then loads the plugin once, outside Live. A
+Push Manager loads the plugin once, outside Live. A
 plugin that does not load is not installed. Each preset is also tried in the
 plugin. A preset that does not load is left out, and the page says how many.
-
-If only a preset download fails, the plugin is still installed. The row says
-**some presets missing**. Open the row and press **Get presets** to try again.
 
 An install also turns on two things that a plugin needs to show up on Push, if
 they are off:
@@ -60,8 +49,6 @@ they are off:
   shows after the next restart. It needs Push Display.
 - **Racks and encoders on Push** (see [below](#encoders-without-a-rack)). It puts
   the plugin's parameters on the encoders after Live has scanned the plugin.
-
-To add a plugin to this list, see [Write a plugin recipe](plugin-recipes.md).
 
 ### Add your own files
 
@@ -236,7 +223,7 @@ Push can also run 64-bit VST3 plugins made for Windows, with Wine and yabridge. 
 
 1. At the end of the Plugins page, under **Windows plugins**, press **Turn on**. It downloads about 220 MB
    from `winehq.org`, `launchpad.net` and our own address, and needs 2.6 GB on the Push.
-2. Press **Install** for a plugin in the list, or **Add...** and choose the maker's Windows download: a
+2. Press **Add...** and choose the maker's Windows download: a
    `.vst3`, or an installer (`.exe`), also in a `.zip`. An installer runs on your Push without a
    window. Its presets come too, if Push Manager can read them.
 3. Press **Restart Live**.

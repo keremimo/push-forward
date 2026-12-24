@@ -1,8 +1,9 @@
 # Write a plugin recipe
 
-A recipe tells Push Manager how to install one plugin with its presets. Each recipe
-gives one row with an **Install** button on the
-[Plugins page](vst3-on-push3.md#the-plugins-page). The recipes are in
+A recipe tells Push Manager how to install one plugin with its presets. The
+[Plugins page](vst3-on-push3.md#the-plugins-page) does not offer recipes: users bring plugins in
+with **Add...**. A recipe is used only for a plugin that is on the Push already, for example to get
+missing presets, and in tests. The recipes are in
 [`hacks/push-manager/src/plugins/recipes.json`](../hacks/push-manager/src/plugins/recipes.json).
 The file is built into the `push-manager` binary, so a new recipe comes with a new
 Push Hack release.
