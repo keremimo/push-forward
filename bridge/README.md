@@ -6,7 +6,7 @@ In yabridge 5.1.1, Live crashes when a plugin's process ends. In our build Live 
 
 ## What we changed
 
-Version: `5.1.1-push-hack-3`, from the tag 5.1.1. The changes are of 24 December 2026.
+Version: `5.1.1-push-hack-4`, from the tag 5.1.1. The changes are of 24 December 2026.
 
 **`patches/0001-live-through-a-lost-process.patch`**
 
@@ -58,12 +58,12 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 | Load the plugin, make an instance, `initialize`, `setState`, `getState`, `setComponentState`, `setupProcessing`, `setActive`, `setIoMode`, `notify`, `createView`, `attached`, program and unit data | 120 s, because they may read many samples from a slow card |
 | Close an instance or its editor, and all other calls to an editor | 60 s, because they wait for the plugin's window thread, which may still load something |
 | All other calls | 10 s |
-| `process` | None |
+| `process` | 10 s for one block. In an export 60 s, because then the window thread does it |
 
 - While a call with a longer limit runs, the time of the others does not count: they may wait for it.
 - While the plugin waits for an answer of Live, the time does not count. But no single call may take more than 120 s of such time: Live may be waiting for the plugin in turn, and then nobody would ever go on.
 - yabridge counts seconds with a timer and does not compare clock times. So a computer that sleeps, or a debugger that stops Live, does not end a plugin. It also does not count while the plugin's process is stopped (`SIGSTOP`, gdb). It does not notice a stop in `winedbg`.
-- A plugin that freezes in `process` still blocks the audio thread, until its process ends.
+- When a plugin freezes in `process`, all audio of Live stands still until the limit is over (up to 12 s). After that the plugin is silent and the rest plays on.
 - When Live unloads a plugin, its process has 10 s to end.
 - For plugin groups (`group` in `yabridge.toml`) only loading has a limit.
 
@@ -125,6 +125,10 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 **`patches/0018-errors-of-streams.patch`**
 
 - If a stream of Live refuses the plugin's state, `getState` says so. Before, it reported success.
+
+**`patches/0019-kill-a-plugin-frozen-in-process.patch`**
+
+- Adds the limit for `process`. The audio thread only adds to a counter. A timer looks at the counters once a second, one for each instance.
 
 ## Build
 

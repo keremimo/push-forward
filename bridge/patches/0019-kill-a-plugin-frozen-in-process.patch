@@ -1,0 +1,183 @@
+End a plugin that does not come back from process(), else all audio of the host stands still. Also sets our version.
+
+diff --git a/meson.build b/meson.build
+index fb85580..0e4b81c 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1,7 +1,7 @@
+ project(
+   'yabridge',
+   'cpp',
+-  version : '5.1.1-push-hack-3',
++  version : '5.1.1-push-hack-4',
+   meson_version : '>=0.56',
+   default_options : [
+     'warning_level=3',
+diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
+index 0868cbb..ce8c4eb 100644
+--- a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
++++ b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
+@@ -185,6 +185,11 @@ uint32 PLUGIN_API Vst3PluginProxyImpl::getLatencySamples() {
+ 
+ tresult PLUGIN_API
+ Vst3PluginProxyImpl::setupProcessing(Steinberg::Vst::ProcessSetup& setup) {
++    // The Wine plugin host then calls `process()` from the GUI thread
++    process_watch_.limit = setup.processMode == Steinberg::Vst::kOffline
++                               ? gui_call_limit
++                               : short_call_limit;
++
+     return bridge_.send_audio_processor_message(
+         YaAudioProcessor::SetupProcessing{.instance_id = instance_id(),
+                                           .setup = setup});
+@@ -276,9 +281,15 @@ Vst3PluginProxyImpl::process(Steinberg::Vst::ProcessData& data) {
+ 
+     // We'll also receive the response into an existing object so we can also
+     // avoid heap allocations there
+-    if (!bridge_.receive_audio_processor_message_into(
+-            MessageReference<YaAudioProcessor::Process>(process_request_),
+-            process_response_)) {
++    // There's only a single audio thread, so this doesn't need to be a (slower)
++    // atomic addition
++    const uint32_t count = process_watch_.count.load(std::memory_order_relaxed);
++    process_watch_.count.store(count + 1, std::memory_order_relaxed);
++    const bool processed = bridge_.receive_audio_processor_message_into(
++        MessageReference<YaAudioProcessor::Process>(process_request_),
++        process_response_);
++    process_watch_.count.store(count + 2, std::memory_order_release);
++    if (!processed) {
+         return process_silence(data);
+     }
+ 
+diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.h b/src/plugin/bridges/vst3-impls/plugin-proxy.h
+index 789ef11..d1815e3 100644
+--- a/src/plugin/bridges/vst3-impls/plugin-proxy.h
++++ b/src/plugin/bridges/vst3-impls/plugin-proxy.h
+@@ -397,6 +397,11 @@ class Vst3PluginProxyImpl : public Vst3PluginProxy {
+     Steinberg::FUnknownPtr<Steinberg::Vst::IUnitHandler> unit_handler_;
+     Steinberg::FUnknownPtr<Steinberg::Vst::IUnitHandler2> unit_handler_2_;
+ 
++    /**
++     * For `Vst3PluginBridge::watch_calls()`.
++     */
++    Vst3PluginBridge::ProcessWatch process_watch_;
++
+    private:
+     /**
+      * Query information for all of the plugin's parameters and writes the
+diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
+index 7641480..4cebcdf 100644
+--- a/src/plugin/bridges/vst3.cpp
++++ b/src/plugin/bridges/vst3.cpp
+@@ -581,27 +581,50 @@ void Vst3PluginBridge::clean_up() noexcept {
+ void Vst3PluginBridge::watch_calls() {
+     watch_calls_timer_->expires_after(std::chrono::seconds(1));
+     watch_calls_timer_->async_wait([this](const std::error_code& err) {
++        // While we have this `clean_up()` won't reap the process, so we can't
++        // kill the wrong one
++        const SocketUse use(*this);
+         if (err || lost_) {
+             return;
+         }
+ 
+         bool frozen = false;
+         {
+-            // NOTE: While there is an active call `clean_up()` won't reap the
+-            //       process, so we can't kill the wrong one
+             std::lock_guard lock(active_calls_mutex_);
+-            if (!active_calls_.empty() && !plugin_host_->paused()) {
++            llvm::SmallVector<WaitTime*, 16> waiting;
++            for (ActiveCall* call : active_calls_) {
++                waiting.push_back(&call->time_);
++            }
++
++            // Never wait here, the next second is soon enough
++            std::shared_lock proxies_lock(plugin_proxies_mutex_,
++                                          std::try_to_lock);
++            if (proxies_lock) {
++                for (auto& [_, proxy] : plugin_proxies_) {
++                    ProcessWatch& watch = proxy.get().process_watch_;
++                    const uint32_t count = watch.count;
++                    if (count % 2 == 1 && count == watch.last_count) {
++                        watch.time.limit = watch.limit;
++                        waiting.push_back(&watch.time);
++                    } else {
++                        watch.last_count = count;
++                        watch.time = {};
++                    }
++                }
++            }
++
++            if (!waiting.empty() && !plugin_host_->paused()) {
+                 // Other calls may have to wait for the one that takes longer.
+                 // While an instance is being removed that's true for all of
+                 // them.
+                 const bool in_callback = num_callbacks_ > 0;
+                 int longest_limit = 0;
+-                for (const ActiveCall* call : active_calls_) {
+-                    longest_limit = std::max(longest_limit, call->time_.limit);
++                for (const WaitTime* time : waiting) {
++                    longest_limit = std::max(longest_limit, time->limit);
+                 }
+-                for (ActiveCall* call : active_calls_) {
+-                    if (call->time_.limit == longest_limit) {
+-                        frozen |= call->time_.tick(in_callback);
++                for (WaitTime* time : waiting) {
++                    if (time->limit == longest_limit) {
++                        frozen |= time->tick(in_callback);
+                     }
+                 }
+             }
+diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
+index 921420f..0cb1331 100644
+--- a/src/plugin/bridges/vst3.h
++++ b/src/plugin/bridges/vst3.h
+@@ -314,6 +314,24 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+         int callback_seconds = 0;
+     };
+ 
++    /**
++     * Lets `watch_calls()` see from another thread whether an instance is stuck
++     * in `IAudioProcessor::process()`. All the audio thread does for this is to
++     * write to `count`.
++     */
++    struct ProcessWatch {
++        /**
++         * Goes up at the start and at the end of `process()`, so this is odd
++         * while the plugin is processing audio.
++         */
++        std::atomic_uint32_t count = 0;
++        std::atomic_int limit = short_call_limit;
++
++        // Only used by `watch_calls()`
++        uint32_t last_count = 0;
++        WaitTime time{};
++    };
++
+    private:
+     /**
+      * Every VST3 call from the host ends up in here. The host won't catch any
+@@ -422,8 +440,9 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+             : short_call_limit;
+ 
+     /**
+-     * A function call that's waiting for the plugin, for `watch_calls()`. Not
+-     * used for `IAudioProcessor::process()`.
++     * A function call that's waiting for the plugin, for `watch_calls()`.
++     * `IAudioProcessor::process()` uses `ProcessWatch` instead, since the audio
++     * thread should not have to lock anything.
+      */
+     struct ActiveCall {
+         ActiveCall(Vst3PluginBridge& bridge, int limit)
+@@ -444,8 +463,10 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+ 
+     /**
+      * Kill the Wine plugin host if a call reaches its limit, since the host
+-     * would otherwise stay frozen as well. This counts seconds instead of using
+-     * a clock, so it doesn't matter if the system sleeps. Runs on `io_context_`.
++     * would otherwise stay frozen as well. The same goes for `process()`, which
++     * would otherwise block all of the host's audio. This counts seconds
++     * instead of using a clock, so it doesn't matter if the system sleeps. Runs
++     * on `io_context_`.
+      */
+     void watch_calls();
+ 
