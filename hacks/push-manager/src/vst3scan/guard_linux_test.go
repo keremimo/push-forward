@@ -490,6 +490,24 @@ func TestBothKilled(t *testing.T) {
 	p.back(1)
 }
 
+// Both die while the stop script hangs. It must not end Live after the next Push
+// Manager has said that all is well.
+func TestBothKilledStopHangs(t *testing.T) {
+	p := newMadePush(t)
+	p.put("hold-stop", "")
+	m := p.manager()
+	p.until("stop", 10*time.Second, func() bool { return slices.Contains(p.calls(), "stop") })
+	p.signal(p.guards()[0], syscall.SIGKILL)
+	_ = m.Process.Kill()
+	_ = m.Wait()
+	pushCtl(p.dir).Recover(time.Hour)
+	p.drop("hold-stop")
+	time.Sleep(500 * time.Millisecond)
+	if !p.has("live") || p.has("plugins/live-stopped") || !slices.Equal(p.calls(), []string{"stop"}) {
+		t.Errorf("live %v, marker %v, calls %v", p.has("live"), p.has("plugins/live-stopped"), p.calls())
+	}
+}
+
 // Live must find what a boot gives, whoever starts it. Push Manager itself runs at
 // nice 19 with SIGINT ignored, as its service script starts it.
 func TestSameSurroundings(t *testing.T) {

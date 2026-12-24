@@ -401,7 +401,8 @@ Rules that must not break:
   alone, and only programs in `/opt/push3/` count: never kill wineserver or a helper of a
   plugin.
 - push-manager finds the marker at its start, and the old launcher and any Live run: Live
-  was never stopped. End nothing, a Set may be open.
+  was never stopped. End nothing, a Set may be open. Only a `push3 stop` that still hangs
+  is ended first, else it ends Live later.
 - **A start is done when a new `/opt/push3/Live` is there, and 3 seconds later still.** Not
   the launcher, and not the exit code of `push3 start`: that is 0 before Live runs. While
   the launcher lives, no second start. After we gave up, `StartError` looks again: if Live

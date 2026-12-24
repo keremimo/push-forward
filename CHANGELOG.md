@@ -70,7 +70,7 @@ between minor versions).
 
 ### Fixed
 
-- Push Manager: Live stayed off until you turned the Push off and on if Push Manager itself died in the middle of **Restart Live** or of a change of the VST3 scanning switch. A second small process now waits beside Push Manager while Live is stopped, and starts Live if Push Manager is gone or hangs. If this process or the note on the disk cannot be made, Live is not stopped, and the page says so.
+- Push Manager: Live stayed off until you turned the Push off and on if Push Manager itself died in the middle of **Restart Live** or of a change of the VST3 scanning switch. A second small process now waits beside Push Manager while Live is stopped, and starts Live if Push Manager is gone or hangs. If this process ends too, the next start of Push Manager brings Live back, also when the stop script still hangs. If this process or the note on the disk cannot be made, Live is not stopped, and the page says so.
 - Push Manager: a start or stop script of Live that hung, or that left a program behind, blocked the Plugins page for ever, and Live stayed off. Each run now has 30 seconds.
 - Push Manager: after a restart, "Live runs" was believed when the start script said so, or when any program had the path of Live in its command line (for example `tail -f`). Now only a new Live counts that is still there after 3 seconds. If there is none, Push Manager starts it again.
 - Push Manager: a restart no longer goes on while the old Live is still there. If Live needs long to end, Push Manager waits for it. After 30 seconds it ends Live and the programs of Ableton that Live started.

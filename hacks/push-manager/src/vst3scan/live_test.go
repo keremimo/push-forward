@@ -331,3 +331,41 @@ func TestNeverStopped(t *testing.T) {
 		t.Errorf("%v, marker %v, calls %v", err, exists(ctl.marker), got.list)
 	}
 }
+
+// Only a shell that runs exactly "push3 stop", so nobody else is ended.
+func TestStops(t *testing.T) {
+	const script = "/etc/init.d/push3"
+	root := t.TempDir()
+	want := []int{}
+	for i, c := range []struct {
+		stop bool
+		args []string
+	}{
+		{true, []string{"/bin/sh", script, "stop"}},
+		{true, []string{"/bin/bash", "-e", script, "stop"}},
+		{true, []string{"sh", script, "stop"}},
+		{false, []string{"/bin/sh", script, "start"}},
+		{false, []string{"/bin/sh", script, "restart"}},
+		{false, []string{"/bin/sh", script}},
+		{false, []string{"/bin/sh", script, "stop", "x"}},
+		{false, []string{"/bin/sh", script + ".old", "stop"}},
+		{false, []string{"/bin/sh", "/etc/init.d/push-hack-push-manager", "stop"}},
+		{false, []string{"/bin/sh", "/etc/rc0.d/K20push3", "stop"}}, // shutdown
+		{false, []string{"sh", "-c", gate, script, "stop"}},         // still at our gate: ends by itself
+		{false, []string{"sh", "-c", script + " stop"}},             // only its caller
+		{false, []string{"vi", script, "stop"}},
+		{false, []string{"/opt/push3/Live", script, "stop"}},
+		{false, []string{script, "stop"}},
+		{false, nil},
+	} {
+		dir := filepath.Join(root, strconv.Itoa(100+i))
+		_ = os.Mkdir(dir, 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "cmdline"), []byte(strings.Join(c.args, "\x00")+strings.Repeat("\x00", min(len(c.args), 1))), 0o644)
+		if c.stop {
+			want = append(want, 100+i)
+		}
+	}
+	if got := stopsIn(root, script); !slices.Equal(got, want) {
+		t.Errorf("%v, not %v", got, want)
+	}
+}

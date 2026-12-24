@@ -318,10 +318,11 @@ set. For the user's own files (`add.go`) it does the same without a download.
   is gone and the old Live too, waits 5 seconds, and starts Live if it does not run. This
   comes before all other work on plugins. If the old launcher and any Live still run after 30
   seconds, Live was never stopped, and nothing is ended. If only its launcher is gone, a stop
-  had begun, and `Recover` finishes it. A plugin whose place was empty then shows after one
-  more restart of Live. If the marker is from before the boot, and the boot was less than 90 seconds ago, the
-  order is the other way round, because the system starts Live itself: first the plugins,
-  then `Recover` waits for Live.
+  had begun, and `Recover` finishes it. Before it decides, it ends a `push3 stop` that still
+  hangs: that would end Live later. A plugin whose place was empty then shows after one more
+  restart of Live. If the marker is from before the boot, and the boot was less than 90
+  seconds ago, the order is the other way round, because the system starts Live itself: first
+  the plugins, then `Recover` waits for Live.
 - **The scan flag.** Live saves `Preferences.cfg` while it runs. So the file is checked
   before the stop, and read again when Live is stopped. Only that content gets the new flag.
 

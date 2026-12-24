@@ -186,6 +186,7 @@ type Ctl struct {
 	age       func(proc) time.Duration // how long it runs
 	bootID    func() string            // other after each boot. "" = not known
 	old       []proc                   // seen before the stop. Never counts as "Live is back"
+	endStop   func()                   // ends a run of "push3 stop" that still goes on
 	late      bool                     // nobody made the pause yet: start must
 	marker    string                   // file, there while we have Live stopped. "" = none
 	retry     time.Duration            // before another start
@@ -234,6 +235,7 @@ func New() *Ctl {
 		guardWork:  12 * time.Minute,  // limit, 40 s, pause, 5 min for an old Live, three tries
 	}
 	c.stack = c.push3
+	c.endStop = func() { endStopIn("/proc", c.script) }
 	return c
 }
 

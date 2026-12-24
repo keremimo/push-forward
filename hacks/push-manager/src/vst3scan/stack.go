@@ -7,8 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
+	"path"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -81,6 +85,38 @@ func kill(action string, pid int) {
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
 	}
 	_ = syscall.Kill(pid, syscall.SIGKILL)
+}
+
+// stopsIn: who runs exactly "sh push3 stop", as the kernel starts the script. Not
+// "start" or "restart": they bring Live themselves. Not the stop at a shutdown: its
+// path is in /etc/rc*.d.
+func stopsIn(root, script string) (pids []int) {
+	dirs, _ := os.ReadDir(root)
+	for _, e := range dirs {
+		pid, err := strconv.Atoi(e.Name())
+		args := cmdline(root, e.Name())
+		if err != nil || len(args) < 3 || !slices.Contains([]string{"sh", "bash", "dash", "ash"}, path.Base(args[0])) {
+			continue
+		}
+		args = args[1:]
+		for strings.HasPrefix(args[0], "-") && args[0] != "-c" && len(args) > 1 {
+			args = args[1:]
+		}
+		if slices.Equal(args, []string{script, "stop"}) {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+// endStopIn ends each of them. Ours has a group of its own, all of it goes. A stop
+// that somebody typed in this moment goes too, nobody can tell them apart: Live runs
+// then, and one more "push3 stop" stops it.
+func endStopIn(root, script string) {
+	for _, pid := range stopsIn(root, script) {
+		log.Printf("vst3: push3 stop (%d) still hangs: end it", pid)
+		kill("stop", pid)
+	}
 }
 
 // tail: the last part of what the script said.

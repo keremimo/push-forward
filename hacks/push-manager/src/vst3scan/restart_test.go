@@ -363,3 +363,40 @@ func TestPauseBeforeStart(t *testing.T) {
 		}
 	}
 }
+
+// Push Manager and guard died, and the stop script still hangs. It would end Live
+// later, when nobody has a marker. So it goes first, and then we look again.
+func TestRecoverEndsHungStop(t *testing.T) {
+	for name, c := range map[string]struct {
+		before, after func(f *fakeStack) // before we end the script, and with it
+		calls         []string
+		kills         int
+	}{
+		"it did nothing yet":    {func(*fakeStack) {}, func(*fakeStack) {}, nil, 0},
+		"its last kill works":   {func(*fakeStack) {}, func(f *fakeStack) { f.in(2*lookEvery, func() { f.gone(all...) }) }, []string{"start"}, 0},
+		"it ended the launcher": {func(*fakeStack) {}, func(f *fakeStack) { f.gone(partLauncher) }, []string{"start"}, 2},
+		"all are gone":          {func(f *fakeStack) { f.gone(all...) }, func(*fakeStack) {}, []string{"start"}, 0},
+	} {
+		var got calls
+		ended := 0
+		ctl, f := fakeCtl(t, &got, func(f *fakeStack, a string) error {
+			if ended != 1 {
+				t.Errorf("%s: start while the stop still runs", name)
+			}
+			return good(f, a)
+		})
+		ctl.old = f.list
+		_ = ctl.mark()
+		c.before(f)
+		ctl.endStop = func() {
+			if ended++; !exists(ctl.marker) {
+				t.Errorf("%s: marker went too early", name)
+			}
+			c.after(f)
+		}
+		ctl.Recover(time.Hour)
+		if ended != 1 || !slices.Equal(got.list, c.calls) || len(f.killed) != c.kills || exists(ctl.marker) || len(f.list) != 3 {
+			t.Errorf("%s: %d ends, calls %v, killed %v, marker %v, stack %v", name, ended, got.list, f.killed, exists(ctl.marker), f.list)
+		}
+	}
+}

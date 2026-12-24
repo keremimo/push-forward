@@ -339,7 +339,10 @@ func (c *Ctl) Recover(up time.Duration) {
 		}
 		c.old = c.readOld()  // none if the marker is from another boot
 		time.Sleep(c.settle) // old version has no guard: its stop may still go on
-		if !c.oldGone(goneLooks) {
+		gone := c.oldGone(goneLooks)
+		c.endStop() // may hang since Push Manager died, and end Live later
+		// its last kill may still work
+		if !gone && !c.oldGone(killLooks) {
 			if c.stillUp() { // died before the stop
 				c.unmark()
 				return
