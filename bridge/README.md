@@ -94,6 +94,10 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 - Some checks (`assert`) of yabridge did real work, so it could not be built without them. That work is now outside of the checks, and our build has no checks (`NDEBUG`). A failed check would end Live. yabridge's own release has them on, and so has `--plain`.
 - If `/dev/shm` is full, Live can still end: the system refuses the memory only when it is used.
 
+**`patches/0012-look-up-audio-sockets-safely.patch`**
+
+- The audio thread finds its connection safely while Live adds or removes other instances. A connection that is not there fails one call, and the process does not count as lost. The lock is held only for the search in the list.
+
 ## Build
 
 You need Docker and git.
