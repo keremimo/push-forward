@@ -10,10 +10,12 @@ axum = { workspace = true, features = ["multipart"] }
 flate2.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
-percent-encoding.workspace = true
+libc = "0.2" # sync_file_range
 png.workspace = true
 push-draw = { path = "../../../crates/push-draw" }
 push-screen = { path = "../../../crates/push-screen" }
-rustix = { workspace = true, features = ["event", "mount", "net", "param", "rand", "stdio", "thread"] }
+regex-lite.workspace = true
+rustix = { workspace = true, features = ["event", "mount", "net", "param", "pipe", "rand", "stdio", "system", "thread", "time"] }
 serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true

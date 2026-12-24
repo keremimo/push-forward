@@ -29,6 +29,17 @@ between minor versions).
 
 ### Changed
 
+- Push Manager answers Files, the System page's numbers, the picture of the screen, the Plugins page, VST3 scanning, plugin racks and plugin folders with a new part, written in Rust. It is inside `push-manager`: there is still one file to install. If this part stops, it is started again, and Go's code answers meanwhile. `GET /api/status` has a new field `parts` that says who answers. To use only the Go code, write `all` into a file `go-parts` beside `hack.json` and restart Push Manager. A USB drive that hangs stops only the requests for that drive: at most 3 at the same time work on it. If Push Manager is restarted while a drive hangs, Go's code answers until the drive answers again or is pulled out, then the new part starts by itself. See "The part in Rust" in `hacks/push-manager/README.md`.
+- Plugins page: **Cancel** stops a job within about a second. Before, it could take 5 minutes.
+- Plugins page: a download, a copy or an upload goes to the disk in small steps, so that a recording in Live does not wait long for the disk.
+- The routes of the Plugins page, VST3 scanning, plugin racks and plugin folders have one owner at a time: Rust, or Go when the file `go-parts` says so or the Rust part has failed. While the Rust part starts again, they say 503 `Push Manager is starting this part again. Try again in a moment.` and change nothing. `go-parts` knows the name `plugins`, and `parts` in `GET /api/status` shows it.
+- Files: an upload goes directly to the disk where it will be, no longer through the Push's memory first. An upload or a copy that fails leaves nothing behind.
+- Files: 1 GiB of the Push's disk stays free for Live. An upload or a copy that needs more gets 507 with the numbers. Push Manager writes in small parts and waits for each, and it syncs only its own files and folders, so that a recording in Live does not wait long for the disk. The Plugins page installs plugins and presets in the same way. If the disk does not take a part, the upload or copy fails with an error.
+- Files: uploads of small files (up to 64 KiB) need less processor time than with the first version of the Rust part.
+- Files: folder ZIPs with sound are smaller.
+- The live picture of the screen (`/api/display/mirror`) needs much less processor time when the screen moves. "Nothing new" (204) now comes after up to 1 second. New pictures are not later.
+- For hacks and scripts that use the routes of Files, some answers are new. An upload that is too big: 413, before 400. A drive that is not plugged in: 409, before 200. A folder with more than 200 levels: 409. JSON keys must be in small letters, and nothing may follow the JSON. `mod_time` is in UTC. The texts of system errors are shorter; the status codes are the same. `/api/list` orders names that differ only in capital letters by their bytes. All rules: "Rules for all file routes" in `hacks/push-manager/README.md`.
+- "Push Manager" in the list of programs on the System page counts both of its programs together.
 - Push Catalog in Rust (not shipped yet) does all that the shipped one does. An install changes nothing until the new version is complete and checked: a cut download or a bad archive leaves the old version as it was. While it replaces files, the hack has no start at boot. So after a power cut no mix of old and new files starts: the page offers **Update** or **Install** again, and that repairs all of it. If Live has no Remote Script of the hack after such a cut, the next start of Push Catalog puts the old one back. `-suspend` also stops the old program of a hack whose install was cut. A hack that was off stays off after an update. It writes in small steps, so that a recording in Live does not wait long for the disk. It keeps 1 GiB of the disk free for Live, and says how much space an install needs. An archive can write only into the folder of its own hack. An archive with a sparse file (a file with holes), or a `release.json` of more than 256 KiB, is refused. If the catalog address is `https://`, all downloads must be too.
 - The screen hook in Rust (not shipped yet) shows the **Plugins** category without a change of Ableton's code: it sets one value in the running Push app. See "The Plugins category" in `hacks/push-display/README.md`.
 - Push Manager no longer asks the original project for updates, and offers none that it found before. An update of the original could put its programs over ours. The System page and the System tab on the Push say "This build has no update address". To update, run `./scripts/install.sh`.
@@ -44,7 +55,9 @@ between minor versions).
 - `uninstall.sh` says "Uninstall complete" only when no running Push app has Push Hack's screen. Otherwise it says what to do. With `--hack` it no longer says that the Push is clean.
 - The `push-display` service never restarts the Push app at boot.
 - Push Catalog runs one changing action at a time. A second one is answered "Something else is running in Push Catalog."
-- `POST /api/vst3` (the VST3 scanning switch) answers 409 while a plugin job or an update of Push Hack runs. A Push Hack update does not start while a plugin job or a restart of Live runs (409). If Live does not start after a restart, Push Manager tries again, 3 times in all. If push-manager itself stopped in the middle of a restart, it starts Live when it is started again.
+- Read-only mode: the VST3 scanning switch, plugin racks and plugin folders can no longer be changed (403).
+- For scripts that use the routes for plugins: JSON keys must be exact, and nothing may follow the JSON (400).
+- `POST /api/vst3` (the VST3 scanning switch) answers 409 while a plugin job or an update of Push Hack runs. A Push Hack update does not start while a plugin job or a restart of Live runs (409). If Live does not start after a restart, Push Manager tries again, 3 times in all.
 - `surge-fxp-to-vstpreset.py`, `vital-to-vstpreset.py` and `diva-h2p-to-vstpreset.py` use the same code as the Plugins page (`hacks/push-manager/src/plugins/helper/formats.py`).
 - `scripts/VST/vst3_params.py` is now `hacks/push-manager/src/pluginracks/plugin_info.py`. `make-vst3-preset.py` uses it.
 
@@ -64,6 +77,21 @@ between minor versions).
 
 ### Fixed
 
+- Plugins page: a disk error while a plugin was read counted as "you changed it", and Push Manager left the plugin alone for ever. It now stays as it is, with a note.
+- Plugins page: a plugin that was removed and installed again showed as ready before Live had loaded it.
+- Plugin racks: after a power cut in the middle of a scan, racks could be there twice, the second one as "Name (2)". A damaged list of racks stopped the racks for good. If Live's list of plugins was empty for a moment, all racks were deleted and written again.
+- Push Manager: a request with a small body could be sent twice to the Rust part when a connection broke.
+- Plugins page: **Remove** now also works after an update that went in while the disk was full. Before, the plugin stayed and could not be removed from the page any more.
+- Push Manager: Live stayed off until you turned the Push off and on if Push Manager itself died in the middle of **Restart Live** or of a change of the VST3 scanning switch. A second small process now waits beside Push Manager while Live is stopped, and starts Live if Push Manager is gone or hangs. If this process ends too, the next start of Push Manager brings Live back, also when the stop script still hangs. If this process or the note on the disk cannot be made, Live is not stopped, and the page says so.
+- Push Manager: a start or stop script of Live that hung, or that left a program behind, blocked the Plugins page for ever, and Live stayed off. Each run now has 30 seconds.
+- Push Manager: after a restart, "Live runs" was believed when the start script said so, or when any program had the path of Live in its command line (for example `tail -f`). Now only a new Live counts that is still there after 3 seconds. If there is none, Push Manager starts it again.
+- Push Manager: a restart no longer goes on while the old Live is still there. If Live needs long to end, Push Manager waits for it. After 30 seconds it ends Live and the programs of Ableton that Live started.
+- Push Manager: after **Restart Live** or a change of the VST3 scanning switch, Live and the Push app ran at the lowest priority until the Push was turned off and on. They now run as after a normal start.
+- Push Manager: if a restart of Live failed, the **VST3 PLUGINS** card showed "Restarting Live..." for three minutes and then a green message. It now shows the reason. If Live comes later than Push Manager waits for it, the message goes away.
+- Push Manager: if it was started again while Live was stopped, it first checked waiting plugins, which can take long. Live now comes first.
+- Push Manager: the VST3 scanning switch read Live's `Preferences.cfg` before it stopped Live, and wrote that old copy back. Settings that Live saved in between were lost.
+- Push Manager: a power cut right after a change of the VST3 scanning switch or of the plugin folders could leave an empty `Preferences.cfg` or `plugin-folders.json`. The new file is now on the disk before it replaces the old one. The backup of `Preferences.cfg` is written the same way.
+- Plugin racks: a rack that you changed on the Push and saved under the same name was overwritten at the next scan, and deleted when you switched the racks off or removed the plugin. It is now yours and stays. The plugin's own rack is written beside it as "Name (2)". A rack that is empty after a power cut is written again.
 - Push Manager: deleting the folder of a USB drive (`/run/media/<drive>`) deleted all files on the drive, on the Files page and in the Files tab on the Push. A drive can no longer be deleted or renamed. The files and folders on it still can.
 - Push Manager: deleting a folder in which another disk was mounted emptied that disk too. The answer is now an error, and nothing is deleted.
 - Push Manager: a power cut right after an upload that replaced a file could lose the old and the new file. The new file is now written out to the disk before it replaces the old one.
@@ -72,6 +100,13 @@ between minor versions).
 - Push Manager: new folders from an upload belonged to root, and so did the files in them, so Live could not write there. They now get the owner of the folder they are in. Folders from earlier uploads stay as they are.
 - Push Manager: two uploads or copies that made the same new folder at the same moment could leave files in it that belong to root. Folders are now made one after the other.
 - Push Manager: copying a folder into itself did not end.
+- Push Manager: a folder ZIP could look complete with files missing in it. If a file cannot be read, or is changed in the middle, the download now fails.
+- Push Manager: an upload to a USB drive that was no longer plugged in went into the Push's memory and looked good. It now gets 409.
+- Push Manager: names that start with two dots (`..x`) were refused. They now work like all other names.
+- Push Manager: a broken link could not be deleted.
+- Push Manager: a copy of a folder with `A.wav` and `a.wav` to a FAT drive kept only one of them, without an error. It is now refused, and the message names the file. A copy of a file that gets shorter meanwhile is refused too.
+- Push Manager: USB keyboards and mice: a `modprobe` that hangs is ended after 30 seconds. Before, the request waited forever.
+- Push Manager: accents in the names in a folder ZIP are right after `unzip`.
 - Push Manager: a pipe or a socket in a folder stopped its ZIP download, or cut it short without an error. It is now left out.
 - After Push Manager was replaced, it could show the reason why the version before had refused an update. It now looks again.
 - A button press or release that came right after a SysEx message (for example the battery state) could be lost in Push Manager. The reader in `core/alsaseq` did not skip the bytes that the kernel adds after a SysEx. Found in the code and in tests, not yet seen on a Push.

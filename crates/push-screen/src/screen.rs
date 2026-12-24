@@ -1,16 +1,17 @@
 //! `framebuf`: the picture for the screen. The hook makes the file and reads it. Only we write it,
-//! and we never make it: two makers could each have a file of their own.
+//! and we never make it: two makers could each have a file of their own. [`Watch`] is for a program
+//! beside the one that draws.
 
 use crate::link::{Link, Look, lock};
 use crate::map::{Access, Id, Map};
 use push_draw::Frame;
 use push_shm::{FRAME_BYTES, Framebuf, MODE_PASS, MODE_TAKEOVER, SHM_MAGIC};
 use std::fmt;
-use std::fs::OpenOptions;
 use std::mem::{offset_of, size_of};
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, Ordering::*, fence};
+use std::time::Duration;
 
 const MODE: usize = offset_of!(Framebuf, mode);
 const SEQ: usize = offset_of!(Framebuf, frame_seq);
@@ -37,6 +38,11 @@ pub struct Screen {
 }
 
 impl Screen {
+    /// Only looks: for a program that does not draw.
+    pub fn watch(path: &Path) -> Watch {
+        Watch(Link::at(path, size_of::<Framebuf>()))
+    }
+
     pub fn at(path: &Path) -> Self {
         Screen {
             link: Link::at(path, size_of::<Framebuf>()),
@@ -52,7 +58,7 @@ impl Screen {
     pub fn ensure(&self) -> Option<u32> {
         let mut first = None;
         self.link.ensure(|path| {
-            let m = open(path)?;
+            let m = open(path, Access::Write)?;
             let seq = m.load(SEQ);
             if seq > 0 && !self.keep_mode.load(Relaxed) && m.swap(MODE, MODE_TAKEOVER, MODE_PASS) {
                 crate::log(format_args!(
@@ -71,7 +77,7 @@ impl Screen {
     pub fn recheck(&self) -> bool {
         let new = self.link.recheck(|path, look| {
             let m = if look == Look::Other {
-                open(path)
+                open(path, Access::Write)
             } else {
                 None
             }?;
@@ -161,9 +167,74 @@ impl Screen {
     }
 }
 
+/// Tries for a whole picture. The writer needs far less than 1 ms for one.
+const TRIES: usize = 10;
+
+/// `framebuf` while another program draws. Mapped for reading only, and nothing here writes: only one
+/// program may draw, and `Screen::ensure` would take the screen away from it.
+pub struct Watch(Link);
+
+impl Watch {
+    pub fn ensure(&self) {
+        self.0.ensure(|path| open(path, Access::Read));
+    }
+
+    /// true: a new file.
+    pub fn recheck(&self) -> bool {
+        self.0.recheck(|path, look| {
+            if look == Look::Other {
+                open(path, Access::Read)
+            } else {
+                None
+            }
+        })
+    }
+
+    pub fn connected(&self) -> bool {
+        self.0.connected()
+    }
+
+    /// What was drawn last, and the mode. None: not connected (`out` stays).
+    ///
+    /// Not half of two pictures: the writer fills the first half, then the second. We read them the
+    /// other way round. A byte that was new in the second one is new in all of the first one, so the
+    /// same bytes in both are one picture. Else again after 1 ms. After 10 tries the first half as it
+    /// is: somebody keeps two different ones there, or never stops writing.
+    pub fn read_whole(&self, out: &mut Frame) -> Option<u32> {
+        for left in (0..TRIES).rev() {
+            let (whole, mode) = self.0.with(|m| {
+                m.copy_out(PIXELS + FRAME_BYTES, out);
+                fence(Acquire); // then the other one
+                (first_half(m, out), m.load_after_copy(MODE))
+            })?;
+            if whole || left == 0 {
+                return Some(mode);
+            }
+            std::thread::sleep(Duration::from_millis(1)); // nothing is locked
+        }
+        None
+    }
+}
+
+/// Copies the first half into `out`. true: the same was there. In small pieces, so nobody needs a
+/// second frame.
+fn first_half(m: &Map, out: &mut Frame) -> bool {
+    let mut piece = [0; 4096];
+    let mut same = true;
+    for (i, there) in out.as_chunks_mut().0.iter_mut().enumerate() {
+        m.copy_out(PIXELS + i * piece.len(), &mut piece);
+        if *there != piece {
+            *there = piece;
+            same = false;
+        }
+    }
+    same
+}
+
+const _: () = assert!(FRAME_BYTES.is_multiple_of(4096));
+
 // None: not there or not ready. No create, see above.
-fn open(path: &Path) -> Option<Map> {
-    let file = OpenOptions::new().read(true).write(true).open(path).ok()?;
-    let m = Map::new(file, size_of::<Framebuf>(), Access::Write)?;
+fn open(path: &Path, access: Access) -> Option<Map> {
+    let m = Map::open(path, size_of::<Framebuf>(), access)?;
     (m.load(offset_of!(Framebuf, magic)) == SHM_MAGIC).then_some(m)
 }

@@ -102,10 +102,24 @@ func (s *Store) Finish() error {
 	return err
 }
 
+// errLate: Live must start now, and somebody else may do it. No bundle moves
+// any more.
+var errLate = errors.New("no time left")
+
 // trash takes bundles out of the way with a rename. Same file system.
 type trash struct {
+	ctx context.Context // ended: no rename any more
 	dir string
 	n   int
+}
+
+// late is asked right before each rename of a bundle. Not between old one out
+// and new one in: its place would stay empty.
+func (t *trash) late() error {
+	if t.ctx.Err() != nil {
+		return errLate
+	}
+	return nil
 }
 
 // movedOut is written before a bundle leaves VST3Dir, next to where it goes:
@@ -115,13 +129,13 @@ type movedOut struct {
 	At   string `json:"at"`
 }
 
-func (s *Store) newTrash() (*trash, error) {
+func (s *Store) newTrash(ctx context.Context) (*trash, error) {
 	tmp := filepath.Join(s.Dir, "tmp")
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
 		return nil, err
 	}
 	dir, err := os.MkdirTemp(tmp, trashPrefix)
-	return &trash{dir: dir}, err
+	return &trash{ctx: ctx, dir: dir}, err
 }
 
 func (t *trash) slot(path string) string {
@@ -129,7 +143,12 @@ func (t *trash) slot(path string) string {
 	return filepath.Join(t.dir, fmt.Sprintf("%d-%s", t.n, filepath.Base(path)))
 }
 
-func (t *trash) take(path string) error { return os.Rename(path, t.slot(path)) }
+func (t *trash) take(path string) error {
+	if err := t.late(); err != nil {
+		return err
+	}
+	return os.Rename(path, t.slot(path))
+}
 
 func (t *trash) record(from, at string) error {
 	data, err := json.Marshal(movedOut{from, at})
@@ -229,10 +248,12 @@ func (s *Store) lockUntil(ctx context.Context) bool {
 }
 
 // ApplyWhileStopped puts staged bundles in and takes removed ones out. Live
-// must be stopped, so it ends after applyTime. A plugin with trouble or with
-// no time left stays as it is, for the next one. Tidy does the slow rest.
-func (s *Store) ApplyWhileStopped() error {
-	ctx, cancel := context.WithTimeout(context.Background(), applyTime)
+// must be stopped, so hashing ends after applyTime. ctx ended: no bundle moves
+// any more. A plugin with trouble or with no time left stays as it is, for the
+// next one. Tidy does the slow rest.
+func (s *Store) ApplyWhileStopped(ctx context.Context) error {
+	moves := ctx
+	ctx, cancel := context.WithTimeout(ctx, applyTime)
 	defer cancel()
 	if !s.lockUntil(ctx) {
 		s.tell("Push Manager was busy, so no plugin changed. Press Restart Live again.")
@@ -243,7 +264,7 @@ func (s *Store) ApplyWhileStopped() error {
 	if err != nil {
 		return err
 	}
-	t, err := s.newTrash()
+	t, err := s.newTrash(moves)
 	if err != nil {
 		return err
 	}
@@ -276,6 +297,9 @@ func (s *Store) ApplyWhileStopped() error {
 			continue
 		}
 		st.set(p, stays)
+		if errors.Is(err, errLate) {
+			late, err = append(late, p.Name), nil
+		}
 		// one save per plugin: old bundle is in trash until the state knows
 		errs = errors.Join(errs, err, s.syncBundles(), s.save(st))
 	}
@@ -426,6 +450,11 @@ func (s *Store) swap(p *Plugin, path string, t *trash, same hashed) error {
 			return err
 		}
 	}
+	if out == "" {
+		if err := t.late(); err != nil {
+			return err
+		}
+	}
 	if err := os.Rename(path, to); err != nil {
 		if out != "" {
 			err = errors.Join(err, os.Rename(out, to))
@@ -457,27 +486,42 @@ func (s *Store) moveOut(to string, t *trash, ours bool) (out string, err error) 
 	if err := t.record(to, out); err != nil {
 		return "", err
 	}
+	if err := t.late(); err != nil { // after the slow sync of the record
+		return "", err
+	}
 	return out, os.Rename(to, out)
 }
 
 // dropOld takes out bundles of ours that the new version does not have.
 func (s *Store) dropOld(p *Plugin, t *trash, same hashed) error {
 	var errs error
+	var left []string
 	for _, path := range p.Drop {
 		if same.is(path, p.Bundles[path]) {
 			if err := t.take(path); err != nil {
 				errs = errors.Join(errs, err)
+				if err == errLate {
+					left = append(left, path) // goes at the next restart
+				}
 				continue // stays ours, goes with the plugin
 			}
 		}
 		delete(p.Bundles, path)
 	}
-	p.Drop = nil
+	p.Drop = left
 	return errs
 }
 
 // takeOut moves p's bundles to trash. A changed one stays and is the user's.
 func (s *Store) takeOut(p *Plugin, t *trash, same hashed) (stays bool, errs error) {
+	// it went in, but that was not saved: ours is in its place, whatever the state says of that
+	for path, hash := range maps.Clone(p.Bundles) {
+		to := filepath.Join(s.VST3Dir, filepath.Base(path))
+		if filepath.Dir(path) == s.staged() && !exists(path) && same.is(to, hash) {
+			delete(p.Bundles, path)
+			p.Bundles[to] = hash
+		}
+	}
 	for _, path := range slices.Sorted(maps.Keys(p.Bundles)) {
 		switch {
 		case !exists(path):
@@ -571,7 +615,7 @@ func (s *Store) fillHoles(st State, only bool) (State, error) {
 		if p.Phase != phaseStaged || !s.waits(p) || only && !s.hasEmpty(p) {
 			continue
 		}
-		t, err := s.newTrash()
+		t, err := s.newTrash(context.Background())
 		if err != nil {
 			return st, errors.Join(errs, err)
 		}

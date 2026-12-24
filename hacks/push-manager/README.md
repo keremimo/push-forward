@@ -15,14 +15,14 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 |--------|------|-------------|
 | `GET` | `/` | Embedded single-page UI |
 | `GET` | `/api/roots` | List configured allowed root directories |
-| `GET` | `/api/list?path=<dir>` | Directory listing (JSON array of `Entry`) |
-| `GET` | `/api/download?path=<path>` | Download file; if path is a directory, streams a `.zip` |
-| `POST` | `/api/upload?path=<dir>` | Upload file(s) into directory. Multipart form. Optional `relativePath` field preserves folder structure for directory uploads. An upload may take as long as it needs. It ends after 60 seconds without data. |
+| `GET` | `/api/list?path=<dir>` | Directory listing (JSON array of `Entry`). Folders first, then by name; names that differ only in capital letters come in the order of their bytes |
+| `GET` | `/api/download?path=<path>` | Download file; if path is a directory, streams a `.zip`. If something goes wrong in the middle, the connection breaks off, so the browser says that the download failed. A ZIP says "made by Unix", and gives each file the mode 0644 and the date 1 January 1980 |
+| `POST` | `/api/upload?path=<dir>` | Upload file(s) into directory. Multipart form. Optional `relativePath` field preserves folder structure for directory uploads. An upload may take as long as it needs. It ends after 60 seconds without data. Nothing is saved before the whole form has arrived. 413 `The upload is too big: 512 MB at most.` (the limit is in `hack.json`), 507 `Not enough space: ...`, 409 if the drive is not plugged in or if another program made a file with this name meanwhile, 400 if the form is broken or cut. |
 | `DELETE` | `/api/delete?path=<path>` | Delete file or empty directory. A link: only the link |
 | `DELETE` | `/api/delete?path=<path>&recursive=true` | Delete file or directory tree. Links in it are removed, not followed. 409 if another disk is mounted in it: then nothing is deleted |
 | `POST` | `/api/rename` | Rename/move. JSON body: `{"old": "/abs/path", "new": "/abs/path"}` |
-| `POST` | `/api/copy` | Copy file or directory tree. JSON body: `{"src": "/abs/path", "dst": "/abs/path"}`. Both paths must be within allowed roots. Destination must not already exist. Chowns result to match destination directory owner. A link to a file in the allowed roots is copied as that file. Any other link stops the copy before anything is written. |
-| `POST` | `/api/unmount?path=<path>` | Unmount a removable drive. Path must be directly under `/run/media/`. Calls `syscall.Unmount` then removes the udev lock file (`/tmp/.automount-<name>`) so the drive can be re-mounted on next plug. |
+| `POST` | `/api/copy` | Copy file or directory tree. JSON body: `{"src": "/abs/path", "dst": "/abs/path"}`. Both paths must be within allowed roots. Destination must not already exist. Chowns result to match destination directory owner. A link to a file in the allowed roots is copied as that file. Any other link stops the copy before anything is written. If a copy fails, nothing of it is left. 507 if there is not enough space. 409 if a file gets shorter while it is copied, or if two names in a folder are the same on the target disk (`A.wav` and `a.wav` on a FAT drive). |
+| `POST` | `/api/unmount?path=<path>` | Unmount a removable drive. Path must be directly under `/run/media/`. A link there is refused (500). Unmounts the drive, then removes the udev lock file (`/tmp/.automount-<name>`) so the drive can be mounted again when it is plugged in. |
 | `GET` | `/api/update/status` | Push Hack update state: `installed`, `latest`, `available`, `visible` (show the bar), `dismissed`, `refused` (why a newer release is not offered, or empty), `needs_installer` (refused, because only `install.sh` can bring it; the bar shows then too), `last_check`, `next_check`, `last_error`, `auto_check`, `include_prerelease`, `apply` (an update in progress or its failure), `result` (how the last update ended). Makes no request. |
 | `POST` | `/api/update/check` | Check GitHub now. Returns the new status. `429` if the last try was under a minute ago. A failed request is `200` with `last_error` set. |
 | `POST` | `/api/update/apply` | Body `{"version":"0.1.11-alpha"}`. Must be the newest known release. `202` and the status; `409` if not allowed (reason in the body), also while a plugin job runs or Live restarts; `429` if an update already runs. Progress is `apply.phase` in the status. |
@@ -30,7 +30,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/update/dismiss` | Body `{"version":"0.1.11-alpha"}`. Hides the bar for that version. |
 | `GET`/`POST` | `/api/update/settings` | `{"auto_check":bool,"include_prerelease":bool}`; POST takes either or both. |
 | `GET` | `/api/stats` | System stats: CPU %, memory, disk, IP addresses, battery, uptime, hotspot password |
-| `GET` | `/api/vst3` | VST3 scanning: `{state, file, plugins, busy, error}`. `state` is `on`, `off` or `unknown` (the `Preferences.cfg` layout is not the expected one). `plugins` counts `.vst3` folders in `/data/.vst3`. |
+| `GET` | `/api/vst3` | VST3 scanning: `{state, file, plugins, busy, error}`. `state` is `on`, `off` or `unknown` (the `Preferences.cfg` layout is not the expected one). `error` says why the file cannot be read, or what the last restart of Live could not do. `plugins` counts `.vst3` folders in `/data/.vst3`. |
 | `POST` | `/api/vst3` | Body `{"enabled": bool}`. Sets the flag `AreSystemPathsEnabled` and restarts the Push stack (`restarting: true`). If the flag has this value already, nothing happens. 409 while a restart runs, while a job of the [Plugins page](#plugins-page) runs, while a plugin or preset set is being removed, or while Push Hack updates itself. 422 when the file is missing or its layout is wrong. **The Live session ends.** |
 | `GET` | `/api/safestart` | Is Push Hack's screen on, why not, and what the next start does. See [Safe start](#safe-start). |
 | `POST` | `/api/safestart/prepare` | Prepare for a system update: the hacks go off now, the screen from the next start. |
@@ -50,11 +50,11 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/display/mode` | Set display mode. JSON body: `{"mode": 0\|1\|2}` (0=passthrough, 1=bar overlay, 2=custom). Entering mode 2 clears framebuf to black — no stale pixels from a previous session. 409 while Push Hack Home or an app owns the surface, unless the call comes from the owning app (header `X-Push-Hack-App`). |
 | `POST` | `/api/display/image` | Upload image to display. Multipart form field `image` (PNG or JPEG). Scales to 960×160. Does **not** auto-set mode — caller must set mode=2 explicitly before sending frames. 409 unless the caller may draw: without `X-Push-Hack-App` only while nothing of Push Hack Home owns the surface, with it only while that app owns it. |
 | `POST` | `/api/display/frame` | Send one raw frame, `application/octet-stream`: exactly 327680 bytes of BGR565 little-endian at the framebuffer's 1024-pixel stride (`core/display.EncodeFrame`, `pmclient.PushFrame`). No decoding: about 1 ms a frame on device, against about 11 ms for a PNG through `/image`. Does not change the mode. The same 409 rule as `/image`: only the owner's frames reach the screen. |
-| `GET` | `/api/display/screenshot` | PNG of the current framebuf (960×160). Reads shm back (`shmReadFrame`) and encodes via `bgr565ToImage`+`png.Encode`. For the real screen, native Ableton UI included, use `/api/display/mirror` instead. Only reflects **push-manager-owned** frames (Shadow UI, OSD, image upload) — the native Ableton UI is never copied into shm in passthrough, so it can't be captured (use `/api/display/mirror` for that). `X-Display-Mode` response header (`0`/`1`/`2`) lets the client warn when not in takeover (frame is stale). `Content-Disposition: attachment; filename="push-screenshot.png"`. Returns 503 if the hook isn't connected. |
+| `GET` | `/api/display/screenshot` | PNG of the current framebuf (960×160). For the real screen, native Ableton UI included, use `/api/display/mirror` instead. Only reflects **push-manager-owned** frames (Shadow UI, OSD, image upload) — the native Ableton UI is never copied into shm in passthrough, so it can't be captured (use `/api/display/mirror` for that). `X-Display-Mode` response header (`0`/`1`/`2`) lets the client warn when not in takeover (frame is stale). `Content-Disposition: attachment; filename="push-screenshot.png"`. Returns 503 if the hook isn't connected. |
 | `GET` | `/api/display/mirror` | A web page that shows the screen live, in every mode, with the native Ableton UI too. It draws into a `<canvas>` from `/api/display/mirror/frame`. The source is the hook's `mirror` file (see [push-display](../push-display/README.md)). Returns 503 if the hook has no mirror file: it needs the newer `push_hook.so`, loaded by a Push3 restart. |
-| `GET` | `/api/display/mirror/frame` | The newest screen frame as one PNG, 1920×320: the 960×160 screen with every pixel repeated 2×2 on the Push (`mirrorScale`), so the page can show it at 960 CSS pixels wide and stay sharp on a Retina display.  number in `X-Mirror-Seq`. `?since=<seq>` returns `204` with no body when nothing changed. At most 15 new pictures a second, encoded only when the pixels changed and only when asked. Lossless, so text and colors stay exact. (An MJPEG stream was tried first and lagged in Chrome.) |
+| `GET` | `/api/display/mirror/frame` | The newest screen frame as one PNG, 1920×320: the 960×160 screen with every pixel repeated 2×2 on the Push (`mirrorScale`), so the page can show it at 960 CSS pixels wide and stay sharp on a Retina display. Its number is in `X-Mirror-Seq`. `?since=<seq>` returns `204` with no body when nothing changed. This answer comes after up to 1 second: a new picture in that time is sent at once. If the hook stopped in the middle of a frame, the answer is 503, unless somebody watched in the last 10 seconds. At most 15 new pictures a second, encoded only when the pixels changed and only when asked. Lossless, so text and colors stay exact. (An MJPEG stream was tried first and lagged in Chrome.) |
 | `GET` | `/api/assets/<path>` | Proxy Push's own PNG assets from `/opt/push3/products/push3/assets/Images/`. Cached 24h. |
-| `GET` | `/api/status` | Health check + config summary. `hack_version` is the Push Hack release this binary was built from (`version` is the `hack.json` field). |
+| `GET` | `/api/status` | Health check + config summary. `hack_version` is the Push Hack release this binary was built from (`version` is the `hack.json` field). `parts` says who answers the routes of Files and of the screen picture, see "The part in Rust". |
 | `GET` | `/api/midi/events?n=<N>` | Return last N MIDI events from ring buffer (default 50). JSON: `{connected, total, write_idx, events[]}` |
 | `GET` | `/api/midi/stream` | SSE stream of live MIDI events. Sends `event: connected` on open, then `data: {json}` per event. |
 | `POST` | `/api/midi/filter` | Set MIDI intercept (409 while Push Hack Home or an app owns the surface, unless from the owning app). JSON body: `{"enabled": true\|false, "pass_cc": [85, 86]}`. `pass_cc` (CC 0-87) lists buttons that still reach Live while intercept is on; it is replaced on every enable and cleared on disable. Enabling through this API also means a hack paints the LEDs, so push-manager repaints Live's LEDs when the filter goes off. Writes to `midiflt` shm file read by push_hook.so. When enabled, the `snd_seq_event_input` hook inside Push3's process neutralizes Note On/Off, CC, Poly Pressure, Program Change, Channel Pressure, and Pitch Bend events (types 6–13) before RtMidi reads them — Live sees no input. SysEx and Active Sensing always pass through. When intercept goes off after the LEDs were cleared (Shadow UI, chord), push-manager repaints Push's button and pad LEDs by sending Shift and a pad-mode change to Push3's own MIDI input (see `docs/push3-internals.md`, "LED state after intercept OFF"). |
@@ -79,7 +79,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/live/plugin-folders/add` | `{plugin, path:["Airwindows","Reverb"]}`. Puts a plugin in a folder and makes missing folders. Safe to repeat. 400 for a bad name; 422 if the file on disk is not valid. |
 | `POST` | `/api/live/plugin-folders/remove` | `{plugin, path:[…]}`. Takes a plugin out of a folder. The folder stays in the file. |
 | `GET` | `/api/pluginracks` | State of the plugin racks: `{enabled, running, last:{written, removed, failed, err, errors}, last_run}`. `written` counts only new or changed files. `err` is set when nothing changed. `errors` lists problems while the rest still ran. Off by default. |
-| `POST` | `/api/pluginracks` | `{enabled: bool}`. Saves `/data/push-hack/pluginracks/settings.json`. `true` starts a sync, `false` removes every rack and default parameter list (`Default.appc`) Push Manager wrote (and nothing else). 409 while a run is going. A timer checks Live's plugin database every 3 s and syncs when it changed. |
+| `POST` | `/api/pluginracks` | `{enabled: bool}`. Saves `/data/push-hack/pluginracks/settings.json`. `true` starts a sync, `false` removes every rack and default parameter list (`Default.appc`) Push Manager wrote (and nothing else). A rack that you changed and saved under the same name is yours: it stays, and the plugin's own rack is written beside it as "Name (2)". 409 while a run is going. A timer checks Live's plugin database every 3 s and syncs when it changed. |
 | `POST` | `/api/pluginracks/rebuild` | Starts a sync now. 409 when the switch is off or a run is going. |
 | `GET` | `/api/live/tempo` | Returns the current Live song tempo. Sends `transport.get` to the PushHack Remote Script and returns `{ok:true, bpm:124.0}`. Requires the PushHack Remote Script active in Live. Returns `{ok:false, error}` if the Remote Script is unreachable. |
 | `GET` | `/api/live/scale` | The Set's scale, the one Push's Scale button edits: `{ok:true, supported:true, root:9, name:"Minor", intervals:[0,2,3,5,7,8,10], mode:true}` (`root` 0-11 with 0 = C). Sends `get_scale` to the PushHack Remote Script (0.3 or later). `supported` is false on a Live without the scale API. |
@@ -128,6 +128,19 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 
 `removable: true` is set for entries discovered under `/run/media` — these are auto-mounted USB drives. Regular configured roots have `removable` omitted/false.
 
+### Rules for all file routes
+
+These are the rules of the Rust part. "The part in Rust" says where the Go code differs.
+
+- **JSON bodies** (`rename`, `copy`): the keys must be written exactly as here, in small letters. Nothing may follow the JSON, and it may have 64 KiB at most. Half an escape (`"\ud83d"`) or bytes that are not UTF-8 are refused. In all these cases the answer is 400 `invalid request body`.
+- **Names:** a name may start with two dots (`..x`). A control character in the name of a download becomes a space.
+- **Routes** must be written in plain letters. `/api/%6cist` gives 404.
+- **Depth:** copy, delete and ZIP refuse a folder with more than 200 levels: 409 `There are more than 200 folders inside each other here. Nothing was changed.`
+- **`mod_time`** is in UTC (it ends in `Z`).
+- **Errors of the system** are written as `<name>: <reason>`, for example `a.wav: No such file or directory`. Use the status code in a program, not the text.
+- **503** `Push Manager is busy. Try again in a moment.`: the request waited for 10 seconds, because too much was running, or because its drive does not answer. A list, a change or a download was not begun. A copy or an upload can also stop in the middle: then its temporary files are removed, as after every error. A ZIP that has begun breaks off.
+- **A drive that hangs** stops only itself. At most 3 requests at the same time work on one drive, and at most 12 on all drives together. The others wait. So `/data`, the state of the Push and the picture of its screen always have a free place. What counts is where a path leads: a link in `/data/Music` that leads to a drive counts for that drive. A copy from one drive to another needs a place on both. It takes both or none, so it never holds up the good drive while it waits for the bad one. The list of `/run/media` counts as a drive of its own, because it looks at all of them.
+
 ### Stats JSON shape
 
 ```json
@@ -137,7 +150,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
     { "name": "Ableton Index", "cpu": 26.1 },
     { "name": "Live",          "cpu": 8.5  },
     { "name": "Push3",         "cpu": 7.3  },
-    { "name": "push-manager",  "cpu": 0.1  }
+    { "name": "Push Manager",  "cpu": 0.1  }
   ],
   "memory": { "total": 7964778496, "used": 2147483648, "free": 5817294848 },
   "disk":   { "total": 215485054976, "used": 12884901888, "free": 202600153088 },
@@ -147,7 +160,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 }
 ```
 
-CPU is sampled over a single 250ms window: two `/proc/stat` readings for overall CPU%, plus two `/proc/<pid>/stat` readings per watched process. `top_procs` lists Ableton Index, Live, Push3, and push-manager sorted in that fixed order; a process is omitted if its PID is not found. `hotspot_password` is read from the first non-empty `hotspot_password` key found in any `PushPreferences.json` matching `/data/.config/Ableton/Live */PushPreferences.json`; omitted if not found.
+CPU is sampled over a single 250ms window: two `/proc/stat` readings for overall CPU%, plus two `/proc/<pid>/stat` readings per watched process. `top_procs` lists Ableton Index, Live, Push3, and push-manager sorted in that fixed order; a process is omitted if its PID is not found. "Push Manager" counts both of its programs together, the Go one and the Rust one (`pm-parts`). `hotspot_password` is read from the first non-empty `hotspot_password` key found in any `PushPreferences.json` matching `/data/.config/Ableton/Live */PushPreferences.json`; omitted if not found.
 
 **Battery:** The `battery` field comes from the power-state SysEx on the Live Port (`power.go`), not from sysfs (`/sys/class/power_supply/` is empty on Push 3). push-manager only listens: Push3 asks for the state once a second. `percent` is the battery level. `status` is `Charging`, `Plugged in` or `Discharging`. The Stats bar is blue, red at 10 % or less, green at 100 %. The field is left out until the first reply arrives (about 30 s after a cold boot) and when no reply came for 5 s.
 
@@ -163,11 +176,13 @@ Live reads the flag only at start. Live has no call to scan again, and a change 
 2. Check the byte layout. If it is wrong, stop with an error. Live keeps running.
 3. If the flag has the wanted value, stop. Nothing restarts.
 4. Copy the file to `/data/push-hack/backup/Preferences.cfg.bak`. If this fails, stop with an error.
-5. Answer the HTTP request. Then turn MIDI intercept off and close the Shadow UI (the same two steps as `/api/display/mode`), run `/etc/init.d/push3 stop`, and wait 5 seconds.
-6. Change the one flag byte through a temporary file and a rename. Keep owner and mode. Read the file again. If the byte is wrong, write the old content back.
-7. Run `/etc/init.d/push3 start`. This runs after an error too, so Push does not stay without Live. If the start fails and Live does not run, it is tried again, 3 times in all.
+5. Answer the HTTP request. Then write the file `live-stopped` and start the guard (see below). If one of them fails, stop: Live keeps running, and the page says "Live could not be restarted safely, so nothing was changed. Try again." Then turn MIDI intercept off and close the Shadow UI (the same two steps as `/api/display/mode`), run `/etc/init.d/push3 stop`, wait until no process of the old Live is there, and wait 5 seconds more. After 30 seconds, end what is left of the old Live, with the programs of Ableton that it started. If that does not help in 10 seconds, change nothing.
+6. Read the file again, because Live saves it while it runs. Do steps 2 to 4 with the new content. If the layout is wrong now, do not touch the file. Change the one flag byte through a temporary file, a sync and a rename. Keep owner and mode. Read the file again. If it is not what was written, write the old content back.
+7. Run `/etc/init.d/push3 start`, and wait until a new Live is there and stays for 3 seconds. This runs after an error too, so Push does not stay without Live. If neither Live nor its launcher is there after 5 seconds, it is tried again, 3 times in all. If only the launcher is there, wait up to 60 seconds. If Live comes later than that, the error message goes away the next time the page asks.
 
-While Live is stopped, the file `/data/push-hack/plugins/live-stopped` exists. If push-manager dies in that time, its next start finds the file and starts Live.
+Each run of `push3` has 30 seconds. Live starts at normal priority, as at a boot. Only push-manager itself runs at nice 19.
+
+While Live is stopped, the file `/data/push-hack/plugins/live-stopped` exists, and a second process of push-manager runs, the guard (`pm-live`). If push-manager dies in that time, the guard starts Live. If the guard cannot do it either, the next start of push-manager finds the file, waits 5 seconds after the old Live is gone, and starts Live. More: [docs/architecture.md](../../docs/architecture.md), "How plugins are installed".
 
 The switch does nothing while a plugin job runs (409). **Restart Live** on the Plugins page uses the same code, and turns scanning on when an installed plugin needs it.
 
@@ -268,7 +283,7 @@ curl -F 'relativePath=Lead.vital' -F 'file=@Lead.vital' http://push.local:7701/a
 
 **The question before Restart Live** names each plugin that goes away. Push Manager does not know if the open Set uses it: the PushHack Remote Script has no call that lists the devices of a whole Set.
 
-**A restart** stops Live, puts plugins in and takes them out (20 seconds at most), and starts Live again. Then, with Live back, it deletes the old plugins and the presets that came with a removed plugin. If scanning is off and a managed plugin needs it, the same restart turns it on. The start is tried 3 times. While Live is stopped, the file `/data/push-hack/plugins/live-stopped` exists. If push-manager dies in that time, its next start finds the file and starts Live.
+**A restart** stops Live, puts plugins in and takes them out (20 seconds at most), and starts Live again. Then, with Live back, it deletes the old plugins and the presets that came with a removed plugin. If scanning is off and a managed plugin needs it, the same restart turns it on. The start is tried 3 times, until Live really runs. If push-manager dies while Live is stopped, a second process starts Live (see "VST3 scanning switch" above).
 
 ## Safe start
 
@@ -304,12 +319,12 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
 
 ## Security model
 
-- **Path traversal prevention:** every path is checked twice (`src/files.go`). First the text of the path must be under `allowed_roots`. Then all links in it are followed, and the result must be under the real folder of a root again. If not, the answer is 403 and `This link leads out of the folders that Push Manager may use.` If the root itself is not there, the answer is 404.
+- **Path traversal prevention:** every path is checked twice (`daemon/src/files/place.rs`; Go's own code: `src/files.go`). First the text of the path must be under `allowed_roots`. Then all links in it are followed, and the result must be under the real folder of a root again. If not, the answer is 403 and `This link leads out of the folders that Push Manager may use.` If the root itself is not there, the answer is 404.
   - Links from one allowed root to another work.
-  - After the check, all work goes through `os.Root`. A link that somebody puts in after the check cannot lead out of the root. It can still lead to another folder in the same root. Each drive under `/run/media` is its own root here, so it cannot lead to another drive.
+  - After the check, all work goes through opened folders and single names, and no link is followed any more. If somebody changes a folder into a link after the check, the answer is 409 `Somebody changed this folder just now. Try again.` (Go's code uses `os.Root` here. There such a link can still lead to another folder in the same root.)
   - Delete and rename act on a link itself, never on its target.
   - A folder ZIP leaves out links to folders, broken links and links that lead out. The log names them.
-  - Only plain files can be read. A pipe, a socket or a device gets 403, and a folder ZIP leaves it out.
+  - Only plain files can be read. A pipe, a socket or a device gets 403, and a folder ZIP leaves it out. Any other error ends the ZIP, and the download fails.
 - **Advanced mode:** the checkbox on the home page adds `advanced=1` to `/api/roots`, `/api/list` and `/api/download`. Then `/data` is a root, hidden files show, and any path under `/data` can be listed or downloaded. It is read-only: upload, delete, rename and copy stay on `allowed_roots`, and a folder ZIP is refused outside them. The choice is kept in the browser (`localStorage`).
 - **Changes from other web sites:** only Push Manager's own page can change something from a browser. `src/origin.go` checks every request before its route runs (`http.CrossOriginProtection`: the headers `Sec-Fetch-Site` and `Origin`).
   - A `POST`, `PUT` or `DELETE` from a page on another host or another port gets 403 and `{"ok": false, "error": "This request comes from another web site."}`. This includes the page of a hack on the same Push.
@@ -325,8 +340,13 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
 - **Read-only mode:** set `"read_only": true` in `hack.json` to disable all write operations.
 - **Root protection:** cannot delete or rename an allowed root directory itself, or a folder that contains one. Each folder directly under `/run/media` counts as a root: a USB drive cannot be deleted or renamed, but the files and folders on it can. The Files tab on the Push has the same rule.
 - **Never into another disk:** before a folder is deleted, Push Manager looks at everything in it. If another disk is mounted there, the answer is 409 and `Another disk is mounted in this folder. Nothing was deleted.` This includes a folder of the same disk that is mounted a second time (bind mount). A kernel older than 5.8 cannot tell that one apart; the Push has 5.15. A disk that somebody mounts between the look and the delete is not seen. Rename moves a mounted disk along with its folder, and copy only reads it.
-- **Atomic uploads:** a file is written under a random name (`.push-upload-...`) in the target folder and then renamed. The same for copies. This prevents partial files. If it replaces a file, it is first written out to the disk (`fsync`), so a power cut leaves the old or the new file.
-- **USB drives:** the answer to an upload, copy, rename or delete comes only when the change is saved on the drive. After it you can pull the drive out. So these actions take longer on a slow drive. Do not pull the drive out before the answer. If the drive reports an error while it saves, the answer is 500 and `The drive reported an error while saving. The change may be lost or not complete`, with the reason. On the Push's own disk Push Manager does not wait: nobody pulls it out, and Live records there. A power cut in the first 30 seconds or so can lose a new file there, but never the old version of a file that was replaced. Code: `saver` in `src/files.go`. Tests: `make -C hacks/push-manager test-drives` (Docker). If the power fails during a write, this file can stay in the folder.
+- **Atomic uploads:** an upload or a copy is written under a random name and gets its real name at the end, when all of it is there. So there are no partial files. On the Push's own disk the temporary files are in `files-tmp/` in the folder of Push Manager. Only root can read this folder, and it is emptied at each start. On another disk they are in the target folder and are called `.push-upload-...`. A file that replaces another one is first written out to the disk (`fsync`), so a power cut leaves the old or the new file.
+- **Free space:** on the Push's own disk 1 GiB always stays free, because Live may record. If an upload or a copy needs more, the answer is 507 and nothing is left of it.
+- **Other programs of the Push first:** on the Push's own disk, Push Manager writes in parts of 4 MiB. Of one file, the next part comes only when the part before is on the disk. All actions together have at most 16 MiB on their way. There is a real sync only for a copy or when a file is replaced, always before the new file or folder gets its name. Before it begins, all of these parts are on the disk: else the disk's journal waits for them, and a recording in Live waits for the journal. Only the new files and folders of a copy, and uploaded files that replace others, are synced. So data that other programs left waiting is not written with it. Of many files, 64 are synced in one go, then other actions have their turn. On ext4 with a journal, as on the Push, such a group needs only one `fsync`: first the data of all its files is written, then the last one gets its own time once more, and the `fsync` of this one writes everything that the journal has until then. An `fsync` for each file would fill the journal of the Push, which has only 4 MB, and Live waits while it is emptied. On any other disk each file gets its own `fsync`. Only if another program has moved such a file away meanwhile, Push Manager syncs the whole disk. Plugins and preset sets are installed in the same way, in the same groups. The Python helper that unpacks them writes in the same parts, has 8 MiB waiting at most and never syncs. On a USB drive Live does not record, so there Push Manager syncs after every 16 MiB.
+- **Errors of the Push's own disk:** if the disk does not take a part of an upload or a copy, the answer is an error and nothing is saved. Push Manager does not wait for an upload of small new files (each less than 4 MiB). If the disk does not take one of those, the answer is already 200, and only the log has the error (`the disk did not take all of ...`).
+- **USB drives:** the answer to an upload, copy, rename or delete comes only when the change is saved on the drive. After it you can pull the drive out. So these actions take longer on a slow drive. Do not pull the drive out before the answer. If the drive reports an error while it saves, the answer is 500 and `The drive reported an error while saving. The change may be lost or not complete`, with the reason. On the Push's own disk Push Manager does not wait: nobody pulls it out, and Live records there. A power cut in the first 30 seconds or so can lose a new file there, but never the old version of a file that was replaced. Code: `daemon/src/files/shelf.rs` and `steps.rs`; Go: `saver` in `src/files.go`. Tests: `make -C hacks/push-manager test-rust` and `test-drives` (Docker).
+- **Leftovers on a drive:** if you pull a drive out during an upload or a copy, or the power fails, a file `.push-upload-...` can stay on it. On most drives the next upload or copy to that folder removes it when it is older than a day. **On a FAT or exFAT drive Push Manager never removes it, and you should not delete it on the Push either:** it can share its data with a file that is whole, and deleting it would break that file. First let a computer repair the drive (Windows: Properties > Tools > Check. macOS: Disk Utility > First Aid). Then you can delete the leftover.
+- **Drive not plugged in:** an upload or a copy to `/run/media/<name>` needs a real drive there, else the answer is 409 `This drive is not plugged in.` Nothing can be written directly into `/run/media`.
 - **File ownership:** push-manager runs as root. All created/uploaded/copied files and directories are `chown`-ed to match the destination parent directory's owner (new folders too: they get the owner of the deepest folder that was there before). A copied folder keeps its mode, but not the setuid bit. The setgid bit comes from the folder above. This ensures files copied to `/data/Music/` are owned by `ableton:users` and are visible in Push's Live UI.
 - **Unmount scope:** `/api/unmount` only accepts paths directly under `/run/media/` — one level deep, no traversal.
 
@@ -341,6 +361,7 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
 | `-version` | Print the Push Hack release this binary comes from, then exit |
 | `-release-keys` | Print the numbers of the keys that updates must be signed with, one per line, then exit. Prints nothing if there are none |
 | `-finish-update`, `-update-dir <dir>` | Internal. The update helper uses them. Do not run them by hand. |
+| `-live-guard` | Internal. push-manager starts itself with it before it stops Live. Do not run it by hand. |
 
 ## Configuration (`hack.json`)
 
@@ -364,6 +385,66 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
 `${USER_DATA}` is resolved at deploy time by `install.sh` to the detected user data directory (typically `/data`).
 
 **`/run/media` is a special root.** Instead of exposing `/run/media` itself as a browsable directory, `handleRoots` enumerates its subdirectories and emits each mounted USB drive as its own root card. A device ID check (`syscall.Stat_t.Dev`) filters out leftover empty directories from previously-unmounted drives — only subdirectories on a different filesystem than `/run/media` (i.e. genuinely mounted drives) are included. Swap partition mounts (names starting with `swap`) are also excluded.
+
+---
+
+## The part in Rust
+
+Push Manager is moving from Go to Rust, one slice at a time. The Rust program is inside `push-manager`, so there is still one file to install. Go starts it from memory (in `top` it is called `pm-parts`), stays in front, and passes the routes of a slice to it. If the Rust part is not there, Go's own code answers.
+
+| Slice | Routes |
+|---|---|
+| `files` | `/api/roots`, `list`, `download`, `upload`, `delete`, `rename`, `copy`, `unmount`, `stats`, `input/usbhid`, `input/usbhid/status` |
+| `picture` | `/api/display/screenshot`, `mirror`, `mirror/frame` |
+| `plugins` | `/api/plugins` and all below it, `/api/vst3`, `/api/pluginracks`, `rebuild`, `/api/live/plugin-folders`, `add`, `remove` |
+
+`GET /api/status` shows it, for example `"parts": {"files": "rust", "picture": "go", "plugins": "rust"}`:
+
+| Value | Meaning |
+|---|---|
+| `rust` | The Rust part answers |
+| `go` | Go answers: the file `go-parts` says so |
+| `starting` | The Rust part starts, or waits for the one before it (see below). Go answers until it is ready |
+| `failed` | The Rust part cannot start, or it ended five times in 10 minutes. Go answers until Push Manager starts again. The log has the reason, in lines with `parts:` |
+
+**The plugins have one owner.** The Rust part and the Go code would write the same files, and both could stop Live. So Go does not answer these routes while the Rust part starts again. A request waits up to 3 seconds. Then it gets 503 `Push Manager is starting this part again. Try again in a moment.` with `Retry-After: 1`, and nothing was changed. The Plugins page shows this sentence. After **Add...** it also says `Add the files again.` Go becomes the owner only when the state is `failed` or `go`, and stays it until Push Manager starts again. The owner holds a lock on the empty file `/data/push-hack/plugins/owner.lock`. If an old process still holds it, the new owner tries again each second. In `failed`, the routes say the same 503 until Go has the lock. In `go`, `GET /api/plugins` says `Push Manager is still starting. Try again in a moment.` until then, and each change gets 409 with this text. The PLUGINS tab on the Push asks the owner too. While nobody answers, its 8th button is empty.
+
+Only one of these runs at a time, no matter who does it: a job, a change of plugins, a restart of Live, an update of Push Hack, Prepare for update. If the Rust part ends in the middle of a restart of Live, updates and Prepare say `Live is restarting. Try again when it is done.` until Live had time to come back (3 minutes at most, or as long as the guard works, see `src/vst3scan/guard.go`).
+
+If the Rust part ends, Push Manager starts it again after 1 second. A request that was running gets 502 `Push Manager restarted this part. Try again.` If the Rust part still runs, but its answer broke off before the first byte (for example a ZIP that cannot be made), the text is `The answer broke off before it began. Push Manager's log says why.` Push Manager never sends a request twice. Five ends in 10 minutes: Go answers until the next start of Push Manager.
+
+A USB drive that hangs can keep an old Rust part alive after Push Manager itself was restarted. Then the new part cannot start, because only one may use `files-tmp/`. This does not count as one of the five ends. Push Manager tries again after 5 seconds, after 10 seconds, and then every 30 seconds, until the drive answers or is pulled out. Go answers meanwhile. A route that has no Go code says 503 `Push Manager is starting this part again. Try again in a moment.` at once. The log says `the part before this one still runs` for the first three tries, and then once an hour.
+
+A drive can also hold the Rust part of this Push Manager, so that its process cannot end. Then the log says `its process cannot end: perhaps a drive hangs`, and the next one starts when it is gone. `what it asked for still goes on here` means the same for something that Go does for it, for example to give the screen back before a restart of Live.
+
+An upload that stops for 60 seconds gets 400 `The request was cut off: ...`. A download may take as long as it needs, and the client may pause it for almost 5 minutes. If 256 requests are running and none ends within 10 seconds, the next one gets 503 `Push Manager is busy. Try again in a moment.` If an answer breaks off in the middle, the connection closes, so a download never looks complete when it is not.
+
+**To use the Go code again**, put a text file `go-parts` beside `hack.json` and restart Push Manager. Write one name on each line: `files`, `picture`, `plugins`, or `all`, in small or capital letters. `#` starts a comment. It must be a plain file. Installs and updates do not touch this file. On the Push, as root:
+
+```bash
+echo all > /data/push-hack/hacks/push-manager/go-parts
+/etc/init.d/push-hack-push-manager restart
+```
+
+To use Rust again, delete the file and restart Push Manager. Until the Go code is removed in a later version, it stays complete.
+
+**What is different when Go answers.** The rules in this README are those of the Rust part. The Go code does the same work, but:
+
+- An upload lies in `/tmp` first. That is memory on the Push. Then it gets its temporary name beside the target, also on the Push's own disk.
+- A copy that fails can leave a part of the folder. No space is kept free for Live. A full disk gives 500 or 400, and an upload that is too big gives 400.
+- An upload to a drive that is not plugged in goes into memory and says 200.
+- A ZIP that fails in the middle can look complete, with files missing.
+- `mod_time` has the time zone of the Push. JSON keys may have capital letters. A name that starts with two dots is refused.
+- If a file is changed while it is copied, the copy can be too short, with the answer 200.
+- `modprobe` for USB input has no time limit. In the Rust part it ends after 30 seconds, with 500.
+- The mirror says "nothing new" (204) at once.
+- Plugins: **Cancel** can take up to 5 minutes. The scanning switch, the racks and the folders can be changed in read-only mode. Downloads, copies and uploads wait in memory until the disk takes them. A plugin that cannot be read counts as changed by you, and Push Manager leaves it alone from then on.
+
+All differences: the lists "Wanted differences" in `plans/2026-12-23-rust-push-manager-files.md` (F1 to F33) and `plans/2026-12-24-rust-push-manager-plugins.md` (F34 to F55).
+
+**One case needs a restart of the Push:** if the Rust part hangs in the kernel and Push Manager is killed at the same moment, the old part stays until the Push is turned off. Push Manager then says `failed`, and Go answers all routes.
+
+**Tests:** `make -C hacks/push-manager test-rust` (the Rust part), `test-compare` (Go against Rust, all routes) and `test-back` (everything that can go wrong with the Rust part, and updates from and to a release without it). All need Docker. See `test/README.md`.
 
 ---
 
@@ -550,7 +631,7 @@ Notes:
   - `.als` files → `Set.png`
   - `.asd` files → `DefaultSet.png`
   - Audio files (`.wav`, `.aif`, `.flac`, etc.) → `Audio.png`
-- **Folder zip download** — tap ⤓ to download entire folder as `.zip` (streamed, no temp file)
+- **Folder zip download** — tap ⤓ to download entire folder as `.zip` (streamed, no temp file). Links to folders, broken links and links that lead out are left out. If the ZIP cannot be finished, the browser says that the download failed
 - **File download** — tap ↓ or the filename
 - **Delete** — × button; folders show "delete all contents" warning, uses `?recursive=true`
 - **Rename** — ✎ button; bottom sheet with text input, Enter confirms, Esc cancels
@@ -559,12 +640,15 @@ Notes:
   2. Navigate to destination directory
   3. Tap "Paste here" in paste bar → `POST /api/copy` with `{src, dst}`
   4. Tap ✕ in paste bar to cancel
+  - If the copy fails, nothing of it is left
   - Destination path = current directory + source item name; fails if destination already exists
 
 ### Upload
 - Single "Upload ↑" button → dropdown: "Files" or "Folder"
 - **Files:** standard multi-file picker
-- **Folder:** `webkitdirectory` input; preserves full directory structure via `webkitRelativePath` → `FileOps.Upload()` on the Push creates intermediate directories
+- **Folder:** `webkitdirectory` input; preserves full directory structure via `webkitRelativePath` → Push Manager creates the folders on the way
+- Each upload is written directly to the disk where it will be. Its size is limited by `max_upload_size_mb` in `hack.json`
+- If the browser leaves in the middle, or the disk is full, nothing is saved
 - FileList captured as `Array.from()` before input is cleared (prevents live-collection invalidation bug)
 
 ### Sort
@@ -579,7 +663,7 @@ Sort bar above file list: **Name** / **Date** / **Size** / **Type**
 
 Click active button to toggle direction. "Date" defaults to newest-first.
 
-> **Note:** Only modification time (`mod_time`) is available on Linux via Go stdlib. For audio files recorded on Push this equals the recording timestamp; for project files it equals last-save time.
+> **Note:** Only modification time (`mod_time`) is shown. For audio files recorded on Push this equals the recording timestamp; for project files it equals last-save time.
 
 ### Browser tab
 Preset browser backed by the filesystem index (`presets.go`), no Live access for browsing.
@@ -597,8 +681,8 @@ Preset browser backed by the filesystem index (`presets.go`), no Live access for
 Auto-refreshes every 3 seconds. Shows:
 - CPU % (250ms sample from `/proc/stat`)
 - Memory used/total (from `/proc/meminfo`)
-- Storage used/total (from `syscall.Statfs` on first allowed root)
-- Network IPs (non-loopback IPv4 from `net.Interfaces()`)
+- Storage used/total (of the first allowed root)
+- Network IPs (IPv4, without loopback)
 - Hotspot password (from `PushPreferences.json`) — shown inline next to Network row in monospace
 - Uptime (from `/proc/uptime`)
 - A card **Push Hack update**: installed and latest version, last check, Check now, Update now, the two switches, and how the last update ended. See "Push Hack update" below.
@@ -1212,7 +1296,8 @@ when only push-manager is installed. Support can grep `Log.txt` for `push-hack l
 - `webkitdirectory` not supported on older iOS (< 15.0)
 - Directory download zip is streamed with no `Content-Length` — browser can't show download progress
 - Folder delete is irreversible (no trash); confirmation sheet required
-- Birth time (file creation date) not available via Go stdlib on Linux; `mod_time` used instead
+- Birth time (file creation date) is not shown; `mod_time` is used instead
+- An upload to the Push's own disk answers before the data is on the disk. A failing disk can report its error later, and then nobody sees it. For a file that replaces another one, Push Manager waits
 - Display hook requires push-display deployed and Push3 restarted; status dot shows red if hook not connected
 - Draw tab streams JPEG (lossy); very fine detail may not reproduce exactly — use Image upload for pixel-precise content
 - Display image upload accepts any resolution; server scales to 960×160 nearest-neighbor

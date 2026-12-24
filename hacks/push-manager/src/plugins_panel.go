@@ -11,8 +11,12 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
+	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -55,9 +59,11 @@ type PluginsPanel struct {
 	lastRefresh time.Time
 
 	// VST3 scan switch on button 8 (vst3.go). Two presses, because Live restarts.
-	vst3State  string // on | off | unknown; empty until the first read
-	vst3Busy   bool
-	vst3Prompt vst3scan.Prompt
+	vst3State string // on | off | unknown; empty until the first read
+	vst3Busy  bool
+	// +1 per confirmed press, and at its answer
+	vst3Presses int
+	vst3Prompt  vst3scan.Prompt
 }
 
 func newPluginsPanel() *PluginsPanel {
@@ -71,15 +77,36 @@ func (p *PluginsPanel) Label() string { return "PLUGINS" }
 // ── data ──────────────────────────────────────────────────────────────────────
 
 func (p *PluginsPanel) refresh() {
+	p.refreshList()
+	p.refreshVst3()
+}
+
+// refreshVst3 asks the owner of the plugins. It can be away for some seconds: the button is dark then.
+func (p *PluginsPanel) refreshVst3() {
+	p.mu.Lock()
+	presses := p.vst3Presses
+	p.mu.Unlock()
+	st := vst3scan.State{State: "unknown"}
+	code, answer, err := askVst3(http.MethodGet, nil)
+	if err != nil || code != http.StatusOK || json.Unmarshal(answer, &st) != nil {
+		st = vst3scan.State{State: "unknown"}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if presses != p.vst3Presses { // the answer is older than the press
+		return
+	}
+	p.vst3State, p.vst3Busy = st.State, st.Busy
+	if !st.Busy && p.status == vst3RestartMsg {
+		p.status = asciiOnly(st.Error) // why it did not work, else empty
+	}
+}
+
+func (p *PluginsPanel) refreshList() {
 	tree, note, err := loadPluginTree()
-	st := vst3.State() // file reads: outside the lock
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastRefresh = time.Now()
-	p.vst3State, p.vst3Busy = st.State, st.Busy
-	if !st.Busy && p.status == vst3RestartMsg {
-		p.status = ""
-	}
 	if err != nil {
 		p.status = "PushHack offline or too old?"
 		return
@@ -436,6 +463,7 @@ func (p *PluginsPanel) vst3Press() {
 	confirmed := p.vst3Prompt.Press(time.Now())
 	if confirmed {
 		p.vst3Busy = true
+		p.vst3Presses++
 		p.status = vst3RestartMsg
 	}
 	p.mu.Unlock()
@@ -445,8 +473,9 @@ func (p *PluginsPanel) vst3Press() {
 		return
 	}
 	go func() {
-		restarting, err := switchVst3(want)
+		restarting, err := setVst3(want)
 		p.mu.Lock()
+		p.vst3Presses++
 		if err != nil || !restarting {
 			p.vst3Busy = false
 			p.status = ""
@@ -457,6 +486,25 @@ func (p *PluginsPanel) vst3Press() {
 		p.mu.Unlock()
 		shadowUIRefreshBotLEDs()
 	}()
+}
+
+// setVst3 asks the owner of the plugins for the switch.
+func setVst3(want bool) (restarting bool, err error) {
+	code, answer, err := askVst3(http.MethodPost, fmt.Appendf(nil, `{"enabled": %t}`, want))
+	if err != nil {
+		return false, err
+	}
+	if code != http.StatusOK {
+		text := strings.TrimSpace(string(answer))
+		var a struct{ Error string }
+		if json.Unmarshal(answer, &a) == nil && a.Error != "" {
+			text = a.Error
+		}
+		return false, errors.New(text)
+	}
+	var a struct{ Restarting bool }
+	err = json.Unmarshal(answer, &a)
+	return a.Restarting, err
 }
 
 // renderVst3Prompt covers the list with the restart notice. Caller holds p.mu.

@@ -12,8 +12,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"push-manager/vst3scan"
@@ -27,7 +25,6 @@ var vst3 = newVst3()
 // Push3 is about to rebuild, intercept holding the MIDI Push3 needs back).
 func newVst3() *vst3scan.Ctl {
 	c := vst3scan.New()
-	c.Running = liveRunning
 	c.Planned = func() error { return safeStart.Planned() }
 	c.BeforeStop = func() {
 		if filt := ensureMidiFilt(); filt != nil {
@@ -43,39 +40,22 @@ var errHeld = errors.New("Something else is being changed. Try again in a moment
 
 var errPluginJob = errors.New("A plugin job is running. Try again when it is done.")
 
-// switchVst3: the one way to the switch, for the page and the Shadow UI.
+// switchVst3: the one way to the switch in our own code, for the page and the Shadow UI.
 // Not during a plugin job: it would lose Live in the middle of its work.
 func switchVst3(want bool) (restarting bool, err error) {
 	st := &pluginsState
 	st.Lock()
 	defer st.Unlock() // no job may start before busy is set
-	if st.job.Running {
+	if turn.job() {
 		return false, errPluginJob
 	}
-	if st.held {
+	if turn.held() {
 		return false, heldErr()
 	}
 	if updateRunningFn() { // it restarts us: Live would stay stopped
 		return false, errUpdateRuns
 	}
 	return vst3.Set(want)
-}
-
-// liveRunning: Live, or what will start it: Push3 and its launcher.
-func liveRunning() bool {
-	files, _ := filepath.Glob("/proc/[0-9]*/cmdline")
-	for _, f := range files {
-		raw, err := os.ReadFile(f)
-		if err != nil {
-			continue
-		}
-		for _, name := range []string{"/opt/push3/Live", "/opt/push3/Push3", "push3-launcher"} {
-			if strings.Contains(string(raw), name) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // uptime of the system. Not readable: long.

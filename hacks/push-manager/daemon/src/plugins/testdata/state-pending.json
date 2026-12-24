@@ -1,0 +1,42 @@
+{
+ "version": 1,
+ "plugins": [
+  {
+   "id": "vital",
+   "name": "Vital",
+   "version": "1.5.5",
+   "phase": "ready",
+   "bundles": {
+    "/data/.vst3/Vital FX.vst3": "6956e1dffd6851cfa0b5461772d12f1dd7d22676f5eee2aad3ae7c0b630d5c80",
+    "/data/.vst3/Vital.vst3": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"
+   },
+   "classes": {
+    "56535456697461766974616C00000000": "Vital.vst3",
+    "ABCDEF019182FAEB566D624153675854": "Vital FX.vst3"
+   }
+  }
+ ],
+ "packs": [
+  {
+   "plugin": "Vital",
+   "class_id": "56535456697461766974616C00000000",
+   "name": "Mine",
+   "source": "user",
+   "files": {
+    "/data/Music/Ableton/User Library/Plugin Presets/Vital/Mine/A.vstpreset": "872403c0f6475fc3f1dc3995f7154550dead3b7246aa4b75967ef4087e026c7e",
+    "/data/Music/Ableton/User Library/Plugin Presets/Vital/Mine/B.vstpreset": "c32bbcc35b0a9a764809f3c80e14509f58672109ba9f6621ae1a9fa4accad275"
+   },
+   "same": 2,
+   "bad": 0,
+   "shares": [
+    "/data/Music/Ableton/User Library/Plugin Presets/Vital/Factory/One.vstpreset",
+    "/data/Music/Ableton/User Library/Plugin Presets/Vital/Factory/Two.vstpreset"
+   ]
+  }
+ ],
+ "pending": {
+  "plugin": "Vital",
+  "name": "Mine",
+  "folder": "Mine.push-hack-new"
+ }
+}

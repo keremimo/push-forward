@@ -1,6 +1,7 @@
 #!/bin/sh
 # program-sources.sh: SHA-256 over all that push-manager's part in Rust is built from: its package,
-# the crates it uses, the workspace's Cargo files and the build script.
+# the crates it uses, the helpers in Python and the rack that it has built in, the workspace's Cargo
+# files and the build script.
 # program-sources.sh program: SHA-256 of the built program, src/rustpart/program.
 # make -C hacks/push-manager rust writes both into src/rustpart/program.sources, one line each.
 # program-sources.sh check: are they still the same? Says so and gives 1 if not. Also after a change
@@ -8,7 +9,10 @@
 set -eu
 cd "$(dirname "$0")/.."
 P=hacks/push-manager
-FILES="Cargo.toml Cargo.lock scripts/rust-program.sh"
+# The .py and .xml are built into it, see daemon/src/helpers.rs
+FILES="Cargo.toml Cargo.lock scripts/rust-program.sh $P/src/plugins/helper/formats.py
+    $P/src/plugins/helper/unpack.py $P/src/plugins/helper/plugin_job.py $P/src/pluginracks/plugin_info.py
+    core/livedevice/templates/vst3-instrument.adg.xml"
 FOLDERS="crates/push-draw crates/push-screen crates/push-shm $P/daemon"
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 sources() {
@@ -30,5 +34,5 @@ $(program)" = "$(cat $P/src/rustpart/program.sources)" ] || {
         echo "WARNING: src/rustpart/program is not the one built from the sources of now. Run: make -C $P rust" >&2
         exit 1
     } ;;
-*) sed -n '2,7s/^# *//p' "$0" >&2; exit 2 ;;
+*) sed -n '2,8s/^# *//p' "$0" >&2; exit 2 ;;
 esac

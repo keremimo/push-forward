@@ -1,15 +1,18 @@
 // Package pluginracks writes one Live rack (.adg) per scanned VST3 into
 // folders only it owns, so Push's browser shows them. It lists plugins with a
 // helper (plugin_info.py), caches what the helper learns, and keeps a manifest
-// per root: it removes only what the manifest lists. No Linux-only code
-// outside the Runner's exec, so it tests on any computer.
+// per root: it removes only what the manifest lists, and only while no user
+// saved over it (isBareRack). No Linux-only code outside the Runner's exec, so
+// it tests on any computer.
 package pluginracks
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -479,12 +482,67 @@ func mkdirSafe(root, rel string, owner [2]int, dirs map[string]bool) error {
 	return nil
 }
 
+// isBareRack: rack with no plugin state in it, as we write them. Rack that Live
+// saved has the state in <ProcessorState>. Not a rack at all: not bare. Empty: bare,
+// a power cut leaves that. Error: disk cannot say.
+// From core/livedevice (private there, and core is frozen).
+func isBareRack(path string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 16<<20))
+	if err != nil || len(data) == 0 {
+		return err == nil, err
+	}
+	z, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return false, nil
+	}
+	xml, err := io.ReadAll(io.LimitReader(z, 16<<20))
+	if err != nil {
+		return false, nil
+	}
+	return bytes.Contains(xml, []byte("<ProcessorState />")) && !bytes.Contains(xml, []byte("<ProcessorState>")), nil
+}
+
+// dropSaved takes files off our list that the user saved over. Any doubt about
+// what is in it: it is the user's. File gone, or folder on the way swapped: stays
+// listed, for the code that deals with that. It gives those that the disk cannot
+// read: nobody knows whose they are, so they stay as they are, and listed.
+func (m manifest) dropSaved(root string, res *Result) (unread map[string]bool) {
+	unread = map[string]bool{}
+	for f := range m.files {
+		p := filepath.Join(root, f)
+		if parentsPlain(root, f) != nil {
+			continue
+		}
+		st, err := os.Lstat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		bare := false
+		if err == nil && st.Mode().IsRegular() {
+			bare, err = isBareRack(p)
+		}
+		if err != nil {
+			unread[f] = true
+			res.fail("%s: left as it is: %v", f, err)
+		} else if !bare {
+			delete(m.files, f)
+		}
+	}
+	return unread
+}
+
 func syncRoot(root string, wants []want, res *Result) {
 	old, err := loadManifest(root)
 	if err != nil {
 		res.fail("%s: %v", root, err)
 		return
 	}
+	unread := old.dropSaved(root, res)
 	owner := ownerOf(root)
 	sort.Slice(wants, func(i, j int) bool {
 		if wants[i].dir != wants[j].dir {
@@ -509,11 +567,14 @@ func syncRoot(root string, wants []want, res *Result) {
 				continue
 			}
 			if _, err := os.Lstat(filepath.Join(root, rel)); err == nil && !old.files[rel] {
-				continue // a user's file
+				continue // user's file, or user saved over ours
 			}
 			break
 		}
 		taken[strings.ToLower(rel)] = true
+		if unread[rel] {
+			continue
+		}
 		xml, err := livedevice.RenderRack(livedevice.Rack{UID: w.uid, Name: w.name, Effect: w.kind == "effect", Params: w.params})
 		if err != nil {
 			res.fail("%s: %v", w.name, err)
@@ -546,6 +607,9 @@ func syncRoot(root string, wants []want, res *Result) {
 		res.Written++
 	}
 	for f := range old.files {
+		if unread[f] {
+			keep.files[f] = true
+		}
 		if keep.files[f] {
 			continue
 		}
@@ -634,7 +698,7 @@ func pruneDirs(root string, dirs map[string]bool, res *Result) {
 	}
 }
 
-// Clear removes every listed file, then listed folders that are empty.
+// Clear removes every listed file that no user saved over, then listed folders that are empty.
 func Clear(cfg Config) Result {
 	mu.Lock()
 	defer mu.Unlock()
@@ -645,7 +709,11 @@ func Clear(cfg Config) Result {
 			res.fail("%s: %v", root, err)
 			continue
 		}
+		unread := m.dropSaved(root, &res)
 		for f := range m.files {
+			if unread[f] {
+				continue
+			}
 			ok, err := removeFile(root, f)
 			if err != nil {
 				res.fail("%s: %v", f, err) // stays listed

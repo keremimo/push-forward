@@ -59,15 +59,14 @@ func handleSafeStartOn(w http.ResponseWriter, r *http.Request) {
 // safeStartBlocked: like pluginsBlocked, but plugins that cannot be installed
 // are no reason here. Lock of pluginsState held.
 func safeStartBlocked() error {
-	st := &pluginsState
 	switch {
-	case st.job.Running:
+	case turn.job():
 		return errPluginJob
 	case updateRunningFn():
 		return errUpdateRuns
-	case pluginsBusyFn():
+	case turn.live():
 		return errors.New("Live is restarting. Try again when it is done.")
-	case st.held:
+	case turn.held():
 		return heldErr()
 	}
 	return nil
@@ -186,6 +185,7 @@ func endQuiet(hooked func() bool, start func()) {
 		if hooked() {
 			log.Printf("safestart: Push3 has the hook all the same: normal start")
 			quietStart.Store(false)
+			parts.Quiet(false)
 			start()
 			return
 		}

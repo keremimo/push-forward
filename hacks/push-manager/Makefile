@@ -52,7 +52,7 @@ ifneq ($(shell for k in $(KEYS); do echo "$$k" | grep -qE '^RW[A-Za-z0-9+/]{54}$
 $(error not a minisign Ed25519 public key: $(KEYS))
 endif
 
-.PHONY: all build build-local release-check rust test-rust test-drives clean fmt vet
+.PHONY: all build build-local release-check rust test-rust test-drives test-live test-compare test-back clean fmt vet
 
 all: build
 
@@ -93,7 +93,25 @@ rust:
 # Its tests, only on Linux (Docker)
 test-rust:
 	../../scripts/rust-program.sh --clippy push-manager
-	../../scripts/rust-program.sh --test push-manager
+	@# SYS_NICE: Live gets nice 0 back, as root on the Push can
+	BOX_OPTIONS="--cap-add SYS_NICE" ../../scripts/rust-program.sh --test push-manager
+	@# with real drives, in a container of its own: it may mount
+	BOX_OPTIONS="--cap-add SYS_ADMIN --security-opt apparmor=unconfined" \
+	  TEST_ARGS="--bin push-manager -- --ignored --exact system::tests::real_drives" \
+	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "1 passed" >/dev/null
+	@# drives that are pulled out, full, mounted in a folder, or hang (/dev/fuse): loop devices need --privileged
+	BOX_OPTIONS=--privileged TEST_ARGS="--bin push-manager -- --ignored real_disks" \
+	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "[1-9][0-9]* passed; 0 failed" >/dev/null
+
+# Live comes back when Push Manager is killed in the middle of a restart, or a script hangs: real
+# processes, so only in a container. Two shells, because the Push may have either kind. Last line: only root
+# can start Live at nice 0. Docker.
+test-live:
+	@mkdir -p $(BUILD_DIR)
+	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$$(go env GOHOSTARCH) go test -c -o ../$(BUILD_DIR)/live.test ./vst3scan
+	sh ../../scripts/box.sh busybox:1.36 /t $(BUILD_DIR) live.test "--network none" ./live.test
+	sh ../../scripts/box.sh debian:bookworm-slim /t $(BUILD_DIR) live.test "--network none" ./live.test
+	BOX_USER=root sh ../../scripts/box.sh busybox:1.36 /t $(BUILD_DIR) live.test "--network none --cap-add SYS_NICE --cap-add SYS_RESOURCE -e PUSH_TEST_ROOT=1" ./live.test -test.run SameSurroundings
 
 # Files on made-up USB drives (FAT, ext4): pulled out after the answer, full, mounted in a folder. Docker.
 # --privileged: loop devices and mounts, only there
@@ -104,6 +122,18 @@ test-drives:
 	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$$(go env GOHOSTARCH) go test -c -o ../$(BUILD_DIR)/drives.test .
 	$(DRIVES) busybox:1.36 /t $(BUILD_DIR) drives.test "$(DRIVE_OPT) -e PUSH_TEST_DRIVE=vfat" ./drives.test -test.run 'Pulled|Drive|Disk'
 	$(DRIVES) debian:bookworm-slim /t $(BUILD_DIR) drives.test "$(DRIVE_OPT) -e PUSH_TEST_DRIVE=ext4" ./drives.test -test.run 'Pulled|Drive|Disk'
+
+# Two builds with the same requests: same answers, same files? 10 minutes, needs Docker.
+# OLD, NEW: a program, with :go its Go code answers. NEW without :go must be Rust,
+# else it fails: a build without the Rust part needs NEW=...:go. More: test/README.md
+OLD ?= $(BINARY):go
+NEW ?= $(BINARY)
+test-compare:
+	test/compare/run.sh "$(OLD)" "$(NEW)" test/compare/wanted.txt
+
+# All that can go wrong with the part in Rust: Go must answer. Also updates. Docker, Go, python3, 10 minutes
+test-back:
+	test/back.sh
 
 fmt:
 	cd $(SRC_DIR) && go fmt ./...

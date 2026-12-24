@@ -1,5 +1,6 @@
 //! HTTP over the connections that Go sends, and the life of the program. The slices have the routes.
 
+use crate::files::steps::Steps;
 use crate::link::{Hello, Link, Message};
 use crate::{log, rest, tmp};
 use axum::Router;
@@ -29,18 +30,21 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::{Semaphore, TryAcquireError};
 use tokio::task::{JoinSet, spawn_blocking};
-use tokio::time::timeout;
+use tokio::time::timeout_at;
 
+/// Exit code, if the Rust part before us still runs. Go then waits longer for the next start, and
+/// does not count this one. The same number: heldCode in src/rustpart/rustpart.go.
+const HELD: i32 = 3;
 /// Blocking code at the same time.
 const THREADS: usize = 24;
 /// For the one before us to end.
-const FOLDER_WAIT: Duration = Duration::from_secs(3);
+const FOLDER_WAIT: Duration = Duration::from_secs(2);
 /// After the link has closed: for running work, then for all. Go promises 1 s.
 const WORK_WAIT: Duration = Duration::from_millis(500);
 const END_WAIT: Duration = Duration::from_millis(800);
 
 /// For a free thread, if all work.
-const THREAD_WAIT: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 10 });
+pub const THREAD_WAIT: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 10 });
 /// One connection, each direction. hyper's own limit is 400 KB. A longer request head gets 431.
 const BUFFER: usize = 64 << 10;
 /// In one request, else 431. hyper's own limit is 100. It makes a list of 64 bytes for each while it
@@ -61,6 +65,7 @@ pub struct App {
     pub hello: Hello,
     pub link: Link,
     tmp: OnceLock<File>,
+    steps: OnceLock<Arc<Steps>>,
     quiet: AtomicBool,
     at_end: Arc<Mutex<Ends>>,
 }
@@ -70,6 +75,12 @@ impl App {
     /// The opened folder files-tmp: ours alone, on the disk of /data. Empty at the start.
     pub fn tmp(&self) -> &File {
         self.tmp.get().expect("set before the routes are made")
+    }
+
+    /// For all that writes much, in any slice: they count together what waits for the disks.
+    pub fn steps(&self) -> Arc<Steps> {
+        let new = || Arc::new(Steps::new(self.tmp()));
+        self.steps.get_or_init(new).clone()
     }
 
     /// Push Manager started quietly, before a system update: open nothing of the Push app.
@@ -94,6 +105,35 @@ impl App {
             ends: self.at_end.clone(),
             number,
         }
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// Without a server and without a thread for the link, see `tests::part`.
+    pub fn for_tests(hello: Hello, link: Link, tmp: File) -> App {
+        App {
+            quiet: AtomicBool::new(hello.quiet),
+            hello,
+            link,
+            tmp: OnceLock::from(tmp),
+            steps: OnceLock::new(),
+            at_end: Arc::default(),
+        }
+    }
+
+    pub fn set_quiet(&self, on: bool) {
+        self.quiet.store(on, Ordering::Relaxed);
+    }
+
+    /// The functions of `at_end`, as when Go ends.
+    pub fn run_ends(&self) {
+        let all = {
+            let mut ends = self.at_end.lock().unwrap();
+            ends.over = true;
+            std::mem::take(&mut ends.all)
+        };
+        all.into_values().for_each(|f| f());
     }
 }
 
@@ -141,6 +181,11 @@ impl IntoResponse for Refused {
     }
 }
 
+/// No thread free, or no answer from Go.
+pub fn busy() -> Refused {
+    Refused::new(StatusCode::SERVICE_UNAVAILABLE, BUSY)
+}
+
 fn bug() -> Refused {
     Refused {
         status: StatusCode::INTERNAL_SERVER_ERROR,
@@ -150,16 +195,25 @@ fn bug() -> Refused {
 
 /// Runs blocking code on its own thread. Once begun it runs to its end, also when the client has
 /// gone. A panic is an error of this request only. No thread free for 10 s: 503, and `f` never runs.
-/// `f` must not wait for the network or for other work: it would hold a thread.
+/// `f` must not wait for the network or for other work: it would hold a thread. It touches no drive:
+/// one that hangs could take all threads. Who does has a limit of its own, see files/drives.rs.
 #[allow(dead_code)] // slices need it
 pub async fn work<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, Refused> + Send + 'static,
 ) -> Result<T, Refused> {
+    work_until(tokio::time::Instant::now() + THREAD_WAIT, f).await
+}
+
+/// The same for one that has waited for something else already.
+pub async fn work_until<T: Send + 'static>(
+    until: tokio::time::Instant,
+    f: impl FnOnce() -> Result<T, Refused> + Send + 'static,
+) -> Result<T, Refused> {
     let ends = || Refused::new(StatusCode::SERVICE_UNAVAILABLE, "Push Manager is ending.");
     let place = match PLACES.try_acquire() {
-        Err(TryAcquireError::NoPermits) => match timeout(THREAD_WAIT, PLACES.acquire()).await {
+        Err(TryAcquireError::NoPermits) => match timeout_at(until, PLACES.acquire()).await {
             Ok(place) => place.map_err(|_| ends())?,
-            Err(_) => return Err(Refused::new(StatusCode::SERVICE_UNAVAILABLE, BUSY)),
+            Err(_) => return Err(busy()),
         },
         place => place.map_err(|_| ends())?,
     };
@@ -176,6 +230,15 @@ pub fn run(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Erro
     e
 }
 
+/// After `run`.
+pub fn exit(e: io::Error) -> ! {
+    if e.kind() == io::ErrorKind::ResourceBusy {
+        std::process::exit(HELD) // no line: Go says it, but not each time
+    }
+    log::line(&format!("ends: {e}"));
+    std::process::exit(1)
+}
+
 fn start(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Result<Infallible> {
     std::panic::set_hook(Box::new(|info| log::line(&format!("panic: {info}"))));
     let began = Instant::now();
@@ -185,6 +248,7 @@ fn start(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Result
         hello,
         link,
         tmp: OnceLock::new(),
+        steps: OnceLock::new(),
         at_end: Arc::default(),
     });
 
@@ -353,6 +417,18 @@ mod tests {
     // from outside not to be seen: waiting work goes with its connection too
     #[test]
     fn the_end_lets_no_work_begin() {
+        let name = "web::tests::the_end_in_a_process_of_its_own";
+        let out = std::process::Command::new("/proc/self/exe")
+            .args(["--exact", name, "--ignored"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}");
+    }
+
+    #[test]
+    #[ignore = "another one starts it: no work can begin here any more"]
+    fn the_end_in_a_process_of_its_own() {
         end(&Mutex::default());
         let runtime = tokio::runtime::Builder::new_current_thread().build();
         let done = runtime.unwrap().block_on(work(|| -> Result<(), _> {

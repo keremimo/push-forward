@@ -9,8 +9,8 @@ own README has full request/response detail for every route below.
 **Routes:**
 
 `/api/list`, `/api/download` (and `/api/roots`) accept `?advanced=1`: any path under `/data`, read-only; `/api/upload`, `/api/delete`, `/api/rename`,
-`/api/copy`, `/api/unmount`, `/api/stats`, `/api/vst3` (GET: VST3 scan state; POST `{enabled}`: change it and restart the Push stack; 409 while a restart, a plugin job or an update of Push Hack runs), `/api/safestart` (GET) and `/api/safestart/{prepare,on}` (POST, see "Safe start" below), `/api/update/{status,check,dismiss,settings,apply,ack}` (`disabled` in the status says why this build never updates, or is empty; then `check` and `apply` answer 409)
-(see push-manager's README, "Push Hack update"; `/api/status` also returns `hack_version`), `/api/assets/<path>`,
+`/api/copy`, `/api/unmount`, `/api/stats`, `/api/vst3` (GET: VST3 scan state; POST `{enabled}`: change it and restart the Push stack; 403 in read-only mode, 409 while a restart, a plugin job or an update of Push Hack runs, or while push-manager is still starting), `/api/safestart` (GET) and `/api/safestart/{prepare,on}` (POST, see "Safe start" below), `/api/update/{status,check,dismiss,settings,apply,ack}` (`disabled` in the status says why this build never updates, or is empty; then `check` and `apply` answer 409)
+(see push-manager's README, "Push Hack update"; `/api/status` also returns `hack_version`, and `parts`: who answers Files (`files`), the screen picture (`picture`) and the plugin routes (`plugins`): `rust`, `go`, `starting` or `failed`), `/api/assets/<path>`,
 `/api/display/{status,mode,image,screenshot,direct}` (`screenshot` is a GET
 `/api/display/{status,mode,image,frame,screenshot}` (`frame` takes one raw
 BGR565 frame, see push-manager's README) (`screenshot` is a GET
@@ -96,10 +96,10 @@ README, "Plugins page", has the full field list and the table of status codes.
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| GET | `/api/plugins` | | `{rows, job, scan, restart_needed, restarting, error}`, always 200 |
+| GET | `/api/plugins` | | `{rows, job, scan, restart_needed, restarting, error}`, always 200, but 503 while Push Manager starts its Rust part again |
 | POST | `/api/plugins/install` | `{"id"}` | Starts a job: a recipe's plugin and presets, or what is missing of them |
 | POST | `/api/plugins/add` | multipart: a field `relativePath` before each file part | Starts a job with the user's files, when all of them have arrived |
-| POST | `/api/plugins/cancel` | | Stops the job at its next step |
+| POST | `/api/plugins/cancel` | | Stops the job, at the next moment where it can take its work back |
 | POST | `/api/plugins/remove` | `{"id"}` | The plugin goes away at the next `/restart` |
 | POST | `/api/plugins/pack/remove` | `{"plugin", "pack"}` | Removes a preset set now. The answer has `kept`: presets that stay because the user changed them |
 | POST | `/api/plugins/restart` | | Restarts Live. Plugins go in and out while it is stopped. The Live session ends |
@@ -116,7 +116,10 @@ phase:   "" | "restart" | "staged" | "ready" | "removing"
 - Status codes: 400 bad request, 403 another web site or read-only mode, 404 not known,
   405 wrong method, 409 not now (a job, a restart, a removal, an update of Push Hack, or
   push-manager is still starting), 422 scanning cannot be turned on, 500 file error, 503 not possible on this
-  system. Only `/add`: 408 too slow, 413 too big, 507 not enough space.
+  system, or the Rust part starts again (plain text, `Retry-After: 1`). Only `/add`: 408 too slow, 413 too big, 507 not enough space.
+- `/api/vst3`, `/api/pluginracks*` and `/api/live/plugin-folders*` follow the same rules: 403 for a
+  change in read-only mode, 503 while the Rust part starts again. JSON keys must be exact, and nothing
+  may follow the JSON (400).
 - There is one job at a time. Do not send a request again by yourself after a 409: a late
   restart can cost the user an unsaved Set.
 - **Cross-site rule:** see "Requests from web pages" above.
@@ -200,14 +203,17 @@ Home owns the surface.
 `GET /api/display/mirror` is a web page that shows the screen live, in every
 mode, with Live's own UI too. Open `http://push.local:7701/api/display/mirror`
 in a browser. It fetches one PNG at a time into a `<canvas>` from
-`GET /api/display/mirror/frame[?since=<seq>]`: the newest frame as a PNG, 1920x320 (the 960x160 screen at 2x, each pixel repeated 2x2; `mirrorScale` in `display_mirror.go`),
+`GET /api/display/mirror/frame[?since=<seq>]`: the newest frame as a PNG, 1920x320 (the 960x160 screen at 2x, each pixel repeated 2x2),
 its number in the `X-Mirror-Seq` header, and `204` with no body when `since`
-is already the newest number. An MJPEG stream was tried first; Chrome showed
+is already the newest number. The `204` comes after up to 1 second. A new picture in
+that time is sent at once. (When Go's own code answers, the `204` comes at once.) An MJPEG stream was tried first; Chrome showed
 its newest frame late, about one screen change behind, so it was removed.
 Both routes return 503 when the hook has no mirror file (an older
 `push_hook.so`, or Push3 not restarted since the install). Without a viewer,
-push-manager does no work for it. The picture is read at most 15 times a second
-(`mirrorMinGap` in `display_mirror.go`), to keep the CPU cost low.
+push-manager does no work for it. The picture is read at most 15 times a second,
+to keep the CPU cost low. If the hook stopped in the middle of a frame, the frame
+route answers 503 too, unless somebody watched in the last 10 seconds.
+The code is in `hacks/push-manager/daemon/src/picture.rs`; Go's own: `display_mirror.go`.
 
 The source is a second shared-memory file, `/data/push-hack/hacks/push-display/mirror`,
 permissions 0666. The hook is the only writer; push-manager maps it read-only.
@@ -224,7 +230,7 @@ total: 327696 bytes
 ```
 
 A reader copies the pixels, then reads `seq` again, and tries again if it
-changed or was odd. `Mirror.Read` in `core/display` does this and removes the XOR.
+changed or was odd. `Mirror` in `crates/push-screen` does this and removes the XOR, and so does `Mirror.Read` in `core/display`.
 
 ## Push Hack Catalog — `http://push.local:7702`
 

@@ -3,6 +3,9 @@
 //! gets). And the screen over USB while Push3 is stopped. Same bytes as the Go code:
 //! tests/recorded.rs replays what it stored.
 //!
+//! Only one program may draw: `Screen`. Another one that wants to see the picture takes `Watch`, which
+//! cannot write.
+//!
 //! Push3 writes the same memory any time. No reference ever points into a mapping, only copies and
 //! atomics go in and out, and no mapping leaves its lock.
 //!
@@ -25,13 +28,13 @@ mod usbfs;
 
 pub use filter::{Filter, Pass};
 pub use mirror::Mirror;
-pub use screen::{NoHook, Screen};
+pub use screen::{NoHook, Screen, Watch};
 #[cfg(target_os = "linux")]
 pub use usb::Usb;
 
 /// Folder of the shared files on the Push, for [`Filter::at`].
 pub const DIR: &str = "/data/push-hack/hacks/push-display";
-/// For [`Screen::at`].
+/// For [`Screen::at`] and [`Screen::watch`].
 pub const FRAMEBUF: &str = "/data/push-hack/hacks/push-display/framebuf";
 /// For [`Mirror::at`].
 pub const MIRROR: &str = "/data/push-hack/hacks/push-display/mirror";

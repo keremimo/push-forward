@@ -86,44 +86,12 @@ impl Go {
     }
 
     pub fn send_bytes(&self, text: &[u8], with: &[BorrowedFd]) {
-        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(253))];
-        let mut control = SendAncillaryBuffer::new(&mut space);
-        assert!(with.is_empty() || control.push(SendAncillaryMessage::ScmRights(with)));
-        let link = self.link.as_ref().unwrap();
-        let text = [IoSlice::new(text)];
-        sendmsg(link, &text, &mut control, SendFlags::NOSIGNAL).unwrap();
+        send_on(self.link.as_ref().unwrap(), text, with);
     }
 
     /// Next message. None: closed, or nothing in 5 s.
     pub fn receive(&self) -> Option<(String, Vec<OwnedFd>)> {
-        let link = self.link.as_ref().unwrap();
-        let limit = Timespec {
-            tv_sec: 5,
-            tv_nsec: 0,
-        };
-        let mut on = [PollFd::new(link, PollFlags::IN)];
-        // interrupted: happens on an emulated processor
-        if retry_on_intr(|| poll(&mut on, Some(&limit))).unwrap() == 0 {
-            return None;
-        }
-        let mut text = vec![0; 64 << 10];
-        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(4))];
-        let mut control = RecvAncillaryBuffer::new(&mut space);
-        let got = recvmsg(
-            link,
-            &mut [IoSliceMut::new(&mut text)],
-            &mut control,
-            RecvFlags::CMSG_CLOEXEC,
-        )
-        .ok()?;
-        text.truncate(got.bytes);
-        let mut with = Vec::new();
-        for message in control.drain() {
-            if let RecvAncillaryMessage::ScmRights(files) = message {
-                with.extend(files);
-            }
-        }
-        (got.bytes > 0).then(|| (String::from_utf8(text).unwrap(), with))
+        receive_on(self.link.as_ref().unwrap())
     }
 
     #[track_caller]
@@ -168,6 +136,45 @@ impl Go {
             sleep(Duration::from_millis(5));
         }
     }
+}
+
+pub fn send_on(link: &OwnedFd, text: &[u8], with: &[BorrowedFd]) {
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(253))];
+    let mut control = SendAncillaryBuffer::new(&mut space);
+    assert!(with.is_empty() || control.push(SendAncillaryMessage::ScmRights(with)));
+    let text = [IoSlice::new(text)];
+    sendmsg(link, &text, &mut control, SendFlags::NOSIGNAL).unwrap();
+}
+
+/// Next message. None: closed, or nothing in 5 s.
+pub fn receive_on(link: &OwnedFd) -> Option<(String, Vec<OwnedFd>)> {
+    let limit = Timespec {
+        tv_sec: 5,
+        tv_nsec: 0,
+    };
+    let mut on = [PollFd::new(link, PollFlags::IN)];
+    // interrupted: happens on an emulated processor
+    if retry_on_intr(|| poll(&mut on, Some(&limit))).unwrap() == 0 {
+        return None;
+    }
+    let mut text = vec![0; 64 << 10];
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(4))];
+    let mut control = RecvAncillaryBuffer::new(&mut space);
+    let got = recvmsg(
+        link,
+        &mut [IoSliceMut::new(&mut text)],
+        &mut control,
+        RecvFlags::CMSG_CLOEXEC,
+    )
+    .ok()?;
+    text.truncate(got.bytes);
+    let mut with = Vec::new();
+    for message in control.drain() {
+        if let RecvAncillaryMessage::ScmRights(files) = message {
+            with.extend(files);
+        }
+    }
+    (got.bytes > 0).then(|| (String::from_utf8(text).unwrap(), with))
 }
 
 impl Drop for Go {

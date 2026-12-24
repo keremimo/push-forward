@@ -2242,6 +2242,7 @@ const PLUG = {
   els: new Map(),    // row id -> element
 };
 const PLUG_AGAIN = 'Add the files again when it is done.';
+const PLUG_ADD_AGAIN = 'Add the files again.';
 const PLUG_LOST = 'Push does not answer. Check that it is on and in the same network.';
 const plugNum = n => n.toLocaleString('en');
 const plugCount = n => plugNum(n) + (n === 1 ? ' preset' : ' presets');
@@ -2505,12 +2506,17 @@ async function plugPost(path, body, signal) {
   else if (body) { opts.body = JSON.stringify(body); opts.headers = {'Content-Type': 'application/json'}; }
   let res;
   try { res = await fetch('/api/plugins/' + path, opts); }
-  catch (e) { throw new Error(signal && signal.aborted ? '' : path === 'add' ? 'The upload did not arrive. Add the files again.' : PLUG_LOST); }
-  const out = await res.json().catch(() => ({}));
+  catch (e) { throw new Error(signal && signal.aborted ? '' : path === 'add' ? 'The upload did not arrive. ' + PLUG_ADD_AGAIN : PLUG_LOST); }
+  const said = await res.text().catch(() => '');
+  let out = {};
+  try { out = JSON.parse(said) || {}; } catch (e) { /* no JSON */ }
   if (res.ok) return out;
-  const text = out.error || 'That did not work (error ' + res.status + ').';
+  // 502 and 503 of the part in Rust are plain text. Never show an HTML page
+  const plain = /^text\/plain\b/i.test(res.headers.get('Content-Type') || '') ? said.trim() : '';
+  const text = out.error || plain || 'That did not work (error ' + res.status + ').';
   if (res.status === 403 && /read-only/.test(text)) { PLUG.readonly = true; throw new Error(''); }
-  const err = new Error(res.status === 409 && path === 'add' ? text + ' ' + PLUG_AGAIN : text);
+  const again = path !== 'add' ? '' : res.status === 409 ? ' ' + PLUG_AGAIN : res.status === 503 ? ' ' + PLUG_ADD_AGAIN : '';
+  const err = new Error(text + again);
   err.busy = res.status === 409;
   throw err;
 }
@@ -2911,6 +2917,11 @@ function renderVst3() {
   $('vst3-state').textContent = on ? 'on' : 'off';
   btn.textContent = on ? 'Turn off' : 'Turn on';
   btn.disabled = !!s.busy;
+  if (s.error && !s.busy) { // what the last restart could not do
+    msg.classList.add('err');
+    msg.textContent = s.error;
+    return;
+  }
   msg.textContent = s.busy ? 'Restarting Live...'
     : on ? 'Live scans /data/.vst3 at start.'
          : 'Live does not scan for VST3 plugins.';
@@ -2935,19 +2946,19 @@ async function vst3Toggle() {
   }
   _vst3Restarting = true;
   msg.textContent = 'Restarting Live...';
-  const until = Date.now() + 180000;
-  let seenBusy = false;
+  const until = Date.now() + 12 * 60000; // an old Live that does not end takes minutes
   while (Date.now() < until) {
     await new Promise(r => setTimeout(r, 2000));
     try {
-      const s = await api('GET', '/api/vst3');
-      if (s.busy) seenBusy = true;
-      if (!s.busy && (seenBusy || s.state === what)) { _vst3 = s; break; }
+      _vst3 = await api('GET', '/api/vst3'); // busy since the answer above
+      if (!_vst3.busy) break;
     } catch (e) { /* push-manager may be busy */ }
   }
   _vst3Restarting = false;
   renderVst3();
-  toast('VST3 scanning is ' + (_vst3 ? _vst3.state : what), 'success');
+  if (_vst3.busy) toast('Live is still restarting', 'error');
+  else if (_vst3.error || _vst3.state !== what) toast(_vst3.error || 'VST3 scanning is still ' + _vst3.state, 'error');
+  else toast('VST3 scanning is ' + what, 'success');
 }
 
 // ── Plugin racks (Push's own browser) ──────────────────────────────────────

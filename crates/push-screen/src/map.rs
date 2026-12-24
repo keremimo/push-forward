@@ -4,11 +4,13 @@
 //! raw pointers, and atomics for single words and bytes.
 #![allow(unsafe_code)]
 
+use rustix::fs::OFlags;
 use rustix::io::Errno;
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 use std::fs::{File, Metadata};
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::Path;
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::*, fence};
 
@@ -41,10 +43,20 @@ pub struct Map {
 unsafe impl Send for Map {}
 
 impl Map {
-    /// None: file too short, or no mapping.
+    /// None also for a pipe, at once: without NONBLOCK we would wait until somebody writes into it.
+    pub fn open(path: &Path, len: usize, access: Access) -> Option<Self> {
+        let file = File::options()
+            .read(true)
+            .write(access == Access::Write)
+            .custom_flags(OFlags::NONBLOCK.bits() as i32)
+            .open(path);
+        Map::new(file.ok()?, len, access)
+    }
+
+    /// None: no plain file, too short, or no mapping.
     pub fn new(file: File, len: usize, access: Access) -> Option<Self> {
         let st = file.metadata().ok()?;
-        if len == 0 || st.len() < len as u64 {
+        if !st.is_file() || len == 0 || st.len() < len as u64 {
             return None; // a touch behind the end is SIGBUS
         }
         let prot = match access {
@@ -181,7 +193,8 @@ impl Map {
         #[cfg(test)]
         fake::now(fake::Now::Copy);
         // SAFETY: to.len() bytes are there, checked in place. `to` is our memory, never the mapping.
-        // The hook may write at the same time: a torn copy, Mirror looks at its number.
+        // The hook may write at the same time: a torn copy. Mirror looks at its
+        // number, Watch at the other half.
         unsafe { ptr::copy_nonoverlapping(from, to.as_mut_ptr(), to.len()) }
         #[cfg(test)]
         fake::now(fake::Now::Copied);

@@ -1,0 +1,948 @@
+# Wanted differences between the Go code (OLD, with :go) and the Rust part (NEW).
+# One line for each: its number, a space, then the line that run.sh prints after "DIFFERENT ".
+# A line that does not occur is an error too. So a line comes in with the Rust code that
+# makes the difference, not before.
+#
+# The numbers are those of "Wanted differences" in plans/2026-12-23-rust-push-manager-files.md.
+# F34 and up: plans/2026-12-24-rust-push-manager-plugins.md.
+# These do not show here, or only in part:
+#   F1       a link: both sides 403. The race is a rule in cases.py, not a line here
+#   F3       links in a ZIP: both sides leave them out. Only the read error in the middle is left
+#   F8, F13  both sides do it since bab2f97
+#   F9       names and reasons of the system are made equal before
+#   F11      times are compared as moments
+#   F12      both sides sort by bytes since bab2f97
+#   F14      the load of a program is chance: only its limits are tested
+#   F21      time only: rules in cases.py
+#   F22      drive.py allows it: one framebuf and one mirror, no more
+#   F23      not tested: needs a disk that these containers may not have
+#   F32      not tested: the moment is too short
+#   F33      not compared: a ZIP is compared by names and contents
+#   F54      drive.py takes null and [] as equal, for the two lists of state.json
+# Screenshots beside a writer that never pauses can be torn. drive.py counts them on both sides.
+# A folder with another disk in it: both sides 409 since b6fc874.
+# A number that the plan does not have, or an unknown group, is an error (exit code 2).
+
+F2 write: upload: 80 MB, where it lies half way | 1 half way | something lies in /tmp | old true | new false
+
+F3 read: ZIP and download: a file changes while it is read | 2 ZIP: a later file is gone | whole, or it breaks off | old "no" | new "yes"
+F3 read: ZIP and download: a file changes while it is read | 4 ZIP: a later folder is gone | whole, or it breaks off | old "no" | new "yes"
+F3 read: ZIP and download: a file changes while it is read | 6 ZIP: a later file is a folder now | whole, or it breaks off | old "no" | new "yes"
+F3 read: ZIP and download: a file changes while it is read | 8 ZIP: the file that is read gets short | whole, or it breaks off | old "no" | new "yes"
+
+F4 full: a drive of 24 MB: upload | 2 upload to /run/media/SMALL: file=there | status | old 500 | new 507
+F4 full: a drive of 24 MB: upload | 2 upload to /run/media/SMALL: file=there | body | old "(system error)" | new "Not enough space: 21 MB must be free, 13 MB are.\n"
+F4 full: a drive of 24 MB: upload | 3 upload to /run/media/SMALL/new/folder: file=big | status | old 500 | new 507
+F4 full: a drive of 24 MB: upload | 3 upload to /run/media/SMALL/new/folder: file=big | body | old "(system error)" | new "Not enough space: 21 MB must be free, 13 MB are.\n"
+F4 full: a drive of 24 MB: upload | 3 upload to /run/media/SMALL/new/folder: file=big | files changed./run/media/SMALL/new | old "dir 755 0:0" | new "(nothing)"
+F4 full: a drive of 24 MB: upload | 3 upload to /run/media/SMALL/new/folder: file=big | files changed./run/media/SMALL/new/folder | old "dir 755 0:0" | new "(nothing)"
+F4 full: a drive of 24 MB: upload | 4 upload to /run/media/SMALL: file=one, file=two | status | old 500 | new 507
+F4 full: a drive of 24 MB: upload | 4 upload to /run/media/SMALL: file=one, file=two | body | old "(system error)" | new "Not enough space: 17 MB must be free, 13 MB are.\n"
+F4 full: a drive of 24 MB: upload | 4 upload to /run/media/SMALL: file=one, file=two | files changed./run/media/SMALL/one | old "file 644 0:0 6291456 bytes time now sha256 41fe69d4bf3f38b343a85fbe3e095809423a634e3395b944356ef88714466ed2" | new "(nothing)"
+F4 full: a drive of 24 MB: upload | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/new | old "gone" | new "(nothing)"
+F4 full: a drive of 24 MB: upload | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/new/folder | old "gone" | new "(nothing)"
+F4 full: a drive of 24 MB: upload | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/one | old "gone" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 1 POST /api/copy {"src": "/data/Music/big", "dst": "/run/media/SMALL/big"} | status | old 500 | new 507
+F4 full: a drive of 24 MB: copy and rename | 1 POST /api/copy {"src": "/data/Music/big", "dst": "/run/media/SMALL/big"} | body | old "(system error)" | new "Not enough space: 30 MB must be free, 24 MB are.\n"
+F4 full: a drive of 24 MB: copy and rename | 2 POST /api/copy {"src": "/data/Music/set", "dst": "/run/media/SMALL/set"} | status | old 500 | new 507
+F4 full: a drive of 24 MB: copy and rename | 2 POST /api/copy {"src": "/data/Music/set", "dst": "/run/media/SMALL/set"} | body | old "(system error)" | new "Not enough space: 30 MB must be free, 24 MB are.\n"
+F4 full: a drive of 24 MB: copy and rename | 2 POST /api/copy {"src": "/data/Music/set", "dst": "/run/media/SMALL/set"} | files changed./run/media/SMALL/set | old "dir 755 0:0" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 2 POST /api/copy {"src": "/data/Music/set", "dst": "/run/media/SMALL/set"} | files changed./run/media/SMALL/set/a | old "file 644 0:0 10485760 bytes time now sha256 9b22da2b235f8dd7f8fc8b953c0d511823f4c4b04d262f6ef6fcb52c97cc86fa" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 2 POST /api/copy {"src": "/data/Music/set", "dst": "/run/media/SMALL/set"} | files changed./run/media/SMALL/set/b | old "dir 755 0:0" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 2 POST /api/copy {"src": "/data/Music/set", "dst": "/run/media/SMALL/set"} | files changed./run/media/SMALL/set/b/b | old "file 644 0:0 10485760 bytes time now sha256 78f9393b9245c0ff74c1bb9b869b01a04020ec86de05d1f866602894c2d481c5" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 3 POST /api/copy {"src": "/data/Music/set/a", "dst": "/run/media/SMALL/a"} | status | old 500 | new 200
+F4 full: a drive of 24 MB: copy and rename | 3 POST /api/copy {"src": "/data/Music/set/a", "dst": "/run/media/SMALL/a"} | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F4 full: a drive of 24 MB: copy and rename | 3 POST /api/copy {"src": "/data/Music/set/a", "dst": "/run/media/SMALL/a"} | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 3 POST /api/copy {"src": "/data/Music/set/a", "dst": "/run/media/SMALL/a"} | body | old "(system error)" | new {"copied": "/run/media/SMALL/a"}
+F4 full: a drive of 24 MB: copy and rename | 3 POST /api/copy {"src": "/data/Music/set/a", "dst": "/run/media/SMALL/a"} | files changed./run/media/SMALL/a | old "(nothing)" | new "file 644 0:0 10485760 bytes time now sha256 9b22da2b235f8dd7f8fc8b953c0d511823f4c4b04d262f6ef6fcb52c97cc86fa"
+F4 full: a drive of 24 MB: copy and rename | 5 POST /api/copy {"src": "/run/media/SMALL/a", "dst": "/run/media/SMALL/a2"} | status | old 404 | new 200
+F4 full: a drive of 24 MB: copy and rename | 5 POST /api/copy {"src": "/run/media/SMALL/a", "dst": "/run/media/SMALL/a2"} | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F4 full: a drive of 24 MB: copy and rename | 5 POST /api/copy {"src": "/run/media/SMALL/a", "dst": "/run/media/SMALL/a2"} | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 5 POST /api/copy {"src": "/run/media/SMALL/a", "dst": "/run/media/SMALL/a2"} | body | old "not found\n" | new {"copied": "/run/media/SMALL/a2"}
+F4 full: a drive of 24 MB: copy and rename | 5 POST /api/copy {"src": "/run/media/SMALL/a", "dst": "/run/media/SMALL/a2"} | files changed./run/media/SMALL/a2 | old "(nothing)" | new "file 644 0:0 10485760 bytes time now sha256 9b22da2b235f8dd7f8fc8b953c0d511823f4c4b04d262f6ef6fcb52c97cc86fa"
+F4 full: a drive of 24 MB: copy and rename | 6 POST /api/copy {"src": "/run/media/SMALL/a", "dst": "/run/media/SMALL/a3"} | status | old 404 | new 507
+F4 full: a drive of 24 MB: copy and rename | 6 POST /api/copy {"src": "/run/media/SMALL/a", "dst": "/run/media/SMALL/a3"} | body | old "not found\n" | new "Not enough space: 10 MB must be free, 4 MB are.\n"
+F4 full: a drive of 24 MB: copy and rename | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/set | old "gone" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/set/a | old "gone" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/set/b | old "gone" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/set/b/b | old "gone" | new "(nothing)"
+F4 full: a drive of 24 MB: copy and rename | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/a | old "(nothing)" | new "gone"
+F4 full: a drive of 24 MB: copy and rename | 7 POST /api/unmount?path=/run/media/SMALL | files changed./run/media/SMALL/a2 | old "(nothing)" | new "gone"
+F4 full: less than 1 GiB free on /data | 1 upload to /data/Music: file=small | status | old 200 | new 507
+F4 full: less than 1 GiB free on /data | 1 upload to /data/Music: file=small | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F4 full: less than 1 GiB free on /data | 1 upload to /data/Music: file=small | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F4 full: less than 1 GiB free on /data | 1 upload to /data/Music: file=small | body | old {"count": 1, "uploaded": ["small"]} | new "Not enough space: 1025 MB must be free, 298 MB are.\n"
+F4 full: less than 1 GiB free on /data | 1 upload to /data/Music: file=small | files changed./data/Music/small | old "file 644 1000:100 5 bytes time now sha256 ae0bd9087e565ae30cedb7054ea974ff4639f48528fe52e42640facf73e8b444 b'small'" | new "(nothing)"
+F4 full: less than 1 GiB free on /data | 2 upload to /data/Music/new: file=two | status | old 200 | new 507
+F4 full: less than 1 GiB free on /data | 2 upload to /data/Music/new: file=two | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F4 full: less than 1 GiB free on /data | 2 upload to /data/Music/new: file=two | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F4 full: less than 1 GiB free on /data | 2 upload to /data/Music/new: file=two | body | old {"count": 1, "uploaded": ["two"]} | new "Not enough space: 1027 MB must be free, 298 MB are.\n"
+F4 full: less than 1 GiB free on /data | 2 upload to /data/Music/new: file=two | files changed./data/Music/new | old "dir 755 1000:100" | new "(nothing)"
+F4 full: less than 1 GiB free on /data | 2 upload to /data/Music/new: file=two | files changed./data/Music/new/two | old "file 644 1000:100 2097152 bytes time now sha256 7a5ccb772098200c4545c4dab5bccc4398364b4d3c6f354cebb06b2fae436912" | new "(nothing)"
+F4 full: less than 1 GiB free on /data | 3 POST /api/copy {"src": "/data/Music/a", "dst": "/data/Music/b"} | status | old 200 | new 507
+F4 full: less than 1 GiB free on /data | 3 POST /api/copy {"src": "/data/Music/a", "dst": "/data/Music/b"} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F4 full: less than 1 GiB free on /data | 3 POST /api/copy {"src": "/data/Music/a", "dst": "/data/Music/b"} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F4 full: less than 1 GiB free on /data | 3 POST /api/copy {"src": "/data/Music/a", "dst": "/data/Music/b"} | body | old {"copied": "/data/Music/b"} | new "Not enough space: 1025 MB must be free, 298 MB are.\n"
+F4 full: less than 1 GiB free on /data | 3 POST /api/copy {"src": "/data/Music/a", "dst": "/data/Music/b"} | files changed./data/Music/b | old "file 644 1000:100 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F4 full: less than 1 GiB free on /data | 4 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | status | old 200 | new 507
+F4 full: less than 1 GiB free on /data | 4 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F4 full: less than 1 GiB free on /data | 4 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F4 full: less than 1 GiB free on /data | 4 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | body | old {"copied": "/data/Music/g"} | new "Not enough space: 1025 MB must be free, 298 MB are.\n"
+F4 full: less than 1 GiB free on /data | 4 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | files changed./data/Music/g | old "dir 755 1000:100" | new "(nothing)"
+F4 full: less than 1 GiB free on /data | 4 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | files changed./data/Music/g/a | old "file 644 1000:100 1048576 bytes time now sha256 cad0b0e2be6ac2ca3873c747f543e902f1a9e0c3996c71c79a0af56e7c98e10f" | new "(nothing)"
+F4 full: /data is full | 1 upload to /data/Music: file=there | status | old 500 | new 507
+F4 full: /data is full | 1 upload to /data/Music: file=there | body | old "(system error)" | new "Not enough space: 1045 MB must be free, 13 MB are.\n"
+F4 full: /data is full | 2 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | status | old 200 | new 507
+F4 full: /data is full | 2 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F4 full: /data is full | 2 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F4 full: /data is full | 2 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | body | old {"copied": "/data/Music/g"} | new "Not enough space: 1034 MB must be free, 13 MB are.\n"
+F4 full: /data is full | 2 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | files changed./data/Music/g | old "dir 755 1000:100" | new "(nothing)"
+F4 full: /data is full | 2 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | files changed./data/Music/g/a | old "file 644 1000:100 5242880 bytes time now sha256 4741179fe197401593548f0ba70dbaab8822253a52c9d9608f34a83fc9dd7125" | new "(nothing)"
+F4 full: /data is full | 2 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/g"} | files changed./data/Music/g/b | old "file 644 1000:100 5242880 bytes time now sha256 8ecda12131e3d808dbd9c1b101335df9cfba588bfe5cdce1064046b0fdc6b921" | new "(nothing)"
+F4 full: /data is full | 3 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/h"} | status | old 500 | new 507
+F4 full: /data is full | 3 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/h"} | body | old "(system error)" | new "Not enough space: 1034 MB must be free, 13 MB are.\n"
+F4 full: /data is full | 3 POST /api/copy {"src": "/data/Music/f", "dst": "/data/Music/h"} | files changed./data/Music/h | old "dir 755 1000:100" | new "(nothing)"
+
+F5 write: upload: places | 6 upload to /run/media/pulled out: file=f.wav | status | old 200 | new 409
+F5 write: upload: places | 6 upload to /run/media/pulled out: file=f.wav | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F5 write: upload: places | 6 upload to /run/media/pulled out: file=f.wav | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F5 write: upload: places | 6 upload to /run/media/pulled out: file=f.wav | body | old {"count": 1, "uploaded": ["f.wav"]} | new "This drive is not plugged in.\n"
+F5 write: upload: places | 6 upload to /run/media/pulled out: file=f.wav | files changed./run/media/pulled out/f.wav | old "file 644 1000:100 5 bytes time now sha256 598037c75e45db0cfe570ca558519539710d28b099fd564aef98324fd4d5e920 b'sound'" | new "(nothing)"
+F5 write: upload: places | 7 upload to /run/media/none: file=f.wav | status | old 200 | new 409
+F5 write: upload: places | 7 upload to /run/media/none: file=f.wav | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F5 write: upload: places | 7 upload to /run/media/none: file=f.wav | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F5 write: upload: places | 7 upload to /run/media/none: file=f.wav | body | old {"count": 1, "uploaded": ["f.wav"]} | new "This drive is not plugged in.\n"
+F5 write: upload: places | 7 upload to /run/media/none: file=f.wav | files changed./run/media/none | old "dir 755 0:0" | new "(nothing)"
+F5 write: upload: places | 7 upload to /run/media/none: file=f.wav | files changed./run/media/none/f.wav | old "file 644 0:0 5 bytes time now sha256 598037c75e45db0cfe570ca558519539710d28b099fd564aef98324fd4d5e920 b'sound'" | new "(nothing)"
+F5 write: copy: files and folders | 21 POST /api/copy {"src": "/data/Music/set/a.wav", "dst": "/run/media/none/x"} | status | old 200 | new 409
+F5 write: copy: files and folders | 21 POST /api/copy {"src": "/data/Music/set/a.wav", "dst": "/run/media/none/x"} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F5 write: copy: files and folders | 21 POST /api/copy {"src": "/data/Music/set/a.wav", "dst": "/run/media/none/x"} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F5 write: copy: files and folders | 21 POST /api/copy {"src": "/data/Music/set/a.wav", "dst": "/run/media/none/x"} | body | old {"copied": "/run/media/none/x"} | new "This drive is not plugged in.\n"
+F5 write: copy: files and folders | 21 POST /api/copy {"src": "/data/Music/set/a.wav", "dst": "/run/media/none/x"} | files changed./run/media/none | old "dir 755 0:0" | new "(nothing)"
+F5 write: copy: files and folders | 21 POST /api/copy {"src": "/data/Music/set/a.wav", "dst": "/run/media/none/x"} | files changed./run/media/none/x | old "file 644 0:0 200000 bytes time now sha256 6fb5176792f4a2caf522c00f9726616c07b08a7c35ec538f4987a4c6fc09c46e" | new "(nothing)"
+
+F6 read: names that are hard: list and download | 55 GET /api/download?path=/data/Music/... | status | old 403 | new 200
+F6 read: names that are hard: list and download | 55 GET /api/download?path=/data/Music/... | headers.accept-ranges | old "(nothing)" | new "bytes"
+F6 read: names that are hard: list and download | 55 GET /api/download?path=/data/Music/... | headers.content-disposition | old "(nothing)" | new "attachment; filename=\"...\""
+F6 read: names that are hard: list and download | 55 GET /api/download?path=/data/Music/... | headers.content-length | old "(nothing)" | new "8"
+F6 read: names that are hard: list and download | 55 GET /api/download?path=/data/Music/... | headers.last-modified | old "(nothing)" | new 1750000000000000000
+F6 read: names that are hard: list and download | 55 GET /api/download?path=/data/Music/... | body | old "path not allowed: /data/Music/... (must be under an allowed root)\n" | new "I am ..."
+F6 read: names that are hard: list and download | 58 GET /api/download?path=/data/Music/..x | status | old 403 | new 200
+F6 read: names that are hard: list and download | 58 GET /api/download?path=/data/Music/..x | headers.accept-ranges | old "(nothing)" | new "bytes"
+F6 read: names that are hard: list and download | 58 GET /api/download?path=/data/Music/..x | headers.content-disposition | old "(nothing)" | new "attachment; filename=\"..x\""
+F6 read: names that are hard: list and download | 58 GET /api/download?path=/data/Music/..x | headers.content-length | old "(nothing)" | new "8"
+F6 read: names that are hard: list and download | 58 GET /api/download?path=/data/Music/..x | headers.last-modified | old "(nothing)" | new 1750000000000000000
+F6 read: names that are hard: list and download | 58 GET /api/download?path=/data/Music/..x | body | old "path not allowed: /data/Music/..x (must be under an allowed root)\n" | new "I am ..x"
+F6 write: upload: names | 13 upload to /data/Music: file=..x | status | old 500 | new 200
+F6 write: upload: names | 13 upload to /data/Music: file=..x | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: upload: names | 13 upload to /data/Music: file=..x | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: upload: names | 13 upload to /data/Music: file=..x | body | old "destination not allowed: path not allowed: /data/Music/..x (must be under an allowed root)\n" | new {"count": 1, "uploaded": ["..x"]}
+F6 write: upload: names | 13 upload to /data/Music: file=..x | files changed./data/Music/..x | old "(nothing)" | new "file 644 1000:100 9 bytes time now sha256 ba773bf7a8599c33f8d4aee1dd6fed3e3735614eff9b023945bc1eef4f511ca6 b'I am here'"
+F6 write: names that are hard: all actions | 46 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..."} | status | old 500 | new 200
+F6 write: names that are hard: all actions | 46 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..."} | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 46 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..."} | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 46 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..."} | body | old "path not allowed: /data/Music/... (must be under an allowed root)\n" | new {"copied": "/data/Music/..."}
+F6 write: names that are hard: all actions | 46 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..."} | files changed./data/Music/... | old "(nothing)" | new "file 644 1000:100 1 bytes time now sha256 67fd677a8bdb8fd618737346ba973ce75c579fea40f28a126b99ef776071f408 b's'"
+F6 write: names that are hard: all actions | 47 POST /api/rename {"old": "/data/Music/...", "new": "/data/Music/2..."} | status | old 500 | new 200
+F6 write: names that are hard: all actions | 47 POST /api/rename {"old": "/data/Music/...", "new": "/data/Music/2..."} | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 47 POST /api/rename {"old": "/data/Music/...", "new": "/data/Music/2..."} | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 47 POST /api/rename {"old": "/data/Music/...", "new": "/data/Music/2..."} | body | old "path not allowed: /data/Music/... (must be under an allowed root)\n" | new {"renamed": "/data/Music/2..."}
+F6 write: names that are hard: all actions | 47 POST /api/rename {"old": "/data/Music/...", "new": "/data/Music/2..."} | files changed./data/Music/... | old "(nothing)" | new "gone"
+F6 write: names that are hard: all actions | 47 POST /api/rename {"old": "/data/Music/...", "new": "/data/Music/2..."} | files changed./data/Music/2... | old "(nothing)" | new "file 644 1000:100 1 bytes time now sha256 67fd677a8bdb8fd618737346ba973ce75c579fea40f28a126b99ef776071f408 b's'"
+F6 write: names that are hard: all actions | 48 DELETE /api/delete?path=/data/Music/2... | status | old 404 | new 200
+F6 write: names that are hard: all actions | 48 DELETE /api/delete?path=/data/Music/2... | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 48 DELETE /api/delete?path=/data/Music/2... | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 48 DELETE /api/delete?path=/data/Music/2... | body | old "not found\n" | new {"deleted": "/data/Music/2..."}
+F6 write: names that are hard: all actions | 48 DELETE /api/delete?path=/data/Music/2... | files changed./data/Music/2... | old "(nothing)" | new "gone"
+F6 write: names that are hard: all actions | 49 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..x"} | status | old 500 | new 200
+F6 write: names that are hard: all actions | 49 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..x"} | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 49 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..x"} | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 49 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..x"} | body | old "path not allowed: /data/Music/..x (must be under an allowed root)\n" | new {"copied": "/data/Music/..x"}
+F6 write: names that are hard: all actions | 49 POST /api/copy {"src": "/data/Music/s", "dst": "/data/Music/..x"} | files changed./data/Music/..x | old "(nothing)" | new "file 644 1000:100 1 bytes time now sha256 67fd677a8bdb8fd618737346ba973ce75c579fea40f28a126b99ef776071f408 b's'"
+F6 write: names that are hard: all actions | 50 POST /api/rename {"old": "/data/Music/..x", "new": "/data/Music/2..x"} | status | old 500 | new 200
+F6 write: names that are hard: all actions | 50 POST /api/rename {"old": "/data/Music/..x", "new": "/data/Music/2..x"} | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 50 POST /api/rename {"old": "/data/Music/..x", "new": "/data/Music/2..x"} | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 50 POST /api/rename {"old": "/data/Music/..x", "new": "/data/Music/2..x"} | body | old "path not allowed: /data/Music/..x (must be under an allowed root)\n" | new {"renamed": "/data/Music/2..x"}
+F6 write: names that are hard: all actions | 50 POST /api/rename {"old": "/data/Music/..x", "new": "/data/Music/2..x"} | files changed./data/Music/..x | old "(nothing)" | new "gone"
+F6 write: names that are hard: all actions | 50 POST /api/rename {"old": "/data/Music/..x", "new": "/data/Music/2..x"} | files changed./data/Music/2..x | old "(nothing)" | new "file 644 1000:100 1 bytes time now sha256 67fd677a8bdb8fd618737346ba973ce75c579fea40f28a126b99ef776071f408 b's'"
+F6 write: names that are hard: all actions | 51 DELETE /api/delete?path=/data/Music/2..x | status | old 404 | new 200
+F6 write: names that are hard: all actions | 51 DELETE /api/delete?path=/data/Music/2..x | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 51 DELETE /api/delete?path=/data/Music/2..x | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 51 DELETE /api/delete?path=/data/Music/2..x | body | old "not found\n" | new {"deleted": "/data/Music/2..x"}
+F6 write: names that are hard: all actions | 51 DELETE /api/delete?path=/data/Music/2..x | files changed./data/Music/2..x | old "(nothing)" | new "gone"
+F6 write: names that are hard: all actions | 96 DELETE /api/delete?path=/data/Music/... | status | old 500 | new 200
+F6 write: names that are hard: all actions | 96 DELETE /api/delete?path=/data/Music/... | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 96 DELETE /api/delete?path=/data/Music/... | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 96 DELETE /api/delete?path=/data/Music/... | body | old "path not allowed: /data/Music/... (must be under an allowed root)\n" | new {"deleted": "/data/Music/..."}
+F6 write: names that are hard: all actions | 96 DELETE /api/delete?path=/data/Music/... | files changed./data/Music/... | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 25df7d148802e07eff9316fd9da39d4a3080262af69f69d889a44b91102867fc b'x'" | new "(nothing)"
+F6 write: names that are hard: all actions | 97 DELETE /api/delete?path=/data/Music/..x | status | old 500 | new 200
+F6 write: names that are hard: all actions | 97 DELETE /api/delete?path=/data/Music/..x | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: names that are hard: all actions | 97 DELETE /api/delete?path=/data/Music/..x | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: names that are hard: all actions | 97 DELETE /api/delete?path=/data/Music/..x | body | old "path not allowed: /data/Music/..x (must be under an allowed root)\n" | new {"deleted": "/data/Music/..x"}
+F6 write: names that are hard: all actions | 97 DELETE /api/delete?path=/data/Music/..x | files changed./data/Music/..x | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 25df7d148802e07eff9316fd9da39d4a3080262af69f69d889a44b91102867fc b'x'" | new "(nothing)"
+F6 write: upload: relativePath | 13 upload to /data/Music: file=f.wav, relativePath=..x/f.wav | status | old 500 | new 200
+F6 write: upload: relativePath | 13 upload to /data/Music: file=f.wav, relativePath=..x/f.wav | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F6 write: upload: relativePath | 13 upload to /data/Music: file=f.wav, relativePath=..x/f.wav | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F6 write: upload: relativePath | 13 upload to /data/Music: file=f.wav, relativePath=..x/f.wav | body | old "invalid relative path: ..x/f.wav\n" | new {"count": 1, "uploaded": ["f.wav"]}
+F6 write: upload: relativePath | 13 upload to /data/Music: file=f.wav, relativePath=..x/f.wav | files changed./data/Music/..x | old "(nothing)" | new "dir 755 1000:100"
+F6 write: upload: relativePath | 13 upload to /data/Music: file=f.wav, relativePath=..x/f.wav | files changed./data/Music/..x/f.wav | old "(nothing)" | new "file 644 1000:100 5 bytes time now sha256 598037c75e45db0cfe570ca558519539710d28b099fd564aef98324fd4d5e920 b'sound'"
+
+F7 web: after a refused request the connection is good, or closed | 21 upload too big, 1200000 bytes | status | old [400] | new [413]
+F7 web: after a refused request the connection is good, or closed | 24 upload too big, 3000000 bytes | status | old [400] | new [413]
+F7 write: upload: the limit | 2 limit and 1 bytes | status | old 400 | new 413
+F7 write: upload: the limit | 2 limit and 1 bytes | body | old "parse form: multipart: NextPart: http: request body too large\n" | new "The upload is too big: 1 MB at most.\n"
+F7 write: upload: the limit | 4 limit and 5000 bytes | status | old 400 | new 413
+F7 write: upload: the limit | 4 limit and 5000 bytes | body | old "parse form: http: request body too large\n" | new "The upload is too big: 1 MB at most.\n"
+F7 write: upload: the limit | 5 more than the limit is promised | status | old 400 | new 413
+F7 write: upload: the limit | 5 more than the limit is promised | body | old "parse form: http: request body too large\n" | new "The upload is too big: 1 MB at most.\n"
+F7 write: upload: the limit | 6 too big, without a length | status | old 400 | new 413
+F7 write: upload: the limit | 6 too big, without a length | body | old "parse form: http: request body too large\n" | new "The upload is too big: 1 MB at most.\n"
+F7 write: upload: the limit | 8 upload to /data/Music: file=limit -1 | status | old 400 | new 413
+F7 write: upload: the limit | 8 upload to /data/Music: file=limit -1 | body | old "parse form: multipart: NextPart: http: request body too large\n" | new "The upload is too big: 0 MB at most.\n"
+
+F10 web: copy: bodies that are a little wrong | 8 copy: keys in capitals | status | old 200 | new 400
+F10 web: copy: bodies that are a little wrong | 8 copy: keys in capitals | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: copy: bodies that are a little wrong | 8 copy: keys in capitals | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: copy: bodies that are a little wrong | 8 copy: keys in capitals | body | old {"copied": "/data/Music/caps"} | new "src and dst required\n"
+F10 web: copy: bodies that are a little wrong | 8 copy: keys in capitals | files changed./data/Music/caps | old "file 644 1000:100 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: copy: bodies that are a little wrong | 11 copy: text behind it | status | old 200 | new 400
+F10 web: copy: bodies that are a little wrong | 11 copy: text behind it | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: copy: bodies that are a little wrong | 11 copy: text behind it | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: copy: bodies that are a little wrong | 11 copy: text behind it | body | old {"copied": "/data/Music/behind"} | new "invalid request body\n"
+F10 web: copy: bodies that are a little wrong | 11 copy: text behind it | files changed./data/Music/behind | old "file 644 1000:100 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: copy: bodies that are a little wrong | 12 copy: a second one behind it | status | old 200 | new 400
+F10 web: copy: bodies that are a little wrong | 12 copy: a second one behind it | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: copy: bodies that are a little wrong | 12 copy: a second one behind it | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: copy: bodies that are a little wrong | 12 copy: a second one behind it | body | old {"copied": "/data/Music/second"} | new "invalid request body\n"
+F10 web: copy: bodies that are a little wrong | 12 copy: a second one behind it | files changed./data/Music/second | old "file 644 1000:100 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: copy: bodies that are a little wrong | 21 copy: 64 KiB and more | status | old 200 | new 400
+F10 web: copy: bodies that are a little wrong | 21 copy: 64 KiB and more | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: copy: bodies that are a little wrong | 21 copy: 64 KiB and more | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: copy: bodies that are a little wrong | 21 copy: 64 KiB and more | body | old {"copied": "/data/Music/big"} | new "invalid request body\n"
+F10 web: copy: bodies that are a little wrong | 21 copy: 64 KiB and more | files changed./data/Music/big | old "file 644 1000:100 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 8 rename: keys in capitals | status | old 200 | new 400
+F10 web: rename: bodies that are a little wrong | 8 rename: keys in capitals | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: rename: bodies that are a little wrong | 8 rename: keys in capitals | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: rename: bodies that are a little wrong | 8 rename: keys in capitals | body | old {"renamed": "/data/Music/caps"} | new "old and new required\n"
+F10 web: rename: bodies that are a little wrong | 8 rename: keys in capitals | files changed./data/Music/a | old "gone" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 8 rename: keys in capitals | files changed./data/Music/caps | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 11 rename: text behind it | status | old 200 | new 400
+F10 web: rename: bodies that are a little wrong | 11 rename: text behind it | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: rename: bodies that are a little wrong | 11 rename: text behind it | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: rename: bodies that are a little wrong | 11 rename: text behind it | body | old {"renamed": "/data/Music/behind"} | new "invalid request body\n"
+F10 web: rename: bodies that are a little wrong | 11 rename: text behind it | files changed./data/Music/a | old "gone" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 11 rename: text behind it | files changed./data/Music/behind | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 12 rename: a second one behind it | status | old 200 | new 400
+F10 web: rename: bodies that are a little wrong | 12 rename: a second one behind it | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: rename: bodies that are a little wrong | 12 rename: a second one behind it | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: rename: bodies that are a little wrong | 12 rename: a second one behind it | body | old {"renamed": "/data/Music/second"} | new "invalid request body\n"
+F10 web: rename: bodies that are a little wrong | 12 rename: a second one behind it | files changed./data/Music/a | old "gone" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 12 rename: a second one behind it | files changed./data/Music/second | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 21 rename: 64 KiB and more | status | old 200 | new 400
+F10 web: rename: bodies that are a little wrong | 21 rename: 64 KiB and more | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: rename: bodies that are a little wrong | 21 rename: 64 KiB and more | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: rename: bodies that are a little wrong | 21 rename: 64 KiB and more | body | old {"renamed": "/data/Music/big"} | new "invalid request body\n"
+F10 web: rename: bodies that are a little wrong | 21 rename: 64 KiB and more | files changed./data/Music/a | old "gone" | new "(nothing)"
+F10 web: rename: bodies that are a little wrong | 21 rename: 64 KiB and more | files changed./data/Music/big | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F10 web: input/usbhid: capitals in the key, no key | 1 usbhid: {"Enabled": true} | status | old 200 | new 400
+F10 web: input/usbhid: capitals in the key, no key | 1 usbhid: {"Enabled": true} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: input/usbhid: capitals in the key, no key | 1 usbhid: {"Enabled": true} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: input/usbhid: capitals in the key, no key | 1 usbhid: {"Enabled": true} | body | old {"enabled": false} | new "bad JSON\n"
+F10 web: input/usbhid: capitals in the key, no key | 1 usbhid: {"Enabled": true} | files changed./tmp/modprobe | old "file 644 0:0 7 bytes time now sha256 01107faeb023895622c847affc85542f4e258b7e5096e30c9cf8ec5a57006bdd b'usbhid\\n'" | new "(nothing)"
+F10 web: input/usbhid: capitals in the key, no key | 2 usbhid: {"ENABLED": false} | status | old 200 | new 400
+F10 web: input/usbhid: capitals in the key, no key | 2 usbhid: {"ENABLED": false} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: input/usbhid: capitals in the key, no key | 2 usbhid: {"ENABLED": false} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: input/usbhid: capitals in the key, no key | 2 usbhid: {"ENABLED": false} | body | old {"enabled": false} | new "bad JSON\n"
+F10 web: input/usbhid: capitals in the key, no key | 2 usbhid: {"ENABLED": false} | files changed./tmp/modprobe | old "file 644 0:0 10 bytes time now sha256 de2716eb452271c43dfd53b2d14bfbcca7fa33d656b13602fc47721719bc74e7 b'-r usbhid\\n'" | new "(nothing)"
+F10 web: input/usbhid: capitals in the key, no key | 3 usbhid: {"enabled": true, "Enabled": false} | status | old 200 | new 400
+F10 web: input/usbhid: capitals in the key, no key | 3 usbhid: {"enabled": true, "Enabled": false} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: input/usbhid: capitals in the key, no key | 3 usbhid: {"enabled": true, "Enabled": false} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: input/usbhid: capitals in the key, no key | 3 usbhid: {"enabled": true, "Enabled": false} | body | old {"enabled": false} | new "bad JSON\n"
+F10 web: input/usbhid: capitals in the key, no key | 3 usbhid: {"enabled": true, "Enabled": false} | files changed./tmp/modprobe | old "file 644 0:0 10 bytes time now sha256 de2716eb452271c43dfd53b2d14bfbcca7fa33d656b13602fc47721719bc74e7 b'-r usbhid\\n'" | new "(nothing)"
+F10 web: input/usbhid: capitals in the key, no key | 5 usbhid: {"enabled": true} x | status | old 200 | new 400
+F10 web: input/usbhid: capitals in the key, no key | 5 usbhid: {"enabled": true} x | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F10 web: input/usbhid: capitals in the key, no key | 5 usbhid: {"enabled": true} x | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F10 web: input/usbhid: capitals in the key, no key | 5 usbhid: {"enabled": true} x | body | old {"enabled": false} | new "bad JSON\n"
+F10 web: input/usbhid: capitals in the key, no key | 5 usbhid: {"enabled": true} x | files changed./tmp/modprobe | old "file 644 0:0 7 bytes time now sha256 01107faeb023895622c847affc85542f4e258b7e5096e30c9cf8ec5a57006bdd b'usbhid\\n'" | new "(nothing)"
+
+F15 read: roots: other roots in hack.json | 5 ['/data/none', '/data/else/', '/data/file', '/data/Music']: /api/status | body.parts.files | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 5 ['/data/none', '/data/else/', '/data/file', '/data/Music']: /api/status | body.parts.picture | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 5 ['/data/none', '/data/else/', '/data/file', '/data/Music']: /api/status | body.parts.plugins | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 11 ['/run/media']: /api/status | body.parts.files | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 11 ['/run/media']: /api/status | body.parts.picture | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 11 ['/run/media']: /api/status | body.parts.plugins | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 17 []: /api/status | body.parts.files | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 17 []: /api/status | body.parts.picture | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 17 []: /api/status | body.parts.plugins | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 23 ['/data']: /api/status | body.parts.files | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 23 ['/data']: /api/status | body.parts.picture | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 23 ['/data']: /api/status | body.parts.plugins | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 29 ['/']: /api/status | body.parts.files | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 29 ['/']: /api/status | body.parts.picture | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 29 ['/']: /api/status | body.parts.plugins | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 35 None: /api/status | body.parts.files | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 35 None: /api/status | body.parts.picture | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 35 None: /api/status | body.parts.plugins | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 41 ['/data/Music/../else', '/run/media/']: /api/status | body.parts.files | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 41 ['/data/Music/../else', '/run/media/']: /api/status | body.parts.picture | old "go" | new "rust"
+F15 read: roots: other roots in hack.json | 41 ['/data/Music/../else', '/run/media/']: /api/status | body.parts.plugins | old "go" | new "rust"
+F15 system: hack.json: broken, empty, missing values | 9 GET /api/status | body.parts.files | old "go" | new "rust"
+F15 system: hack.json: broken, empty, missing values | 9 GET /api/status | body.parts.picture | old "go" | new "rust"
+F15 system: hack.json: broken, empty, missing values | 9 GET /api/status | body.parts.plugins | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 2 GET /api/status | body.parts.files | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 2 GET /api/status | body.parts.picture | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 2 GET /api/status | body.parts.plugins | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 4 GET /api/status | body.parts.files | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 4 GET /api/status | body.parts.picture | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 4 GET /api/status | body.parts.plugins | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 6 GET /api/status | body.parts.files | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 6 GET /api/status | body.parts.picture | old "go" | new "rust"
+F15 system: stats: the disk is the first root | 6 GET /api/status | body.parts.plugins | old "go" | new "rust"
+F15 web: each reading route with each method | 25 GET /api/status | body.parts.files | old "go" | new "rust"
+F15 web: each reading route with each method | 25 GET /api/status | body.parts.picture | old "go" | new "rust"
+F15 web: each reading route with each method | 25 GET /api/status | body.parts.plugins | old "go" | new "rust"
+F15 web: each reading route with each method | 26 POST /api/status | body.parts.files | old "go" | new "rust"
+F15 web: each reading route with each method | 26 POST /api/status | body.parts.picture | old "go" | new "rust"
+F15 web: each reading route with each method | 26 POST /api/status | body.parts.plugins | old "go" | new "rust"
+F15 web: each reading route with each method | 27 DELETE /api/status | body.parts.files | old "go" | new "rust"
+F15 web: each reading route with each method | 27 DELETE /api/status | body.parts.picture | old "go" | new "rust"
+F15 web: each reading route with each method | 27 DELETE /api/status | body.parts.plugins | old "go" | new "rust"
+F15 web: each reading route with each method | 30 PUT /api/status | body.parts.files | old "go" | new "rust"
+F15 web: each reading route with each method | 30 PUT /api/status | body.parts.picture | old "go" | new "rust"
+F15 web: each reading route with each method | 30 PUT /api/status | body.parts.plugins | old "go" | new "rust"
+F15 web: private headers from outside have no effect, and never come out | 5 GET /api/status Push-Part-File=1 Push-Part-Battery=50;Charging Push-Part-Else=x push-part-file=2 | body.parts.files | old "go" | new "rust"
+F15 web: private headers from outside have no effect, and never come out | 5 GET /api/status Push-Part-File=1 Push-Part-Battery=50;Charging Push-Part-Else=x push-part-file=2 | body.parts.picture | old "go" | new "rust"
+F15 web: private headers from outside have no effect, and never come out | 5 GET /api/status Push-Part-File=1 Push-Part-Battery=50;Charging Push-Part-Else=x push-part-file=2 | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 73 GET /api/status Origin=http://else.test | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 73 GET /api/status Origin=http://else.test | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 73 GET /api/status Origin=http://else.test | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 74 GET /api/status Origin=http://else.test:7701 Sec-Fetch-Site=cross-site | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 74 GET /api/status Origin=http://else.test:7701 Sec-Fetch-Site=cross-site | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 74 GET /api/status Origin=http://else.test:7701 Sec-Fetch-Site=cross-site | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 75 GET /api/status Origin=http://push.local:7701 | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 75 GET /api/status Origin=http://push.local:7701 | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 75 GET /api/status Origin=http://push.local:7701 | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 76 GET /api/status Origin=http://push.local:7711 | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 76 GET /api/status Origin=http://push.local:7711 | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 76 GET /api/status Origin=http://push.local:7711 | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 77 GET /api/status Origin=https://PUSH.local | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 77 GET /api/status Origin=https://PUSH.local | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 77 GET /api/status Origin=https://PUSH.local | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 78 GET /api/status Origin=http://push.local.else.test | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 78 GET /api/status Origin=http://push.local.else.test | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 78 GET /api/status Origin=http://push.local.else.test | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 79 GET /api/status Origin=null | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 79 GET /api/status Origin=null | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 79 GET /api/status Origin=null | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 80 GET /api/status Origin=file://push.local | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 80 GET /api/status Origin=file://push.local | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 80 GET /api/status Origin=file://push.local | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 81 GET /api/status Origin=x | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 81 GET /api/status Origin=x | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 81 GET /api/status Origin=x | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 82 GET /api/status Origin= | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 82 GET /api/status Origin= | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 82 GET /api/status Origin= | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 83 GET /api/status Sec-Fetch-Site=cross-site | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 83 GET /api/status Sec-Fetch-Site=cross-site | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 83 GET /api/status Sec-Fetch-Site=cross-site | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 84 GET /api/status Sec-Fetch-Site=same-site | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 84 GET /api/status Sec-Fetch-Site=same-site | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 84 GET /api/status Sec-Fetch-Site=same-site | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 85 GET /api/status Sec-Fetch-Site=same-origin | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 85 GET /api/status Sec-Fetch-Site=same-origin | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 85 GET /api/status Sec-Fetch-Site=same-origin | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 86 GET /api/status Referer=http://else.test/ | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 86 GET /api/status Referer=http://else.test/ | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 86 GET /api/status Referer=http://else.test/ | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 87 GET /api/status Host=192.0.2.7:7701 Origin=http://192.0.2.7 | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 87 GET /api/status Host=192.0.2.7:7701 Origin=http://192.0.2.7 | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 87 GET /api/status Host=192.0.2.7:7701 Origin=http://192.0.2.7 | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 88 GET /api/status Host=[::1]:7701 Origin=http://[::1]:80 | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 88 GET /api/status Host=[::1]:7701 Origin=http://[::1]:80 | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 88 GET /api/status Host=[::1]:7701 Origin=http://[::1]:80 | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 89 GET /api/status Host= Origin=http:// | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 89 GET /api/status Host= Origin=http:// | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 89 GET /api/status Host= Origin=http:// | body.parts.plugins | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 90 GET /api/status User-Agent=Mozilla/5.0 Accept-Encoding=gzip, br | body.parts.files | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 90 GET /api/status User-Agent=Mozilla/5.0 Accept-Encoding=gzip, br | body.parts.picture | old "go" | new "rust"
+F15 web: reading from another web site, and answers for a browser | 90 GET /api/status User-Agent=Mozilla/5.0 Accept-Encoding=gzip, br | body.parts.plugins | old "go" | new "rust"
+F15 write: read-only mode | 13 GET /api/status | body.parts.files | old "go" | new "rust"
+F15 write: read-only mode | 13 GET /api/status | body.parts.picture | old "go" | new "rust"
+F15 write: read-only mode | 13 GET /api/status | body.parts.plugins | old "go" | new "rust"
+
+F16 system: usbhid: modprobe hangs | 1 POST /api/input/usbhid {"enabled": true} | status | old "no answer in 40 s" | new 500
+F16 system: usbhid: modprobe hangs | 1 POST /api/input/usbhid {"enabled": true} | headers | old "(nothing)" | new {"access-control-allow-headers": "Content-Type", "access-control-allow-methods": "GET, POST, DELETE, OPTIONS", "access-control-allow-origin": "*", "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff"}
+F16 system: usbhid: modprobe hangs | 1 POST /api/input/usbhid {"enabled": true} | body | old "(nothing)" | new "modprobe: stopped after 30 s\n"
+
+F17 web: values that are missing, empty, double or badly escaped | 106 POST /api/upload?x=%zz&path=/data/Music/none 146 bytes Content-Type=multipart/form-data; boundary=xXxBoundaryxXx | body | old "parse form: invalid URL escape \"%zz\"\n" | new "The upload is broken: its address cannot be read.\n"
+F17 write: upload: names | 24 upload to /data/Music: file=b'zero\x00byte' | body | old "parse form: malformed MIME header line: \"Content-Disposition: form-data; name=\\\"file\\\"; filename=\\\"zero\\x00byte\\\"\"\n" | new "The upload is broken: a name in it has control characters.\n"
+F17 write: upload: bad forms | 1 no body | body | old "parse form: request Content-Type isn't multipart/form-data\n" | new "The upload is broken: it is no form.\n"
+F17 write: upload: bad forms | 2 no Content-Type | body | old "parse form: request Content-Type isn't multipart/form-data\n" | new "The upload is broken: it is no form.\n"
+F17 write: upload: bad forms | 3 no boundary | body | old "parse form: no multipart boundary param in Content-Type\n" | new "The upload is broken: its Content-Type has no boundary.\n"
+F17 write: upload: bad forms | 4 another boundary | body | old "parse form: multipart: NextPart: EOF\n" | new "The upload is broken: it ends too early.\n"
+F17 write: upload: bad forms | 5 a plain form | body | old "parse form: request Content-Type isn't multipart/form-data\n" | new "The upload is broken: it is no form.\n"
+F17 write: upload: bad forms | 6 no end | body | old "parse form: unexpected EOF\n" | new "The upload is broken: it ends too early.\n"
+F17 write: slow clients: a steady one for 40 s, silent ones | 2 silent in the middle of the body | body | old "parse form: read tcp 127.0.0.1:7701->client: i/o timeout\n" | new "The request was cut off: read tcp 127.0.0.1:7701->client: i/o timeout\n"
+
+F18 system: usbhid: modprobe works, fails, says something | 4 POST /api/input/usbhid {"enabled": true} | body | old "mkdir: cannot create directory '/sys/module/usbhid': File exists\nexit status 1\n" | new "mkdir: cannot create directory '/sys/module/usbhid': File exists\nmodprobe: exit status: 1\n"
+F18 system: usbhid: modprobe works, fails, says something | 8 POST /api/input/usbhid {"enabled": false} | body | old "rm: cannot remove '/sys/module/usbhid': No such file or directory\nexit status 1\n" | new "rm: cannot remove '/sys/module/usbhid': No such file or directory\nmodprobe: exit status: 1\n"
+F18 system: usbhid: modprobe works, fails, says something | 9 POST /api/input/usbhid {"enabled": false} | body | old "out\nmodprobe: FATAL: Module usbhid is in use.\nexit status 1\n" | new "out\nmodprobe: FATAL: Module usbhid is in use.\nmodprobe: exit status: 1\n"
+F18 system: usbhid: modprobe works, fails, says something | 11 POST /api/input/usbhid {"enabled": true} | body | old "signal: killed\n" | new "modprobe: signal: 9 (SIGKILL)\n"
+F18 system: usbhid: modprobe works, fails, says something | 12 POST /api/input/usbhid {"enabled": true} | body | old "/fake:/usr/sbin:/usr/bin:/sbin:/bin\n0\n/\nexit status 3\n" | new "/fake:/usr/sbin:/usr/bin:/sbin:/bin\n0\n/\nmodprobe: exit status: 3\n"
+
+F19 read: names that are hard: list and download | 70 GET /api/download?path=/data/Music/%7F%01 | headers.content-disposition | old "attachment; filename=\"\u007f\u0001\"" | new "attachment; filename=\"  \""
+F19 read: names that are hard: list and download | 72 GET /api/download?path=/data/Music/dirs/%7F%01 | headers.content-disposition | old "attachment; filename=\"\u007f\u0001.zip\"" | new "attachment; filename=\"  .zip\""
+
+F20 links: in /run/media, and roots that are links | 6 POST /api/unmount?path=/run/media/mnt | status | old 200 | new 500
+F20 links: in /run/media, and roots that are links | 6 POST /api/unmount?path=/run/media/mnt | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F20 links: in /run/media, and roots that are links | 6 POST /api/unmount?path=/run/media/mnt | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F20 links: in /run/media, and roots that are links | 6 POST /api/unmount?path=/run/media/mnt | body | old {"unmounted": "/run/media/mnt"} | new "(system error)"
+F20 links: in /run/media, and roots that are links | 6 POST /api/unmount?path=/run/media/mnt | files changed./data/Music/mnt | old "dir 755 1000:100" | new "(nothing)"
+F20 links: in /run/media, and roots that are links | 9 POST /api/unmount?path=/run/media/again | status | old 200 | new 500
+F20 links: in /run/media, and roots that are links | 9 POST /api/unmount?path=/run/media/again | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F20 links: in /run/media, and roots that are links | 9 POST /api/unmount?path=/run/media/again | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F20 links: in /run/media, and roots that are links | 9 POST /api/unmount?path=/run/media/again | body | old {"unmounted": "/run/media/again"} | new "(system error)"
+F20 links: in /run/media, and roots that are links | 9 POST /api/unmount?path=/run/media/again | files changed./run/media/STICK | old "dir 755 0:0" | new "(nothing)"
+F20 links: in /run/media, and roots that are links | 9 POST /api/unmount?path=/run/media/again | files changed./run/media/STICK/a | old "gone" | new "(nothing)"
+F20 system: unmount: a link in /run/media | 1 POST /api/unmount?path=/run/media/to%20a%20drive | status | old 200 | new 500
+F20 system: unmount: a link in /run/media | 1 POST /api/unmount?path=/run/media/to%20a%20drive | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F20 system: unmount: a link in /run/media | 1 POST /api/unmount?path=/run/media/to%20a%20drive | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F20 system: unmount: a link in /run/media | 1 POST /api/unmount?path=/run/media/to%20a%20drive | body | old {"unmounted": "/run/media/to a drive"} | new "(system error)"
+F20 system: unmount: a link in /run/media | 1 POST /api/unmount?path=/run/media/to%20a%20drive | files changed./run/media/STICK | old "dir 755 0:0" | new "(nothing)"
+F20 system: unmount: a link in /run/media | 1 POST /api/unmount?path=/run/media/to%20a%20drive | files changed./run/media/STICK/a | old "gone" | new "(nothing)"
+F20 system: unmount: a link in /run/media | 2 POST /api/unmount?path=/run/media/to%20another%20disk | status | old 200 | new 500
+F20 system: unmount: a link in /run/media | 2 POST /api/unmount?path=/run/media/to%20another%20disk | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F20 system: unmount: a link in /run/media | 2 POST /api/unmount?path=/run/media/to%20another%20disk | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F20 system: unmount: a link in /run/media | 2 POST /api/unmount?path=/run/media/to%20another%20disk | body | old {"unmounted": "/run/media/to another disk"} | new "(system error)"
+F20 system: unmount: a link in /run/media | 2 POST /api/unmount?path=/run/media/to%20another%20disk | files changed./data/other | old "dir 755 1000:100" | new "(nothing)"
+F20 system: unmount: a link in /run/media | 2 POST /api/unmount?path=/run/media/to%20another%20disk | files changed./data/other/a | old "gone" | new "(nothing)"
+F20 system: unmount: a link in /run/media | 4 POST /api/unmount?path=/run/media/STICK | status | old 500 | new 200
+F20 system: unmount: a link in /run/media | 4 POST /api/unmount?path=/run/media/STICK | headers.content-type | old "text/plain; charset=utf-8" | new "application/json"
+F20 system: unmount: a link in /run/media | 4 POST /api/unmount?path=/run/media/STICK | headers.x-content-type-options | old "nosniff" | new "(nothing)"
+F20 system: unmount: a link in /run/media | 4 POST /api/unmount?path=/run/media/STICK | body | old "(system error)" | new {"unmounted": "/run/media/STICK"}
+F20 system: unmount: a link in /run/media | 4 POST /api/unmount?path=/run/media/STICK | files changed./run/media/STICK | old "(nothing)" | new "dir 755 0:0"
+F20 system: unmount: a link in /run/media | 4 POST /api/unmount?path=/run/media/STICK | files changed./run/media/STICK/a | old "(nothing)" | new "gone"
+
+F24 write: upload: places | 8 upload to /run/media: file=f.wav | status | old 200 | new 409
+F24 write: upload: places | 8 upload to /run/media: file=f.wav | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F24 write: upload: places | 8 upload to /run/media: file=f.wav | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F24 write: upload: places | 8 upload to /run/media: file=f.wav | body | old {"count": 1, "uploaded": ["f.wav"]} | new "This drive is not plugged in.\n"
+F24 write: upload: places | 8 upload to /run/media: file=f.wav | files changed./run/media/f.wav | old "file 644 0:0 5 bytes time now sha256 598037c75e45db0cfe570ca558519539710d28b099fd564aef98324fd4d5e920 b'sound'" | new "(nothing)"
+F24 write: straight into /run/media | 1 upload to /run/media: file=x, relativePath=STICK/x | status | old 200 | new 409
+F24 write: straight into /run/media | 1 upload to /run/media: file=x, relativePath=STICK/x | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F24 write: straight into /run/media | 1 upload to /run/media: file=x, relativePath=STICK/x | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F24 write: straight into /run/media | 1 upload to /run/media: file=x, relativePath=STICK/x | body | old {"count": 1, "uploaded": ["x"]} | new "This drive is not plugged in.\n"
+F24 write: straight into /run/media | 1 upload to /run/media: file=x, relativePath=STICK/x | files changed./run/media/STICK/x | old "file 644 0:0 5 bytes time now sha256 598037c75e45db0cfe570ca558519539710d28b099fd564aef98324fd4d5e920 b'sound'" | new "(nothing)"
+F24 write: straight into /run/media | 2 upload to /run/media: file=x, relativePath=new/x | status | old 200 | new 409
+F24 write: straight into /run/media | 2 upload to /run/media: file=x, relativePath=new/x | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F24 write: straight into /run/media | 2 upload to /run/media: file=x, relativePath=new/x | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F24 write: straight into /run/media | 2 upload to /run/media: file=x, relativePath=new/x | body | old {"count": 1, "uploaded": ["x"]} | new "This drive is not plugged in.\n"
+F24 write: straight into /run/media | 2 upload to /run/media: file=x, relativePath=new/x | files changed./run/media/new | old "dir 755 0:0" | new "(nothing)"
+F24 write: straight into /run/media | 2 upload to /run/media: file=x, relativePath=new/x | files changed./run/media/new/x | old "file 644 0:0 5 bytes time now sha256 598037c75e45db0cfe570ca558519539710d28b099fd564aef98324fd4d5e920 b'sound'" | new "(nothing)"
+F24 write: straight into /run/media | 3 upload to /run/media/: file=x | status | old 200 | new 409
+F24 write: straight into /run/media | 3 upload to /run/media/: file=x | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F24 write: straight into /run/media | 3 upload to /run/media/: file=x | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F24 write: straight into /run/media | 3 upload to /run/media/: file=x | body | old {"count": 1, "uploaded": ["x"]} | new "This drive is not plugged in.\n"
+F24 write: straight into /run/media | 3 upload to /run/media/: file=x | files changed./run/media/x | old "file 644 0:0 5 bytes time now sha256 598037c75e45db0cfe570ca558519539710d28b099fd564aef98324fd4d5e920 b'sound'" | new "(nothing)"
+F24 write: straight into /run/media | 4 POST /api/copy {"src": "/data/Music/a", "dst": "/run/media/a"} | status | old 200 | new 409
+F24 write: straight into /run/media | 4 POST /api/copy {"src": "/data/Music/a", "dst": "/run/media/a"} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F24 write: straight into /run/media | 4 POST /api/copy {"src": "/data/Music/a", "dst": "/run/media/a"} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F24 write: straight into /run/media | 4 POST /api/copy {"src": "/data/Music/a", "dst": "/run/media/a"} | body | old {"copied": "/run/media/a"} | new "This drive is not plugged in.\n"
+F24 write: straight into /run/media | 4 POST /api/copy {"src": "/data/Music/a", "dst": "/run/media/a"} | files changed./run/media/a | old "file 644 0:0 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F24 write: straight into /run/media | 5 POST /api/copy {"src": "/data/Music/f", "dst": "/run/media/f"} | status | old 200 | new 409
+F24 write: straight into /run/media | 5 POST /api/copy {"src": "/data/Music/f", "dst": "/run/media/f"} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F24 write: straight into /run/media | 5 POST /api/copy {"src": "/data/Music/f", "dst": "/run/media/f"} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F24 write: straight into /run/media | 5 POST /api/copy {"src": "/data/Music/f", "dst": "/run/media/f"} | body | old {"copied": "/run/media/f"} | new "This drive is not plugged in.\n"
+F24 write: straight into /run/media | 5 POST /api/copy {"src": "/data/Music/f", "dst": "/run/media/f"} | files changed./run/media/f | old "dir 755 0:0" | new "(nothing)"
+F24 write: straight into /run/media | 5 POST /api/copy {"src": "/data/Music/f", "dst": "/run/media/f"} | files changed./run/media/f/b | old "file 644 0:0 1 bytes time now sha256 840fca4400459d46b0291c3d476851da6b42334e9f12acedc467ca4aa49f697d b'b'" | new "(nothing)"
+
+F25 write: upload: bad forms | 7 cut in the head of a part | status | old 200 | new 400
+F25 write: upload: bad forms | 7 cut in the head of a part | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F25 write: upload: bad forms | 7 cut in the head of a part | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F25 write: upload: bad forms | 7 cut in the head of a part | body | old {"count": 0, "uploaded": null} | new "The upload is broken: it ends too early.\n"
+
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | status | old 200 | new 409
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | body | old {"copied": "/data/Music/250 copy"} | new "There are more than 200 folders inside each other here. Nothing was changed.\n"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | files changed.252 paths | old "sha256 0f6fd46f4761b70b91b13a4afc5b52ccebc532b4de085e0b112457b6c6aa4401" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | files changed./data/Music/250 copy | old "dir 755 1000:100" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | files changed./data/Music/250 copy/f | old "dir 755 1000:100" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | files changed./data/Music/250 copy/f/f | old "dir 755 1000:100" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | files changed./data/Music/250 copy/f/f/f | old "dir 755 1000:100" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 5 POST /api/copy {"src": "/data/Music/250", "dst": "/data/Music/250 copy"} | files changed./data/Music/250 copy/f/f/f/f | old "dir 755 1000:100" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 6 GET /api/download?path=/data/Music/250 | status | old 200 | new 409
+F26 write: folders in folders: 150 and 250 levels | 6 GET /api/download?path=/data/Music/250 | headers.content-disposition | old "attachment; filename=\"250.zip\"" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 6 GET /api/download?path=/data/Music/250 | headers.content-type | old "application/zip" | new "text/plain; charset=utf-8"
+F26 write: folders in folders: 150 and 250 levels | 6 GET /api/download?path=/data/Music/250 | body | old {"zip": ["f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/f/x 1 8cdc1683"]} | new "There are more than 200 folders inside each other here. Nothing was changed.\n"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | status | old 200 | new 409
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | body | old {"deleted": "/data/Music/250 new"} | new "There are more than 200 folders inside each other here. Nothing was changed.\n"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | files changed.252 paths | old "sha256 731e78d990538dcbeb4192fd60124afbe63fbdb486a125b42bc435ff5e91edea" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | files changed./data/Music/250 new | old "gone" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | files changed./data/Music/250 new/f | old "gone" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | files changed./data/Music/250 new/f/f | old "gone" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | files changed./data/Music/250 new/f/f/f | old "gone" | new "(nothing)"
+F26 write: folders in folders: 150 and 250 levels | 8 DELETE /api/delete?path=/data/Music/250%20new&recursive=true | files changed./data/Music/250 new/f/f/f/f | old "gone" | new "(nothing)"
+
+F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | status | old 200 | new 503
+F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | headers.cache-control | old "no-store" | new "(nothing)"
+F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | headers.content-type | old "image/png" | new "text/plain; charset=utf-8"
+F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | headers.x-mirror-seq | old "8" | new "(nothing)"
+F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F27 picture: mirror: the hook stopped in the middle of a frame | 3 mirror: in the middle, nobody watched for 12 s | body | old {"picture": "1920x320", "pixels": "378cc213e31eac0316d5e62bbe415d4147e474dfbf23b4404b1bebd26cd78643"} | new "no mirror frame yet\n"
+
+F28 write: copy: the file gets shorter meanwhile | 2 copy on one disk: the file gets shorter | status | old 200 | new 409
+F28 write: copy: the file gets shorter meanwhile | 2 copy on one disk: the file gets shorter | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F28 write: copy: the file gets shorter meanwhile | 2 copy on one disk: the file gets shorter | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F28 write: copy: the file gets shorter meanwhile | 2 copy on one disk: the file gets shorter | body | old {"copied": "/data/Music/to/b"} | new "a: This file got shorter meanwhile. Try again.\n"
+F28 write: copy: the file gets shorter meanwhile | 2 copy on one disk: the file gets shorter | files changed./data/Music/to/b | old "file 644 1000:100 1048576 bytes time now sha256 76a5a0b72dbd4f5902f63eaac4e6d87c192531f7259d0e52553e6de6e842b31b" | new "gone"
+F28 write: copy: the file gets shorter meanwhile | 4 copy to another disk: the file gets shorter | status | old 200 | new 409
+F28 write: copy: the file gets shorter meanwhile | 4 copy to another disk: the file gets shorter | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F28 write: copy: the file gets shorter meanwhile | 4 copy to another disk: the file gets shorter | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F28 write: copy: the file gets shorter meanwhile | 4 copy to another disk: the file gets shorter | body | old {"copied": "/run/media/STICK/to/b"} | new "a: This file got shorter meanwhile. Try again.\n"
+F28 write: copy: the file gets shorter meanwhile | 4 copy to another disk: the file gets shorter | files changed./run/media/STICK/to/b | old "file 644 1000:100 1048576 bytes time now sha256 76a5a0b72dbd4f5902f63eaac4e6d87c192531f7259d0e52553e6de6e842b31b" | new "gone"
+
+F29 read: ZIP: made by which system | 1 ZIP: system (0 DOS, 3 Unix) | is | old ["0"] | new ["3"]
+F29 read: ZIP: made by which system | 2 ZIP: mode | is | old ["0o0"] | new ["0o100644"]
+
+F30 web: addresses that are a little wrong | 15 GET /api/%6cist?path=/data/Music | status | old 200 | new 404
+F30 web: addresses that are a little wrong | 15 GET /api/%6cist?path=/data/Music | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F30 web: addresses that are a little wrong | 15 GET /api/%6cist?path=/data/Music | body | old [{"extension": ".wav", "is_dir": false, "mod_time": 1750000000123456789, "name": "a.wav", "path": "/data/Music/a.wav", "size": 5}] | new "404 page not found\n"
+F30 web: addresses that are a little wrong | 16 POST /api/%6cist?path=/data/Music 0 bytes | status | old 200 | new 404
+F30 web: addresses that are a little wrong | 16 POST /api/%6cist?path=/data/Music 0 bytes | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F30 web: addresses that are a little wrong | 16 POST /api/%6cist?path=/data/Music 0 bytes | body | old [{"extension": ".wav", "is_dir": false, "mod_time": 1750000000123456789, "name": "a.wav", "path": "/data/Music/a.wav", "size": 5}] | new "404 page not found\n"
+
+F31 web: copy: bodies that are a little wrong | 18 copy: half an escape | status | old 200 | new 400
+F31 web: copy: bodies that are a little wrong | 18 copy: half an escape | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F31 web: copy: bodies that are a little wrong | 18 copy: half an escape | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F31 web: copy: bodies that are a little wrong | 18 copy: half an escape | body | old {"copied": "/data/Music/half\ufffd"} | new "invalid request body\n"
+F31 web: copy: bodies that are a little wrong | 18 copy: half an escape | files changed./data/Music/half\ufffd | old "file 644 1000:100 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F31 web: copy: bodies that are a little wrong | 19 copy: bytes that are no text | status | old 200 | new 400
+F31 web: copy: bodies that are a little wrong | 19 copy: bytes that are no text | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F31 web: copy: bodies that are a little wrong | 19 copy: bytes that are no text | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F31 web: copy: bodies that are a little wrong | 19 copy: bytes that are no text | body | old {"copied": "/data/Music/b\ufffd"} | new "invalid request body\n"
+F31 web: copy: bodies that are a little wrong | 19 copy: bytes that are no text | files changed./data/Music/b\ufffd | old "file 644 1000:100 1 bytes time now sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F31 web: rename: bodies that are a little wrong | 18 rename: half an escape | status | old 200 | new 400
+F31 web: rename: bodies that are a little wrong | 18 rename: half an escape | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F31 web: rename: bodies that are a little wrong | 18 rename: half an escape | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F31 web: rename: bodies that are a little wrong | 18 rename: half an escape | body | old {"renamed": "/data/Music/half\ufffd"} | new "invalid request body\n"
+F31 web: rename: bodies that are a little wrong | 18 rename: half an escape | files changed./data/Music/a | old "gone" | new "(nothing)"
+F31 web: rename: bodies that are a little wrong | 18 rename: half an escape | files changed./data/Music/half\ufffd | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+F31 web: rename: bodies that are a little wrong | 19 rename: bytes that are no text | status | old 200 | new 400
+F31 web: rename: bodies that are a little wrong | 19 rename: bytes that are no text | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F31 web: rename: bodies that are a little wrong | 19 rename: bytes that are no text | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F31 web: rename: bodies that are a little wrong | 19 rename: bytes that are no text | body | old {"renamed": "/data/Music/b\ufffd"} | new "invalid request body\n"
+F31 web: rename: bodies that are a little wrong | 19 rename: bytes that are no text | files changed./data/Music/a | old "gone" | new "(nothing)"
+F31 web: rename: bodies that are a little wrong | 19 rename: bytes that are no text | files changed./data/Music/b\ufffd | old "file 644 1000:100 1 bytes time 1750000000123456789 sha256 cf6d9263cf71ceca813d69ffcfa1fd825bc93b60da603bf2927a9dae5b492e0a b'a'" | new "(nothing)"
+
+F43 plugins: install, again, update of what is there, Restart Live, remove | 3 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: install, again, update of what is there, Restart Live, remove | 3 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: install, again, update of what is there, Restart Live, remove | 6 again | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: install, again, update of what is there, Restart Live, remove | 9 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: install, again, update of what is there, Restart Live, remove | 10 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: install, again, update of what is there, Restart Live, remove | 12 install takes the removal back | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: install, again, update of what is there, Restart Live, remove | 13 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: install, again, update of what is there, Restart Live, remove | 16 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: missing presets, and a set that the user took away | 2 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: missing presets, and a set that the user took away | 2 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: missing presets, and a set that the user took away | 4 only the missing set | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: missing presets, and a set that the user took away | 5 POST plugins/pack/remove {"plugin": "Alpha", "pack": "In"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: missing presets, and a set that the user took away | 7 the set comes back | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: no length | 2 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: no length | 2 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: download of a.zip: no length | 5 and now a good one | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: to http://127.0.0.1:8443/a.zip | 5 and now a good one | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: to http://127.0.0.1:8443/a.zip | 5 and now a good one | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: download of o.zip: cut | 2 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of o.zip: cut | 2 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: download of o.zip: cut | 5 and now a good one | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: cancel an install at: digests | 6 and now to its end | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: cancel an install at: digests | 6 and now to its end | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: add a .deb with gzip | 2 add x.deb | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a .deb with gzip | 2 add x.deb | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: add a .deb with gzip | 5 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a .deb with gzip | 6 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a .deb with gzip | 9 and out again | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a tar.xz | 2 add x.tar.xz | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a tar.xz | 2 add x.tar.xz | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: add a tar.xz | 5 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a tar.xz | 6 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a tar.xz | 9 and out again | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F37 plugins: a client that leaves, and an upload that is cancelled | 4 its answer | body.error | old "The job was stopped: context canceled" | new "The job was stopped."
+F37 plugins: state.json: empty | 1 GET /api/plugins | body.error | old "/data/push-hack/plugins/state.json: unexpected end of JSON input" | new "/data/push-hack/plugins/state.json: EOF while parsing a value at line 1 column 0"
+F37 plugins: state.json: empty | 3 POST plugins/install {"id": "alpha"} | body.page.error | old "/data/push-hack/plugins/state.json: unexpected end of JSON input" | new "/data/push-hack/plugins/state.json: EOF while parsing a value at line 1 column 0"
+F37 plugins: state.json: empty | 3 POST plugins/install {"id": "alpha"} | body.page.job.error | old "The list of installed plugins cannot be changed: /data/push-hack/plugins/state.json: unexpected end of JSON input" | new "The list of installed plugins cannot be changed: /data/push-hack/plugins/state.json: EOF while parsing a value at line 1 column 0"
+F37 plugins: state.json: empty | 4 POST plugins/remove {"id": "alpha"} | body.answer.error | old "/data/push-hack/plugins/state.json: unexpected end of JSON input" | new "/data/push-hack/plugins/state.json: EOF while parsing a value at line 1 column 0"
+F37 plugins: state.json: empty | 4 POST plugins/remove {"id": "alpha"} | body.page.error | old "/data/push-hack/plugins/state.json: unexpected end of JSON input" | new "/data/push-hack/plugins/state.json: EOF while parsing a value at line 1 column 0"
+F37 plugins: state.json: empty | 4 POST plugins/remove {"id": "alpha"} | body.page.job.error | old "The list of installed plugins cannot be changed: /data/push-hack/plugins/state.json: unexpected end of JSON input" | new "The list of installed plugins cannot be changed: /data/push-hack/plugins/state.json: EOF while parsing a value at line 1 column 0"
+F37 plugins: state.json: empty | 6 Restart Live | body.answer.error | old "/data/push-hack/plugins/state.json: unexpected end of JSON input" | new "/data/push-hack/plugins/state.json: EOF while parsing a value at line 1 column 0"
+F37 plugins: state.json: empty | 6 Restart Live | body.page.error | old "/data/push-hack/plugins/state.json: unexpected end of JSON input" | new "/data/push-hack/plugins/state.json: EOF while parsing a value at line 1 column 0"
+F37 plugins: state.json: empty | 6 Restart Live | body.page.job.error | old "The list of installed plugins cannot be changed: /data/push-hack/plugins/state.json: unexpected end of JSON input" | new "The list of installed plugins cannot be changed: /data/push-hack/plugins/state.json: EOF while parsing a value at line 1 column 0"
+F43 plugins: state.json: a field more | 3 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: state.json: a field more | 3 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: state.json: a field more | 4 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: state.json: a field more | 7 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: two bundles from a .deb, without presets | 2 POST plugins/install {"id": "beta"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: two bundles from a .deb, without presets | 2 POST plugins/install {"id": "beta"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: two bundles from a .deb, without presets | 5 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: two bundles from a .deb, without presets | 6 POST plugins/remove {"id": "beta"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: two bundles from a .deb, without presets | 9 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: other content | 5 and now a good one | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: other content | 5 and now a good one | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: download of a.zip: too much | 2 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: too much | 2 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: download of a.zip: too much | 5 and now a good one | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: to @/else/a.zip | 2 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: to @/else/a.zip | 2 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: download of a.zip: to @/else/a.zip | 5 and now a good one | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of o.zip: other content | 2 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of o.zip: other content | 2 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: download of o.zip: other content | 5 and now a good one | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: cancel an install at: a.zip | 6 and now to its end | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: cancel an install at: a.zip | 6 and now to its end | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: cancel an install at: convert | 6 and now to its end | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: cancel an install at: convert | 6 and now to its end | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: add a zip | 2 add x.zip | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a zip | 2 add x.zip | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: add a zip | 5 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a zip | 6 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a zip | 9 and out again | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a folder | 2 add down/Alpha.vst3/Contents/x86_64-linux/Alpha.so, down/Alpha.vst3/Contents/Resources/version.txt | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a folder | 2 add down/Alpha.vst3/Contents/x86_64-linux/Alpha.so, down/Alpha.vst3/Contents/Resources/version.txt | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: add a folder | 5 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a folder | 6 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a folder | 9 and out again | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F37 plugins: uploads that are wrong | 9 upload: no UTF-8 | body.answer.error | old "A file has a path that cannot be used: \"a\\xff\"" | new "A file has a path that cannot be used: \"a\ufffd\""
+F37 plugins: uploads that are wrong | 9 upload: no UTF-8 | body.page.job.error | old "A file has a path that cannot be used: \"a\\xff\"" | new "A file has a path that cannot be used: \"a\ufffd\""
+F37 plugins: uploads that are wrong | 19 upload: no form | body.answer.error | old "This is not an upload: request Content-Type isn't multipart/form-data" | new "This is not an upload: it is no form"
+F37 plugins: uploads that are wrong | 19 upload: no form | body.page.job.error | old "This is not an upload: request Content-Type isn't multipart/form-data" | new "This is not an upload: it is no form"
+F37 plugins: uploads that are wrong | 20 upload: without its end | body.answer.error | old "The upload was cut off: unexpected EOF" | new "The upload was cut off: it ends too early"
+F37 plugins: uploads that are wrong | 20 upload: without its end | body.page.job.error | old "The upload was cut off: unexpected EOF" | new "The upload was cut off: it ends too early"
+F43 plugins: an update waits for Restart Live | 2 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: an update waits for Restart Live | 2 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: an update waits for Restart Live | 3 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: an update waits for Restart Live | 5 taken back while it waits | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: an update waits for Restart Live | 8 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: longer | 5 and now a good one | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: longer | 5 and now a good one | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: download of a.zip: cut | 5 and now a good one | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: cut | 5 and now a good one | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: download of a.zip: round | 5 and now a good one | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: round | 5 and now a good one | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: cancel an install at: unpack | 6 and now to its end | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: cancel an install at: unpack | 6 and now to its end | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: cancel an install at: try | 6 and now to its end | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: cancel an install at: try | 6 and now to its end | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: add a packed zip | 2 add x.zip | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a packed zip | 2 add x.zip | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: add a packed zip | 5 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a packed zip | 6 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a packed zip | 9 and out again | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a tar | 2 add x.tar | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a tar | 2 add x.tar | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: add a tar | 5 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a tar | 6 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a tar | 9 and out again | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a folder with a bundle, presets and an archive | 2 add down/Alpha.vst3/Contents/x86_64-linux/Alpha.so, down/Alpha.vst3/Contents/Resources/version.txt, down/a/One.vital, down/more.zip | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a folder with a bundle, presets and an archive | 2 add down/Alpha.vst3/Contents/x86_64-linux/Alpha.so, down/Alpha.vst3/Contents/Resources/version.txt, down/a/One.vital, down/more.zip | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: add a folder with a bundle, presets and an archive | 5 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a folder with a bundle, presets and an archive | 6 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a folder with a bundle, presets and an archive | 9 and out again | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: a bundle that the user changed is not ours any more | 7 Install over the changed one | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: a bundle that the user changed is not ours any more | 7 Install over the changed one | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: a bundle that the user changed is not ours any more | 10 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: 200 looks at the page during a job | 3 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: 200 looks at the page during a job | 3 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: Manage: the user's own copy goes to replaced/ | 3 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: Manage: the user's own copy goes to replaced/ | 3 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: Manage: the user's own copy goes to replaced/ | 6 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: Manage: the user's own copy goes to replaced/ | 7 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: Manage: the user's own copy goes to replaced/ | 10 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: shorter | 5 and now a good one | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: shorter | 5 and now a good one | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: download of a.zip: none | 5 and now a good one | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: none | 5 and now a good one | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: download of a.zip: slow | 2 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: download of a.zip: slow | 2 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: download of a.zip: slow | 5 and now a good one | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: cancel an install at: info | 6 and now to its end | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: cancel an install at: info | 6 and now to its end | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: cancel an install at: o.zip | 6 and now to its end | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: cancel an install at: o.zip | 6 and now to its end | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: add a .deb | 2 add x.deb | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a .deb | 2 add x.deb | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: add a .deb | 5 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a .deb | 6 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a .deb | 9 and out again | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a tar.gz | 2 add x.tar.gz | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a tar.gz | 2 add x.tar.gz | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: add a tar.gz | 5 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a tar.gz | 6 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a tar.gz | 9 and out again | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a plugin whose name has odd letters | 2 add Säge Ω 2.vst3/Contents/x86_64-linux/Säge Ω 2.so, Säge Ω 2.vst3/Contents/Resources/version.txt | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a plugin whose name has odd letters | 2 add Säge Ω 2.vst3/Contents/x86_64-linux/Säge Ω 2.so, Säge Ω 2.vst3/Contents/Resources/version.txt | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: add a plugin whose name has odd letters | 5 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a plugin whose name has odd letters | 6 POST plugins/remove {"id": "user-s-ge---2"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: add a plugin whose name has odd letters | 9 and out again | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F37 plugins: state.json: no JSON | 1 GET /api/plugins | body.error | old "/data/push-hack/plugins/state.json: unexpected end of JSON input" | new "/data/push-hack/plugins/state.json: EOF while parsing an object at line 1 column 1"
+F37 plugins: state.json: no JSON | 3 POST plugins/install {"id": "alpha"} | body.page.error | old "/data/push-hack/plugins/state.json: unexpected end of JSON input" | new "/data/push-hack/plugins/state.json: EOF while parsing an object at line 1 column 1"
+F37 plugins: state.json: no JSON | 3 POST plugins/install {"id": "alpha"} | body.page.job.error | old "The list of installed plugins cannot be changed: /data/push-hack/plugins/state.json: unexpected end of JSON input" | new "The list of installed plugins cannot be changed: /data/push-hack/plugins/state.json: EOF while parsing an object at line 1 column 1"
+F37 plugins: state.json: no JSON | 4 POST plugins/remove {"id": "alpha"} | body.answer.error | old "/data/push-hack/plugins/state.json: unexpected end of JSON input" | new "/data/push-hack/plugins/state.json: EOF while parsing an object at line 1 column 1"
+F37 plugins: state.json: no JSON | 4 POST plugins/remove {"id": "alpha"} | body.page.error | old "/data/push-hack/plugins/state.json: unexpected end of JSON input" | new "/data/push-hack/plugins/state.json: EOF while parsing an object at line 1 column 1"
+F37 plugins: state.json: no JSON | 4 POST plugins/remove {"id": "alpha"} | body.page.job.error | old "The list of installed plugins cannot be changed: /data/push-hack/plugins/state.json: unexpected end of JSON input" | new "The list of installed plugins cannot be changed: /data/push-hack/plugins/state.json: EOF while parsing an object at line 1 column 1"
+F37 plugins: state.json: no JSON | 6 Restart Live | body.answer.error | old "/data/push-hack/plugins/state.json: unexpected end of JSON input" | new "/data/push-hack/plugins/state.json: EOF while parsing an object at line 1 column 1"
+F37 plugins: state.json: no JSON | 6 Restart Live | body.page.error | old "/data/push-hack/plugins/state.json: unexpected end of JSON input" | new "/data/push-hack/plugins/state.json: EOF while parsing an object at line 1 column 1"
+F37 plugins: state.json: no JSON | 6 Restart Live | body.page.job.error | old "The list of installed plugins cannot be changed: /data/push-hack/plugins/state.json: unexpected end of JSON input" | new "The list of installed plugins cannot be changed: /data/push-hack/plugins/state.json: EOF while parsing an object at line 1 column 1"
+F43 plugins: state.json: null | 3 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: state.json: null | 3 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 plugins: state.json: null | 4 POST plugins/remove {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 plugins: state.json: null | 7 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+
+F37 racks: on, again, off, on | 9 POST pluginracks b'' | body.error | old "bad JSON: EOF" | new "bad JSON: EOF while parsing a value at line 1 column 0"
+F37 racks: on, again, off, on | 10 POST pluginracks b'{' | body.error | old "bad JSON: unexpected EOF" | new "bad JSON: EOF while parsing an object at line 1 column 1"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | status | old 200 | new 400
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | body.enabled | old false | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | body.ok | old true | new false
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | body.error | old "(nothing)" | new "bad JSON: enabled is missing"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Alpha | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Alpha/Default.appc | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta FX | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta FX 1 | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta FX 1/Default.appc | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta FX/Default.appc | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta/Default.appc | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/.pluginracks | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/Box | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/Box/Beta FX 1.adg | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/Box/Beta FX.adg | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/Box/Beta.adg | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/.pluginracks | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/Box | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/Box/Alpha.adg | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/push-hack/pluginracks/configs.json | old "gone" | new "(nothing)"
+F36 racks: on, again, off, on | 11 POST pluginracks b'{}' | files changed./data/push-hack/pluginracks/settings.json | old "file 644 0:0 time now value {\"enabled\": false}" | new "(nothing)"
+F37 racks: on, again, off, on | 12 POST pluginracks b'{"enabled": 1}' | body.error | old "bad JSON: json: cannot unmarshal number into Go struct field .enabled of type bool" | new "bad JSON: enabled must be true or false"
+F36 racks: on, again, off, on | 13 POST pluginracks b'{"enabled": null}' | status | old 200 | new 400
+F36 racks: on, again, off, on | 13 POST pluginracks b'{"enabled": null}' | body.enabled | old false | new "(nothing)"
+F36 racks: on, again, off, on | 13 POST pluginracks b'{"enabled": null}' | body.ok | old true | new false
+F36 racks: on, again, off, on | 13 POST pluginracks b'{"enabled": null}' | body.error | old "(nothing)" | new "bad JSON: enabled is missing"
+F37 racks: on, again, off, on | 14 POST pluginracks b'[]' | body.error | old "bad JSON: json: cannot unmarshal array into Go value of type struct { Enabled bool \"json:\\\"enabled\\\"\" }" | new "bad JSON: not a JSON object"
+F37 racks: on, again, off, on | 15 POST pluginracks b'xxxxxxxxxxxxxxxxxxxx' | body.error | old "bad JSON: invalid character 'x' looking for beginning of value" | new "bad JSON: length limit exceeded"
+F37 racks: in the place of our folder: a file | 1 racks on | body.racks.last.errors | old ["Alpha: /data/Music/Ableton/User Library/Presets/Instruments/Plugins/Box is not a folder"] | new ["Box/Alpha.adg: Box is not a plain folder"]
+F41 racks: in the place of our folder: a file | 1 racks on | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/.pluginracks | old "(nothing)" | new "file 644 1000:100 time now value []"
+F41 racks: in the place of our folder: a file | 2 racks off | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/.pluginracks | old "(nothing)" | new "gone"
+F37 racks: Live's list changes: a plugin more, one less, folders, an empty list | 5 a bad file of folders: nothing goes | racks.last.err | old "plugin-folders.json: unexpected end of JSON input" | new "plugin-folders.json: EOF while parsing an object at line 1 column 1"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | racks.last.removed | old 8 | new 0
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Alpha | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Alpha/Default.appc | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta FX | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta FX 1 | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta FX 1/Default.appc | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta FX/Default.appc | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta/Default.appc | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/.pluginracks | old "file 644 1000:100 time now value []" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/Box | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/Box/Beta FX 1.adg | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/Box/Beta FX.adg | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/Box/Beta.adg | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/.pluginracks | old "file 644 1000:100 time now value []" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/Box | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/Box/Alpha.adg | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 7 the database: none | files changed./data/push-hack/pluginracks/configs.json | old "gone" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | body.racks.last.written | old 8 | new 0
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations | old "dir 755 1000:100" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s | old "dir 755 1000:100" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box | old "dir 755 1000:100" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Alpha | old "dir 755 1000:100" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Alpha/Default.appc | old "file 644 1000:100 931 bytes time now sha256 ca21b4f9c459bec8505133d65a514daea7c2f324a7d2ec347fd5c002ffa72118" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta | old "dir 755 1000:100" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta FX | old "dir 755 1000:100" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta FX 1 | old "dir 755 1000:100" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta FX 1/Default.appc | old "file 644 1000:100 3834 bytes time now sha256 3a2e6986a167319dc343e4df824bc2118978e86aa337a64a1ba990ac1c167999" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta FX/Default.appc | old "file 644 1000:100 3830 bytes time now sha256 2367449f4555b98e66ae48c9f6ae0815955d1bd6c099200bcbd10443d573d679" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta/Default.appc | old "file 644 1000:100 932 bytes time now sha256 e8f150564f928b957babdae752cea1dea78d777642bb967e39037612a7a2f544" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/.pluginracks | old "file 644 1000:100 time now value [\"Box/\", \"Box/Beta FX 1.adg\", \"Box/Beta FX.adg\", \"Box/Beta.adg\"]" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/Box | old "dir 755 1000:100" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/Box/Beta FX 1.adg | old "file 644 1000:100 time now xml sha256 20ba9bdd2691577bae289850433088d1f0225c254cbf9b018b313ba141b721de" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/Box/Beta FX.adg | old "file 644 1000:100 time now xml sha256 b5a94787ecda3dee751d01c8e17de43944134df17653bed92f3f844d8a1009e6" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Presets/Audio Effects/Plugins/Box/Beta.adg | old "file 644 1000:100 time now xml sha256 d389cc6b703b536dd310f67bc7b3891df3210734459feaa6a224d4781337e7b5" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/.pluginracks | old "file 644 1000:100 time now value [\"Box/\", \"Box/Alpha.adg\"]" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/Box | old "dir 755 1000:100" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/Box/Alpha.adg | old "file 644 1000:100 time now xml sha256 413ce5d09a273f01f100fee5325c638ffcee63226189d87e4c8969cfc5013cad" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value 3552 letters, sha256 19715ae194a2c28577911b576efe6f17be08756b12e2993991596a1ae8e36b70" | new "(nothing)"
+F43 racks: Live's list changes: a plugin more, one less, folders, an empty list | 9 rebuild | files changed./data/push-hack/pluginracks/configs.json | old "file 644 0:0 time now value {\"dirs\": {\"Plug-In Configurations\": true, \"Plug-In Configurations/VST3s\": true, \"Plug-In Configurations/VST3s/Box\": true, \"Plug-In Configurations/VST3s/Box/Alpha\": true, \"Plug-In Configurations/VST3s/Box/Beta\": true, \"Plug-In Configurations/VST3s/Box/Beta FX\": true, \"Plug-In Configurations/VST3s/Box/Beta FX 1\": true}, \"files\": {\"Plug-In Configurations/VST3s/Box/Alpha/Default.appc\": \"744e3629916b8ba7252ff56d8fbcf7f97a41eb3d8915eca411ca2e22ac8b4dd2\", \"Plug-In Configurations/VST3s/Box/Beta FX 1/Default.appc\": \"860f70a661714fba65ec24ebc18bfaed66a6e8cb72aa2f6106429e855adb4f39\", \"Plug-In Configurations/VST3s/Box/Beta FX/Default.appc\": \"69b69f624214c8b0659d2fd7eda1fde49f3e061a7c3199fd87fdb7c87ca3038c\", \"Plug-In Configurations/VST3s/Box/Beta/Default.appc\": \"e5b28c19bd0f6abadd3f6bda60a02a768edff89a618fba1d6dc0288e5bfd9905\"}}" | new "(nothing)"
+F37 racks: in the place of our folder: a link to a folder | 1 racks on | body.racks.last.errors | old ["Alpha: /data/Music/Ableton/User Library/Presets/Instruments/Plugins/Box is not a folder"] | new ["Box/Alpha.adg: Box is not a plain folder"]
+F41 racks: in the place of our folder: a link to a folder | 1 racks on | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/.pluginracks | old "(nothing)" | new "file 644 1000:100 time now value []"
+F41 racks: in the place of our folder: a link to a folder | 2 racks off | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/.pluginracks | old "(nothing)" | new "gone"
+F42 racks: in the place of our folder: a bad list | 1 racks on | body.racks.last.written | old 7 | new 8
+F42 racks: in the place of our folder: a bad list | 1 racks on | body.racks.last.errors | old ["/data/Music/Ableton/User Library/Presets/Instruments/Plugins: manifest does not parse: unexpected end of JSON input"] | new null
+F42 racks: in the place of our folder: a bad list | 1 racks on | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/.pluginracks | old "(nothing)" | new "file 644 1000:100 time now value [\"Box/\", \"Box/Alpha.adg\"]"
+F42 racks: in the place of our folder: a bad list | 1 racks on | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/Box | old "(nothing)" | new "dir 755 1000:100"
+F42 racks: in the place of our folder: a bad list | 1 racks on | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/Box/Alpha.adg | old "(nothing)" | new "file 644 1000:100 time now xml sha256 413ce5d09a273f01f100fee5325c638ffcee63226189d87e4c8969cfc5013cad"
+F42 racks: in the place of our folder: a bad list | 2 racks off | body.racks.last.removed | old 7 | new 8
+F42 racks: in the place of our folder: a bad list | 2 racks off | body.racks.last.errors | old ["/data/Music/Ableton/User Library/Presets/Instruments/Plugins: manifest does not parse: unexpected end of JSON input"] | new null
+F42 racks: in the place of our folder: a bad list | 2 racks off | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins | old "(nothing)" | new "gone"
+F42 racks: in the place of our folder: a bad list | 2 racks off | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/.pluginracks | old "(nothing)" | new "gone"
+F42 racks: in the place of our folder: a bad list | 2 racks off | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/Box | old "(nothing)" | new "gone"
+F42 racks: in the place of our folder: a bad list | 2 racks off | files changed./data/Music/Ableton/User Library/Presets/Instruments/Plugins/Box/Alpha.adg | old "(nothing)" | new "gone"
+F42 racks: a cut before: a broken list of racks | 2 rebuild | body.racks.last.errors | old ["/data/push-hack/pluginracks/configs.json: unexpected end of JSON input"] | new null
+F42 racks: a cut before: a broken list of racks | 2 rebuild | files changed./data/push-hack/pluginracks/configs.json | old "(nothing)" | new "file 644 0:0 time now value {\"dirs\": {}, \"files\": {\"Plug-In Configurations/VST3s/Box/Alpha/Default.appc\": \"744e3629916b8ba7252ff56d8fbcf7f97a41eb3d8915eca411ca2e22ac8b4dd2\", \"Plug-In Configurations/VST3s/Box/Beta FX 1/Default.appc\": \"860f70a661714fba65ec24ebc18bfaed66a6e8cb72aa2f6106429e855adb4f39\", \"Plug-In Configurations/VST3s/Box/Beta FX/Default.appc\": \"69b69f624214c8b0659d2fd7eda1fde49f3e061a7c3199fd87fdb7c87ca3038c\", \"Plug-In Configurations/VST3s/Box/Beta/Default.appc\": \"e5b28c19bd0f6abadd3f6bda60a02a768edff89a618fba1d6dc0288e5bfd9905\"}}"
+F42 racks: a cut before: a broken list of racks | 3 racks off | body.racks.last.removed | old 4 | new 8
+F42 racks: a cut before: a broken list of racks | 3 racks off | body.racks.last.errors | old ["/data/push-hack/pluginracks/configs.json: unexpected end of JSON input"] | new null
+F42 racks: a cut before: a broken list of racks | 3 racks off | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Alpha/Default.appc | old "(nothing)" | new "gone"
+F42 racks: a cut before: a broken list of racks | 3 racks off | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta FX 1/Default.appc | old "(nothing)" | new "gone"
+F42 racks: a cut before: a broken list of racks | 3 racks off | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta FX/Default.appc | old "(nothing)" | new "gone"
+F42 racks: a cut before: a broken list of racks | 3 racks off | files changed./data/Music/Ableton/User Library/Defaults/Plug-In Configurations/VST3s/Box/Beta/Default.appc | old "(nothing)" | new "gone"
+F42 racks: a cut before: a broken list of racks | 3 racks off | files changed./data/push-hack/pluginracks/configs.json | old "(nothing)" | new "gone"
+
+F43 restart: plugins in, out, replaced, dropped | 2 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: plugins in, out, replaced, dropped | 2 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 restart: plugins in, out, replaced, dropped | 4 POST plugins/install {"id": "beta"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: plugins in, out, replaced, dropped | 5 POST plugins/remove {"id": "user-lead"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: plugins in, out, replaced, dropped | 8 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: plugins in, out, replaced, dropped | 11 once more, with nothing to do | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is on in Live 12.4 | 2 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is on in Live 12.4 | 2 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 restart: scanning is on in Live 12.4 | 4 POST plugins/install {"id": "beta"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is on in Live 12.4 | 5 POST plugins/remove {"id": "user-lead"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is on in Live 12.4 | 9 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is on in Live 12.4 | 13 off | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is on in Live 12.4 | 15 off, as it is | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is on in Live 12.4 | 19 on | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: a plugin that waits was changed on the disk | 2 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: a plugin that waits was changed on the disk | 2 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 restart: a plugin that waits was changed on the disk | 5 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: a plugin that waits was changed on the disk | 7 Install again | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: a plugin that waits was changed on the disk | 10 the folder is gone | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is off in Live 12.4 | 2 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is off in Live 12.4 | 2 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 restart: scanning is off in Live 12.4 | 4 POST plugins/install {"id": "beta"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is off in Live 12.4 | 5 POST plugins/remove {"id": "user-lead"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is off in Live 12.4 | 9 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is off in Live 12.4 | 13 off | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is off in Live 12.4 | 15 off, as it is | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is off in Live 12.4 | 19 on | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is on in Live 12.3 | 2 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is on in Live 12.3 | 2 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 restart: scanning is on in Live 12.3 | 4 POST plugins/install {"id": "beta"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is on in Live 12.3 | 5 POST plugins/remove {"id": "user-lead"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is on in Live 12.3 | 9 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is on in Live 12.3 | 13 off | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is on in Live 12.3 | 15 off, as it is | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is on in Live 12.3 | 19 on | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is off in Live 12.3 | 2 POST plugins/install {"id": "alpha"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is off in Live 12.3 | 2 POST plugins/install {"id": "alpha"} | files changed./data/push-hack/pluginracks/cache.json | old "file 644 0:0 time now value {}" | new "(nothing)"
+F43 restart: scanning is off in Live 12.3 | 4 POST plugins/install {"id": "beta"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is off in Live 12.3 | 5 POST plugins/remove {"id": "user-lead"} | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is off in Live 12.3 | 9 Restart Live | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is off in Live 12.3 | 13 off | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is off in Live 12.3 | 15 off, as it is | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F43 restart: scanning is off in Live 12.3 | 19 on | body.racks.last.err | old "" | new "Live's list of plugins is empty, so nothing was changed."
+F36 restart: wrong requests | 7 POST vst3 b'{"Enabled": true}' | status | old 200 | new 400
+F36 restart: wrong requests | 7 POST vst3 b'{"Enabled": true}' | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F36 restart: wrong requests | 7 POST vst3 b'{"Enabled": true}' | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F36 restart: wrong requests | 7 POST vst3 b'{"Enabled": true}' | body | old {"restarting": false} | new "bad JSON: need {\"enabled\": bool}\n"
+F36 restart: wrong requests | 8 POST vst3 b'{"enabled": true} x' | status | old 200 | new 400
+F36 restart: wrong requests | 8 POST vst3 b'{"enabled": true} x' | headers.content-type | old "application/json" | new "text/plain; charset=utf-8"
+F36 restart: wrong requests | 8 POST vst3 b'{"enabled": true} x' | headers.x-content-type-options | old "(nothing)" | new "nosniff"
+F36 restart: wrong requests | 8 POST vst3 b'{"enabled": true} x' | body | old {"restarting": false} | new "bad JSON: need {\"enabled\": bool}\n"
+
+F37 folders: wrong requests | 1 PUT b'' | body.error | old "bad JSON: EOF" | new "bad JSON: EOF while parsing a value at line 1 column 0"
+F37 folders: wrong requests | 3 PUT b'{' | body.error | old "bad JSON: unexpected EOF" | new "bad JSON: EOF while parsing an object at line 1 column 1"
+F36 folders: wrong requests | 5 PUT b'null' | status | old 200 | new 400
+F36 folders: wrong requests | 5 PUT b'null' | body.ok | old true | new false
+F37 folders: wrong requests | 5 PUT b'null' | body.error | old "(nothing)" | new "bad JSON: not a JSON object"
+F36 folders: wrong requests | 5 PUT b'null' | files changed./data/push-hack/plugin-folders.json | old "file 644 0:0 time now value {\"folders\": null}" | new "(nothing)"
+F36 folders: wrong requests | 6 then | body.config.folders | old [] | new [{"name": "A", "plugins": ["x"]}]
+F37 folders: wrong requests | 7 PUT b'[]' | body.error | old "bad JSON: json: cannot unmarshal array into Go value of type plugintree.Config" | new "bad JSON: not a JSON object"
+F36 folders: wrong requests | 8 then | body.config.folders | old [] | new [{"name": "A", "plugins": ["x"]}]
+F36 folders: wrong requests | 9 PUT b'{}' | status | old 200 | new 400
+F36 folders: wrong requests | 9 PUT b'{}' | body.ok | old true | new false
+F37 folders: wrong requests | 9 PUT b'{}' | body.error | old "(nothing)" | new "bad JSON: folders is missing"
+F36 folders: wrong requests | 10 then | body.config.folders | old [] | new [{"name": "A", "plugins": ["x"]}]
+F36 folders: wrong requests | 11 PUT b'{"folders": null}' | status | old 200 | new 400
+F36 folders: wrong requests | 11 PUT b'{"folders": null}' | body.ok | old true | new false
+F37 folders: wrong requests | 11 PUT b'{"folders": null}' | body.error | old "(nothing)" | new "bad JSON: folders is missing"
+F36 folders: wrong requests | 12 then | body.config.folders | old [] | new [{"name": "A", "plugins": ["x"]}]
+F37 folders: wrong requests | 13 PUT b'{"folders": {}}' | body.error | old "bad JSON: json: cannot unmarshal object into Go struct field Config.folders of type []plugintree.Folder" | new "folders is no list"
+F36 folders: wrong requests | 14 then | body.config.folders | old [] | new [{"name": "A", "plugins": ["x"]}]
+F37 folders: wrong requests | 15 PUT b'{"folders": [{"name": 1}]}' | body.error | old "bad JSON: json: cannot unmarshal number into Go struct field Config.folders.0.name of type string" | new "a name is no text"
+F36 folders: wrong requests | 16 then | body.config.folders | old [] | new [{"name": "A", "plugins": ["x"]}]
+F36 folders: wrong requests | 17 PUT b'{"folders": [{"name": "a"}]} x' | status | old 200 | new 400
+F36 folders: wrong requests | 17 PUT b'{"folders": [{"name": "a"}]} x' | body.ok | old true | new false
+F37 folders: wrong requests | 17 PUT b'{"folders": [{"name": "a"}]} x' | body.error | old "(nothing)" | new "bad JSON: trailing characters at line 1 column 30"
+F36 folders: wrong requests | 17 PUT b'{"folders": [{"name": "a"}]} x' | files changed./data/push-hack/plugin-folders.json | old "file 644 0:0 time now value {\"folders\": [{\"name\": \"a\"}]}" | new "(nothing)"
+F36 folders: wrong requests | 18 then | body.config.folders.0.name | old "a" | new "A"
+F36 folders: wrong requests | 18 then | body.config.folders.0.plugins | old "(nothing)" | new ["x"]
+F36 folders: wrong requests | 19 PUT b'{"FOLDERS": [{"NAME": "a"}]}' | status | old 200 | new 400
+F36 folders: wrong requests | 19 PUT b'{"FOLDERS": [{"NAME": "a"}]}' | body.ok | old true | new false
+F37 folders: wrong requests | 19 PUT b'{"FOLDERS": [{"NAME": "a"}]}' | body.error | old "(nothing)" | new "bad JSON: \"FOLDERS\" must be in small letters"
+F36 folders: wrong requests | 20 then | body.config.folders.0.name | old "a" | new "A"
+F36 folders: wrong requests | 20 then | body.config.folders.0.plugins | old "(nothing)" | new ["x"]
+F36 folders: wrong requests | 23 PUT b'{"folders": [{"name": "a", "plugins": ["\xff"]}]}' | status | old 200 | new 400
+F36 folders: wrong requests | 23 PUT b'{"folders": [{"name": "a", "plugins": ["\xff"]}]}' | body.ok | old true | new false
+F37 folders: wrong requests | 23 PUT b'{"folders": [{"name": "a", "plugins": ["\xff"]}]}' | body.error | old "(nothing)" | new "bad JSON: invalid unicode code point at line 1 column 41"
+F36 folders: wrong requests | 23 PUT b'{"folders": [{"name": "a", "plugins": ["\xff"]}]}' | files changed./data/push-hack/plugin-folders.json | old "file 644 0:0 time now value {\"folders\": [{\"name\": \"a\", \"plugins\": [\"\\ufffd\"]}]}" | new "(nothing)"
+F36 folders: wrong requests | 24 then | body.config.folders | old [{"name": "a", "plugins": ["\ufffd"]}] | new []
+F37 folders: wrong requests | 33 PUT, 200 deep | body.error | old "folders nested deeper than 8" | new "bad JSON: recursion limit exceeded at line 1 column 1651"
+F37 folders: wrong requests | 46 PUT, 1048577 bytes | body.error | old "bad JSON: http: request body too large" | new "bad JSON: length limit exceeded"
+F37 folders: wrong requests | 47 PUT, 3145728 bytes | body.error | old "bad JSON: http: request body too large" | new "bad JSON: length limit exceeded"
+F37 folders: wrong requests | 54 add b'{"plugin": "a"}' | body.error | old "path and plugin are required" | new "plugin and path required"
+F36 folders: wrong requests | 55 remove b'{"plugin": "a"}' | status | old 200 | new 400
+F36 folders: wrong requests | 55 remove b'{"plugin": "a"}' | body.ok | old true | new false
+F37 folders: wrong requests | 55 remove b'{"plugin": "a"}' | body.error | old "(nothing)" | new "plugin and path required"
+F37 folders: wrong requests | 60 add b'{"plugin": "a", "path": null}' | body.error | old "path and plugin are required" | new "plugin and path required"
+F36 folders: wrong requests | 61 remove b'{"plugin": "a", "path": null}' | status | old 200 | new 400
+F36 folders: wrong requests | 61 remove b'{"plugin": "a", "path": null}' | body.ok | old true | new false
+F37 folders: wrong requests | 61 remove b'{"plugin": "a", "path": null}' | body.error | old "(nothing)" | new "plugin and path required"
+F37 folders: the file is broken | 1 GET /api/live/plugin-folders | body.error | old "unexpected end of JSON input" | new "EOF while parsing an object at line 1 column 1"
+F37 folders: the file is broken | 2 POST /api/live/plugin-folders/add {"plugin": "a", "path": ["b"]} | body.error | old "plugin-folders.json is not valid: unexpected end of JSON input" | new "plugin-folders.json is not valid: EOF while parsing an object at line 1 column 1"
+F37 folders: the file is broken | 3 POST /api/live/plugin-folders/remove {"plugin": "a", "path": ["b"]} | body.error | old "plugin-folders.json is not valid: unexpected end of JSON input" | new "plugin-folders.json is not valid: EOF while parsing an object at line 1 column 1"
+F37 folders: the file is empty | 1 GET /api/live/plugin-folders | body.error | old "unexpected end of JSON input" | new "EOF while parsing a value at line 1 column 0"
+F37 folders: the file is empty | 2 POST /api/live/plugin-folders/add {"plugin": "a", "path": ["b"]} | body.error | old "plugin-folders.json is not valid: unexpected end of JSON input" | new "plugin-folders.json is not valid: EOF while parsing a value at line 1 column 0"
+F37 folders: the file is empty | 3 POST /api/live/plugin-folders/remove {"plugin": "a", "path": ["b"]} | body.error | old "plugin-folders.json is not valid: unexpected end of JSON input" | new "plugin-folders.json is not valid: EOF while parsing a value at line 1 column 0"
+F36 folders: the file is null | 1 GET /api/live/plugin-folders | status | old 200 | new 422
+F36 folders: the file is null | 1 GET /api/live/plugin-folders | body.config | old {"folders": []} | new "(nothing)"
+F36 folders: the file is null | 1 GET /api/live/plugin-folders | body.ok | old true | new false
+F37 folders: the file is null | 1 GET /api/live/plugin-folders | body.error | old "(nothing)" | new "not a JSON object"
+F36 folders: the file is null | 2 POST /api/live/plugin-folders/add {"plugin": "a", "path": ["b"]} | status | old 200 | new 422
+F36 folders: the file is null | 2 POST /api/live/plugin-folders/add {"plugin": "a", "path": ["b"]} | body.ok | old true | new false
+F37 folders: the file is null | 2 POST /api/live/plugin-folders/add {"plugin": "a", "path": ["b"]} | body.error | old "(nothing)" | new "plugin-folders.json is not valid: not a JSON object"
+F36 folders: the file is null | 2 POST /api/live/plugin-folders/add {"plugin": "a", "path": ["b"]} | files changed./data/push-hack/plugin-folders.json | old "file 644 0:0 time now value {\"folders\": [{\"name\": \"b\", \"plugins\": [\"a\"]}]}" | new "(nothing)"
+F36 folders: the file is null | 3 POST /api/live/plugin-folders/remove {"plugin": "a", "path": ["b"]} | status | old 200 | new 422
+F36 folders: the file is null | 3 POST /api/live/plugin-folders/remove {"plugin": "a", "path": ["b"]} | body.ok | old true | new false
+F37 folders: the file is null | 3 POST /api/live/plugin-folders/remove {"plugin": "a", "path": ["b"]} | body.error | old "(nothing)" | new "plugin-folders.json is not valid: not a JSON object"
+F36 folders: the file is null | 3 POST /api/live/plugin-folders/remove {"plugin": "a", "path": ["b"]} | files changed./data/push-hack/plugin-folders.json | old "file 644 0:0 time now value {\"folders\": [{\"name\": \"b\"}]}" | new "(nothing)"
+F45 folders: the file is a link, a folder, a pipe | 1 GET /api/live/plugin-folders | status | old 200 | new 422
+F45 folders: the file is a link, a folder, a pipe | 1 GET /api/live/plugin-folders | body.config | old {"folders": [{"name": "A"}]} | new "(nothing)"
+F45 folders: the file is a link, a folder, a pipe | 1 GET /api/live/plugin-folders | body.ok | old true | new false
+F45 folders: the file is a link, a folder, a pipe | 1 GET /api/live/plugin-folders | body.error | old "(nothing)" | new "this is not a plain file"
+F45 folders: the file is a link, a folder, a pipe | 2 POST /api/live/plugin-folders/add {"plugin": "a", "path": ["b"]} | status | old 200 | new 422
+F45 folders: the file is a link, a folder, a pipe | 2 POST /api/live/plugin-folders/add {"plugin": "a", "path": ["b"]} | body.ok | old true | new false
+F45 folders: the file is a link, a folder, a pipe | 2 POST /api/live/plugin-folders/add {"plugin": "a", "path": ["b"]} | body.error | old "(nothing)" | new "plugin-folders.json is not valid: this is not a plain file"
+F45 folders: the file is a link, a folder, a pipe | 2 POST /api/live/plugin-folders/add {"plugin": "a", "path": ["b"]} | files changed./data/push-hack/plugin-folders.json | old "file 644 0:0 time now value {\"folders\": [{\"name\": \"A\"}, {\"name\": \"b\", \"plugins\": [\"a\"]}]}" | new "(nothing)"
+F45 folders: the file is a link, a folder, a pipe | 3 a link: PUT | status | old 200 | new 500
+F45 folders: the file is a link, a folder, a pipe | 3 a link: PUT | body.ok | old true | new false
+F45 folders: the file is a link, a folder, a pipe | 3 a link: PUT | body.error | old "(nothing)" | new "plugin-folders.json: this is not a plain file"
+F45 folders: the file is a link, a folder, a pipe | 3 a link: PUT | files changed./data/push-hack/plugin-folders.json | old "file 644 0:0 time now value {\"folders\": []}" | new "(nothing)"
+F37 folders: the file is a link, a folder, a pipe | 4 a folder | body.error | old "read /data/push-hack/plugin-folders.json: is a directory" | new "this is not a plain file"
+F37 folders: the file is a link, a folder, a pipe | 5 a folder: add | body.error | old "plugin-folders.json is not valid: read /data/push-hack/plugin-folders.json: is a directory" | new "plugin-folders.json is not valid: this is not a plain file"
+F37 folders: the file is a link, a folder, a pipe | 6 a folder: PUT | body.error | old "rename /data/push-hack/.plugin-folders* /data/push-hack/plugin-folders.json: file exists" | new "plugin-folders.json: this is not a plain file"
+
+F55 read: roots: other roots in hack.json | 20 ['/data']: /api/list | body.2.size | old 80 | new 60
+F55 read: list: hidden files, advanced, all kinds of entries | 7 GET /api/list?path=/data&advanced=1 | body.2.size | old 80 | new 60

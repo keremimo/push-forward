@@ -17,6 +17,7 @@ package vst3scan
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -26,8 +27,9 @@ import (
 	"regexp"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
+
+	"push-manager/wholefile"
 )
 
 var marker = []byte("\x0fVst3Preferences")
@@ -164,47 +166,77 @@ func PrefsPath(root string) (string, error) {
 // ── Change ─────────────────────────────────────────────────────────────────
 
 type Ctl struct {
-	configRoot string // /data/.config/Ableton
-	backupPath string // /data/push-hack/backup/Preferences.cfg.bak
-	pluginDir  string // /data/.vst3
-	stack      func(action string) error
+	configRoot string                    // /data/.config/Ableton
+	backupPath string                    // /data/push-hack/backup/Preferences.cfg.bak
+	pluginDir  string                    // /data/.vst3
+	script     string                    // /etc/init.d/push3
+	stack      func(action string) error // push3. Tests have their own
 	pause      time.Duration
 	// BeforeStop runs once the change is accepted, before Live stops. Optional.
 	BeforeStop func()
 	// Planned runs before each stop and start: they are ours, no failed starts.
 	// Its error is logged only. Optional.
 	Planned func() error
-	// Running: does Live run, or what starts it? Set it before use. nil: not known.
-	Running  func() bool
-	marker   string        // file, there while we have Live stopped. "" = none
-	retry    time.Duration // before another start
-	settle   time.Duration // see Recover
-	tick     time.Duration // a second; 0 in tests
-	startErr string
-	stepErr  string // what the last restart could not do, until the next one
-	mu       sync.Mutex
-	busy     bool
+	// The processes of Live, see running.go. stackNow nil: not known.
+	stackNow  func() ([]proc, error)
+	lives     func(proc) bool
+	kill      func(proc)
+	goingDown func() bool
+	below     func([]proc) []proc      // all that runs below the ones that still live
+	age       func(proc) time.Duration // how long it runs
+	bootID    func() string            // other after each boot. "" = not known
+	old       []proc                   // seen before the stop. Never counts as "Live is back"
+	endStop   func()                   // ends a run of "push3 stop" that still goes on
+	late      bool                     // nobody made the pause yet: start must
+	marker    string                   // file, there while we have Live stopped. "" = none
+	retry     time.Duration            // before another start
+	settle    time.Duration            // see Recover
+	tick      time.Duration            // a second; 0 in tests
+	limit     time.Duration            // one run of push3
+	changes   time.Duration            // for all that changes while Live is stopped
+	// The guard, see guard.go
+	guardCmd  func() *exec.Cmd // nil: no guard, only in tests
+	link      *link            // while a restart goes on
+	answer    time.Duration    // for its answers
+	frozen    time.Duration    // no answer for a start: go on without it
+	silence   time.Duration    // no word from us: it takes over
+	guardWork time.Duration    // it needs at most
+	startErr  string
+	stepErr   string // what the last restart could not do, until the next one
+	mu        sync.Mutex
+	busy      bool
 }
 
 // New returns the Ctl for the real Push paths.
 func New() *Ctl {
-	return &Ctl{
+	c := &Ctl{
 		configRoot: "/data/.config/Ableton",
 		backupPath: "/data/push-hack/backup/Preferences.cfg.bak",
 		pluginDir:  "/data/.vst3",
-		stack: func(action string) error {
-			out, err := exec.Command("/etc/init.d/push3", action).CombinedOutput()
-			if err != nil {
-				return fmt.Errorf("push3 %s: %v: %s", action, err, out)
-			}
-			return nil
-		},
-		pause:  5 * time.Second,
-		marker: "/data/push-hack/plugins/live-stopped",
-		retry:  3 * time.Second,
-		settle: 10 * time.Second,
-		tick:   time.Second,
+		script:     "/etc/init.d/push3",
+		stackNow:   func() ([]proc, error) { return stackIn("/proc") },
+		lives:      func(p proc) bool { return p.livesIn("/proc") },
+		kill:       func(p proc) { p.killIn("/proc") },
+		goingDown:  func() bool { return goingDown("/proc") },
+		below:      func(list []proc) []proc { return belowIn("/proc", list) },
+		age:        func(p proc) time.Duration { return p.ageIn("/proc") },
+		bootID:     func() string { return bootIDIn("/proc") },
+		pause:      5 * time.Second,
+		marker:     "/data/push-hack/plugins/live-stopped",
+		retry:      3 * time.Second,
+		settle:     10 * time.Second,
+		tick:       time.Second,
+		limit:      30 * time.Second,
+		changes:    60 * time.Second,
+		guardCmd:   guardCmd,
+		answer:     2 * time.Second,
+		frozen:     30 * time.Second,
+		silence:    180 * time.Second, // more than limit + 40 s + pause + changes, and than one try to start
+		guardWork:  12 * time.Minute,  // limit, 40 s, pause, 5 min for an old Live, three tries
 	}
+	c.stack = c.push3
+	c.endStop = func() { endStopIn("/proc", c.script) }
+	return c
 }
 
 type State struct {
@@ -212,7 +244,7 @@ type State struct {
 	File    string `json:"file,omitempty"`
 	Plugins int    `json:"plugins"`
 	Busy    bool   `json:"busy"`
-	Error   string `json:"error,omitempty"`
+	Error   string `json:"error,omitempty"` // file not readable, or what the last restart could not do
 }
 
 func (c *Ctl) State() State {
@@ -239,11 +271,13 @@ func (c *Ctl) State() State {
 	}
 	if _, on, err := Flag(d); err != nil {
 		st.Error = err.Error()
+		return st
 	} else if on {
 		st.State = "on"
 	} else {
 		st.State = "off"
 	}
+	st.Error = c.StartError()
 	return st
 }
 
@@ -270,24 +304,34 @@ func (c *Ctl) prepare(want bool) (path string, data []byte, changed bool, err er
 	if err = os.MkdirAll(filepath.Dir(c.backupPath), 0o755); err != nil {
 		return
 	}
-	if err = os.WriteFile(c.backupPath, data, 0o644); err != nil {
+	// here data has a flag that can be read: never a bad file over a good backup
+	if err = wholefile.Write(c.backupPath, data, 0o644, nil); err != nil {
 		return
 	}
 	return path, data, true, nil
 }
 
 // apply: what Set does, with no goroutine. Tests use it.
-func (c *Ctl) apply(path string, data []byte, want bool) error {
-	return c.restart(c.flagStep(path, data, want))
-}
+func (c *Ctl) apply(want bool) error { return c.restart(c.flagStep(want)) }
 
-// flagStep patches and checks. A bad write is rolled back from data.
-func (c *Ctl) flagStep(path string, data []byte, want bool) func() error {
-	return func() error {
-		err := writeFlag(path, data, want)
+// step is done while Live is stopped. ctx ended: no change any more, Live may be
+// started by somebody else.
+type step func(ctx context.Context) error
+
+// flagStep reads the file only now: Live saves it while it runs, and that must
+// not be lost. So all checks are done again.
+func (c *Ctl) flagStep(want bool) step {
+	return func(ctx context.Context) error {
+		path, data, changed, err := c.prepare(want)
+		if err == nil && changed {
+			if ctx.Err() != nil {
+				err = errors.New("there was not enough time")
+			} else {
+				err = writeFlag(path, data, want)
+			}
+		}
 		if err != nil {
-			log.Printf("vst3: %v; restoring backup", err)
-			_ = replaceFile(path, data)
+			log.Printf("vst3: %v", err)
 			to := "off"
 			if want {
 				to = "on"
@@ -299,31 +343,39 @@ func (c *Ctl) flagStep(path string, data []byte, want bool) func() error {
 }
 
 // restart: stop, all steps, start. Start always runs, also after an error or
-// a panic, so Push never stays without Live. Stop failed: no steps, unless
-// Live is known to be gone.
-func (c *Ctl) restart(steps ...func() error) error {
+// a panic, so Push never stays without Live. Steps run only when nothing of the
+// old Live is there. No marker or no guard: Live is not stopped at all.
+func (c *Ctl) restart(steps ...step) error {
 	c.trouble("")
+	if err := c.protect(); err != nil {
+		c.trouble(notSafe)
+		return err
+	}
+	defer c.release()
 	if c.BeforeStop != nil {
 		c.BeforeStop()
 	}
-	if err := c.mark(); err != nil {
-		log.Printf("vst3: marker: %v", err) // no reason to refuse
-	}
 	c.planned()
 	err := c.stack("stop")
-	stopped := err == nil
-	if !stopped {
-		if stopped = c.gone(); stopped {
-			log.Printf("vst3: %v; Live is gone all the same", err)
-			err = nil
-		} else {
-			c.trouble("Live could not be stopped, so no plugin changed.")
-		}
+	if errors.Is(err, errNoGuard) { // it did not run
+		c.trouble(notSafe)
+		return errors.Join(err, c.notStopped())
 	}
-	if stopped {
+	if err != nil {
+		log.Printf("vst3: %v", err)
+	}
+	if c.awaitGone(err == nil) {
+		err = nil
+		ctx, cancel := context.WithTimeout(context.Background(), c.changes)
+		defer cancel()
 		time.Sleep(c.pause)
 		for _, step := range steps {
-			err = errors.Join(err, guard(step))
+			err = errors.Join(err, caught(func() error { return step(ctx) }))
+		}
+	} else {
+		c.trouble("Live could not be stopped, so no plugin changed.")
+		if err == nil {
+			err = errors.New("the old Live does not end")
 		}
 	}
 	return errors.Join(err, c.start())
@@ -334,12 +386,13 @@ func (c *Ctl) planned() {
 	if c.Planned == nil {
 		return
 	}
-	if err := guard(c.Planned); err != nil {
+	if err := caught(c.Planned); err != nil {
 		log.Printf("vst3: note of a planned restart: %v", err)
 	}
 }
 
-func guard(step func() error) (err error) {
+// caught: a panic is an error.
+func caught(step func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic: %v", r)
@@ -348,80 +401,51 @@ func guard(step func() error) (err error) {
 	return step()
 }
 
+// writeFlag patches and checks. Not what we wrote: old content goes back.
 func writeFlag(path string, data []byte, want bool) error {
 	nd, err := WithFlag(data, want)
 	if err != nil {
 		return err
 	}
-	if err := replaceFile(path, nd); err != nil {
-		return err
-	}
-	back, err := os.ReadFile(path)
+	st, err := os.Stat(path) // new file keeps owner and mode
 	if err != nil {
 		return err
 	}
-	if _, on, err := Flag(back); err != nil || on != want {
-		return fmt.Errorf("flag check after write failed")
+	if err := wholefile.Write(path, nd, st.Mode(), st); err != nil {
+		return err
+	}
+	if back, err := os.ReadFile(path); err != nil || !bytes.Equal(back, nd) {
+		return errors.Join(errors.New("flag check after write failed"), err, wholefile.Write(path, data, st.Mode(), st))
 	}
 	return nil
 }
 
-// replaceFile writes a temp file next to path, keeps owner and mode, renames.
-func replaceFile(path string, data []byte) error {
-	st, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".Preferences.cfg.*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), st.Mode().Perm()); err != nil {
-		return err
-	}
-	copyOwner(tmp.Name(), st)
-	return os.Rename(tmp.Name(), path)
-}
-
-// copyOwner gives path the owner of st. Best effort: off Push we are not root.
-func copyOwner(path string, st os.FileInfo) {
-	if s, ok := st.Sys().(*syscall.Stat_t); ok {
-		_ = os.Chown(path, int(s.Uid), int(s.Gid))
-	}
-}
-
-// Set runs the checks, then the restart in a goroutine.
+// Set runs the checks, then the restart in a goroutine. The checks run again when
+// Live is stopped.
 func (c *Ctl) Set(want bool) (restarting bool, err error) {
-	return c.begin(func() ([]func() error, error) {
-		path, data, changed, err := c.prepare(want)
+	return c.begin(func() ([]step, error) {
+		_, _, changed, err := c.prepare(want)
 		if err != nil || !changed {
 			return nil, err
 		}
-		return []func() error{c.flagStep(path, data, want)}, nil
+		return []step{c.flagStep(want)}, nil
 	})
 }
 
 // Restart restarts Live in a goroutine. scan: also turns the flag on, in the
 // same stop. whileStopped runs last, also when the flag could not be changed.
-// Its error is logged. Flag not readable: with scan an error, and no restart.
-func (c *Ctl) Restart(scan bool, whileStopped func() error) error {
-	_, err := c.begin(func() ([]func() error, error) {
-		steps := []func() error{} // not nil: restart also with no step
+// Its error is logged. When its ctx has ended, it must not change anything that
+// Live reads. Flag not readable: with scan an error, and no restart.
+func (c *Ctl) Restart(scan bool, whileStopped func(ctx context.Context) error) error {
+	_, err := c.begin(func() ([]step, error) {
+		steps := []step{} // not nil: restart also with no step
 		if scan {
-			path, data, changed, err := c.prepare(true)
+			_, _, changed, err := c.prepare(true)
 			if err != nil {
 				return nil, err
 			}
 			if changed {
-				steps = append(steps, c.flagStep(path, data, true))
+				steps = append(steps, c.flagStep(true))
 			}
 		}
 		if whileStopped != nil {
@@ -442,7 +466,7 @@ func (c *Ctl) Busy() bool {
 // begin claims busy and restarts in a goroutine. The HTTP answer goes out
 // first, because the stack restart takes the session down. check gives the
 // steps, nil = nothing to do.
-func (c *Ctl) begin(check func() ([]func() error, error)) (restarting bool, err error) {
+func (c *Ctl) begin(check func() ([]step, error)) (restarting bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.busy {

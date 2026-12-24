@@ -1,0 +1,24 @@
+{
+ "version": 1,
+ "plugins": [
+  {
+   "id": "vital",
+   "name": "Vital",
+   "version": "1.5.5",
+   "phase": "ready",
+   "bundles": {
+    "/data/.vst3/Vital FX.vst3": "6956e1dffd6851cfa0b5461772d12f1dd7d22676f5eee2aad3ae7c0b630d5c80",
+    "/data/.vst3/Vital.vst3": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"
+   },
+   "classes": {
+    "56535456697461766974616C00000000": "Vital.vst3",
+    "ABCDEF019182FAEB566D624153675854": "Vital FX.vst3"
+   },
+   "removed_packs": [
+    "Factory",
+    "muted.io (2)"
+   ]
+  }
+ ],
+ "packs": null
+}

@@ -7,7 +7,7 @@ test:
 	cd core && go test ./...
 
 test-manager:
-	cd hacks/push-manager/src && go test ./semver ./update ./rscript ./plugintree ./vst3scan ./plugins ./pluginracks ./safestart
+	cd hacks/push-manager/src && go test ./semver ./update ./rscript ./wholefile ./plugintree ./vst3scan ./plugins ./pluginracks ./safestart
 	cd hacks/push-manager/src/plugins/helper && for t in formats unpack plugin_job; do python3 -B test_$$t.py || exit 1; done
 
 test-remote-script:
@@ -18,7 +18,7 @@ test-remote-script:
 # made-up Push. install and uninstall: make -C hacks/push-display test-guard
 BOX = sh scripts/box.sh debian:bookworm-slim /repo . installer ""
 # With the sources of the part in Rust of push-manager
-BOX_RUST = sh scripts/box.sh debian:bookworm-slim /repo . "installer Cargo.toml Cargo.lock crates/push-draw crates/push-screen crates/push-shm" ""
+BOX_RUST = sh scripts/box.sh debian:bookworm-slim /repo . "installer Cargo.toml Cargo.lock crates/push-draw crates/push-screen crates/push-shm core/livedevice/templates" ""
 test-scripts:
 	sh scripts/test/ok.sh package_test bash scripts/test/package_test.sh
 	sh scripts/test/ok.sh release_keys_test bash scripts/test/release_keys_test.sh

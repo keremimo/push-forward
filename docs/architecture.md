@@ -95,8 +95,8 @@ reasoning behind it.
 ## Shared Rust crates (`crates/`)
 
 Push Manager moves from Go to Rust in steps. Its base is ready first, as small
-crates. No shipped program uses the first three yet. The program that will use
-them is `hacks/push-manager/daemon/` (see "The part in Rust" below). Design and decisions:
+crates. `hacks/push-manager/daemon/` uses `push-draw`, `push-screen` and `push-shm`
+(see "The part in Rust" below). No shipped program uses `push-midi` yet. Design and decisions:
 [the plan](../plans/2026-12-23-rust-screen-midi-drawing.md).
 
 `core/` is frozen: hacks pin it by tag, so it stays, but only bug fixes go in.
@@ -106,7 +106,7 @@ New shared code for our own programs goes into the crates.
 |---|---|---|
 | `push-draw` | Draws the screen: `Canvas`, `text`, `widgets`, `palette`, `layout`, and the pixel formats (`encode`, `decode`, `to_wire`). Same pixels as Go. No `unsafe`, no new memory while it draws | `core/gfx`, colors of `core/push3`, `core/display/codec.go` |
 | `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads. Nothing opens `/dev/snd` before 30 s of uptime: `Out::open` and `listen` want a value that only `wait_settled` gives | `core/alsaseq`, buttons and encoders of `core/push3` |
-| `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`). And `Usb`: the screen while Push3 is stopped | `core/display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
+| `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`). And `Usb`: the screen while Push3 is stopped | `core/display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
 | `push-shm` | The layout of the shared files. The hook uses it too | |
 | `compare` | Not a crate: the recordings of what the Go code does, and the tools that make them ([README](../crates/compare/README.md)) | |
 
@@ -116,6 +116,10 @@ How `push-screen` works:
   If Push Display was installed anew, it takes the new file and drops the old
   one. If `recheck` says true, the caller gives the screen and the buttons back to
   Live: the new Push app does not know about us.
+- `Screen::watch` gives a `Watch`. It maps `framebuf` read-only and has no method that
+  writes, so the compiler keeps the rule "one program draws". `read_whole` compares
+  both halves of the file, and tries again up to 10 times if a frame is just being
+  written.
 - `framebuf` and `mirror` are made by the hook only. `midiflt` and `midipass` are
   made here if they are missing, with real disk space, mode 0666 and the owner of
   the folder. They are never made shorter.
@@ -149,8 +153,8 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 | File | Role |
 |------|------|
 | `src/main.go` | HTTP server, routes, middleware. |
-| `src/files.go` | Filesystem operations. Follows the links of each path, checks it against the allowed roots, and then works through `os.Root`. |
-| `src/stats.go` | CPU, memory, disk, uptime, and IP stats, plus top processes. `watchedProcs()` combines a fixed set (Ableton Index, Live, Push3) with every currently installed hack that has a binary, read live off each `hack.json`. An installed or removed hack appears or disappears from the CPU breakdown with no push-manager restart. |
+| `src/files.go` | Filesystem operations, for the Files tab on the Push, and for the routes when the Rust part does not answer them (see "The part in Rust"). Follows the links of each path, checks it against the allowed roots, and then works through `os.Root`. |
+| `src/stats.go` | For the time when the Rust part does not answer `/api/stats`: CPU, memory, disk, uptime, and IP stats, plus top processes. `watchedProcs()` combines a fixed set (Ableton Index, Live, Push3) with every currently installed hack that has a binary, read live off each `hack.json`. An installed or removed hack appears or disappears from the CPU breakdown with no push-manager restart. |
 | `src/presets.go` | The preset index. It scans `.adv`/`.adg` files under Core Library, Factory Packs, and User Library, with an in-memory cache plus `presets.json`. `QueryPresets(PresetFilter)` and `presetFacets()` read it. Metadata (favourites, tags) lives in `preset_meta.json`. |
 | `src/live_bridge.go` | A one-shot JSON client to `127.0.0.1:7704` (the PushHack Remote Script): `bridgeCall(ns, cmd, args)` sends one request and returns the reply's data, with a longer timeout for loads. A load now returns when Live has loaded the item, or why not (`not_found`, `not_loadable`), instead of an enqueue ack. `liveLoad(name, category)` sends `browser.load` with the category as `scope`. `livePlugins()` sends `browser.list_plugins` and `livePluginLoad(plugin, preset)` sends `browser.load_plugin`. Also: `livePlay()`, `liveStop()`, `liveIsPlaying()`, `liveTempo()`, `liveBeat()`. |
 | `src/display.go` | The shared-memory bridge to push_hook.so — a thin wrapper over `core/display.Shm` (`var shm = &coredisplay.Shm{}`). `shmGetMode`/`shmSetMode`/`shmReadFrame`/`shmWritePixels` delegate straight through, so `ui_shadow.go`'s call sites did not need to change. `src/sharedfiles.go` looks every 5 seconds if `framebuf`, `mirror`, `midiflt` or `midipass` is another file than the mapped one (push-display was installed anew), connects to the new one, and gives the surface back to Live. Three modes: 0 = passthrough, 1 = bar, 2 = takeover. The OSD subsystem (single-line and multi-line renderers) has no second consumer and stayed local. A startup splash shows on each fresh hook attach, through `Shm.OnConnect`; `src/hookage.go` makes it wait until Push3 is past the hook's 8-second boot grace, so the starfield is drawn. A screenshot reads the framebuffer back with `shmReadFrame` plus `bgr565ToImage` (which calls `core/display.FromBGR565`) and encodes it with `png.Encode`. (`src/display_mirror.go` serves `GET /api/display/mirror`, a page that draws the panel's real picture into a canvas, and `/api/display/mirror/frame`, one PNG, both from the hook's `mirror` file through `core/display.Mirror`.) It captures only push-manager-owned frames (Shadow UI, OSD, or a pushed image), not the native Ableton UI — passthrough mode never copies that UI into shared memory. `setDirectDisplay` (`POST /api/display/direct`) adds a second output for when Push3 is stopped: `shmWritePixels` then also hands each frame to `core/display.USB`. Direct mode means another app owns the screen and buttons, so turning it on closes the Shadow UI and turns MIDI intercept off. While it is on, `shadowUIStart` and the MIDI chords do nothing. |
@@ -163,12 +167,14 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 | `src/plugins_panel.go` | The PLUGINS tab (needs the PushHack Remote Script). It lists the plugins Live has scanned in nested folders (Push's folder icon, then the VST3 effect icon on plugins), from `loadPluginTree()`. Open a folder with the jog wheel or D-pad right; Back goes up and keeps the cursor. A plugin opens to show its `.vstpreset` presets. The first row of that level is the plugin's default patch. Load sends `browser.load_plugin`, and the plugin appears on the selected track. Button 8 turns VST3 scanning on or off after a two-press confirm (`vst3scan` package; Live restarts). See `docs/vst3-on-push3.md`. |
 | `src/plugin_folders_http.go` | Plugin folders: `GET /api/live/plugin-tree`, `GET`/`PUT /api/live/plugin-folders`, `POST /api/live/plugin-folders/{add,remove}`. One lock covers every read-modify-write of `/data/push-hack/plugin-folders.json`. An invalid file shows as a note and is never overwritten by an edit. The note is ASCII only (it is drawn on the Push screen). |
 | `src/pluginracks_http.go` | Plugin racks: `GET`/`POST /api/pluginracks`, `POST /api/pluginracks/rebuild`, the on/off setting (`/data/push-hack/pluginracks/settings.json`), one run at a time, and a 3 s timer that syncs when Live's plugin database changed (also once after `waitForBootSettle`). The work is in `src/pluginracks/`. Tests inject fake sync and clear functions. |
-| `src/pluginracks/` | Writes one rack per scanned VST3 plugin into two root folders in the User Library, with a manifest, a cache, and a Python helper run as user `ableton` that reads each plugin's parameters. Removes only files the manifest lists. |
+| `src/pluginracks/` | Writes one rack per scanned VST3 plugin into two root folders in the User Library, with a manifest, a cache, and a Python helper run as user `ableton` that reads each plugin's parameters. Removes only files the manifest lists, and only while they have no plugin state in them: a rack that the user saved under the same name is no longer ours. It leaves the manifest, and our rack is written beside it as "Name (2)". |
 | `src/origin.go` | The check around all routes: a page of another web site cannot change anything and cannot read files or system data (403). It also lists the routes that act on `GET`. |
 | `src/plugins_http.go`, `src/plugins_job.go`, `src/plugins_upload.go` | The Plugins page: the `/api/plugins` routes, the state of the one job, and the upload, which goes to disk as it comes in. `plugins_job.go` holds the real paths and what happens at start: fill empty places, start Live if we left it stopped, then clean up. An install also turns on Push's Plugins category and the plugin racks. |
+| `src/turns.go` | One thing at a time: jobs, changes and restarts of the Rust part and of our own code, updates, Prepare. And who owns the plugins (`ownPlugins`, `ours`): see "The part in Rust" |
 | `src/plugins/` | The work behind that page. No Linux-only code, so `make test-manager` tests it on any computer. See "How plugins are installed" below. |
-| `src/plugins/helper/` | Python helpers, built into the binary: `formats.py` (preset formats, also used by `scripts/VST/`), `unpack.py` (archives) and `plugin_job.py` (the command: `unpack`, `scan`, `convert`, `digests`, `try`). |
-| `src/vst3.go`, `src/vst3scan/` | The VST3 scanning switch and the restart of Live. `Ctl.Restart` stops Live, runs a function, and starts Live again. See "How plugins are installed" below. |
+| `src/plugins/helper/` | Python helpers, built into the binary: `formats.py` (preset formats, also used by `scripts/VST/`), `unpack.py` (archives; `Calm` writes in parts of 4 MiB and never syncs, because Live records to the same disk) and `plugin_job.py` (the command: `unpack`, `scan`, `convert`, `digests`, `try`). |
+| `src/vst3.go`, `src/vst3scan/` | The VST3 scanning switch and the restart of Live. `Ctl.Restart` stops Live, runs a function, and starts Live again. `stack.go` runs `/etc/init.d/push3` with a limit, `boot.go` gives it what a boot gives, `running.go` looks which processes of Live are there, `start.go` waits for the end of the old Live and starts a new one, `guard.go` is the second process that starts Live if push-manager dies. See "How plugins are installed" below. |
+| `src/wholefile/` | `Write` replaces a file so that a power cut leaves the whole old or the whole new one: write, sync, rename, sync of the folder. Used for `Preferences.cfg`, its backup and `plugin-folders.json`. |
 | `src/safestart_http.go`, `src/ui_safestart.go`, `src/safestart/` | Safe start: the `/api/safestart` routes, "Prepare for update" (its button on the SYSTEM tab: `ui_safestart.go`), and the quiet start (web page only) when the Push is prepared and the Push app runs without the hook. `safestart` reads and writes the state files of `push-display/guard/` and tests off the device. |
 | `src/plugintree/` | Pure Go, no Linux code, so it tests on any computer (`make test-manager`). Reads and writes `plugin-folders.json` and builds the folder tree from Live's flat plugin list: file order, unscanned plugins skipped, empty folders hidden, a plugin in no folder grouped by vendor. |
 | `src/catalog_panel.go` | The CATALOG tab — a thin on-device client of the `push-catalog` hack's HTTP API at `http://127.0.0.1:7702` (hardcoded, same-device only). It never installs anything itself. It polls `/api/catalog` and `/api/installed` (self-healing every 10s while the tab is visible; `/api/installed` returns `[{id, enabled}]`, matching the web UI's own decode), renders a scrollable list through `core/gfx/widgets.RenderList` (the breadcrumb doubles as the selected hack's provenance line — `catalogOrigin` prints `owner/repo` plus `by <author>` when the author is not just the repo owner), tags an installed hack whose `update_available` is true with an `[update: vX]` row (its INSTALL soft-button then relabels to `Update`, since installing over an existing hack already re-extracts and restarts it), and tags an installed-but-disabled hack with `[disabled]`. It posts `/api/install`, `/api/remove`, `/api/enable`, or `/api/disable` for the selected hack from the bottom-strip soft-buttons (Bot1 Install/Update, Bot2 Remove, Bot3 Enable/Disable — all async, so a multi-second download never blocks the render or MIDI threads). It degrades gracefully, with an `EmptyText` message, if `push-catalog` is not installed or not running. |
@@ -182,26 +188,101 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 
 ### The part in Rust
 
-`hacks/push-manager/daemon/` is the start of Push Manager in Rust. It is not used yet: no Go
-file embeds it. Go will start it from memory and pass single HTTP connections to it. The messages
-between the two are in [the plan](../plans/2026-12-23-rust-push-manager-files.md), "Interfaces".
+`hacks/push-manager/daemon/` is the part of Push Manager in Rust. It answers Files, the state of the
+Push (`/api/stats`, drives, USB input), the picture of the screen, and all about plugins (the Plugins
+page, VST3 scanning, plugin racks, plugin folders). The program is embedded in `push-manager`. Go starts it from memory, stays in front on port 7701, and passes the routes to it.
+If the part is not there, Go's own code answers, but see below for the plugins. The messages between the two are in
+[the plan](../plans/2026-12-23-rust-push-manager-files.md), "Interfaces". What a user sees of it is in
+the README of Push Manager, "The part in Rust".
+
+A plain download does not go through Rust: Rust checks and opens the file, gives the open file to Go,
+and Go sends it. This saves processor time.
+
+The Rust part writes to no file of the hook. It keeps `framebuf` and `mirror` open, each once, and
+only for reading. In the list of processes it is called `pm-parts`.
+
+The slice `plugins` has one owner, Rust or Go (`single` in `rustpart.go`). Go's own code answers it only
+when the Rust part never comes back (`failed`), or is not used for it (`go-parts`). Before that it gets the
+lock of `src/plugins/owner.go`. The Rust part asks Go over the control link:
+
+| Message | What Go does |
+|---|---|
+| `turn` with `job`, `change`, `restart` or `recover`, `turn_over` | Says yes, or why not (`src/turns.go`). Before a yes to `restart` it gives MIDI and the screen back. When the process of the part is gone, its turn is free |
+| `newest` | Notes the plugins that Live loaded for the first time, for Safe start |
+| `fetch` with a socket | Downloads (https only) into the socket, closes it, then says `fetched` with an error or `""`. The part closes its end to stop it. The part checks size and SHA-256 |
+
+These messages are in [the plan](../plans/2026-12-24-rust-push-manager-plugins.md), "Interfaces". Go never
+works in the goroutine that reads the link.
+
+The Go side is `src/rustpart/`. The routes of each slice are in one table, `partRoutes` in `main.go`.
+
+| File in `src/rustpart/` | Role |
+|---|---|
+| `rustpart.go` | Start, new start after an end, the state for `/api/status`, `Route`, `Ask` (a request from inside, for the PLUGINS tab), `TakeOver`. Exit code 3 of a part that never said `ready` means that the one before it still runs: it waits longer, this end does not count, the log has the first three and then one an hour, and a route without Go code says 503 at once |
+| `link.go` | One run of the part: the control link, connections, opened files, turns, downloads, `/ping` when the part is silent |
+| `proxy.go` | One request: private headers, time limits, 256 requests at once, bigger pieces for big answers (4 at most), sending an opened file. A body of up to 64 KiB that is there within 100 ms goes together with its request, a bigger one only when the part asks for it. Never sends a request twice, and never lets a 200 out that the part did not give: without a true answer it says 502 or 400, or closes the connection. Before a 502 it waits up to 1 s for the news that the part has ended, so that the text is right |
+| `start_linux.go` | The program in memory (`go:embed`, `memfd`), socket pairs, descriptors |
+| `goparts.go` | The file `go-parts` |
+| `testpart/` | Plays the Rust part in the tests |
+
+Its tests need Linux: build them with `GOOS=linux CGO_ENABLED=0 go test -c ./rustpart` and run the
+file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` need amd64.
 
 | File in `daemon/src/` | Role |
 |---|---|
+| `query.rs` | Reads the query of an address as Go does, for all routes |
 | `main.rs`, `web.rs` | Start and end, the server, `work` for blocking code, errors with status and text |
-| `link.rs` | The control link to Go: settings, connections, opened files |
-| `tmp.rs` | The folder `files-tmp`: one Rust part at a time, emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
+| `link.rs` | The control link to Go: settings, connections, opened files, the turn (Go says who may change something now), downloads that Go does for Rust |
+| `run.rs` | Starts other programs. `Run`: a helper as user `ableton`, with limits for time and output, stopped at once when asked. `Script`: `/etc/init.d/push3`, with what a boot gives it (nice 0, no ignored signal, limits of init), because Live keeps it |
+| `owner.rs` | What the plugin routes share: one change at a time here, then the turn of Go |
+| `helpers.rs` | The Python helpers and the rack template (the same files as in Go, built in), and what `plugin_info.py` says |
+| `live/mod.rs` | `/api/vst3`, and the one way to restart Live: `Live::restart` (work to do while Live is off, and after it), `Live::recover` for our start. `live/`, `plugins/`, `racks/` and `folders.rs` make one slice, `plugins` |
+| `live/stack.rs` | One restart: marker, stop, wait until the old Live is gone, changes, start until a new Live stays. The rules are at the top of `src/vst3scan/guard.go`, for Go and Rust |
+| `live/guard.rs` | The guard: this program again with `live-guard`, in a session of its own. It starts Live when Push Manager dies or hangs while Live is stopped |
+| `live/look.rs` | Which processes are Live, by command line and start time. Kills only what was noted before the stop |
+| `live/prefs.rs` | The switch for plugins in Live's `Preferences.cfg`: one byte, with a backup, safe over a power cut |
+| `plugins/mod.rs` | `/api/plugins`: the routes, the one job on a thread of its own, the restart, and the start: open the store, fill empty places, `Live::recover` (first of all if Live is off), end helpers that were left over, empty `tmp/`. `GET` writes nothing and waits for no job |
+| `plugins/job.rs`, `plugins/{install,add}.rs` | A job. Each thing it does leaves an `Undo`; an error, a stop or a panic runs them from last to first. A job is done or stopped, never both |
+| `plugins/fetch.rs`, `plugins/upload.rs` | What comes from the net: a download (Go gets the bytes, Rust checks size and SHA-256) and the user's files. An upload holds no thread while it waits |
+| `plugins/helper.rs` | `plugin_job.py`: how it is asked, and what of its answer is believed |
+| `plugins/store.rs`, `plugins/{state,disk,apply,bundles,packs,rows}.rs` | What we installed, `state.json`. Every change on the disk is one step of `disk.rs`. New files are synced one by one, never the whole disk. After a power cut before any step, the next start (`fill_empty`, `clean_up`) makes the old or the new state of it. Exceptions: of two bundles one can be in while the other still waits (the next restart of Live ends it), or a new plugin has only one of them; an update that still waited can be lost, then the plugin is what is in the plugin folder; of a job that was taking its work back a whole part can stay; and a bundle that is out already can be listed until the next restart. No file of the user changes in any of them. No step begins after Go has ended. `plugins/disk/cut.rs` cuts there in tests. `owner.lock` in the plugins folder: only one program changes it |
+| `folders.rs` | `/api/live/plugin-folders`: the user's folders for plugins. Go still builds the tree for the screen from the same file |
+| `racks/mod.rs` | `/api/pluginracks`: the switch, and one thread for the timer and all runs. Racks off: it sleeps without a wake-up. If a cut left racks there after the switch went off, they go once at the next start. On: every 3 s it compares the times of Live's database, its `-wal` file and the folders. Not during a quiet start, not in the first 30 s after power on. If Live's list cannot be read, it tries again after 10 s, then after twice as long, up to 640 s |
+| `racks/sync.rs`, `racks/list.rs` | One run. New racks are written hidden, then the list `.pluginracks` with old and new names, then each rack gets its name, then old ones go: after a cut anywhere each rack of ours is on the list. A rack that the user saved leaves the list and is never touched |
+| `racks/configs.rs` | `Default.appc` for each plugin, and `configs.json` with the hash of each file we wrote |
+| `racks/params.rs`, `racks/render.rs` | Which parameters go on the encoders; the XML of a rack. The same results as Go: `testdata/recorded.json` comes from the Go code (`RECORD=1 go test ./pluginracks ./plugintree -run Recorded` in `src/`) |
+| `racks/top.rs` | A folder that racks and folders are written in: no link is followed, a file is hidden until it is whole, and one that changed meanwhile stays: a file is swapped or moved out first and looked at again |
+| `tmp.rs` | The folder `files-tmp`: one Rust part at a time (waits 2 s for the one before, else exit code 3 without a line in the log), emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
 | `rest.rs` | An answer before the whole body has come (403, 413, 507): lets Go read it before the connection closes |
-| `files/`, `system.rs`, `picture.rs` | The slices. No routes yet |
-| `tests.rs`, `tests/go.rs` | The tests. They play Go |
+| `files/place.rs` | The only way to a file of the user: checks the path and its links, then opens folder by folder without any link |
+| `files/list.rs`, `files/change.rs` | `list`; `delete`, `copy`, `rename` |
+| `files/transfer.rs`, `files/form.rs` | `download` and `upload`; reads the multipart form as it comes |
+| `files/drives.rs` | Limits for work on drives, so that one that hangs cannot take all 24 threads: 3 for each drive, 12 for all. All file routes start their work through it. A request waits for its drive before it takes a thread, and holds no other drive while it waits. A file or folder that is dropped on the thread of the server is closed on another thread (`Opened`), because closing can hang too |
+| `files/shelf.rs`, `files/steps.rs` | Where new files lie until they are whole, and what is saved before the answer. Writing in steps, 1 GiB free, one writer for each disk. `steps/way.rs`: the disk of `/data`, where Live records. New files and folders are synced one by one there, in groups of 64. `steps/range.rs`: `sync_file_range`, the only `unsafe` of this program |
+| `files/zip.rs`, `files/zip/sound.rs` | Writes a ZIP while it reads. Looks at each block of 256 KB first: leaves it as it is, packs it with our own small packer for sound, or with `miniz_oxide` |
+| `system.rs`, `system/` | `roots`, `stats`, `unmount`, USB input with a time limit for `modprobe` |
+| `picture.rs` | `screenshot` and `mirror`. No work without a viewer |
+| `tests.rs`, `tests/go.rs`, `tests/part.rs` | The tests. They play Go. `Part` in `part.rs`: an `App` and an `Owner` for a test of one module, with the end of Go to play with |
 
 `make rust` (Docker) builds it into `src/rustpart/program`. This file is committed, together with the
 hashes of its sources and of itself in `program.sources`. Run `make rust` and commit both after a
-change of `daemon/`, of the crates that it uses, or of the root `Cargo.toml` and `Cargo.lock`. `make` alone needs no Rust and no Docker.
+change of `daemon/`, of the crates that it uses, of the Python helpers, of the rack template
+(`core/livedevice/templates/vst3-instrument.adg.xml`), of `scripts/rust-program.sh`, or of the root `Cargo.toml`
+and `Cargo.lock`. Then run `make` and commit `push-manager` too. `make` alone needs no Rust and no Docker.
+
+`make test-rust` (Docker) runs its tests three times: as they are, with a real mount (`SYS_ADMIN`), and with
+FAT and ext4 images that are pulled out in the middle (`--privileged`, because of the loop devices). How the whole
+program is tested, Go against Rust, is in `hacks/push-manager/test/README.md`.
 
 ### How plugins are installed
 
-The package `plugins` (type `Store`) does all of it. For a recipe it downloads,
+The Rust part does this work (`daemon/src/plugins/`, `live/`, `racks/`, see "The part in Rust").
+Go's code does the same when it is the owner: when `go-parts` says so, or when the Rust part has
+failed. Both keep the same files in the same form, and the rules below are for both. The names of
+files and types here are those of Go; the table of `daemon/src/` has the ones of Rust. One thing
+is only in Go: the download itself (https). Rust gets the bytes, writes them and checks them.
+
+In Go, the package `plugins` (type `Store`) does all of it. For a recipe it downloads,
 unpacks, checks the plugin, puts it in place, then converts, tries and adds each preset
 set. For the user's own files (`add.go`) it does the same without a download.
 
@@ -209,7 +290,8 @@ set. For the user's own files (`add.go`) it does the same without a download.
 |---|---|
 | `recipes.json`, `recipes.go` | The plugins we can install. See [plugin-recipes.md](plugin-recipes.md) |
 | `install.go`, `add.go`, `job.go` | The two jobs, their limits and their notes. A job that fails or is stopped takes back what it did |
-| `fetch.go`, `helper.go` | Downloads (https, size, SHA-256) and the Python helpers |
+| `fetch.go`, `helper.go` | Downloads (https, size, SHA-256) and the Python helpers. `Get` is the download alone, also for the Rust part |
+| `owner.go` | The lock `owner.lock`: one program works with the plugins. Who takes it must keep `release`, or the garbage collector closes the file and the lock is free |
 | `bundles.go`, `packs.go`, `disk.go` | Put a plugin or a preset set in place. File access that does not follow links |
 | `apply.go` | What happens to plugins while Live is stopped, and after a power cut |
 | `state.go`, `rows.go` | The state file, and the list for the page |
@@ -234,24 +316,64 @@ set. For the user's own files (`add.go`) it does the same without a download.
 - **Never in Live's way.** A new plugin goes straight to `/data/.vst3`. If something is
   there already, the new one waits in `staged/`. It is swapped in with a rename while Live
   is stopped. All hashing for a plugin is done before its first rename. This part has 20
-  seconds; what is left waits for the next **Restart Live**. Slow deletes come after Live's start.
+  seconds; what is left waits for the next **Restart Live**. No bundle moves later than 60
+  seconds after the old Live is gone. Slow deletes come after Live's start.
 - **The restart.** `vst3scan.Ctl` is the only code that stops and starts Live for plugins
-  and for the scanning switch. Start always runs, also after an error, and is tried 3
-  times. A failed start first looks if Live runs all the same. A failed stop looks for up
-  to 3 seconds if Live is gone all the same. If not, no plugin changes, and the page says so.
+  and for the scanning switch. What the script says does not count, only what runs: Live,
+  the Push app and their launcher, by their exact command lines. Before the stop, their
+  numbers and start times are written down, also those of the programs in `/opt/push3/` below
+  them. After it, nothing goes on until the three are gone. After 30 seconds the ones that are
+  left get a `kill -9`, the launcher first, because it would start Live again. If one is there
+  after 10 more seconds, no plugin changes, and the page says so. When the three are gone, what
+  is left of those other programs (for example `Ableton Index`) is ended too, but nobody waits
+  for it. Other programs that Live started, such as wineserver, are never ended by us. Then
+  come 5 seconds of pause, the plugins and the start. The start always runs, also after an
+  error, and is tried 3 times. It is done when a new Live is there and still there 3
+  seconds later. If only its launcher is there, it waits for Live, 60 seconds at most. If
+  Live comes even later, the message goes away the next time the page asks. Each run of the
+  script has 30 seconds.
+- **Live starts as at a boot.** push-manager runs at nice 19 and with one signal ignored, and
+  a program inherits both from the one that starts it. So the script gets nice 0, default
+  signals, the limits of init, umask 022, the folder `/`, a session of its own and the
+  environment of the boot (`boot.go`).
 - **Not during an update.** A Push Hack update restarts push-manager. So it does not start
   while a plugin job or a restart of Live runs, and no job starts during an update.
 - **The marker.** `vst3scan` writes the file `live-stopped` before it stops Live, and
-  removes it when Live is started. If push-manager dies in between, `Ctl.Recover` finds the
-  file at the next start of push-manager and starts Live, if it does not run. In the first
-  90 seconds after a boot it waits first, because the system starts Live itself. Nothing
-  starts a dead push-manager again by itself, so this helps only when it is started.
+  removes it when Live runs. The first line is the boot id
+  (`/proc/sys/kernel/random/boot_id`), then comes one line for each old process. After
+  another boot the same numbers can belong to other programs. So a marker with another boot
+  id, or with none, says only "Live was stopped", and nothing is ended because of it. Before
+  each `kill -9`, the number, the start time and the command line must be the ones that were
+  written down. If the marker cannot be written, or there is no boot id, Live is not stopped.
+- **The guard.** Nothing starts a dead push-manager again by itself. So before the stop,
+  push-manager starts itself a second time as a guard (`pm-live`, from its own running program and
+  not from the file, so an update of the file does not matter). If Rust is the owner, the guard is a
+  second process of the Rust part. No guard: Live is not stopped. The guard holds a
+  lock (`flock`) on the marker and listens on a pipe. push-manager tells it the number of
+  each `push3` script before the script may run, and `done` at the end. If the pipe closes
+  (push-manager died), or nothing comes for 180 seconds (it hangs), the guard waits until
+  the last script is gone, 30 seconds at most, and then does the same steps as above.
+  From then on it gives no more permission, so there are never two starts at the same time.
+  When the system goes down, it starts nothing. If the guard dies, push-manager goes on
+  alone. All rules: top of `vst3scan/guard.go`.
+- **The next start of push-manager.** `Ctl.Recover` finds the marker, waits until the guard
+  is gone and the old Live too, waits 5 seconds, and starts Live if it does not run. This
+  comes before all other work on plugins. If the old launcher and any Live still run after 30
+  seconds, Live was never stopped, and nothing is ended. If only its launcher is gone, a stop
+  had begun, and `Recover` finishes it. Before it decides, it ends a `push3 stop` that still
+  hangs: that would end Live later. A plugin whose place was empty then shows after one more
+  restart of Live. If the marker is from before the boot, and the boot was less than 90
+  seconds ago, the order is the other way round, because the system starts Live itself: first
+  the plugins, then `Recover` waits for Live.
+- **The scan flag.** Live saves `Preferences.cfg` while it runs. So the file is checked
+  before the stop, and read again when Live is stopped. Only that content gets the new flag.
 
 ```
 /data/push-hack/plugins/
 ├── state.json      the plugins and preset sets we installed, with the hash of each
 ├── live-stopped    only there while we have Live stopped
 ├── helper/         the Python helpers, written from the binary
+├── owner.lock      empty. Who works with the plugins holds a lock on it
 ├── staged/         plugins that wait for the next Restart Live
 ├── replaced/       the user's own copies that Manage replaced; never deleted by us
 └── tmp/            work folders of jobs and uploads (job-*, upload-*), and old plugins

@@ -1,17 +1,33 @@
 //! Rust part of Push Manager. Go starts it from memory and passes it single HTTP connections, over
 //! standard input. Messages: plans/2026-12-23-rust-push-manager-files.md, "Interfaces".
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)] // allowed only in files/steps/range.rs
 
 #[cfg(target_os = "linux")]
 mod files;
 #[cfg(target_os = "linux")]
+mod folders;
+#[cfg(target_os = "linux")]
+mod helpers;
+#[cfg(target_os = "linux")]
 mod link;
+#[cfg(target_os = "linux")]
+mod live;
 #[cfg(target_os = "linux")]
 mod log;
 #[cfg(target_os = "linux")]
+mod owner;
+#[cfg(target_os = "linux")]
 mod picture;
 #[cfg(target_os = "linux")]
+mod plugins;
+#[cfg(target_os = "linux")]
+mod query;
+#[cfg(target_os = "linux")]
+mod racks;
+#[cfg(target_os = "linux")]
 mod rest;
+#[cfg(target_os = "linux")]
+mod run;
 #[cfg(target_os = "linux")]
 mod system;
 #[cfg(all(test, target_os = "linux"))]
@@ -23,6 +39,13 @@ mod web;
 
 #[cfg(target_os = "linux")]
 fn main() {
+    // before all else: it is no Rust part
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == live::GUARD)
+    {
+        std::process::exit(live::guard());
+    }
     // else it is the number in /proc/self/fd/N. pkill and /api/stats of others look at it
     let _ = rustix::thread::set_name(c"pm-parts");
     let mut ready = Vec::new();
@@ -33,14 +56,28 @@ fn main() {
     if picture::READY {
         ready.push("picture");
     }
+    // one name for all: they share Live, the turn and the lock
+    let plugins = plugins::READY && racks::READY && folders::READY && live::READY;
+    if plugins {
+        ready.push("plugins");
+    }
     let routes = |app: std::sync::Arc<web::App>| {
-        files::routes(app.clone())
+        let routes = files::routes(app.clone())
             .merge(system::routes(app.clone()))
-            .merge(picture::routes(app))
+            .merge(picture::routes(app.clone()));
+        let owner = owner::Owner::new(&app).filter(|_| plugins);
+        let Some(owner) = owner else { return routes };
+        let (live, racks) = (
+            live::Live::new(owner.clone()),
+            racks::Racks::new(owner.clone()),
+        );
+        routes
+            .merge(live::routes(live.clone()))
+            .merge(racks::routes(racks.clone()))
+            .merge(folders::routes(owner.clone()))
+            .merge(plugins::routes(owner, live, racks))
     };
-    let e = web::run(&ready, routes);
-    log::line(&format!("ends: {e}"));
-    std::process::exit(1);
+    web::exit(web::run(&ready, routes))
 }
 
 #[cfg(not(target_os = "linux"))]

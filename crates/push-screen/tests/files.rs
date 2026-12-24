@@ -5,7 +5,7 @@ use crate::link::{Link, clock};
 use crate::map::fake::{self, Now};
 use crate::map::{Access, Map, reserve};
 use crate::mirror::from_wire;
-use crate::{Filter, Mirror, NoHook, Pass, Screen};
+use crate::{Filter, Mirror, NoHook, Pass, Screen, Watch};
 use push_draw::{Frame, new_frame, to_wire};
 use push_shm::*;
 use rustix::io::Errno;
@@ -581,6 +581,183 @@ fn never_half_of_two_pictures() {
         }
     }
     fake::meanwhile(|_| {});
+}
+
+/// Both halves, as push-manager writes them. Or not the same.
+fn halves(mode: u32, first: &Frame, second: &Frame) -> Vec<u8> {
+    let mut f = framebuf(mode, 9);
+    f[16..][..FRAME_BYTES].copy_from_slice(first);
+    f[16 + FRAME_BYTES..].copy_from_slice(second);
+    f
+}
+
+// Somebody else draws. Screen::ensure would give the screen back to Live.
+#[test]
+fn a_watch_only_reads() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Folder::new();
+    let path = dir.0.join("framebuf");
+    let bytes = halves(MODE_TAKEOVER, &frame(3), &frame(3));
+    put(&path, &bytes);
+    // opening it for writing fails too, but not for root
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+    fake::watch();
+    let w = Screen::watch(&path);
+    w.ensure();
+    assert!(w.connected() && !w.recheck());
+    let mut got = new_frame();
+    assert_eq!(w.read_whole(&mut got), Some(MODE_TAKEOVER));
+    assert!(got == frame(3));
+    let read = rustix::mm::ProtFlags::READ.bits();
+    assert!(
+        fake::did() == [fake::Did::Map(SCREEN, read, 0)],
+        "one mapping, only for reading, and no store"
+    );
+    assert!(fs::read(&path).unwrap() == bytes);
+}
+
+// Opening a pipe to read it waits for a writer, and nobody comes.
+#[test]
+fn a_pipe_is_no_file_of_the_hook() {
+    let dir = Folder::new();
+    let path = dir.0.join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&path).status();
+    assert!(made.unwrap().success());
+    let (send, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (watch, mirror, screen) = (Screen::watch(&path), Mirror::at(&path), Screen::at(&path));
+        watch.ensure();
+        send.send(watch.connected()).unwrap();
+        mirror.ensure();
+        send.send(mirror.connected()).unwrap();
+        screen.ensure();
+        send.send(screen.connected()).unwrap();
+    });
+    for name in ["watch", "mirror", "screen"] {
+        let connected = done.recv_timeout(Duration::from_secs(5));
+        assert_eq!(connected, Ok(false), "{name}");
+    }
+}
+
+#[test]
+fn a_watch_follows_a_new_file() {
+    let dir = Folder::new();
+    let path = dir.0.join("framebuf");
+    let w = Screen::watch(&path);
+    let mut got = frame(1);
+    w.ensure();
+    assert!(!w.connected() && !w.recheck() && !path.exists());
+    assert_eq!(w.read_whole(&mut got), None);
+    assert!(got == frame(1), "changed");
+    let good = halves(MODE_BAR, &frame(4), &frame(4));
+    for bad in [&good[..SCREEN - 1], &file([1, 1, 0, 0], SCREEN)] {
+        put(&path, bad);
+        later();
+        w.ensure();
+        assert!(!w.connected());
+    }
+    put(&path, &good);
+    w.ensure();
+    assert!(!w.connected(), "one try in 5 s");
+    later();
+    w.ensure();
+    assert_eq!(w.read_whole(&mut got), Some(MODE_BAR));
+    assert!(got == frame(4));
+
+    put(&path, &halves(MODE_PASS, &frame(5), &frame(5)));
+    assert!(w.recheck() && !w.recheck());
+    assert_eq!(w.read_whole(&mut got), Some(MODE_PASS));
+    assert!(got == frame(5));
+    fs::remove_file(&path).unwrap();
+    assert!(!w.recheck() && w.connected(), "keeps what it has");
+
+    put(&path, &good);
+    assert!(w.recheck());
+    cut(&path, 4096); // a touch behind the end is SIGBUS
+    assert!(!w.connected() && w.read_whole(&mut got).is_none());
+}
+
+// A new picture while we copy: before a copy, or after it, once or each time.
+#[test]
+fn a_watch_waits_for_a_whole_picture() {
+    use std::os::unix::fs::FileExt;
+    let dir = Folder::new();
+    let path = dir.0.join("framebuf");
+    let w = Screen::watch(&path);
+    put(&path, &halves(0, &frame(0), &frame(0)));
+    w.ensure();
+    let writer = || fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let mut got = new_frame();
+    // the writer is in the middle: at first nothing of the second half, then more and more
+    for at in [Now::Copy, Now::Copied] {
+        let (f, mut n) = (writer(), 0);
+        f.write_all_at(&frame(0)[..], 16).unwrap();
+        f.write_all_at(&frame(0)[..], 16 + FRAME_BYTES as u64)
+            .unwrap();
+        fake::meanwhile(move |now| {
+            if now == at && n < 8 {
+                f.write_all_at(&frame(1)[..FRAME_BYTES / 8 * (n + 1)], 16)
+                    .unwrap();
+                n += 1;
+            } else if now == Now::Free && n > 0 {
+                f.write_all_at(&frame(1)[..], 16).unwrap();
+                f.write_all_at(&frame(1)[..], 16 + FRAME_BYTES as u64)
+                    .unwrap();
+            }
+        });
+        assert_eq!(w.read_whole(&mut got), Some(0));
+        fake::meanwhile(|_| {});
+        assert!(got == frame(1), "a mix");
+    }
+
+    // never the same: the first half, as Go shows it, and not for ever
+    put(&path, &halves(MODE_BAR, &frame(6), &frame(7)));
+    assert!(w.recheck());
+    let start = Instant::now();
+    assert_eq!(w.read_whole(&mut got), Some(MODE_BAR));
+    assert!(got == frame(6));
+    let took = start.elapsed();
+    assert!(took > Duration::from_millis(8) && took < Duration::from_secs(1));
+}
+
+/// 8 times as fast as the screen, for 10 s. Without a pause between two pictures nobody could ever
+/// see a whole one.
+#[test]
+fn a_watch_beside_a_fast_writer() {
+    let dir = Folder::new();
+    let path = dir.0.join("framebuf");
+    put(&path, &framebuf(0, 0));
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            let s = Screen::at(&path);
+            s.ensure();
+            let mut f = new_frame();
+            for n in 1.. {
+                f.fill(n as u8);
+                s.write(&f).unwrap();
+                s.set_mode(MODE_TAKEOVER).unwrap();
+                std::thread::sleep(Duration::from_millis(2));
+                if stop.load(Relaxed) {
+                    break;
+                }
+            }
+        });
+        let w: Watch = Screen::watch(&path);
+        w.ensure();
+        let (mut got, start) = (new_frame(), Instant::now());
+        let (mut all, mut torn, mut seen) = (0, 0, std::collections::HashSet::new());
+        while start.elapsed() < Duration::from_secs(10) {
+            assert!(w.read_whole(&mut got).is_some());
+            all += 1;
+            torn += usize::from(got.iter().any(|b| *b != got[0]));
+            seen.insert(got[0]);
+        }
+        stop.store(true, Relaxed);
+        println!("{all} pictures, {} kinds", seen.len());
+        assert!(all > 100 && seen.len() > 50);
+        assert_eq!(torn, 0, "of {all}");
+    });
 }
 
 #[test]

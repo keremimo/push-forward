@@ -1,0 +1,17 @@
+{
+ "version": 1,
+ "plugins": null,
+ "packs": [
+  {
+   "plugin": "Vital",
+   "class_id": "56535456697461766974616C00000000",
+   "name": "a \"b\" \\ \u003cc\u003e \u0026 d\u2028\u2029\t\u0001",
+   "source": "user",
+   "files": {
+    "/data/Music/Ableton/User Library/Plugin Presets/Vital/a \"b\" \\ \u003cc\u003e \u0026 d\u2028\u2029\t\u0001/Bass - \"Ö\".vstpreset": "1456fa0effd3f3d12d54d3185c94a08da5314e2f6a4ee5db8631f726e7a71006"
+   },
+   "same": 0,
+   "bad": 0
+  }
+ ]
+}
