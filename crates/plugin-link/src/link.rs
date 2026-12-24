@@ -160,21 +160,26 @@ impl Link {
         }
     }
 
-    /// after this, nothing of ours calls the plugin or Live for this device. false: a call hangs
+    /// after this, nothing of ours calls the plugin or Live for this device. false: a call hangs. then
+    /// the next `end` looks again, and waits no more
     pub fn end(&self) -> bool {
-        self.stop.store(true, Ordering::Release);
+        let again = self.stop.swap(true, Ordering::AcqRel);
         let mut ended = true;
-        if let Some((thread, wake)) = lock(&self.thread).take() {
+        let mut place = lock(&self.thread);
+        if let Some((thread, wake)) = place.take() {
             let _ = wake.shutdown(std::net::Shutdown::Both);
             let from = Instant::now();
-            while !thread.is_finished() && from.elapsed() < END {
+            while !thread.is_finished() && !again && from.elapsed() < END {
                 sleep(Duration::from_millis(1));
             }
             ended = thread.is_finished();
             if ended {
                 let _ = thread.join();
+            } else {
+                *place = Some((thread, wake));
             }
         }
+        drop(place);
         let host = lock(&self.host).take();
         let both = (lock(&self.controller).take(), lock(&self.component).take());
         match ended {
@@ -188,7 +193,7 @@ impl Link {
 
 /// before the plugin's code goes away. false: a link still hangs in it
 pub fn end_all() -> bool {
-    let all: Vec<_> = lock(&ALL).drain(..).filter_map(|l| l.upgrade()).collect();
+    let all: Vec<_> = lock(&ALL).iter().filter_map(Weak::upgrade).collect();
     all.iter().fold(true, |ok, link| link.end() && ok)
 }
 

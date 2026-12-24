@@ -1,5 +1,6 @@
 //! VST3 interfaces as they lie in memory on Linux: first word of an object = its table of functions.
-//! "C-unwind": an exception of the plugin goes on to Live, as without us.
+//! "C-unwind": an exception of the plugin in a call from Live goes on to Live, as without us. On our own
+//! thread (link.rs) nobody catches it: it ends Live. A known limit.
 
 use std::ffi::{c_char, c_void};
 use std::ptr::NonNull;

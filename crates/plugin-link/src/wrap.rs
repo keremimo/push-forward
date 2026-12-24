@@ -24,6 +24,8 @@ fn calm<T>(or: T, f: impl FnOnce() -> T) -> T {
 struct Loaded {
     module: Module,
     folder: PathBuf,
+    /// ModuleEntry without its ModuleExit: a host may load us more than once
+    users: usize,
 }
 
 /// the factory's parts: a factory has 2 and 3 only if it says so
@@ -37,7 +39,8 @@ static LOADED: Mutex<Option<Loaded>> = Mutex::new(None);
 
 fn load() -> Result<(), String> {
     let mut loaded = lock(&LOADED);
-    if loaded.is_some() {
+    if let Some(loaded) = &mut *loaded {
+        loaded.users += 1;
         return Ok(());
     }
     let own = own_file().ok_or("own file not found")?;
@@ -60,13 +63,14 @@ fn load() -> Result<(), String> {
     *loaded = Some(Loaded {
         module,
         folder: folder.into(),
+        users: 1,
     });
     Ok(())
 }
 
 /// false: Live does not use the plugin
 #[unsafe(no_mangle)]
-extern "C" fn ModuleEntry(_: *mut c_void) -> bool {
+pub(crate) extern "C" fn ModuleEntry(_: *mut c_void) -> bool {
     calm(false, || match load() {
         Ok(()) => true,
         Err(e) => {
@@ -77,23 +81,27 @@ extern "C" fn ModuleEntry(_: *mut c_void) -> bool {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn ModuleExit() -> bool {
+pub(crate) extern "C" fn ModuleExit() -> bool {
     calm(true, || {
-        let ended = link::end_all();
+        let mut place = lock(&LOADED);
+        let Some(loaded) = &mut *place else {
+            return true;
+        };
+        loaded.users = loaded.users.saturating_sub(1);
+        // or a thread is still in the plugin's code: it stays, for the next ModuleEntry too
+        if loaded.users > 0 || !link::end_all() {
+            return true;
+        }
         drop(lock(&FACTORY_OBJECT.parts).take());
-        if let Some(loaded) = lock(&LOADED).take() {
-            match ended {
-                true => loaded.module.close(),
-                // a thread is still in its code
-                false => std::mem::forget(loaded),
-            }
+        if let Some(loaded) = place.take() {
+            loaded.module.close();
         }
         true
     })
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn GetPluginFactory() -> Me {
+pub(crate) extern "C" fn GetPluginFactory() -> Me {
     match calm(false, || lock(&FACTORY_OBJECT.parts).is_some()) {
         true => (&raw const FACTORY_OBJECT).cast_mut().cast(),
         false => null_mut(),

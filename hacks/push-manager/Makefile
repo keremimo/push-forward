@@ -84,6 +84,7 @@ release-check:
 # The live link that is built into the part in Rust (Docker). After a change of crates/plugin-link: this, then rust
 plugin-link:
 	../../crates/plugin-link/build.sh $(CURDIR)/daemon/src/plugins/plugin-link.so
+	../../scripts/program-sources.sh link >daemon/src/plugins/plugin-link.sources
 
 # The part in Rust (Docker). It is committed: `make` needs only Go. Neither VERSION nor the name is in it
 RUST_OUT  := $(SRC_DIR)/rustpart/program
