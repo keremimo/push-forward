@@ -53,6 +53,35 @@ class DigestsTest(Case):
         self.assertEqual(self.run_job("digests", os.path.join(self.dir, "none")), {"digests": {}})
 
 
+class OriginalsTest(Case):
+    def test_originals(self):
+        fxp = (b"CcnK" + bytes(4) + b"FPCh" + struct.pack(">I", 1) + b"cjs3" + struct.pack(">II", 1, 1)
+               + b"Deep".ljust(28, b"\0") + struct.pack(">I", 38) + b"sub3" + bytes(28) + b"<xml/>")
+        xml = b'<ValhallaSupermassive presetName="Sky"/>'
+        plain = json.dumps({"settings": {}}, separators=(",", ":")).encode()
+        for name, data in {"Pad/One.vital": vital("Pad - Big"), "Two.vital": plain, "Bass/Deep.fxp": fxp,
+                           "Echo/Sky.vpreset": xml, "x.vstpreset": preset(b"else", "0" * 32)}.items():
+            self.put("in/" + name, data)
+        sets, out, in_ = (os.path.join(self.dir, n) for n in ("sets", "own", "in"))
+        self.assertEqual(len(self.run_job("convert", in_, sets)["made"]), 5)
+        got = self.run_job("originals", sets, out)
+        files = {}
+        for m in got["made"]:
+            with open(os.path.join(out, m["name"]), "rb") as f:
+                files[m["to"]] = f.read()
+        self.assertEqual(sorted(files), ["Bass/Deep.fxp", "Echo/Sky.vpreset", "Presets/Pad - Big/One.vital",
+                                         "Presets/Two.vital"])
+        self.assertEqual(files["Bass/Deep.fxp"], fxp)
+        self.assertEqual(files["Presets/Two.vital"], plain)
+        # they give the same presets again
+        for name, data in files.items():
+            self.put("again/" + name, data)
+        again = os.path.join(self.dir, "again")
+        got = self.run_job("originals", sets, out + "2", "--beside=" + again, "--beside=" + self.dir + "/none")
+        self.assertEqual((got["made"], len(got["there"])), ([], 4))
+        self.assertTrue(got["there"][0]["path"].startswith(again))
+
+
 class ScanTest(Case):
     def test_scan(self):
         self.put("p/Linux.vst3/Contents/x86_64-linux/Linux.so")

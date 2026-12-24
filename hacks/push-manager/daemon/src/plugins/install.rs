@@ -225,6 +225,7 @@ impl Work<'_> {
             if c.files == 0 && c.same == 0 {
                 continue;
             }
+            self.factory_data(from, &target.name, &class)?;
             let source = match whose {
                 For::Recipe(_) => "recipe",
                 For::User => "user",
@@ -288,7 +289,13 @@ impl Work<'_> {
             let text = format!("{}: {some} {were} in your library already.", p.plugin);
             self.job.note(&text);
         }
-        self.packs.push(p.name);
+        self.packs.push(p.name.clone());
+        if c.files > 0
+            && let Err(e) = self.originals(&p, false)
+        {
+            self.job.stopped()?;
+            self.not_in_window(&p.plugin, &e);
+        }
         Ok(())
     }
 
