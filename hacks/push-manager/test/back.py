@@ -320,7 +320,9 @@ def five():
 
 def from_the_start(program, limit, starts):
     m = Manager(program)
-    check("%s: Go answers before that" % program, not works() and seen() == GO, (works(), seen()))
+    # plugins have one owner: Go only after "failed", 503 until then
+    now, plugins = parts(), seen()["plugins"]
+    check("%s: Go answers before that, plugins say 503" % program, not works() and {**seen(), "plugins": "go"} == GO and (plugins == 503 or FAILED in (now, parts())), (works(), plugins, now))
     failed_and_works(m, program, limit, starts)
     m.end()
     gone_soon(program)
@@ -748,6 +750,9 @@ def live():
                     os.kill(pid, signal.SIGKILL)
             if kill != "Rust":
                 m.p.wait()
+            for pid in [m.p.pid] if kill == "Rust" else left():  # Renames froze it: only the other one is dead
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGCONT)
             time.sleep(1)
             push.let_go()
             if point.startswith("1 "):
