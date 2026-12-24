@@ -82,6 +82,11 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 
 - When a process is lost, a thread of yabridge reaps it and closes its connections right away. Before, a zombie and 8 open files stayed until Live unloaded the plugin. The audio thread does not wait for this.
 
+**`patches/0010-new-process-for-a-new-try.patch`**
+
+- If the process ends before Live asks for the plugin's factory, the next try starts a new process. Before, the plugin stayed broken until Live unloaded it.
+- `setHostContext` after a loss goes to the new process.
+
 ## Build
 
 You need Docker and git.

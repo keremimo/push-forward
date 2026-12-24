@@ -1,0 +1,137 @@
+A new try of the host after a loss starts a new process, or goes to the one that runs already.
+
+diff --git a/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
+index 38f19d6..5253a30 100644
+--- a/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
++++ b/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
+@@ -140,9 +140,19 @@ Vst3PluginFactoryProxyImpl::setHostContext(Steinberg::FUnknown* context) {
+         host_application_ = host_context_;
+         plug_interface_support_ = host_context_;
+ 
+-        return bridge_.send_message(YaPluginFactory3::SetHostContext{
+-            .host_context_args = Vst3HostContextProxy::ConstructArgs(
+-                host_context_, std::nullopt)});
++        const tresult result =
++            bridge_.send_message(YaPluginFactory3::SetHostContext{
++                .host_context_args = Vst3HostContextProxy::ConstructArgs(
++                    host_context_, std::nullopt)});
++        if (bridge_.lost()) {
++            // New instances come from the successor. If there isn't one yet
++            // then it will get `host_context_` when it's started.
++            const auto successor = bridge_.existing_successor_factory();
++            return successor ? successor->setHostContext(context)
++                             : Steinberg::kResultOk;
++        }
++
++        return result;
+     } else {
+         bridge_.logger_.log(
+             "WARNING: Null pointer passed to "
+diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
+index edc4ac2..545dfd9 100644
+--- a/src/plugin/bridges/vst3.cpp
++++ b/src/plugin/bridges/vst3.cpp
+@@ -463,6 +463,29 @@ Vst3PluginBridge::~Vst3PluginBridge() noexcept {
+ }
+ 
+ Steinberg::IPluginFactory* Vst3PluginBridge::get_plugin_factory() {
++    // The Wine plugin host may have exited since the host loaded this module.
++    // In that case we'll use a new one.
++    Steinberg::IPtr<Vst3PluginFactoryProxyImpl> factory = own_plugin_factory();
++    if (!factory) {
++        try {
++            factory = successor_factory();
++        } catch (const std::exception& error) {
++            generic_logger_.log("Could not restart the Wine host process: " +
++                                std::string(error.what()));
++
++            return nullptr;
++        }
++    }
++
++    // Because we're returning a raw pointer, we have to increase the reference
++    // count ourselves
++    factory->addRef();
++
++    return factory;
++}
++
++Steinberg::IPtr<Vst3PluginFactoryProxyImpl>
++Vst3PluginBridge::own_plugin_factory() {
+     // This works the same way as the default implementation in
+     // `public.sdk/source/main/pluginfactory.h`, with the exception that we back
+     // the plugin factory with an `IPtr` ourselves so it cannot be freed before
+@@ -483,10 +506,6 @@ Steinberg::IPluginFactory* Vst3PluginBridge::get_plugin_factory() {
+             new Vst3PluginFactoryProxyImpl(*this, std::move(factory_args)));
+     }
+ 
+-    // Because we're returning a raw pointer, we have to increase the reference
+-    // count ourselves
+-    plugin_factory_->addRef();
+-
+     return plugin_factory_;
+ }
+ 
+@@ -571,14 +590,13 @@ Vst3PluginBridge::successor_factory() {
+     std::lock_guard lock(successor_mutex_);
+     if (!successor_) {
+         auto bridge = std::make_unique<Vst3PluginBridge>(plugin_path_);
+-        if (Steinberg::IPluginFactory* factory = bridge->get_plugin_factory()) {
+-            // `bridge` also holds on to this
+-            factory->release();
+-        } else {
++        // NOTE: This doesn't use `get_plugin_factory()`, since a plugin that
++        //       always crashes here would then keep us busy forever
++        if (!bridge->own_plugin_factory()) {
+             throw std::runtime_error("The Wine host process has exited");
+         }
+ 
+-        if (plugin_factory_->host_context_) {
++        if (plugin_factory_ && plugin_factory_->host_context_) {
+             bridge->plugin_factory_->setHostContext(
+                 plugin_factory_->host_context_);
+         }
+@@ -589,6 +607,13 @@ Vst3PluginBridge::successor_factory() {
+     return successor_->plugin_factory_;
+ }
+ 
++Steinberg::IPtr<Vst3PluginFactoryProxyImpl>
++Vst3PluginBridge::existing_successor_factory() {
++    std::lock_guard lock(successor_mutex_);
++
++    return successor_ ? successor_->plugin_factory_ : nullptr;
++}
++
+ std::pair<Vst3PluginProxyImpl&, std::shared_lock<std::shared_mutex>>
+ Vst3PluginBridge::get_proxy(size_t instance_id) {
+     std::shared_lock lock(plugin_proxies_mutex_);
+diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
+index 3d3d812..f1fb655 100644
+--- a/src/plugin/bridges/vst3.h
++++ b/src/plugin/bridges/vst3.h
+@@ -220,6 +220,12 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+      */
+     Steinberg::IPtr<Vst3PluginFactoryProxyImpl> successor_factory();
+ 
++    /**
++     * The same, but this returns a null pointer if `successor_factory()` hasn't
++     * been called yet.
++     */
++    Steinberg::IPtr<Vst3PluginFactoryProxyImpl> existing_successor_factory();
++
+     /**
+      * Send a message, and allow other threads to call functions on _this
+      * thread_ while we're waiting for a response. This lets us execute
+@@ -284,6 +290,12 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+         return std::invoke_result_t<F>{};
+     }
+ 
++    /**
++     * Get the plugin factory from this bridge's own Wine plugin host. Returns a
++     * null pointer if that has exited before we could ask for it.
++     */
++    Steinberg::IPtr<Vst3PluginFactoryProxyImpl> own_plugin_factory();
++
+     /**
+      * Set `lost_`, and shut down the main sockets. If the Wine plugin host is
+      * somehow still running then it will exit because of that, and other threads
