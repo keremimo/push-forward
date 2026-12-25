@@ -317,7 +317,7 @@ struct Said {
 
 /// One run of a script that stops or starts Live. It gets what a boot gives: nice 0, no ignored
 /// signal, limits of init, umask 022, folder /. In a group of its own, but not in a session of its own
-/// as rule 10 of src/vst3scan/guard.go says: that needs `unsafe` here. The group is enough for the
+/// as rule 10 of live/guard.rs says: that needs `unsafe` here. The group is enough for the
 /// script, a signal to ours does not reach it. Live gets its session from `start-stop-daemon -b`.
 /// That one closes no descriptor for Live: all that we open must be close-on-exec. std and
 /// `files::place` do that, rustix only when asked.

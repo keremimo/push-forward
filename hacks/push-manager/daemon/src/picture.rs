@@ -410,27 +410,26 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::go::{Folder, Go, hello, until};
+    use crate::tests::go::{Folder, hello, until};
+    use crate::tests::worker::{self, Worker};
     use push_draw::to_wire;
     use std::collections::HashSet;
     use std::fs;
     use std::io::Read;
+    use std::net::TcpStream;
     use std::os::unix::fs::FileExt;
-    use std::os::unix::net::UnixStream;
     use std::process::Command;
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     use std::thread::sleep;
 
-    /// Not a test: the Rust part, with the files of the hook in config_dir.
+    /// Not a test: the worker, with the files of the hook in config_dir.
     #[test]
     #[ignore = "the others start it"]
     fn started_part() {
-        let e = crate::web::run(&["picture"], |app| {
+        worker::begin(|app| {
             let dir = app.hello.config_dir.clone();
             routes_at(app, &dir).route("/api/display/busy", any(all_threads_busy))
-        });
-        crate::log::line(&format!("ends: {e}"));
-        std::process::exit(1);
+        })
     }
 
     const BUSY: Duration = Duration::from_secs(3);
@@ -451,14 +450,11 @@ mod tests {
         assert!((1..=20).any(f), "never in time");
     }
 
-    fn start(t: &Folder, quiet: bool) -> Go {
+    fn start(t: &Folder, quiet: bool) -> Worker {
         let mut command = Command::new(std::env::current_exe().unwrap());
         let me = "picture::tests::started_part";
         command.args(["--exact", me, "--ignored", "--nocapture"]);
-        let go = Go::new(command, &t.0);
-        go.send(&hello(&t.0, quiet), &[]);
-        go.want_ready(r#"{"ready":["picture"]}"#);
-        go
+        Worker::start(command, &t.0, &hello(&t.0, quiet))
     }
 
     #[derive(Debug, PartialEq)]
@@ -487,7 +483,7 @@ mod tests {
         }
     }
 
-    fn ask_on(stream: &mut UnixStream, method: &str, path: &str) -> Answer {
+    fn ask_on(stream: &mut TcpStream, method: &str, path: &str) -> Answer {
         write!(
             stream,
             "{method} /api/display/{path} HTTP/1.1\r\nHost: push\r\nConnection: close\r\n\r\n"
@@ -496,7 +492,7 @@ mod tests {
         read_answer(stream)
     }
 
-    fn read_answer(stream: &mut UnixStream) -> Answer {
+    fn read_answer(stream: &mut TcpStream) -> Answer {
         let mut all = Vec::new();
         stream.read_to_end(&mut all).unwrap();
         let end = all
@@ -510,14 +506,14 @@ mod tests {
         Answer { status, head, body }
     }
 
-    fn get(go: &Go, path: &str) -> Answer {
-        ask_on(&mut go.connect(), "GET", path)
+    fn get(worker: &Worker, path: &str) -> Answer {
+        ask_on(&mut worker.connect(), "GET", path)
     }
 
     /// The mirror, after the pause between two pictures.
-    fn frame(go: &Go, query: &str) -> Answer {
+    fn frame(worker: &Worker, query: &str) -> Answer {
         sleep(GAP + Duration::from_millis(10));
-        get(go, &format!("mirror/frame{query}"))
+        get(worker, &format!("mirror/frame{query}"))
     }
 
     /// All colours, and noise in the edge that nobody sees.
@@ -636,7 +632,7 @@ mod tests {
             ("since=8", Some(8)),
             ("a=1&since=08", Some(8)),
             ("since=8&since=9", Some(8)),
-            ("since=%zz&since=9", Some(9)), // badly escaped: Go drops the pair
+            ("since=%zz&since=9", Some(9)), // badly escaped: Worker drops the pair
             ("since=8;&since=9", Some(9)),
             ("%73ince=%38", Some(8)),
             ("since=4294967295", Some(u32::MAX)),
@@ -658,51 +654,55 @@ mod tests {
     fn mirror_counts_pictures() {
         let t = Folder::new();
         put_mirror(&t, 8, &picture(1));
-        let go = start(&t, false);
-        let first = frame(&go, "");
+        let worker = start(&t, false);
+        let first = frame(&worker, "");
         assert_eq!((first.status, first.number()), (200, 8));
         assert!(first.head.contains("content-type: image/png\r\n"));
         assert!(first.head.contains("cache-control: no-store\r\n"));
         shows(&first.body, &picture(1), 2);
 
-        let none = frame(&go, "?since=8");
+        let none = frame(&worker, "?since=8");
         assert_eq!((none.status, none.number(), none.body.len()), (204, 8, 0));
-        assert!(!none.head.contains("content-type"));
+        assert!(!none.head.contains("\ncontent-type"));
         send(&t, 10, None);
-        let same = frame(&go, "?since=8");
+        let same = frame(&worker, "?since=8");
         assert_eq!(
             (same.status, same.number()),
             (204, 8),
             "same picture sent again"
         );
         send(&t, 12, Some(&picture(2)));
-        let new = frame(&go, "?since=8");
+        let new = frame(&worker, "?since=8");
         assert_eq!((new.status, new.number()), (200, 12));
         shows(&new.body, &picture(2), 2);
 
         send(&t, 15, Some(&picture(3))); // half a frame, for ever. 13 is still "12"
-        frame(&go, "").refused(503, "no mirror frame yet");
+        frame(&worker, "").refused(503, "no mirror frame yet");
         send(&t, 16, Some(&picture(2)));
-        assert_eq!(frame(&go, "?since=12").status, 204, "it had not changed");
+        assert_eq!(
+            frame(&worker, "?since=12").status,
+            204,
+            "it had not changed"
+        );
         // a screenshot takes the same buffer
         put_framebuf(&t, 0, &picture(5));
-        assert_eq!(get(&go, "screenshot").status, 200);
+        assert_eq!(get(&worker, "screenshot").status, 200);
         send(&t, 18, None);
-        assert_eq!(frame(&go, "?since=12").status, 204);
+        assert_eq!(frame(&worker, "?since=12").status, 204);
     }
 
     #[test]
     fn at_most_15_a_second() {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(0));
-        let go = start(&t, false);
+        let worker = start(&t, false);
         let mut f = picture(1);
         let (start, mut n, mut seen) = (Instant::now(), 2u32, HashSet::new());
         while seen.len() < 7 {
             n += 2;
             f[..4].copy_from_slice(&n.to_le_bytes());
             send(&t, n, Some(&f));
-            seen.insert(get(&go, "mirror/frame").number());
+            seen.insert(get(&worker, "mirror/frame").number());
             assert!(start.elapsed() < Duration::from_secs(30), "{}", seen.len());
         }
         // one less: the first and the last answer can take different times
@@ -714,16 +714,16 @@ mod tests {
     fn no_look_before_its_time() {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
-        let go = start(&t, false);
+        let worker = start(&t, false);
         in_time(|n| {
             let seq = n * 10;
             let new = picture(seq as usize + 4); // slow here
-            look_now(&t, &go, seq);
+            look_now(&t, &worker, seq);
             sleep(GAP);
             let looked = Instant::now(); // the number stands still: this look takes no time
-            assert_eq!(get(&go, "mirror/frame").number(), seq);
+            assert_eq!(get(&worker, "mirror/frame").number(), seq);
             send(&t, seq + 4, Some(&new));
-            let number = get(&go, "mirror/frame").number();
+            let number = get(&worker, "mirror/frame").number();
             let late = looked.elapsed() >= GAP;
             assert!(late || number == seq, "{number}");
             !late
@@ -732,19 +732,19 @@ mod tests {
 
     /// Shows picture `seq` with this number, then looks once more: the next look is due after GAP. The
     /// first look is no good for that, encoding takes long in a test build. Gives a time before it.
-    fn look_now(t: &Folder, go: &Go, seq: u32) -> Instant {
+    fn look_now(t: &Folder, worker: &Worker, seq: u32) -> Instant {
         sleep(GAP);
         send(t, seq, Some(&picture(seq as usize)));
-        assert_eq!(get(go, "mirror/frame").number(), seq);
+        assert_eq!(get(worker, "mirror/frame").number(), seq);
         sleep(GAP);
         send(t, seq + 2, None);
         let before = Instant::now();
-        assert_eq!(get(go, "mirror/frame").number(), seq);
+        assert_eq!(get(worker, "mirror/frame").number(), seq);
         before
     }
 
-    fn ask_later(go: &Go, query: &str) -> UnixStream {
-        let mut line = go.connect();
+    fn ask_later(worker: &Worker, query: &str) -> TcpStream {
+        let mut line = worker.connect();
         write!(line, "GET /api/display/mirror/frame{query} HTTP/1.1\r\nHost: push\r\nConnection: close\r\n\r\n").unwrap();
         line
     }
@@ -753,12 +753,12 @@ mod tests {
     fn nothing_new_is_said_after_a_second() {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
-        let go = start(&t, false);
+        let worker = start(&t, false);
         in_time(|n| {
             let seq = n * 10;
-            look_now(&t, &go, seq);
+            look_now(&t, &worker, seq);
             let asked = Instant::now();
-            let same = get(&go, &format!("mirror/frame?since={seq}"));
+            let same = get(&worker, &format!("mirror/frame?since={seq}"));
             let took = asked.elapsed();
             assert_eq!((same.status, same.number()), (204, seq));
             assert!(took >= HOLD - GAP, "{took:?}");
@@ -770,13 +770,13 @@ mod tests {
     fn a_new_picture_goes_out_with_the_next_look() {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
-        let go = start(&t, false);
+        let worker = start(&t, false);
         // before the first look, and between two later ones
         for wait in [GAP / 4, GAP * 3 / 2] {
             in_time(|n| {
                 let seq = n * 10 + wait.as_millis() as u32 * 100;
-                let looked = look_now(&t, &go, seq);
-                let mut line = ask_later(&go, &format!("?since={seq}"));
+                let looked = look_now(&t, &worker, seq);
+                let mut line = ask_later(&worker, &format!("?since={seq}"));
                 sleep(wait);
                 send(&t, seq + 4, Some(&picture(seq as usize + 4)));
                 let late = looked.elapsed() >= HOLD - GAP;
@@ -801,23 +801,23 @@ mod tests {
     fn a_number_that_stands_still_is_waited_for_too() {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
-        let go = start(&t, false);
+        let worker = start(&t, false);
         in_time(|n| {
             let seq = n * 10;
             sleep(GAP);
             send(&t, seq, Some(&picture(seq as usize)));
             let begin = Instant::now();
-            assert_eq!(get(&go, "mirror/frame").number(), seq);
+            assert_eq!(get(&worker, "mirror/frame").number(), seq);
             send(&t, seq, Some(&picture(1)));
             let late = begin.elapsed() >= KEEP / 2;
             let start = Instant::now();
             let path = format!("mirror/frame?since={seq}");
-            let all = [(); 5].map(|_| get(&go, &path).status); // longer than KEEP
+            let all = [(); 5].map(|_| get(&worker, &path).status); // longer than KEEP
             assert!(late || all == [204; 5], "{all:?}");
             assert!(late || start.elapsed() >= (HOLD - GAP) * 5);
             send(&t, seq + 2, None);
             // the last look can have been just before
-            let new = [(); 2].map(|_| get(&go, &path));
+            let new = [(); 2].map(|_| get(&worker, &path));
             assert!(late || new.iter().any(|a| (a.status, a.number()) == (200, seq + 2)));
             !late
         });
@@ -828,14 +828,14 @@ mod tests {
     fn each_viewer_waits_a_second_of_his_own() {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
-        let go = start(&t, false);
+        let worker = start(&t, false);
         in_time(|n| {
             let seq = n * 1000;
-            look_now(&t, &go, seq);
+            look_now(&t, &worker, seq);
             let done = AtomicBool::new(false);
             let ask = || {
                 let asked = Instant::now();
-                let same = get(&go, &format!("mirror/frame?since={seq}"));
+                let same = get(&worker, &format!("mirror/frame?since={seq}"));
                 assert_eq!(same.status, 204);
                 asked.elapsed()
             };
@@ -864,8 +864,8 @@ mod tests {
     }
 
     /// How often a thread of the part went to sleep, all together. Fewer than before: one has ended.
-    fn sleeps(go: &Go) -> i64 {
-        let all = fs::read_dir(format!("/proc/{}/task", go.child.id())).unwrap();
+    fn sleeps(worker: &Worker) -> i64 {
+        let all = fs::read_dir(format!("/proc/{}/task", worker.child.id())).unwrap();
         let texts = all.filter_map(|t| fs::read_to_string(t.ok()?.path().join("status")).ok());
         let count = |text: String| {
             let mut lines = text.lines();
@@ -882,22 +882,22 @@ mod tests {
         put_mirror(&t, 2, &picture(1));
         let mut in_a_row = 0; // once can be luck
         in_time(|n| {
-            let go = start(&t, false); // a new one: no threads from the last try
+            let worker = start(&t, false); // a new one: no threads from the last try
             let (mut took, mut more_threads) = ([0i64; 2], false);
             for (took, viewers) in took.iter_mut().zip([1, 30]) {
                 let seq = n * 100 + viewers * 2;
-                look_now(&t, &go, seq);
+                look_now(&t, &worker, seq);
                 let since = format!("?since={seq}");
-                let mut held: Vec<_> = (0..viewers).map(|_| ask_later(&go, &since)).collect();
+                let mut held: Vec<_> = (0..viewers).map(|_| ask_later(&worker, &since)).collect();
                 sleep(GAP / 4);
-                let threads = of_process(&go, "status", "Threads:");
-                let before = sleeps(&go);
+                let threads = of_process(&worker, "status", "Threads:");
+                let before = sleeps(&worker);
                 for more in 1..=2 {
                     send(&t, seq + 2 + more * 2, None);
                     sleep(GAP);
                 }
-                *took = sleeps(&go) - before;
-                more_threads |= of_process(&go, "status", "Threads:") > threads;
+                *took = sleeps(&worker) - before;
+                more_threads |= of_process(&worker, "status", "Threads:") > threads;
                 held.iter_mut()
                     .for_each(|h| assert_eq!(read_answer(h).status, 204));
             }
@@ -911,16 +911,16 @@ mod tests {
     fn no_look_after_the_viewer_has_gone() {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
-        let go = start(&t, false);
+        let worker = start(&t, false);
         in_time(|_| {
-            frame(&go, "");
-            let line = ask_later(&go, "?since=2");
+            frame(&worker, "");
+            let line = ask_later(&worker, "?since=2");
             sleep(GAP / 2);
             drop(line);
             sleep(GAP);
-            let before = sleeps(&go);
+            let before = sleeps(&worker);
             sleep(GAP * 7 / 2);
-            sleeps(&go) <= before + 1 // the timer of the buffers. looks would be three
+            sleeps(&worker) <= before + 1 // the timer of the buffers. looks would be three
         });
     }
 
@@ -929,17 +929,17 @@ mod tests {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
         put_framebuf(&t, 0, &picture(1));
-        let go = start(&t, false);
+        let worker = start(&t, false);
         let mut best = [Duration::MAX; 3];
         in_time(|n| {
             let seq = n * 4;
-            look_now(&t, &go, seq);
-            let mut held = ask_later(&go, &format!("?since={seq}"));
+            look_now(&t, &worker, seq);
+            let mut held = ask_later(&worker, &format!("?since={seq}"));
             sleep(GAP / 10);
             let paths = ["mirror/frame", "mirror/frame?since=2", "mirror"];
             for (best, path) in best.iter_mut().zip(paths) {
                 let asked = Instant::now();
-                assert_eq!(get(&go, path).status, 200);
+                assert_eq!(get(&worker, path).status, 200);
                 *best = asked.elapsed().min(*best);
             }
             assert_eq!(read_answer(&mut held).status, 204);
@@ -952,15 +952,15 @@ mod tests {
     fn many_viewers_wait_without_a_thread() {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
-        let go = start(&t, false);
+        let worker = start(&t, false);
         in_time(|n| {
             let seq = n * 10;
-            let looked = look_now(&t, &go, seq);
-            let before = of_process(&go, "status", "Threads:");
+            let looked = look_now(&t, &worker, seq);
+            let before = of_process(&worker, "status", "Threads:");
             let since = format!("?since={seq}");
-            let mut held: Vec<_> = (0..40).map(|_| ask_later(&go, &since)).collect();
+            let mut held: Vec<_> = (0..40).map(|_| ask_later(&worker, &since)).collect();
             sleep(GAP / 4);
-            let threads = of_process(&go, "status", "Threads:");
+            let threads = of_process(&worker, "status", "Threads:");
             send(&t, seq + 4, Some(&picture(seq as usize + 4)));
             let late = looked.elapsed() >= GAP;
             let answers: Vec<_> = held.iter_mut().map(read_answer).collect();
@@ -980,12 +980,12 @@ mod tests {
     fn nobody_looks_for_a_viewer_who_has_gone() {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
-        let go = start(&t, false);
+        let worker = start(&t, false);
         for gone in [false, true] {
             in_time(|n| {
                 let seq = n * 10 + 1000 * gone as u32;
-                let looked = look_now(&t, &go, seq);
-                let line = ask_later(&go, &format!("?since={seq}"));
+                let looked = look_now(&t, &worker, seq);
+                let line = ask_later(&worker, &format!("?since={seq}"));
                 sleep(GAP / 4);
                 let line = (!gone).then_some(line);
                 send(&t, seq + 4, Some(&picture(seq as usize + 4)));
@@ -993,7 +993,7 @@ mod tests {
                 sleep(GAP * 2);
                 // the number says when the picture was seen first
                 send(&t, seq + 6, None);
-                let number = get(&go, "mirror/frame").number();
+                let number = get(&worker, "mirror/frame").number();
                 drop(line);
                 if late {
                     return false;
@@ -1010,13 +1010,13 @@ mod tests {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
         in_time(|_| {
-            let mut go = start(&t, false);
-            get(&go, "mirror/frame");
-            let _held: Vec<_> = (0..10).map(|_| ask_later(&go, "?since=2")).collect();
+            let mut worker = start(&t, false);
+            get(&worker, "mirror/frame");
+            let _held: Vec<_> = (0..10).map(|_| ask_later(&worker, "?since=2")).collect();
             sleep(GAP / 10);
             let end = Instant::now();
-            go.link = None;
-            assert_eq!(go.want_end(Duration::from_secs(1)).code(), Some(0));
+            worker.end();
+            assert_eq!(worker.want_end(Duration::from_secs(1)).code(), Some(0));
             end.elapsed() < GAP / 2
         });
     }
@@ -1027,12 +1027,12 @@ mod tests {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
         put_framebuf(&t, 0, &picture(1));
-        let go = start(&t, false);
+        let worker = start(&t, false);
         for path in ["mirror/frame", "screenshot"] {
             in_time(|n| {
                 send(&t, n * 2 + 2, Some(&picture(n as usize)));
                 sleep(GAP);
-                let mut line = go.connect();
+                let mut line = worker.connect();
                 let done = AtomicBool::new(false);
                 let mut served = 0;
                 std::thread::scope(|s| {
@@ -1041,7 +1041,7 @@ mod tests {
                         done.store(true, SeqCst);
                     });
                     while !done.load(SeqCst) {
-                        assert_eq!(go.get("/ping").0, 200);
+                        assert_eq!(worker.get("/api/status").0, 200);
                         served += 1;
                     }
                 });
@@ -1057,21 +1057,21 @@ mod tests {
         put_framebuf(&t, 0, &picture(1));
         in_time(|n| {
             send(&t, n * 4, Some(&picture(1)));
-            let (begin, go) = (Instant::now(), start(&t, false));
-            get(&go, "mirror/frame");
+            let (begin, worker) = (Instant::now(), start(&t, false));
+            get(&worker, "mirror/frame");
             send(&t, n * 4 + 2, Some(&picture(2)));
             sleep(GAP);
-            assert_eq!(get(&go, "busy").status, 200);
+            assert_eq!(get(&worker, "busy").status, 200);
             let busy = Instant::now();
-            let mut new = ask_later(&go, "");
-            let mut shot = go.connect();
+            let mut new = ask_later(&worker, "");
+            let mut shot = worker.connect();
             write!(
                 shot,
                 "GET /api/display/screenshot HTTP/1.1\r\nHost: push\r\nConnection: close\r\n\r\n"
             )
             .unwrap();
             sleep(GAP / 4);
-            let page = get(&go, "mirror"); // needs no thread
+            let page = get(&worker, "mirror"); // needs no thread
             let (took, late) = (busy.elapsed(), begin.elapsed() >= LOOK); // then it needs one
             let new = read_answer(&mut new);
             assert_eq!((new.status, new.number()), (200, n * 4 + 2));
@@ -1087,14 +1087,14 @@ mod tests {
         let t = Folder::new();
         put_framebuf(&t, 0, &picture(1));
         in_time(|_| {
-            let go = start(&t, false);
-            let memory = || of_process(&go, "status", "RssAnon:");
-            get(&go, "busy"); // twice: new threads take memory too
-            assert_eq!(get(&go, "screenshot").status, 200);
+            let worker = start(&t, false);
+            let memory = || of_process(&worker, "status", "RssAnon:");
+            get(&worker, "busy"); // twice: new threads take memory too
+            assert_eq!(get(&worker, "screenshot").status, 200);
             sleep(KEEP * 3 / 2);
             let begin = Instant::now();
-            get(&go, "busy");
-            assert_eq!(get(&go, "screenshot").status, 200);
+            get(&worker, "busy");
+            assert_eq!(get(&worker, "screenshot").status, 200);
             let used = memory();
             let late = begin.elapsed() >= BUSY + KEEP; // gone already
             let since = Instant::now();
@@ -1117,14 +1117,14 @@ mod tests {
             [0x5055_5348, 1, 2, 1],
             &[&picture(1), &picture(2)],
         );
-        let go = start(&t, false);
-        shows(&get(&go, "screenshot").body, &picture(1), 1);
+        let worker = start(&t, false);
+        shows(&get(&worker, "screenshot").body, &picture(1), 1);
         let file = fs::File::options()
             .write(true)
             .open(t.0.join("framebuf"))
             .unwrap();
         file.write_all_at(&picture(2)[..], 16).unwrap();
-        shows(&get(&go, "screenshot").body, &picture(2), 1);
+        shows(&get(&worker, "screenshot").body, &picture(2), 1);
     }
 
     #[test]
@@ -1132,9 +1132,9 @@ mod tests {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
         put_framebuf(&t, 1, &picture(2));
-        let go = start(&t, false);
+        let worker = start(&t, false);
         for path in ["mirror/frame", "screenshot"] {
-            let mut lines: Vec<_> = (0..10).map(|_| go.connect()).collect();
+            let mut lines: Vec<_> = (0..10).map(|_| worker.connect()).collect();
             let answers: Vec<_> = std::thread::scope(|s| {
                 let all: Vec<_> = (lines.iter_mut())
                     .map(|line| s.spawn(|| ask_on(line, "GET", path)))
@@ -1149,14 +1149,14 @@ mod tests {
     #[test]
     fn screenshot_of_what_we_drew() {
         let t = Folder::new();
-        let go = start(&t, false);
-        get(&go, "screenshot").refused(503, NO_HOOK);
+        let worker = start(&t, false);
+        get(&worker, "screenshot").refused(503, NO_HOOK);
         assert!(!t.0.join("framebuf").exists());
-        drop(go);
+        drop(worker);
         put_framebuf(&t, 2, &picture(1));
-        let go = start(&t, false);
+        let worker = start(&t, false);
         for method in ["GET", "POST"] {
-            let shot = ask_on(&mut go.connect(), method, "screenshot");
+            let shot = ask_on(&mut worker.connect(), method, "screenshot");
             assert_eq!(shot.status, 200);
             for line in [
                 "content-type: image/png\r\n",
@@ -1178,16 +1178,16 @@ mod tests {
     #[test]
     fn mirror_page_and_wrong_methods() {
         let t = Folder::new();
-        let go = start(&t, false);
-        get(&go, "mirror").refused(503, NO_MIRROR);
-        get(&go, "mirror/frame").refused(503, NO_MIRROR);
+        let worker = start(&t, false);
+        get(&worker, "mirror").refused(503, NO_MIRROR);
+        get(&worker, "mirror/frame").refused(503, NO_MIRROR);
         for path in ["mirror", "mirror/frame"] {
-            ask_on(&mut go.connect(), "POST", path).refused(405, "GET only");
-            assert_eq!(ask_on(&mut go.connect(), "HEAD", path).status, 405);
+            ask_on(&mut worker.connect(), "POST", path).refused(405, "GET only");
+            assert_eq!(ask_on(&mut worker.connect(), "HEAD", path).status, 405);
         }
         put_mirror(&t, 2, &picture(1));
         sleep(LOOK); // one try in 5 s
-        let page = get(&go, "mirror");
+        let page = get(&worker, "mirror");
         assert_eq!((page.status, &page.body[..]), (200, PAGE.as_bytes()));
         assert!(
             page.head
@@ -1200,14 +1200,14 @@ mod tests {
     fn new_files_are_found() {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
-        let go = start(&t, false);
-        let mut since = frame(&go, "").number();
+        let worker = start(&t, false);
+        let mut since = frame(&worker, "").number();
         // the same number, and the one that a new file begins with
         for (n, seq) in [(2, 2), (3, 0)] {
             put_mirror(&t, seq, &picture(n));
             let begin = Instant::now();
             let new = loop {
-                let answer = frame(&go, &format!("?since={since}"));
+                let answer = frame(&worker, &format!("?since={since}"));
                 if answer.status == 200 {
                     break answer;
                 }
@@ -1224,15 +1224,15 @@ mod tests {
     fn a_screenshot_finds_a_new_file() {
         let t = Folder::new();
         put_framebuf(&t, 0, &picture(1));
-        let go = start(&t, false);
-        shows(&get(&go, "screenshot").body, &picture(1), 1);
+        let worker = start(&t, false);
+        shows(&get(&worker, "screenshot").body, &picture(1), 1);
         put_framebuf(&t, 0, &picture(3));
         sleep(LOOK);
-        shows(&get(&go, "screenshot").body, &picture(3), 1);
+        shows(&get(&worker, "screenshot").body, &picture(3), 1);
     }
 
-    fn of_process(go: &Go, file: &str, key: &str) -> u64 {
-        let text = fs::read_to_string(format!("/proc/{}/{file}", go.child.id())).unwrap();
+    fn of_process(worker: &Worker, file: &str, key: &str) -> u64 {
+        let text = fs::read_to_string(format!("/proc/{}/{file}", worker.child.id())).unwrap();
         let line = text.lines().find_map(|l| l.strip_prefix(key));
         let number = line
             .unwrap_or_else(|| panic!("no {key}"))
@@ -1246,24 +1246,24 @@ mod tests {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
         put_framebuf(&t, 0, &picture(1));
-        let go = start(&t, true);
+        let worker = start(&t, true);
         for _ in 0..2 {
-            get(&go, "mirror").refused(503, QUIET);
-            get(&go, "mirror/frame").refused(503, QUIET);
-            get(&go, "screenshot").refused(503, NO_HOOK);
-            ask_on(&mut go.connect(), "POST", "mirror").refused(405, "GET only");
+            get(&worker, "mirror").refused(503, QUIET);
+            get(&worker, "mirror/frame").refused(503, QUIET);
+            get(&worker, "screenshot").refused(503, NO_HOOK);
+            ask_on(&mut worker.connect(), "POST", "mirror").refused(405, "GET only");
         }
         // opened once is enough: atime shows it only on some disks, a mapping would stay
-        let maps = fs::read_to_string(format!("/proc/{}/maps", go.child.id())).unwrap();
+        let maps = fs::read_to_string(format!("/proc/{}/maps", worker.child.id())).unwrap();
         assert!(
             !maps.contains("/mirror") && !maps.contains("/framebuf"),
             "{maps}"
         );
-        go.send(r#"{"quiet":false}"#, &[]);
+        worker.loud();
         // no wait of 5 s: nobody has tried before
-        until("not quiet", || get(&go, "mirror").status == 200);
-        assert_eq!(get(&go, "mirror/frame").status, 200);
-        assert_eq!(get(&go, "screenshot").status, 200);
+        until("not quiet", || get(&worker, "mirror").status == 200);
+        assert_eq!(get(&worker, "mirror/frame").status, 200);
+        assert_eq!(get(&worker, "screenshot").status, 200);
     }
 
     // The frame alone is 320 KB.
@@ -1271,14 +1271,14 @@ mod tests {
     fn buffers_go_after_the_last_viewer() {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
-        let go = start(&t, false);
-        let memory = || of_process(&go, "status", "RssAnon:");
+        let worker = start(&t, false);
+        let memory = || of_process(&worker, "status", "RssAnon:");
         in_time(|_| {
             for _ in 0..8 {
-                assert_eq!(frame(&go, "").number(), 2); // longer than KEEP: they stay while somebody asks
+                assert_eq!(frame(&worker, "").number(), 2); // longer than KEEP: they stay while somebody asks
             }
             let begin = Instant::now();
-            assert_eq!(get(&go, "mirror/frame").number(), 2);
+            assert_eq!(get(&worker, "mirror/frame").number(), 2);
             let used = memory();
             let late = begin.elapsed() >= KEEP; // gone already
             if !late {
@@ -1288,14 +1288,14 @@ mod tests {
         });
         // same picture for the viewer who comes back, sent again meanwhile
         send(&t, 4, None);
-        assert_eq!(frame(&go, "?since=2").status, 204);
-        assert_eq!(frame(&go, "").number(), 2);
-        shows(&frame(&go, "").body, &picture(1), 2);
+        assert_eq!(frame(&worker, "?since=2").status, 204);
+        assert_eq!(frame(&worker, "").number(), 2);
+        shows(&frame(&worker, "").body, &picture(1), 2);
 
         // no viewer: nothing wakes up
         in_time(|_| {
             sleep(KEEP * 2);
-            let wakes = || of_process(&go, "status", "voluntary_ctxt_switches:");
+            let wakes = || of_process(&worker, "status", "voluntary_ctxt_switches:");
             let before = wakes();
             sleep(KEEP * 3);
             wakes() == before
@@ -1307,18 +1307,18 @@ mod tests {
     fn half_a_frame_for_ever() {
         let t = Folder::new();
         put_mirror(&t, 2, &picture(1));
-        let go = start(&t, false);
+        let worker = start(&t, false);
         in_time(|n| {
             send(&t, n * 2, None);
             let begin = Instant::now();
-            assert_eq!(frame(&go, "").status, 200);
+            assert_eq!(frame(&worker, "").status, 200);
             send(&t, n * 2 + 1, None);
-            let last = frame(&go, "").status;
+            let last = frame(&worker, "").status;
             let late = begin.elapsed() >= KEEP;
             assert!(late || last == 200);
             !late
         });
         sleep(KEEP * 3);
-        frame(&go, "").refused(503, "no mirror frame yet");
+        frame(&worker, "").refused(503, "no mirror frame yet");
     }
 }

@@ -471,7 +471,7 @@ fn real_disks_that_hang_in_close_of_a_folder() {
     let device = device.trim();
     let drive = fuse::Drive::on(device, p.at("media/a"), p.at("data/music/big"));
     let open = || {
-        let all = fs::read_dir(format!("/proc/{}/fd", p.go.child.id())).unwrap();
+        let all = fs::read_dir(format!("/proc/{}/fd", p.worker.child.id())).unwrap();
         all.count()
     };
     let before = open();

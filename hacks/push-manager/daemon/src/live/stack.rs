@@ -1,5 +1,5 @@
 //! One restart: stop, wait until the old Live is gone, changes, start until a new Live is there. Our
-//! side and the guard use the same. Rules: src/vst3scan/guard.go, "rule N" here is the N there.
+//! side and the guard use the same. Rules: guard.rs, "rule N" here is the N there.
 
 use super::guard::{Guard, Told};
 use super::look::{Part, Proc, Process, has};

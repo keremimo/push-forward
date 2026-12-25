@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::io::ErrorKind;
 
 /// Nobody answers.
-struct Nobody;
+pub struct Nobody;
 
 impl Ask for Nobody {
     fn ask(&self, _: &str, _: &str, _: &[u8], _: Duration) -> Answer {

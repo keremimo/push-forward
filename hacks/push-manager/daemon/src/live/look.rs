@@ -1,5 +1,5 @@
 //! Which processes are Live, or belong to it? By command line, not by the name of the process: that is
-//! "MainThread". Rules 8 and 11 to 14 of src/vst3scan/guard.go.
+//! "MainThread". Rules 8 and 11 to 14 of guard.rs.
 
 use crate::log;
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};

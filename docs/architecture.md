@@ -200,7 +200,7 @@ processes". Design: [the last slice](../plans/2026-12-25-rust-last-slice.md).
 
 | Process | Name (`comm`) | Work |
 |---|---|---|
-| Watcher | `push-manager` | `watch.rs`: opens port 7701, starts the worker, sleeps. One thread, no timer while all is well |
+| Watcher | `push-manager` | `watch.rs`: opens port 7701, starts the worker, sleeps. One thread. No timer while Live has the buttons |
 | Worker | `pm-parts` | Everything. Its command line never has `push-manager` in it: scripts find programs by that text |
 | Guard | `pm-live` | Only while Live is stopped: `live/guard.rs`. In a session of its own, with a pipe from the worker |
 | Update helper | `pm-update` | Only after the files were swapped: `update/finish.rs`. In a session of its own, `-finish-update` in its command line |
@@ -210,6 +210,12 @@ a new worker starts: requests wait and do not fail. When the watcher dies, the k
 When the worker ends by itself, the watcher first writes "off" into `midiflt` and `framebuf` (`free_screen`), so
 Live has its buttons and its screen at once. The next worker gets `again` and `freed`, and paints the lights of
 Live again. A panic in a thread of the screen ends the whole worker, for the same reason.
+
+While Live has no buttons (`midiflt` says "on"), the watcher asks the worker each 10 s if it is still there. Two
+questions without an answer in 5 s each: the worker is killed, and a new one starts, as after a crash. The worker
+says when it takes the buttons, over the socket that is its standard input, so nobody looks at the file in vain.
+The answer comes from the thread of the web server, where no job runs. While Live is stopped (`live-stopped` is
+there) the worker is never killed.
 
 Exit code 3 of the worker: the one before it still has `files-tmp`. This is no crash, and the watcher waits longer.
 
@@ -237,7 +243,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `owner.rs` | What the plugin routes share: one change at a time here, then the turn |
 | `helpers.rs` | The Python helpers and the rack template (the same files as in Go, built in), and what `plugin_info.py` says |
 | `live/mod.rs` | `/api/vst3`, and the one way to restart Live: `Live::restart` (work to do while Live is off, and after it), `Live::recover` for our start. |
-| `live/stack.rs` | One restart: marker, stop, wait until the old Live is gone, changes, start until a new Live stays. The rules are at the top of `src/vst3scan/guard.go`, for Go and Rust |
+| `live/stack.rs` | One restart: marker, stop, wait until the old Live is gone, changes, start until a new Live stays. The rules are at the top of `live/guard.rs` |
 | `live/guard.rs` | The guard: this program again with `live-guard`, in a session of its own. It starts Live when Push Manager dies or hangs while Live is stopped |
 | `live/look.rs` | Which processes are Live, by command line and start time. Kills only what was noted before the stop |
 | `live/prefs.rs` | The switch for plugins in Live's `Preferences.cfg`: one byte, with a backup, safe over a power cut |
@@ -476,7 +482,7 @@ set. For the user's own files (`add.go`) it does the same without a download.
   the last script is gone, 30 seconds at most, and then does the same steps as above.
   From then on it gives no more permission, so there are never two starts at the same time.
   When the system goes down, it starts nothing. If the guard dies, push-manager goes on
-  alone. All rules: top of `vst3scan/guard.go`.
+  alone. All rules: top of `daemon/src/live/guard.rs`.
 - **The next start of push-manager.** `Ctl.Recover` finds the marker, waits until the guard
   is gone and the old Live too, waits 5 seconds, and starts Live if it does not run. This
   comes before all other work on plugins. If the old launcher and any Live still run after 30

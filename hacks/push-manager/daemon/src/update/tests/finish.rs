@@ -360,6 +360,29 @@ fn a_helper_that_lives_has_the_record() {
     assert!(!is_helper(&proc.0, 0) && !is_helper(&proc.0, i32::MAX));
 }
 
+/// It can stop us at any moment: no job and no restart of Live beside it.
+#[test]
+fn the_turn_is_ours_until_the_helper_is_gone() {
+    let ours = std::process::id() as i32;
+    let proc = Folder::new();
+    let line = proc.0.join(ours.to_string());
+    fs::create_dir(&line).unwrap();
+    fs::write(line.join("cmdline"), FINISH).unwrap();
+    let mut w = cut_off(&[]);
+    let mut pending = Pending::load(&w.dir()).unwrap();
+    pending.helper = ours;
+    pending.save(&w.dir()).unwrap();
+    w.installed = OLD.into();
+    let part = crate::tests::part::Part::new();
+    let u = crate::update::Updates::with(w.setup(), part.app.link.clone());
+    u.wait_for_helper(&proc.0);
+    part.took(&["Update"]);
+    assert!(part.app.link.turn(crate::link::Turn::Restart).is_err());
+    fs::write(line.join("cmdline"), "other").unwrap();
+    part.took(&["Update", "Update over"]);
+    assert!(!w.has_record() && !u.helper.load(std::sync::atomic::Ordering::Relaxed));
+}
+
 #[test]
 fn a_file_that_cannot_go_back_is_tried_again() {
     let mut w = cut_off(&[]);

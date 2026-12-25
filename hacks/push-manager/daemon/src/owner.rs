@@ -94,13 +94,15 @@ impl Owner {
         };
         let held = self.app.link.turn(what)?;
         *lock(&self.held) = Some(held);
+        // first: a panic below gives both back
+        let busy = Busy {
+            _held: AtGo(self.held.clone()),
+            _here: here,
+        };
         if what == Turn::Restart {
             self.app.before_restart();
         }
-        Ok(Busy {
-            _held: AtGo(self.held.clone()),
-            _here: here,
-        })
+        Ok(busy)
     }
 
     /// For a job that waits for the user, for long: nothing may wait for it. Go can prepare an update,
@@ -182,7 +184,6 @@ mod tests {
     use super::*;
     use crate::tests::part::Part;
     use crate::web::busy;
-    use std::fs::File;
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
@@ -190,7 +191,6 @@ mod tests {
     #[test]
     fn a_refusal_may_ask_what_we_do() {
         let part = Part::new();
-        part.agree();
         let first = part.owner.begin(Turn::Job, |_| busy()).unwrap();
         let (say, hear) = mpsc::channel();
         let owner = part.owner.clone();
@@ -207,33 +207,28 @@ mod tests {
         assert_eq!(part.owner.now(), Now::Nothing);
     }
 
+    /// Who sees `Nothing` gets the turn.
     #[test]
-    fn go_has_the_turn_back_before_the_next_one_here() {
+    fn the_turn_is_back_before_the_next_one_here() {
         let part = Part::new();
-        let owner = part.owner.clone();
-        let first = thread::spawn(move || owner.begin(Turn::Job, |_| busy()).unwrap());
-        part.want(r#"{"turn":{"n":1,"do":"job"}}"#);
-        part.send(r#"{"turn":{"n":1,"refused":""}}"#);
-        let first = first.join().unwrap();
-        // full: giving it back takes until Go reads
-        let null = File::open("/dev/null").unwrap();
-        while part.app.link.hand_over(&null).is_ok() {}
-        let drops = thread::spawn(move || drop(first));
-        thread::sleep(Duration::from_millis(300));
-        assert_eq!(part.owner.now(), Now::Does(Turn::Job));
-        while part.receive().unwrap() != r#"{"turn_over":{"n":1}}"# {}
-        drops.join().unwrap();
-        assert_eq!(part.owner.now(), Now::Nothing);
+        for _ in 0..200 {
+            let first = part.owner.begin(Turn::Job, |_| busy()).unwrap();
+            let drops = thread::spawn(move || drop(first));
+            while part.owner.now() != Now::Nothing {
+                std::hint::spin_loop();
+            }
+            assert!(part.app.link.turn(Turn::Job).is_ok());
+            drops.join().unwrap();
+        }
     }
 
     #[test]
     fn a_job_that_waits_for_the_user_gives_way() {
         let part = Part::new();
-        part.agree();
         let (owner, stop) = (part.owner.clone(), Stop::default());
         let job = owner.begin(Turn::Job, |_| busy()).unwrap();
         let lent = owner.lend(&stop);
-        part.said(r#"{"turn_over":{"n":1}}"#);
+        part.took(&["Job", "Job over"]);
         assert_eq!(owner.now(), Now::Does(Turn::Job));
         lent.back(&stop).unwrap();
         owner.clear_the_way();
@@ -253,9 +248,22 @@ mod tests {
     }
 
     #[test]
+    fn a_panic_before_a_restart_gives_both_back() {
+        let part = Part::new();
+        part.app.on_restart(|| panic!("a test"));
+        let owner = part.owner.clone();
+        assert!(
+            thread::spawn(move || drop(owner.begin(Turn::Restart, |_| busy())))
+                .join()
+                .is_err()
+        );
+        assert_eq!(part.owner.now(), Now::Nothing);
+        part.took(&["Restart", "Restart over"]);
+    }
+
+    #[test]
     fn a_panic_gives_both_back() {
         let part = Part::new();
-        part.agree();
         let owner = part.owner.clone();
         let panics = thread::spawn(move || {
             let _turn = owner.begin(Turn::Restart, |_| busy()).unwrap();
@@ -263,6 +271,6 @@ mod tests {
         });
         assert!(panics.join().is_err());
         assert_eq!(part.owner.now(), Now::Nothing);
-        part.said(r#"{"turn_over":{"n":1}}"#);
+        part.took(&["Restart", "Restart over"]);
     }
 }

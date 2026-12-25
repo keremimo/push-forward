@@ -761,6 +761,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 
 [[package]]
+name = "release-check"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "flate2",
+ "minisign-verify",
+ "serde_json",
+ "sha2",
+ "tar",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -6,8 +6,8 @@ use crate::files::drives::{Drives, Names, work_on};
 use crate::web::{App, Refused};
 use axum::Router;
 use axum::body::Body;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use axum::http::{HeaderValue, Request};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION};
+use axum::http::{HeaderValue, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use rustix::fs::{Mode, OFlags, open};
@@ -37,6 +37,7 @@ pub fn routes(app: &Arc<App>, front: Front) -> Router {
             page(CSS, include_str!("../../../src/ui/app.css")),
         )
         .route("/app.js", page(JS, include_str!("../../../src/ui/app.js")))
+        .route("/novnc", any(to_novnc))
         .route("/novnc/{*path}", any(novnc))
         .route(
             "/api/assets/{*path}",
@@ -47,6 +48,12 @@ pub fn routes(app: &Arc<App>, front: Front) -> Router {
 
 fn embedded(kind: &'static str, text: &'static str) -> Response {
     ([(CONTENT_TYPE, kind), (CACHE_CONTROL, "no-store")], text).into_response()
+}
+
+async fn to_novnc(request: Request<Body>) -> Response {
+    let query = request.uri().query().map(|q| format!("?{q}"));
+    let to = format!("/novnc/{}", query.unwrap_or_default());
+    (StatusCode::TEMPORARY_REDIRECT, [(LOCATION, to)]).into_response()
 }
 
 async fn novnc(request: Request<Body>) -> Response {

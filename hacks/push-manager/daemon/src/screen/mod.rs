@@ -140,7 +140,7 @@ impl Push {
         Arc::new_cyclic(|me| Push {
             me: me.clone(),
             app,
-            filter: Filter::at(&at.display),
+            filter: Filter::at(&at.display).on_take(crate::watch::buttons_taken),
             screen: Screen::at(&at.display.join("framebuf")),
             usb: Mutex::default(),
             midi: midi::Midi::new(),
@@ -367,9 +367,9 @@ impl Push {
                 thread::sleep(LOOK);
             }
             let settled = push_midi::wait_settled();
-            match push_midi::Out::open(&settled, "Push Manager") {
-                Ok(out) => p.midi.set_wire(Box::new(out)),
-                Err(e) => log!("midi out: {e}"),
+            if let Err(e) = p.open_wire(&settled) {
+                log!("midi out: {e}. New try each 30 s, for 5 minutes");
+                p.spawn("midi out", move |p| p.try_wire(taken));
             }
             if taken {
                 p.restore_soon();
@@ -379,10 +379,35 @@ impl Push {
         });
     }
 
+    fn open_wire(&self, settled: &push_midi::Settled) -> io::Result<()> {
+        let out = push_midi::Out::open(settled, "Push Manager")?;
+        self.midi.set_wire(Box::new(out));
+        Ok(())
+    }
+
+    /// The kernel had no sequencer at our start. `taken`: Live's lights are not painted yet.
+    fn try_wire(&self, taken: bool) {
+        let settled = push_midi::wait_settled();
+        for left in (0..10).rev() {
+            thread::sleep(Duration::from_secs(30));
+            match self.open_wire(&settled) {
+                Ok(()) => {
+                    log!("midi out: open");
+                    if taken {
+                        self.me().restore_soon();
+                    }
+                    return;
+                }
+                Err(e) if left == 0 => log!("midi out: {e}. No lights until the next start"),
+                Err(_) => {}
+            }
+        }
+    }
+
     /// A PIN for a plugin window. None: it goes away. Comes back at once.
     fn show_pin(&self, lines: Vec<link::Line>, seconds: u64) -> io::Result<()> {
         if lines.is_empty() {
-            self.later(|p| p.osd.pin_away());
+            self.osd.pin_away_soon();
             return Ok(());
         }
         if self.mode() > OURS || !self.screen.connected() {
@@ -394,9 +419,10 @@ impl Push {
             .into_iter()
             .map(|(text, scale)| (text, scale.into()))
             .collect();
+        // here, not in the thread: "away" can come at once
+        let (send, away) = tokio::sync::oneshot::channel();
+        self.osd.show(lines, time, Some(send));
         self.later(move |p| {
-            let (send, away) = tokio::sync::oneshot::channel();
-            p.osd.show(lines, time, Some(send));
             let _ = away.blocking_recv(); // it is never sent, only dropped
             p.pin_gone();
             p.app.pin.off(number);

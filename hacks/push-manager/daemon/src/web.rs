@@ -372,6 +372,8 @@ fn start(
     slices: &[&str],
     routes: impl FnOnce(Arc<App>) -> Router,
 ) -> io::Result<Infallible> {
+    push_midi::log_to(log::line);
+    push_screen::log_to(log::line);
     let began = Instant::now();
     let app = Arc::new(App::new(hello, link, OnceLock::new()));
 
@@ -407,6 +409,9 @@ fn start(
         term.recv().await;
         ears.link.close(); // same way out
     });
+    if front.is_some() {
+        runtime.spawn(watch::answer());
+    }
     if !slices.is_empty() || front.is_some() {
         log::line(&format!(
             "ready for {} {} after {} ms{}{}",

@@ -1,6 +1,6 @@
 //! One gate for all routes: a page of another web site cannot change anything, and cannot read files.
 //! Other port = other site, also on the same Push. Hacks and curl send no Origin and no Sec-Fetch-Site:
-//! they pass. For the front, which is still Go's (origin.go).
+//! they pass.
 
 use crate::folders::answer;
 use crate::web::Refused;
@@ -23,14 +23,23 @@ const GET_ACTS: [&str; 5] = [
 /// Files, and the password of the hotspot. All other GET routes stay open to every page.
 const PRIVATE: [&str; 4] = ["/api/roots", "/api/list", "/api/download", "/api/stats"];
 
+const ANY: &str = "GET, POST, DELETE, OPTIONS";
 const ALLOW: HeaderName = HeaderName::from_static("access-control-allow-origin");
 const METHODS: HeaderName = HeaderName::from_static("access-control-allow-methods");
 const HEADERS: HeaderName = HeaderName::from_static("access-control-allow-headers");
 const POLICY: HeaderName = HeaderName::from_static("cross-origin-resource-policy");
 const SNIFF: HeaderName = HeaderName::from_static("x-content-type-options");
 
+/// For an answer without data that `gate` does not see: pages of hacks may read its status.
+pub fn everybody(mut answer: Response) -> Response {
+    let out = answer.headers_mut();
+    out.insert(ALLOW, HeaderValue::from_static("*"));
+    out.insert(METHODS, HeaderValue::from_static(ANY));
+    out.insert(HEADERS, HeaderValue::from_static("Content-Type"));
+    answer
+}
+
 /// Around all routes.
-#[allow(dead_code)] // the front needs it
 pub fn gate(routes: Router) -> Router {
     routes.layer(from_fn(async |request: Request, next: Next| {
         // %6c is an l for the router too
@@ -43,10 +52,7 @@ pub fn gate(routes: Router) -> Router {
             || acts && text(headers, USER_AGENT).starts_with("Mozilla/");
         let (allow, methods) = match is(&PRIVATE) {
             true => (own(headers), "GET, OPTIONS"),
-            false => (
-                Ok(Some(HeaderValue::from_static("*"))),
-                "GET, POST, DELETE, OPTIONS",
-            ),
+            false => (Ok(Some(HeaderValue::from_static("*"))), ANY),
         };
         let mut answer = match &allow {
             Err(()) => foreign(),

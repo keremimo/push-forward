@@ -4,6 +4,7 @@ use super::{LIVE, OURS, Push, hook, log};
 use push_draw::text::draw_basic;
 use push_draw::{Canvas, FRAME_H, FRAME_W, Rgba, encode, new_frame};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -121,10 +122,17 @@ pub fn draw(c: &mut Canvas, stars: &Stars, version: &str, ms: f64) {
 /// Once, when the hook is there. The first picture stands before the hook looks at us: else it shows the
 /// old one.
 pub fn at_start(p: &Arc<Push>) {
+    p.osd.start.store(true, Ordering::SeqCst);
+    play(p);
+    p.osd.start.store(false, Ordering::SeqCst); // the mode first, see osd.rs
+}
+
+fn play(p: &Arc<Push>) {
+    let others = || p.list.active() || !p.surface_outside() || p.osd.shown.load(Ordering::SeqCst);
     if !hook::wait_age(Duration::from_secs(1), Duration::from_secs(90)) {
         return log!("start picture: Push3 does not run, left out");
     }
-    if p.list.active() || !p.surface_outside() || p.app.quiet() {
+    if others() || p.app.quiet() {
         return;
     }
     let version = &p.app.hello.version;
@@ -142,7 +150,7 @@ pub fn at_start(p: &Arc<Push>) {
     let start = Instant::now();
     while start.elapsed() < TIME {
         // somebody else came: it is their screen now
-        if p.list.active() || !p.surface_outside() {
+        if others() {
             return;
         }
         let ms = start.elapsed().as_secs_f64() * 1000.0;

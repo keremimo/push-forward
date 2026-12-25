@@ -36,7 +36,6 @@ impl Bench {
         hello: impl FnOnce(&mut Value),
     ) -> Bench {
         let part = Part::with(hello);
-        part.agree();
         let live = Live::with(part.owner.clone(), made.clone(), times, None);
         let bench = Bench { part, made, live };
         if let Some(on) = on {
@@ -129,8 +128,7 @@ fn vst3_set_changes_flag_and_restarts() {
     assert_eq!(b.made.calls(), ["stop", "start"]);
     let backup = &b.part.owner.paths.backup;
     assert_eq!(fs::read(backup).unwrap(), sample(0));
-    b.part.said(r#"{"turn_over":{"n":1}}"#);
-    assert_eq!(b.part.heard()[0], r#"{"turn":{"n":1,"do":"restart"}}"#);
+    b.part.took(&["Restart", "Restart over"]);
 }
 
 #[test]
@@ -138,7 +136,7 @@ fn vst3_same_value_does_nothing() {
     let b = Bench::new(Some(1), blind());
     let no = "{\n  \"restarting\": false\n}\n";
     assert_eq!(b.ask("POST", ON), (200, no.into()));
-    assert!(b.made.calls().is_empty() && b.part.heard().is_empty());
+    assert!(b.made.calls().is_empty() && b.part.turns.log().is_empty());
     assert!(!b.part.owner.paths.backup.exists());
 }
 
@@ -160,7 +158,7 @@ fn vst3_bad_layout_never_stops_live() {
         (status, body.trim()),
         (422, "no Live Preferences.cfg found")
     );
-    assert!(b.made.calls().is_empty() && b.part.heard().is_empty());
+    assert!(b.made.calls().is_empty() && b.part.turns.log().is_empty());
 }
 
 #[test]
@@ -170,7 +168,7 @@ fn vst3_backup_failure_never_stops_live() {
     let (status, body) = b.ask("POST", ON);
     assert_eq!(status, 500);
     assert!(body.starts_with("backup: "), "{body}");
-    assert!(b.made.calls().is_empty() && b.part.heard().is_empty());
+    assert!(b.made.calls().is_empty() && b.part.turns.log().is_empty());
 }
 
 #[test]
@@ -186,8 +184,7 @@ fn vst3_stop_failure_still_starts() {
     assert_eq!(b.get()["state"], "off");
 }
 
-/// Go's `BeforeStop` is in the turn now: Go closes its screen before it says yes. So nothing asks for a
-/// turn when nothing will stop.
+/// Refused: nothing has been touched.
 #[test]
 fn the_turn_comes_before_the_stop() {
     let (part, made) = (Part::new(), blind());
@@ -195,15 +192,14 @@ fn the_turn_comes_before_the_stop() {
     fs::create_dir(part.owner.paths.configs.join(LIVE)).unwrap();
     let file = part.owner.paths.configs.join(LIVE).join("Preferences.cfg");
     fs::write(file, sample(0)).unwrap();
-    let asks = thread::spawn(move || live.switch(true));
-    part.want(r#"{"turn":{"n":1,"do":"restart"}}"#);
-    sleep(Duration::from_millis(50));
-    assert!(made.calls().is_empty());
-    part.send(r#"{"turn":{"n":1,"refused":"An update runs."}}"#);
-    let no = asks.join().unwrap().unwrap_err();
+    let _update = part.app.link.turn(Turn::Update).unwrap();
+    let no = live.switch(true).unwrap_err();
     assert_eq!(
         (no.status, no.text.as_str()),
-        (StatusCode::CONFLICT, "An update runs.")
+        (
+            StatusCode::CONFLICT,
+            "Push Hack is being updated. Try again when it is done."
+        )
     );
     assert!(made.calls().is_empty());
     assert_eq!(part.owner.now(), Now::Nothing);
@@ -529,9 +525,9 @@ fn live_comes_after_we_gave_up() {
     assert_eq!(b.live.trouble(), "");
 }
 
-/// Go ended in the half second before the stop: Live is left alone.
+/// We ended in the half second before the stop: Live is left alone.
 #[test]
-fn no_stop_when_go_has_ended() {
+fn no_stop_when_we_have_ended() {
     let times = Times {
         answer: Duration::from_millis(300),
         ..times()
@@ -595,16 +591,15 @@ fn not_safe_is_shown() {
     assert_eq!(b.get()["error"], NOT_SAFE);
 }
 
-/// The marker is there from one that died. Live comes back whatever Go says about the turn, and
+/// The marker is there from one that died. Live comes back also beside another turn, and
 /// although nothing else of ours can work.
 #[test]
 fn recover_needs_no_turn() {
     let long = Duration::from_secs(3600);
-    for go in [true, false] {
+    for ends in [false, true] {
         let part = Part::new();
-        if go {
-            part.agree();
-        } else {
+        let _update = part.app.link.turn(Turn::Update).unwrap();
+        if ends {
             part.end();
         }
         part.owner.started(Err("Broken.".into()));
@@ -616,12 +611,9 @@ fn recover_needs_no_turn() {
         made.world().gone(&ALL);
         assert!(live.is_off());
         live.recover_after(long);
-        assert_eq!(made.calls(), ["start"], "{go}");
+        assert_eq!(made.calls(), ["start"], "{ends}");
         assert!(!live.is_off() && !live.busy() && live.trouble().is_empty());
-        if go {
-            part.said(r#"{"turn":{"n":1,"do":"recover"}}"#);
-            part.said(r#"{"turn_over":{"n":1}}"#);
-        }
+        part.took(&["Update", "Recover", "Recover over"]);
     }
 }
 
@@ -717,7 +709,6 @@ fn ran(part: &Part, go: impl FnOnce(Work), panics: bool) -> Vec<&'static str> {
 #[test]
 fn the_store_is_free_after_live_and_the_turn_comes_back() {
     let part = Part::new();
-    part.agree();
     let run = |work: Work| work.stopped(Instant::now()).after();
     assert_eq!(ran(&part, run, false), ["stopped", "after"]);
     assert_eq!(ran(&part, run, true), ["stopped", "after"]);
@@ -725,7 +716,5 @@ fn the_store_is_free_after_live_and_the_turn_comes_back() {
     assert_eq!(ran(&part, |work| work.skipped().after(), false), ["after"]);
     // refused, or the thread of the restart ended early
     assert_eq!(ran(&part, drop, false), [""; 0]);
-    for n in 1..5 {
-        part.said(&format!(r#"{{"turn_over":{{"n":{n}}}}}"#));
-    }
+    part.took(&["Restart", "Restart over"].repeat(4));
 }

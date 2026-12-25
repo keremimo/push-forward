@@ -1,57 +1,50 @@
-//! Over the real link. The test is Go.
+//! With the real `Download`. The test is the server.
 
 use super::super::helper::Tools;
 use super::super::job::tests::{Bench, sum};
 use super::super::job::{Order, run};
 use super::super::store::tests::shop::tree;
 use super::*;
+use crate::link::Wanted as Asked;
 use crate::run::Stop;
 use crate::tests::part::Part;
-use serde_json::{Value, json};
 use std::io::Write;
-use std::os::unix::net::UnixStream;
 use std::sync::Mutex;
 use std::thread;
 
 const DATA: &[u8] = b"the file";
 
-/// Go's side of one download.
-struct Go<'a> {
-    part: &'a Part,
-    to: UnixStream,
-    n: u64,
-}
+/// The other side of one download.
+struct Server(Asked);
 
-impl Go<'_> {
+impl Server {
     fn sends(mut self, data: &[u8], error: &str) {
-        self.to.write_all(data).unwrap();
+        self.0.to.write_all(data).unwrap();
         self.says(error);
     }
 
     fn says(self, error: &str) {
-        let word = json!({ "fetched": { "n": self.n, "error": error } });
-        self.part.send(&word.to_string());
+        let word = match error {
+            "" => Ok(()),
+            error => Err(error.into()),
+        };
+        self.0.word.send(word).unwrap();
     }
 }
 
 /// Downloads one file of 8 bytes. Gives what was told on the way too.
-fn fetch(sha256: &str, stop: &Stop, go: impl FnOnce(Go) + Send) -> (Result<(), String>, Vec<u64>) {
+fn fetch(
+    sha256: &str,
+    stop: &Stop,
+    go: impl FnOnce(Server) + Send,
+) -> (Result<(), String>, Vec<u64>) {
     let (bench, part) = (Bench::new(), Part::new());
     let told = Mutex::new(Vec::new());
     let done = thread::scope(|all| {
         all.spawn(|| {
-            let (text, to) = part.receive_with().expect("no fetch");
-            let ask: Value = serde_json::from_str(&text).unwrap();
-            let ask = &ask["fetch"];
-            assert_eq!(
-                (&ask["url"], &ask["size"]),
-                (&json!("https://a/b"), &json!(8))
-            );
-            go(Go {
-                part: &part,
-                to: to.into_iter().next().unwrap().into(),
-                n: ask["n"].as_u64().unwrap(),
-            });
+            let asked = part.asked();
+            assert_eq!((&*asked.url, asked.size), ("https://a/b", 8));
+            go(Server(asked));
         });
         let order = Order {
             tools: Tools {
@@ -81,7 +74,7 @@ fn fetch(sha256: &str, stop: &Stop, go: impl FnOnce(Go) + Send) -> (Result<(), S
 }
 
 /// With the right hash of the 8 bytes.
-fn fetched(go: impl FnOnce(Go) + Send) -> Result<(), String> {
+fn fetched(go: impl FnOnce(Server) + Send) -> Result<(), String> {
     fetch(&sum(DATA), &Stop::default(), go).0
 }
 
@@ -98,7 +91,7 @@ fn exactly_the_file() {
 }
 
 #[test]
-fn trouble_of_go_is_on_the_page() {
+fn trouble_of_the_server_is_on_the_page() {
     let why = "the server answered 404 Not Found";
     assert_eq!(fetched(|go| go.says(why)), Err(why.into()));
     // all bytes came, and still
@@ -109,14 +102,14 @@ fn trouble_of_go_is_on_the_page() {
 fn a_stop_closes_the_socket() {
     let stop = Stop::default();
     let (done, _) = fetch(&sum(DATA), &stop, |mut go| {
-        go.to.write_all(b"the").unwrap();
+        go.0.to.write_all(b"the").unwrap();
         thread::sleep(Duration::from_millis(100));
-        go.to
+        go.0.to
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         let start = Instant::now();
         stop.stop();
-        assert_eq!(go.to.read(&mut [0]).unwrap(), 0);
+        assert_eq!(go.0.to.read(&mut [0]).unwrap(), 0);
         assert!(start.elapsed() < Duration::from_millis(200));
     });
     assert_eq!(done, Err("stopped".into()));
@@ -126,7 +119,7 @@ fn a_stop_closes_the_socket() {
 fn tells_how_far_it_is() {
     let (done, told) = fetch(&sum(DATA), &Stop::default(), |mut go| {
         for b in DATA {
-            go.to.write_all(&[*b]).unwrap();
+            go.0.to.write_all(&[*b]).unwrap();
             thread::sleep(Duration::from_millis(100));
         }
         go.says("");
@@ -143,8 +136,8 @@ fn tells_how_far_it_is() {
 fn silence_ends_it() {
     let start = Instant::now();
     let done = fetched(|mut go| {
-        go.to.write_all(b"the").unwrap();
-        assert_eq!(go.to.read(&mut [0]).unwrap(), 0); // we have closed it
+        go.0.to.write_all(b"the").unwrap();
+        assert_eq!(go.0.to.read(&mut [0]).unwrap(), 0); // we have closed it
     });
     assert!(done.is_err(), "{done:?}");
     assert!(start.elapsed() < Duration::from_secs(20));

@@ -441,7 +441,7 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
 - **The watcher**, `push-manager`. The service script starts and stops it. It opens port 7701, starts the worker, and sleeps.
 - **The worker**, `pm-parts` in `top`. It does all the work: the web page, all routes, the screen, buttons, lights and MIDI.
 
-If the worker ends by itself, Live gets its screen and buttons back at once. The watcher writes the reason in the log and starts a new worker after 1 second. A request that was running is cut off, and a new one waits until the new worker answers. Five ends in 10 minutes: Push Manager stops, and the log says why. It starts again with the Push, or with:
+If the worker ends by itself, Live gets its screen and buttons back at once. The watcher writes the reason in the log and starts a new worker after 1 second. A request that was running is cut off, and a new one waits until the new worker answers. A worker that hangs while Home, the list or an app has the buttons is killed after about 20 seconds, and the same happens. Five ends in 10 minutes: Push Manager stops, and the log says why. It starts again with the Push, or with:
 
 ```bash
 /etc/init.d/push-hack-push-manager restart

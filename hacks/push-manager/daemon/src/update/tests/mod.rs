@@ -388,7 +388,6 @@ fn ask(updates: &Arc<Updates>, method: &str, path: &str, body: &str) -> (u16, St
 }
 
 fn updates(world: &World, part: &Part) -> Arc<Updates> {
-    part.agree();
     Updates::with(world.setup(), part.app.link.clone())
 }
 
@@ -417,7 +416,7 @@ fn the_page_checks_installs_and_acknowledges() {
     );
     let soon = (429, "checked less than a minute ago\n".into());
     assert_eq!(ask(&u, "POST", "check", ""), soon);
-    part.said(r#"{"update":{"off":false,"offer":"0.1.11-alpha","installer":"","refused":"","phase":"","version":"","error":""}}"#);
+    assert_eq!(u.bar().offer, NEW);
 
     let (_, text) = ask(&u, "POST", "dismiss", r#"{"version":"0.1.11-alpha"}"#);
     assert!(
@@ -479,19 +478,23 @@ fn the_page_checks_installs_and_acknowledges() {
         );
     }
 
+    // an older one that nobody has seen
+    let old = r#"{"ok":true,"version":"0.1.10-alpha","at":"2026-12-22T05:00:00+01:00"}"#;
+    fs::write(w.dir().join("last_result.json"), old).unwrap();
     let (status, text) = ask(&u, "POST", "apply", r#"{"version":"0.1.11-alpha"}"#);
     assert!(
         status == 202 && text.contains(r#""apply":{"phase""#),
         "{status} {text}"
     );
-    part.said(r#"{"turn":{"n":1,"do":"update"}}"#);
+    part.took(&["Update"]);
     crate::tests::go::until("restarting", || u.state().phase == "restarting");
+    assert!(u.result().is_none());
     let busy = (429, "an update is already running\n".into());
     assert_eq!(
         ask(&u, "POST", "apply", r#"{"version":"0.1.11-alpha"}"#),
         busy
     );
-    assert!(!part.heard().iter().any(|t| t.contains("turn_over")));
+    part.took(&["Update"]); // not over
     // the helper went back and says why
     let result = r#"{"ok":false,"version":"0.1.11-alpha","error":"boom <1>","at":"2026-12-23T05:00:00+01:00"}"#;
     fs::write(w.dir().join("last_result.json"), result).unwrap();
@@ -503,7 +506,7 @@ fn the_page_checks_installs_and_acknowledges() {
         .unwrap()
         .send(Err("exit status 1".into()))
         .unwrap();
-    part.said(r#"{"turn_over":{"n":1}}"#);
+    part.took(&["Update", "Update over"]);
     assert_eq!(u.state(), ApplyState::failed(NEW, "boom <1>".into()));
     let (_, text) = ask(&u, "GET", "status", "");
     let result = r#""result":{"ok":false,"version":"0.1.11-alpha","from":"","error":"boom \u003c1\u003e","at":"2026-12-23T04:00:00Z","script_changed":false}"#;
@@ -511,21 +514,22 @@ fn the_page_checks_installs_and_acknowledges() {
     assert!(ask(&u, "POST", "ack", "").1.contains(r#""result":null"#));
 }
 
-/// Another job runs: 409 with Go's sentence, and nothing starts.
+/// Another job runs: 409 with its sentence, and nothing starts.
 #[test]
-fn go_can_say_no_to_an_install() {
+fn no_install_beside_a_job() {
     let (mut w, part) = (World::new(OLD), Part::new());
     w.add(NEW, NEW, &["release"]);
     let u = Updates::with(w.setup(), part.app.link.clone());
     u.checker.check(true).unwrap();
-    let all = u.clone();
-    let asks = thread::spawn(move || all.install(NEW).unwrap_err());
-    part.want(r#"{"turn":{"n":1,"do":"update"}}"#);
-    part.send(r#"{"turn":{"n":1,"refused":"A plugin job is running."}}"#);
-    let no = asks.join().unwrap();
+    let job = part.app.link.turn(Turn::Job).unwrap();
+    let no = u.install(NEW).unwrap_err();
+    drop(job);
     assert_eq!(
         (no.status, &*no.text),
-        (StatusCode::CONFLICT, "A plugin job is running.")
+        (
+            StatusCode::CONFLICT,
+            "A plugin job is running. Try again when it is done."
+        )
     );
     assert!(!u.state().runs());
     u.helper.store(true, Ordering::Relaxed); // of an update before this start
@@ -544,9 +548,6 @@ fn without_an_address_nothing_is_asked_and_nothing_offered() {
     fs::write(&file, cache).unwrap();
     let u = updates(&w, &part);
     u.begin();
-    part.said(
-        r#"{"update":{"off":true,"offer":"","installer":"","refused":"","phase":"","version":"","error":""}}"#,
-    );
     assert_eq!(w.run(&release).unwrap_err(), NO_ADDRESS);
     // the same for our own screen
     let request = Request::get("/inside/update").body(Body::empty());

@@ -13,7 +13,7 @@ ifeq ($(GO_VERSION),)
 $(error no .go-version)
 endif
 export GOTOOLCHAIN := go$(GO_VERSION)
-# For release-check and `old`
+# Only for `old`
 stamp      = -X 'push-manager/brand.$(1)=$(call brand,$(2))'
 LDFLAGS    = -s -w -X main.buildVersion=$(VERSION) $(call stamp,Name,NAME) $(call stamp,Slug,SLUG) \
              $(call stamp,BridgeURL,BRIDGE_URL) -X 'push-manager/brand.UpdateURL=$(UPDATE_URL)' \
@@ -77,10 +77,12 @@ old:
 	cp $(BINARY) $(SRC_DIR)/rustpart/program
 	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO_BUILD) -o ../$(BUILD_DIR)/$(BINARY)-old .
 
-# For scripts/sign-release.sh: runs here, with the keys of the program
+# For scripts/sign-release.sh: runs here, with the version and the keys of the program. Needs Rust, no Docker.
+# CARGO_TARGET_DIR: another folder than target/ of the repo
 release-check:
 	@mkdir -p $(BUILD_DIR)
-	cd $(SRC_DIR) && $(GO_BUILD) -o ../$(BUILD_DIR)/release-check ./update/releasecheck
+	$(STAMP) cargo build --locked --release -p release-check --manifest-path ../../Cargo.toml
+	cp "$${CARGO_TARGET_DIR:-../../target}/release/release-check" $(BUILD_DIR)/release-check
 
 # The live link that is built into the program (Docker). After a change of crates/plugin-link: this, then make
 plugin-link:
