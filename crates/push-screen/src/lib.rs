@@ -39,10 +39,21 @@ pub const FRAMEBUF: &str = "/data/push-hack/hacks/push-display/framebuf";
 /// For [`Mirror::at`].
 pub const MIRROR: &str = "/data/push-hack/hacks/push-display/mirror";
 
+/// Who writes our lines for the log. Not set: standard error, without a time.
+static LOG: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+
+/// Once, before anything else of this crate.
+pub fn log_to(write: fn(&str)) {
+    let _ = LOG.set(write);
+}
+
 // not eprintln: it panics when nobody reads
 fn log(text: std::fmt::Arguments) {
     use std::io::Write;
-    let _ = std::io::stderr().write_all(format!("{text}\n").as_bytes());
+    match LOG.get() {
+        Some(write) => write(&text.to_string()),
+        None => _ = std::io::stderr().write_all(format!("{text}\n").as_bytes()),
+    }
 }
 
 #[cfg(test)]

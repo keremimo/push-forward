@@ -22,8 +22,20 @@ pub use ports::{Addr, Caps, Port, find, parse_ports, ports, subscribed};
 pub use settle::{Settled, wait_settled};
 pub use sys::Stop;
 
-/// One line for the log. Not eprintln: it panics when nobody reads or the disk is full.
+/// Who writes our lines for the log. Not set: standard error, without a time.
+static LOG: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+
+/// Once, before anything else of this crate.
+pub fn log_to(write: fn(&str)) {
+    let _ = LOG.set(write);
+}
+
+/// One line. Not eprintln: it panics when nobody reads or the disk is full.
 fn log(text: &str) {
     use std::io::Write;
-    let _ = std::io::stderr().write_all(format!("midi: {text}\n").as_bytes());
+    let line = format!("midi: {text}");
+    match LOG.get() {
+        Some(write) => write(&line),
+        None => _ = std::io::stderr().write_all(format!("{line}\n").as_bytes()),
+    }
 }
