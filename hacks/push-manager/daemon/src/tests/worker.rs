@@ -53,7 +53,14 @@ pub struct Worker {
 impl Worker {
     /// `hello`: {"hello": ...}. Its log is in `dir`.
     #[track_caller]
-    pub fn start(mut command: Command, dir: &Path, hello: &str) -> Worker {
+    pub fn start(command: Command, dir: &Path, hello: &str) -> Worker {
+        let mut worker = Worker::spawn(command, dir, hello);
+        worker.want_ready();
+        worker
+    }
+
+    /// The same without waiting.
+    pub fn spawn(mut command: Command, dir: &Path, hello: &str) -> Worker {
         static N: AtomicU32 = AtomicU32::new(0);
         let log = dir.join(format!("log{}", N.fetch_add(1, Ordering::Relaxed)));
         let mut child = command
@@ -68,19 +75,20 @@ impl Worker {
             .unwrap();
         let mut say = child.stdin.take().unwrap();
         writeln!(say, "{hello}").unwrap();
-        let mut worker = Worker {
+        Worker {
             child,
             log,
             say,
             port: 0,
-        };
-        until("a worker", || worker.log().contains("ready for "));
-        let port = worker
-            .log()
-            .lines()
-            .find_map(|l| l.strip_prefix(DOOR)?.parse().ok());
-        worker.port = port.unwrap();
-        worker
+        }
+    }
+
+    #[track_caller]
+    pub fn want_ready(&mut self) {
+        until("a worker", || self.log().contains("ready for "));
+        let log = self.log();
+        let port = log.lines().find_map(|l| l.strip_prefix(DOOR)?.parse().ok());
+        self.port = port.unwrap();
     }
 
     /// The end of a quiet start.

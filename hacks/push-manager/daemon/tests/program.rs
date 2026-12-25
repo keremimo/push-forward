@@ -3,8 +3,11 @@
 
 #[path = "../src/tests/go.rs"]
 mod go;
+#[path = "../src/tests/old_go.rs"]
+mod old_go; // goes with link/go.rs, and `runs_from_memory` too
 
-use go::{Folder, Go};
+use go::Folder;
+use old_go::Go;
 use rustix::fs::{MemfdFlags, memfd_create};
 use rustix::process::{Pid, Signal, getpgid, getpriority_process, getsid, kill_process_group};
 use std::fs::{self, File};
@@ -50,9 +53,10 @@ fn runs_from_memory() {
 }
 
 #[test]
-fn started_by_hand_it_says_so() {
+fn a_worker_started_by_hand_says_so() {
     let run = Command::new(PROGRAM)
-        .stdin(File::open("/dev/null").unwrap())
+        .arg("-worker")
+        .stdin(Stdio::null())
         .output()
         .unwrap();
     assert_eq!(run.status.code(), Some(1));
