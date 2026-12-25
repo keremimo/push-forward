@@ -326,6 +326,14 @@ impl Surface {
         Ok(())
     }
 
+    /// The catalog did not start it. Home says why, at once.
+    pub fn refused(&mut self, io: &dyn Io, app: &str, why: &str) {
+        if self.starting.take_if(|(s, _)| s == app).is_some() {
+            self.notice = upper(&format!("{}: {why}", self.label(io, app)));
+            self.redraw(io);
+        }
+    }
+
     pub fn waits(&self) -> bool {
         self.starting.is_some()
     }

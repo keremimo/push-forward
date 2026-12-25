@@ -91,6 +91,7 @@ between minor versions).
 
 ### Fixed
 
+- Home on the Push says why an app cannot start, if Push Catalog refuses it. Before, it said STARTING... for 15 seconds, and the reason was only in the log.
 - Plugins page: a disk error while a plugin was read counted as "you changed it", and Push Manager left the plugin alone for ever. It now stays as it is, with a note.
 - Plugins page: a plugin that was removed and installed again showed as ready before Live had loaded it.
 - Plugin racks: after a power cut in the middle of a scan, racks could be there twice, the second one as "Name (2)". A damaged list of racks stopped the racks for good. If Live's list of plugins was empty for a moment, all racks were deleted and written again.

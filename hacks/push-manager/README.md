@@ -1059,7 +1059,8 @@ now), `hold` (the selection you left the app on).
 - Pressing a stopped app asks Push Hack Catalog to start it
   (`/api/enable`, which restarts its service). The card says STARTING...,
   and the app opens by itself when it connects. After 15 seconds without
-  it, Home says the app did not start.
+  it, Home says the app did not start. If the catalog cannot start it, Home
+  says why at once, in the bottom line.
 - The power button gives the surface to Live (`release.go`), also from the
   Shadow UI and from old hacks that hold it: its press
   is a flag (short or long press) in the power-state SysEx on the Push's

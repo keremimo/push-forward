@@ -4,9 +4,11 @@
 use super::home::{self, Entry, Lit, View};
 use super::list;
 use super::surface::{Io, Owner, is_view};
+use super::surface_http::ascii;
 use super::{OURS, Push, ask, lock, log};
 use push_midi::buttons::*;
 use push_screen::Pass;
+use serde_json::Value;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -107,6 +109,19 @@ impl Desk {
 /// The buttons that `pass` leaves to Live.
 fn kept(pass: &Pass) -> BTreeSet<u8> {
     (0..128).filter(|cc| pass.ccs >> cc & 1 == 1).collect()
+}
+
+/// Why the catalog did not start it: the last line it says. None: it did.
+fn refusal(status: u16, body: &[u8]) -> Option<String> {
+    let answer: Value = serde_json::from_slice(body).unwrap_or_default();
+    if status == 200 && answer["ok"] == true {
+        return None;
+    }
+    let text = String::from_utf8_lossy(body);
+    let text = answer["output"].as_str().unwrap_or(&text);
+    let last = text.lines().rfind(|line| !line.trim().is_empty());
+    let last = last.unwrap_or("the catalog refused it").trim();
+    Some(ascii(last.strip_prefix("error: ").unwrap_or(last)))
 }
 
 impl Push {
@@ -316,12 +331,21 @@ impl Io for Push {
     /// The catalog starts its service again.
     fn start_app(&self, id: &str) {
         let path = format!("/api/enable?id={}", list::escape(id));
+        let id = id.to_owned();
         self.later(move |p| {
             let limit = Duration::from_secs(30);
-            match ask::local(p.at.catalog, "POST", &path, b"", limit) {
-                Ok(_) => log!("surface: asked the catalog: {path}"),
-                Err(e) => log!("surface: ask the catalog {path}: {e}"),
-            }
+            let why = match ask::local(p.at.catalog, "POST", &path, b"", limit) {
+                Ok((status, body)) => refusal(status, &body),
+                Err(e) => {
+                    log!("surface: ask the catalog {path}: {e}");
+                    Some("the catalog does not answer".into())
+                }
+            };
+            let Some(why) = why else {
+                return log!("surface: asked the catalog: {path}");
+            };
+            log!("surface: {path}: {why}");
+            p.with_surface(|s, io| s.refused(io, &id, &why));
         });
     }
 
@@ -349,6 +373,18 @@ mod tests {
     fn all(g: &mut Gesture, presses: &[(u8, bool)]) -> Vec<Fired> {
         let fired = presses.iter().map(|(cc, down)| g.cc(*cc, *down));
         fired.filter(|f| *f != Fired::Nothing).collect()
+    }
+
+    #[test]
+    fn why_the_catalog_refuses() {
+        let why = |status, body: &str| refusal(status, body.as_bytes());
+        assert_eq!(why(200, r#"{"ok":true,"output":">> enabled a\n"}"#), None);
+        let no = r#"{"ok":false,"output":">> x\nerror: hack 'a' has no service — to enable\n"}"#;
+        let text = "hack 'a' has no service  to enable";
+        assert_eq!(why(200, no).as_deref(), Some(text));
+        assert_eq!(why(409, "busy\n").as_deref(), Some("busy"));
+        let nothing = Some("the catalog refused it");
+        assert_eq!(why(200, "").as_deref(), nothing);
     }
 
     #[test]
