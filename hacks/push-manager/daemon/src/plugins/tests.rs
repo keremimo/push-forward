@@ -158,7 +158,6 @@ impl Push {
     /// Changes of what we use, of the recipe that the rows know, and of what Go says.
     fn with(change: impl FnOnce(&mut Plugins, &mut Recipe), says: impl FnOnce(&mut Value)) -> Push {
         let part = Part::with(says);
-        part.agree();
         let mut bench = Bench::new();
         bench.helps = Arc::new(quick);
         bench.looks = Arc::new(|_| Ok(classes(&[VITAL])));
@@ -403,7 +402,7 @@ fn install_restart_remove() {
     f.restart();
     assert_eq!(f.get()["restart_needed"], false);
     f.phase("ready");
-    f.part.said(r#"{"newest":["Vital"]}"#);
+    assert_eq!(f.part.newest(), ["Vital"]);
     f.post("/remove", r#"{"id":"vital"}"#, 200);
     assert_eq!(f.get()["restart_needed"], true);
     f.phase("removing");
@@ -688,11 +687,11 @@ fn errors_shown() {
     assert_eq!(e, "no user ableton");
 }
 
-/// Go says no to the turn: its words, and the turn here is free again.
+/// An update has the turn: its words, and the turn here is free again.
 #[test]
 fn update_and_job() {
     let mut f = Push::new();
-    f.part = Part::new(); // its Go says nothing yet
+    f.part = Part::new();
     let mut owner = f.part.owner.clone();
     owner.paths = f.all.owner.paths.clone();
     let fake = f.fake.clone();
@@ -703,22 +702,13 @@ fn update_and_job() {
     all.recipes = f.all.recipes.clone();
     let _ = all.store.set(f.all.store.get().unwrap().clone());
     f.all = Arc::new(all);
-    let update = "An update runs. Try again when it is done.";
+    let update = "Push Hack is being updated. Try again when it is done.";
+    let held = f.part.app.link.turn(Turn::Update).unwrap();
     for (path, body) in OTHERS {
-        thread::scope(|go| {
-            go.spawn(|| {
-                let ask: Value = serde_json::from_str(&f.part.receive().unwrap()).unwrap();
-                let no = json!({ "turn": { "n": ask["turn"]["n"], "refused": update } });
-                f.part.send(&no.to_string());
-            });
-            let want = f.post(path, body, 409);
-            assert_eq!(want, update);
-        });
+        assert_eq!(f.post(path, body, 409), update);
         assert_eq!(f.all.owner.now(), Now::Nothing);
     }
-    // no answer at all
-    let e = f.post("/remove", r#"{"id":"vital"}"#, 503);
-    assert_eq!(e, crate::web::busy().text);
+    drop(held);
     assert!(f.fake().restarts.is_empty() && !f.all.page().job.running);
 }
 
@@ -835,7 +825,7 @@ fn restart_without_a_stop() {
     f.fake().skips = true;
     f.restart();
     f.phase("restart");
-    assert!(f.part.heard().iter().all(|text| !text.contains("newest")));
+    assert!(f.part.newest().is_empty());
     f.fake().skips = false;
     f.restart();
     f.phase("ready");

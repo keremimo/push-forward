@@ -928,7 +928,7 @@ fn ask(changes: &Arc<Changes>, method: &str, path: &str) -> (u16, String) {
 }
 
 #[test]
-fn the_routes_take_the_turn_and_answer_as_go() {
+fn the_routes_take_the_turn() {
     let (p, part) = (Push::new(&[]), Part::new());
     let changes = Changes::new(p.guard.clone(), part.app.link.clone());
     let (status, text) = ask(&changes, "GET", "/api/safestart");
@@ -943,19 +943,17 @@ fn the_routes_take_the_turn_and_answer_as_go() {
     ] {
         assert_eq!(ask(&changes, method, path), (405, says.into()));
     }
-    // Go says no: nothing is touched
-    let all = changes.clone();
-    let asks = thread::spawn(move || ask(&all, "POST", "/api/safestart/prepare"));
-    part.want(r#"{"turn":{"n":1,"do":"prepare"}}"#);
-    part.send(r#"{"turn":{"n":1,"refused":"Live is restarting."}}"#);
-    let no = "{\"error\":\"Live is restarting.\",\"ok\":false}\n";
-    assert_eq!(asks.join().unwrap(), (409, no.into()));
+    // another turn: nothing is touched
+    let held = part.app.link.turn(crate::link::Turn::Restart).unwrap();
+    let no = "{\"error\":\"Live is restarting. Try again when it is done.\",\"ok\":false}\n";
+    let refused = ask(&changes, "POST", "/api/safestart/prepare");
+    assert_eq!(refused, (409, no.into()));
+    drop(held);
     assert!(p.calls().is_empty());
 
-    part.agree();
     let (status, text) = ask(&changes, "POST", "/api/safestart/prepare");
     assert!(status == 200 && text.starts_with("{\n  \"ok\": true,\n  \"state\": {\n    \"screen\": \"on\",\n    \"reason\": \"update\""), "{text}");
-    part.said(r#"{"turn_over":{"n":2}}"#);
+    part.took(&["Restart", "Restart over", "Prepare", "Prepare over"]);
     assert_eq!(ask(&changes, "POST", "/api/safestart/on").0, 200);
     p.catalog(BAD, OK);
     let (status, text) = ask(&changes, "POST", "/api/safestart/prepare");

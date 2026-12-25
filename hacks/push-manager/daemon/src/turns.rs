@@ -26,6 +26,9 @@ struct All {
     /// "live-stopped". None: there is no Live here.
     marker: Option<PathBuf>,
     now: Mutex<Now>,
+    /// "Job", "Job over": what began and ended.
+    #[cfg(test)]
+    log: Mutex<Vec<String>>,
 }
 
 struct Now {
@@ -50,7 +53,12 @@ impl Turns {
             recovers: false,
             left: true,
         });
-        Turns(Arc::new(All { marker, now }))
+        Turns(Arc::new(All {
+            marker,
+            now,
+            #[cfg(test)]
+            log: Mutex::default(),
+        }))
     }
 
     fn now(&self) -> MutexGuard<'_, Now> {
@@ -80,10 +88,17 @@ impl Turns {
             }
             (now.does, now.left) = (Some(what), false);
         }
+        #[cfg(test)]
+        self.log().push(format!("{what:?}"));
         Ok(Held {
             turns: self.clone(),
             what,
         })
+    }
+
+    #[cfg(test)]
+    pub fn log(&self) -> MutexGuard<'_, Vec<String>> {
+        self.0.log.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn guarded(&self) -> bool {
@@ -99,6 +114,8 @@ impl Drop for Held {
             Turn::Recover => now.recovers = false,
             _ => now.does = None,
         }
+        #[cfg(test)]
+        self.turns.log().push(format!("{:?} over", self.what));
     }
 }
 

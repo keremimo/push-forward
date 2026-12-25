@@ -40,6 +40,18 @@ pub struct Here {
     client: Client,
     show: OnceLock<Box<Show>>,
     newest: OnceLock<Box<Newest>>,
+    /// Tests: who gives the bytes of a download, in place of the network.
+    #[cfg(test)]
+    server: OnceLock<std::sync::mpsc::Sender<Wanted>>,
+}
+
+/// A download that a test answers: bytes into `to`, then the word. The word closes `to` here.
+#[cfg(test)]
+pub struct Wanted {
+    pub url: String,
+    pub size: u64,
+    pub to: UnixStream,
+    pub word: std::sync::mpsc::Sender<Result<(), String>>,
 }
 
 /// A line for the screen, and its size.
@@ -189,6 +201,8 @@ impl Link {
             client: Client::new(slug.into()),
             show: OnceLock::new(),
             newest: OnceLock::new(),
+            #[cfg(test)]
+            server: OnceLock::new(),
         }))
     }
 
@@ -281,6 +295,22 @@ impl Link {
             Link::Go(go) => go.fetch(url, size, stop).map(Download::Go),
             Link::Here(here) => {
                 let (here, url) = (here.clone(), url.to_owned());
+                #[cfg(test)]
+                if let Some(server) = here.server.get().cloned() {
+                    let get = move |to: &mut UnixStream| {
+                        let (word, comes) = std::sync::mpsc::channel();
+                        let to = to.try_clone().unwrap();
+                        let wanted = Wanted {
+                            url,
+                            size,
+                            to,
+                            word,
+                        };
+                        server.send(wanted).map_err(|e| e.to_string())?;
+                        comes.recv().unwrap_or_else(|e| Err(e.to_string()))
+                    };
+                    return https::Download::begin(get, stop).map(Download::Here);
+                }
                 let get = move |to: &mut UnixStream| here.client.download(&url, size, to);
                 https::Download::begin(get, stop).map(Download::Here)
             }
@@ -326,6 +356,16 @@ impl Link {
     pub fn for_tests() -> (Link, std::os::fd::OwnedFd) {
         let (go, end) = go::Go::for_tests();
         (Link::Go(go), end)
+    }
+
+    /// The turns, and all downloads from now on. Only without Go.
+    pub fn played(&self) -> (Turns, std::sync::mpsc::Receiver<Wanted>) {
+        let Link::Here(here) = self else {
+            panic!("Go has them")
+        };
+        let (server, asked) = std::sync::mpsc::channel();
+        assert!(here.server.set(server).is_ok());
+        (here.turns.clone(), asked)
     }
 
     /// Each `send` fails after it.

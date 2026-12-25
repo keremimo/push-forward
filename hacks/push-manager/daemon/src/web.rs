@@ -372,6 +372,8 @@ fn start(
     slices: &[&str],
     routes: impl FnOnce(Arc<App>) -> Router,
 ) -> io::Result<Infallible> {
+    push_midi::log_to(log::line);
+    push_screen::log_to(log::line);
     let began = Instant::now();
     let app = Arc::new(App::new(hello, link, OnceLock::new()));
 

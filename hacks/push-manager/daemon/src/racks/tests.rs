@@ -1487,7 +1487,7 @@ fn a_quiet_start_has_no_run() {
     racks.begin();
     a_while();
     assert_eq!(lists(&env), 0);
-    env.part.send(r#"{"quiet":false}"#);
+    env.part.app.set_quiet(false);
     until("a run", || lists(&env) == 1);
 }
 
@@ -1505,7 +1505,7 @@ fn what_off_has_left_goes_at_the_next_start() {
     racks.begin();
     a_while();
     assert!(syn.exists());
-    env.part.send(r#"{"quiet":false}"#);
+    env.part.app.set_quiet(false);
     until("gone", || racks.state().last.removed == 1);
     assert!(!syn.exists() && !racks.is_on());
     // only once

@@ -1381,19 +1381,51 @@ fn a_download_ends_when_we_want() {
     assert_eq!(go.log().matches("ignored").count(), 0, "{}", go.log());
 }
 
+/// The link in this process, and Go's end of it. Goes with link/go.rs.
+struct OldLink {
+    link: crate::link::Link,
+    go: std::os::fd::OwnedFd,
+}
+
+impl OldLink {
+    fn new() -> OldLink {
+        let (link, go) = crate::link::Link::for_tests();
+        let ears = link.clone();
+        std::thread::spawn(move || ears.listen(|_| {}));
+        OldLink { link, go }
+    }
+
+    fn send(&self, text: &str) {
+        go::send_on(&self.go, text.as_bytes(), &[]);
+    }
+
+    #[track_caller]
+    fn want(&self, text: &str) -> Vec<std::os::fd::OwnedFd> {
+        let (got, with) = go::receive_on(&self.go).expect("no message");
+        assert_eq!(got, text);
+        with
+    }
+}
+
+impl Drop for OldLink {
+    fn drop(&mut self) {
+        let _ = rustix::net::shutdown(&self.go, rustix::net::Shutdown::Both); // ends the thread
+    }
+}
+
 /// A download in this process, and Go's end of its socket.
 fn download(
-    part: &part::Part,
+    part: &OldLink,
     stop: &Stop,
 ) -> (crate::link::Download, std::os::unix::net::UnixStream) {
-    let from = part.app.link.fetch("https://a.b/c", 5, stop).unwrap();
+    let from = part.link.fetch("https://a.b/c", 5, stop).unwrap();
     let mut with = part.want(r#"{"fetch":{"n":1,"url":"https://a.b/c","size":5}}"#);
     (from, with.pop().unwrap().into())
 }
 
 /// Gives how long the reader slept after the stop.
 fn stop_before_the_word() -> Duration {
-    let (part, stop) = (part::Part::new(), Stop::default());
+    let (part, stop) = (OldLink::new(), Stop::default());
     let (mut from, mut to) = download(&part, &stop);
     to.write_all(b"hello").unwrap();
     drop(to); // all bytes are here, the word is not
@@ -1422,7 +1454,7 @@ fn a_stop_wakes_who_waits_for_the_word_of_go() {
 
 #[test]
 fn a_download_that_was_stopped_before_it_began_is_no_empty_one() {
-    let (part, stop) = (part::Part::new(), Stop::default());
+    let (part, stop) = (OldLink::new(), Stop::default());
     stop.stop();
     let (mut from, _to) = download(&part, &stop);
     let e = from.read_to_end(&mut Vec::new()).unwrap_err();
@@ -1431,7 +1463,7 @@ fn a_download_that_was_stopped_before_it_began_is_no_empty_one() {
 
 #[test]
 fn a_whole_download_ends_as_often_as_asked() {
-    let (part, stop) = (part::Part::new(), Stop::default());
+    let (part, stop) = (OldLink::new(), Stop::default());
     let (mut from, to) = download(&part, &stop);
     part.send(r#"{"fetched":{"n":1,"error":""}}"#);
     drop(to);
@@ -1440,8 +1472,8 @@ fn a_whole_download_ends_as_often_as_asked() {
 }
 
 /// A turn that Go gave.
-fn held(part: &part::Part) -> crate::link::Held {
-    let link = part.app.link.clone();
+fn held(part: &OldLink) -> crate::link::Held {
+    let link = part.link.clone();
     let held = std::thread::spawn(move || link.turn(Turn::Job).unwrap());
     part.want(r#"{"turn":{"n":1,"do":"job"}}"#);
     part.send(r#"{"turn":{"n":1,"refused":""}}"#);
@@ -1450,10 +1482,10 @@ fn held(part: &part::Part) -> crate::link::Held {
 
 #[test]
 fn a_turn_that_go_does_not_take_back_ends_us() {
-    let part = part::Part::new();
+    let part = OldLink::new();
     let held = held(&part);
     let null = File::open("/dev/null").unwrap();
-    while part.app.link.hand_over(&null).is_ok() {}
+    while part.link.hand_over(&null).is_ok() {}
     let start = Instant::now();
     drop(held);
     assert!(
@@ -1461,15 +1493,15 @@ fn a_turn_that_go_does_not_take_back_ends_us() {
         "{:?}",
         start.elapsed()
     ); // 10 s on the Push
-    until("closed", || !part.app.link.open());
+    until("closed", || !part.link.open());
 }
 
 #[test]
 fn any_error_with_a_turn_ends_us() {
-    let part = part::Part::new();
+    let part = OldLink::new();
     let held = held(&part);
     // we cannot send any more, but still hear Go
-    part.app.link.close_to_send();
+    part.link.close_to_send();
     drop(held);
-    until("closed", || !part.app.link.open());
+    until("closed", || !part.link.open());
 }
