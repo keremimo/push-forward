@@ -13,19 +13,16 @@ ifeq ($(GO_VERSION),)
 $(error no .go-version)
 endif
 export GOTOOLCHAIN := go$(GO_VERSION)
+# For release-check and `old`
+stamp      = -X 'push-manager/brand.$(1)=$(call brand,$(2))'
+LDFLAGS    = -s -w -X main.buildVersion=$(VERSION) $(call stamp,Name,NAME) $(call stamp,Slug,SLUG) \
+             $(call stamp,BridgeURL,BRIDGE_URL) -X 'push-manager/brand.UpdateURL=$(UPDATE_URL)' \
+             -X 'push-manager/update.$(KIND)Keys=$(KEYS)'
 GO_BUILD   = go build -trimpath -buildvcs=false -ldflags "$(LDFLAGS)"
 
-# Build flags: strip debug info to minimise size. Static comes from
-# CGO_ENABLED=0 below: with gcc around (golang Docker image) Go links
-# dynamically, and Push has no /lib64/ld-linux loader -- "No such file".
 VERSION   := $(or $(PUSH_HACK_VERSION),$(shell cat ../../VERSION))
 # Name and addresses, from brand.env
 brand      = $(shell . ../../brand.env && printf '%s' "$$$(1)")
-stamp      = -X 'push-manager/brand.$(1)=$(call brand,$(2))'
-LDFLAGS   := -s -w -X main.buildVersion=$(VERSION) \
-             $(call stamp,Name,NAME) $(call stamp,Slug,SLUG) $(call stamp,Repo,REPO) \
-             $(call stamp,CatalogURL,CATALOG_URL) $(call stamp,HomeURL,HOME_URL) $(call stamp,HelpURL,HELP_URL) \
-             $(call stamp,BridgeURL,BRIDGE_URL)
 ifeq ($(call brand,NAME),)
 $(error no NAME in brand.env)
 endif
@@ -36,7 +33,8 @@ endif
 # the public test keys, so only with a version that ends in -bench.
 ifneq ($(filter %-bench,$(VERSION)),)
 KEYS      := $(PUSH_HACK_RELEASE_KEYS)
-LDFLAGS   += -X 'push-manager/update.benchKeys=$(KEYS)' -X 'push-manager/brand.UpdateURL=$(PUSH_HACK_UPDATE_URL)'
+UPDATE_URL := $(PUSH_HACK_UPDATE_URL)
+KIND      := bench
 else
 ifneq ($(strip $(PUSH_HACK_RELEASE_KEYS)$(PUSH_HACK_UPDATE_URL)),)
 $(error PUSH_HACK_RELEASE_KEYS and PUSH_HACK_UPDATE_URL need a PUSH_HACK_VERSION that ends in -bench, not $(VERSION))
@@ -46,55 +44,48 @@ KEYS      := $(if $(KEY_FILES),$(shell awk 'FNR == 2' $(KEY_FILES)))
 ifneq ($(words $(KEYS)),$(words $(KEY_FILES)))
 $(error a file in keys/ has no key in its second line)
 endif
-LDFLAGS   += -X 'push-manager/update.releaseKeys=$(KEYS)' $(call stamp,UpdateURL,UPDATE_URL)
+UPDATE_URL := $(call brand,UPDATE_URL)
+KIND      := release
 endif
 # A bad key would mean no updates at all. Ed25519: 56 characters, RW first.
 ifneq ($(shell for k in $(KEYS); do echo "$$k" | grep -qE '^RW[A-Za-z0-9+/]{54}$$' || echo bad; done),)
 $(error not a minisign Ed25519 public key: $(KEYS))
 endif
 
-.PHONY: plugin-link all build build-local release-check rust test-rust test-drives test-live test-compare test-back clean fmt vet
+# All that is in the program and not in its sources. daemon/src/brand.rs reads it
+STAMP      = PUSH_HACK_VERSION='$(VERSION)' PUSH_HACK_NAME='$(call brand,NAME)' PUSH_HACK_SLUG='$(call brand,SLUG)' \
+             PUSH_HACK_UPDATE_URL='$(UPDATE_URL)' PUSH_HACK_BRIDGE_URL='$(call brand,BRIDGE_URL)' \
+             PUSH_HACK_RELEASE_KEYS='$(KEYS)'
+
+.PHONY: plugin-link all build release-check old test-rust test-live test-drives test-compare test-back clean
 
 all: build
 
+# Needs Docker. The same sources give the same bytes everywhere. The number of the sources first: somebody
+# can change a file while it builds.
 build:
-	@../../scripts/program-sources.sh check || true
-	@echo "Building $(BINARY) for $(GOOS)/$(GOARCH)..."
 	@mkdir -p $(BUILD_DIR)
-	cd $(SRC_DIR) && \
-	  CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) \
-	  $(GO_BUILD) \
-	  -o ../$(BUILD_DIR)/$(BINARY) .
-	@cp $(BUILD_DIR)/$(BINARY) $(BINARY)
+	../../scripts/program-sources.sh >$(BUILD_DIR)/$(BINARY).sources
+	$(STAMP) ../../scripts/rust-program.sh $(BINARY) $(BUILD_DIR)/$(BINARY)
+	cp $(BUILD_DIR)/$(BINARY) $(BINARY)
+	../../scripts/program-sources.sh program >>$(BUILD_DIR)/$(BINARY).sources
+	mv $(BUILD_DIR)/$(BINARY).sources $(BINARY).sources
 	@echo "Done: $(BINARY)"
 
-# Build for local machine (development / testing)
-build-local:
-	@echo "Building $(BINARY) for local machine..."
-	@mkdir -p $(BUILD_DIR)
-	cd $(SRC_DIR) && \
-	  $(GO_BUILD) \
-	  -o ../$(BUILD_DIR)/$(BINARY)-local .
-	@echo "Done: $(BUILD_DIR)/$(BINARY)-local"
+# The Go program that was in front until now, with this one as its part. Only to go back
+old:
+	cp $(BINARY) $(SRC_DIR)/rustpart/program
+	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO_BUILD) -o ../$(BUILD_DIR)/$(BINARY)-old .
 
 # For scripts/sign-release.sh: runs here, with the keys of the program
 release-check:
 	@mkdir -p $(BUILD_DIR)
 	cd $(SRC_DIR) && $(GO_BUILD) -o ../$(BUILD_DIR)/release-check ./update/releasecheck
 
-# The live link that is built into the part in Rust (Docker). After a change of crates/plugin-link: this, then rust
+# The live link that is built into the program (Docker). After a change of crates/plugin-link: this, then make
 plugin-link:
 	../../crates/plugin-link/build.sh $(CURDIR)/daemon/src/plugins/plugin-link.so
 	../../scripts/program-sources.sh link >daemon/src/plugins/plugin-link.sources
-
-# The part in Rust (Docker). It is committed: `make` needs only Go. Neither VERSION nor the name is in it
-RUST_OUT  := $(SRC_DIR)/rustpart/program
-rust:
-	@mkdir -p $(BUILD_DIR)
-	../../scripts/program-sources.sh >$(BUILD_DIR)/program.sources # before: somebody can change a file while it builds
-	env -u PUSH_HACK_VERSION -u PUSH_HACK_NAME ../../scripts/rust-program.sh push-manager $(RUST_OUT)
-	../../scripts/program-sources.sh program >>$(BUILD_DIR)/program.sources
-	mv $(BUILD_DIR)/program.sources $(RUST_OUT).sources
 
 # Its tests, only on Linux (Docker)
 test-rust:
@@ -143,12 +134,6 @@ test-compare:
 # All that can go wrong with the part in Rust: Go must answer. Also updates. Docker, Go, python3, 10 minutes
 test-back:
 	test/back.sh
-
-fmt:
-	cd $(SRC_DIR) && go fmt ./...
-
-vet:
-	cd $(SRC_DIR) && go vet ./...
 
 clean:
 	rm -rf $(BUILD_DIR) $(BINARY)

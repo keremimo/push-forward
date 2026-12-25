@@ -5,7 +5,8 @@
 #   scripts/rust-program.sh --test PACKAGE   its tests, in the same place
 #   scripts/rust-program.sh --clippy PACKAGE clippy there, for what only builds on Linux
 #
-# PUSH_HACK_VERSION and PUSH_HACK_NAME go into the program (the Makefiles set them).
+# PUSH_HACK_VERSION, _NAME, _SLUG, _UPDATE_URL, _BRIDGE_URL and _RELEASE_KEYS go into the program (the
+# Makefiles set them).
 # BOX_OPTIONS: more options for docker run, in all three. TEST_ARGS: for cargo test, only --test.
 # NATIVE=1: its tests on this computer's own processor, for tests that Rosetta stops (only --test).
 # Cargo's downloads stay in build/cargo of the folder it is called from.
@@ -42,7 +43,8 @@ in_box() { # <commands>
     tar -C "$ROOT" --no-xattrs -cf - "${SRC[@]}" | docker run --rm -i --platform "$PLATFORM" ${BOX_OPTIONS:-} \
         -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -e CC_x86_64_unknown_linux_musl=gcc -e CC_aarch64_unknown_linux_musl=gcc \
         --tmpfs /small:size=64m,exec,mode=1777 \
-        -e PUSH_HACK_VERSION -e PUSH_HACK_NAME -v "$CACHE":/cargo "$IMAGE" \
+        -e PUSH_HACK_VERSION -e PUSH_HACK_NAME -e PUSH_HACK_SLUG -e PUSH_HACK_UPDATE_URL \
+        -e PUSH_HACK_BRIDGE_URL -e PUSH_HACK_RELEASE_KEYS -v "$CACHE":/cargo "$IMAGE" \
         sh -ec "for i in 1 2 3 4 5; do touch /cargo/.new && break; sleep 1; done
             mkdir /w; cd /w; tar -xf -; rustup target add $TARGET >&2; $1"
 }

@@ -23,6 +23,7 @@ hacks/*/src/keyboard-visualizer
 # Private keys, but for the ones that only tests use
 *.key
 !hacks/push-manager/src/update/testdata/sign/test-only-*.key
+!hacks/push-manager/daemon/src/update/tests/sign/test-only-*.key
 
 # Logs
 *.log

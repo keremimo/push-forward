@@ -19,7 +19,7 @@ has() { grep -qF -- "$1" "$R/out"; }
 mkdir "$C" "$R/bin" "$R/keys" "$R/tmp" "$R/trick"
 (cd "$REPO" && git ls-files -coz --exclude-standard -- VERSION brand.env CHANGELOG.md releasemeta.json .go-version \
     .gitignore Makefile keys core lib scripts remote-script hacks/push-manager hacks/push-catalog/{Makefile,hack.json,push-catalog,push-catalog.sh,src} \
-    hacks/push-display/{push_hook.so,start-guard,guard-watch,known-os,src/push_hook.c} |
+    Cargo.toml Cargo.lock crates hacks/push-display/{push_hook.so,start-guard,guard-watch,known-os,src/push_hook.c} |
     COPYFILE_DISABLE=1 tar --null -T - -cf -) | tar -xf - -C "$C" || fail copy
 TESTKEYS=$C/hacks/push-manager/src/update/testdata/sign
 mkdir "$C/hacks/push-manager/src/standin"
@@ -30,6 +30,8 @@ else
     (cd "$C/hacks/push-manager/src" && go build -o "$R/bin/minisign" ./standin) || fail "stand-in"
 fi
 rm -r "$C/hacks/push-manager/src/standin"
+cp "$REPO/scripts/test/rust_standin.sh" "$C/scripts/rust-program.sh"
+chmod +x "$C/scripts/rust-program.sh"
 PATH=$R/bin:$PATH
 export MINISIGN_CONFIG_DIR=$R/keys
 for K in minisign second other; do
@@ -79,7 +81,7 @@ refuses() {
     has "$1" || fail "does not say '$1'"
     [ -z "$(ls dist/*.minisig* dist/*.new 2>/dev/null)" ] || fail "signature left behind"
 }
-early() { refuses "$@"; has "Building" && fail "stops only after the build"; }
+early() { refuses "$@"; has "rust-program.sh" && fail "stops only after the build"; }
 
 git init -q . || fail init
 echo $V >VERSION
