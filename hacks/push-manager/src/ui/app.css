@@ -836,7 +836,7 @@ body.win-on #footer { display: none; }
 #win-page { border-top: 1px solid var(--border); font-size: 14px; }
 #win-page > span { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 #win-page[hidden] { display: none; }
-#win-page a { text-decoration: none; }
+#win-page a { display: inline-flex; align-items: center; text-decoration: none; }
 #win-page #win-page-app { flex: 1 1 100%; font-size: 13px; color: var(--grey-mid); }
 #win-page-app[hidden] { display: none; }
 #win-answer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 100%; font-size: 13px; }
