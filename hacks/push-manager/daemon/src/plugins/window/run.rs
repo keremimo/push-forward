@@ -2,6 +2,7 @@
 //! thread is their parent. They end with it, see `be_small` in window/src/window.rs.
 
 use super::pace::{Pace, SHARES};
+use super::registry::Both;
 use super::screen::{Programs, ready};
 use super::wine::{Crowd, Held, SCREEN as WIDE, Wine};
 use super::{Phase, SETUP, Windows, devices};
@@ -116,7 +117,16 @@ pub fn window(all: &Windows, store: &Store, number: u64) -> Result<(), String> {
     if plugin == SETUP {
         let job = all.all().setup.as_ref().map(|s| s.job.clone());
         let Some(job) = job else { return Ok(()) };
-        let ended = one(all, number, &programs, What::Setup(&job), false, &stop).0;
+        let ended = one(
+            all,
+            store,
+            number,
+            &programs,
+            What::Setup(&job),
+            false,
+            &stop,
+        )
+        .0;
         let why = ended.as_ref().err().map_or("its window was closed", |e| e);
         all.all().setup_lost(why);
         return ended;
@@ -133,7 +143,7 @@ pub fn window(all: &Windows, store: &Store, number: u64) -> Result<(), String> {
     let link = device.map(|(_, socket)| socket);
     let gpu = has_gpu(&programs.home) && !all.all().no_gpu.contains(&plugin);
     let what = What::Plugin(&bundle, link.as_deref());
-    let (ended, soon) = one(all, number, &programs, what, gpu, &stop);
+    let (ended, soon) = one(all, store, number, &programs, what, gpu, &stop);
     if !(gpu && soon) || stop.stopped() {
         return ended;
     }
@@ -149,7 +159,7 @@ pub fn window(all: &Windows, store: &Store, number: u64) -> Result<(), String> {
         }
     });
     report("Opening the window without the graphics chip", 0, 0);
-    one(all, number, &programs, what, false, &stop).0
+    one(all, store, number, &programs, what, false, &stop).0
 }
 
 /// All users can open it: the programs run as one without groups.
@@ -161,6 +171,7 @@ fn has_gpu(home: &Path) -> bool {
 /// true: a program ended by itself, before the window was open or soon after.
 fn one(
     all: &Windows,
+    store: &Store,
     number: u64,
     programs: &Programs,
     what: What,
@@ -176,7 +187,7 @@ fn one(
         What::Plugin(bundle, _) => bundle.file_name().unwrap_or_default().to_string_lossy(),
         What::Setup(_) => "installer".into(),
     };
-    let Opened { said, .. } = opened; // both have ended now
+    let said = opened.end(store);
     if alive.is_err() {
         let said = said
             .lock()
@@ -195,7 +206,7 @@ struct Opened {
     program: Program,
     screen: Program,
     /// Of a Windows plugin.
-    wine: Option<Held>,
+    wine: Option<(Held, Both)>,
     news: Receiver<News>,
     said: Said,
     socket: PathBuf,
@@ -369,7 +380,7 @@ impl Opened {
         Ok(Opened {
             program,
             screen,
-            wine: wine.map(|wine| Held(wine.crowd)),
+            wine: wine.map(|wine| (Held(wine.crowd), wine.before)),
             news,
             said,
             socket,
@@ -385,6 +396,21 @@ impl Opened {
                 What::Plugin(..) => None,
             },
         })
+    }
+
+    /// Ends all. What a Windows plugin has stored in the registry stays.
+    fn end(self, store: &Store) -> Said {
+        drop((self.program, self.screen));
+        if let Some((held, before)) = self.wine {
+            if !held.0.save() {
+                log::line("window: Wine's server does not end");
+            }
+            drop(held);
+            if let Err(e) = store.keep_settings(&before) {
+                log::line(&format!("window: the plugin's settings: {e}"));
+            }
+        }
+        self.said
     }
 
     /// Until one of them ends or must end.
@@ -412,7 +438,7 @@ impl Opened {
     ) -> Result<(), String> {
         let both = [&self.screen, &self.program].map(|p| Pid::from_child(&p.0));
         let touch = all.with(number, |s| s.touch.clone()).unwrap_or_default();
-        let crowd = self.wine.as_ref().map(|held| held.0.clone());
+        let crowd = self.wine.as_ref().map(|(held, _)| held.0.clone());
         let _pace = Pace::hold(both, crowd, SHARES[usize::from(!self.gpu)], touch);
         let begun = Instant::now();
         let (mut open, mut last) = (false, Instant::now());
@@ -460,7 +486,7 @@ impl Opened {
             if open && last.elapsed() > FROZEN {
                 return Err("The plugin does not answer any more. Live is not affected.".into());
             }
-            let wine = match self.wine.as_ref().map(|held| held.0.memory(both[1])) {
+            let wine = match self.wine.as_ref().map(|(held, _)| held.0.memory(both[1])) {
                 Some(None) if open => {
                     return Err("The plugin has stopped. Live is not affected.".into());
                 }

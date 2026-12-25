@@ -62,6 +62,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use store::{Applied, Store};
+use window::NOT_GIVEN;
 
 /// All routes are here. false: Go answers them.
 pub const READY: bool = true;
@@ -475,6 +476,13 @@ impl Plugins {
             log::line(&format!("plugins: {note}"));
         }
         self.page().job.notes.extend_from_slice(notes);
+    }
+
+    /// Those that begin so.
+    fn forget_error(&self, start: &str) {
+        let error = &mut self.page().job.error;
+        let all = error.split("; ").filter(|e| !e.starts_with(start));
+        *error = all.collect::<Vec<_>>().join("; ");
     }
 
     fn add_error(&self, e: &str) {
@@ -997,13 +1005,19 @@ impl Plugins {
             let steady = store.hold(HOLD).map_err(conflict)?;
             let newest = Arc::new(Mutex::new(None));
             let (all, found) = (self.clone(), newest.clone());
-            let stopped = move |until| match caught(|| steady.apply(until)) {
-                Ok(done) => {
-                    all.add_notes(&done.notes);
-                    all.add_error(&done.error);
-                    *found.lock().unwrap_or_else(PoisonError::into_inner) = Some(done.newest);
+            let with = store.clone();
+            let stopped = move |until| {
+                match caught(|| steady.apply(until)) {
+                    Ok(done) => {
+                        all.add_notes(&done.notes);
+                        all.add_error(&done.error);
+                        *found.lock().unwrap_or_else(PoisonError::into_inner) = Some(done.newest);
+                    }
+                    Err(e) => all.add_error(&e),
                 }
-                Err(e) => all.add_error(&e),
+                all.forget_error(NOT_GIVEN); // of the restart before
+                let given = caught(|| with.give_settings(until)).and_then(|given| given);
+                all.add_error(&given.err().unwrap_or_default());
             };
             let all = self.clone();
             let after = move || {
@@ -1041,7 +1055,7 @@ async fn texts<const N: usize>(request: Request, keys: [&str; N]) -> Result<[Str
 
 impl Shows {
     fn json(&self) -> Value {
-        json!({
+        let mut all = json!({
             "rows": self.rows.iter().map(row).collect::<Vec<_>>(),
             "job": shown(&self.job),
             "scan": match self.scan {
@@ -1060,7 +1074,11 @@ impl Shows {
                 "waits": self.windows.waits,
             },
             "error": self.error,
-        })
+        });
+        if self.windows.settings {
+            all["windows"]["settings"] = true.into();
+        }
+        all
     }
 }
 

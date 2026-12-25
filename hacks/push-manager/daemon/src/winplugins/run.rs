@@ -161,6 +161,9 @@ impl Runner for Programs {
     ) -> Result<Vec<u8>, RunError> {
         let mut run = self.with(wine, limit, stop);
         let program = wine.program();
+        if args.starts_with(&["reg".as_ref(), "import".as_ref()]) {
+            run.nice = 0; // Live is off, and the user waits
+        }
         let args = [&[program.as_os_str()], args].concat();
         match on {
             Screen::None => {}

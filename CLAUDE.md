@@ -433,7 +433,8 @@ Rules that must not break:
   plugin.
 - **The window of a Windows plugin** has a Wine folder and a wineserver of its own
   (`daemon/src/plugins/window/wine.rs`). Only processes with exactly that `WINEPREFIX` may be held or
-  ended, by pidfd. Never start one of them in Live's folder.
+  ended, by pidfd. Never start one of them in Live's folder. What the plugin stored in this registry
+  reaches Live's only while Live is stopped (`registry.rs`). It never holds the start of Live.
 - **The window of an installer** (`daemon/src/plugins/window/setup.rs`) is the other way round: the installer
   must write into Live's Wine folder. It goes through `run_beside`, on a screen and a Wine desktop of its
   own, never on Live's `DISPLAY`. Only programs of its job are ended (`winplugins::run::ours`), none is

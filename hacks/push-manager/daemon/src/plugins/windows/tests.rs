@@ -122,6 +122,18 @@ impl Windows for Wine {
         done.map_err(|_| "no".into())
     }
 
+    fn import(&self, data: &[u8], _: Duration) -> Result<(), String> {
+        let data: Vec<_> = data
+            .chunks(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        self.say(String::from_utf16(&data).unwrap());
+        match self.fails.lock().unwrap().clone() {
+            fails if fails.is_empty() => Ok(()),
+            fails => Err(fails),
+        }
+    }
+
     fn loader(&self) -> PathBuf {
         self.loader.clone()
     }
@@ -820,4 +832,58 @@ fn no_time_leaves_it_for_the_next_restart() {
     assert!(sh.needs_restart(&sh.state()));
     sh.restarted();
     assert_eq!(names(&sh.top.join("vst3")), ["Linux.vst3"]);
+}
+
+/// A serial number that a window stored.
+#[test]
+fn settings_of_a_window_go_in_at_the_restart() {
+    let (sh, wine) = shop();
+    wine.asked();
+    let dir = sh.top.join("windows-plugins");
+    let run = sh.top.join("plugin-window/run/wine/prefix");
+    fs::create_dir_all(&run).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    let put = |user: &str| {
+        put(&run.join("user.reg"), user.as_bytes());
+        put(&run.join("system.reg"), b"");
+    };
+    let soon = || Instant::now() + Duration::from_secs(60);
+    let before = Default::default();
+    // nothing of a plugin
+    put("[Software\\\\Wine\\\\Fonts] 1\n\"LogPixels\"=dword:000000c0\n");
+    sh.keep_settings(&before).unwrap();
+    assert!(!sh.settings_wait() && !sh.needs_restart(&sh.state()));
+    sh.give_settings(soon()).unwrap();
+    assert_eq!(wine.asked(), [""; 0]);
+
+    put("[Software\\\\Maker] 1\n\"serial\"=\"1\"\n");
+    sh.keep_settings(&before).unwrap();
+    put("[Software\\\\Maker] 1\n\"size\"=dword:00000002\n");
+    sh.keep_settings(&before).unwrap();
+    assert!(sh.needs_restart(&sh.state()) && sh.windows_shown(&sh.state()).settings);
+    // it stays after a trouble, and when there is no time
+    *wine.fails.lock().unwrap() = "no".into();
+    assert!(sh.give_settings(soon()).unwrap_err().ends_with("again: no"));
+    let asked = wine.asked();
+    assert!(sh.give_settings(Instant::now()).is_err());
+    assert_eq!(wine.asked(), [""; 0]);
+    wine.fails.lock().unwrap().clear();
+    // off: it waits
+    sh.set_switch(OFF).unwrap();
+    assert!(!sh.windows_shown(&sh.state()).settings);
+    sh.give_settings(soon()).unwrap();
+    assert_eq!(wine.asked(), [""; 0]);
+    sh.set_switch(ON).unwrap();
+    sh.give_settings(soon()).unwrap();
+    assert_eq!(wine.asked(), asked);
+    let text = "[HKEY_CURRENT_USER\\Software\\Maker]\r\n\"serial\"=hex(1):31,00,00,00\r\n\"size\"=dword:00000002\r\n";
+    assert!(asked[0].ends_with(text), "{asked:?}");
+    assert!(!sh.settings_wait() && names(&dir).is_empty());
+
+    // through a link of the user: nothing
+    fs::remove_file(run.join("user.reg")).unwrap();
+    let away = sh.top.join("away");
+    fs::write(&away, "[Software\\\\Maker] 1\n").unwrap();
+    std::os::unix::fs::symlink(&away, run.join("user.reg")).unwrap();
+    assert!(sh.keep_settings(&before).is_err() && !sh.settings_wait());
 }
