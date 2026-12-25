@@ -1,22 +1,23 @@
-//! The routes, asked as Go asks them. This program starts itself as the Rust part, see src/tests.rs.
+//! The routes, asked over the network. This program starts itself as the worker, see tests/worker.rs.
 
 mod fuse;
 
 use super::*;
-use crate::tests::go::{Folder as Temp, Go, until};
+use crate::tests::go::{Folder as Temp, until};
+use crate::tests::worker::{self, Worker};
 use std::fs::{self, File, Permissions};
 use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-/// Not a test: the Rust part, started by `Push::new`.
+/// Not a test: the worker, started by `Push::new`.
 #[test]
 #[ignore = "the others start it"]
 fn files_part() {
-    crate::web::exit(crate::web::run(&["files"], |app| {
+    worker::begin(|app| {
         let top = app.hello.config_dir.parent().unwrap().to_owned();
         if top.join("on-sync").exists() {
             let steps = steps::tests::with_script(app.tmp(), top);
@@ -28,12 +29,12 @@ fn files_part() {
             return routes(app).merge(more);
         }
         routes(app)
-    }))
+    })
 }
 
-/// Roots data/music, other, media, as Go's `hello` says it.
+/// Roots data/music, other, media, as `hello` says it.
 struct Push {
-    go: Go,
+    worker: Worker,
     top: Temp,
 }
 
@@ -105,7 +106,6 @@ impl Push {
             "--ignored",
             "--nocapture",
         ]);
-        let go = Go::new(command, &top.0);
         let mut hello = serde_json::json!({
             "version": "1", "name": "Test", "show_hidden": false, "read_only": false,
             "max_upload_mb": 64, "quiet": false,
@@ -119,9 +119,9 @@ impl Push {
                 hello[key] = value.clone();
             }
         }
-        go.send(&serde_json::json!({ "hello": hello }).to_string(), &[]);
-        go.want_ready(r#"{"ready":["files"]}"#);
-        Push { go, top }
+        let hello = serde_json::json!({ "hello": hello }).to_string();
+        let worker = Worker::start(command, &top.0, &hello);
+        Push { worker, top }
     }
 
     fn at(&self, p: &str) -> PathBuf {
@@ -153,8 +153,8 @@ impl Push {
         all.join(" ")
     }
 
-    fn begin(&self, path: &str, kind: &str, length: usize) -> UnixStream {
-        let mut to = self.go.connect();
+    fn begin(&self, path: &str, kind: &str, length: usize) -> TcpStream {
+        let mut to = self.worker.connect();
         let top = self.top.0.to_str().unwrap();
         let path = path.replace("TOP", top);
         write!(
@@ -189,7 +189,7 @@ impl Push {
     }
 }
 
-fn answer(mut from: UnixStream) -> Answer {
+fn answer(mut from: TcpStream) -> Answer {
     let mut all = Vec::new();
     let _ = from.read_to_end(&mut all);
     let n = all.windows(4).position(|w| w == b"\r\n\r\n");
@@ -293,28 +293,13 @@ fn download() {
     let p = Push::new();
     p.write("data/music/a b\n.wav", "sound");
     let a = p.get("/api/download?path=TOP/data/music/a+b%0A.wav");
-    a.want(200, "");
+    a.want(200, "sound");
     assert!(
         a.head.contains("attachment; filename=\"a b .wav\""),
         "{}",
         a.head
     );
-    assert!(!a.head.contains("content-type"));
-    let (text, with) = p.go.receive().unwrap();
-    let n = a
-        .head
-        .split("push-part-file: ")
-        .nth(1)
-        .unwrap()
-        .lines()
-        .next()
-        .unwrap();
-    assert!(text.contains(n) && with.len() == 1, "{text} {n}");
-    let mut data = String::new();
-    File::from(with.into_iter().next().unwrap())
-        .read_to_string(&mut data)
-        .unwrap();
-    assert_eq!(data, "sound");
+    assert!(a.head.contains("\ncontent-type: audio/"), "{}", a.head);
 
     p.write("data/music/set/sub/x", "x");
     p.write("data/music/set/big", vec![3; 30 << 20]);
@@ -359,7 +344,7 @@ fn a_zip_that_cannot_be_whole_breaks_off() {
     fs::remove_file(p.at("data/music/set/b")).unwrap();
     let a = answer(from);
     assert!(a.status == 200 && a.broken);
-    until("logged", || p.go.log().contains("ZIP breaks off"));
+    until("logged", || p.worker.log().contains("ZIP breaks off"));
 }
 
 #[test]
@@ -485,7 +470,7 @@ fn the_limit() {
     // promised: refused before the first byte
     answer(p.begin("/api/upload?path=TOP/other", BOUNDARY, (1 << 20) + 1)).want(413, too_big);
     // not promised
-    let mut to = p.go.connect();
+    let mut to = p.worker.connect();
     let top = p.top.0.display();
     write!(to, "POST /api/upload?path={top}/other HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: {BOUNDARY}\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
     let body = form(&[file("y", &vec![1; 1 << 20])]);
@@ -753,7 +738,7 @@ fn real_disks_full_and_gone() {
         r#"{"old":"TOP/other/back","new":"TOP/media/stick/back"}"#,
     );
     assert_eq!(a.status, 500);
-    // the end of Go in the middle of an upload leaves nothing on the drive
+    // our end in the middle of an upload leaves nothing on the drive
     let mut to = p.begin("/api/upload?path=TOP/media/stick", BOUNDARY, 9 << 20);
     to.write_all(&file("half", &vec![1; 1 << 20])).unwrap();
     let hidden = || {
@@ -762,9 +747,9 @@ fn real_disks_full_and_gone() {
             .count()
     };
     until("it has begun", || hidden() == 1);
-    let Push { mut go, top } = p;
-    go.link = None;
-    go.want_end(Duration::from_secs(3));
+    let Push { mut worker, top } = p;
+    worker.end();
+    worker.want_end(Duration::from_secs(3));
     let left = fs::read_dir(top.0.join("media/stick")).unwrap();
     assert!(
         left.map(|e| e.unwrap().file_name())
@@ -1464,14 +1449,14 @@ fn others_answer(p: &Push) {
 }
 
 /// So many of them at once. Those that wait hear 503, three stay in the drive.
-fn crowd(p: &Push, n: usize, paths: &[&str]) -> Vec<UnixStream> {
+fn crowd(p: &Push, n: usize, paths: &[&str]) -> Vec<TcpStream> {
     let all = (0..n).map(|i| p.begin(paths[i % paths.len()], "", 0));
     let all = all.collect();
     std::thread::sleep(Duration::from_millis(500));
     all
 }
 
-fn statuses(all: Vec<UnixStream>) -> [usize; 2] {
+fn statuses(all: Vec<TcpStream>) -> [usize; 2] {
     let codes = all.into_iter().map(|c| answer(c).status);
     codes.fold([0, 0], |[good, busy], code| match code {
         200 => [good + 1, busy],

@@ -3,6 +3,7 @@
 
 pub mod go;
 pub mod part;
+pub mod worker;
 
 use crate::link::Turn;
 use crate::owner::Owner;

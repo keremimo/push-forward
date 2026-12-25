@@ -1,9 +1,9 @@
-//! The routes, seen from Go, with made-up /proc and /sys. Real drives: the test that is ignored, and
+//! The routes, asked over the network, with made-up /proc and /sys. Real drives: the test that is ignored, and
 //! test/compare.
 
 use super::*;
-use crate::tests::go::{Folder, Go, answer, get_on, hello, until};
-use crate::{log, web};
+use crate::tests::go::{Folder, answer, get_on, hello, until};
+use crate::tests::worker::{self, Worker};
 use rustix::fs::{CWD, FileType, Mode, OFlags, mknodat};
 use rustix::mount::{MountFlags, UnmountFlags, mount, unmount};
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 #[test]
 #[ignore = "the others start it"]
 fn started_part() {
-    let e = web::run(&["files"], |app| {
+    worker::begin(|app| {
         let dir = app.hello.config_dir.clone();
         let at = At {
             proc: dir.join("proc"),
@@ -54,9 +54,7 @@ fn started_part() {
         } else {
             routes_at(app, at)
         }
-    });
-    log::line(&format!("ends: {e}"));
-    std::process::exit(1);
+    })
 }
 
 fn until_gone(path: &Path) {
@@ -67,7 +65,7 @@ fn until_gone(path: &Path) {
 
 /// The part, and a folder with all that it sees.
 struct System {
-    go: Go,
+    worker: Worker,
     dir: Folder,
 }
 
@@ -87,14 +85,12 @@ impl System {
             .arg0("pm-parts")
             .args(["--exact", "system::tests::started_part"])
             .args(["--ignored", "--nocapture"]);
-        let go = Go::new(command, &dir.0);
         let at = dir.0.to_str().unwrap();
         let hello = hello(&dir.0, false)
             .replace("\"/data\"", &format!("\"{at}/files\""))
             .replace("\"/run/media\"", &format!("\"{at}/media\""));
-        go.send(&change(hello), &[]);
-        go.want_ready(r#"{"ready":["files"]}"#);
-        System { go, dir }
+        let worker = Worker::start(command, &dir.0, &change(hello));
+        System { worker, dir }
     }
 
     fn at(&self, path: &str) -> PathBuf {
@@ -109,8 +105,8 @@ impl System {
     }
 
     /// Sends one request, without waiting for the answer.
-    fn ask(&self, head: &str, body: &str) -> std::os::unix::net::UnixStream {
-        let mut stream = self.go.connect();
+    fn ask(&self, head: &str, body: &str) -> std::net::TcpStream {
+        let mut stream = self.worker.connect();
         write!(
             stream,
             "{head} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}",
@@ -122,7 +118,7 @@ impl System {
 
     #[track_caller]
     fn json(&self, path: &str) -> Value {
-        let (status, body) = self.go.get(path);
+        let (status, body) = self.worker.get(path);
         assert_eq!(status, 200, "{body}");
         serde_json::from_str(&body).unwrap()
     }
@@ -204,7 +200,7 @@ const LOOKS: [&str; 2] = [
 #[test]
 fn stats_of_programs() {
     let s = System::new();
-    let ours = s.go.child.id();
+    let ours = s.worker.child.id();
     s.hack(
         "push-manager",
         r#"{"name": "Push Manager", "binary": "push-manager"}"#,
@@ -395,7 +391,7 @@ fn hotspot_password() {
         prefs("Live 11.3", r#"{"HOTSPOT_password": "capital"}"#),
         "capital"
     );
-    assert!(!s.go.log().contains("capital") && !s.go.log().contains("word"));
+    assert!(!s.worker.log().contains("capital") && !s.worker.log().contains("word"));
 }
 
 #[test]
@@ -451,7 +447,7 @@ fn a_disk_that_hangs_stops_only_stats() {
     others_answer(&s);
     fs::remove_file(s.at("a/hangs")).unwrap();
     assert_eq!(done.iter().collect::<Vec<_>>(), [200; PLACES]);
-    assert_eq!(s.go.get("/api/stats").0, 200);
+    assert_eq!(s.worker.get("/api/stats").0, 200);
 }
 
 // a process that is stuck can hold its command line, and a hack.json can be a pipe
@@ -473,7 +469,7 @@ fn a_first_look_that_hangs_stops_only_stats() {
         s.write("media/GOOD/x", "");
         fs::remove_file(s.at("media/GOOD/x")).unwrap();
         let good = format!("/api/unmount?path={}", s.at("media/GOOD").display());
-        assert_eq!(s.go.get(&good).0, 200, "{file}");
+        assert_eq!(s.worker.get(&good).0, 200, "{file}");
         fs::rename(s.at(file), s.at("pipe")).unwrap(); // later looks find nothing
         let mut open = fs::File::options();
         open.write(true)
@@ -506,8 +502,8 @@ fn answers(s: &System, n: usize, head: &str) -> Receiver<u16> {
 #[track_caller]
 fn others_answer(s: &System) {
     let start = Instant::now();
-    for path in ["/ping", "/api/roots", "/api/input/usbhid/status"] {
-        assert_eq!(s.go.get(path).0, 200, "{path}");
+    for path in ["/api/status", "/api/roots", "/api/input/usbhid/status"] {
+        assert_eq!(s.worker.get(path).0, 200, "{path}");
     }
     assert!(
         start.elapsed() < Duration::from_secs(1),
@@ -578,7 +574,7 @@ fn no_roots_is_an_empty_list() {
             format!("{}null{}", &hello[..from], &hello[to + 1..])
         },
     );
-    assert_eq!(s.go.get("/api/roots"), (200, "[]\n".into()));
+    assert_eq!(s.worker.get("/api/roots"), (200, "[]\n".into()));
     let head = s.ask("GET /api/roots HTTP/1.1\r\nConnection: close\r\nX:", "");
     let all = std::io::read_to_string(head).unwrap().to_lowercase();
     assert!(
@@ -592,14 +588,14 @@ fn unmount_only_drives() {
     let s = System::new();
     let media = s.at("media").display().to_string();
     let only = (403, "only /run/media/* paths allowed\n".to_string());
-    let off = |path: &str| s.go.get(&format!("/api/unmount?path={path}"));
+    let off = |path: &str| s.worker.get(&format!("/api/unmount?path={path}"));
     for no in ["", ".", "/", "/data", "STICK", "%00"] {
         assert_eq!(off(no), only, "{no}");
     }
     for no in ["", "/", "/..", "/a/b", "2/x", "/x/..", "/../x"] {
         assert_eq!(off(&format!("{media}{no}")), only, "{no}");
     }
-    assert_eq!(s.go.get("/api/unmount"), only);
+    assert_eq!(s.worker.get("/api/unmount"), only);
     for (asked, name) in [
         ("/STICK", "STICK"),
         ("//x/.././My+drive%20%C3%A4/", "My drive ä"),
@@ -636,7 +632,10 @@ fn a_drive_that_hangs_stops_nothing_else() {
     let done = answers(&s, 30, &format!("POST /api/unmount?path={media}/HANGS"));
     until("begun", || s.at("media/HANGS/begun").exists());
     let start = Instant::now();
-    assert_eq!(s.go.get(&format!("/api/unmount?path={media}/GOOD")).0, 200);
+    assert_eq!(
+        s.worker.get(&format!("/api/unmount?path={media}/GOOD")).0,
+        200
+    );
     assert!(
         start.elapsed() < Duration::from_secs(1),
         "{:?}",
@@ -644,17 +643,17 @@ fn a_drive_that_hangs_stops_nothing_else() {
     );
     assert_eq!(done.iter().take(29).collect::<Vec<_>>(), [503; 29]); // one runs
     others_answer(&s);
-    assert_eq!(s.go.get("/api/stats").0, 200);
+    assert_eq!(s.worker.get("/api/stats").0, 200);
     fs::remove_file(s.at("media/HANGS/hangs")).unwrap();
     assert_eq!(done.iter().collect::<Vec<_>>(), [200]);
-    let again = s.go.get(&format!("/api/unmount?path={media}/HANGS"));
+    let again = s.worker.get(&format!("/api/unmount?path={media}/HANGS"));
     assert_eq!(again, (500, "HANGS: No such file or directory\n".into()));
 }
 
 /// Asks and goes away, when the part has it.
 fn ask_and_leave(s: &System, head: &str, body: &str) {
     let _stream = s.ask(head, body);
-    assert_eq!(s.go.get("/ping").0, 200);
+    assert_eq!(s.worker.get("/api/status").0, 200);
     sleep(Duration::from_millis(100));
 }
 
@@ -692,8 +691,8 @@ fn a_waiting_change_does_not_hold_up_the_end() {
     let _held = s.ask("POST /api/input/usbhid", ON);
     until("begun", || s.at("pid2").exists());
     ask_and_leave(&s, "POST /api/input/usbhid", r#"{"enabled": false}"#);
-    s.go.link = None;
-    s.go.want_end(Duration::from_secs(1));
+    s.worker.end();
+    s.worker.want_end(Duration::from_secs(1));
     s.want_ended();
     sleep(Duration::from_millis(200));
     assert_eq!(fs::read_to_string(s.at("said")).unwrap(), "usbhid\n");
@@ -720,7 +719,7 @@ fn usbhid() {
     let s = System::new();
     let state = |on: bool| (200, format!("{{\n  \"enabled\": {on}\n}}\n"));
     assert_eq!(
-        s.go.get("/api/input/usbhid"),
+        s.worker.get("/api/input/usbhid"),
         (405, "POST required\n".into())
     );
     s.modprobe(r#"d=$(dirname "$0"); echo "$*" >>$d/said
@@ -741,9 +740,9 @@ fn usbhid() {
         assert_eq!(s.usbhid(body), bad, "{body:.40}");
     }
     assert!(!s.at("said").exists());
-    assert_eq!(s.go.get("/api/input/usbhid/status"), state(false));
+    assert_eq!(s.worker.get("/api/input/usbhid/status"), state(false));
     assert_eq!(s.usbhid(r#"{"x": {}, "enabled": true}"#), state(true));
-    assert_eq!(s.go.get("/api/input/usbhid/status"), state(true));
+    assert_eq!(s.worker.get("/api/input/usbhid/status"), state(true));
     assert_eq!(s.usbhid(r#"{"enabled": false}"#), state(false));
     assert_eq!(
         fs::read_to_string(s.at("said")).unwrap(),
@@ -782,7 +781,7 @@ fn modprobe_that_fails() {
 #[test]
 fn modprobe_gets_nothing_of_ours() {
     let s = System::new();
-    let _more = s.go.connect();
+    let _more = s.worker.connect();
     s.modprobe("env | grep -v '^PWD=\\|^_=\\|^SHLVL='; ls -l /proc/self/fd >&2; exit 1");
     let (_, text) = s.usbhid(r#"{"enabled": true}"#);
     let mut env: Vec<_> = text
@@ -790,7 +789,7 @@ fn modprobe_gets_nothing_of_ours() {
         .take_while(|l| !l.starts_with("total"))
         .collect();
     env.sort();
-    assert!(env.len() == 2 && env[0] == "PATH=/usr/bin:/bin", "{text}"); // TMPDIR: of go.rs
+    assert!(env.len() == 2 && env[0] == "PATH=/usr/bin:/bin", "{text}"); // TMPDIR: of worker.rs
     assert!(text.contains(" 0 -> /dev/null\n"), "{text}");
     assert_eq!(text.matches("-> pipe:").count(), 2, "{text}");
     for ours in ["socket:", "anon_inode", "files-tmp", "log", "memfd"] {
@@ -810,7 +809,8 @@ fn modprobe_that_hangs_is_stopped() {
     s.want_ended();
     until("reaped", || !s.process("pid").exists());
     assert!(
-        s.go.log()
+        s.worker
+            .log()
             .contains("parts: modprobe usbhid: stopped after 3 s\n")
     );
     s.modprobe("exec yes"); // never stops talking
@@ -847,8 +847,8 @@ fn modprobe_ends_with_us() {
     s.modprobe(HANGS);
     let _held = s.ask("POST /api/input/usbhid", ON);
     until("begun", || s.at("pid2").exists());
-    s.go.link = None;
-    s.go.want_end(Duration::from_secs(1));
+    s.worker.end();
+    s.worker.want_end(Duration::from_secs(1));
     let start = Instant::now();
     s.want_ended();
     assert!(
@@ -937,7 +937,8 @@ fn real_drives() {
         json!({"path": stick, "name": "STICK", "exists": true, "removable": true})
     );
     let off = |name: &str| {
-        s.go.get(&format!("/api/unmount?path={}/{name}", media.display()))
+        s.worker
+            .get(&format!("/api/unmount?path={}/{name}", media.display()))
     };
     assert_eq!(off("LINK"), (500, "LINK: Invalid argument\n".into()));
     assert!(
@@ -984,7 +985,7 @@ fn real_places() {
     let near = got["disk"]["free"].as_u64().unwrap().abs_diff(free);
     assert!(near < 1 << 30, "not what others may use: {near}"); // somebody else writes too
     assert!(got["uptime_seconds"].as_f64().unwrap() > 1.0);
-    let mut one = s.go.connect();
+    let mut one = s.worker.connect();
     for _ in 0..2 {
         assert_eq!(get_on(&mut one, "/api/stats").0, 200); // the connection lives on
     }

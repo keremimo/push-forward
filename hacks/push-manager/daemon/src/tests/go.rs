@@ -193,14 +193,14 @@ pub fn hello(dir: &Path, quiet: bool) -> String {
 
 /// The connection can be used again after it.
 #[track_caller]
-pub fn get_on(stream: &mut UnixStream, path: &str) -> (u16, String) {
+pub fn get_on(stream: &mut (impl Read + Write), path: &str) -> (u16, String) {
     write!(stream, "GET {path} HTTP/1.1\r\nHost: push\r\n\r\n").unwrap();
     answer(stream)
 }
 
 /// Status and body of an answer with a length.
 #[track_caller]
-pub fn answer(stream: &mut UnixStream) -> (u16, String) {
+pub fn answer(stream: &mut impl Read) -> (u16, String) {
     let mut head = Vec::new();
     while !head.ends_with(b"\r\n\r\n") {
         let mut one = [0];
