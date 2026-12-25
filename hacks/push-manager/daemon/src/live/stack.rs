@@ -26,6 +26,8 @@ pub const NOT_QUIT: &str = "Live was not restarted, so no plugin changed: Cancel
 pub const NEVER_SAVED: &str = "Live was not restarted: the open Set was never saved, and saving it did not work. Press the Save button on your Push, then try again.";
 /// Title of Live's questions. Another one: it asks for a file name, and nobody can see that.
 const QUESTION: &str = "Live";
+/// That other one, for a Set without a name.
+const FILE: &str = "Save Live Set As:";
 /// In the title of a Set with changes.
 const CHANGED: &str = "* - ";
 
@@ -163,6 +165,10 @@ pub struct Stack {
     pub trouble: String,
 }
 
+fn asks_to_save(w: &Window) -> bool {
+    matches!(&*w.title, QUESTION | FILE)
+}
+
 impl Stack {
     pub fn new(push: Arc<dyn Push>, times: Times, marker: PathBuf) -> Stack {
         Stack {
@@ -237,8 +243,10 @@ impl Stack {
     }
 
     fn quit_once(&mut self, live: &Process) -> Result<(), &'static str> {
-        let ids = |all: Vec<Window>| all.into_iter().map(|w| w.id).collect::<Vec<_>>();
-        let before = ids(self.push.windows(live).unwrap_or_default());
+        // a question of an earlier try is no old window: nobody else waits for its answer
+        let mut before = self.push.windows(live).unwrap_or_default();
+        before.retain(|w| !asks_to_save(w));
+        let before: Vec<_> = before.into_iter().map(|w| w.id).collect();
         self.push.quit(live);
         let (mut asked, mut quiet, mut open) = (false, 0, Vec::new());
         for look in 0..=QUIT {
@@ -267,6 +275,30 @@ impl Stack {
         }
         open.iter().for_each(|w| self.push.close(w)); // nobody answered
         Err(NOT_QUIT)
+    }
+
+    /// For the guard: who asked Live to quit is gone. Its question must not stay on the Push. Closed
+    /// is Cancel. The question can come a moment later, or Live quits and its launcher brings it back.
+    pub fn cancel(&mut self) {
+        let Some(live) = self.old.iter().find(|p| p.part == Part::Live).cloned() else {
+            return;
+        };
+        let mut closed = false;
+        self.looks(ASKS, |s| {
+            let Some(mut open) = s.push.windows(&live) else {
+                return true; // no look possible
+            };
+            open.retain(asks_to_save);
+            open.iter().for_each(|w| s.push.close(w));
+            closed |= !open.is_empty();
+            closed && open.is_empty() || !s.push.lives(&live)
+        });
+        if closed {
+            log::line("Live asked to save, and nobody waits for the answer: Cancel");
+        }
+        if !self.push.lives(&live) {
+            self.looks(UP, |s| s.still_up());
+        }
     }
 
     /// Save was pressed, for a Set without a name. The button Save of the Push gives it one.

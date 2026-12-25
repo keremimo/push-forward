@@ -321,7 +321,10 @@ pub fn guard(stack: &mut Stack, from: impl Read + AsFd, mut to: impl Write) -> i
     log::line("Push Manager is gone or hangs while it restarts Live");
     say("mine");
     let back = match last {
-        None => stack.not_stopped(),
+        None => {
+            stack.cancel();
+            stack.not_stopped()
+        }
         Some((action, number, _)) => {
             await_script(stack, action, number);
             if action == Action::Stop && stack.await_gone(true) {

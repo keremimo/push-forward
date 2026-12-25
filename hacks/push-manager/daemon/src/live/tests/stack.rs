@@ -1078,6 +1078,43 @@ fn quits_first() {
     }
 }
 
+/// Push Manager ended while Live asked. The question is there still, at the next restart.
+#[test]
+fn an_old_question() {
+    let made = Made::new(good);
+    let all = [window(1, "Untitled* - Ableton Live"), window(2, "Live")];
+    made.world().windows = Some(all.into());
+    made.world().quits = Some(|_| {}); // and it asks nothing new
+    let mut b = Bench::new(made.clone());
+    b.restart();
+    assert_eq!(made.calls(), ["quit", "close Live"]);
+    assert_eq!(b.page(), NOT_QUIT);
+}
+
+/// The guard closes what Live asks, also when it comes late, and nothing else.
+#[test]
+fn cancel() {
+    fn ask(w: &mut World) {
+        let all = w.windows.as_mut().unwrap();
+        all.extend([window(2, "Live"), window(3, "Save Live Set As:"), window(4, "Vital")]);
+    }
+    fn none(_: &mut World) {}
+    let both: &[&str] = &["close Live", "close Save Live Set As:"];
+    for (late, comes, want) in [(0, ask as fn(&mut World), both), (5, ask, both), (0, none, &[])] {
+        let made = Made::new(good);
+        made.world().windows = Some(vec![window(1, "Untitled* - Ableton Live")]);
+        let mut b = Bench::new(made.clone());
+        b.stack.protect().unwrap();
+        match late {
+            0 => comes(&mut made.world()),
+            _ => made.world().after(late, comes),
+        }
+        b.stack.cancel();
+        assert_eq!(made.calls(), want);
+        assert!(b.stack.not_stopped() && !b.stack.marked());
+    }
+}
+
 fn window(id: u32, title: &str) -> Window {
     Window {
         id,
