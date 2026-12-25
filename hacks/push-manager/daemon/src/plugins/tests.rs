@@ -64,6 +64,10 @@ impl Others for Played {
         self.now().busy
     }
 
+    fn asks(&self) -> bool {
+        false
+    }
+
     fn trouble(&self) -> String {
         self.now().trouble.clone()
     }

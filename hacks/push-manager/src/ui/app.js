@@ -2329,6 +2329,9 @@ async function plugFresh(then) {
   return null;
 }
 
+// a restart waits for this answer
+const PLUG_ASKS = 'Look at your Push: Live asks if it should save your Set.';
+
 // all buttons off?
 function plugOff() {
   const d = PLUG.data;
@@ -2352,7 +2355,7 @@ function plugRender() {
   // restart
   $('plug-bar').hidden = !d || !(restarting || d.restart_needed);
   $('plug-restart').hidden = restarting || !!PLUG.settle;
-  plugText('plug-bar-msg', restarting ? 'Live is restarting...'
+  plugText('plug-bar-msg', restarting && d.asks ? PLUG_ASKS : restarting ? 'Live is restarting...'
     : PLUG.settle ? 'Live is starting. It looks for new plugins.'
     : 'Live needs a restart.' + ((d && d.windows || {}).settings ? ' Then it also gets what a Windows plugin stored in its window, like a serial number.' : ''));
 
@@ -2607,9 +2610,8 @@ async function plugDo(path, body, signal) {
 function plugReveal(id) { if (!$(id).hidden) $(id).scrollIntoView({block: 'nearest'}); }
 
 // going: rows that the restart takes away
-const plugAskRestart = (going, setup) => plugAsk((setup ? `${setup} is not finished, and a restart ends it. ` : '') + 'Restart Live now? The open Set closes, so save it first. The screen comes back after about 30 seconds.', 'Restart Live',
-  going.length ? `${plugAnd(going.map(r => r.name))} ${going.length === 1 ? 'goes' : 'go'} away. If the open Set uses one of these, load another Set first. If Push asks to recover your Set, answer No.`
-    : 'Live may then ask to recover your work. If you saved, choose No.');
+const plugAskRestart = (going, setup) => plugAsk((setup ? `${setup} is not finished, and a restart ends it. ` : '') + 'Restart Live now? The open Set closes. If it has changes, your Push asks if you want to save them. The screen comes back after about 30 seconds.', 'Restart Live',
+  going.length ? `${plugAnd(going.map(r => r.name))} ${going.length === 1 ? 'goes' : 'go'} away. Sets that use ${going.length === 1 ? 'it' : 'them'} open without ${going.length === 1 ? 'it' : 'them'}.` : '');
 
 const plugAskWine = () => plugAsk(`This downloads Wine and yabridge (${plugMB(PLUG.data.windows.download)}) from the internet. A plugin's installer runs on your Push. Add only files from the maker's own site.`, 'Turn on',
   'A serial number or a login that you type in a plugin\'s window can be gone when the window closes.');
@@ -3376,7 +3378,7 @@ function renderVst3() {
     msg.textContent = s.error;
     return;
   }
-  msg.textContent = s.busy ? 'Restarting Live...'
+  msg.textContent = s.busy ? (s.asks ? PLUG_ASKS : 'Restarting Live...')
     : on ? 'Live scans /data/.vst3 at start.'
          : 'Live does not scan for VST3 plugins.';
 }
@@ -3385,7 +3387,7 @@ async function vst3Toggle() {
   if (!_vst3 || _vst3.state === 'unknown') return;
   const want = _vst3.state !== 'on';
   const what = want ? 'on' : 'off';
-  let text = 'Turn VST3 scanning ' + what + '?\n\nLive restarts to apply this. The current Live set is lost, and the screen and MIDI come back after about 30 seconds.';
+  let text = 'Turn VST3 scanning ' + what + '?\n\nLive restarts to apply this. If your Set has changes, your Push asks if you want to save them. The screen and MIDI come back after about 30 seconds.';
   if (!want) text += '\n\nPresets for VST3 plugins stop loading until you turn scanning on again.';
   if (!confirm(text)) return;
   const btn = $('vst3-btn'), msg = $('vst3-msg');
@@ -3405,6 +3407,7 @@ async function vst3Toggle() {
     await new Promise(r => setTimeout(r, 2000));
     try {
       _vst3 = await api('GET', '/api/vst3'); // busy since the answer above
+      msg.textContent = _vst3.asks ? PLUG_ASKS : 'Restarting Live...';
       if (!_vst3.busy) break;
     } catch (e) { /* push-manager may be busy */ }
   }

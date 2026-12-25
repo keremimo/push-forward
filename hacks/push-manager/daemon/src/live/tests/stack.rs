@@ -988,6 +988,103 @@ fn planned_before_stop_and_start() {
     assert_eq!(made.calls(), ["planned", "start"]);
 }
 
+/// Live quits by itself, or asks first. Only then comes the stop, and only then a change.
+#[test]
+fn quits_first() {
+    fn ask(w: &mut World) {
+        w.windows.as_mut().unwrap().push(window(2, "Live"));
+    }
+    fn answer(w: &mut World) {
+        w.windows.as_mut().unwrap().retain(|w| w.id == 1);
+    }
+    fn live_ends(w: &mut World) {
+        answer(w);
+        w.gone(&[Part::Live]);
+    }
+    fn file(w: &mut World) {
+        answer(w);
+        w.windows.as_mut().unwrap().push(window(3, "Save Live Set As:"));
+    }
+    fn saves(w: &mut World) {
+        w.quits = Some(live_ends);
+        w.windows = Some(vec![window(1, "Myth - Ableton Live")]);
+    }
+    const DONE: &[&str] = &["quit", "stop", "work", "start"];
+    let never = &["quit", "close Save Live Set As:", "save"];
+    let saved = [&never[..], DONE].concat();
+    // name, what Live does, the button Save, calls, page
+    type Case<'a> = (&'a str, fn(&mut World), Option<fn(&mut World)>, &'a [&'a str], &'a str);
+    let cases: &[Case] = &[
+        ("nothing to save", live_ends, None, DONE, ""),
+        ("hangs", |_| {}, None, DONE, ""),
+        (
+            "answered late",
+            |w| {
+                ask(w);
+                w.after(400, live_ends);
+            },
+            None,
+            DONE,
+            "",
+        ),
+        (
+            "cancel",
+            |w| {
+                ask(w);
+                w.after(20, answer);
+            },
+            None,
+            &["quit"],
+            NOT_QUIT,
+        ),
+        ("nobody answers", ask, None, &["quit", "close Live"], NOT_QUIT),
+        (
+            "save without a name",
+            |w| {
+                ask(w);
+                w.after(20, file);
+            },
+            Some(saves),
+            &saved,
+            "",
+        ),
+        (
+            "save does not work",
+            |w| {
+                ask(w);
+                w.after(20, file);
+            },
+            None,
+            never,
+            NEVER_SAVED,
+        ),
+        ("save changes nothing", file, Some(|_| {}), never, NEVER_SAVED),
+        ("no look at its windows", |w| w.windows = None, None, &["quit"], NOT_QUIT),
+    ];
+    for &(name, quits, saves, calls, page) in cases {
+        let made = Made::new(good);
+        {
+            let mut w = made.world();
+            (w.quits, w.saves) = (Some(quits), saves);
+            w.windows = Some(vec![window(1, "Untitled* - Ableton Live")]);
+        }
+        let mut b = Bench::new(made.clone());
+        b.restart();
+        assert_eq!(made.calls(), calls, "{name}");
+        assert_eq!(b.page(), page, "{name}");
+        assert!(!b.stack.marked() && !b.stack.asks.load(Relaxed), "{name}");
+        let live = made.world().list.iter().any(|p| p.part == Part::Live);
+        assert!(live, "{name}");
+    }
+}
+
+fn window(id: u32, title: &str) -> Window {
+    Window {
+        id,
+        title: title.into(),
+    }
+}
+
 /// The real note: start-guard gets its folder. Not there or empty: an old install.
 #[test]
 fn planned_runs_start_guard() {
@@ -997,6 +1094,7 @@ fn planned_runs_start_guard() {
         script: "/no/such/script".into(),
         environment: Vec::new(),
         push_display: t.0.clone(),
+        save: Box::new(|| false),
     };
     assert_eq!(push.planned(), Ok(()));
     fs::write(t.0.join("start-guard"), "").unwrap();
@@ -1030,6 +1128,10 @@ fn limits() {
     assert_eq!(
         [GONE, KILLED, LAST, UP, ALONE, STAYS].map(looks),
         [30, 5, 300, 60, 5, 3].map(seconds)
+    );
+    assert_eq!(
+        [QUIT, ASKS, ANSWERED, SAVED, FROZEN].map(looks),
+        [120, 3, 10, 15, 30].map(seconds)
     );
     let stop = real.limit + real.word + looks(GONE + 2 * KILLED) + real.pause + real.changes;
     assert!(real.silence >= stop + seconds(20), "{stop:?}");

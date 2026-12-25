@@ -1,6 +1,7 @@
 //! Real processes: a Push Manager that gets killed, the guard, and scripts that hang. Only what a test
 //! started itself gets a signal, by its number.
 
+use crate::live::windows::Window;
 use super::*;
 use crate::live::look::{Part, Proc, Process};
 use crate::live::stack::{NOT_SAFE, Push, Real, Times};
@@ -64,6 +65,9 @@ impl Push for FileLive {
         Ok(self.live().into_iter().collect())
     }
     fn lives(&self, p: &Process) -> bool {
+        if fs::remove_file(self.dir.join("asked")).is_ok() {
+            return false; // it looks ended to who asked it to quit
+        }
         self.live().as_ref() == Some(p)
     }
     fn below(&self, _: &[Process]) -> Vec<Process> {
@@ -74,6 +78,16 @@ impl Push for FileLive {
             fs::write(self.dir.join("killed"), "").unwrap();
             fs::remove_file(self.dir.join("live")).unwrap();
         }
+    }
+    fn quit(&self, _: &Process) {
+        fs::write(self.dir.join("asked"), "").unwrap();
+    }
+    fn windows(&self, _: &Process) -> Option<Vec<Window>> {
+        None
+    }
+    fn close(&self, _: &Window) {}
+    fn save(&self) -> bool {
+        false
     }
     fn age(&self, _: &Process) -> Duration {
         Duration::ZERO
@@ -135,6 +149,7 @@ fn stack(dir: &Path) -> Stack {
             script: dir.join("push3"),
             environment: environment.collect(),
             push_display: dir.into(),
+            save: Box::new(|| false),
         },
     };
     let mut times = TIMES;

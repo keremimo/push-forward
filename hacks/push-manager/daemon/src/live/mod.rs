@@ -12,6 +12,7 @@ mod guard;
 pub mod look;
 mod prefs;
 mod stack;
+mod windows;
 
 use crate::link::Turn;
 use crate::log;
@@ -26,7 +27,7 @@ use axum::routing::any;
 use prefs::{No, Prefs};
 use rustix::io::Errno;
 use serde_json::{Map, Value, json};
-use stack::{MakeGuard, Push, Real, Stack, Times, sentence};
+use stack::{MakeGuard, NEVER_SAVED, Push, Real, Stack, Times, sentence};
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -34,6 +35,7 @@ use std::os::unix::process::CommandExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant, SystemTime};
@@ -58,7 +60,7 @@ pub fn guard() -> i32 {
         Some(format!("{}={}", name.to_str()?, value.to_str()?))
     };
     let environment = std::env::vars_os().filter_map(text).collect();
-    let push = Arc::new(real(environment, &hacks.join(PUSH_DISPLAY)));
+    let push = Arc::new(real(environment, &hacks.join(PUSH_DISPLAY), Box::new(|| false)));
     let mut stack = Stack::new(push, Times::REAL, marker);
     guard::guard(&mut stack, io::stdin(), io::stdout())
 }
@@ -73,12 +75,17 @@ pub fn guarded(marker: &Path, young: Duration) -> bool {
         || stack::lock(marker).is_err_and(|e| e == Errno::WOULDBLOCK)
 }
 
-fn real(environment: Vec<String>, push_display: &Path) -> Real {
+fn real(
+    environment: Vec<String>,
+    push_display: &Path,
+    save: Box<dyn Fn() -> bool + Send + Sync>,
+) -> Real {
     Real {
         proc: look::Proc::default(),
         script: SCRIPT.into(),
         environment,
         push_display: push_display.into(),
+        save,
     }
 }
 
@@ -157,6 +164,8 @@ pub struct Live {
     /// Starts the guard. None: only in tests.
     guard: Option<Arc<MakeGuard>>,
     state: Mutex<State>,
+    /// Live asks on the Push if it should save.
+    asks: Arc<AtomicBool>,
 }
 
 /// What the last restart left.
@@ -239,7 +248,9 @@ impl Live {
     pub fn new(owner: Owner) -> Arc<Live> {
         let environment = owner.app.hello.environment.clone();
         let push_display = owner.paths.push_display.clone();
-        let push = real(environment.clone(), &push_display);
+        let app = owner.app.clone();
+        let save = Box::new(move || app.save());
+        let push = real(environment.clone(), &push_display, save);
         let guard = move |s: &Stack| guard_command(&s.marker, &push_display, &environment);
         Live::with(owner, Arc::new(push), Times::REAL, Some(Arc::new(guard)))
     }
@@ -257,6 +268,7 @@ impl Live {
             times,
             guard,
             state: Mutex::default(),
+            asks: Arc::default(),
         })
     }
 
@@ -264,6 +276,7 @@ impl Live {
         let marker = self.owner.paths.marker.clone();
         let mut stack = Stack::new(self.push.clone(), self.times, marker);
         stack.guard = self.guard.clone();
+        stack.asks = self.asks.clone();
         stack
     }
 
@@ -279,6 +292,11 @@ impl Live {
     /// Live is stopped, or on its way back.
     pub fn busy(&self) -> bool {
         self.lock().busy
+    }
+
+    /// A restart waits for an answer on the Push.
+    pub fn asks(&self) -> bool {
+        self.asks.load(Relaxed)
     }
 
     /// What the last restart could not do, for the user. "": nothing wrong.
@@ -317,6 +335,7 @@ impl Live {
         };
         say("plugins", plugins.into());
         say("busy", busy.into());
+        say("asks", self.asks().into());
         if !error.is_empty() {
             say("error", error.into());
         }
@@ -397,6 +416,9 @@ impl Live {
             // our own bug, and Live can be off. Without us the guard takes over: as after our death
             stack = self.stack();
             let _ = catch_unwind(AssertUnwindSafe(|| stack.recover(self.uptime())));
+        }
+        if stack.step == NEVER_SAVED {
+            self.owner.app.say(&["Live was not restarted.", "Save your Set, then try again."]);
         }
         self.keep(stack);
         if let Some(rest) = rest.or_else(|| work.map(Work::skipped)) {

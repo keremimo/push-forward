@@ -102,7 +102,7 @@ fn vst3_state_and_plugins() {
     for name in ["A.vst3", "B.vst3", "other", "C.vst3.new"] {
         fs::create_dir(b.part.owner.paths.vst3.join(name)).unwrap();
     }
-    let want = json!({ "state": "on", "file": b.file(), "plugins": 2, "busy": false });
+    let want = json!({ "state": "on", "file": b.file(), "plugins": 2, "busy": false, "asks": false });
     assert_eq!((b.get(), b.live.scan()), (want, Scan::On));
     fs::write(b.file(), sample(0)).unwrap();
     assert_eq!(
@@ -112,7 +112,7 @@ fn vst3_state_and_plugins() {
 
     let b = Bench::new(None, blind());
     let want = json!({
-        "state": "unknown", "plugins": 0, "busy": false,
+        "state": "unknown", "plugins": 0, "busy": false, "asks": false,
         "error": "no Live Preferences.cfg found",
     });
     assert_eq!((b.get(), b.live.scan()), (want, Scan::Unknown));

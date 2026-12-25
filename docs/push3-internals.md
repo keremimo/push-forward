@@ -1051,7 +1051,19 @@ Ableton's own scripts ask Live to quit gracefully with SIGTERM:
 `/opt/push3/power.sh` (power button) and `/opt/push3/reboot.sh` (used by the
 software updater). `reboot.sh` only makes Live quit; the updater does the
 reboot. Run outside an update, Live stays down until the next power cycle.
-The safe way to restart today is the Push's own power button.
+The safe way to restart by hand is the Push's own power button.
+
+SIGTERM to Live alone (`killall Live`, tested 2026-12-25, AbletonOS 3.23):
+
+- Nothing to save: Live ends in a second and removes its crash files. The launcher starts a
+  new one about 1.2 seconds later, and that one asks nothing.
+- Set with changes: Live shows "Save changes to ... before closing?" on the Push (Don't Save,
+  Cancel, Save) and waits.
+- **Save** for a Set without a name: Live opens its desktop window "Save Live Set As:" on the
+  hidden display, and the Push only says "Live is showing a dialog that needs your attention".
+  Live waits there. `_NET_CLOSE_WINDOW` closes it. The Push app itself never uses that window:
+  its Save button suggests a name and saves in the standard folder, and before a shutdown it
+  asks and saves that way first.
 
 `power.sh` touches `/data/settings/.shutdown` before it asks Live to quit.
 That file is a command, not a log: when Live exits and the file exists, the

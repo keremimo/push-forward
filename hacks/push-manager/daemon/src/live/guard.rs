@@ -93,6 +93,18 @@
 //     both need more than 45 s to end. That looks like a.
 //     Marker of another boot and less than 90 s: the system starts Live itself. Wait
 //     for the first of its processes, 90 s of uptime at most, then 9.
+// 17. Before the stop script, with marker and guard ready: SIGTERM to Live alone, as the
+//     power button does. The script itself is a kill -9, and the next Live would ask to
+//     recover the Set. Nothing to save: it ends in a second. The launcher starts a new one
+//     a second later, so the script comes at once.
+//     Set changed: Live asks on the Push if it should save. We see that as a new window
+//     (windows.rs), and wait 2 min. Still there: we close it. Window gone, and Live still
+//     there 10 s later: it was Cancel. Both: no restart.
+//     Set never saved, and Save pressed: Live opens a window for a file name that nobody
+//     sees. We close it, press the button Save of the Push (that one finds a name), wait
+//     for the new title and ask Live once more.
+//     No question and no end in 30 s: Live hangs, the script ends it.
+//     The 180 s of 5 do not run yet: no script was told.
 
 use super::stack::{Action, Stack};
 use crate::log;

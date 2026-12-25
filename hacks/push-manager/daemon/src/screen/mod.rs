@@ -35,6 +35,7 @@ use ask::{Ask, Inside};
 use axum::Router;
 use push_draw::{Frame, new_frame};
 use push_midi::Port;
+use push_midi::buttons::CC_SAVE;
 use push_screen::{DIR, FRAMEBUF, Filter, Mirror, Pass, Screen, Usb};
 use std::io;
 use std::net::SocketAddr;
@@ -401,6 +402,16 @@ impl Push {
         }
     }
 
+    /// The first line is large. Not over an app that has the screen.
+    fn say(&self, lines: &[&str]) {
+        if self.mode() > OURS || !self.screen.connected() {
+            return;
+        }
+        let size = |i| if i == 0 { 3 } else { 2 };
+        let lines = lines.iter().enumerate().map(|(i, l)| (String::from(*l), size(i)));
+        self.osd.show(lines.collect(), Duration::from_secs(6), None);
+    }
+
     /// A PIN for a plugin window. None: it goes away. Comes back at once.
     fn show_pin(&self, lines: Vec<link::Line>, seconds: u64) -> io::Result<()> {
         if lines.is_empty() {
@@ -463,6 +474,9 @@ pub fn routes(app: Arc<App>) -> Router {
         p.start();
         let (restart, power) = (p.clone(), p.clone());
         p.app.on_restart(move || restart.make_way());
+        let (save, say) = (p.clone(), p.clone());
+        p.app.on_save(move || save.press_for_live(CC_SAVE));
+        p.app.on_say(move |lines| say.say(lines));
         p.app.on_battery(move || {
             let state = power.power.latest(Instant::now())?;
             Some((state.level, state.label()))

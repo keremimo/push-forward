@@ -99,13 +99,13 @@ README, "Plugins page", has the full field list and the table of status codes.
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| GET | `/api/plugins` | | `{rows, job, scan, restart_needed, restarting, windows, error}`, always 200 |
+| GET | `/api/plugins` | | `{rows, job, scan, restart_needed, restarting, asks, windows, error}`, always 200 |
 | POST | `/api/plugins/install` | `{"id"}` | Starts a job: a recipe's plugin and presets, or what is missing of them |
 | POST | `/api/plugins/add` | multipart: a field `relativePath` before each file part | Starts a job with the user's files, when all of them have arrived |
 | POST | `/api/plugins/cancel` | | Stops the job, at the next moment where it can take its work back |
 | POST | `/api/plugins/remove` | `{"id"}` | The plugin goes away at the next `/restart` |
 | POST | `/api/plugins/pack/remove` | `{"plugin", "pack"}` | Removes a preset set now. The answer has `kept`: presets that stay because the user changed them |
-| POST | `/api/plugins/restart` | | Restarts Live. Plugins go in and out while it is stopped. The Live session ends |
+| POST | `/api/plugins/restart` | | Asks Live to quit, then restarts it. `asks` is true while Live asks on the Push if it should save the Set. Plugins go in and out while it is stopped |
 | POST | `/api/plugins/windows` | `{"on", "delete"}`, both true or false | Windows plugins. On: starts a job (`what` is `windows`). Off: works at the next `/restart`. With `delete`, plugins and Wine go too: a job at once if no Windows plugin is in Live's folder |
 | POST | `/api/plugins/link` | `{"plugin", "on"}`, a bundle and `"on"` or `""` | "Edit live". On without this for each plugin that Push Manager installed. Works at the next `/restart` |
 | GET | `/api/page/open` | | 204. Somebody looks at a page on the Push: if the browser comes over Wi-Fi, its power saving stays off for 45 s more. Our pages ask every 20 s while they are visible. A page of a hack can do the same |

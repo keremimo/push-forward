@@ -415,7 +415,7 @@ fn ask(c: &mut Canvas, on: bool) {
             true => "Turn VST3 scanning off?",
             false => "Turn VST3 scanning on?",
         },
-        "Live restarts. The current set is lost.",
+        "Live restarts. If your Set has changes, it asks if it should save them.",
         "The screen and MIDI are back in about 30 s.",
     ];
     if on {

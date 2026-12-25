@@ -244,7 +244,7 @@ If Push Manager does not open, run `./scripts/uninstall.sh` from your computer.
 The **Plugins** page of Push Manager (`http://push.local:7701`, then **Plugins**) installs VST3 plugins and their presets on the Push.
 
 1. Press **Install** on a plugin, or **Add...** for your own Linux plugins and preset files. Wait until it is done.
-2. Save your Set, then press **Restart Live**. The open Set closes. The screen comes back after about 30 seconds. If Live asks to recover your work and you saved, choose **No**.
+2. Press **Restart Live**, here or on your Push (Push Manager, tab **SYSTEM**, button 3, twice). The open Set closes. If it has changes, your Push asks if you want to save them. The screen comes back after about 30 seconds.
 3. On the Push, open **Add Device > Plugins**.
 
 Presets that you add later need no restart. To take a plugin away, press **Remove**, then **Restart Live**.

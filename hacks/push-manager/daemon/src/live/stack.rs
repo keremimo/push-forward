@@ -3,6 +3,7 @@
 
 use super::guard::{Guard, Told};
 use super::look::{Part, Proc, Process, has};
+use super::windows::{self, Window};
 use crate::log;
 use crate::run::{Late, Run, Script, User};
 use rustix::fs::{FlockOperation, flock};
@@ -15,11 +16,18 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 pub const NOT_SAFE: &str = "Live could not be restarted safely, so nothing was changed. Try again.";
 pub const NOT_STOPPED: &str = "Live could not be stopped, so no plugin changed.";
+pub const NOT_QUIT: &str = "Live was not restarted, so no plugin changed: Cancel was pressed on your Push, or nobody answered there.";
+pub const NEVER_SAVED: &str = "Live was not restarted: the open Set was never saved, and saving it did not work. Press the Save button on your Push, then try again.";
+/// Title of Live's questions. Another one: it asks for a file name, and nobody can see that.
+const QUESTION: &str = "Live";
+/// In the title of a Set with changes.
+const CHANGED: &str = "* - ";
 
 /// Until then the system itself starts Live. We come before it at a boot, so "not there" says nothing.
 const BOOT: Duration = Duration::from_secs(90);
@@ -45,6 +53,13 @@ pub trait Push: Send + Sync {
     fn lives(&self, p: &Process) -> bool;
     fn below(&self, list: &[Process]) -> Vec<Process>;
     fn kill(&self, p: &Process);
+    /// Asks Live to quit.
+    fn quit(&self, p: &Process);
+    /// Its windows. None: no look possible.
+    fn windows(&self, p: &Process) -> Option<Vec<Window>>;
+    fn close(&self, w: &Window);
+    /// Presses the button Save of the Push, for Live. false: not possible.
+    fn save(&self) -> bool;
     fn age(&self, p: &Process) -> Duration;
     fn boot(&self) -> Option<String>;
     fn goes_down(&self) -> bool;
@@ -111,6 +126,11 @@ pub type MakeGuard = dyn Fn(&Stack) -> Command + Send + Sync;
 
 /// Looks in a tick, and how many for what.
 pub const LOOKS: u32 = 5;
+pub const QUIT: u32 = 120 * LOOKS; // Live asks on the Push if it should save
+pub const ASKS: u32 = 3 * LOOKS; // no look at its windows: it quits in a second if it asks nothing
+pub const ANSWERED: u32 = 10 * LOOKS; // Live saves and quits. Or it was Cancel
+pub const SAVED: u32 = 15 * LOOKS; // the button Save
+pub const FROZEN: u32 = 30 * LOOKS; // no question, and no end
 pub const GONE: u32 = 30 * LOOKS; // old ones after a stop, then we kill them
 pub const KILLED: u32 = 5 * LOOKS; // for the kill, and once more until all is gone
 pub const LAST: u32 = 300 * LOOKS; // before a start: old ones that no kill ends
@@ -133,6 +153,8 @@ pub struct Stack {
     pub guard: Option<Arc<MakeGuard>>,
     /// Seen before the stop. Never counts as "Live is back".
     pub old: Vec<Process>,
+    /// Live asks on the Push if it should save.
+    pub asks: Arc<AtomicBool>,
     /// Nobody has made the pause yet: `start` must.
     late: bool,
     pub link: Option<Guard>,
@@ -149,6 +171,7 @@ impl Stack {
             marker,
             guard: None,
             old: Vec::new(),
+            asks: Arc::default(),
             late: false,
             link: None,
             step: String::new(),
@@ -160,7 +183,7 @@ impl Stack {
 
     /// Stop, `changes`, start. The start comes always, also after an error or a panic. `changes` runs
     /// once at most, only when nothing of the old Live is there, and gets the end of its time. No
-    /// marker or no guard: Live is not stopped at all.
+    /// marker or no guard, or Live does not want to quit: it is not stopped at all.
     pub fn restart(&mut self, changes: impl FnOnce(&mut Stack, Instant)) {
         self.step.clear();
         if let Err(e) = self.protect() {
@@ -169,6 +192,12 @@ impl Stack {
             return;
         }
         self.planned();
+        if let Err(why) = self.quit() {
+            log::line(why);
+            self.step = why.into();
+            self.not_stopped();
+            return self.release();
+        }
         let said = match self.push3(Action::Stop) {
             Err(Not::Guarded(e)) => {
                 log::line(&format!("Live is not stopped: {e}"));
@@ -192,6 +221,74 @@ impl Stack {
         }
         self.start();
         self.release();
+    }
+
+    /// Rule 17. Err: Live still runs, and why.
+    fn quit(&mut self) -> Result<(), &'static str> {
+        let Some(live) = self.old.iter().find(|p| p.part == Part::Live).cloned() else {
+            return Ok(());
+        };
+        let mut done = self.quit_once(&live);
+        if matches!(done, Err(NEVER_SAVED)) && self.save(&live) {
+            done = self.quit_once(&live);
+        }
+        self.asks.store(false, Relaxed);
+        done
+    }
+
+    fn quit_once(&mut self, live: &Process) -> Result<(), &'static str> {
+        let ids = |all: Vec<Window>| all.into_iter().map(|w| w.id).collect::<Vec<_>>();
+        let before = ids(self.push.windows(live).unwrap_or_default());
+        self.push.quit(live);
+        let (mut asked, mut quiet, mut open) = (false, 0, Vec::new());
+        for look in 0..=QUIT {
+            if !self.push.lives(live) {
+                return Ok(());
+            }
+            let seen = self.push.windows(live);
+            let blind = seen.is_none();
+            open = seen.unwrap_or_default();
+            open.retain(|w| !before.contains(&w.id));
+            if let Some(file) = open.iter().find(|w| !matches!(&*w.title, "" | QUESTION)) {
+                self.push.close(file);
+                return Err(NEVER_SAVED);
+            }
+            asked |= !open.is_empty() || blind && look > ASKS;
+            self.asks.store(asked, Relaxed);
+            quiet = if open.is_empty() && !blind { quiet + 1 } else { 0 };
+            match asked {
+                true if quiet > ANSWERED => return Err(NOT_QUIT),
+                false if quiet > FROZEN => {
+                    log::line("Live does not quit, and asks nothing");
+                    return Ok(()); // the stop script ends it
+                }
+                _ => sleep(self.times.tick / LOOKS),
+            }
+        }
+        open.iter().for_each(|w| self.push.close(w)); // nobody answered
+        Err(NOT_QUIT)
+    }
+
+    /// Save was pressed, for a Set without a name. The button Save of the Push gives it one.
+    fn save(&mut self, live: &Process) -> bool {
+        // only the main window is left
+        let mut title = None;
+        let alone = |s: &mut Stack| match s.push.windows(live).as_deref() {
+            Some([main]) => {
+                title = Some(main.title.clone());
+                true
+            }
+            _ => false,
+        };
+        if !self.looks(KILLED, alone) {
+            return false;
+        }
+        sleep(self.times.tick); // the Push app draws its screen again
+        self.push.save()
+            && self.looks(SAVED, |s| {
+                let now = s.push.windows(live).unwrap_or_default();
+                matches!(&now[..], [w] if Some(&w.title) != title.as_ref() && !w.title.contains(CHANGED))
+            })
     }
 
     /// Marker on the disk, guard ready. Only then Live may be stopped.
@@ -652,6 +749,8 @@ pub struct Real {
     pub environment: Vec<String>,
     /// Folder of Push Display.
     pub push_display: PathBuf,
+    /// Presses the button Save of the Push.
+    pub save: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
 /// Rule 10. Ours is from the boot when RUNLEVEL is in it, init gives that. Else somebody started Push
@@ -684,6 +783,24 @@ impl Push for Real {
 
     fn kill(&self, p: &Process) {
         self.proc.kill(p);
+    }
+
+    fn quit(&self, p: &Process) {
+        self.proc.quit(p);
+    }
+
+    fn windows(&self, p: &Process) -> Option<Vec<Window>> {
+        windows::of(p.number).ok()
+    }
+
+    fn close(&self, w: &Window) {
+        if let Err(e) = windows::close(w.id) {
+            log::line(&format!("a window of Live: {e}"));
+        }
+    }
+
+    fn save(&self) -> bool {
+        (self.save)()
     }
 
     fn age(&self, p: &Process) -> Duration {

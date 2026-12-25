@@ -58,6 +58,8 @@ static PLACES: Semaphore = Semaphore::const_new(THREADS);
 /// The server still has connections.
 static SERVES: AtomicBool = AtomicBool::new(false);
 
+type Say = Box<dyn Fn(&[&str]) + Send + Sync>;
+
 /// What all slices share. What only one needs, it makes itself in `routes`.
 pub struct App {
     pub hello: Hello,
@@ -70,6 +72,8 @@ pub struct App {
     before_restart: OnceLock<Box<dyn Fn() + Send + Sync>>,
     battery: OnceLock<Box<dyn Fn() -> Option<Battery> + Send + Sync>>,
     has_screen: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
+    save: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
+    say: OnceLock<Say>,
     /// Is a PIN on the screen?
     pub pin: Shown,
     /// All routes, for requests from inside. Set when all of them are made.
@@ -102,6 +106,27 @@ impl App {
     /// Who hears the Push tells the battery. Only one can.
     pub fn on_battery(&self, f: impl Fn() -> Option<Battery> + Send + Sync + 'static) {
         let _ = self.battery.set(Box::new(f));
+    }
+
+    /// Who can press the button Save of the Push, for Live. Only one can.
+    pub fn on_save(&self, f: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.save.set(Box::new(f));
+    }
+
+    /// false: nobody can.
+    pub fn save(&self) -> bool {
+        self.save.get().is_some_and(|f| f())
+    }
+
+    /// Who shows some lines on the Push, over all else. Only one can.
+    pub fn on_say(&self, f: impl Fn(&[&str]) + Send + Sync + 'static) {
+        let _ = self.say.set(Box::new(f));
+    }
+
+    pub fn say(&self, lines: &[&str]) {
+        if let Some(f) = self.say.get() {
+            f(lines);
+        }
     }
 
     /// Can a picture be shown? Who has the screen says it. Only one can.
@@ -147,6 +172,8 @@ impl App {
             before_restart: OnceLock::new(),
             battery: OnceLock::new(),
             has_screen: OnceLock::new(),
+            save: OnceLock::new(),
+            say: OnceLock::new(),
             pin: Shown::default(),
             inside: OnceLock::new(),
         }

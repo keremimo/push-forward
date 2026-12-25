@@ -1,4 +1,5 @@
-//! Tab SYSTEM: the same facts as the System page, and "Prepare for update" on button 1.
+//! Tab SYSTEM: the same facts as the System page, "Prepare for update" on button 1, and "Restart Live"
+//! on button 3.
 
 use super::super::{Push, lock, log};
 use super::update::{BAR, DARK as BAR_INK, bar};
@@ -53,6 +54,13 @@ const ASK: [&str; 4] = [
     "Press button 1 again to confirm. Any other key cancels.",
 ];
 
+const RESTART: [&str; 4] = [
+    "Restart Live?",
+    "Installed and removed plugins change now. If your Set has changes, Live asks if it should save them.",
+    "",
+    "Press button 3 again to confirm. Any other key cancels.",
+];
+
 #[derive(Default)]
 pub struct Facts {
     pub stats: Value,
@@ -74,6 +82,8 @@ pub struct Prepare {
     /// Counts the runs: facts from before its end are old.
     pub runs: u64,
     pub question: Question,
+    /// "Restart Live".
+    pub restart: Question,
     pub note: Option<(String, Instant)>,
 }
 
@@ -148,10 +158,14 @@ impl Prepare {
 
     /// Over the facts: the question, or a band below them.
     fn draw(&self, c: &mut Canvas) {
-        if self.asks() {
+        let ask = match self.asks() {
+            true => Some(ASK),
+            false => self.restart.open().then_some(RESTART),
+        };
+        if let Some(ask) = ask {
             c.fill(0, TOP, W, HIGH, BLACK);
             c.fill(0, TOP, W, 2, RED);
-            for (i, line) in ASK.iter().enumerate() {
+            for (i, line) in ask.iter().enumerate() {
                 let ink = if i == 0 { RED } else { WHITE };
                 draw(c, 16, TOP + 20 + i as i32 * 17, line, ink);
             }
@@ -193,6 +207,27 @@ impl System {
         let mut u = lock(&self.prepare);
         u.note = None;
         u.question.close();
+        u.restart.close();
+    }
+
+    /// The first press asks. After the second one, Live has the screen.
+    fn restart(&self, p: &Push) {
+        let mut u = lock(&self.prepare);
+        u.note = None;
+        if u.busy || !u.restart.press() {
+            return;
+        }
+        let prepare = self.prepare.clone();
+        p.later(move |p| {
+            // a refusal is text
+            let done = p.ask.ask("POST", "/api/plugins/restart", b"", READ);
+            let why = match done {
+                Ok((200, _)) => return,
+                Ok((_, body)) => String::from_utf8_lossy(&body).into_owned(),
+                Err(e) => e.to_string(),
+            };
+            lock(&prepare).note = Some((why, Instant::now() + NOTE));
+        });
     }
 
     fn refresh(&self, p: &Push) {
@@ -327,6 +362,7 @@ impl Tab for System {
     fn key(&self, p: &Arc<Push>, cc: u8, value: u8) {
         match (cc, value) {
             (CC_SCREEN_BOT_1, 127) => self.press(p),
+            (CC_SCREEN_BOT_3, 127) => self.restart(p),
             (_, 127) => self.other_key(),
             _ => {}
         }
@@ -337,21 +373,33 @@ impl Tab for System {
     }
 
     fn question(&self) -> u8 {
-        CC_SCREEN_BOT_1
+        match lock(&self.prepare).restart.open() {
+            true => CC_SCREEN_BOT_3,
+            false => CC_SCREEN_BOT_1,
+        }
     }
 
     fn no_question(&self) {
-        lock(&self.prepare).question.close();
+        let mut u = lock(&self.prepare);
+        u.question.close();
+        u.restart.close();
     }
 
     fn strip(&self, _: &Push) -> Strip {
         let mut b: [Soft; 8] = Default::default();
-        b[0] = lock(&self.prepare).button().0;
+        let u = lock(&self.prepare);
+        b[0] = u.button().0;
+        b[2] = match u.restart.open() {
+            true => Soft::new("CONFIRM?", Look::Confirm),
+            false => Soft::plain("RESTART LIVE"),
+        };
         (b, String::new())
     }
 
     fn lights(&self, _: &Push) -> [u8; 8] {
-        [lock(&self.prepare).button().1, 0, 0, 0, 0, 0, 0, 0]
+        let u = lock(&self.prepare);
+        let restart = if u.restart.open() { GREEN_LIT } else { LIT };
+        [u.button().1, 0, restart, 0, 0, 0, 0, 0]
     }
 
     fn draw(&self, p: &Arc<Push>, c: &mut Canvas) {

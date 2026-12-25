@@ -40,9 +40,12 @@ between minor versions).
 - `install.sh` says what it finds on the Push. If it is the original Push Hack, it asks before it replaces its programs. The manual has new parts "Coming from Push Hack" and "Going back".
 - `scripts/catalog-diff.sh FILE` shows what differs between our list of hacks and another one.
 - `docs/contract.md`: what community hacks rely on. `make test-hacks` checks it with `core` as hacks use it. `make test-all` runs all tests.
+- **Restart Live** on the Push: Push Manager, tab SYSTEM, button 3, twice. After an install the Push shows that new plugins are ready.
 
 ### Changed
 
+- Restart Live lets Live quit by itself, so it no longer asks to recover the Set after each restart. If the Set has changes, the Push asks if you want to save them, also for a Set that has no name yet. After **Cancel**, Live runs on and nothing changes.
+- Push Catalog: **Remove** asks first, and takes the plugin of the hack's Live devices away too. Before, it stayed in Live's list.
 - All texts for users read the product's name from `brand.env`, or name only the page: Home, Catalog. `make brand` writes it into `README.md` and `MANUAL.md`. What hacks rely on keeps its name: `/data/push-hack`, the services, the routes, the PushHack Remote Script.
 - The start picture on the Push says "Loading...", without a name.
 - Our web pages are fast over Wi-Fi now. While you look at Push Manager or the Catalog, the power saving of the Push's Wi-Fi is off. It goes on again within a minute after you close or leave the page. Before, only a plugin's window did that. Route: `GET /api/page/open`.

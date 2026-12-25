@@ -233,15 +233,24 @@ impl Proc {
 
     /// SIGKILL, if it is still the one we noted.
     pub fn kill(&self, p: &Process) {
+        self.signal(p, Signal::KILL, "does not end: kill");
+    }
+
+    /// SIGTERM, as the power button does.
+    pub fn quit(&self, p: &Process) {
+        self.signal(p, Signal::TERM, "is asked to quit");
+    }
+
+    fn signal(&self, p: &Process, signal: Signal, what: &str) {
         // first the handle, then the look: the number cannot go to somebody else in between
         let handle = i32::try_from(p.number).ok().and_then(Pid::from_raw);
         let handle = handle.and_then(|n| pidfd_open(n, PidfdFlags::empty()).ok());
         let Some(handle) = handle.filter(|_| self.lives(p)) else {
             return;
         };
-        log::line(&format!("{} ({}) does not end: kill", p.part, p.number));
-        if let Err(e) = pidfd_send_signal(handle, Signal::KILL) {
-            log::line(&format!("kill: {e}"));
+        log::line(&format!("{} ({}) {what}", p.part, p.number));
+        if let Err(e) = pidfd_send_signal(handle, signal) {
+            log::line(&format!("signal: {e}"));
         }
     }
 

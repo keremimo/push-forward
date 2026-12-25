@@ -3,6 +3,7 @@
 
 use crate::live::look::{Part, Process};
 use crate::live::stack::{Action, Push, Stack, Times};
+use crate::live::windows::Window;
 use crate::tests::go::Folder;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -22,6 +23,12 @@ pub struct World {
     pub parent: HashMap<u32, u32>,
     pub killed: Vec<Process>,
     pub calls: Vec<String>,
+    /// What Live does when it is asked to quit. None: it looks ended to who asked, once. No look counts.
+    pub quits: Option<fn(&mut World)>,
+    asked_to_quit: Option<Process>,
+    pub saves: Option<fn(&mut World)>,
+    /// The windows of Live. None: no look possible.
+    pub windows: Option<Vec<Window>>,
     /// all came just now
     pub young: bool,
     /// no kill ends them
@@ -182,6 +189,9 @@ impl Push for Made {
 
     fn lives(&self, p: &Process) -> bool {
         let mut w = self.world();
+        if w.asked_to_quit.take_if(|asked| asked == p).is_some() {
+            return false;
+        }
         if w.asked.as_ref() == Some(p) {
             w.tick();
         } else if w.asked.is_none() {
@@ -208,6 +218,36 @@ impl Push for Made {
             w.list.retain(|o| o != p);
             w.note();
         }
+    }
+
+    fn quit(&self, p: &Process) {
+        let mut w = self.world();
+        match w.quits {
+            Some(quits) => {
+                w.calls.push("quit".into());
+                quits(&mut w);
+            }
+            None => _ = w.asked_to_quit.replace(p.clone()),
+        }
+    }
+
+    fn windows(&self, _: &Process) -> Option<Vec<Window>> {
+        self.world().windows.clone()
+    }
+
+    fn close(&self, w: &Window) {
+        let mut world = self.world();
+        world.calls.push(format!("close {}", w.title));
+        world.windows.iter_mut().for_each(|all| all.retain(|o| o != w));
+    }
+
+    fn save(&self) -> bool {
+        let mut w = self.world();
+        w.calls.push("save".into());
+        w.saves.is_some_and(|saves| {
+            saves(&mut w);
+            true
+        })
     }
 
     fn age(&self, _: &Process) -> Duration {

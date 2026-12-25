@@ -440,6 +440,15 @@ impl Push {
         self.list_open("browser");
     }
 
+    /// As if the user pressed this button, for Live only. false: it did not go out.
+    pub(super) fn press_for_live(&self, cc: u8) -> bool {
+        let Some(to) = self.app_input() else {
+            return false;
+        };
+        let press = |value| self.midi.cc_to(to, 0, cc, value);
+        press(127).and_then(|()| press(0)).is_ok()
+    }
+
     /// Push3's own input. None: it does not run.
     pub(super) fn app_input(&self) -> Option<Addr> {
         let caps = Caps {

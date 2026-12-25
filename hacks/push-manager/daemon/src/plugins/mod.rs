@@ -83,6 +83,11 @@ const LIST: Duration = Duration::from_secs(20);
 const STARTS: &str = "Push Manager is still starting. Try again in a moment.";
 const LIVE: &str = "Live is restarting.";
 const HELD: &str = "Something else is being changed. Try again in a moment.";
+/// On the Push, after a job that brought plugins.
+const NEW: [&str; 2] = [
+    "New plugins are ready",
+    "Restart Live: Push Manager, SYSTEM, Restart Live",
+];
 /// In the folder of Push Display. There: Push shows its Plugins category.
 const FLAG: &str = "show-plugins";
 
@@ -90,6 +95,8 @@ const FLAG: &str = "show-plugins";
 trait Others: Send + Sync {
     fn scan(&self) -> Scan;
     fn busy(&self) -> bool;
+    /// The restart waits for an answer on the Push.
+    fn asks(&self) -> bool;
     fn trouble(&self) -> String;
     fn restart(&self, work: Restart, scan: Option<bool>) -> Result<(), Refused>;
     fn is_off(&self) -> bool;
@@ -109,6 +116,10 @@ impl Others for Real {
 
     fn busy(&self) -> bool {
         self.0.busy()
+    }
+
+    fn asks(&self) -> bool {
+        self.0.asks()
     }
 
     fn trouble(&self) -> String {
@@ -172,6 +183,7 @@ struct Shows {
     scan: Scan,
     restart_needed: bool,
     restarting: bool,
+    asks: bool,
     windows: windows::Shown,
     error: String,
 }
@@ -585,6 +597,7 @@ impl Plugins {
             scan: self.others.scan(),
             restart_needed: store.is_some_and(|s| s.needs_restart(&state) || s.links_wait()),
             restarting,
+            asks: self.others.asks(),
             windows: store.map(|s| s.windows_shown(&state)).unwrap_or_default(),
             error: error.trim().into(),
         }
@@ -733,6 +746,7 @@ impl Plugins {
             Ok(did) => {
                 job.notes.extend(did.notes);
                 if !did.plugins.is_empty() {
+                    self.owner.app.say(&NEW);
                     page.seen = Some(seen);
                 }
             }
@@ -1068,6 +1082,7 @@ impl Shows {
                 Scan::Unknown => "unknown",
             },
             "restart_needed": self.restart_needed,
+            "asks": self.asks,
             "restarting": self.restarting,
             "windows": {
                 "on": self.windows.on,

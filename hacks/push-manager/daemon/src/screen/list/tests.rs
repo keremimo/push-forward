@@ -318,8 +318,10 @@ fn same_as_go() {
             "end" => {
                 if let Some((c, _)) = &drawn {
                     let calls = calls.take().unwrap();
-                    if case.starts_with("Midi/monitor") {
-                        // one event has a value that no button has, see `call`. Else `above` is enough
+                    if case.starts_with("Midi/monitor") || case.starts_with("System/")
+                        || case.starts_with("Plugins/scan o") {
+                        // one event has a value that no button has, see `call`. Else `above` is enough.
+                        // System: "Restart Live" is newer
                         let above = FRAME_W * BOTTOM as usize;
                         if c.pixels()[..above] != calls.pixels()[..above] {
                             wrong.push(case.clone());
@@ -334,7 +336,10 @@ fn same_as_go() {
                 }
             }
             "leds" => {
-                let (_, lights) = drawn.take().unwrap();
+                let (_, mut lights) = drawn.take().unwrap();
+                if case.starts_with("System/") {
+                    lights[2] = 0; // "Restart Live" is newer
+                }
                 if json!(lights) != line[1] {
                     wrong.push(format!("{case}: lights {lights:?}, not {}", line[1]));
                 }
@@ -352,6 +357,9 @@ fn fresh() -> (Arc<Push>, Option<Part>) {
     (p, Some(part))
 }
 
+/// Of the question about the scan.
+const NEW_TEXT: &str = "Live restarts. If your Set has changes, it asks if it should save them.";
+
 /// Does what Go did.
 fn call(c: &mut Canvas, line: &Value) {
     let a = &line[1];
@@ -365,6 +373,7 @@ fn call(c: &mut Canvas, line: &Value) {
         c.fill(int(0), int(1), int(2), int(3), color(4));
     } else {
         let text = a[2].as_str().unwrap().replace("31 12C", "31 2C");
+        let text = text.replace("Live restarts. The current set is lost.", NEW_TEXT);
         draw(c, int(0), int(1), &text, color(3));
     }
 }
@@ -432,6 +441,14 @@ fn keys_and_questions() {
     assert!(lock(&system.prepare).question.open());
     p.list.key(&p, CC_SCREEN_BOT_1, 0); // let go: still asks
     assert!(lock(&system.prepare).question.open());
+    key(CC_SCREEN_BOT_3); // another question, only one is open
+    let open = || {
+        let u = lock(&system.prepare);
+        (u.question.open(), u.restart.open())
+    };
+    assert_eq!(open(), (false, true));
+    key(CC_SCREEN_BOT_1);
+    assert_eq!(open(), (true, false));
     key(CC_SCREEN_TOP_1); // another tab: no more
     assert!(!lock(&system.prepare).question.open());
 }

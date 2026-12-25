@@ -413,6 +413,11 @@ preset set. For the user's own files (`plugins/add.rs`) it does the same without
   seconds later. If only its launcher is there, it waits for Live, 60 seconds at most. If
   Live comes even later, the message goes away the next time the page asks. Each run of the
   script has 30 seconds.
+- **Live quits first.** `kill -9` made each new Live ask to recover the Set. So before the script,
+  only Live gets a SIGTERM, and saves its preferences and ends by itself. Its launcher would
+  start a new one a second later, so the script runs at once. If Live asks to save the Set, we
+  see that in the list of its windows (`live/windows.rs`, plain X11) and wait. Rule 17 in
+  `live/guard.rs`.
 - **Live starts as at a boot.** push-manager runs at nice 19 and with one signal ignored, and
   a program inherits both from the one that starts it. So the script gets nice 0, default
   signals, the limits of init, umask 022, the folder `/`, a session of its own and the
