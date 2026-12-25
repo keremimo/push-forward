@@ -5,6 +5,7 @@ use super::pace::{Pace, SHARES};
 use super::pages::{self, Page, Pages, without_addresses};
 use super::registry::Both;
 use super::screen::{Programs, ready};
+use super::web::Door;
 use super::wine::{Crowd, Held, SCREEN as WIDE, Wine};
 use super::{Phase, SETUP, Windows, devices};
 use crate::log;
@@ -17,14 +18,15 @@ use rustix::process::{
     Pid, Resource, Rlimit, Signal, geteuid, getrlimit, kill_process_group, setrlimit,
 };
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
+use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, chown};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -179,7 +181,7 @@ fn one(
     gpu: bool,
     stop: &crate::run::Stop,
 ) -> (Result<(), String>, bool) {
-    let opened = match Opened::new(all, number, programs, what, gpu) {
+    let mut opened = match Opened::new(all, number, programs, what, gpu) {
         Ok(opened) => opened,
         Err(e) => return (Err(e), true),
     };
@@ -203,6 +205,8 @@ struct Opened {
     // in this order they end
     program: Program,
     screen: Program,
+    /// Of a Windows plugin: its window can be a web page.
+    web: Option<Door>,
     /// Of a Windows plugin.
     wine: Option<(Held, Both)>,
     news: Receiver<News>,
@@ -381,10 +385,19 @@ impl Opened {
         let (send, news) = channel();
         listen(&mut program.0, send, &said)?;
         let input = program.0.stdin.take();
-        all.with(number, |s| (s.input, s.mark) = (input, pages.mark()));
+        let touch = all.with(number, |s| s.touch.clone()).unwrap_or_default();
+        let copy = |input: &ChildStdin| input.as_fd().try_clone_to_owned().ok().map(File::from);
+        let web = wine
+            .as_ref()
+            .map(|wine| Door::new(&wine.web, touch, input.as_ref().and_then(copy)));
+        all.with(number, |s| {
+            (s.input, s.mark) = (input, pages.mark());
+            s.web = web.as_ref().map(Door::web);
+        });
         Ok(Opened {
             program,
             screen,
+            web,
             wine: wine.map(|wine| (Held(wine.crowd), wine.before)),
             news,
             said,
@@ -406,7 +419,7 @@ impl Opened {
 
     /// Ends all. What a Windows plugin has stored in the registry stays.
     fn end(self, store: &Store) -> Said {
-        drop((self.program, self.screen));
+        drop((self.web, self.program, self.screen));
         if let Some((held, before)) = self.wine {
             if !held.0.save() {
                 log::line("window: Wine's server does not end");
@@ -422,7 +435,7 @@ impl Opened {
     /// Until one of them ends or must end.
     /// true: see `one`.
     fn alive(
-        &self,
+        &mut self,
         all: &Windows,
         number: u64,
         stop: &crate::run::Stop,
@@ -435,7 +448,7 @@ impl Opened {
     }
 
     fn watch(
-        &self,
+        &mut self,
         all: &Windows,
         number: u64,
         stop: &crate::run::Stop,
@@ -491,6 +504,9 @@ impl Opened {
                     s.opened += 1;
                     s.page = Some(Page::new(s.opened, address));
                 });
+            }
+            if let Some(web) = self.web.as_mut() {
+                web.look();
             }
             if !open && begun.elapsed() > OPEN {
                 return Err("The plugin did not open its window in time.".into());

@@ -7,12 +7,14 @@
 //!     wine/prefix/*.reg              copies of Live's registry. What the plugin changes: see registry.rs
 //!     wine/yabridge.toml             editor on. In Live it is off
 //!     wine/X.vst3                    links to the plugin's two folders, below that file
+//!     wine/webview/                  our library, where the plugin looks for WebView2, see web.rs
 //!     pages/                         first in PATH: what stands for a browser, see pages.rs
 
 use super::super::bundles::exists;
 use super::super::disk::{read, top};
 use super::pages;
 use super::registry::{self, Both, Keys};
+use super::web;
 use crate::log;
 use crate::run::User;
 use crate::winplugins;
@@ -33,6 +35,7 @@ use std::time::Duration;
 const WIN: &str = "Contents/x86_64-win";
 const HOST: &str = "yabridge-host.exe";
 const BRIDGE: &str = "libyabridge-vst3.so";
+const WEB: &str = "webview";
 /// What makes a Wine folder. Without the last one Wine would set it up again, for a minute.
 const REGISTRY: [&str; 4] = ["system.reg", "user.reg", "userdef.reg", ".update-timestamp"];
 /// yabridge takes the size of the screen at its start as the largest window.
@@ -55,6 +58,8 @@ pub struct Ready {
     pub crowd: Crowd,
     /// The registry at the start.
     pub before: Both,
+    /// Where the plugin's web page is, see web.rs. Not there yet.
+    pub web: PathBuf,
 }
 
 impl Wine {
@@ -87,18 +92,22 @@ impl Wine {
             .make(&own, bundle, scale, user)
             .map_err(|e| format!("The window's Wine folder: {e}"))?;
         let prefix = own.join("prefix");
+        let file = place.join(format!("view-{}", super::secret()));
         let mut path = own.join("bin").into_os_string();
         path.push(":/usr/local/bin:/usr/bin:/bin");
         let environment = vec![
             ("PATH".into(), path),
             ("WINEPREFIX".into(), prefix.clone().into()),
             ("YABRIDGE_TEMP_DIR".into(), place.into()),
+            (web::FOLDER.into(), windows(&own.join(WEB)).into()),
+            (web::FILE.into(), file.clone().into()),
         ];
         Ok(Ready {
             bundle: own.join(bundle.file_name().unwrap_or_default()),
             environment,
             crowd: Crowd::of(place),
             before,
+            web: file,
         })
     }
 
@@ -132,6 +141,10 @@ impl Wine {
             b"[\"*\"]\neditor_enabled = true\n",
             0o644,
         )?;
+        let program = own.join(WEB).join(web::PROGRAM_AT);
+        folder(program.parent().unwrap_or(own))?;
+        write(program, web::PROGRAM, 0o644)?;
+
         folder(&copy.join("Contents"))?;
         link(&bundle.join(WIN), copy.join(WIN))?;
         let linux = "Contents/x86_64-linux";
@@ -166,6 +179,11 @@ impl Wine {
         }
         Ok(before)
     }
+}
+
+/// A path of the Push as a program for Windows wants it. Z: is / there.
+fn windows(path: &Path) -> String {
+    format!("Z:{}", path.to_string_lossy().replace('/', "\\"))
 }
 
 /// At the end of the registry: Wine takes the last ones. Windows programs draw for so many points. Wine

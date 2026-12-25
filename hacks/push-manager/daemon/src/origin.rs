@@ -115,7 +115,7 @@ fn cross_site(method: &Method, headers: &HeaderMap) -> bool {
 }
 
 /// May this page read? No browser, our own page, and the page of a hack on this Push may: same host,
-/// other port. Gives the Origin to allow.
+/// other port. Gives the Origin to allow. Not the page of a plugin: its texts can be from anywhere.
 fn own(headers: &HeaderMap) -> Result<Option<HeaderValue>, ()> {
     let Some(origin) = headers.get(ORIGIN).filter(|o| !o.is_empty()) else {
         return if site(headers) == "cross-site" {
@@ -129,7 +129,9 @@ fn own(headers: &HeaderMap) -> Result<Option<HeaderValue>, ()> {
         .strip_prefix("http://")
         .or_else(|| from.strip_prefix("https://"));
     let (from, to) = (name(from.unwrap_or_default()), name(text(headers, HOST)));
-    match !to.is_empty() && from.eq_ignore_ascii_case(to) {
+    let is_plugin =
+        text(headers, ORIGIN).ends_with(&format!(":{}", crate::plugins::window::web::PORT));
+    match !to.is_empty() && from.eq_ignore_ascii_case(to) && !is_plugin {
         true => Ok(Some(origin.clone())),
         false => Err(()),
     }

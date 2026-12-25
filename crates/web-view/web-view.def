@@ -1,0 +1,4 @@
+LIBRARY EmbeddedBrowserWebView
+EXPORTS
+  CreateWebViewEnvironmentWithOptionsInternal
+  DllCanUnloadNow

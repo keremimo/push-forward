@@ -846,7 +846,10 @@ body.win-on #footer { display: none; }
 #win-answer-msg { flex: 1 1 100%; }
 #win-answer-msg:empty { display: none; }
 #win-prog { margin: 0; flex-shrink: 0; }
-#win-screen { flex: 1; min-height: 0; }
+#win-screen { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+#win-screen iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: #fff; }
+#win-cannot { margin: 0; font-size: 14px; }
+#win-cannot[hidden] { display: none; }
 #win-text, #win-digits, #win-find, #win-answer-text {
   min-height: 40px; padding: 6px 10px; font: inherit; font-size: 16px; /* smaller: iPhone zooms in */
   background: var(--grey); color: var(--black); border: 1px solid var(--grey-mid); border-radius: 5px;

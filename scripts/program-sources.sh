@@ -5,6 +5,7 @@
 # program-sources.sh program: SHA-256 of the built program, hacks/push-manager/push-manager.
 # program-sources.sh link: both for plugin-link.so, which is built into that program and committed too.
 # make -C hacks/push-manager plugin-link writes them into plugin-link.sources beside it.
+# program-sources.sh view: the same for web-view.dll, with make -C hacks/push-manager web-view.
 # make -C hacks/push-manager writes the first two into push-manager.sources, one line each.
 # program-sources.sh check: are they still the same? Says so and gives 1 if not. Also after a change
 # in the Cargo files for another program: the bytes may be the same then, make brings it up to date.
@@ -27,19 +28,26 @@ sources() {
     find $FILES $FOLDERS $PAGE -type f ! -name '.*' ! -path '*/build/*' ! -path '*/target/*' |
         LC_ALL=C sort | while IFS= read -r F; do sha256 "$F"; done | sha256 | cut -d' ' -f1
 }
-link() {
-    find crates/plugin-link -type f ! -name '.*' ! -path '*/build/*' ! -path '*/target/*' |
+both() {
+    find "$1" -type f ! -name '.*' ! -path '*/build/*' ! -path '*/target/*' |
         LC_ALL=C sort | while IFS= read -r F; do sha256 "$F"; done | sha256 | cut -d' ' -f1
-    sha256 <$P/daemon/src/plugins/plugin-link.so | cut -d' ' -f1
+    sha256 <"$2" | cut -d' ' -f1
 }
+link() { both crates/plugin-link $P/daemon/src/plugins/plugin-link.so; }
+view() { both crates/web-view $P/daemon/src/plugins/window/web-view.dll; }
 program() { sha256 <$P/push-manager | cut -d' ' -f1; }
 case ${1:-} in
 '') sources ;;
 program) program ;;
 link) link ;;
+view) view ;;
 check)
     [ "$(link)" = "$(cat $P/daemon/src/plugins/plugin-link.sources)" ] || {
         echo "WARNING: plugin-link.so is not the one built from the sources of now. Run: make -C $P plugin-link build" >&2
+        exit 1
+    }
+    [ "$(view)" = "$(cat $P/daemon/src/plugins/window/web-view.sources)" ] || {
+        echo "WARNING: web-view.dll is not the one built from the sources of now. Run: make -C $P web-view build" >&2
         exit 1
     }
     S=$(sources)
@@ -48,5 +56,5 @@ $(program)" = "$(cat $P/push-manager.sources)" ] || {
         echo "WARNING: push-manager is not the one built from the sources of now. Run: make -C $P" >&2
         exit 1
     } ;;
-*) sed -n '2,11s/^# *//p' "$0" >&2; exit 2 ;;
+*) sed -n '2,12s/^# *//p' "$0" >&2; exit 2 ;;
 esac

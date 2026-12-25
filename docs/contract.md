@@ -9,7 +9,7 @@ Community hacks live in their own repositories. Each one has a fixed version of 
 | Folders | `/data/push-hack/hacks/<id>/`, `data/`, `logs/<id>.log`, `enabled-hacks` | `TestHackFromTheCatalog` |
 | Screen files | `framebuf`, `mirror`, `midiflt` in `hacks/push-display/`, with their layout ([api-reference.md](api-reference.md)) | `TestOldHackTakesTheScreen`, `TestMirror` |
 | Services | `/etc/init.d/push-hack-<id>`, its boot links, start with `-config <hack.json>` | `TestHackFromTheCatalog` |
-| Ports | 7701 Push Manager, 7702 Push Catalog, 7704 the Remote Script, 7711 and up for hacks. A hack keeps its port in an update | all |
+| Ports | 7701 Push Manager, 7702 Push Catalog, 7704 the Remote Script, 7705 the web page of a plugin's window while it is open, 7711 and up for hacks. A hack keeps its port in an update | all |
 | Screen and buttons | `/api/display/{status,mode,image,frame}`, `/api/midi/filter`, `/api/midi/filter/status` (with `pass_cc`) | `TestOldHackTakesTheScreen`, `TestRequestsWithoutCore`, `TestPush` |
 | Apps of Home | `/api/surface` and `/api/surface/{session,status,input,leave,open}`; the events `ready`, `focus` (`input`, `device_view`), `blur` and a line each second; the header `X-Push-Hack-App`; 409 for all others | `TestAppOfHome`, `TestPadsAndFocusInfo`, `TestManagerStartsAgain` |
 | Tab in the list | `shadow_ui`: `GET` of `title`, `status`, `rows`, `cursor`, `buttons`, `hint` from the hack; each press as `POST {"cc", "value"}` | `TestTabOfAHack` (the presses: `screen/list/tests.rs`) |

@@ -162,6 +162,16 @@ fn only_the_user_changes_the_set() {
     user.turns.store(true, Ordering::SeqCst);
     assert_eq!(heard(&mut live), bytes(&turned));
 
+    // the same in a window that is a web page: Push Manager says it
+    live.write_all(&Message::State(b"four".into()).write())
+        .unwrap();
+    let _ = heard(&mut live);
+    user.turns.store(true, Ordering::SeqCst);
+    assert_eq!(heard(&mut live), b"");
+    user.turns.store(true, Ordering::SeqCst);
+    stdin.write_all(b"hand 1\nhand 0\n").unwrap();
+    assert_eq!(heard(&mut live), bytes(&turned));
+
     // a preset goes to both, and what the plugin says then is not the user's
     let _ = heard(&mut live);
     std::fs::write(&path, "preset").unwrap();

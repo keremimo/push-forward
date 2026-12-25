@@ -2936,6 +2936,7 @@ function stopWindow() {
   WIN.shown = false;
   WIN.seq++;
   clearTimeout(WIN.timer);
+  winWeb(null);
   if (WIN.rfb) WIN.rfb.disconnect(); // Push closes it when nobody comes back
 }
 
@@ -2961,8 +2962,9 @@ async function winLook() {
   } catch (e) { lost = true; }
   if (seq !== WIN.seq) return;
   if (lost) winSay(PLUG_LOST);
-  else { winDraw(WIN.id ? w : null); winPage(WIN.id && w ? w.page : 0); }
-  WIN.timer = setTimeout(winLook, w && w.phase === 'open' && WIN.rfb ? 2000 : 1000);
+  else { winDraw(WIN.id ? w : null); winPage(WIN.id && w ? w.page : 0); winWeb(WIN.id && w && w.phase === 'open' ? w.web : null); }
+  // a menu of the plugin can open over its web page: then the picture must come back soon
+  WIN.timer = setTimeout(winLook, w && w.phase === 'open' && WIN.rfb ? WIN.web ? 500 : 2000 : 1000);
 }
 
 // A web page that the plugin wants to open: Push has no browser. Everybody can read its number, only we
@@ -3037,7 +3039,7 @@ function winDraw(w) {
   if (w) plugText('win-name', setup ? winName(WIN_SETUP) : w.plugin);
   $('win-again').hidden = phase !== 'ended';
   $('win-give').hidden = !(open && w.linked !== null && w.manual);
-  $('win-type').hidden = !open;
+  $('win-type').hidden = !open || !!w.web && w.web.state === 'open'; // the keys go into the picture
   $('win-presets').hidden = !(open && w.presets);
   const prog = $('win-prog'), known = !!w && w.total > 0;
   prog.hidden = phase !== 'starts';
@@ -3066,7 +3068,53 @@ function winScale(rfb) {
   canvas.style.transform = '';
   const at = canvas.getBoundingClientRect(), off = x => (Math.round(x * r) - x * r) / r;
   canvas.style.transform = `translate(${off(at.left)}px, ${off(at.top)}px)`;
+  winWebPlace();
 }
+
+// Some plugins draw their window as a web page. Push cannot, so this browser does it, over the place where
+// the page is in the picture. It has another port, so another origin: it can do nothing with our page.
+function winWeb(web) {
+  $('win-cannot').hidden = !(web && web.state === 'cannot');
+  if (!web || web.state === 'cannot' || !WIN.rfb) {
+    if (WIN.frame) WIN.frame.remove();
+    WIN.frame = WIN.web = null;
+    return;
+  }
+  const old = WIN.web;
+  WIN.web = web;
+  if (!WIN.frame) {
+    const f = WIN.frame = document.createElement('iframe');
+    f.title = 'Window of the plugin';
+    f.referrerPolicy = 'no-referrer';
+    f.sandbox = 'allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock';
+    f.allow = 'clipboard-read; clipboard-write; fullscreen';
+    $('win-screen').append(f);
+  }
+  winWebPlace();
+  if (!old || old.number !== web.number && !WIN.frame.dataset.runs) winWebOpen(WIN.frame);
+}
+async function winWebOpen(frame) {
+  try {
+    const {port, token} = await plugPost('window/web', {session: WIN.id});
+    if (WIN.frame === frame) frame.src = `http://${location.hostname}:${port}/__push/enter?${token}`;
+  } catch (e) { if (WIN.frame === frame) winWeb(null); } // the next look tries again
+}
+function winWebPlace() {
+  const {web, frame, rfb} = WIN;
+  if (!web || !frame || !rfb) return;
+  const box = $('win-screen').getBoundingClientRect(), at = rfb._canvas.getBoundingClientRect(), n = rfb._display.scale;
+  frame.style.width = web.width / web.scale + 'px';
+  frame.style.height = web.height / web.scale + 'px';
+  frame.style.transform = `translate(${at.left - box.left + web.x * n}px, ${at.top - box.top + web.y * n}px) scale(${n * web.scale})`;
+  frame.style.visibility = web.state === 'covered' ? 'hidden' : '';
+}
+window.addEventListener('message', e => {
+  if (!WIN.frame || e.source !== WIN.frame.contentWindow || e.data !== 'push-view-used') return;
+  WIN.frame.dataset.runs = '1'; // from now on the plugin itself tells it where to go
+  // Push closes a window without input, and it sees only the picture
+  const {rfb} = WIN;
+  if (rfb && rfb._rfbConnectionState === 'connected') rfb.constructor.messages.pointerEvent(rfb._sock, rfb._display.width - 1, rfb._display.height - 1, 0);
+});
 
 // Without a quality, Xvnc sends no JPEG. noVNC has no setting for that
 function winLossless(RFB) {

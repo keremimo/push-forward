@@ -28,6 +28,8 @@ const AGAIN: &str = "PLUGIN_WINDOW_AGAIN";
 const PRESET: u64 = 64 << 20;
 /// With a link: how often we look for a held knob.
 const LOOK: Duration = Duration::from_millis(20);
+/// A hand that nobody has taken away: the page is gone.
+const HOLD: Duration = Duration::from_secs(60);
 /// After the last touch: did more than parameters change?
 const REST: Duration = Duration::from_millis(400);
 /// A plugin is not quiet right after the start.
@@ -347,6 +349,10 @@ fn turn(
     let (mut base, mut touched) = (None::<Base>, None::<Instant>);
     let mut gate = Gate::default();
     let mut manual = false;
+    // the user's hand in a window that is a web page: the screen does not see it
+    let mut hand = None::<Instant>;
+    // parameters since `touched`
+    let mut turned = BTreeSet::new();
     writeln!(out, "alive")?;
     loop {
         let most = if link.is_some() { LOOK } else { ALIVE / 2 };
@@ -361,9 +367,9 @@ fn turn(
             writeln!(out, "alive")?; // nobody reads: we end
         }
         // first a question to the screen: with its answer, all presses that the plugin has seen are here
-        let down = screen.down()?;
+        let mut down = screen.down()?;
         screen.events()?;
-        let (mut send, mut loads) = (false, None::<String>);
+        let (mut send, mut loads, mut pressed) = (false, None::<String>, false);
         if news[1] {
             let mut piece = [0; 256];
             let n = input.read(&mut piece)?;
@@ -372,7 +378,12 @@ fn turn(
             }
             said.push_str(&String::from_utf8_lossy(&piece[..n]));
             while let Some(end) = said.find('\n') {
-                send |= said[..end] == *"send";
+                match &said[..end] {
+                    "send" => send = true,
+                    "hand 1" => (hand, pressed) = (Some(Instant::now()), true),
+                    "hand 0" => hand = None,
+                    _ => {}
+                }
                 if let Some(room) = said[..end].strip_prefix("size ").and_then(read_room) {
                     plugin.fit(room);
                 }
@@ -383,6 +394,8 @@ fn turn(
                 said.drain(..=end);
             }
         }
+        hand = hand.filter(|since| since.elapsed() < HOLD);
+        down |= hand.is_some();
         if let Some(state) = loads.and_then(|path| read_preset(Path::new(&path))) {
             // as a state from Live, and Live gets it too
             if let Some(link) = &mut link {
@@ -399,13 +412,15 @@ fn turn(
         }
         let edits = plugin.edits();
         let Some(link) = &mut link else { continue };
-        gate.open |= screen.pressed();
-        if gate.open && down {
+        pressed |= screen.pressed();
+        gate.open |= pressed;
+        if gate.open && (down || pressed) {
             touched = Some(Instant::now());
         }
         let mut changed = false;
         for edit in gate.pass(edits) {
             if let Message::Change(id, value) = edit {
+                turned.insert(id);
                 plugin.change(id, value);
                 changed = true;
                 touched = Some(Instant::now());
@@ -427,6 +442,7 @@ fn turn(
                         changed = true;
                         base = None;
                         touched = None;
+                        turned.clear();
                         settles = Instant::now();
                     }
                     _ => {}
@@ -445,7 +461,7 @@ fn turn(
             plugin.run();
             plugin.show_values();
             let (window, hidden) = plugin.states();
-            let new = Base::new(&window, &hidden);
+            let new = Base::new(&window, &hidden, &plugin.states().0);
             if new.useless() && !manual {
                 manual = true;
                 writeln!(out, "manual")?;
@@ -454,16 +470,22 @@ fn turn(
         }
         let rests = touched.is_some_and(|t| t.elapsed() > REST);
         let Some(before) = &base else { continue };
-        if send || rests && !manual {
+        if send || rests && !down {
             touched = None;
+            let turned = std::mem::take(&mut turned).len();
             plugin.run();
             let (window, mut hidden) = plugin.states();
-            if send || !before.same(&window, &hidden) {
+            let is_more = match manual {
+                true => before.is_more(&window, turned),
+                false => !before.same(&window, &hidden),
+            };
+            if send || is_more {
                 link.send(&Message::State(window.clone()))?;
                 plugin.take_hidden(&window);
                 hidden = plugin.states().1;
             }
-            base = Some(Base::new(&window, &hidden));
+            let again = plugin.states().0;
+            base = Some(Base::new(&window, &hidden, &again));
         }
     }
 }

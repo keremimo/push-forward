@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 pub struct Pieces(BTreeMap<Vec<u8>, usize>);
 
 const XML: &[u8] = b"<?xml";
+/// One hand can turn so many: a field for two, linked ones, a drawn curve.
+const KNOBS: usize = 8;
 
 impl Pieces {
     pub fn of(state: &[u8]) -> Pieces {
@@ -40,15 +42,18 @@ pub struct Base {
     window: Pieces,
     hidden: Pieces,
     packed: bool,
+    /// Asked twice, the window gave the same.
+    steady: bool,
 }
 
 impl Base {
-    pub fn new(window: &[u8], hidden: &[u8]) -> Base {
+    pub fn new(window: &[u8], hidden: &[u8], again: &[u8]) -> Base {
         let packed = !window.windows(XML.len()).any(|w| w == XML);
         Base {
             window: Pieces::of(window),
             hidden: Pieces::of(hidden),
             packed,
+            steady: window == again,
         }
     }
 
@@ -56,6 +61,13 @@ impl Base {
     /// would look like a new preset.
     pub fn useless(&self) -> bool {
         self.packed && self.window != self.hidden
+    }
+
+    /// For a useless one: did a hand of the user do more than turn a knob, as a new preset does? `turned`: so many
+    /// parameters. Without any, the state itself says it. A knob alone never counts: Live would load the
+    /// whole sound again each time.
+    pub fn is_more(&self, window: &[u8], turned: usize) -> bool {
+        turned > KNOBS || turned == 0 && self.steady && self.window != Pieces::of(window)
     }
 
     /// Only parameters changed since then.
@@ -74,7 +86,7 @@ mod tests {
             format!("head<?xml v?><patch><w v=\"{width}\"/><p v=\"{pitch}\"/><n v=\"{name}\"/>")
                 .into_bytes()
         };
-        let base = Base::new(&state(900, 0.5, "Init"), &state(0, 0.5, "Init"));
+        let base = Base::new(&state(900, 0.5, "Init"), &state(0, 0.5, "Init"), b"");
         assert!(!base.useless());
         assert!(base.same(&state(900, 0.7, "Init"), &state(0, 0.7, "Init")));
         assert!(!base.same(&state(900, 0.7, "Bass"), &state(0, 0.7, "Init")));
@@ -83,8 +95,12 @@ mod tests {
 
     #[test]
     fn a_packed_state() {
-        let base = Base::new(b"abc", b"abc");
+        let base = Base::new(b"abc", b"abc", b"abc");
         assert!(!base.useless() && base.same(b"abd", b"abd") && !base.same(b"abd", b"abc"));
-        assert!(Base::new(b"abc", b"abd").useless());
+        let base = Base::new(b"abc", b"abd", b"abc");
+        assert!(base.useless());
+        assert!(!base.is_more(b"abx", 1) && !base.is_more(b"abc", 0));
+        assert!(!Base::new(b"abc", b"abd", b"abe").is_more(b"abx", 0));
+        assert!(base.is_more(b"abx", 0) && base.is_more(b"abx", 40));
     }
 }

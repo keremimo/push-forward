@@ -1,0 +1,11 @@
+1 VERSIONINFO
+FILEVERSION 131,0,2903,40
+PRODUCTVERSION 131,0,2903,40
+BEGIN
+ BLOCK "StringFileInfo" BEGIN BLOCK "040904b0" BEGIN
+  VALUE "FileDescription","Shows a plugin's web page in the user's browser"
+  VALUE "FileVersion","131.0.2903.40"
+  VALUE "ProductVersion","131.0.2903.40"
+ END END
+ BLOCK "VarFileInfo" BEGIN VALUE "Translation",0x409,1200 END
+END

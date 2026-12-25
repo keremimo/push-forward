@@ -15,6 +15,8 @@
 //!     POST /api/plugins/window/presets {"session"}   gives {"presets": [{"name","folder"}]}: those of
 //!                                      its plugin in the User Library
 //!     POST /api/plugins/window/preset  {"session","number"}   loads one of this list
+//!     POST /api/plugins/window/web     {"session"}   gives {"port","token"}: for the plugin's window
+//!                                      that is a web page, see window/web.rs
 //!     POST /api/plugins/window/page    {"session"}   gives {"address","waits","port","app"}: what the
 //!                                      plugin wants to open in a browser, or null. waits: for `answer`.
 //!                                      port: for the app on a computer. app: it asks now
@@ -42,6 +44,7 @@ mod run;
 pub(crate) mod screen;
 mod setup;
 mod socket;
+pub(crate) mod web;
 mod wine;
 
 use super::bundles::{bundle_name, exists, has_live_device};
@@ -179,6 +182,8 @@ struct Session {
     page: Option<pages::Page>,
     /// Its programs have it in their environment, see ports.rs.
     mark: Vec<u8>,
+    /// Its window is a web page, if the plugin says so.
+    web: Option<Arc<web::Web>>,
 }
 
 /// In real pixels, and how many of them make one of the page.
@@ -237,6 +242,7 @@ impl Session {
             opened: 0,
             page: None,
             mark: Vec::new(),
+            web: None,
         }
     }
 
@@ -265,6 +271,7 @@ impl Session {
             "presets": !self.class.is_empty(),
             "error": self.error,
             "page": self.page().map_or(0, |page| page.number),
+            "web": self.web.as_ref().map_or(Value::Null, |web| web.json()),
         })
     }
 }
@@ -550,6 +557,7 @@ impl Windows {
                 "/api/plugins/window/token",
                 post!(["session"], Windows::token),
             )
+            .route("/api/plugins/window/web", post!(["session"], Windows::web))
             .route(
                 "/api/plugins/window/send",
                 post!(["session"], Windows::send),
@@ -749,6 +757,7 @@ impl Windows {
                 s.error = why;
                 s.ended = Some(Instant::now());
                 (s.token, s.socket, s.input, s.page) = (None, None, None, None);
+                s.web = None;
                 if let Some(viewer) = s.viewer.take() {
                     let _ = viewer.shutdown(Shutdown::Both);
                 }
@@ -791,6 +800,14 @@ impl Windows {
             s.token = Some((token.clone(), Instant::now() + TOKEN));
             Ok(json!({ "token": token }))
         })?
+    }
+
+    fn web(self: &Arc<Self>, _: &Store, [mine]: [String; 1]) -> Result<Value, Refused> {
+        let web = self.mine(&mine, |s| s.web.clone())?;
+        match web.and_then(|web| web.token()) {
+            Some(token) => Ok(json!({ "port": web::PORT, "token": token })),
+            None => Err(conflict("The plugin has no web page now.")),
+        }
     }
 
     fn send(self: &Arc<Self>, _: &Store, [secret]: [String; 1]) -> Result<Value, Refused> {

@@ -110,6 +110,7 @@ New shared code for our own programs goes into the crates.
 | `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`). And `Usb`: the screen while Push3 is stopped | `core/display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
 | `push-shm` | The layout of the shared files. The hook uses it too | |
 | `plugin-link` | A VST3 that Live loads in front of a real plugin. See "The live link" below | |
+| `web-view` | Not in the workspace: a library for Windows, for plugins whose window is a web page. See "Windows that are a web page" below | |
 | `compare` | Not a crate: the recordings of what the Go code did ([README](../crates/compare/README.md)) | |
 
 How `push-screen` works:
@@ -221,7 +222,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `plugins/job.rs`, `plugins/{install,add}.rs` | A job. Each thing it does leaves an `Undo`; an error, a stop or a panic runs them from last to first. A job is done or stopped, never both |
 | `plugins/fetch.rs`, `plugins/upload.rs` | What comes from the net: a download (`https.rs`, then size and SHA-256) and the user's files. An upload holds no thread while it waits |
 | `plugins/helper.rs` | `plugin_job.py`: how it is asked, and what of its answer is believed |
-| `plugins/window.rs`, `plugins/window/` | A plugin's own window: PIN, session and tokens; `screen.rs` fetches Xvnc, `run.rs` starts and watches both programs, `pace.rs` limits their processor time, `awake.rs` keeps the Wi-Fi awake, `socket.rs` is the WebSocket, `pages.rs` catches a web page that the plugin opens, `ports.rs` gives the plugin the answer of a sign-in. `front.rs` gives it the connection, `screen/osd.rs` draws the PIN |
+| `plugins/window.rs`, `plugins/window/` | A plugin's own window: PIN, session and tokens; `screen.rs` fetches Xvnc, `run.rs` starts and watches both programs, `pace.rs` limits their processor time, `awake.rs` keeps the Wi-Fi awake, `socket.rs` is the WebSocket, `pages.rs` catches a web page that the plugin opens, `ports.rs` gives the plugin the answer of a sign-in, `web.rs` is the door to a window that is a web page. `front.rs` gives it the connection, `screen/osd.rs` draws the PIN |
 | `../window/` | Crate `plugin-window`, the program that loads the plugin: glibc, because plugins need it. `scripts/rust-program.sh` builds it first and `daemon/build.rs` puts it into the program. `src/plugin.rs` is its only file with `unsafe` |
 | `plugins/store.rs`, `plugins/{state,disk,apply,bundles,packs,rows}.rs` | What we installed, `state.json`. Every change on the disk is one step of `disk.rs`. New files are synced one by one, never the whole disk. After a power cut before any step, the next start (`fill_empty`, `clean_up`) makes the old or the new state of it. Exceptions: of two bundles one can be in while the other still waits (the next restart of Live ends it), or a new plugin has only one of them; an update that still waited can be lost, then the plugin is what is in the plugin folder; of a job that was taking its work back a whole part can stay; and a bundle that is out already can be listed until the next restart. No file of the user changes in any of them. No step begins after Go has ended. `plugins/disk/cut.rs` cuts there in tests. `owner.lock` in the plugins folder: only one program changes it |
 | `folders.rs` | `/api/live/plugin-folders`: the user's folders for plugins. |
@@ -334,6 +335,35 @@ another version of the plugin over ours, both stay.
 A Windows plugin works in the same way: yabridge's loader is then the plugin behind the link, and it finds
 the Windows file beside itself, in `.vst3-linked`. Our bundle has a copy of `Contents/push-hack-windows`,
 the mark of a Windows plugin, but no `x86_64-win`.
+
+### Windows that are a web page
+
+Some Windows plugins (JUCE's `WebBrowserComponent`, for example) draw their window with Microsoft's WebView2. The
+part of Microsoft that is in the plugin only loads the real library from a folder. For the window's program,
+and never for Live, `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` names a folder of ours, with
+`EBWebView/x64/EmbeddedBrowserWebView.dll` from `crates/web-view`. The user's browser is then the web view:
+
+- **The library** (`com.rs` makes the COM objects from the lists in `slots.rs`, `view.rs` has the methods) serves the
+  page on a random port of `127.0.0.1`, with a key: what the plugin answers to `WebResourceRequested`, its folders
+  (`SetVirtualHostNameToFolderMapping`), its files and its texts. A script before the page's own ones
+  (`page.js`) gives it `window.chrome.webview`, sends its messages and turns its addresses into ours. The
+  plugin's messages and scripts come as events. All calls to the plugin are on the thread of its window (`Door` in `win.rs`).
+- **Where the page is**, it writes into the file in `PUSH_HACK_VIEW`: place, sharpness, if a menu covers it, port and key.
+- **Push Manager** (`plugins/window/web.rs`) reads that file and believes nothing in it. Port 7705 is open only while such a window
+  is. A token from `POST /api/plugins/window/web`, good once, becomes a cookie for one browser. The key and the port of the
+  library never leave the Push.
+- **The user's hand.** Only what the user does in a window changes the plugin in Live, and the window's program sees presses
+  only on its own screen. So `page.js` says `POST /__push/hand?1` when a button or a key goes down in the page, and `?0` when none is
+  down, in front of the messages that come from it. Push Manager answers this itself and tells the program (`hand 1`, `hand 0`).
+- **The page** is a frame over the picture. It has another port, so another origin: the plugin's page can read nothing of
+  ours, and `origin.rs` refuses what it sends to port 7701.
+
+What we do not have answers `E_NOTIMPL`. A plugin that wants the picture of the page (`CompositionController`) cannot work:
+the page of the window says so. An address on the internet opens like any other page of a plugin (`pages.rs`).
+
+The library is committed (`daemon/src/plugins/window/web-view.dll`). After a change of `crates/web-view`, run
+`make -C hacks/push-manager web-view all` and commit `web-view.sources` too. `slots.py` makes `slots.rs` from
+Microsoft's `WebView2.h`, only for a newer one.
 
 ## Windows plugins
 

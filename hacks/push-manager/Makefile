@@ -37,7 +37,7 @@ STAMP      = PUSH_HACK_VERSION='$(VERSION)' PUSH_HACK_NAME='$(call brand,NAME)' 
              PUSH_HACK_HOME_URL='$(call brand,HOME_URL)' PUSH_HACK_HELP_URL='$(call brand,HELP_URL)' \
              PUSH_HACK_RELEASE_KEYS='$(KEYS)'
 
-.PHONY: plugin-link all build release-check test-rust clean
+.PHONY: plugin-link web-view all build release-check test-rust clean
 
 all: build
 
@@ -63,6 +63,11 @@ release-check:
 plugin-link:
 	../../crates/plugin-link/build.sh $(CURDIR)/daemon/src/plugins/plugin-link.so
 	../../scripts/program-sources.sh link >daemon/src/plugins/plugin-link.sources
+
+# The library for plugins that show a web page, built into the program too. After a change of crates/web-view
+web-view:
+	../../crates/web-view/build.sh $(CURDIR)/daemon/src/plugins/window/web-view.dll
+	../../scripts/program-sources.sh view >daemon/src/plugins/window/web-view.sources
 
 # Its tests, only on Linux (Docker)
 test-rust:

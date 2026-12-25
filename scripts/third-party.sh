@@ -87,6 +87,8 @@ for name in STD:
     add(f"{title} (in Rust's library)", "MIT OR Apache-2.0", *mit)
 add("musl", "MIT", read("scripts/licenses/musl.txt"))
 add("Go, its standard library, and basicfont of golang.org/x/image", "BSD-3-Clause", read(os.environ["GO_LICENSE"]))
+add("WebView2 SDK, the names of its interfaces, in web-view.dll", "BSD-3-Clause", read("scripts/licenses/webview2.txt"))
+add("mingw-w64 runtime, in web-view.dll", "ZPL-2.1", read("scripts/licenses/mingw-w64.txt"))
 add("Tamzen, a font", "its own", read("scripts/licenses/tamzen.txt"))
 novnc = "hacks/push-manager/src/ui/novnc/"
 add("noVNC 1.6.0", "MPL-2.0. Its source, not changed: /novnc/core/ on this Push, and https://github.com/novnc/noVNC",

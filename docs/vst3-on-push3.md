@@ -250,6 +250,12 @@ window at once. Live gets it when you press **Restart Live**: the Plugins page s
 window. The window is as large as the plugin wants it. Many Windows plugins can be made larger
 at their lower right corner.
 
+**Windows that are a web page.** Some Windows plugins draw their window with Microsoft's WebView2, which does not
+run on the Push. Your browser shows that page instead, in the same place of the window. There is nothing
+to turn on, and it works the same for every plugin of this kind. Only the browser that has the window can open
+the page. A plugin that wants the finished picture of the page, not the page, cannot work this way: then the
+window says so, and you use the knobs on the Push.
+
 #### Sign in with a web page
 
 Some plugins open a web page to sign in. The Push has no web browser, so the page comes to you:
@@ -276,7 +282,7 @@ for it.
 |---|---|
 | Sign-ins that end with a link such as `makername://...` | Your browser gives such a link to a program on your computer. The Push never sees it. Look for a sign-in with a code or a licence file |
 | iLok | Not covered |
-| Plugins that show the web page inside their own window | Not covered |
+| Plugins that show the maker's web site inside their own window | The page is opened as above, with **Open page**. If the plugin waits to see where that page ends, it does not notice |
 | Plugins that start a browser by its full path | Not covered. Nothing opens |
 | Web pages that an installer opens | Not covered |
 
