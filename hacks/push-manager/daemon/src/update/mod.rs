@@ -1,5 +1,5 @@
 //! Updates of Push Hack itself: the look for a new release, its install, and the routes
-//! /api/update/*. Plan: plans/2026-10-20-push-hack-self-update.md.
+//! /api/update/*.
 //!
 //! An update cut at any point leaves a Push that starts: `swap` has the order, `finish` the way back.
 

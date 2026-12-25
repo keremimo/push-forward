@@ -229,7 +229,7 @@ impl Bench {
         self.rules("");
     }
 
-    /// What must hold in every state, plans/2026-10-17-push-hack-switcher.md.
+    /// What must hold in every state.
     #[track_caller]
     fn rules(&self, step: &str) {
         let (s, f) = (&self.s, self.io.state.borrow());

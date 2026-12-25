@@ -1,7 +1,7 @@
 //! The Remote Script PushHack, inside Live: what it is asked, and its files. It is on 127.0.0.1:7704.
 //! One line of JSON each way, one connection for each request:
 //! {"id":1,"ns":"transport","cmd":"get"}, then {"id":1,"ok":true,"data":{..}} or
-//! {"ok":false,"error":"code"}. Plan: plans/2026-10-27-pushhack-shared-remote-script.md.
+//! {"ok":false,"error":"code"}.
 
 mod installed;
 mod routes;

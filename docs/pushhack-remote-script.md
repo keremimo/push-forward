@@ -3,8 +3,7 @@
 PushHack is one Remote Script for every hack that needs Live. It ships with this software. Hacks talk
 to it over a local socket. It runs each request on Live's engine thread.
 
-Source: `remote-script/PushHack/`. Tests: `make test-remote-script`. Design and decisions:
-`plans/2026-10-27-pushhack-shared-remote-script.md`.
+Source: `remote-script/PushHack/`. Tests: `make test-remote-script`.
 
 ## Set up
 

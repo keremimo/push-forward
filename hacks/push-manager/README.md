@@ -591,7 +591,7 @@ With many plugins the flat list is long to scroll. The PLUGINS tab and the web B
 
 **VST3 scanning (button 8):** the last button under the screen shows `VST3 ON` (green) or `VST3 OFF` (red). It does the same as the System tab card in the web UI. The first press shows a notice over the list: Live restarts, the current set is lost, and the screen and MIDI come back in about 30 seconds. Press button 8 again within 8 seconds to confirm. Any other key, or the 8 seconds, cancels. After the confirm, MIDI intercept goes off, the Shadow UI closes, and Live restarts. The button is empty when the `Preferences.cfg` layout is not the expected one.
 
-**Airwindows:** `scripts/VST/make-plugin-folders.py` writes the file from `Airwindopedia.txt`, one folder for each category. See `docs/vst3-on-push3.md`. Design: `plans/2026-11-01-plugin-folders.md`.
+**Airwindows:** `scripts/VST/make-plugin-folders.py` writes the file from `Airwindopedia.txt`, one folder for each category. See `docs/vst3-on-push3.md`.
 
 ### Shadow UI tabs from other hacks
 
@@ -832,7 +832,7 @@ Without `-bench` at the end of the version, `make` refuses the two variables, an
 
 **Name and addresses:** `daemon/src/brand.rs`, set by the Makefile from `brand.env`. `push-manager -product` prints the name. The keys come from `keys/`.
 
-**Code:** `daemon/src/update/` (checker, settings, routes, install, helper) and `daemon/src/screen/list/update.rs` (the bar on the Push). Plan: `plans/2026-10-20-push-hack-self-update.md`.
+**Code:** `daemon/src/update/` (checker, settings, routes, install, helper) and `daemon/src/screen/list/update.rs` (the bar on the Push).
 
 ### Display page
 Accessed via "Display" button in header. Tab-based layout:
@@ -943,7 +943,7 @@ UI panel (a **tool**: Files, System, MIDI, Browser, Plugins, Catalog, and
 any hack's Shadow UI tab). No hack needs a button combination of its own,
 so two hacks can never react to the same press.
 
-The design is `plans/2026-10-17-push-hack-switcher.md`. The code is
+The code is
 `surface.rs` (who owns the surface), `home.rs` (the screen, pads and
 buttons), `desk.rs` (the device side) and `surface_http.rs` (the API), all in
 `daemon/src/screen/`.

@@ -106,8 +106,6 @@ The worst block time is 83 to 211 µs of 2902 µs. The stamp counter restarts ab
 Known issue: after a restart of the service, the hacks can drift against the clock of Live. The engine of a hack stops while the bus is not connected, but the MIDI clock goes on.
 Press play in Live. A fix in the hacks (keep rendering while disconnected) is not done yet.
 
-The design and the tests are in `plans/2026-11-05-link-audio-for-hacks.md`.
-
 **Hide the Live track button in Link mode.** The "Create tracks" button of a hack makes a track with the input `Ext. In`. That input is wrong in Link mode.
 A hack can ask which mode runs: `p := audiobus.NewLinkProbe()`, then `p.Link()`. It asks Push Manager for the port of push-audio-loopback and reads `mode` from `/api/status`.
 `Link` never blocks. It gives the last answer and refreshes it every 3 seconds in the background. If the service is down, or it is an old service with no `mode`, the answer is `false`.
@@ -140,7 +138,7 @@ The source accepts only 44100 Hz. Another rate shows "rate not supported" on the
 Routes are saved in `link-routes.json`. A route comes back when its hack or its channel comes back. There is no route by default.
 
 Result (2026-11-07): a 131 Hz tone from a track of Live, recorded through a route by `abusrec` for 40 seconds.
-The only silence was the first 525 ms (connect and fill). After that there was no dropout. The plan is `plans/2026-11-07-link-inputs-matrix.md`.
+The only silence was the first 525 ms (connect and fill). After that there was no dropout.
 
 `abusrec` (`core/audiobus/cmd/abusrec`) records one input to a WAV file. Use it to test a route on a Push.
 

@@ -7,8 +7,7 @@ hack's own process, not in Live's. If the hack crashes, Live goes on and the
 device plays silence.
 
 The layer is `core/livedevice`. Pung (`push-hack-pung`, which runs Schwung modules) is the first
-hack that uses it. Design and measurements:
-[plans/2026-11-14-live-devices.md](../plans/2026-11-14-live-devices.md).
+hack that uses it.
 
 ## How it works
 

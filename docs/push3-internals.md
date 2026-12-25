@@ -624,9 +624,8 @@ its `timer_source` setting only supports another real sound card's
 clock, and Push 3's own USB audio driver does not support this kind of
 clock sharing.
 
-Full write-up, including the two approaches tried and dropped before
-this one (Ableton Link's audio extension, and an LD_PRELOAD hook
-inside Live's own process): `plans/2026-08-27-push-audio-virtual-device.md`.
+Two approaches were tried and dropped before this one: Ableton Link's
+audio extension, and an LD_PRELOAD hook inside Live's own process.
 
 ### Audio — Ableton Link Audio between Live and a hack (2026-11-07)
 
@@ -644,7 +643,7 @@ Build facts for a binary on the Push: glibc is 2.35 and there is no `/lib64`. Th
 A static libstdc++ from Debian bookworm (glibc 2.36) asks for `arc4random`, and the loader refuses the binary. push-audio-loopback defines its own copy.
 `ps` and `pgrep` do not show a process by its name when it runs through the loader. Use `pidof ld-linux-x86-64.so.2`. `scp` to the Push needs `-O`.
 
-See [audio-bus.md](audio-bus.md) and `plans/2026-11-05-link-audio-for-hacks.md`.
+See [audio-bus.md](audio-bus.md).
 
 ### External-facing USB personality — gadget theory tested and killed (2026-08-25)
 
