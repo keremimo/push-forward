@@ -349,7 +349,7 @@ fn settled() -> io::Result<(Hello, Front, TcpListener)> {
     set_parent_process_death_signal(Some(Signal::TERM))?;
     let mut text = Vec::new();
     io::stdin().lock().read_until(b'\n', &mut text)?; // nothing follows until we say something
-    let all: Value = serde_json::from_slice(&text)?;
+    let all: Value = serde_json::from_slice(&text).map_err(|_| bad("no settings"))?;
     let parent = getppid().map(|p| i64::from(p.as_raw_nonzero().get()));
     if parent.is_none() || all["watcher"].as_i64() != parent {
         return Err(bad("the watcher is gone"));
