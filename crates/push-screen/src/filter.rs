@@ -45,6 +45,7 @@ pub struct Filter {
     /// What `set` wrote last into this midiflt. Held while both files are written or exchanged, so
     /// "on" and its lists are always in the same files.
     last: Mutex<Option<Pass>>,
+    taken: Option<fn()>,
 }
 
 impl Filter {
@@ -55,7 +56,14 @@ impl Filter {
             pass: Link::at(&dir.join("midipass"), LEN),
             slow: Mutex::new(()),
             last: Mutex::new(None),
+            taken: None,
         }
+    }
+
+    /// `taken` runs each time after the filter went on.
+    pub fn on_take(mut self, taken: fn()) -> Self {
+        self.taken = Some(taken);
+        self
     }
 
     /// Connects both files and makes them if needed. true: the filter can be used. The other calls
@@ -160,7 +168,11 @@ impl Filter {
             .with(|m| put(m, LOW, &pass.ccs.to_le_bytes()[..LOW_BYTES]));
         self.set_pass(Some(pass));
         if on {
+            let was = self.on();
             self.enable(true);
+            if let Some(taken) = self.taken.filter(|_| !was) {
+                taken();
+            }
         }
     }
 
