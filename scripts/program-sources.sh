@@ -15,7 +15,7 @@ P=hacks/push-manager
 FILES="Cargo.toml Cargo.lock scripts/rust-program.sh $P/src/plugins/helper/formats.py
     $P/src/plugins/helper/unpack.py $P/src/plugins/helper/plugin_job.py $P/src/pluginracks/plugin_info.py
     core/livedevice/templates/vst3-instrument.adg.xml"
-FOLDERS="crates/push-draw crates/push-screen crates/push-shm $P/daemon $P/window"
+FOLDERS="crates/push-draw crates/push-midi crates/push-screen crates/push-shm $P/daemon $P/window"
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 sources() {
     for F in $FILES; do [ -f "$F" ] || { echo "$F is missing" >&2; return 1; }; done

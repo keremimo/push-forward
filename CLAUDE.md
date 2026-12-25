@@ -469,12 +469,13 @@ Rules that must not break:
 
 ## The part of Push Manager in Rust
 
-Rust answers Files, `/api/stats`, drives, USB input, the picture of the screen and all about plugins
+Rust answers Files, `/api/stats`, drives, USB input, the picture of the screen and all about plugins, and it
+has Push's screen, buttons, lights and MIDI
 (`hacks/push-manager/daemon/`; how it works: [docs/architecture.md](docs/architecture.md),
-"The part in Rust"). Go starts it from memory and answers itself when it is not there (not for plugins: "One owner" above).
+"The part in Rust"). Go starts it from memory and answers itself when it is not there (not for plugins and the screen: they have one owner).
 Rules that must not break:
 
-- After a change of `daemon/`, of `crates/push-draw`, `push-screen` or `push-shm`, of the root
+- After a change of `daemon/`, of `crates/push-draw`, `push-midi`, `push-screen` or `push-shm`, of the root
   `Cargo.toml` or `Cargo.lock`, of `scripts/rust-program.sh`, or of a Python helper of the Plugins page
   (`src/plugins/helper/*.py`, `src/pluginracks/plugin_info.py`, built in): run
   `make -C hacks/push-manager rust`, then `make -C hacks/push-manager`, and commit
@@ -485,8 +486,13 @@ Rules that must not break:
 - Blocking work of the file routes goes through `files/drives.rs`, never through `web::work` directly:
   a drive that hangs must not take the threads of the others. Files that stay open between two works
   are `Opened`: to close one can hang too.
-- The Rust part maps `framebuf` and `mirror` read-only (`Screen::watch`, `Mirror`) and writes to no
-  file of the hook. Go is the only one that draws, until slice 2b moves that.
+- **The screen has one owner** (slice `screen`: `daemon/src/screen/` or the Go files, `src/inside.go`):
+  Rust, or Go only when `go-parts` names `screen` or the Rust part has failed. Only the owner draws, writes
+  `midiflt` and `midipass`, and opens `/dev/snd`. Go code that needs the screen asks `screenIsOurs()` first,
+  and else the Rust part (`askScreen`). When the Rust part ends, Go only writes "off" into the files that are
+  there (`freeScreen`), so that Live has its buttons and screen at once.
+- In `daemon/src/screen/`: never sleep or wait with the lock of the surface, and never take it while a lock of
+  the list is held. A lock in a `match` or `if let` lives until its end.
 - Headers between Go and Rust start with `Push-Part-`. Go removes them from each request of a client
   and from each answer. Never read one of them before that, and never let one out.
 - The Rust part is called `pm-parts`, as `argv[0]` and as `comm`. Its command line never contains

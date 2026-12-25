@@ -23,9 +23,11 @@ const MOST: usize = 64 << 10;
 /// Between two looks for news.
 const PACE: Duration = Duration::from_millis(50);
 
+type Handler = fn(&Arc<Push>, Asked) -> Answered;
+
 pub fn routes(p: &Arc<Push>) -> Router {
     let mut all = Router::new();
-    let handlers: [(&str, fn(&Arc<Push>, Asked) -> Answered); 13] = [
+    let handlers: [(&str, Handler); 13] = [
         ("events", events),
         ("filter", filter),
         ("filter/status", filter_state),

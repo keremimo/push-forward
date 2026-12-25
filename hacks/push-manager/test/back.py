@@ -26,7 +26,7 @@ from drive import BOX, HACKS, MUSIC, OURS, PORT, SCREEN, is_part, processes, unt
 LOG, SHELF = BOX + "/log", OURS + "/files-tmp"
 CONFIG = {"id": "push-manager", "name": "Push Manager", "version": "0.1.0", "port": PORT, "binary": "push-manager",
           "allowed_roots": [MUSIC, "/run/media"], "settings": {"max_upload_size_mb": 2000, "show_hidden_files": False, "read_only": False}}
-SLICES = "files", "picture", "plugins"
+SLICES = "files", "picture", "plugins", "screen"
 RUST, GO, FAILED, STARTING = (dict.fromkeys(SLICES, x) for x in ("rust", "go", "failed", "starting"))
 BAD = []
 
@@ -71,7 +71,7 @@ def parts():
 def seen():
     """Who answers, not what /api/status says of it."""
     out = {}
-    for part, path in ("files", "/api/%6cist"), ("picture", "/api/display/%73creenshot"), ("plugins", "/api/%70lugins"):
+    for part, path in ("files", "/api/%6cist"), ("picture", "/api/display/%73creenshot"), ("plugins", "/api/%70lugins"), ("screen", "/api/midi/%63hords"):
         s = ask(path)[0]
         out[part] = {404: "rust", 200: "go"}.get(s, s)
     return out
@@ -176,7 +176,7 @@ def failed_and_works(m, what, limit, starts):
 # --- the groups: rows of the table ---
 
 def go_parts():
-    for text, want in ("files", {**RUST, "files": "go"}), ("picture\n", {**RUST, "picture": "go"}), ("plugins\n", {**RUST, "plugins": "go"}), ("all", GO), ("# mine\nfiles # why\npicture\nplugins\n", GO), ("nonsense\nfile\n\0\xff\n", RUST), ("\ufeffALL\r\n", GO), ("", RUST):
+    for text, want in ("files", {**RUST, "files": "go"}), ("picture\n", {**RUST, "picture": "go"}), ("plugins\n", {**RUST, "plugins": "go"}), ("screen\n", {**RUST, "screen": "go"}), ("all", GO), ("# mine\nfiles # why\npicture\nplugins\nscreen\n", GO), ("nonsense\nfile\n\0\xff\n", RUST), ("\ufeffALL\r\n", GO), ("", RUST):
         m = Manager(go_parts=text)
         s = m.state(want, 20)
         check("go-parts %r: %s" % (text, want), s is not None and seen() == want, (parts(), seen()))
@@ -322,7 +322,7 @@ def from_the_start(program, limit, starts):
     m = Manager(program)
     # plugins have one owner: Go only after "failed", 503 until then
     now, plugins = parts(), seen()["plugins"]
-    check("%s: Go answers before that, plugins say 503" % program, not works() and {**seen(), "plugins": "go"} == GO and (plugins == 503 or FAILED in (now, parts())), (works(), plugins, now))
+    check("%s: Go answers before that, plugins and screen say 503" % program, not works() and {**seen(), "plugins": "go", "screen": "go"} == GO and (plugins == 503 or FAILED in (now, parts())), (works(), plugins, now))
     failed_and_works(m, program, limit, starts)
     m.end()
     gone_soon(program)
@@ -421,7 +421,7 @@ def stuck():
             other.append(parts())
         time.sleep(0.5)
     check("a minute later it is still `starting`", not other, other[:3])
-    check("Go answers files and picture, nobody the plugins: the stuck one owns them", not works() and seen() == {**GO, "plugins": 503}, (works(), seen()))
+    check("Go answers files and picture, nobody the plugins and the screen: the stuck one owns them", not works() and seen() == {**GO, "plugins": 503, "screen": 503}, (works(), seen()))
     pauses = re.findall(r"parts: the part before this one still runs .*Next start in (\w+)", m.log())
     check("pauses of 5 s, 10 s, then 30 s", pauses[:3] == ["5s", "10s", "30s"], m.log()[-1500:])
     os.kill(old, signal.SIGKILL)  # as when its drive answers again

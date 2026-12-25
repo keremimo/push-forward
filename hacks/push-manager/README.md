@@ -454,6 +454,8 @@ Push Manager is moving from Go to Rust, one slice at a time. The Rust program is
 | `starting` | The Rust part starts, or waits for the one before it (see below). Go answers until it is ready |
 | `failed` | The Rust part cannot start, or it ended five times in 10 minutes. Go answers until Push Manager starts again. The log has the reason, in lines with `parts:` |
 
+**The screen has one owner.** Only one of the two halves draws on Push's screen, reads its buttons and sets its lights. If the Rust part ends, Live gets its screen and buttons back at once, and the list comes back after about a second. Its routes (`/api/display/*` but not `mirror`, `/api/midi/*`, `/api/surface*`, `/api/ui/tabs`, `/api/hacks/installed`) say 503 meanwhile, as those of the plugins.
+
 **The plugins have one owner.** The Rust part and the Go code would write the same files, and both could stop Live. So Go does not answer these routes while the Rust part starts again. A request waits up to 3 seconds. Then it gets 503 `Push Manager is starting this part again. Try again in a moment.` with `Retry-After: 1`, and nothing was changed. The Plugins page shows this sentence. After **Add...** it also says `Add the files again.` Go becomes the owner only when the state is `failed` or `go`, and stays it until Push Manager starts again. The owner holds a lock on the empty file `/data/push-hack/plugins/owner.lock`. If an old process still holds it, the new owner tries again each second. In `failed`, the routes say the same 503 until Go has the lock. In `go`, `GET /api/plugins` says `Push Manager is still starting. Try again in a moment.` until then, and each change gets 409 with this text. The PLUGINS tab on the Push asks the owner too. While nobody answers, its 8th button is empty.
 
 Only one of these runs at a time, no matter who does it: a job, a change of plugins, a restart of Live, an update of Push Hack, Prepare for update. If the Rust part ends in the middle of a restart of Live, updates and Prepare say `Live is restarting. Try again when it is done.` until Live had time to come back (3 minutes at most, or as long as the guard works, see `src/vst3scan/guard.go`).
@@ -466,7 +468,7 @@ A drive can also hold the Rust part of this Push Manager, so that its process ca
 
 An upload that stops for 60 seconds gets 400 `The request was cut off: ...`. A download may take as long as it needs, and the client may pause it for almost 5 minutes. If 256 requests are running and none ends within 10 seconds, the next one gets 503 `Push Manager is busy. Try again in a moment.` If an answer breaks off in the middle, the connection closes, so a download never looks complete when it is not.
 
-**To use the Go code again**, put a text file `go-parts` beside `hack.json` and restart Push Manager. Write one name on each line: `files`, `picture`, `plugins`, or `all`, in small or capital letters. `#` starts a comment. It must be a plain file. Installs and updates do not touch this file. On the Push, as root:
+**To use the Go code again**, put a text file `go-parts` beside `hack.json` and restart Push Manager. Write one name on each line: `files`, `picture`, `plugins`, `screen` (Push's screen, buttons, lights and MIDI), or `all`, in small or capital letters. `#` starts a comment. It must be a plain file. Installs and updates do not touch this file. On the Push, as root:
 
 ```bash
 echo all > /data/push-hack/hacks/push-manager/go-parts

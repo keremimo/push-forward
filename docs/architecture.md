@@ -97,8 +97,8 @@ reasoning behind it.
 ## Shared Rust crates (`crates/`)
 
 Push Manager moves from Go to Rust in steps. Its base is ready first, as small
-crates. `hacks/push-manager/daemon/` uses `push-draw`, `push-screen` and `push-shm`
-(see "The part in Rust" below). No shipped program uses `push-midi` yet. Design and decisions:
+crates. `hacks/push-manager/daemon/` uses all of them
+(see "The part in Rust" below). Design and decisions:
 [the plan](../plans/2026-12-23-rust-screen-midi-drawing.md).
 
 `core/` is frozen: hacks pin it by tag, so it stays, but only bug fixes go in.
@@ -193,23 +193,31 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 
 `hacks/push-manager/daemon/` is the part of Push Manager in Rust. It answers Files, the state of the
 Push (`/api/stats`, drives, USB input), the picture of the screen, and all about plugins (the Plugins
-page, VST3 scanning, plugin racks, plugin folders). The program is embedded in `push-manager`. Go starts it from memory, stays in front on port 7701, and passes the routes to it.
-If the part is not there, Go's own code answers, but see below for the plugins. The messages between the two are in
+page, VST3 scanning, plugin racks, plugin folders). It also has Push's screen, buttons, lights and MIDI. The program is embedded in `push-manager`. Go starts it from memory, stays in front on port 7701, and passes the routes to it.
+If the part is not there, Go's own code answers, but see below for the plugins and the screen. The messages between the two are in
 [the plan](../plans/2026-12-23-rust-push-manager-files.md), "Interfaces". What a user sees of it is in
 the README of Push Manager, "The part in Rust".
 
 A plain download does not go through Rust: Rust checks and opens the file, gives the open file to Go,
 and Go sends it. This saves processor time.
 
-The Rust part writes to no file of the hook. It keeps `framebuf` and `mirror` open, each once, and
-only for reading. In the list of processes it is called `pm-parts`.
+For the live picture the Rust part keeps `framebuf` and `mirror` open, only for reading. In the list of processes it is called `pm-parts`.
 
 The slice `plugins` has one owner, Rust or Go (`single` in `rustpart.go`). Go's own code answers it only
 when the Rust part never comes back (`failed`), or is not used for it (`go-parts`). Before that it gets the
 lock of `src/plugins/owner.go`. The Rust part asks Go over the control link:
 
+The slice `screen` has one owner too: all that draws on Push's screen, holds MIDI ports, reads buttons and
+sets lights. The owner is the only one that writes `framebuf`, `midiflt` and `midipass` and opens
+`/dev/snd`. When the Rust part ends, for any reason, Go writes "off" into `midiflt` and `framebuf` at once
+(`src/inside.go`), and Live has its buttons and its screen. The next Rust part gets `freed` in `hello` and
+paints the lights of Live again. A panic in a thread of the screen ends the whole part, for the same reason.
+Go asks the Rust part for a PIN and for the end of the list before a restart of Live (`/inside/pin`,
+`/inside/release`). The plan: [the screen slice](../plans/2026-12-25-rust-screen-slice.md).
+
 | Message | What Go does |
 |---|---|
+| `ask` with a socket | Answers one HTTP request from the part with its own routes, and with `/inside/update` and `/inside/update/install`, which nobody outside reaches |
 | `turn` with `job`, `change`, `restart` or `recover`, `turn_over` | Says yes, or why not (`src/turns.go`). Before a yes to `restart` it gives MIDI and the screen back. When the process of the part is gone, its turn is free |
 | `newest` | Notes the plugins that Live loaded for the first time, for Safe start |
 | `fetch` with a socket | Downloads (https only) into the socket, closes it, then says `fetched` with an error or `""`. The part closes its end to stop it. The part checks size and SHA-256 |
@@ -233,6 +241,13 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 
 | File in `daemon/src/` | Role |
 |---|---|
+| `screen/mod.rs` | `Push`: start, end, the shared files, the threads. Locks: the surface first, then the list |
+| `screen/surface.rs`, `home.rs`, `tabs.rs`, `hacks.rs`, `devview.rs` | Who has the screen: Live, Home, the list or an app. Home, its entries and favorites, an app's view in place of Push's device view |
+| `screen/list/` | The list (Shadow UI) and a file for each tab. It draws 30 times a second, only while it is on the screen |
+| `screen/midi.rs`, `decode.rs`, `lights.rs`, `remap.rs`, `power.rs` | MIDI in and out, the monitor, the lights and their restore, the mapping, the power button |
+| `screen/osd.rs`, `stars.rs`, `hook.rs` | Messages and the PIN, the picture at the start, how long the hook runs |
+| `screen/{surface,midi,display}_http.rs`, `stream.rs` | The routes `/api/surface*`, `/api/ui/tabs`, `/api/midi/*`, `/api/display/*` |
+| `screen/ask.rs` | Asks our own router, or Go, for what the screens show |
 | `query.rs` | Reads the query of an address as Go does, for all routes |
 | `main.rs`, `web.rs` | Start and end, the server, `work` for blocking code, errors with status and text |
 | `link.rs` | The control link to Go: settings, connections, opened files, the turn (Go says who may change something now), downloads that Go does for Rust |

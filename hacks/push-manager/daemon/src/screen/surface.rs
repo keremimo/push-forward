@@ -179,14 +179,14 @@ impl Surface {
         }
         if taps == 1 {
             return match self.own {
-                Owner::Home => self.to_live(io),
-                _ => self.to_home(io, String::new()),
+                Owner::Home => self.go_live(io),
+                _ => self.go_home(io, String::new()),
             };
         }
         let first = io.entries().into_iter().find(|e| e.first);
         match first {
-            None => self.to_home(io, "NO SUPERSTAR -- SHIFT + STAR SETS ONE".into()),
-            Some(e) if self.owns(&e.id) => self.to_live(io),
+            None => self.go_home(io, "NO SUPERSTAR -- SHIFT + STAR SETS ONE".into()),
+            Some(e) if self.owns(&e.id) => self.go_live(io),
             Some(e) => self.open_entry(io, &e.id),
         }
     }
@@ -199,7 +199,7 @@ impl Surface {
         if self.own == Owner::App && !self.input {
             io.close_live_help(false);
         }
-        self.to_live(io);
+        self.go_live(io);
     }
 
     /// `live_saw`: Live had the buttons, and opened its help.
@@ -216,7 +216,7 @@ impl Surface {
         if live_saw {
             io.close_live_help(true);
         }
-        self.to_home(io, String::new());
+        self.go_home(io, String::new());
     }
 
     /// A newer session of the same app ends the older. The number is for `close`.
@@ -250,10 +250,10 @@ impl Surface {
         if !self.owns(app) {
             self.redraw(io);
         } else if self.auto.take().is_some() {
-            self.to_live(io);
+            self.go_live(io);
         } else {
             let name = upper(&self.label(io, app));
-            self.to_home(io, format!("{name} STOPPED -- PRESS IT TO START AGAIN"));
+            self.go_home(io, format!("{name} STOPPED -- PRESS IT TO START AGAIN"));
         }
     }
 
@@ -284,9 +284,9 @@ impl Surface {
             return Err(format!("{app} {NOT_OWNER}"));
         }
         if home {
-            self.to_home(io, String::new());
+            self.go_home(io, String::new());
         } else {
-            self.to_live(io);
+            self.go_live(io);
         }
         Ok(())
     }
@@ -305,7 +305,7 @@ impl Surface {
         super::log!("surface: {why}, owner {}", self.own.name());
         match self.own {
             Owner::Outside => io.release_held(),
-            _ => self.to_live(io),
+            _ => self.go_live(io),
         }
     }
 
@@ -318,7 +318,7 @@ impl Surface {
             return Err(format!("no entry {id:?}"));
         }
         if self.own == Owner::Outside {
-            self.to_home(io, String::new());
+            self.go_home(io, String::new());
         }
         self.open_entry(io, id);
         Ok(())
@@ -350,7 +350,7 @@ impl Surface {
         if self.own == Owner::App && self.auto.is_some() {
             if !there {
                 self.auto = None; // Live closed it: no hold
-                return self.to_live(io);
+                return self.go_live(io);
             }
             if target != self.app {
                 self.focus(io, target, true);
@@ -386,10 +386,10 @@ impl Surface {
             return;
         }
         if cc == CC_DEVICE_VIEW {
-            return self.to_live(io); // Push's own view, for this selection
+            return self.go_live(io); // Push's own view, for this selection
         }
         self.auto = None;
-        self.to_live(io);
+        self.go_live(io);
         io.tap_live(cc);
     }
 
@@ -410,7 +410,7 @@ impl Surface {
         }
     }
 
-    fn to_home(&mut self, io: &dyn Io, notice: String) {
+    fn go_home(&mut self, io: &dyn Io, notice: String) {
         self.leave_auto();
         self.home_cursor(io);
         self.notice = notice;
@@ -439,7 +439,7 @@ impl Surface {
         }
     }
 
-    fn to_live(&mut self, io: &dyn Io) {
+    fn go_live(&mut self, io: &dyn Io) {
         self.leave_auto();
         self.let_go(io);
         io.release();
@@ -473,7 +473,7 @@ impl Surface {
         }
         if !self.sessions.contains_key(id) {
             if self.own != Owner::Home {
-                self.to_home(io, String::new());
+                self.go_home(io, String::new());
             }
             self.starting = Some((id.into(), io.now()));
             self.notice = format!("STARTING {} -- IT OPENS WHEN READY", upper(&e.label));
@@ -606,7 +606,7 @@ impl Surface {
                     self.redraw(io);
                 }
             }
-            CC_SCREEN_BOT_8 => self.to_live(io),
+            CC_SCREEN_BOT_8 => self.go_live(io),
             _ => {}
         }
     }
