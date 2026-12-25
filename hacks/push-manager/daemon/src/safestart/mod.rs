@@ -10,7 +10,7 @@ pub use http::{Changes, routes};
 use crate::log;
 use crate::run::how;
 use crate::short::{output, start};
-use hook::{Hook, hook_in};
+pub use hook::{Hook, hook_in};
 use rustix::fs::{AtFlags, Mode, OFlags, fchmod, fsync, open, openat, renameat, statat, unlinkat};
 use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, Signal, kill_process_group, pidfd_open};

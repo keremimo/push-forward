@@ -11,10 +11,10 @@ use crate::https::Client;
 use crate::short::output;
 use crate::{clock, log, whole};
 use rustix::io::Errno;
-use rustix::process::{Pid, Signal, kill_process, test_kill_process};
+use rustix::process::{Pid, Signal, kill_process, setsid, test_kill_process};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::ffi::OsString;
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -299,26 +299,22 @@ fn is_helper(proc: &Path, number: i32) -> bool {
     }
 }
 
-/// The program as the helper. `args`: from the first after our own name. None: it is none.
-pub fn main(args: &[OsString]) -> Option<i32> {
-    if args.first()? != FINISH {
-        return None;
-    }
+/// The program as the helper. Its command line must have FINISH in it, see `recover`.
+pub fn main(dir: &Path) -> i32 {
     log::set_name("update");
-    let dir = match args {
-        [_, flag, dir] if flag == "-update-dir" => PathBuf::from(dir),
-        _ => {
-            log::line("finish-update: no update folder");
-            return Some(2);
-        }
-    };
-    Some(match finish(&dir, &mut System::new()) {
+    // the end of Push Manager must not end us. Err: we have a session of our own already
+    let _ = setsid();
+    if !dir.is_absolute() {
+        log::line("finish-update: no update folder");
+        return 2;
+    }
+    match finish(dir, &mut System::new()) {
         Ok(()) => 0,
         Err(e) => {
             log::line(&format!("finish-update: {e}"));
             1
         }
-    })
+    }
 }
 
 /// The real services.

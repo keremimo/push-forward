@@ -1,13 +1,20 @@
-//! Rust part of Push Manager. Go starts it from memory and passes it single HTTP connections, over
-//! standard input. Messages: plans/2026-12-23-rust-push-manager-files.md, "Interfaces".
+//! Push Manager. Who is who: watch.rs. The old way works too: Go starts this program from memory and passes
+//! it single HTTP connections, over standard input (link/go.rs). Messages:
+//! plans/2026-12-23-rust-push-manager-files.md, "Interfaces".
 #![deny(unsafe_code)] // allowed only in files/steps/range.rs
 
+#[cfg(target_os = "linux")]
+mod brand;
 #[cfg(target_os = "linux")]
 mod clock;
 #[cfg(target_os = "linux")]
 mod files;
 #[cfg(target_os = "linux")]
+mod flags;
+#[cfg(target_os = "linux")]
 mod folders;
+#[cfg(target_os = "linux")]
+mod front;
 #[cfg(target_os = "linux")]
 mod helpers;
 #[cfg(target_os = "linux")]
@@ -55,7 +62,11 @@ mod tests;
 #[cfg(target_os = "linux")]
 mod tmp;
 #[cfg(target_os = "linux")]
+mod turns;
+#[cfg(target_os = "linux")]
 mod update;
+#[cfg(target_os = "linux")]
+mod watch;
 #[cfg(target_os = "linux")]
 mod web;
 #[cfg(target_os = "linux")]
@@ -72,19 +83,39 @@ fn main() {
     {
         std::process::exit(live::guard());
     }
-    // the same: Go's main hands over to us after an update
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args
-        .first()
-        .is_some_and(|arg| arg == update::finish::FINISH)
-    {
-        let _ = rustix::thread::set_name(c"pm-update");
+    if link::from_go() {
+        // else it is the number in /proc/self/fd/N. pkill and /api/stats of others look at it
+        let _ = rustix::thread::set_name(c"pm-parts");
+        web::exit(web::run(&ready(), routes));
     }
-    if let Some(code) = update::finish::main(&args) {
-        std::process::exit(code);
+    if args.first().is_some_and(|arg| arg == flags::WORKER) {
+        let _ = rustix::thread::set_name(c"pm-parts");
+        web::exit(watch::worker(routes));
     }
-    // else it is the number in /proc/self/fd/N. pkill and /api/stats of others look at it
-    let _ = rustix::thread::set_name(c"pm-parts");
+    let code = match flags::read(&args) {
+        flags::Do::Run(config, port) => watch::main(&config, port),
+        flags::Do::Say(text) => {
+            if !text.is_empty() {
+                println!("{text}");
+            }
+            0
+        }
+        flags::Do::Finish(dir) => {
+            let _ = rustix::thread::set_name(c"pm-update");
+            update::finish::main(&dir)
+        }
+        flags::Do::End(code, text) => {
+            eprintln!("{text}");
+            code
+        }
+    };
+    std::process::exit(code)
+}
+
+/// For Go: the slices that are finished.
+#[cfg(target_os = "linux")]
+fn ready() -> Vec<&'static str> {
     let mut ready = Vec::new();
     // system belongs to files: go-parts knows no name of its own for it
     if files::READY && system::READY {
@@ -97,8 +128,7 @@ fn main() {
         ready.push("screen");
     }
     // one name for all: they share Live, the turn and the lock
-    let plugins = plugins::READY && racks::READY && folders::READY && live::READY;
-    if plugins {
+    if plugins::READY && racks::READY && folders::READY && live::READY {
         ready.push("plugins");
     }
     // update and safe start: both change what the next start of Push finds
@@ -111,39 +141,46 @@ fn main() {
     if script::READY {
         ready.push("live");
     }
-    let routes = |app: std::sync::Arc<web::App>| {
-        let mut routes = files::routes(app.clone())
-            .merge(system::routes(app.clone()))
-            .merge(picture::routes(app.clone()))
-            .merge(screen::routes(app.clone()));
-        if let Some(script) = script::Script::new(&app.hello) {
-            routes = routes.merge(script::routes(script));
-        }
-        if app.owns("updates") {
-            routes = routes.merge(updates(&app));
-        }
-        if app.owns("presets") {
-            routes = routes.merge(list_of_presets(&app));
-        }
-        let owner = owner::Owner::new(&app).filter(|_| plugins);
-        let Some(owner) = owner else { return routes };
-        let wine = winplugins::Host::new(&owner.app, std::path::Path::new("/data/push-hack"));
-        let (live, racks) = (
-            live::Live::new(owner.clone()),
-            racks::Racks::new(owner.clone()),
-        );
-        routes
-            .merge(live::routes(live.clone()))
-            .merge(racks::routes(racks.clone()))
-            .merge(folders::routes(owner.clone()))
-            .merge(plugins::routes(
-                owner,
-                live,
-                racks,
-                Some(std::sync::Arc::new(wine)),
-            ))
+    ready
+}
+
+/// Of all slices.
+#[cfg(target_os = "linux")]
+fn routes(app: std::sync::Arc<web::App>) -> axum::Router {
+    let mut routes = files::routes(app.clone())
+        .merge(system::routes(app.clone()))
+        .merge(front::pin::hides(
+            app.pin.clone(),
+            picture::routes(app.clone()),
+        ))
+        .merge(screen::routes(app.clone()));
+    if let Some(script) = script::Script::new(&app.hello) {
+        routes = routes.merge(script::routes(script));
+    }
+    if app.owns("updates") {
+        routes = routes.merge(updates(&app));
+    }
+    if app.owns("presets") {
+        routes = routes.merge(list_of_presets(&app));
+    }
+    let Some(owner) = owner::Owner::new(&app) else {
+        return routes;
     };
-    web::exit(web::run(&ready, routes))
+    let wine = winplugins::Host::new(&owner.app, std::path::Path::new("/data/push-hack"));
+    let (live, racks) = (
+        live::Live::new(owner.clone()),
+        racks::Racks::new(owner.clone()),
+    );
+    routes
+        .merge(live::routes(live.clone()))
+        .merge(racks::routes(racks.clone()))
+        .merge(folders::routes(owner.clone()))
+        .merge(plugins::routes(
+            owner,
+            live,
+            racks,
+            Some(std::sync::Arc::new(wine)),
+        ))
 }
 
 /// Comes back when an update that was cut off is ended: before that nobody may ask.
@@ -159,7 +196,12 @@ fn updates(app: &std::sync::Arc<web::App>) -> axum::Router {
         let quiet = move || asks.quiet();
         let environment = app.hello.environment.clone();
         let guard = safestart::Guard::new(&paths.push_display, environment, quiet);
-        let changes = safestart::Changes::new(std::sync::Arc::new(guard), app.link.clone());
+        let guard = std::sync::Arc::new(guard);
+        let newest = guard.clone();
+        let text = |e: safestart::Trouble| e.text().to_owned();
+        app.link
+            .on_newest(move |names| newest.set_newest(names).map_err(text));
+        let changes = safestart::Changes::new(guard, app.link.clone());
         routes = routes.merge(safestart::routes(changes));
     }
     routes

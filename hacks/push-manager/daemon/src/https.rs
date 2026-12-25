@@ -1,12 +1,26 @@
-//! GET over http:// and https://, with redirects, as Go does it. For updates. Blocks.
+//! GET over http:// and https://, with redirects, as Go does it. For updates, and downloads of plugins.
+//! Blocks.
 
+use crate::run::{On, Stop};
+use axum::http::header::CONTENT_LENGTH;
 use axum::http::{HeaderMap, StatusCode};
 use rustls::crypto::aws_lc_rs;
-use std::io::{self, Read};
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, OnceLock};
+use std::thread;
 use std::time::Duration;
 use ureq::Agent;
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
+
+/// To connect, and to hear the first word.
+const CONNECT: Duration = Duration::from_secs(30);
+/// Of a download without a byte.
+const STALL: Duration = Duration::from_secs(60);
+const STALLED: &str = "no data came for too long";
 
 /// Made at the first use: the list of certificates is long.
 pub struct Client {
@@ -52,6 +66,122 @@ impl Client {
             headers: head.headers,
             body: Box::new(body.into_reader()),
         })
+    }
+
+    /// All `size` bytes of a file, only over https. No limit in all: 200 MB on a slow line take long.
+    /// Err: half a sentence.
+    pub fn download(&self, url: &str, size: u64, to: &mut impl Write) -> Result<(), String> {
+        if !url
+            .get(..8)
+            .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+        {
+            return Err("the address is not https".into());
+        }
+        let (agent, no_roots) = self.agent.get_or_init(|| agent(&self.name));
+        // hash is of the file as it is
+        let request = agent
+            .get(url)
+            .header("Accept-Encoding", "identity")
+            .config();
+        let request = request
+            .https_only(true)
+            .max_redirects(5)
+            .timeout_connect(Some(CONNECT))
+            .timeout_recv_response(Some(CONNECT))
+            .timeout_per_read(Some(STALL))
+            .build();
+        let answer = request.call().map_err(|e| match (e, no_roots) {
+            (ureq::Error::RequireHttpsOnly(_), _) => "the address is not https".into(),
+            (e, Some(why)) => format!("{e}, no CA files: {why}"),
+            (e, None) => e.to_string(),
+        })?;
+        if answer.status() != StatusCode::OK {
+            return Err(format!("the server answered {}", answer.status()));
+        }
+        let length = answer.headers().get(CONTENT_LENGTH);
+        let length = length.and_then(|n| n.to_str().ok()?.parse::<u64>().ok());
+        if let Some(n) = length.filter(|n| *n != size) {
+            return Err(format!("the file changed: it has {n} bytes, not {size}"));
+        }
+        let mut from = answer.into_body().into_reader().take(size);
+        match io::copy(&mut from, to) {
+            Ok(n) if n == size => Ok(()),
+            Ok(n) => Err(format!("the download ended early, at {n} of {size} bytes")),
+            Err(e) if e.kind() == ErrorKind::TimedOut => Err(STALLED.into()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+/// See `link::Download`. A thread of its own gets it, so that `stop` ends also a read that waits.
+pub struct Download {
+    ours: UnixStream,
+    began: bool,
+    whole: bool,
+    /// After the last byte: went all well?
+    word: Receiver<Result<(), String>>,
+    stopped: Arc<AtomicBool>,
+    _on: On,
+}
+
+impl Download {
+    pub fn begin(
+        get: impl FnOnce(&mut UnixStream) -> Result<(), String> + Send + 'static,
+        stop: &Stop,
+    ) -> io::Result<Download> {
+        let (ours, mut theirs) = UnixStream::pair()?;
+        ours.set_read_timeout(Some(CONNECT * 3 + STALL / 6))?; // connect, certificate, answer
+        let (tell, word) = channel();
+        thread::Builder::new()
+            .name("download".into())
+            .spawn(move || {
+                let _ = tell.send(get(&mut theirs)); // first: the end of `theirs` is seen at once
+            })?;
+        let (also_ours, stopped) = (ours.try_clone()?, Arc::new(AtomicBool::new(false)));
+        let was = stopped.clone();
+        let on = stop.on(move || {
+            was.store(true, Ordering::SeqCst);
+            let _ = also_ours.shutdown(Shutdown::Both);
+        });
+        Ok(Download {
+            ours,
+            began: false,
+            whole: false,
+            word,
+            stopped,
+            _on: on,
+        })
+    }
+}
+
+impl Read for Download {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let n = match self.ours.read(into) {
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                return Err(io::Error::new(ErrorKind::TimedOut, STALLED));
+            }
+            n => n?,
+        };
+        if n > 0 && !self.began {
+            self.began = true;
+            self.ours.set_read_timeout(Some(STALL))?;
+        }
+        if n == 0 && !into.is_empty() && !self.whole {
+            if self.stopped.load(Ordering::SeqCst) {
+                return Err(io::Error::other("stopped"));
+            }
+            let word = self.word.recv_timeout(Duration::from_secs(5));
+            let word = word.unwrap_or_else(|_| Err("Push Manager has a bug here".into()));
+            word.map_err(io::Error::other)?;
+            self.whole = true;
+        }
+        Ok(n)
+    }
+}
+
+impl Drop for Download {
+    fn drop(&mut self) {
+        let _ = self.ours.shutdown(Shutdown::Both); // `_on` can hold it open
     }
 }
 

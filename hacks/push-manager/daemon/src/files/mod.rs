@@ -1,7 +1,7 @@
 //! files of the user: list, upload, download, copy, rename, delete.
 
 mod change;
-mod drives;
+pub mod drives;
 pub mod form;
 mod list;
 pub mod place;

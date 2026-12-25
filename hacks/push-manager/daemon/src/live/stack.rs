@@ -12,7 +12,7 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::thread::sleep;
@@ -555,10 +555,7 @@ impl Stack {
 
     /// Err: another guard has it, or it is not there.
     pub fn lock(&self) -> Result<File, Errno> {
-        let file = File::open(&self.marker)
-            .map_err(|e| Errno::from_io_error(&e).unwrap_or(Errno::INVAL))?;
-        flock(&file, FlockOperation::NonBlockingLockExclusive)?;
-        Ok(file)
+        lock(&self.marker)
     }
 
     // ── our start ──────────────────────────────────────────────────────────
@@ -764,3 +761,9 @@ impl Push for Real {
 #[cfg(test)]
 #[path = "tests/stack.rs"]
 mod tests;
+
+pub fn lock(marker: &Path) -> Result<File, Errno> {
+    let file = File::open(marker).map_err(|e| Errno::from_io_error(&e).unwrap_or(Errno::INVAL))?;
+    flock(&file, FlockOperation::NonBlockingLockExclusive)?;
+    Ok(file)
+}

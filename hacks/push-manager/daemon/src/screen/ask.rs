@@ -1,11 +1,16 @@
-//! Requests inside Push Manager, and to programs on this Push. The first go to Go over the link: it has
-//! all routes, and gives those that are ours back to us. Until Go has nothing any more.
+//! Requests inside Push Manager, and to programs on this Push. The first go to our own routes, without a
+//! connection. While Go is in front they go over the link: it has all routes, and gives ours back to us.
 
 use crate::web::App;
+use axum::body::{Body, to_bytes};
+use axum::http::Request;
+use hyper::service::Service;
+use hyper_util::service::TowerToHyperService;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::time::timeout;
 
 /// Of an answer.
 const MOST: usize = 16 << 20;
@@ -22,10 +27,41 @@ pub struct Inside(pub Arc<App>);
 
 impl Ask for Inside {
     fn ask(&self, method: &str, path: &str, body: &[u8], limit: Duration) -> Answer {
-        let go = self.0.link.ask()?;
+        let Some(go) = self.0.link.ask()? else {
+            return here(&self.0, method, path, body, limit);
+        };
         go.set_write_timeout(Some(limit))?;
-        http(go, |s, d| s.set_read_timeout(Some(d)), method, path, body, limit)
+        http(
+            go,
+            |s, d| s.set_read_timeout(Some(d)),
+            method,
+            path,
+            body,
+            limit,
+        )
     }
+}
+
+fn here(app: &App, method: &str, path: &str, body: &[u8], limit: Duration) -> Answer {
+    let (handle, routes) = app.inside.wait(); // the screen starts before all routes are there
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", "127.0.0.1")
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_vec()))
+        .map_err(|e| io::Error::new(ErrorKind::InvalidInput, e))?;
+    let routes = TowerToHyperService::new(routes.clone());
+    handle.block_on(async {
+        let all = async {
+            let Ok(answer) = routes.call(request).await;
+            let status = answer.status().as_u16();
+            let body = to_bytes(answer.into_body(), MOST).await;
+            Ok((status, body.map_err(io::Error::other)?.to_vec()))
+        };
+        let late = |_| io::Error::from(ErrorKind::TimedOut);
+        timeout(limit, all).await.map_err(late)?
+    })
 }
 
 /// A program on this Push, by its port.

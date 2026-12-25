@@ -30,11 +30,12 @@ mod tabs;
 mod tests;
 
 use crate::web::App;
+use crate::{link, picture};
 use ask::{Ask, Inside};
 use axum::Router;
 use push_draw::{Frame, new_frame};
 use push_midi::Port;
-use push_screen::{DIR, FRAMEBUF, Filter, Pass, Screen, Usb};
+use push_screen::{DIR, FRAMEBUF, Filter, Mirror, Pass, Screen, Usb};
 use std::io;
 use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -278,7 +279,11 @@ impl Push {
                 continue;
             }
             self.ensure_screen();
-            let new = [self.screen.recheck(), self.screen.restarted(), self.filter.recheck()];
+            let new = [
+                self.screen.recheck(),
+                self.screen.restarted(),
+                self.filter.recheck(),
+            ];
             if new.contains(&true) {
                 self.surface_soon(|s, io| s.new_hook(io));
             }
@@ -374,6 +379,52 @@ impl Push {
         });
     }
 
+    /// A PIN for a plugin window. None: it goes away. Comes back at once.
+    fn show_pin(&self, lines: Vec<link::Line>, seconds: u64) -> io::Result<()> {
+        if lines.is_empty() {
+            self.later(|p| p.osd.pin_away());
+            return Ok(());
+        }
+        if self.mode() > OURS || !self.screen.connected() {
+            return Err(io::Error::other("the screen of the Push does not answer"));
+        }
+        let time = Duration::from_secs(seconds.clamp(1, 600));
+        let number = self.app.pin.on(time);
+        let lines = lines
+            .into_iter()
+            .map(|(text, scale)| (text, scale.into()))
+            .collect();
+        self.later(move |p| {
+            let (send, away) = tokio::sync::oneshot::channel();
+            p.osd.show(lines, time, Some(send));
+            let _ = away.blocking_recv(); // it is never sent, only dropped
+            p.pin_gone();
+            p.app.pin.off(number);
+            log!("PIN gone");
+        });
+        Ok(())
+    }
+
+    /// It is not in our picture any more. Until the hook has sent a new one it is in the mirror, and a
+    /// moment longer in what was encoded last.
+    fn pin_gone(&self) {
+        let mirror = Mirror::at(&self.at.display.join("mirror"));
+        mirror.ensure();
+        if !mirror.connected() {
+            return;
+        }
+        // one can be on its way: two. None comes: Live has stopped
+        let (mut seq, mut n, end) = (mirror.seq(), 0, Instant::now() + Duration::from_secs(1));
+        while n < 2 && Instant::now() < end {
+            thread::sleep(Duration::from_millis(5));
+            let now = mirror.seq();
+            if now != seq {
+                (seq, n) = (now, n + 1);
+            }
+        }
+        thread::sleep(picture::GAP * 2);
+    }
+
     /// The program ends: nothing of ours stays on the Push. Short, no waiting.
     fn end(&self) {
         self.osd.pin_away();
@@ -393,6 +444,14 @@ pub fn routes(app: Arc<App>) -> Router {
             let state = power.power.latest(Instant::now())?;
             Some((state.level, state.label()))
         });
+        let (show, ready) = (p.clone(), p.clone());
+        p.app
+            .link
+            .on_show(move |lines, seconds| show.show_pin(lines, seconds));
+        p.app.on_screen(move || {
+            ready.ensure_screen();
+            ready.screen.connected()
+        });
         let end = p.clone();
         // for as long as we run
         std::mem::forget(p.app.at_end(move || end.end()));
@@ -409,4 +468,3 @@ fn router(p: &Arc<Push>) -> Router {
         .merge(display_http::routes(p))
         .merge(surface_http::routes(p))
 }
-

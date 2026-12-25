@@ -21,7 +21,7 @@ if [ -n "${NATIVE:-}" ] && [ "${1:-}" = --test ] && [ "$(docker version --format
 fi
 # All members, cargo reads them all
 SRC=(Cargo.toml Cargo.lock crates hacks/push-display/hook hacks/push-catalog/daemon hacks/push-catalog/src/index.html
-    hacks/push-manager/daemon hacks/push-manager/window
+    hacks/push-manager/daemon hacks/push-manager/hack.json hacks/push-manager/src/ui hacks/push-manager/window
     # built into push-manager, see helpers.rs
     hacks/push-manager/src/plugins/helper/{formats,unpack,plugin_job}.py hacks/push-manager/src/pluginracks/plugin_info.py
     core/livedevice/templates/vst3-instrument.adg.xml

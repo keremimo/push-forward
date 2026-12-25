@@ -8,7 +8,7 @@ mod check;
 pub mod finish;
 mod layout;
 mod settings;
-mod sign;
+pub mod sign;
 mod swap;
 
 use crate::folders::go_letters;
@@ -16,6 +16,7 @@ use crate::link::{Link, Turn};
 use crate::live::look::Proc;
 use crate::run::how;
 use crate::short::{output, start};
+use crate::system::json_answer;
 use crate::web::{App, Refused, work};
 use crate::{clock, log};
 use axum::Router;
@@ -528,6 +529,9 @@ pub fn routes(updates: Arc<Updates>) -> Router {
         .route("/api/update/settings", route!(switches))
         .route("/api/update/apply", route!(install))
         .route("/api/update/ack", route!(ack))
+        // only for our own screen, see front::hidden
+        .route("/inside/update", route!(for_the_screen))
+        .route("/inside/update/install", route!(install))
 }
 
 type Answered = Result<Response, Refused>;
@@ -558,6 +562,24 @@ async fn version(request: Request) -> Result<String, Refused> {
     let version = version.filter(|v| !v.is_empty());
     let version = version.ok_or_else(|| bad(r#"body: {"version":"..."}"#))?;
     Ok(version.into())
+}
+
+/// What the bar on the Push's screen shows.
+async fn for_the_screen(updates: Arc<Updates>, _: Request) -> Answered {
+    let all = work(move || {
+        let bar = updates.bar();
+        let apply = &bar.apply;
+        let state = json!({"phase": apply.phase, "version": apply.version, "error": apply.error});
+        Ok(json!({
+            "no_address": bar.off,
+            "pending": bar.offer,
+            "needs_installer": bar.installer,
+            "refused": bar.refused,
+            "state": state,
+            "result": updates.result().map(|r| r.json()),
+        }))
+    });
+    Ok(json_answer(&all.await?))
 }
 
 async fn status(updates: Arc<Updates>, request: Request) -> Answered {

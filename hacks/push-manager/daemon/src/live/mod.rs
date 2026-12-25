@@ -24,9 +24,11 @@ use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use axum::routing::any;
 use prefs::{No, Prefs};
+use rustix::io::Errno;
 use serde_json::{Map, Value, json};
 use stack::{MakeGuard, Push, Real, Stack, Times, sentence};
 use std::ffi::OsString;
+use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -62,6 +64,16 @@ pub fn guard() -> i32 {
     let push = Arc::new(real(environment, &push_display));
     let mut stack = Stack::new(push, Times::REAL, marker);
     guard::guard(&mut stack, io::stdin(), io::stdout())
+}
+
+/// Somebody starts Live: it was stopped less than `young` ago, or its guard is at work. As `Guarded` of Go.
+pub fn guarded(marker: &Path, young: Duration) -> bool {
+    let Ok(at) = fs::metadata(marker).and_then(|m| m.modified()) else {
+        return false;
+    };
+    // Err: the clock was changed
+    at.elapsed().is_ok_and(|age| age < young)
+        || stack::lock(marker).is_err_and(|e| e == Errno::WOULDBLOCK)
 }
 
 fn real(environment: Vec<String>, push_display: &Path) -> Real {
