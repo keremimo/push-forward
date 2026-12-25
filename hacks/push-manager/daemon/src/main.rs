@@ -17,13 +17,19 @@ mod link;
 #[cfg(target_os = "linux")]
 mod live;
 #[cfg(target_os = "linux")]
+mod live_log;
+#[cfg(target_os = "linux")]
 mod log;
+#[cfg(target_os = "linux")]
+mod origin;
 #[cfg(target_os = "linux")]
 mod owner;
 #[cfg(target_os = "linux")]
 mod picture;
 #[cfg(target_os = "linux")]
 mod plugins;
+#[cfg(target_os = "linux")]
+mod presets;
 #[cfg(target_os = "linux")]
 mod query;
 #[cfg(target_os = "linux")]
@@ -34,6 +40,8 @@ mod rest;
 mod run;
 #[cfg(target_os = "linux")]
 mod safestart;
+#[cfg(target_os = "linux")]
+mod script;
 #[cfg(target_os = "linux")]
 mod semver;
 #[cfg(target_os = "linux")]

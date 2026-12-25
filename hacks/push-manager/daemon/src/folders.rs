@@ -28,10 +28,10 @@ const EDIT: usize = 64 << 10;
 const STARTS: &str = "Push Manager is still starting. Try again in a moment.";
 
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Folder {
-    name: String,
-    plugins: Vec<String>,
-    folders: Vec<Folder>,
+pub struct Folder {
+    pub name: String,
+    pub plugins: Vec<String>,
+    pub folders: Vec<Folder>,
 }
 
 /// The whole file. None: no list in it, Go writes null then.
@@ -257,6 +257,16 @@ impl File {
         let text = go_text(&tree.json(), 2) + "\n";
         self.top.put(&self.name, text.as_bytes())
     }
+}
+
+/// Only for a look, also while the owner starts: the file is always a whole one. Not there: empty.
+pub fn look(file: &Path) -> Result<Vec<Folder>, String> {
+    let text = match crate::whole::read(file, 16 * MOST as u64) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        text => text.map_err(|e| e.to_string())?,
+    };
+    let all = serde_json::from_slice(&text).map_err(|e| e.to_string())?;
+    Ok(Tree::read(&all)?.0.unwrap_or_default())
 }
 
 /// As Go writes it: `spaces` for each level, and some letters as \u.

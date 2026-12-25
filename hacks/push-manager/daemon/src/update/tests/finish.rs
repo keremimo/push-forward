@@ -485,7 +485,9 @@ fn the_one_that_is_cut() {
     };
     let mut w = World::new(OLD);
     if !word("CUT_MISSING").is_empty() {
-        GUARDS.iter().for_each(|p| fs::remove_file(w.dest(p)).unwrap());
+        GUARDS
+            .iter()
+            .for_each(|p| fs::remove_file(w.dest(p)).unwrap());
     }
     fs::create_dir_all(w.script()).unwrap();
     fs::write(w.script().join("__init__.py"), "old").unwrap();
