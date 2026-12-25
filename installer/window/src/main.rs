@@ -246,8 +246,17 @@ fn show(handle: AppHandle, app: State<'_, App>, what: String) -> Said<()> {
         .map_err(text)
 }
 
+fn front(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 fn main() {
     tauri::Builder::default()
+        // Opened a second time: show the window that is there. Two would work on one Push.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| front(app)))
         .invoke_handler(tauri::generate_handler![
             brand, begin, trust, ask_code, answer, add_key, start, watch, report, forget, show
         ])
@@ -263,7 +272,9 @@ fn main() {
                 .title(format!("{NAME} Installer"))
                 .inner_size(720.0, 620.0)
                 .min_inner_size(560.0, 500.0)
+                .center()
                 .build()?;
+            front(app.handle()); // the Windows setup starts us behind its own window
             Ok(())
         })
         .run(tauri::generate_context!())

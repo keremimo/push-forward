@@ -118,7 +118,12 @@ impl Link {
             code.map(|code| Said { code, out, err })
                 .ok_or_else(|| cut("no end of the command"))
         };
-        tokio::join!(send, hear).1
+        // the answer decides: after a cut the sending side can wait for room forever
+        tokio::pin!(hear);
+        tokio::select! {
+            said = &mut hear => said,
+            () = send => hear.await,
+        }
     }
 
     /// A whole file, only for root. `path` is one of ours, without a quote in it.

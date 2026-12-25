@@ -218,7 +218,7 @@ async fn cut_while_sending() {
     assert!(!file.exists());
 }
 
-/// A release whose program is a script. It writes down what it is asked, and works for a second.
+/// A release whose program is a script. It writes down what it is asked, and works for two seconds.
 fn release(dir: &std::path::Path) -> Release {
     const PROGRAM: &str = r#"#!/bin/sh
 D=$(dirname "$0"); shift; echo "$*" >>"$D/asked"
@@ -228,7 +228,7 @@ state) [ -f "$D/state.json" ] && cat "$D/state.json" || echo null ;;
 clean) rm -r "$D"; echo '{"ok":true}' ;;
 repair) echo '{"error":"No space."}'; exit 1 ;;
 *) echo '{"verb":"install","step":"files","done":false}' >"$D/state.json"
-   (sleep 1; echo '{"verb":"install","step":"screen","done":true,"ok":true}' >"$D/state.new"; mv "$D/state.new" "$D/state.json") >/dev/null 2>&1 </dev/null &
+   (sleep 2; echo '{"verb":"install","step":"screen","done":true,"ok":true}' >"$D/state.new"; mv "$D/state.new" "$D/state.json") >/dev/null 2>&1 </dev/null &
    echo '{"ok":true}' ;;
 esac
 "#;
