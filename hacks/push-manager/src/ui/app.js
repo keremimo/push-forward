@@ -2243,6 +2243,7 @@ const PLUG = {
   upload: null,      // AbortController while files go up
   settle: 0,         // after restart: ask until then, Live still reads its plugins
   busy: '',          // 'job' or 'live' at last draw
+  failed: '',        // why our upload did not work, until it is said
   asking: false,     // a button's question or its POST is open: one at a time
   visit: 0,          // +1 when the view closes: what began before it ends
   seq: 0, timer: null,
@@ -2416,7 +2417,7 @@ function plugRender() {
   if (busy === 'live') plugSay($('plug-bar-msg').textContent);
   else if (busy === 'job') plugSay($('plug-step').textContent);
   else if (PLUG.busy === 'live') plugSay(err || job.error || 'Live runs again.');
-  else if (PLUG.busy) plugSay(job.notes.concat(job.error || []).join(' ') || 'Done.');
+  else if (PLUG.busy) { plugSay(job.notes.concat(job.error || PLUG.failed || []).join(' ') || 'Done.'); PLUG.failed = ''; }
   PLUG.busy = busy;
 }
 
@@ -2586,13 +2587,14 @@ function plugFailed(e) { if (e.message) plugFail(e.message, e.busy ? 'info' : 'e
 async function plugDo(path, body, signal) {
   if (PLUG.acting) return null;
   PLUG.acting = true;
+  PLUG.failed = '';
   plugRender();
   try {
     const out = await plugPost(path, body, signal);
     if (path !== 'pack/remove') PLUG.settle = 0; // that one needs no restart
     return out;
   }
-  catch (e) { plugFailed(e); return null; }
+  catch (e) { if (path === 'add' && !e.busy) PLUG.failed = e.message; plugFailed(e); return null; }
   finally {
     PLUG.acting = false;
     PLUG.upload = null;
