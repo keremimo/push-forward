@@ -227,6 +227,16 @@ They are in `hacks/push-manager/test/`. Its README explains all of them.
 | `make -C hacks/push-manager test-back` | Everything that can go wrong with the Rust part: Go must take over. Also updates from and to a release without it. Docker, Go, Python 3, about 10 minutes |
 | `test/measure.py`, `test/load.py` | Memory, processor time, and how long others wait for the disk. As root on Linux, also on a Push while no Set plays |
 
+## contract_test.sh
+
+```sh
+make test-hacks                                     # the committed programs
+scripts/test/contract_test.sh PUSH_MANAGER          # another build
+scripts/test/contract_test.sh PUSH_MANAGER CATALOG  # and another Push Catalog
+```
+
+It checks what community hacks rely on: see [contract.md](contract.md). You need Docker and Go. It takes less than a minute, and stops itself after two minutes for each version of `core`.
+
 ## name_test.sh
 
 ```bash

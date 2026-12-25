@@ -3,6 +3,7 @@ package pmclient
 import (
 	"encoding/json"
 	"image"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -67,6 +68,7 @@ func TestPushFallsBackWithoutFrameRoute(t *testing.T) {
 			switch r.URL.Path {
 			case "/api/display/frame":
 				frame++
+				io.Copy(io.Discard, r.Body) //nolint:errcheck // as push-manager: all read, then the answer
 				if !hasFrame {
 					http.NotFound(w, r)
 				}

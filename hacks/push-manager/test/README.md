@@ -6,6 +6,7 @@ These tests use the finished program `push-manager`, not its source code. The un
 |---|---|
 | `back.sh` | Makes the Rust part go wrong in every way, and checks that Go answers |
 | `compare/run.sh` | Sends the same requests to two builds and compares the answers and the files |
+| `contract/` | A small hack that uses `core` from Go's module server. `scripts/test/contract_test.sh` runs it: [what hacks rely on](../../../docs/contract.md) |
 | `measure.py` | Measures memory, processor time and duration |
 | `load.py` | Measures how long another program must wait for the disk while Push Manager works |
 

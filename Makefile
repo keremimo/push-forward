@@ -1,7 +1,7 @@
 # The Go of the releases, also for the tests
 export GOTOOLCHAIN := go$(shell cat .go-version)
 
-.PHONY: test test-manager test-remote-script test-scripts vet
+.PHONY: test test-manager test-remote-script test-scripts test-hacks test-race test-all vet
 
 test:
 	cd core && go test ./...
@@ -26,6 +26,21 @@ test-scripts:
 	sh scripts/test/ok.sh programs_test $(BOX_RUST) sh /repo/scripts/test/programs_test.sh
 	sh scripts/test/ok.sh repair_test $(BOX) bash /repo/scripts/test/repair_test.sh
 	sh scripts/test/ok.sh links_test $(BOX) bash /repo/scripts/test/links_test.sh
+
+# What community hacks rely on, against the committed programs (Docker, Go; under a minute): docs/contract.md
+test-hacks:
+	sh scripts/test/ok.sh contract_test bash scripts/test/contract_test.sh
+
+# The Go code that hacks and Push Catalog run, with the race detector. Needs a C compiler
+test-race:
+	cd core && go test -race ./...
+	cd hacks/push-catalog/src && go test -race ./...
+
+# Before a release. Docker, Go, Rust, python3; more than an hour, so not after each change
+test-all: test vet test-race test-manager test-remote-script test-hacks test-scripts
+	$(MAKE) -C hacks/push-display test-guard test-rust test-compare
+	$(MAKE) -C hacks/push-manager test-rust
+	$(MAKE) -C hacks/push-catalog test-rust
 
 vet:
 	cd core && GOOS=linux GOARCH=amd64 go vet ./...
