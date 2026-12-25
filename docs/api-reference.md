@@ -36,6 +36,9 @@ destinations; in a quiet start `ports` is `[]` and the header `X-Push-Hack-Note`
 - `/api/roots`, `/api/list`, `/api/download` and `/api/stats` answer only to pages of the same
   host (any port, so the page of a hack too). A page of another host gets 403. These routes
   send the page's own origin in `Access-Control-Allow-Origin`, never `*`.
+- A browser gets 403 on every route if it opened the page under a name that a web site can have,
+  for example `push.example.com`. An IP address, `push.local` and other names of a home network
+  work. See `hacks/push-manager/daemon/src/names.rs`.
 - Other `GET` routes stay open to every page.
 
 ### Plugin racks
@@ -264,6 +267,7 @@ routes, or `push-catalog -repair`, `-suspend` or `-resume` (those exit with code
 
 A request that is not `GET`, `HEAD` or `OPTIONS` and comes from a page of another
 web site gets 403 with the plain text `This request comes from another web site.`
+A browser that uses a name that a web site can have gets 403 too, as in Push Manager.
 Another port is another site, so this includes the page of a hack and Push
 Manager's page. Requests without `Origin` and `Sec-Fetch-Site` pass: Push
 Manager, the servers of hacks, `curl`. The four action routes answer 405 to

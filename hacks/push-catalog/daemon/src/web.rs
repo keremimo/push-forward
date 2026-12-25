@@ -4,6 +4,7 @@
 use crate::catalog;
 use crate::lock::{self, LockError};
 use crate::log;
+use crate::names;
 use crate::origin::cross_site;
 use crate::places::Places;
 use crate::store::install::Shared;
@@ -334,6 +335,9 @@ fn router(store: Arc<Store>, actions: Arc<Semaphore>) -> Router {
 }
 
 async fn refuse_cross_site(request: Request, next: Next) -> Response {
+    if let Some(why) = foreign_name(&request) {
+        return text(StatusCode::FORBIDDEN, &why);
+    }
     if foreign(&request) {
         return text(
             StatusCode::FORBIDDEN,
@@ -341,6 +345,13 @@ async fn refuse_cross_site(request: Request, next: Next) -> Response {
         );
     }
     next.run(request).await
+}
+
+fn foreign_name(request: &Request) -> Option<String> {
+    let header = |name| request.headers().get(name).map(|v| v.as_bytes());
+    let header = |name| String::from_utf8_lossy(header(name).unwrap_or_default());
+    let host = header("host");
+    names::foreign_name(&header("user-agent"), &host).then(|| names::refusal(names::port(&host)))
 }
 
 fn foreign(request: &Request) -> bool {
@@ -679,6 +690,23 @@ mod tests {
             }
         }
         assert_eq!(ran(&t), "");
+    }
+
+    #[test]
+    fn a_foreign_name_gets_nothing() {
+        let t = Folder::new();
+        let to = start(&t);
+        for (host, status) in [("evil.example:7702", "403"), ("push.local:7702", "200")] {
+            let mut c = TcpStream::connect(to).unwrap();
+            let ask = format!(
+                "GET / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n"
+            );
+            c.write_all(ask.as_bytes()).unwrap();
+            let mut all = String::new();
+            c.read_to_string(&mut all).unwrap();
+            assert!(all.starts_with(&format!("HTTP/1.1 {status} ")), "{all}");
+            assert_eq!(all.contains("Open http://push.local:7702 or"), status == "403");
+        }
     }
 
     #[test]

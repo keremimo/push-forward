@@ -233,7 +233,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `presets.rs` | `/api/presets*`: the scan, filters, favourites and tags |
 | `script/` | `/api/live/*` but the plugin folders: the client of the Remote Script (`Script::call`), its files, the plugin tree |
 | `live_log.rs` | Our line in Live's `Log.txt` |
-| `origin.rs` | Refuses other web sites, around all routes |
+| `origin.rs`, `names.rs` | Refuses other web sites, around all routes. `names.rs`: which names a browser may use for the Push. Push Catalog builds it too |
 | `whole.rs`, `clock.rs`, `short.rs`, `https.rs`, `semver.rs` | A file that is whole or old, dates, a short program with a time limit, https, versions |
 | `racks/mod.rs` | `/api/pluginracks`: the switch, and one thread for the timer and all runs. Racks off: it sleeps without a wake-up. If a cut left racks there after the switch went off, they go once at the next start. On: every 3 s it compares the times of Live's database, its `-wal` file and the folders. Not during a quiet start, not in the first 30 s after power on. If Live's list cannot be read, it tries again after 10 s, then after twice as long, up to 640 s |
 | `racks/sync.rs`, `racks/list.rs` | One run. New racks are written hidden, then the list `.pluginracks` with old and new names, then each rack gets its name, then old ones go: after a cut anywhere each rack of ours is on the list. A rack that the user saved leaves the list and is never touched |
@@ -636,6 +636,22 @@ PR-reviewed once." See `catalog/ARCHITECTURE.md` for the full model and
 │                         staging/ only while an update runs)
 └── logs/                 push-manager.log, push-hook.log, update.log
 ```
+
+## Root and `ableton`
+
+Push Manager, Push Catalog and every hack with a program run as root. Live and its plugins run as
+`ableton`. **This is not a protection: a plugin that Live loads can take over the Push.** Do not build
+a feature that needs it. Two reasons, seen on AbletonOS 3.23:
+
+- `/data` belongs to `ableton`. So it can rename `/data/push-hack` and put another folder there, also
+  if every file in it belongs to root.
+- AbletonOS itself gives `ableton` ways to become root, without our software: the folder with the SSH
+  keys lies in one that `ableton` owns, and `ableton` is in the group that may write to the raw disk.
+  We have not tried them. We cannot close them: they are in Ableton's system.
+
+What we do instead: users install only plugins that they trust, and our programs open files carefully (no
+links, no way out of a folder) against broken archives and mistakes. Details:
+[the design](../plans/2026-12-23-root-and-ableton-boundary-design.md).
 
 ## Push 3 — key facts
 

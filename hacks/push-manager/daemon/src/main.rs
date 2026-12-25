@@ -26,6 +26,8 @@ mod live_log;
 #[cfg(target_os = "linux")]
 mod log;
 #[cfg(target_os = "linux")]
+mod names;
+#[cfg(target_os = "linux")]
 mod origin;
 #[cfg(target_os = "linux")]
 mod owner;

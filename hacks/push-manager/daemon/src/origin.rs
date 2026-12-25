@@ -1,8 +1,9 @@
 //! One gate for all routes: a page of another web site cannot change anything, and cannot read files.
 //! Other port = other site, also on the same Push. Hacks and curl send no Origin and no Sec-Fetch-Site:
-//! they pass.
+//! they pass. And no page under a foreign name for this Push: names.rs.
 
 use crate::folders::answer;
+use crate::names;
 use crate::web::Refused;
 use axum::Router;
 use axum::extract::Request;
@@ -47,6 +48,11 @@ pub fn gate(routes: Router) -> Router {
         let path = path.unwrap_or_default();
         let is = |all: &[&str]| all.iter().any(|p| p.as_bytes() == path);
         let (method, headers) = (request.method(), request.headers());
+        let host = text(headers, HOST);
+        if names::foreign_name(text(headers, USER_AGENT), host) {
+            let why = names::refusal(names::port(host));
+            return (StatusCode::FORBIDDEN, why + "\n").into_response(); // a person reads it
+        }
         let acts = is(&GET_ACTS) && matches!(method, &Method::GET | &Method::HEAD);
         let refused = cross_site(method, headers)
             || acts && text(headers, USER_AGENT).starts_with("Mozilla/");
@@ -224,6 +230,20 @@ mod tests {
                     "{method} {path} {headers:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_foreign_name_gets_nothing() {
+        for (method, path) in [("GET", "/"), ("GET", "/api/list"), ("POST", "/api/vst3")] {
+            let by = |host, agent| send(method, path, host, &[("user-agent", agent)]);
+            let answer = by("evil.example:7701", BROWSER);
+            assert_eq!(answer.status(), 403, "{method} {path}");
+            assert!(!answer.headers().contains_key(ALLOW));
+            let text = String::from_utf8_lossy(answer.body());
+            assert!(text.contains("http://push.local:7701"), "{text}");
+            assert_eq!(by("evil.example:7701", "curl/8.7.1").status(), 200);
+            assert_eq!(by("192.168.1.5:7701", BROWSER).status(), 200);
         }
     }
 

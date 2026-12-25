@@ -241,6 +241,8 @@ If Push Manager does not open, run `./scripts/uninstall.sh` from your computer.
 
 ## Plugins
 
+**Install only plugins that you trust.** A plugin runs inside Live and can take over the whole Push.
+
 The **Plugins** page of Push Manager (`http://push.local:7701`, then **Plugins**) installs VST3 plugins and their presets on the Push.
 
 1. Press **Install** on a plugin, or **Add...** for your own Linux plugins and preset files. Wait until it is done.

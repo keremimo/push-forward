@@ -2597,7 +2597,7 @@ async function plugDo(path, body, signal) {
     if (path !== 'pack/remove') PLUG.settle = 0; // that one needs no restart
     return out;
   }
-  catch (e) { if (path === 'add' && !e.busy) PLUG.failed = e.message; plugFailed(e); return null; }
+  catch (e) { if (path === 'add' && !e.busy) PLUG.failed = e.message || 'The upload was cancelled.'; plugFailed(e); return null; }
   finally {
     PLUG.acting = false;
     PLUG.upload = null;

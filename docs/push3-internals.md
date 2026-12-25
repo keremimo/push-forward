@@ -876,7 +876,7 @@ typedef struct __attribute__((packed)) {
 } push_display_shm_t;             // total: 655376 bytes
 ```
 
-**Permissions note:** `start-stop-daemon` fires the constructor as root before exec-ing as `ableton` (uid=1000). Root creates `framebuf` as `root:root 644`; ableton can't mmap R/W. Fix: `fchmod(fd, 0666)` after ftruncate in `shm_init()`.
+**Permissions note:** `start-stop-daemon` loads the hook as root before it starts Push3 as `ableton` (uid=1000). The hook makes the shared files only inside Push3, so they belong to `ableton`, mode 0666.
 
 **Display modes:**
 - `0` = passthrough — hook does nothing, Ableton Live UI shows normally

@@ -1,4 +1,4 @@
-//! a page of another web site cannot change anything. Same rule as origin.go of Push Manager.
+//! a page of another web site cannot change anything. Same rule as origin.rs of Push Manager.
 //! Other port = other site, also on same Push. Push Manager, hacks and curl send neither header: they pass.
 
 /// true: refuse. GET, HEAD and OPTIONS always pass, so a route that acts must refuse those three.

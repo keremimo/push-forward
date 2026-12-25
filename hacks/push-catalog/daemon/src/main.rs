@@ -12,6 +12,8 @@ mod hack_json;
 mod live_devices;
 mod lock;
 mod log;
+#[path = "../../../push-manager/daemon/src/names.rs"]
+mod names; // one rule for both programs
 mod origin;
 mod places;
 mod service;

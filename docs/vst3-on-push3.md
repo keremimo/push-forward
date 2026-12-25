@@ -12,6 +12,9 @@ see [Install by hand](#install-by-hand).
 A hack can also bring its own sound engines into Live as VST3 devices,
 without a third-party plugin: see [Live devices from hacks](live-devices.md).
 
+**Install only plugins that you trust.** A plugin runs inside Live and can take over the whole Push. AbletonOS allows this
+also without this software.
+
 ## The Plugins page
 
 Open `http://push.local:7701` in a web browser and press **Plugins** at the top.

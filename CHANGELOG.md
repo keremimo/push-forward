@@ -88,6 +88,7 @@ between minor versions).
 
 ### Security
 
+- A web site can no longer use its own name for the address of your Push to get into Push Manager and Push Catalog (DNS rebinding). Open them as before, with `push.local` or the IP address.
 - Push Manager installs only updates that are signed with one of our keys. The keys are built in. It shows no bar for any other release, and the System page says why. It also refuses a signed release that is older than one this Push has seen, or that the list calls by another number. This build has no keys yet, so it refuses every update. See "Signature" in `hacks/push-manager/README.md`.
 - A `url` in `/data/push-hack/update/settings.json` no longer replaces the update address. Tests on a bench need a bench build.
 - The scripts never trust a changed SSH key of the Push without your yes. Before, they did not check it. `--yes` and `--dry-run` stop instead.
@@ -99,6 +100,7 @@ between minor versions).
 
 ### Fixed
 
+- Plugins page: a cancelled upload no longer ends with "Done." for screen readers.
 - Plugins page: no red "list of plugins is empty" after the first install. An **Install** after a restart that could not save its state no longer calls our own bundle your copy. A broken upload gives its space back also when Push Manager is busy, and a screen reader hears why an upload failed.
 - A rack that you saved in Live over ours stays also when the plugin gave Live no state. A plugin copied with its old file time is read again.
 - When Push Manager hangs in a restart of Live and its guard is killed while it starts Live, Push Manager waits for that start and begins no second one.
