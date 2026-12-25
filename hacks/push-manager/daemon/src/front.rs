@@ -175,7 +175,7 @@ async fn answer(
         ));
     }
     if hidden(&path) {
-        return no(nothing());
+        return Ok(origin::everybody(nothing().into_response()));
     }
     let mut request = request.map(Body::new);
     match tidy(&path, request.uri()) {
@@ -183,12 +183,15 @@ async fn answer(
         Tidy::So(uri) => *request.uri_mut() = uri,
         Tidy::Go(to) => {
             let to = [(LOCATION, to)];
-            return Ok((StatusCode::TEMPORARY_REDIRECT, to).into_response());
+            return Ok(origin::everybody(
+                (StatusCode::TEMPORARY_REDIRECT, to).into_response(),
+            ));
         }
     }
     if path == b"/api/plugins/window/ws" && request.method() != Method::OPTIONS {
         let Some(asks) = asks(&request) else {
-            return no(Refused::new(bad, "WebSocket required"));
+            let no = Refused::new(bad, "WebSocket required");
+            return Ok(origin::everybody(no.into_response()));
         };
         let take = take.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(take) = take {
@@ -495,20 +498,20 @@ mod tests {
         for path in ["/api/list", "/api/%6cist", "/api/list?path=/a%20b"] {
             let (status, all) = get(to, path);
             assert!(status == 200 && all.ends_with("list"), "{path} {all}");
-            assert!(
-                all.contains("access-control-allow-methods: GET, OPTIONS")
-                    || all.contains("access-control-allow-origin")
-                    || all.contains("vary: Origin")
-            );
+            assert!(all.contains("\r\nvary: Origin\r\n"), "{all}");
         }
+        let everybody = "\r\naccess-control-allow-origin: *\r\naccess-control-allow-methods: GET, POST, DELETE, OPTIONS\r\naccess-control-allow-headers: Content-Type\r\n";
         for (path, want) in [
             ("//api/list?a=1", "/api/list?a=1"),
             ("/api/x/../list", "/api/list"),
             ("/api/%2e%2e/list", "/list"),
             ("/a%20b//", "/a%20b/"),
+            ("/novnc", "/novnc/"),
+            ("/novnc?a=1", "/novnc/?a=1"),
         ] {
             let (status, all) = get(to, path);
             assert_eq!(status, 307, "{path}");
+            assert!(all.contains(everybody), "{path} {all}");
             assert!(
                 all.contains(&format!("location: {want}\r\n")),
                 "{path} {all}"
@@ -520,6 +523,7 @@ mod tests {
                 status == 404 && all.ends_with("404 page not found\n"),
                 "{path} {all}"
             );
+            assert!(all.contains(everybody), "{path} {all}");
         }
         assert_eq!(
             ask(to, "GET / HTTP/1.1\r\nConnection: close\r\n\r\n").0,
