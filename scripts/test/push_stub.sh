@@ -32,7 +32,7 @@ PATH=$R/bin:$PATH
 # Paths of the Push -> paths in our folder
 cat >"$R/bin/there" <<'END'
 #!/bin/sh
-exec sed -E "s#(^|[^A-Za-z0-9_/.])/(etc|data|var)/#\1$R/\2/#g; s#(^|[^A-Za-z0-9_/.])/data([^A-Za-z0-9_-]|\$)#\1$R/data\2#g"
+exec sed -E "s#(^|[^A-Za-z0-9_/.])/(etc|data|var)/#\1$R/\2/#g; s#(^|[^A-Za-z0-9_/.])/data([^A-Za-z0-9_-]|\$)#\1$R/data\2#g; s#/proc/1/comm#$R/init#g"
 END
 # $LOG.newkey: the Push has a new host key. $LOG.cut: connection is lost at the command
 # with this text.
@@ -91,6 +91,9 @@ END
 printf '#!/bin/sh\necho "ssh-keygen $*" >>"$LOG"\n[ "$1" != -R ] || [ -e "$LOG.keepkey" ] || mv "$LOG.newkey" "$LOG.nokey"\n' >"$R/bin/ssh-keygen"
 printf '#!/bin/sh\necho stop >>"$LOG"\n' >"$R/bin/ps" # push3 stop asks ps for children
 printf '#!/bin/sh\nexec /bin/sleep 0.1\n' >"$R/bin/sleep"
+# A Push has no systemd, also if this computer has it
+echo init >"$R/init"
+printf '#!/bin/sh\nexit 127\n' >"$R/bin/systemctl"
 for STUB in chown sync; do printf '#!/bin/sh\n' >"$R/bin/$STUB"; done
 cat >"$R/bin/update-rc.d" <<'END'
 #!/bin/sh
