@@ -49,6 +49,8 @@ pub struct Shown {
     pub bytes: u64,
     /// Off, and one is still in the plugin folder: Live must restart.
     pub waits: bool,
+    /// What a plugin stored in its window reaches Live at the next restart.
+    pub settings: bool,
 }
 
 /// We made this bundle, around a Windows plugin.
@@ -162,11 +164,12 @@ impl Store {
     /// A restart of Live would change something.
     pub fn needs_restart(&self, state: &State) -> bool {
         let (on, go) = (self.switch().on, self.windows_go());
-        state.plugins.iter().any(|p| match self.is_windows(p) {
+        let any = state.plugins.iter().any(|p| match self.is_windows(p) {
             true if !on => p.phase == REMOVING || self.in_place(p),
             true if !go && p.phase == STAGED => false,
             _ => p.phase != READY,
-        })
+        });
+        any || self.settings_wait()
     }
 
     /// Live must look for plugins: one of ours is there, or comes.
@@ -190,6 +193,7 @@ impl Store {
             installed: wine.is_some_and(|wine| wine.installed()),
             bytes: wine.map_or(0, |wine| wine.bytes()),
             waits,
+            settings: self.settings_wait(),
         }
     }
 

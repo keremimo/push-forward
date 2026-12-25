@@ -2302,7 +2302,7 @@ async function plugLoad(hidden = false) {
     if (PLUG.data && PLUG.data.restarting && !data.restarting) PLUG.settle = Date.now() + 60000;
     // something new waits for a restart: offer it at once
     if (!data.restart_needed || data.job.running || data.restarting
-        || data.rows.some(r => r.phase === 'removing' || r.phase === 'staged') || (data.windows || {}).waits) PLUG.settle = 0;
+        || data.rows.some(r => r.phase === 'removing' || r.phase === 'staged') || (data.windows || {}).waits || (data.windows || {}).settings) PLUG.settle = 0;
     PLUG.data = data;
     PLUG.lost = 0;
   } else {
@@ -2352,7 +2352,8 @@ function plugRender() {
   $('plug-bar').hidden = !d || !(restarting || d.restart_needed);
   $('plug-restart').hidden = restarting || !!PLUG.settle;
   plugText('plug-bar-msg', restarting ? 'Live is restarting...'
-    : PLUG.settle ? 'Live is starting. It looks for new plugins.' : 'Live needs a restart.');
+    : PLUG.settle ? 'Live is starting. It looks for new plugins.'
+    : 'Live needs a restart.' + ((d && d.windows || {}).settings ? ' Then it also gets what a Windows plugin stored in its window, like a serial number.' : ''));
 
   // trouble. While Live restarts, a missing answer is normal for a while
   const lost = PLUG.lost && !((restarting || PLUG.settle) && Date.now() - PLUG.lost < 60000);
@@ -3128,6 +3129,7 @@ $('win-close').onclick = async () => {
   const id = WIN.id;
   winKeep('');
   if (id) plugPost('window/close', {session: id}).catch(() => {}); // it ends by itself too
+  for (const t of [1000, 3000, 8000]) setTimeout(() => plugLoad(), t); // then the Plugins page knows if Live needs a restart
   history.back();
 };
 $('win-type').addEventListener('submit', e => {

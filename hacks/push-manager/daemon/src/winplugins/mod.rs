@@ -14,6 +14,7 @@ pub use priority::watch;
 pub use run::{JOB, Own, Wine, end_dead, memory, new_job, run_beside};
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// An installer has run.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -73,6 +74,8 @@ pub trait Windows: Send + Sync {
         on: &Own,
         wish: &(dyn Fn() -> Wish + Sync),
     ) -> Result<Brought, String>;
+    /// Puts this .reg file into the registry of the Windows drive. Live is stopped.
+    fn import(&self, data: &[u8], limit: Duration) -> Result<(), String>;
     /// libyabridge-chainloader-vst3.so
     fn loader(&self) -> PathBuf;
 }
