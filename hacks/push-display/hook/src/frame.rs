@@ -141,7 +141,7 @@ mod tests {
         }
     }
 
-    // filter_test.c mirror_test: 2 frames in 4 pieces, mirror = first half, seq ends even
+    // 2 frames in 4 pieces, mirror = first half, seq ends even
     #[test]
     fn mirror() {
         let wire: Vec<u8> = (0..TOTAL_BYTES).map(|i| (i * 31 + 5) as u8).collect();

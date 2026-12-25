@@ -307,7 +307,7 @@ class Manager:
                 except subprocess.TimeoutExpired:
                     self.kill()
                     self.process.wait()
-            end = time.monotonic() + 3  # the Rust part may write for 1 s more
+            end = time.monotonic() + 3  # the worker may write for 1 s more
             while any(os.path.exists("/proc/%d" % p) for p in all) and time.monotonic() < end:
                 time.sleep(0.05)
         if self.log:

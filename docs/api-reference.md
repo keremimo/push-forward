@@ -193,7 +193,7 @@ for the full field list.
 ## Push Display — shared memory protocol
 
 Push Display and push-manager talk over a shared-memory region. Both
-`push_hook.c` and `core/display/shm.go` must stay in sync with this layout:
+`crates/push-shm` and `core/display/shm.go` must stay in sync with this layout:
 
 ```
 offset  0: uint32 magic      (0x50555348 "PUSH")
@@ -234,7 +234,7 @@ The code is in `hacks/push-manager/daemon/src/picture.rs`.
 The source is a second shared-memory file, `/data/push-hack/hacks/push-display/mirror`,
 permissions 0666. The hook is the only writer; push-manager maps it read-only.
 It is separate from `framebuf`, so the `framebuf` layout and `SHM_VERSION` do
-not change. `push_hook.c` and `core/display/mirror.go` must stay in sync:
+not change. `crates/push-shm` and `core/display/mirror.go` must stay in sync:
 
 ```
 offset  0: uint32 magic     (0x4D495252 "MIRR")

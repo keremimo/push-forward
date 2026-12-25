@@ -2,7 +2,7 @@
 # Hook file from outside: right names out, nothing needed that the C hook of 2026-12 did not need.
 # exports_test.sh [file, relative to push-display]. Look inside a container: Mac has no readelf.
 IMAGE=gcc:12-bullseye@sha256:5e1768ffd3230192358cfbde63443750f8f78f160a449d25007de9828c41976d
-SO=${1:-build/push_hook_rust.so}
+SO=${1:-push_hook.so}
 ALLOWED="libc.so.6 libdl.so.2 libpthread.so.0"
 
 if [ "${INSIDE:-}" != 1 ]; then

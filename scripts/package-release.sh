@@ -84,8 +84,8 @@ fi
 
 # The hook's shared-memory version. push-manager compares it with the hook
 # already loaded in Push3 and refuses an update that would not match.
-SHM_PROTOCOL="$(sed -n 's/^#define SHM_VERSION \([0-9]*\)u.*/\1/p' hacks/push-display/src/push_hook.c)"
-[[ -n "$SHM_PROTOCOL" ]] || { echo "error: SHM_VERSION not found in push_hook.c" >&2; exit 1; }
+SHM_PROTOCOL="$(sed -n 's/^pub const SHM_VERSION: u32 = \([0-9]*\);.*/\1/p' crates/push-shm/src/lib.rs)"
+[[ -n "$SHM_PROTOCOL" ]] || { echo "error: SHM_VERSION not found in crates/push-shm/src/lib.rs" >&2; exit 1; }
 
 # One line per file: "<sha256>  <path>". Python turns them into JSON.
 (cd "dist/${PKG}" && sha256 push-manager/push-manager push-catalog/push-catalog push-display/push_hook.so \

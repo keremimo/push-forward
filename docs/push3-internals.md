@@ -855,8 +855,8 @@ Push3 links against `/opt/push3/lib/libusb-1.0.so`. `LD_PRELOAD` resolves symbol
 **Injection point:** `/etc/init.d/push3` has one line before its `start-stop-daemon` line that asks the start guard, and sets `LD_PRELOAD` only if the guard says so (see "Safe start" below). Environment propagates through Python launcher → Push3.
 
 **Deployed files:**
-- `hacks/push-display/src/push_hook.c` — the hook (C, cross-compiled linux/amd64 via Docker gcc:12-bullseye)
-- `hacks/push-display/Makefile` — Docker-based build: `docker run --rm --platform linux/amd64 gcc:12-bullseye`
+- `hacks/push-display/hook/` — the hook (Rust, built for linux/amd64 in Docker)
+- `hacks/push-display/Makefile` — `make` builds it in Docker, into `push_hook.so`
 - `hacks/push-display/hack.json` — `"binary": ""` (no Go binary; service.initd patches init.d/push3 and deploys the .so)
 - Deployed to: `/data/push-hack/hacks/push-display/push_hook.so`
 - Log: `/data/push-hack/logs/push-hook.log`
@@ -864,7 +864,7 @@ Push3 links against `/opt/push3/lib/libusb-1.0.so`. `LD_PRELOAD` resolves symbol
 **Shared memory control block** (`framebuf`):
 - File: `/data/push-hack/hacks/push-display/framebuf` (655,376 bytes, world-writable `0666`)
 - Created by the hook constructor on first load; push-manager mmaps it R/W for control
-- Layout (must stay in sync between `push_hook.c` and `crates/push-shm`):
+- Layout: `crates/push-shm`, for both sides:
 
 ```c
 typedef struct __attribute__((packed)) {

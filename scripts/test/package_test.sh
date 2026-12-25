@@ -11,7 +11,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 
 copy() { mkdir -p "$R/$(dirname "$1")"; cp -R "$REPO/$1" "$R/$1"; }
 for F in VERSION brand.env releasemeta.json remote-script lib scripts/package-release.sh \
-    hacks/push-display/{push_hook.so,start-guard,guard-watch,known-os,src/push_hook.c}; do
+    crates/push-shm/src/lib.rs hacks/push-display/{push_hook.so,start-guard,guard-watch,known-os}; do
     copy "$F"
 done
 for P in push-manager push-catalog; do

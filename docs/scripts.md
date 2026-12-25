@@ -136,12 +136,12 @@ The script does these steps:
 5. It writes `dist/manifest.json`.
 6. It prints one number as its last line: the SHA-256 of the sorted list of file hashes.
 
-The number is the same for every build of the same source, on a Mac and at GitHub. For that, the Makefiles use the exact Go version in `.go-version`, with `-trimpath -buildvcs=false`. The archive itself differs each time, because it has times in it. The number does not cover the other fields of the manifest.
+The number is the same for every build of the same source, on a Mac and at GitHub. For that, the Makefiles build in Docker, in images with a fixed hash, and with `--locked`. The archive itself differs each time, because it has times in it. The number does not cover the other fields of the manifest.
 
 The manifest holds these fields:
 
 - `version`.
-- `shm_protocol`, from `SHM_VERSION` in `push_hook.c`.
+- `shm_protocol`, from `SHM_VERSION` in `crates/push-shm/src/lib.rs`.
 - `layout`, from `releasemeta.json`.
 - The SHA-256, size and path of each file.
 - The name, size and SHA-256 of the tarball.

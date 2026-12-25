@@ -11,6 +11,8 @@ crate-type = ["cdylib"]
 [features]
 # tests only: panic in every exported function. never in a release.
 panic-test = []
+# tests only: starts as always, then only calls the real functions. what panic-test is compared with.
+through-test = []
 
 [dependencies]
 libc = "0.2"

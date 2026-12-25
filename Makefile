@@ -38,10 +38,9 @@ test-scripts:
 test-hacks:
 	sh scripts/test/ok.sh contract_test bash scripts/test/contract_test.sh
 
-# The Go code that hacks and Push Catalog run, with the race detector. Needs a C compiler
+# The Go code that hacks run, with the race detector. Needs a C compiler
 test-race:
 	cd core && go test -race ./...
-	cd hacks/push-catalog/src && go test -race ./...
 
 # Before a release. Docker, Go, Rust, python3; more than an hour, so not after each change
 test-all: test vet test-race test-manager test-remote-script test-hacks test-scripts

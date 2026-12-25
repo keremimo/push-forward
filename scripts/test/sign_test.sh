@@ -18,8 +18,8 @@ has() { grep -qF -- "$1" "$R/out"; }
 # --- the clone: our files as they are now, with an address, a key and a changelog ---
 mkdir "$C" "$R/bin" "$R/keys" "$R/tmp" "$R/trick"
 (cd "$REPO" && git ls-files -coz --exclude-standard -- VERSION LICENSE THIRD-PARTY.txt brand.env CHANGELOG.md releasemeta.json .go-version \
-    .gitignore Makefile keys core lib scripts remote-script hacks/push-manager hacks/push-catalog/{Makefile,hack.json,push-catalog,push-catalog.sh,src} \
-    Cargo.toml Cargo.lock rust-toolchain.toml crates hacks/push-catalog/daemon hacks/push-display/{hook,push_hook.so,start-guard,guard-watch,known-os,src/push_hook.c} |
+    .gitignore Makefile keys core lib scripts remote-script hacks/push-manager hacks/push-catalog/{Makefile,hack.json,push-catalog,src} \
+    Cargo.toml Cargo.lock rust-toolchain.toml crates hacks/push-catalog/daemon hacks/push-display/{hook,push_hook.so,start-guard,guard-watch,known-os,src} |
     COPYFILE_DISABLE=1 tar --null -T - -cf -) | tar -xf - -C "$C" || fail copy
 TESTKEYS=$C/hacks/push-manager/daemon/src/update/tests/sign
 if [ -n "${MINISIGN:-}" ]; then
