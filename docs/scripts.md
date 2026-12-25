@@ -141,7 +141,7 @@ The number is the same for every build of the same source, on a Mac and at GitHu
 The manifest holds these fields:
 
 - `version`.
-- `shm_protocol`, from `SHM_VERSION` in `push_hook.c`.
+- `shm_protocol`, from `SHM_VERSION` in `crates/push-shm/src/lib.rs`.
 - `layout`, from `releasemeta.json`.
 - The SHA-256, size and path of each file.
 - The name, size and SHA-256 of the tarball.

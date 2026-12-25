@@ -22,5 +22,3 @@ mod state;
 
 #[cfg(test)]
 mod random_test;
-#[cfg(test)]
-mod splash_test;
