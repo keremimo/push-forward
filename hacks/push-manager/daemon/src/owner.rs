@@ -94,13 +94,15 @@ impl Owner {
         };
         let held = self.app.link.turn(what)?;
         *lock(&self.held) = Some(held);
+        // first: a panic below gives both back
+        let busy = Busy {
+            _held: AtGo(self.held.clone()),
+            _here: here,
+        };
         if what == Turn::Restart {
             self.app.before_restart();
         }
-        Ok(Busy {
-            _held: AtGo(self.held.clone()),
-            _here: here,
-        })
+        Ok(busy)
     }
 
     /// For a job that waits for the user, for long: nothing may wait for it. Go can prepare an update,
@@ -243,6 +245,20 @@ mod tests {
         drop(owner.begin(Turn::Restart, |_| busy()).unwrap());
         waits.join().unwrap();
         assert_eq!(owner.now(), Now::Nothing);
+    }
+
+    #[test]
+    fn a_panic_before_a_restart_gives_both_back() {
+        let part = Part::new();
+        part.app.on_restart(|| panic!("a test"));
+        let owner = part.owner.clone();
+        assert!(
+            thread::spawn(move || drop(owner.begin(Turn::Restart, |_| busy())))
+                .join()
+                .is_err()
+        );
+        assert_eq!(part.owner.now(), Now::Nothing);
+        part.took(&["Restart", "Restart over"]);
     }
 
     #[test]

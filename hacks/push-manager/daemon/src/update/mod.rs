@@ -312,19 +312,26 @@ impl Updates {
         let proc = Path::new("/proc");
         let updates = Updates::with(setup, app.link.clone());
         if !finish::recover(&updates.setup, proc) {
-            updates.helper.store(true, Ordering::Relaxed);
-            let all = updates.clone();
-            let wait = move || {
-                loop {
-                    thread::sleep(Duration::from_secs(1));
-                    if finish::recover(&all.setup, proc) {
-                        return all.helper.store(false, Ordering::Relaxed);
-                    }
-                }
-            };
-            let _ = thread::Builder::new().name("helper".into()).spawn(wait);
+            updates.wait_for_helper(proc);
         }
         Some(updates)
+    }
+
+    /// It can stop us at any moment: until it is gone, nothing else of ours begins.
+    fn wait_for_helper(self: &Arc<Self>, proc: &Path) {
+        self.helper.store(true, Ordering::Relaxed);
+        let turn = |all: &Updates| all.link.turn(Turn::Update).ok();
+        let (all, proc, mut held) = (self.clone(), proc.to_owned(), turn(self));
+        let wait = move || {
+            loop {
+                thread::sleep(Duration::from_secs(1));
+                if finish::recover(&all.setup, &proc) {
+                    return all.helper.store(false, Ordering::Relaxed);
+                }
+                held = held.take().or_else(|| turn(&all)); // Live was on its way back
+            }
+        };
+        let _ = thread::Builder::new().name("helper".into()).spawn(wait);
     }
 
     fn with(setup: Setup, link: Link) -> Arc<Updates> {
@@ -445,6 +452,7 @@ impl Updates {
                 error: String::new(),
             };
         }
+        Outcome::clear(&self.setup.dir); // of an older one: `apply::watch` would take it for its own
         self.tell();
         let all = self.clone();
         let run = move || {

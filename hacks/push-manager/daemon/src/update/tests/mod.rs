@@ -478,6 +478,9 @@ fn the_page_checks_installs_and_acknowledges() {
         );
     }
 
+    // an older one that nobody has seen
+    let old = r#"{"ok":true,"version":"0.1.10-alpha","at":"2026-12-22T05:00:00+01:00"}"#;
+    fs::write(w.dir().join("last_result.json"), old).unwrap();
     let (status, text) = ask(&u, "POST", "apply", r#"{"version":"0.1.11-alpha"}"#);
     assert!(
         status == 202 && text.contains(r#""apply":{"phase""#),
@@ -485,6 +488,7 @@ fn the_page_checks_installs_and_acknowledges() {
     );
     part.took(&["Update"]);
     crate::tests::go::until("restarting", || u.state().phase == "restarting");
+    assert!(u.result().is_none());
     let busy = (429, "an update is already running\n".into());
     assert_eq!(
         ask(&u, "POST", "apply", r#"{"version":"0.1.11-alpha"}"#),
