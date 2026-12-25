@@ -21,17 +21,17 @@ for how to get your own hack into the catalog.
 | `/` | GET | Web UI — lists the catalog (name, author, live version, last-update date), Install/Update/Remove/Disable/Enable per hack (Update replaces Install when an installed hack's version is behind the catalog's), output log pane. |
 | `/api/catalog` | GET | The catalog as JSON: `id`, `name`, `description`, `author`, `homepage`, `requires` from the catalog entry, plus `version` and `released_at` fetched live from each hack's own `release.json` (`null` if that hack's repo is unreachable — degrades per-entry, never fails the whole listing). Also `installed_version` (read from that hack's locally installed `hack.json`, `null` if not installed) and `update_available` (`true` when `installed_version` differs from the live `version`). |
 | `/api/installed` | GET | JSON array of `{id, enabled}` for every hack currently present under `/data/push-hack/hacks/` — `enabled` reflects the init.d service's actual running state (`true` for a binary-less hack, which has nothing to disable). |
-| `/api/install?id=<id>` | POST | Fetches the hack's `release.json`, downloads + extracts its release tarball, registers and starts its init.d service. Refuses `push-manager`, `push-display` and `push-catalog`: use `scripts/install.sh`. Returns `{ok, output}` (the shell output, for the log pane). |
+| `/api/install?id=<id>` | POST | Fetches the hack's `release.json`, downloads + extracts its release tarball, registers and starts its init.d service. Refuses `push-manager`, `push-display` and `push-catalog`: use `scripts/install.sh`. Returns `{ok, output}` (its lines, for the log pane). |
 | `/api/remove?id=<id>` | POST | Stops the service, removes it from init.d, deletes the hack's directory. A hack with `live_devices` in its `hack.json` also loses its entries in Push's browser; its plugin bundle stays (see `catalog/schema.md`). Refuses `push-manager`, `push-display` and `push-catalog`: use `scripts/uninstall.sh`. |
 | `/api/disable?id=<id>` | POST | Stops the service and removes its boot-autostart links, but keeps the installed files — reversible via `/api/enable`, unlike remove. For saving CPU/RAM on a hack you want to keep around but aren't using right now. |
 | `/api/enable?id=<id>` | POST | Re-adds boot-autostart links and restarts the service — the inverse of disable. Refuses `push-catalog`, which is running already. |
 
 Only one action that changes something runs at a time: the four POST routes, `-repair`, `-suspend`, `-resume`, and the list made at start. Each holds a lock on `/data/push-hack/push-catalog.lock`. Another one waits up to 5 seconds, then stops with "Something else is running in Push Catalog.": the routes answer 409 with that text, the flags exit with code 75 (other failures: 1). The list made at start is skipped instead. Reading never waits. `scripts/install.sh` does not use the lock.
 
-`id` is validated against `^[a-z0-9][a-z0-9-]{0,63}$` before it ever reaches
-the shell.
+`id` is validated against `^[a-z0-9][a-z0-9-]{0,63}$` before anything
+is done with it.
 
-**Other web sites:** only Push Catalog's own page can change something from a browser. `src/origin.go` checks every request that is not `GET`, `HEAD` or `OPTIONS`, with the same rule as Push Manager. A page on another host or another port gets 403 and `This request comes from another web site.` This includes the page of a hack on the same Push. Push Manager, the servers of hacks and `curl` do not send `Origin` or `Sec-Fetch-Site`, so they work as before. The check does not cover reading. There is no login: use it only in a network you trust.
+**Other web sites:** only Push Catalog's own page can change something from a browser. `daemon/src/origin.rs` checks every request that is not `GET`, `HEAD` or `OPTIONS`, with the same rule as Push Manager. A page on another host or another port gets 403 and `This request comes from another web site.` This includes the page of a hack on the same Push. Push Manager, the servers of hacks and `curl` do not send `Origin` or `Sec-Fetch-Site`, so they work as before. The check does not cover reading. There is no login: use it only in a network you trust.
 
 ## Repair after a system update
 
@@ -68,16 +68,15 @@ Push Catalog is one of the three core hacks. An update of this software from Pus
    `https://raw.githubusercontent.com/<github_repo>/<default_branch>/release.json`
    → `{version, download_url, released_at}`.
    Every request says `User-Agent: push-catalog/<version>`. Some sites refuse
-   Python's own name.
-3. Download the tarball at `download_url`; `tar -xzf` it straight into
-   `/data/push-hack/hacks/` (the tarball's own `<id>/` top-level dir lands
-   correctly).
-4. Read the extracted `hack.json` for the binary name, generate an init.d
-   service (plain `nice`-backgrounded, same pattern as the framework's own
-   `install.sh` — not `start-stop-daemon`, which was found on real hardware
-   to silently drop the log redirection when detaching), enable + start it.
+   a request without a name.
+3. Download the tarball at `download_url`, unpack and check all of it in
+   `/data/push-hack/catalog-tmp`, then move it to `/data/push-hack/hacks/<id>/`. Limits: 1 GiB
+   packed, 4 GiB and 50,000 files and folders unpacked, 1 GiB must stay free on the disk. Files
+   outside of `<id>/` are left out. A link that leads out of it stops the install.
+4. Make an init.d service for the program that `hack.json` names, and start it.
    Its `stop` waits for the hack to exit (up to 5 s, then `SIGKILL`), so a
-   restart never starts the new process while the old one holds its port.
+   restart never starts the new process while the old one holds its port. An init script that
+   does not end within 30 s is stopped and counts as failed.
 
 No sha256 pin, no signing — the trust boundary is "this repo is on GitHub,
 served over HTTPS, and its catalog entry was PR-reviewed once." See
@@ -85,18 +84,7 @@ served over HTTPS, and its catalog entry was PR-reviewed once." See
 
 ## Development
 
-```bash
-cd hacks/push-catalog && PATH=$PATH:/usr/local/go/bin make        # build
-bash push-catalog.sh --self-test                                   # offline checks
-bash push-catalog.sh list                                          # needs PUSH_CATALOG_REGISTRY set
-```
-
-`push-catalog.sh` is the canonical installer script — `make embed` copies
-it into `src/` so `go:embed` bakes it into the binary as a single
-self-contained artifact. Edit the root copy; `make build`/`build-local`
-re-embed it automatically.
-
-`daemon/` is the same program in Rust. It is not shipped yet.
+One Rust program: the code is in `daemon/`, the page in `src/index.html` (built in).
 
 Its install goes in this order. Everything is downloaded, unpacked and checked in
 `/data/push-hack/catalog-tmp` first. An error up to here changes nothing. It stops if less than 1 GiB or 10,000 files would be
@@ -116,16 +104,8 @@ that is in `half-installed` and has no start link was cut in the middle. `-repai
 **Enable** do not turn it on, and the page offers **Update** or **Install**. That repairs all of it.
 If the cut left no Remote Script for Live, the next start of Push Catalog puts the old one back.
 
-All of these need Docker, except
-`measure.py`, which needs Linux:
-
 ```bash
-make rust                                      # build/push-catalog-rust
-make test-rust                                 # its tests, on this computer and on Linux
-make test-compare NEW=build/push-catalog-rust  # same cases for the Go and the Rust program
-test/measure.py PROGRAM                        # time, memory and processor use, 13 minutes
+make                     # build/push-catalog and push-catalog (Docker). Commit push-catalog too
+make test-rust           # its tests, on this computer (Rust) and on Linux (Docker)
+test/measure.py PROGRAM  # time, memory and processor use, 13 minutes, needs Linux
 ```
-
-Wanted differences between the two are in `test/compare/wanted.txt`, each with a `W` number from
-`plans/2026-12-23-rust-push-catalog.md`. For `make test-compare`, build with
-`PUSH_HACK_VERSION=0.2.1-alpha`, the version of the saved Go program.

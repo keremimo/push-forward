@@ -634,11 +634,9 @@ is retired: it is no longer in [catalog/catalog.json](../catalog/catalog.json).
 
 ## Push Catalog (`hacks/push-catalog/`)
 
-A Go binary with no runtime dependencies, on port 7702. It is an on-device
-installer for community hacks: browse and install from a phone, with no SSH
-or build toolchain needed. It does almost nothing itself — it serves one page
-and shells out to an embedded `push-catalog.sh` for every action, so the
-install logic has exactly one home (`go:embed`).
+A static Rust program on port 7702. It is an on-device installer for community
+hacks: browse and install from a phone, with no SSH or build toolchain needed.
+It needs no Python and no shell, except to run the init scripts.
 
 **Model:** Push Catalog hosts no binaries. `catalog/catalog.json` (in
 this repo) is an index of pointers — each entry names a hack's own
@@ -654,10 +652,13 @@ PR-reviewed once." See `catalog/ARCHITECTURE.md` for the full model and
 
 | File | Role |
 |------|------|
-| `push-catalog.sh` (embedded into the binary through `make embed`) | Holds all the logic. `q()`/`rq()` are python3-only JSON readers, with no `jq` dependency (matching the framework installer's own choice). `q`'s `catalog` operation passes through `github_repo` (who maintains the hack, shown in the web cards and the Shadow UI breadcrumb) and fetches each hack's live `release.json` through `urllib` to add `version` and `released_at` to the listing, falling back to `null` per entry rather than failing the whole listing. Given an optional `hacks_dir` argument, it also reads that hack's locally installed `hack.json` for `installed_version` (it sets `update_available` when this differs from the live `version`), `port`, and `web_ui` (so the web UI can render an "Open" link) — `cmd_catalog` always passes `$PUSH_HACK_DIR/hacks`. `fetch_release()` pulls a hack's `release.json` from `raw.githubusercontent.com`, or from a `release_url` override for local or dev entries. `cmd_install` fetches the release, downloads the tarball, runs `tar -xzf` into `hacks/`, reads the extracted `hack.json`, and calls `install_service` — this is also how an update applies, through the same command, with no separate code path. `cmd_remove` removes a hack. `--self-test` runs offline: it checks catalog parsing, the catalog-enrichment operation (including `installed_version`/`update_available`), and a checked-in `testdata/fixture-hack.tar.gz` that exercises the fetch/extract path — all through `file://` overrides, with no real network access and no touch to `/etc/init.d`. |
-| `src/main.go` | The HTTP server. See [api-reference.md](api-reference.md) for its routes. `GET /api/installed` returns `[{id, enabled}]`, where `enabled` reads the init.d service's actual running state (through `status`'s printed text, since its exit code is always 0). A hack id is validated against `^[a-z0-9][a-z0-9-]{0,63}$` before it ever reaches the shell. |
-| `src/origin.go` | The check around all routes: a page of another web site cannot change anything (403). Same rule as in Push Manager. |
-| `src/index.html` | A single-file, responsive web UI. Catalog cards sit in a 3-column grid that collapses to fewer columns on narrow or phone widths, through CSS grid `auto-fill`. Each card shows the hack's name, description, author, the `github_repo` it installs from (linked to `homepage`), live version, last-updated date, and `requires` tags. An installed hack that declares `web_ui` in its `hack.json` gets an "Open" link straight to that hack's own UI (`installed_port` and `web_ui` are read off the installed copy by `push-catalog.sh`'s `catalog` operation, alongside `installed_version`). Install, Update, and Remove buttons (Update shows, with an "update available" tag, when `update_available` is true) open a popup modal that shows the shell output live, instead of a persistent log pane. |
+| `daemon/src/main.rs`, `flags.rs` | Start, `-version`, `-repair`, `-suspend`, `-resume` |
+| `daemon/src/web.rs`, `origin.rs` | The web server. See [api-reference.md](api-reference.md) for its routes. A hack id is checked against `^[a-z0-9][a-z0-9-]{0,63}$` first. A page of another web site cannot change anything (403), same rule as in Push Manager |
+| `daemon/src/catalog.rs` | The list for the page: `catalog.json`, then each hack's live `release.json`, 8 at a time (or `release_url`, for local entries). A hack that does not answer gets `null`, the list still comes. Adds `installed_version`, `update_available`, `port` and `web_ui` from the installed `hack.json` |
+| `daemon/src/fetch.rs`, `archive.rs` | Download and unpack, with limits. What an archive may bring |
+| `daemon/src/store.rs`, `store/` | Install, update, remove, on, off, repair. An update is the same as an install |
+| `daemon/src/service.rs`, `lock.rs`, `live_devices.rs` | Init scripts and start links; one action at a time; entries in Push's browser |
+| `src/index.html` | A single-file, responsive web UI. Catalog cards sit in a 3-column grid that collapses to fewer columns on narrow or phone widths, through CSS grid `auto-fill`. Each card shows the hack's name, description, author, the `github_repo` it installs from (linked to `homepage`), live version, last-updated date, and `requires` tags. An installed hack that declares `web_ui` in its `hack.json` gets an "Open" link straight to that hack's own UI (`installed_port` and `web_ui` are read off the installed copy, alongside `installed_version`). Install, Update, and Remove buttons (Update shows, with an "update available" tag, when `update_available` is true) open a popup modal that shows the output live, instead of a persistent log pane. |
 
 ## On Push (deployed layout)
 
@@ -667,7 +668,7 @@ PR-reviewed once." See `catalog/ARCHITECTURE.md` for the full model and
 ├── hacks/push-display/   push_hook.so, framebuf shm, midiflt shm, start-guard, guard-watch,
 │                         known-os, guard/ (state of the start check)
 ├── enabled-hacks         catalog hacks that are on, one id per line
-├── half-installed        only while Push Catalog in Rust (not shipped yet) replaces files of a hack,
+├── half-installed        only while Push Catalog replaces files of a hack,
 │                         or after that was cut: ids of these hacks, one per line
 ├── plugins/              state, helpers and waiting plugins of the Plugins page (see
 │                         "How plugins are installed")
