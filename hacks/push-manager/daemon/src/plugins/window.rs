@@ -15,13 +15,16 @@
 //!     POST /api/plugins/window/presets {"session"}   gives {"presets": [{"name","folder"}]}: those of
 //!                                      its plugin in the User Library
 //!     POST /api/plugins/window/preset  {"session","number"}   loads one of this list
-//!     POST /api/plugins/window/page    {"session"}   gives {"address","waits"}: what the plugin wants to
-//!                                      open in a browser, or null. waits: for `answer`
+//!     POST /api/plugins/window/page    {"session"}   gives {"address","waits","port","app"}: what the
+//!                                      plugin wants to open in a browser, or null. waits: for `answer`.
+//!                                      port: for the app on a computer. app: it asks now
 //!     POST /api/plugins/window/answer  {"session","address"}   a http://localhost:... that the user's
 //!                                      browser could not open: we give it to the plugin. {"ok","text"}
 //!     POST /api/plugins/window/page-done {"session"}   the user does not need it any more
 //!     POST /api/plugins/window/close   {"session"}
 //!     POST /api/plugins/window/done    {"session"}   the user is done with the installer
+//!     GET  /api/plugins/window/sign-in   only on the Push itself, for the app through SSH. Gives
+//!                                      {"plugin","port","at"}: where a plugin waits for its sign-in, or null
 //!     GET  /api/page/open              one of our pages is looked at, see window/awake.rs
 //!
 //! The plugin ":setup" is the installer that needs the user, see window/setup.rs.
@@ -90,6 +93,8 @@ const SETUP_OVER: &str = "The installer has ended.";
 const PRESET: &str = "preset";
 const OTHER: &str = "This window belongs to another page now, or it was closed.";
 
+/// The app asks once a second.
+const APP: Duration = Duration::from_secs(5);
 const NOT_LOCAL: &str = "This is not the right address. It starts with http://localhost: or http://127.0.0.1: and a number.";
 const NOT_WAITING: &str =
     "The plugin does not wait for this address any more. Start the sign-in again in its window.";
@@ -113,6 +118,8 @@ struct All {
     /// Bundles that ended soon with the graphics chip. Until we end.
     no_gpu: HashSet<String>,
     setup: Option<setup::Setup>,
+    /// The app on a computer asked for sign-ins.
+    app: Option<Instant>,
 }
 
 struct Pin {
@@ -508,7 +515,17 @@ impl Windows {
             }
             StatusCode::NO_CONTENT
         };
+        let all = self.clone();
+        let sign_in = async move |ends: Option<Extension<Ends>>| {
+            // through SSH it comes from here
+            let is_here = |ends: Ends| ends.to.to_canonical().is_loopback();
+            if !ends.is_some_and(|Extension(ends)| is_here(ends)) {
+                return answer(Err(no(StatusCode::FORBIDDEN, "only on the Push itself")));
+            }
+            answer(work(move || Ok(all.sign_in())).await)
+        };
         Router::new()
+            .route("/api/plugins/window/sign-in", axum::routing::get(sign_in))
             .route("/api/page/open", axum::routing::get(page))
             .route("/api/plugins/window", any(get))
             .route("/api/plugins/window/pin", post!(["plugin"], Windows::pin))
@@ -820,10 +837,32 @@ impl Windows {
     fn page(self: &Arc<Self>, _: &Store, [mine]: [String; 1]) -> Result<Value, Refused> {
         let page = |s: &mut Session| Some((s.page()?.address.clone(), s.mark.clone()));
         let Some((address, mark)) = self.mine(&mine, page)? else {
-            return Ok(json!({ "address": null, "waits": false }));
+            return Ok(json!({ "address": null }));
         };
-        let waits = !ports::doors(&mark).is_empty();
-        Ok(json!({ "address": address, "waits": waits }))
+        let doors = ports::doors(&mark);
+        let port = ports::waits(&address, &doors).map(|door| door.port);
+        let app = self.all().app.is_some_and(|at| at.elapsed() < APP);
+        Ok(json!({ "address": address, "waits": !doors.is_empty(), "port": port, "app": app }))
+    }
+
+    /// The app forwards this port of its computer to the plugin. It gets no address.
+    fn sign_in(&self) -> Value {
+        let page = {
+            let mut all = self.all();
+            all.app = Some(Instant::now());
+            let session = all.session.as_ref().filter(|s| s.phase == Phase::Open);
+            session.and_then(|s| {
+                let name = bundle_name(&s.plugin).to_owned();
+                Some((name, s.page()?.address.clone(), s.mark.clone()))
+            })
+        };
+        let door = page.and_then(|(name, address, mark)| {
+            Some((name, ports::waits(&address, &ports::doors(&mark))?))
+        });
+        match door {
+            Some((name, door)) => json!({ "plugin": name, "port": door.port, "at": door.at }),
+            None => json!({ "plugin": null, "port": null, "at": null }),
+        }
     }
 
     /// Neither the address nor what the plugin says is logged or given on.

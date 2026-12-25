@@ -2,11 +2,15 @@
 //! the Push does the work alone, so the window can close at any moment.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use push_connect::{Code, Error, HOST, Keys, Link, Pairing, Release, Setup, Work, follow};
+use push_connect::{
+    Code, Error, HOST, Keys, Link, MANAGER, Pairing, Release, Setup, SignIn, Work, follow,
+    sign_ins as forward,
+};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
+use tauri::async_runtime::{self, JoinHandle};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 const NAME: &str = env!("APP_NAME");
@@ -19,6 +23,8 @@ struct App {
     release: PathBuf,
     host: Mutex<String>,
     pairing: Mutex<Option<Pairing>>,
+    /// Waits for sign-ins of plugins, and forwards them.
+    signs: Mutex<Option<JoinHandle<()>>>,
 }
 
 type Said<T> = Result<T, String>;
@@ -220,6 +226,46 @@ async fn forget(app: State<'_, App>) -> Said<()> {
         .map_err(text)
 }
 
+/// While the user is on its page: a plugin on the Push that signs in gets the answer of the browser here. The
+/// page hears each change as `sign-in`.
+#[tauri::command]
+async fn sign_ins(handle: AppHandle, app: State<'_, App>) -> Said<()> {
+    let (host, keys) = (app.host(), app.keys().map_err(text)?);
+    let see = move |now| {
+        let now = match now {
+            SignIn::None => json!({ "stage": "none" }),
+            SignIn::Open { plugin, port } => {
+                json!({ "stage": "open", "plugin": plugin, "port": port })
+            }
+            SignIn::Taken { plugin, port } => {
+                json!({ "stage": "taken", "plugin": plugin, "port": port })
+            }
+        };
+        let _ = handle.emit("sign-in", now);
+    };
+    let (end, mut ended) = async_runtime::channel(1);
+    let run = async_runtime::spawn(async move {
+        let waits = async {
+            let link = Link::open(&host, 22, &keys).await?;
+            forward(link, MANAGER, see).await
+        };
+        let _ = end.send(waits.await).await;
+    });
+    if let Some(old) = app.signs.lock().unwrap().replace(run) {
+        old.abort();
+    }
+    // None: the user has left the page
+    ended.recv().await.unwrap_or(Ok(())).map_err(text)
+}
+
+/// Nothing listens on this computer after it.
+#[tauri::command]
+fn stop_sign_ins(app: State<'_, App>) {
+    if let Some(old) = app.signs.lock().unwrap().take() {
+        old.abort();
+    }
+}
+
 /// Opens a page in the browser, or the folder of the report. Only what we know.
 #[tauri::command(async)]
 fn show(handle: AppHandle, app: State<'_, App>, what: String) -> Said<()> {
@@ -249,7 +295,19 @@ fn show(handle: AppHandle, app: State<'_, App>, what: String) -> Said<()> {
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            brand, begin, trust, ask_code, answer, add_key, start, watch, report, forget, show
+            brand,
+            begin,
+            trust,
+            ask_code,
+            answer,
+            add_key,
+            start,
+            watch,
+            report,
+            forget,
+            show,
+            sign_ins,
+            stop_sign_ins
         ])
         .setup(|app| {
             let path = app.path();
@@ -258,6 +316,7 @@ fn main() {
                 release: path.resource_dir()?.join("release"),
                 host: Mutex::new(HOST.into()),
                 pairing: Mutex::new(None),
+                signs: Mutex::new(None),
             });
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title(format!("{NAME} Installer"))

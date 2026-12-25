@@ -17,6 +17,13 @@ async function flows() {
   await until("is off your Push"); press("Remove this computer"); await until("no access any more");
   if (!called.some(([c, a]) => c === "start" && a.verb === "uninstall" && a.purge)) wrong.push("purge not asked");
   state = pages.update; find(); await until("AbletonOS was updated"); press("Repair"); press("Repair now"); await until("Repaired");
+  const signs = (stage) => sign({ payload: { stage, plugin: "Demo Synth", port: 8080 } });
+  state = pages.same; find(); await until("All is well"); press("Sign in to a plugin"); await until("Waiting for a plugin");
+  signs("none"); signs("open"); await until("Demo Synth waits for you"); signs("none"); await until("has stopped waiting");
+  signs("taken"); await until("Another program here uses port 8080"); press("Back"); await until("All is well");
+  if (!called.some(([c]) => c === "stop_sign_ins")) wrong.push("still listens");
+  signs("open"); await wait(50); if (text().includes("waits for you")) wrong.push("a sign-in on another page");
+  press("Sign in to a plugin"); await until("Waiting for a plugin"); window.signFails("Update it first."); await until("Update it first."); press("Try again"); await until("All is well");
   state = pages.cut; find(); await until("The install stopped"); press("Save a report"); await until("push-hack-report.txt");
   state = pages.new; find(); await until("Did you just update"); press("No"); await until("Nothing was changed");
   state = pages.pair; tries = 1; find(); await until("Type the code"); await wait(50); code("9"); await until("Too many wrong codes");

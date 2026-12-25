@@ -73,7 +73,8 @@ fn ours(hex: &str) -> Option<IpAddr> {
     }
 }
 
-/// Of the programs that have `mark` in their environment.
+/// Of the programs that have `mark` in their environment. The sockets of a Windows plugin belong to its
+/// Wine server alone. A window has one of its own, with the mark.
 pub fn doors(mark: &[u8]) -> Vec<Door> {
     let mut sockets = HashSet::new();
     for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {

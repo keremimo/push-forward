@@ -150,6 +150,67 @@ fn only_the_page_of_a_window_gets_an_address() {
 }
 
 #[test]
+fn the_app_hears_only_on_the_push_where_a_plugin_waits() {
+    use axum::body::Body;
+    let part = Part::new();
+    let all = windows(&part);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let input = std::os::fd::OwnedFd::from(listener);
+    let mut plugin = std::process::Command::new("sleep");
+    plugin.arg("60").env("PUSH_TEST", format!("sign-in-{port}"));
+    let mut plugin = plugin.stdin(input).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let mut session = Session::new("A.vst3".into(), None);
+    session.phase = Phase::Open;
+    session.mark = format!("PUSH_TEST=sign-in-{port}").into_bytes();
+    let address = format!("https://a.example/?t=secret&r=http://localhost:{port}/");
+    session.page = Some(pages::Page::new(1, address));
+    let secret = session.secret.clone();
+    all.all().session = Some(session);
+
+    let page = |all: &Arc<Windows>| all.page(&store(&part), [secret.clone()]).unwrap();
+    let now = page(&all);
+    assert_eq!(
+        (&now["port"], &now["waits"], &now["app"]),
+        (&json!(port), &json!(true), &json!(false))
+    );
+    let ask = |from: Option<&str>| {
+        let mut request = axum::http::Request::builder().uri("/api/plugins/window/sign-in");
+        if let Some(from) = from {
+            let from = from.parse().unwrap();
+            request = request.extension(Ends { to: from, from });
+        }
+        let answer = Part::ask(
+            all.clone().router(|| None),
+            request.body(Body::empty()).unwrap(),
+        );
+        (
+            answer.status(),
+            String::from_utf8_lossy(answer.body()).into_owned(),
+        )
+    };
+    for other in [None, Some("192.168.1.5"), Some("::ffff:192.168.1.5")] {
+        assert_eq!(ask(other).0, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(page(&all)["app"], false);
+    for here in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+        let (status, said) = ask(Some(here));
+        assert_eq!(status, StatusCode::OK);
+        let said: Value = serde_json::from_str(&said).unwrap();
+        assert_eq!(
+            said,
+            json!({ "plugin": "A", "port": port, "at": "127.0.0.1" })
+        );
+    }
+    assert_eq!(page(&all)["app"], true);
+    plugin.kill().unwrap();
+    plugin.wait().unwrap();
+    let said: Value = serde_json::from_str(&ask(Some("127.0.0.1")).1).unwrap();
+    assert_eq!(said, json!({ "plugin": null, "port": null, "at": null }));
+}
+
+#[test]
 fn an_answer_goes_only_to_the_plugin_of_the_window() {
     let part = Part::new();
     let (all, store) = (windows(&part), store(&part));

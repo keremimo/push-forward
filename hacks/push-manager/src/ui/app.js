@@ -2956,13 +2956,16 @@ async function winPage(number) {
   if (!number) { winNoPage(); return; }
   const id = WIN.id;
   try {
-    const {address, waits} = await plugPost('window/page', {session: id});
+    const {address, waits, port, app} = await plugPost('window/page', {session: id});
     if (id !== WIN.id || !address) { winNoPage(); return; }
     const to = new URL(address); // as the browser reads it: this host is where it goes
     if (!['http:', 'https:'].includes(to.protocol)) { winNoPage(); return; }
     plugText('win-page-host', to.host);
     $('win-page-open').href = to.href;
     if (number !== WIN.page) { WIN.page = number; $('win-answer-text').value = ''; plugText('win-answer-msg', ''); }
+    $('win-page-app').hidden = !port;
+    plugText('win-page-app', app ? 'The installer app is ready. Press Open page on the computer where it runs: the plugin then gets its answer by itself.'
+      : 'Easier: before you press Open page, open the installer app on this computer and choose Sign in to a plugin.');
     if (waits) $('win-answer').hidden = false; // stays: it has the answer to the last one
     $('win-page').hidden = false;
   } catch (e) { if (e.status) winNoPage(); } // else Push does not answer now: the next look says more
