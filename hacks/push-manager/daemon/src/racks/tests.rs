@@ -5,6 +5,7 @@ use super::params::Picker;
 use super::render::Knob;
 use super::*;
 use crate::helpers::{Class, Info, Listed, Param};
+use crate::plugins::bundles::changed;
 use crate::tests::go::until;
 use crate::tests::part::Part;
 use axum::body::Body;
@@ -560,6 +561,26 @@ fn equal_names_get_a_number() {
     assert_eq!(env.good().written, 0);
 }
 
+/// Another program under the old time, as a copy that keeps it: the helper is asked again.
+#[test]
+fn a_new_program_with_the_old_time_is_seen() {
+    let env = Env::new();
+    let bundle = env.add(A, "Syn", "Acme", "instrument", vec![]);
+    let folder = bundle.join("Contents/x86_64-linux");
+    fs::create_dir_all(&folder).unwrap();
+    let (program, time) = (folder.join("a.so"), SystemTime::UNIX_EPOCH);
+    fs::write(&program, "one").unwrap();
+    let set = |path: &Path| fs::File::open(path).unwrap().set_modified(time).unwrap();
+    set(&program);
+    set(&bundle);
+    let first = changed(&bundle);
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(&program, "two").unwrap();
+    set(&program);
+    set(&bundle);
+    assert!(changed(&bundle) > first);
+}
+
 #[test]
 fn no_list_changes_nothing() {
     let env = Env::new();
@@ -579,7 +600,7 @@ fn an_empty_list_changes_nothing_while_plugins_are_there() {
     env.good();
     let bundle = PathBuf::from(&lock(&env.live).plugins[0].path);
     lock(&env.live).plugins.clear();
-    assert!(env.sync().error.contains("is empty"));
+    assert_eq!(env.sync(), Outcome::default()); // no trouble to show
     assert!(syn.exists());
     fs::remove_dir_all(bundle).unwrap();
     assert_eq!(env.good().removed, 1);
@@ -664,8 +685,12 @@ fn a_rack_of_the_user_stays() {
 #[test]
 fn saved_over_ours_is_the_users() {
     type Make = fn(&Path) -> Vec<u8>;
-    let kinds: [(&str, Make); 5] = [
+    let kinds: [(&str, Make); 6] = [
         ("saved by Live", saved_by_live),
+        ("saved by Live, the plugin gave no state", |path| {
+            let xml = unzip(path).replacen("Ableton Live 12.4.6", "Ableton Live 12.4.25b1", 1);
+            render::pack(&xml).unwrap()
+        }),
         ("with one more plugin", |path| {
             let more = "<ProcessorState>00</ProcessorState>\n</Ableton>";
             render::pack(&unzip(path).replace("</Ableton>", more)).unwrap()
