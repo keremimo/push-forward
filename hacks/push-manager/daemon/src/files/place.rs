@@ -33,7 +33,7 @@ const DEEP: usize = 200;
 /// Disks that give a file another number when they like. Its number says nothing there.
 const NO_NUMBERS: [u64; 2] = [0x4d44, 0x2011_bab0]; // FAT, exFAT
 const NO_DRIVE: &str = "This drive is not plugged in.";
-/// Temporary names in folders of the user, and in files-tmp. Go's code has the same.
+/// Temporary names in folders of the user, and in files-tmp.
 const TEMPORARY: &str = ".push-upload-";
 const LETTERS: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -215,7 +215,7 @@ pub fn temporary() -> OsString {
     OsString::from_vec([TEMPORARY.as_bytes(), &letters].concat())
 }
 
-/// One of ours, or of Go's code. Exactly: a user's file can begin the same.
+/// One of ours. Exactly: a user's file can begin the same.
 pub fn is_temporary(name: &OsStr) -> bool {
     let rest = name.as_bytes().strip_prefix(TEMPORARY.as_bytes());
     rest.is_some_and(|r| r.len() == 26 && r.iter().all(|b| LETTERS.contains(b)))
@@ -753,7 +753,7 @@ impl Folder {
         if kind(&fstat(&file).map_err(own)?) != Kind::File {
             return Err(not_plain());
         }
-        fcntl_setfl(&file, OFlags::empty()).map_err(own)?; // Go gets it
+        fcntl_setfl(&file, OFlags::empty()).map_err(own)?; // who gets it may wait
         Ok(file.into())
     }
 

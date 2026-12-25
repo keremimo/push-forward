@@ -1,6 +1,4 @@
-//! Push Manager. Who is who: watch.rs. The old way works too: Go starts this program from memory and passes
-//! it single HTTP connections, over standard input (link/go.rs). Messages:
-//! plans/2026-12-23-rust-push-manager-files.md, "Interfaces".
+//! Push Manager. Who is who: watch.rs.
 #![deny(unsafe_code)] // allowed only in files/steps/range.rs
 
 #[cfg(target_os = "linux")]
@@ -76,7 +74,7 @@ mod winplugins;
 
 #[cfg(target_os = "linux")]
 fn main() {
-    // before all else: it is no Rust part
+    // before all else: it is no Push Manager
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == live::GUARD)
@@ -84,11 +82,6 @@ fn main() {
         std::process::exit(live::guard());
     }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if link::from_go() {
-        // else it is the number in /proc/self/fd/N. pkill and /api/stats of others look at it
-        let _ = rustix::thread::set_name(c"pm-parts");
-        web::exit(web::run(&ready(), routes));
-    }
     if args.first().is_some_and(|arg| arg == flags::WORKER) {
         let _ = rustix::thread::set_name(c"pm-parts");
         web::exit(watch::worker(routes));
@@ -111,37 +104,6 @@ fn main() {
         }
     };
     std::process::exit(code)
-}
-
-/// For Go: the slices that are finished.
-#[cfg(target_os = "linux")]
-fn ready() -> Vec<&'static str> {
-    let mut ready = Vec::new();
-    // system belongs to files: go-parts knows no name of its own for it
-    if files::READY && system::READY {
-        ready.push("files");
-    }
-    if picture::READY {
-        ready.push("picture");
-    }
-    if screen::READY {
-        ready.push("screen");
-    }
-    // one name for all: they share Live, the turn and the lock
-    if plugins::READY && racks::READY && folders::READY && live::READY {
-        ready.push("plugins");
-    }
-    // update and safe start: both change what the next start of Push finds
-    if update::READY && safestart::READY {
-        ready.push("updates");
-    }
-    if presets::READY {
-        ready.push("presets");
-    }
-    if script::READY {
-        ready.push("live");
-    }
-    ready
 }
 
 /// Of all slices.

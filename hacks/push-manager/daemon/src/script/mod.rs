@@ -17,9 +17,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// All routes are here.
-pub const READY: bool = true;
-
 /// For what the script knows at once.
 pub const SHORT: Duration = Duration::from_secs(3);
 /// A load walks Live's browser on its engine thread and answers when it is done.
@@ -50,7 +47,7 @@ pub struct Plugin {
 }
 
 impl Script {
-    /// None: a Go that does not know this slice.
+    /// None: not here, as in some tests.
     pub fn new(hello: &Hello) -> Option<Arc<Script>> {
         Some(Arc::new(Script {
             address: ([127, 0, 0, 1], 7704).into(),
@@ -193,7 +190,7 @@ fn words(code: Option<&str>) -> String {
     .into()
 }
 
-/// The two that a page sees often, as Go says them.
+/// The two that a page sees often.
 fn say(e: &io::Error) -> String {
     match e.kind() {
         io::ErrorKind::ConnectionRefused => "connect: connection refused".into(),

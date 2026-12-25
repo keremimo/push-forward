@@ -10,8 +10,6 @@ scripts/test/moveover_test.sh | Push Hack by Federico Pepe | the text of install
 scripts/install.sh | Push Hack by Federico Pepe | says that it found the original
 hacks/push-manager/daemon/build.rs | unwrap_or | only without brand.env: tests compare with recordings of the original
 crates/compare/rec/* | * | recordings of the original
-crates/compare/go/* | * | makes these recordings
-hacks/push-manager/src/*.go | * | the old Go program: not built any more
 CLAUDE.md | * | for developers; only the owner changes this file
 core/README.md | Push Hack Harmony | name of the MIDI format, hacks have it
 docs/* | Push Hack Harmony | the same

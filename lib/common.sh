@@ -251,7 +251,7 @@ remove_push3_copies() {
 
 # Is Push Hack's screen in the running Push app? Prints none, hook or unknown.
 # The file /etc/init.d/push3 only says what the next start does. Same rule as
-# src/safestart/hook.go in push-manager. Three tries: the app can start just now.
+# daemon/src/safestart/hook.rs in push-manager. Three tries: the app can start just now.
 # A launcher with it gives it to the next Push3.
 screen_in_push3() {
     local state

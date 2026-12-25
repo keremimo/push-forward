@@ -27,9 +27,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::Duration;
 
-/// All routes are here.
-pub const READY: bool = true;
-
 const UPDATE: &str = "update";
 const CRASHES: &str = "crashes";
 const VERSION: &str = "version";
@@ -132,7 +129,7 @@ impl From<io::Error> for Trouble {
 
 type Done<T = ()> = Result<T, Trouble>;
 
-/// push-catalog: somebody else has its lock (lock.go there).
+/// push-catalog: somebody else has its lock (its lock.go).
 const EXIT_BUSY: i32 = 75;
 
 /// The push-display folder of one Push.
@@ -560,7 +557,6 @@ impl Guard {
 
     /// The names of the plugins that a Live restart put in: when Live then crashes, they are the first
     /// to look at. Old install: nothing.
-    #[allow(dead_code)] // Go writes this file for now, see `Link::newest`
     pub fn set_newest(&self, names: &[String]) -> Done {
         if self.open().is_err() {
             return Ok(());

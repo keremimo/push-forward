@@ -1,24 +1,5 @@
 BINARY    := push-manager
-SRC_DIR   := src
 BUILD_DIR := build
-
-# Target: Ableton Push 3 (Intel x86_64 Linux)
-GOOS      := linux
-GOARCH    := amd64
-
-# The exact Go, and nothing of this computer in the program: the same source gives the same
-# bytes everywhere. GitHub reads .go-version too.
-GO_VERSION := $(shell cat ../../.go-version)
-ifeq ($(GO_VERSION),)
-$(error no .go-version)
-endif
-export GOTOOLCHAIN := go$(GO_VERSION)
-# Only for `old`
-stamp      = -X 'push-manager/brand.$(1)=$(call brand,$(2))'
-LDFLAGS    = -s -w -X main.buildVersion=$(VERSION) $(call stamp,Name,NAME) $(call stamp,Slug,SLUG) \
-             $(call stamp,BridgeURL,BRIDGE_URL) -X 'push-manager/brand.UpdateURL=$(UPDATE_URL)' \
-             -X 'push-manager/update.$(KIND)Keys=$(KEYS)'
-GO_BUILD   = go build -trimpath -buildvcs=false -ldflags "$(LDFLAGS)"
 
 VERSION   := $(or $(PUSH_HACK_VERSION),$(shell cat ../../VERSION))
 # Name and addresses, from brand.env
@@ -34,7 +15,6 @@ endif
 ifneq ($(filter %-bench,$(VERSION)),)
 KEYS      := $(PUSH_HACK_RELEASE_KEYS)
 UPDATE_URL := $(PUSH_HACK_UPDATE_URL)
-KIND      := bench
 else
 ifneq ($(strip $(PUSH_HACK_RELEASE_KEYS)$(PUSH_HACK_UPDATE_URL)),)
 $(error PUSH_HACK_RELEASE_KEYS and PUSH_HACK_UPDATE_URL need a PUSH_HACK_VERSION that ends in -bench, not $(VERSION))
@@ -45,7 +25,6 @@ ifneq ($(words $(KEYS)),$(words $(KEY_FILES)))
 $(error a file in keys/ has no key in its second line)
 endif
 UPDATE_URL := $(call brand,UPDATE_URL)
-KIND      := release
 endif
 # A bad key would mean no updates at all. Ed25519: 56 characters, RW first.
 ifneq ($(shell for k in $(KEYS); do echo "$$k" | grep -qE '^RW[A-Za-z0-9+/]{54}$$' || echo bad; done),)
@@ -58,7 +37,7 @@ STAMP      = PUSH_HACK_VERSION='$(VERSION)' PUSH_HACK_NAME='$(call brand,NAME)' 
              PUSH_HACK_HOME_URL='$(call brand,HOME_URL)' PUSH_HACK_HELP_URL='$(call brand,HELP_URL)' \
              PUSH_HACK_RELEASE_KEYS='$(KEYS)'
 
-.PHONY: plugin-link all build release-check old test-rust test-live test-drives test-compare test-back clean
+.PHONY: plugin-link all build release-check test-rust clean
 
 all: build
 
@@ -72,11 +51,6 @@ build:
 	../../scripts/program-sources.sh program >>$(BUILD_DIR)/$(BINARY).sources
 	mv $(BUILD_DIR)/$(BINARY).sources $(BINARY).sources
 	@echo "Done: $(BINARY)"
-
-# The Go program that was in front until now, with this one as its part. Only to go back
-old:
-	cp $(BINARY) $(SRC_DIR)/rustpart/program
-	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO_BUILD) -o ../$(BUILD_DIR)/$(BINARY)-old .
 
 # For scripts/sign-release.sh: runs here, with the version and the keys of the program. Needs Rust, no Docker.
 # CARGO_TARGET_DIR: another folder than target/ of the repo
@@ -105,38 +79,6 @@ test-rust:
 	@# drives that are pulled out, full, mounted in a folder, or hang (/dev/fuse): loop devices need --privileged
 	BOX_OPTIONS=--privileged TEST_ARGS="--bin push-manager -- --ignored real_disks" \
 	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "[1-9][0-9]* passed; 0 failed" >/dev/null
-
-# Live comes back when Push Manager is killed in the middle of a restart, or a script hangs: real
-# processes, so only in a container. Two shells, because the Push may have either kind. Last line: only root
-# can start Live at nice 0. Docker.
-test-live:
-	@mkdir -p $(BUILD_DIR)
-	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$$(go env GOHOSTARCH) go test -c -o ../$(BUILD_DIR)/live.test ./vst3scan
-	sh ../../scripts/box.sh busybox:1.36 /t $(BUILD_DIR) live.test "--network none" ./live.test
-	sh ../../scripts/box.sh debian:bookworm-slim /t $(BUILD_DIR) live.test "--network none" ./live.test
-	BOX_USER=root sh ../../scripts/box.sh busybox:1.36 /t $(BUILD_DIR) live.test "--network none --cap-add SYS_NICE --cap-add SYS_RESOURCE -e PUSH_TEST_ROOT=1" ./live.test -test.run SameSurroundings
-
-# Files on made-up USB drives (FAT, ext4): pulled out after the answer, full, mounted in a folder. Docker.
-# --privileged: loop devices and mounts, only there
-DRIVES    = BOX_USER=root sh ../../scripts/box.sh
-DRIVE_OPT = --network none --privileged --tmpfs /small:size=4m -e PUSH_TEST_SMALL=/small -e PUSH_TEST_MOUNTS=1
-test-drives:
-	@mkdir -p $(BUILD_DIR)
-	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$$(go env GOHOSTARCH) go test -c -o ../$(BUILD_DIR)/drives.test .
-	$(DRIVES) busybox:1.36 /t $(BUILD_DIR) drives.test "$(DRIVE_OPT) -e PUSH_TEST_DRIVE=vfat" ./drives.test -test.run 'Pulled|Drive|Disk'
-	$(DRIVES) debian:bookworm-slim /t $(BUILD_DIR) drives.test "$(DRIVE_OPT) -e PUSH_TEST_DRIVE=ext4" ./drives.test -test.run 'Pulled|Drive|Disk'
-
-# Two builds with the same requests: same answers, same files? 10 minutes, needs Docker.
-# OLD, NEW: a program, with :go its Go code answers. NEW without :go must be Rust,
-# else it fails: a build without the Rust part needs NEW=...:go. More: test/README.md
-OLD ?= $(BINARY):go
-NEW ?= $(BINARY)
-test-compare:
-	test/compare/run.sh "$(OLD)" "$(NEW)" test/compare/wanted.txt
-
-# All that can go wrong with the part in Rust: Go must answer. Also updates. Docker, Go, python3, 10 minutes
-test-back:
-	test/back.sh
 
 clean:
 	rm -rf $(BUILD_DIR) $(BINARY)

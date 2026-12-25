@@ -1,8 +1,6 @@
 use super::*;
 use aws_lc_rs::signature::Ed25519KeyPair;
 use blake2::{Blake2b512, Digest};
-use std::fs;
-use std::path::PathBuf;
 
 macro_rules! file {
     ($name:literal) => {
@@ -98,23 +96,6 @@ fn the_same_answers_as_in_go() {
         n += 1;
     }
     assert_eq!(n, 19);
-}
-
-/// The copies here are those of Go's half.
-#[test]
-fn the_cases_are_those_of_go() {
-    let ours = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/update/tests/sign");
-    let go = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src/update/testdata/sign");
-    let Ok(all) = fs::read_dir(go) else {
-        return; // only the crate is here
-    };
-    for one in all {
-        let one = one.unwrap();
-        assert_eq!(
-            fs::read(one.path()).unwrap(),
-            fs::read(ours.join(one.file_name())).unwrap()
-        );
-    }
 }
 
 /// Every byte counts, but for the first line: that comment is not signed.

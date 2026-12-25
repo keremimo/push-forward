@@ -1,4 +1,4 @@
-//! One change at a time, and the end of Go.
+//! One change at a time, and our own end.
 
 use super::*;
 use crate::tests::go::until;

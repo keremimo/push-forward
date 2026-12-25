@@ -1,39 +1,24 @@
 //! What the slices need from the rest of the program: their turn, downloads, a PIN on the screen, the
-//! settings. All of it is here, or Go has it (`go`, the old way).
+//! settings.
 
-mod go;
-
-use crate::https::{self, Client};
+use crate::https::{Client, Download};
 use crate::run::Stop;
-use crate::turns::{self, Turns};
-use crate::update::{self, Bar};
+use crate::turns::{Held, Turns};
+use crate::update;
 use crate::web::Refused;
 use crate::{log, presets};
 use axum::http::StatusCode;
-use rustix::net::SocketType;
-use rustix::net::sockopt::socket_type;
 use serde_json::Value;
-use std::fs::File;
-use std::io::{self, Read};
-use std::net::TcpStream;
+use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
-
-/// Did Go start us?
-pub fn from_go() -> bool {
-    socket_type(io::stdin()) == Ok(SocketType::SEQPACKET)
-}
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// Clones are the same.
 #[derive(Clone)]
-pub enum Link {
-    Go(go::Go),
-    Here(Arc<Here>),
-}
+pub struct Link(Arc<Here>);
 
-/// Without Go.
-pub struct Here {
+struct Here {
     turns: Turns,
     over: Mutex<bool>,
     ends: Condvar,
@@ -60,7 +45,6 @@ type Show = dyn Fn(Vec<Line>, u64) -> io::Result<()> + Send + Sync;
 type Newest = dyn Fn(&[String]) -> Result<(), String> + Send + Sync;
 
 /// What for. Who comes second is refused, but never `Recover`.
-#[allow(dead_code)] // plugins need it
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Turn {
     Job,
@@ -73,33 +57,7 @@ pub enum Turn {
     Prepare,
 }
 
-/// A turn. Gives it back when dropped, also after a panic.
-#[must_use]
-#[allow(dead_code)] // only dropped
-pub enum Held {
-    Go(go::Held),
-    Here(turns::Held),
-}
-
-/// The body of a download, as it comes. No limit in all, 60 s without a byte. Its end (0 bytes) comes
-/// only when all went well. Else an error: half a sentence.
-#[must_use = "dropped, the download ends"]
-pub enum Download {
-    Go(go::Download),
-    Here(https::Download),
-}
-
-impl Read for Download {
-    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
-        match self {
-            Download::Go(from) => from.read(into),
-            Download::Here(from) => from.read(into),
-        }
-    }
-}
-
 /// Settings, fixed until the end. `quiet` changes: ask `App::quiet`.
-#[allow(dead_code)] // slices need them
 pub struct Hello {
     pub version: String,
     pub name: String,
@@ -111,30 +69,29 @@ pub struct Hello {
     pub quiet: bool,
     pub files: PathBuf,
     pub media: PathBuf,
-    /// Slices that we may begin by ourselves. Others can still belong to Go.
+    /// Slices that work here. A test can have less.
     pub owns: Vec<String>,
-    /// None: a Go that does not know this slice.
+    /// Of the slice "plugins". None: not here, as in some tests. The same for the next three.
     pub plugins: Option<Paths>,
-    /// Of the slice "updates". None: a Go that does not know it.
+    /// Of the slice "updates".
     pub updates: Option<update::Paths>,
-    /// Of the slice "presets". None: the same.
+    /// Of the slice "presets".
     pub presets: Option<presets::Paths>,
-    /// Live's folder Remote Scripts, for the slice "live". None: the same.
+    /// Live's folder Remote Scripts, for the slice "live".
     pub script: Option<PathBuf>,
     /// recipes.json, see `plugins::recipe`.
     pub recipes: Vec<Value>,
-    /// Go's own, "A=b", to start Live with.
+    /// Our own, "A=b", to start Live with.
     pub environment: Vec<String>,
     /// Of our yabridge, see `winplugins`. "": this build has none.
     pub bridge_url: String,
     /// Another start of us, after the one before ended.
     pub again: bool,
-    /// The one before had the buttons, and Go gave them back: Live's lights are missing.
+    /// The one before had the buttons, and the watcher gave them back: Live's lights are missing.
     pub freed: bool,
 }
 
 /// Of the slice "plugins". All absolute.
-#[allow(dead_code)] // plugins need them
 #[derive(Clone, Debug, PartialEq)]
 pub struct Paths {
     /// ours: state.json, tmp/, staged/
@@ -166,35 +123,10 @@ pub struct Asks {
     pub token: String,
 }
 
-impl Asks {
-    fn read(from: &Value) -> Option<Asks> {
-        let text = |key: &str| from[key].as_str().map(String::from);
-        Some(Asks {
-            host: text("host")?,
-            origin: text("origin")?,
-            key: text("key")?,
-            token: text("token")?,
-        })
-    }
-}
-
-/// After hello.
-pub enum Message {
-    Conn(UnixStream),
-    Quiet(bool),
-    /// a browser's own connection, before our answer to its WebSocket request
-    Socket(Asks, TcpStream),
-}
-
 impl Link {
-    pub fn from_stdin() -> io::Result<(Link, Hello)> {
-        let (go, hello) = go::Go::from_stdin()?;
-        Ok((Link::Go(go), hello))
-    }
-
     pub fn here(hello: &Hello) -> Link {
         let slug = hello.updates.as_ref().map_or("push-manager", |u| &u.slug);
-        Link::Here(Arc::new(Here {
+        Link(Arc::new(Here {
             turns: Turns::new(hello.plugins.as_ref().map(|p| p.marker.clone())),
             over: Mutex::new(false),
             ends: Condvar::new(),
@@ -206,173 +138,90 @@ impl Link {
         }))
     }
 
-    /// Without Go: who draws a PIN. Comes back at once.
+    /// Who draws a PIN. Comes back at once.
     pub fn on_show(&self, f: impl Fn(Vec<Line>, u64) -> io::Result<()> + Send + Sync + 'static) {
-        if let Link::Here(here) = self {
-            let _ = here.show.set(Box::new(f));
-        }
+        let _ = self.0.show.set(Box::new(f));
     }
 
-    /// Without Go: who keeps the names of new plugins.
+    /// Who keeps the names of new plugins.
     pub fn on_newest(&self, f: impl Fn(&[String]) -> Result<(), String> + Send + Sync + 'static) {
-        if let Link::Here(here) = self {
-            let _ = here.newest.set(Box::new(f));
-        }
+        let _ = self.0.newest.set(Box::new(f));
     }
 
-    /// Names of the slices that work here.
-    pub fn ready(&self, slices: &[&str]) -> io::Result<()> {
-        match self {
-            Link::Go(go) => go.ready(slices),
-            Link::Here(_) => Ok(()),
-        }
-    }
-
-    /// Go sends an open file. None: we do it ourselves.
-    pub fn hand_over(&self, file: &File) -> io::Result<Option<u64>> {
-        match self {
-            Link::Go(go) => go.hand_over(file).map(Some),
-            Link::Here(_) => Ok(None),
-        }
-    }
-
-    /// A connection for one HTTP request to Go's own routes. None: there is no Go.
-    pub fn ask(&self) -> io::Result<Option<UnixStream>> {
-        match self {
-            Link::Go(go) => go.ask().map(Some),
-            Link::Here(_) => Ok(None),
-        }
+    fn over(&self) -> MutexGuard<'_, bool> {
+        self.0.over.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The end of the program begins.
     pub fn close(&self) {
-        match self {
-            Link::Go(go) => go.close(),
-            Link::Here(here) => {
-                *here.over.lock().unwrap_or_else(PoisonError::into_inner) = true;
-                here.ends.notify_all();
-            }
-        }
+        *self.over() = true;
+        self.0.ends.notify_all();
     }
 
-    /// Each message of Go, until the program ends. Err: the link broke.
-    pub fn listen(&self, take: impl FnMut(Message)) -> io::Result<()> {
-        match self {
-            Link::Go(go) => go.listen(take),
-            Link::Here(here) => {
-                let over = here.over.lock().unwrap_or_else(PoisonError::into_inner);
-                let ended = here.ends.wait_while(over, |over| !*over);
-                drop(ended);
-                Ok(())
-            }
-        }
+    /// Until `close`.
+    pub fn await_end(&self) {
+        drop(self.0.ends.wait_while(self.over(), |over| !*over));
     }
 
     /// After false no new step begins.
     pub fn open(&self) -> bool {
-        match self {
-            Link::Go(go) => go.open(),
-            Link::Here(here) => !*here.over.lock().unwrap_or_else(PoisonError::into_inner),
-        }
+        !*self.over()
     }
 
-    /// 409 with a text for the user when something else has the turn. Go can take 5 s: call it from a
-    /// thread. Our own state comes first, see `Owner::begin`.
+    /// 409 with a text for the user when something else has the turn. Our own state comes first, see
+    /// `Owner::begin`.
     pub fn turn(&self, what: Turn) -> Result<Held, Refused> {
-        match self {
-            Link::Go(go) => go.turn(what).map(Held::Go),
-            Link::Here(here) => match here.turns.take(what) {
-                Ok(held) => Ok(Held::Here(held)),
-                Err(text) => Err(Refused::new(StatusCode::CONFLICT, text)),
-            },
-        }
+        let held = self.0.turns.take(what);
+        held.map_err(|text| Refused::new(StatusCode::CONFLICT, text))
     }
 
     /// Only https. `stop` ends it within a moment, also in the middle of a `read`. Read until 0 comes:
     /// only that says that there was no trouble. The hash is not checked here.
     pub fn fetch(&self, url: &str, size: u64, stop: &Stop) -> io::Result<Download> {
-        match self {
-            Link::Go(go) => go.fetch(url, size, stop).map(Download::Go),
-            Link::Here(here) => {
-                let (here, url) = (here.clone(), url.to_owned());
-                #[cfg(test)]
-                if let Some(server) = here.server.get().cloned() {
-                    let get = move |to: &mut UnixStream| {
-                        let (word, comes) = std::sync::mpsc::channel();
-                        let to = to.try_clone().unwrap();
-                        let wanted = Wanted {
-                            url,
-                            size,
-                            to,
-                            word,
-                        };
-                        server.send(wanted).map_err(|e| e.to_string())?;
-                        comes.recv().unwrap_or_else(|e| Err(e.to_string()))
-                    };
-                    return https::Download::begin(get, stop).map(Download::Here);
-                }
-                let get = move |to: &mut UnixStream| here.client.download(&url, size, to);
-                https::Download::begin(get, stop).map(Download::Here)
-            }
+        let (here, url) = (self.0.clone(), url.to_owned());
+        #[cfg(test)]
+        if let Some(server) = here.server.get().cloned() {
+            let get = move |to: &mut UnixStream| {
+                let (word, comes) = std::sync::mpsc::channel();
+                let to = to.try_clone().unwrap();
+                let wanted = Wanted {
+                    url,
+                    size,
+                    to,
+                    word,
+                };
+                server.send(wanted).map_err(|e| e.to_string())?;
+                comes.recv().unwrap_or_else(|e| Err(e.to_string()))
+            };
+            return Download::begin(get, stop);
         }
+        let get = move |to: &mut UnixStream| here.client.download(&url, size, to);
+        Download::begin(get, stop)
     }
 
     /// Plugins that Live has loaded for the first time. Safe start names them when Live then crashes.
     pub fn newest(&self, names: &[String]) {
-        let done = match self {
-            Link::Go(go) => return go.newest(names),
-            Link::Here(here) => here.newest.get().map_or(Ok(()), |f| f(names)),
-        };
-        if let Err(e) = done {
+        if let Err(e) = self.0.newest.get().map_or(Ok(()), |f| f(names)) {
             log::line(&format!("safestart: newest plugins: {e}"));
-        }
-    }
-
-    /// For the bar on the screen, when Go draws it.
-    pub fn update(&self, bar: &Bar) -> io::Result<()> {
-        match self {
-            Link::Go(go) => go.update(bar),
-            Link::Here(_) => Ok(()),
         }
     }
 
     /// A PIN on the Push's screen: lines, each with its size, for so many seconds. None: it goes away.
     pub fn show(&self, lines: &[(&str, u8)], seconds: u64) -> io::Result<()> {
-        match self {
-            Link::Go(go) => go.show(lines, seconds),
-            Link::Here(here) => {
-                let own = |(text, size): &(&str, u8)| (String::from(*text), *size);
-                let nobody = || Err(io::Error::other("nobody has the screen"));
-                let show = here.show.get();
-                show.map_or_else(nobody, |f| f(lines.iter().map(own).collect(), seconds))
-            }
-        }
+        let own = |(text, size): &(&str, u8)| (String::from(*text), *size);
+        let nobody = || Err(io::Error::other("nobody has the screen"));
+        let show = self.0.show.get();
+        show.map_or_else(nobody, |f| f(lines.iter().map(own).collect(), seconds))
     }
 }
 
 #[cfg(test)]
 impl Link {
-    /// And the end of Go.
-    pub fn for_tests() -> (Link, std::os::fd::OwnedFd) {
-        let (go, end) = go::Go::for_tests();
-        (Link::Go(go), end)
-    }
-
-    /// The turns, and all downloads from now on. Only without Go.
+    /// The turns, and all downloads from now on.
     pub fn played(&self) -> (Turns, std::sync::mpsc::Receiver<Wanted>) {
-        let Link::Here(here) = self else {
-            panic!("Go has them")
-        };
         let (server, asked) = std::sync::mpsc::channel();
-        assert!(here.server.set(server).is_ok());
-        (here.turns.clone(), asked)
-    }
-
-    /// Each `send` fails after it.
-    pub fn close_to_send(&self) {
-        if let Link::Go(go) = self {
-            go.close_to_send();
-        }
+        assert!(self.0.server.set(server).is_ok());
+        (self.0.turns.clone(), asked)
     }
 }
 
@@ -384,7 +233,7 @@ impl Hello {
         // we run in /, a relative path would be another one
         let absolute = |v: &Value| v.as_str().map(PathBuf::from).filter(|p| p.is_absolute());
         let path = |key| absolute(&from[key]).ok_or(key);
-        // not there, in a Go before this slice, or null, an empty list in Go
+        // not there, or null: empty
         let list = |key| match &from[key] {
             Value::Null => Ok(Vec::new()),
             all => all.as_array().cloned().ok_or(key),
@@ -402,7 +251,7 @@ impl Hello {
             name: text("name")?,
             config_dir: path("config_dir")?,
             roots: match &from["roots"] {
-                Value::Null if from.get("roots").is_some() => Some(Vec::new()), // empty list in Go
+                Value::Null if from.get("roots").is_some() => Some(Vec::new()),
                 roots => roots
                     .as_array()
                     .and_then(|all| all.iter().map(absolute).collect()),
@@ -431,17 +280,16 @@ impl Hello {
             recipes: list("recipes")?,
             environment: texts("environment")?,
             bridge_url: match &from["bridge_url"] {
-                Value::Null => String::new(), // a Go before this
+                Value::Null => String::new(),
                 url => url.as_str().map(String::from).ok_or("bridge_url")?,
             },
-            // a Go before this never says them
+            // only the watcher says them
             again: from["again"] == true,
             freed: from["freed"] == true,
         })
     }
 
     /// May we begin work of this slice by ourselves, without a request?
-    #[allow(dead_code)] // plugins need it
     pub fn owns(&self, slice: &str) -> bool {
         self.owns.iter().any(|s| s == slice)
     }

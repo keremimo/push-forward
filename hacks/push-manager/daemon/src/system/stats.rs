@@ -3,7 +3,6 @@
 
 use super::{At, System, addresses, json_answer, look, names, text};
 use crate::web::Refused;
-use axum::http::HeaderMap;
 use axum::response::Response;
 use rustix::fs::{CWD, Mode, OFlags, RawDir, openat, statfs};
 use rustix::io::retry_on_intr;
@@ -22,13 +21,9 @@ use tokio::time::sleep;
 const BETWEEN: Duration = Duration::from_millis(250);
 
 /// The hotspot password is in the answer: never log it.
-pub async fn answer(s: Arc<System>, headers: &HeaderMap) -> Result<Response, Refused> {
-    let ours = s.app.battery();
-    let ours = ours.map(|(percent, status)| json!({"percent": percent, "status": status}));
-    let header = headers
-        .get("push-part-battery")
-        .and_then(|v| battery(v.as_bytes()));
-    let battery = ours.or(header);
+pub async fn answer(s: Arc<System>) -> Result<Response, Refused> {
+    let battery = s.app.battery();
+    let battery = battery.map(|(percent, status)| json!({"percent": percent, "status": status}));
     let first = {
         let s = s.clone();
         look(s.stats.clone(), move || {
@@ -39,13 +34,6 @@ pub async fn answer(s: Arc<System>, headers: &HeaderMap) -> Result<Response, Ref
     sleep(BETWEEN).await;
     let all = look(s.stats.clone(), move || all(&s, first, battery));
     Ok(json_answer(&all.await?))
-}
-
-/// "80;Plugged in", from Go: it hears the level over MIDI when it has the screen, else looks in /sys.
-fn battery(header: &[u8]) -> Option<Value> {
-    let header = text(header);
-    let (percent, status) = header.split_once(';')?;
-    Some(json!({"percent": percent.parse::<i64>().ok()?, "status": status}))
 }
 
 /// In the order of Go's SystemStats. What is not known is left out.

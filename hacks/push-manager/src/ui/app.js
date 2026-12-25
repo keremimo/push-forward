@@ -2093,7 +2093,7 @@ async function refreshOptionalFeatures() {
 // ── UI entries: Shadow UI tabs + web menu bar ──────────────────────────────
 // One ordered list, two switches per entry, served by /api/ui/tabs. The same
 // list drives the header links here and the tab strip on Push's screen — see
-// src/ui_tabs.go.
+// daemon/src/screen/tabs.rs.
 let UITABS = { entries: [], max: 8, port_conflicts: {} };
 let uiTabsDirty = false; // unsaved edits — the 10s poll must not clobber them
 
@@ -2571,7 +2571,7 @@ async function plugPost(path, body, signal) {
   let out = {};
   try { out = JSON.parse(said) || {}; } catch (e) { /* no JSON */ }
   if (res.ok) return out;
-  // 502 and 503 of the part in Rust are plain text. Never show an HTML page
+  // 502 and 503 are plain text. Never show an HTML page
   const plain = /^text\/plain\b/i.test(res.headers.get('Content-Type') || '') ? said.trim() : '';
   const text = out.error || plain || 'That did not work (error ' + res.status + ').';
   if (res.status === 403 && /read-only/.test(text)) { PLUG.readonly = true; throw new Error(''); }

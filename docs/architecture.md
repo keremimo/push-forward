@@ -82,8 +82,8 @@ reasoning behind it.
 | `core/push3` | Zero-import Push 3 facts: the full button and encoder MIDI map (`buttons.go`), a 128-entry named LED palette plus `ColorByName` (`colors.go`), display geometry `VisW`/`VisH`/`Stride`/`FrameBytes`/`TotalBytes` (`geometry.go`), and encoder helpers `IsEncoderCC`/`DecodeRel`/`ScaleVal`/`ClampInt` (`encoder.go`, tested in `encoder_test.go`). push-manager's `push3_buttons.go` re-exports the button and encoder constants as package-`main` aliases (`const CCShift = push3.CCShift`, and so on), so its roughly 180 existing call sites across `midi.go` and `ui_shadow.go` did not need to change. `core/push3` stays the single source of truth. |
 | `core/gfx`, `core/gfx/text` | `gfx` holds stdlib-only image primitives (`FillRect`, `DrawIcon`). `gfx/text` holds the only consumer of `golang.org/x/image` (`DrawText`, `TextWidth`, `Truncate`, `basicfont`), split out so automation's and keyboard-visualizer's zero-external-dependency binaries stay that way — checked with `go list -deps`. Everything drawn through `gfx/text` must be ASCII; see [CLAUDE.md's "Drawing text" rule](../CLAUDE.md#drawing-text--ascii-only). |
 | `core/gfx/widgets` | Shared Shadow-UI drawing components built on `gfx` and `gfx/text`: `Theme` (a named color palette), `SoftButton`/`DrawBotStrip` (button state driven by semantics, not by matching label text), `ListRow`/`ListView`/`RenderList` (a scrollable list with breadcrumb and scrollbar — a generalized form of push-manager's `FilePanel`/`BrowserPanel`), `KVRow`/`DrawKVRows` (label:value rows — a generalized form of `StatsPanel`/`MidiPanel`), `DrawTouchHeader`/`HeaderCol`/`DimImage`/`DrawOnOffBox` (the overlay Push shows while you touch a knob or press a button above the screen: the screen dims, then each of the 8 columns shows the button function with an On/Off box, the knob name and its value), and ahead-of-need primitives (`DrawBorder`/`DrawMeter`/`DrawArc`, `Knob`). It works only on plain `image.NRGBA` — no shared memory, no hack-specific state — so any hack that draws on Push's screen can use it. See `discovery/shadow-ui-component-framework.md`. All 4 push-manager panels use it now; the `Panel` interface's old `BotStrip()` method is gone, replaced by `SoftBotStrip()`. |
-| `core/display` | `codec.go` holds `ToBGR565`/`FromBGR565` pixel codecs, `DecodeRGBA` (a no-allocation decode into a caller-owned `*image.RGBA`) and `ToWire` (the XOR) (tested in `codec_test.go` for the duplicate-frame invariant, stride padding, and round-trip). `shm.go` holds the `Shm` struct, which wraps the push_hook.so shared-memory mmap (`Ensure`/`Connected`/`Mode`/`SetMode`/`ReadFrame`/`WritePixels`/`CompareAndSetMode`/`FrameSeq`). It opens with `os.O_RDWR` and no `O_CREATE` — push_hook.c is the sole creator, push-manager is the sole writer (see "Display-owning hacks" in CLAUDE.md). `mirror.go` holds `Mirror`: a read-only (`PROT_READ`, no `O_CREATE`) view of the hook's `mirror` file, with a seqlock `Read` that removes the wire XOR. push-manager is the only consumer; other hacks reach the display through `core/pmclient` instead. `usb.go` holds `USB` (`OpenUSB`/`Set`/`Close`): it claims the screen's USB interface over usbfs and sends frames to endpoint `0x01` itself, at up to 30 fps, and resends the last frame every 500 ms so the screen does not go dark. Use it only while Push3 is stopped, since Push3 claims the same interface. `ToWire` (in `codec.go`) applies the screen's XOR pattern. |
-| `core/display` | `codec.go` holds `ToBGR565`/`FromBGR565` pixel codecs and `EncodeFrame` (one frame from a 960x160 NRGBA, no allocation; the raw-frame path) (tested in `codec_test.go` for the duplicate-frame invariant, stride padding, and round-trip). `shm.go` holds the `Shm` struct, which wraps the push_hook.so shared-memory mmap (`Ensure`/`Connected`/`Mode`/`SetMode`/`ReadFrame`/`WritePixels`/`CompareAndSetMode`/`FrameSeq`). It opens with `os.O_RDWR` and no `O_CREATE` — push_hook.c is the sole creator, push-manager is the sole writer (see "Display-owning hacks" in CLAUDE.md). push-manager is the only consumer; other hacks reach the display through `core/pmclient` instead. |
+| `core/display` | `codec.go` holds `ToBGR565`/`FromBGR565` pixel codecs, `DecodeRGBA` (a no-allocation decode into a caller-owned `*image.RGBA`) and `ToWire` (the XOR) (tested in `codec_test.go` for the duplicate-frame invariant, stride padding, and round-trip). `shm.go` holds the `Shm` struct, which wraps the push_hook.so shared-memory mmap (`Ensure`/`Connected`/`Mode`/`SetMode`/`ReadFrame`/`WritePixels`/`CompareAndSetMode`/`FrameSeq`). It opens with `os.O_RDWR` and no `O_CREATE` — push_hook.so is the sole creator, push-manager is the sole writer (see "Display-owning hacks" in CLAUDE.md). `mirror.go` holds `Mirror`: a read-only (`PROT_READ`, no `O_CREATE`) view of the hook's `mirror` file, with a seqlock `Read` that removes the wire XOR. push-manager is the only consumer; other hacks reach the display through `core/pmclient` instead. `usb.go` holds `USB` (`OpenUSB`/`Set`/`Close`): it claims the screen's USB interface over usbfs and sends frames to endpoint `0x01` itself, at up to 30 fps, and resends the last frame every 500 ms so the screen does not go dark. Use it only while Push3 is stopped, since Push3 claims the same interface. `ToWire` (in `codec.go`) applies the screen's XOR pattern. |
+| `core/display` | `codec.go` holds `ToBGR565`/`FromBGR565` pixel codecs and `EncodeFrame` (one frame from a 960x160 NRGBA, no allocation; the raw-frame path) (tested in `codec_test.go` for the duplicate-frame invariant, stride padding, and round-trip). `shm.go` holds the `Shm` struct, which wraps the push_hook.so shared-memory mmap (`Ensure`/`Connected`/`Mode`/`SetMode`/`ReadFrame`/`WritePixels`/`CompareAndSetMode`/`FrameSeq`). It opens with `os.O_RDWR` and no `O_CREATE` — push_hook.so is the sole creator, push-manager is the sole writer (see "Display-owning hacks" in CLAUDE.md). push-manager is the only consumer; other hacks reach the display through `core/pmclient` instead. |
 | `core/httpx` | `WithLogging`, `WithCORS(allowMethods, next)` (allowMethods is the one setting that differs per hack, pinned by `middleware_test.go`), `JSON`, `Error`, `NewServer` (a 30s read / 5min write / 120s idle timeout set), and `ServeEmbedded` (the single-file `handleUI` shared by automation and keyboard-visualizer; push-manager's three-file UI keeps its own handler). |
 | `core/hackcfg` | `Config` and `Load(path, defaultPort)` — the minimal id/name/version/port shape that automation and keyboard-visualizer both used. push-manager's config is a strict superset (it adds allowed_roots, settings, `~` expansion) and stays separate. |
 | `core/sse` | A generic `Broker[T]` (`Register`/`Unregister`/`Broadcast`) plus a `Serve[T]` SSE HTTP helper. `NewBroker`'s `pruneDropped` parameter keeps a real behavioral difference: automation drops a client whose channel is full (`true`); keyboard-visualizer does not (`false`). Pinned by `broker_test.go`. |
@@ -96,7 +96,7 @@ reasoning behind it.
 
 ## Shared Rust crates (`crates/`)
 
-Push Manager moves from Go to Rust in steps. Its base is ready first, as small
+Push Manager was a Go program and is a Rust program now. Its base is a few small
 crates. `hacks/push-manager/daemon/` uses all of them
 (see "The Rust program" below). Design and decisions:
 [the plan](../plans/2026-12-23-rust-screen-midi-drawing.md).
@@ -111,7 +111,7 @@ New shared code for our own programs goes into the crates.
 | `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`). And `Usb`: the screen while Push3 is stopped | `core/display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
 | `push-shm` | The layout of the shared files. The hook uses it too | |
 | `plugin-link` | A VST3 that Live loads in front of a real plugin. See "The live link" below | |
-| `compare` | Not a crate: the recordings of what the Go code does, and the tools that make them ([README](../crates/compare/README.md)) | |
+| `compare` | Not a crate: the recordings of what the Go code did ([README](../crates/compare/README.md)) | |
 
 How `push-screen` works:
 
@@ -154,44 +154,14 @@ One Rust program (`daemon/`, static) that runs as two processes, on port 7701. S
 [api-reference.md](api-reference.md) for its routes.
 
 The web page is `src/ui/`, and the Python helpers and `recipes.json` in `src/plugins/` and `src/pluginracks/`
-are built into the program. All `.go` files in this table are the program that was in front until 0.2.1. `make`
-does not build them any more, only `make old`. They go in the next version.
+are built into the program.
 
 | File | Role |
 |------|------|
-| `src/main.go` | HTTP server, routes, middleware. |
-| `src/files.go` | Filesystem operations, for the Files tab on the Push, and for the routes when the Rust part does not answer them (see "The part in Rust"). Follows the links of each path, checks it against the allowed roots, and then works through `os.Root`. |
-| `src/stats.go` | For the time when the Rust part does not answer `/api/stats`: CPU, memory, disk, uptime, and IP stats, plus top processes. `watchedProcs()` combines a fixed set (Ableton Index, Live, Push3) with every currently installed hack that has a binary, read live off each `hack.json`. An installed or removed hack appears or disappears from the CPU breakdown with no push-manager restart. |
-| `src/presets.go` | (The Rust part does this; this code is for when it is not used.) The preset index. It scans `.adv`/`.adg` files under Core Library, Factory Packs, and User Library, with an in-memory cache plus `presets.json`. `QueryPresets(PresetFilter)` and `presetFacets()` read it. Metadata (favourites, tags) lives in `preset_meta.json`. |
-| `src/live_bridge.go` | (The Rust part does this; this code is for when it is not used.) A one-shot JSON client to `127.0.0.1:7704` (the PushHack Remote Script): `bridgeCall(ns, cmd, args)` sends one request and returns the reply's data, with a longer timeout for loads. A load now returns when Live has loaded the item, or why not (`not_found`, `not_loadable`), instead of an enqueue ack. `liveLoad(name, category)` sends `browser.load` with the category as `scope`. `livePlugins()` sends `browser.list_plugins` and `livePluginLoad(plugin, preset)` sends `browser.load_plugin`. Also: `livePlay()`, `liveStop()`, `liveIsPlaying()`, `liveTempo()`, `liveBeat()`. |
-| `src/display.go` | The shared-memory bridge to push_hook.so — a thin wrapper over `core/display.Shm` (`var shm = &coredisplay.Shm{}`). `shmGetMode`/`shmSetMode`/`shmReadFrame`/`shmWritePixels` delegate straight through, so `ui_shadow.go`'s call sites did not need to change. `src/sharedfiles.go` looks every 5 seconds if `framebuf`, `mirror`, `midiflt` or `midipass` is another file than the mapped one (push-display was installed anew), connects to the new one, and gives the surface back to Live. Three modes: 0 = passthrough, 1 = bar, 2 = takeover. The OSD subsystem (single-line and multi-line renderers) has no second consumer and stayed local. A startup splash shows on each fresh hook attach, through `Shm.OnConnect`; `src/hookage.go` makes it wait until Push3 is past the hook's 8-second boot grace, so the starfield is drawn. A screenshot reads the framebuffer back with `shmReadFrame` plus `bgr565ToImage` (which calls `core/display.FromBGR565`) and encodes it with `png.Encode`. (`src/display_mirror.go` serves `GET /api/display/mirror`, a page that draws the panel's real picture into a canvas, and `/api/display/mirror/frame`, one PNG, both from the hook's `mirror` file through `core/display.Mirror`.) It captures only push-manager-owned frames (Shadow UI, OSD, or a pushed image), not the native Ableton UI — passthrough mode never copies that UI into shared memory. `setDirectDisplay` (`POST /api/display/direct`) adds a second output for when Push3 is stopped: `shmWritePixels` then also hands each frame to `core/display.USB`. Direct mode means another app owns the screen and buttons, so turning it on closes the Shadow UI and turns MIDI intercept off. While it is on, `shadowUIStart` and the MIDI chords do nothing. |
-| `src/midi.go` | The ALSA seq subscriber and LED output, built on `core/alsaseq`. Boot-settle: `alsaseq.WaitForBootSettle()` defers `/dev/snd` access until uptime is at least 30s (see USB-A port safety in CLAUDE.md). Auto-detect: `detectPush3Port()` calls `alsaseq.FindByName()` on each connection attempt, which handles a shifted client number (for example 20 instead of 16) when other USB MIDI devices are connected at boot; auto-detect turns off once the user subscribes manually. Also holds the LED config system (trigger, momentary, and exclusive modes, plus animations) and chord handling (Shift+Settings toggles intercept, Shift+Set opens the browser). |
-| `src/remap.go` | MIDI remapping. `MidiMapping` maps a source CC/Note to an output CC/Note. `applyRemap()`, called from `processFixedEvent`, transforms a Push control's value and sends it to a user-selected writable ALSA port through `sendSeqCCTo`/`sendSeqNoteTo` (this reuses `midiOut`, the shared `*alsaseq.Client` — no new port opens). An absolute source scales velocity into `[min,max]`. A relative encoder (CC 71-79 or CC 14) accumulates deltas through `push3.DecodeRel` and `remapAccum`, clamped to its range. The feature is gated by `remapEnabled` plus the optional `remapRequireIntercept`, and persists to `midi.json` through `midiPersistData`. |
-| `src/update_wire.go`, `src/ui_update.go`, `src/update/`, `src/semver/` | (The Rust part does this; this code is for when it is not used.) Check for updates of this software. `update` asks the release list at `UPDATE_URL` (`brand.env`) once a day, or never if it is empty (ETag, back-off, one state file), offers only a release that is signed (`update/sign.go`, keys from `keys/`) and whose layout number this Push has (`update/layout.go`), keeps the two switches in `settings.json`, and serves `/api/update/*`. `semver` orders release numbers (`-alpha` < `-beta` < `-rc` < release). Both are subpackages so their tests run on a Mac; `update_wire.go` starts them. `ui_update.go` is the Shadow UI side: the yellow bar, UPDATE on the 8th under-screen button, and the OK / CANCEL prompt (`update.Prompt`, which holds the button logic and tests on a Mac). `update/apply.go` downloads, verifies and swaps in a release (push-manager, push-catalog, `push_hook.so`, the start check of push-display and the PushHack Remote Script), in a fixed order; `update/finish.go` is the helper that restarts the services and rolls back (run as `push-manager -finish-update`, from the old binary). |
-| `src/ui/index.html`, `app.css`, `app.js` | A three-file SPA (all three files are embedded separately at `main.go:19`, not bundled into one). It covers the file browser, display control, MIDI monitor, LED panel, a MIDI mapping panel (learn/manual entry plus a writable-port dropdown), and the preset browser tab. The header's `#hack-links` span (`display:contents`, so each `<a>` stays a flex item of `.header-inner`) fills from `/api/ui/tabs` — one link per installed hack that declares `web_ui` with its Web switch on, Catalog included, so no port is hardcoded. The Display page has a third sub-tab, **Tabs** (`#dtab-tabs`), which edits that same list: up/down reorder (not drag-and-drop, since this page also runs on a phone) plus Shadow/Web checkboxes per entry, with anything past the 8-tab hardware limit greyed out. `uiTabsDirty` stops the 10s poll from overwriting an unsaved edit. |
-| `src/ui_shadow.go` | The on-device Shadow UI, at about 30fps on the Push 3 display (raised from 10fps on 2026-08-18; an on-device CPU check is still pending). It has six built-in panels — FilePanel, StatsPanel (the SYSTEM tab), BrowserPanel, PluginsPanel (`src/plugins_panel.go`, below), CatalogPanel (`src/catalog_panel.go`, below) — declared in one data-driven table, `panelDefs` (stable id, label, hack-id dependency, constructor). No tab's screen position is hardcoded: `ui_tabs.go` resolves the user's order and switches into `shadowUI.tabs`, a tab's CC is `CCScreenTopN` of its index, and `shadowRegisterLEDs`/`shadowUIHandleCC`/`drawPanelTabs` all work off that resolved, already-filtered list. `buildTabs()` reuses a surviving tab's existing Panel across a reorder, so a browser cursor or a fetched catalog is not thrown away; `shadowUIReload()` re-resolves the list live when the web UI saves. An external hack's tab enters the same list as a `RemotePanel`. `shadowUISwitchToBrowse` looks the Browse tab up by id, since the user can reorder or switch it off. The first four panels render through `core/gfx/widgets` (`KVRow` for Stats/Midi, `ListView`/`RenderList` for Files/Browser, `SoftButton` for every panel's bottom strip). Icon resolution (`loadSuiIcon`, `iconNameForEntry`, `iconNameForPreset`, reading `/opt/push3/.../Images/Browser/`) and panel-specific input handling (`HandleCC`, cursor and scroll math) stay local by design; see `discovery/shadow-ui-component-framework.md` for that scope decision. MIDI intercept activates the Shadow UI; the Shift+Set chord toggles it. While active, it fully owns the LEDs of the 4 under-screen soft-buttons — the generic trigger/momentary dispatch in `midi.go` is suppressed for CC 20-23 (`isScreenBotCC`), so panels drive them directly. In the Browser panel, SEARCH opens the on-screen keyboard (DONE lights green, then white on exit); FILTER and REFRESH are momentary (green while held, white on release). MidiPanel has a MONITOR sub-view (Bot3): a live event log read from `midiRing`, with soft-buttons toggling the display-filter categories (Bot1-4 for Sens/SysEx/CC/Note, Bot5 for Chan Pressure — the same classification the web UI uses). Extra soft-buttons past the primary 4 use the optional `extraBots` interface (buttons 5-8, CC24-27); `isScreenBotCC` now covers CC20-27. Re-press the MIDI tab to exit the sub-view. The input port is not selectable on-device, since subscribing away from the Push port would kill the Shadow UI's own MIDI feed; change it from the web UI only. |
-| `src/led_restore.go` | Brings Push's LEDs back when MIDI intercept turns off. Turning intercept on clears every button and pad LED, and Push3 only re-sends an LED when its own state changes, so the LEDs stayed dark after the Shadow UI closed. `watchInterceptOff` sees intercept go from on to off, waits 600 ms, then sends into Push3's own MIDI input (the ALSA port `Ableton Internal Input`) a Shift press, then the other pad-mode button (Note or Session), then the current one. Shift repaints the buttons, and the mode change repaints the pad grid. The current mode is the last Note or Session press seen while intercept was off (Note if none). It runs only after `clearAllLEDs` set `ledsCleared`. |
-| `src/plugins_panel.go` | The PLUGINS tab (needs the PushHack Remote Script). It lists the plugins Live has scanned in nested folders (Push's folder icon, then the VST3 effect icon on plugins), from `loadPluginTree()`. Open a folder with the jog wheel or D-pad right; Back goes up and keeps the cursor. A plugin opens to show its `.vstpreset` presets. The first row of that level is the plugin's default patch. Load sends `browser.load_plugin`, and the plugin appears on the selected track. Button 8 turns VST3 scanning on or off after a two-press confirm (`vst3scan` package; Live restarts). See `docs/vst3-on-push3.md`. |
-| `src/plugin_folders_http.go` | Plugin folders: `GET /api/live/plugin-tree`, `GET`/`PUT /api/live/plugin-folders`, `POST /api/live/plugin-folders/{add,remove}`. One lock covers every read-modify-write of `/data/push-hack/plugin-folders.json`. An invalid file shows as a note and is never overwritten by an edit. The note is ASCII only (it is drawn on the Push screen). |
-| `src/pluginracks_http.go` | Plugin racks: `GET`/`POST /api/pluginracks`, `POST /api/pluginracks/rebuild`, the on/off setting (`/data/push-hack/pluginracks/settings.json`), one run at a time, and a 3 s timer that syncs when Live's plugin database changed (also once after `waitForBootSettle`). The work is in `src/pluginracks/`. Tests inject fake sync and clear functions. |
-| `src/pluginracks/` | Writes one rack per scanned VST3 plugin into two root folders in the User Library, with a manifest, a cache, and a Python helper run as user `ableton` that reads each plugin's parameters. Removes only files the manifest lists, and only while they have no plugin state in them: a rack that the user saved under the same name is no longer ours. It leaves the manifest, and our rack is written beside it as "Name (2)". |
-| `src/origin.go` | The check around all routes: a page of another web site cannot change anything and cannot read files or system data (403). It also lists the routes that act on `GET`. |
-| `src/plugins_http.go`, `src/plugins_job.go`, `src/plugins_upload.go` | The Plugins page: the `/api/plugins` routes, the state of the one job, and the upload, which goes to disk as it comes in. `plugins_job.go` holds the real paths and what happens at start: fill empty places, start Live if we left it stopped, then clean up. An install also turns on Push's Plugins category and the plugin racks. |
-| `src/turns.go` | One thing at a time: jobs, changes and restarts of the Rust part and of our own code, updates, Prepare. And who owns the plugins (`ownPlugins`, `ours`): see "The part in Rust" |
-| `src/plugins/` | The work behind that page. No Linux-only code, so `make test-manager` tests it on any computer. See "How plugins are installed" below. |
-| `src/plugins/helper/` | Python helpers, built into the binary: `formats.py` (preset formats, also used by `scripts/VST/`), `unpack.py` (archives; `Calm` writes in parts of 4 MiB and never syncs, because Live records to the same disk) and `plugin_job.py` (the command: `unpack`, `scan`, `convert`, `digests`, `originals`, `try`). `originals` makes the maker's format again out of `.vstpreset` files. The Rust part (`plugins/originals.rs`) puts the files where a plugin's own browser looks: first a copy in the job's folder, then the record `originals.json`, then a rename that never replaces a file. So a cut leaves no file that nobody knows. After each removal and restart it compares the record with `state.json` and takes away what belongs to nothing. That is also how older sets get their files: a set of `state.json` that the record does not have. |
-| `src/vst3.go`, `src/vst3scan/` | The VST3 scanning switch and the restart of Live. `Ctl.Restart` stops Live, runs a function, and starts Live again. `stack.go` runs `/etc/init.d/push3` with a limit, `boot.go` gives it what a boot gives, `running.go` looks which processes of Live are there, `start.go` waits for the end of the old Live and starts a new one, `guard.go` is the second process that starts Live if push-manager dies. See "How plugins are installed" below. |
-| `src/wholefile/` | `Write` replaces a file so that a power cut leaves the whole old or the whole new one: write, sync, rename, sync of the folder. Used for `Preferences.cfg`, its backup and `plugin-folders.json`. |
-| `src/safestart_http.go`, `src/ui_safestart.go`, `src/safestart/` | (The Rust part does this; this code is for when it is not used.) Safe start: the `/api/safestart` routes, "Prepare for update" (its button on the SYSTEM tab: `ui_safestart.go`), and the quiet start (web page only) when the Push is prepared and the Push app runs without the hook. `safestart` reads and writes the state files of `push-display/guard/` and tests off the device. |
-| `src/plugintree/` | Pure Go, no Linux code, so it tests on any computer (`make test-manager`). Reads and writes `plugin-folders.json` and builds the folder tree from Live's flat plugin list: file order, unscanned plugins skipped, empty folders hidden, a plugin in no folder grouped by vendor. |
-| `src/catalog_panel.go` | The CATALOG tab — a thin on-device client of the `push-catalog` hack's HTTP API at `http://127.0.0.1:7702` (hardcoded, same-device only). It never installs anything itself. It polls `/api/catalog` and `/api/installed` (self-healing every 10s while the tab is visible; `/api/installed` returns `[{id, enabled}]`, matching the web UI's own decode), renders a scrollable list through `core/gfx/widgets.RenderList` (the breadcrumb doubles as the selected hack's provenance line — `catalogOrigin` prints `owner/repo` plus `by <author>` when the author is not just the repo owner), tags an installed hack whose `update_available` is true with an `[update: vX]` row (its INSTALL soft-button then relabels to `Update`, since installing over an existing hack already re-extracts and restarts it), and tags an installed-but-disabled hack with `[disabled]`. It posts `/api/install`, `/api/remove`, `/api/enable`, or `/api/disable` for the selected hack from the bottom-strip soft-buttons (Bot1 Install/Update, Bot2 Remove, Bot3 Enable/Disable — all async, so a multi-second download never blocks the render or MIDI threads). It degrades gracefully, with an `EmptyText` message, if `push-catalog` is not installed or not running. |
-| `src/ui_tabs.go` | The one ordered list behind both navigations, with two switches per entry (Shadow and Web). `candidateEntries()` merges the built-in `panelDefs` with every installed, enabled hack that declares `web_ui` and/or `shadow_ui` (read live off disk; `hackNav.Enabled` comes from `hacks_nav.go`'s `hackEnabled` — a hack disabled through the catalog is skipped entirely, rather than left as a dead link or tab). `resolveUIEntries()` applies the user's saved order and switches from `<hackdir>/ui_tabs.json`, drops stale ids, and appends any never-seen id that is switched on. `activeShadowTabs()` is the hardware subset — switched on, dependency installed, capped at `maxShadowTabs` (8, since Push has 8 top buttons). Routes: `GET`/`POST /api/ui/tabs`. A `POST` calls `shadowUIReload()`, so a save applies to a running Shadow UI with no restart. The built-in `catalog` entry carries its own menu-bar link (`catalogPort` = 7702, a core-hack fact), so the Catalog link survives an installed catalog that predates `web_ui` or uses a different id. Each entry's `port` is whatever `push-catalog install` wrote into that hack's `hack.json` at install time (`hacks/push-catalog/src/push-catalog.sh`'s `allocate_port`) — collisions are structurally impossible for catalog-installed hacks, so this file carries no conflict detection. Pinned by `ui_tabs_test.go`. The same list feeds Home: `homeEntries()` is every app (a hack declaring `surface`) and every shown Shadow tab, the superstar first, then the starred, then the rest in order; `setStarPref()` saves `star` and `super` in `ui_tabs.json` (one superstar). |
-| `src/remote_panel.go` | `RemotePanel` — a Shadow UI tab owned by another hack. push-manager acts as a dumb terminal: it GETs `http://127.0.0.1:<port><path>` every 300ms for a `remoteView` (`title`/`status`/`rows`/`cursor`/`buttons`/`hint`), renders it with `core/gfx/widgets.RenderList`, and POSTs every press back as `{cc, value}` — the hack owns all state. This is deliberately not a pixel protocol: encoding and decoding a PNG 30 times a second would cost CPU on a device whose whole point is not stealing CPU from Live. The contract is documented in push-manager's README. |
-| `src/surface.go` | Home's state machine: who owns Push's screen, buttons and pads. One owner at a time: `outside` (Live, the Shadow UI, or an older hack that takes the surface itself), `home` (the switcher) or `app` (one hack holding a session). Events: `Gesture` (Shift + Help, or Shift + Help, Help for the superstar), `SessionOpen`/`SessionClosed`, `Status`, `Input` (screen only), `Leave`, `Open`, `PowerPress` (the power button's SysEx, from `release.go`), `Tick` (an app that never started). `LegacyAllowed` and `FrameAllowed` decide which display and intercept calls may run. Every side effect goes through the `surfaceIO` interface, so `surface_test.go` runs the machine against a fake device: a transition table, and 10,000 random event sequences checked against the design's rules after every event. Design: `plans/2026-10-17-push-hack-switcher.md`. |
-| `src/home.go` | Home's screen (`renderHome`, 960x160, ASCII; the stars are drawn), its LEDs (`homeLEDs`: one top-row pad per entry, in its colour) and its buttons and pads (`Surface.HomeCC`, `Surface.HomePad`, `SetShift`). Drawn only when something changes. |
-| `src/surface_io.go` | The device side of Home: `helpGesture` (Shift + Help, fired on Shift's release; any other button spoils it; Help alone, fired on Help's release, which takes Home or an app back to Live; and Help held `helpHold` (0.5 s), fired by a timer while Help is still down, which opens Home as Shift + Help does), `surfaceInputCC`/`surfaceInputPad` called from `midi.go`'s input path, one goroutine (`runSurface`) that runs every surface event in order, `deviceIO` (the intercept, the display, Home's LEDs, the Shadow UI for tools, push-catalog's `enable` to start a stopped app), and the routes `/api/surface` and `/api/surface/{session,status,input,leave,open,star}`. The session is server-sent events with a write deadline on each write, so an app that stopped reading ends its session. |
-| `src/hacks_nav.go` | `hackInstalled(id)` (checked live, shared with `ui_shadow.go`'s `panelAvailable`) and `GET /api/hacks/installed` let the web UI mirror the Shadow UI's own install-gating — a feature button whose dependency is not installed (the preset Browser tab needs the PushHack Remote Script) hides itself, polled live every 10s from `app.js`. It also decodes the nav hooks off each installed `hack.json` — `web_ui` and `shadow_ui`, and `surface` (an app of Home: `{label, color}`), sharing one `hackUI` shape (`{label, path}`, with the port read from the hack's own `port`) — which `ui_tabs.go` turns into menu-bar links and Shadow UI tabs. `hackEnabled(id)` mirrors push-catalog.sh's own `cmd_installed` semantics: "enabled" means a boot-autostart `rc<N>.d/S<NN><svc>` symlink exists, not that the hack is currently running (a hack with no init.d service, such as a Remote Script, is always enabled). It is computed fresh into each `hackNav.Enabled`, not read off `hack.json`; `ui_tabs.go` uses it to drop a disabled hack's nav entry entirely instead of leaving a dead link. `hacksDir`/`initdDir`/`rcdGlob` are variables only so `hacks_nav_test.go` can point them at a temp directory. |
-| `src/live_log.go` | (The Rust part does this; this code is for when it is not used.) A support-detection marker. It polls `/proc` for the Live process (`findWatchedPIDs`); when a new Live instance appears, it waits an 8s grace period (Live truncates its `Log.txt` on launch), then appends one native-format line — `...: info: push-hack loaded: <id> v<ver>, ...` — to the newest `/data/.config/Ableton/Live */Log.txt`, listing every deployed hack and version (scanned from `/data/push-hack/hacks/*/hack.json`). It re-marks on each Live restart, and works with push-manager alone, independent of push-display. |
+| `src/ui/index.html`, `app.css`, `app.js` | A three-file SPA (all three are built into the program). It covers the file browser, display control, MIDI monitor, LED panel, a MIDI mapping panel (learn/manual entry plus a writable-port dropdown), and the preset browser tab. The header's `#hack-links` span (`display:contents`, so each `<a>` stays a flex item of `.header-inner`) fills from `/api/ui/tabs` — one link per installed hack that declares `web_ui` with its Web switch on, Catalog included, so no port is hardcoded. The Display page has a third sub-tab, **Tabs** (`#dtab-tabs`), which edits that same list: up/down reorder (not drag-and-drop, since this page also runs on a phone) plus Shadow/Web checkboxes per entry, with anything past the 8-tab hardware limit greyed out. `uiTabsDirty` stops the 10s poll from overwriting an unsaved edit. |
+| `src/plugins/helper/` | Python helpers, built into the binary: `formats.py` (preset formats, also used by `scripts/VST/`), `unpack.py` (archives; `Calm` writes in parts of 4 MiB and never syncs, because Live records to the same disk) and `plugin_job.py` (the command: `unpack`, `scan`, `convert`, `digests`, `originals`, `try`). `originals` makes the maker's format again out of `.vstpreset` files. `daemon/src/plugins/originals.rs` puts the files where a plugin's own browser looks: first a copy in the job's folder, then the record `originals.json`, then a rename that never replaces a file. So a cut leaves no file that nobody knows. After each removal and restart it compares the record with `state.json` and takes away what belongs to nothing. That is also how older sets get their files: a set of `state.json` that the record does not have. |
+| `src/plugins/recipes.json` | The plugins we can install. See [plugin-recipes.md](plugin-recipes.md) |
+| `src/pluginracks/plugin_info.py` | Python helper, run as user `ableton`: reads the parameters of a plugin |
 
 ### The Rust program
 
@@ -238,10 +208,10 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `screen/ask.rs` | Asks our own routes for what the screens show |
 | `query.rs` | Reads the query of an address as Go does, for all routes |
 | `main.rs`, `web.rs` | Start and end, the server, `work` for blocking code, errors with status and text |
-| `link.rs` | What the modules share: settings, the turn, the PIN, downloads. `link/go.rs` is the same over a socket, for `make old` |
+| `link.rs` | What the modules share: settings, the turn, the PIN, downloads. |
 | `run.rs` | Starts other programs. `Run`: a helper as user `ableton`, with limits for time and output, stopped at once when asked. `Script`: `/etc/init.d/push3`, with what a boot gives it (nice 0, no ignored signal, limits of init), because Live keeps it |
 | `owner.rs` | What the plugin routes share: one change at a time here, then the turn |
-| `helpers.rs` | The Python helpers and the rack template (the same files as in Go, built in), and what `plugin_info.py` says |
+| `helpers.rs` | The Python helpers and the rack template (built in), and what `plugin_info.py` says |
 | `live/mod.rs` | `/api/vst3`, and the one way to restart Live: `Live::restart` (work to do while Live is off, and after it), `Live::recover` for our start. |
 | `live/stack.rs` | One restart: marker, stop, wait until the old Live is gone, changes, start until a new Live stays. The rules are at the top of `live/guard.rs` |
 | `live/guard.rs` | The guard: this program again with `live-guard`, in a session of its own. It starts Live when Push Manager dies or hangs while Live is stopped |
@@ -268,7 +238,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `racks/mod.rs` | `/api/pluginracks`: the switch, and one thread for the timer and all runs. Racks off: it sleeps without a wake-up. If a cut left racks there after the switch went off, they go once at the next start. On: every 3 s it compares the times of Live's database, its `-wal` file and the folders. Not during a quiet start, not in the first 30 s after power on. If Live's list cannot be read, it tries again after 10 s, then after twice as long, up to 640 s |
 | `racks/sync.rs`, `racks/list.rs` | One run. New racks are written hidden, then the list `.pluginracks` with old and new names, then each rack gets its name, then old ones go: after a cut anywhere each rack of ours is on the list. A rack that the user saved leaves the list and is never touched |
 | `racks/configs.rs` | `Default.appc` for each plugin, and `configs.json` with the hash of each file we wrote |
-| `racks/params.rs`, `racks/render.rs` | Which parameters go on the encoders; the XML of a rack. The same results as Go: `testdata/recorded.json` comes from the Go code (`RECORD=1 go test ./pluginracks ./plugintree -run Recorded` in `src/`) |
+| `racks/params.rs`, `racks/render.rs` | Which parameters go on the encoders; the XML of a rack. The same results as the old Go code: `testdata/recorded.json` came from it and cannot be made again |
 | `racks/top.rs` | A folder that racks and folders are written in: no link is followed, a file is hidden until it is whole, and one that changed meanwhile stays: a file is swapped or moved out first and looked at again |
 | `tmp.rs` | The folder `files-tmp`: one worker at a time (waits 2 s for the one before, else exit code 3 without a line in the log), emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
 | `rest.rs` | An answer before the whole body has come (403, 413, 507): the client can read it before the connection closes |
@@ -280,7 +250,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `files/zip.rs`, `files/zip/sound.rs` | Writes a ZIP while it reads. Looks at each block of 256 KB first: leaves it as it is, packs it with our own small packer for sound, or with `miniz_oxide` |
 | `system.rs`, `system/` | `roots`, `stats`, `unmount`, USB input with a time limit for `modprobe` |
 | `picture.rs` | `screenshot` and `mirror`. No work without a viewer |
-| `tests.rs`, `tests/go.rs`, `tests/part.rs` | The tests. They play Go. `Part` in `part.rs`: an `App` and an `Owner` for a test of one module, with the end of Go to play with |
+| `tests.rs`, `tests/go.rs`, `tests/part.rs` | What all tests share. `Part` in `part.rs`: an `App` and an `Owner` for a test of one module, with our own end to play with |
 
 `make` (Docker) builds `push-manager`. The file is committed, together with the hashes of its sources and of itself
 in `push-manager.sources`. Run `make` and commit both after a change of `daemon/`, `window/` or `src/ui/`, of the
@@ -291,7 +261,7 @@ crates that it uses, of the Python helpers, of the rack template
 `make test-rust` (Docker) runs its tests four times: as they are, those of restarts and
 scripts on the processor of this computer (Rosetta on a Mac can freeze a program there), with a real mount (`SYS_ADMIN`), and with
 FAT and ext4 images that are pulled out in the middle (`--privileged`, because of the loop devices). How the whole
-program is tested, Go against Rust, is in `hacks/push-manager/test/README.md`.
+program is measured is in `hacks/push-manager/test/README.md`.
 
 ### The live link
 
@@ -344,9 +314,9 @@ fails, the plugin goes to `off`.
 Live, the two bundles change places in one step of the disk, so a power cut leaves
 the one or the other. An update or a removal of the plugin takes ours out first.
 
-Our program is built into the part in Rust (`daemon/src/plugins/plugin-link.so`, committed), so every
+Our program is built into `push-manager` (`daemon/src/plugins/plugin-link.so`, committed), so every
 install, release and update has it. After a change of `crates/plugin-link`, run
-`make -C hacks/push-manager plugin-link rust`, and commit `plugin-link.sources` too: with it,
+`make -C hacks/push-manager plugin-link all`, and commit `plugin-link.sources` too: with it,
 `program-sources.sh check` sees an old one.
 
 If the program that `link.txt` names is not in the plugin's bundle (a version copied by hand, with another
@@ -363,9 +333,6 @@ another version of the plugin over ours, both stay.
 A Windows plugin works in the same way: yabridge's loader is then the plugin behind the link, and it finds
 the Windows file beside itself, in `.vst3-linked`. Our bundle has a copy of `Contents/push-hack-windows`,
 the mark of a Windows plugin, but no `x86_64-win`.
-
-The part in Go does not know the link: it treats
-the bundle as changed by the user, and leaves it alone.
 
 ## Windows plugins
 
@@ -406,22 +373,9 @@ The switch is in `/data/push-hack/plugins/windows.json` (`windows_on`, `windows_
 
 ### How plugins are installed
 
-`daemon/src/plugins/`, `live/` and `racks/` do this work. The rules below are theirs, but the names of files and
-types are still those of the Go code it was made from. The table of `daemon/src/` above has the ones of now.
-
-In Go, the package `plugins` (type `Store`) does all of it. For a recipe it downloads,
-unpacks, checks the plugin, puts it in place, then converts, tries and adds each preset
-set. For the user's own files (`add.go`) it does the same without a download.
-
-| File in `src/plugins/` | Role |
-|---|---|
-| `recipes.json`, `recipes.go` | The plugins we can install. See [plugin-recipes.md](plugin-recipes.md) |
-| `install.go`, `add.go`, `job.go` | The two jobs, their limits and their notes. A job that fails or is stopped takes back what it did |
-| `fetch.go`, `helper.go` | Downloads (https, size, SHA-256) and the Python helpers. `Get` is the download alone, also for the Rust part |
-| `owner.go` | The lock `owner.lock`: one program works with the plugins. Who takes it must keep `release`, or the garbage collector closes the file and the lock is free |
-| `bundles.go`, `packs.go`, `disk.go` | Put a plugin or a preset set in place. File access that does not follow links |
-| `apply.go` | What happens to plugins while Live is stopped, and after a power cut |
-| `state.go`, `rows.go` | The state file, and the list for the page |
+`daemon/src/plugins/`, `live/` and `racks/` do this work. The table of `daemon/src/` above has the files.
+For a recipe it downloads, unpacks, checks the plugin, puts it in place, then converts, tries and adds each
+preset set. For the user's own files (`plugins/add.rs`) it does the same without a download.
 
 - **Helpers.** They read untrusted files and load plugins, so they run as user
   `ableton`, at nice 19, in their own process group, with a time limit: 5 minutes for
@@ -445,7 +399,7 @@ set. For the user's own files (`add.go`) it does the same without a download.
   is stopped. All hashing for a plugin is done before its first rename. This part has 20
   seconds; what is left waits for the next **Restart Live**. No bundle moves later than 60
   seconds after the old Live is gone. Slow deletes come after Live's start.
-- **The restart.** `vst3scan.Ctl` is the only code that stops and starts Live for plugins
+- **The restart.** `Live::restart` (`live/mod.rs`) is the only code that stops and starts Live for plugins
   and for the scanning switch. What the script says does not count, only what runs: Live,
   the Push app and their launcher, by their exact command lines. Before the stop, their
   numbers and start times are written down, also those of the programs in `/opt/push3/` below
@@ -462,10 +416,10 @@ set. For the user's own files (`add.go`) it does the same without a download.
 - **Live starts as at a boot.** push-manager runs at nice 19 and with one signal ignored, and
   a program inherits both from the one that starts it. So the script gets nice 0, default
   signals, the limits of init, umask 022, the folder `/`, a session of its own and the
-  environment of the boot (`boot.go`).
+  environment of the boot (`run.rs`).
 - **Not during an update.** An update of this software restarts push-manager. So it does not start
   while a plugin job or a restart of Live runs, and no job starts during an update.
-- **The marker.** `vst3scan` writes the file `live-stopped` before it stops Live, and
+- **The marker.** `live/stack.rs` writes the file `live-stopped` before it stops Live, and
   removes it when Live runs. The first line is the boot id
   (`/proc/sys/kernel/random/boot_id`), then comes one line for each old process. After
   another boot the same numbers can belong to other programs. So a marker with another boot
@@ -474,8 +428,7 @@ set. For the user's own files (`add.go`) it does the same without a download.
   written down. If the marker cannot be written, or there is no boot id, Live is not stopped.
 - **The guard.** Nothing starts a dead push-manager again by itself. So before the stop,
   push-manager starts itself a second time as a guard (`pm-live`, from its own running program and
-  not from the file, so an update of the file does not matter). If Rust is the owner, the guard is a
-  second process of the Rust part. No guard: Live is not stopped. The guard holds a
+  not from the file, so an update of the file does not matter). No guard: Live is not stopped. The guard holds a
   lock (`flock`) on the marker and listens on a pipe. push-manager tells it the number of
   each `push3` script before the script may run, and `done` at the end. If the pipe closes
   (push-manager died), or nothing comes for 180 seconds (it hangs), the guard waits until
@@ -483,15 +436,15 @@ set. For the user's own files (`add.go`) it does the same without a download.
   From then on it gives no more permission, so there are never two starts at the same time.
   When the system goes down, it starts nothing. If the guard dies, push-manager goes on
   alone. All rules: top of `daemon/src/live/guard.rs`.
-- **The next start of push-manager.** `Ctl.Recover` finds the marker, waits until the guard
+- **The next start of push-manager.** `Live::recover` finds the marker, waits until the guard
   is gone and the old Live too, waits 5 seconds, and starts Live if it does not run. This
   comes before all other work on plugins. If the old launcher and any Live still run after 30
   seconds, Live was never stopped, and nothing is ended. If only its launcher is gone, a stop
-  had begun, and `Recover` finishes it. Before it decides, it ends a `push3 stop` that still
+  had begun, and `recover` finishes it. Before it decides, it ends a `push3 stop` that still
   hangs: that would end Live later. A plugin whose place was empty then shows after one more
   restart of Live. If the marker is from before the boot, and the boot was less than 90
   seconds ago, the order is the other way round, because the system starts Live itself: first
-  the plugins, then `Recover` waits for Live.
+  the plugins, then `recover` waits for Live.
 - **The scan flag.** Live saves `Preferences.cfg` while it runs. So the file is checked
   before the stop, and read again when Live is stopped. Only that content gets the new flag.
 
@@ -512,7 +465,7 @@ creates to match its parent directory's owner. This keeps ownership at
 `ableton:users`.
 
 **USB drives:** these auto-mount to `/run/media/<label>-<device>`. After a
-`syscall.Unmount`, push-manager deletes `/tmp/.automount-<name>` so the drive
+unmount, push-manager deletes `/tmp/.automount-<name>` so the drive
 can re-mount after a replug.
 
 ### Wine and yabridge
@@ -576,8 +529,8 @@ brings no VST3 plugin, are shown to the user (`plugins/window/setup.rs`):
 - Before that, `cmd /c ver` starts on `DISPLAY=:0`. The first program starts Wine's server, and all later
   ones use the screen of that server's desktop. Without this it could be the installer's screen, which goes away
   while a plugin in Live still needs one.
-- Nothing waits for it. Go has the turn back (`Owner::lend`), so **Prepare for update** and an update of Push
-  Hack work. A restart of Live ends the installer first (`Owner::clear_the_way`). Then the job asks Go for its
+- Nothing waits for it. The turn is free again (`Owner::lend`), so **Prepare for update** and an update of Push
+  Hack work. A restart of Live ends the installer first (`Owner::clear_the_way`). Then the job asks for its
   turn again.
 - The installer and its window end together: when it has ended, with **Done**, with **Cancel**, after 15 minutes
   without use, above 800 MB, or with less than 1.5 GB free on `/data` (this one holds for a silent run too). Only the programs of the job are ended. The pace (`pace.rs`) holds only
@@ -617,7 +570,7 @@ The hook is loaded only when a check says so. The parts:
 | `hacks/push-display/known-os` | AbletonOS versions that were tested |
 | `hacks/push-display/service.initd` | Puts the line in `push3`, takes it out, restarts the Push app once |
 | `push-display/guard/` on the Push | Plain text state files |
-| push-manager `src/safestart/` | Reads the state. **Prepare for update** and the way back. Quiet start |
+| push-manager `daemon/src/safestart/` | Reads the state. **Prepare for update** and the way back. Quiet start |
 | push-catalog | Keeps `enabled-hacks`. `-suspend`, `-resume` and `-repair` |
 
 Nothing here restarts Live by itself. Every error leads to a start without the

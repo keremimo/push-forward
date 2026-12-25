@@ -132,7 +132,7 @@ mod tests {
     use std::sync::Barrier;
     use std::thread;
 
-    /// Each pair, in each order. Values: src/turns_test.go.
+    /// Each pair, in each order.
     #[test]
     fn one_thing_at_a_time() {
         let all = [Job, Change, Restart, Update, Prepare];

@@ -1,5 +1,5 @@
 //! an answer before the whole body has come, as 403 or 413. without care the connection closes while
-//! Go still writes: Go sees "broken pipe" and not the answer.
+//! the client still writes: it sees "broken pipe" and not the answer.
 
 use axum::body::{Body, Bytes, HttpBody};
 use axum::http::header::{CONNECTION, EXPECT};
@@ -20,7 +20,7 @@ use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 const MOST: usize = 256 << 10;
 /// Before the answer: what has come already. Then the connection can be used again.
 const BEFORE: Duration = Duration::from_millis(50);
-/// After the answer, for Go to read it and to close.
+/// After the answer, for the client to read it and to close.
 const AFTER: Duration = Duration::from_secs(1);
 
 /// Where the body of a request is.
@@ -73,7 +73,7 @@ impl Drop for Lent {
 }
 
 /// Answers the request. If its body has not ended then and does not end right away, the answer says
-/// `Connection: close`, so that Go sends no other request on it.
+/// `Connection: close`, so that the client sends no other request on it.
 pub async fn answer<F: Future<Output = Response>>(
     request: Request<Body>,
     handler: impl FnOnce(Request<Body>) -> F,

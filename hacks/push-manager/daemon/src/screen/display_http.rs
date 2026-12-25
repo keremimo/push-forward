@@ -1,13 +1,12 @@
-//! /api/display/*: the screen for hacks and the web page, and what Go asks of our screen.
+//! /api/display/*: the screen for hacks and the web page.
 
-use super::http::{Answered, Asked, Fields, away, bad, conflict, json_answer, route, wrong};
+use super::http::{Answered, Asked, away, bad, conflict, json_answer, route, wrong};
 use super::{LIVE, OURS, Push};
-use crate::web::{Refused, work};
+use crate::web::work;
 use axum::Router;
-use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Request};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::response::IntoResponse;
 use axum::routing::any;
 use png::ColorType;
 use push_draw::{Canvas, FRAME_H, FRAME_W, Frame, Rgba, encode_fit, new_frame};
@@ -15,7 +14,6 @@ use push_screen::Pass;
 use serde_json::json;
 use std::io::Cursor;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// Of an uploaded picture, with the form around it.
 const MOST: usize = 32 << 20;
@@ -27,15 +25,10 @@ pub fn routes(p: &Arc<Push>) -> Router {
     all = route(all, p, "/api/display/mode", 4 << 10, mode);
     all = route(all, p, "/api/display/direct", 4 << 10, direct);
     all = route(all, p, "/api/display/frame", size_of::<Frame>(), frame);
-    all = route(all, p, "/inside/release", 0, release);
-    let (image_of, pin_of) = (p.clone(), p.clone());
+    let image_of = p.clone();
     all.route(
         "/api/display/image",
         any(async move |r: Request| image(image_of, r).await).layer(DefaultBodyLimit::max(MOST)),
-    )
-    .route(
-        "/inside/pin",
-        any(async move |body: Bytes| pin(pin_of, body).await),
     )
 }
 
@@ -215,41 +208,6 @@ fn jpeg(data: &[u8]) -> Result<Canvas, String> {
         PixelFormat::RGB24 => canvas(size, &all, 3, |p| solid(p[0], p[1], p[2])),
         PixelFormat::L16 | PixelFormat::CMYK32 => Err("unsupported JPEG colors".into()),
     }
-}
-
-// ---- for Go
-
-/// The PIN of the web page. The answer comes when it is out of the picture. No lines: take it away now.
-async fn pin(p: Arc<Push>, body: Bytes) -> Answered {
-    let wish = Fields::read(&body).ok_or_else(|| bad("bad JSON"))?;
-    let lines = wish.list("lines", |v| {
-        let f = Fields::of(v.clone())?;
-        Some((f.text("text").ok()?, f.int("scale").ok()? as i32))
-    })?;
-    let done: Response = StatusCode::OK.into_response();
-    if lines.is_empty() {
-        work(move || {
-            p.osd.pin_away();
-            Ok::<_, Refused>(())
-        })
-        .await?;
-        return Ok(done);
-    }
-    let seconds = wish.int("seconds")?.clamp(1, 600);
-    if p.mode() > OURS || !p.screen.connected() {
-        return Err(away("the screen of the Push does not answer"));
-    }
-    let (send, wait) = tokio::sync::oneshot::channel();
-    p.osd
-        .show(lines, Duration::from_secs(seconds as u64), Some(send));
-    let _ = wait.await; // it is never sent, only dropped
-    Ok(done)
-}
-
-/// Live gets its screen and buttons: it restarts, or a new Push Manager comes.
-fn release(p: &Arc<Push>, _: Asked) -> Answered {
-    p.make_way();
-    Ok(StatusCode::OK.into_response())
 }
 
 impl Push {

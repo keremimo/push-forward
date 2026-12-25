@@ -64,9 +64,6 @@ use std::time::{Duration, Instant, SystemTime};
 use store::{Applied, Store};
 use window::NOT_GIVEN;
 
-/// All routes are here. false: Go answers them.
-pub const READY: bool = true;
-
 /// Of a request.
 const BODY: usize = 4096;
 /// A restart waits so long for another change of ours.
@@ -302,7 +299,7 @@ impl Drop for Claimed {
     fn drop(&mut self) {
         let did = std::mem::replace(&mut self.did, Err(String::new()));
         self.all.ended(did);
-        drop(self.turn.take()); // can wait for Go: without the lock of the page
+        drop(self.turn.take()); // without the lock of the page
         let mut page = self.all.page();
         if page.number == self.number {
             // now the next one can begin
@@ -665,7 +662,7 @@ impl Plugins {
         }
     }
 
-    /// Our own state first, then Go. Blocks.
+    /// Our own state first, then the turn. Blocks.
     fn begin(&self, what: Turn) -> Result<Busy, Refused> {
         let live = || conflict(LIVE);
         if self.aside.load(Relaxed) {

@@ -402,7 +402,7 @@ fn guard_starts_live() {
                 assert!(p.marked(), "{name}");
                 assert_eq!(p.guards().len(), 1, "{name}");
                 if name == "kill of the group" {
-                    // Go's guard has a session of its own from the start, ours takes it
+                    // the guard takes a session of its own first
                     let _ = kill_process_group(manager.pid(), Signal::TERM);
                     let _ = kill_process_group(manager.pid(), Signal::KILL);
                 }

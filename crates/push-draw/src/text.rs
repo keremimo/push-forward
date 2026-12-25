@@ -1,8 +1,9 @@
 //! Text on the picture. Two fonts, each letter 7x13, each pixel on or off. Only ' ' to '~': any
 //! other character is '?' (Tamzen) or a box (basicfont).
 //!
-//! fonts.bin holds both, as Go draws them. crates/compare/fonts.sh writes it, order in
-//! crates/compare/go/fonts/main.go.
+//! fonts.bin holds both, and is the source itself: nothing makes it. Tamzen ' ' to '~', then basicfont ' '
+//! to '~', then the box for all other characters. 13 bytes a letter, one a row, top first. Bit 6 is the
+//! left pixel. Base line under row 10.
 //!
 //! Tamzen: copyright 2011 Suraj N. Kurapati <https://github.com/sunaku/tamzen-font>, made from
 //! Tamsyn, copyright 2010 Scott Fial <http://www.fial.com/~scott/tamsyn-font/>. Both have the same

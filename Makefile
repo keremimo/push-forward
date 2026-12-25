@@ -11,8 +11,8 @@ brand:
 test:
 	cd core && go test ./...
 
+# The Python helpers of Push Manager. Its Rust: make -C hacks/push-manager test-rust
 test-manager:
-	cd hacks/push-manager/src && go test ./semver ./update ./rscript ./wholefile ./plugintree ./vst3scan ./plugins ./pluginracks ./safestart
 	cd hacks/push-manager/src/plugins/helper && for t in formats unpack plugin_job; do python3 -B test_$$t.py || exit 1; done
 
 test-remote-script:
@@ -45,7 +45,7 @@ test-race:
 # Before a release. Docker, Go, Rust, python3; more than an hour, so not after each change
 test-all: test vet test-race test-manager test-remote-script test-hacks test-scripts
 	scripts/third-party.sh check
-	$(MAKE) -C hacks/push-display test-guard test-rust test-compare
+	$(MAKE) -C hacks/push-display test-guard test-rust
 	$(MAKE) -C hacks/push-manager test-rust
 	$(MAKE) -C hacks/push-catalog test-rust
 

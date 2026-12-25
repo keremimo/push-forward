@@ -28,9 +28,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sync::{At, Helpers, Look, Outcome, clear, panicked, sync};
 use top::{May, There, Top};
 
-/// All routes are here. false: Go answers them.
-pub const READY: bool = true;
-
 /// {"enabled":true}, in our own folder.
 const SETTINGS: &str = "settings.json";
 /// Of one helper.
@@ -104,7 +101,6 @@ impl Racks {
     }
 
     /// The files are ours now: the timer begins. Called once, by the start of the owner.
-    #[allow(dead_code)] // plugins need it
     pub fn begin(self: &Arc<Self>) {
         let racks = self.clone();
         let begun = thread::Builder::new().name("racks".into());
@@ -129,7 +125,6 @@ impl Racks {
         Ok(())
     }
 
-    #[allow(dead_code)] // plugins need it
     pub fn is_on(&self) -> bool {
         self.state().is_on()
     }
@@ -303,7 +298,7 @@ fn runs() -> Refused {
     Refused::new(StatusCode::CONFLICT, "a run is going")
 }
 
-/// They do not ask Go for the turn, as today: racks touch nothing that a job or an update changes.
+/// They take no turn: racks touch nothing that a job or an update changes.
 pub fn routes(racks: Arc<Racks>) -> Router {
     macro_rules! route {
         ($f:path) => {{

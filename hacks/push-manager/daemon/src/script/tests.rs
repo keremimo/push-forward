@@ -300,9 +300,6 @@ fn folders_come_first_then_vendors() {
         let tree = build(plugins, folders);
         assert_eq!(shape(&tree), want);
     }
-    let tree = build(&abc[..1], &[folder("A", &[], &[folder("B", &["A"], &[])])]);
-    assert_eq!(tree.find(&["A", "B"]).map(|n| n.plugins.len()), Some(1));
-    assert!(tree.find(&[]) == Some(&tree) && tree.find(&["A", "Nope"]).is_none());
 }
 
 #[test]

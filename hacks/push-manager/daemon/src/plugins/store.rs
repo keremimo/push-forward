@@ -159,7 +159,7 @@ impl Drop for Steady {
     }
 }
 
-/// P/owner.lock. Go takes the same one. Waits until its owner has ended.
+/// P/owner.lock. Older releases take the same one. Waits until its owner has ended.
 fn own(dir: &Path, link: &Link) -> io::Result<File> {
     DirBuilder::new().recursive(true).mode(0o755).create(dir)?;
     let path = dir.join(LOCK);

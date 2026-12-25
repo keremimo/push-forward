@@ -156,7 +156,7 @@ impl Push {
         Push::with(|_, _| {}, |_| {})
     }
 
-    /// Changes of what we use, of the recipe that the rows know, and of what Go says.
+    /// Changes of what we use, of the recipe that the rows know, and of what hello says.
     fn with(change: impl FnOnce(&mut Plugins, &mut Recipe), says: impl FnOnce(&mut Value)) -> Push {
         let part = Part::with(says);
         let mut bench = Bench::new();
@@ -312,7 +312,7 @@ impl Push {
             .unwrap();
     }
 
-    /// A connection as Go hands it over.
+    /// A connection as front.rs hands it over.
     fn connect(&self) -> UnixStream {
         let (ours, theirs) = UnixStream::pair().unwrap();
         ours.set_read_timeout(Some(Duration::from_secs(10)))

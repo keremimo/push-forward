@@ -1,4 +1,4 @@
-//! midi.json beside hack.json: lights and remapping. Same file as Go's, so both can read it.
+//! midi.json beside hack.json: lights and remapping. Older releases read it too.
 
 use super::http::Fields;
 use super::lights::Light;

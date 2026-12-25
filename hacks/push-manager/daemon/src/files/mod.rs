@@ -31,9 +31,6 @@ use steps::Steps;
 use tokio::sync::OwnedMutexGuard;
 use tokio::time::Instant;
 
-/// All routes are here. false: Go answers them.
-pub const READY: bool = true;
-
 /// What all routes share.
 struct Files {
     app: Arc<App>,

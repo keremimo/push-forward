@@ -61,7 +61,7 @@ struct Desk {
 
 /// What nobody outside may ask.
 fn hidden(path: &[u8]) -> bool {
-    path.starts_with(b"/inside/") || path == b"/ping"
+    path.starts_with(b"/inside/")
 }
 
 /// `slices`: all routes of them. The first: for requests from inside.

@@ -1,5 +1,5 @@
 //! Folders, copies and hashes. All that the store changes on the disk goes through `Disk`, in single
-//! steps. It can end before each of them (power, kill, the end of Go), and `clean_up` puts it right.
+//! steps. It can end before each of them (power, kill, our own end), and `clean_up` puts it right.
 
 use super::job::Job;
 use crate::files::place::{Folder, NOT_PLAIN, Owner, reason, rename_new, rename_over, temporary};
@@ -167,7 +167,7 @@ pub fn hash_file(folder: &Folder, name: &OsStr, clock: Clock) -> Done<String> {
     pieces(&mut file, name, |_| clock.late())
 }
 
-/// One hash over paths and contents of a bundle, the same as in Go.
+/// One hash over paths and contents of a bundle.
 pub fn hash_tree(folder: &Folder, name: &OsStr, clock: Clock) -> Done<String> {
     hash_but(folder, name, "", clock)
 }
@@ -270,7 +270,7 @@ impl Disk {
         &self.steps
     }
 
-    /// Before each change. Err: Go has ended, another owner can come.
+    /// Before each change. Err: our end has begun, another owner can come.
     #[cfg_attr(not(test), allow(unused_variables))]
     fn begin(&self, what: &str, folder: &Folder, name: &OsStr) -> Done {
         #[cfg(test)]
@@ -293,7 +293,7 @@ impl Disk {
         rename_new(from, old.as_ref(), to, new.as_ref()).map_err(|e| fault(new.as_ref(), e))
     }
 
-    /// The second half of a step: also when Go has ended. Never replaces anything.
+    /// The second half of a step: also when our end has begun. Never replaces anything.
     pub fn rename_too(&self, from: &Folder, old: &OsStr, to: &Folder, new: &OsStr) -> Done {
         #[cfg(test)]
         cut::step("rename too", from, old, false)?;

@@ -74,8 +74,7 @@ Tells if our screen is on, and turns it off before a system update of the Push.
   the last **Restart Live** put in.
 - `prepare` and `on` need no body. They answer `{"ok": true, "state": {...}}`, with the new state,
   or `{"ok": false, "error": "<sentence>"}`. They can take some seconds, 4 minutes at most.
-- 503: Push Manager starts its Rust part again (plain text, `Retry-After: 1`); also for `/api/update/*` and
-  `/api/presets*`. Nothing was changed.
+- While Push Manager starts, requests wait until it answers.
 - 409: a plugin job, a restart of Live or an update of this software runs, Push Catalog is busy, hacks
   are still being turned on, or something else is being changed. 501: `/etc/init.d/push3` does not
   ask the start check, or loads the screen without it ("Run install.sh once from a computer."), or
@@ -100,7 +99,7 @@ README, "Plugins page", has the full field list and the table of status codes.
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| GET | `/api/plugins` | | `{rows, job, scan, restart_needed, restarting, windows, error}`, always 200, but 503 while Push Manager starts its Rust part again |
+| GET | `/api/plugins` | | `{rows, job, scan, restart_needed, restarting, windows, error}`, always 200 |
 | POST | `/api/plugins/install` | `{"id"}` | Starts a job: a recipe's plugin and presets, or what is missing of them |
 | POST | `/api/plugins/add` | multipart: a field `relativePath` before each file part | Starts a job with the user's files, when all of them have arrived |
 | POST | `/api/plugins/cancel` | | Stops the job, at the next moment where it can take its work back |
@@ -133,9 +132,9 @@ phase:   "" | "restart" | "staged" | "ready" | "removing"
 - Status codes: 400 bad request, 403 another web site or read-only mode, 404 not known,
   405 wrong method, 409 not now (a job, a restart, a removal, an update of this software, or
   push-manager is still starting), 422 scanning cannot be turned on, 500 file error, 503 not possible on this
-  system, or the Rust part starts again (plain text, `Retry-After: 1`). Only `/add`: 408 too slow, 413 too big, 507 not enough space.
+  system. Only `/add`: 408 too slow, 413 too big, 507 not enough space.
 - `/api/vst3`, `/api/pluginracks*` and `/api/live/plugin-folders*` follow the same rules: 403 for a
-  change in read-only mode, 503 while the Rust part starts again. JSON keys must be exact, and nothing
+  change in read-only mode. JSON keys must be exact, and nothing
   may follow the JSON (400).
 - There is one job at a time. Do not send a request again by yourself after a 409: a late
   restart can cost the user an unsaved Set.
@@ -188,7 +187,7 @@ JSON `remoteView`:
 push-manager renders that view with `core/gfx/widgets.RenderList`, and posts
 every button press back to the same hack as `{cc, value}`. The hack owns all
 state; push-manager only renders and forwards input. See
-`src/remote_panel.go` in `docs/architecture.md` and push-manager's README
+push-manager's README
 for the full field list.
 
 ## Push Display — shared memory protocol
@@ -223,14 +222,14 @@ in a browser. It fetches one PNG at a time into a `<canvas>` from
 `GET /api/display/mirror/frame[?since=<seq>]`: the newest frame as a PNG, 1920x320 (the 960x160 screen at 2x, each pixel repeated 2x2),
 its number in the `X-Mirror-Seq` header, and `204` with no body when `since`
 is already the newest number. The `204` comes after up to 1 second. A new picture in
-that time is sent at once. (When Go's own code answers, the `204` comes at once.) An MJPEG stream was tried first; Chrome showed
+that time is sent at once. An MJPEG stream was tried first; Chrome showed
 its newest frame late, about one screen change behind, so it was removed.
 Both routes return 503 when the hook has no mirror file (an older
 `push_hook.so`, or Push3 not restarted since the install). Without a viewer,
 push-manager does no work for it. The picture is read at most 15 times a second,
 to keep the CPU cost low. If the hook stopped in the middle of a frame, the frame
 route answers 503 too, unless somebody watched in the last 10 seconds.
-The code is in `hacks/push-manager/daemon/src/picture.rs`; Go's own: `display_mirror.go`.
+The code is in `hacks/push-manager/daemon/src/picture.rs`.
 
 The source is a second shared-memory file, `/data/push-hack/hacks/push-display/mirror`,
 permissions 0666. The hook is the only writer; push-manager maps it read-only.

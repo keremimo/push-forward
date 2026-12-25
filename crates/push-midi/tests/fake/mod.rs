@@ -1,4 +1,4 @@
-//! Stands in for the kernel, the same as crates/compare/go/seq (README there): writes down each call
+//! Stands in for the kernel (rules in crates/compare/README.md): writes down each call
 //! as the recordings have it, answers like the sequencer of Linux 5.15. Time is made up.
 //!
 //! Two ways: with a list as text (recordings) each file gets each event. With `ports` the list, the

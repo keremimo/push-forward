@@ -4,7 +4,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 
 - **Port:** 7701
 - **Access:** `http://push.local:7701` (on Push hotspot or local network)
-- **Binary:** Go, linux/amd64, ~8–15MB RSS, `Nice=19`, `MemoryMax=64M`
+- **Binary:** Rust, linux/amd64, static, `Nice=19`, `MemoryMax=64M`
 - **Source:** `hacks/push-manager/daemon/` (Rust), the web page in `hacks/push-manager/src/ui/`
 
 ---
@@ -57,7 +57,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `GET` | `/api/display/mirror/frame` | The newest screen frame as one PNG, 1920×320: the 960×160 screen with every pixel repeated 2×2 on the Push (`mirrorScale`), so the page can show it at 960 CSS pixels wide and stay sharp on a Retina display. Its number is in `X-Mirror-Seq`. `?since=<seq>` returns `204` with no body when nothing changed. This answer comes after up to 1 second: a new picture in that time is sent at once. If the hook stopped in the middle of a frame, the answer is 503, unless somebody watched in the last 10 seconds. At most 15 new pictures a second, encoded only when the pixels changed and only when asked. Lossless, so text and colors stay exact. (An MJPEG stream was tried first and lagged in Chrome.) |
 | `GET` | `/api/assets/<path>` | Proxy Push's own PNG assets from `/opt/push3/products/push3/assets/Images/`. Cached 24h. |
 | `GET` | `/about` | A page with the version, the credit to the original project, the licence and the trademark line. `/about/third-party.txt` has the licences of others' code in our programs. |
-| `GET` | `/api/status` | Health check + config summary. `hack_version` is the release this binary was built from (`version` is the `hack.json` field). `parts` says who answers the routes of Files and of the screen picture, see "The part in Rust". |
+| `GET` | `/api/status` | Health check + config summary. `hack_version` is the release this binary was built from (`version` is the `hack.json` field). `parts` is for older hacks: see "Two processes". |
 | `GET` | `/api/midi/events?n=<N>` | Return last N MIDI events from ring buffer (default 50). JSON: `{connected, total, write_idx, events[]}` |
 | `GET` | `/api/midi/stream` | SSE stream of live MIDI events. Sends `event: connected` on open, then `data: {json}` per event. |
 | `POST` | `/api/midi/filter` | Set MIDI intercept (409 while Home or an app owns the surface, unless from the owning app). JSON body: `{"enabled": true\|false, "pass_cc": [85, 86]}`. `pass_cc` (CC 0-87) lists buttons that still reach Live while intercept is on; it is replaced on every enable and cleared on disable. Enabling through this API also means a hack paints the LEDs, so push-manager repaints Live's LEDs when the filter goes off. Writes to `midiflt` shm file read by push_hook.so. When enabled, the `snd_seq_event_input` hook inside Push3's process neutralizes Note On/Off, CC, Poly Pressure, Program Change, Channel Pressure, and Pitch Bend events (types 6–13) before RtMidi reads them — Live sees no input. SysEx and Active Sensing always pass through. When intercept goes off after the LEDs were cleared (Shadow UI, chord), push-manager repaints Push's button and pad LEDs by sending Shift and a pad-mode change to Push3's own MIDI input (see `docs/push3-internals.md`, "LED state after intercept OFF"). |
@@ -73,7 +73,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/midi/mapping` | Upsert one remap rule. Body: `{src_type,src_ch,src_num,relative,out_type,out_ch,out_num,out_min,out_max,name?}` (`src_type`/`out_type` = `cc`\|`note`). Keyed by `<src_type>:<src_ch>:<src_num>`. Persisted to `midi.json`. |
 | `DELETE` | `/api/midi/mapping[?key=cc:0:20]` | Delete one rule by key, or all rules if no `key`. |
 | `POST` | `/api/midi/mapping/config` | Set remap config. Body: `{enabled, require_intercept, out_client, out_port}`. `enabled` gates all remapping; `require_intercept` restricts it to when MIDI intercept is ON; `out_client`/`out_port` is the destination writable port (from `/api/midi/ports?writable=1`). |
-| `GET` | `/api/presets` | Preset index. Query params `filter` (category: `Instruments`/`Audio Effects`/`MIDI Effects`/`Drums`, empty=all) and `q` (case-insensitive name substring). Returns `{count, total, presets:[{name,path,category,is_rack}]}`. Filesystem-scanned (`src/presets.go`); never touches Live. |
+| `GET` | `/api/presets` | Preset index. Query params `filter` (category: `Instruments`/`Audio Effects`/`MIDI Effects`/`Drums`, empty=all) and `q` (case-insensitive name substring). Returns `{count, total, presets:[{name,path,category,is_rack}]}`. Filesystem-scanned (`daemon/src/presets.rs`); never touches Live. |
 | `POST` | `/api/presets/refresh` | Rescan the preset index (after installing Packs). Returns `{ok, count}`. |
 | `POST` | `/api/live/load` | Load a preset onto Live's selected track. Body `{"name":"…","category":"Instruments"}`. Sends `browser.load` to the PushHack Remote Script over `127.0.0.1:7704`. Returns `{ok}` or `{ok:false, error}`. Requires the PushHack Remote Script active in Live. With `"type":"plugin"` it loads a VST3 plugin: `name` is the plugin and the optional `preset` is one of its presets (sends `browser.load_plugin`). `{ok:true}` means Live loaded it; otherwise `error` says why. |
 | `GET` | `/api/live/plugins` | Plugins Live has scanned: `{ok, plugins:[{vendor,name,presets:[…]}]}`. Sends `browser.list_plugins`. Needs the PushHack Remote Script. |
@@ -162,15 +162,15 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 }
 ```
 
-CPU is sampled over a single 250ms window: two `/proc/stat` readings for overall CPU%, plus two `/proc/<pid>/stat` readings per watched process. `top_procs` lists Ableton Index, Live, Push3, and push-manager sorted in that fixed order; a process is omitted if its PID is not found. "Push Manager" counts both of its programs together, the Go one and the Rust one (`pm-parts`). `hotspot_password` is read from the first non-empty `hotspot_password` key found in any `PushPreferences.json` matching `/data/.config/Ableton/Live */PushPreferences.json`; omitted if not found.
+CPU is sampled over a single 250ms window: two `/proc/stat` readings for overall CPU%, plus two `/proc/<pid>/stat` readings per watched process. `top_procs` lists Ableton Index, Live, Push3, and push-manager sorted in that fixed order; a process is omitted if its PID is not found. "Push Manager" counts both of its processes together. `hotspot_password` is read from the first non-empty `hotspot_password` key found in any `PushPreferences.json` matching `/data/.config/Ableton/Live */PushPreferences.json`; omitted if not found.
 
-**Battery:** The `battery` field comes from the power-state SysEx on the Live Port (`power.go`), not from sysfs (`/sys/class/power_supply/` is empty on Push 3). push-manager only listens: Push3 asks for the state once a second. `percent` is the battery level. `status` is `Charging`, `Plugged in` or `Discharging`. The Stats bar is blue, red at 10 % or less, green at 100 %. The field is left out until the first reply arrives (about 30 s after a cold boot) and when no reply came for 5 s.
+**Battery:** The `battery` field comes from the power-state SysEx on the Live Port (`daemon/src/screen/power.rs`), not from sysfs (`/sys/class/power_supply/` is empty on Push 3). push-manager only listens: Push3 asks for the state once a second. `percent` is the battery level. `status` is `Charging`, `Plugged in` or `Discharging`. The Stats bar is blue, red at 10 % or less, green at 100 %. The field is left out until the first reply arrives (about 30 s after a cold boot) and when no reply came for 5 s.
 
 ---
 
 ### VST3 scanning switch
 
-The **System** tab shows four cards, three in a row (PushHack Remote Script, VST3 Plugins, the update of this software, AbletonOS update). On a narrow screen they stack. The **VST3 PLUGINS** card shows if Live scans for VST3 plugins, how many plugins are in `/data/.vst3`, and a button to turn scanning on or off. Code: `vst3.go` (routes) and `vst3scan/` (logic, tested off the device).
+The **System** tab shows four cards, three in a row (PushHack Remote Script, VST3 Plugins, the update of this software, AbletonOS update). On a narrow screen they stack. The **VST3 PLUGINS** card shows if Live scans for VST3 plugins, how many plugins are in `/data/.vst3`, and a button to turn scanning on or off. Code: `daemon/src/live/`.
 
 Live reads the flag only at start. Live has no call to scan again, and a change to the file while Live runs has no effect (tested 2026-11-09). So the button restarts the Push stack:
 
@@ -199,7 +199,7 @@ Two programs run while a window is open, both as user `ableton`, on the last pro
 - **Xvnc** from TigerVNC 1.16.2, the screen. It is fetched on first use (15 MB, fixed SHA-256) into `/data/push-hack/plugin-window/xvnc-1.16.2/`. It opens no network port, only a Unix socket, and needs a key. If the Push lacks one of its libraries, the page names it. A folder `lib/` beside `Xvnc` is searched first.
 - **`plugin-window`** ([window/](window)), which loads the plugin and shows its window there. It is built into `push-manager`.
 
-The page is [noVNC](src/ui/novnc/README.md). Its WebSocket is taken by Go and given to the Rust part, which checks the origin and a token that works once.
+The page is [noVNC](src/ui/novnc/README.md). Push Manager checks the origin of its WebSocket, and a token that works once.
 
 One window at a time. It ends when: the user closes it, no page shows it for 30 seconds, nobody uses it for 15 minutes, the plugin gives no sign of life for 60 seconds, both programs together need more than 800 MB, or Push Manager ends. It does not open with less than 1000 MB of free memory.
 
@@ -223,7 +223,7 @@ One window at a time. It ends when: the user closes it, no page shows it for 30 
 
 ### Plugins page
 
-The **Plugins** page installs VST3 plugins with their presets, and removes them. For the user's view, see [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md#the-plugins-page). To add a plugin to the list, see [docs/plugin-recipes.md](../../docs/plugin-recipes.md). Code: `plugins_http.go` (routes), `plugins_job.go` (the one job), `plugins_upload.go` (`/add`), `plugins/` (the work, tested off the device), `ui/app.js` (the page).
+The **Plugins** page installs VST3 plugins with their presets, and removes them. For the user's view, see [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md#the-plugins-page). To add a plugin to the list, see [docs/plugin-recipes.md](../../docs/plugin-recipes.md). Code: `daemon/src/plugins/` and `src/ui/app.js` (the page).
 
 **`GET /api/plugins`** answers 200 with this JSON. It runs no helper and reads no plugin, so the page can ask every second while a job runs.
 
@@ -296,7 +296,7 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
 | `job` | The job that runs, or the last one. `what` is `install`, `add`, `windows` or `""`. `id` is the recipe, for `install`. `done` and `total` are bytes; `total` 0 means not known. `notes` are sentences for the user, `error` is one. They stay until the next job starts. A Live restart adds to them. |
 | `scan` | The VST3 scanning switch: `on`, `off` or `unknown`. |
 | `restart_needed` | A plugin waits for `/restart`. Windows plugins that are off and out of the way do not count. Also when `windows.settings` is there. |
-| `windows` | The switch for Windows plugins. `on`: the switch. `ready`: Wine and yabridge are whole. `installed`: they are on the disk. `bytes`: how much they use. `download`: what turning on downloads. `waits`: it is off, and a Windows plugin is still in Live's folder, until `/restart`. `settings`: only there, and `true`, when a plugin stored something in its window that Live gets at `/restart`. Missing while Go answers. |
+| `windows` | The switch for Windows plugins. `on`: the switch. `ready`: Wine and yabridge are whole. `installed`: they are on the disk. `bytes`: how much they use. `download`: what turning on downloads. `waits`: it is off, and a Windows plugin is still in Live's folder, until `/restart`. `settings`: only there, and `true`, when a plugin stored something in its window that Live gets at `/restart`. |
 | `restarting` | A Live restart is going on. |
 | `error` | Why nothing can change now, or what went wrong at the last restart: Live could not be stopped (then no plugin changed), scanning could not be switched, or Live did not start again. It stays until the next restart. `""` if all is well. |
 
@@ -328,13 +328,13 @@ curl -F 'relativePath=Lead.vital' -F 'file=@Lead.vital' http://push.local:7701/a
 
 **The question before Restart Live** names each plugin that goes away. Push Manager does not know if the open Set uses it: the PushHack Remote Script has no call that lists the devices of a whole Set.
 
-**Windows plugins** are only in the Rust part (`daemon/src/plugins/windows.rs`). How they work: [docs/architecture.md](../../docs/architecture.md), "Windows plugins". While Go answers, it leaves them where they are, and `/windows` and an install of a Windows recipe say 409.
+**Windows plugins:** `daemon/src/plugins/windows.rs`. How they work: [docs/architecture.md](../../docs/architecture.md), "Windows plugins".
 
 **A restart** stops Live, puts plugins in and takes them out (20 seconds at most), and starts Live again. Then, with Live back, it deletes the old plugins and the presets that came with a removed plugin. If scanning is off and a managed plugin needs it, the same restart turns it on. The start is tried 3 times, until Live really runs. If push-manager dies while Live is stopped, a second process starts Live (see "VST3 scanning switch" above).
 
 ## Safe start
 
-At each start of the Push app, the script `start-guard` of [push-display](../push-display/README.md) decides if our screen is loaded. Push Manager reads its answer and can change it. Code: `safestart_http.go` (routes, quiet start) and `safestart/` (the work, tested off the device). The fields and reasons are in [docs/api-reference.md](../../docs/api-reference.md), "Safe start".
+At each start of the Push app, the script `start-guard` of [push-display](../push-display/README.md) decides if our screen is loaded. Push Manager reads its answer and can change it. Code: `daemon/src/safestart/`. The fields and reasons are in [docs/api-reference.md](../../docs/api-reference.md), "Safe start".
 
 **Prepare for update** (`POST /api/safestart/prepare`):
 
@@ -346,7 +346,7 @@ At each start of the Push app, the script `start-guard` of [push-display](../pus
 
 **Turn it back on** (`POST /api/safestart/on`) sets the count of failed starts to 0, removes `off`, and then turns the hacks on again if the note `suspended` is there. For the reason `version` it also allows this one AbletonOS version. If a file cannot be written, it stops before the hacks: a prepared Push stays ready. If one hack does not start, the screen still comes back, and the answer names the hack. The reason is then `suspended` until all hacks are on. If the screen cannot come back (reason `guard` or `watcher`), the same call still turns the hacks on.
 
-**Is the Push ready for the update?** Push Manager looks at the running Push app, not only at its files. It says "Ready" only if the Push is prepared, this is a quiet start, and a Push app runs without the hook. In all other cases it says "Not ready", also when the Push app cannot be read. The table is in [docs/push3-internals.md](../../docs/push3-internals.md), "Safe start". Code: `safestart/hook.go` and `prepared` in `safestart/safestart.go`.
+**Is the Push ready for the update?** Push Manager looks at the running Push app, not only at its files. It says "Ready" only if the Push is prepared, this is a quiet start, and a Push app runs without the hook. In all other cases it says "Not ready", also when the Push app cannot be read. The table is in [docs/push3-internals.md](../../docs/push3-internals.md), "Safe start". Code: `daemon/src/safestart/hook.rs`.
 
 If `push-catalog -resume` needs more than 2 minutes, it goes on by itself. Until it ends, both routes answer 409. They also answer 409 when Push Catalog is doing something else.
 
@@ -354,7 +354,7 @@ Nothing here restarts Live or the Push app. The user turns the Push off and on.
 
 **On the web page:** a yellow bar on every page tells why the screen is off (or that the hacks are still off, reason `suspended`), with one button. It reads the state when the page loads, when the tab comes back to the front, and when you open System. While the Push is prepared, it also reads it every 5 seconds. "Ready" shows only from an answer that is less than 10 seconds old, never while a press runs, and never from before the tab was hidden. If a request fails or takes more than 4 seconds, the page says "Push Manager does not answer", and asks again by itself. After a press it says what to do next. An error stays in the bar until you press **Dismiss** or the state changes. For the reason `crashes` it names the newest plugins. The System page has the card **AbletonOS update** with the button **Prepare for update**. It asks once.
 
-**On the Push screen:** the SYSTEM tab has `PREPARE UPDATE` on button 1. The first press asks. Press button 1 again within 8 seconds to confirm. Any other key cancels. Another tab, a knob, or closing the Shadow UI cancels too (the same for the VST3 switch). For half a second after a run, button 1 does nothing. When the Push is prepared, the tab says if the update may start, and button 1 is `CANCEL` (one press). The other reasons show only on the web page. Code: `ui_safestart.go`.
+**On the Push screen:** the SYSTEM tab has `PREPARE UPDATE` on button 1. The first press asks. Press button 1 again within 8 seconds to confirm. Any other key cancels. Another tab, a knob, or closing the Shadow UI cancels too (the same for the VST3 switch). For half a second after a run, button 1 does nothing. When the Push is prepared, the tab says if the update may start, and button 1 is `CANCEL` (one press). The other reasons show only on the web page. Code: `daemon/src/screen/list/system.rs`.
 
 **Quiet start:** when Push Manager starts, the Push is prepared, and no running Push app has `push_hook.so` loaded, it runs its web page only. First it gives the buttons and the screen back to Live in the files `midiflt` and `framebuf`, if an app had them. It does not open the display memory, a MIDI port or Home, and it does not update the plugin racks. Routes that need the screen answer 503 (`/api/display/direct`: 409). `/api/midi/ports` answers with an empty list, and the header `X-Push-Hack-Note` says why. After **Turn it back on**, this lasts until the next start of Push Manager.
 
@@ -366,14 +366,14 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
 
 ## Security model
 
-- **Path traversal prevention:** every path is checked twice (`daemon/src/files/place.rs`; Go's own code: `src/files.go`). First the text of the path must be under `allowed_roots`. Then all links in it are followed, and the result must be under the real folder of a root again. If not, the answer is 403 and `This link leads out of the folders that Push Manager may use.` If the root itself is not there, the answer is 404.
+- **Path traversal prevention:** every path is checked twice (`daemon/src/files/place.rs`). First the text of the path must be under `allowed_roots`. Then all links in it are followed, and the result must be under the real folder of a root again. If not, the answer is 403 and `This link leads out of the folders that Push Manager may use.` If the root itself is not there, the answer is 404.
   - Links from one allowed root to another work.
-  - After the check, all work goes through opened folders and single names, and no link is followed any more. If somebody changes a folder into a link after the check, the answer is 409 `Somebody changed this folder just now. Try again.` (Go's code uses `os.Root` here. There such a link can still lead to another folder in the same root.)
+  - After the check, all work goes through opened folders and single names, and no link is followed any more. If somebody changes a folder into a link after the check, the answer is 409 `Somebody changed this folder just now. Try again.`
   - Delete and rename act on a link itself, never on its target.
   - A folder ZIP leaves out links to folders, broken links and links that lead out. The log names them.
   - Only plain files can be read. A pipe, a socket or a device gets 403, and a folder ZIP leaves it out. Any other error ends the ZIP, and the download fails.
 - **Advanced mode:** the checkbox on the home page adds `advanced=1` to `/api/roots`, `/api/list` and `/api/download`. Then `/data` is a root, hidden files show, and any path under `/data` can be listed or downloaded. It is read-only: upload, delete, rename and copy stay on `allowed_roots`, and a folder ZIP is refused outside them. The choice is kept in the browser (`localStorage`).
-- **Changes from other web sites:** only Push Manager's own page can change something from a browser. `src/origin.go` checks every request before its route runs (`http.CrossOriginProtection`: the headers `Sec-Fetch-Site` and `Origin`).
+- **Changes from other web sites:** only Push Manager's own page can change something from a browser. `daemon/src/origin.rs` checks every request before its route runs (the headers `Sec-Fetch-Site` and `Origin`).
   - A `POST`, `PUT` or `DELETE` from a page on another host or another port gets 403 and `{"ok": false, "error": "This request comes from another web site."}`. This includes the page of a hack on the same Push.
   - `/api/delete`, `/api/unmount`, `/api/live/play`, `/api/live/stop` and `/api/surface/session` also act on `GET`. A `GET` or `HEAD` to them from any browser gets 403.
   - Hacks and `curl` do not send these headers, so they work as before. The page of a hack calls the hack's own server, and that server calls Push Manager. Do not copy the browser's `Origin` or `Sec-Fetch-Site` header into that call.
@@ -391,7 +391,7 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
 - **Free space:** on the Push's own disk 1 GiB always stays free, because Live may record. If an upload or a copy needs more, the answer is 507 and nothing is left of it.
 - **Other programs of the Push first:** on the Push's own disk, Push Manager writes in parts of 4 MiB. Of one file, the next part comes only when the part before is on the disk. All actions together have at most 16 MiB on their way. There is a real sync only for a copy or when a file is replaced, always before the new file or folder gets its name. Before it begins, all of these parts are on the disk: else the disk's journal waits for them, and a recording in Live waits for the journal. Only the new files and folders of a copy, and uploaded files that replace others, are synced. So data that other programs left waiting is not written with it. Of many files, 64 are synced in one go, then other actions have their turn. On ext4 with a journal, as on the Push, such a group needs only one `fsync`: first the data of all its files is written, then the last one gets its own time once more, and the `fsync` of this one writes everything that the journal has until then. An `fsync` for each file would fill the journal of the Push, which has only 4 MB, and Live waits while it is emptied. On any other disk each file gets its own `fsync`. Only if another program has moved such a file away meanwhile, Push Manager syncs the whole disk. Plugins and preset sets are installed in the same way, in the same groups. The Python helper that unpacks them writes in the same parts, has 8 MiB waiting at most and never syncs. On a USB drive Live does not record, so there Push Manager syncs after every 16 MiB.
 - **Errors of the Push's own disk:** if the disk does not take a part of an upload or a copy, the answer is an error and nothing is saved. Push Manager does not wait for an upload of small new files (each less than 4 MiB). If the disk does not take one of those, the answer is already 200, and only the log has the error (`the disk did not take all of ...`).
-- **USB drives:** the answer to an upload, copy, rename or delete comes only when the change is saved on the drive. After it you can pull the drive out. So these actions take longer on a slow drive. Do not pull the drive out before the answer. If the drive reports an error while it saves, the answer is 500 and `The drive reported an error while saving. The change may be lost or not complete`, with the reason. On the Push's own disk Push Manager does not wait: nobody pulls it out, and Live records there. A power cut in the first 30 seconds or so can lose a new file there, but never the old version of a file that was replaced. Code: `daemon/src/files/shelf.rs` and `steps.rs`; Go: `saver` in `src/files.go`. Tests: `make -C hacks/push-manager test-rust` and `test-drives` (Docker).
+- **USB drives:** the answer to an upload, copy, rename or delete comes only when the change is saved on the drive. After it you can pull the drive out. So these actions take longer on a slow drive. Do not pull the drive out before the answer. If the drive reports an error while it saves, the answer is 500 and `The drive reported an error while saving. The change may be lost or not complete`, with the reason. On the Push's own disk Push Manager does not wait: nobody pulls it out, and Live records there. A power cut in the first 30 seconds or so can lose a new file there, but never the old version of a file that was replaced. Code: `daemon/src/files/shelf.rs` and `steps.rs`. Tests: `make -C hacks/push-manager test-rust` (Docker).
 - **Leftovers on a drive:** if you pull a drive out during an upload or a copy, or the power fails, a file `.push-upload-...` can stay on it. On most drives the next upload or copy to that folder removes it when it is older than a day. **On a FAT or exFAT drive Push Manager never removes it, and you should not delete it on the Push either:** it can share its data with a file that is whole, and deleting it would break that file. First let a computer repair the drive (Windows: Properties > Tools > Check. macOS: Disk Utility > First Aid). Then you can delete the leftover.
 - **Drive not plugged in:** an upload or a copy to `/run/media/<name>` needs a real drive there, else the answer is 409 `This drive is not plugged in.` Nothing can be written directly into `/run/media`.
 - **File ownership:** push-manager runs as root. All created/uploaded/copied files and directories are `chown`-ed to match the destination parent directory's owner (new folders too: they get the owner of the deepest folder that was there before). A copied folder keeps its mode, but not the setuid bit. The setgid bit comes from the folder above. This ensures files copied to `/data/Music/` are owned by `ableton:users` and are visible in Push's Live UI.
@@ -580,7 +580,7 @@ With many plugins the flat list is long to scroll. The PLUGINS tab and the web B
 
 ### Shadow UI tabs from other hacks
 
-A hack can own a Shadow UI tab without any Go code landing in push-manager.
+A hack can own a Shadow UI tab without any code of its own in push-manager.
 It declares `shadow_ui` in its `hack.json`:
 
 ```jsonc
@@ -684,7 +684,7 @@ Click active button to toggle direction. "Date" defaults to newest-first.
 > **Note:** Only modification time (`mod_time`) is shown. For audio files recorded on Push this equals the recording timestamp; for project files it equals last-save time.
 
 ### Browser tab
-Preset browser backed by the filesystem index (`presets.go`), no Live access for browsing.
+Preset browser backed by the filesystem index (`daemon/src/presets.rs`), no Live access for browsing.
 - **Search** — debounced text box; matches preset name OR any tag.
 - **Filters** — category, device, source (Core Library / pack / User Library), and a ★ Favourites toggle. Facet values come from `GET /api/presets/facets`. The category dropdown also offers each category's racks as a dedicated pick (**Instrument Racks**, **Audio Effect Racks**, **MIDI Effect Racks** — value `<cat>|rack`, sent as `filter=<cat>&rack=rack`); Drum Racks live under **Drums**.
 - **Tags** — free-form; click `+ tag` on a row to add, `✕` on a chip to remove (`POST /api/presets/meta`). Click a tag chip in the filter row to filter by it.
@@ -709,7 +709,7 @@ Auto-refreshes every 3 seconds. Shows:
 
 ### PushHack Remote Script card
 
-The System page also has a **PushHack Remote Script** card: if the script is in the User Library and the version, if Live runs it, and a hint when Live must be restarted or the script selected in a control-surface slot. If an old `PushHackBrowser` or `PushHackArrangement` is still there, the card lists it with a **Remove** button. Nothing removes an old script by itself: a hack that was not updated yet may still need it. Code: `src/script_status.go`, `src/rscript/`.
+The System page also has a **PushHack Remote Script** card: if the script is in the User Library and the version, if Live runs it, and a hint when Live must be restarted or the script selected in a control-surface slot. If an old `PushHackBrowser` or `PushHackArrangement` is still there, the card lists it with a **Remove** button. Nothing removes an old script by itself: a hack that was not updated yet may still need it. Code: `daemon/src/script/`.
 
 ### Updates
 
@@ -859,7 +859,7 @@ Accessed via "MIDI" button in header. Subscribes to the ALSA sequencer as a seco
 - **Filters** (checked = hidden): Active Sensing (default hidden), SysEx (default hidden), CC (default shown), Note (default shown), Chan Pressure (default hidden) — client-side display filters, no API call
 - **Input port dropdown** (`GET /api/midi/ports` → `POST /api/midi/subscribe`): selects the ALSA source (web UI only — not selectable on-device, see below).
 - **Clear** button — client-side only, does not reset ring buffer
-- **Ring buffer**: 256-slot Go slice, ~7KB — last 256 events always available at `/api/midi/events`
+- **Ring buffer**: 256 slots — last 256 events always available at `/api/midi/events`
 - **Decodes**: Note On/Off, CC, Poly Pressure, Program Change, Channel Pressure, Pitch Bend, SysEx, Active Sensing
 
 **Intercept toggle** (orange tinted, in MIDI tab header area): calls `POST /api/midi/filter`. Writes to the `midiflt` shm file. When enabled, the `snd_seq_event_input` hook inside Push3's process neutralizes incoming MIDI events before RtMidi processes them — Live sees no pad/button/encoder input. Events still appear in the MIDI monitor because our ALSA seq subscription is independent. Event neutralization: the `type` byte is overwritten with `0` (`SND_SEQ_EVENT_NONE`) rather than dropped — this avoids blocking or timing disruption to Push3's MIDI loop. SysEx (`0x82`) and Active Sensing (`0x28`) always pass through unchanged.
@@ -881,25 +881,24 @@ Known ALSA client numbers (may shift with connected devices at boot):
 - `128:0` — USB-A MIDI keyboard / device (if connected)
 - `129:0` / `130:0` — MIDI I/O ports on the back panel
 
-**Implementation** (`src/midi.go`): subscribes to ALSA sequencer directly via raw ioctls (no cgo, pure Go):
+**Implementation** (`crates/push-midi`, `daemon/src/screen/midi.rs`): subscribes to ALSA sequencer directly via raw ioctls:
 1. `open("/dev/snd/seq")`
 2. `CLIENT_ID` ioctl → own client ID
 3. `CREATE_PORT` ioctl — must set `portInfo[addr.client] = ownClientID` or kernel returns `EPERM`
 4. `SUBSCRIBE_PORT` ioctl — sender = target `client:port`, dest = own port
-5. Blocking `read()` loop decodes 28-byte `snd_seq_event` structs; SysEx events are variable-length (flag bit `0x04`)
+5. A loop that waits in the kernel decodes 28-byte `snd_seq_event` structs; SysEx events are variable-length (flag bit `0x04`)
 
-The goroutine blocks on kernel `read()` — zero CPU between events. Subscription target is mutable: `handleMidiSubscribe` updates `midiTargetClient`/`midiTargetPort`, sets `midiSeqFd = -1`, then closes the fd — interrupted read causes goroutine to return and restart with new target.
+No processor time between events.
 
-**Boot-settle defer (USB-A safety).** `initMidiOut()` and `startMidiReader()` — the only `/dev/snd` access in push-manager — are launched from a goroutine that first calls `waitForBootSettle()`, blocking until system uptime ≥ `bootSettleSecs` (30s). Reason: push-manager starts early at boot (init.d S20); opening `/dev/snd` during the ~3–15s window when `snd-usb-audio` probes a USB-Audio device plugged into the USB-A port (e.g. a MIDI keyboard) aborts that device's enumeration and wedges the USB-A hub port (`1-1.2`) until a power cycle. This reproduces only on a **cold power-on** (a warm reboot keeps the hub powered). Deferring `/dev/snd` past the enumeration window fixes it. The HTTP server starts immediately; MIDI/LED/Shadow-UI features come online ~30s after a cold boot. `waitForBootSettle()` is a no-op when push-manager is restarted on an already-running system (uptime already past the threshold). See `CLAUDE.md` § "USB-A port wedge".
+**Boot-settle defer (USB-A safety).** All `/dev/snd` access in push-manager waits (`wait_settled` in `crates/push-midi`) until system uptime ≥ 30s. Reason: push-manager starts early at boot (init.d S20); opening `/dev/snd` during the ~3–15s window when `snd-usb-audio` probes a USB-Audio device plugged into the USB-A port (e.g. a MIDI keyboard) aborts that device's enumeration and wedges the USB-A hub port (`1-1.2`) until a power cycle. This reproduces only on a **cold power-on** (a warm reboot keeps the hub powered). Deferring `/dev/snd` past the enumeration window fixes it. The HTTP server starts immediately; MIDI/LED/Shadow-UI features come online ~30s after a cold boot. `wait_settled` does not wait when push-manager is restarted on an already-running system (uptime already past the threshold). See `CLAUDE.md` § "USB-A port wedge".
 
 ### MIDI Mapping (remap)
 
 Re-maps any Push control (button, pad, or knob) to a user-chosen MIDI CC/Note and
 sends the transformed value to a **user-selected writable output port** (dropdown
-populated by `/api/midi/ports?writable=1`). Implemented in `src/remap.go`;
-`applyRemap()` is called from `processFixedEvent` for every incoming CC/Note event.
-Sending reuses the existing output fd (`sendSeqCCTo`/`sendSeqNoteTo`) — **no new
-ALSA port is created**.
+populated by `/api/midi/ports?writable=1`). Implemented in `daemon/src/screen/remap.rs`;
+it looks at every incoming CC/Note event.
+Sending uses the output that is open already — **no new ALSA port is created**.
 
 - **Source** defined by **Learn** (frontend captures the next `dir:'IN'` event off
   the SSE stream and fills the fields) or **manual** entry (type + channel + number).
@@ -907,7 +906,7 @@ ALSA port is created**.
   Absolute sources (buttons/pads) **scale** the incoming velocity into `[min,max]`
   (fixed-127 buttons → `max`; release → `min` / NoteOff). **Relative** encoders
   (CC 71–79, 14 — auto-detected during Learn) accumulate signed deltas
-  (`decodeRel`) into an absolute value clamped to the range.
+  into an absolute value clamped to the range.
 - **Two toggles:** `enabled` (master), and `require_intercept` (when set, remap
   fires only while MIDI intercept is ON — otherwise it fires regardless of intercept).
 - The original Push→Live message is **not** suppressed by remap; toggle intercept
@@ -930,8 +929,9 @@ any hack's Shadow UI tab). No hack needs a button combination of its own,
 so two hacks can never react to the same press.
 
 The design is `plans/2026-10-17-push-hack-switcher.md`. The code is
-`src/surface.go` (who owns the surface), `src/home.go` (the screen, pads and
-buttons) and `src/surface_io.go` (the gesture, the device side and the API).
+`surface.rs` (who owns the surface), `home.rs` (the screen, pads and
+buttons), `desk.rs` (the device side) and `surface_http.rs` (the API), all in
+`daemon/src/screen/`.
 
 ### Gestures
 
@@ -1036,7 +1036,7 @@ The app knows it stands in: its focus event carries `"device_view": true`
 (`core/pmclient`'s `SurfaceHandler.OnFocusInfo`). It then leaves the buttons
 above to push-manager and navigates tracks the way Push's device view does.
 
-How push-manager knows (`devview.go`): Push3 lights the button of the view
+How push-manager knows (`devview.rs`): Push3 lights the button of the view
 it shows (127; the others 14; 0 while it repaints, which counts for
 nothing) and sends its lights to every subscriber of its output port
 (`Ableton Internal Output`), so push-manager reads them without touching
@@ -1062,12 +1062,12 @@ now), `hold` (the selection you left the app on).
   and the app opens by itself when it connects. After 15 seconds without
   it, Home says the app did not start. If the catalog cannot start it, Home
   says why at once, in the bottom line.
-- The power button gives the surface to Live (`release.go`), also from the
+- The power button gives the surface to Live (`power.rs`), also from the
   Shadow UI and from old hacks that hold it: its press
   is a flag (short or long press) in the power-state SysEx on the Push's
   Live Port, and Push3 asks "shut down?" a second later. Nothing latches. After Cancel, Shift + Help opens Home
   again.
-- push-manager gives the surface to Live when it starts (`release.go`). If the buttons were taken, it also repaints Live's LEDs once MIDI is up.
+- push-manager gives the surface to Live when it starts. If the buttons were taken, it also repaints Live's LEDs once MIDI is up.
   Apps connect again by themselves.
 
 ### Who owns the surface
@@ -1089,7 +1089,7 @@ only while the surface is outside. While Home or an app owns it they get
 409, so nothing else can draw over it. From Home to an app and back, the
 intercept stays on: Live never sees a press in between.
 
-The tests in `src/surface_test.go` hold these rules after every event of
+The tests in `daemon/src/screen/surface/tests.rs` hold these rules after every event of
 10,000 random sequences (gestures, sessions opening and closing, button
 presses, legacy calls, the power button): exactly one owner; the intercept
 and the screen as the table says; only the owner's frames reach the
@@ -1132,15 +1132,14 @@ Push Manager includes an OSD subsystem that briefly displays text on the Push 3 
 
 ### How it works
 
-1. `startOSD()` launches a background goroutine (`osdWorker`) on startup.
-2. Any code sends an `OSDRequest{Text, Duration}` to the buffered channel `osdCh`.
-3. `osdWorker` saves the current display mode, renders the text frame, writes it to `framebuf`, and sets mode=2 (takeover).
-4. After `Duration`, the goroutine restores the saved mode.
-5. A new request before the timer fires cancels the pending restore — only the latest timer triggers the restore. The saved mode is the one that was active before the _first_ OSD in a burst.
+1. Code asks for a message with a text and a duration (`Osd::show` in `daemon/src/screen/osd.rs`).
+2. A thread of its own saves the current display mode, draws the text, writes it to `framebuf`, and sets mode=2 (takeover).
+3. After the duration it restores the saved mode.
+4. A new message before that cancels the pending restore — only the latest one triggers it. The saved mode is the one that was active before the _first_ message in a burst.
 
 ### Text rendering
 
-Uses `golang.org/x/image/font/basicfont.Face7x13` (7×13 px, pure Go, no CGo). Each glyph is rendered at 1× then scaled 2× (nearest-neighbour pixel doubling) for a readable 14×26px effective size on Push's 3.5" display. Text is white on black, horizontally and vertically centered on the 960×160 canvas.
+Uses the font basicfont (7×13 px, `crates/push-draw/src/text.rs`). Each glyph is rendered at 1× then scaled 2× (nearest-neighbour pixel doubling) for a readable 14×26px effective size on Push's 3.5" display. Text is white on black, horizontally and vertically centered on the 960×160 canvas.
 
 ### Current triggers
 
@@ -1169,7 +1168,7 @@ default:
 
 ## LED control
 
-Set any Push 3 button or pad LED colour from Go or the web UI.
+Set any Push 3 button or pad LED colour over the API or the web UI.
 
 ### Write path
 
@@ -1179,20 +1178,10 @@ Only **ALSA sequencer → port 16:0** reaches Push hardware. Confirmed dead ends
 
 The correct path is the same as `RtMidi Output Client` (client 130): open `/dev/snd/seq`, create a port with `CAP_READ|CAP_SUBS_READ`, write `snd_seq_event` with `queue=QUEUE_DIRECT(253)` and `dest={client=16, port=0}`. No explicit subscription needed for direct-addressed events.
 
-### Implementation (`midi.go`)
+### Implementation
 
-`initMidiOut()` opens a **separate** persistent `core/alsaseq.Client` (not shared with the reader, which gets closed on subscription changes), stored in `midiOut`. The output port is named **Push Manager**; the receive port is named **Push Manager In**.
-
-```go
-// Light up first top-left button (CC 102) with palette index 127 (red)
-sendSeqCC(0, 102, 127)
-
-// Turn it off
-sendSeqCC(0, 102, 0)
-
-// Light pad 36 (bottom-left) white
-sendSeqNote(0, 36, 127)
-```
+`Out` in `crates/push-midi`: a sequencer client of its own, not shared with the reader. The output port is named
+**Push Manager**; the receive port is named **Push Manager In**. `daemon/src/screen/lights.rs` sends the lights.
 
 ### Colour palette
 
@@ -1265,9 +1254,9 @@ The picture is drawn by `crates/push-draw/examples/splash.rs` (basicfont 7×13 @
 
 ### Stage B — push-manager (starts when the hook grace ends)
 
-On the first successful shm connection, `scheduleStartupSplash()` (guarded by `sync.Once`) plays a starfield for 5 seconds (`splash_stars.go`): 150 stars fly out from the centre at 30 fps, over the static text "Loading..." on a small black plate. The version (`buildVersion`) shows in small grey text at the bottom. Then it restores `mode=0`.
+On the first successful shm connection, push-manager plays a starfield, once, for 5 seconds (`daemon/src/screen/stars.rs`): 150 stars fly out from the centre at 30 fps, over the static text "Loading..." on a small black plate. The version shows in small grey text at the bottom. Then it restores `mode=0`.
 
-The hook ignores the display mode for its first 8 seconds (`BOOT_GRACE_SECS`), and at a cold boot Push3 starts after push-manager. A splash that ran inside that time was never drawn, and the hook then showed the last frame, frozen. So the splash waits for Push3 to run (up to 90 s), writes its first frame and sets `mode=2` while the hook still ignores it, and starts the starfield when Push3 is 8 seconds old. It reads Push3's age from `/proc` (`src/hookage.go`), so the hook needs no change. When push-manager restarts alone and Push3 is already old, the splash starts at once. If Push3 never appears, it is skipped.
+The hook ignores the display mode for its first 8 seconds (`BOOT_GRACE_SECS`), and at a cold boot Push3 starts after push-manager. A splash that ran inside that time was never drawn, and the hook then showed the last frame, frozen. So the splash waits for Push3 to run (up to 90 s), writes its first frame and sets `mode=2` while the hook still ignores it, and starts the starfield when Push3 is 8 seconds old. It reads Push3's age from `/proc` (`daemon/src/screen/hook.rs`), so the hook needs no change. When push-manager restarts alone and Push3 is already old, the splash starts at once. If Push3 never appears, it is skipped.
 
 ### Fallback
 
@@ -1296,9 +1285,9 @@ workaround — the hack must not be active when the update runs. See the README 
 
 ## Live log marker (support detection)
 
-`startLiveLogMarker()` (launched from `main()`, in `src/live_log.go`) lets Ableton support confirm
-push-hack is installed by reading nothing but Live's standard `Log.txt`. It polls `/proc` for the
-Live process (`findWatchedPIDs`); when a **new** Live instance appears it waits an 8s grace — Live
+`daemon/src/live_log.rs` lets Ableton support confirm
+push-hack is installed by reading nothing but Live's standard `Log.txt`. It looks in `/proc` for the
+Live process; when a **new** Live instance appears it waits an 8s grace — Live
 truncates `Log.txt` on launch, so appending too early loses the line — then appends one native-format
 entry to the newest `/data/.config/Ableton/Live */Log.txt`:
 

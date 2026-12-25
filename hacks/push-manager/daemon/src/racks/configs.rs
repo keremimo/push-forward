@@ -91,8 +91,8 @@ fn escaped(name: &str) -> String {
 #[derive(Clone, Default, PartialEq)]
 struct State {
     files: BTreeMap<String, String>,
-    /// Hash of a file that is about to be replaced: a cut can come before or after it. Go does not
-    /// know them.
+    /// Hash of a file that is about to be replaced: a cut can come before or after it. Older
+    /// releases do not know them.
     next: BTreeMap<String, String>,
     folders: BTreeSet<String>,
 }

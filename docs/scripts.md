@@ -136,7 +136,7 @@ The script does these steps:
 5. It writes `dist/manifest.json`.
 6. It prints one number as its last line: the SHA-256 of the sorted list of file hashes.
 
-The number is the same for every build of the same source, on a Mac and at GitHub. For that, the Makefiles use the exact Go version in `.go-version`, with `-trimpath -buildvcs=false`. The archive itself differs each time, because it has times in it. The number does not cover the other fields of the manifest.
+The number is the same for every build of the same source, on a Mac and at GitHub. For that, the Makefiles build in Docker, in images with a fixed hash, and with `--locked`. The archive itself differs each time, because it has times in it. The number does not cover the other fields of the manifest.
 
 The manifest holds these fields:
 
@@ -219,15 +219,10 @@ The release check on GitHub builds the programs again. If the result is not the 
 
 `bridge/build.sh OUT` builds our version of yabridge in Docker. `bridge/test.sh OUT` kills the processes of Windows plugins in many ways and checks that the host lives on. See [bridge/README.md](../bridge/README.md).
 
-## Tests of the finished push-manager
+## Measure the finished push-manager
 
-They are in `hacks/push-manager/test/`. Its README explains all of them.
-
-| Command | What it does |
-|---|---|
-| `make -C hacks/push-manager test-compare` | Sends the same requests to Go and to the Rust part, and compares answers and files. All differences must be in `compare/wanted.txt`. Docker, about 10 minutes |
-| `make -C hacks/push-manager test-back` | Everything that can go wrong with the Rust part: Go must take over. Also updates from and to a release without it. Docker, Go, Python 3, about 10 minutes |
-| `test/measure.py`, `test/load.py` | Memory, processor time, and how long others wait for the disk. As root on Linux, also on a Push while no Set plays |
+`hacks/push-manager/test/measure.py` and `load.py` show memory, processor time, and how long others wait for the
+disk. They run as root on Linux, also on a Push while no Set plays. The README there explains them.
 
 ## contract_test.sh
 

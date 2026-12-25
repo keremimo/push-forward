@@ -780,8 +780,8 @@ fn tables() {
     );
 }
 
-/// Small letters of Tamzen are in fonts.bin, but nothing draws them: Go makes capitals too. So the
-/// file is compared as a whole. Other fonts on purpose: fonts.sh, then the new number here.
+/// Small letters of Tamzen are in fonts.bin, but nothing draws them: `draw` makes capitals. So the
+/// file is compared as a whole. A letter changed on purpose: the new number here.
 #[test]
 fn letters() {
     for small in 'a'..='z' {

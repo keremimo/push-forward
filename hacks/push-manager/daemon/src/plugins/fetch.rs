@@ -1,4 +1,4 @@
-//! Downloads. Go gets the bytes, we decide what is good.
+//! Downloads, and what of them is good.
 
 use super::disk::{Done, Fault, fault, hex};
 use super::helper::Source;

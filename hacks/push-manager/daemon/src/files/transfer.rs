@@ -1,4 +1,4 @@
-//! GET /api/download: a file goes to Go as an open file, a folder as ZIP.
+//! GET /api/download: a file as it is, a folder as ZIP.
 //! POST /api/upload: into temporary files, and in their places when all is there.
 
 use super::drives::{Names, Opened, find_on, is_missed, missed, passed, work_on};
@@ -44,8 +44,6 @@ const RELATIVE: usize = 64 << 10;
 const MOVED: u64 = 2 << 20;
 
 enum Found {
-    /// Go sends it.
-    Passed(u64),
     File(file::Opened),
     Folder(Box<Zip>),
 }
@@ -72,14 +70,8 @@ pub async fn download(files: Arc<Files>, request: Request) -> Result<Response, R
         let name = asked.name().as_bytes().to_vec();
         if kind(&found) != Kind::Folder {
             let file = place.folder.plain(&place.name)?;
-            let n = files.app.link.hand_over(&file);
-            let n = n.map_err(|e| failed(format!("cannot pass the file on: {e}")))?;
-            let open = || file::Opened::new(file, &name).map_err(|e| failed(e.to_string()));
-            let found = match n {
-                Some(n) => Found::Passed(n),
-                None => Found::File(open()?),
-            };
-            return Ok((name, found));
+            let open = file::Opened::new(file, &name).map_err(|e| failed(e.to_string()))?;
+            return Ok((name, Found::File(open)));
         }
         // no ZIP of system folders
         if !asked.in_roots() {
@@ -102,10 +94,6 @@ pub async fn download(files: Arc<Files>, request: Request) -> Result<Response, R
             let mut answer = open.answer(&method, &headers, drives, names);
             answer.headers_mut().insert(CONTENT_DISPOSITION, name);
             answer
-        }
-        Found::Passed(n) => {
-            let headers = [("Push-Part-File", HeaderValue::from(n))];
-            ([(CONTENT_DISPOSITION, name)], headers).into_response()
         }
         Found::Folder(zip) => {
             let kind = HeaderValue::from_static("application/zip");
@@ -477,7 +465,7 @@ fn taken(name: &OsStr) -> Refused {
     Refused::new(StatusCode::CONFLICT, text)
 }
 
-/// Go answers 500 for all errors of the system here.
+/// 500 for all errors of the system here.
 fn not_allowed(name: &OsStr, e: Refused) -> Refused {
     let text = match e.status {
         StatusCode::NOT_FOUND => format!("{}: No such file or directory", shown(name)),

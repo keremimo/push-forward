@@ -374,7 +374,7 @@ Replies seen on the device (2026-11-09):
 Charge state `2` (unavailable) appeared at 99 %, plugged in or not. At 100 % on the supply the state was `1`
 (charging). Use bit `0x20` and the level, not the charge state, to decide if the Push runs on battery.
 push-manager decodes
-this in `power.go` and shows it in `/api/stats`.
+this in `daemon/src/screen/power.rs` and shows it in `/api/stats`.
 
 The related command `POWER_COMMAND` (`0x39`) takes `01` POWER_OFF, `02` CLEAR_SHORT_PRESS and
 `05` CLEAR_LONG_PRESS. **Never send it from a hack.** `39 01` switches the Push off. Push3 itself
@@ -463,7 +463,7 @@ When push-manager is running it appears as an additional client (`131+`) also su
 - `16:0` — USB MIDI keyboard
 - `18:0` or `20:0` — Push 3 Live Port
 
-push-manager auto-detects Push 3 by scanning `/proc/asound/seq/clients` for "Ableton Push 3 Live Port" on each connection attempt (`detectPush3Port()`), so a shifted client is handled transparently — no manual intervention needed. The port selector dropdown (`GET /api/midi/ports`, `POST /api/midi/subscribe`) can still override the target; doing so disables auto-detect for that session. To restore stable numbering: disconnect external devices and reboot Push. Other hacks do the same with `alsaseq.Push3` (`core/alsaseq/push3.go`): call `Refresh` before each subscribe attempt, then use `Addr`, `Is` and `IsLivePort` instead of comparing with `Push3ClientDefault`. The loopback card (PHVAudio) also shifts the number: Push 3 is client 20 when PHVAudio is ALSA card 0.
+push-manager auto-detects Push 3 by scanning `/proc/asound/seq/clients` for "Ableton Push 3 Live Port" on each connection attempt (`crates/push-midi`), so a shifted client is handled transparently — no manual intervention needed. The port selector dropdown (`GET /api/midi/ports`, `POST /api/midi/subscribe`) can still override the target; doing so disables auto-detect for that session. To restore stable numbering: disconnect external devices and reboot Push. Other hacks do the same with `alsaseq.Push3` (`core/alsaseq/push3.go`): call `Refresh` before each subscribe attempt, then use `Addr`, `Is` and `IsLivePort` instead of comparing with `Push3ClientDefault`. The loopback card (PHVAudio) also shifts the number: Push 3 is client 20 when PHVAudio is ALSA card 0.
 
 #### Subscribing via ALSA sequencer (no cgo, pure Go ioctls)
 
@@ -864,7 +864,7 @@ Push3 links against `/opt/push3/lib/libusb-1.0.so`. `LD_PRELOAD` resolves symbol
 **Shared memory control block** (`framebuf`):
 - File: `/data/push-hack/hacks/push-display/framebuf` (655,376 bytes, world-writable `0666`)
 - Created by the hook constructor on first load; push-manager mmaps it R/W for control
-- Layout (must stay in sync between `crates/push-shm` and `display.go`):
+- Layout: `crates/push-shm`, for both sides:
 
 ```c
 typedef struct __attribute__((packed)) {
@@ -887,13 +887,13 @@ typedef struct __attribute__((packed)) {
 - Write MIDI OUT to `ep_03` → LED control (custom pad colors)
 - Probe `ep_84` → battery, other hardware state
 
-**Note:** Reading MIDI IN (`ep_83`) from the libusb hook does NOT work — the ALSA kernel MIDI driver owns that endpoint. MIDI interception must go through the ALSA sequencer (see MIDI section above). `hacks/push-manager` implements this via direct ALSA seq ioctls in `src/midi.go`.
+**Note:** Reading MIDI IN (`ep_83`) from the libusb hook does NOT work — the ALSA kernel MIDI driver owns that endpoint. MIDI interception must go through the ALSA sequencer (see MIDI section above). `hacks/push-manager` implements this via direct ALSA seq ioctls in `crates/push-midi`.
 
 #### MIDI event neutralization via `snd_seq_event_input` hook
 
 `push_hook.so` also intercepts `snd_seq_event_input` from `libasound.so`. This function is called by RtMidi inside Push3's process each time a sequencer event arrives. When `midiflt->enabled`, the hook overwrites the event's `type` byte with `0` (`SND_SEQ_EVENT_NONE`) before returning to the caller — Live sees no input. The event is not dropped; overwriting `type` instead avoids blocking or timing disruption to Push3's MIDI processing loop. SysEx (`type 0x82`) and Active Sensing (`type 0x2A`) always pass through unchanged.
 
-Our ALSA sequencer subscription in `src/midi.go` is a separate subscriber at the kernel level — it receives events directly from client 16 before they reach any application, so all events appear in the MIDI monitor regardless of filter state.
+Our ALSA sequencer subscription is a separate subscriber at the kernel level — it receives events directly from client 16 before they reach any application, so all events appear in the MIDI monitor regardless of filter state.
 
 **`midiflt` shared memory file:** `/data/push-hack/hacks/push-display/midiflt`
 
@@ -922,8 +922,8 @@ pad grid stay dark until something changes in the app. Tested on device:
   nothing.
 - push-manager does the same at start. If the intercept was on when push-manager
   stopped (a restart, or an update of this software), the old process cleared the LEDs and
-  never repainted them. At start, `clearStaleSurface` (`release.go`) notes this,
-  and `main.go` sends the repaint once MIDI is up (2026-10-20).
+  never repainted them. At start, push-manager notes this,
+  and sends the repaint once MIDI is up (2026-10-20).
 - You can send these presses yourself. Push3's own MIDI input is the ALSA port
   `Ableton Internal Input` (client "RtMidi Input Client", client 128 on the
   tested device, `W` capability). A CC written to it reaches the app as if the
@@ -931,7 +931,7 @@ pad grid stay dark until something changes in the app. Tested on device:
   client 16, and Push3's output port `Ableton Internal Output` (client 129) is
   not subscribable.
 
-`led_restore.go` in push-manager uses this: 600 ms after intercept goes OFF it
+`daemon/src/screen/lights.rs` in push-manager uses this: 600 ms after intercept goes OFF it
 taps Shift, then the other pad-mode button, then the current one.
 
 **Reference implementation:** [schwung-spi](https://github.com/charlesvestal/schwung-spi) does this for Ableton Move (SPI instead of USB) — same shadow-buffer + callback pattern.
@@ -1005,7 +1005,7 @@ Push Catalog keeps the hacks that are on in `/data/push-hack/enabled-hacks`.
 ### Is the screen really off?
 
 The files say what a start wanted. If the hook is loaded, only the Push app itself knows. Push
-Manager (`src/safestart/hook.go`) and `uninstall.sh` (`screen_in_push3` in `lib/common.sh`) look at
+Manager (`daemon/src/safestart/hook.rs`) and `uninstall.sh` (`screen_in_push3` in `lib/common.sh`) look at
 every running Push3: `push_hook.so` in `/proc/<n>/maps`, or in `LD_PRELOAD` in
 `/proc/<n>/environ` (a Push3 that starts just now has not loaded it yet). If one cannot be read,
 the answer is "unknown", and nobody says "ready" or "clean".
@@ -1091,9 +1091,8 @@ We read the port with `aseqdump -p 16:0,16:1,16:2`. We saw bit `0x08` only. We d
 (bit `0x10` comes from `Push2/sysex.pyc`, `LONG_POWER_BUTTON_PRESS`). We also did not see a press on
 battery power, but the level and supply bits do not change where the flag sits.
 
-push-manager reads this port already. It decodes the reply in `power.go`. On the change to "flag up"
-(short or long, any level, plugged in or not), it gives the surface to Live (`release.go`,
-`Surface.PowerPress`). Then the question is visible and the buttons work. Nothing latches: after Cancel,
+push-manager reads this port already. It decodes the reply in `daemon/src/screen/power.rs`. On the change to "flag up"
+(short or long, any level, plugged in or not), it gives the surface to Live (`Surface::power_press`). Then the question is visible and the buttons work. Nothing latches: after Cancel,
 Shift + Help opens Home again. This covers Home, apps, the Shadow UI and old hacks that take the screen
 themselves (Keyboard Visualizer): if the intercept is on or the screen is not Push3's, both go back to Live.
 With nothing held, a press changes nothing.

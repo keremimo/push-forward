@@ -31,7 +31,7 @@ pub fn hash(data: &[u8]) -> Hash {
     Sha256::digest(data).into()
 }
 
-/// Asked before each step. false: Go has ended, and the next owner can be there already.
+/// Asked before each step. false: our end has begun, and the next owner can be there already.
 pub type May = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Paths in it are texts with "/" between the names.

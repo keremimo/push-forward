@@ -1,5 +1,4 @@
-//! The helpers in Python, and what they say. Push Manager in Go has the same files built in.
-#![allow(dead_code)] // plugins and racks need it
+//! The helpers in Python, and what they say.
 
 use crate::files::place::temporary;
 use crate::plugins::windows::is_windows;

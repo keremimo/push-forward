@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What Live feels while Push Manager writes. Linux only, as root. Takes 40 minutes a program.
 
-  load.py [OPTIONS] OLD[:go] [NEW[:go]]   as measure.py, with the same second Push Manager
+  load.py [OPTIONS] OLD [NEW]   as measure.py, with the same second Push Manager
     --folder F        where the test files go, default /data
     --nobody-plays    Live runs, and we cannot ask it: you say that no Set plays or records
     --test-set-plays  a Set made for this test plays and records: look for dropouts. Never with a real Set

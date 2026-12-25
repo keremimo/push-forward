@@ -24,9 +24,6 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::timeout;
 
-/// All routes are here. false: Go answers them.
-pub const READY: bool = true;
-
 /// Between two reads of the hook's picture: at most 15 a second.
 pub const GAP: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 66 });
 /// "Nothing new" is said after this time at the latest. Each request costs far more than a look.

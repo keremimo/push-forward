@@ -1,4 +1,4 @@
-//! state.json: what we installed. The same fields as in Go, `version` 1, never a new one: an older
+//! state.json: what we installed. The fields are fixed, `version` 1, never a new one: an older
 //! release would drop it.
 
 use super::disk::base;

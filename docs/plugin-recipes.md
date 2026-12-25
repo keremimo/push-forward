@@ -120,9 +120,9 @@ This also shows if the plugin loads on the Push. Delete the folder after that.
 
 ## Before you send it
 
-1. `TestRecipesValid` in `hacks/push-manager/src/plugins/install_test.go` checks the
+1. `recipes_valid` in `hacks/push-manager/daemon/src/plugins/install/tests.rs` checks the
    fields and counts the recipes. Change the number there.
-2. Run `make test-manager`.
+2. Run `make -C hacks/push-manager test-rust`.
 3. Build Push Manager and install the plugin on a Push from nothing. Check that both the
    plugin and its presets show in **Add Device > Plugins**.
 4. Add the plugin to the table in [vst3-on-push3.md](vst3-on-push3.md#install-a-plugin)

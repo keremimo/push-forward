@@ -78,7 +78,7 @@ fn bad_names_are_refused_as_in_go() {
     assert!(valid(&"x".repeat(40)));
 }
 
-/// Go builds the tree for the screen from this file, and refuses all of it with 8.
+/// An older release refuses the whole file with 8.
 #[test]
 fn seven_levels_and_no_more() {
     let nested = |levels| {

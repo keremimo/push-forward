@@ -1,5 +1,5 @@
 """Plugins that load, presets, archives, Live's plugin list, and an https server for the recipes: all made
-by the test, nothing of anybody else. For push.py, and for measure.py and load.py on a Push: so nothing
+by the test, nothing of anybody else. For measure.py and load.py, on a Push: so nothing
 here may touch a file outside of the folders that it is given."""
 import gzip
 import hashlib

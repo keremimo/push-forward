@@ -38,9 +38,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant, SystemTime};
 
-/// All routes are here. false: Go answers them.
-pub const READY: bool = true;
-
 /// The second process of this program: "live-guard", marker, folder of Push Display. Its environment is
 /// that of Push Manager, for push3.
 pub const GUARD: &str = "live-guard";
@@ -66,7 +63,7 @@ pub fn guard() -> i32 {
     guard::guard(&mut stack, io::stdin(), io::stdout())
 }
 
-/// Somebody starts Live: it was stopped less than `young` ago, or its guard is at work. As `Guarded` of Go.
+/// Somebody starts Live: it was stopped less than `young` ago, or its guard is at work.
 pub fn guarded(marker: &Path, young: Duration) -> bool {
     let Ok(at) = fs::metadata(marker).and_then(|m| m.modified()) else {
         return false;
@@ -229,7 +226,6 @@ impl Rest {
 }
 
 /// The switch for plugins in Live's settings.
-#[allow(dead_code)] // plugins need it
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Scan {
     On,
@@ -238,7 +234,6 @@ pub enum Scan {
     Unknown,
 }
 
-#[allow(dead_code)] // plugins need it
 impl Live {
     /// Touches nothing.
     pub fn new(owner: Owner) -> Arc<Live> {
@@ -301,7 +296,7 @@ impl Live {
         format!("{} {}", state.step, state.trouble).trim().into()
     }
 
-    /// As `State` in src/vst3scan/vst3scan.go.
+    /// For the page.
     fn state(&self) -> Value {
         let mut all = json!({ "state": "unknown" });
         let mut say = |name: &str, value: Value| all[name] = value;
@@ -330,7 +325,7 @@ impl Live {
 
     /// The switch of the page. false: it is so already.
     fn switch(self: &Arc<Self>, on: bool) -> Result<bool, Refused> {
-        // our own state and all checks first: when Go says yes, it has closed its screen
+        // our own state and all checks first: with the turn, our screen gives way
         match self.owner.now() {
             Now::Nothing => {}
             _ if self.owner.gives_way() => {} // `begin` ends it, after the checks
@@ -389,7 +384,7 @@ impl Live {
         let done = catch_unwind(AssertUnwindSafe(|| {
             sleep(self.times.answer);
             if !self.owner.app.link.open() {
-                return; // Go has ended, and so do we. Live runs
+                return; // we end. Live runs
             }
             stack.restart(|stack, until| {
                 if let Some(on) = scan {

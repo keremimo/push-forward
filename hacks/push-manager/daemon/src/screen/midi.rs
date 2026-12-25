@@ -112,7 +112,7 @@ impl Seen {
 pub struct Chord {
     pub name: &'static str,
     pub ccs: [u8; 2],
-    /// The same in base64: so the Go program wrote bytes
+    /// The same in base64: so the page gets them
     pub ccs_text: &'static str,
     pub about: &'static str,
     act: fn(&Arc<Push>),

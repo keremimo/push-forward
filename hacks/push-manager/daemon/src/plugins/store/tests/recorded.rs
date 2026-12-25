@@ -1,4 +1,4 @@
-//! What Go wrote: `record_test.go` in src/plugins.
+//! What Push Manager in Go wrote. Its code is gone: this cannot be made again.
 
 use super::*;
 use serde_json::Value;
