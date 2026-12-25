@@ -1,0 +1,289 @@
+//! The window of the installer. The page (ui/) shows, this file calls push-connect. No install step is here:
+//! the Push does the work alone, so the window can close at any moment.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use push_connect::{Code, Error, HOST, Keys, Link, Pairing, Release, Setup, Work, follow};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+const NAME: &str = env!("APP_NAME");
+const SLUG: &str = env!("APP_SLUG");
+const HELP: &str = env!("APP_HELP_URL");
+
+struct App {
+    /// Key of this computer, and the Push that we know.
+    keys: PathBuf,
+    release: PathBuf,
+    host: Mutex<String>,
+    pairing: Mutex<Option<Pairing>>,
+}
+
+type Said<T> = Result<T, String>;
+
+fn text(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+impl App {
+    fn keys(&self) -> Result<Keys, Error> {
+        Keys::open(&self.keys, &format!("{SLUG}-installer"))
+    }
+    fn host(&self) -> String {
+        self.host.lock().unwrap().clone()
+    }
+    async fn setup(&self) -> Result<Setup, Error> {
+        Ok(Setup::new(
+            Link::open(&self.host(), 22, &self.keys()?).await?,
+        ))
+    }
+}
+
+#[tauri::command]
+fn brand() -> Value {
+    json!({ "name": NAME, "host": HOST })
+}
+
+/// Finds the Push and looks at it. `stage` says which page comes.
+#[tauri::command]
+async fn begin(app: State<'_, App>, host: Option<String>) -> Said<Value> {
+    if let Some(host) = host {
+        // it goes into an address
+        let good = |c: char| c.is_ascii_alphanumeric() || ".-".contains(c);
+        let host = host.trim();
+        if host.is_empty() || !host.chars().all(good) {
+            return Ok(json!({ "stage": "nothing" }));
+        }
+        *app.host.lock().unwrap() = host.into();
+    }
+    let mut opened = app.setup().await;
+    if let Err(Error::NewKey { seen, first: true }) = &opened {
+        app.keys().and_then(|keys| keys.trust(seen)).map_err(text)?;
+        opened = app.setup().await;
+    }
+    let setup = match opened {
+        Ok(setup) => setup,
+        Err(Error::NotFound) => return Ok(json!({ "stage": "nothing" })),
+        Err(Error::NewKey { seen, .. }) => return Ok(json!({ "stage": "new", "seen": seen })),
+        Err(Error::NotPaired) => return Ok(json!({ "stage": "pair" })),
+        Err(e) => return Err(text(e)),
+    };
+    let state = setup.state().await.map_err(text)?;
+    if state["done"] == false {
+        return Ok(json!({ "stage": "works", "state": state }));
+    }
+    let release = Release::read(&app.release).map_err(text)?;
+    setup.put(&release).await.map_err(text)?;
+    let look = setup.look().await.map_err(text)?;
+    setup.close().await;
+    let newer = newer(
+        &release.version,
+        look["version"].as_str().unwrap_or_default(),
+    );
+    Ok(json!({ "stage": "ready", "look": look, "has": release.version, "newer": newer }))
+}
+
+/// Of the release in the app over the one there: 1, 0 or -1. 1.0.0-beta.2 comes before 1.0.0.
+fn newer(ours: &str, there: &str) -> i32 {
+    let parts = |version: &str| {
+        let (number, beta) = version.split_once('-').unwrap_or((version, "~")); // ~ is after all letters
+        let numbers: Vec<u64> = number.split('.').map(|n| n.parse().unwrap_or(0)).collect();
+        let beta: Vec<(u64, String)> = beta
+            .split('.')
+            .map(|p| (p.parse().unwrap_or(u64::MAX), p.into()))
+            .collect();
+        (numbers, beta)
+    };
+    parts(ours).cmp(&parts(there)) as i32
+}
+
+/// The user says that it is their Push, with a new key after an AbletonOS update.
+#[tauri::command]
+fn trust(app: State<'_, App>, seen: String) -> Said<()> {
+    app.keys().and_then(|keys| keys.trust(&seen)).map_err(text)
+}
+
+// Pairing waits for the Push and for the user: not on the thread of the window.
+
+#[tauri::command(async)]
+fn ask_code(app: State<'_, App>) -> Said<()> {
+    let mut pairing = Pairing::new(&app.host());
+    pairing.ask().map_err(text)?;
+    *app.pairing.lock().unwrap() = Some(pairing);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn answer(app: State<'_, App>, code: String) -> Said<Value> {
+    let mut pairing = app.pairing.lock().unwrap();
+    let said = pairing
+        .as_mut()
+        .ok_or("no code asked")?
+        .answer(&code)
+        .map_err(text)?;
+    Ok(match said {
+        Code::Right => json!({ "right": true }),
+        Code::Wrong(left) => json!({ "left": left }),
+        Code::Locked => json!({ "locked": true }),
+    })
+}
+
+#[tauri::command(async)]
+fn add_key(app: State<'_, App>) -> Said<bool> {
+    let key = app.keys().and_then(|keys| keys.public()).map_err(text)?;
+    let mut pairing = app.pairing.lock().unwrap();
+    pairing
+        .as_mut()
+        .ok_or("not paired")?
+        .add_key(&key)
+        .map_err(text)
+}
+
+#[tauri::command]
+async fn start(app: State<'_, App>, verb: String, purge: bool) -> Said<()> {
+    let work = match &*verb {
+        "install" => Work::Install,
+        "repair" => Work::Repair,
+        "uninstall" => Work::Uninstall { purge },
+        _ => return Err("not known".into()),
+    };
+    app.setup()
+        .await
+        .map_err(text)?
+        .start(work)
+        .await
+        .map_err(text)
+}
+
+/// Until the work ends. The page hears each state as `work`, and null while the Push is away.
+#[tauri::command]
+async fn watch(handle: AppHandle) -> Said<Value> {
+    let follows = async |handle: AppHandle| {
+        let app = handle.state::<App>();
+        let see = |state: Option<&Value>| _ = handle.emit("work", state);
+        let end = follow(async || app.setup().await, see).await?;
+        if end["ok"] == true {
+            // only space on the Push. The next start sends it again
+            if let Ok(setup) = app.setup().await {
+                let _ = setup.clean().await;
+            }
+        }
+        Ok::<_, Error>(end)
+    };
+    // a thread of its own: the compiler cannot see that it may change threads
+    let run = move || tauri::async_runtime::block_on(follows(handle));
+    tauri::async_runtime::spawn_blocking(run)
+        .await
+        .map_err(text)?
+        .map_err(text)
+}
+
+/// Saves it on this computer, and gives its path. Nothing is sent.
+#[tauri::command]
+async fn report(handle: AppHandle, app: State<'_, App>) -> Said<String> {
+    let all = app
+        .setup()
+        .await
+        .map_err(text)?
+        .report()
+        .await
+        .map_err(text)?;
+    let dir = handle
+        .path()
+        .download_dir()
+        .or_else(|_| handle.path().home_dir())
+        .map_err(text)?;
+    let free = |n: u32| {
+        let more = if n == 0 {
+            String::new()
+        } else {
+            format!("-{n}")
+        };
+        let file = dir.join(format!("{SLUG}-report{more}.txt"));
+        (!file.exists()).then_some(file)
+    };
+    let file = (0..1000).find_map(free).ok_or("too many reports there")?;
+    std::fs::write(&file, all).map_err(text)?;
+    Ok(file.display().to_string())
+}
+
+#[tauri::command]
+async fn forget(app: State<'_, App>) -> Said<()> {
+    let keys = app.keys().map_err(text)?;
+    app.setup()
+        .await
+        .map_err(text)?
+        .forget(&keys)
+        .await
+        .map_err(text)
+}
+
+/// Opens a page in the browser, or the folder of the report. Only what we know.
+#[tauri::command(async)]
+fn show(handle: AppHandle, app: State<'_, App>, what: String) -> Said<()> {
+    let to = match &*what {
+        "push" => format!("http://{}:7701/", app.host()),
+        "help" => HELP.into(),
+        "downloads" => handle
+            .path()
+            .download_dir()
+            .map_err(text)?
+            .display()
+            .to_string(),
+        _ => return Err("not known".into()),
+    };
+    let program = match std::env::consts::OS {
+        "macos" => "open",
+        "windows" => "explorer",
+        _ => "xdg-open",
+    };
+    Command::new(program)
+        .arg(to)
+        .spawn()
+        .map(drop)
+        .map_err(text)
+}
+
+fn main() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            brand, begin, trust, ask_code, answer, add_key, start, watch, report, forget, show
+        ])
+        .setup(|app| {
+            let path = app.path();
+            app.manage(App {
+                keys: path.app_local_data_dir()?,
+                release: path.resource_dir()?.join("release"),
+                host: Mutex::new(HOST.into()),
+                pairing: Mutex::new(None),
+            });
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+                .title(format!("{NAME} Installer"))
+                .inner_size(720.0, 620.0)
+                .min_inner_size(560.0, 500.0)
+                .build()?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("no window");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn newer() {
+        let cases = [
+            ("1.0.0", "1.0.0", 0),
+            ("1.0.0", "0.2.1-alpha", 1),
+            ("1.0.0-beta.2", "1.0.0", -1),
+            ("1.0.0-beta.10", "1.0.0-beta.2", 1),
+            ("1.10.0", "1.9.9", 1),
+            ("1.0.0", "", 1),
+        ];
+        for (ours, there, want) in cases {
+            assert_eq!(super::newer(ours, there), want, "{ours} {there}");
+        }
+    }
+}

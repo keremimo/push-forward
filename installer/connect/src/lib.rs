@@ -4,10 +4,12 @@
 mod key;
 mod link;
 mod pair;
+mod setup;
 
 pub use key::Keys;
 pub use link::{Link, Said};
 pub use pair::{Code, Pairing};
+pub use setup::{Release, Setup, Work, follow};
 
 /// Name of each Push in the local network.
 pub const HOST: &str = "push.local";
@@ -25,6 +27,10 @@ pub enum Error {
     NewKey { seen: String, first: bool },
     /// The connection ended in the middle.
     Cut(String),
+    /// It works already, for this computer or another one.
+    Busy,
+    /// The Push says why not.
+    Push(String),
     /// This computer: the folder of the app.
     Folder(String),
 }
@@ -41,6 +47,8 @@ impl std::fmt::Display for Error {
                 "The Push shows another key than the last time. That is normal after an AbletonOS update."
             ),
             Error::Cut(why) => write!(f, "The connection to the Push was lost: {why}"),
+            Error::Busy => write!(f, "Another install or uninstall is running on this Push."),
+            Error::Push(why) => write!(f, "{why}"),
             Error::Folder(why) => write!(f, "The app cannot use its own folder: {why}"),
         }
     }

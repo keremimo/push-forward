@@ -1,0 +1,301 @@
+"use strict";
+// One page at a time. What the Push does comes from the Push itself: we only show it.
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const $ = (id) => document.getElementById(id);
+
+let name = "";
+let host = "";
+let found = null; // the last answer of `begin`
+let turn = 0; // an answer for a page that is gone must not show a page
+
+const STEPS = {
+  check: "Check the files and your Push",
+  save: "Keep a copy of what is there",
+  files: "Copy the programs",
+  services: "Start the programs",
+  hacks: "Turn your hacks on again",
+  screen: "Add our screen and restart Live",
+};
+const AWAY = {
+  check: "Check your Push",
+  screen: "Take our screen out and restart Live",
+  plugins: "Put your plugins back",
+  services: "Stop our programs",
+  files: "Delete our files",
+};
+const DOING = { install: "Installing", repair: "Repairing", uninstall: "Uninstalling" };
+
+function make(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+const say = (text, className = "") => make("p", { className }, text);
+const button = (text, onclick, className = "") => make("button", { type: "button", className, onclick }, text);
+const actions = (...all) => make("div", { className: "actions" }, ...all);
+
+function display(now, where = "", tone = "") {
+  if ($("now").textContent !== now) $("now").textContent = now;
+  $("where").textContent = where;
+  $("display").className = tone;
+}
+/** `at`: the pad that works. All before it are done. */
+function pads(count = 8, at = -1, tone = "lit") {
+  $("pads").replaceChildren(...Array.from({ length: count }, (_, i) =>
+    make("li", { className: i < at ? "done" : i === at ? tone : "" })));
+}
+function page(title, ...nodes) {
+  turn += 1;
+  $("page").replaceChildren(make("h1", {}, title), ...nodes);
+  ($("page").querySelector("input[type=text], .main") || $("page")).focus();
+  return turn;
+}
+/** Runs `f`, and shows its page only if the user is still here. */
+async function call(command, args, then) {
+  const mine = turn;
+  try {
+    const said = await invoke(command, args);
+    if (mine === turn) await then(said);
+  } catch (e) {
+    if (mine === turn) trouble(String(e));
+  }
+}
+
+function trouble(why) {
+  display("That did not work", host, "bad");
+  pads();
+  page("What happened", say(why, "path"), actions(button("Try again", () => find(), "main"), more(["help"])));
+}
+function more(which) {
+  const all = {
+    help: ["Get help", () => invoke("show", { what: "help" })],
+    report: ["Save a report", saveReport],
+    uninstall: ["Uninstall", uninstall],
+    repair: ["Repair", () => ready("repair")],
+  };
+  return make("div", { className: "more" }, ...which.map((w) => button(all[w][0], all[w][1], "plain")));
+}
+
+function welcome() {
+  display(name, "for Ableton Push 3 Standalone");
+  pads();
+  page("Add hacks, plugins and new screens to your Push",
+    say("You can take it off again at any time, with this same app."),
+    say(`${name} is not made by Ableton, and Ableton gives no support for it. You use it at your own risk.`),
+    actions(button("I understand, go on", () => { localStorage.setItem("read", "1"); find(); }, "main")));
+}
+
+function find(address) {
+  if (address) host = address;
+  display("Looking for your Push", host, "lit");
+  pads(3, 0);
+  page("Looking for your Push", say("Your Push must be on, and in the same network as this computer."));
+  call("begin", { host }, arrived);
+}
+
+function arrived(said) {
+  found = said;
+  ({ nothing, new: another, pair, works: () => work(said.state), ready: () => home() })[said.stage]();
+}
+
+function nothing() {
+  display("No Push found", host, "bad");
+  pads();
+  const field = make("input", { type: "text", placeholder: "192.168.1.20", spellcheck: false, autocomplete: "off" });
+  const go = () => find(field.value.trim() || "push.local");
+  field.onkeydown = (e) => { if (e.key === "Enter") go(); };
+  const mine = page("No Push answers",
+    say("Turn your Push on and wait until Live is there. Then check that your Push and this computer use the same Wi-Fi."),
+    make("label", {}, "Still nothing? Type the IP address of your Push", field),
+    say("You find it in the Settings of your Push.", "quiet"),
+    ...(navigator.userAgent.includes("Mac") ? [say("On a Mac this app needs your permission: System Settings, Privacy & Security, Local Network.", "quiet")] : []),
+    actions(button("Look again", go, "main"), more(["help"])));
+  // The Push may still start, or the Mac waits for the permission: go on by itself
+  const look = async () => {
+    if (mine !== turn) return;
+    const said = field.value ? null : await invoke("begin", { host }).catch(() => null);
+    if (mine === turn && !field.value && said && said.stage !== "nothing") arrived(said);
+    else setTimeout(look, 3000);
+  };
+  setTimeout(look, 3000);
+}
+
+function another() {
+  display("Is this your Push?", host, "lit");
+  pads();
+  page("Did you just update AbletonOS?",
+    say("Your Push shows another key than the last time. That is normal after an AbletonOS update or a reset."),
+    say("If you did neither, choose No: it could be another device in your network."),
+    actions(
+      button("Yes, go on", () => call("trust", { seen: found.seen }, () => find()), "main"),
+      button("No", () => { display("Stopped", host, "bad"); page("Nothing was changed", say("Check that your Push is the only one in your network, then look again."), actions(button("Look again", () => find()))); })));
+}
+
+function pair(note) {
+  display("Your Push shows a code", host, "lit");
+  pads(3, 1);
+  const wrong = say(note || "", "wrong");
+  wrong.setAttribute("role", "alert");
+  const field = make("input", { type: "text", className: "code", inputMode: "numeric", maxLength: 8, autocomplete: "off", spellcheck: false });
+  const go = button("Pair", send, "main");
+  const mine = page("Type the code from your Push", make("label", {}, "Code", field), wrong, actions(go));
+  field.onkeydown = (e) => { if (e.key === "Enter") send(); };
+  go.disabled = true;
+  invoke("ask_code").then(() => { go.disabled = false; }, (e) => { if (mine === turn) trouble(String(e)); });
+  function send() {
+    if (go.disabled || !field.value.trim()) return;
+    go.disabled = true;
+    call("answer", { code: field.value }, (said) => {
+      if (said.right) return buttons();
+      go.disabled = Boolean(said.locked);
+      field.value = "";
+      field.focus();
+      wrong.textContent = said.locked ? "Too many wrong codes. Wait a few minutes, then open this app again."
+        : said.left == null ? "That is not the code." : `Wrong code. ${said.left} ${said.left === 1 ? "try" : "tries"} left.`;
+    });
+  }
+}
+
+function buttons() {
+  display("Press three buttons on your Push", host, "lit");
+  pads(3, 2);
+  page("Hold Shift and Select, then press Settings",
+    make("div", { className: "keys" }, make("span", {}, "Shift"), "+", make("span", {}, "Select"), "+", make("span", {}, "Settings")),
+    say("With this you allow this computer to change everything on your Push. Do it only on your own computer."));
+  call("add_key", {}, (yes) => {
+    if (yes) return find();
+    display("Your Push did not allow it", host, "bad");
+    page("The buttons were not pressed in time", actions(button("Try again", () => pair(), "main")));
+  });
+}
+
+/** What is there, and only the buttons that fit. */
+function home() {
+  const { look, has, newer } = found;
+  const os = `AbletonOS ${look.os || "unknown"}`;
+  const last = look.work;
+  pads();
+  if (last && last.done && !last.ok && last.error) return failed(last);
+  const untested = look.os_known ? [] : [say(`${name} was not tested on AbletonOS ${look.os || "of this Push"}. Its screen stays off, and its web page works.`, "ask")];
+  if (look.found === "none") {
+    display("Push found", os);
+    return page(`${name} is not on your Push yet`, say(`This installs version ${has}.`), ...untested,
+      actions(button("Install", () => ready("install"), "main"), more(["report"])));
+  }
+  if (look.found === "original") {
+    display("Push found", os);
+    return page("The original Push Hack is on your Push", say(`${name} ${has} takes its place. Your hacks and their data stay.`), ...untested,
+      actions(button("Install over it", () => ready("install"), "main"), more(["report"])));
+  }
+  if (!look.start) {
+    display("Repair needed", os, "lit");
+    return page("AbletonOS was updated", say(`An update takes ${name} out. Your hacks, plugins and presets are still there. Repair brings it back.`), ...untested,
+      actions(button("Repair", () => ready("repair"), "main"), more(["uninstall", "report"])));
+  }
+  if (newer > 0) {
+    display("Update ready", os);
+    return page(`Version ${has} is ready`, say(`Your Push has version ${look.version}.`), ...untested,
+      actions(button("Update", () => ready("install"), "main"), more(["uninstall", "report"])));
+  }
+  display("All is well", os, "done");
+  pads(8, 8);
+  const older = newer < 0;
+  page(`${name} ${look.version} is on your Push`,
+    older ? say(`This app has the older version ${has}. Get the newer app to repair.`) : say("There is nothing to do here."), ...untested,
+    actions(button("Open its web page", () => invoke("show", { what: "push" }), "main"), more([...(older ? [] : ["repair"]), "uninstall", "report"])));
+}
+
+function ready(verb) {
+  const word = { install: "Install", repair: "Repair" }[verb];
+  page("Live restarts on your Push", say("Save your Set first. If there are changes, Live asks about them on your Push."),
+    say("You can close this app while it works. Your Push goes on alone.", "quiet"),
+    actions(button(`${word} now`, () => begin(verb, false), "main"), button("Back", home)));
+}
+
+function uninstall() {
+  const choice = (value, title, text) => make("label", { className: "choice" },
+    make("input", { type: "radio", name: "data", value, checked: value === "keep" }), make("span", {}, make("b", {}, title), make("br"), text));
+  page(`Take ${name} off your Push`,
+    choice("keep", "Keep the data of my hacks", "They find it again if you install once more."),
+    choice("purge", "Delete everything", "This cannot be undone."),
+    say("Your plugins, presets and Sets stay in both cases. Live restarts: save your Set first.", "quiet"),
+    actions(button("Uninstall now", () => begin("uninstall", document.querySelector("[value=purge]").checked), "main"), button("Back", home)));
+}
+
+function begin(verb, purge) {
+  const first = { verb, step: "check", steps: verb === "uninstall" ? Object.keys(AWAY) : Object.keys(STEPS).filter((s) => s !== "hacks" || verb === "repair") };
+  progress(first, true);
+  call("start", { verb, purge }, () => follow());
+}
+function work(state) {
+  progress(state, true);
+  follow();
+}
+function follow() {
+  call("watch", {}, (end) => {
+    if (end && end.ok) done(end);
+    else if (end && end.error) failed(end);
+    else find();
+  });
+}
+
+let shown = null; // the state on the page, null: another page
+function progress(state, fresh) {
+  const words = state.verb === "uninstall" ? AWAY : STEPS;
+  const at = state.steps.indexOf(state.step);
+  display(DOING[state.verb], words[state.step], "lit");
+  pads(state.steps.length, at);
+  const list = make("ol", { className: "steps" }, ...state.steps.map((step, i) =>
+    make("li", { className: i < at ? "done" : i === at ? "lit" : "" }, words[step])));
+  const ask = state.asks ? [say("Live asks on your Push if it should save your Set. Answer there. Cancel stops it, and nothing is lost.", "ask")] : [];
+  if (fresh) page(DOING[state.verb], list, ...ask);
+  else $("page").replaceChildren(make("h1", {}, DOING[state.verb]), list, ...ask);
+  shown = { state, turn };
+}
+listen("work", ({ payload }) => {
+  if (!shown || shown.turn !== turn) return;
+  if (payload && !payload.done && payload.steps) progress(payload, false);
+  if (!payload) display("Your Push does not answer", "It works on alone. This app looks for it.", "lit");
+});
+
+function done(end) {
+  pads(end.steps.length, end.steps.length);
+  const notes = (end.notes || []).map((note) => say(note, "ask"));
+  if (end.verb === "uninstall") {
+    display("Uninstalled", host, "done");
+    return page(`${name} is off your Push`, ...notes, say("This computer can still reach your Push. Take that away too if you do not need this app again."),
+      actions(button("Remove this computer", () => call("forget", {}, () => {
+        display("Removed", host, "done");
+        page("This computer has no access any more", say("You can delete this app now."));
+      }), "main"), button("Leave it", () => find())));
+  }
+  display(end.verb === "repair" ? "Repaired" : "Installed", `Version ${end.version}`, "done");
+  page(`${name} works on your Push`, ...notes, say("Hacks, plugins and settings are on its web page. Every computer and phone in your network can open it."),
+    actions(button("Open its web page", () => invoke("show", { what: "push" }), "main"), button("Done", () => find())));
+}
+
+function failed(end) {
+  const at = (end.steps || []).indexOf(end.step);
+  display("Not finished", host, "bad");
+  if (at >= 0) pads(end.steps.length, at, "bad");
+  page({ install: "The install stopped", repair: "The repair stopped", uninstall: "The uninstall stopped" }[end.verb] || "It stopped", say(end.error, "path"),
+    ...(end.notes || []).map((note) => say(note)),
+    actions(button("Try again", () => (end.verb === "uninstall" ? uninstall() : ready(end.verb)), "main"),
+      more([...(end.verb === "uninstall" ? [] : ["uninstall"]), "report", "help"])));
+}
+
+function saveReport() {
+  const back = $("page").querySelector(".more");
+  if (back) back.replaceChildren(say("Saving…", "quiet"));
+  call("report", {}, (path) => page("The report is saved", say(path, "path"),
+    say("It was not sent to anybody. It has versions and logs, and no names of your Sets or Wi-Fi."),
+    actions(button("Show the folder", () => invoke("show", { what: "downloads" }), "main"), button("Back", () => find()))));
+}
+
+invoke("brand").then((said) => {
+  ({ name, host } = said);
+  document.title = `${name} Installer`;
+  if (localStorage.getItem("read")) find();
+  else welcome();
+});

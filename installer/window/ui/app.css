@@ -1,0 +1,75 @@
+:root {
+  --ground: #cfcfcb;
+  --key: #e9e9e6;
+  --key-edge: #a4a4a0;
+  --off: #b6b6b2;
+  --ink: #1a1a19;
+  --quiet: #50504d;
+  --screen: #000;
+  --lit: #ffd21f;
+  --done: #18a558;
+  --bad: #d8361e;
+  --focus: #1457d9;
+  font: 16px/1.5 "Avenir Next", "Segoe UI Variable Text", "Segoe UI", Cantarell, Ubuntu, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--ground); color: var(--ink); cursor: default; -webkit-user-select: none; user-select: none; }
+p, h1, ol, ul { margin: 0; padding: 0; }
+
+/* the display of the Push: 6 to 1, as the real one */
+header { padding: 20px 28px 0; }
+#display { display: flex; flex-direction: column; justify-content: space-between; height: 104px; padding: 14px 20px; border-radius: 4px; background: var(--screen); color: #fff; }
+#now { overflow: hidden; font-size: 28px; font-weight: 500; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+#where { color: #b9b9b9; font-size: 14px; }
+#display.lit #now { color: var(--lit); }
+#display.done #now { color: #3fdc87; }
+#display.bad #now { color: #ff7a5c; }
+#pads { display: flex; gap: 6px; height: 34px; margin-top: 8px; list-style: none; }
+#pads li { flex: 1; border-radius: 4px; background: var(--off); }
+#pads .done { background: var(--done); }
+#pads .lit { background: var(--lit); animation: wait 1.4s ease-in-out infinite; }
+#pads .bad { background: var(--bad); }
+@keyframes wait { 50% { opacity: .45; } }
+
+main { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 0; padding: 24px 28px; overflow-y: auto; outline: none; }
+h1 { font-size: 21px; font-weight: 600; line-height: 1.3; }
+main p { max-width: 62ch; }
+.quiet { color: var(--quiet); font-size: 14px; }
+.wrong { color: #a3210d; font-weight: 600; }
+.path { -webkit-user-select: text; user-select: text; overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: auto; padding-top: 10px; }
+.actions .more { display: flex; gap: 4px; margin-left: auto; }
+
+button { min-height: 42px; padding: 0 20px; border: 1px solid var(--key-edge); border-radius: 4px; background: var(--key); color: var(--ink); font: inherit; font-weight: 500; }
+button:hover { background: #f5f5f3; }
+button:active { background: var(--lit); }
+button.main { border-color: var(--ink); background: var(--ink); color: #fff; }
+button.main:hover { background: #3a3a38; }
+button.main:active { background: #000; }
+button.plain { padding: 0 10px; border-color: transparent; background: none; text-decoration: underline; text-underline-offset: 3px; }
+button.plain:hover { background: var(--off); }
+button:disabled { opacity: .45; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+label { font-weight: 500; }
+input[type=text] { display: block; width: 100%; max-width: 300px; min-height: 48px; margin-top: 6px; padding: 0 14px; border: 1px solid #77776f; border-radius: 4px; background: #fff; color: var(--ink); font: inherit; -webkit-user-select: text; user-select: text; }
+input.code { max-width: 220px; font-size: 26px; font-variant-numeric: tabular-nums; letter-spacing: .22em; }
+.choice { display: flex; gap: 12px; padding: 4px 0; font-weight: 400; }
+.choice input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--ink); }
+.choice b { font-weight: 600; }
+
+/* keys of the Push to press at the same time */
+.keys { display: flex; align-items: center; gap: 12px; padding: 8px 0; color: var(--quiet); font-size: 20px; }
+.keys span { display: grid; place-items: center; width: 104px; height: 58px; border-radius: 5px; background: #262625; color: #fff; font-size: 16px; font-weight: 500; }
+
+.steps { display: grid; gap: 7px; list-style: none; }
+.steps li { display: flex; align-items: baseline; gap: 12px; color: var(--quiet); }
+.steps li::before { flex: none; width: 1em; content: ""; text-align: center; }
+.steps .done::before { color: #0b7a3b; content: "✓"; font-weight: 700; }
+.steps .bad::before { color: #a3210d; content: "✕"; font-weight: 700; }
+.steps .lit, .steps .bad { color: var(--ink); font-weight: 600; }
+.steps .lit::before { content: "▸"; }
+.ask { padding: 12px 16px; border-radius: 4px; background: var(--lit); font-weight: 500; }
+
+@media (prefers-reduced-motion: reduce) { #pads .lit { animation: none; } }

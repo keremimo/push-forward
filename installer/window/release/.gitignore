@@ -1,0 +1,3 @@
+# The signed release that goes into the app: manifest.json, .minisig, .tar.gz. Not in git
+*
+!.gitignore

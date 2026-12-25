@@ -30,7 +30,8 @@ impl Keys {
         let ours = match fs::read(&file) {
             Ok(old) => PrivateKey::from_openssh(old).map_err(text)?,
             Err(e) if e.kind() == ErrorKind::NotFound => {
-                let mut random = rand::rngs::StdRng::try_from_rng(&mut rand::rngs::SysRng).map_err(text)?;
+                let mut random =
+                    rand::rngs::StdRng::try_from_rng(&mut rand::rngs::SysRng).map_err(text)?;
                 let new = RsaKeypair::random(&mut random, BITS).map_err(text)?;
                 let new = PrivateKey::new(new.into(), name).map_err(text)?;
                 let lines = new.to_openssh(LineEnding::LF).map_err(text)?;

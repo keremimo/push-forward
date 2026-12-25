@@ -1,6 +1,6 @@
 //! SSH with a made-up Push: it runs the commands in a real shell, on this computer.
 #![cfg(unix)]
-use push_connect::{Error, Keys, Link};
+use push_connect::{Error, Keys, Link, Release, Setup, Work, follow};
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{PrivateKey, PublicKey};
 use russh::server::{Auth, ChannelOpenHandle, Config, Handler, Msg, Session, run_stream};
@@ -216,4 +216,94 @@ async fn cut_while_sending() {
     );
     assert!(matches!(sent.await.unwrap(), Err(Error::Cut(_))));
     assert!(!file.exists());
+}
+
+/// A release whose program is a script. It writes down what it is asked, and works for a second.
+fn release(dir: &std::path::Path) -> Release {
+    const PROGRAM: &str = r#"#!/bin/sh
+D=$(dirname "$0"); shift; echo "$*" >>"$D/asked"
+case $1 in
+look) echo '{"found":"none"}' ;;
+state) [ -f "$D/state.json" ] && cat "$D/state.json" || echo null ;;
+clean) rm -r "$D"; echo '{"ok":true}' ;;
+repair) echo '{"error":"No space."}'; exit 1 ;;
+*) echo '{"verb":"install","step":"files","done":false}' >"$D/state.json"
+   (sleep 1; echo '{"verb":"install","step":"screen","done":true,"ok":true}' >"$D/state.new"; mv "$D/state.new" "$D/state.json") >/dev/null 2>&1 </dev/null &
+   echo '{"ok":true}' ;;
+esac
+"#;
+    let from = dir.join("made");
+    std::fs::create_dir_all(from.join("x-1/push-manager")).unwrap();
+    std::fs::write(from.join("x-1/push-manager/push-manager"), PROGRAM).unwrap();
+    std::fs::write(from.join("manifest.json"), r#"{"version":"1"}"#).unwrap();
+    std::fs::write(from.join("manifest.json.AB.minisig"), "signed").unwrap();
+    let mut tar = Command::new("tar");
+    tar.args(["-czf", "x-1.tar.gz", "x-1"]).current_dir(&from);
+    assert!(tar.status().unwrap().success());
+    Release::read(&from).unwrap()
+}
+
+/// Sent, started, the Wi-Fi goes, and the app finds the work again. A second one must wait.
+#[tokio::test]
+async fn follows_the_work() {
+    let b = Bench::new("work");
+    let release = release(&b.dir);
+    assert_eq!(release.version, "1");
+    let port = b.push(1, true, u64::MAX).await;
+    b.keys.trust(&new_key(b.open(port).await).0).unwrap();
+    let dir = b.dir.join("setup");
+    let dir = dir.to_str().unwrap();
+    let setup = Setup::at(b.open(port).await.unwrap(), dir);
+    assert!(setup.state().await.unwrap().is_null());
+    setup.clean().await.unwrap(); // nothing there
+    setup.put(&release).await.unwrap();
+    assert_eq!(setup.look().await.unwrap()["found"], "none");
+    assert_eq!(
+        setup.start(Work::Repair).await,
+        Err(Error::Push("No space.".into()))
+    );
+    setup.start(Work::Uninstall { purge: true }).await.unwrap();
+    assert_eq!(setup.put(&release).await, Err(Error::Busy));
+    let tries = std::cell::Cell::new(0);
+    let short = b.push(1, true, 9_000).await; // enough for some looks, then it is cut
+    let open = async || {
+        tries.set(tries.get() + 1);
+        let port = if tries.get() == 1 { short } else { port };
+        Ok(Setup::at(b.open(port).await?, dir))
+    };
+    let mut seen = Vec::new();
+    let end = follow(open, |state| {
+        seen.push(state.map_or("away".into(), |s| s["step"].to_string()))
+    });
+    assert_eq!(end.await.unwrap()["ok"], true);
+    assert_eq!(seen.first().unwrap(), "\"files\"");
+    assert_eq!(seen.last().unwrap(), "\"screen\"");
+    let asked = std::fs::read_to_string(b.dir.join("setup/asked")).unwrap();
+    assert!(asked.contains("\nuninstall -purge\n"), "{asked}");
+    setup.put(&release).await.unwrap(); // again, over the old one
+    setup.clean().await.unwrap();
+    assert!(!b.dir.join("setup").exists());
+}
+
+/// The way back of a failed one lies in the folder: it stays.
+#[tokio::test]
+async fn keeps_the_way_back() {
+    let b = Bench::new("back");
+    let release = release(&b.dir);
+    let port = b.push(1, true, u64::MAX).await;
+    b.keys.trust(&new_key(b.open(port).await).0).unwrap();
+    let dir = b.dir.join("setup");
+    let setup = Setup::at(b.open(port).await.unwrap(), dir.to_str().unwrap());
+    setup.put(&release).await.unwrap();
+    std::fs::write(
+        dir.join("state.json"),
+        r#"{"verb":"install","done":true,"ok":false}"#,
+    )
+    .unwrap();
+    setup.clean().await.unwrap();
+    assert!(dir.join("setup").exists());
+    // a link in its place, to somewhere else
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(&b.dir, &dir).unwrap();
+    assert!(matches!(setup.put(&release).await, Err(Error::Push(_))));
 }
