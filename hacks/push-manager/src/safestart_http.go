@@ -7,12 +7,15 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -62,7 +65,7 @@ func safeStartBlocked() error {
 	switch {
 	case turn.job():
 		return errPluginJob
-	case updateRunningFn():
+	case turn.updates():
 		return errUpdateRuns
 	case turn.live():
 		return errors.New("Live is restarting. Try again when it is done.")
@@ -76,7 +79,7 @@ var errHacksRun = errors.New("Hacks are being turned off or on. Try again when i
 
 // heldErr: why "held" is on, for the user.
 func heldErr() error {
-	if safeStart.Running() {
+	if safeStart.Running() || turn.out == "prepare" {
 		return errHacksRun
 	}
 	return errHeld
@@ -101,6 +104,26 @@ func safeStartDo(do func() error) error {
 		st.Unlock()
 	}()
 	return do()
+}
+
+// askSafeStart: a change by who owns it, for the SYSTEM tab. It waits for all hacks: never where the
+// screen is drawn or a button is read.
+func askSafeStart(path string, own http.HandlerFunc) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	return asked(parts.Ask(ctx, "updates", own, http.MethodPost, path, nil))
+}
+
+// asked: the refusal in an answer, JSON or plain text.
+func asked(status int, answer []byte, err error) error {
+	if err != nil || status == http.StatusOK || status == http.StatusAccepted {
+		return err
+	}
+	var a struct{ Error string }
+	if json.Unmarshal(answer, &a) != nil || a.Error == "" {
+		a.Error = strings.TrimSpace(string(answer))
+	}
+	return errors.New(a.Error)
 }
 
 func safeStartChange(w http.ResponseWriter, r *http.Request, do func() error) {
@@ -157,24 +180,30 @@ func hookInPush3(proc string) bool { return safestart.HookIn(proc) == safestart.
 // clearStaleFiles is clearStaleSurface for a quiet start: some bytes in files
 // that are there, nothing mapped or made. Should a hook read them after all
 // (maps not readable, old start line), Live has its buttons and screen.
-func clearStaleFiles() {
-	clearStale(midiFiltFile, midiFiltMagic, 4, midiFiltSize-4)              // intercept, pass list
+// buttons: Live did not have them.
+func clearStaleFiles() (buttons bool) {
+	buttons = clearStale(midiFiltFile, midiFiltMagic, 4, midiFiltSize-4)    // intercept, pass list
 	clearStale(filepath.Join(pushDisplayDir, "framebuf"), 0x50555348, 8, 4) // mode (core/display/shm.go)
+	return buttons
 }
 
-func clearStale(file string, magic uint32, at int64, n int) {
+// clearStale: was the first byte set?
+func clearStale(file string, magic uint32, at int64, n int) (was bool) {
 	f, err := os.OpenFile(file, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return // never used
+		return false // never used
 	}
 	defer f.Close()
 	head := make([]byte, 4)
 	if _, err := f.ReadAt(head, 0); err != nil || binary.LittleEndian.Uint32(head) != magic {
-		return
+		return false
 	}
+	first := make([]byte, 1)
+	_, _ = f.ReadAt(first, at)
 	if _, err := f.WriteAt(make([]byte, n), at); err != nil {
 		log.Printf("safestart: %s: %v", file, err)
 	}
+	return first[0] != 0
 }
 
 // endQuiet waits for a Push3 with the hook: another installer put its own line
@@ -196,7 +225,6 @@ func endQuiet(hooked func() bool, start func()) {
 // startScreen: display memory and what draws on it.
 func startScreen() {
 	if quietStart.Load() {
-		log.Printf("safestart: prepared for a system update: web page only, no screen, no MIDI")
 		return
 	}
 	// Connect to push-display shared memory (non-fatal if hook not running)
@@ -215,23 +243,24 @@ var screenWorkers = func() {
 	startOSD()
 }
 
-// startDevices: all that opens /dev/snd, and what waits with it. Comes after
-// startScreen.
+// startDevices: all that opens /dev/snd, and what waits with it. Never waits itself.
 func startDevices() {
 	if quietStart.Load() {
+		log.Printf("safestart: prepared for a system update: web page only, no screen, no MIDI")
 		proc := safeStart.Proc
-		go endQuiet(func() bool { return hookInPush3(proc) }, func() {
-			// No clearStaleSurface: the quiet start did it, and an app may have
-			// the surface by now. So no mode reset and no splash over it.
-			startupSplashOnce.Do(func() {})
-			shm.KeepMode()
-			shm.Ensure()
-			screenWorkers()
-			startDevices()
-		})
+		// No clearStaleSurface after it: the quiet start did it, and an app may have the surface by now
+		go endQuiet(func() bool { return hookInPush3(proc) }, func() { begin(true) })
 		return
 	}
-	openDevices()
+	begin(false)
+}
+
+func begin(late bool) {
+	go func() {
+		waitForBootSettle()
+		startPluginracks() // plugin racks for Push's browser, when switched on
+	}()
+	go ownScreen(late)
 }
 
 // openDevices. var: tests
@@ -247,8 +276,7 @@ var openDevices = func() {
 		initMidiOut()
 		startMidiReader()
 		go watchInterceptOff()
-		startDeviceView()  // an app's view in place of Push's device view (devview.go)
-		startPluginracks() // plugin racks for Push's browser, when switched on
+		startDeviceView() // an app's view in place of Push's device view (devview.go)
 		if restoreLEDsAtStart {
 			time.Sleep(ledRestoreDelay)
 			restorePushLEDs()

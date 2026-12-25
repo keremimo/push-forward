@@ -49,7 +49,7 @@ PLAIN = {"date", "content-length", "transfer-encoding", "connection"}
 # Numbers in WANTED: "Wanted differences" and "Faults found in Go" of the plan
 NUMBERS = {"F%d" % n for n in range(1, 59)} | {"G%d" % n for n in range(1, 39)}
 WITH_PUSH = "web", "plugins", "racks", "restart", "folders", "turns"  # these get the made-up Push
-GROUPS = "read", "write", "links", "full", "system", "picture", *WITH_PUSH
+GROUPS = "read", "write", "links", "full", "system", "picture", "others", *WITH_PUSH
 RECIPES = "plugins", "restart", "turns"  # with the recipes of the test in the program
 # Other places where a program could leave something. By name, size and time only
 ELSEWHERE = "/", "/dev/shm", "/etc", "/home", "/mnt", "/opt", "/root", "/run", "/srv", "/var"
@@ -499,7 +499,11 @@ PROBES = [("files", "roots", "GET", "", None), ("files", "list", "GET", "", None
           ("plugins", "plugins", "GET", "", None), ("plugins", "plugins/install", "GET", "", None), ("plugins", "plugins/add", "GET", "", None), ("plugins", "plugins/cancel", "GET", "", None),
           ("plugins", "plugins/remove", "GET", "", None), ("plugins", "plugins/pack/remove", "GET", "", None), ("plugins", "plugins/restart", "GET", "", None), ("plugins", "vst3", "GET", "", None),
           ("plugins", "pluginracks", "GET", "", None), ("plugins", "pluginracks/rebuild", "GET", "", None), ("plugins", "live/plugin-folders", "GET", "", None),
-          ("plugins", "live/plugin-folders/add", "GET", "", None), ("plugins", "live/plugin-folders/remove", "GET", "", None)]
+          ("plugins", "live/plugin-folders/add", "GET", "", None), ("plugins", "live/plugin-folders/remove", "GET", "", None),
+          *(("updates", "update/" + x, "GET", "", None) for x in ("status", "check", "dismiss", "settings", "apply", "ack")),
+          ("updates", "safestart", "GET", "", None), ("updates", "safestart/prepare", "GET", "", None), ("updates", "safestart/on", "GET", "", None),
+          *(("presets", "presets" + x, "GET", "", None) for x in ("", "/refresh", "/facets", "/meta")),
+          *(("live", "live/" + x, "GET", "", None) for x in ("load", "plugins", "plugin-tree", "tempo", "scale", "listen", "script", "script/remove-old", "playing", "play", "stop"))]
 
 
 def good_requests(n):
@@ -645,6 +649,8 @@ class Case:
     def changed(self):
         """Files that are not as at the last look."""
         before, self.seen = self.seen, files(self.began)
+        # empty: Go makes it with the first MIDI, the Rust part at its start
+        self.seen = {p: x for p, x in self.seen.items() if p != SCREEN + "/midipass" or "MPAS" + 12 * "\\x00" not in str(x)}
         out = {p: self.seen.get(p, "gone") for p in sorted({*before, *self.seen}) if self.seen.get(p) != before.get(p)}
         if len(out) <= 150:
             return out
@@ -667,7 +673,10 @@ class Case:
     def open_files(self):
         if not self.daemon or self.restarts:  # the guard and the script hold what they need until Live runs
             return []
-        return open_files(self.daemon.pid, (SCREEN + "/framebuf", SCREEN + "/mirror") if self.parts.get("picture") == "rust" else ())
+        once = ["framebuf", "mirror"] if self.parts.get("picture") == "rust" else []
+        if self.parts.get("screen") == "rust":
+            once += ["framebuf", "midiflt", "midipass"]  # who draws has a second one
+        return open_files(self.daemon.pid, [SCREEN + "/" + n for n in once])
 
     def shelf(self):
         try:

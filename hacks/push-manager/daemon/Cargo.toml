@@ -1,24 +1,35 @@
 [package]
 name = "push-manager"
-version = "0.0.0" # real one comes in hello: program stays the same for a new VERSION
+version = "0.0.0" # the real one: src/brand.rs
 edition = "2024"
 license = "MIT"
 publish = false
 
 [dependencies]
 axum = { workspace = true, features = ["multipart"] }
+base64 = "0.23"
 flate2.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 libc = "0.2" # sync_file_range
+jpeg-decoder = { version = "0.3", default-features = false } # pictures that hacks send
+minisign-verify = "0.2" # updates are signed
 png.workspace = true
 push-draw = { path = "../../../crates/push-draw" }
+push-midi = { path = "../../../crates/push-midi" }
 push-screen = { path = "../../../crates/push-screen" }
 regex-lite.workspace = true
 rustix = { workspace = true, features = ["event", "mount", "net", "param", "pipe", "rand", "stdio", "system", "thread", "time"] }
+rustls.workspace = true
+rustls-native-certs.workspace = true
 ruzstd.workspace = true
 serde_json.workspace = true
 sha1 = "0.10" # WebSocket
 sha2.workspace = true
 tar.workspace = true
 tokio.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+aws-lc-rs = { version = "1", default-features = false } # signs the updates of the tests
+blake2 = "0.10"

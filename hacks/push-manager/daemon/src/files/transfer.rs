@@ -11,6 +11,7 @@ use super::shelf::Shelf;
 use super::steps::{self, GROUP, Made};
 use super::zip::Zip;
 use super::{Files, Query, json, next, text, wrong};
+use crate::front::file;
 use crate::log;
 use crate::web::Refused;
 use axum::body::{Body, Bytes, HttpBody};
@@ -43,11 +44,14 @@ const RELATIVE: usize = 64 << 10;
 const MOVED: u64 = 2 << 20;
 
 enum Found {
-    File(u64),
+    /// Go sends it.
+    Passed(u64),
+    File(file::Opened),
     Folder(Box<Zip>),
 }
 
 pub async fn download(files: Arc<Files>, request: Request) -> Result<Response, Refused> {
+    let (method, headers) = (request.method().clone(), request.headers().clone());
     let query = Query::new(request.uri().query());
     let path = query.want_path()?;
     let advanced = query.advanced();
@@ -70,7 +74,12 @@ pub async fn download(files: Arc<Files>, request: Request) -> Result<Response, R
             let file = place.folder.plain(&place.name)?;
             let n = files.app.link.hand_over(&file);
             let n = n.map_err(|e| failed(format!("cannot pass the file on: {e}")))?;
-            return Ok((name, Found::File(n)));
+            let open = || file::Opened::new(file, &name).map_err(|e| failed(e.to_string()));
+            let found = match n {
+                Some(n) => Found::Passed(n),
+                None => Found::File(open()?),
+            };
+            return Ok((name, found));
         }
         // no ZIP of system folders
         if !asked.in_roots() {
@@ -85,11 +94,16 @@ pub async fn download(files: Arc<Files>, request: Request) -> Result<Response, R
     })
     .await?;
     if let Found::Folder(zip) = &mut found {
-        zip.drives = names;
+        zip.drives = names.clone();
     }
     let name = disposition(&name);
     Ok(match found {
-        Found::File(n) => {
+        Found::File(open) => {
+            let mut answer = open.answer(&method, &headers, drives, names);
+            answer.headers_mut().insert(CONTENT_DISPOSITION, name);
+            answer
+        }
+        Found::Passed(n) => {
             let headers = [("Push-Part-File", HeaderValue::from(n))];
             ([(CONTENT_DISPOSITION, name)], headers).into_response()
         }

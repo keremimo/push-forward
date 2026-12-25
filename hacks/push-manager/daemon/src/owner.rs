@@ -94,6 +94,9 @@ impl Owner {
         };
         let held = self.app.link.turn(what)?;
         *lock(&self.held) = Some(held);
+        if what == Turn::Restart {
+            self.app.before_restart();
+        }
         Ok(Busy {
             _held: AtGo(self.held.clone()),
             _here: here,

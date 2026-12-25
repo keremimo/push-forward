@@ -19,6 +19,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"log"
@@ -28,6 +29,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -252,7 +254,57 @@ func buildPresetIndex() {
 }
 
 // RefreshPresets rebuilds the index (rescan). Call in a goroutine.
-func RefreshPresets() { buildPresetIndex() }
+func RefreshPresets() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	err := asked(parts.Ask(ctx, "presets", handlePresetsRefresh, http.MethodPost, "/api/presets/refresh", nil))
+	if err != nil {
+		log.Printf("presets: refresh: %v", err)
+	}
+	readPresets()
+}
+
+// ── the owner ──────────────────────────────────────────────────────────────
+
+// presetsOurs: our own code scans and writes. Else the Rust part does, and we only read its files.
+var presetsOurs atomic.Bool
+
+// ownPresets makes us the owner, until we end. And Live's log line comes from us then.
+func ownPresets() {
+	loadPresetMeta()
+	loadPresetIndex()
+	presetsOurs.Store(true)
+	go buildPresetIndex()
+	go startLiveLogMarker()
+}
+
+var presetsRead struct {
+	sync.Mutex
+	index, meta time.Time
+}
+
+// readPresets: the files of the owner, when they are new.
+func readPresets() {
+	if presetsOurs.Load() {
+		return
+	}
+	presetsRead.Lock()
+	defer presetsRead.Unlock()
+	isNew := func(path string, was *time.Time) bool {
+		st, err := os.Stat(path)
+		if err != nil || st.ModTime().Equal(*was) {
+	return false
+		}
+		*was = st.ModTime()
+			return true
+	}
+	if isNew(presetIndexPath, &presetsRead.index) {
+		loadPresetIndex()
+	}
+	if isNew(presetMetaPath, &presetsRead.meta) {
+		loadPresetMeta()
+	}
+}
 
 // PresetFilter is the set of facets the browser can filter by. Zero value = all.
 type PresetFilter struct {
@@ -271,6 +323,7 @@ type PresetFilter struct {
 // QueryPresets returns indexed entries matching the filter, with favourite/tags
 // merged in from the metadata store.
 func QueryPresets(f PresetFilter) []PresetEntry {
+	readPresets()
 	q := strings.ToLower(strings.TrimSpace(f.Q))
 	presetMu.RLock()
 	defer presetMu.RUnlock()
@@ -566,7 +619,7 @@ func handlePresetsRefresh(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)
 		return
 	}
-	RefreshPresets()
+	buildPresetIndex()
 	jsonResponse(w, map[string]interface{}{"ok": true, "count": presetCount()})
 }
 

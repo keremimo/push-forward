@@ -1,0 +1,369 @@
+//! Tab SYSTEM: the same facts as the System page, and "Prepare for update" on button 1.
+
+use super::super::{Push, lock, log};
+use super::update::{BAR, DARK as BAR_INK, bar};
+use super::*;
+
+const ROW: i32 = 16;
+/// Facts are read again after.
+const FRESH: Duration = Duration::from_secs(3);
+const READ: Duration = Duration::from_secs(20);
+/// Hacks are told to stop.
+const WORK: Duration = Duration::from_secs(120);
+/// A line about how it went.
+const NOTE: Duration = Duration::from_secs(30);
+/// After a run: a quick press is not for the new button.
+const REST: Duration = Duration::from_millis(500);
+/// Letters in a line.
+const LETTERS: usize = (W as usize - 16) / 7;
+const LINES: usize = 4;
+
+/// By State.Prepared. The first three also in ui/app.js.
+const TEXTS: [(&str, &str); 4] = [
+    (
+        "restart",
+        "Not ready yet: turn your Push off and on with its power button. Then start the update in Push's settings.",
+    ),
+    (
+        "starting",
+        "Not ready yet: the Push app does not run. Wait until your Push has started.",
+    ),
+    (
+        "unchecked",
+        "Not ready: Push Hack cannot check if its screen is off. Do not start the update. Run uninstall.sh from a computer first.",
+    ),
+    (
+        "ready",
+        "Ready for an AbletonOS update. Start the update in Push's settings.",
+    ),
+];
+
+const ASK: [&str; 4] = [
+    "Prepare for update?",
+    "Hacks stop now, and Push Hack's screen is off after the next start. Continue?",
+    "",
+    "Press button 1 again to confirm. Any other key cancels.",
+];
+
+#[derive(Default)]
+pub struct Facts {
+    pub stats: Value,
+    pub script: Value,
+    pub loaded: bool,
+    pub busy: bool,
+    pub read: Option<Instant>,
+}
+
+/// "Prepare for update".
+#[derive(Default)]
+pub struct Prepare {
+    /// "": not prepared. Else how far it is: TEXTS.
+    pub prepared: String,
+    pub loaded: bool,
+    pub busy: bool,
+    /// End of the last run.
+    pub ended: Option<Instant>,
+    /// Counts the runs: facts from before its end are old.
+    pub runs: u64,
+    pub question: Question,
+    pub note: Option<(String, Instant)>,
+}
+
+#[derive(Default)]
+pub struct System {
+    pub facts: Arc<Mutex<Facts>>,
+    pub prepare: Arc<Mutex<Prepare>>,
+}
+
+/// Breaks at spaces. The end of a very long text is cut.
+pub fn lines(s: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in s.split_whitespace() {
+        let word = ascii(word, LETTERS);
+        if line.is_empty() {
+            line = word;
+        } else if line.len() + 1 + word.len() <= LETTERS {
+            line = format!("{line} {word}");
+        } else if out.len() == LINES - 1 {
+            // longer than it fits, so that it ends in dots
+            out.push(truncate(&format!("{line}{:LETTERS$}", ""), LETTERS).into_owned());
+            return out;
+        } else {
+            out.push(std::mem::replace(&mut line, word));
+        }
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
+impl Prepare {
+    fn asks(&self) -> bool {
+        !self.busy && self.prepared.is_empty() && self.question.open()
+    }
+
+    fn note(&self) -> &str {
+        let fresh = self
+            .note
+            .as_ref()
+            .filter(|(_, until)| Instant::now() < *until);
+        fresh.map_or("", |(text, _)| text)
+    }
+
+    fn lines(&self) -> Vec<String> {
+        if self.busy {
+            return vec!["Working...".into()];
+        }
+        let mut out = lines(self.note());
+        if !self.prepared.is_empty() {
+            let known = TEXTS.iter().find(|(name, _)| *name == self.prepared);
+            out.extend(lines(known.unwrap_or(&TEXTS[2]).1));
+        }
+        out
+    }
+
+    fn button(&self) -> (Soft, u8) {
+        if !self.loaded {
+            (Soft::default(), 0)
+        } else if self.busy {
+            (Soft::plain("..."), 0)
+        } else if !self.prepared.is_empty() {
+            (Soft::plain("CANCEL"), LIT)
+        } else if self.question.open() {
+            (Soft::new("CONFIRM?", Look::Confirm), GREEN_LIT)
+        } else {
+            (Soft::plain("PREPARE UPDATE"), LIT)
+        }
+    }
+
+    /// Over the facts: the question, or a band below them.
+    fn draw(&self, c: &mut Canvas) {
+        if self.asks() {
+            c.fill(0, TOP, W, HIGH, BLACK);
+            c.fill(0, TOP, W, 2, RED);
+            for (i, line) in ASK.iter().enumerate() {
+                let ink = if i == 0 { RED } else { WHITE };
+                draw(c, 16, TOP + 20 + i as i32 * 17, line, ink);
+            }
+            return;
+        }
+        let lines = self.lines();
+        if lines.is_empty() {
+            return;
+        }
+        // above the bar about an update
+        let y = BOTTOM - BAR - lines.len() as i32 * ROW;
+        let top = TOP + 4;
+        if y > top {
+            // no half line of facts above it
+            let cut = y - (y - top) % ROW;
+            c.fill(0, cut, W, y - cut, BLACK);
+        }
+        c.fill(0, y, W, lines.len() as i32 * ROW, bar());
+        for (i, line) in lines.iter().enumerate() {
+            draw(c, 8, y + (i as i32 + 1) * ROW - 4, line, BAR_INK);
+        }
+    }
+}
+
+fn script(v: &Value) -> String {
+    let version = text(v, "running_version");
+    match (yes(v, "running"), yes(v, "needs_restart")) {
+        (true, true) => format!("v{version} running, restart Live to update"),
+        (true, false) => format!("v{version} running"),
+        _ if yes(v, "installed") => "installed, not running in Live".into(),
+        _ => "not installed".into(),
+    }
+}
+
+type Fact = (&'static str, String);
+
+impl System {
+    fn other_key(&self) {
+        let mut u = lock(&self.prepare);
+        u.note = None;
+        u.question.close();
+    }
+
+    fn refresh(&self, p: &Push) {
+        let mut facts = lock(&self.facts);
+        if facts.busy || facts.read.is_some_and(|t| t.elapsed() < FRESH) {
+            return;
+        }
+        facts.busy = true;
+        let (facts, prepare) = (self.facts.clone(), self.prepare.clone());
+        p.later(move |p| {
+            let runs = lock(&prepare).runs;
+            let read = |path| p.get("GET", path, "", READ);
+            if let Ok(state) = read("/api/safestart") {
+                let mut u = lock(&prepare);
+                let prepared = text(&state, "prepared");
+                if !u.busy && u.runs == runs {
+                    if u.prepared.is_empty() != prepared.is_empty() {
+                        u.question.close(); // it asked about the old state
+                    }
+                    (u.prepared, u.loaded) = (prepared, true);
+                }
+            }
+            let (stats, script) = (read("/api/stats"), read("/api/live/script"));
+            let mut f = lock(&facts);
+            if let Ok(stats) = stats {
+                (f.stats, f.loaded) = (stats, true);
+            }
+            f.script = script.unwrap_or_default();
+            (f.busy, f.read) = (false, Some(Instant::now()));
+        });
+    }
+
+    fn press(&self, p: &Push) {
+        let mut u = lock(&self.prepare);
+        if u.busy || !u.loaded || u.ended.is_some_and(|t| t.elapsed() < REST) {
+            return;
+        }
+        u.note = None;
+        let cancel = !u.prepared.is_empty();
+        if !cancel && !u.question.press() {
+            return;
+        }
+        u.busy = true;
+        let prepare = self.prepare.clone();
+        p.later(move |p| {
+            let what = if cancel { "on" } else { "prepare" };
+            let done = p.ask.ask("POST", &format!("/api/safestart/{what}"), b"", WORK);
+            let done = done.map_err(|e| e.to_string()).map(|(_, body)| {
+                serde_json::from_slice::<Value>(&body).unwrap_or_default()
+            });
+            // refused: it says why, and the state is in another answer
+            let now = p.get("GET", "/api/safestart", "", READ).unwrap_or_default();
+            let error = match &done {
+                Ok(answer) if yes(answer, "ok") => String::new(),
+                Ok(answer) => or(text(answer, "error"), "It did not work. See the log."),
+                Err(e) => e.clone(),
+            };
+            let note = if !error.is_empty() {
+                log!("safestart: {error}");
+                error
+            } else if !cancel {
+                String::new()
+            } else if now["next"] == "on" {
+                "Cancelled. Nothing else to do.".into()
+            } else {
+                let why = text(&now, "reason");
+                format!(
+                    "Push Hack's screen is off after the next start ({why}). Open Push Manager in a browser."
+                )
+            };
+            let mut u = lock(&prepare);
+            u.prepared = text(&now, "prepared");
+            u.note = (!note.is_empty()).then(|| (note, Instant::now() + NOTE));
+            (u.busy, u.ended) = (false, Some(Instant::now()));
+            u.runs += 1;
+        });
+    }
+
+    fn lines(&self, p: &Push) -> [Vec<Fact>; 2] {
+        let f = lock(&self.facts);
+        if !f.loaded {
+            return [vec![("System", "reading...".into())], Vec::new()];
+        }
+        let number = |v: &Value, key: &str| v[key].as_f64().unwrap_or(0.0);
+        let s = &f.stats;
+        let mut left = vec![("CPU", format!("{:.1}%", number(s, "cpu_percent")))];
+        let used = |v: &Value, size: f64| (number(v, "used") / size, number(v, "total") / size);
+        const MB: f64 = 1048576.0;
+        if s["memory"].is_object() {
+            let (used, total) = used(&s["memory"], MB);
+            left.push(("Memory", format!("{used:.0} / {total:.0} MB")));
+        }
+        if s["disk"].is_object() {
+            let (used, total) = used(&s["disk"], MB * 1024.0);
+            left.push(("Storage", format!("{used:.1} / {total:.1} GB")));
+        }
+        let b = &s["battery"];
+        if b.is_object() {
+            left.push((
+                "Battery",
+                format!("{}% {}", b["percent"], text(b, "status")),
+            ));
+        }
+        let minutes = number(s, "uptime_seconds") as u64 / 60;
+        left.push(("Uptime", format!("{}h {:02}m", minutes / 60, minutes % 60)));
+
+        let mut right = vec![("Push Hack", format!("v{}", p.app.hello.version))];
+        if let Some(why) = p.list.update.refused() {
+            right.push(("Updates", why));
+        }
+        right.push(("Script", script(&f.script)));
+        for ip in s["ip_addresses"].as_array().into_iter().flatten() {
+            right.push(("Network", ip.as_str().unwrap_or("").into()));
+        }
+        let password = text(s, "hotspot_password");
+        if !password.is_empty() {
+            right.push(("Hotspot PW", password));
+        }
+        [left, right]
+    }
+}
+
+fn or(text: String, other: &str) -> String {
+    if text.is_empty() { other.into() } else { text }
+}
+
+impl Tab for System {
+    fn label(&self) -> &str {
+        "SYSTEM"
+    }
+
+    fn key(&self, p: &Arc<Push>, cc: u8, value: u8) {
+        match (cc, value) {
+            (CC_SCREEN_BOT_1, 127) => self.press(p),
+            (_, 127) => self.other_key(),
+            _ => {}
+        }
+    }
+
+    fn turn(&self, _: &Arc<Push>, _: u8) {
+        self.other_key();
+    }
+
+    fn question(&self) -> u8 {
+        CC_SCREEN_BOT_1
+    }
+
+    fn no_question(&self) {
+        lock(&self.prepare).question.close();
+    }
+
+    fn strip(&self, _: &Push) -> Strip {
+        let mut b: [Soft; 8] = Default::default();
+        b[0] = lock(&self.prepare).button().0;
+        (b, String::new())
+    }
+
+    fn lights(&self, _: &Push) -> [u8; 8] {
+        [lock(&self.prepare).button().1, 0, 0, 0, 0, 0, 0, 0]
+    }
+
+    fn draw(&self, p: &Arc<Push>, c: &mut Canvas) {
+        const LABEL: i32 = 84;
+        const HALF: i32 = W / 2;
+        self.refresh(p);
+        let t = &Theme::DEFAULT;
+        for (i, col) in self.lines(p).iter().enumerate() {
+            let x = i as i32 * HALF;
+            for (n, (label, value)) in col.iter().enumerate() {
+                let y = TOP + 4 + n as i32 * ROW;
+                if y + ROW > BOTTOM {
+                    break;
+                }
+                draw(c, x + 8, y + ROW - 4, label, t.gray);
+                let value = truncate(value, (HALF - LABEL - 16) as usize / 7);
+                draw(c, x + 8 + LABEL, y + ROW - 4, &value, t.white);
+                c.fill(x + 4, y + ROW - 1, HALF - 12, 1, t.dark_gray);
+            }
+        }
+        lock(&self.prepare).draw(c);
+    }
+}

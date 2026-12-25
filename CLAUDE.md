@@ -175,7 +175,7 @@ must not break:
 
 ## Push Hack self-update
 
-push-manager can install a newer Push Hack release (`hacks/push-manager/src/update/`, flow in the push-manager README, "Push Hack update"). Rules that must not break:
+push-manager can install a newer Push Hack release (`hacks/push-manager/daemon/src/update/`, and the same in Go in `hacks/push-manager/src/update/` for when the Rust part is not used: change both; flow in the push-manager README, "Push Hack update"). Rules that must not break:
 
 - It writes only `push-manager`, `push-catalog`, `push_hook.so` and the start check (`push-display/start-guard`, `guard-watch`, `known-os`) under `/data/push-hack/hacks/<id>/`, the one folder `Remote Scripts/PushHack` in Live's User Library (the PushHack Remote Script, swapped as a whole, old copy kept in `/data/push-hack/update/remote-script.prev`), and its own files under `/data/push-hack/update/`. Never `/etc`, never a catalog hack, never `hack.json`, never another folder in the User Library (an old `PushHackBrowser` is only reported, never removed, unless the user presses Remove). A change that needs `/etc` needs a higher layout number, see the next point.
 - **The layout number** (`"layout"` in `releasemeta.json`, the one place) stands for what our scripts put in `/etc`. `install.sh`, `--repair` and `deploy.sh` write it as the last line of our three service scripts (`# push-hack-layout: 1`), `package-release.sh` into the signed manifest. The Push takes the lowest number of its three scripts; a missing script, no line or a damaged line is 0 (`update/layout.go`). Smaller than the manifest's: the bar says "This version needs the installer on a computer", and nothing is installed. A manifest without the number is refused.
@@ -383,7 +383,7 @@ Rules that must not break:
 - While Live is stopped, plugins are only hashed and renamed, 20 seconds at most. No
   download, no copy, no big delete. A plugin that is in `/data/.vst3` already is replaced
   or removed only in that time.
-- **One owner.** Rust, or Go only when `go-parts` names `plugins` or the Rust part has failed. Never
+- **One owner.** (The same for `updates` and `presets`, without a lock file.) Rust, or Go only when `go-parts` names `plugins` or the Rust part has failed. Never
   both, never "who is there". The owner holds `/data/push-hack/plugins/owner.lock` (`flock`) before it
   reads or writes anything of plugins, racks or plugin folders, until it ends. One thing at a time:
   jobs, restarts of Live, updates and Prepare ask for the turn, which is in Go (`src/turns.go`).
@@ -470,12 +470,13 @@ Rules that must not break:
 
 ## The part of Push Manager in Rust
 
-Rust answers Files, `/api/stats`, drives, USB input, the picture of the screen and all about plugins
+Rust answers Files, `/api/stats`, drives, USB input, the picture of the screen and all about plugins, and it
+has Push's screen, buttons, lights and MIDI
 (`hacks/push-manager/daemon/`; how it works: [docs/architecture.md](docs/architecture.md),
-"The part in Rust"). Go starts it from memory and answers itself when it is not there (not for plugins: "One owner" above).
+"The part in Rust"). Go starts it from memory and answers itself when it is not there (not for plugins and the screen: they have one owner).
 Rules that must not break:
 
-- After a change of `daemon/`, of `crates/push-draw`, `push-screen` or `push-shm`, of the root
+- After a change of `daemon/`, of `crates/push-draw`, `push-midi`, `push-screen` or `push-shm`, of the root
   `Cargo.toml` or `Cargo.lock`, of `scripts/rust-program.sh`, or of a Python helper of the Plugins page
   (`src/plugins/helper/*.py`, `src/pluginracks/plugin_info.py`, built in): run
   `make -C hacks/push-manager rust`, then `make -C hacks/push-manager`, and commit
@@ -486,8 +487,13 @@ Rules that must not break:
 - Blocking work of the file routes goes through `files/drives.rs`, never through `web::work` directly:
   a drive that hangs must not take the threads of the others. Files that stay open between two works
   are `Opened`: to close one can hang too.
-- The Rust part maps `framebuf` and `mirror` read-only (`Screen::watch`, `Mirror`) and writes to no
-  file of the hook. Go is the only one that draws, until slice 2b moves that.
+- **The screen has one owner** (slice `screen`: `daemon/src/screen/` or the Go files, `src/inside.go`):
+  Rust, or Go only when `go-parts` names `screen` or the Rust part has failed. Only the owner draws, writes
+  `midiflt` and `midipass`, and opens `/dev/snd`. Go code that needs the screen asks `screenIsOurs()` first,
+  and else the Rust part (`askScreen`). When the Rust part ends, Go only writes "off" into the files that are
+  there (`freeScreen`), so that Live has its buttons and screen at once.
+- In `daemon/src/screen/`: never sleep or wait with the lock of the surface, and never take it while a lock of
+  the list is held. A lock in a `match` or `if let` lives until its end.
 - Headers between Go and Rust start with `Push-Part-`. Go removes them from each request of a client
   and from each answer. Never read one of them before that, and never let one out.
 - The Rust part is called `pm-parts`, as `argv[0]` and as `comm`. Its command line never contains

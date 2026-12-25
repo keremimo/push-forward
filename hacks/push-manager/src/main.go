@@ -32,12 +32,12 @@ var embeddedUI embed.FS
 
 // HackConfig mirrors hack.json structure
 type HackConfig struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Version     string   `json:"version"`
-	Port        int      `json:"port"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Version      string   `json:"version"`
+	Port         int      `json:"port"`
 	AllowedRoots []string `json:"allowed_roots"`
-	Settings    struct {
+	Settings     struct {
 		MaxUploadSizeMB int  `json:"max_upload_size_mb"`
 		ShowHidden      bool `json:"show_hidden_files"`
 		ReadOnly        bool `json:"read_only"`
@@ -45,8 +45,8 @@ type HackConfig struct {
 }
 
 var (
-	config     HackConfig
-	fileOps    *FileOps
+	config  HackConfig
+	fileOps *FileOps
 )
 
 func loadConfig(path string) error {
@@ -117,10 +117,10 @@ func handleUI(w http.ResponseWriter, r *http.Request) {
 // /run/media is expanded: each mounted subdirectory becomes its own root entry.
 func handleRoots(w http.ResponseWriter, r *http.Request) {
 	type RootEntry struct {
-		Path     string `json:"path"`
-		Name     string `json:"name"`
-		Exists   bool   `json:"exists"`
-		Removable bool  `json:"removable,omitempty"`
+		Path      string `json:"path"`
+		Name      string `json:"name"`
+		Exists    bool   `json:"exists"`
+		Removable bool   `json:"removable,omitempty"`
 	}
 
 	roots := make([]RootEntry, 0, len(config.AllowedRoots)+1)
@@ -543,7 +543,7 @@ var buildVersion = "dev"
 var parts *rustpart.Part
 
 // partRoutes go to the Rust part, by slice. Go's own code answers while it is
-// not there, but not for "plugins". /api/assets/ stays: too many small files.
+// not there, but not for a slice with one owner. /api/assets/ stays: too many small files.
 var partRoutes = []struct {
 	slice, path string
 	own         http.HandlerFunc
@@ -591,6 +591,59 @@ var partRoutes = []struct {
 	{"plugins", "/api/live/plugin-folders", ours(handleLivePluginFolders)},
 	{"plugins", "/api/live/plugin-folders/add", ours(handleLivePluginFoldersAdd)},
 	{"plugins", "/api/live/plugin-folders/remove", ours(handleLivePluginFoldersRemove)},
+	// one owner too (inside.go)
+	{"screen", "/api/hacks/installed", handleHacksInstalled},
+	{"screen", "/api/ui/tabs", handleUITabs},
+	{"screen", "/api/surface", handleSurface},
+	{"screen", "/api/surface/session", handleSurfaceSession},
+	{"screen", "/api/surface/status", handleSurfaceStatus},
+	{"screen", "/api/surface/input", handleSurfaceInput},
+	{"screen", "/api/surface/leave", handleSurfaceLeave},
+	{"screen", "/api/surface/open", handleSurfaceOpen},
+	{"screen", "/api/surface/star", handleSurfaceStar},
+	{"screen", "/api/display/status", handleDisplayStatus},
+	{"screen", "/api/display/mode", handleDisplayMode},
+	{"screen", "/api/display/image", handleDisplayImage},
+	{"screen", "/api/display/direct", handleDisplayDirect},
+	{"screen", "/api/display/frame", handleDisplayFrame},
+	{"screen", "/api/midi/events", handleMidiEvents},
+	{"screen", "/api/midi/stream", handleMidiStream},
+	{"screen", "/api/midi/filter", handleMidiFilter},
+	{"screen", "/api/midi/filter/status", handleMidiFilterStatus},
+	{"screen", "/api/midi/ports", handleMidiPorts},
+	{"screen", "/api/midi/subscribe", handleMidiSubscribe},
+	{"screen", "/api/midi/chords", handleMidiChords},
+	{"screen", "/api/midi/led", handleMidiLed},
+	{"screen", "/api/midi/led/states", handleMidiLedStates},
+	{"screen", "/api/midi/led/config", handleMidiLedConfig},
+	{"screen", "/api/midi/forward", handleMidiForward},
+	{"screen", "/api/midi/palette", handleMidiPalette},
+	{"screen", "/api/midi/mapping", handleMidiMapping},
+	{"screen", "/api/midi/mapping/config", handleMidiMappingConfig},
+	{"updates", "/api/update/status", handleUpdate},
+	{"updates", "/api/update/check", handleUpdate},
+	{"updates", "/api/update/dismiss", handleUpdate},
+	{"updates", "/api/update/settings", handleUpdate},
+	{"updates", "/api/update/apply", handleUpdate},
+	{"updates", "/api/update/ack", handleUpdate},
+	{"updates", "/api/safestart", handleSafeStart},
+	{"updates", "/api/safestart/prepare", handleSafeStartPrepare},
+	{"updates", "/api/safestart/on", handleSafeStartOn},
+	{"presets", "/api/presets", handlePresets},
+	{"presets", "/api/presets/refresh", handlePresetsRefresh},
+	{"presets", "/api/presets/facets", handlePresetFacets},
+	{"presets", "/api/presets/meta", handlePresetMeta},
+	{"live", "/api/live/load", handleLiveLoad},
+	{"live", "/api/live/plugins", handleLivePlugins},
+	{"live", "/api/live/plugin-tree", handleLivePluginTree},
+	{"live", "/api/live/tempo", handleLiveTempo},
+	{"live", "/api/live/scale", handleLiveScale},
+	{"live", "/api/live/listen", handleLiveListen},
+	{"live", "/api/live/script", handleLiveScriptStatus},
+	{"live", "/api/live/script/remove-old", handleLiveScriptRemoveOld},
+	{"live", "/api/live/playing", handleLivePlaying},
+	{"live", "/api/live/play", handleLivePlay},
+	{"live", "/api/live/stop", handleLiveStop},
 }
 
 // startParts: before startDevices, which can end the quiet start.
@@ -598,7 +651,9 @@ func startParts(configPath string) {
 	dir, err := filepath.Abs(filepath.Dir(configPath))
 	if err != nil {
 		log.Printf("parts: %v", err)
-		go ownPlugins()
+		for _, slice := range []string{"plugins", "presets", "screen", "updates"} {
+			go takeOver(slice, configPath)
+		}
 		return
 	}
 	pluginsState.Lock()
@@ -616,7 +671,10 @@ func startParts(configPath string) {
 		},
 		Show:     showPIN,
 		Fetch:    plugins.Get,
-		TakeOver: ownPlugins,
+		Free:     freeScreen,
+		Inside:   inside,
+		TakeOver: func(slice string) { takeOver(slice, configPath) },
+		Update:   func(u rustpart.Update) { partUpdate.Store(&u) },
 		Battery: func() (int, string, bool) {
 			b, err := batteryInfo()
 			if err != nil {
@@ -644,10 +702,13 @@ func partHello(dir string) rustpart.Hello {
 		Recipes:     plugins.Recipes(),
 		Environment: os.Environ(),
 		BridgeURL:   brand.BridgeURL,
+		Updates:     updateSettings(dir),
+		Presets:     &rustpart.Presets{Index: presetIndexPath, Meta: presetMetaPath, Music: abletonRoot},
+		Script:      remoteScriptsRoot,
 	}
 }
 
-// registerRoutes: all but /api/update/*. mux is an interface for the test
+// registerRoutes: all of them. mux is an interface for the test
 // that asks every route.
 func registerRoutes(mux interface {
 	HandleFunc(string, func(http.ResponseWriter, *http.Request))
@@ -666,53 +727,6 @@ func registerRoutes(mux interface {
 	mux.HandleFunc("/novnc/", handleNoVNC)
 	mux.HandleFunc("/", handleUI)
 	mux.HandleFunc("/api/status", handleStatus)
-	mux.HandleFunc("/api/hacks/installed", handleHacksInstalled)
-	mux.HandleFunc("/api/ui/tabs", handleUITabs)
-	mux.HandleFunc("/api/surface", handleSurface)
-	mux.HandleFunc("/api/surface/session", handleSurfaceSession)
-	mux.HandleFunc("/api/surface/status", handleSurfaceStatus)
-	mux.HandleFunc("/api/surface/input", handleSurfaceInput)
-	mux.HandleFunc("/api/surface/leave", handleSurfaceLeave)
-	mux.HandleFunc("/api/surface/open", handleSurfaceOpen)
-	mux.HandleFunc("/api/surface/star", handleSurfaceStar)
-	mux.HandleFunc("/api/safestart", handleSafeStart)
-	mux.HandleFunc("/api/safestart/prepare", handleSafeStartPrepare)
-	mux.HandleFunc("/api/safestart/on", handleSafeStartOn)
-	mux.HandleFunc("/api/assets/", handleAssets)
-	mux.HandleFunc("/api/display/status", handleDisplayStatus)
-	mux.HandleFunc("/api/display/mode", handleDisplayMode)
-	mux.HandleFunc("/api/display/image", handleDisplayImage)
-	mux.HandleFunc("/api/display/direct", handleDisplayDirect)
-	mux.HandleFunc("/api/display/frame", handleDisplayFrame)
-	mux.HandleFunc("/api/midi/events", handleMidiEvents)
-	mux.HandleFunc("/api/midi/stream", handleMidiStream)
-	mux.HandleFunc("/api/midi/filter", handleMidiFilter)
-	mux.HandleFunc("/api/midi/filter/status", handleMidiFilterStatus)
-	mux.HandleFunc("/api/midi/ports", handleMidiPorts)
-	mux.HandleFunc("/api/midi/subscribe", handleMidiSubscribe)
-	mux.HandleFunc("/api/midi/chords", handleMidiChords)
-	mux.HandleFunc("/api/midi/led", handleMidiLed)
-	mux.HandleFunc("/api/midi/led/states", handleMidiLedStates)
-	mux.HandleFunc("/api/midi/led/config", handleMidiLedConfig)
-	mux.HandleFunc("/api/midi/forward", handleMidiForward)
-	mux.HandleFunc("/api/midi/palette", handleMidiPalette)
-	mux.HandleFunc("/api/midi/mapping", handleMidiMapping)
-	mux.HandleFunc("/api/midi/mapping/config", handleMidiMappingConfig)
-	mux.HandleFunc("/api/presets", handlePresets)
-	mux.HandleFunc("/api/presets/refresh", handlePresetsRefresh)
-	mux.HandleFunc("/api/presets/facets", handlePresetFacets)
-	mux.HandleFunc("/api/presets/meta", handlePresetMeta)
-	mux.HandleFunc("/api/live/load", handleLiveLoad)
-	mux.HandleFunc("/api/live/plugins", handleLivePlugins)
-	mux.HandleFunc("/api/live/plugin-tree", handleLivePluginTree)
-	mux.HandleFunc("/api/live/tempo", handleLiveTempo)
-	mux.HandleFunc("/api/live/scale", handleLiveScale)
-	mux.HandleFunc("/api/live/listen", handleLiveListen)
-	mux.HandleFunc("/api/live/script", handleLiveScriptStatus)
-	mux.HandleFunc("/api/live/script/remove-old", handleLiveScriptRemoveOld)
-	mux.HandleFunc("/api/live/playing", handleLivePlaying)
-	mux.HandleFunc("/api/live/play", handleLivePlay)
-	mux.HandleFunc("/api/live/stop", handleLiveStop)
 }
 
 func main() {
@@ -721,9 +735,10 @@ func main() {
 	showVersion := flag.Bool("version", false, "print the "+brand.Name+" release this binary is from and exit")
 	showProduct := flag.Bool("product", false, "print the name of the product and exit")
 	showKeys := flag.Bool("release-keys", false, "print the numbers of the keys that updates must be signed with, one per line, and exit")
-	finishUpdate := flag.Bool("finish-update", false, "internal: restart services after an update and check them")
+	finish := flag.Bool("finish-update", false, "internal: restart services after an update and check them")
 	liveGuard := flag.Bool(vst3scan.GuardFlag, false, "internal: start Live again if Push Manager dies while it has Live stopped")
-	updateDir := flag.String("update-dir", "", "internal: the update directory, with -finish-update")
+	finishRust := flag.Bool("finish-in-rust", false, "internal: with -finish-update, the part in Rust does it")
+	finishDir := flag.String("update-dir", "", "internal: the update directory, with -finish-update")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(buildVersion)
@@ -746,8 +761,8 @@ func main() {
 	if *liveGuard { // a second process, beside us (vst3scan/guard.go)
 		os.Exit(vst3.Guard(os.Stdin, os.Stdout))
 	}
-	if *finishUpdate {
-		os.Exit(runFinishUpdate(*updateDir))
+	if *finish {
+		os.Exit(finishUpdate(*finishDir, *finishRust))
 	}
 
 	// Load config
@@ -762,15 +777,15 @@ func main() {
 	// Init file operations with allowed roots
 	fileOps = NewFileOps(config.AllowedRoots, config.Settings.ShowHidden)
 
-	// Screen and MIDI: not when a system update comes next (safestart_http.go)
+	updateDir = updateDirFor(*configPath) // last_result.json, for the screen
+	if dir, err := filepath.Abs(filepath.Dir(*configPath)); err == nil {
+		presetIndexPath, presetMetaPath = filepath.Join(dir, "presets.json"), filepath.Join(dir, "preset_meta.json")
+	}
+
+	// Not the screen and MIDI when a system update comes next (safestart_http.go)
 	watchShm()
 	chooseStart()
 	startParts(*configPath) // in the background
-	startScreen()
-
-	// Mark Live's own Log.txt once Live is up so support can confirm push-hack is
-	// installed straight from the standard Live log. See live_log.go.
-	go startLiveLogMarker()
 
 	// Set MIDI config persistence path (same directory as hack.json)
 	midiConfigPath = filepath.Join(filepath.Dir(*configPath), "midi.json")
@@ -783,20 +798,12 @@ func main() {
 	uiTabsPath = filepath.Join(filepath.Dir(*configPath), "ui_tabs.json")
 	loadUITabs()
 
-	// Preset index — filesystem scan, off Live's audio thread.
-	// Warm-load the cache for an instant UI, then rescan fresh in the background.
-	presetIndexPath = filepath.Join(filepath.Dir(*configPath), "presets.json")
-	presetMetaPath = filepath.Join(filepath.Dir(*configPath), "preset_meta.json")
-	loadPresetMeta()
-	loadPresetIndex()
-	go buildPresetIndex()
-
-	startDevices() // /dev/snd, after the early boot window
+	startDevices() // screen, if it is ours (inside.go), and /dev/snd after the early boot window
 
 	// Routes
 	mux := http.NewServeMux()
-	startUpdateChecker(*configPath, mux)
 	registerRoutes(mux)
+	inside.set(insideRoutes(mux))
 
 	go endWell()
 

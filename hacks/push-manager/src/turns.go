@@ -17,9 +17,14 @@ import (
 // turns: what the Rust part does with plugins now. Our own copy has its job and "held" in
 // pluginsState. The lock of that one is for both.
 type turns struct {
-	out  string // job, change, restart, recover. "": nothing
-	left bool   // it died in the middle: the guard may have to start Live
+	out      string    // job, change, restart, update, prepare. "": nothing
+	recovers bool      // beside all others
+	left     bool      // it died in the middle: the guard may have to start Live
+	helper   time.Time // until then the helper of an update can be at work: the part died in it
 }
+
+// helperTime: the helper restarts us in some seconds. If not, the user can go on after this.
+const helperTime = 30 * time.Second
 
 var turn turns
 
@@ -32,17 +37,23 @@ var pluginsGuardFn = func() bool { return vst3.Guarded(guardTime) }
 func (t *turns) job() bool { return pluginsState.job.Running || t.out == "job" }
 
 func (t *turns) live() bool {
-	return pluginsBusyFn() || t.out == "restart" || t.out == "recover" || t.left && pluginsGuardFn()
+	return pluginsBusyFn() || t.out == "restart" || t.recovers || t.left && pluginsGuardFn()
 }
 
-func (t *turns) held() bool { return pluginsState.held || t.out == "change" }
+func (t *turns) held() bool {
+	return pluginsState.held || t.out == "change" || t.out == "prepare"
+}
+
+func (t *turns) updates() bool {
+	return updateRunningFn() || t.out == "update" || time.Now().Before(t.helper)
+}
 
 // blocked: why no work with plugins can begin. Lock held.
 func (t *turns) blocked() error {
 	switch {
 	case t.job():
 		return errors.New("Another job is running.")
-	case updateRunningFn():
+	case t.updates():
 		return errUpdateRuns
 	case t.live():
 		return errors.New("Live is restarting.")
@@ -62,29 +73,50 @@ func (t *turns) take(do string) (refused string) {
 	switch do {
 	case "job", "change", "restart":
 		err = t.blocked()
+	case "update":
+		if err = updateBlocked(); err == nil && t.updates() {
+			err = errUpdateRuns
+		}
+	case "prepare":
+		err = safeStartBlocked()
 	case "recover":
 	default:
 		err = errHeld
 	}
-	if err == nil {
+	switch {
+	case err != nil:
+	case do == "recover":
+		t.recovers, t.left = true, false
+	default:
 		t.out, t.left = do, false
 	}
 	st.Unlock()
 	if err != nil {
 		return err.Error()
 	}
-	if do == "restart" { // it stops Live soon after our yes
+	if do == "restart" && screenIsOurs() { // it stops Live soon after our yes. Its own screen it frees itself
 		logged("before the restart", func() error { vst3.BeforeStop(); return nil })
 	}
 	return ""
 }
 
 // over: died = the Rust part ended with the turn. Its process is gone.
-func (t *turns) over(died bool) {
+func (t *turns) over(do string, died bool) {
 	st := &pluginsState
 	st.Lock()
 	defer st.Unlock()
-	t.out, t.left = "", died
+	switch do {
+	case "recover":
+		t.recovers, t.left = false, died
+	case "update":
+		if t.out = ""; died {
+			t.helper = time.Now().Add(helperTime)
+		}
+	case "prepare":
+		t.out = ""
+	default:
+		t.out, t.left = "", died
+	}
 }
 
 // ── the owner ──────────────────────────────────────────────────────────────
@@ -131,6 +163,20 @@ func takeOwnerLock(dir string) {
 			log.Printf("plugins: %v. Trying again each second", err)
 		}
 		time.Sleep(ownerTry)
+	}
+}
+
+// takeOver: the Rust part is not used for this slice.
+func takeOver(slice, configPath string) {
+	switch slice {
+	case "plugins":
+		ownPlugins()
+	case "updates":
+		startUpdateChecker(configPath)
+	case "presets":
+		ownPresets()
+	case "screen":
+		close(screenOurs)
 	}
 }
 

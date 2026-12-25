@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/sign-release.sh -- build the release of this commit into dist/ and sign it.
-# For the owner, on the owner's Mac. Needs Go, git, python3 and minisign 2 (brew install minisign).
+# For the owner, on the owner's Mac. Needs Docker, Go, git, python3 and minisign 2 (brew install minisign).
 # It uploads nothing. minisign asks for the password of the key, this script never sees it.
 #
 # It clones the tagged commit into a private temp folder, builds, checks and signs there, and
@@ -62,7 +62,7 @@ for KEY in "${KEYS[@]}"; do
     [[ -z "$WHERE" ]] || die "the private key $KEY is inside the repo. Move it out."
 done
 # Any other one: in git, new, or ignored
-FOUND="$(git ls-files --cached --others -- ':(icase)*.key' | grep -vE '^hacks/push-manager/src/update/testdata/sign/test-only-[a-z0-9]+\.key$' || true)"
+FOUND="$(git ls-files --cached --others -- ':(icase)*.key' | grep -vE '^hacks/push-manager/(src/update/testdata|daemon/src/update/tests)/sign/test-only-[a-z0-9]+\.key$' || true)"
 [[ -z "$FOUND" ]] || die "private keys in the repo. Move them out:"$'\n'"$FOUND"
 
 CHANGES="$(git status --porcelain --untracked-files=all)"

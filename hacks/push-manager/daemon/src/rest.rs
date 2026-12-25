@@ -8,12 +8,12 @@ use axum::response::Response;
 use hyper::body::{Frame, SizeHint};
 use rustix::net::{Shutdown, shutdown};
 use std::future::poll_fn;
-use std::io::ErrorKind;
+use std::os::fd::AsFd;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
-use tokio::net::UnixStream;
+use tokio::io::{AsyncRead, ReadBuf};
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
 /// Read and dropped at most, before the answer and again after it.
@@ -117,22 +117,24 @@ async fn drop_rest(mut body: Body) -> bool {
     false
 }
 
-/// hyper is done. Says so to Go, and closes only when Go has closed or after a while: closing with
-/// unread bytes breaks Go's writing. So a big rest just waits there, unread.
-pub async fn close(stream: UnixStream) {
+/// hyper is done. Says so to the client, and closes only when it has closed or after a while: closing
+/// with unread bytes breaks its writing. So a big rest just waits there, unread.
+pub async fn close(mut stream: impl AsyncRead + AsFd + Unpin) {
     let _ = shutdown(&stream, Shutdown::Write);
     let end = Instant::now() + AFTER;
     let mut n = 0;
     while n < MOST {
-        // waits without a buffer
-        if !matches!(timeout_at(end, stream.readable()).await, Ok(Ok(()))) {
-            return;
-        }
-        match stream.try_read(&mut vec![0; 16 << 10]) {
-            Ok(0) => return, // Go has closed
-            Ok(got) => n += got,
-            Err(e) if e.kind() == ErrorKind::WouldBlock => {}
-            Err(_) => return,
+        let read = poll_fn(|cx| {
+            // made for each try: it waits without a buffer
+            let mut space = [0; 4 << 10];
+            let mut into = ReadBuf::new(&mut space);
+            let read = ready!(Pin::new(&mut stream).poll_read(cx, &mut into));
+            Poll::Ready(read.map(|()| into.filled().len()))
+        });
+        match timeout_at(end, read).await {
+            Ok(Ok(0)) => return, // it has closed
+            Ok(Ok(got)) => n += got,
+            Ok(Err(_)) | Err(_) => return,
         }
     }
     sleep_until(end).await;

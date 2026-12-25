@@ -28,7 +28,7 @@ use tokio::time::timeout;
 pub const READY: bool = true;
 
 /// Between two reads of the hook's picture: at most 15 a second.
-const GAP: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 66 });
+pub const GAP: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 66 });
 /// "Nothing new" is said after this time at the latest. Each request costs far more than a look.
 const HOLD: Duration = Duration::from_secs(1);
 /// Between two looks for new files, after an install of Push Display.

@@ -1,0 +1,457 @@
+use super::super::tests::{hash, hash_canvas, push, recording};
+use super::*;
+use crate::tests::part::Part;
+use push_draw::{encode, new_frame};
+use serde_json::json;
+use std::collections::HashMap;
+
+fn number(v: &Value) -> usize {
+    v.as_u64().unwrap_or(0) as usize
+}
+
+/// Milliseconds from now, below 0: before.
+fn time(v: &Value) -> Option<Instant> {
+    let ms = v.as_i64()?;
+    let by = Duration::from_millis(ms.unsigned_abs());
+    match ms < 0 {
+        true => Instant::now().checked_sub(by),
+        false => Some(Instant::now() + by),
+    }
+}
+
+fn cursor(v: &Value) -> Cursor {
+    Cursor {
+        at: number(&v["cursor"]),
+        scroll: number(&v["scroll"]),
+    }
+}
+
+fn all<T>(v: &Value, f: impl Fn(&Value) -> T) -> Vec<T> {
+    v.as_array().into_iter().flatten().map(f).collect()
+}
+
+fn texts(v: &Value) -> Vec<String> {
+    all(v, |v| v.as_str().unwrap().into())
+}
+
+/// The same with small names: Go's structs have none for JSON here.
+fn small_names(v: &Value) -> Value {
+    match v {
+        Value::Object(all) => {
+            let one = |(k, v): (&String, &Value)| (k.to_lowercase(), small_names(v));
+            all.iter()
+                .map(one)
+                .collect::<serde_json::Map<_, _>>()
+                .into()
+        }
+        Value::Array(all) => all.iter().map(small_names).collect(),
+        v => v.clone(),
+    }
+}
+
+fn tab(kind: &str, v: &Value) -> Arc<dyn Tab> {
+    let now = Some(Instant::now());
+    match kind {
+        "FilePanel" => {
+            let file = |v: &Value| files::File {
+                name: text(v, "name"),
+                path: text(v, "path"),
+                folder: yes(v, "isDir"),
+                drive: yes(v, "isUSB"),
+            };
+            Arc::new(files::Files(Arc::new(Mutex::new(files::State {
+                stack: texts(&v["stack"]),
+                files: all(&v["entries"], file),
+                cursor: cursor(v),
+                copied: text(v, "clipboard"),
+                said: said(v),
+                delete: yes(v, "deleteConfirm"),
+                ..Default::default()
+            }))))
+        }
+        "StatsPanel" => system_tab(v),
+        "MidiPanel" => {
+            let hidden = [
+                "hideSens",
+                "hideSysex",
+                "hideCC",
+                "hideNote",
+                "hideChanPres",
+            ];
+            Arc::new(midi::Midi(Mutex::new(midi::State {
+                monitor: yes(v, "monitor"),
+                hidden: hidden.map(|key| yes(v, key)),
+            })))
+        }
+        "BrowserPanel" => {
+            let preset = |v: &Value| browser::Preset {
+                name: text(v, "Name"),
+                category: text(v, "Category"),
+                rack: yes(v, "IsRack"),
+                sample: v["EntryType"] == "sample",
+            };
+            Arc::new(browser::Browser(Arc::new(Mutex::new(browser::State {
+                presets: all(&v["entries"], preset),
+                cursor: cursor(v),
+                filter: number(&v["filterIdx"]),
+                search: yes(v, "search"),
+                query: text(v, "query"),
+                key: number(&v["kbCursor"]),
+                said: said(v),
+                ..Default::default()
+            }))))
+        }
+        "PluginsPanel" => {
+            let mut question = Question::default();
+            if !v["vst3Prompt"]["armedAt"].is_null() {
+                question.press();
+            }
+            let inside = yes(v, "inPresets").then(|| (number(&v["pluginIdx"]), Cursor::default()));
+            let root = &v["root"];
+            Arc::new(plugins::Plugins(Arc::new(Mutex::new(plugins::State {
+                root: (!root.is_null()).then(|| plugins::Node::read(&small_names(root))),
+                trail: texts(&v["trail"]),
+                before: all(&v["saved"], cursor),
+                note: text(v, "note"),
+                inside,
+                cursor: cursor(v),
+                status: text(v, "status"),
+                busy: yes(v, "busy"),
+                read: now,
+                scan: text(v, "vst3State"),
+                scan_busy: yes(v, "vst3Busy"),
+                question,
+                ..Default::default()
+            }))))
+        }
+        "CatalogPanel" => {
+            let hack = |v: &Value| catalog::Hack {
+                id: text(v, "ID"),
+                name: text(v, "Name"),
+                version: text(v, "Version"),
+                installed_version: text(v, "InstalledVersion"),
+                update: yes(v, "UpdateAvailable"),
+                author: text(v, "Author"),
+                repo: text(v, "GithubRepo"),
+            };
+            let installed = v["installed"].as_object().into_iter().flatten();
+            let done = |key: &str| v[key].as_i64().unwrap_or(0);
+            Arc::new(catalog::Catalog(Arc::new(Mutex::new(catalog::State {
+                hacks: all(&v["hacks"], hack),
+                installed: installed
+                    .map(|(id, _)| (id.clone(), yes(&v["enabled"], id)))
+                    .collect(),
+                cursor: cursor(v),
+                status: text(v, "status"),
+                busy: yes(v, "busy"),
+                read: now,
+                done: (done("progDone"), done("progTot")),
+                looked: now,
+                ..Default::default()
+            }))))
+        }
+        "RemotePanel" => {
+            let view = &small_names(&v["view"]);
+            Arc::new(remote::Remote {
+                label: text(v, "label"),
+                port: 0,
+                path: "/".into(),
+                state: Arc::new(Mutex::new(remote::State {
+                    view: remote::View {
+                        title: text(view, "title"),
+                        status: text(view, "status"),
+                        rows: texts(&view["rows"]),
+                        cursor: number(&view["cursor"]) as i64,
+                        buttons: texts(&view["buttons"]),
+                        hint: text(view, "hint"),
+                    },
+                    scroll: number(&v["scroll"]) as i64,
+                    error: text(v, "err"),
+                    read: now,
+                    ..Default::default()
+                })),
+            })
+        }
+        kind => panic!("{kind}"),
+    }
+}
+
+fn said(v: &Value) -> Said {
+    Said(time(&v["statusTime"]).map(|t| (text(v, "status"), t)))
+}
+
+fn system_tab(v: &Value) -> Arc<dyn Tab> {
+    let float = |v: &Value| match v {
+        Value::String(s) => s.parse::<f64>().unwrap(),
+        v => v.as_f64().unwrap_or(0.0),
+    };
+    let c = small_names(&v["cache"]);
+    let stats = json!({
+        "cpu_percent": float(&c["cpupercent"]),
+        "memory": c["memory"],
+        "disk": c["disk"],
+        "battery": c["battery"],
+        "uptime_seconds": float(&c["uptimeseconds"]),
+        "ip_addresses": c["ipaddresses"],
+        "hotspot_password": c["hotspotpassword"],
+    });
+    let s = &v["script"];
+    let script = json!({
+        "installed": s["Installed"],
+        "running": s["Running"],
+        "running_version": s["RunningVersion"],
+        "needs_restart": s["NeedsRestart"],
+    });
+    let u = &v["prep"];
+    let mut question = Question::default();
+    if !u["prompt"]["armedAt"].is_null() {
+        question.press();
+    }
+    Arc::new(system::System {
+        facts: Arc::new(Mutex::new(system::Facts {
+            stats,
+            script,
+            loaded: yes(v, "loaded"),
+            busy: true, // reads nothing
+            read: None,
+        })),
+        prepare: Arc::new(Mutex::new(system::Prepare {
+            prepared: text(&u["state"], "Prepared"),
+            loaded: yes(u, "loaded"),
+            busy: yes(u, "busy"),
+            question,
+            note: time(&u["noteUntil"]).map(|t| (text(u, "note"), t)),
+            ..Default::default()
+        })),
+    })
+}
+
+fn update_bar(v: &Value, check: Option<&Value>) -> update::Bar {
+    let r = &v["Result"];
+    update::Bar {
+        info: update::Info {
+            pending: text(v, "Pending"),
+            installer: text(v, "NeedsInstaller"),
+            no_address: check.is_some_and(|c| c[1] == true),
+            refused: check
+                .map(|c| c[2].as_str().unwrap().into())
+                .unwrap_or_default(),
+            phase: text(v, "Phase"),
+            version: text(v, "Version"),
+            error: text(v, "Error"),
+            result: r.is_object().then(|| update::Ended {
+                ok: yes(r, "OK"),
+                version: text(r, "Version"),
+                error: text(r, "Error"),
+                at: "1999".into(),
+            }),
+        },
+        asks: yes(v, "Asks").then(|| Instant::now() + Duration::from_secs(15)),
+        note: v["Notice"]
+            .as_str()
+            .map(|t| (t.into(), Instant::now() + SAID)),
+        ..Default::default()
+    }
+}
+
+fn save(p: &Push, name: &str, w: u32, h: u32, pixels: &str) {
+    let file = std::fs::File::create(p.at.icons.join(name)).unwrap();
+    let mut png = png::Encoder::new(file, w, h);
+    png.set_color(png::ColorType::Rgba);
+    let byte = |i: usize| u8::from_str_radix(&pixels[i..i + 2], 16).unwrap();
+    let data: Vec<u8> = (0..pixels.len()).step_by(2).map(byte).collect();
+    png.write_header().unwrap().write_image_data(&data).unwrap();
+}
+
+/// All tabs, as Go drew them: pictures, frames and lights.
+#[test]
+fn same_as_go() {
+    let (p, _part) = push();
+    let lines = recording("screens.txt");
+    let (mut case, mut check, mut drawn) = (String::new(), None, None);
+    let mut known = HashMap::new(); // hash of an icon: its line
+    let mut calls = None;
+    let (mut icons, mut screens, mut wrong) = (0, 0, Vec::new());
+    for line in &lines {
+        match line[0].as_str().unwrap() {
+            "case" => (case, check) = (line[1].as_str().unwrap().into(), None),
+            "icon" => _ = known.insert(line[1].as_str().unwrap(), line),
+            "loadSuiIcon" if !line[1].is_null() => {
+                let [from, want] = [1, 2].map(|i| known[line[i].as_str().unwrap()]);
+                let name: &'static str = case.strip_prefix("icon/").unwrap().to_string().leak();
+                let size = |i: usize| number(&from[i]) as u32;
+                save(&p, name, size(2), size(3), from[4].as_str().unwrap());
+                let got = p.icon(name).unwrap();
+                let pixel = |c: &Rgba| format!("{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a);
+                let pixels: String = got.pixels().iter().map(pixel).collect();
+                assert_eq!(
+                    json!([got.width(), got.height(), pixels]),
+                    json!([want[2], want[3], want[4]])
+                );
+                icons += 1;
+            }
+            "update check" => check = Some(line),
+            "input" if line[1]["Tabs"].is_array() => {
+                let v = &line[1];
+                let front = tab(v["Kind"].as_str().unwrap(), &v["Panel"]);
+                assert_eq!(front.label(), v["Tabs"][number(&v["Active"])], "{case}");
+                let (p, _part) = if v["Events"].is_null() {
+                    (p.clone(), None)
+                } else {
+                    fresh()
+                };
+                show_events(&p, &v["Midi"], &v["Events"]);
+                *lock(&p.list.update.0) = update_bar(&v["Update"], check);
+                let names = texts(&v["Tabs"]);
+                let names: Vec<_> = names.iter().map(|s| &**s).collect();
+                calls = Some(Canvas::new(FRAME_W, FRAME_H));
+                let mut c = Canvas::new(FRAME_W, FRAME_H);
+                p.picture(&mut c, &names, number(&v["Active"]), &*front);
+                drawn = Some((c, p.list.update.lights(front.lights(&p))));
+                screens += 1;
+            }
+            "FillRect" | "Draw" => {
+                if let Some(calls) = &mut calls {
+                    call(calls, line);
+                }
+            }
+            "end" => {
+                if let Some((c, _)) = &drawn {
+                    let calls = calls.take().unwrap();
+                    if case.starts_with("Midi/monitor") {
+                        // one event has a value that no button has, see `call`. Else `above` is enough
+                        let above = FRAME_W * BOTTOM as usize;
+                        if c.pixels()[..above] != calls.pixels()[..above] {
+                            wrong.push(case.clone());
+                        }
+                        continue;
+                    }
+                    let mut frame = new_frame();
+                    encode(c, &mut frame);
+                    if hash_canvas(c) != line[1] || hash(frame.iter().copied()) != line[2] {
+                        wrong.push(case.clone());
+                    }
+                }
+            }
+            "leds" => {
+                let (_, lights) = drawn.take().unwrap();
+                if json!(lights) != line[1] {
+                    wrong.push(format!("{case}: lights {lights:?}, not {}", line[1]));
+                }
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+    assert_eq!((icons, screens), (14, 111));
+}
+
+/// With no events.
+fn fresh() -> (Arc<Push>, Option<Part>) {
+    let (p, part) = push();
+    (p, Some(part))
+}
+
+/// Does what Go did.
+fn call(c: &mut Canvas, line: &Value) {
+    let a = &line[1];
+    let int = |i: usize| a[i].as_i64().unwrap() as i32;
+    let color = |i: usize| {
+        let n = u32::from_str_radix(&a[i].as_str().unwrap()[1..], 16).unwrap();
+        let [r, g, b, a] = n.to_be_bytes();
+        Rgba { r, g, b, a }
+    };
+    if line[0] == "FillRect" {
+        c.fill(int(0), int(1), int(2), int(3), color(4));
+    } else {
+        let text = a[2].as_str().unwrap().replace("31 12C", "31 2C");
+        draw(c, int(0), int(1), &text, color(3));
+    }
+}
+
+fn show_events(p: &Push, on: &Value, events: &Value) {
+    p.filter.set(yes(on, "Intercept"), p.filter.pass());
+    lock(&p.midi.forward).0 = yes(on, "Forward");
+    for e in events.as_array().into_iter().flatten().rev() {
+        let data = all(&e["Data"], |v| v.as_u64().unwrap() as u8);
+        let dir: &'static str = text(e, "Dir").leak();
+        p.midi.say(dir, number(&e["Len"]), data, text(e, "Decoded"));
+    }
+}
+
+#[test]
+fn lines_of_text() {
+    let mut seen = 0;
+    for line in recording("screens.txt") {
+        let Some(from) = line[1].as_str() else {
+            continue;
+        };
+        match line[0].as_str().unwrap() {
+            "prepLines" => assert_eq!(system::lines(from), texts(&line[2])),
+            "asciiLine" => assert_eq!(ascii(from, 120), line[2]),
+            _ => continue,
+        }
+        seen += 1;
+    }
+    assert_eq!(seen, 9);
+}
+
+fn open(tabs: Vec<Arc<dyn Tab>>) -> (Arc<Push>, Part) {
+    let (p, part) = push();
+    p.list.put(tabs, 0);
+    lock(&p.list.now).active = true;
+    (p, part)
+}
+
+#[test]
+fn keys_and_questions() {
+    let system = Arc::new(system::System::default());
+    lock(&system.prepare).loaded = true;
+    let files = Arc::new(files::Files::default());
+    let file = |name: &str| files::File {
+        name: name.into(),
+        path: format!("/data/{name}"),
+        ..Default::default()
+    };
+    lock(&files.0).files = (0..9).map(|i| file(&i.to_string())).collect();
+    let (p, _part) = open(vec![files.clone(), system.clone()]);
+    let key = |cc| p.list.key(&p, cc, 127);
+    for _ in 0..20 {
+        p.list.key(&p, CC_JOG_WHEEL, 1);
+    }
+    assert_eq!(lock(&files.0).cursor, Cursor { at: 8, scroll: 2 });
+    key(CC_SCREEN_BOT_3);
+    assert!(lock(&files.0).delete);
+    key(CC_DPAD_UP);
+    assert!(!lock(&files.0).delete);
+
+    key(CC_SCREEN_TOP_1 + 1);
+    key(CC_SCREEN_TOP_1 + 5); // no such tab
+    assert_eq!(lock(&p.list.now).at, 1);
+    key(CC_SCREEN_BOT_1);
+    assert!(lock(&system.prepare).question.open());
+    p.list.key(&p, CC_SCREEN_BOT_1, 0); // let go: still asks
+    assert!(lock(&system.prepare).question.open());
+    key(CC_SCREEN_TOP_1); // another tab: no more
+    assert!(!lock(&system.prepare).question.open());
+}
+
+#[test]
+fn an_update_needs_two_buttons() {
+    let files = Arc::new(files::Files::default());
+    let (p, _part) = open(vec![files]);
+    lock(&p.list.update.0).info.pending = "1.3.0".into();
+    let asks = || lock(&p.list.update.0).asks();
+    assert!(!p.update_key(CC_SCREEN_BOT_7, 127)); // for the tab
+    assert!(p.update_key(CC_SCREEN_BOT_8, 127));
+    assert!(p.update_key(CC_SCREEN_BOT_8, 0));
+    assert!(asks());
+    assert!(p.update_key(CC_SCREEN_BOT_1, 127)); // nothing else while it asks
+    assert!(asks());
+    assert!(p.update_key(CC_SCREEN_BOT_8, 127)); // cancel
+    assert!(!asks());
+    assert!(p.update_key(CC_SCREEN_BOT_8, 127));
+    lock(&p.list.update.0).asks = Some(Instant::now()); // 15 s are over
+    assert!(!asks());
+    assert!(!p.update_key(CC_SCREEN_BOT_7, 127));
+}

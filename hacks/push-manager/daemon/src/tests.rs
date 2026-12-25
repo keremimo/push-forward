@@ -227,7 +227,7 @@ fn routes(app: Arc<App>) -> Router {
             let n = web::work(move || {
                 let path = file.hello.config_dir.join("song");
                 let song = File::open(path).unwrap();
-                Ok(file.link.hand_over(&song).unwrap())
+                Ok(file.link.hand_over(&song).unwrap().unwrap())
             });
             n.await.map(|n| n.to_string())
         }),

@@ -1,8 +1,8 @@
 package main
 
-// update_wire.go -- start the Push Hack update checker, its web routes, and
-// the install helper. The logic lives in the update package; plan:
-// plans/2026-10-20-push-hack-self-update.md.
+// update_wire.go -- updates of Push Hack: the Rust part does them (daemon/src/update). Our own code
+// (package update) is for when that part is not used: file go-parts, or it does not start. Then we
+// own the files in <push-hack>/update. Plan: plans/2026-10-20-push-hack-self-update.md.
 
 import (
 	"context"
@@ -21,10 +21,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"push-manager/brand"
+	"push-manager/rustpart"
 	"push-manager/update"
 )
 
@@ -33,10 +35,57 @@ import (
 // A variable only so tests can point it at a temp directory.
 var remoteScriptsRoot = "/data/Music/Ableton/User Library/Remote Scripts"
 
+// goUpdates: our own code, once we are the owner.
+type goUpdates struct {
+	checker *update.Checker
+	applier *update.Applier
+	api     *update.API
+	mux     *http.ServeMux
+}
+
 var (
-	updateApplier *update.Applier // set by startUpdateChecker
-	updateAPI     *update.API
+	ownUpdates atomic.Pointer[goUpdates]
+	partUpdate atomic.Pointer[rustpart.Update] // last news of the Rust part
 )
+
+// updateNow: what the screen shows. Takes no time.
+func updateNow() (u rustpart.Update) {
+	own := ownUpdates.Load()
+	if own == nil {
+		if news := partUpdate.Load(); news != nil {
+			u = *news
+		}
+		return u
+	}
+	s, a := own.checker.Status(), own.applier.State()
+	u.Off, u.Refused = s.NoAddress, s.Refused
+	u.Offer, _ = own.checker.Pending()
+	u.Installer, _ = own.checker.NeedsInstaller()
+	u.Phase, u.Version, u.Error = a.Phase, a.Version, a.Error
+	return u
+}
+
+// handleUpdate: our own /api/update/*.
+func handleUpdate(w http.ResponseWriter, r *http.Request) {
+	own := ownUpdates.Load()
+	if own == nil {
+		folderFail(w, http.StatusConflict, errStarting.Error())
+		return
+	}
+	own.mux.ServeHTTP(w, r)
+}
+
+// updateSettings: for the Rust part. The same as our own code has.
+func updateSettings(configDir string) *rustpart.Updates {
+	hacks := filepath.Dir(configDir)
+	top := filepath.Dir(hacks)
+	release, bench := update.KeyTexts()
+	return &rustpart.Updates{
+		URL: brand.UpdateURL, Slug: brand.Slug, ReleaseKeys: release, BenchKeys: bench,
+		Dir: filepath.Join(top, "update"), Hacks: hacks, Logs: filepath.Join(top, "logs"),
+		Script: filepath.Join(remoteScriptsRoot, "PushHack"), Init: initdDir,
+	}
+}
 
 // updateDirFor: state lives in <push-hack dir>/update/, two levels above this
 // hack's own dir.
@@ -48,8 +97,8 @@ func updateDirFor(configPath string) string {
 	return dir
 }
 
-// startUpdateChecker serves /api/update/* and starts the daily check.
-func startUpdateChecker(configPath string, mux *http.ServeMux) {
+// startUpdateChecker makes our own code the owner, and starts the daily check.
+func startUpdateChecker(configPath string) {
 	dir := updateDirFor(configPath)
 	hacks := filepath.Dir(filepath.Dir(filepath.Clean(configPath)))
 	if abs, err := filepath.Abs(hacks); err == nil {
@@ -58,7 +107,6 @@ func startUpdateChecker(configPath string, mux *http.ServeMux) {
 	logDir := filepath.Join(filepath.Dir(hacks), "logs")
 
 	update.Recover(dir, update.Targets(hacks), buildVersion, time.Now(), log.Printf) // an update cut off by a power loss
-	updateDir = dir
 
 	keys, err := update.BuiltInKeys(buildVersion)
 	if err != nil {
@@ -92,9 +140,7 @@ func startUpdateChecker(configPath string, mux *http.ServeMux) {
 		Dirs:              dirs,
 		Layout:            installedLayout,
 	})
-	updateChecker = checker // the Shadow UI bar reads it (ui_update.go)
-
-	updateApplier = update.NewApplier(update.ApplyConfig{
+	applier := update.NewApplier(update.ApplyConfig{
 		Dir:             dir,
 		Targets:         targets,
 		Dirs:            dirs,
@@ -107,8 +153,10 @@ func startUpdateChecker(configPath string, mux *http.ServeMux) {
 		StartHelper:     func(binary string) (<-chan error, error) { return startUpdateHelper(binary, dir, logDir) },
 		Logf:            log.Printf,
 	})
-	updateAPI = &update.API{C: checker, S: store, A: updateApplier, Dir: dir, Guard: guardUpdate}
-	updateAPI.Register(mux)
+	own := &goUpdates{checker: checker, applier: applier, mux: http.NewServeMux()}
+	own.api = &update.API{C: checker, S: store, A: applier, Dir: dir, Guard: guardUpdate}
+	own.api.Register(own.mux)
+	ownUpdates.Store(own)
 
 	go func() {
 		waitForBootSettle() // no network use while USB-A settles; no-op on a restart
@@ -119,8 +167,8 @@ func startUpdateChecker(configPath string, mux *http.ServeMux) {
 
 var errUpdateRuns = errors.New("Push Hack is being updated. Try again when it is done.")
 
-// var: tests
-var updateRunningFn = func() bool { return updateApplier != nil && updateApplier.Busy() }
+// Of our own code. For all: turn.updates. var: tests
+var updateRunningFn = func() bool { own := ownUpdates.Load(); return own != nil && own.applier.Busy() }
 
 // installedLayout: number in our three service scripts, written by install.sh.
 func installedLayout() int {
@@ -137,6 +185,14 @@ func guardUpdate(start func() error) error {
 	st := &pluginsState
 	st.Lock()
 	defer st.Unlock() // no job may start before the update counts as running
+	if err := updateBlocked(); err != nil {
+		return err
+	}
+	return start()
+}
+
+// updateBlocked: lock of pluginsState held.
+func updateBlocked() error {
 	switch {
 	case turn.job():
 		return errPluginJob
@@ -145,7 +201,7 @@ func guardUpdate(start func() error) error {
 	case turn.live():
 		return errors.New("Live is restarting. Try again when it is done.")
 	}
-	return start()
+	return nil
 }
 
 // loadedHookShmVersion reads the version the display hook in Push3 wrote at
@@ -187,8 +243,19 @@ func startUpdateHelper(binary, dir, logDir string) (<-chan error, error) {
 	return done, nil
 }
 
-// runFinishUpdate is the helper: restart what changed, check it, roll back if
-// it fails. It returns the exit code.
+// finishUpdate is the helper. inRust: the Rust part made the update, so its program works, and does
+// the rest too. Else we do: a release whose Rust part cannot start must still find its way to the next.
+// A session of our own: the end of Push Manager must not end us. Gives the exit code.
+func finishUpdate(dir string, inRust bool) int {
+	_, _ = syscall.Setsid() // an error: we have one
+	if inRust {
+		err := rustpart.Become("pm-update", "-finish-update", "-update-dir", dir)
+		log.Printf("finish-update: %v. Go does it", err)
+	}
+	return runFinishUpdate(dir)
+}
+
+// runFinishUpdate: restart what changed, check it, roll back if it fails. Gives the exit code.
 func runFinishUpdate(dir string) int {
 	log.SetFlags(log.LstdFlags)
 	pids := map[string]int{} // read before "stop": the init script deletes the pidfile

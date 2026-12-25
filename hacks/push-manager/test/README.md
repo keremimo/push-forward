@@ -50,7 +50,7 @@ You need Docker. A run takes about 40 minutes. It needs no internet when the two
 
 `OLD` and `NEW` are programs. With `:go` at the end, the test writes a file `go-parts` with the text `all`, so the Go code answers. A program that does not know this file ignores it.
 
-`NEW` without `:go` must answer with the Rust part. `--rust` names the finished parts: `files`, `picture`, `plugins`. All three is the default. `-ROUTE` names a route that stays in Go. To compare two builds that have only Go code, write `NEW:go`.
+`NEW` without `:go` must answer with the Rust part. `--rust` names the finished parts: `files`, `live`, `picture`, `plugins`, `presets`, `updates`. All is the default. `-ROUTE` names a route that stays in Go. To compare two builds that have only Go code, write `NEW:go`.
 
 | Exit code | Meaning |
 |---|---|

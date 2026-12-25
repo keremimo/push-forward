@@ -23,11 +23,11 @@ import (
 )
 
 // known: the slices that the part must have, all of them.
-var known = []string{"files", "picture", "plugins"}
+var known = []string{"files", "live", "picture", "plugins", "presets", "screen", "updates"}
 
-// single: slices with one owner, Go or the part, because both would write the same files. Go's own
-// code answers only when Go is the owner, never "in the meantime".
-var single = map[string]bool{"plugins": true}
+// single: slices with one owner, Go or the part, because both would write the same files, or draw on the
+// same screen. Go's own code answers only when Go is the owner, never "in the meantime".
+var single = map[string]bool{"plugins": true, "presets": true, "screen": true, "updates": true}
 
 // limits. var: tests
 var limits = times{
@@ -87,6 +87,43 @@ type Hello struct {
 	Recipes     any      `json:"recipes"`
 	Environment []string `json:"environment"` // ours, for the start of Live
 	BridgeURL   string   `json:"bridge_url"`  // of our yabridge. Empty: this build has none
+	Again       bool     `json:"again"`       // a part ran before this one. Both set by once
+	Freed       bool     `json:"freed"`       // it had the buttons, and Free gave them back
+
+	Updates *Updates `json:"updates"` // nil: without
+	Presets *Presets `json:"presets"` // nil: without
+	Script  string   `json:"script"`  // Live's folder Remote Scripts
+}
+
+// Updates: settings of the slice "updates".
+type Updates struct {
+	URL         string `json:"url"` // of the list of releases. Empty: this build never updates
+	Slug        string `json:"slug"`
+	ReleaseKeys string `json:"release_keys"`
+	BenchKeys   string `json:"bench_keys"`
+	Dir         string `json:"dir"`
+	Hacks       string `json:"hacks"`
+	Logs        string `json:"logs"`
+	Script      string `json:"script"` // where the Remote Script PushHack goes
+	Init        string `json:"init"`
+}
+
+// Presets: files of the slice "presets".
+type Presets struct {
+	Index string `json:"index"`
+	Meta  string `json:"meta"`
+	Music string `json:"music"`
+}
+
+// Update: news of the slice "updates", for the bar on the Push's screen.
+type Update struct {
+	Off       bool   `json:"off"`       // this build has no address
+	Offer     string `json:"offer"`     // version
+	Installer string `json:"installer"` // version that only install.sh can bring
+	Refused   string `json:"refused"`   // why the newest cannot be used
+	Phase     string `json:"phase"`
+	Version   string `json:"version"`
+	Error     string `json:"error"`
 }
 
 // Paths of the slice "plugins".
@@ -108,6 +145,15 @@ func (h Hello) check() error {
 	all := append([]string{h.ConfigDir, h.Files, h.Media}, h.Roots...)
 	if p := h.Plugins; p != nil {
 		all = append(all, p.Dir, p.VST3, p.Library, p.Configs, p.Database, p.Folders, p.Racks, p.PushDisplay, p.Backup, p.Marker)
+	}
+	if h.Script != "" {
+		all = append(all, h.Script)
+	}
+	if u := h.Updates; u != nil {
+		all = append(all, u.Dir, u.Hacks, u.Logs, u.Script, u.Init)
+	}
+	if p := h.Presets; p != nil {
+		all = append(all, p.Index, p.Meta, p.Music)
 	}
 	for _, p := range all {
 		if !filepath.IsAbs(p) || !utf8.ValidString(p) { // JSON would change it
@@ -142,14 +188,20 @@ type Config struct {
 	Battery func() (percent int, status string, ok bool) // for /api/stats
 	Logf    func(string, ...any)
 
-	Turn     func(do string) (refused string) // may the part begin? "" is yes, else a text for the user
-	TurnOver func(died bool)                  // died: the part ended and had it still. Its process is gone
-	Newest   func(names []string)             // plugins that Live got at this restart
+	Turn     func(do string) (refused string)    // may the part begin? "" is yes, else a text for the user
+	TurnOver func(do string, died bool)          // died: the part ended and had it still. Its process is gone
+	Newest   func(names []string)                // plugins that Live got at this restart
 	Show     func(lines []Line, d time.Duration) // on the Push's screen
 	Fetch    func(ctx context.Context, url string, size int64, to io.Writer) error
-	// Once, when Go becomes the owner of the single slices, and no process of the part is left. Comes
-	// back when Go may begin: until then they get 503, but from the start with go-parts
-	TakeOver func()
+	Update   func(Update) // does not wait
+	// Once for each single slice, when Go becomes its owner, and no process of the part is left. Comes
+	// back when Go may begin: until then it gets 503, but from the start with go-parts
+	TakeOver func(slice string)
+	// The part that had the screen has ended: Live needs it now. A second time when its process is
+	// gone, because it could write until then. buttons: it had them
+	Free func() (buttons bool)
+	// All routes, for requests of the part itself
+	Inside http.Handler
 }
 
 // Line of text for the screen.
@@ -167,12 +219,14 @@ type Part struct {
 
 	mu      sync.Mutex
 	state   string
-	owner   bool // Go is it for the single slices
-	held    bool // starting, but a drive that hangs holds us up, and that can take days
+	owner   map[string]bool // single slices that are Go's
+	held    bool            // starting, but a drive that hangs holds us up, and that can take days
 	quiet   bool
 	talks   *run          // had hello
 	ready   *run          // answers
 	changed chan struct{} // closed at each change of state
+
+	again, freed bool // for the next hello, only in keep
 }
 
 // States for /api/status.
@@ -185,16 +239,18 @@ const (
 
 // Start returns at once, the part comes later.
 func Start(c Config) *Part {
-	p := &Part{c: c, lim: limits, memfd: memfdCreate, state: starting, quiet: c.Hello.Quiet, changed: make(chan struct{})}
+	p := &Part{c: c, lim: limits, memfd: memfdCreate, state: starting, quiet: c.Hello.Quiet,
+		owner: map[string]bool{}, changed: make(chan struct{})}
 	p.chosen = goParts(c.GoParts, c.Logf)
 	p.c.Hello.Owns = []string{}
-	for s := range single {
-		if !p.chosen[s] {
+	for _, s := range known {
+		switch {
+		case !single[s]:
+		case p.chosen[s]:
+			go p.takeOver(s)
+		default:
 			p.c.Hello.Owns = append(p.c.Hello.Owns, s)
 		}
-	}
-	if len(p.c.Hello.Owns) == 0 {
-		go p.takeOver()
 	}
 	p.c.Hello.Environment = environment(c.Hello.Environment, c.Logf)
 	if len(p.chosen) == len(known) {
@@ -256,7 +312,7 @@ func (p *Part) Route(slice string, own http.HandlerFunc) http.HandlerFunc {
 			run.serve(w, r, back)
 		case back != nil:
 			back(w, r)
-		case own != nil && p.owns():
+		case own != nil && p.Mine(slice):
 			own(w, r)
 		default:
 			away(w)
@@ -270,35 +326,50 @@ func away(w http.ResponseWriter) {
 	http.Error(w, "Push Manager is starting this part again. Try again in a moment.", http.StatusServiceUnavailable)
 }
 
-func (p *Part) owns() bool {
+// Mine: is Go the owner of this single slice? Without a part it is.
+func (p *Part) Mine(slice string) bool {
 	if p == nil {
-		return false
+		return true
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.owner
+	return p.owner[slice]
 }
 
-func (p *Part) takeOver() {
+func (p *Part) takeOver(slice string) {
 	if p.c.TakeOver != nil {
-		p.c.TakeOver()
+		p.c.TakeOver(slice)
 	}
 	p.mu.Lock()
-	p.owner = true
+	p.owner[slice] = true
 	p.mu.Unlock()
+}
+
+// free gives the screen back after a run that could have it.
+func (p *Part) free() {
+	if p.c.Free != nil && slices.Contains(p.c.Hello.Owns, "screen") && p.c.Free() {
+		p.freed = true
+	}
 }
 
 // Ask is a request from inside the program. It goes the same way as one from outside: own is as in
 // Route. It can take as long as ctx: never call it where the screen is drawn or a button is read.
 func (p *Part) Ask(ctx context.Context, slice string, own http.HandlerFunc, method, path string, body []byte) (status int, answer []byte, err error) {
-	// ReverseProxy tells of an answer that breaks off only when a server is there
-	inside := context.WithValue(ctx, http.ServerContextKey, &http.Server{})
-	r, err := http.NewRequestWithContext(inside, method, "http://127.0.0.1"+path, bytes.NewReader(body))
+	r, err := http.NewRequestWithContext(ctx, method, "http://127.0.0.1"+path, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, err
 	}
 	r.URL.Scheme, r.URL.Host, r.RequestURI = "", "", path // as the server gives it
-	w := &memory{header: http.Header{}}
+	w, err := answerTo(p.Route(slice, own), r)
+	return max(w.status, http.StatusOK), w.Bytes(), err
+}
+
+// answerTo asks a handler without a server.
+func answerTo(h http.Handler, r *http.Request) (w *memory, err error) {
+	ctx := r.Context()
+	// ReverseProxy tells of an answer that breaks off only when a server is there
+	r = r.WithContext(context.WithValue(ctx, http.ServerContextKey, &http.Server{}))
+	w = &memory{header: http.Header{}}
 	defer func() {
 		if e := recover(); e != nil {
 			if e != http.ErrAbortHandler {
@@ -309,8 +380,8 @@ func (p *Part) Ask(ctx context.Context, slice string, own http.HandlerFunc, meth
 			}
 		}
 	}()
-	p.Route(slice, own)(w, r)
-	return max(w.status, http.StatusOK), w.Bytes(), ctx.Err()
+	h.ServeHTTP(w, r)
+	return w, ctx.Err()
 }
 
 // memory takes a small answer.
@@ -387,8 +458,8 @@ func (p *Part) giveUp(state, why string) {
 	p.mu.Lock()
 	p.change(state, nil)
 	p.mu.Unlock()
-	if len(p.c.Hello.Owns) > 0 { // else Go is the owner since the start
-		go p.takeOver()
+	for _, s := range p.c.Hello.Owns { // of the others Go is the owner since the start
+		go p.takeOver(s)
 	}
 }
 
@@ -469,7 +540,8 @@ func (p *Part) once() error {
 
 	p.mu.Lock() // so that Quiet comes before hello or after it. Does not wait: the link is empty
 	hello := p.c.Hello
-	hello.Quiet = p.quiet
+	hello.Quiet, hello.Again, hello.Freed = p.quiet, p.again, p.freed
+	p.again = true
 	if err = r.send(map[string]Hello{"hello": hello}, nil); err == nil {
 		p.talks = r
 	}
@@ -496,10 +568,11 @@ func (p *Part) once() error {
 	time.Sleep(p.lim.doze)
 	select {
 	case names := <-r.names:
-		came = true
+		came, p.freed = true, false
 		if err := match(names); err != nil {
 			r.stop("not used")
 			<-ended
+			p.free()
 			p.workEnds(r, worked)
 			return err
 		}
@@ -523,6 +596,8 @@ func (p *Part) once() error {
 // untilGone waits for the end of a run, and then for its process: one of ours can hang on a drive too.
 func (p *Part) untilGone(r *run, ended <-chan struct{}) {
 	<-r.end
+	p.free()
+	defer p.free()
 	select {
 	case <-ended:
 		return
@@ -541,14 +616,14 @@ func (p *Part) workEnds(r *run, worked <-chan struct{}) {
 	})
 	<-worked
 	slow.Stop()
-	if r.turn != 0 {
-		p.turnOver(true)
+	for _, do := range r.turns {
+		p.turnOver(do, true)
 	}
 }
 
-func (p *Part) turnOver(died bool) {
+func (p *Part) turnOver(do string, died bool) {
 	if p.c.TurnOver != nil {
-		p.c.TurnOver(died)
+		p.c.TurnOver(do, died)
 	}
 }
 

@@ -39,12 +39,6 @@ jobs:
           make test-scripts
           make -C hacks/push-display test-guard
 
-      # First: "Build" puts the committed one into push-manager and shows the number to sign
-      - name: The part of push-manager in Rust is the built one
-        run: |
-          make -C hacks/push-manager rust
-          git diff --exit-code --stat
-
       - name: Build
         run: |
           set -o pipefail

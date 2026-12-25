@@ -7,7 +7,7 @@
 
 mod canvas;
 mod codec;
-mod gomath;
+pub mod gomath;
 mod knobs;
 pub mod palette;
 pub mod text;

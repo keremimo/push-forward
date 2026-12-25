@@ -1,8 +1,11 @@
-//! HTTP over the connections that Go sends, and the life of the program. The slices have the routes.
+//! The routes of all slices, and the life of the worker (watch.rs). Its connections come from front.rs, or
+//! from Go while Go is in front.
 
 use crate::files::steps::Steps;
+use crate::front::{self, Front, pin::Shown};
 use crate::link::{Asks, Hello, Link, Message};
-use crate::{log, rest, tmp};
+use crate::safestart::{Guard, Hook, hook_in};
+use crate::{brand, log, rest, tmp, watch};
 use axum::Router;
 use axum::extract::Request;
 use axum::http::StatusCode;
@@ -18,8 +21,9 @@ use std::convert::Infallible;
 use std::fs::File;
 use std::future::poll_fn;
 use std::io;
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
@@ -27,6 +31,7 @@ use std::task::Poll;
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 use tokio::net::UnixStream;
+use tokio::runtime::Handle;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::{Semaphore, TryAcquireError};
@@ -35,7 +40,7 @@ use tokio::time::timeout_at;
 
 /// Exit code, if the Rust part before us still runs. Go then waits longer for the next start, and
 /// does not count this one. The same number: heldCode in src/rustpart/rustpart.go.
-const HELD: i32 = 3;
+pub const HELD: i32 = 3;
 /// Blocking code at the same time.
 const THREADS: usize = 24;
 /// For the one before us to end.
@@ -47,10 +52,10 @@ const END_WAIT: Duration = Duration::from_millis(800);
 /// For a free thread, if all work.
 pub const THREAD_WAIT: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 10 });
 /// One connection, each direction. hyper's own limit is 400 KB. A longer request head gets 431.
-const BUFFER: usize = 64 << 10;
+pub const BUFFER: usize = 64 << 10;
 /// In one request, else 431. hyper's own limit is 100. It makes a list of 64 bytes for each while it
 /// reads a head, for each request: 32 KB, gone after it. So not more than we need: 500, and Go's own.
-const HEADERS: usize = 512;
+pub const HEADERS: usize = 512;
 
 const BUSY: &str = "Push Manager is busy. Try again in a moment.";
 const BUG: &str = "Push Manager has a bug here, see its log";
@@ -70,7 +75,17 @@ pub struct App {
     quiet: AtomicBool,
     at_end: Arc<Mutex<Ends>>,
     sockets: OnceLock<Sockets>,
+    before_restart: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    battery: OnceLock<Box<dyn Fn() -> Option<Battery> + Send + Sync>>,
+    has_screen: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
+    /// Is a PIN on the screen?
+    pub pin: Shown,
+    /// All routes, for requests from inside. Not set while Go is in front.
+    pub inside: OnceLock<(Handle, Router)>,
 }
+
+/// Percent, and a word for the page.
+pub type Battery = (u8, &'static str);
 
 /// Takes a WebSocket request. Comes back at once.
 type Sockets = Box<dyn Fn(Asks, TcpStream) + Send + Sync>;
@@ -82,6 +97,42 @@ impl App {
         let _ = self.sockets.set(Box::new(f));
     }
 
+    /// Who has the screen lets go of it here, before Live restarts. Only one can.
+    pub fn on_restart(&self, f: impl Fn() + Send + Sync + 'static) {
+        let _ = self.before_restart.set(Box::new(f));
+    }
+
+    pub fn before_restart(&self) {
+        if let Some(f) = self.before_restart.get() {
+            f();
+        }
+    }
+
+    /// Who hears the Push tells the battery. Only one can.
+    pub fn on_battery(&self, f: impl Fn() -> Option<Battery> + Send + Sync + 'static) {
+        let _ = self.battery.set(Box::new(f));
+    }
+
+    /// Can a picture be shown? Who has the screen says it. Only one can.
+    pub fn on_screen(&self, f: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.has_screen.set(Box::new(f));
+    }
+
+    pub fn has_screen(&self) -> bool {
+        self.has_screen.get().is_some_and(|f| f())
+    }
+
+    /// Gives a WebSocket request on.
+    pub fn socket(&self, asks: Asks, stream: TcpStream) {
+        if let Some(take) = self.sockets.get() {
+            take(asks, stream);
+        }
+    }
+
+    pub fn battery(&self) -> Option<Battery> {
+        self.battery.get()?()
+    }
+
     /// The opened folder files-tmp: ours alone, on the disk of /data. Empty at the start.
     pub fn tmp(&self) -> &File {
         self.tmp.get().expect("set before the routes are made")
@@ -91,6 +142,28 @@ impl App {
     pub fn steps(&self) -> Arc<Steps> {
         let new = || Arc::new(Steps::new(self.tmp()));
         self.steps.get_or_init(new).clone()
+    }
+
+    fn new(hello: Hello, link: Link, tmp: OnceLock<File>) -> App {
+        App {
+            quiet: AtomicBool::new(hello.quiet),
+            hello,
+            link,
+            tmp,
+            steps: OnceLock::new(),
+            at_end: Arc::default(),
+            sockets: OnceLock::new(),
+            before_restart: OnceLock::new(),
+            battery: OnceLock::new(),
+            has_screen: OnceLock::new(),
+            pin: Shown::default(),
+            inside: OnceLock::new(),
+        }
+    }
+
+    /// May we begin this slice by ourselves? Else it belongs to Go.
+    pub fn owns(&self, slice: &str) -> bool {
+        self.hello.owns.iter().any(|s| s == slice)
     }
 
     /// Push Manager started quietly, before a system update: open nothing of the Push app.
@@ -122,15 +195,7 @@ impl App {
 impl App {
     /// Without a server and without a thread for the link, see `tests::part`.
     pub fn for_tests(hello: Hello, link: Link, tmp: File) -> App {
-        App {
-            quiet: AtomicBool::new(hello.quiet),
-            hello,
-            link,
-            tmp: OnceLock::from(tmp),
-            steps: OnceLock::new(),
-            at_end: Arc::default(),
-            sockets: OnceLock::new(),
-        }
+        App::new(hello, link, OnceLock::from(tmp))
     }
 
     pub fn set_quiet(&self, on: bool) {
@@ -235,36 +300,82 @@ pub async fn work_until<T: Send + 'static>(
     done.await.unwrap_or_else(|_| Err(bug()))
 }
 
-/// The whole program. Comes back only with an error at the start: the end of Go ends it.
+/// The part behind Go. Comes back only with an error at the start: the end of Go ends it.
 pub fn run(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Error {
-    let Err(e) = start(slices, routes);
+    std::panic::set_hook(Box::new(|info| log::line(&format!("panic: {info}"))));
+    let begin = || {
+        let (link, hello) = Link::from_stdin()?;
+        start(link, hello, None, slices, routes)
+    };
+    let Err(e) = begin();
     e
 }
 
-/// After `run`.
+/// The worker. `door`: port 7701, already open. Comes back only with an error at the start.
+pub fn alone(
+    mut hello: Hello,
+    front: Front,
+    door: TcpListener,
+    routes: impl FnOnce(Arc<App>) -> Router,
+) -> io::Error {
+    std::panic::set_hook(Box::new(|info| log::line(&format!("panic: {info}"))));
+    if let Some(paths) = &hello.plugins {
+        let guard = Guard::new(&paths.push_display, Vec::new(), || false);
+        // Push3 has the hook: the power cycle has not come yet, and Live needs us to give the screen back
+        hello.quiet = guard.updating() && hook_in(Path::new("/proc")) != Hook::Yes;
+        if hello.quiet {
+            log::line("safestart: prepared for a system update: web page only, no screen, no MIDI");
+            watch::free_screen(&paths.push_display);
+        }
+    }
+    if !hello.again {
+        log::line(&format!(
+            "{} {} ({} {}) starting on :{}",
+            hello.name,
+            front.version,
+            brand::NAME,
+            hello.version,
+            front.port
+        ));
+        let roots: Vec<_> = hello.roots.iter().map(|r| r.to_string_lossy()).collect();
+        log::line(&format!("Allowed roots: {}", roots.join(", ")));
+    }
+    let Err(e) = start(Link::here(&hello), hello, Some((front, door)), &[], routes);
+    e
+}
+
+/// Another installer put its own line into the start script of Push3: Push3 has the hook all the same.
+/// Then nothing of the update is safe any more, and Live and the hook need us.
+fn end_quiet(app: &App) {
+    while app.quiet() {
+        sleep(Duration::from_secs(5));
+        if hook_in(Path::new("/proc")) == Hook::Yes {
+            log::line("safestart: Push3 has the hook all the same: normal start");
+            app.quiet.store(false, Ordering::Relaxed);
+        }
+    }
+}
+
+/// After `run` or `alone`.
 pub fn exit(e: io::Error) -> ! {
     if e.kind() == io::ErrorKind::ResourceBusy {
-        std::process::exit(HELD) // no line: Go says it, but not each time
+        std::process::exit(HELD) // no line: who starts us says it, but not each time
     }
     log::line(&format!("ends: {e}"));
     std::process::exit(1)
 }
 
-fn start(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Result<Infallible> {
-    std::panic::set_hook(Box::new(|info| log::line(&format!("panic: {info}"))));
+fn start(
+    link: Link,
+    hello: Hello,
+    front: Option<(Front, TcpListener)>,
+    slices: &[&str],
+    routes: impl FnOnce(Arc<App>) -> Router,
+) -> io::Result<Infallible> {
     let began = Instant::now();
-    let (link, hello) = Link::from_stdin()?;
-    let app = Arc::new(App {
-        quiet: AtomicBool::new(hello.quiet),
-        hello,
-        link,
-        tmp: OnceLock::new(),
-        steps: OnceLock::new(),
-        at_end: Arc::default(),
-        sockets: OnceLock::new(),
-    });
+    let app = Arc::new(App::new(hello, link, OnceLock::new()));
 
-    // before anything that waits: this thread sees that Go has ended
+    // before anything that waits: this thread sees that Go, or the program, has ended
     let (send, messages) = unbounded_channel();
     let ears = app.clone();
     thread::Builder::new().name("link".into()).spawn(move || {
@@ -274,9 +385,6 @@ fn start(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Result
         std::process::exit(code)
     })?;
 
-    let (folder, old) = tmp::take(&app.hello.config_dir, FOLDER_WAIT)?;
-    let _ = app.tmp.set(folder);
-    let routes = around(routes(app.clone()));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .max_blocking_threads(THREADS)
@@ -285,17 +393,27 @@ fn start(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Result
         let _in = runtime.enter();
         signal(SignalKind::terminate())?
     };
+    let (folder, old) = tmp::take(&app.hello.config_dir, FOLDER_WAIT)?;
+    let _ = app.tmp.set(folder);
+    if app.quiet() && front.is_some() {
+        let app = app.clone();
+        thread::Builder::new()
+            .name("quiet".into())
+            .spawn(move || end_quiet(&app))?;
+    }
+    let routes = around(routes(app.clone()));
     let ears = app.clone();
     runtime.spawn(async move {
         term.recv().await;
         ears.link.close(); // same way out
     });
-    if !slices.is_empty() {
+    if !slices.is_empty() || front.is_some() {
         log::line(&format!(
-            "ready for {} {} after {} ms: {}",
+            "ready for {} {} after {} ms{}{}",
             app.hello.name,
             app.hello.version,
             began.elapsed().as_millis(),
+            if slices.is_empty() { "" } else { ": " },
             slices.join(", ")
         ));
     }
@@ -306,7 +424,20 @@ fn start(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Result
     }
 
     SERVES.store(true, Ordering::SeqCst);
-    runtime.block_on(serve(routes, messages, &app));
+    match front {
+        None => runtime.block_on(serve(routes, messages, &app)),
+        Some((front, door)) => {
+            let _ = app.inside.set((runtime.handle().clone(), routes.clone()));
+            let routes = front::routes(&app, front, routes);
+            runtime.block_on(async {
+                let door = tokio::net::TcpListener::from_std(door)?;
+                let mut messages = messages;
+                let end = async move { while messages.recv().await.is_some() {} };
+                front::serve(door, app.clone(), routes, end).await;
+                io::Result::Ok(())
+            })?;
+        }
+    }
     SERVES.store(false, Ordering::SeqCst);
     loop {
         thread::park(); // `end` ends us. runtime lives: work still runs
@@ -370,9 +501,7 @@ async fn serve(routes: Router, mut messages: UnboundedReceiver<Message>, app: &A
                 continue;
             }
             Some(Message::Socket(asks, stream)) => {
-                if let Some(take) = app.sockets.get() {
-                    take(asks, stream);
-                }
+                app.socket(asks, stream);
                 continue;
             }
             None => return open.shutdown().await, // dropping the set would only mark them
@@ -398,10 +527,7 @@ async fn serve(routes: Router, mut messages: UnboundedReceiver<Message>, app: &A
 }
 
 fn around(slices: Router) -> Router {
-    let nothing = async || Refused {
-        status: StatusCode::NOT_FOUND,
-        text: "404 page not found".into(),
-    };
+    let nothing = async || front::nothing();
     slices
         .route("/ping", any(async || "ok\n")) // Go asks it when an answer takes long
         .fallback(nothing)
