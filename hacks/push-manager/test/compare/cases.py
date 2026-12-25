@@ -2197,7 +2197,8 @@ def _(t):
         for path in "screenshot", "mirror", "mirror/frame":
             t.ask("/api/display/" + path, raw=True)
     have = [f for p in t.part() for f in open_files(p) if f.startswith(SCREEN)]
-    t.must("at most one each", len(set(have)) == len(have) <= 2, str(have))
+    most = {"framebuf": 2 if t.parts.get("screen") == "rust" else 1, "mirror": 1, "midiflt": 1, "midipass": 1}
+    t.must("each once, framebuf also where it is drawn", all(have.count(f) <= most[f.split("/")[-1]] for f in have), str(have))
     t.add("open files after 15 requests", {})
 
 

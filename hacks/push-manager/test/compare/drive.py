@@ -645,6 +645,8 @@ class Case:
     def changed(self):
         """Files that are not as at the last look."""
         before, self.seen = self.seen, files(self.began)
+        # empty: Go makes it with the first MIDI, the Rust part at its start
+        self.seen = {p: x for p, x in self.seen.items() if p != SCREEN + "/midipass" or "MPAS" + 12 * "\\x00" not in str(x)}
         out = {p: self.seen.get(p, "gone") for p in sorted({*before, *self.seen}) if self.seen.get(p) != before.get(p)}
         if len(out) <= 150:
             return out
@@ -667,7 +669,10 @@ class Case:
     def open_files(self):
         if not self.daemon or self.restarts:  # the guard and the script hold what they need until Live runs
             return []
-        return open_files(self.daemon.pid, (SCREEN + "/framebuf", SCREEN + "/mirror") if self.parts.get("picture") == "rust" else ())
+        once = ["framebuf", "mirror"] if self.parts.get("picture") == "rust" else []
+        if self.parts.get("screen") == "rust":
+            once += ["framebuf", "midiflt", "midipass"]  # who draws has a second one
+        return open_files(self.daemon.pid, [SCREEN + "/" + n for n in once])
 
     def shelf(self):
         try:
