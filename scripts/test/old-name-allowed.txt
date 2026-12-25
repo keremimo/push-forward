@@ -7,6 +7,7 @@ core/livedevice/* | Push Hack | default maker of Live devices: Sets and hacks ha
 core/pmclient/* | Push Hack | hacks carry their own copy of core
 hacks/push-manager/src/ui/about.html | Based on Push Hack by | credit
 scripts/test/moveover_test.sh | Push Hack by Federico Pepe | the text of install.sh
+scripts/test/rehearse_test.sh | Push Hack by Federico Pepe | the text of install.sh
 scripts/install.sh | Push Hack by Federico Pepe | says that it found the original
 hacks/push-manager/daemon/build.rs | unwrap_or | only without brand.env: tests compare with recordings of the original
 crates/compare/rec/* | * | recordings of the original
