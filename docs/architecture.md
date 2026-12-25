@@ -200,7 +200,7 @@ processes". Design: [the last slice](../plans/2026-12-25-rust-last-slice.md).
 
 | Process | Name (`comm`) | Work |
 |---|---|---|
-| Watcher | `push-manager` | `watch.rs`: opens port 7701, starts the worker, sleeps. One thread, no timer while all is well |
+| Watcher | `push-manager` | `watch.rs`: opens port 7701, starts the worker, sleeps. One thread. No timer while Live has the buttons |
 | Worker | `pm-parts` | Everything. Its command line never has `push-manager` in it: scripts find programs by that text |
 | Guard | `pm-live` | Only while Live is stopped: `live/guard.rs`. In a session of its own, with a pipe from the worker |
 | Update helper | `pm-update` | Only after the files were swapped: `update/finish.rs`. In a session of its own, `-finish-update` in its command line |
@@ -210,6 +210,12 @@ a new worker starts: requests wait and do not fail. When the watcher dies, the k
 When the worker ends by itself, the watcher first writes "off" into `midiflt` and `framebuf` (`free_screen`), so
 Live has its buttons and its screen at once. The next worker gets `again` and `freed`, and paints the lights of
 Live again. A panic in a thread of the screen ends the whole worker, for the same reason.
+
+While Live has no buttons (`midiflt` says "on"), the watcher asks the worker each 10 s if it is still there. Two
+questions without an answer in 5 s each: the worker is killed, and a new one starts, as after a crash. The worker
+says when it takes the buttons, over the socket that is its standard input, so nobody looks at the file in vain.
+The answer comes from the thread of the web server, where no job runs. While Live is stopped (`live-stopped` is
+there) the worker is never killed.
 
 Exit code 3 of the worker: the one before it still has `files-tmp`. This is no crash, and the watcher waits longer.
 
