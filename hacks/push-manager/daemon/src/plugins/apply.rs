@@ -591,6 +591,26 @@ impl Store {
         done
     }
 
+    /// What no plugin waits for: nobody would ever put it in.
+    fn empty_staged(&self, state: &State) -> Done {
+        let staged = match enter(&top(&self.paths.dir)?, "staged") {
+            Err(Fault::Gone(_)) => return Ok(()),
+            staged => staged?,
+        };
+        let mut done = Ok(());
+        for (name, _) in staged
+            .names()
+            .map_err(|e| disk::fault("staged".as_ref(), e))?
+        {
+            let path = name.to_str().map(|name| path_in(&self.staged, name));
+            let waits = |p: &Plugin| path.as_ref().is_some_and(|at| p.bundles.contains_key(at));
+            if !state.plugins.iter().any(waits) {
+                done = done.and(self.disk.remove_tree(&staged, &name));
+            }
+        }
+        done
+    }
+
     /// Records first: after a cut none may tell of a bundle that is half gone.
     fn delete_trash(&self, tmp: &Folder, name: &OsStr) -> Done {
         let folder = enter(tmp, name)?;
@@ -714,7 +734,11 @@ impl Store {
             let done = join(filled, self.drop_packs(&mut state, &mut out.notes));
             // else the trash may hold the last copy of a bundle
             match good {
-                true => join(done, self.empty_trash(&state).map_err(String::from)),
+                true => {
+                    let rest = self.empty_trash(&state);
+                    let rest = rest.and_then(|()| self.empty_staged(&state));
+                    join(done, rest.map_err(String::from))
+                }
                 false => done,
             }
         });
