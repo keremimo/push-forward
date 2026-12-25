@@ -106,7 +106,7 @@ fn only_what_differs_goes_in() {
 
     // a release from before the start check
     let mut w = World::new(OLD);
-    GUARDS.map(|p| w.files.remove(p));
+    GUARDS.iter().for_each(|p| _ = w.files.remove(*p));
     let release = w.add(NEW, NEW, &["release"]);
     w.run(&release).unwrap();
     assert_eq!(

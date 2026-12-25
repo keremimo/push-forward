@@ -33,6 +33,8 @@ mod rest;
 #[cfg(target_os = "linux")]
 mod run;
 #[cfg(target_os = "linux")]
+mod safestart;
+#[cfg(target_os = "linux")]
 mod semver;
 #[cfg(target_os = "linux")]
 mod short;
