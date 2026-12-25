@@ -732,7 +732,7 @@ Push Manager can tell you that a newer release exists, and can install it after 
 
 **Check**
 
-- The address of the release list is `UPDATE_URL` in `brand.env`, stamped in at the build. It is empty now. Then Push Manager makes no request and offers nothing. `/api/update/check` and `/api/update/apply` answer 409. The System page and the System tab on the Push say "This build has no update address". On the page this stands in place of **Check now** and the two switches.
+- The address of the release list is `UPDATE_URL` in `brand.env`, stamped in at the build. If it is empty, Push Manager makes no request and offers nothing. `/api/update/check` and `/api/update/apply` answer 409. The System page and the System tab on the Push say "This build has no update address". On the page this stands in place of **Check now** and the two switches.
 - With an address, Push Manager asks there for the list of releases, once a day. It asks once more if you change the switch for alpha and beta releases and the newest release is then another one. The first check comes 1 to 11 minutes after the start. It never calls ableton.com.
 - GitHub sends an ETag with the list. An unchanged list then costs nothing against the limit of GitHub.
 - If the newest release is newer than yours, Push Manager also gets its `manifest.json` and the signatures. It offers the release only if one of our keys signed it, if it is not older than the newest signed release this Push has seen, and if it can be installed from the Push. Otherwise the System page and the System tab on the Push say why. No bar shows then, with one exception: a release that needs `install.sh`, see "Layout number" below.

@@ -66,7 +66,7 @@ There are three required *base modules*:
 
 ## Install and uninstall
 
-Use the scripts in this repo: `./scripts/install.sh` and `./scripts/uninstall.sh`. The [manual](MANUAL.md#installing) has all steps, and [docs/scripts.md](docs/scripts.md) every option.
+Use the installer app for macOS or Windows from the [Releases page](https://github.com/keremimo/push-forward/releases), or the scripts in this repo: `./scripts/install.sh` and `./scripts/uninstall.sh`. The [manual](MANUAL.md#installing) has all steps, and [docs/scripts.md](docs/scripts.md) every option.
 
 Do you have the original Push Hack on your Push? Read [Coming from Push Hack](MANUAL.md#coming-from-push-hack). Hacks made for it are meant to work here too.
 
@@ -76,11 +76,9 @@ Before each start, a check decides if the screen is safe to load. If not, your P
 
 ## Update
 
-**This version has no update address, so it never looks for updates.** The System page says so. To get a newer version, run `./scripts/install.sh`. The rest of this section is for versions with an update address.
-
 Push Manager checks GitHub once a day for a newer release. It includes alpha and beta releases. It makes no other call to the internet for this, and it never calls ableton.com.
 
-Push Manager offers and installs only releases that we signed. When a newer one exists, a yellow bar shows on the Push screen and on the web page. You choose when to install it. The install keeps Live and the audio running. If the new version does not start, Push Manager puts the old version back. Some releases change system files: the update then refuses, and you run `./scripts/install.sh`. For now that is so for every new release.
+Push Manager offers and installs only releases that we signed. When a newer one exists, a yellow bar shows on the Push screen and on the web page. You choose when to install it. The install keeps Live and the audio running. If the new version does not start, Push Manager puts the old version back. Some releases change system files: the update then refuses, and you use the installer app or `./scripts/install.sh`.
 
 You can switch the automatic check off on the System page of the web app. Read [the manual](MANUAL.md#updating) for the steps.
 

@@ -22,7 +22,11 @@ These instructions are written for users of the macOS operating system. Windows 
 
 ## Installing
 
-You install with the scripts in this folder, from a computer. Do you have the original Push Hack on your Push? Then read [Coming from Push Hack](#coming-from-push-hack) first.
+You install from a computer. Do you have the original Push Hack on your Push? Then read [Coming from Push Hack](#coming-from-push-hack) first.
+
+**With the installer app (easiest).** Download the app for your computer from the [Releases page](https://github.com/keremimo/push-forward/releases): there is one for macOS and one for Windows. Open it and follow its steps: it finds your Push, connects to it with a code, and installs. The same app updates, repairs and uninstalls. The app is not registered with Apple or Microsoft yet, so your computer warns you at the first start. On a Mac, open it once, then press **Open Anyway** in System Settings > Privacy & Security. On Windows, press **More info**, then **Run anyway**.
+
+**With the scripts in this folder.** The rest of this part is for them.
 
 Your computer and Push 3 Standalone must be connected to the same Wi‑Fi network. Make sure the connection is **stable** and that it doesn't drop during installation. If you're concerned about network reliability, you can enable the hotspot directly on Push from the settings and connect to it instead.
 
@@ -91,8 +95,6 @@ To remove everything instead of going back, use **our** `./scripts/uninstall.sh`
 In all cases: turn your Push off and on before an AbletonOS update.
 
 ## Updating
-
-**This version has no update address.** It never looks for updates and offers none. The System tab says "This build has no update address". To get a newer version, run `install.sh` from a computer. The steps below are for versions with an update address.
 
 This software can update itself. This is different from an update of Push's own software (see [Before an AbletonOS update](#before-an-abletonos-update)).
 

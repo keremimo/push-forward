@@ -1,11 +1,11 @@
 # Keys for updates
 
 Push Manager installs an update only if we signed it with one of the keys in
-this folder. The keys are built into the program. There are no keys here yet, so
-the builds of today refuse every update.
+this folder. The keys are built into the program. A build without a
+key refuses every update.
 
 - Here are **public** keys only: one `<name>.pub` file per key, as minisign writes
-  it. The second line is the key. There will be two: *release* and *spare*.
+  it. The second line is the key. There are two: *release* and *spare*.
 - **Never put a private key (`.key`) or a password here**, or anywhere else in
   this repo. Git ignores `*.key`, but that is only a safety net.
 - The keys are minisign keys of the kind **Ed25519**. minisign 2 makes another kind

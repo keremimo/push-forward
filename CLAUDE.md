@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-> **Doc sync rule:** Keep this file, all `docs/` files, and `README.md` in sync with every code change. If a change affects behaviour, APIs, architecture, or known issues — update the relevant docs in the same commit. Save all implementation plans to `/plans/` with filename format `YYYY-MM-DD-title-of-the-plan.md`. Update [CHANGELOG.md](CHANGELOG.md)'s `## [Unreleased]` section in the same commit as any change worth noting to a future reader — new behavior, a fix, a changed API. Skip internal refactors and trivial edits.
+> **Doc sync rule:** Keep this file, all `docs/` files, and `README.md` in sync with every code change. If a change affects behaviour, APIs, architecture, or known issues — update the relevant docs in the same commit. Save all implementation plans to `/plans/` with filename format `YYYY-MM-DD-title-of-the-plan.md`. They stay on the owner's computer: never commit them, and never link to them from a file in the repo. Update [CHANGELOG.md](CHANGELOG.md)'s `## [Unreleased]` section in the same commit as any change worth noting to a future reader — new behavior, a fix, a changed API. Skip internal refactors and trivial edits.
 
 > **Writing-style rule:** When writing or editing code comments, use the `caveman` skill. When writing or editing technical documentation (`docs/`, README files, hack-level READMEs, `CHANGELOG.md`), use the `simple-english` skill.
 
@@ -40,7 +40,7 @@ cd hacks/push-display && make          # cross-compiles push_hook.so via Docker
 
 **Go version:** `.go-version` at the repo root is the one place for it. The Makefiles pass it on as `GOTOOLCHAIN` (Go downloads that version by itself), and GitHub reads the same file. With `-trimpath -buildvcs=false` the same source gives the same bytes on every computer. Keep both flags. After a change of the version, rebuild both binaries.
 
-**Name and addresses:** `brand.env` at the repo root is the one source of the product's name, the update address and the catalog address. Never write one of them anywhere else. The Makefiles stamp the values in, the scripts source the file. After a change, rebuild both binaries. `UPDATE_URL` is empty now: this build never asks for updates. `install.sh` stops if `CATALOG_URL` is empty. The keys for updates are in `keys/`, not in this file. The inner `push-hack` (folders, services, module path) does not come from there and stays: hacks rely on it.
+**Name and addresses:** `brand.env` at the repo root is the one source of the product's name, the update address and the catalog address. Never write one of them anywhere else. The Makefiles stamp the values in, the scripts source the file. After a change, rebuild both binaries. If `UPDATE_URL` is empty, a build never asks for updates. `install.sh` stops if `CATALOG_URL` is empty. The keys for updates are in `keys/`, not in this file. The inner `push-hack` (folders, services, module path) does not come from there and stays: hacks rely on it.
 
 **Committed pre-built binaries:** `hacks/push-manager/push-manager` and
 `hacks/push-catalog/push-catalog` are git-tracked (unlike `hacks/*/build/`,
@@ -256,8 +256,7 @@ Riffs' Shift + Set collided with push-manager's own `browser_open` chord
 Help belongs to push-manager, and so does Help alone while Home or an
 app owns the surface (back to Live), and Help held 0.5 s anywhere (Home). While Home or an app owns the surface,
 push-manager refuses (409) `/api/display/mode`, `/api/midi/filter` and
-frames from anyone but the owning app (`X-Push-Hack-App` header). Design:
-`plans/2026-10-17-push-hack-switcher.md`; behaviour: push-manager's README,
+frames from anyone but the owning app (`X-Push-Hack-App` header). Behaviour: push-manager's README,
 "Push Hack Home".
 
 **The device view:** an app with Live devices (`hack.json`
@@ -315,8 +314,7 @@ Details: [docs/audio-bus.md](docs/audio-bus.md). Link Audio facts for the Push (
 ## PushHack Remote Script
 
 One Live Remote Script serves every hack (`remote-script/PushHack/`; reference:
-[docs/pushhack-remote-script.md](docs/pushhack-remote-script.md); design:
-`plans/2026-10-27-pushhack-shared-remote-script.md`). Rules:
+[docs/pushhack-remote-script.md](docs/pushhack-remote-script.md)). Rules:
 
 - A hack that needs Live (tempo, clips, devices, selection, loading presets)
   talks to PushHack. **Never ship a Remote Script of your own.** Use topics, not a
@@ -342,8 +340,7 @@ One Live Remote Script serves every hack (`remote-script/PushHack/`; reference:
 ## Live devices from hacks
 
 A hack that wants its engines in Live as devices uses `core/livedevice`
-(guide: [docs/live-devices.md](docs/live-devices.md); design:
-`plans/2026-11-14-live-devices.md`). Rules:
+(guide: [docs/live-devices.md](docs/live-devices.md)). Rules:
 
 - The engine stays in the hack's process. Live loads only the `livedevice`
   plugin (`core/livedevice/vst3/livedevice.so`, one binary for every hack,
@@ -537,8 +534,7 @@ install` overwrites it with a dynamically assigned one on every install
 
 This project uses Semantic Versioning for the repo as a whole (not
 `hack.json`'s per-hack `version` field, which is separate and unrelated).
-It is pre-1.0, so expect breaking changes between minor versions:
-`vMAJOR.MINOR.PATCH[-alpha|-beta|-rc.N]`. Current stage: `-alpha`.
+Tags are `vMAJOR.MINOR.PATCH[-alpha|-beta|-rc.N]`.
 
 Update [CHANGELOG.md](CHANGELOG.md) in the same commit as the tagged code,
 retitling `## [Unreleased]` to the new version and dating it.
@@ -579,7 +575,6 @@ Framework and API (`docs/`):
 - `docs/pushhack-remote-script.md` — PushHack Remote Script: how a hack connects to Live (JSON over `127.0.0.1:7704` or `/tmp/push-hack.sock`), references, every namespace and topic, error codes
 - `docs/harmony-sync.md` — Push Hack Harmony: how one hack tells others what it plays over MIDI (ports, the SysEx message, timing), and how a follower uses it
 - `docs/scripts.md` — every flag for `discover.sh`, `install.sh`, `uninstall.sh`, `package-release.sh`, `sign-release.sh`, and `hacks/push-display/deploy.sh`
-- `plans/2026-10-20-push-hack-self-update.md` — design, decisions, and device results for the Push Hack self-update
 - `docs/adding-a-hack.md` — full walkthrough for a new hack: folder layout, `hack.json`/`Makefile` examples, port rules, `core/` shared library
 
 Push hardware / OS (`docs/`):
