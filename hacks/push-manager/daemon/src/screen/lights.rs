@@ -1,0 +1,405 @@
+//! Lights of buttons and pads: what a press does while the intercept is on, and how Live gets its own
+//! lights back. As Go's midi.go and led_restore.go.
+
+use super::{Push, lock};
+use push_midi::Addr;
+use push_midi::buttons::*;
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::sleep;
+use std::time::Duration;
+
+/// Push3 only sends a light when it changes. So after the intercept we press Shift, which paints the
+/// buttons, and then the other pad mode and the current one, which paints the pads. The list still takes
+/// its lights down, and a plugin can load: wait a moment first.
+const RESTORE_DELAY: Duration = Duration::from_millis(600);
+const BETWEEN_TAPS: Duration = Duration::from_millis(150);
+const TAP: Duration = Duration::from_millis(40);
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    /// on, off, on
+    Trigger,
+    /// on while held
+    Momentary,
+    /// on, and all others of the group off
+    Exclusive,
+}
+
+pub const MODES: [(&str, Mode); 3] = [
+    ("trigger", Mode::Trigger),
+    ("momentary", Mode::Momentary),
+    ("exclusive", Mode::Exclusive),
+];
+/// Kinds of movement, with the first channel of each, and speeds, with their place after it.
+pub const KINDS: [(&str, u8); 3] = [("oneshot", 0), ("pulse", 5), ("blink", 10)];
+pub const SPEEDS: [(&str, u8); 5] = [
+    ("24th", 1),
+    ("16th", 2),
+    ("8th", 3),
+    ("quarter", 4),
+    ("half", 5),
+];
+
+/// How the light of one button answers.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Light {
+    /// As it stands in midi.json. One that we do not know works as "trigger".
+    pub mode: String,
+    pub color: u8,
+    pub group: String,
+    /// "": it does not move
+    pub kind: String,
+    pub speed: String,
+    /// the second colour of a movement
+    pub second: u8,
+}
+
+impl Light {
+    pub fn new(mode: &str, color: u8, group: &str) -> Light {
+        Light {
+            mode: mode.into(),
+            color,
+            group: group.into(),
+            kind: String::new(),
+            speed: String::new(),
+            second: 0,
+        }
+    }
+
+    fn how(&self) -> Mode {
+        let found = MODES.iter().find(|(name, _)| *name == self.mode);
+        found.map_or(Mode::Trigger, |(_, m)| *m)
+    }
+
+    /// MIDI channel that makes the light move. 0: it does not.
+    fn channel(&self) -> u8 {
+        let find = |all: &[(&str, u8)], name: &str| all.iter().find(|a| a.0 == name).map(|a| a.1);
+        match (find(&KINDS, &self.kind), find(&SPEEDS, &self.speed)) {
+            (Some(kind), Some(speed)) => kind + speed,
+            _ => 0,
+        }
+    }
+
+    pub fn json(&self) -> Value {
+        let mut out = Map::new();
+        out.insert("mode".into(), json!(self.mode));
+        out.insert("color".into(), json!(self.color));
+        for (key, text) in [
+            ("group", &self.group),
+            ("anim_type", &self.kind),
+            ("anim_speed", &self.speed),
+        ] {
+            if !text.is_empty() {
+                out.insert(key.into(), json!(text));
+            }
+        }
+        if self.second != 0 {
+            out.insert("anim_color".into(), json!(self.second));
+        }
+        Value::Object(out)
+    }
+
+    /// Of midi.json. None: a value has another type.
+    pub fn read(from: &Value) -> Option<Light> {
+        let from = from.as_object()?;
+        let text = |key: &str| match from.get(key) {
+            None | Some(Value::Null) => Some(String::new()),
+            Some(v) => v.as_str().map(String::from),
+        };
+        let byte = |key: &str| match from.get(key) {
+            None | Some(Value::Null) => Some(0),
+            Some(v) => u8::try_from(v.as_u64()?).ok(),
+        };
+        Some(Light {
+            mode: text("mode")?,
+            color: byte("color")?,
+            group: text("group")?,
+            kind: text("anim_type")?,
+            speed: text("anim_speed")?,
+            second: byte("anim_color")?,
+        })
+    }
+}
+
+/// A colour from JSON: a number 0 to 127, its name, or the number as text.
+pub fn color(v: &Value) -> Option<u8> {
+    let small = |n: u64| (n <= 127).then_some(n as u8);
+    match v {
+        Value::Number(n) => {
+            let n = n.as_f64()?;
+            (0.0..=127.0).contains(&n).then_some(n as u8)
+        }
+        Value::String(s) => push_draw::palette::index(s).or_else(|| small(s.parse().ok()?)),
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+pub struct Lights {
+    pub config: Mutex<BTreeMap<u8, Light>>,
+    /// What we lit last. 0: off.
+    pub state: Mutex<BTreeMap<u8, u8>>,
+    /// We took Live's lights away.
+    cleared: AtomicBool,
+    /// Pad mode that the player chose last, Note or Session. 0: not seen yet.
+    pad_mode: AtomicU8,
+    /// One at a time taps into Live: Shift of one and Help of another would be Shift + Help.
+    taps: Mutex<()>,
+}
+
+/// Buttons, not knobs that turn: those have no light, and 127 is no press there.
+pub fn has_light(cc: u8) -> bool {
+    !(70..=79).contains(&cc) && cc != CC_TEMPO
+}
+
+/// One of the 8 below the screen.
+pub fn is_bottom(cc: u8) -> bool {
+    (CC_SCREEN_BOT_1..=CC_SCREEN_BOT_8).contains(&cc)
+}
+
+impl Push {
+    /// The intercept is on and nobody else paints this button: its light answers the press.
+    pub(super) fn light_button(self: &Arc<Self>, cc: u8, down: bool) {
+        if !has_light(cc) || (self.list.active() && is_bottom(cc)) || !self.surface_outside() {
+            return;
+        }
+        if !self.intercept() {
+            return;
+        }
+        let light = lock(&self.lights.config).get(&cc).cloned();
+        let light = light.unwrap_or_else(|| Light::new("trigger", 127, ""));
+        if down || light.how() == Mode::Momentary {
+            self.queue_light(cc, light, down);
+        }
+    }
+
+    fn queue_light(self: &Arc<Self>, cc: u8, light: Light, down: bool) {
+        // few bytes to the kernel, which never waits for the Push
+        match light.how() {
+            Mode::Trigger => self.trigger(cc, &light),
+            Mode::Momentary => self.momentary(cc, &light, down),
+            Mode::Exclusive => self.exclusive(cc, &light),
+        }
+    }
+
+    fn trigger(&self, cc: u8, light: &Light) {
+        let next = {
+            let mut state = lock(&self.lights.state);
+            let now = state.entry(cc).or_default();
+            *now = if *now != 0 { 0 } else { light.color };
+            *now
+        };
+        self.send_light(cc, light, next);
+        self.say_light(cc, next, format!("led_trigger cc={cc} val={next}"));
+    }
+
+    fn momentary(&self, cc: u8, light: &Light, down: bool) {
+        let value = if down { light.color } else { 0 };
+        lock(&self.lights.state).insert(cc, value);
+        self.send_light(cc, light, value);
+        self.say_light(cc, value, format!("led_momentary cc={cc} val={value} pressed={down}"));
+    }
+
+    pub(super) fn exclusive(&self, cc: u8, light: &Light) {
+        let others: Vec<u8> = {
+            let config = lock(&self.lights.config);
+            let same = |l: &Light| l.how() == Mode::Exclusive && l.group == light.group;
+            let others = config.iter().filter(|(c, l)| **c != cc && same(l));
+            match light.group.is_empty() {
+                true => Vec::new(),
+                false => others.map(|(c, _)| *c).collect(),
+            }
+        };
+        {
+            let mut state = lock(&self.lights.state);
+            state.extend(others.iter().map(|c| (*c, 0)));
+            state.insert(cc, light.color);
+        }
+        for other in others {
+            self.send(cc_text(other), self.midi.cc(0, other, 0));
+        }
+        self.send_light(cc, light, light.color);
+        let (value, group) = (light.color, &light.group);
+        self.say_light(cc, value, format!("led_exclusive cc={cc} val={value} group={group:?}"));
+    }
+
+    fn say_light(&self, cc: u8, value: u8, text: String) {
+        self.midi.say("LED", 2, vec![cc, value], text);
+    }
+
+    /// The first colour, and then the second one on the channel of the movement.
+    pub(super) fn send_light(&self, cc: u8, light: &Light, value: u8) {
+        self.send(cc_text(cc), self.midi.cc(0, cc, value));
+        let ch = light.channel();
+        if ch != 0 && value != 0 {
+            self.send(cc_text(cc), self.midi.cc(ch, cc, light.second));
+        }
+    }
+
+    fn send(&self, what: String, done: std::io::Result<()>) {
+        if let Err(e) = done {
+            super::log!("light {what}: {e}");
+        }
+    }
+
+    /// All dark but `anchor`, which is lit. 0: all.
+    pub(super) fn clear_lights(&self, anchor: u8) {
+        self.clear_lights_but(anchor, &BTreeSet::new(), false);
+    }
+
+    /// The buttons in `keep`, and the pads if `pads`, stay Live's: it goes on lighting them.
+    pub(super) fn clear_lights_but(&self, anchor: u8, keep: &BTreeSet<u8>, pads: bool) {
+        self.lights.cleared.store(true, Ordering::Relaxed);
+        for cc in LIGHTS {
+            if cc != anchor && !keep.contains(&cc) && self.midi.cc(0, cc, 0).is_err() {
+                break; // no port: the others would say the same
+            }
+        }
+        if !pads {
+            for note in PAD_NOTE_MIN..=PAD_NOTE_MAX {
+                if self.midi.note(0, note, 0).is_err() {
+                    break;
+                }
+            }
+        }
+        let mut state = BTreeMap::new();
+        if anchor != 0 {
+            let _ = self.midi.cc(0, anchor, 127);
+            state.insert(anchor, 127);
+        }
+        *lock(&self.lights.state) = state;
+    }
+
+    /// Somebody else painted: Live gets its lights back when the intercept goes off.
+    pub(super) fn lights_taken(&self) {
+        self.lights.cleared.store(true, Ordering::Relaxed);
+    }
+
+    // ---- Live's own lights
+
+    /// Remembers the pad mode, if Push3 sees the press too.
+    pub(super) fn track_mode(&self, cc: u8) {
+        if !matches!(cc, CC_NOTE | CC_SESSION) {
+            return;
+        }
+        if self.filter().is_some_and(|f| !f.on() || f.pass().pads) {
+            self.lights.pad_mode.store(cc, Ordering::Relaxed);
+        }
+    }
+
+    /// Current pad mode, and the other one.
+    fn pad_modes(&self) -> [u8; 2] {
+        match self.lights.pad_mode.load(Ordering::Relaxed) {
+            CC_SESSION => [CC_SESSION, CC_NOTE],
+            _ => [CC_NOTE, CC_SESSION],
+        }
+    }
+
+    pub(super) fn tap(&self, to: Addr, cc: u8) {
+        let _ = self.midi.cc_to(to, 0, cc, 127);
+        sleep(TAP);
+        let _ = self.midi.cc_to(to, 0, cc, 0);
+    }
+
+    /// Taps into Live. Nobody else does it meanwhile. None: Push3 does not run.
+    pub(super) fn taps(&self, f: impl FnOnce(Addr)) -> Option<()> {
+        let _one = lock(&self.lights.taps);
+        f(self.app_input()?);
+        Some(())
+    }
+
+    /// Live paints its pads again: Home drew on them, and the app that comes leaves them to Live.
+    pub(super) fn repaint_pads(&self) {
+        self.taps(|to| {
+            let [now, other] = self.pad_modes();
+            self.tap(to, other);
+            sleep(BETWEEN_TAPS);
+            self.tap(to, now);
+            super::log!("lights: pads to Live, pad mode {now}, {other}, {now}");
+        });
+    }
+
+    /// Once, however often it is asked. Nothing if we never took them.
+    pub(super) fn restore_lights(&self) {
+        let _one = lock(&self.lights.taps);
+        if !self.lights.cleared.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        let Some(to) = self.app_input() else {
+            super::log!("lights: Push3's input is not there, they stay dark until a button is pressed");
+            return;
+        };
+        let [now, other] = self.pad_modes();
+        self.tap(to, CC_SHIFT);
+        for cc in [other, now] {
+            sleep(BETWEEN_TAPS);
+            self.tap(to, cc);
+        }
+        super::log!("lights: shift, then pad mode {now}, {other}, {now}");
+    }
+
+    pub(super) fn restore_soon(self: &Arc<Self>) {
+        if self.lights.cleared.load(Ordering::Relaxed) {
+            self.later(|p| {
+                sleep(RESTORE_DELAY);
+                p.restore_lights();
+            });
+        }
+    }
+
+    /// Whoever turns the intercept off (a hack can write the file itself): Live gets its lights back.
+    pub(super) fn watch_intercept(self: &Arc<Self>) {
+        let mut was = false;
+        loop {
+            sleep(Duration::from_millis(100));
+            let on = self.intercept();
+            if was && !on {
+                self.restore_soon();
+            }
+            was = on;
+        }
+    }
+}
+
+fn cc_text(cc: u8) -> String {
+    format!("cc={cc}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn channels_of_movements() {
+        let all = KINDS.iter().flat_map(|k| SPEEDS.iter().map(move |s| (k.0, s.0)));
+        let got: Vec<u8> = all
+            .map(|(kind, speed)| {
+                let mut l = Light::new("trigger", 1, "");
+                (l.kind, l.speed) = (kind.into(), speed.into());
+                l.channel()
+            })
+            .collect();
+        assert_eq!(got, (1..=15).collect::<Vec<u8>>());
+        assert_eq!(Light::new("trigger", 1, "").channel(), 0);
+    }
+
+    #[test]
+    fn colors() {
+        let some = [json!(0), json!(127), json!("red"), json!("RED"), json!("12")];
+        assert_eq!(some.map(|v| color(&v)), [0, 127, 1, 1, 12].map(Some));
+        for v in [json!(128), json!(-1), json!("128"), json!("no"), json!(true)] {
+            assert_eq!(color(&v), None, "{v}");
+        }
+    }
+
+    #[test]
+    fn a_light_as_json() {
+        let mut l = Light::new("exclusive", 3, "tabs");
+        assert_eq!(l.json().to_string(), r#"{"mode":"exclusive","color":3,"group":"tabs"}"#);
+        (l.kind, l.speed, l.second) = ("pulse".into(), "8th".into(), 5);
+        assert_eq!(Light::read(&l.json()), Some(l));
+    }
+}

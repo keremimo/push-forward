@@ -114,6 +114,8 @@ pub struct Hello {
     pub environment: Vec<String>,
     /// Of our yabridge, see `winplugins`. "": this build has none.
     pub bridge_url: String,
+    /// The part before us had the screen of the Push, and Go gave it back: Live's lights are missing.
+    pub freed: bool,
 }
 
 /// Of the slice "plugins". All absolute.
@@ -211,6 +213,13 @@ impl Link {
         let n = self.0.files.fetch_add(1, Ordering::Relaxed) + 1;
         self.send(&json!({ "file": n }), Some(file.as_fd()))?;
         Ok(n)
+    }
+
+    /// A connection for one HTTP request to Go's own routes.
+    pub fn ask(&self) -> io::Result<UnixStream> {
+        let (ours, go) = UnixStream::pair()?;
+        self.send(&json!({ "ask": true }), Some(go.as_fd()))?;
+        Ok(ours)
     }
 
     /// As if Go had closed it.
@@ -666,6 +675,7 @@ impl Hello {
                 Value::Null => String::new(), // a Go before this
                 url => url.as_str().map(String::from).ok_or("bridge_url")?,
             },
+            freed: from["freed"] == true, // a Go before this never says it
         })
     }
 

@@ -29,6 +29,8 @@ mod rest;
 #[cfg(target_os = "linux")]
 mod run;
 #[cfg(target_os = "linux")]
+mod screen;
+#[cfg(target_os = "linux")]
 mod system;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
@@ -58,6 +60,9 @@ fn main() {
     if picture::READY {
         ready.push("picture");
     }
+    if screen::READY {
+        ready.push("screen");
+    }
     // one name for all: they share Live, the turn and the lock
     let plugins = plugins::READY && racks::READY && folders::READY && live::READY;
     if plugins {
@@ -66,7 +71,8 @@ fn main() {
     let routes = |app: std::sync::Arc<web::App>| {
         let routes = files::routes(app.clone())
             .merge(system::routes(app.clone()))
-            .merge(picture::routes(app.clone()));
+            .merge(picture::routes(app.clone()))
+            .merge(screen::routes(app.clone()));
         let owner = owner::Owner::new(&app).filter(|_| plugins);
         let Some(owner) = owner else { return routes };
         let wine = winplugins::Host::new(&owner.app, std::path::Path::new("/data/push-hack"));
