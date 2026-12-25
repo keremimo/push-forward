@@ -2387,6 +2387,16 @@ function plugRender() {
   if ($('plug-notes')._html !== notes) $('plug-notes').innerHTML = $('plug-notes')._html = notes;
   plugText('plug-job-err', stopped ? '' : job.error);
 
+  // of an installer that did not finish
+  const left = d && d.windows && d.windows.left || [];
+  $('plug-left').hidden = !left.length || job.running;
+  if (left.length) {
+    plugText('plug-left-say', `An installer did not finish, or brought no plugin. These files of it are still on your Push (${plugMB(left.reduce((n, l) => n + l.bytes, 0))}):`);
+    const biggest = [...left].sort((a, b) => b.bytes - a.bytes), more = left.length - 8;
+    const list = biggest.slice(0, 8).map(l => `<li>${esc(l.name)} (${plugMB(l.bytes)})</li>`).join('') + (more > 0 ? `<li>and ${more} more</li>` : '');
+    if ($('plug-left-list')._html !== list) $('plug-left-list').innerHTML = $('plug-left-list')._html = list;
+  }
+
   // plain lines
   plugText('plug-info', [
     PLUG.readonly ? 'Push Manager is in read-only mode, so nothing can be changed here.' : '',
@@ -2594,7 +2604,7 @@ async function plugDo(path, body, signal) {
   plugRender();
   try {
     const out = await plugPost(path, body, signal);
-    if (path !== 'pack/remove') PLUG.settle = 0; // that one needs no restart
+    if (path !== 'pack/remove' && path !== 'leftovers') PLUG.settle = 0; // those need no restart
     return out;
   }
   catch (e) { if (path === 'add' && !e.busy) PLUG.failed = e.message || 'The upload was cancelled.'; plugFailed(e); return null; }
@@ -2637,6 +2647,11 @@ const PLUG_ACTS = {
     if (await plugAsk(`Repair Wine? This can download it again (${plugMB(PLUG.data.windows.download)}).`, 'Repair')
         && await plugDo('windows', {on: true, delete: false})) plugReveal('plug-job');
   },
+  async leftDelete() {
+    if (await plugAsk('Delete these files?', 'Delete', 'If a folder belongs to a plugin that you use, its settings and presets go too.', true)
+        && await plugDo('leftovers', {delete: true})) plugReveal('plug-job');
+  },
+  async leftKeep() { if (await plugDo('leftovers', {delete: false})) plugReveal('plug-bar'); },
   async wineOff() {
     const what = await plugDialog('plug-wine-ask');
     if (what && await plugDo('windows', {on: false, delete: what === 'delete'})) plugReveal('plug-bar');

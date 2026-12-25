@@ -7,6 +7,7 @@
 //!     POST /api/plugins/remove       {"id"}           goes away at the next restart
 //!     POST /api/plugins/pack/remove  {"plugin","pack"}
 //!     POST /api/plugins/link         {"plugin","on"}  "on" or "": its window edits the one in Live
+//!     POST /api/plugins/leftovers    {"delete"}  what an installer that did not finish left: a job, or keep it
 //!     POST /api/plugins/windows      {"on","delete"}  Windows plugins, see windows.rs. On: a job
 //!     POST /api/plugins/restart                       restarts Live
 //!     /api/plugins/window...                          a plugin's own window, see window.rs
@@ -538,6 +539,7 @@ impl Plugins {
             .route("/api/plugins/remove", post!(Plugins::remove))
             .route("/api/plugins/link", post!(Plugins::link))
             .route("/api/plugins/windows", post!(Plugins::switch_windows))
+            .route("/api/plugins/leftovers", post!(Plugins::leftovers))
             .route("/api/plugins/pack/remove", post!(Plugins::remove_pack))
             .route("/api/plugins/restart", post!(Plugins::restart))
     }
@@ -939,6 +941,34 @@ impl Plugins {
         .await
     }
 
+    async fn leftovers(self: Arc<Self>, request: Request) -> Result<Value, Refused> {
+        let all = body(request, BODY, &["delete"]).await?;
+        let Some(delete) = all["delete"].as_bool() else {
+            let text = "bad JSON: delete must be true or false";
+            return Err(no(StatusCode::BAD_REQUEST, text));
+        };
+        work(move || {
+            let none = || conflict("This version of Push Manager cannot run Windows plugins.");
+            let wine = self.store()?.wine().cloned().ok_or_else(none)?;
+            if !delete {
+                let _turn = self.begin(Turn::Change)?;
+                wine.keep().map_err(failed)?;
+                return Ok(json!({ "ok": true }));
+            }
+            let claimed = self.claim("leftovers", "", "Deleting what the installer left")?;
+            Plugins::run(claimed, false, move |order| {
+                let stop = || order.stop.stopped();
+                let done = wine.sweep(&stop);
+                if stop() {
+                    return Err("The job was stopped.".into());
+                }
+                done.map_err(|e| format!("Not all could be deleted: {e}"))?;
+                Ok(Did::default())
+            })
+        })
+        .await
+    }
+
     fn windows_are_on(&self) -> bool {
         self.store.get().is_some_and(|store| store.switch().on)
     }
@@ -1096,6 +1126,11 @@ impl Shows {
         });
         if self.windows.settings {
             all["windows"]["settings"] = true.into();
+        }
+        if !self.windows.left.is_empty() {
+            let left = self.windows.left.iter();
+            let left = left.map(|(name, bytes)| json!({ "name": name, "bytes": bytes }));
+            all["windows"]["left"] = left.collect();
         }
         all
     }

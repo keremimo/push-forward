@@ -41,7 +41,7 @@ pub struct Switch {
 }
 
 /// For the page.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     pub on: bool,
     pub ready: bool,
@@ -51,6 +51,8 @@ pub struct Shown {
     pub waits: bool,
     /// What a plugin stored in its window reaches Live at the next restart.
     pub settings: bool,
+    /// Of installers that did not finish: name in Windows, bytes.
+    pub left: Vec<(String, u64)>,
 }
 
 /// We made this bundle, around a Windows plugin.
@@ -194,6 +196,7 @@ impl Store {
             bytes: wine.map_or(0, |wine| wine.bytes()),
             waits,
             settings: self.settings_wait(),
+            left: wine.map(|wine| wine.left()).unwrap_or_default(),
         }
     }
 
@@ -249,12 +252,31 @@ impl Work<'_> {
         wine.cloned()
     }
 
-    /// Runs an installer. Gives a folder with vst3/ and files/.
+    /// Runs an installer. Gives a folder with vst3/ and files/. If no plugin came, the user can delete
+    /// what else it made.
     pub fn run_installer(
         &mut self,
         wine: &dyn Windows,
         exe: &Path,
     ) -> Result<(PathBuf, Brought), String> {
+        let since = wine.now();
+        let done = self.run_to_end(wine, exe);
+        let came = done.as_ref().is_ok_and(|(out, _)| {
+            let names = top(&out.join("vst3")).map(|folder| folder.names());
+            matches!(names, Ok(Ok(names)) if !names.is_empty())
+        });
+        let noted = match (came, since) {
+            (true, _) => wine.keep(),
+            (false, Some(since)) => wine.leaves(since),
+            (false, None) => Ok(()),
+        };
+        if let Err(e) = noted {
+            crate::log::line(&format!("plugins: leftovers of an installer: {e}"));
+        }
+        done
+    }
+
+    fn run_to_end(&mut self, wine: &dyn Windows, exe: &Path) -> Result<(PathBuf, Brought), String> {
         let file = exe.file_name().unwrap_or_default().to_string_lossy();
         self.job.step(&format!("Running {file}"))?;
         self.store.room()?;

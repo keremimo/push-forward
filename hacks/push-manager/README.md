@@ -41,6 +41,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/plugins/cancel` | Stops the job at its next step. |
 | `POST` | `/api/plugins/remove` | `{"id"}`. Marks a plugin. It goes away at the next `/api/plugins/restart`. |
 | `POST` | `/api/plugins/pack/remove` | `{"plugin", "pack"}`. Removes one preset set now. |
+| `POST` | `/api/plugins/leftovers` | `{"delete"}`. What an installer that did not finish, or brought no plugin, left on the Windows drive (`windows.left` in `GET /api/plugins`, only if there is something). `true`: a job deletes it. `false`: keep it, and forget the list. |
 | `POST` | `/api/plugins/windows` | `{"on", "delete"}`. Turns Windows plugins on (a job) or off. |
 | `POST` | `/api/plugins/restart` | Restarts Live. Plugins go in and out while it is stopped. **The Live session ends.** |
 | | `/api/page/open` | One of our pages is looked at: the Wi-Fi stays awake (`daemon/src/plugins/window/awake.rs`). |

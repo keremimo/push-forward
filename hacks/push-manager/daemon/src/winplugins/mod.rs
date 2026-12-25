@@ -3,6 +3,7 @@
 mod deb;
 mod host;
 mod installer;
+mod leftovers;
 mod priority;
 mod run;
 #[cfg(test)]
@@ -10,6 +11,7 @@ mod tests;
 
 pub use host::{DOWNLOAD, Host};
 pub use installer::{DESKTOP_SIZE, FULL, KIND, is_full};
+pub use crate::files::place::Moment;
 pub use priority::watch;
 pub use run::{JOB, Own, Wine, end_dead, memory, new_job, run_beside};
 
@@ -74,6 +76,16 @@ pub trait Windows: Send + Sync {
         on: &Own,
         wish: &(dyn Fn() -> Wish + Sync),
     ) -> Result<Brought, String>;
+    /// The time of the disk, for `leaves`. None: it cannot tell what is new.
+    fn now(&self) -> Option<Moment>;
+    /// An installer that started then did not finish, or brought no plugin: remembers what is new.
+    fn leaves(&self, since: Moment) -> Result<(), String>;
+    /// What such installers left: name in Windows, bytes. Fast.
+    fn left(&self) -> Vec<(String, u64)>;
+    /// Forgets the list, the files stay.
+    fn keep(&self) -> Result<(), String>;
+    /// Deletes all in the list. Slow.
+    fn sweep(&self, stop: &dyn Fn() -> bool) -> Result<(), String>;
     /// Puts this .reg file into the registry of the Windows drive. Live is stopped.
     fn import(&self, data: &[u8], limit: Duration) -> Result<(), String>;
     /// libyabridge-chainloader-vst3.so

@@ -49,6 +49,8 @@ impl Wine {
             ("WINESERVER", bin.join("wineserver").into()),
             ("WINEDLLPATH", self.runtime.join("yabridge").into()),
             ("LD_LIBRARY_PATH", self.runtime.join("lib64").into()),
+            // without it Wine makes no file with a letter outside ASCII in its name
+            ("LC_ALL", "en_US.UTF-8".into()),
             ("WINEARCH", "win64".into()),
             ("WINEDEBUG", "-all".into()),
             (

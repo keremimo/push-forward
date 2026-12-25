@@ -315,8 +315,11 @@ VST3 plugin, the page says **This installer needs you**:
 it. It also ends when nobody uses it for 15 minutes, when you restart Live, and when less than 1.5 GB is
 free on the Push.
 
-If you cancel an installer, or if it fails, the files that it has written stay on Wine's drive. Only its
-VST3 plugins go. **Turn off and delete everything** removes the whole drive.
+If you cancel an installer, if it fails, or if it brings no plugin, its VST3 plugins go, and the page shows
+what else it made, with the folders and their size. **Delete...** removes them,
+**Keep** forgets the list. Only files and folders that are new since the installer started are in it. But
+look at the names: a plugin that runs in Live can make a folder at the same time. The list also goes when
+the next installer brings a plugin, because that one can need the files. **Turn off and delete everything** removes the whole drive.
 
 **Turn off** has two choices. Both work at the next **Restart Live**, and Sets that use a Windows plugin
 then open without it.

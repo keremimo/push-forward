@@ -404,7 +404,7 @@ fn turn_on() {
     assert_eq!(bench.names(), ["prefix", "runtime"]);
     let dir = bench.dir();
     let version = fs::read_to_string(dir.join("runtime/version")).unwrap();
-    assert_eq!(version, "wine-9.21 yabridge-5.1.1-push-hack-6 1");
+    assert_eq!(version, "wine-9.21 yabridge-5.1.1-push-hack-6 2");
     let wine = fs::read_link(dir.join("runtime/bin/wine")).unwrap();
     assert_eq!(wine, Path::new("wine64"));
     let program = fs::read(dir.join("runtime/bin/wine64")).unwrap();
@@ -645,6 +645,7 @@ fn host_script() {
     assert!(has("DISPLAY=:0") && has("HOME=/data") && has("XDG_RUNTIME_DIR=/run/u"));
     let prefix = bench.dir().join("prefix");
     assert!(has(&format!("WINEPREFIX={}", prefix.display())));
+    assert!(has("LC_ALL=en_US.UTF-8"), "{said}");
     assert!(!said.contains("PYTHON"));
 }
 
@@ -752,23 +753,117 @@ fn install_collects() {
     assert!(left.contains_key("ProgramData/A/one.vpreset"));
 }
 
+/// A synth with samples brings thousands of files. A program may have 1024 open.
+#[test]
+fn install_with_many_files() {
+    let bench = with_installer(|drive| {
+        put(drive, "Program Files/Z.vst3");
+        for n in 0..1500 {
+            put(drive, &format!("users/ableton/Documents/Z/{n}.flac"));
+            put(drive, &format!("users/ableton/Documents/Z/{n}.VPRESET"));
+        }
+        Ok(())
+    });
+    let (soft, hard) = {
+        let old = rustix::process::getrlimit(rustix::process::Resource::Nofile);
+        (old.current, old.maximum)
+    };
+    let set = |current| {
+        let new = rustix::process::Rlimit {
+            current,
+            maximum: hard,
+        };
+        rustix::process::setrlimit(rustix::process::Resource::Nofile, new).unwrap();
+    };
+    set(Some(1024));
+    let (done, all) = install(&bench);
+    set(soft);
+    done.unwrap();
+    let presets = all.iter().filter(|n| n.ends_with(".VPRESET")).count();
+    assert_eq!((presets, all.len()), (1500, 1501), "no samples");
+}
+
+#[test]
+fn leftovers() {
+    let bench = with_installer(|drive| {
+        put(drive, "users/ableton/Documents/New/a/one.flac");
+        put(drive, "users/ableton/Documents/New/two.flac");
+        put(drive, "ProgramData/Maker/new.dat");
+        fs::write(drive.join("ProgramData/Maker/settings"), "changed").unwrap();
+        put(drive, "windows/temp/x");
+        put(drive, "users/ableton/AppData/Local/Temp/x");
+        symlink("/etc", drive.join("ProgramData/link")).unwrap();
+        Err(RunError::Stopped)
+    });
+    let (drive, host) = (bench.dir().join("prefix/drive_c"), bench.host());
+    put(&drive, "ProgramData/Maker/settings");
+    put(&drive, "users/ableton/Documents/Old/mine");
+    put(&drive, "users/ableton/AppData/Local/before");
+    let pause = || std::thread::sleep(Duration::from_millis(30)); // the clock of a disk is slow
+    pause();
+    let since = host.now().expect("this disk knows when a file was made");
+    install(&bench).0.unwrap_err();
+    host.leaves(since).unwrap();
+    let names = || {
+        let mut all: Vec<_> = host.left().into_iter().map(|left| left.0).collect();
+        all.sort();
+        all
+    };
+    let want = [
+        r"C:\ProgramData\Maker\new.dat",
+        r"C:\users\ableton\Documents\New",
+    ];
+    assert_eq!(names(), want);
+    assert!(host.left().iter().all(|left| left.1 > 0));
+
+    // a second one: the list grows, and nothing is in it twice
+    let since = host.now().unwrap();
+    put(&drive, "users/ableton/Documents/New/three.flac");
+    put(&drive, "users/ableton/Documents/Second/x");
+    host.leaves(since).unwrap();
+    assert_eq!(names().len(), 3);
+
+    // the user made a new one with the old name: that is not ours
+    fs::remove_dir_all(drive.join("users/ableton/Documents/Second")).unwrap();
+    pause();
+    put(&drive, "users/ableton/Documents/Second/mine");
+    host.sweep(&|| true).unwrap();
+    assert_eq!(names().len(), 3, "stopped before the first");
+    host.sweep(&|| false).unwrap();
+    assert!(host.left().is_empty());
+    let there = |name: &str| drive.join(name).exists();
+    assert!(!there("users/ableton/Documents/New") && !there("ProgramData/Maker/new.dat"));
+    assert!(there("users/ableton/Documents/Second/mine"));
+    assert!(there("users/ableton/Documents/Old/mine"));
+    assert!(there("ProgramData/Maker/settings") && there("ProgramData/link"));
+
+    // kept: no list any more, all stays
+    pause();
+    let since = host.now().unwrap();
+    put(&drive, "ProgramData/Third/x");
+    host.leaves(since).unwrap();
+    assert_eq!(names(), [r"C:\ProgramData\Third"]);
+    host.keep().unwrap();
+    assert!(host.left().is_empty() && there("ProgramData/Third/x"));
+}
+
 #[test]
 fn install_no_links() {
     let bench = with_installer(|drive| {
-        put(drive, "ProgramData/A/good");
+        put(drive, "ProgramData/A/good.fxp");
         put(drive, "Program Files/Z.vst3");
-        symlink("/etc/passwd", drive.join("ProgramData/A/link")).unwrap();
+        symlink("/etc/passwd", drive.join("ProgramData/A/link.fxp")).unwrap();
         symlink("/etc", drive.join("ProgramData/A/folder")).unwrap();
         symlink("/etc", drive.join("Program Files.vst3")).unwrap();
         Ok(())
     });
     let (done, all) = install(&bench);
     done.unwrap();
-    assert_eq!(all, ["files/ProgramData/A/good", "vst3/Z.vst3"]);
+    assert_eq!(all, ["files/ProgramData/A/good.fxp", "vst3/Z.vst3"]);
     let bench = with_installer(|drive| {
-        put(drive, "ProgramData/big");
+        put(drive, "ProgramData/big.fxp");
         put(drive, "Program Files/Z.vst3");
-        let big = fs::File::create(drive.join("ProgramData/big")).unwrap();
+        let big = fs::File::create(drive.join("ProgramData/big.fxp")).unwrap();
         big.set_len((2 << 30) + 1).unwrap(); // takes no space
         Ok(())
     });

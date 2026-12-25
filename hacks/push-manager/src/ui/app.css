@@ -769,6 +769,7 @@ body.has-update-bar { padding-bottom: 52px; }
 #plug-setup { margin: 4px 0 12px; }
 #plug-notes { list-style: none; }
 #plug-notes li + li { margin-top: 4px; }
+#plug-left-list { margin: 6px 0 10px 18px; font-size: 13px; color: var(--grey-mid); }
 .plug-info { margin-bottom: 12px; font-size: 14px; color: var(--grey-mid); }
 
 .plug-row { border-top: 1px solid var(--grey); }

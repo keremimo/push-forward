@@ -46,6 +46,15 @@ const NSIS: &[u8] = b"NullsoftInst";
 
 /// A package of Windows.
 const MSI: &[u8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
+/// Presets that the helper reads (`formats.py`). Only these are copied: a synth brings thousands of samples.
+const PRESETS: [&str; 6] = [
+    ".vstpreset",
+    ".vpreset",
+    ".vital",
+    ".vitalbank",
+    ".fxp",
+    ".h2p",
+];
 /// Each VST2 plugin has a function with this name.
 const VST2: &[u8] = b"VSTPluginMain";
 
@@ -130,8 +139,9 @@ pub struct Install<'a> {
 struct Found {
     /// Folder it is in, name.
     plugins: Vec<(Folder, OsString)>,
-    /// Folder it is in, the names from drive_c, size.
-    files: Vec<(Folder, Vec<OsString>, u64)>,
+    /// Presets: the names from drive_c, size. No open folder for each: there can be more than a program
+    /// may have open.
+    files: Vec<(Vec<OsString>, u64)>,
     /// Other plugins, for the user.
     others: Vec<String>,
     /// That we looked into.
@@ -166,10 +176,13 @@ impl Install<'_> {
         let ran = runner.run(wine, LIMIT, Screen::Push, &args, self.stop);
         let stopped = matches!(ran, Err(RunError::Stopped));
         self.collect(since, out, stopped, self.stop, |found| match ran {
-            Ok(_) if found.plugins.is_empty() => {
-                Err(Trouble::Asks(NOTHING.into(), found.others.clone()))
-            }
-            Ok(_) => Ok(()),
+            Ok(_) => match found {
+                Err(e) => Err(e.clone().into()), // not "it brought nothing"
+                Ok(found) if found.plugins.is_empty() => {
+                    Err(Trouble::Asks(NOTHING.into(), found.others.clone()))
+                }
+                Ok(_) => Ok(()),
+            },
             Err(RunError::Stopped) => Err(Trouble::Failed("stopped".into())),
             Err(RunError::Late(_)) => Err(Trouble::Asks(WAITS.into(), Vec::new())),
             Err(e) => {
@@ -219,11 +232,10 @@ impl Install<'_> {
         out: &Path,
         cancelled: bool,
         stop: &Stop,
-        good: impl FnOnce(&Found) -> Result<(), E>,
+        good: impl FnOnce(Result<&Found, &String>) -> Result<(), E>,
     ) -> Result<Brought, E> {
         let found = self.find(since, !cancelled);
-        let none = Found::default();
-        let done = good(found.as_ref().unwrap_or(&none)).and_then(|()| {
+        let done = good(found.as_ref()).and_then(|()| {
             let found = found.as_ref().map_err(Clone::clone)?;
             self.take(found, out, stop)?;
             Ok(Brought {
@@ -258,10 +270,13 @@ impl Install<'_> {
             libraries: if others { 0 } else { LIBRARIES },
             ..Found::default()
         };
-        // user ableton can put a link there, and we are root
-        let drive = enter(&top(&self.wine.prefix)?, "drive_c")?;
-        self.look(&drive, &mut Vec::new(), since, &mut found)?;
+        self.look(&self.drive()?, &mut Vec::new(), since, &mut found)?;
         Ok(found)
+    }
+
+    /// User ableton can put a link there, and we are root.
+    fn drive(&self) -> Result<Folder, String> {
+        Ok(enter(&top(&self.wine.prefix)?, "drive_c")?)
     }
 
     /// Goes through no link: a program of the installer can have made one to anywhere.
@@ -317,12 +332,15 @@ impl Install<'_> {
                             .push(format!("the VST2 plugin {}", name.display()));
                     }
                 }
-            } else if at.len() > 1 && matches!(&*lower(&at[0]), "programdata" | "users") {
+            } else if at.len() > 1
+                && matches!(&*lower(&at[0]), "programdata" | "users")
+                && is_preset(name)
+            {
                 let s = folder
                     .look(name)
                     .map_err(|e| String::from(fault(name, e)))?;
                 if changed(&s) >= since {
-                    found.files.push((again()?, at.clone(), s.st_size as u64));
+                    found.files.push((at.clone(), s.st_size as u64));
                 }
             }
             at.pop();
@@ -331,9 +349,9 @@ impl Install<'_> {
     }
 
     fn take(&self, found: &Found, out: &Path, stop: &Stop) -> Result<(), String> {
-        let bytes: u64 = found.files.iter().map(|(_, _, size)| size).sum();
+        let bytes: u64 = found.files.iter().map(|(_, size)| size).sum();
         if bytes > BYTES || found.files.len() > FILES as usize {
-            return Err("the installer brings more than 2 GB or 20,000 files of data".into());
+            return Err("the installer brings more than 2 GB or 20,000 files of presets".into());
         }
         let vst3 = self.folder(out, &["vst3".into()])?;
         for (folder, name) in &found.plugins {
@@ -344,7 +362,8 @@ impl Install<'_> {
             }
         }
         let batch = self.steps.batch();
-        for (folder, path, _) in &found.files {
+        let drive = self.drive()?;
+        for (path, _) in &found.files {
             if stop.stopped() {
                 return Err("stopped".into());
             }
@@ -352,6 +371,10 @@ impl Install<'_> {
                 continue;
             };
             let own = |e| String::from(fault(name, e));
+            let mut folder = drive.again().map_err(own)?;
+            for parent in parents {
+                folder = enter(&folder, parent)?;
+            }
             let from = folder.plain(name).map_err(|e| e.text)?;
             let to = [&["files".into()], parents].concat();
             let to = self.folder(out, &to)?.new_file(name).map_err(own)?;
@@ -393,6 +416,11 @@ fn is_plugin(name: &OsStr) -> bool {
     name.len() > 5 && name.ends_with(".vst3")
 }
 
+fn is_preset(name: &OsStr) -> bool {
+    let name = lower(name);
+    PRESETS.iter().any(|end| name.ends_with(end))
+}
+
 /// Of a kind that Push cannot have, by its name.
 fn other_plugin(name: &OsStr) -> Option<String> {
     let low = lower(name);
@@ -427,7 +455,7 @@ fn is_vst2(folder: &Folder, name: &OsStr) -> bool {
 }
 
 /// Wine's own files, and what installers leave in their work folder.
-fn skipped(path: &[OsString]) -> bool {
+pub(super) fn skipped(path: &[OsString]) -> bool {
     let path: Vec<_> = path.iter().map(|name| lower(name)).collect();
     let path: Vec<_> = path.iter().map(String::as_str).collect();
     matches!(

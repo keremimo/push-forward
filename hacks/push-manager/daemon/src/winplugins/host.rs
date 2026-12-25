@@ -3,6 +3,7 @@
 
 use super::deb::{Kind, Take, Unpack};
 use super::installer::{FULL, Install, is_full, windows_path};
+use super::Moment;
 use super::run::{HOME, Programs, Runner, Screen, Wine};
 use super::{Brought, Own, Trouble, Windows, Wish};
 use crate::files::place::{self, Folder, Owner, rename_new};
@@ -29,7 +30,7 @@ use std::thread;
 use std::time::Duration;
 
 /// In runtime/version. Other parts or another way to prepare them: another text.
-const VERSION: &str = "wine-9.21 yabridge-5.1.1-push-hack-6 1";
+const VERSION: &str = "wine-9.21 yabridge-5.1.1-push-hack-6 2";
 /// All parts together.
 pub const DOWNLOAD: u64 = 219_786_920;
 /// Must be free before the start.
@@ -41,7 +42,7 @@ const NO_BRIDGE: &str = "This build has no address for its Wine bridge yet.";
 const STOPPED: &str = "stopped";
 
 const RUNTIME: &str = "runtime";
-const PREFIX: &str = "prefix";
+pub(super) const PREFIX: &str = "prefix";
 const NEW_RUNTIME: &str = "runtime.new";
 const NEW_PREFIX: &str = "prefix.new";
 /// Of a cut. No program of ours looks for them.
@@ -408,8 +409,28 @@ impl Windows for Host {
             return Ok(());
         }
         let dir = top(&self.dir)?;
-        let all = [RUNTIME, PREFIX, NEW_RUNTIME, NEW_PREFIX];
+        let all = [RUNTIME, PREFIX, NEW_RUNTIME, NEW_PREFIX, "left.json"];
         all.into_iter().try_for_each(|name| remove(&dir, name))
+    }
+
+    fn now(&self) -> Option<Moment> {
+        self.disk_time()
+    }
+
+    fn leaves(&self, since: Moment) -> Result<(), String> {
+        self.find_left(since)
+    }
+
+    fn left(&self) -> Vec<(String, u64)> {
+        self.shown_left()
+    }
+
+    fn keep(&self) -> Result<(), String> {
+        self.keep_left()
+    }
+
+    fn sweep(&self, stop: &dyn Fn() -> bool) -> Result<(), String> {
+        self.delete_left(stop)
     }
 
     fn clean_up(&self) {
@@ -811,7 +832,7 @@ fn remove(dir: &Folder, name: &str) -> Result<(), String> {
 }
 
 /// The files in it, with pauses: Live records on this disk. Folders are left.
-fn remove_slowly(dir: &Folder, name: &OsStr) -> Result<(), String> {
+pub(super) fn remove_slowly(dir: &Folder, name: &OsStr) -> Result<(), String> {
     fn go(folder: &Folder, mount: u64, deep: usize, work: &mut u64) -> Result<(), Errno> {
         if deep > 60 || folder.mount()? != mount {
             return Ok(()); // `remove` knows what to do
@@ -841,7 +862,7 @@ fn remove_slowly(dir: &Folder, name: &OsStr) -> Result<(), String> {
 }
 
 /// Bytes on the disk of all below it.
-fn count(folder: &Folder) -> Result<u64, String> {
+pub(super) fn count(folder: &Folder) -> Result<u64, String> {
     let mut bytes = 0;
     for (name, kind) in folder.names().map_err(|e| e.to_string())? {
         let Ok(s) = folder.look(&name) else { continue };
@@ -853,7 +874,7 @@ fn count(folder: &Folder) -> Result<u64, String> {
     Ok(bytes)
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

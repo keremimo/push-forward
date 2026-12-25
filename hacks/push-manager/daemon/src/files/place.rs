@@ -37,6 +37,9 @@ const NO_DRIVE: &str = "This drive is not plugged in.";
 const TEMPORARY: &str = ".push-upload-";
 const LETTERS: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
+/// Seconds, nanoseconds.
+pub type Moment = (i64, u32);
+
 /// Links in one path. As in the kernel.
 const LINKS: usize = 40;
 
@@ -687,6 +690,15 @@ impl Folder {
     }
 
     /// Only what is in it. "." is the folder: a root has that name.
+    /// When it was made, and its number. None: this disk does not know.
+    pub fn born(&self, name: &OsStr) -> Result<Option<(Moment, u64)>, Errno> {
+        one_name(name)?;
+        let wanted = StatxFlags::BTIME | StatxFlags::INO;
+        let s = statx(&self.0, name, AtFlags::SYMLINK_NOFOLLOW, wanted)?;
+        let knows = s.stx_mask & StatxFlags::BTIME.bits() != 0;
+        Ok(knows.then_some(((s.stx_btime.tv_sec, s.stx_btime.tv_nsec), s.stx_ino)))
+    }
+
     pub fn look(&self, name: &OsStr) -> Result<Stat, Errno> {
         if name != "." {
             one_name(name)?;

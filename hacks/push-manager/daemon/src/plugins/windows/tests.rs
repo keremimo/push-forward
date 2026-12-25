@@ -8,7 +8,7 @@ use super::super::state::Plugin;
 use super::super::store::Steady;
 use super::super::store::tests::shop::{Shop, VITAL, hash_at, no_sync, tree};
 use super::*;
-use crate::winplugins::{Own, Wish};
+use crate::winplugins::{Moment, Own, Wish};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -26,6 +26,7 @@ pub struct Wine {
     /// What an installer brings: paths in `out`.
     pub brings: Mutex<Files>,
     pub others: Mutex<Vec<String>>,
+    pub left: Mutex<Vec<(String, u64)>>,
     /// It needs the user.
     pub asks: AtomicBool,
     /// At `delete`: what is in this folder then.
@@ -120,6 +121,30 @@ impl Windows for Wine {
         let done = self.install(exe, out, &|| false);
         self.asks.store(true, Relaxed);
         done.map_err(|_| "no".into())
+    }
+
+    fn now(&self) -> Option<Moment> {
+        Some((7, 0))
+    }
+
+    fn leaves(&self, since: Moment) -> Result<(), String> {
+        assert_eq!(since, (7, 0));
+        *self.left.lock().unwrap() = vec![(r"C:\Made".into(), 5)];
+        Ok(())
+    }
+
+    fn left(&self) -> Vec<(String, u64)> {
+        self.left.lock().unwrap().clone()
+    }
+
+    fn keep(&self) -> Result<(), String> {
+        self.left.lock().unwrap().clear();
+        Ok(())
+    }
+
+    fn sweep(&self, _: &dyn Fn() -> bool) -> Result<(), String> {
+        self.say("sweep");
+        self.keep()
     }
 
     fn import(&self, data: &[u8], _: Duration) -> Result<(), String> {
@@ -302,6 +327,7 @@ fn installer_with_the_user() {
     let files: [(&str, &[u8]); 1] = [("Setup.exe", &program(0x14c, ""))];
     let want = notes(&["Setup.exe could not be installed: it asks"]);
     assert_eq!(adds(&sh, &files), want, "nobody can show it");
+    assert_eq!(wine.left().len(), 1, "the user can delete it");
     sh.set_shows(Arc::new(Clicks));
     wine.others
         .lock()
@@ -312,6 +338,7 @@ fn installer_with_the_user() {
     wine.brings(&[("vst3/Foo.vst3", &dll())]);
     let msi = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
     assert_eq!(adds(&sh, &[("Setup.msi", msi)]), did(&["Foo"], &[], &[]));
+    assert!(wine.left().is_empty(), "the plugin can need it");
     want_whole(&sh, "Foo", &[]);
 }
 
@@ -400,6 +427,7 @@ fn nothing_inside() {
     let want = notes(&["Setup.exe brought no VST3 plugin."]);
     assert_eq!(adds(&sh, &[("Setup.exe", &exe)]), want);
     assert_eq!(wine.asked(), ["run Setup.exe"]);
+    assert_eq!(wine.left().len(), 1);
     sh.nothing();
 }
 
