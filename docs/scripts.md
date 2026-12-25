@@ -154,11 +154,11 @@ For a test build with another version, set `PUSH_HACK_VERSION=0.1.99-alpha`. The
 
 - `release_keys_test.sh`: which update keys the Makefile of push-manager builds in.
 - `sign_test.sh`: `sign-release.sh`, see below.
-- `programs_test.sh`: the committed programs have the version in `VERSION`, and are no bench builds. The part of push-manager in Rust (`src/rustpart/program`) is built from the sources of now. It is 7 MB at most, and `push-manager` 19 MB, so that nothing grows without notice. The test also changes one byte in each file that is built into the part, on a copy, and expects that `program-sources.sh check` sees it.
+- `programs_test.sh`: the committed programs have the version in `VERSION`, and are no bench builds. `push-manager` is built from the sources of now, and is 15 MB at most, so that nothing grows without notice. The test also changes one byte in files that are built into it, on a copy, and expects that `program-sources.sh check` sees it.
 
 ## sign-release.sh
 
-This script builds the release of the current commit and signs it. It is for the owner, on the owner's Mac. It needs Go, Python 3 and minisign 2 (`brew install minisign`).
+This script builds the release of the current commit and signs it. It is for the owner, on the owner's Mac. It needs Docker, Go, Python 3 and minisign 2 (`brew install minisign`).
 
 ```bash
 EXPECT=<number from GitHub> scripts/sign-release.sh
@@ -206,12 +206,12 @@ This script runs one command in a new Docker container, on a copy of the files. 
 
 `rust-program.sh` builds a program of the Rust workspace for the Push, in Docker. It can also run the tests of a package there, or clippy. The commands are at the top of the script.
 
-`program-sources.sh` prints the SHA-256 of all that push-manager's part in Rust is built from: `hacks/push-manager/daemon`, the crates `push-draw`, `push-midi`, `push-screen` and `push-shm`, the Python helpers in `src/plugins/helper/` and `src/pluginracks/plugin_info.py`, the rack template `core/livedevice/templates/vst3-instrument.adg.xml`, the root `Cargo.toml` and `Cargo.lock`, and `rust-program.sh`. `make -C hacks/push-manager rust` writes this number and the SHA-256 of the program itself into `src/rustpart/program.sources`. `make -C hacks/push-manager plugin-link` writes the same two numbers for `crates/plugin-link` and `plugin-link.so` into `daemon/src/plugins/plugin-link.sources`. With `check` the script compares all. If one differs, `make` in `hacks/push-manager` only prints a warning, and `programs_test.sh` fails. This also happens after a change in `Cargo.toml` or `Cargo.lock` for another program. Then run `make -C hacks/push-manager rust` and commit both files.
+`program-sources.sh` prints the SHA-256 of all that push-manager is built from: `hacks/push-manager/daemon`, `window` and `src/ui`, `hack.json`, `VERSION`, `brand.env`, `keys/`, the crates `push-draw`, `push-midi`, `push-screen` and `push-shm`, the Python helpers in `src/plugins/helper/` and `src/pluginracks/plugin_info.py`, the rack template `core/livedevice/templates/vst3-instrument.adg.xml`, the root `Cargo.toml` and `Cargo.lock`, and `rust-program.sh`. `make -C hacks/push-manager` writes this number and the SHA-256 of the program itself into `push-manager.sources`. `make -C hacks/push-manager plugin-link` writes the same two numbers for `crates/plugin-link` and `plugin-link.so` into `daemon/src/plugins/plugin-link.sources`. With `check` the script compares all. If one differs, `programs_test.sh` fails. This also happens after a change in `Cargo.toml` or `Cargo.lock` for another program. Then run `make -C hacks/push-manager` and commit both files.
 
 For tests that need more rights, `rust-program.sh` takes two variables: `BOX_OPTIONS` (more options for `docker run`) and `TEST_ARGS` (for `cargo test`). `make -C hacks/push-manager test-rust` uses them for the tests with real drives. These need `--privileged`, because of loop devices.
 `NATIVE=1` runs the tests on the processor of this computer. `test-rust` does that for the tests of restarts and scripts (`live::`, `run::`, `owner::`): they start many processes at once, and Rosetta can freeze a program there for minutes, until its guard takes over. A Push has no Rosetta.
 
-The release check on GitHub builds the program again before it builds the release. If the result is not the committed program, it stops and shows no number.
+The release check on GitHub builds the programs again. If the result is not the committed ones, it stops.
 
 ## bridge/build.sh and bridge/test.sh
 

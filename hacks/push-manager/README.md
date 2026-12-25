@@ -5,7 +5,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 - **Port:** 7701
 - **Access:** `http://push.local:7701` (on Push hotspot or local network)
 - **Binary:** Go, linux/amd64, ~8–15MB RSS, `Nice=19`, `MemoryMax=64M`
-- **Source:** `hacks/push-manager/src/`
+- **Source:** `hacks/push-manager/daemon/` (Rust), the web page in `hacks/push-manager/src/ui/`
 
 ---
 
@@ -132,7 +132,6 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 
 ### Rules for all file routes
 
-These are the rules of the Rust part. "The part in Rust" says where the Go code differs.
 
 - **JSON bodies** (`rename`, `copy`): the keys must be written exactly as here, in small letters. Nothing may follow the JSON, and it may have 64 KiB at most. Half an escape (`"\ud83d"`) or bytes that are not UTF-8 are refused. In all these cases the answer is 400 `invalid request body`.
 - **Names:** a name may start with two dots (`..x`). A control character in the name of a download becomes a space.
@@ -435,72 +434,34 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
 
 ---
 
-## The part in Rust
+## Two processes
 
-Push Manager is moving from Go to Rust, one slice at a time. The Rust program is inside `push-manager`, so there is still one file to install. Go starts it from memory (in `top` it is called `pm-parts`), stays in front, and passes the routes of a slice to it. If the Rust part is not there, Go's own code answers.
+`push-manager` is one Rust program that runs as two processes:
 
-| Slice | Routes |
-|---|---|
-| `files` | `/api/roots`, `list`, `download`, `upload`, `delete`, `rename`, `copy`, `unmount`, `stats`, `input/usbhid`, `input/usbhid/status` |
-| `picture` | `/api/display/screenshot`, `mirror`, `mirror/frame` |
-| `plugins` | `/api/plugins` and all below it, `/api/vst3`, `/api/pluginracks`, `rebuild`, `/api/live/plugin-folders`, `add`, `remove` |
-| `updates` | `/api/update/*`, `/api/safestart`, `prepare`, `on` |
-| `presets` | `/api/presets`, `refresh`, `facets`, `meta`. Also the line in Live's log |
-| `live` | `/api/live/load`, `plugins`, `plugin-tree`, `tempo`, `scale`, `listen`, `playing`, `play`, `stop`, `script`, `script/remove-old` |
+- **The watcher**, `push-manager`. The service script starts and stops it. It opens port 7701, starts the worker, and sleeps.
+- **The worker**, `pm-parts` in `top`. It does all the work: the web page, all routes, the screen, buttons, lights and MIDI.
 
-`GET /api/status` shows it, for example `"parts": {"files": "rust", "picture": "go", "plugins": "rust"}`:
-
-| Value | Meaning |
-|---|---|
-| `rust` | The Rust part answers |
-| `go` | Go answers: the file `go-parts` says so |
-| `starting` | The Rust part starts, or waits for the one before it (see below). Go answers until it is ready |
-| `failed` | The Rust part cannot start, or it ended five times in 10 minutes. Go answers until Push Manager starts again. The log has the reason, in lines with `parts:` |
-
-**The screen has one owner.** Only one of the two halves draws on Push's screen, reads its buttons and sets its lights. If the Rust part ends, Live gets its screen and buttons back at once, and the list comes back after about a second. Its routes (`/api/display/*` but not `mirror`, `/api/midi/*`, `/api/surface*`, `/api/ui/tabs`, `/api/hacks/installed`) say 503 meanwhile, as those of the plugins.
-
-**The plugins have one owner.** The Rust part and the Go code would write the same files, and both could stop Live. So Go does not answer these routes while the Rust part starts again. A request waits up to 3 seconds. Then it gets 503 `Push Manager is starting this part again. Try again in a moment.` with `Retry-After: 1`, and nothing was changed. The Plugins page shows this sentence. After **Add...** it also says `Add the files again.` Go becomes the owner only when the state is `failed` or `go`, and stays it until Push Manager starts again. The owner holds a lock on the empty file `/data/push-hack/plugins/owner.lock`. If an old process still holds it, the new owner tries again each second. In `failed`, the routes say the same 503 until Go has the lock. In `go`, `GET /api/plugins` says `Push Manager is still starting. Try again in a moment.` until then, and each change gets 409 with this text. The PLUGINS tab on the Push asks the owner too. While nobody answers, its 8th button is empty.
-
-**`updates` and `presets` have one owner too**, with the same 503, but no lock file. If the Rust part ends in the middle of an update, nothing else can begin for 30 seconds: the helper of the update can still be at work.
-
-Only one of these runs at a time, no matter who does it: a job, a change of plugins, a restart of Live, an update of Push Hack, Prepare for update. If the Rust part ends in the middle of a restart of Live, updates and Prepare say `Live is restarting. Try again when it is done.` until Live had time to come back (3 minutes at most, or as long as the guard works, see `src/vst3scan/guard.go`).
-
-If the Rust part ends, Push Manager starts it again after 1 second. A request that was running gets 502 `Push Manager restarted this part. Try again.` If the Rust part still runs, but its answer broke off before the first byte (for example a ZIP that cannot be made), the text is `The answer broke off before it began. Push Manager's log says why.` Push Manager never sends a request twice. Five ends in 10 minutes: Go answers until the next start of Push Manager.
-
-A USB drive that hangs can keep an old Rust part alive after Push Manager itself was restarted. Then the new part cannot start, because only one may use `files-tmp/`. This does not count as one of the five ends. Push Manager tries again after 5 seconds, after 10 seconds, and then every 30 seconds, until the drive answers or is pulled out. Go answers meanwhile. A route that has no Go code says 503 `Push Manager is starting this part again. Try again in a moment.` at once. The log says `the part before this one still runs` for the first three tries, and then once an hour.
-
-A drive can also hold the Rust part of this Push Manager, so that its process cannot end. Then the log says `its process cannot end: perhaps a drive hangs`, and the next one starts when it is gone. `what it asked for still goes on here` means the same for something that Go does for it, for example to give the screen back before a restart of Live.
-
-An upload that stops for 60 seconds gets 400 `The request was cut off: ...`. A download may take as long as it needs, and the client may pause it for almost 5 minutes. If 256 requests are running and none ends within 10 seconds, the next one gets 503 `Push Manager is busy. Try again in a moment.` If an answer breaks off in the middle, the connection closes, so a download never looks complete when it is not.
-
-**To use the Go code again**, put a text file `go-parts` beside `hack.json` and restart Push Manager. Write one name on each line: `files`, `live`, `picture`, `plugins`, `presets`, `screen` (Push's screen, buttons, lights and MIDI), `updates`, or `all`, in small or capital letters. `#` starts a comment. It must be a plain file. Installs and updates do not touch this file. On the Push, as root:
+If the worker ends by itself, Live gets its screen and buttons back at once. The watcher writes the reason in the log and starts a new worker after 1 second. A request that was running is cut off, and a new one waits until the new worker answers. Five ends in 10 minutes: Push Manager stops, and the log says why. It starts again with the Push, or with:
 
 ```bash
-echo all > /data/push-hack/hacks/push-manager/go-parts
 /etc/init.d/push-hack-push-manager restart
 ```
 
-To use Rust again, delete the file and restart Push Manager. Until the Go code is removed in a later version, it stays complete.
+If the worker ends while it restarts Live, a third process, `pm-live`, starts Live again. It does not need the other two. Updates and Prepare then say `Live is restarting. Try again when it is done.` until Live had time to come back (3 minutes at most, or as long as `pm-live` works).
 
-**What is different when Go answers.** The rules in this README are those of the Rust part. The Go code does the same work, but:
+Only one of these runs at a time, no matter who does it: a job of the Plugins page, a change of plugins, a restart of Live, an update of Push Hack, Prepare for update.
 
-- An upload lies in `/tmp` first. That is memory on the Push. Then it gets its temporary name beside the target, also on the Push's own disk.
-- A copy that fails can leave a part of the folder. No space is kept free for Live. A full disk gives 500 or 400, and an upload that is too big gives 400.
-- An upload to a drive that is not plugged in goes into memory and says 200.
-- A ZIP that fails in the middle can look complete, with files missing.
-- `mod_time` has the time zone of the Push. JSON keys may have capital letters. A name that starts with two dots is refused.
-- If a file is changed while it is copied, the copy can be too short, with the answer 200.
-- `modprobe` for USB input has no time limit. In the Rust part it ends after 30 seconds, with 500.
-- Times in `/api/update/status` have the time zone of the Push. The Rust part says UTC. Error texts of the network are others.
-- `settings.json` of the updates and `preset_meta.json` can be empty after a power cut.
-- The mirror says "nothing new" (204) at once.
-- Plugins: **Cancel** can take up to 5 minutes. The scanning switch, the racks and the folders can be changed in read-only mode. Downloads, copies and uploads wait in memory until the disk takes them. A plugin that cannot be read counts as changed by you, and Push Manager leaves it alone from then on.
+A USB drive that hangs can keep an old worker alive after a restart of Push Manager. Then the new one cannot start, because only one may use `files-tmp/`. This does not count as one of the five ends. The watcher tries again after 5 seconds, after 10 seconds, and then every 30 seconds, until the drive answers or is pulled out. The log says `the Push Manager before this one still runs` for the first three tries, and then once an hour.
 
-All differences: the lists "Wanted differences" in `plans/2026-12-23-rust-push-manager-files.md` (F1 to F33) and `plans/2026-12-24-rust-push-manager-plugins.md` (F34 to F55), and `plans/2026-12-25-rust-updates-slice.md` (U1 to U7).
+An upload that stops for 60 seconds gets 400 `The request was cut off: ...`. A download may take as long as it needs, and the client may pause it for almost 5 minutes. If 256 requests are running and none ends within 10 seconds, the next one gets 503 `Push Manager is busy. Try again in a moment.` If an answer breaks off in the middle, the connection closes, so a download never looks complete when it is not.
 
-**One case needs a restart of the Push:** if the Rust part hangs in the kernel and Push Manager is killed at the same moment, the old part stays until the Push is turned off. Push Manager then says `failed`, and Go answers all routes.
+`parts` in `GET /api/status` is there for older hacks and pages. Everything in it says `rust`. A file `go-parts` from an older version has no effect any more.
 
-**Tests:** `make -C hacks/push-manager test-rust` (the Rust part), `test-compare` (Go against Rust, all routes) and `test-back` (everything that can go wrong with the Rust part, and updates from and to a release without it). All need Docker. See `test/README.md`.
+Until 0.2.1 Push Manager was a Go program. What works in another way since then: the lists "Wanted differences" in `plans/2026-12-23-rust-push-manager-files.md` (F1 to F33) and `plans/2026-12-24-rust-push-manager-plugins.md` (F34 to F55), `plans/2026-12-25-rust-updates-slice.md` (U1 to U7) and `plans/2026-12-25-rust-last-slice.md` (L1 to L8). Times in the log are UTC, with a `Z`.
+
+**One case needs a restart of the Push:** if the worker hangs in the kernel and the watcher is killed with `kill -9` at the same moment, the old worker keeps port 7701 until the Push is turned off. The log says `server error: port 7701`.
+
+**Tests:** `make -C hacks/push-manager test-rust` (Docker).
 
 ---
 
@@ -831,7 +792,7 @@ Start the install with **Update now**, the bar's **Update**, or UPDATE then OK o
 **Bench test without GitHub.** This needs a bench build: a version that ends in `-bench`, with its own address and key built in. Both the installed build and the release must be bench builds, because each kind refuses the other.
 
 ```bash
-K=hacks/push-manager/src/update/testdata/sign/test-only-release
+K=hacks/push-manager/daemon/src/update/tests/sign/test-only-release
 export PUSH_HACK_UPDATE_URL=http://127.0.0.1:8099/releases.json
 export PUSH_HACK_RELEASE_KEYS="$(sed -n 2p $K.pub)"
 PUSH_HACK_VERSION=0.2.2-bench make -C hacks/push-manager
@@ -853,9 +814,9 @@ PUSH_HACK_VERSION=0.2.2-bench make -C hacks/push-manager
 
 Without `-bench` at the end of the version, `make` refuses the two variables, and the program would not read them. A bench build keeps its state in `release-state-bench.json`. A `url` in `settings.json`, which older versions used for this, is ignored: the user `ableton` can write that file.
 
-**Name and addresses:** `src/brand/`, set by the Makefile from `brand.env`. `push-manager -product` prints the name. The keys come from `keys/`.
+**Name and addresses:** `daemon/src/brand.rs`, set by the Makefile from `brand.env`. `push-manager -product` prints the name. The keys come from `keys/`.
 
-**Code:** `src/update/` (checker, settings, routes, install, helper), `src/semver/`, `src/ui_update.go` (Shadow UI), and `src/update_wire.go`. Run the tests with `make test-manager`. Plan: `plans/2026-10-20-push-hack-self-update.md`.
+**Code:** `daemon/src/update/` (checker, settings, routes, install, helper) and `daemon/src/screen/list/update.rs` (the bar on the Push). Plan: `plans/2026-10-20-push-hack-self-update.md`.
 
 ### Display page
 Accessed via "Display" button in header. Tab-based layout:

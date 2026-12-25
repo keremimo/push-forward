@@ -91,8 +91,7 @@ pub fn main(config: &Path, port: u16) -> i32 {
         held: HELD_PAUSE,
     };
     let done = watch.run(&door);
-    // a worker that hangs in the kernel keeps the port open: nobody else could have it
-    let _ = rustix::net::shutdown(&door, rustix::net::Shutdown::Both);
+    close(&door);
     done.unwrap_or_else(|e| {
         log::line(&format!("ends: {e}"));
         1
@@ -105,6 +104,11 @@ fn open(port: u16) -> io::Result<TcpListener> {
         ErrorKind::AddrInUse | ErrorKind::PermissionDenied => Err(e),
         _ => TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)), // no IPv6 here
     })
+}
+
+/// For the next Push Manager, now. A worker that hangs in the kernel keeps its copy of it for long.
+fn close(door: &TcpListener) {
+    let _ = rustix::net::shutdown(door, rustix::net::Shutdown::Both);
 }
 
 impl Watch {
@@ -120,7 +124,7 @@ impl Watch {
         let (mut held, mut told) = (0, None::<Instant>);
         loop {
             let end = match self.start(door, again, freed) {
-                Ok(worker) => self.watch(worker, &runtime, &mut term, &mut child)?,
+                Ok(worker) => self.watch(worker, door, &runtime, &mut term, &mut child)?,
                 Err(e) => End::Of(format!("cannot start: {e}"), None),
             };
             let (why, code) = match end {
@@ -181,6 +185,7 @@ impl Watch {
     fn watch(
         &self,
         mut worker: Child,
+        door: &TcpListener,
         runtime: &Runtime,
         term: &mut Comes,
         child: &mut Comes,
@@ -202,6 +207,7 @@ impl Watch {
         if let Some(how) = ended {
             return Ok(End::Of(format!("the worker has ended ({how})"), how.code()));
         }
+        close(door); // first: `restart` of the service script starts the next one after 1 s
         if let Some(number) = Pid::from_raw(worker.id() as i32) {
             let _ = kill_process(number, Signal::TERM);
         }
@@ -365,12 +371,18 @@ mod tests {
     /// In a process of its own: a signal is for all of it.
     #[test]
     fn the_end_and_the_death_of_the_watcher() {
-        for (signal, how) in [(Signal::TERM, "well"), (Signal::KILL, "killed")] {
+        let deaf = "deaf to it";
+        for (signal, how) in [
+            (Signal::TERM, "well"),
+            (Signal::KILL, "killed"),
+            (Signal::TERM, deaf),
+        ] {
             let folder = Folder::new();
             let name = "watch::tests::a_watcher_of_its_own";
             let mut watcher = Command::new("/proc/self/exe")
                 .args(["--exact", name, "--ignored", "--nocapture"])
                 .env("DIR", &folder.0)
+                .env("DEAF", if how == deaf { "1" } else { "" })
                 .stderr(Stdio::null())
                 .stdout(Stdio::null())
                 .spawn()
@@ -379,8 +391,19 @@ mod tests {
             thread::sleep(Duration::from_millis(100));
             let number = Pid::from_raw(watcher.id() as i32).unwrap();
             kill_process(number, signal).unwrap();
+            if signal == Signal::TERM {
+                let port = fs::read_to_string(folder.0.join("port")).unwrap();
+                let port = port.parse().unwrap();
+                let begin = Instant::now();
+                until("the port is free", || {
+                    TcpListener::bind(("127.0.0.1", port)).is_ok()
+                });
+                assert!(begin.elapsed() < Duration::from_secs(1), "{how}");
+            }
             assert_eq!(watcher.wait().unwrap().success(), signal == Signal::TERM);
-            until(how, || folder.0.join("ended").exists());
+            if how != deaf {
+                until(how, || folder.0.join("ended").exists());
+            }
             assert_eq!(begun(&folder), 1); // no new one
         }
     }
@@ -393,11 +416,14 @@ mod tests {
         let script = r#"exec python3 -c '
 import ctypes, os, signal, time
 def end(*_):
+    if os.environ["DEAF"]: return
     open(os.environ["DIR"] + "/ended", "w"); os._exit(0)
 signal.signal(signal.SIGTERM, end)
 ctypes.CDLL(None).prctl(1, 15)
 while True: time.sleep(1)'"#;
         let (watch, door) = watch(script, &folder);
+        let port = door.local_addr().unwrap().port();
+        fs::write(folder.0.join("port"), port.to_string()).unwrap();
         assert_eq!(watch.run(&door).unwrap(), 0);
         std::mem::forget(folder);
     }

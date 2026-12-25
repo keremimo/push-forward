@@ -1,6 +1,6 @@
 [package]
 name = "push-manager"
-version = "0.0.0" # real one comes in hello: program stays the same for a new VERSION
+version = "0.0.0" # the real one: src/brand.rs
 edition = "2024"
 license = "MIT"
 publish = false

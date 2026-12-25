@@ -98,7 +98,7 @@ reasoning behind it.
 
 Push Manager moves from Go to Rust in steps. Its base is ready first, as small
 crates. `hacks/push-manager/daemon/` uses all of them
-(see "The part in Rust" below). Design and decisions:
+(see "The Rust program" below). Design and decisions:
 [the plan](../plans/2026-12-23-rust-screen-midi-drawing.md).
 
 `core/` is frozen: hacks pin it by tag, so it stays, but only bug fixes go in.
@@ -149,9 +149,13 @@ How `push-screen` works:
 
 ## Push Manager (`hacks/push-manager/`)
 
-A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
+One Rust program (`daemon/`, static) that runs as two processes, on port 7701. See
 `hacks/push-manager/README.md` for the full API and
 [api-reference.md](api-reference.md) for its routes.
+
+The web page is `src/ui/`, and the Python helpers and `recipes.json` in `src/plugins/` and `src/pluginracks/`
+are built into the program. All `.go` files in this table are the program that was in front until 0.2.1. `make`
+does not build them any more, only `make old`. They go in the next version.
 
 | File | Role |
 |------|------|
@@ -189,60 +193,30 @@ A Go binary with no runtime dependencies, about 8-15MB RSS, on port 7701. See
 | `src/hacks_nav.go` | `hackInstalled(id)` (checked live, shared with `ui_shadow.go`'s `panelAvailable`) and `GET /api/hacks/installed` let the web UI mirror the Shadow UI's own install-gating — a feature button whose dependency is not installed (the preset Browser tab needs the PushHack Remote Script) hides itself, polled live every 10s from `app.js`. It also decodes the nav hooks off each installed `hack.json` — `web_ui` and `shadow_ui`, and `surface` (an app of Push Hack Home: `{label, color}`), sharing one `hackUI` shape (`{label, path}`, with the port read from the hack's own `port`) — which `ui_tabs.go` turns into menu-bar links and Shadow UI tabs. `hackEnabled(id)` mirrors push-catalog.sh's own `cmd_installed` semantics: "enabled" means a boot-autostart `rc<N>.d/S<NN><svc>` symlink exists, not that the hack is currently running (a hack with no init.d service, such as a Remote Script, is always enabled). It is computed fresh into each `hackNav.Enabled`, not read off `hack.json`; `ui_tabs.go` uses it to drop a disabled hack's nav entry entirely instead of leaving a dead link. `hacksDir`/`initdDir`/`rcdGlob` are variables only so `hacks_nav_test.go` can point them at a temp directory. |
 | `src/live_log.go` | (The Rust part does this; this code is for when it is not used.) A support-detection marker. It polls `/proc` for the Live process (`findWatchedPIDs`); when a new Live instance appears, it waits an 8s grace period (Live truncates its `Log.txt` on launch), then appends one native-format line — `...: info: push-hack loaded: <id> v<ver>, ...` — to the newest `/data/.config/Ableton/Live */Log.txt`, listing every deployed hack and version (scanned from `/data/push-hack/hacks/*/hack.json`). It re-marks on each Live restart, and works with push-manager alone, independent of push-display. |
 
-### The part in Rust
+### The Rust program
 
-`hacks/push-manager/daemon/` is the part of Push Manager in Rust. It answers Files, the state of the
-Push (`/api/stats`, drives, USB input), the picture of the screen, all about plugins (the Plugins
-page, VST3 scanning, plugin racks, plugin folders), updates of Push Hack, safe start, presets, and what is
-asked of the Remote Script. It also has Push's screen, buttons, lights and MIDI. The program is embedded in `push-manager`. Go starts it from memory, stays in front on port 7701, and passes the routes to it.
-If the part is not there, Go's own code answers, but see below for a slice with one owner. The messages between the two are in
-[the plan](../plans/2026-12-23-rust-push-manager-files.md), "Interfaces". What a user sees of it is in
-the README of Push Manager, "The part in Rust".
+`hacks/push-manager/daemon/`. What a user sees of the two processes is in the README of Push Manager, "Two
+processes". Design: [the last slice](../plans/2026-12-25-rust-last-slice.md).
 
-A plain download does not go through Rust: Rust checks and opens the file, gives the open file to Go,
-and Go sends it. This saves processor time.
+| Process | Name (`comm`) | Work |
+|---|---|---|
+| Watcher | `push-manager` | `watch.rs`: opens port 7701, starts the worker, sleeps. One thread, no timer while all is well |
+| Worker | `pm-parts` | Everything. Its command line never has `push-manager` in it: scripts find programs by that text |
+| Guard | `pm-live` | Only while Live is stopped: `live/guard.rs`. In a session of its own, with a pipe from the worker |
+| Update helper | `pm-update` | Only after the files were swapped: `update/finish.rs`. In a session of its own, `-finish-update` in its command line |
 
-For the live picture the Rust part keeps `framebuf` and `mirror` open, only for reading. In the list of processes it is called `pm-parts`.
+The worker gets its settings over standard input and the open port as standard output. So the port stays open while
+a new worker starts: requests wait and do not fail. When the watcher dies, the kernel sends SIGTERM to the worker.
+When the worker ends by itself, the watcher first writes "off" into `midiflt` and `framebuf` (`free_screen`), so
+Live has its buttons and its screen at once. The next worker gets `again` and `freed`, and paints the lights of
+Live again. A panic in a thread of the screen ends the whole worker, for the same reason.
 
-The slices `plugins`, `updates` and `presets` have one owner each, Rust or Go (`single` in `rustpart.go`).
-Go's own code answers them only when the Rust part never comes back (`failed`), or is not used for them
-(`go-parts`): `takeOver` in `src/turns.go`. For `plugins` it gets the lock of `src/plugins/owner.go` first.
-`live` has no state: Go answers it in the meantime. The screens in Go ask the owner (`Part.Ask`), read
-`presets.json`, or show the last `update` message. The Rust part asks Go over the control link:
+Exit code 3 of the worker: the one before it still has `files-tmp`. This is no crash, and the watcher waits longer.
 
-The slice `screen` has one owner too: all that draws on Push's screen, holds MIDI ports, reads buttons and
-sets lights. The owner is the only one that writes `framebuf`, `midiflt` and `midipass` and opens
-`/dev/snd`. When the Rust part ends, for any reason, Go writes "off" into `midiflt` and `framebuf` at once
-(`src/inside.go`), and Live has its buttons and its screen. The next Rust part gets `freed` in `hello` and
-paints the lights of Live again. A panic in a thread of the screen ends the whole part, for the same reason.
-Go asks the Rust part for a PIN and for the end of the list before a restart of Live (`/inside/pin`,
-`/inside/release`). The plan: [the screen slice](../plans/2026-12-25-rust-screen-slice.md).
+The screens on the Push ask our own routes without a connection (`screen/ask.rs`). `/inside/*` is only for them:
+the front answers 404.
 
-| Message | What Go does |
-|---|---|
-| `ask` with a socket | Answers one HTTP request from the part with its own routes, and with `/inside/update` and `/inside/update/install`, which nobody outside reaches |
-| `turn` with `job`, `change`, `restart` or `recover`, `turn_over` | Says yes, or why not (`src/turns.go`). Before a yes to `restart` it gives MIDI and the screen back. When the process of the part is gone, its turn is free |
-| `turn` with `job`, `change`, `restart`, `update`, `prepare` or `recover`, `turn_over` | Says yes, or why not (`src/turns.go`). `recover` is never refused, also beside another turn. Before a yes to `restart` it gives MIDI and the screen back. When the process of the part is gone, its turn is free |
-| `newest` | Notes the plugins that Live loaded for the first time, for Safe start |
-| `update` | Keeps it for the update bar: the version to offer, the progress, the error |
-| `fetch` with a socket | Downloads (https only) into the socket, closes it, then says `fetched` with an error or `""`. The part closes its end to stop it. The part checks size and SHA-256 |
-
-These messages are in [the plan](../plans/2026-12-24-rust-push-manager-plugins.md), "Interfaces". Go never
-works in the goroutine that reads the link.
-
-The Go side is `src/rustpart/`. The routes of each slice are in one table, `partRoutes` in `main.go`.
-
-| File in `src/rustpart/` | Role |
-|---|---|
-| `rustpart.go` | Start, new start after an end, the state for `/api/status`, `Route`, `Ask` (a request from inside, for the PLUGINS tab), `TakeOver`. Exit code 3 of a part that never said `ready` means that the one before it still runs: it waits longer, this end does not count, the log has the first three and then one an hour, and a route without Go code says 503 at once |
-| `link.go` | One run of the part: the control link, connections, opened files, turns, downloads, `/ping` when the part is silent |
-| `proxy.go` | One request: private headers, time limits, 256 requests at once, bigger pieces for big answers (4 at most), sending an opened file. A body of up to 64 KiB that is there within 100 ms goes together with its request, a bigger one only when the part asks for it. Never sends a request twice, and never lets a 200 out that the part did not give: without a true answer it says 502 or 400, or closes the connection. Before a 502 it waits up to 1 s for the news that the part has ended, so that the text is right |
-| `start_linux.go` | The program in memory (`go:embed`, `memfd`), socket pairs, descriptors |
-| `goparts.go` | The file `go-parts` |
-| `testpart/` | Plays the Rust part in the tests |
-
-Its tests need Linux: build them with `GOOS=linux CGO_ENABLED=0 go test -c ./rustpart` and run the
-file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` need amd64.
+The worker keeps `framebuf` and `mirror` open for the live picture, only for reading.
 
 | File in `daemon/src/` | Role |
 |---|---|
@@ -252,43 +226,46 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 | `screen/midi.rs`, `decode.rs`, `lights.rs`, `remap.rs`, `power.rs` | MIDI in and out, the monitor, the lights and their restore, the mapping, the power button |
 | `screen/osd.rs`, `stars.rs`, `hook.rs` | Messages and the PIN, the picture at the start, how long the hook runs |
 | `screen/{surface,midi,display}_http.rs`, `stream.rs` | The routes `/api/surface*`, `/api/ui/tabs`, `/api/midi/*`, `/api/display/*` |
-| `screen/ask.rs` | Asks our own router, or Go, for what the screens show |
+| `watch.rs`, `flags.rs`, `brand.rs` | The watcher; options and `hack.json`; name, version, addresses and keys of this build |
+| `front.rs`, `front/pages.rs`, `front/file.rs`, `front/pin.rs` | Port 7701: limits, order of the routes, a log line for each request; the web page, noVNC and `/api/status`; an opened file with ranges and dates; no picture of the screen while a PIN is on it |
+| `turns.rs` | One thing at a time: job, change, restart, update, Prepare. A turn is a value: it is given back when it is dropped, also in a panic |
+| `screen/ask.rs` | Asks our own routes for what the screens show |
 | `query.rs` | Reads the query of an address as Go does, for all routes |
 | `main.rs`, `web.rs` | Start and end, the server, `work` for blocking code, errors with status and text |
-| `link.rs` | The control link to Go: settings, connections, opened files, the turn (Go says who may change something now), downloads that Go does for Rust |
+| `link.rs` | What the modules share: settings, the turn, the PIN, downloads. `link/go.rs` is the same over a socket, for `make old` |
 | `run.rs` | Starts other programs. `Run`: a helper as user `ableton`, with limits for time and output, stopped at once when asked. `Script`: `/etc/init.d/push3`, with what a boot gives it (nice 0, no ignored signal, limits of init), because Live keeps it |
-| `owner.rs` | What the plugin routes share: one change at a time here, then the turn of Go |
+| `owner.rs` | What the plugin routes share: one change at a time here, then the turn |
 | `helpers.rs` | The Python helpers and the rack template (the same files as in Go, built in), and what `plugin_info.py` says |
-| `live/mod.rs` | `/api/vst3`, and the one way to restart Live: `Live::restart` (work to do while Live is off, and after it), `Live::recover` for our start. `live/`, `plugins/`, `racks/` and `folders.rs` make one slice, `plugins` |
+| `live/mod.rs` | `/api/vst3`, and the one way to restart Live: `Live::restart` (work to do while Live is off, and after it), `Live::recover` for our start. |
 | `live/stack.rs` | One restart: marker, stop, wait until the old Live is gone, changes, start until a new Live stays. The rules are at the top of `src/vst3scan/guard.go`, for Go and Rust |
 | `live/guard.rs` | The guard: this program again with `live-guard`, in a session of its own. It starts Live when Push Manager dies or hangs while Live is stopped |
 | `live/look.rs` | Which processes are Live, by command line and start time. Kills only what was noted before the stop |
 | `live/prefs.rs` | The switch for plugins in Live's `Preferences.cfg`: one byte, with a backup, safe over a power cut |
 | `plugins/mod.rs` | `/api/plugins`: the routes, the one job on a thread of its own, the restart, and the start: open the store, fill empty places, `Live::recover` (first of all if Live is off), end helpers that were left over, empty `tmp/`. `GET` writes nothing and waits for no job |
 | `plugins/job.rs`, `plugins/{install,add}.rs` | A job. Each thing it does leaves an `Undo`; an error, a stop or a panic runs them from last to first. A job is done or stopped, never both |
-| `plugins/fetch.rs`, `plugins/upload.rs` | What comes from the net: a download (Go gets the bytes, Rust checks size and SHA-256) and the user's files. An upload holds no thread while it waits |
+| `plugins/fetch.rs`, `plugins/upload.rs` | What comes from the net: a download (`https.rs`, then size and SHA-256) and the user's files. An upload holds no thread while it waits |
 | `plugins/helper.rs` | `plugin_job.py`: how it is asked, and what of its answer is believed |
-| `plugins/window.rs`, `plugins/window/` | A plugin's own window: PIN, session and tokens; `screen.rs` fetches Xvnc, `run.rs` starts and watches both programs, `pace.rs` limits their processor time, `awake.rs` keeps the Wi-Fi awake, `socket.rs` is the WebSocket. Go gives it the connection (`rustpart/socket.go`) and draws the PIN (`pluginwindow.go`) |
-| `../window/` | Crate `plugin-window`, the program that loads the plugin: glibc, because plugins need it. `scripts/rust-program.sh` builds it first and `daemon/build.rs` puts it into the part. `src/plugin.rs` is its only file with `unsafe` |
+| `plugins/window.rs`, `plugins/window/` | A plugin's own window: PIN, session and tokens; `screen.rs` fetches Xvnc, `run.rs` starts and watches both programs, `pace.rs` limits their processor time, `awake.rs` keeps the Wi-Fi awake, `socket.rs` is the WebSocket. `front.rs` gives it the connection, `screen/osd.rs` draws the PIN |
+| `../window/` | Crate `plugin-window`, the program that loads the plugin: glibc, because plugins need it. `scripts/rust-program.sh` builds it first and `daemon/build.rs` puts it into the program. `src/plugin.rs` is its only file with `unsafe` |
 | `plugins/store.rs`, `plugins/{state,disk,apply,bundles,packs,rows}.rs` | What we installed, `state.json`. Every change on the disk is one step of `disk.rs`. New files are synced one by one, never the whole disk. After a power cut before any step, the next start (`fill_empty`, `clean_up`) makes the old or the new state of it. Exceptions: of two bundles one can be in while the other still waits (the next restart of Live ends it), or a new plugin has only one of them; an update that still waited can be lost, then the plugin is what is in the plugin folder; of a job that was taking its work back a whole part can stay; and a bundle that is out already can be listed until the next restart. No file of the user changes in any of them. No step begins after Go has ended. `plugins/disk/cut.rs` cuts there in tests. `owner.lock` in the plugins folder: only one program changes it |
-| `folders.rs` | `/api/live/plugin-folders`: the user's folders for plugins. Go still builds the tree for the screen from the same file |
+| `folders.rs` | `/api/live/plugin-folders`: the user's folders for plugins. |
 | `update/mod.rs` | `/api/update/*`. `Updates::new` first ends an update that was cut off. `bar`, `install`, `result` are for a screen |
 | `update/check.rs`, `update/sign.rs`, `update/layout.rs`, `update/settings.rs` | The daily look, the signature and the keys, the number of the service scripts, the two switches |
 | `update/apply.rs`, `update/swap.rs` | Download, checks and trial run, then the renames. `ORDER` is the order; `pending.json` is written before each step |
-| `update/finish.rs` | The helper after the swap, and the way back. Go's `main` becomes this program for it when the Rust part made the update (`-finish-in-rust`, `rustpart.Become`): same process, `-finish-update` stays in its command line |
-| `safestart/` | `/api/safestart*`: the state, **Prepare for update** and the way back. `hook.rs`: does Push3 have the hook. The quiet start itself is still in Go, and so is the write of `newest-plugins` |
+| `update/finish.rs` | The helper after the swap, and the way back. An older version looks for `-finish-update` in its command line |
+| `safestart/` | `/api/safestart*`: the state, **Prepare for update** and the way back. `hook.rs`: does Push3 have the hook. The quiet start: `web.rs` |
 | `presets.rs` | `/api/presets*`: the scan, filters, favourites and tags |
 | `script/` | `/api/live/*` but the plugin folders: the client of the Remote Script (`Script::call`), its files, the plugin tree |
 | `live_log.rs` | Our line in Live's `Log.txt` |
-| `origin.rs` | Refuses other web sites. Not used yet: Go's `origin.go` is in front |
+| `origin.rs` | Refuses other web sites, around all routes |
 | `whole.rs`, `clock.rs`, `short.rs`, `https.rs`, `semver.rs` | A file that is whole or old, dates, a short program with a time limit, https, versions |
 | `racks/mod.rs` | `/api/pluginracks`: the switch, and one thread for the timer and all runs. Racks off: it sleeps without a wake-up. If a cut left racks there after the switch went off, they go once at the next start. On: every 3 s it compares the times of Live's database, its `-wal` file and the folders. Not during a quiet start, not in the first 30 s after power on. If Live's list cannot be read, it tries again after 10 s, then after twice as long, up to 640 s |
 | `racks/sync.rs`, `racks/list.rs` | One run. New racks are written hidden, then the list `.pluginracks` with old and new names, then each rack gets its name, then old ones go: after a cut anywhere each rack of ours is on the list. A rack that the user saved leaves the list and is never touched |
 | `racks/configs.rs` | `Default.appc` for each plugin, and `configs.json` with the hash of each file we wrote |
 | `racks/params.rs`, `racks/render.rs` | Which parameters go on the encoders; the XML of a rack. The same results as Go: `testdata/recorded.json` comes from the Go code (`RECORD=1 go test ./pluginracks ./plugintree -run Recorded` in `src/`) |
 | `racks/top.rs` | A folder that racks and folders are written in: no link is followed, a file is hidden until it is whole, and one that changed meanwhile stays: a file is swapped or moved out first and looked at again |
-| `tmp.rs` | The folder `files-tmp`: one Rust part at a time (waits 2 s for the one before, else exit code 3 without a line in the log), emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
-| `rest.rs` | An answer before the whole body has come (403, 413, 507): lets Go read it before the connection closes |
+| `tmp.rs` | The folder `files-tmp`: one worker at a time (waits 2 s for the one before, else exit code 3 without a line in the log), emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
+| `rest.rs` | An answer before the whole body has come (403, 413, 507): the client can read it before the connection closes |
 | `files/place.rs` | The only way to a file of the user: checks the path and its links, then opens folder by folder without any link |
 | `files/list.rs`, `files/change.rs` | `list`; `delete`, `copy`, `rename` |
 | `files/transfer.rs`, `files/form.rs` | `download` and `upload`; reads the multipart form as it comes |
@@ -299,11 +276,11 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 | `picture.rs` | `screenshot` and `mirror`. No work without a viewer |
 | `tests.rs`, `tests/go.rs`, `tests/part.rs` | The tests. They play Go. `Part` in `part.rs`: an `App` and an `Owner` for a test of one module, with the end of Go to play with |
 
-`make rust` (Docker) builds it into `src/rustpart/program`. This file is committed, together with the
-hashes of its sources and of itself in `program.sources`. Run `make rust` and commit both after a
-change of `daemon/`, of the crates that it uses, of the Python helpers, of the rack template
-(`core/livedevice/templates/vst3-instrument.adg.xml`), of `scripts/rust-program.sh`, or of the root `Cargo.toml`
-and `Cargo.lock`. Then run `make` and commit `push-manager` too. `make` alone needs no Rust and no Docker.
+`make` (Docker) builds `push-manager`. The file is committed, together with the hashes of its sources and of itself
+in `push-manager.sources`. Run `make` and commit both after a change of `daemon/`, `window/` or `src/ui/`, of the
+crates that it uses, of the Python helpers, of the rack template
+(`core/livedevice/templates/vst3-instrument.adg.xml`), of `VERSION`, `brand.env`, `keys/` or `hack.json`, of
+`scripts/rust-program.sh`, or of the root `Cargo.toml` and `Cargo.lock`. The same sources give the same bytes.
 
 `make test-rust` (Docker) runs its tests four times: as they are, those of restarts and
 scripts on the processor of this computer (Rosetta on a Mac can freeze a program there), with a real mount (`SYS_ADMIN`), and with
@@ -421,16 +398,10 @@ The switch is in `/data/push-hack/plugins/windows.json` (`windows_on`, `windows_
   uses Wine (it waits 30 s for that). If it fails, the next
   restart tries again.
 
-The part in Go has no Windows plugins. It leaves the bundles where they are, and removes one only when the
-user asks for it.
-
 ### How plugins are installed
 
-The Rust part does this work (`daemon/src/plugins/`, `live/`, `racks/`, see "The part in Rust").
-Go's code does the same when it is the owner: when `go-parts` says so, or when the Rust part has
-failed. Both keep the same files in the same form, and the rules below are for both. The names of
-files and types here are those of Go; the table of `daemon/src/` has the ones of Rust. One thing
-is only in Go: the download itself (https). Rust gets the bytes, writes them and checks them.
+`daemon/src/plugins/`, `live/` and `racks/` do this work. The rules below are theirs, but the names of files and
+types are still those of the Go code it was made from. The table of `daemon/src/` above has the ones of now.
 
 In Go, the package `plugins` (type `Store`) does all of it. For a recipe it downloads,
 unpacks, checks the plugin, puts it in place, then converts, tries and adds each preset

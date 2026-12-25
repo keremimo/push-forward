@@ -548,6 +548,15 @@ fn without_an_address_nothing_is_asked_and_nothing_offered() {
         r#"{"update":{"off":true,"offer":"","installer":"","refused":"","phase":"","version":"","error":""}}"#,
     );
     assert_eq!(w.run(&release).unwrap_err(), NO_ADDRESS);
+    // the same for our own screen
+    let request = Request::get("/inside/update").body(Body::empty());
+    let answer = Part::ask(routes(u.clone()), request.unwrap());
+    let state = json!({"phase": "", "version": "", "error": ""});
+    let want = json!({"no_address": true, "pending": "", "needs_installer": "", "refused": "", "state": state, "result": null});
+    assert_eq!(
+        serde_json::from_slice::<Value>(answer.body()).unwrap(),
+        want
+    );
     let (_, text) = ask(&u, "GET", "status", "");
     for want in [
         r#""disabled":"This build has no update address""#,
