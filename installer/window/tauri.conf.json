@@ -15,7 +15,7 @@
   "bundle": {
     "active": true,
     "targets": ["app"],
-    "icon": ["icons/icon.png", "icons/icon.icns"],
+    "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
     "resources": { "release/": "release/" },
     "macOS": { "minimumSystemVersion": "11.0", "signingIdentity": "-" }
   }
