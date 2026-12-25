@@ -158,7 +158,7 @@ For a test build with another version, set `PUSH_HACK_VERSION=0.1.99-alpha`. The
 
 ## sign-release.sh
 
-This script builds the release of the current commit and signs it. It is for the owner, on the owner's Mac. It needs Docker, Go, Python 3 and minisign 2 (`brew install minisign`).
+This script builds the release of the current commit and signs it. It is for the owner, on the owner's Mac. It needs Docker, Rust, Go, Python 3 and minisign 2 (`brew install minisign`).
 
 ```bash
 EXPECT=<number from GitHub> scripts/sign-release.sh
@@ -190,7 +190,7 @@ It stops after the build, and before minisign asks for a password, if:
 
 Right before and right after minisign signs, the script checks the files again: the manifest is the one from the build and has this version, the archive is the one in the manifest, and the files in the archive have the number of this build. If something changed, it stops and keeps no signature.
 
-Then it checks the signature with the same code and keys as Push Manager. The keys must be in the `push-manager` in the archive. If the key is not built into this version, it deletes the signature and stops.
+Then it checks the signature with the same code and keys as Push Manager (`crates/release-check`). The keys must be in the `push-manager` in the archive. If the key is not built into this version, it deletes the signature and stops.
 
 At the end `dist/` has the archive, `manifest.json` and `manifest.json.<number of the key>.minisig`. The script uploads nothing. It prints the next steps. minisign asks for the password itself. The script never sees it.
 

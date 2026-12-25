@@ -1,5 +1,5 @@
 #!/bin/bash
-# Test sign-release.sh in a clone of its own, with keys made here. Needs Go, make, git, python3.
+# Test sign-release.sh in a clone of its own, with keys made here. Needs Rust, Go, make, git, python3.
 # With the real minisign: MINISIGN=/path/to/minisign (version 2). Else a stand-in signs.
 # Run: make test-scripts
 set -uo pipefail
@@ -19,7 +19,7 @@ has() { grep -qF -- "$1" "$R/out"; }
 mkdir "$C" "$R/bin" "$R/keys" "$R/tmp" "$R/trick"
 (cd "$REPO" && git ls-files -coz --exclude-standard -- VERSION brand.env CHANGELOG.md releasemeta.json .go-version \
     .gitignore Makefile keys core lib scripts remote-script hacks/push-manager hacks/push-catalog/{Makefile,hack.json,push-catalog,push-catalog.sh,src} \
-    Cargo.toml Cargo.lock crates hacks/push-display/{push_hook.so,start-guard,guard-watch,known-os,src/push_hook.c} |
+    Cargo.toml Cargo.lock rust-toolchain.toml crates hacks/push-catalog/daemon hacks/push-display/{hook,push_hook.so,start-guard,guard-watch,known-os,src/push_hook.c} |
     COPYFILE_DISABLE=1 tar --null -T - -cf -) | tar -xf - -C "$C" || fail copy
 TESTKEYS=$C/hacks/push-manager/src/update/testdata/sign
 mkdir "$C/hacks/push-manager/src/standin"
@@ -33,7 +33,7 @@ rm -r "$C/hacks/push-manager/src/standin"
 cp "$REPO/scripts/test/rust_standin.sh" "$C/scripts/rust-program.sh"
 chmod +x "$C/scripts/rust-program.sh"
 PATH=$R/bin:$PATH
-export MINISIGN_CONFIG_DIR=$R/keys
+export MINISIGN_CONFIG_DIR=$R/keys RELEASE_CHECK_TARGET=$R/target
 for K in minisign second other; do
     minisign -G -E -W -p "$R/$K.pub" -s "$R/keys/$K.key" >"$R/out" 2>&1 || fail "key $K"
 done
@@ -103,7 +103,7 @@ SHA=$(sed -n 's/^Number of this build: //p' "$R/out")
 [ "$(basename dist/*.tar.gz)" = "$(. ./brand.env && echo "$SLUG")-$V.tar.gz" ] || fail "name of the archive"
 [ -z "$(git status --porcelain)" ] || fail "changes the repo: $(git status --porcelain)"
 SIG=dist/manifest.json.$KEY.minisig
-make -C hacks/push-manager release-check >"$R/out2" 2>&1 && cp hacks/push-manager/build/release-check "$R/check" || fail "release-check"
+CARGO_TARGET_DIR=$R/target make -C hacks/push-manager release-check >"$R/out2" 2>&1 && cp hacks/push-manager/build/release-check "$R/check" || fail "release-check"
 tagged
 [ -z "${MINISIGN:-}" ] || minisign -V -H -p keys/release.pub -m dist/manifest.json -x "$SIG" >"$R/out2" || fail "minisign says no"
 has "not compared" || fail "does not say that EXPECT was missing"

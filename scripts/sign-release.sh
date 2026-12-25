@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/sign-release.sh -- build the release of this commit into dist/ and sign it.
-# For the owner, on the owner's Mac. Needs Docker, Go, git, python3 and minisign 2 (brew install minisign).
+# For the owner, on the owner's Mac. Needs Docker, Rust, Go, git, python3 and minisign 2 (brew install minisign).
 # It uploads nothing. minisign asks for the password of the key, this script never sees it.
 #
 # It clones the tagged commit into a private temp folder, builds, checks and signs there, and
@@ -128,7 +128,8 @@ cp dist/manifest.json "$WORK/manifest.json"
 CHANGES="$(git status --porcelain --untracked-files=all)"
 [[ -z "$CHANGES" ]] || die "the committed programs are not what this source makes. install.sh would install other ones than this release. Commit them, and tag that commit:"$'\n'"$CHANGES"
 
-make -C hacks/push-manager release-check
+# Its own folder for cargo: nothing that others built. RELEASE_CHECK_TARGET: only sign_test.sh, to save time
+CARGO_TARGET_DIR="${RELEASE_CHECK_TARGET:-$WORK/target}" make -C hacks/push-manager release-check
 CHECK="$WORK/release-check"
 cp hacks/push-manager/build/release-check "$CHECK"
 echo "Keys in this version:"
