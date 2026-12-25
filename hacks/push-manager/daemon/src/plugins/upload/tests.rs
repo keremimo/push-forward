@@ -278,6 +278,42 @@ fn holds_no_place_while_it_waits() {
     sh.clean();
 }
 
+/// All places of `work` are taken when an upload breaks off: what came goes all the same.
+#[test]
+fn a_broken_one_goes_without_a_place() {
+    let sh = Bench::new();
+    run(async {
+        let (to, body) = slow();
+        to.send(Ok(one("a")[..60].to_vec().into())).unwrap();
+        let store = sh.store.clone().unwrap();
+        let upload = tokio::spawn(receive(store, coming(body)));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (begun, mut begins) = unbounded_channel();
+        let mut holds = Vec::new();
+        for _ in 0..24 {
+            let (free, wait) = std::sync::mpsc::channel::<()>();
+            let begun = begun.clone();
+            let hold = tokio::spawn(work(move || {
+                begun.send(()).unwrap();
+                let _ = wait.recv();
+                Ok(())
+            }));
+            holds.push((free, hold));
+        }
+        for _ in 0..24 {
+            begins.recv().await.unwrap();
+        }
+        drop(to);
+        let done = tokio::time::timeout(Duration::from_secs(5), upload).await;
+        assert!(done.expect("waits for a place").unwrap().is_err());
+        sh.clean();
+        for (free, hold) in holds {
+            drop(free);
+            hold.await.unwrap().unwrap();
+        }
+    });
+}
+
 /// What was there stays, whatever the cut.
 #[test]
 fn full_disk() {
