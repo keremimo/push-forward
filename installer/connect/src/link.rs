@@ -2,7 +2,7 @@
 
 use crate::{Error, Keys};
 use russh::client::{self, Handle};
-use russh::keys::{PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
+use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
 use russh::{ChannelMsg, Disconnect};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -79,7 +79,7 @@ impl Link {
             }
             (Err(e), _) => return Err(cut(e)),
         };
-        let ours = PrivateKeyWithHashAlg::new(Arc::new(keys.ours.clone()), None);
+        let ours = PrivateKeyWithHashAlg::new(Arc::new(keys.ours.clone()), Some(HashAlg::Sha512));
         let said = timeout(CONNECT, ssh.authenticate_publickey("root", ours))
             .await
             .map_err(cut)?;

@@ -2,3 +2,7 @@
 [workspace]
 resolver = "3"
 members = ["connect"]
+
+# making an RSA key takes minutes without it
+[profile.dev.package."*"]
+opt-level = 2

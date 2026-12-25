@@ -1,12 +1,15 @@
 //! Our own key, and the key of the Push that we know. Both in the app's folder. Never in ~/.ssh.
 
 use crate::Error;
-use russh::keys::ssh_key::private::Ed25519Keypair;
+use rand::SeedableRng;
+use russh::keys::ssh_key::private::RsaKeypair;
 use russh::keys::ssh_key::{LineEnding, PrivateKey};
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
+/// The page of the Push takes only RSA ("Unrecognised key format", AbletonOS 3.23).
+const BITS: usize = 3072;
 const OURS: &str = "key";
 const PUSH: &str = "push-key";
 
@@ -27,10 +30,9 @@ impl Keys {
         let ours = match fs::read(&file) {
             Ok(old) => PrivateKey::from_openssh(old).map_err(text)?,
             Err(e) if e.kind() == ErrorKind::NotFound => {
-                let mut seed = [0; 32];
-                getrandom::fill(&mut seed).map_err(text)?;
-                let new =
-                    PrivateKey::new(Ed25519Keypair::from_seed(&seed).into(), name).map_err(text)?;
+                let mut random = rand::rngs::StdRng::try_from_rng(&mut rand::rngs::SysRng).map_err(text)?;
+                let new = RsaKeypair::random(&mut random, BITS).map_err(text)?;
+                let new = PrivateKey::new(new.into(), name).map_err(text)?;
                 let lines = new.to_openssh(LineEnding::LF).map_err(text)?;
                 write(&file, lines.as_bytes()).map_err(text)?;
                 new

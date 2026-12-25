@@ -57,7 +57,7 @@ fn pairs() {
     assert_eq!(push.answer("no\" }"), Ok(Code::Wrong(None))); // not sent
     assert_eq!(push.answer(" 123 456\n"), Ok(Code::Right));
     assert_eq!(push.allowed(), Ok(true));
-    assert_eq!(push.add_key("ssh-ed25519 AAAA us\n"), Ok(true));
+    assert_eq!(push.add_key("ssh-rsa AAAA us\n"), Ok(true));
     let asked: Vec<_> = asked.iter().collect();
     let begins = |n: usize, what: &str| assert!(asked[n].starts_with(what), "{}", asked[n]);
     begins(0, "POST /api/v1/access-allowed ");
@@ -69,7 +69,7 @@ fn pairs() {
         asked[3]
     );
     begins(5, "POST /api/v1/add-ssh-key ");
-    let key = "\r\nContent-Disposition: form-data; name=\"key\"\r\n\r\nssh-ed25519 AAAA us\r\n--";
+    let key = "\r\nContent-Disposition: form-data; name=\"key\"\r\n\r\nssh-rsa AAAA us\r\n--";
     assert!(
         asked[5].contains(key) && asked[5].contains("session=a=b\r\n"),
         "{}",
@@ -103,7 +103,7 @@ fn keeps_its_key() {
     let dir = std::env::temp_dir().join(format!("push-connect-key-{}", std::process::id()));
     let first = Keys::open(&dir, "us").unwrap().public().unwrap();
     assert!(
-        first.starts_with("ssh-ed25519 ") && first.ends_with(" us"),
+        first.starts_with("ssh-rsa ") && first.ends_with(" us"),
         "{first}"
     );
     assert_eq!(Keys::open(&dir, "other").unwrap().public().unwrap(), first);
