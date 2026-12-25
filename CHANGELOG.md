@@ -109,7 +109,8 @@ between minor versions).
 
 - Windows installers can write files with letters like `ō` in their names, and plugins find them. Installers stopped there with "Error opening file for writing".
 - An installer that brings thousands of files no longer ends with "No file descriptors available", or with a window although it can run by itself. Only presets are looked at, not samples.
-- The window of a Windows plugin made with JUCE 9 was black. Our yabridge, now 5.1.1-push-hack-6, sends the refresh signal that Wine lacks.
+- Windows of Windows plugins that draw with Direct2D use less of the processor: Wine compiled its shaders again for each new drawing surface, up to 60 times a second. Our yabridge, now 5.1.1-push-hack-7, keeps them. On the Plugins page, update the Windows files to get it.
+- The window of a Windows plugin made with JUCE 9 was black. Our yabridge, since 5.1.1-push-hack-6, sends the refresh signal that Wine lacks.
 - Live's question "Save changes?" no longer stays on the Push when Push Manager ends or is updated while Live asks: it is closed, as with Cancel. A question from before now also counts at the next restart, so Live is not taken for frozen and stopped.
 - Plugins page: a cancelled upload no longer ends with "Done." for screen readers.
 - Plugins page: no red "list of plugins is empty" after the first install. An **Install** after a restart that could not save its state no longer calls our own bundle your copy. A broken upload gives its space back also when Push Manager is busy, and a screen reader hears why an upload failed.

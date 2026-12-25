@@ -10,6 +10,8 @@
 //   BRIDGE_LATE=1        calls the host a moment after it is told to stop: performEdit after
 //                        terminate, resizeView after removed
 //   BRIDGE_VBLANK=1      the editor opens only if the screen's refresh signal of DXGI comes, as in JUCE 9
+//   BRIDGE_DIRECT2D=early  the editor opens only if it draws right with Direct2D, and new render targets are
+//                        quick then. =late: it loads Direct2D only then
 //   BRIDGE_COMBINED=1    one object is both component and controller
 //   BRIDGE_RESTART=1     setParamNormalized calls the host's restartComponent and waits for it
 // A component's state that starts with one of these letters changes only that instance:
@@ -23,6 +25,7 @@
 #include <windows.h>
 // Windows has a class of this name too
 #define IConnectionPoint WindowsConnectionPoint
+#include <d2d1.h>
 #include <dxgi.h>
 #undef IConnectionPoint
 
@@ -259,6 +262,55 @@ static IDXGIOutput* screen() {
     return output;
 }
 
+// A new render target for each drawing, as some plugins do it. Gives the time to make one in ms,
+// without the drawing, and 0 if it draws wrong
+static double draw() {
+    static HDC paper = [] {
+        HDC dc = CreateCompatibleDC(nullptr);
+        BITMAPINFO info{{sizeof(BITMAPINFOHEADER), 64, -64, 1, 32, BI_RGB}};
+        void* bits;
+        SelectObject(dc, CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0));
+        return dc;
+    }();
+    static ID2D1Factory* factory = [] {
+        using Make = HRESULT(WINAPI*)(D2D1_FACTORY_TYPE, REFIID, const D2D1_FACTORY_OPTIONS*, void**);
+        auto make = reinterpret_cast<Make>(GetProcAddress(LoadLibraryA("d2d1.dll"), "D2D1CreateFactory"));
+        ID2D1Factory* factory = nullptr;
+        if (make) make(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, reinterpret_cast<void**>(&factory));
+        return factory;
+    }();
+    if (!factory) return 0;
+    D2D1_RENDER_TARGET_PROPERTIES how{};
+    how.pixelFormat = {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE};
+    LARGE_INTEGER start, end, second;
+    LONGLONG time = 0;
+    QueryPerformanceFrequency(&second);
+    constexpr int most = 6;
+    for (int i = 0; i < most; i++) {
+        ID2D1DCRenderTarget* target = nullptr;
+        QueryPerformanceCounter(&start);
+        if (FAILED(factory->CreateDCRenderTarget(&how, &target))) return 0;
+        QueryPerformanceCounter(&end);
+        if (i) time += end.QuadPart - start.QuadPart; // the first one makes the device too
+        const RECT all{0, 0, 64, 64};
+        const D2D1_COLOR_F blue{0, 0, 1, 1}, green{0, 1, 0, 1};
+        const D2D1_RECT_F half{0, 0, 32, 64};
+        ID2D1SolidColorBrush* brush = nullptr;
+        target->BindDC(paper, &all);
+        target->CreateSolidColorBrush(&green, nullptr, &brush);
+        target->BeginDraw();
+        target->Clear(&blue);
+        if (brush) target->FillRectangle(&half, brush);
+        const bool good = target->EndDraw() == S_OK && GetPixel(paper, 10, 10) == RGB(0, 255, 0) &&
+                          GetPixel(paper, 50, 10) == RGB(0, 0, 255);
+        if (brush) brush->Release();
+        target->Release();
+        SetPixel(paper, 10, 10, 0);
+        if (!good) return 0;
+    }
+    return 1000.0 * time / second.QuadPart / (most - 1);
+}
+
 struct View : IPlugView {
     REFS
     HWND window = nullptr;
@@ -270,6 +322,12 @@ struct View : IPlugView {
     IDXGIOutput* output = on("BRIDGE_VBLANK") ? screen() : nullptr;
     // Without yabridge's help. With another answer, Wine can do it now
     HRESULT before = output ? output->WaitForVBlank() : S_OK;
+    const char* direct2d = std::getenv("BRIDGE_DIRECT2D");
+    // Of the first editor: the ones after it are quick from the start
+    double slow = [this] {
+        static double slow = direct2d && !strcmp(direct2d, "early") ? draw() : 0;
+        return slow;
+    }();
     virtual ~View() { quiet(); }
     void quiet() {
         *stop = true;
@@ -294,6 +352,13 @@ struct View : IPlugView {
             const auto time = GetTickCount() - start;
             fprintf(stderr, "vblank: before %08lx, all %d, 30 in %lu ms\n", before, all, time);
             if (!all || time < 300 || time > 3000) return kResultFalse;
+        }
+        if (direct2d) {
+            // late: there is no time to compare with, only the drawing
+            const double limit = strcmp(direct2d, "early") ? 1e9 : slow / 3;
+            const double time = draw();
+            fprintf(stderr, "direct2d: before %.2f ms, now %.2f ms\n", slow, time);
+            if (time <= 0 || time > limit) return kResultFalse;
         }
         window = CreateWindowExA(0, "STATIC", "bridge test", WS_CHILD | WS_VISIBLE, 0, 0, 200, 100,
                                  static_cast<HWND>(parent), nullptr, nullptr, nullptr);

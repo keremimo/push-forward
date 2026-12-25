@@ -1,0 +1,212 @@
+Keep the compiled shaders of Direct2D, so that plugins that draw all the time use less of the processor.
+
+diff --git a/meson.build b/meson.build
+index bc85b49..7d216d8 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1,7 +1,7 @@
+ project(
+   'yabridge',
+   'cpp',
+-  version : '5.1.1-push-hack-6',
++  version : '5.1.1-push-hack-7',
+   meson_version : '>=0.56',
+   default_options : [
+     'warning_level=3',
+diff --git a/src/wine-host/editor.cpp b/src/wine-host/editor.cpp
+index 8831449..b5fe30a 100644
+--- a/src/wine-host/editor.cpp
++++ b/src/wine-host/editor.cpp
+@@ -16,9 +16,14 @@
+ 
+ #include "editor.h"
+ 
++#include <cstring>
+ #include <iostream>
++#include <map>
++#include <mutex>
+ #include <sstream>
++#include <tuple>
+ 
++#include <d3dcommon.h>
+ #include <dxgi.h>
+ #include <llvm/small-vector.h>
+ 
+@@ -109,6 +114,169 @@ static void supply_vblank() {
+     factory->Release();
+ }
+ 
++using D3DCompileFunction = HRESULT(WINAPI*)(const void*,
++                                            SIZE_T,
++                                            const char*,
++                                            const D3D_SHADER_MACRO*,
++                                            ID3DInclude*,
++                                            const char*,
++                                            const char*,
++                                            UINT,
++                                            UINT,
++                                            ID3DBlob**,
++                                            ID3DBlob**);
++
++static std::atomic<D3DCompileFunction> original_d3d_compile = nullptr;
++
++/**
++ * Used in place of `D3DCompile()` by Wine's Direct2D, see below. The same source
++ * always gives the same result, and Direct2D only reads it, so everyone can
++ * share one blob.
++ */
++static HRESULT WINAPI compile_once(const void* source,
++                                   SIZE_T source_size,
++                                   const char* name,
++                                   const D3D_SHADER_MACRO* defines,
++                                   ID3DInclude* include,
++                                   const char* entry_point,
++                                   const char* target,
++                                   UINT flags,
++                                   UINT effect_flags,
++                                   ID3DBlob** code,
++                                   ID3DBlob** errors) {
++    const auto compile = [&]() {
++        return original_d3d_compile.load()(source, source_size, name, defines,
++                                           include, entry_point, target, flags,
++                                           effect_flags, code, errors);
++    };
++
++    // Direct2D has a handful of shaders of its own. Anything else is not for us
++    constexpr size_t max_shaders = 64;
++    if (!source || defines || include || !entry_point || !target || !code ||
++        errors) {
++        return compile();
++    }
++
++    try {
++        using Key =
++            std::tuple<std::string, std::string, std::string, UINT, UINT>;
++        // These are never freed, Direct2D may still draw while the process exits
++        static auto& mutex = *new std::mutex();
++        static auto& shaders = *new std::map<Key, ID3DBlob*>();
++
++        Key key(std::string(static_cast<const char*>(source), source_size),
++                entry_point, target, flags, effect_flags);
++        std::lock_guard lock(mutex);
++        if (const auto shader = shaders.find(key); shader != shaders.end()) {
++            shader->second->AddRef();
++            *code = shader->second;
++
++            return S_OK;
++        }
++
++        const HRESULT result = compile();
++        if (SUCCEEDED(result) && *code && shaders.size() < max_shaders) {
++            shaders.emplace(std::move(key), *code);
++            (*code)->AddRef();
++        }
++
++        return result;
++    } catch (const std::bad_alloc&) {
++        return E_OUTOFMEMORY;
++    }
++}
++
++/**
++ * Replace `D3DCompile()` in the imports of Wine's Direct2D, for this process
++ * only. The plugin's own calls to the function stay as they are.
++ */
++static void replace_d3d_compile(HMODULE d2d1) {
++    const HMODULE compiler = GetModuleHandleA("d3dcompiler_47.dll");
++    const auto original = reinterpret_cast<D3DCompileFunction>(
++        compiler ? GetProcAddress(compiler, "D3DCompile") : nullptr);
++    if (!original) {
++        return;
++    }
++
++    auto* const base = reinterpret_cast<uint8_t*>(d2d1);
++    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
++    const auto* nt =
++        reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
++    const IMAGE_DATA_DIRECTORY& imports =
++        nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
++    if (!imports.VirtualAddress) {
++        return;
++    }
++
++    for (const auto* library = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(
++             base + imports.VirtualAddress);
++         library->Name && library->FirstThunk; library++) {
++        for (auto* function =
++                 reinterpret_cast<void**>(base + library->FirstThunk);
++             *function; function++) {
++            DWORD protection = 0;
++            if (*function == reinterpret_cast<void*>(original) &&
++                VirtualProtect(function, sizeof(*function), PAGE_READWRITE,
++                               &protection)) {
++                original_d3d_compile = original;
++                // These aren't aligned in Wine's libraries, so this can't be an
++                // atomic operation
++                void* const replacement = reinterpret_cast<void*>(compile_once);
++                memcpy(function, &replacement, sizeof(replacement));
++                VirtualProtect(function, sizeof(*function), protection,
++                               &protection);
++            }
++        }
++    }
++}
++
++/**
++ * For `LdrRegisterDllNotification()`. The names are `UNICODE_STRING`s.
++ */
++struct DllNotificationData {
++    ULONG flags;
++    const void* full_name;
++    const void* base_name;
++    void* base;
++    ULONG size;
++};
++
++static void CALLBACK on_library(ULONG reason,
++                                const DllNotificationData* data,
++                                void*) {
++    constexpr ULONG loaded = 1;
++    if (reason == loaded &&
++        data->base == static_cast<void*>(GetModuleHandleA("d2d1.dll"))) {
++        replace_d3d_compile(static_cast<HMODULE>(data->base));
++    }
++}
++
++/**
++ * Wine's Direct2D compiles all of its shaders again for every render target and
++ * every device context. Some plugins make a new one each time they draw, and
++ * then use most of a processor core for this. So we keep the results. This does
++ * nothing if the plugin doesn't use Direct2D.
++ */
++static void keep_shaders() {
++    static bool done = false;
++    if (done) {
++        return;
++    }
++    done = true;
++
++    // It can also be loaded later, by the editor
++    using Register = LONG(NTAPI*)(ULONG, decltype(&on_library), void*, void**);
++    void* cookie = nullptr;
++    if (const auto register_notification = reinterpret_cast<Register>(
++            GetProcAddress(GetModuleHandleA("ntdll.dll"),
++                           "LdrRegisterDllNotification"))) {
++        register_notification(0, on_library, nullptr, &cookie);
++    }
++    if (const HMODULE d2d1 = GetModuleHandleA("d2d1.dll")) {
++        replace_d3d_compile(d2d1);
++    }
++}
++
+ /**
+  * The Win32 timer ID we'll use to periodically call the VST2 `effeditidle`
+  * function with. We have to do this on a timer because the function has to be
+@@ -409,6 +577,7 @@ Editor::Editor(MainContext& main_context,
+                                     xcb_wm_state_property_)
+                        .value_or(parent_window_)) {
+     supply_vblank();
++    keep_shaders();
+ 
+     logger.log_editor_trace([&]() {
+         return "DEBUG: host_window: " + std::to_string(host_window_);

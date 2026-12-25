@@ -13,12 +13,12 @@ SDK=$T/sdk/vst3
 IIDS="test/iids.cpp $SDK/pluginterfaces/base/funknown.cpp $SDK/pluginterfaces/base/coreiids.cpp"
 g++ -std=c++17 -O1 -g -DRELEASE -w -I$SDK -o $T/host test/host.cpp $IIDS -lX11 -ldl -lpthread
 x86_64-w64-mingw32-g++-posix -std=c++17 -O1 -DRELEASE -w -I$SDK -shared -static -o $T/plugin.vst3 \
-    test/plugin.cpp $IIDS -lole32
+    test/plugin.cpp $IIDS -lole32 -lgdi32
 # The same, but it needs a DLL that is not there
 echo 'extern "C" __declspec(dllexport) void gone() {}' >$T/gone.cpp
 x86_64-w64-mingw32-g++-posix -shared -static -o $T/gone.dll $T/gone.cpp -Wl,--out-implib,$T/libgone.a
 x86_64-w64-mingw32-g++-posix -std=c++17 -O1 -DRELEASE -DBRIDGE_GONE -w -I$SDK -shared -static -o $T/missing.vst3 \
-    test/plugin.cpp $IIDS -L$T -lgone -lole32
+    test/plugin.cpp $IIDS -L$T -lgone -lole32 -lgdi32
 gcc -O1 -shared -fPIC -o $T/xerror.so test/xerror.c -ldl -lpthread
 
 # Every plugin is there twice: in vst3/ with its editor, in off/ as it is by default
@@ -103,6 +103,7 @@ ours() { # <case>
     refused:*) run "$1" "$1" One ;;
     crash) run "$1" "$1" One BRIDGE_DIE=process BRIDGE_CRASH=1 ;;
     vblank) run "$1" plain One BRIDGE_VBLANK=1 ;;
+    direct2d:*) run "$1" plain One BRIDGE_DIRECT2D="${1#direct2d:}" ;;
     noeditor) DIR=off; run "$1" "$1" One BRIDGE_NO_EDITOR=1; DIR=vst3 ;;
     storm) run "$1" storm One BRIDGE_STORM=1 ;;
     resize) run "$1" resize One BRIDGE_RESIZE=1 ;;
@@ -113,7 +114,7 @@ ours() { # <case>
 if [ $# -gt 0 ]; then
     ALL=$*
 else
-    ALL="plain noeditor vblank audio two threads all making storm resize child xerror reload"
+    ALL="plain noeditor vblank direct2d:early direct2d:late audio two threads all making storm resize child xerror reload"
     ALL="$ALL load:0 load:50 load:150 load:300 load:500 load:800 load:1200 load:1800"
     ALL="$ALL die:initialize die:ctrlInitialize die:create die:setActive die:process die:getState die:createView die:attached"
     for state in set read changed never two combined refused crash dead again; do ALL="$ALL state:$state"; done

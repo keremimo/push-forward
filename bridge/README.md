@@ -6,7 +6,7 @@ In yabridge 5.1.1, Live crashes when a plugin's process ends. In our build Live 
 
 ## What we changed
 
-Version: `5.1.1-push-hack-6`, from the tag 5.1.1. The changes are of 24 and 25 December 2026.
+Version: `5.1.1-push-hack-7`, from the tag 5.1.1. The changes are of 24 and 25 December 2026.
 
 **`patches/0001-live-through-a-lost-process.patch`**
 
@@ -143,6 +143,10 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 
 - Plugins made with JUCE 9 draw only after `IDXGIOutput::WaitForVBlank` has said that the screen was refreshed. Wine does not have this function (not in 9.21, not in 11.0): it always fails, and the plugin's window stays black. When an editor opens, we put a function of our own in its place, for this process only. It answers 60 times per second. Nothing happens if the plugin does not use DXGI, or if Wine has the function.
 
+**`patches/0023-keep-compiled-shaders.patch`**
+
+- Wine's Direct2D compiles all of its own shaders again for each new render target or device context (`d2d_device_context_init`). Some plugins make a new one each time they draw, and their window then used 60 to 70 % of a processor core on a Push. When an editor opens, Direct2D's call of `D3DCompile` goes to a function of our own, for this process only, that keeps the results. In the test, a new render target needs 0.5 ms and not 39 ms. The plugin's own calls stay as they are. Nothing happens if the plugin does not use Direct2D.
+
 ## Build
 
 You need Docker and git.
@@ -197,6 +201,7 @@ BRIDGE_PLUGINS=FOLDER bridge/test.sh OUT   # also with the .vst3 bundles in FOLD
 | `slow:<name>` | A slow plugin, a slow host, a stopped process and a sleeping computer: nothing may be killed |
 | `noeditor` | The editor is off: no view, and no new window on the X server |
 | `vblank` | The screen's refresh signal comes when an editor is open (`WaitForVBlank`). JUCE 9 draws only then |
+| `direct2d:early`, `direct2d:late` | A new render target of Direct2D for each drawing: the picture is right and, when Direct2D was there before the editor, the target is made at least 3 times faster than without our help |
 | `xerror` | 100 X11 errors in the plugin's process |
 | `noload`, `missing` | The plugin's DLL refuses to load, or a DLL that it needs is not there. With `:next`: only in the process that comes after a loss |
 | `factory`, `context` | The process ends before the host asks for the factory, or before it calls `setHostContext` |
