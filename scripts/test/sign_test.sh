@@ -21,15 +21,15 @@ mkdir "$C" "$R/bin" "$R/keys" "$R/tmp" "$R/trick"
     .gitignore Makefile keys core lib scripts remote-script hacks/push-manager hacks/push-catalog/{Makefile,hack.json,push-catalog,push-catalog.sh,src} \
     Cargo.toml Cargo.lock rust-toolchain.toml crates hacks/push-catalog/daemon hacks/push-display/{hook,push_hook.so,start-guard,guard-watch,known-os,src/push_hook.c} |
     COPYFILE_DISABLE=1 tar --null -T - -cf -) | tar -xf - -C "$C" || fail copy
-TESTKEYS=$C/hacks/push-manager/src/update/testdata/sign
-mkdir "$C/hacks/push-manager/src/standin"
-cp "$REPO/scripts/test/minisign_standin.go" "$C/hacks/push-manager/src/standin/main.go"
+TESTKEYS=$C/hacks/push-manager/daemon/src/update/tests/sign
 if [ -n "${MINISIGN:-}" ]; then
     ln -s "$MINISIGN" "$R/bin/minisign"
 else
-    (cd "$C/hacks/push-manager/src" && go build -o "$R/bin/minisign" ./standin) || fail "stand-in"
+    mkdir "$R/standin"
+    cp "$REPO/scripts/test/minisign_standin.go" "$R/standin/main.go"
+    for F in mod sum; do cp "$REPO/scripts/test/minisign_standin.$F" "$R/standin/go.$F"; done
+    (cd "$R/standin" && go build -o "$R/bin/minisign" .) || fail "stand-in"
 fi
-rm -r "$C/hacks/push-manager/src/standin"
 cp "$REPO/scripts/test/rust_standin.sh" "$C/scripts/rust-program.sh"
 chmod +x "$C/scripts/rust-program.sh"
 PATH=$R/bin:$PATH
