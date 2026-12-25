@@ -9,7 +9,7 @@
 //!   scan switch.
 
 mod guard;
-mod look;
+pub mod look;
 mod prefs;
 mod stack;
 

@@ -3,11 +3,15 @@
 #![deny(unsafe_code)] // allowed only in files/steps/range.rs
 
 #[cfg(target_os = "linux")]
+mod clock;
+#[cfg(target_os = "linux")]
 mod files;
 #[cfg(target_os = "linux")]
 mod folders;
 #[cfg(target_os = "linux")]
 mod helpers;
+#[cfg(target_os = "linux")]
+mod https;
 #[cfg(target_os = "linux")]
 mod link;
 #[cfg(target_os = "linux")]
@@ -29,13 +33,21 @@ mod rest;
 #[cfg(target_os = "linux")]
 mod run;
 #[cfg(target_os = "linux")]
+mod semver;
+#[cfg(target_os = "linux")]
+mod short;
+#[cfg(target_os = "linux")]
 mod system;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 #[cfg(target_os = "linux")]
 mod tmp;
 #[cfg(target_os = "linux")]
+mod update;
+#[cfg(target_os = "linux")]
 mod web;
+#[cfg(target_os = "linux")]
+mod whole;
 #[cfg(target_os = "linux")]
 mod winplugins;
 

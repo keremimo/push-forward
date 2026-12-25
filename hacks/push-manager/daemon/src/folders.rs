@@ -273,7 +273,7 @@ pub fn go_text(value: &Value, spaces: usize) -> String {
     go_letters(out)
 }
 
-fn go_letters(mut text: String) -> String {
+pub fn go_letters(mut text: String) -> String {
     for c in ['<', '>', '&', '\u{2028}', '\u{2029}'] {
         if text.contains(c) {
             text = text.replace(c, &format!("\\u{:04x}", c as u32));

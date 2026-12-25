@@ -1,0 +1,21 @@
+# Same answers in every language. Made with minisign 2.0.1, see README.md.
+# name | file | signature files | built-in keys (test-only-*.pub) | key that signed, or refused
+good | manifest.json | release.minisig | release spare | release
+second key | manifest.json | spare.minisig | release spare | spare
+two signatures, one unknown | manifest.json | spare.minisig release.minisig | release | release
+manifest changed | manifest-changed.json | release.minisig | release spare | refused
+signature changed | manifest.json | signature-changed.minisig | release spare | refused
+key number changed | manifest.json | keynumber-changed.minisig | release spare | refused
+signed comment changed | manifest.json | comment-changed.minisig | release spare | refused
+signature of the comment changed | manifest.json | comment-signature-changed.minisig | release spare | refused
+signature of the comment missing | manifest.json | comment-signature-missing.minisig | release spare | refused
+signature of another file | manifest.json | other.minisig | release spare | refused
+unknown key | manifest.json | spare.minisig | release | refused
+old format | manifest.json | legacy.minisig | release spare | refused
+old format called new | manifest.json | legacy-called-hashed.minisig | release spare | refused
+new format called old | manifest.json | hashed-called-legacy.minisig | release spare | refused
+SLH-DSA | manifest.json | slhdsa.minisig2 | release spare | refused
+empty | manifest.json | empty.minisig | release spare | refused
+cut | manifest.json | cut.minisig | release spare | refused
+no signature | manifest.json | | release spare | refused
+no keys | manifest.json | release.minisig | | refused
