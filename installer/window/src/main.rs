@@ -246,6 +246,9 @@ fn show(handle: AppHandle, app: State<'_, App>, what: String) -> Said<()> {
         .map_err(text)
 }
 
+/// The Windows setup starts us with this: an open app ends. Windows itself says we may not be closed.
+const CLOSE: &str = "--close";
+
 fn front(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -256,11 +259,20 @@ fn front(app: &AppHandle) {
 fn main() {
     tauri::Builder::default()
         // Opened a second time: show the window that is there. Two would work on one Push.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| front(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if args.iter().any(|a| a == CLOSE) {
+                app.exit(0) // work goes on, on the Push
+            } else {
+                front(app)
+            }
+        }))
         .invoke_handler(tauri::generate_handler![
             brand, begin, trust, ask_code, answer, add_key, start, watch, report, forget, show
         ])
         .setup(|app| {
+            if std::env::args().any(|a| a == CLOSE) {
+                std::process::exit(0) // none was open
+            }
             let path = app.path();
             app.manage(App {
                 keys: path.app_local_data_dir()?,

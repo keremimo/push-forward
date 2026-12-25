@@ -18,7 +18,8 @@
     "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
     "resources": { "release/": "release/" },
     "windows": { "nsis": {
-      "installerIcon": "icons/icon.ico", "headerImage": "icons/setup-head.bmp", "sidebarImage": "icons/setup-side.bmp"
+      "installerIcon": "icons/icon.ico", "headerImage": "icons/setup-head.bmp", "sidebarImage": "icons/setup-side.bmp",
+      "installerHooks": "setup.nsh"
     } },
     "macOS": { "minimumSystemVersion": "11.0", "signingIdentity": "-" }
   }

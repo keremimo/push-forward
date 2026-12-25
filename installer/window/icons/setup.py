@@ -29,5 +29,5 @@ def pads(x, y, size, gap, columns, rows):
     ]
 
 
-draw("setup-head.bmp", 150, 57, WHITE, [(98, 8, 42, 14, SCREEN)] + pads(98, 25, 9, 2, 4, 2))
+draw("setup-head.bmp", 150, 57, WHITE, [(10, 8, 42, 14, SCREEN)] + pads(10, 25, 9, 2, 4, 2))
 draw("setup-side.bmp", 164, 314, GROUND, [(16, 20, 132, 60, SCREEN)] + pads(16, 92, 30, 4, 4, 6))
