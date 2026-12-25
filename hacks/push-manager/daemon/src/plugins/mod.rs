@@ -13,7 +13,7 @@
 
 mod add;
 mod apply;
-mod bundles;
+pub mod bundles;
 pub(crate) mod disk;
 pub(crate) mod fetch;
 pub(crate) mod helper;
@@ -348,9 +348,16 @@ impl Plugins {
             }
         };
         let app = &self.owner.app;
-        let store = self.recipes.clone().and_then(|recipes| {
-            let store = Store::open(&self.owner.paths, recipes, &app.link, app.steps());
-            store.map_err(|e| e.to_string())
+        // also with bad recipes: the lock keeps another Push Manager away
+        let recipes = self.recipes.clone().unwrap_or_default();
+        let store = Store::open(&self.owner.paths, recipes, &app.link, app.steps());
+        let store = store.map_err(|e| e.to_string());
+        let store = store.and_then(|store| match &self.recipes {
+            Ok(_) => Ok(store),
+            Err(e) => {
+                std::mem::forget(store); // held until we end
+                Err(e.clone())
+            }
         });
         let store = match store {
             Ok(store) => store,

@@ -80,11 +80,18 @@ pub fn has_live_device(bundle: &Path) -> bool {
     DEVICE.iter().any(|name| bundle.join(name).exists())
 }
 
-/// Newest change of the folder and its programs. 0: not known.
-fn changed(bundle: &Path) -> i64 {
+/// Newest change of the folder and its programs. 0: not known. Of a program also the time that nobody
+/// can set: a copy can keep the old one. Not of the folder: each rename changes it.
+pub fn changed(bundle: &Path) -> i64 {
     let time = |path: &Path| {
         let m = fs::metadata(path).ok()?;
-        Some(m.mtime() * 1_000_000_000 + m.mtime_nsec())
+        let written = m.mtime() * 1_000_000_000 + m.mtime_nsec();
+        let here = m.ctime() * 1_000_000_000 + m.ctime_nsec();
+        Some(if path == bundle {
+            written
+        } else {
+            written.max(here)
+        })
     };
     let programs = fs::read_dir(bundle.join("Contents/x86_64-linux"));
     let programs = programs.into_iter().flatten().flatten().map(|e| e.path());
@@ -179,7 +186,7 @@ impl Store {
             to: Spot::Old,
             hash: String::new(),
         };
-        let mut moves = Vec::new();
+        let (mut moves, mut came) = (Vec::new(), Vec::new());
         for q in before {
             // the last version of this plugin, or another entry with the same bundle
             let mut q = q.clone();
@@ -191,6 +198,11 @@ impl Store {
                 q.bundles.remove(&path);
                 q.classes.retain(|_, bundle| bundle != name);
                 if !homes.there(&path)? {
+                    // went in, and the save after it failed: the one in its place is ours
+                    let place = homes.place_of(&path);
+                    if homes.is_staged(&path) && homes.same(&place, &hash, Clock(None))? {
+                        came.push((place, hash));
+                    }
                     continue;
                 }
                 if homes.is_staged(&path) {
@@ -205,6 +217,12 @@ impl Store {
             if q.id != p.id && !q.bundles.is_empty() {
                 state.plugins.push(q);
             }
+        }
+        for (path, hash) in came {
+            if !hashes.contains_key(base(&path)) && !p.drop.contains(&path) {
+                p.drop.push(path.clone());
+            }
+            p.bundles.insert(path, hash);
         }
         let (phase, folder) = match to {
             Spot::Staged => (STAGED, &self.staged),

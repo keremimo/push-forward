@@ -6,10 +6,11 @@ use super::params::Picker;
 use super::render::{Knob, pack, rack};
 use super::top::{Hash, MOST, May, There, Top, hash};
 use crate::folders;
-use crate::helpers::{self, Class, Info, Listed};
+use crate::helpers::{self, Class, Info, Listed, RACK};
 use crate::link::Paths;
 use crate::log;
 use crate::owner::Owner;
+use crate::plugins::bundles::changed;
 use crate::run::Run;
 use flate2::read::MultiGzDecoder;
 use serde_json::{Map, Value, json};
@@ -17,7 +18,6 @@ use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -161,16 +161,6 @@ fn has_plugin(folder: &Path, levels: usize) -> bool {
         })
 }
 
-/// Newest time of the bundle and its programs, in ns. 0: not known.
-fn time(bundle: &Path) -> i64 {
-    let time =
-        |path: &Path| fs::metadata(path).map_or(0, |m| m.mtime() * 1_000_000_000 + m.mtime_nsec());
-    let programs = fs::read_dir(bundle.join("Contents/x86_64-linux"));
-    let programs = programs.into_iter().flatten().flatten().map(|e| e.path());
-    let programs = programs.filter(|p| p.extension().is_some_and(|e| e == "so"));
-    programs.map(|p| time(&p)).fold(time(bundle), i64::max)
-}
-
 /// What the helper said about a bundle of this time.
 #[derive(Clone, PartialEq)]
 struct Known {
@@ -259,8 +249,10 @@ pub fn sync(at: &At, look: &dyn Look) -> Outcome {
         }
     };
     if listed.is_empty() && has_plugin(&at.owner.paths.vst3, DEEP) {
-        // Live makes its database anew
-        return Outcome::nothing("Live's list of plugins is empty, so nothing was changed.");
+        // Live makes its database anew, or has never looked for plugins. No trouble: we run again when
+        // the list changes
+        log::line("racks: Live's list of plugins is empty, so nothing was changed.");
+        return Outcome::default();
     }
     let tree = folders::File::at(at.owner, at.may).and_then(|file| file.load());
     let tree = match tree {
@@ -286,7 +278,7 @@ pub fn sync(at: &At, look: &dyn Look) -> Outcome {
         let key = bundle.to_string_lossy().into_owned();
         // one look at each bundle
         let loads = *loads.entry(key.clone()).or_insert_with(|| {
-            let time = time(&bundle);
+            let time = changed(&bundle);
             let known = before.get(&key);
             let (known, loads) = match known.filter(|k| k.time == time && time != 0) {
                 Some(known) => (Some(known.clone()), true),
@@ -360,8 +352,8 @@ pub fn sync(at: &At, look: &dyn Look) -> Outcome {
 }
 
 /// A rack as we write it, with its XML's hash. None: the user's. One that Live saved has the
-/// plugin's state in it. Empty is ours: a power cut leaves that. But not at once: some programs
-/// empty a file first and then write it.
+/// plugin's state in it, or at least another first line: it names the Live. Empty is ours: a power cut
+/// leaves that. But not at once: some programs empty a file first and then write it.
 fn ours(data: &[u8], age: Duration) -> Option<Hash> {
     if data.is_empty() {
         return (age > FRESH).then(|| hash(data));
@@ -371,10 +363,20 @@ fn ours(data: &[u8], age: Duration) -> Option<Hash> {
         .take(MOST + 1)
         .read_to_end(&mut xml);
     let has = |what: &[u8]| xml.windows(what.len()).any(|w| w == what);
+    let same_live = first_line(&xml).is_none_or(|line| Some(line) == first_line(RACK.as_bytes()));
     let bare = unpacked.is_ok_and(|n| n as u64 <= MOST)
+        && same_live
         && has(b"<ProcessorState />")
         && !has(b"<ProcessorState>");
     bare.then(|| hash(&xml))
+}
+
+/// What the first element says: format, and which Live wrote it.
+fn first_line(xml: &[u8]) -> Option<&[u8]> {
+    const BEGIN: &[u8] = b"<Ableton ";
+    let from = xml.windows(BEGIN.len()).position(|w| w == BEGIN)?;
+    let line = &xml[from..];
+    Some(&line[..line.iter().position(|b| *b == b'>')?])
 }
 
 enum Rack {

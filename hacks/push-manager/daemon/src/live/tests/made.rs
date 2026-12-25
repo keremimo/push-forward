@@ -262,8 +262,10 @@ impl Push for Made {
         after(&mut w);
     }
 
-    fn stops(&self) -> Vec<u32> {
-        self.world().hangs.iter().map(|_| 4_000_000).collect()
+    fn scripts(&self, action: Action) -> Vec<u32> {
+        let w = self.world();
+        let hangs = w.hangs.iter().filter(|_| action == Action::Stop);
+        hangs.map(|_| 4_000_000).collect()
     }
 }
 

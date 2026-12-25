@@ -24,9 +24,11 @@ const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "application/javascript; charset=utf-8";
 const TEXT: &str = "text/plain; charset=utf-8";
 
-static INDEX: LazyLock<String> = LazyLock::new(|| filled(include_str!("../../../src/ui/index.html")));
+static INDEX: LazyLock<String> =
+    LazyLock::new(|| filled(include_str!("../../../src/ui/index.html")));
 static SCRIPT: LazyLock<String> = LazyLock::new(|| filled(include_str!("../../../src/ui/app.js")));
-static ABOUT: LazyLock<String> = LazyLock::new(|| filled(include_str!("../../../src/ui/about.html")));
+static ABOUT: LazyLock<String> =
+    LazyLock::new(|| filled(include_str!("../../../src/ui/about.html")));
 /// Made by scripts/third-party.sh.
 const THIRD_PARTY: &str = include_str!("../../../../../THIRD-PARTY.txt");
 
@@ -168,7 +170,10 @@ mod tests {
             assert_eq!(answer.headers()["cache-control"], "no-store");
             assert!(answer.body().len() > 100);
             let left = answer.body().windows(2).any(|two| two == b"{{");
-            assert!(!left || path.contains("novnc") || path.ends_with(".txt"), "{path}");
+            assert!(
+                !left || path.contains("novnc") || path.ends_with(".txt"),
+                "{path}"
+            );
         }
         assert_eq!(get("/novnc/core").status(), 404);
         assert_eq!(get("/api/assets/none.png").status(), 404);

@@ -653,7 +653,7 @@ fn the_guard_gets_the_environment_of_hello() {
     let want = [
         GUARD.as_ref(),
         paths.marker.as_os_str(),
-        paths.push_display.as_os_str(),
+        paths.push_display.parent().unwrap().as_os_str(),
     ];
     assert_eq!(command.get_args().collect::<Vec<_>>(), want);
     let all = command

@@ -21,6 +21,7 @@ const DIR: &str = "PUSH_TEST_LIVE";
 /// puts files there that make the script hold, fail once, or leave a child with the output open.
 /// late-stop: seconds that Live needs to end.
 const PUSH3: &str = r#"#!/bin/sh
+exec 9>&- # the pipe of the guard, see this_again. The real one stays in the guard
 was="$(pwd)"
 cd "$(dirname "$0")" || exit 9
 echo "$1" >>calls
@@ -100,8 +101,8 @@ impl Push for FileLive {
     fn kill_script(&self, action: Action, number: u32) {
         self.real.kill_script(action, number);
     }
-    fn stops(&self) -> Vec<u32> {
-        self.real.stops()
+    fn scripts(&self, action: Action) -> Vec<u32> {
+        self.real.scripts(action)
     }
 }
 
@@ -540,6 +541,23 @@ fn manager_hangs() {
     p.back(1);
     kill_process(manager.pid(), Signal::CONT).unwrap();
     p.remove("hold-work");
+    manager.ends();
+    p.back(1);
+}
+
+/// The same, and the guard is killed in its start: its script goes on, and no second one begins.
+#[test]
+fn guard_is_killed_in_its_start() {
+    let p = Made::with(&["silence 1500", "hold-start"]);
+    let mut manager = p.working();
+    kill_process(manager.pid(), Signal::STOP).unwrap();
+    until("the guard starts Live", || p.called("start"));
+    kill_process(p.guards()[0], Signal::KILL).unwrap();
+    p.remove("hold-work");
+    kill_process(manager.pid(), Signal::CONT).unwrap();
+    sleep(ms(1000));
+    assert_eq!(p.calls().len(), 2, "{:?}", p.calls());
+    p.remove("hold-start");
     manager.ends();
     p.back(1);
 }

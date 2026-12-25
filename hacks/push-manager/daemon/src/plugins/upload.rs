@@ -7,6 +7,7 @@ use super::store::Store;
 use crate::files::form::{Form, Piece};
 use crate::files::place::Folder;
 use crate::files::steps::Batch;
+use crate::log;
 use crate::run::Stop;
 use crate::web::{Refused, work};
 use axum::body::{Body, Bytes, HttpBody};
@@ -20,8 +21,9 @@ use std::path::PathBuf;
 use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
+use std::thread;
 use std::time::Duration;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 use tokio::time::{Instant, timeout_at};
 
 /// Bytes of a path.
@@ -129,9 +131,19 @@ pub async fn receive(store: Arc<Store>, mut coming: Coming) -> Result<PathBuf, R
         if let Some(batch) = batch {
             batch.forget();
         }
-        Ok(())
     };
-    let _ = work(clear).await; // no thread: the next start does it
+    // a thread of its own: up to 2 GB must not stay because all places of `work` are taken
+    let (over, wait) = oneshot::channel::<()>();
+    let clear = move || {
+        let _over = over; // also after a panic
+        clear();
+    };
+    match thread::Builder::new().name("upload".into()).spawn(clear) {
+        Ok(_) => _ = wait.await,
+        Err(e) => log::line(&format!(
+            "upload: what came stays until the next start: {e}"
+        )),
+    }
     Err(e)
 }
 

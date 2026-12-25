@@ -60,8 +60,8 @@ pub trait Push: Send + Sync {
     /// Is this number still the script?
     fn script_runs(&self, number: u32) -> bool;
     fn kill_script(&self, action: Action, number: u32);
-    /// All runs of "push3 stop", whoever started them.
-    fn stops(&self) -> Vec<u32>;
+    /// All runs of "push3 stop" or "push3 start", whoever started them.
+    fn scripts(&self, action: Action) -> Vec<u32>;
 }
 
 /// All waits. Zero in most tests.
@@ -252,6 +252,11 @@ impl Stack {
         }
         // Live must come back, also with no guard. But the guard may have done it
         log::line(&format!("guard: {e}"));
+        // killed in its start: its script still runs, and Live is not there yet
+        if !self.push.scripts(Action::Start).is_empty() {
+            self.looks(GONE, |s| s.push.scripts(Action::Start).is_empty());
+            sleep(self.times.tick / LOOKS);
+        }
         let new = self.look_new().unwrap_or_default();
         Ok(!has(&new, &Part::Live) && !has(&new, &Part::Launcher))
     }
@@ -602,13 +607,13 @@ impl Stack {
     /// A stop of the one that died can hang. It would end Live later, when nobody has a marker.
     /// One that somebody types in this moment goes too: nobody can tell them apart.
     fn end_stops(&mut self) {
-        let stops = self.push.stops();
+        let stops = self.push.scripts(Action::Stop);
         for number in &stops {
             log::line(&format!("an old push3 stop ({number}) hangs: kill"));
             self.push.kill_script(Action::Stop, *number);
         }
         if !stops.is_empty() {
-            self.looks(KILLED, |s| s.push.stops().is_empty());
+            self.looks(KILLED, |s| s.push.scripts(Action::Stop).is_empty());
         }
     }
 
@@ -741,8 +746,9 @@ impl Push for Real {
         self.proc.arguments(number).iter().any(|a| *a == script)
     }
 
-    fn stops(&self) -> Vec<u32> {
-        self.proc.stops(&self.script.to_string_lossy())
+    fn scripts(&self, action: Action) -> Vec<u32> {
+        let script = self.script.to_string_lossy();
+        self.proc.scripts(&script, action.name())
     }
 
     fn kill_script(&self, action: Action, number: u32) {

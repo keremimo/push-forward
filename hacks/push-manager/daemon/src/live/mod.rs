@@ -53,7 +53,7 @@ const STARTS: &str = "Push Manager is still starting. Try again in a moment.";
 /// Gives its exit code.
 pub fn guard() -> i32 {
     let mut args = std::env::args_os().skip(2).map(PathBuf::from);
-    let (Some(marker), Some(push_display)) = (args.next(), args.next()) else {
+    let (Some(marker), Some(hacks)) = (args.next(), args.next()) else {
         log::line("only Push Manager starts this");
         return 1;
     };
@@ -61,7 +61,7 @@ pub fn guard() -> i32 {
         Some(format!("{}={}", name.to_str()?, value.to_str()?))
     };
     let environment = std::env::vars_os().filter_map(text).collect();
-    let push = Arc::new(real(environment, &push_display));
+    let push = Arc::new(real(environment, &hacks.join(PUSH_DISPLAY)));
     let mut stack = Stack::new(push, Times::REAL, marker);
     guard::guard(&mut stack, io::stdin(), io::stdout())
 }
@@ -85,15 +85,20 @@ fn real(environment: Vec<String>, push_display: &Path) -> Real {
     }
 }
 
+/// Its folder.
+const PUSH_DISPLAY: &str = "push-display";
+
 /// Not in a group of its own, see `Guard::start`. From /proc/<we>/exe: right also when an update has
 /// replaced the file, and we run from memory. Not `self`: Rosetta, in tests on a Mac, says "no such file"
 /// for a program in memory.
 fn guard_command(marker: &Path, push_display: &Path, environment: &[String]) -> Command {
+    let hacks = push_display.parent().unwrap_or(push_display);
     let mut command = Command::new(format!("/proc/{}/exe", std::process::id()));
     command
-        .arg0("pm-live") // never "push-manager": scripts look for that
+        // never "push-manager" or "push-display", also not below: scripts look for that
+        .arg0("pm-live")
         .arg(GUARD)
-        .args([marker, push_display])
+        .args([marker, hacks])
         .env_clear()
         .envs(environment.iter().filter_map(|pair| pair.split_once('=')))
         .current_dir("/");
@@ -452,6 +457,7 @@ impl Live {
     }
 
     fn recover_after(&self, up: Duration) {
+        self.prefs.tidy(); // nobody changes the switch before our start is done
         let mut stack = self.stack();
         if !stack.marked() || std::mem::replace(&mut self.lock().busy, true) {
             return;

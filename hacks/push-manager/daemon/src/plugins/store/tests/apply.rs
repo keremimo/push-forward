@@ -663,3 +663,51 @@ fn remove_after_a_failed_restart() {
         }
     }
 }
+
+/// The swap was done, its save was not. Then the user installs once more: the bundle in its place is
+/// ours, not a copy of the user.
+#[test]
+fn install_after_a_failed_save() {
+    let ready = || {
+        let sh = Shop::new();
+        sh.install_bare("1", FIRST);
+        sh.restarted();
+        sh.install_bare("2", SECOND);
+        sh
+    };
+    let sh = ready();
+    let (_, all) = cut::steps(|| sh.restarted());
+    let mut swapped = 0;
+    for n in 1..=all.len() {
+        for third in [SECOND, LONE] {
+            let sh = ready();
+            let _ = cut::at(How::Fail, n, || sh.restart());
+            let state = sh.state();
+            let old = state.plugins.iter().any(|p| p.phase == WAITS);
+            let new = fs::read_to_string(sh.so("Vital.vst3")).is_ok_and(|data| data == "two");
+            swapped += u32::from(old && new);
+            sh.install_bare("3", third);
+            let went = sh.restarted();
+            let at = format!("{n}, {}", all[n - 1]);
+            assert_eq!(went.notes, [""; 0], "{at}");
+            assert!(!sh.dir("replaced").exists(), "{at}");
+            assert_eq!(sh.so("Vital FX.vst3").exists(), third.len() == 2, "{at}");
+        }
+    }
+    assert!(swapped > 0, "{all:?}");
+}
+
+/// A bundle in staged/ that no plugin waits for goes at the next start, one that waits stays.
+#[test]
+fn staged_without_a_plugin_goes() {
+    let mut sh = Shop::new();
+    sh.install_bare("1", LONE);
+    sh.restarted();
+    sh.install_bare("2", &[("Vital.vst3", "two")]);
+    sh.put(sh.staged_so("Other.vst3"), "nobody's");
+    assert_eq!(sh.start(), [""; 0]);
+    assert!(!sh.dir("staged/Other.vst3").exists());
+    sh.want_file(sh.staged_so("Vital.vst3"), "two");
+    sh.restarted();
+    sh.want_file(sh.so("Vital.vst3"), "two");
+}

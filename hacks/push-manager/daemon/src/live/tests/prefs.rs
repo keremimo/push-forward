@@ -275,3 +275,26 @@ fn no_change_when_the_time_is_over() {
     assert_eq!(e.to_string(), "there was not enough time");
     assert_eq!(fs::read(prefs.find().unwrap().path).unwrap(), sample(0));
 }
+
+/// What a cut left goes, and nothing else.
+#[test]
+fn tidy_takes_only_our_new_files() {
+    let t = Temp::new();
+    let prefs = made(&t, &[(LIVE, 0)]);
+    prefs.tidy(); // no backup yet
+    let folder = prefs.find().unwrap().path.parent().unwrap().to_owned();
+    let backup = prefs.backup.parent().unwrap().to_owned();
+    fs::create_dir(&backup).unwrap();
+    for folder in [&folder, &backup] {
+        fs::write(folder.join(temporary()), "half").unwrap();
+        fs::create_dir(folder.join(temporary())).unwrap();
+        let mut longer = temporary();
+        longer.push("x");
+        fs::write(folder.join(longer), "of the user").unwrap();
+    }
+    let count = |folder: &Path| fs::read_dir(folder).unwrap().count();
+    assert_eq!((count(&folder), count(&backup)), (4, 3));
+    prefs.tidy();
+    assert_eq!((count(&folder), count(&backup)), (3, 2));
+    assert_eq!(fs::read(folder.join(NAME)).unwrap(), sample(0));
+}

@@ -12,6 +12,7 @@ use axum::body::Body;
 use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
 use hyper_util::service::TowerToHyperService;
+use rustix::io::Errno;
 use std::io::Write;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -1056,14 +1057,18 @@ fn start_waits_for_the_owner_before() {
 /// Live starts also when plugins can never work here, or when a part of the start panics.
 #[test]
 fn start_brings_live_back_anyway() {
-    let f = Push::new().new_start();
-    let mut f = f;
+    let f = Push::new();
+    f.end_store();
+    let mut f = f.new_start();
     Arc::get_mut(&mut f.all).unwrap().recipes = Err("recipe 0: no id".into());
     f.all.start();
     assert_eq!(f.fake().did, ["recover"]);
     let why = "Plugins cannot be installed on this system: recipe 0: no id";
     assert_eq!(f.get()["error"], why);
     assert_eq!(f.post("/install", r#"{"id":"vital"}"#, 503), why);
+    let lock = std::fs::File::open(f.all.owner.paths.dir.join("owner.lock")).unwrap();
+    let free = rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive);
+    assert_eq!(free, Err(Errno::WOULDBLOCK));
 
     let f = Push::new();
     f.end_store();

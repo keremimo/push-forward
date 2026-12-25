@@ -97,6 +97,9 @@ between minor versions).
 
 ### Fixed
 
+- Plugins page: no red "list of plugins is empty" after the first install. An **Install** after a restart that could not save its state no longer calls our own bundle your copy. A broken upload gives its space back also when Push Manager is busy, and a screen reader hears why an upload failed.
+- A rack that you saved in Live over ours stays also when the plugin gave Live no state. A plugin copied with its old file time is read again.
+- When Push Manager hangs in a restart of Live and its guard is killed while it starts Live, Push Manager waits for that start and begins no second one.
 - Home on the Push says why an app cannot start, if Push Catalog refuses it. Before, it said STARTING... for 15 seconds, and the reason was only in the log.
 - Plugins page: a disk error while a plugin was read counted as "you changed it", and Push Manager left the plugin alone for ever. It now stays as it is, with a note.
 - Plugins page: a plugin that was removed and installed again showed as ready before Live had loaded it.

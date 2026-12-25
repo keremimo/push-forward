@@ -12,7 +12,8 @@
 //  4. A script runs only after "ok". It waits at a gate for that (stack.rs).
 //     No "ok" for a stop in 2 s: no stop. For a start: "mine" = wait until the
 //     guard is gone, then look for Live again. So never two starts at once.
-//     No answer in 30 s = it is frozen, go on without it.
+//     No answer in 30 s = it is frozen, go on without it. Gone or frozen: a start
+//     script of it can still run. Wait for its end (30 s), then look for Live.
 //  5. Input closed, or no line for 180 s after the first script: guard takes
 //     over. From then on it says no "ok".
 //     No script yet: nobody stopped Live. The old stack runs (16 a.): marker goes,
