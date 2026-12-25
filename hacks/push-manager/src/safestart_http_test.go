@@ -497,8 +497,17 @@ func TestStartDevicesEndsQuiet(t *testing.T) {
 		shm.OnConnect = oldConnect
 	})
 
+	oldOurs := screenOurs
+	screenOurs = make(chan struct{})
+	t.Cleanup(func() { screenOurs = oldOurs })
 	quietStart.Store(true)
 	startDevices()
+	until(t, "loud", func() bool { return !quietStart.Load() })
+	time.Sleep(50 * time.Millisecond)
+	if len(screens)+len(devices) != 0 {
+		t.Error("the Rust part has the screen, and we too")
+	}
+	close(screenOurs)
 	until(t, "devices", func() bool { return len(devices) == 1 })
 	if len(screens) != 1 || quietStart.Load() {
 		t.Errorf("screen %d, quiet %v", len(screens), quietStart.Load())

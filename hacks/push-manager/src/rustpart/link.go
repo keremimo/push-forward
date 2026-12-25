@@ -2,6 +2,7 @@ package rustpart
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"net/http/httputil"
 	"os"
 	"os/exec"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -238,6 +240,8 @@ func (r *run) take(text []byte, with []*os.File) error {
 				return errors.New("fetch: no number or no size")
 			}
 			go r.fetch(f.N, f.URL, f.Size, with[0])
+		case key == "ask" && len(with) == 1:
+			go r.answer(with[0])
 		default:
 			return fmt.Errorf("%.40q with %d descriptors is not known", key, len(with))
 		}
@@ -323,6 +327,54 @@ func (r *run) fetch(n uint64, url string, size int64, socket *os.File) {
 		N     uint64 `json:"n"`
 		Error string `json:"error"`
 	}{n, why})
+}
+
+// answer: the part asks one of our routes, over its socket. One request and one answer, then it closes.
+// Our routes are all routes: what the part has, it gets back.
+func (r *run) answer(socket *os.File) {
+	conn, err := net.FileConn(socket)
+	socket.Close()
+	if err != nil {
+		r.p.c.Logf("parts: ask: %v", err)
+		return
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer context.AfterFunc(ctx, func() { conn.Close() })()
+	go func() {
+		select {
+		case <-r.end:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	_ = conn.SetReadDeadline(time.Now().Add(r.p.lim.ping))
+	in, err := http.ReadRequest(bufio.NewReader(conn))
+	var body []byte
+	if err == nil {
+		body, err = io.ReadAll(io.LimitReader(in.Body, mostMessage))
+	}
+	if err != nil || r.p.c.Inside == nil {
+		r.p.c.Logf("parts: ask: no request, or nobody for it: %v", err)
+		return
+	}
+	in.Body, in.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+	w, err := answerTo(r.p.c.Inside, in.WithContext(ctx))
+	if err != nil {
+		return // it sees the end
+	}
+	head := w.header.Clone()
+	head.Del("Transfer-Encoding")
+	head.Set("Content-Length", strconv.Itoa(w.Len()))
+	code := max(w.status, http.StatusOK)
+	_ = conn.SetWriteDeadline(time.Now().Add(r.p.lim.still))
+	to := bufio.NewWriter(conn)
+	fmt.Fprintf(to, "HTTP/1.0 %d %s\r\n", code, http.StatusText(code))
+	_ = head.Write(to)
+	_, _ = to.WriteString("\r\n")
+	_, _ = w.WriteTo(to)
+	_ = to.Flush() // the part is gone: nobody needs it
 }
 
 func (r *run) keepFile(n uint64, f *os.File) error {

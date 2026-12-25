@@ -157,24 +157,30 @@ func hookInPush3(proc string) bool { return safestart.HookIn(proc) == safestart.
 // clearStaleFiles is clearStaleSurface for a quiet start: some bytes in files
 // that are there, nothing mapped or made. Should a hook read them after all
 // (maps not readable, old start line), Live has its buttons and screen.
-func clearStaleFiles() {
-	clearStale(midiFiltFile, midiFiltMagic, 4, midiFiltSize-4)              // intercept, pass list
+// buttons: Live did not have them.
+func clearStaleFiles() (buttons bool) {
+	buttons = clearStale(midiFiltFile, midiFiltMagic, 4, midiFiltSize-4)    // intercept, pass list
 	clearStale(filepath.Join(pushDisplayDir, "framebuf"), 0x50555348, 8, 4) // mode (core/display/shm.go)
+	return buttons
 }
 
-func clearStale(file string, magic uint32, at int64, n int) {
+// clearStale: was the first byte set?
+func clearStale(file string, magic uint32, at int64, n int) (was bool) {
 	f, err := os.OpenFile(file, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return // never used
+		return false // never used
 	}
 	defer f.Close()
 	head := make([]byte, 4)
 	if _, err := f.ReadAt(head, 0); err != nil || binary.LittleEndian.Uint32(head) != magic {
-		return
+		return false
 	}
+	first := make([]byte, 1)
+	_, _ = f.ReadAt(first, at)
 	if _, err := f.WriteAt(make([]byte, n), at); err != nil {
 		log.Printf("safestart: %s: %v", file, err)
 	}
+	return first[0] != 0
 }
 
 // endQuiet waits for a Push3 with the hook: another installer put its own line
@@ -196,7 +202,6 @@ func endQuiet(hooked func() bool, start func()) {
 // startScreen: display memory and what draws on it.
 func startScreen() {
 	if quietStart.Load() {
-		log.Printf("safestart: prepared for a system update: web page only, no screen, no MIDI")
 		return
 	}
 	// Connect to push-display shared memory (non-fatal if hook not running)
@@ -215,23 +220,24 @@ var screenWorkers = func() {
 	startOSD()
 }
 
-// startDevices: all that opens /dev/snd, and what waits with it. Comes after
-// startScreen.
+// startDevices: all that opens /dev/snd, and what waits with it. Never waits itself.
 func startDevices() {
 	if quietStart.Load() {
+		log.Printf("safestart: prepared for a system update: web page only, no screen, no MIDI")
 		proc := safeStart.Proc
-		go endQuiet(func() bool { return hookInPush3(proc) }, func() {
-			// No clearStaleSurface: the quiet start did it, and an app may have
-			// the surface by now. So no mode reset and no splash over it.
-			startupSplashOnce.Do(func() {})
-			shm.KeepMode()
-			shm.Ensure()
-			screenWorkers()
-			startDevices()
-		})
+		// No clearStaleSurface after it: the quiet start did it, and an app may have the surface by now
+		go endQuiet(func() bool { return hookInPush3(proc) }, func() { begin(true) })
 		return
 	}
-	openDevices()
+	begin(false)
+}
+
+func begin(late bool) {
+	go func() {
+		waitForBootSettle()
+		startPluginracks() // plugin racks for Push's browser, when switched on
+	}()
+	go ownScreen(late)
 }
 
 // openDevices. var: tests
@@ -247,8 +253,7 @@ var openDevices = func() {
 		initMidiOut()
 		startMidiReader()
 		go watchInterceptOff()
-		startDeviceView()  // an app's view in place of Push's device view (devview.go)
-		startPluginracks() // plugin racks for Push's browser, when switched on
+		startDeviceView() // an app's view in place of Push's device view (devview.go)
 		if restoreLEDsAtStart {
 			time.Sleep(ledRestoreDelay)
 			restorePushLEDs()

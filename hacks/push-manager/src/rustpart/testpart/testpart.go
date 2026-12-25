@@ -92,7 +92,7 @@ func Main() {
 	}
 	p.hello, p.name = value, hello.Name
 	p.quiet.Store(hello.Quiet)
-	ready := `{"ready":["files","picture","plugins"]}`
+	ready := `{"ready":["files","picture","plugins","screen"]}`
 	if _, err := os.Stat(hello.Dir + "/stop"); err == nil { // Go gives up
 		hello.Name = "other"
 	}
@@ -440,6 +440,19 @@ func (p *part) routes() http.Handler {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		io.WriteString(w, strings.Join(p.heard, "\n"))
+	})
+	// one of Go's own routes: the body goes there as it is. Answer: all that came
+	mux.HandleFunc("/ask", func(w http.ResponseWriter, r *http.Request) {
+		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			panic(err)
+		}
+		ours, theirs := os.NewFile(uintptr(fds[0]), "ours"), os.NewFile(uintptr(fds[1]), "theirs")
+		defer ours.Close()
+		p.send(`{"ask":true}`, theirs)
+		theirs.Close()
+		_, _ = io.Copy(ours, r.Body)
+		_, _ = io.Copy(w, ours)
 	})
 	// a download by Go. stop= closes after so many bytes. Answer: number of bytes, all are x
 	mux.HandleFunc("/fetch", func(w http.ResponseWriter, r *http.Request) {

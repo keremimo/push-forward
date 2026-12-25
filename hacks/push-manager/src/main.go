@@ -591,6 +591,35 @@ var partRoutes = []struct {
 	{"plugins", "/api/live/plugin-folders", ours(handleLivePluginFolders)},
 	{"plugins", "/api/live/plugin-folders/add", ours(handleLivePluginFoldersAdd)},
 	{"plugins", "/api/live/plugin-folders/remove", ours(handleLivePluginFoldersRemove)},
+	// one owner too (inside.go)
+	{"screen", "/api/hacks/installed", handleHacksInstalled},
+	{"screen", "/api/ui/tabs", handleUITabs},
+	{"screen", "/api/surface", handleSurface},
+	{"screen", "/api/surface/session", handleSurfaceSession},
+	{"screen", "/api/surface/status", handleSurfaceStatus},
+	{"screen", "/api/surface/input", handleSurfaceInput},
+	{"screen", "/api/surface/leave", handleSurfaceLeave},
+	{"screen", "/api/surface/open", handleSurfaceOpen},
+	{"screen", "/api/surface/star", handleSurfaceStar},
+	{"screen", "/api/display/status", handleDisplayStatus},
+	{"screen", "/api/display/mode", handleDisplayMode},
+	{"screen", "/api/display/image", handleDisplayImage},
+	{"screen", "/api/display/direct", handleDisplayDirect},
+	{"screen", "/api/display/frame", handleDisplayFrame},
+	{"screen", "/api/midi/events", handleMidiEvents},
+	{"screen", "/api/midi/stream", handleMidiStream},
+	{"screen", "/api/midi/filter", handleMidiFilter},
+	{"screen", "/api/midi/filter/status", handleMidiFilterStatus},
+	{"screen", "/api/midi/ports", handleMidiPorts},
+	{"screen", "/api/midi/subscribe", handleMidiSubscribe},
+	{"screen", "/api/midi/chords", handleMidiChords},
+	{"screen", "/api/midi/led", handleMidiLed},
+	{"screen", "/api/midi/led/states", handleMidiLedStates},
+	{"screen", "/api/midi/led/config", handleMidiLedConfig},
+	{"screen", "/api/midi/forward", handleMidiForward},
+	{"screen", "/api/midi/palette", handleMidiPalette},
+	{"screen", "/api/midi/mapping", handleMidiMapping},
+	{"screen", "/api/midi/mapping/config", handleMidiMappingConfig},
 }
 
 // startParts: before startDevices, which can end the quiet start.
@@ -599,6 +628,7 @@ func startParts(configPath string) {
 	if err != nil {
 		log.Printf("parts: %v", err)
 		go ownPlugins()
+		go takeOver("screen")
 		return
 	}
 	pluginsState.Lock()
@@ -616,7 +646,9 @@ func startParts(configPath string) {
 		},
 		Show:     showPIN,
 		Fetch:    plugins.Get,
-		TakeOver: ownPlugins,
+		TakeOver: takeOver,
+		Free:     freeScreen,
+		Inside:   inside,
 		Battery: func() (int, string, bool) {
 			b, err := batteryInfo()
 			if err != nil {
@@ -666,38 +698,10 @@ func registerRoutes(mux interface {
 	mux.HandleFunc("/novnc/", handleNoVNC)
 	mux.HandleFunc("/", handleUI)
 	mux.HandleFunc("/api/status", handleStatus)
-	mux.HandleFunc("/api/hacks/installed", handleHacksInstalled)
-	mux.HandleFunc("/api/ui/tabs", handleUITabs)
-	mux.HandleFunc("/api/surface", handleSurface)
-	mux.HandleFunc("/api/surface/session", handleSurfaceSession)
-	mux.HandleFunc("/api/surface/status", handleSurfaceStatus)
-	mux.HandleFunc("/api/surface/input", handleSurfaceInput)
-	mux.HandleFunc("/api/surface/leave", handleSurfaceLeave)
-	mux.HandleFunc("/api/surface/open", handleSurfaceOpen)
-	mux.HandleFunc("/api/surface/star", handleSurfaceStar)
 	mux.HandleFunc("/api/safestart", handleSafeStart)
 	mux.HandleFunc("/api/safestart/prepare", handleSafeStartPrepare)
 	mux.HandleFunc("/api/safestart/on", handleSafeStartOn)
 	mux.HandleFunc("/api/assets/", handleAssets)
-	mux.HandleFunc("/api/display/status", handleDisplayStatus)
-	mux.HandleFunc("/api/display/mode", handleDisplayMode)
-	mux.HandleFunc("/api/display/image", handleDisplayImage)
-	mux.HandleFunc("/api/display/direct", handleDisplayDirect)
-	mux.HandleFunc("/api/display/frame", handleDisplayFrame)
-	mux.HandleFunc("/api/midi/events", handleMidiEvents)
-	mux.HandleFunc("/api/midi/stream", handleMidiStream)
-	mux.HandleFunc("/api/midi/filter", handleMidiFilter)
-	mux.HandleFunc("/api/midi/filter/status", handleMidiFilterStatus)
-	mux.HandleFunc("/api/midi/ports", handleMidiPorts)
-	mux.HandleFunc("/api/midi/subscribe", handleMidiSubscribe)
-	mux.HandleFunc("/api/midi/chords", handleMidiChords)
-	mux.HandleFunc("/api/midi/led", handleMidiLed)
-	mux.HandleFunc("/api/midi/led/states", handleMidiLedStates)
-	mux.HandleFunc("/api/midi/led/config", handleMidiLedConfig)
-	mux.HandleFunc("/api/midi/forward", handleMidiForward)
-	mux.HandleFunc("/api/midi/palette", handleMidiPalette)
-	mux.HandleFunc("/api/midi/mapping", handleMidiMapping)
-	mux.HandleFunc("/api/midi/mapping/config", handleMidiMappingConfig)
 	mux.HandleFunc("/api/presets", handlePresets)
 	mux.HandleFunc("/api/presets/refresh", handlePresetsRefresh)
 	mux.HandleFunc("/api/presets/facets", handlePresetFacets)
@@ -762,11 +766,10 @@ func main() {
 	// Init file operations with allowed roots
 	fileOps = NewFileOps(config.AllowedRoots, config.Settings.ShowHidden)
 
-	// Screen and MIDI: not when a system update comes next (safestart_http.go)
+	// Not the screen and MIDI when a system update comes next (safestart_http.go)
 	watchShm()
 	chooseStart()
 	startParts(*configPath) // in the background
-	startScreen()
 
 	// Mark Live's own Log.txt once Live is up so support can confirm push-hack is
 	// installed straight from the standard Live log. See live_log.go.
@@ -791,12 +794,13 @@ func main() {
 	loadPresetIndex()
 	go buildPresetIndex()
 
-	startDevices() // /dev/snd, after the early boot window
+	startDevices() // screen, if it is ours (inside.go), and /dev/snd after the early boot window
 
 	// Routes
 	mux := http.NewServeMux()
 	startUpdateChecker(*configPath, mux)
 	registerRoutes(mux)
+	inside.set(insideRoutes(mux))
 
 	go endWell()
 

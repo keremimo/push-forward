@@ -102,7 +102,10 @@ func TestTakeOverOnce(t *testing.T) {
 				if name == "bad path" {
 					c.Hello.Files = "x"
 				}
-				c.TakeOver = func() {
+				c.TakeOver = func(slice string) {
+					if slice != "plugins" {
+						return
+					}
 					times.Add(1)
 					seen = children()
 					<-lock
@@ -158,7 +161,11 @@ func TestGoPartsNamesPlugins(t *testing.T) {
 		var times atomic.Int64
 		f := begin(t, "good", func(c *Config, _ *http.Server) {
 			c.GoParts = file
-			c.TakeOver = func() { times.Add(1) }
+			c.TakeOver = func(slice string) {
+				if slice == "plugins" {
+					times.Add(1)
+				}
+			}
 		})
 		f.want("GET", "/one/x", "", 200, "own plugins") // from the start
 		eventually(t, "take over", func() bool { return times.Load() == 1 })
@@ -167,7 +174,7 @@ func TestGoPartsNamesPlugins(t *testing.T) {
 		}
 		f.until("rust")
 		var hello struct{ Owns []string }
-		if err := json.Unmarshal(f.seen("GET", "/x", nil).Hello, &hello); err != nil || hello.Owns == nil || len(hello.Owns) > 0 {
+		if err := json.Unmarshal(f.seen("GET", "/x", nil).Hello, &hello); err != nil || !slices.Equal(hello.Owns, []string{"screen"}) {
 			t.Errorf("%v %#v", err, hello.Owns)
 		}
 		f.p.giveUp(failed, "test")

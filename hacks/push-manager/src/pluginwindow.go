@@ -89,7 +89,7 @@ func (p *noPIN) Unwrap() http.ResponseWriter { return p.ResponseWriter }
 // needsScreen: no PIN that nobody can see.
 func needsScreen(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if ensureShm(); r.Method == http.MethodPost && !shm.Connected() {
+		if r.Method == http.MethodPost && !screenConnected() {
 			folderFail(w, http.StatusConflict, "The screen of the Push is not ready, so it cannot show a PIN. Try again when Live runs.")
 			return
 		}
@@ -106,6 +106,10 @@ func showPIN(lines []rustpart.Line, d time.Duration) {
 		// before it is drawn. Longer than the PIN: pinOff ends it
 		pinUntil.Store(time.Now().Add(d + 5*time.Second).UnixMilli())
 		pinMu.Unlock()
+	}
+	if !screenIsOurs() {
+		go pinInRust(lines, d, no)
+		return
 	}
 	all := make([]OSDLine, len(lines))
 	for i, l := range lines {
@@ -140,7 +144,7 @@ func pinOff(no int64) {
 
 // giveScreenBack: before we end. A PIN would stay on the screen, and Live's picture away.
 func giveScreenBack() {
-	if pinUntil.Load() == 0 {
+	if pinUntil.Load() == 0 || !screenIsOurs() { // the Rust part sees our end
 		return
 	}
 	done := make(chan struct{})

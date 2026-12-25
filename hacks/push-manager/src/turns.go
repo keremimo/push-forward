@@ -73,7 +73,7 @@ func (t *turns) take(do string) (refused string) {
 	if err != nil {
 		return err.Error()
 	}
-	if do == "restart" { // it stops Live soon after our yes
+	if do == "restart" && screenIsOurs() { // it stops Live soon after our yes. Its own screen it frees itself
 		logged("before the restart", func() error { vst3.BeforeStop(); return nil })
 	}
 	return ""

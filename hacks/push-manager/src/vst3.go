@@ -19,19 +19,11 @@ import (
 
 var vst3 = newVst3()
 
-// newVst3 wires the switch. Before Live stops, MIDI intercept goes off and the
-// Shadow UI closes, as /api/display/mode does when an app takes the screen:
-// the restart would leave both half-dead (Shadow UI drawing on a screen that
-// Push3 is about to rebuild, intercept holding the MIDI Push3 needs back).
+// newVst3 wires the switch.
 func newVst3() *vst3scan.Ctl {
 	c := vst3scan.New()
 	c.Planned = func() error { return safeStart.Planned() }
-	c.BeforeStop = func() {
-		if filt := ensureMidiFilt(); filt != nil {
-			filt[4] = 0
-		}
-		shadowUIStop()
-	}
+	c.BeforeStop = releaseLive
 	return c
 }
 
