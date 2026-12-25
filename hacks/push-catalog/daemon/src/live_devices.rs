@@ -1,5 +1,5 @@
-//! entries of a hack's Live devices in Push's browser (core/livedevice, docs/live-devices.md).
-//! The plugin bundle stays, so Sets that use the devices still load. User's racks stay too.
+//! entries of a hack's Live devices in Push's browser (core/livedevice, docs/live-devices.md), and
+//! their plugin bundle. User's racks stay.
 
 use crate::archive::MANY;
 use crate::file;
@@ -21,17 +21,25 @@ const RACK: u64 = 16 << 20;
 /// Folders in folders. Deeper ones stay.
 const DEPTH: usize = 64;
 
+const CLASSES: &str = "Contents/Resources/livedevice.json";
+
+/// The plugin of the hack's devices. A folder of another kind is not ours, and a link never is.
+pub fn bundle(p: &Places, hack: &HackJson) -> Option<PathBuf> {
+    let name = hack.get("live_devices").and_then(Value::as_str)?;
+    let fits = |b: u8| b.is_ascii_alphanumeric() || b" ._-".contains(&b);
+    let good = name.bytes().all(fits) && name.starts_with(|c: char| c.is_ascii_alphanumeric());
+    let bundle = p.vst3.join(format!("{name}.vst3"));
+    let real = fs::symlink_metadata(&bundle).is_ok_and(|m| m.is_dir());
+    (good && real && bundle.join(CLASSES).is_file()).then_some(bundle)
+}
+
 /// The browser folders that the plugin bundle of the hack lists. Only ones right in Instruments
 /// or Audio Effects: a bad list must not remove anything else.
 fn folders(p: &Places, hack: &HackJson) -> Vec<PathBuf> {
-    let name = hack.get("live_devices").and_then(Value::as_str);
-    let fits = |b: u8| b.is_ascii_alphanumeric() || b" ._-".contains(&b);
-    let good = |n: &&str| n.bytes().all(fits) && n.starts_with(|c: char| c.is_ascii_alphanumeric());
-    let Some(name) = name.filter(good) else {
+    let Some(bundle) = bundle(p, hack) else {
         return Vec::new();
     };
-    let bundle = p.vst3.join(format!("{name}.vst3"));
-    let list = hack_json::read(&bundle.join("Contents/Resources/livedevice.json"));
+    let list = hack_json::read(&bundle.join(CLASSES));
     let list = list.as_ref().and_then(|v| v.get("presets")?.as_array());
     let Ok(root) = fs::canonicalize(&p.presets) else {
         return Vec::new();
@@ -215,7 +223,7 @@ mod tests {
         HackJson::load(&t.0).unwrap()
     }
 
-    fn bundle(p: &Places, json: &Value) {
+    fn put_bundle(p: &Places, json: &Value) {
         let file = "My Hack.vst3/Contents/Resources/livedevice.json";
         write(&p.vst3.join(file), json.to_string().as_bytes());
     }
@@ -257,7 +265,7 @@ mod tests {
         let t = Folder::new();
         let p = below(&t.0);
         let dir = p.presets.join("Instruments/My Hack");
-        bundle(&p, &json!({"presets": [dir]}));
+        put_bundle(&p, &json!({"presets": [dir]}));
         rack(&dir.join("Bare.adg"), BARE);
         rack(&dir.join("Saved.adg"), FULL);
         rack(&dir.join("Sounds/Pad.adg"), BARE);
@@ -308,6 +316,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_a_bundle_of_devices() {
+        let t = Folder::new();
+        let p = below(&t.0);
+        let ours = p.vst3.join("My Hack.vst3");
+        write(&ours.join("Contents/x.so"), b"");
+        assert_eq!(bundle(&p, &hack(&t, json!("My Hack"))), None); // somebody's plugin
+        write(&ours.join(CLASSES), b"{}");
+        for (name, want) in [
+            (json!("My Hack"), Some(ours.clone())),
+            (json!("Other"), None),
+            (json!("../vst3/My Hack"), None),
+            (json!(""), None),
+            (json!(null), None),
+        ] {
+            assert_eq!(bundle(&p, &hack(&t, name)), want);
+        }
+        symlink(&ours, p.vst3.join("Link.vst3")).unwrap();
+        assert_eq!(bundle(&p, &hack(&t, json!("Link"))), None);
+    }
+
     // self-test 4
     #[test]
     fn live_device_folders() {
@@ -343,7 +372,7 @@ mod tests {
             "",
             "\0"
         ]);
-        bundle(&p, &json!({"socket": "/s", "presets": presets}));
+        put_bundle(&p, &json!({"socket": "/s", "presets": presets}));
         let real = |dir: PathBuf| fs::canonicalize(dir).unwrap();
         assert_eq!(
             folders(&p, &hack(&t, json!("My Hack"))),
@@ -366,7 +395,7 @@ mod tests {
             json!({"presets": "x"}),
             json!({"presets": {"x": 1}}),
         ] {
-            bundle(&p, &bad);
+            put_bundle(&p, &bad);
             assert!(folders(&p, &hack(&t, json!("My Hack"))).is_empty(), "{bad}");
         }
     }
@@ -378,7 +407,7 @@ mod tests {
         let p = below(&t.0);
         let inst = p.presets.join("Instruments/My Hack");
         let afx = p.presets.join("Audio Effects/My Hack");
-        bundle(&p, &json!({"socket": "/s", "presets": [inst, afx]}));
+        put_bundle(&p, &json!({"socket": "/s", "presets": [inst, afx]}));
         for (path, xml) in [
             (inst.join("Synth.adg"), BARE),
             (inst.join("Saved.adg"), FULL),
@@ -422,7 +451,7 @@ mod tests {
         let t = Folder::new();
         let p = below(&t.0);
         let dir = p.presets.join("Instruments/My Hack");
-        bundle(&p, &json!({"presets": [dir]}));
+        put_bundle(&p, &json!({"presets": [dir]}));
         let keep = t.0.join("keep");
         rack(&keep.join("Bare.adg"), BARE);
         rack(&dir.join("Bare.adg"), BARE);

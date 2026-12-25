@@ -542,6 +542,11 @@ pub fn remove(p: &Places, id: &str, say: Say) -> Done {
         let gone = live_devices::remove(p, &hack, say);
         gone.or_else(|e| fail(say, &e.to_string()))?;
         remove_payload(p, &hack, say)?;
+        // last: it lists the browser entries. Live still runs with the files that it has open
+        if let Some(bundle) = live_devices::bundle(p, &hack) {
+            delete(&bundle, say)?;
+            say(">> removed its plugin. Restart Live, and it is gone from Push's browser");
+        }
     }
     delete(&p.script(id), say)?;
     delete(&p.hack(id), say)?;

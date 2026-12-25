@@ -129,7 +129,7 @@ All measured on a Push 3 with Live 13.0b25 on 2026-11-14.
 - **Defaults are real.** When Live loads a device, it sends the plugin's
   default values to it. If a `Param.Default` is not the engine's real starting
   value, the device loads with that value instead (a synth at volume 0).
-- **Do not remove a plugin that a Set has used.** When Live recovers a Set
+- **Do not remove a plugin while Live recovers a Set that used it.** When Live recovers a Set
   after a crash, it replays the Set's history. If a plugin in that history is
   gone, Live 13.0b25 crashes while it restores the Set.
 
@@ -146,11 +146,13 @@ writes racks of its own under its folders (Pung writes one rack per user
 sound) lists them in a `.livedevice-presets` of that folder
 (`livedevice.PresetManifest`). In a folder that an older core wrote, with no
 manifest yet, a rack whose plugin has no state is one push-hack wrote, and a
-rack Live saved is not. The plugin bundle
-`/data/.vst3/<Name>.vst3` stays, with its class file. Delete it by hand only
-when no Set uses the hack's devices any more, and not just before Live
-restarts after a crash: Live 13.0b25 crashed when it recovered a Set whose
-plugin was gone.
+rack Live saved is not. Last goes the
+plugin bundle `/data/.vst3/<Name>.vst3`, if it has a `livedevice.json`. Live
+runs on with the files it has open, and drops the devices from Push's browser
+at its next start. Sets that use them then open without them. The Catalog page
+says so before it removes. Remove no hack just before Live restarts after a
+crash: Live 13.0b25 crashed when it recovered a Set whose plugin was gone.
+Push Manager's own restart lets Live quit, so there is nothing to recover.
 
 ## Test
 

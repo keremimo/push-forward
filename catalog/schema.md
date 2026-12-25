@@ -133,10 +133,10 @@ A hack that shows its engines in Live as devices (`core/livedevice`, see
 `push-catalog remove` then removes the hack's entries from Push's browser:
 the folders listed in the bundle's `livedevice.json` (`"presets"`), and only
 folders that sit directly in `Instruments/` or `Audio Effects/` of the User
-Library presets. It keeps the plugin bundle, with its class file: a Set that
-uses the hack's devices still loads them (silent) instead of as missing
-plugins, which Live 13.0b25 crashed on while recovering a Set. Delete
-`/data/.vst3/<name>.vst3` by hand once no Set needs it.
+Library presets. Then it removes the plugin bundle `/data/.vst3/<name>.vst3`,
+if there is a `livedevice.json` in it. Live drops the devices from its list at
+the next start, and Sets that use them open without them. The Catalog page
+says so before it removes.
 
 ## Navigation hooks (`hack.json`'s `web_ui` and `shadow_ui`)
 

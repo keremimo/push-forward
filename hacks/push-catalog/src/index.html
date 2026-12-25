@@ -146,13 +146,13 @@ async function load() {
       : "";
     const toggleBtn = on
       ? (enabled
-          ? `<button class="disable" data-id="${esc(h.id)}" data-verb="disable">Disable</button>`
-          : `<button class="enable" data-id="${esc(h.id)}" data-verb="enable">Enable</button>`)
+          ? `<button class="disable" data-id="${esc(h.id)}" data-name="${esc(h.name)}" data-verb="disable">Disable</button>`
+          : `<button class="enable" data-id="${esc(h.id)}" data-name="${esc(h.name)}" data-verb="enable">Enable</button>`)
       : "";
     const buttons = update
-      ? `<button class="install" data-id="${esc(h.id)}" data-verb="install">Update</button>
-         <button class="remove" data-id="${esc(h.id)}" data-verb="remove">Remove</button>`
-      : `<button class="${on ? "remove" : "install"}" data-id="${esc(h.id)}" data-verb="${on ? "remove" : "install"}">
+      ? `<button class="install" data-id="${esc(h.id)}" data-name="${esc(h.name)}" data-verb="install">Update</button>
+         <button class="remove" data-id="${esc(h.id)}" data-name="${esc(h.name)}" data-verb="remove">Remove</button>`
+      : `<button class="${on ? "remove" : "install"}" data-id="${esc(h.id)}" data-name="${esc(h.name)}" data-verb="${on ? "remove" : "install"}">
            ${on ? "Remove" : "Install"}
          </button>`;
     card.innerHTML = `
@@ -173,6 +173,7 @@ async function load() {
 
 async function act(btn) {
   const { id, verb } = btn.dataset;
+  if (verb === "remove" && !confirm(`Remove ${btn.dataset.name}?\n\nIf it brought devices to Live, they go too. Sets that use them open without them.`)) return;
   const labels = { install: "Installing…", remove: "Removing…", disable: "Disabling…", enable: "Enabling…" };
   btn.disabled = true; btn.textContent = labels[verb] || "Working…";
   openModal(`$ push-catalog ${verb} ${id}\n`);
