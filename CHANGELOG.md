@@ -9,6 +9,8 @@ between minor versions).
 
 ### Added
 
+- The product has a name: **PushForward**. Folders and services on the Push keep `push-hack`, because hacks need them.
+- An installer app with its own window, in `installer/`: finds the Push, pairs with a code, then installs, updates, repairs or uninstalls. Built and tried on a Mac only. Not released yet.
 - Safe start: before each start of the Push app, a check decides if Push Hack's screen is loaded. It is left out after a crash loop, after three starts in a row that did not stay up for a minute, on an AbletonOS version that was not tested (only 3.23 is known), and when the check itself is broken. The Push then starts as Ableton made it. Push Manager shows why, with a button. Not yet tested on a Push. See the manual, "Start without Push Hack".
 - **Prepare for update**, on Push Manager's System page and on the Push (System tab): turns the hacks off, and the screen off from the next start, before an AbletonOS update. "Ready" shows only after the Push was turned off and on and the running Push app was checked, and only while Push Manager answers. Not yet seen with a real update.
 - `./scripts/install.sh --repair` brings Push Hack and the hacks that were on back after an AbletonOS update. It copies no programs and deletes nothing.

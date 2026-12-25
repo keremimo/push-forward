@@ -1,6 +1,6 @@
-# <!-- brand -->Push Hack<!-- /brand -->: the manual
+# <!-- brand -->PushForward<!-- /brand -->: the manual
 
-This is a simple getting started guide that explains how to install, uninstall, configure and use **<!-- brand -->Push Hack<!-- /brand -->**. The rest of this manual calls it "this software".
+This is a simple getting started guide that explains how to install, uninstall, configure and use **<!-- brand -->PushForward<!-- /brand -->**. The rest of this manual calls it "this software".
 
 It is based on Push Hack by Federico Pepe and contributors. Some hacks still write "Push Hack" or "Push Manager" in their texts. They mean this software too.
 

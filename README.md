@@ -1,10 +1,10 @@
-# <!-- brand -->Push Hack<!-- /brand -->
+# <!-- brand -->PushForward<!-- /brand -->
 
 For Ableton Push 3 Standalone. Based on Push Hack by Federico Pepe and contributors: [the original project](https://github.com/federico-pepe/ableton-push-hack).
 
 ![The start picture on the screen of a Push: white text "Loading..." on black](resources/splash.png)
 
-**<!-- brand -->Push Hack<!-- /brand -->** is an unofficial extensible hack framework for **Ableton Push 3 Standalone**. It started as an experiment and it quickly evolved into something bigger than expected but it is still a prototype more than a finished product. While it works, it's not intended for everyday or production use, especially in professional contexts and environments.
+**<!-- brand -->PushForward<!-- /brand -->** is an unofficial extensible hack framework for **Ableton Push 3 Standalone**. It started as an experiment and it quickly evolved into something bigger than expected but it is still a prototype more than a finished product. While it works, it's not intended for everyday or production use, especially in professional contexts and environments.
 
 If you have a **Push 2** or a **Push 3 Tethered** please [see this project](https://github.com/federico-pepe/push-tethered-app).
 
