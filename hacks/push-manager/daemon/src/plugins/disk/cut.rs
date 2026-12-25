@@ -17,7 +17,7 @@ pub enum How {
     Kill,
     /// The same, and files that nobody synced are empty.
     Power,
-    /// Go ends: this step and all after it say no.
+    /// Our end begins: this step and all after it say no.
     Closed,
     /// Only this step goes wrong.
     Fail,
@@ -166,7 +166,7 @@ pub fn synced(numbers: &[u64]) {
     now(|n| n.files.retain(waits));
 }
 
-/// `new`: a step that does not begin when Go has ended.
+/// `new`: a step that does not begin when our end has begun.
 pub fn step(what: &str, folder: &Folder, name: &OsStr, new: bool) -> Done {
     let label = format!("{what} {}", name.display());
     if let Some(mut on) = now(|n| n.on.take()) {

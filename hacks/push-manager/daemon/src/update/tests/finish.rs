@@ -320,7 +320,7 @@ fn what_runs_says_how_a_cut_update_ended() {
     assert_eq!(fs::read_dir(w.dir()).unwrap().count(), 0);
 }
 
-/// Go's own record, with its times.
+/// A record of the old program in Go, with its times.
 #[test]
 fn a_record_of_go_is_read() {
     let mut w = cut_off(&[]);

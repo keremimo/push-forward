@@ -62,7 +62,7 @@ for KEY in "${KEYS[@]}"; do
     [[ -z "$WHERE" ]] || die "the private key $KEY is inside the repo. Move it out."
 done
 # Any other one: in git, new, or ignored
-FOUND="$(git ls-files --cached --others -- ':(icase)*.key' | grep -vE '^hacks/push-manager/(src/update/testdata|daemon/src/update/tests)/sign/test-only-[a-z0-9]+\.key$' || true)"
+FOUND="$(git ls-files --cached --others -- ':(icase)*.key' | grep -vE '^hacks/push-manager/daemon/src/update/tests/sign/test-only-[a-z0-9]+\.key$' || true)"
 [[ -z "$FOUND" ]] || die "private keys in the repo. Move them out:"$'\n'"$FOUND"
 
 CHANGES="$(git status --porcelain --untracked-files=all)"

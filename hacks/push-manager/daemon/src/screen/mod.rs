@@ -1,5 +1,5 @@
-//! All that draws on the screen of the Push, reads its buttons and lights them. One owner for all of it:
-//! this part or Go, never both. Plan: plans/2026-12-25-rust-screen-slice.md.
+//! All that draws on the screen of the Push, reads its buttons and lights them. One owner for all of it.
+//! Plan: plans/2026-12-25-rust-screen-slice.md.
 //!
 //! Locks: `surface` first, then all others. Who draws or reads buttons never waits for the network.
 
@@ -45,9 +45,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 use surface::{Io, Surface};
-
-/// All routes are here. false: Go has the screen.
-pub const READY: bool = true;
 
 const QUIET: &str = concat!(env!("PRODUCT"), "'s screen is off for a system update.");
 
@@ -173,7 +170,7 @@ impl Push {
         let me = self.me();
         let new = thread::Builder::new().name(name.into()).stack_size(STACK);
         let run = move || {
-            // else the screen stays as it was. Go gives it back, and starts us again
+            // else the screen stays as it was. The watcher gives it back, and starts us again
             if catch_unwind(AssertUnwindSafe(|| f(&me))).is_err() {
                 std::process::exit(1);
             }

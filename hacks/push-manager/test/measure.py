@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What Push Manager costs: memory, processor, time. Linux only, as root.
 
-  measure.py [OPTIONS] OLD[:go] [NEW[:go]]   compares two programs. :go: with a file go-parts that says "all"
+  measure.py [OPTIONS] OLD [NEW]   compares two programs
     --folder F      where the test files go, default /data
     --only TEXT     only lines with this text in their name. "idle": the first ones, "plugin": those of the Plugins page. SCALE does not change the names
     --nobody-plays  Live runs, and we cannot ask it: you say that no Set plays or records
@@ -52,7 +52,7 @@ import time
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path += [HERE, HERE + "/compare"]  # made.py
+sys.path.append(HERE)  # made.py
 import made  # noqa: E402
 
 TICK = os.sysconf("SC_CLK_TCK")
@@ -214,8 +214,7 @@ class Manager:
     all = set()
 
     def __init__(self, program, where="/data"):
-        self.go = program.endswith(":go")
-        self.program = os.path.abspath(program[:-3] if self.go else program)
+        self.program = os.path.abspath(program)
         self.process, self.log, self.lock = None, None, None
         self.waited, self.apart = 0, 0  # s: we held an upload back; requests that are not timed
         self.folder = where + "/" + PREFIX + secrets.token_hex(4)
@@ -248,9 +247,6 @@ class Manager:
         with open(ours + "/hack.json", "w") as f:
             json.dump({"id": "push-manager", "name": "Measured", "port": self.port, "allowed_roots": [MUSIC, "/run/media"],
                        "settings": {"max_upload_size_mb": 1024}}, f)
-        if self.go:
-            with open(ours + "/go-parts", "w") as f:
-                f.write("all\n")
         self.draw(0)
         # An own copy: Pss would share the pages of a file with the installed one, and look too small
         shutil.copyfile(self.program, self.folder + "/program")
@@ -283,7 +279,7 @@ class Manager:
                 sys.exit("does not answer:\n" + self.log.read())
             time.sleep(0.002)
         self.first = time.monotonic() - begin
-        until = time.monotonic() + 15  # Go answers before the Rust part is there
+        until = time.monotonic() + 15
         while "starting" in self.parts().values() and time.monotonic() < until:
             time.sleep(0.05)
 
@@ -560,7 +556,7 @@ class Manager:
         return sum(self.each(read)) * 1000 / TICK
 
     def wakes(self):
-        """How often a thread went to sleep: (Go, the Rust part)."""
+        """How often a thread went to sleep: (watcher, worker)."""
         def read(pid):
             n = 0
             for t in os.listdir("/proc/%d/task" % pid):
@@ -714,7 +710,7 @@ def idle(where, programs, name):
         for (i, m), (memory, used, wakes) in zip(all, begin):
             now = m.wakes()
             for what, v in (("time to the first answer, ms", m.first * 1000), ("memory %g s after the start, MB" % REST, memory), ("processor time of %g s idle, ms" % IDLE, m.used() - used),
-                            ("   Go wakes up, times", now[0] - wakes[0]), ("   the Rust part wakes up, times", now[1] - wakes[1])):
+                            ("   the watcher wakes up, times", now[0] - wakes[0]), ("   the worker wakes up, times", now[1] - wakes[1])):
                 out[i].setdefault(label + what if what[0] != " " else what, []).append(v)
     return out
 
@@ -749,7 +745,7 @@ def least(what, old):
     if "XRUN" in what:
         return 1
     if "memory" in what:
-        return 3  # Go's garbage collection
+        return 3  # chance
     return max(statistics.median(old) * 0.05, 8 if "waited" in what else 2 if "write()" in what or "fsync()" in what else 10)
 
 
@@ -825,10 +821,8 @@ def rounds(programs, one):
 
 def plugins_possible():
     """For the lines about plugins: what is there on a Push, and three files beside this one."""
-    for d in HERE, HERE + "/compare":
-        if os.path.exists(d + "/livedevice.so") and os.path.exists(d + "/recipes-real.json"):
-            made.FROM, made.CLASSES = d, "/data/classes"
-            break
+    if os.path.exists(HERE + "/livedevice.so") and os.path.exists(HERE + "/recipes-real.json"):
+        made.FROM, made.CLASSES = HERE, "/data/classes"
     else:
         sys.exit("livedevice.so and recipes-real.json must be beside measure.py: README.md, \"What it costs\"")
     try:
@@ -873,7 +867,7 @@ def main():
     Watch(o.nobody_plays)
     for p in o.programs:
         with Manager(p, o.folder) as m:
-            print("%s: %s" % (p, m.parts() or "Go, no Rust part"))
+            print("%s: %s" % (p, m.parts() or "no parts"))
     if SCALE != 1:
         print("SCALE=%g: all is smaller and shorter than the names say" % SCALE)
     print("%-52s %s" % ("%d rounds: middle (smallest to largest)" % ROUNDS, "".join("%-34s" % ("  " + x[-30:]) for x in o.programs)), flush=True)

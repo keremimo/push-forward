@@ -1,4 +1,4 @@
-//! The Rust side of crates/compare/bench.sh: the same list screen as its Go side, made into a frame
+//! How long one list screen takes: drawn, made into a frame
 //! and written to a framebuf file. Arguments: number of frames, the file.
 #![forbid(unsafe_code)]
 

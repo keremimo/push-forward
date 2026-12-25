@@ -32,7 +32,6 @@ jobs:
       - name: Tests
         run: |
           make test vet test-race test-manager test-remote-script
-          (cd hacks/push-manager/src && go vet ./... && go test ./...)
           (cd hacks/push-catalog/src && go vet ./... && go test ./...)
 
       - name: Tests of the scripts

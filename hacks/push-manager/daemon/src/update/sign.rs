@@ -13,7 +13,7 @@ pub const NOT_SIGNED: &str =
     "This update is not signed by us, so it was not installed. Nothing was changed.";
 pub const OLDER: &str = "This update is older than one this Push has seen. Nothing was changed.";
 
-/// Private halves of these are in src/update/testdata/sign: everybody has them.
+/// Private halves of these are in update/tests/sign: everybody has them.
 const TEST_ONLY: [&str; 2] = [
     "RWSNQdUYI/UztobgALmW+YpxMHn9b7BS3GXKW/rENfpmy9CNskB1CNbq",
     "RWT1QLF3Vnevn3M2xzZbNTKLyBLW2GE/HtkQGMKYr+CsyEz/O5kVhnhP",
@@ -60,7 +60,7 @@ pub fn is_bench(version: &str) -> bool {
     version.ends_with("-bench")
 }
 
-/// The keys that this build trusts. Lists with space between, from Go's Makefile. Err: none.
+/// The keys that this build trusts. Lists with space between, from the Makefile. Err: none.
 pub fn built_in(version: &str, release: &str, bench: &str) -> Result<Vec<Key>, String> {
     if is_bench(version) {
         return read(bench);

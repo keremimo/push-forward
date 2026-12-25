@@ -15,9 +15,6 @@ use std::fmt::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// All routes are here. false: Go answers them.
-pub const READY: bool = true;
-
 /// Of a name. The panel font has only ASCII.
 const LONG: usize = 40;
 const DEEP: usize = 8;
@@ -133,8 +130,8 @@ impl Folder {
     }
 }
 
-/// Go's rule: what is in the last folder counts too, so 7 levels are possible. Go reads this file
-/// for the screen and refuses all of it otherwise.
+/// What is in the last folder counts too, so 7 levels are possible. An older release refuses the whole
+/// file otherwise.
 fn check_all(folders: &[Folder], level: usize) -> Result<(), String> {
     deep(level)?;
     folders.iter().try_for_each(|f| {
@@ -344,7 +341,7 @@ pub async fn body(request: Request, most: usize, keys: &[&str]) -> Result<Value,
     Ok(all)
 }
 
-/// Folders do not ask Go for the turn, as today: nothing else writes this file.
+/// Folders take no turn: nothing else writes this file.
 struct Folders {
     owner: Owner,
     /// From reading to saving.

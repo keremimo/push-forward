@@ -1,5 +1,4 @@
-//! The routes, asked over the network, with made-up /proc and /sys. Real drives: the test that is ignored, and
-//! test/compare.
+//! The routes, asked over the network, with made-up /proc and /sys. Real drives: the test that is ignored.
 
 use super::*;
 use crate::tests::go::{Folder, answer, get_on, hello, until};
@@ -16,7 +15,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-/// Not a test: the Rust part, started by `System::new`.
+/// Not a test: a server, started by `System::new`.
 #[test]
 #[ignore = "the others start it"]
 fn started_part() {
@@ -331,30 +330,6 @@ fn the_processor_time_can_go_back() {
         assert_eq!(got["cpu_percent"], json!(want), "{second}");
         assert_eq!(got["memory"]["total"], json!(5_u64 << 40));
     }
-}
-
-#[test]
-fn battery_comes_with_the_request() {
-    let s = System::new();
-    for (header, want) in [
-        (
-            "80;Plugged in",
-            json!({"percent": 80, "status": "Plugged in"}),
-        ),
-        ("-5;Charging", json!({"percent": -5, "status": "Charging"})),
-        ("7;", json!({"percent": 7, "status": ""})),
-        ("x;Charging", Value::Null),
-        ("80", Value::Null),
-    ] {
-        let mut stream = s.ask(
-            &format!("GET /api/stats HTTP/1.1\r\nPush-Part-Battery: {header}\r\nX:"),
-            "",
-        );
-        let (_, body) = answer(&mut stream);
-        let got: Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(got["battery"], want, "{header}");
-    }
-    assert!(s.json("/api/stats").get("battery").is_none());
 }
 
 #[test]

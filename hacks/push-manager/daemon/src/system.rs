@@ -13,7 +13,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::RawQuery;
 use axum::http::header::CONTENT_TYPE;
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use rustix::io::Errno;
@@ -32,9 +32,6 @@ use std::thread;
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::time::timeout;
-
-/// All routes are here. false: Go answers them.
-pub const READY: bool = true;
 
 /// Threads of `web::work` for roots, and as many for stats: a broken drive or process can hold them.
 const PLACES: usize = 4;
@@ -90,10 +87,7 @@ fn routes_at(app: Arc<App>, at: At) -> Router {
             "/api/roots",
             any(async move |RawQuery(q): RawQuery| roots(s, q).await),
         )
-        .route(
-            "/api/stats",
-            any(async move |headers: HeaderMap| stats::answer(stats, &headers).await),
-        )
+        .route("/api/stats", any(async move || stats::answer(stats).await))
         .route(
             "/api/unmount",
             any(async move |RawQuery(q): RawQuery| eject(off, q).await),

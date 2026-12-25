@@ -1,7 +1,8 @@
-//! What live, plugins, racks and folders share: one thing at a time here, then the turn of Go.
+//! What live, plugins, racks and folders share: one thing at a time here, then the turn (turns.rs).
 
-use crate::link::{Held, Paths, Turn};
+use crate::link::{Paths, Turn};
 use crate::run::Stop;
+use crate::turns::Held;
 use crate::web::{App, Refused};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -11,20 +12,18 @@ use std::time::{Duration, Instant};
 const WAY: Duration = Duration::from_secs(10);
 
 /// Clones are the same one.
-#[allow(dead_code)] // plugins need it
 #[derive(Clone)]
 pub struct Owner {
     pub app: Arc<App>,
     pub paths: Paths,
     now: Arc<Mutex<Now>>,
-    /// Go's part of the turn that somebody has here.
+    /// The turn in turns.rs of who is at work here.
     held: Arc<Mutex<Option<Held>>>,
     /// Ends a job that waits for the user, see `lend`.
     way: Arc<Mutex<Option<Stop>>>,
 }
 
 /// What we do now.
-#[allow(dead_code)] // plugins need it
 #[derive(Clone, Debug, PartialEq)]
 pub enum Now {
     /// The lock or the clean-up of the start is not done. Nothing may be read or changed.
@@ -36,15 +35,15 @@ pub enum Now {
     Does(Turn),
 }
 
-/// The turn here and at Go. Gives both back when dropped, also after a panic.
+/// The turn here and in turns.rs. Gives both back when dropped, also after a panic.
 #[must_use]
 pub struct Busy {
-    // first: Go has it back before the next one here can ask
-    _held: AtGo,
+    // first: turns.rs has it back before the next one here can ask
+    _held: InTurns,
     _here: Here,
 }
 
-struct AtGo(Arc<Mutex<Option<Held>>>);
+struct InTurns(Arc<Mutex<Option<Held>>>);
 
 struct Here(Arc<Mutex<Now>>);
 
@@ -52,9 +51,8 @@ struct Here(Arc<Mutex<Now>>);
 #[must_use]
 pub struct Lent(Owner);
 
-#[allow(dead_code)] // plugins need it
 impl Owner {
-    /// None: a Go that does not know this slice.
+    /// None: not here, as in some tests.
     pub fn new(app: &Arc<App>) -> Option<Owner> {
         Some(Owner {
             app: app.clone(),
@@ -77,7 +75,7 @@ impl Owner {
     /// Takes the turn, here first. `refuse` makes the error when we do something already: each route
     /// has its own words. It gets what we did when we looked, and may ask `now` and `Live` too. By
     /// then that can be over: the user hears no although a new try would work. That is fine, never
-    /// ask again here. Asks Go, up to 5 s: call it from a thread.
+    /// ask again here. Can wait: call it from a thread.
     pub fn begin(&self, what: Turn, refuse: impl FnOnce(&Now) -> Refused) -> Result<Busy, Refused> {
         if what == Turn::Restart {
             self.clear_the_way();
@@ -96,7 +94,7 @@ impl Owner {
         *lock(&self.held) = Some(held);
         // first: a panic below gives both back
         let busy = Busy {
-            _held: AtGo(self.held.clone()),
+            _held: InTurns(self.held.clone()),
             _here: here,
         };
         if what == Turn::Restart {
@@ -105,7 +103,7 @@ impl Owner {
         Ok(busy)
     }
 
-    /// For a job that waits for the user, for long: nothing may wait for it. Go can prepare an update,
+    /// For a job that waits for the user, for long: nothing may wait for it. An update can be prepared,
     /// and a restart of Live ends the job through `stop`.
     pub fn lend(&self, stop: &Stop) -> Lent {
         let lent = self.yields(stop);
@@ -113,7 +111,7 @@ impl Owner {
         lent
     }
 
-    /// For a job that nobody asked for: the same, but Go's part stays with us.
+    /// For a job that nobody asked for: the same, but the turn stays with us.
     pub fn yields(&self, stop: &Stop) -> Lent {
         *lock(&self.way) = Some(stop.clone());
         Lent(self.clone())
@@ -124,7 +122,7 @@ impl Owner {
         lock(&self.way).is_some()
     }
 
-    /// Before a restart. Asks nothing of Go.
+    /// Before a restart. Takes no turn.
     pub fn clear_the_way(&self) {
         let Some(stop) = lock(&self.way).clone() else {
             return;
@@ -138,7 +136,7 @@ impl Owner {
 }
 
 impl Lent {
-    /// The job goes on. Err: Go does something for too long.
+    /// The job goes on. Err: something else has the turn for too long.
     pub fn back(self, stop: &Stop) -> Result<(), String> {
         *lock(&self.0.way) = None;
         let begun = Instant::now();
@@ -162,10 +160,10 @@ impl Drop for Lent {
     }
 }
 
-impl Drop for AtGo {
+impl Drop for InTurns {
     fn drop(&mut self) {
         let held = lock(&self.0).take();
-        drop(held); // can wait for Go: without the lock
+        drop(held); // without the lock
     }
 }
 

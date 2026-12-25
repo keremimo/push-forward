@@ -32,7 +32,7 @@ signature from a key in the program is enough. Only the hashed format of minisig
 
 ## Test keys
 
-The keys in `hacks/push-manager/src/update/testdata/sign/` are for tests. Their
+The keys in `hacks/push-manager/daemon/src/update/tests/sign/` are for tests. Their
 private halves are in the repo, so everybody can sign with them. A normal build
 refuses them, and a test fails if one of them is in this folder. Only a bench build
 (version ends in `-bench`) can use them. See `hacks/push-manager/README.md`, "Bench

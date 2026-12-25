@@ -1,4 +1,4 @@
-//! our folder for temporary files, files-tmp beside hack.json. only one Rust part has it.
+//! our folder for temporary files, files-tmp beside hack.json. only one worker has it.
 
 use crate::log;
 use rustix::fs::{OFlags, fchown};
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 const NAME: &str = "files-tmp";
 
-/// Makes the folder if needed, puts its owner and mode right, and waits for the Rust part
+/// Makes the folder if needed, puts its owner and mode right, and waits for the worker
 /// before us. Lock is gone with the file. ResourceBusy: it still runs, see `web::exit`.
 /// Second: names that the one before left there.
 pub fn take(config_dir: &Path, wait: Duration) -> io::Result<(File, Vec<OsString>)> {

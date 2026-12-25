@@ -1,5 +1,0 @@
-[
-{"id":"alpha","name":"Alpha","kind":"synth","homepage":"https://box.test","package":{"url":"@/a.zip","version":"2","sha256":"#","size":0,"bundles":["p/Alpha.vst3"],"class_ids":["56535456697461766974616C00000000"]},"presets":[{"name":"In","from":"p/pre/**"},{"name":"Out","from":"**/*.vital","url":"@/o.zip","sha256":"#","size":0}]},
-{"id":"beta","name":"Beta","kind":"effect","homepage":"","package":{"url":"@/b.deb","version":"1.0","sha256":"#","size":0,"bundles":["usr/lib/Beta.vst3","usr/lib/Beta FX.vst3"],"class_ids":["B1B1B1B1B1B1B1B1B1B1B1B1B1B1B1B1"]},"presets":[]},
-{"id":"gamma","name":"Gamma","kind":"synth","homepage":"","package":{"url":"@/g.zip","version":"1","sha256":"#","size":0,"bundles":["Gamma.vst3"],"class_ids":["ABCDEF019182FAEB566D624153675854"]},"presets":[]}
-]

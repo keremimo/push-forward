@@ -11,8 +11,8 @@ brand:
 test:
 	cd core && go test ./...
 
+# The Python helpers of Push Manager. Its Rust: make -C hacks/push-manager test-rust
 test-manager:
-	cd hacks/push-manager/src && go test ./semver ./update ./rscript ./wholefile ./plugintree ./vst3scan ./plugins ./pluginracks ./safestart
 	cd hacks/push-manager/src/plugins/helper && for t in formats unpack plugin_job; do python3 -B test_$$t.py || exit 1; done
 
 test-remote-script:

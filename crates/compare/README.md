@@ -1,38 +1,18 @@
-# Compare: Go against Rust
+# What the Go code did
 
-The code that draws, sends MIDI and writes the shared files moves from Go to Rust. The Rust code must do
-the same as the Go code. This folder holds what the Go code does today, written down as text, and the
-tools that write it. `cargo test` only reads `rec/`: it needs no Go and no Docker.
+The code that draws, sends MIDI and writes the shared files was written in Go, and is now in Rust. `rec/`
+holds what the Go code did, written down as text. `cargo test` reads it: the Rust code must do the same.
 
-```bash
-crates/compare/record.sh                  # record new. Do it after a change of the Go code
-crates/compare/record.sh --check          # record again, name each case that differs from rec/
-crates/compare/record.sh --show Home/star # the lines and the pictures of one case
-crates/compare/prove.sh                   # put mistakes into copies of the Go code: the check must see each
-crates/compare/bench.sh [RUST_PROGRAM]    # time and memory of one list screen, 10,000 times
-crates/compare/fonts.sh [--check]         # write or check the letters for Rust: crates/push-draw/src/fonts.bin
-```
+**These files cannot be made again.** The Go code and the tools that made them are gone. They are in git, in
+the commits before the old Go code of Push Manager was removed. So never change a file in `rec/`. If Rust shall do something
+else on purpose, write that into the test that reads the file.
 
-All need Go and Docker. None contacts a Push, and none opens a real MIDI device.
+The letters are not here: `crates/push-draw/src/fonts.bin` is the source itself. The format is at the top of
+`crates/push-draw/src/text.rs`.
 
-## How it works
-
-1. `overlay.py` copies `core` and `hacks/push-manager/src` to a temporary folder and changes the copy.
-   Each drawing function gets a wrapper that writes down the call. System calls for MIDI go to a stand-in
-   for the kernel (`go/seq`). Each write to a shared file is written down after it happened. The script
-   stops if a text it wants to change is not there the expected number of times, if `core/gfx` or
-   `core/push3` has a function it does not know, and if a shared file is changed in a place it does not
-   know. The sources in the repo never change.
-2. `go/core` and `go/manager` hold the cases. They are Go tests and run in a container.
-3. `compare.py` compares recordings, and checks that the cases reach the Go code. `unreached.txt` lists each
-   place that no case reaches, with the reason. A new place that is not in the list is an error.
-   `rec/coverage.txt` shows which cases cover which function. In Push Manager it looks at each function that
-   draws, sends or stores, and at each function that calls one of them. It does not look at what calls
-   those: that code only decides when.
-
-`go test -overlay` would need no copy, but Go cannot measure coverage together with it.
-
-Time, version and random numbers are fixed. Two recordings of the same code are the same, byte for byte.
+The recordings come from a copy of the Go code in which each drawing function wrote down its calls, and a
+stand-in for the kernel wrote down the MIDI. Time, version and random numbers were fixed. `rec/coverage.txt`
+shows which cases cover which function of the Go code.
 
 ## The files in `rec/`
 

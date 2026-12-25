@@ -19,7 +19,7 @@ push-draw = { path = "../../../crates/push-draw" }
 push-midi = { path = "../../../crates/push-midi" }
 push-screen = { path = "../../../crates/push-screen" }
 regex-lite.workspace = true
-rustix = { workspace = true, features = ["event", "mount", "net", "param", "pipe", "rand", "stdio", "system", "thread", "time"] }
+rustix = { workspace = true, features = ["event", "mount", "net", "param", "rand", "stdio", "thread", "time"] }
 rustls.workspace = true
 rustls-native-certs.workspace = true
 ruzstd.workspace = true

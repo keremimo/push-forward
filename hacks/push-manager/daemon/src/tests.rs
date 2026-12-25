@@ -2,7 +2,6 @@
 //! for the tests.
 
 pub mod go;
-mod old_link;
 pub mod part;
 pub mod worker;
 
@@ -187,8 +186,7 @@ fn routes(app: Arc<App>) -> Router {
         let tmp = app.tmp().as_raw_fd(); // first moment that a slice can make a file there
         fs::write(format!("/proc/self/fd/{tmp}/new"), "").unwrap();
     }
-    let (hand, file, slow, upload, show) =
-        (app.clone(), app.clone(), app.clone(), app.clone(), app);
+    let (slow, upload, show) = (app.clone(), app.clone(), app);
     more.route(
         "/panic",
         any(async || -> StatusCode { panic!("asked for\nin two lines") }),
@@ -225,32 +223,6 @@ fn routes(app: Arc<App>) -> Router {
                 Ok("slow")
             });
             done.await
-        }),
-    )
-    .route(
-        "/file",
-        any(async move || {
-            let n = web::work(move || {
-                let path = file.hello.config_dir.join("song");
-                let song = File::open(path).unwrap();
-                Ok(file.link.hand_over(&song).unwrap().unwrap())
-            });
-            n.await.map(|n| n.to_string())
-        }),
-    )
-    .route(
-        "/flood", // files until the link is full
-        any(async move || {
-            let text = web::work(move || {
-                let null = File::open("/dev/null").unwrap();
-                loop {
-                    let start = Instant::now();
-                    if let Err(e) = hand.link.hand_over(&null) {
-                        return Ok(format!("{:?} {}", e.kind(), start.elapsed().as_millis()));
-                    }
-                }
-            });
-            text.await
         }),
     )
     .route(
@@ -480,7 +452,7 @@ fn go_gone_in_the_middle() {
     write!(slow, "GET /slow HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
     let there = |name: &str| t.0.join(name).exists();
     until("both run", || there("half") && there("slow-begun"));
-    worker.end(); // connections are still open: only the link counts
+    worker.end(); // connections are still open
     worker.want_end(SOON);
     assert!(!there("half"), "leftover");
     assert!(there("slow-done"), "short work ends well");

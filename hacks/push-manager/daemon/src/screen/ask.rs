@@ -1,5 +1,5 @@
 //! Requests inside Push Manager, and to programs on this Push. The first go to our own routes, without a
-//! connection. While Go is in front they go over the link: it has all routes, and gives ours back to us.
+//! connection.
 
 use crate::web::App;
 use axum::body::{Body, to_bytes};
@@ -27,18 +27,7 @@ pub struct Inside(pub Arc<App>);
 
 impl Ask for Inside {
     fn ask(&self, method: &str, path: &str, body: &[u8], limit: Duration) -> Answer {
-        let Some(go) = self.0.link.ask()? else {
-            return here(&self.0, method, path, body, limit);
-        };
-        go.set_write_timeout(Some(limit))?;
-        http(
-            go,
-            |s, d| s.set_read_timeout(Some(d)),
-            method,
-            path,
-            body,
-            limit,
-        )
+        here(&self.0, method, path, body, limit)
     }
 }
 

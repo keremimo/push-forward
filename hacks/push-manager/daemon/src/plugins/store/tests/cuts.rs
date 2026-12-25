@@ -1,4 +1,4 @@
-//! The promise: after a cut at any point (kill, power, the end of Go, one error) the state is the old
+//! The promise: after a cut at any point (kill, power, our own end, one error) the state is the old
 //! or the new one, each file in it is there and whole, and no file of the user has changed or gone.
 //! Each job is cut before each of its steps, and the start after it before each of its steps too.
 

@@ -44,9 +44,6 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 use tokio::sync::oneshot;
 
-/// All routes are here.
-pub const READY: bool = true;
-
 /// Refusals that the user reads.
 pub const NO_ADDRESS: &str = "This build has no update address";
 pub const NEEDS_INSTALLER: &str = "This version needs the installer on a computer";
@@ -56,14 +53,14 @@ pub const HOOK_MISMATCH: &str =
 const BUSY: &str = "an update is already running";
 const NOT_NEWEST: &str = "that is not the newest release";
 
-/// What Go says about this slice, in hello. All paths are absolute.
+/// What hello says about this slice. All paths are absolute.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Paths {
     /// Of the list of releases. "": this build never updates.
     pub url: String,
     /// For the User-Agent.
     pub slug: String,
-    /// Public keys, built into Go's half. See `sign::built_in`.
+    /// Public keys, built in. See `sign::built_in`.
     pub release_keys: String,
     pub bench_keys: String,
     /// <push-hack>/update
@@ -224,7 +221,7 @@ impl Machine for Real {
         Some(disk.f_bavail.saturating_mul(disk.f_frsize))
     }
 
-    /// Our end must not end it. It makes itself a session of its own (Go's main), that needs `unsafe`
+    /// Our end must not end it. It makes itself a session of its own (update/finish.rs), that needs `unsafe`
     /// here.
     fn start_helper(&self, program: &Path) -> Result<apply::End, String> {
         let text = |e: io::Error| e.to_string();
@@ -301,12 +298,10 @@ pub struct Updates {
     apply: Mutex<ApplyState>,
     /// The helper of an update before our start still works.
     helper: AtomicBool,
-    /// What Go has for its screen.
-    told: Mutex<Option<Bar>>,
 }
 
 impl Updates {
-    /// None: a Go that does not know this slice. An update that was cut off ends here first.
+    /// None: not here, as in some tests. An update that was cut off ends here first.
     pub fn new(app: &Arc<App>) -> Option<Arc<Updates>> {
         let setup = Setup::new(app, app.hello.updates.as_ref()?);
         let proc = Path::new("/proc");
@@ -342,13 +337,11 @@ impl Updates {
             link,
             apply: Mutex::default(),
             helper: AtomicBool::new(false),
-            told: Mutex::default(),
         })
     }
 
     /// The daily look. Without an address there is none.
     pub fn begin(self: &Arc<Self>) {
-        self.tell();
         if self.setup.url.is_empty() {
             return;
         }
@@ -366,7 +359,6 @@ impl Updates {
                 if all.setup.settings.get().auto {
                     let _ = all.checker.check(false);
                 }
-                all.tell();
                 thread::sleep(Duration::from_secs(60));
             }
         };
@@ -394,15 +386,6 @@ impl Updates {
         }
     }
 
-    /// Go's screen draws from it, so no frame waits for us.
-    fn tell(&self) {
-        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        let bar = self.bar();
-        if told.as_ref() != Some(&bar) && self.link.update(&bar).is_ok() {
-            *told = Some(bar);
-        }
-    }
-
     fn state(&self) -> ApplyState {
         let state = self.apply.lock().unwrap_or_else(PoisonError::into_inner);
         state.clone()
@@ -410,7 +393,6 @@ impl Updates {
 
     fn set(&self, state: ApplyState) {
         *self.apply.lock().unwrap_or_else(PoisonError::into_inner) = state;
-        self.tell();
     }
 
     /// How the last update ended, until the user has seen it.
@@ -419,7 +401,7 @@ impl Updates {
     }
 
     /// Starts the update to `version`. It must be the newest release that we know, signed, and newer
-    /// than what runs. Nothing else is ever installed. Waits for Go's turn: call it from a thread.
+    /// than what runs. Nothing else is ever installed. Call it from a thread.
     pub fn install(self: &Arc<Self>, version: &str) -> Result<(), Refused> {
         let no = |text: &str| Err(Refused::new(StatusCode::CONFLICT, text));
         let status = self.checker.status();
@@ -453,7 +435,6 @@ impl Updates {
             };
         }
         Outcome::clear(&self.setup.dir); // of an older one: `apply::watch` would take it for its own
-        self.tell();
         let all = self.clone();
         let run = move || {
             let _held = held;
@@ -602,7 +583,6 @@ async fn check(updates: Arc<Updates>, request: Request) -> Answered {
     // its own thread: `work` is not for one that waits for the network
     let look = move || {
         let _ = told.send(all.checker.check(true));
-        all.tell();
     };
     if let Err(e) = thread::Builder::new().name("check".into()).spawn(look) {
         return Err(Refused::new(
@@ -626,7 +606,6 @@ async fn dismiss(updates: Arc<Updates>, request: Request) -> Answered {
     let all = updates.clone();
     work(move || {
         all.checker.dismiss(&version);
-        all.tell();
         Ok(())
     })
     .await?;
@@ -653,7 +632,6 @@ async fn switches(updates: Arc<Updates>, request: Request) -> Answered {
             let text = format!("save failed: {e}");
             Refused::new(StatusCode::INTERNAL_SERVER_ERROR, text)
         })?;
-        all.tell();
         Ok(())
     })
     .await?;

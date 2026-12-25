@@ -17,7 +17,6 @@ pub struct Shop {
     pub stop: Stop,
     pub link: Link,
     recipes: Vec<Recipe>,
-    _go: Arc<std::os::fd::OwnedFd>,
     pub folder: Arc<Temp>,
 }
 
@@ -101,7 +100,6 @@ impl Shop {
     pub fn with(recipes: Vec<Recipe>) -> Shop {
         let folder = Temp::new();
         let top = fs::canonicalize(&folder.0).unwrap();
-        let (link, go) = Link::for_tests();
         for name in ["vst3", "library"] {
             fs::create_dir(top.join(name)).unwrap();
         }
@@ -109,9 +107,8 @@ impl Shop {
             top,
             store: None,
             stop: Stop::default(),
-            link,
+            link: crate::tests::part::link(),
             recipes,
-            _go: Arc::new(go),
             folder: Arc::new(folder),
         };
         sh.open_with(no_sync());
@@ -127,7 +124,6 @@ impl Shop {
             stop: self.stop.clone(),
             link: self.link.clone(),
             recipes: Vec::new(),
-            _go: self._go.clone(),
             folder: self.folder.clone(),
         }
     }

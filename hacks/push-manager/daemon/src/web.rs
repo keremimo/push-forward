@@ -1,9 +1,8 @@
-//! The routes of all slices, and the life of the worker (watch.rs). Its connections come from front.rs, or
-//! from Go while Go is in front.
+//! The routes of all slices, and the life of the worker (watch.rs). Its connections come from front.rs.
 
 use crate::files::steps::Steps;
 use crate::front::{self, Front, pin::Shown};
-use crate::link::{Asks, Hello, Link, Message};
+use crate::link::{Asks, Hello, Link};
 use crate::safestart::{Guard, Hook, hook_in};
 use crate::{brand, log, rest, tmp, watch};
 use axum::Router;
@@ -12,10 +11,6 @@ use axum::http::StatusCode;
 use axum::http::header::{CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
-use axum::routing::any;
-use hyper::server::conn::http1;
-use hyper_util::rt::TokioIo;
-use hyper_util::service::TowerToHyperService;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fs::File;
@@ -30,22 +25,20 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::task::Poll;
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
-use tokio::net::UnixStream;
 use tokio::runtime::Handle;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use tokio::sync::{Semaphore, TryAcquireError};
-use tokio::task::{JoinSet, spawn_blocking};
+use tokio::sync::{Semaphore, TryAcquireError, oneshot};
+use tokio::task::spawn_blocking;
 use tokio::time::timeout_at;
 
-/// Exit code, if the Rust part before us still runs. Go then waits longer for the next start, and
-/// does not count this one. The same number: heldCode in src/rustpart/rustpart.go.
+/// Exit code, if the worker before us still runs. The watcher then waits longer for the next start, and
+/// does not count this one.
 pub const HELD: i32 = 3;
 /// Blocking code at the same time.
 const THREADS: usize = 24;
 /// For the one before us to end.
 const FOLDER_WAIT: Duration = Duration::from_secs(2);
-/// After the link has closed: for running work, then for all. Go promises 1 s.
+/// After the end has begun: for running work, then for all.
 const WORK_WAIT: Duration = Duration::from_millis(500);
 const END_WAIT: Duration = Duration::from_millis(800);
 
@@ -54,19 +47,18 @@ pub const THREAD_WAIT: Duration = Duration::from_secs(if cfg!(test) { 4 } else {
 /// One connection, each direction. hyper's own limit is 400 KB. A longer request head gets 431.
 pub const BUFFER: usize = 64 << 10;
 /// In one request, else 431. hyper's own limit is 100. It makes a list of 64 bytes for each while it
-/// reads a head, for each request: 32 KB, gone after it. So not more than we need: 500, and Go's own.
+/// reads a head, for each request: 32 KB, gone after it. So not more than we need: 500, and some.
 pub const HEADERS: usize = 512;
 
 const BUSY: &str = "Push Manager is busy. Try again in a moment.";
 const BUG: &str = "Push Manager has a bug here, see its log";
 
-/// A free thread. Closed: Go has ended, no work begins any more.
+/// A free thread. Closed: the end has begun, and no work begins any more.
 static PLACES: Semaphore = Semaphore::const_new(THREADS);
 /// The server still has connections.
 static SERVES: AtomicBool = AtomicBool::new(false);
 
 /// What all slices share. What only one needs, it makes itself in `routes`.
-#[allow(dead_code)] // slices need it
 pub struct App {
     pub hello: Hello,
     pub link: Link,
@@ -80,7 +72,7 @@ pub struct App {
     has_screen: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
     /// Is a PIN on the screen?
     pub pin: Shown,
-    /// All routes, for requests from inside. Not set while Go is in front.
+    /// All routes, for requests from inside. Set when all of them are made.
     pub inside: OnceLock<(Handle, Router)>,
 }
 
@@ -90,7 +82,6 @@ pub type Battery = (u8, &'static str);
 /// Takes a WebSocket request. Comes back at once.
 type Sockets = Box<dyn Fn(Asks, TcpStream) + Send + Sync>;
 
-#[allow(dead_code)] // slices need it
 impl App {
     /// Who gets the WebSocket requests. Only one can.
     pub fn on_socket(&self, f: impl Fn(Asks, TcpStream) + Send + Sync + 'static) {
@@ -161,7 +152,7 @@ impl App {
         }
     }
 
-    /// May we begin this slice by ourselves? Else it belongs to Go.
+    /// Does this slice work here? A test can have less.
     pub fn owns(&self, slice: &str) -> bool {
         self.hello.owns.iter().any(|s| s == slice)
     }
@@ -171,7 +162,7 @@ impl App {
         self.quiet.load(Ordering::Relaxed)
     }
 
-    /// Runs `f` when Go has ended, right before we do: to remove a temporary file that is open. First
+    /// Runs `f` right before we end: to remove a temporary file that is open. First
     /// make the file, then call this, and drop the answer when the file has its place. Each `f` has
     /// its own thread, and 300 ms. Too late: runs at once.
     pub fn at_end(&self, f: impl FnOnce() + Send + 'static) -> AtEnd {
@@ -202,7 +193,7 @@ impl App {
         self.quiet.store(on, Ordering::Relaxed);
     }
 
-    /// The functions of `at_end`, as when Go ends.
+    /// The functions of `at_end`, as at the end.
     pub fn run_ends(&self) {
         let all = {
             let mut ends = self.at_end.lock().unwrap();
@@ -242,7 +233,6 @@ pub struct Refused {
 }
 
 impl Refused {
-    #[allow(dead_code)] // slices need it
     pub fn new(status: StatusCode, text: impl Into<String>) -> Refused {
         let text = text.into();
         Refused { status, text }
@@ -257,7 +247,7 @@ impl IntoResponse for Refused {
     }
 }
 
-/// No thread free, or no answer from Go.
+/// No thread free.
 pub fn busy() -> Refused {
     Refused::new(StatusCode::SERVICE_UNAVAILABLE, BUSY)
 }
@@ -273,7 +263,6 @@ fn bug() -> Refused {
 /// gone. A panic is an error of this request only. No thread free for 10 s: 503, and `f` never runs.
 /// `f` must not wait for the network or for other work: it would hold a thread. It touches no drive:
 /// one that hangs could take all threads. Who does has a limit of its own, see files/drives.rs.
-#[allow(dead_code)] // slices need it
 pub async fn work<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, Refused> + Send + 'static,
 ) -> Result<T, Refused> {
@@ -298,17 +287,6 @@ pub async fn work_until<T: Send + 'static>(
         f()
     });
     done.await.unwrap_or_else(|_| Err(bug()))
-}
-
-/// The part behind Go. Comes back only with an error at the start: the end of Go ends it.
-pub fn run(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Error {
-    std::panic::set_hook(Box::new(|info| log::line(&format!("panic: {info}"))));
-    let begin = || {
-        let (link, hello) = Link::from_stdin()?;
-        start(link, hello, None, slices, routes)
-    };
-    let Err(e) = begin();
-    e
 }
 
 /// The worker. `door`: port 7701, already open. Comes back only with an error at the start.
@@ -340,7 +318,7 @@ pub fn alone(
         let roots: Vec<_> = hello.roots.iter().map(|r| r.to_string_lossy()).collect();
         log::line(&format!("Allowed roots: {}", roots.join(", ")));
     }
-    let Err(e) = start(Link::here(&hello), hello, Some((front, door)), &[], routes);
+    let Err(e) = start(Link::here(&hello), hello, front, door, routes);
     e
 }
 
@@ -356,7 +334,7 @@ fn end_quiet(app: &App) {
     }
 }
 
-/// After `run` or `alone`.
+/// After `alone`.
 pub fn exit(e: io::Error) -> ! {
     if e.kind() == io::ErrorKind::ResourceBusy {
         std::process::exit(HELD) // no line: who starts us says it, but not each time
@@ -368,8 +346,8 @@ pub fn exit(e: io::Error) -> ! {
 fn start(
     link: Link,
     hello: Hello,
-    front: Option<(Front, TcpListener)>,
-    slices: &[&str],
+    front: Front,
+    door: TcpListener,
     routes: impl FnOnce(Arc<App>) -> Router,
 ) -> io::Result<Infallible> {
     push_midi::log_to(log::line);
@@ -377,14 +355,14 @@ fn start(
     let began = Instant::now();
     let app = Arc::new(App::new(hello, link, OnceLock::new()));
 
-    // before anything that waits: this thread sees that Go, or the program, has ended
-    let (send, messages) = unbounded_channel();
+    // before anything that waits: this thread ends us
+    let (over, ended) = oneshot::channel::<()>();
     let ears = app.clone();
-    thread::Builder::new().name("link".into()).spawn(move || {
-        let code = exit_code(|| ears.link.listen(|message| _ = send.send(message)));
-        drop(send);
+    thread::Builder::new().name("end".into()).spawn(move || {
+        ears.link.await_end();
+        drop(over);
         let _ = catch_unwind(AssertUnwindSafe(|| end(&ears.at_end)));
-        std::process::exit(code)
+        std::process::exit(0)
     })?;
 
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -397,7 +375,7 @@ fn start(
     };
     let (folder, old) = tmp::take(&app.hello.config_dir, FOLDER_WAIT)?;
     let _ = app.tmp.set(folder);
-    if app.quiet() && front.is_some() {
+    if app.quiet() {
         let app = app.clone();
         thread::Builder::new()
             .name("quiet".into())
@@ -409,55 +387,30 @@ fn start(
         term.recv().await;
         ears.link.close(); // same way out
     });
-    if front.is_some() {
-        runtime.spawn(watch::answer());
-    }
-    if !slices.is_empty() || front.is_some() {
-        log::line(&format!(
-            "ready for {} {} after {} ms{}{}",
-            app.hello.name,
-            app.hello.version,
-            began.elapsed().as_millis(),
-            if slices.is_empty() { "" } else { ": " },
-            slices.join(", ")
-        ));
-    }
-    app.link.ready(slices)?;
+    runtime.spawn(watch::answer());
+    log::line(&format!(
+        "ready for {} {} after {} ms",
+        app.hello.name,
+        app.hello.version,
+        began.elapsed().as_millis()
+    ));
     if !old.is_empty() {
         let app = app.clone();
         thread::Builder::new().spawn(move || tmp::remove(app.tmp(), old))?;
     }
 
     SERVES.store(true, Ordering::SeqCst);
-    match front {
-        None => runtime.block_on(serve(routes, messages, &app)),
-        Some((front, door)) => {
-            let _ = app.inside.set((runtime.handle().clone(), routes.clone()));
-            let routes = front::routes(&app, front, routes);
-            runtime.block_on(async {
-                let door = tokio::net::TcpListener::from_std(door)?;
-                let mut messages = messages;
-                let end = async move { while messages.recv().await.is_some() {} };
-                front::serve(door, app.clone(), routes, end).await;
-                io::Result::Ok(())
-            })?;
-        }
-    }
+    let _ = app.inside.set((runtime.handle().clone(), routes.clone()));
+    let routes = front::routes(&app, front, routes);
+    runtime.block_on(async {
+        let door = tokio::net::TcpListener::from_std(door)?;
+        let end = async move { _ = ended.await };
+        front::serve(door, app.clone(), routes, end).await;
+        io::Result::Ok(())
+    })?;
     SERVES.store(false, Ordering::SeqCst);
     loop {
         thread::park(); // `end` ends us. runtime lives: work still runs
-    }
-}
-
-/// 0: Go has closed the link. 1: it broke, or we have a bug.
-fn exit_code(listen: impl FnOnce() -> io::Result<()>) -> i32 {
-    match catch_unwind(AssertUnwindSafe(listen)) {
-        Ok(Ok(())) => 0,
-        Ok(Err(e)) => {
-            log::line(&format!("control link: {e}"));
-            1
-        }
-        Err(_) => 1, // logged by the hook
     }
 }
 
@@ -490,53 +443,9 @@ fn end(ends: &Mutex<Ends>) {
     let _ = wait.recv_timeout(END_WAIT.saturating_sub(start.elapsed())); // until all have dropped it
 }
 
-/// Until the link closes. Then all connections are dropped, and with them their open uploads.
-async fn serve(routes: Router, mut messages: UnboundedReceiver<Message>, app: &App) {
-    let routes = TowerToHyperService::new(routes);
-    let mut open = JoinSet::new();
-    loop {
-        let next = poll_fn(|cx| {
-            while let Poll::Ready(Some(_)) = open.poll_join_next(cx) {}
-            messages.poll_recv(cx)
-        });
-        let stream = match next.await {
-            Some(Message::Conn(stream)) => stream,
-            Some(Message::Quiet(on)) => {
-                app.quiet.store(on, Ordering::Relaxed);
-                continue;
-            }
-            Some(Message::Socket(asks, stream)) => {
-                app.socket(asks, stream);
-                continue;
-            }
-            None => return open.shutdown().await, // dropping the set would only mark them
-        };
-        let stream = match UnixStream::from_std(stream) {
-            Ok(stream) => stream,
-            Err(e) => {
-                log::line(&format!("conn: {e}"));
-                continue;
-            }
-        };
-        // no time limits here, Go has them. an idle connection stays until Go closes it
-        let mut served = http1::Builder::new()
-            .header_read_timeout(None)
-            .max_buf_size(BUFFER)
-            .max_headers(HEADERS)
-            .serve_connection(TokioIo::new(stream), routes.clone());
-        open.spawn(async {
-            let _ = (&mut served).await; // Err: client went away, or a bad request, which hyper has answered
-            rest::close(served.into_parts().io.into_inner()).await
-        });
-    }
-}
-
 fn around(slices: Router) -> Router {
     let nothing = async || front::nothing();
-    slices
-        .route("/ping", any(async || "ok\n")) // Go asks it when an answer takes long
-        .fallback(nothing)
-        .layer(from_fn(catch))
+    slices.fallback(nothing).layer(from_fn(catch))
 }
 
 /// A panic in a route: 500, and the connection lives on if the body has ended.
@@ -555,13 +464,6 @@ async fn catch(request: Request, next: Next) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_broken_link_or_a_panic_ends_with_1() {
-        assert_eq!(exit_code(|| Ok(())), 0);
-        assert_eq!(exit_code(|| Err(io::Error::other("made up"))), 1);
-        assert_eq!(exit_code(|| panic!("asked for")), 1);
-    }
 
     // from outside not to be seen: waiting work goes with its connection too
     #[test]

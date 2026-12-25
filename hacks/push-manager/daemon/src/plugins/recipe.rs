@@ -1,4 +1,4 @@
-//! Plugins that we can install. Go sends the list, recipes.json.
+//! Plugins that we can install. The list: recipes.json.
 
 use serde_json::Value;
 

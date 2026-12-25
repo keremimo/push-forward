@@ -1,5 +1,5 @@
 //! A stick that is pulled out: the image of a mounted drive is copied as it is on the disk, and read
-//! like a new drive. The cases are those of Go's files_drive_test.go. Run: make test-rust (Docker)
+//! like a new drive. Run: make test-rust (Docker)
 
 use super::*;
 use std::collections::BTreeMap;

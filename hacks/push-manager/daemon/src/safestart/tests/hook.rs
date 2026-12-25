@@ -95,19 +95,3 @@ fn the_process_says_if_it_has_the_hook() {
     }
     assert_eq!(hook_in(Path::new("/none")), Hook::Unknown);
 }
-
-#[test]
-fn the_age_is_that_of_the_youngest_push3() {
-    let proc = procs(&[PLAIN, PLAIN, LIVE]);
-    let put = |name: &str, text: &str| fs::write(proc.0.join(name), text).unwrap();
-    let age = || age(&Proc(proc.0.clone()));
-    assert_eq!(age(), None);
-    put("uptime", "100.50 1.0\n");
-    let stat = |ticks: u32| format!("70 (a b) c) S {} {ticks} 9 9\n", "1 ".repeat(18).trim());
-    put("70/stat", &stat(5000));
-    put("71/stat", &stat(9000));
-    put("72/stat", &stat(10000));
-    assert_eq!(age(), Some(Duration::from_millis(10_500)));
-    put("71/stat", "71 (Push3) S 1");
-    assert_eq!(age(), Some(Duration::from_millis(50_500)));
-}

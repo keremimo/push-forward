@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::thread;
 use tokio::sync::oneshot;
 
-/// The guard with Go's turn: no job, restart or update beside a change. Also in read-only mode: that
+/// The guard with the turn: no job, restart or update beside a change. Also in read-only mode: that
 /// is about files.
 pub struct Changes {
     pub guard: Arc<Guard>,

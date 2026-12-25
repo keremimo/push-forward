@@ -24,14 +24,6 @@ impl Node {
             "plugins": self.plugins.iter().map(plugin).collect::<Value>(),
         })
     }
-
-    /// The folder with these names, from here.
-    #[allow(dead_code)] // the screen needs it
-    pub fn find(&self, path: &[&str]) -> Option<&Node> {
-        path.iter().try_fold(self, |node, name| {
-            node.folders.iter().find(|f| f.name == *name)
-        })
-    }
 }
 
 /// Folders of the user in their order, without empty ones. Then the plugins that are in none, below

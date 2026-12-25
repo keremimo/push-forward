@@ -19,7 +19,7 @@ use ureq::tls::{Certificate, RootCerts, TlsConfig};
 /// To connect, and to hear the first word.
 const CONNECT: Duration = Duration::from_secs(30);
 /// Of a download without a byte.
-const STALL: Duration = Duration::from_secs(60);
+const STALL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 const STALLED: &str = "no data came for too long";
 
 /// Made at the first use: the list of certificates is long.
@@ -113,7 +113,9 @@ impl Client {
     }
 }
 
-/// See `link::Download`. A thread of its own gets it, so that `stop` ends also a read that waits.
+/// The body of a download, as it comes. No limit in all, 60 s without a byte. Its end (0 bytes) comes
+/// only when all went well. Else an error: half a sentence. A thread of its own gets it, so that `stop`
+/// ends also a read that waits.
 pub struct Download {
     ours: UnixStream,
     began: bool,

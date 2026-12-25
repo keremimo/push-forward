@@ -16,7 +16,7 @@ const LIVE: &str = "Live 12.4.25b1";
 const ON: &str = r#"{"enabled": true}"#;
 const OFF: &str = r#"{"enabled": false}"#;
 
-/// `Live` over a made-up Push, without a guard. Go says yes to all.
+/// `Live` over a made-up Push, without a guard. The turn is always free.
 struct Bench {
     part: Part,
     made: Arc<Made>,
@@ -94,7 +94,7 @@ fn blind() -> Arc<Made> {
     Made::blind(|_, _| Ok(()))
 }
 
-// ── the switch, as vst3scan_test.go ────────────────────────────────────────
+// ── the switch ────────────────────────────────────────
 
 #[test]
 fn vst3_state_and_plugins() {
@@ -243,7 +243,7 @@ fn vst3_bad_requests() {
     assert_eq!(b.get()["state"], "off");
 }
 
-/// F35, and who else is at work. Nothing stops, Go is not asked.
+/// F35, and who else is at work. Nothing stops, nobody asks for the turn.
 #[test]
 fn vst3_refused_while_something_goes_on() {
     let b = Bench::new(Some(0), blind());
@@ -294,7 +294,7 @@ fn a_switch_that_changes_nothing_ends_nothing() {
     assert!(!stop.stopped());
 }
 
-// ── restart, as restart_test.go ────────────────────────────────────────────
+// ── restart ────────────────────────────────────────────
 
 #[test]
 fn restart() {
@@ -640,7 +640,7 @@ fn which_live_runs_now() {
     assert_eq!(b.live.number(), None);
 }
 
-/// Script, folders and environment of the real one: what Go says in hello.
+/// Script, folders and environment of the real one: what hello says.
 #[test]
 fn the_guard_gets_the_environment_of_hello() {
     let part = Part::with(|hello| hello["environment"] = json!(["RUNLEVEL=5", "A=b=c"]));

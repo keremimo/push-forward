@@ -1,12 +1,10 @@
 //! Is Push Hack's screen loaded in the Push app that runs now, and how long? Read from the process
 //! itself: a file only says what a start wanted.
 
-use crate::live::look::Proc;
 use rustix::io::Errno;
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::time::Duration;
 
 /// Does the running Push app have push_hook.so?
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,32 +71,6 @@ fn hook_of(process: &Path) -> Hook {
 
 fn ended(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::NotFound || Errno::from_io_error(e) == Some(Errno::SRCH)
-}
-
-/// Age of the youngest process named Push3: the hook loads with it. It ignores the display mode in its
-/// first 8 s (BOOT_GRACE_SECS in push_hook.c), a splash inside that time is never drawn.
-#[allow(dead_code)] // the screen needs it
-pub fn age(proc: &Proc) -> Option<Duration> {
-    let up = proc.uptime()?;
-    let all = fs::read_dir(&proc.0).ok()?.flatten();
-    let ages = all
-        .filter(|one| is_number(&one.file_name()))
-        .filter_map(|one| {
-            let name = fs::read(one.path().join("comm")).ok()?;
-            if name.trim_ascii() != b"Push3" {
-                return None;
-            }
-            let start = start(&fs::read_to_string(one.path().join("stat")).ok()?)?;
-            Some(up.saturating_sub(start))
-        });
-    ages.min()
-}
-
-/// Field 22 of /proc/N/stat, in 1/100 s. The name is field 2 and can hold spaces and brackets.
-fn start(stat: &str) -> Option<Duration> {
-    let (_, rest) = stat.rsplit_once(')')?;
-    let ticks: u64 = rest.split_whitespace().nth(19)?.parse().ok()?;
-    Some(Duration::from_millis(ticks.checked_mul(10)?))
 }
 
 #[cfg(test)]

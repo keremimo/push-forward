@@ -875,7 +875,7 @@ makes these pages: filter and amp envelope, oscillator 1, 2 and 3, mixer, filter
 and filter 2, LFO 1 and 2, glide and output. If it finds fewer than 8 controls, it uses
 the plugin's first 32 parameters. A parameter that changes the preset is first, when the
 plugin has one. Surge XT, Vital and Valhalla Supermassive do not have one. Vital has pages picked by hand
-(`hacks/push-manager/src/pluginracks/pages.go`): filter 1 and amp envelope, oscillator 1,
+(`hacks/push-manager/daemon/src/racks/params.rs`): filter 1 and amp envelope, oscillator 1,
 2 and 3, filter 2 and envelope 2, LFOs, effects, macros.
 
 Turn it on in the web UI: System page, VST3 PLUGINS card, **Racks and encoders on Push**.

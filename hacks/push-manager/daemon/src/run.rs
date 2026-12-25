@@ -51,7 +51,6 @@ pub struct On {
     number: u64,
 }
 
-#[allow(dead_code)] // plugins need it
 impl Stop {
     pub fn stop(&self) {
         let mut all = self.lock();
@@ -120,7 +119,6 @@ impl User {
 }
 
 /// One run of a helper, in a group of its own. At its end nothing of the group stays.
-#[allow(dead_code)] // plugins need it
 #[derive(Clone)]
 pub struct Run {
     /// None: ableton
@@ -172,7 +170,6 @@ impl From<io::Error> for RunError {
     }
 }
 
-#[allow(dead_code)] // plugins need it
 impl Run {
     /// As user ableton with nothing else of ours, nice 19, 16 MB of output at most.
     pub fn helper(limit: Duration) -> Run {

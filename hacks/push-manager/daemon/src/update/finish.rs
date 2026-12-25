@@ -24,7 +24,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// Word in the command line of the helper. Push Managers of all versions look for it.
 pub const FINISH: &str = "-finish-update";
-/// More for Go's main: it hands over to this program.
+/// For a program that is still half Go: it hands over to its half in Rust. Nothing to us.
 pub const IN_RUST: &str = "-finish-in-rust";
 pub const RESULT: &str = "last_result.json";
 
@@ -38,7 +38,7 @@ const HEALTH_WAIT: Duration = Duration::from_secs(30);
 /// It must still answer after this.
 const STABLE: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_millis(500);
-/// For one run of a service script. Go waited for ever.
+/// For one run of a service script.
 const SCRIPT_WAIT: Duration = Duration::from_secs(120);
 
 /// How the last update ended. The page and the screen show it once.

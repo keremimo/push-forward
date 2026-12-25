@@ -1,5 +1,5 @@
 //! The bar about a new version of Push Hack, over all tabs. Button 8 opens a question, then 7 is OK and 8
-//! is CANCEL: two quick presses never install. As Go's ui_update.go. Go still does the update itself.
+//! is CANCEL: two quick presses never install. The update itself: update/mod.rs.
 
 use super::super::{Push, lock};
 use super::*;
@@ -32,7 +32,7 @@ fn light(name: &str) -> u8 {
     palette::index(name).unwrap_or(0)
 }
 
-/// What Go knows. Texts that are empty: nothing.
+/// What the updater knows. Texts that are empty: nothing.
 #[derive(Clone, Default)]
 pub struct Info {
     /// Version that can be installed.

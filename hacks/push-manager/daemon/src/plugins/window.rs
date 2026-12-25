@@ -20,7 +20,7 @@
 //!
 //! The plugin ":setup" is the installer that needs the user, see window/setup.rs.
 //!
-//! The WebSocket itself comes from Go, see `App::on_socket` and window/socket.rs.
+//! The WebSocket itself comes from front.rs, see `App::on_socket` and window/socket.rs.
 
 mod awake;
 mod known;

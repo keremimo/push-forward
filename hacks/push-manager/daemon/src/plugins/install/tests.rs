@@ -116,7 +116,7 @@ fn wrong_hash() {
     sh.want_file(sh.so("Vital.vst3"), "one");
 }
 
-/// Go refuses or fails: its words are on the page.
+/// A download that fails: its words are on the page.
 #[test]
 fn fetch_refuses() {
     let mut sh = Bench::new();
@@ -526,7 +526,7 @@ fn user_id() {
     assert_eq!(state.user_id("Örnek 2"), "user--rnek-2");
 }
 
-/// The list that Go sends.
+/// Our own list.
 #[test]
 fn recipes_valid() {
     let all: Vec<serde_json::Value> =

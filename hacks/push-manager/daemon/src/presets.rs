@@ -22,9 +22,6 @@ use std::thread;
 use std::time::Instant;
 use tokio::sync::oneshot;
 
-/// All routes are here.
-pub const READY: bool = true;
-
 /// Of the page's filter, in its order.
 const CATEGORIES: [&str; 5] = [INSTRUMENTS, AUDIO, MIDI, DRUMS, OTHER];
 const INSTRUMENTS: &str = "Instruments";

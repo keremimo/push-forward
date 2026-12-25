@@ -1,4 +1,4 @@
-//! log lines: stderr, the same as Go's. whole lines at once: both write there.
+//! log lines: stderr. whole lines at once: watcher, worker and guard write there.
 
 use std::io::Write;
 use std::sync::OnceLock;

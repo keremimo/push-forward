@@ -141,3 +141,9 @@ fn asks_a_router_while_quiet_ends() {
 fn lock<T>(all: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     all.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// Only a link, for what needs no `App`.
+pub fn link() -> Link {
+    let hello: Value = serde_json::from_str(&hello(std::path::Path::new("/tmp"), false)).unwrap();
+    Link::here(&Hello::read(&hello["hello"]).unwrap())
+}
