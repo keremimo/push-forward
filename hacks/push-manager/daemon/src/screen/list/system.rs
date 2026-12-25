@@ -30,7 +30,11 @@ const TEXTS: [(&str, &str); 4] = [
     ),
     (
         "unchecked",
-        "Not ready: Push Hack cannot check if its screen is off. Do not start the update. Run uninstall.sh from a computer first.",
+        concat!(
+            "Not ready: ",
+            env!("PRODUCT"),
+            " cannot check if its screen is off. Do not start the update. Run uninstall.sh from a computer first."
+        ),
     ),
     (
         "ready",
@@ -40,7 +44,11 @@ const TEXTS: [(&str, &str); 4] = [
 
 const ASK: [&str; 4] = [
     "Prepare for update?",
-    "Hacks stop now, and Push Hack's screen is off after the next start. Continue?",
+    concat!(
+        "Hacks stop now, and ",
+        env!("PRODUCT"),
+        "'s screen is off after the next start. Continue?"
+    ),
     "",
     "Press button 1 again to confirm. Any other key cancels.",
 ];
@@ -252,7 +260,7 @@ impl System {
             } else {
                 let why = text(&now, "reason");
                 format!(
-                    "Push Hack's screen is off after the next start ({why}). Open Push Manager in a browser."
+                    "{NAME}'s screen is off after the next start ({why}). Open Push Manager in a browser."
                 )
             };
             let mut u = lock(&prepare);
@@ -291,7 +299,7 @@ impl System {
         let minutes = number(s, "uptime_seconds") as u64 / 60;
         left.push(("Uptime", format!("{}h {:02}m", minutes / 60, minutes % 60)));
 
-        let mut right = vec![("Push Hack", format!("v{}", p.app.hello.version))];
+        let mut right = vec![(NAME, format!("v{}", p.app.hello.version))];
         if let Some(why) = p.list.update.refused() {
             right.push(("Updates", why));
         }

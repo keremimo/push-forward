@@ -1,7 +1,12 @@
 # The Go of the releases, also for the tests
 export GOTOOLCHAIN := go$(shell cat .go-version)
 
-.PHONY: test test-manager test-remote-script test-scripts test-hacks test-race test-all vet
+.PHONY: test test-manager test-remote-script test-scripts test-hacks test-race test-all vet brand
+
+# Name of brand.env into the marked places of the texts for users
+brand:
+	. ./brand.env && for F in README.md MANUAL.md; do \
+	  sed "s|<!-- brand -->[^<]*<!-- /brand -->|<!-- brand -->$$NAME<!-- /brand -->|g" $$F >$$F.new && mv $$F.new $$F || exit 1; done
 
 test:
 	cd core && go test ./...
@@ -15,10 +20,10 @@ test-remote-script:
 
 # package-release.sh on a copy of the repo (needs make, python3), the keys for push-manager, sign-release.sh in a
 # clone (Go, git; real minisign with MINISIGN=...), the version of the committed programs, then install.sh --repair against a
-# made-up Push. install and uninstall: make -C hacks/push-display test-guard
+# made-up Push, and moves to and from the original. install and uninstall: make -C hacks/push-display test-guard
 BOX = sh scripts/box.sh debian:bookworm-slim /repo . installer ""
 # With the sources of push-manager
-BOX_RUST = sh scripts/box.sh debian:bookworm-slim /repo . "installer keys Cargo.toml Cargo.lock crates/push-draw crates/push-midi crates/push-screen crates/push-shm crates/plugin-link core/livedevice/templates" ""
+BOX_RUST = sh scripts/box.sh debian:bookworm-slim /repo . "installer LICENSE THIRD-PARTY.txt keys Cargo.toml Cargo.lock crates/push-draw crates/push-midi crates/push-screen crates/push-shm crates/plugin-link core/livedevice/templates" ""
 test-scripts:
 	sh scripts/test/ok.sh package_test bash scripts/test/package_test.sh
 	sh scripts/test/ok.sh release_keys_test bash scripts/test/release_keys_test.sh
@@ -26,6 +31,8 @@ test-scripts:
 	sh scripts/test/ok.sh programs_test $(BOX_RUST) sh /repo/scripts/test/programs_test.sh
 	sh scripts/test/ok.sh repair_test $(BOX) bash /repo/scripts/test/repair_test.sh
 	sh scripts/test/ok.sh links_test $(BOX) bash /repo/scripts/test/links_test.sh
+	sh scripts/test/ok.sh name_test bash scripts/test/name_test.sh
+	sh scripts/test/ok.sh moveover_test bash scripts/test/moveover_test.sh
 
 # What community hacks rely on, against the committed programs (Docker, Go; under a minute): docs/contract.md
 test-hacks:
@@ -38,6 +45,7 @@ test-race:
 
 # Before a release. Docker, Go, Rust, python3; more than an hour, so not after each change
 test-all: test vet test-race test-manager test-remote-script test-hacks test-scripts
+	scripts/third-party.sh check
 	$(MAKE) -C hacks/push-display test-guard test-rust test-compare
 	$(MAKE) -C hacks/push-manager test-rust
 	$(MAKE) -C hacks/push-catalog test-rust

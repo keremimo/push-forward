@@ -154,7 +154,7 @@ impl Surface {
             Owner::Outside => Ok(()),
             Owner::App if app == self.app => Ok(()),
             Owner::App => Err(format!("the surface belongs to {}", self.app)),
-            Owner::Home => Err("the surface belongs to Push Hack Home".into()),
+            Owner::Home => Err("the surface belongs to Home".into()),
         }
     }
 

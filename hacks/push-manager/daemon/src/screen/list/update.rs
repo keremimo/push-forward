@@ -119,7 +119,7 @@ impl Bar {
             return String::new();
         }
         let line = match r.ok {
-            true => format!("Push Hack updated to {}", r.version),
+            true => format!("{NAME} updated to {}", r.version),
             false => format!(
                 "Update to {} failed and was rolled back: {}",
                 r.version, r.error
@@ -134,7 +134,7 @@ impl Bar {
         match &*i.phase {
             "" => {}
             "failed" => return ascii(&format!("Update failed: {}", i.error), 120),
-            phase => return format!("Updating Push Hack to {}: {phase}...", i.version),
+            phase => return format!("Updating {NAME} to {}: {phase}...", i.version),
         }
         if let Some((note, _)) = self
             .note
@@ -144,7 +144,7 @@ impl Bar {
             return ascii(note, 120);
         }
         match self.result() {
-            line if line.is_empty() => format!("Push Hack {} is available", self.info.pending),
+            line if line.is_empty() => format!("{NAME} {} is available", self.info.pending),
             line => line,
         }
     }
@@ -196,7 +196,7 @@ impl Update {
             let (x, y) = ((W - WIDE) / 2, TOP + (HIGH - TALL) / 2);
             c.fill(x - 2, y - 2, WIDE + 4, TALL + 4, bar());
             c.fill(x, y, WIDE, TALL, DARK);
-            let ask = format!("Install Push Hack {}?", b.info.pending);
+            let ask = format!("Install {NAME} {}?", b.info.pending);
             for (line, down, ink) in [
                 (&*ask, 22, bar()),
                 (
@@ -217,7 +217,7 @@ impl Update {
             let new = &b.info.installer;
             let offer = match new.is_empty() {
                 true => String::new(),
-                false => format!("Push Hack {new} is available. {NEEDS_INSTALLER}"),
+                false => format!("{NAME} {new} is available. {NEEDS_INSTALLER}"),
             };
             match b.result() {
                 line if line.is_empty() => ascii(&offer, 120),

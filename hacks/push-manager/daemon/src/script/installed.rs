@@ -50,7 +50,7 @@ fn version(text: &str) -> String {
 pub fn remove_old(script: &Script, name: &str) -> Result<(), Refused> {
     let no = |status, text: &str| Err(Refused::new(status, text));
     if !OLD.contains(&name) {
-        return no(StatusCode::BAD_REQUEST, "not an old Push Hack script");
+        return no(StatusCode::BAD_REQUEST, "not an old script of ours");
     }
     if !script.root.join("PushHack/__init__.py").exists() {
         return no(StatusCode::CONFLICT, "PushHack is not installed");

@@ -196,10 +196,7 @@ fn the_turn_comes_before_the_stop() {
     let no = live.switch(true).unwrap_err();
     assert_eq!(
         (no.status, no.text.as_str()),
-        (
-            StatusCode::CONFLICT,
-            "Push Hack is being updated. Try again when it is done."
-        )
+        (StatusCode::CONFLICT, crate::turns::UPDATE)
     );
     assert!(made.calls().is_empty());
     assert_eq!(part.owner.now(), Now::Nothing);

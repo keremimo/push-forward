@@ -16,7 +16,7 @@ size() { wc -c <"$1" | tr -d ' '; }
 COPY=$(mktemp -d)
 trap 'rm -rf "$COPY"' EXIT
 mkdir -p "$COPY/hacks/push-manager/src/plugins"
-cp -R VERSION brand.env keys Cargo.toml Cargo.lock scripts crates core "$COPY/"
+cp -R VERSION LICENSE THIRD-PARTY.txt brand.env keys Cargo.toml Cargo.lock scripts crates core "$COPY/"
 cp -R hacks/push-manager/daemon hacks/push-manager/window "$COPY/hacks/push-manager/"
 cp hacks/push-manager/hack.json hacks/push-manager/push-manager "$COPY/hacks/push-manager/"
 for D in plugins/helper pluginracks ui; do cp -R "hacks/push-manager/src/$D" "$COPY/hacks/push-manager/src/$D"; done
@@ -25,7 +25,7 @@ SOURCES=$COPY/scripts/program-sources.sh
 sh "$SOURCES" check || { echo "FAIL: check says no to a copy that is in order"; exit 1; }
 for F in hacks/push-manager/src/plugins/helper/formats.py hacks/push-manager/src/plugins/helper/unpack.py \
     hacks/push-manager/src/plugins/helper/plugin_job.py hacks/push-manager/src/pluginracks/plugin_info.py \
-    core/livedevice/templates/vst3-instrument.adg.xml VERSION brand.env hacks/push-manager/src/ui/index.html; do
+    core/livedevice/templates/vst3-instrument.adg.xml VERSION THIRD-PARTY.txt brand.env hacks/push-manager/src/ui/index.html; do
     cp "$F" "$COPY/was"
     printf ' ' >>"$COPY/$F"
     ! sh "$SOURCES" check 2>/dev/null || { echo "FAIL: nobody sees a change in $F"; exit 1; }

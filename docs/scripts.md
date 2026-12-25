@@ -47,15 +47,17 @@ With `--yes` or `--dry-run` the scripts do not ask. They stop, and you run the s
 | `--hack <id>` | Deploy only this hack |
 | `--build` | Build from source. Default: deploy the pre-built binary |
 | `--bench` | Allow a bench build, see below. For tests only |
-| `--repair` | Bring Push Hack back after a system update, see below. Not together with `--hack` or `--build` |
+| `--repair` | Bring this software back after a system update, see below. Not together with `--hack` or `--build` |
 | `--dry-run` | Print the actions without doing them |
 | `--yes` | Skip the confirmation prompt. It is not a yes to a new SSH key or a new AbletonOS version |
 
 When it deploys `push-manager` (or all hacks), `install.sh` also copies `remote-script/PushHack` to `/data/Music/Ableton/User Library/Remote Scripts/PushHack`. You then pick `PushHack` in a control-surface slot in Live's Preferences (Input and Output: None) and restart Live. If it finds an old `PushHackBrowser` or `PushHackArrangement`, it warns and leaves it alone.
 
-`push-display` is handled by `./scripts/install.sh`. It copies `push_hook.so` and the start check (`start-guard`, `guard-watch`, `known-os`). Its `service.initd` puts the line that asks the start check into Push3's init script, and restarts Push3 once. If the Push has no `timeout` program, the line is left out, and Push Hack's screen is off after the next start. The script says so: turn the Push off and on, and use `uninstall.sh` before an AbletonOS update. For a standalone re-deploy of `push-display`, use `deploy.sh` below.
+`push-display` is handled by `./scripts/install.sh`. It copies `push_hook.so` and the start check (`start-guard`, `guard-watch`, `known-os`). Its `service.initd` puts the line that asks the start check into Push3's init script, and restarts Push3 once. If the Push has no `timeout` program, the line is left out, and our screen is off after the next start. The script says so: turn the Push off and on, and use `uninstall.sh` before an AbletonOS update. For a standalone re-deploy of `push-display`, use `deploy.sh` below.
 
 A full install does not turn the screen on again if you pressed **Prepare for update** before, or if Live or the Push app stopped several times. It says so at the end. After **Prepare for update**, `./scripts/install.sh --repair` brings the screen and your hacks back.
+
+It says what it finds on the Push: this software with its version, or the original "Push Hack by Federico Pepe". For the original it asks once: "Your hacks, plugins and files stay. Its programs are replaced. Go on? [y/N]". `--yes` means yes. A build of ours from before 2026-12-23 counts as the original.
 
 It stops before it touches the Push if `CATALOG_URL` in `brand.env` is empty or missing, because the Catalog would have no list. This does not stop `--repair`, or `--hack` with another hack than `push-catalog`.
 
@@ -63,14 +65,14 @@ It installs the program in the hack's own folder, for example `hacks/push-manage
 
 A bench build has a version that ends in `-bench`. Everybody has the key for its updates. So `install.sh` stops before it touches the Push if a program is a bench build. Give `--bench` to install it all the same.
 
-Before it copies anything, it removes what an interrupted Push Hack update left behind (`/data/push-hack/update/pending.json` and `staging/`). Otherwise Push Manager could put old files over the new ones. `--hack`, `--repair` and `deploy.sh` do the same. They copy only some of the files, so they then ask you to run the full `./scripts/install.sh`.
+Before it copies anything, it removes what an interrupted update of this software left behind (`/data/push-hack/update/pending.json` and `staging/`). Otherwise Push Manager could put old files over the new ones. `--hack`, `--repair` and `deploy.sh` do the same. They copy only some of the files, so they then ask you to run the full `./scripts/install.sh`.
 
 ### After a system update: `--repair`
 
-An AbletonOS update removes Push Hack's startup files and leaves `/data`. `./scripts/install.sh --repair` brings them back:
+An AbletonOS update removes our startup files and leaves `/data`. `./scripts/install.sh --repair` brings them back:
 
 1. It checks that Push Manager, the Catalog and `push_hook.so` are on the Push and work. If not, it names them, changes nothing, and asks for a full install.
-2. If the AbletonOS version is new to Push Hack, it asks "Turn Push Hack's screen on anyway? [y/N]". Without a yes, everything else is repaired and the screen stays off. `--yes` is not a yes to this question.
+2. If the AbletonOS version is new to us, it asks "Turn ... screen on anyway? [y/N]". Without a yes, everything else is repaired and the screen stays off. `--yes` is not a yes to this question.
 3. It copies the start guard and the list of known versions, and ends **Prepare for update**.
 4. It puts back the services of Push Manager, the Catalog and `push-display`, and turns on the hacks that were on.
 5. It restarts Live and the Push app once.
@@ -93,7 +95,7 @@ It copies no programs and deletes no hacks. If a hack cannot be turned on, it do
 | `--purge` | Also delete the `/data/push-hack/` data directory. Your own plugins that Push Manager replaced are kept, see below |
 | `--yes` | Skip the confirmation prompt. It is not a yes to a new SSH key |
 
-Before an AbletonOS update, the script must end with "Uninstall complete". It says this only when no running Push app has Push Hack's screen. Otherwise it ends with an error and tells you to turn your Push off and on and run it again. With `--hack`, it says only that this one hack is removed.
+Before an AbletonOS update, the script must end with "Uninstall complete". It says this only when no running Push app has our screen. Otherwise it ends with an error and tells you to turn your Push off and on and run it again. With `--hack`, it says only that this one hack is removed.
 
 `uninstall.sh` also removes the `PushHack` folder from Live's User Library (with `--hack push-manager`, or with no `--hack`). It leaves other Remote Scripts alone. Clear the `PushHack` slot in Live's Preferences afterward.
 
@@ -117,7 +119,7 @@ See [`hacks/push-display/README.md`](../hacks/push-display/README.md) for the fu
 
 ## package-release.sh
 
-This script builds the Push Hack release files into `dist/`. Git does not track `dist/`. The workflow at GitHub and `sign-release.sh` run this script. You can also run it by hand to see the output.
+This script builds the release files into `dist/`. Git does not track `dist/`. The workflow at GitHub and `sign-release.sh` run this script. You can also run it by hand to see the output.
 
 ```bash
 scripts/package-release.sh [v0.1.15-alpha]
@@ -243,4 +245,31 @@ It checks what community hacks rely on: see [contract.md](contract.md). You need
 bash scripts/test/name_test.sh
 ```
 
-This test checks that the product's name is only in `brand.env`. It builds a copy of the repo with another name, runs `install.sh` there against a made-up Push, and lists every line that still has the old name. Lines that may keep it are in `scripts/test/old-name-allowed.txt`, each with a reason. The test needs Go, `make` and Python 3. It fails for now, because not all visible texts read `brand.env` yet. So `make test-scripts` does not run it.
+This test checks that the product's name is only in `brand.env`. It builds a copy of the repo with another name, runs `install.sh` there against a made-up Push, and lists every line that still has the old name. Lines that may keep it are in `scripts/test/old-name-allowed.txt`, each with a reason. The test needs Go, `make` and Python 3, and takes 15 seconds. `push-manager` is not really built. With `FULL=1` it is (Docker, 7 minutes), and the test looks for the old name in it.
+
+**A new name:** change `brand.env`, then run `make brand` (it writes the name into the marked places of `README.md` and `MANUAL.md`), `make -C hacks/push-manager` and `make -C hacks/push-catalog`. Then `make test-scripts`.
+
+## moveover_test.sh
+
+```bash
+bash scripts/test/moveover_test.sh
+```
+
+It installs the original Push Hack (v0.2.1-alpha, from the history of this repo) and this software over each other on a made-up Push, in each direction, and removes them. After each step the script that starts Push must be right, and the user's hacks, plugins and settings must be the same. Git and Docker, 15 seconds. The clone needs the whole history.
+
+## third-party.sh
+
+```bash
+scripts/third-party.sh          # writes THIRD-PARTY.txt
+scripts/third-party.sh check    # is it still right?
+```
+
+`THIRD-PARTY.txt` has the name and the licence text of everything that others wrote and that is in our programs. Push Manager shows it on its page **About**. Run the script after a change of `Cargo.lock`, `rust-toolchain.toml`, `.go-version` or noVNC. It stops if something has no licence text. It needs Rust, Go and Python 3.
+
+## catalog-diff.sh
+
+```bash
+scripts/catalog-diff.sh FILE
+```
+
+It compares our list of hacks, `catalog/catalog.json`, with another one, such as the original's that you downloaded. It only prints. What is in the list gets installed as root, so a person must look at each new entry and decide.

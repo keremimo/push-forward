@@ -35,7 +35,7 @@
 
   <!-- Why Push Hack's screen is off, on every page -->
   <div id="safe-say" class="plug-sr" role="status" aria-live="polite"></div>
-  <div id="safe-bar" class="plug-bar" role="region" aria-label="Push Hack's screen" tabindex="-1" hidden>
+  <div id="safe-bar" class="plug-bar" role="region" aria-label="{{NAME}}'s screen" tabindex="-1" hidden>
     <div id="safe-text">
       <p id="safe-note"></p>
       <p id="safe-why"></p>
@@ -201,9 +201,9 @@
       </div>
     </div>
 
-    <!-- Push Hack update -->
+    <!-- Update of this software -->
     <div id="update-card" style="padding:10px;background:var(--bg2);border-radius:6px;border:1px solid var(--border)">
-      <div style="font-size:11px;font-weight:600;color:var(--grey-mid);margin-bottom:8px;letter-spacing:.05em">PUSH HACK UPDATE</div>
+      <div style="font-size:11px;font-weight:600;color:var(--grey-mid);margin-bottom:8px;letter-spacing:.05em;text-transform:uppercase">{{NAME}} update</div>
       <div class="upd-row"><span>Installed</span><span id="upd-installed">-</span></div>
       <div class="upd-row"><span>Latest</span><span id="upd-latest">-</span></div>
       <div class="upd-row"><span>Last checked</span><span id="upd-last">-</span></div>
@@ -254,7 +254,7 @@
           Order and switches for both navigations. <b>Shadow</b> shows the entry as
           a tab on Push's screen; <b>Web</b> shows it in this page's menu bar.
           Only the first 8 Shadow tabs fit on Push's 8 top buttons.
-          <br><b>Push Hack Home</b> (<b>Shift + Help</b> on Push) lists every app and
+          <br><b>Home</b> (<b>Shift + Help</b> on Push) lists every app and
           Shadow tab in this order, the <b>starred</b> ones first. The
           <b>superstar</b> opens straight from anywhere with <b>Shift + Help, Help</b>
           (hold Shift, tap Help twice); there is one. Home's STAR button sets
@@ -720,8 +720,8 @@
 <input type="file" id="plug-folder" webkitdirectory multiple hidden>
 
 <footer id="footer">
-  <p>This project is not approved, endorsed or supported by Ableton. Use at your own risk.</p>
-  <p><a href="https://github.com/federico-pepe/ableton-push-hack">GitHub</a> &bull; <a href="https://discord.gg/8y6aYxy9nU" target="_blank">Join the Discord server</a></p>
+  <p>Ableton, Live and Push are trademarks of Ableton AG. This project is not made, supported or approved by Ableton. Use at your own risk.</p>
+  <p><a href="/about">About</a> &bull; <a href="{{HOME_URL}}" target="_blank" rel="noopener">Website</a> &bull; <a href="{{HELP_URL}}" target="_blank" rel="noopener">Help</a></p>
 </footer>
 
 <script src="app.js" defer></script>

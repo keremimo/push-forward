@@ -921,7 +921,7 @@ pad grid stay dark until something changes in the app. Tested on device:
   repaint the **pad grid**. Pressing the mode button you are already in does
   nothing.
 - push-manager does the same at start. If the intercept was on when push-manager
-  stopped (a restart, or a Push Hack update), the old process cleared the LEDs and
+  stopped (a restart, or an update of this software), the old process cleared the LEDs and
   never repainted them. At start, `clearStaleSurface` (`release.go`) notes this,
   and `main.go` sends the repaint once MIDI is up (2026-10-20).
 - You can send these presses yourself. Push3's own MIDI input is the ALSA port
@@ -999,7 +999,7 @@ new file and `mv`. `install.sh --repair` and the uninstall also remove files her
 Temporary files end in `.guard`, `.watch`, `.manager` or `.new`.
 
 Beside the folder: `start-guard`, `guard-watch`, `known-os` (one version per line),
-`push_hook.so`. They come from `install.sh`, `deploy.sh` or a Push Hack update.
+`push_hook.so`. They come from `install.sh`, `deploy.sh` or an update of this software.
 Push Catalog keeps the hacks that are on in `/data/push-hack/enabled-hacks`.
 
 ### Is the screen really off?

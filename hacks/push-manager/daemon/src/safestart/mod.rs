@@ -7,6 +7,7 @@ mod http;
 
 pub use http::{Changes, routes};
 
+use crate::brand::NAME;
 use crate::log;
 use crate::run::how;
 use crate::short::{output, start};
@@ -98,7 +99,11 @@ impl Trouble {
         match self {
             Trouble::NoGuard => "Run install.sh once from a computer.",
             Trouble::NoTimeout => {
-                "Your Push has no 'timeout' program, so Push Hack's screen cannot be used here. Before an AbletonOS update, run uninstall.sh from a computer."
+                concat!(
+                    "Your Push has no 'timeout' program, so ",
+                    env!("PRODUCT"),
+                    "'s screen cannot be used here. Before an AbletonOS update, run uninstall.sh from a computer."
+                )
             }
             Trouble::Busy(text) | Trouble::Other(text) => text,
         }
@@ -532,8 +537,9 @@ impl Guard {
         self.remove("off")?;
         if hacks {
             self.resume().map_err(|e| {
-                let text = "Push Hack's screen is not held back any more, but not every hack could be turned on";
-                e.within(|e| format!("{text}: {e}"))
+                let text =
+                    "'s screen is not held back any more, but not every hack could be turned on";
+                e.within(|e| format!("{NAME}{text}: {e}"))
             })?;
             if [GUARD, WATCHER].contains(&&*state.reason) {
                 return Ok(()); // hacks are all that was asked for. `state` has the rest

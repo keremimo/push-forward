@@ -1,8 +1,8 @@
 #!/bin/bash
 # Is the name only in brand.env? Builds a copy of the repo with another name, then looks for
 # the old one in ours. Needs Go, make and python3. Run: bash scripts/test/name_test.sh
-# Fails until all visible texts are done (plans/2026-12-23-own-identity.md, Task 5), so
-# not in make test-scripts yet.
+# push-manager is a stand-in: only what its Makefile stamps into it. FULL=1 builds the real one too (Docker,
+# 7 minutes) and looks into that.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 C=$(mktemp -d)
@@ -19,14 +19,30 @@ URL='http://catalog.invalid/list?a=1&b=2' # & is special in sed
 (cd "$ROOT" && git ls-files -coz --exclude-standard | COPYFILE_DISABLE=1 tar --null -T - -cf -) | tar -xf - -C "$C" || exit 1
 sed -e "s|^NAME=.*|NAME=\"$NEW\"|" -e "s|^SLUG=.*|SLUG=\"$LOW\"|" -e "s|^CATALOG_URL=.*|CATALOG_URL=\"${URL/&/\\&}\"|" \
     "$ROOT/brand.env" >"$C/brand.env"
+if [ -z "${FULL:-}" ]; then
+    cp "$ROOT/scripts/test/rust_standin.sh" "$C/scripts/rust-program.sh"
+    printf '#!/bin/sh\n' >"$C/scripts/program-sources.sh"
+fi
 for P in push-manager push-catalog; do
     make -C "$C/hacks/$P" >"$C.log" 2>&1 || { cat "$C.log"; bad "make $P"; }
     grep -qF "$NEW" "$C/hacks/$P/$P" || bad "name not in the program $P"
 done
 rm -f "$C.log"
+if [ -n "${FULL:-}" ]; then
+    LC_ALL=C grep -aqF "$NEW's screen is off" "$C/hacks/push-manager/push-manager" || bad "new name not in the texts of push-manager"
+    # May stay: the credit, and comments in the web page
+    LEFT=$(LC_ALL=C grep -aoE '.{0,40}Push Hack.{0,30}' "$C/hacks/push-manager/push-manager" | grep -vF 'Push Hack by Federico Pepe' | grep -vE '//|/\*|<!--')
+    [ -z "$LEFT" ] || bad "old name in push-manager: $LEFT"
+fi
 # Builds write it into programs only
-FOUND=$(cd "$C" && grep -rIl "$NEW" . | grep -vE '^\./(brand\.env$|plans/)')
+FOUND=$(cd "$C" && grep -rIl "$NEW" . | grep -vE '^\./(brand\.env$|plans/|hacks/push-(manager|catalog)/(build/)?push-(manager|catalog)$)')
 [ -z "$FOUND" ] || bad "name written into: $FOUND"
+make -C "$C" brand >/dev/null || bad "make brand"
+for F in README.md MANUAL.md; do
+    grep -q "^# .*$NEW" "$C/$F" || bad "make brand: name not in $F"
+    grep -F '<!-- brand -->Push Hack' "$C/$F" && bad "make brand: old name in $F"
+    grep -F '<!-- brand -->' "$ROOT/$F" | grep -vqF "$(. "$ROOT/brand.env" && echo "$NAME")" && bad "$F has another name than brand.env: run make brand"
+done
 
 # The scripts, with a made-up Push. Sets HOME, so after the builds.
 . "$C/scripts/test/push_stub.sh"

@@ -128,7 +128,7 @@ fn same_pictures_as_go() {
                     "{case}"
                 );
             }
-            "input" if case.starts_with("splash/") && v == stars::TEXT => {
+            "input" if case.starts_with("splash/") => {
                 let all = line[4]
                     .as_array()
                     .unwrap()
@@ -138,6 +138,7 @@ fn same_pictures_as_go() {
                 stars::draw(
                     &mut c,
                     &stars::Stars::of(all.collect()),
+                    &text(v),
                     &text(&line[2]),
                     line[3].as_f64().unwrap(),
                 );
@@ -156,7 +157,7 @@ fn same_pictures_as_go() {
             _ => {}
         }
     }
-    assert_eq!(seen, [23, 6, 6]);
+    assert_eq!(seen, [23, 8, 6]);
 }
 
 fn home_view(v: &Value) -> home::View {

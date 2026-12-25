@@ -38,7 +38,7 @@ const KEEP: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
 /// Mirror: each pixel is 2x2.
 const TWICE: usize = 2;
 
-const QUIET: &str = "Push Hack's screen is off for a system update.";
+const QUIET: &str = concat!(env!("PRODUCT"), "'s screen is off for a system update.");
 const NO_MIRROR: &str =
     "display mirror not available (needs the newer push_hook.so, loaded by a Push3 restart)";
 const NO_HOOK: &str = "display hook not connected (is push-display deployed and Push3 running?)";

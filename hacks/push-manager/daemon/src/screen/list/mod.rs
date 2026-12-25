@@ -17,9 +17,11 @@ pub mod tests;
 mod update;
 
 use super::config::TAB_COLOR;
+use super::home::upper;
 use super::lights::Light;
 use super::tabs::{Kind, Own};
 use super::{LIVE, OURS, Push, lock, log, tabs};
+use crate::brand::NAME;
 use push_draw::text::{draw, truncate, width};
 use push_draw::widgets::{SoftButton, SoftButtonState as Look, Theme, draw_bot_strip};
 use push_draw::{Canvas, FRAME_H, FRAME_W, Rgba};
@@ -448,7 +450,7 @@ impl Push {
         }
         self.list_stop();
         let lines = vec![
-            ("PUSH HACK".into(), 2),
+            (upper(NAME), 2),
             ("Loaded".into(), 1),
             (truncate(name, 24).into_owned(), 1),
         ];

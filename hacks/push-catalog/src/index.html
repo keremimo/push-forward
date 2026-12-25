@@ -93,13 +93,14 @@
   </div>
 </div>
 <footer id="footer">
-  <p>This project is not approved, endorsed or supported by Ableton. Use at your own risk.</p>
-  <p><a href="https://github.com/federico-pepe/ableton-push-hack">GitHub</a> &bull; <a href="https://discord.gg/8y6aYxy9nU" target="_blank">Join the Discord server</a></p>
+  <p>Ableton, Live and Push are trademarks of Ableton AG. This project is not made, supported or approved by Ableton. Use at your own risk.</p>
+  <p><a id="about">About</a></p>
 </footer>
 <script>
 const $ = s => document.querySelector(s);
-// Back goes to Push Manager, on its own port.
+// Back and About go to Push Manager, on its own port.
 $("#back").href = "//" + location.hostname + ":7701/";
+$("#about").href = "//" + location.hostname + ":7701/about";
 const openModal = t => { $("#log").textContent = t; $("#modal-backdrop").hidden = false; };
 const closeModal = () => { $("#modal-backdrop").hidden = true; };
 $("#modal-close").onclick = closeModal;

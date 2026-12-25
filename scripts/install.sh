@@ -106,7 +106,8 @@ check_disclaimer() {
     echo "  ║                        !!! WARNING !!!                         ║"
     echo "  ║                                                                ║"
     box_line "${NAME} is an UNOFFICIAL, UNSUPPORTED project."
-    echo "  ║  It is NOT endorsed by or affiliated with Ableton.             ║"
+    echo "  ║  Ableton, Live and Push are trademarks of Ableton AG. This     ║"
+    echo "  ║  project is not made, supported or approved by Ableton.        ║"
     echo "  ║                                                                ║"
     echo "  ║  Installing this software modifies your Push 3 device.         ║"
     echo "  ║  You assume ALL risk. The authors accept NO liability for      ║"
@@ -493,6 +494,32 @@ check_os_version() {
     say_new_version "${version}" "Everything is installed, but ${NAME}'s screen"
 }
 
+# ── What is there already ─────────────────────────────────────────────────────
+# Ours says its name. The original ends with an error: it does not know -product.
+# Ours from before that flag counts as the original too.
+check_found() {
+    local found answer=""
+    found=$(push_exec_root "
+        P='${PUSH_HACK_REMOTE_DIR}/hacks/push-manager/push-manager'
+        [ -x \"\$P\" ] || exit 0
+        N=\$(\"\$P\" -product 2>/dev/null) || N=
+        V=\$(\"\$P\" -version 2>/dev/null) || V=
+        echo \"\$N|\$V\"
+    ") || die "Your Push could not be checked. Nothing was changed."
+    [[ -n "${found}" ]] || return 0
+    if [[ "${found}" != "|"* ]]; then
+        info "Found on your Push: ${found%%|*} ${found#*|}"
+        return 0
+    fi
+    info "Found on your Push: Push Hack by Federico Pepe ${found#|}"
+    echo "  Your hacks, plugins and files stay. Its programs are replaced."
+    [[ "${YES}" == false && "${DRY_RUN}" == false ]] || return 0
+    echo -n "  Go on? [y/N] "
+    read -r answer || true
+    echo ""
+    [[ "${answer}" =~ ^[Yy]$ ]] || die "Nothing was changed."
+}
+
 # ── PushHack Remote Script ────────────────────────────────────────────────────
 # One script for every hack that needs Live. It goes to Live's User Library; the
 # user still picks "PushHack" in a control-surface slot once and restarts Live.
@@ -662,6 +689,8 @@ main() {
         repair
         return
     fi
+
+    check_found
 
     if [[ -z "${SPECIFIC_HACK}" || "${SPECIFIC_HACK}" == "push-display" ]]; then
         check_os_version

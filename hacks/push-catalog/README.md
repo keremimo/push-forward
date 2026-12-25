@@ -1,11 +1,11 @@
-# Push Hack Catalog
+# Push Catalog
 
 On-device installer for community `push-hack` hacks — browse and install
 from your phone, no SSH or build toolchain needed. Port 7702.
 
 The page has the look of Push Manager (dark, one blue accent). A **Back** link at the top goes to Push Manager on port 7701.
 
-Push Hack Catalog hosts nothing itself. It reads a catalog
+Push Catalog hosts nothing itself. It reads a catalog
 (`catalog/catalog.json` in this repo) that's just a list of pointers to
 hacks living in **their own GitHub repos**. Each hack repo publishes its own
 GitHub Releases and keeps a `release.json` at its root; the daemon fetches
@@ -53,9 +53,9 @@ Both leave the three core hacks alone. If one hack fails or does not start, they
 
 ## Version and updates
 
-`push-catalog -version` prints the Push Hack release this binary comes from (the `VERSION` file at the repo root).
+`push-catalog -version` prints the release this binary comes from (the `VERSION` file at the repo root).
 
-Push Catalog is one of the three core hacks. A Push Hack update from Push Manager replaces this binary and restarts the service. It does not touch the hacks that Push Catalog installed. See the push-manager README, section "Push Hack update".
+Push Catalog is one of the three core hacks. An update of this software from Push Manager replaces this binary and restarts the service. It does not touch the hacks that Push Catalog installed. See the push-manager README, section "Updates".
 
 ## How an install works
 

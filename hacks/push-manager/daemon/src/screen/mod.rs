@@ -49,7 +49,7 @@ use surface::{Io, Surface};
 /// All routes are here. false: Go has the screen.
 pub const READY: bool = true;
 
-const QUIET: &str = "Push Hack's screen is off for a system update.";
+const QUIET: &str = concat!(env!("PRODUCT"), "'s screen is off for a system update.");
 
 /// Modes of the shared file: Push3 draws, or we.
 const LIVE: u32 = 0;

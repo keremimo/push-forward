@@ -69,7 +69,7 @@ updated 3.23
 printf '#!/bin/sh\nexit 127\n' >"$R/bin/timeout"; chmod +x "$R/bin/timeout"
 repair || fail "exit $?"
 rm "$R/bin/timeout"
-has "Your Push has no 'timeout' program, so the start check is not safe. Push Hack's screen is off after the next start. Turn your Push off and on with its power button. Before an AbletonOS update, use uninstall.sh." || fail "text"
+has "Your Push has no 'timeout' program, so the start check is not safe. $NAME's screen is off after the next start. Turn your Push off and on with its power button. Before an AbletonOS update, use uninstall.sh." || fail "text"
 has "Repair complete" || fail "not complete"
 cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
 eq app "$(app)" ""
@@ -83,7 +83,7 @@ repair --dry-run || fail "dry run: exit $?"
 repair || fail "exit $?"
 [ -e "$U/pending.json" ] || [ -e "$U/staging" ] && fail "still there"
 [ "$(grep -n 'pending.json' "$LOG" | head -n 1 | cut -d: -f1)" -lt "$(grep -nE '^scp|push-manager start' "$LOG" | head -n 1 | cut -d: -f1)" ] || fail "too late"
-has "An unfinished Push Hack update was found. Run ./scripts/install.sh" || fail "text"
+has "An unfinished $NAME update was found. Run ./scripts/install.sh" || fail "text"
 
 updated 3.23 # as before, for the next case
 repair || fail "exit $?"
@@ -113,7 +113,7 @@ mkfifo "$R/answer"
 bash "$REPO/scripts/install.sh" --repair <"$R/answer" >"$R/out" 2>&1 &
 exec 9>"$R/answer"
 N=0
-until has "AbletonOS 3.99 is new to Push Hack. Turn Push Hack's screen on anyway? [y/N]"; do
+until has "AbletonOS 3.99 is new to $NAME. Turn $NAME's screen on anyway? [y/N]"; do
     N=$((N + 1)); [ $N -lt 100 ] || fail "no question"; /bin/sleep 0.1
 done
 SHOT >"$R/after"
@@ -141,7 +141,7 @@ updated 3.99
 repair --yes || fail "exit $?"
 has "anyway?" && fail "asked"
 [ -e "$G/allowed-os" ] && fail "allowed-os written"
-has "AbletonOS 3.99 is new to Push Hack" && has "stays off until you turn it on in Push Manager" || fail "text"
+has "AbletonOS 3.99 is new to $NAME" && has "stays off until you turn it on in Push Manager" || fail "text"
 eq app "$(app)" "stop start:none "
 
 CASE="version not readable: no question, screen off"
@@ -150,7 +150,7 @@ echo 'NAME=other' >"$R/etc/os-release"
 run scripts/install.sh --repair <<<y || fail "exit $?"
 has "anyway?" && fail "asked"
 [ -e "$G/allowed-os" ] && fail "allowed-os written"
-has "The version of AbletonOS cannot be read, so Push Hack's screen stays off." || fail "text"
+has "The version of AbletonOS cannot be read, so $NAME's screen stays off." || fail "text"
 has "until you turn it on" && fail "Push Manager refuses that"
 
 CASE="off=update is removed, before Push Manager starts"
@@ -170,7 +170,7 @@ echo crashes >"$G/off"
 repair || fail "exit $?"
 eq off "$(cat "$G/off")" crashes
 eq app "$(app)" "stop start:none "
-has "Live or the Push app stopped several times, so Push Hack's screen stays off" || fail "text"
+has "Live or the Push app stopped several times, so $NAME's screen stays off" || fail "text"
 
 CASE="a hack cannot be turned on: rest goes on, exit not 0"
 updated 3.23

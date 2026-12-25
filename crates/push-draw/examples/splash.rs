@@ -1,4 +1,4 @@
-//! Writes the hook's start picture, hacks/push-display/src/splash.bin: "Push Hack loaded..." in the
+//! Writes the hook's start picture, hacks/push-display/src/splash.bin: "Loading..." in the
 //! middle. From the root of the repo:
 //!
 //!     cargo run -p push-draw --example splash -- hacks/push-display/src/splash.bin
@@ -9,7 +9,7 @@
 use push_draw::{Canvas, FRAME_H, FRAME_W, Frame, encode, new_frame, palette, text};
 use std::process::ExitCode;
 
-const TEXT: &str = "Push Hack loaded...";
+const TEXT: &str = "Loading...";
 const SCALE: i32 = 2;
 
 fn splash() -> Box<Frame> {

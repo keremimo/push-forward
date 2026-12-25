@@ -12,7 +12,7 @@ grep -q 'start-guard 2>/dev/null' "$PUSH3" || fail "no guard line"
 eq "apply is the last thing done" "$(grep -E '^(root|ableton|scp)' "$LOG" | grep -vE 'grep -qi|cat .*guard/off' | tail -n 1)" "$APPLY"
 has "push-hack-push-display: active ✓" || fail "status not checked"
 has "push-hack-push-manager: inactive" || fail "stub that ended is called active"
-has "is new to Push Hack" && fail "known version called new"
+has "is new to $NAME" && fail "known version called new"
 cmp "$REPO/hacks/push-display/push_hook.so" "$D/push_hook.so" || fail "hook"
 cmp "$REPO/hacks/push-display/known-os" "$D/known-os" || fail "known-os"
 [ -x "$D/start-guard" ] && [ -x "$D/guard-watch" ] || fail "guard scripts"
@@ -149,7 +149,7 @@ REPO=$OURS
 rm -rf "$R/repo"
 
 CASE="new AbletonOS: says so before copying, goes on, screen off"
-NEW="AbletonOS 3.99 is new to Push Hack. Everything is installed, but Push Hack's screen stays off until you turn it on in Push Manager."
+NEW="AbletonOS 3.99 is new to $NAME. Everything is installed, but $NAME's screen stays off until you turn it on in Push Manager."
 push 3.99
 run scripts/install.sh --yes || fail "exit $?"
 has "$NEW" || fail "text"
@@ -158,7 +158,7 @@ eq app "$(app)" "stop start:none "
 eq last "$(cat "$D/guard/last")" version
 echo 3.99 >"$D/guard/allowed-os"
 run scripts/install.sh --yes || fail "allowed: exit $?"
-has "is new to Push Hack" && fail "allowed version called new"
+has "is new to $NAME" && fail "allowed version called new"
 eq "allowed app" "$(app)" "stop start:$D/push_hook.so "
 
 CASE="push3 not understood: install says so, app not touched"
@@ -197,7 +197,7 @@ CASE="AbletonOS version not readable"
 push 3.23
 echo 'NAME=other' >"$R/etc/os-release"
 run scripts/install.sh --yes || fail "exit $?"
-has "The version of AbletonOS cannot be read, so Push Hack's screen stays off." || fail "text"
+has "The version of AbletonOS cannot be read, so $NAME's screen stays off." || fail "text"
 has "until you turn it on" && fail "Push Manager refuses that"
 
 CASE="uninstall: lines stay in push3"
@@ -271,7 +271,7 @@ $HOOKED & OTHER=$!
 run scripts/uninstall.sh --yes --hack push-catalog || fail "exit $?"
 kill $OTHER; wait $OTHER 2>/dev/null
 has "clean" && fail "says clean"
-has "push-catalog is removed. The rest of Push Hack stays." || fail "text"
+has "push-catalog is removed. The rest of $NAME stays." || fail "text"
 
 CASE="install after Prepare: says what stays off"
 push 3.23
@@ -279,12 +279,12 @@ mkdir -p "$D/guard"
 echo update >"$D/guard/off"
 run scripts/install.sh --yes || fail "exit $?"
 eq app "$(app)" "stop start:none "
-has "You pressed Prepare for update before, so Push Hack's screen and your hacks are still off. To bring them back, run ./scripts/install.sh --repair." || fail "text"
+has "You pressed Prepare for update before, so $NAME's screen and your hacks are still off. To bring them back, run ./scripts/install.sh --repair." || fail "text"
 eq off "$(cat "$D/guard/off")" update
 CASE="install after crashes: says it too"
 echo crashes >"$D/guard/off"
 run scripts/install.sh --yes || fail "exit $?"
-has "Live or the Push app stopped several times, so Push Hack's screen stays off. To turn it on, use Try again in Push Manager." || fail "text"
+has "Live or the Push app stopped several times, so $NAME's screen stays off. To turn it on, use Try again in Push Manager." || fail "text"
 CASE="install, nothing holds the screen off"
 rm "$D/guard/off"
 run scripts/install.sh --yes || fail "exit $?"
@@ -296,7 +296,7 @@ mkdir -p "$U/staging/files"
 echo '{}' >"$U/pending.json"; echo keep >"$U/settings.json"
 run scripts/install.sh --yes --dry-run || fail "exit $?"
 [ -e "$U/pending.json" ] || fail "dry run: gone"
-REST="An unfinished Push Hack update was found. Run ./scripts/install.sh, so that all parts have the same version."
+REST="An unfinished $NAME update was found. Run ./scripts/install.sh, so that all parts have the same version."
 # Before the first new file. Rest: the command
 dropped() {
     CASE="record of an old update: $*"
@@ -321,7 +321,7 @@ CASE="no timeout program on the Push: all but the screen"
 push 3.23
 printf '#!/bin/sh\nexit 127\n' >"$R/bin/timeout"; chmod +x "$R/bin/timeout"
 run scripts/install.sh --yes || fail "exit $?"
-has "Your Push has no 'timeout' program, so the start check is not safe. Push Hack's screen is off after the next start. Turn your Push off and on with its power button. Before an AbletonOS update, use uninstall.sh." || fail "text"
+has "Your Push has no 'timeout' program, so the start check is not safe. $NAME's screen is off after the next start. Turn your Push off and on with its power button. Before an AbletonOS update, use uninstall.sh." || fail "text"
 has "Installation complete" || fail "not complete"
 cmp "$R/orig" "$PUSH3" || fail "push3 is not the original"
 eq app "$(app)" ""

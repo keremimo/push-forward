@@ -1357,7 +1357,7 @@ print('1' if d.get('binary') and (d.get('web_ui') or d.get('shadow_ui') or d.get
   [ -z "$(needs_port_check "$np_dir/no-binary.json")" ] \
     || die "self-test: needs_port_check assigned a port to a no-binary hack"
   [ "$(needs_port_check "$np_dir/surface-only.json")" = "1" ] \
-    || die "self-test: needs_port_check missed an app of Push Hack Home (surface)"
+    || die "self-test: needs_port_check missed an app of Home (surface)"
   rm -rf "$np_dir"
 
   # 4. extraction: same `tar -xzf ... -C hacks_dir` cmd_install uses, into a

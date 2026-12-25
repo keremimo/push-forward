@@ -6,7 +6,7 @@ with **Add...**. A recipe is used only for a plugin that is on the Push already,
 missing presets, and in tests. The recipes are in
 [`hacks/push-manager/src/plugins/recipes.json`](../hacks/push-manager/src/plugins/recipes.json).
 The file is built into the `push-manager` binary, so a new recipe comes with a new
-Push Hack release.
+release.
 
 ## The rules
 
