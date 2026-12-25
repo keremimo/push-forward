@@ -259,7 +259,7 @@ file in a container, as root. `TestRealProgram` and `TestRealProgramRefuses` nee
 | `update/mod.rs` | `/api/update/*`. `Updates::new` first ends an update that was cut off. `bar`, `install`, `result` are for a screen |
 | `update/check.rs`, `update/sign.rs`, `update/layout.rs`, `update/settings.rs` | The daily look, the signature and the keys, the number of the service scripts, the two switches |
 | `update/apply.rs`, `update/swap.rs` | Download, checks and trial run, then the renames. `ORDER` is the order; `pending.json` is written before each step |
-| `update/finish.rs` | The helper after the swap, and the way back. Go's `main` becomes this program for it (`rustpart.Become`): same process, `-finish-update` stays in its command line |
+| `update/finish.rs` | The helper after the swap, and the way back. Go's `main` becomes this program for it when the Rust part made the update (`-finish-in-rust`, `rustpart.Become`): same process, `-finish-update` stays in its command line |
 | `safestart/` | `/api/safestart*`: the state, **Prepare for update** and the way back. `hook.rs`: does Push3 have the hook. The quiet start itself is still in Go, and so is the write of `newest-plugins` |
 | `presets.rs` | `/api/presets*`: the scan, filters, favourites and tags |
 | `script/` | `/api/live/*` but the plugin folders: the client of the Remote Script (`Script::call`), its files, the plugin tree |
