@@ -1,0 +1,4 @@
+# The installer app. Its own workspace: its libraries must not change Cargo.lock of the programs on the Push.
+[workspace]
+resolver = "3"
+members = ["connect"]
