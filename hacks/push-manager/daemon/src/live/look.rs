@@ -212,8 +212,8 @@ impl Proc {
         below
     }
 
-    /// Shells that run exactly "<script> stop". Not our gate (`run.rs`), that one ends by itself.
-    pub fn stops(&self, script: &str) -> Vec<u32> {
+    /// Shells that run exactly "<script> <what>". Not our gate (`run.rs`), that one ends by itself.
+    pub fn scripts(&self, script: &str, what: &str) -> Vec<u32> {
         let runs_it = |number: &u32| {
             let all = self.arguments(*number);
             let Some((shell, rest)) = all.split_first() else {
@@ -224,7 +224,7 @@ impl Proc {
             let options: Vec<_> = options.map(String::as_str).collect();
             ["sh", "bash", "dash", "ash"].contains(&shell)
                 && !options.contains(&"-c")
-                && rest[options.len()..] == [script, "stop"]
+                && rest[options.len()..] == [script, what]
         };
         let mut numbers = self.numbers().unwrap_or_default();
         numbers.retain(runs_it);

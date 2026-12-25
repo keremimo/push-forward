@@ -1,7 +1,9 @@
 //! The scan switch: one byte in Live's Preferences.cfg, AreSystemPathsEnabled. Live reads it only at
 //! its start.
 
-use crate::files::place::{Folder, Kind, Owner, reason, rename_over, shown, temporary};
+use crate::files::place::{
+    Folder, Kind, Owner, is_temporary, reason, rename_over, shown, temporary,
+};
 use rustix::fs::fsync;
 use rustix::io::Errno;
 use std::ffi::{OsStr, OsString};
@@ -153,6 +155,19 @@ impl Prefs {
             }
         }
         Err(No::File)
+    }
+
+    /// Our new files that a cut left, beside the settings and beside the backup.
+    pub fn tidy(&self) {
+        let found = self.find().ok().map(|found| found.folder);
+        let backup = self.backup.parent().and_then(|dir| open(dir).ok());
+        for folder in found.into_iter().chain(backup) {
+            for (name, kind) in folder.names().unwrap_or_default() {
+                if kind == Kind::File && is_temporary(&name) {
+                    let _ = folder.unlink(&name);
+                }
+            }
+        }
     }
 
     /// The switch, as the file says it.

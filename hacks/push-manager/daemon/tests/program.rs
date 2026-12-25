@@ -155,8 +155,13 @@ fn the_guard_outlives_us_and_starts_live() {
     );
     go::until("the first Live", Installed::is_up);
     let t = Folder::new();
-    let (marker, note) = (t.0.join("live-stopped"), t.0.join("note"));
-    fs::write(t.0.join("start-guard"), "echo $1 >>$GUARD_DIR/note\n").unwrap();
+    let (marker, note) = (t.0.join("live-stopped"), t.0.join("push-display/note"));
+    fs::create_dir(t.0.join("push-display")).unwrap();
+    fs::write(
+        t.0.join("push-display/start-guard"),
+        "echo $1 >>$GUARD_DIR/note\n",
+    )
+    .unwrap();
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
     let mut text = format!("boot {boot}"); // has its new line
     for (number, start, part) in Installed::stack() {

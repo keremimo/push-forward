@@ -211,9 +211,10 @@ fn stops() {
         made.add(number, 1, 1, "S", args);
         want.extend(stop.then_some(number));
     }
-    let mut got = made.1.stops(SCRIPT);
+    let mut got = made.1.scripts(SCRIPT, "stop");
     got.sort();
     assert_eq!(got, want);
+    assert_eq!(made.1.scripts(SCRIPT, "start"), [103]);
 }
 
 #[test]
