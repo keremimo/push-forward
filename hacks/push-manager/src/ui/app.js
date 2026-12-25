@@ -2956,19 +2956,37 @@ async function winPage(number) {
   if (!number) { winNoPage(); return; }
   const id = WIN.id;
   try {
-    const {address} = await plugPost('window/page', {session: id});
+    const {address, waits} = await plugPost('window/page', {session: id});
     if (id !== WIN.id || !address) { winNoPage(); return; }
     const to = new URL(address); // as the browser reads it: this host is where it goes
     if (!['http:', 'https:'].includes(to.protocol)) { winNoPage(); return; }
     plugText('win-page-host', to.host);
     $('win-page-open').href = to.href;
+    if (number !== WIN.page) { WIN.page = number; $('win-answer-text').value = ''; plugText('win-answer-msg', ''); }
+    if (waits) $('win-answer').hidden = false; // stays: it has the answer to the last one
     $('win-page').hidden = false;
   } catch (e) { if (e.status) winNoPage(); } // else Push does not answer now: the next look says more
 }
 function winNoPage() {
-  $('win-page').hidden = true;
+  WIN.page = 0;
+  $('win-page').hidden = $('win-answer').hidden = true;
+  $('win-answer-text').value = '';
   $('win-page-open').removeAttribute('href');
 }
+// The answer of the maker's page is for the plugin, but it came to this computer. Push gives it on
+$('win-answer').addEventListener('submit', async e => {
+  e.preventDefault();
+  const button = $('win-answer-go'), address = $('win-answer-text').value;
+  if (button.disabled || !address.trim()) return;
+  button.disabled = true;
+  plugText('win-answer-msg', 'The plugin gets it...');
+  try {
+    const {text} = await plugPost('window/answer', {session: WIN.id, address});
+    $('win-answer-text').value = '';
+    plugText('win-answer-msg', text);
+  } catch (err) { plugText('win-answer-msg', err.message); }
+  finally { button.disabled = false; }
+});
 $('win-page-done').onclick = () => { winNoPage(); plugPost('window/page-done', {session: WIN.id}).catch(() => {}); };
 
 // What is missing until this window changes the Set: text, and the button for the next step

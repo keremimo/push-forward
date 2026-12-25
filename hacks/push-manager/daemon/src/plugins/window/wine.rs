@@ -199,6 +199,13 @@ pub struct Crowd {
     folders: Arc<Mutex<BTreeSet<String>>>,
 }
 
+/// Has the process with this number `mark`, a "NAME=value", in its environment?
+pub fn is_marked(number: &OsStr, mark: &[u8]) -> bool {
+    let environ = fs::read(Path::new("/proc").join(number).join("environ"));
+    let environ = environ.unwrap_or_default();
+    environ.split(|b| *b == 0).any(|pair| pair == mark)
+}
+
 /// Of yabridge, in this folder.
 fn names(path: &Path) -> io::Result<Vec<String>> {
     let all = match fs::read_dir(path) {
@@ -223,9 +230,7 @@ impl Crowd {
     }
 
     fn has(&self, number: &OsStr) -> bool {
-        let environ = fs::read(Path::new("/proc").join(number).join("environ"));
-        let environ = environ.unwrap_or_default();
-        environ.split(|b| *b == 0).any(|pair| pair == self.mark)
+        is_marked(number, &self.mark)
     }
 
     /// With a handle on each: a number can be another process a moment later.

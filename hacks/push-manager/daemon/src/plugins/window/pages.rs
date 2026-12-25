@@ -9,6 +9,7 @@ use rustix::process::geteuid;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, Permissions};
 use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, chown, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -104,6 +105,13 @@ impl Pages {
             ("BROWSER", self.folder.join(NAMES[0]).into()),
             (MARK, self.path.clone().into()),
         ]
+    }
+
+    /// In the environment of each program of the window.
+    pub fn mark(&self) -> Vec<u8> {
+        let mut mark = format!("{MARK}=").into_bytes();
+        mark.extend(self.path.as_os_str().as_bytes());
+        mark
     }
 
     /// The newest address since the last call. Never waits long.

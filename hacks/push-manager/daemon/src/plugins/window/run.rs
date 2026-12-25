@@ -381,7 +381,7 @@ impl Opened {
         let (send, news) = channel();
         listen(&mut program.0, send, &said)?;
         let input = program.0.stdin.take();
-        all.with(number, |s| s.input = input);
+        all.with(number, |s| (s.input, s.mark) = (input, pages.mark()));
         Ok(Opened {
             program,
             screen,

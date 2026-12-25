@@ -15,8 +15,10 @@
 //!     POST /api/plugins/window/presets {"session"}   gives {"presets": [{"name","folder"}]}: those of
 //!                                      its plugin in the User Library
 //!     POST /api/plugins/window/preset  {"session","number"}   loads one of this list
-//!     POST /api/plugins/window/page    {"session"}   gives {"address"} that the plugin wants to open in a
-//!                                      browser, or null
+//!     POST /api/plugins/window/page    {"session"}   gives {"address","waits"}: what the plugin wants to
+//!                                      open in a browser, or null. waits: for `answer`
+//!     POST /api/plugins/window/answer  {"session","address"}   a http://localhost:... that the user's
+//!                                      browser could not open: we give it to the plugin. {"ok","text"}
 //!     POST /api/plugins/window/page-done {"session"}   the user does not need it any more
 //!     POST /api/plugins/window/close   {"session"}
 //!     POST /api/plugins/window/done    {"session"}   the user is done with the installer
@@ -30,6 +32,7 @@ mod awake;
 mod known;
 mod pace;
 mod pages;
+mod ports;
 mod presets;
 mod registry;
 mod run;
@@ -86,6 +89,10 @@ const SETUP_OVER: &str = "The installer has ended.";
 /// The state for `load`, in our folder: only we write there.
 const PRESET: &str = "preset";
 const OTHER: &str = "This window belongs to another page now, or it was closed.";
+
+const NOT_LOCAL: &str = "This is not the right address. It starts with http://localhost: or http://127.0.0.1: and a number.";
+const NOT_WAITING: &str =
+    "The plugin does not wait for this address any more. Start the sign-in again in its window.";
 
 pub struct Windows {
     owner: Owner,
@@ -163,6 +170,8 @@ struct Session {
     /// Web pages that the plugin has opened, and the last one.
     opened: u64,
     page: Option<pages::Page>,
+    /// Its programs have it in their environment, see ports.rs.
+    mark: Vec<u8>,
 }
 
 /// In real pixels, and how many of them make one of the page.
@@ -220,6 +229,7 @@ impl Session {
             presets: Vec::new(),
             opened: 0,
             page: None,
+            mark: Vec::new(),
         }
     }
 
@@ -540,6 +550,10 @@ impl Windows {
                 post!(["session"], Windows::page),
             )
             .route(
+                "/api/plugins/window/answer",
+                post!(["session", "address"], Windows::answer),
+            )
+            .route(
                 "/api/plugins/window/page-done",
                 post!(["session"], Windows::page_done),
             )
@@ -804,8 +818,45 @@ impl Windows {
 
     /// Only for the page of this window.
     fn page(self: &Arc<Self>, _: &Store, [mine]: [String; 1]) -> Result<Value, Refused> {
-        let address = self.mine(&mine, |s| s.page().map(|page| page.address.clone()))?;
-        Ok(json!({ "address": address }))
+        let page = |s: &mut Session| Some((s.page()?.address.clone(), s.mark.clone()));
+        let Some((address, mark)) = self.mine(&mine, page)? else {
+            return Ok(json!({ "address": null, "waits": false }));
+        };
+        let waits = !ports::doors(&mark).is_empty();
+        Ok(json!({ "address": address, "waits": waits }))
+    }
+
+    /// Neither the address nor what the plugin says is logged or given on.
+    fn answer(self: &Arc<Self>, _: &Store, [mine, address]: [String; 2]) -> Result<Value, Refused> {
+        let of_window = self.mine(&mine, |s| {
+            (s.phase == Phase::Open, s.mark.clone(), s.touch.clone())
+        });
+        let (true, mark, touch) = of_window? else {
+            return Err(conflict("The window is not open."));
+        };
+        let bad = |text: &str| Err(no(StatusCode::BAD_REQUEST, text));
+        let Some(address) = ports::Local::read(&address) else {
+            return bad(NOT_LOCAL);
+        };
+        let doors = ports::doors(&mark);
+        let Some(door) = doors.into_iter().find(|door| door.port == address.port) else {
+            return Err(conflict(NOT_WAITING));
+        };
+        touch.now_touched(); // else it can be held just now
+        let text = match ports::give(door, &address) {
+            ports::Heard::Took => "The plugin has it. Look at its window.",
+            ports::Heard::Silent => {
+                "The plugin has it, but does not say if it is right. Look at its window."
+            }
+            ports::Heard::Refused(status) => {
+                let text = format!(
+                    "The plugin did not take this address (error {status}). Start the sign-in again in its window."
+                );
+                return Err(conflict(text));
+            }
+            ports::Heard::Away => return Err(conflict(NOT_WAITING)),
+        };
+        Ok(json!({ "ok": true, "text": text }))
     }
 
     fn page_done(self: &Arc<Self>, _: &Store, [mine]: [String; 1]) -> Result<Value, Refused> {

@@ -157,6 +157,12 @@
       <span role="status" aria-live="polite">This plugin wants to open a web page, for example to sign you in: <b id="win-page-host"></b></span>
       <a class="plug-btn go" id="win-page-open" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open page</a>
       <button class="plug-btn" id="win-page-done">Done</button>
+      <form id="win-answer" hidden>
+        <label for="win-answer-text">Does the page end with an error, and its address starts with http://localhost or http://127.0.0.1? Copy the whole address and paste it here.</label>
+        <input id="win-answer-text" type="text" placeholder="http://localhost:..." autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <button class="plug-btn" type="submit" id="win-answer-go">Give it to the plugin</button>
+        <span id="win-answer-msg" role="status" aria-live="polite"></span>
+      </form>
     </div>
     <div id="win-prog" class="plug-prog" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" hidden><div></div></div>
     <div id="win-screen"></div>

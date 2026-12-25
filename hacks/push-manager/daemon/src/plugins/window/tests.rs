@@ -150,6 +150,36 @@ fn only_the_page_of_a_window_gets_an_address() {
 }
 
 #[test]
+fn an_answer_goes_only_to_the_plugin_of_the_window() {
+    let part = Part::new();
+    let (all, store) = (windows(&part), store(&part));
+    let mut session = Session::new("A.vst3".into(), None);
+    session.phase = Phase::Open;
+    session.mark = b"PUSH_TEST=nobody has this".to_vec();
+    let secret = session.secret.clone();
+    all.all().session = Some(session);
+    // somebody listens there, but it is not the plugin
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let to = format!("http://{}/cb", listener.local_addr().unwrap());
+    let status = |secret: &str, to: &str| {
+        let answer = all.answer(&store, [secret.into(), to.into()]);
+        answer.unwrap_err().status
+    };
+    assert_eq!(status("", &to), StatusCode::FORBIDDEN);
+    assert_eq!(status(&secret, &to), StatusCode::CONFLICT);
+    assert_eq!(
+        status(&secret, "http://localhost:7701/"),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        status(&secret, "http://a.example:80/"),
+        StatusCode::BAD_REQUEST
+    );
+    assert!(listener.accept().is_err());
+}
+
+#[test]
 fn only_devices_of_this_live_in_their_order() {
     let top = std::env::temp_dir().join(format!("window-devices-{}", std::process::id()));
     fs::create_dir_all(&top).unwrap();
