@@ -7,7 +7,7 @@
 //! Shift + Help: Home, and back to Live. Shift + Help, Help: the superstar, and back. Help alone, in Home
 //! or an app: Live. Help held: Home. All that it does to the Push goes through `Io`. As Go's surface.go.
 
-use super::home::{Entry, PAD_ROW, PER, View};
+use super::home::{Entry, PAD_ROW, PER, View, upper};
 use push_midi::buttons::*;
 use push_screen::Pass;
 use serde_json::{Value, json};
@@ -252,7 +252,7 @@ impl Surface {
         } else if self.auto.take().is_some() {
             self.to_live(io);
         } else {
-            let name = self.label(io, app).to_uppercase();
+            let name = upper(&self.label(io, app));
             self.to_home(io, format!("{name} STOPPED -- PRESS IT TO START AGAIN"));
         }
     }
@@ -332,7 +332,7 @@ impl Surface {
     pub fn tick(&mut self, io: &dyn Io) {
         let late = |(_, at): &mut (String, Instant)| io.now().duration_since(*at) > START;
         if let Some((app, _)) = self.starting.take_if(late) {
-            let name = self.label(io, &app).to_uppercase();
+            let name = upper(&self.label(io, &app));
             self.notice = format!("{name} DID NOT START -- SEE ITS LOG");
             self.redraw(io);
         }
@@ -476,7 +476,7 @@ impl Surface {
                 self.to_home(io, String::new());
             }
             self.starting = Some((id.into(), io.now()));
-            self.notice = format!("STARTING {} -- IT OPENS WHEN READY", e.label.to_uppercase());
+            self.notice = format!("STARTING {} -- IT OPENS WHEN READY", upper(&e.label));
             self.cursor = i;
             io.start_app(id);
             return self.redraw(io);

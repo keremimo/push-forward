@@ -114,7 +114,9 @@ pub struct Hello {
     pub environment: Vec<String>,
     /// Of our yabridge, see `winplugins`. "": this build has none.
     pub bridge_url: String,
-    /// The part before us had the screen of the Push, and Go gave it back: Live's lights are missing.
+    /// Another start of us, after the one before ended.
+    pub again: bool,
+    /// The one before had the buttons, and Go gave them back: Live's lights are missing.
     pub freed: bool,
 }
 
@@ -675,7 +677,9 @@ impl Hello {
                 Value::Null => String::new(), // a Go before this
                 url => url.as_str().map(String::from).ok_or("bridge_url")?,
             },
-            freed: from["freed"] == true, // a Go before this never says it
+            // a Go before this never says them
+            again: from["again"] == true,
+            freed: from["freed"] == true,
         })
     }
 

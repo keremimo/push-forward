@@ -380,3 +380,56 @@ fn open(tabs: Vec<Arc<dyn Tab>>) -> (Arc<Push>, Part) {
     lock(&p.list.now).active = true;
     (p, part)
 }
+
+#[test]
+fn keys_and_questions() {
+    let system = Arc::new(system::System::default());
+    lock(&system.prepare).loaded = true;
+    let files = Arc::new(files::Files::default());
+    let file = |name: &str| files::File {
+        name: name.into(),
+        path: format!("/data/{name}"),
+        ..Default::default()
+    };
+    lock(&files.0).files = (0..9).map(|i| file(&i.to_string())).collect();
+    let (p, _part) = open(vec![files.clone(), system.clone()]);
+    let key = |cc| p.list.key(&p, cc, 127);
+    for _ in 0..20 {
+        p.list.key(&p, CC_JOG_WHEEL, 1);
+    }
+    assert_eq!(lock(&files.0).cursor, Cursor { at: 8, scroll: 2 });
+    key(CC_SCREEN_BOT_3);
+    assert!(lock(&files.0).delete);
+    key(CC_DPAD_UP);
+    assert!(!lock(&files.0).delete);
+
+    key(CC_SCREEN_TOP_1 + 1);
+    key(CC_SCREEN_TOP_1 + 5); // no such tab
+    assert_eq!(lock(&p.list.now).at, 1);
+    key(CC_SCREEN_BOT_1);
+    assert!(lock(&system.prepare).question.open());
+    p.list.key(&p, CC_SCREEN_BOT_1, 0); // let go: still asks
+    assert!(lock(&system.prepare).question.open());
+    key(CC_SCREEN_TOP_1); // another tab: no more
+    assert!(!lock(&system.prepare).question.open());
+}
+
+#[test]
+fn an_update_needs_two_buttons() {
+    let files = Arc::new(files::Files::default());
+    let (p, _part) = open(vec![files]);
+    lock(&p.list.update.0).info.pending = "1.3.0".into();
+    let asks = || lock(&p.list.update.0).asks();
+    assert!(!p.update_key(CC_SCREEN_BOT_7, 127)); // for the tab
+    assert!(p.update_key(CC_SCREEN_BOT_8, 127));
+    assert!(p.update_key(CC_SCREEN_BOT_8, 0));
+    assert!(asks());
+    assert!(p.update_key(CC_SCREEN_BOT_1, 127)); // nothing else while it asks
+    assert!(asks());
+    assert!(p.update_key(CC_SCREEN_BOT_8, 127)); // cancel
+    assert!(!asks());
+    assert!(p.update_key(CC_SCREEN_BOT_8, 127));
+    lock(&p.list.update.0).asks = Some(Instant::now()); // 15 s are over
+    assert!(!asks());
+    assert!(!p.update_key(CC_SCREEN_BOT_7, 127));
+}

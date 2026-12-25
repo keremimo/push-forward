@@ -98,7 +98,7 @@ impl Bar {
         !self.info.pending.is_empty()
     }
 
-    fn asks(&self) -> bool {
+    pub fn asks(&self) -> bool {
         self.pending() && self.asks.is_some_and(|until| Instant::now() < until)
     }
 

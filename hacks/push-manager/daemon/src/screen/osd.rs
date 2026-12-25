@@ -155,7 +155,7 @@ const WHITE: Rgba = Rgba {
 const GAP: i32 = 6;
 
 /// All lines in the middle, on black.
-fn picture(lines: &[Line]) -> Canvas {
+pub fn picture(lines: &[Line]) -> Canvas {
     let mut c = Canvas::new(FRAME_W, FRAME_H);
     let lines = || lines.iter().filter(|(s, scale)| !s.is_empty() && *scale > 0);
     let high = lines().map(|(_, scale)| 13 * scale + GAP).sum::<i32>() - GAP;

@@ -37,15 +37,16 @@ use push_midi::Port;
 use push_screen::{DIR, FRAMEBUF, Filter, Pass, Screen, Usb};
 use std::io;
 use std::net::SocketAddr;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use surface::{Io, Surface};
 
 /// All routes are here. false: Go has the screen.
-pub const READY: bool = false;
+pub const READY: bool = true;
 
 const QUIET: &str = "Push Hack's screen is off for a system update.";
 
@@ -170,7 +171,13 @@ impl Push {
     fn spawn(&self, name: &str, f: impl FnOnce(&Arc<Push>) + Send + 'static) {
         let me = self.me();
         let new = thread::Builder::new().name(name.into()).stack_size(STACK);
-        if let Err(e) = new.spawn(move || f(&me)) {
+        let run = move || {
+            // else the screen stays as it was. Go gives it back, and starts us again
+            if catch_unwind(AssertUnwindSafe(|| f(&me))).is_err() {
+                std::process::exit(1);
+            }
+        };
+        if let Err(e) = new.spawn(run) {
             log!("{name}: {e}");
         }
     }
@@ -195,7 +202,9 @@ impl Push {
 
     /// The first time that the hook is there, the start picture comes.
     fn ensure_screen(&self) {
-        if !self.app.quiet() && self.screen.ensure().is_some() {
+        let new = !self.app.quiet() && self.screen.ensure().is_some();
+        // after an update that did not come, or our own end, somebody can be in the middle of a song
+        if new && !self.app.hello.quiet && !self.app.hello.again {
             self.spawn("splash", stars::at_start);
         }
     }
@@ -298,7 +307,8 @@ impl Push {
             return;
         };
         loop {
-            let next = match self.surface().waits() {
+            let waits = self.surface().waits(); // not in the match: it would keep the lock while we wait
+            let next = match waits {
                 true => queue.recv_timeout(Duration::from_secs(1)),
                 false => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
@@ -340,10 +350,17 @@ impl Push {
         if self.free() {
             log!("screen and buttons were still taken from before this start; given back to Push3");
         }
+        if self.app.quiet() {
+            // it ends when Push3 has the hook all the same. Who has the screen then keeps it
+            self.screen.keep_mode();
+        }
         self.spawn("shared files", |p| p.shared());
         self.spawn("intercept", |p| p.watch_intercept());
         self.ensure_screen();
         self.spawn("midi", move |p| {
+            while p.app.quiet() {
+                thread::sleep(LOOK);
+            }
             let settled = push_midi::wait_settled();
             match push_midi::Out::open(&settled, "Push Manager") {
                 Ok(out) => p.midi.set_wire(Box::new(out)),
@@ -370,6 +387,12 @@ pub fn routes(app: Arc<App>) -> Router {
     let p = Push::new(app.clone(), at, Box::new(Inside(app)));
     if owns(&p.app) {
         p.start();
+        let (restart, power) = (p.clone(), p.clone());
+        p.app.on_restart(move || restart.make_way());
+        p.app.on_battery(move || {
+            let state = power.power.latest(Instant::now())?;
+            Some((state.level, state.label()))
+        });
         let end = p.clone();
         // for as long as we run
         std::mem::forget(p.app.at_end(move || end.end()));

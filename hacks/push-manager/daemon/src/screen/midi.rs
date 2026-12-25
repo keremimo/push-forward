@@ -107,6 +107,8 @@ impl Seen {
 pub struct Chord {
     pub name: &'static str,
     pub ccs: [u8; 2],
+    /// The same in base64: so the Go program wrote bytes
+    pub ccs_text: &'static str,
     pub about: &'static str,
     act: fn(&Arc<Push>),
 }
@@ -115,12 +117,14 @@ pub const CHORDS: [Chord; 2] = [
     Chord {
         name: "intercept_toggle",
         ccs: [CC_SHIFT, CC_SETTINGS],
+        ccs_text: "MR4=",
         about: "Toggle MIDI intercept",
         act: Push::toggle_intercept,
     },
     Chord {
         name: "browser_open",
         ccs: [CC_SHIFT, CC_SET],
+        ccs_text: "MVA=",
         about: "Open preset browser (Shadow UI Browse tab)",
         act: Push::toggle_browser,
     },

@@ -162,7 +162,7 @@ fn subscribe(p: &Arc<Push>, r: Asked) -> Answered {
 }
 
 fn chords(_: &Arc<Push>, _: Asked) -> Answered {
-    let one = |c: &super::midi::Chord| json!({"name": c.name, "ccs": c.ccs, "description": c.about});
+    let one = |c: &super::midi::Chord| json!({"name": c.name, "ccs": c.ccs_text, "description": c.about});
     Ok(json_answer(&Value::Array(CHORDS.iter().map(one).collect())))
 }
 

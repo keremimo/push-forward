@@ -23,9 +23,12 @@ const BETWEEN: Duration = Duration::from_millis(250);
 
 /// The hotspot password is in the answer: never log it.
 pub async fn answer(s: Arc<System>, headers: &HeaderMap) -> Result<Response, Refused> {
-    let battery = headers
+    let ours = s.app.battery();
+    let ours = ours.map(|(percent, status)| json!({"percent": percent, "status": status}));
+    let header = headers
         .get("push-part-battery")
         .and_then(|v| battery(v.as_bytes()));
+    let battery = ours.or(header);
     let first = {
         let s = s.clone();
         look(s.stats.clone(), move || {
@@ -38,7 +41,7 @@ pub async fn answer(s: Arc<System>, headers: &HeaderMap) -> Result<Response, Ref
     Ok(json_answer(&all.await?))
 }
 
-/// "80;Plugged in", from Go: it hears the level over MIDI, and looks in /sys.
+/// "80;Plugged in", from Go: it hears the level over MIDI when it has the screen, else looks in /sys.
 fn battery(header: &[u8]) -> Option<Value> {
     let header = text(header);
     let (percent, status) = header.split_once(';')?;

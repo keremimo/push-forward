@@ -103,6 +103,15 @@ impl View {
     }
 }
 
+/// As Go: a letter stays one letter.
+pub fn upper(s: &str) -> String {
+    let one = |c: char| {
+        let mut up = c.to_uppercase();
+        up.next().filter(|_| up.len() == 0).unwrap_or(c)
+    };
+    s.chars().map(one).collect()
+}
+
 fn light(name: &str) -> u8 {
     palette::index(name).unwrap_or(0)
 }
@@ -148,7 +157,7 @@ fn card(c: &mut Canvas, x: i32, e: &Entry, chosen: bool, last: bool) {
         c.fill(x + COL - 4, 7, 1, BOTTOM - 11, AMBER);
     }
     let ink = if stopped { DIM } else { BRIGHT };
-    let name = e.label.to_uppercase();
+    let name = upper(&e.label);
     if width_scaled(&name, 2) <= COL - 18 {
         draw_scaled(c, x + 10, 33, 2, &name, ink);
     } else {
@@ -169,7 +178,7 @@ fn card(c: &mut Canvas, x: i32, e: &Entry, chosen: bool, last: bool) {
     };
     let ink = if stopped { DIM } else { INK };
     for (line, y) in lines.iter().zip([76, 92]) {
-        draw(c, x + 10, y, &truncate(&line.to_uppercase(), 14), ink);
+        draw(c, x + 10, y, &truncate(&upper(line), 14), ink);
     }
     if e.starting {
         c.fill(x + 10, 119, 7, 7, AMBER);
@@ -192,7 +201,7 @@ fn bottom(c: &mut Canvas, v: &View) {
     c.fill(0, BOTTOM, 8 * COL, 1, RULE);
     let last = v.last_label();
     if !last.is_empty() {
-        center(c, 0, COL, &format!("< {}", last.to_uppercase()), INK);
+        center(c, 0, COL, &format!("< {}", upper(last)), INK);
     }
     let lit = |c: &mut Canvas, col: i32, cols: i32, side: i32| {
         c.fill(col * COL + side, BOTTOM + 2, cols * COL - 2 * side, 15, AMBER);
@@ -215,7 +224,7 @@ fn bottom(c: &mut Canvas, v: &View) {
     } else {
         let mut hint = String::new();
         if let Some(e) = v.entries.iter().rfind(|e| e.first) {
-            hint = format!("SHIFT+HELP, HELP: {}", e.label.to_uppercase());
+            hint = format!("SHIFT+HELP, HELP: {}", upper(&e.label));
         }
         if v.pages() > 1 {
             hint += &format!("     PAGE {}/{}", v.page() + 1, v.pages());

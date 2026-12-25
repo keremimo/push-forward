@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-const TEXT: &str = "Push Hack loaded...";
+pub const TEXT: &str = "Push Hack loaded...";
 const COUNT: usize = 150;
 const FRAME: Duration = Duration::from_millis(33);
 const TIME: Duration = Duration::from_secs(5);
@@ -37,7 +37,7 @@ impl Dice {
     }
 }
 
-struct Stars {
+pub struct Stars {
     dice: Dice,
     all: Vec<[f64; 3]>,
 }
@@ -51,6 +51,11 @@ impl Stars {
         };
         let all = (0..COUNT).map(star).collect();
         Stars { dice, all }
+    }
+
+    #[cfg(test)]
+    pub fn of(all: Vec<[f64; 3]>) -> Stars {
+        Stars { dice: Dice(1), all }
     }
 
     fn step(&mut self, ms: f64) {
@@ -96,7 +101,7 @@ fn center(c: &mut Canvas, s: &str, top: i32, scale: i32, col: Rgba) {
     draw_basic(c, W / 2 - wide * scale / 2, top, scale, s, col);
 }
 
-fn draw(c: &mut Canvas, stars: &Stars, version: &str, ms: f64) {
+pub fn draw(c: &mut Canvas, stars: &Stars, version: &str, ms: f64) {
     c.fill(0, 0, W, H, gray(0));
     stars.draw(c);
     let wide = 7 * TEXT.len() as i32 * 2;

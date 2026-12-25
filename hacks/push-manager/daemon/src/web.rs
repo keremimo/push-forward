@@ -70,7 +70,12 @@ pub struct App {
     quiet: AtomicBool,
     at_end: Arc<Mutex<Ends>>,
     sockets: OnceLock<Sockets>,
+    before_restart: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    battery: OnceLock<Box<dyn Fn() -> Option<Battery> + Send + Sync>>,
 }
+
+/// Percent, and a word for the page.
+pub type Battery = (u8, &'static str);
 
 /// Takes a WebSocket request. Comes back at once.
 type Sockets = Box<dyn Fn(Asks, TcpStream) + Send + Sync>;
@@ -80,6 +85,26 @@ impl App {
     /// Who gets the WebSocket requests. Only one can.
     pub fn on_socket(&self, f: impl Fn(Asks, TcpStream) + Send + Sync + 'static) {
         let _ = self.sockets.set(Box::new(f));
+    }
+
+    /// Who has the screen lets go of it here, before Live restarts. Only one can.
+    pub fn on_restart(&self, f: impl Fn() + Send + Sync + 'static) {
+        let _ = self.before_restart.set(Box::new(f));
+    }
+
+    pub fn before_restart(&self) {
+        if let Some(f) = self.before_restart.get() {
+            f();
+        }
+    }
+
+    /// Who hears the Push tells the battery. Only one can.
+    pub fn on_battery(&self, f: impl Fn() -> Option<Battery> + Send + Sync + 'static) {
+        let _ = self.battery.set(Box::new(f));
+    }
+
+    pub fn battery(&self) -> Option<Battery> {
+        self.battery.get()?()
     }
 
     /// The opened folder files-tmp: ours alone, on the disk of /data. Empty at the start.
@@ -130,6 +155,8 @@ impl App {
             steps: OnceLock::new(),
             at_end: Arc::default(),
             sockets: OnceLock::new(),
+            before_restart: OnceLock::new(),
+            battery: OnceLock::new(),
         }
     }
 
@@ -262,6 +289,8 @@ fn start(slices: &[&str], routes: impl FnOnce(Arc<App>) -> Router) -> io::Result
         steps: OnceLock::new(),
         at_end: Arc::default(),
         sockets: OnceLock::new(),
+            before_restart: OnceLock::new(),
+            battery: OnceLock::new(),
     });
 
     // before anything that waits: this thread sees that Go has ended
