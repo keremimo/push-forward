@@ -1,10 +1,10 @@
 //! Real processes: a Push Manager that gets killed, the guard, and scripts that hang. Only what a test
 //! started itself gets a signal, by its number.
 
-use crate::live::windows::Window;
 use super::*;
 use crate::live::look::{Part, Proc, Process};
 use crate::live::stack::{NOT_SAFE, Push, Real, Times};
+use crate::live::windows::Window;
 use crate::tests::go::Folder;
 use rustix::process::{Pid, Signal, getpgid, getsid, kill_process, kill_process_group};
 use std::fs::{self, File};

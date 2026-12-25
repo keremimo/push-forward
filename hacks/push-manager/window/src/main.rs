@@ -1,9 +1,10 @@
 //! Shows the own window of one VST3 plugin on the screen in DISPLAY. Push Manager starts it, as user
-//! ableton. No sound. Design: plans/2026-12-24-plugin-window.md.
+//! ableton. No sound.
 //!
 //!     plugin-window BUNDLE.vst3 [--class HEX] [--link SOCKET] [--room "W H SCALE"] [--kind windows]
 //!     plugin-window --watch                       no plugin: only gives the keys to new windows
 //!     plugin-window --run PROGRAM ARGUMENTS...    another program (Xvnc) with the same limits
+//!     plugin-window --page ADDRESS                stands for a browser, see pages.rs in the daemon
 //!
 //! Standard output, one line each: `open W H NAME`, `alive` every 2 s from the window's loop,
 //! `class HEX` before `open`, `manual`: the state cannot be compared, so a preset goes to Live only when asked.

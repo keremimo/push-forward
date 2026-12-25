@@ -60,7 +60,11 @@ pub fn guard() -> i32 {
         Some(format!("{}={}", name.to_str()?, value.to_str()?))
     };
     let environment = std::env::vars_os().filter_map(text).collect();
-    let push = Arc::new(real(environment, &hacks.join(PUSH_DISPLAY), Box::new(|| false)));
+    let push = Arc::new(real(
+        environment,
+        &hacks.join(PUSH_DISPLAY),
+        Box::new(|| false),
+    ));
     let mut stack = Stack::new(push, Times::REAL, marker);
     guard::guard(&mut stack, io::stdin(), io::stdout())
 }
@@ -418,7 +422,9 @@ impl Live {
             let _ = catch_unwind(AssertUnwindSafe(|| stack.recover(self.uptime())));
         }
         if stack.step == NEVER_SAVED {
-            self.owner.app.say(&["Live was not restarted.", "Save your Set, then try again."]);
+            self.owner
+                .app
+                .say(&["Live was not restarted.", "Save your Set, then try again."]);
         }
         self.keep(stack);
         if let Some(rest) = rest.or_else(|| work.map(Work::skipped)) {

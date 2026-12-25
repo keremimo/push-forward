@@ -98,8 +98,7 @@ reasoning behind it.
 
 Push Manager was a Go program and is a Rust program now. Its base is a few small
 crates. `hacks/push-manager/daemon/` uses all of them
-(see "The Rust program" below). Design and decisions:
-[the plan](../plans/2026-12-23-rust-screen-midi-drawing.md).
+(see "The Rust program" below).
 
 `core/` is frozen: hacks pin it by tag, so it stays, but only bug fixes go in.
 New shared code for our own programs goes into the crates.
@@ -166,7 +165,7 @@ are built into the program.
 ### The Rust program
 
 `hacks/push-manager/daemon/`. What a user sees of the two processes is in the README of Push Manager, "Two
-processes". Design: [the last slice](../plans/2026-12-25-rust-last-slice.md).
+processes".
 
 | Process | Name (`comm`) | Work |
 |---|---|---|
@@ -222,7 +221,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `plugins/job.rs`, `plugins/{install,add}.rs` | A job. Each thing it does leaves an `Undo`; an error, a stop or a panic runs them from last to first. A job is done or stopped, never both |
 | `plugins/fetch.rs`, `plugins/upload.rs` | What comes from the net: a download (`https.rs`, then size and SHA-256) and the user's files. An upload holds no thread while it waits |
 | `plugins/helper.rs` | `plugin_job.py`: how it is asked, and what of its answer is believed |
-| `plugins/window.rs`, `plugins/window/` | A plugin's own window: PIN, session and tokens; `screen.rs` fetches Xvnc, `run.rs` starts and watches both programs, `pace.rs` limits their processor time, `awake.rs` keeps the Wi-Fi awake, `socket.rs` is the WebSocket. `front.rs` gives it the connection, `screen/osd.rs` draws the PIN |
+| `plugins/window.rs`, `plugins/window/` | A plugin's own window: PIN, session and tokens; `screen.rs` fetches Xvnc, `run.rs` starts and watches both programs, `pace.rs` limits their processor time, `awake.rs` keeps the Wi-Fi awake, `socket.rs` is the WebSocket, `pages.rs` catches a web page that the plugin opens, `ports.rs` gives the plugin the answer of a sign-in. `front.rs` gives it the connection, `screen/osd.rs` draws the PIN |
 | `../window/` | Crate `plugin-window`, the program that loads the plugin: glibc, because plugins need it. `scripts/rust-program.sh` builds it first and `daemon/build.rs` puts it into the program. `src/plugin.rs` is its only file with `unsafe` |
 | `plugins/store.rs`, `plugins/{state,disk,apply,bundles,packs,rows}.rs` | What we installed, `state.json`. Every change on the disk is one step of `disk.rs`. New files are synced one by one, never the whole disk. After a power cut before any step, the next start (`fill_empty`, `clean_up`) makes the old or the new state of it. Exceptions: of two bundles one can be in while the other still waits (the next restart of Live ends it), or a new plugin has only one of them; an update that still waited can be lost, then the plugin is what is in the plugin folder; of a job that was taking its work back a whole part can stay; and a bundle that is out already can be listed until the next restart. No file of the user changes in any of them. No step begins after Go has ended. `plugins/disk/cut.rs` cuts there in tests. `owner.lock` in the plugins folder: only one program changes it |
 | `folders.rs` | `/api/live/plugin-folders`: the user's folders for plugins. |
@@ -230,7 +229,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `update/check.rs`, `update/sign.rs`, `update/layout.rs`, `update/settings.rs` | The daily look, the signature and the keys, the number of the service scripts, the two switches |
 | `update/apply.rs`, `update/swap.rs` | Download, checks and trial run, then the renames. `ORDER` is the order; `pending.json` is written before each step |
 | `update/finish.rs` | The helper after the swap, and the way back. An older version looks for `-finish-update` in its command line |
-| `setup/` | `push-manager -setup look\|install\|repair\|uninstall\|state\|report\|clean`, for the installer app. `place.rs`: what goes where. `kept.rs`: copies of all that was there, and the way back. `install.rs`, `remove.rs`, `report.rs`. `push.rs`: services and Live. The service scripts are built in: the same files that `install.sh` uses. Interface: `plans/2026-12-25-installer-app.md` |
+| `setup/` | `push-manager -setup look\|install\|repair\|uninstall\|state\|report\|clean`, for the installer app. `place.rs`: what goes where. `kept.rs`: copies of all that was there, and the way back. `install.rs`, `remove.rs`, `report.rs`. `push.rs`: services and Live. The service scripts are built in: the same files that `install.sh` uses. |
 | `safestart/` | `/api/safestart*`: the state, **Prepare for update** and the way back. `hook.rs`: does Push3 have the hook. The quiet start: `web.rs` |
 | `presets.rs` | `/api/presets*`: the scan, filters, favourites and tags |
 | `script/` | `/api/live/*` but the plugin folders: the client of the Remote Script (`Script::call`), its files, the plugin tree |
@@ -582,7 +581,7 @@ The hook is loaded only when a check says so. The parts:
 
 Nothing here restarts Live by itself. Every error leads to a start without the
 hook. State files and open questions: [push3-internals.md](push3-internals.md),
-"Safe start". Design: [the plan](../plans/2026-12-23-own-release-and-safe-start-design.md).
+"Safe start".
 
 PushHack (the shared MIDI Remote Script, `remote-script/PushHack/`) gives every
 hack one way into Live: JSON lines over `127.0.0.1:7704` and `/tmp/push-hack.sock`.
@@ -652,8 +651,7 @@ a feature that needs it. Two reasons, seen on AbletonOS 3.23:
   We have not tried them. We cannot close them: they are in Ableton's system.
 
 What we do instead: users install only plugins that they trust, and our programs open files carefully (no
-links, no way out of a folder) against broken archives and mistakes. Details:
-[the design](../plans/2026-12-23-root-and-ableton-boundary-design.md).
+links, no way out of a folder) against broken archives and mistakes.
 
 ## Push 3 — key facts
 

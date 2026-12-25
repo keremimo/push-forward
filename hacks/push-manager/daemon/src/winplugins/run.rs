@@ -61,16 +61,23 @@ impl Wine {
     /// yabridge-host.exe: yabridge starts it from Live, for each plugin. It has all in itself, no other
     /// file can be missing, and it writes no log.
     pub fn host_script(&self) -> String {
-        self.script(Some(DISPLAY))
+        self.script(Some(DISPLAY), None)
     }
 
-    /// `display` None: it has the one of the program that starts it.
-    pub fn script(&self, display: Option<&str>) -> String {
+    /// `display` None: it has the one of the program that starts it. `first`: before all others in PATH.
+    pub fn script(&self, display: Option<&str>, first: Option<&Path>) -> String {
         let mut text = String::from("#!/bin/sh\n# Made by Push Manager\n");
         text.push_str("unset LD_PRELOAD PYTHONHOME PYTHONPATH\n");
         let quoted = |value: &OsStr| value.to_string_lossy().replace('\'', r"'\''");
         for (name, value) in self.environment() {
             let _ = writeln!(text, "export {name}='{}'", quoted(&value));
+        }
+        if let Some(first) = first {
+            let _ = writeln!(
+                text,
+                "export PATH='{}':\"$PATH\"",
+                quoted(first.as_os_str())
+            );
         }
         let program = self.runtime.join("yabridge/yabridge-host.exe.so");
         if let Some(display) = display {

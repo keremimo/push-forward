@@ -1,20 +1,26 @@
 //! SSH with a made-up Push: it runs the commands in a real shell, on this computer.
 #![cfg(unix)]
-use push_connect::{Error, Keys, Link, Release, Setup, Work, follow};
+use push_connect::{Error, Keys, Link, Release, Setup, SignIn, Work, follow, sign_ins};
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{PrivateKey, PublicKey};
 use russh::server::{Auth, ChannelOpenHandle, Config, Handler, Msg, Session, run_stream};
-use russh::{Channel, ChannelId};
+use russh::{Channel, ChannelId, ChannelOpenFailure};
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 
 struct Push {
     knows: Option<PublicKey>,
+    ports: Ports,
     runs: Option<Child>,
 }
+
+/// Port that a connection wants on the Push, port that it gets here: both are on this computer.
+type Ports = Arc<Mutex<HashMap<u16, u16>>>;
 
 impl Handler for Push {
     type Error = russh::Error;
@@ -42,6 +48,28 @@ impl Handler for Push {
         reply.accept().await;
         Ok(())
     }
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host: &str,
+        port: u32,
+        _: &str,
+        _: u32,
+        reply: ChannelOpenHandle,
+        _: &mut Session,
+    ) -> Result<(), russh::Error> {
+        let port = self.ports.lock().unwrap().get(&(port as u16)).copied();
+        let (Some(port), "127.0.0.1") = (port, host) else {
+            reply.reject(ChannelOpenFailure::ConnectFailed).await;
+            return Ok(());
+        };
+        let mut to = TcpStream::connect(("127.0.0.1", port)).await?;
+        reply.accept().await;
+        tokio::spawn(async move {
+            let _ = tokio::io::copy_bidirectional(&mut channel.into_stream(), &mut to).await;
+        });
+        Ok(())
+    }
     async fn exec_request(
         &mut self,
         id: ChannelId,
@@ -64,21 +92,20 @@ impl Handler for Push {
         data: &[u8],
         _: &mut Session,
     ) -> Result<(), russh::Error> {
-        Ok(self
-            .runs
-            .as_mut()
-            .unwrap()
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(data)?)
+        let Some(runs) = &mut self.runs else {
+            return Ok(()); // of a forwarded connection
+        };
+        Ok(runs.stdin.as_mut().unwrap().write_all(data)?)
     }
     async fn channel_eof(
         &mut self,
         id: ChannelId,
         session: &mut Session,
     ) -> Result<(), russh::Error> {
-        let said = self.runs.take().unwrap().wait_with_output()?;
+        let Some(runs) = self.runs.take() else {
+            return Ok(());
+        };
+        let said = runs.wait_with_output()?;
         session.data(id, said.stdout)?;
         session.extended_data(id, 1, said.stderr)?;
         session.exit_status_request(id, said.status.code().unwrap() as u32)?;
@@ -90,6 +117,7 @@ impl Handler for Push {
 struct Bench {
     dir: PathBuf,
     keys: Keys,
+    ports: Ports,
 }
 
 impl Bench {
@@ -98,6 +126,7 @@ impl Bench {
         Bench {
             keys: Keys::open(&dir, "us").unwrap(),
             dir,
+            ports: Ports::default(),
         }
     }
     /// Gives its port. `host_key`: number of its key. `most`: bytes, then the Wi-Fi goes.
@@ -109,11 +138,13 @@ impl Bench {
         let knows = knows.then(|| PublicKey::from_openssh(&self.keys.public().unwrap()).unwrap());
         let inner = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let to = inner.local_addr().unwrap();
+        let ports = self.ports.clone();
         tokio::spawn(async move {
             let config = Arc::new(config);
             while let Ok((stream, _)) = inner.accept().await {
                 let push = Push {
                     knows: knows.clone(),
+                    ports: ports.clone(),
                     runs: None,
                 };
                 if let Ok(session) = run_stream(config.clone(), stream, push).await {
@@ -306,4 +337,126 @@ async fn keeps_the_way_back() {
     std::fs::remove_dir_all(&dir).unwrap();
     std::os::unix::fs::symlink(&b.dir, &dir).unwrap();
     assert!(matches!(setup.put(&release).await, Err(Error::Push(_))));
+}
+
+/// Answers each request with this text. Gives its port, and what was asked.
+async fn server(says: Arc<Mutex<String>>) -> (u16, Arc<Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let heard = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut page, _)) = listener.accept().await {
+            let mut text = [0; 1000];
+            let size = page.read(&mut text).await.unwrap_or(0);
+            let text = String::from_utf8_lossy(&text[..size]).into_owned();
+            heard.lock().unwrap().push(text);
+            let says = says.lock().unwrap().clone();
+            let _ = page.write_all(says.as_bytes()).await;
+        }
+    });
+    (port, asked)
+}
+
+async fn get(host: &str, port: u16) -> std::io::Result<String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut to = TcpStream::connect((host, port)).await?;
+    let asks = format!("GET /cb?code=1 HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n");
+    to.write_all(asks.as_bytes()).await?;
+    let mut said = String::new();
+    to.read_to_string(&mut said).await?;
+    Ok(said)
+}
+
+/// The browser of this computer reaches the plugin on the Push, only while it waits, and nothing else.
+#[tokio::test]
+async fn forwards_a_sign_in() {
+    let b = Bench::new("sign");
+    let port = b.push(1, true, u64::MAX).await;
+    b.keys.trust(&new_key(b.open(port).await).0).unwrap();
+    let says = |port: Option<u16>| {
+        let port = port.map_or("null".into(), |port| port.to_string());
+        format!(
+            "HTTP/1.1 200 OK\r\n\r\n{{\"plugin\":\"Demo\",\"port\":{port},\"at\":\"127.0.0.1\"}}"
+        )
+    };
+    let state = Arc::new(Mutex::new(says(None)));
+    let (manager, asked) = server(state.clone()).await;
+    let page = "HTTP/1.1 200 OK\r\n\r\nThanks".to_owned();
+    let (plugin, heard) = server(Arc::new(Mutex::new(page))).await;
+    // free here, and the plugin has it on the made-up Push
+    let free = async || {
+        let port = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        port.local_addr().unwrap().port()
+    };
+    let (there, second) = (free().await, free().await);
+    let ports = [(7701, manager), (there, plugin), (second, plugin)];
+    b.ports.lock().unwrap().extend(ports);
+
+    let (see, mut seen) = tokio::sync::mpsc::unbounded_channel();
+    let link = b.open(port).await.unwrap();
+    let runs = tokio::spawn(sign_ins(link, 7701, move |now| _ = see.send(now)));
+    let mut next = async || {
+        let next = tokio::time::timeout(Duration::from_secs(10), seen.recv());
+        next.await.unwrap().unwrap()
+    };
+    let plugin = || "Demo".to_owned();
+    assert_eq!(next().await, SignIn::None);
+    assert!(asked.lock().unwrap()[0].starts_with("GET /api/plugins/window/sign-in "));
+    assert!(get("127.0.0.1", there).await.is_err());
+
+    *state.lock().unwrap() = says(Some(there));
+    let open = SignIn::Open {
+        plugin: plugin(),
+        port: there,
+    };
+    assert_eq!(next().await, open);
+    for host in ["127.0.0.1", "localhost"] {
+        assert!(get(host, there).await.unwrap().ends_with("Thanks"));
+    }
+    let want = format!("GET /cb?code=1 HTTP/1.1\r\nHost: localhost:{there}\r\n\r\n");
+    assert_eq!(*heard.lock().unwrap(), [want.clone(), want]);
+
+    // the plugin has its answer
+    *state.lock().unwrap() = says(None);
+    assert_eq!(next().await, SignIn::None);
+    assert!(get("127.0.0.1", there).await.is_err());
+
+    // somebody has the port here, on all addresses
+    let other = TcpListener::bind(("0.0.0.0", second)).await.unwrap();
+    *state.lock().unwrap() = says(Some(second));
+    let taken = SignIn::Taken {
+        plugin: plugin(),
+        port: second,
+    };
+    assert_eq!(next().await, taken);
+    drop(other);
+
+    // the user leaves the page
+    *state.lock().unwrap() = says(Some(there));
+    assert_eq!(next().await, open);
+    runs.abort();
+    let _ = runs.await;
+    assert!(get("127.0.0.1", there).await.is_err());
+}
+
+/// An old version on the Push, and one that does not run.
+#[tokio::test]
+async fn says_why_no_sign_in() {
+    let b = Bench::new("old");
+    let port = b.push(1, true, u64::MAX).await;
+    b.keys.trust(&new_key(b.open(port).await).0).unwrap();
+    let why = async || {
+        let link = b.open(port).await.unwrap();
+        sign_ins(link, 7701, |_| panic!("nothing to see"))
+            .await
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(why().await.contains("does not answer"));
+    let old = "HTTP/1.1 404 Not Found\r\n\r\n404 page not found".to_owned();
+    let (manager, _) = server(Arc::new(Mutex::new(old))).await;
+    b.ports.lock().unwrap().insert(7701, manager);
+    assert!(why().await.contains("Update it first"));
 }

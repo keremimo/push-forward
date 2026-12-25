@@ -1,4 +1,4 @@
-//! A plugin's own window in the web page. Design: plans/2026-12-24-plugin-window.md. One at a time.
+//! A plugin's own window in the web page. One at a time.
 //!
 //!     GET  /api/plugins/window                       which plugins have one, and what is open
 //!     POST /api/plugins/window/pin     {"plugin"}    shows a PIN on the Push, gives {"ask"}
@@ -15,8 +15,16 @@
 //!     POST /api/plugins/window/presets {"session"}   gives {"presets": [{"name","folder"}]}: those of
 //!                                      its plugin in the User Library
 //!     POST /api/plugins/window/preset  {"session","number"}   loads one of this list
+//!     POST /api/plugins/window/page    {"session"}   gives {"address","waits","port","app"}: what the
+//!                                      plugin wants to open in a browser, or null. waits: for `answer`.
+//!                                      port: for the app on a computer. app: it asks now
+//!     POST /api/plugins/window/answer  {"session","address"}   a http://localhost:... that the user's
+//!                                      browser could not open: we give it to the plugin. {"ok","text"}
+//!     POST /api/plugins/window/page-done {"session"}   the user does not need it any more
 //!     POST /api/plugins/window/close   {"session"}
 //!     POST /api/plugins/window/done    {"session"}   the user is done with the installer
+//!     GET  /api/plugins/window/sign-in   only on the Push itself, for the app through SSH. Gives
+//!                                      {"plugin","port","at"}: where a plugin waits for its sign-in, or null
 //!     GET  /api/page/open              one of our pages is looked at, see window/awake.rs
 //!
 //! The plugin ":setup" is the installer that needs the user, see window/setup.rs.
@@ -26,6 +34,8 @@
 mod awake;
 mod known;
 mod pace;
+mod pages;
+mod ports;
 mod presets;
 mod registry;
 mod run;
@@ -49,11 +59,11 @@ use crate::owner::Owner;
 use crate::run::Stop;
 use crate::web::{AtEnd, Refused, work};
 use crate::winplugins::Wish;
-use axum::{Extension, Router};
 use axum::extract::Request;
 use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::{Method, StatusCode};
 use axum::routing::any;
+use axum::{Extension, Router};
 pub use registry::NOT_GIVEN;
 use rustix::rand::{GetRandomFlags, getrandom};
 use serde_json::{Map, Value, json};
@@ -83,6 +93,12 @@ const SETUP_OVER: &str = "The installer has ended.";
 const PRESET: &str = "preset";
 const OTHER: &str = "This window belongs to another page now, or it was closed.";
 
+/// The app asks once a second.
+const APP: Duration = Duration::from_secs(5);
+const NOT_LOCAL: &str = "This is not the right address. It starts with http://localhost: or http://127.0.0.1: and a number.";
+const NOT_WAITING: &str =
+    "The plugin does not wait for this address any more. Start the sign-in again in its window.";
+
 pub struct Windows {
     owner: Owner,
     live: Arc<Live>,
@@ -102,6 +118,8 @@ struct All {
     /// Bundles that ended soon with the graphics chip. Until we end.
     no_gpu: HashSet<String>,
     setup: Option<setup::Setup>,
+    /// The app on a computer asked for sign-ins.
+    app: Option<Instant>,
 }
 
 struct Pin {
@@ -156,6 +174,11 @@ struct Session {
     class: String,
     /// As the page has seen them.
     presets: Vec<presets::Preset>,
+    /// Web pages that the plugin has opened, and the last one.
+    opened: u64,
+    page: Option<pages::Page>,
+    /// Its programs have it in their environment, see ports.rs.
+    mark: Vec<u8>,
 }
 
 /// In real pixels, and how many of them make one of the page.
@@ -211,9 +234,17 @@ impl Session {
             gpu: false,
             class: String::new(),
             presets: Vec::new(),
+            opened: 0,
+            page: None,
+            mark: Vec::new(),
         }
     }
 
+    fn page(&self) -> Option<&pages::Page> {
+        self.page.as_ref().filter(|page| page.counts())
+    }
+
+    /// Everybody in the network can read it: no address, no secret.
     fn json(&self) -> Value {
         json!({
             "number": self.number,
@@ -233,6 +264,7 @@ impl Session {
             "manual": self.manual,
             "presets": !self.class.is_empty(),
             "error": self.error,
+            "page": self.page().map_or(0, |page| page.number),
         })
     }
 }
@@ -483,7 +515,17 @@ impl Windows {
             }
             StatusCode::NO_CONTENT
         };
+        let all = self.clone();
+        let sign_in = async move |ends: Option<Extension<Ends>>| {
+            // through SSH it comes from here
+            let is_here = |ends: Ends| ends.to.to_canonical().is_loopback();
+            if !ends.is_some_and(|Extension(ends)| is_here(ends)) {
+                return answer(Err(no(StatusCode::FORBIDDEN, "only on the Push itself")));
+            }
+            answer(work(move || Ok(all.sign_in())).await)
+        };
         Router::new()
+            .route("/api/plugins/window/sign-in", axum::routing::get(sign_in))
             .route("/api/page/open", axum::routing::get(page))
             .route("/api/plugins/window", any(get))
             .route("/api/plugins/window/pin", post!(["plugin"], Windows::pin))
@@ -519,6 +561,18 @@ impl Windows {
             .route(
                 "/api/plugins/window/preset",
                 post!(["session", "number"], Windows::preset),
+            )
+            .route(
+                "/api/plugins/window/page",
+                post!(["session"], Windows::page),
+            )
+            .route(
+                "/api/plugins/window/answer",
+                post!(["session", "address"], Windows::answer),
+            )
+            .route(
+                "/api/plugins/window/page-done",
+                post!(["session"], Windows::page_done),
             )
             .route(
                 "/api/plugins/window/close",
@@ -694,7 +748,7 @@ impl Windows {
                 s.phase = Phase::Ended;
                 s.error = why;
                 s.ended = Some(Instant::now());
-                (s.token, s.socket, s.input) = (None, None, None);
+                (s.token, s.socket, s.input, s.page) = (None, None, None, None);
                 if let Some(viewer) = s.viewer.take() {
                     let _ = viewer.shutdown(Shutdown::Both);
                 }
@@ -777,6 +831,76 @@ impl Windows {
         let failed = |e| super::failed(format!("{} could not be loaded: {e}", preset.name));
         let file = put.map_err(failed)?;
         self.tell(&mine, &format!("load {}\n", file.display()))
+    }
+
+    /// Only for the page of this window.
+    fn page(self: &Arc<Self>, _: &Store, [mine]: [String; 1]) -> Result<Value, Refused> {
+        let page = |s: &mut Session| Some((s.page()?.address.clone(), s.mark.clone()));
+        let Some((address, mark)) = self.mine(&mine, page)? else {
+            return Ok(json!({ "address": null }));
+        };
+        let doors = ports::doors(&mark);
+        let port = ports::waits(&address, &doors).map(|door| door.port);
+        let app = self.all().app.is_some_and(|at| at.elapsed() < APP);
+        Ok(json!({ "address": address, "waits": !doors.is_empty(), "port": port, "app": app }))
+    }
+
+    /// The app forwards this port of its computer to the plugin. It gets no address.
+    fn sign_in(&self) -> Value {
+        let page = {
+            let mut all = self.all();
+            all.app = Some(Instant::now());
+            let session = all.session.as_ref().filter(|s| s.phase == Phase::Open);
+            session.and_then(|s| {
+                let name = bundle_name(&s.plugin).to_owned();
+                Some((name, s.page()?.address.clone(), s.mark.clone()))
+            })
+        };
+        let door = page.and_then(|(name, address, mark)| {
+            Some((name, ports::waits(&address, &ports::doors(&mark))?))
+        });
+        match door {
+            Some((name, door)) => json!({ "plugin": name, "port": door.port, "at": door.at }),
+            None => json!({ "plugin": null, "port": null, "at": null }),
+        }
+    }
+
+    /// Neither the address nor what the plugin says is logged or given on.
+    fn answer(self: &Arc<Self>, _: &Store, [mine, address]: [String; 2]) -> Result<Value, Refused> {
+        let of_window = self.mine(&mine, |s| {
+            (s.phase == Phase::Open, s.mark.clone(), s.touch.clone())
+        });
+        let (true, mark, touch) = of_window? else {
+            return Err(conflict("The window is not open."));
+        };
+        let bad = |text: &str| Err(no(StatusCode::BAD_REQUEST, text));
+        let Some(address) = ports::Local::read(&address) else {
+            return bad(NOT_LOCAL);
+        };
+        let doors = ports::doors(&mark);
+        let Some(door) = doors.into_iter().find(|door| door.port == address.port) else {
+            return Err(conflict(NOT_WAITING));
+        };
+        touch.now_touched(); // else it can be held just now
+        let text = match ports::give(door, &address) {
+            ports::Heard::Took => "The plugin has it. Look at its window.",
+            ports::Heard::Silent => {
+                "The plugin has it, but does not say if it is right. Look at its window."
+            }
+            ports::Heard::Refused(status) => {
+                let text = format!(
+                    "The plugin did not take this address (error {status}). Start the sign-in again in its window."
+                );
+                return Err(conflict(text));
+            }
+            ports::Heard::Away => return Err(conflict(NOT_WAITING)),
+        };
+        Ok(json!({ "ok": true, "text": text }))
+    }
+
+    fn page_done(self: &Arc<Self>, _: &Store, [mine]: [String; 1]) -> Result<Value, Refused> {
+        self.mine(&mine, |s| s.page = None)?;
+        Ok(json!({ "ok": true }))
     }
 
     fn size(self: &Arc<Self>, _: &Store, [secret, room]: [String; 2]) -> Result<Value, Refused> {

@@ -499,8 +499,7 @@ Rules that must not break:
 - The Rust part is called `pm-parts`, as `argv[0]` and as `comm`. Its command line never contains
   `push-manager`: `/api/stats` and scripts find programs by that text.
 - As long as the Go code of a route is there, a fix goes into both. A wanted difference between them
-  gets a number in the plan ("Wanted differences" in `plans/2026-12-23-rust-push-manager-files.md`, and
-  `plans/2026-12-24-rust-push-manager-plugins.md` for plugins) and
+  gets a number and
   its lines in `test/compare/wanted.txt`.
 - Before a commit of a new `program`: `make -C hacks/push-manager test-rust test-compare test-back`
   (Docker, about 2 hours).

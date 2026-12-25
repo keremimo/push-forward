@@ -37,5 +37,3 @@ private halves are in the repo, so everybody can sign with them. A normal build
 refuses them, and a test fails if one of them is in this folder. Only a bench build
 (version ends in `-bench`) can use them. See `hacks/push-manager/README.md`, "Bench
 test without GitHub".
-
-Why it is made this way: `plans/2026-12-23-own-identity.md`, "Signing".

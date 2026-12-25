@@ -1,5 +1,5 @@
 //! What the app wants from the Push: send the release, look, start the work, follow it. The work itself is
-//! done there, by the program in the release: plans/2026-12-25-installer-app.md, "Interface of -setup".
+//! done there, by the program in the release.
 
 use crate::{Error, Keys, Link};
 use serde_json::Value;

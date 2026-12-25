@@ -1,5 +1,4 @@
 //! All that draws on the screen of the Push, reads its buttons and lights them. One owner for all of it.
-//! Plan: plans/2026-12-25-rust-screen-slice.md.
 //!
 //! Locks: `surface` first, then all others. Who draws or reads buttons never waits for the network.
 
@@ -408,7 +407,10 @@ impl Push {
             return;
         }
         let size = |i| if i == 0 { 3 } else { 2 };
-        let lines = lines.iter().enumerate().map(|(i, l)| (String::from(*l), size(i)));
+        let lines = lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (String::from(*l), size(i)));
         self.osd.show(lines.collect(), Duration::from_secs(6), None);
     }
 

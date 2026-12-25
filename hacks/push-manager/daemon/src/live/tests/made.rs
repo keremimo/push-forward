@@ -238,7 +238,10 @@ impl Push for Made {
     fn close(&self, w: &Window) {
         let mut world = self.world();
         world.calls.push(format!("close {}", w.title));
-        world.windows.iter_mut().for_each(|all| all.retain(|o| o != w));
+        world
+            .windows
+            .iter_mut()
+            .for_each(|all| all.retain(|o| o != w));
     }
 
     fn save(&self) -> bool {

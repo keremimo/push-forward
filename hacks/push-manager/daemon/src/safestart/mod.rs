@@ -1,6 +1,6 @@
 //! Is Push Hack's screen on, why not, and off and on around a system update. The one that decides at
 //! each start of the Push app is hacks/push-display/start-guard; it and guard-watch write most of the
-//! files read here. Nothing here restarts anything. Plan: plans/2026-12-23-safe-start.md.
+//! files read here. Nothing here restarts anything.
 
 pub mod hook;
 mod http;

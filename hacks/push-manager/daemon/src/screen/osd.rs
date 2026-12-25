@@ -293,7 +293,11 @@ mod tests {
             p.show_pin(lines, 60).unwrap();
             p.show_pin(Vec::new(), 0).unwrap();
         }
-        p.osd.pin_away();
+        // `pin_away` waits only a moment, a busy computer needs longer for all of them
+        let (done, wait) = channel();
+        lock(&p.osd.send).send(Wish::PinAway(Some(done))).unwrap();
+        let ended = wait.recv_timeout(Duration::from_secs(20));
+        assert_eq!(ended, Err(RecvTimeoutError::Disconnected));
         assert!(p.mode() == LIVE && !p.osd.shown.load(Ordering::SeqCst));
     }
 }

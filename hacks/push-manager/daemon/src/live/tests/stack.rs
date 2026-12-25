@@ -1003,7 +1003,10 @@ fn quits_first() {
     }
     fn file(w: &mut World) {
         answer(w);
-        w.windows.as_mut().unwrap().push(window(3, "Save Live Set As:"));
+        w.windows
+            .as_mut()
+            .unwrap()
+            .push(window(3, "Save Live Set As:"));
     }
     fn saves(w: &mut World) {
         w.quits = Some(live_ends);
@@ -1013,7 +1016,13 @@ fn quits_first() {
     let never = &["quit", "close Save Live Set As:", "save"];
     let saved = [&never[..], DONE].concat();
     // name, what Live does, the button Save, calls, page
-    type Case<'a> = (&'a str, fn(&mut World), Option<fn(&mut World)>, &'a [&'a str], &'a str);
+    type Case<'a> = (
+        &'a str,
+        fn(&mut World),
+        Option<fn(&mut World)>,
+        &'a [&'a str],
+        &'a str,
+    );
     let cases: &[Case] = &[
         ("nothing to save", live_ends, None, DONE, ""),
         ("hangs", |_| {}, None, DONE, ""),
@@ -1037,7 +1046,13 @@ fn quits_first() {
             &["quit"],
             NOT_QUIT,
         ),
-        ("nobody answers", ask, None, &["quit", "close Live"], NOT_QUIT),
+        (
+            "nobody answers",
+            ask,
+            None,
+            &["quit", "close Live"],
+            NOT_QUIT,
+        ),
         (
             "save without a name",
             |w| {
@@ -1058,8 +1073,20 @@ fn quits_first() {
             never,
             NEVER_SAVED,
         ),
-        ("save changes nothing", file, Some(|_| {}), never, NEVER_SAVED),
-        ("no look at its windows", |w| w.windows = None, None, &["quit"], NOT_QUIT),
+        (
+            "save changes nothing",
+            file,
+            Some(|_| {}),
+            never,
+            NEVER_SAVED,
+        ),
+        (
+            "no look at its windows",
+            |w| w.windows = None,
+            None,
+            &["quit"],
+            NOT_QUIT,
+        ),
     ];
     for &(name, quits, saves, calls, page) in cases {
         let made = Made::new(good);
@@ -1096,11 +1123,19 @@ fn an_old_question() {
 fn cancel() {
     fn ask(w: &mut World) {
         let all = w.windows.as_mut().unwrap();
-        all.extend([window(2, "Live"), window(3, "Save Live Set As:"), window(4, "Vital")]);
+        all.extend([
+            window(2, "Live"),
+            window(3, "Save Live Set As:"),
+            window(4, "Vital"),
+        ]);
     }
     fn none(_: &mut World) {}
     let both: &[&str] = &["close Live", "close Save Live Set As:"];
-    for (late, comes, want) in [(0, ask as fn(&mut World), both), (5, ask, both), (0, none, &[])] {
+    for (late, comes, want) in [
+        (0, ask as fn(&mut World), both),
+        (5, ask, both),
+        (0, none, &[]),
+    ] {
         let made = Made::new(good);
         made.world().windows = Some(vec![window(1, "Untitled* - Ableton Live")]);
         let mut b = Bench::new(made.clone());

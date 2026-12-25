@@ -111,7 +111,10 @@ pub fn page(home: &Path, to: IpAddr, from: IpAddr) {
             }
             Some(())
         };
-        if !matches!(panic::catch_unwind(panic::AssertUnwindSafe(part)), Ok(Some(()))) {
+        if !matches!(
+            panic::catch_unwind(panic::AssertUnwindSafe(part)),
+            Ok(Some(()))
+        ) {
             forget(&PAGES); // a cable, or it cannot be switched: the next request looks again
         }
     });

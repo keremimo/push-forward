@@ -3,7 +3,6 @@ name: Release check
 # A v* tag: run the tests, build the release files, and show their number. Nothing is
 # published or signed here, and there is no key here. The owner builds the same commit on
 # their Mac, compares the number, signs, and publishes by hand: scripts/sign-release.sh.
-# Plan: plans/2026-12-23-own-identity.md, "Signing"
 
 on:
   push:

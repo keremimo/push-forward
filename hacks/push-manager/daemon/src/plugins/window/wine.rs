@@ -7,9 +7,11 @@
 //!     wine/prefix/*.reg              copies of Live's registry. What the plugin changes: see registry.rs
 //!     wine/yabridge.toml             editor on. In Live it is off
 //!     wine/X.vst3                    links to the plugin's two folders, below that file
+//!     pages/                         first in PATH: what stands for a browser, see pages.rs
 
 use super::super::bundles::exists;
 use super::super::disk::{read, top};
+use super::pages;
 use super::registry::{self, Both, Keys};
 use crate::log;
 use crate::run::User;
@@ -120,7 +122,9 @@ impl Wine {
             prefix: prefix.clone(),
         };
         // DISPLAY and XAUTHORITY come from the plugin's program
-        write(bin.join(HOST), wine.script(None).as_bytes(), 0o755)?;
+        let pages = pages::folder(own.parent().unwrap_or(own));
+        let script = wine.script(None, Some(&pages));
+        write(bin.join(HOST), script.as_bytes(), 0o755)?;
         link(&runtime.join("yabridge").join(BRIDGE), bin.join(BRIDGE))?; // yabridge looks beside it
 
         write(
@@ -195,6 +199,13 @@ pub struct Crowd {
     folders: Arc<Mutex<BTreeSet<String>>>,
 }
 
+/// Has the process with this number `mark`, a "NAME=value", in its environment?
+pub fn is_marked(number: &OsStr, mark: &[u8]) -> bool {
+    let environ = fs::read(Path::new("/proc").join(number).join("environ"));
+    let environ = environ.unwrap_or_default();
+    environ.split(|b| *b == 0).any(|pair| pair == mark)
+}
+
 /// Of yabridge, in this folder.
 fn names(path: &Path) -> io::Result<Vec<String>> {
     let all = match fs::read_dir(path) {
@@ -219,9 +230,7 @@ impl Crowd {
     }
 
     fn has(&self, number: &OsStr) -> bool {
-        let environ = fs::read(Path::new("/proc").join(number).join("environ"));
-        let environ = environ.unwrap_or_default();
-        environ.split(|b| *b == 0).any(|pair| pair == self.mark)
+        is_marked(number, &self.mark)
     }
 
     /// With a handle on each: a number can be another process a moment later.
@@ -397,7 +406,14 @@ mod tests {
         assert_ne!(now, Keys::default());
         let host = place.join("wine/bin").join(HOST);
         assert!(read(host.clone()).contains("/plugin-window/run/wine/prefix'"));
-        assert!(!read(host).contains("DISPLAY"));
+        let script = read(host);
+        assert!(!script.contains("DISPLAY"));
+        // Wine's winebrowser finds our script before all others
+        let pages = format!(
+            "export PATH='{}':\"$PATH\"\n",
+            place.join("pages").display()
+        );
+        assert!(script.contains(&pages), "{script}");
         forget(&place).unwrap();
         forget(&place).unwrap();
         assert!(!place.join("wine").exists() && dir.join("prefix/drive_c/licence").exists());

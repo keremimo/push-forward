@@ -501,7 +501,8 @@ impl Checker {
                 return Err(No::Refused(NO_LAYOUT.into()));
             }
             (verdict.key, verdict.layout) = (key, manifest.layout); // ours: `offer`
-            files_fit(&manifest, &self.setup.targets, self.setup.script.is_some()).map_err(No::Refused)
+            files_fit(&manifest, &self.setup.targets, self.setup.script.is_some())
+                .map_err(No::Refused)
         });
         match looked {
             Err(No::Down(text)) => return Err(text),

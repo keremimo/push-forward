@@ -181,7 +181,8 @@ mod tests {
             let two = words(&rest);
             match head[0] {
                 16 => {
-                    names.push(String::from_utf8_lossy(&rest[4..4 + rest[0] as usize]).into_owned());
+                    names
+                        .push(String::from_utf8_lossy(&rest[4..4 + rest[0] as usize]).into_owned());
                     to.write_all(&[33; 32])?; // an event comes first
                     to.write_all(&answer(0, names.len() as u32, 0, &[]))?;
                 }
@@ -218,7 +219,10 @@ mod tests {
         let to = sent.clone();
         let thread = thread::spawn(move || *to.lock().unwrap() = display(it).unwrap());
         let mut d = Display::new(we).unwrap();
-        let window = |id, title: &str| Window { id, title: title.into() };
+        let window = |id, title: &str| Window {
+            id,
+            title: title.into(),
+        };
         let want = [window(10, "Untitled* - Ableton Live"), window(12, "Live")];
         assert_eq!(d.of(7).unwrap(), want);
         d.close(12).unwrap();

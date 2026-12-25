@@ -1,6 +1,5 @@
 //! `-setup`: installs, repairs and uninstalls on the Push itself. The installer app sends a release to a
-//! folder of its own and starts the program in it, as root. What stands where and why:
-//! plans/2026-12-25-installer-app.md, "Interface of -setup".
+//! folder of its own and starts the program in it, as root.
 //!
 //! The work runs in a process of its own: the app, or its Wi-Fi, can go away. It has the lock as its
 //! stdin, so there is no moment without one, and a power cut ends it.

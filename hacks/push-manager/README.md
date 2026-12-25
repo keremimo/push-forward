@@ -193,7 +193,7 @@ push-manager keeps running while Push3 stops. The screen and MIDI come back abou
 
 ### Plugin windows
 
-**Open window** on the Plugins page shows the plugin's own window. For the user's view, see [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md#a-plugins-own-window). Routes: [docs/api-reference.md](../../docs/api-reference.md). Design: [plans/2026-12-24-plugin-window.md](../../plans/2026-12-24-plugin-window.md).
+**Open window** on the Plugins page shows the plugin's own window. For the user's view, see [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md#a-plugins-own-window). Routes: [docs/api-reference.md](../../docs/api-reference.md).
 
 Two programs run while a window is open, both as user `ableton`, on the last processor core, and only when nobody else wants it (nice 15, `SCHED_IDLE`). Together they get 60 % of one core with the graphics chip and 30 % without it: some plugins draw all the time, and Vital needs a whole core for it without the chip. When they have used it up, Push Manager stops them for a moment (`window/pace.rs`), but not while the user turns something:
 
@@ -213,6 +213,15 @@ One window at a time. It ends when: the user closes it, no page shows it for 30 
 **Presets** (`daemon/src/plugins/window/presets.rs`): `POST /api/plugins/window/presets` `{"session"}` gives `{"presets": [{"name","folder"}]}`, the `.vstpreset` files in the User Library with the class ID of the open plugin (10,000 at most). `POST /api/plugins/window/preset` `{"session","number"}` loads one, by its place in that list; no path comes from the page. The state goes through `plugin-window/preset` to the plugin's program, and to Live when they are linked. `window.presets` in `GET /api/plugins/window` says if there is a list.
 
 **The makers' own preset files** (`daemon/src/plugins/originals.rs`) go where a plugin's own browser looks: Vital, Surge XT, Valhalla Supermassive. `/data/push-hack/plugins/originals.json` lists what we put there, with SHA-256. Only that goes again, and only unchanged. `done` in it: all files of the set were in place, so one that is missing now was taken away by the user. Without it, the next start makes the missing ones. See [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md).
+
+**A web page that the plugin opens** (`daemon/src/plugins/window/pages.rs`), for example to sign in. The Push has no browser. The window's program gets a folder `run/pages/` first in `PATH`, with scripts named `xdg-open`, `gio`, `x-www-browser`, `sensible-browser`, `firefox` and `google-chrome`. They run `plugin-window --page ADDRESS`, which gives the address to Push Manager through a Unix socket. Its random name is in `PUSH_HACK_PAGES`. Wine's `winebrowser` starts `xdg-open` too, so Windows plugins need nothing more. Live never gets this environment. Only `http` and `https`, 8 KB at most; the last page counts, for 15 minutes. `GET /api/plugins/window` is open to the network, so it has only a number (`page`). The address needs the secret of the session. It is never logged, and it is taken out of the plugin's error text. While a page counts, a window without a viewer stays for 15 minutes.
+
+**The answer of a sign-in** (`daemon/src/plugins/window/ports.rs`). Some makers send the browser to `http://localhost:PORT/...`, where the plugin waits, but on the Push. Two ways lead there:
+
+- The user pastes the address: `POST /api/plugins/window/answer`. Only loopback, only a port on which a program of this window listens now (its programs are the ones with `PUSH_HACK_PAGES` in their environment, its ports come from `/proc/net/tcp`), never below 1024 or 7701 to 7710. One GET, no redirect, 15 s and 64 KB at most.
+- The installer app forwards the port (`installer/connect/src/sign_in.rs`). While its page **Sign in to a plugin** is open, it asks `GET /api/plugins/window/sign-in` through SSH each second. While the Push names a port, the app listens on it on loopback of the computer, and sends each connection through SSH to that port only. 16 connections and 15 minutes at most.
+
+Not covered: links such as `makername://`, iLok, a browser inside the plugin's window, a browser called by its full path, pages that an installer opens.
 
 **An installer that needs the user** has a window too (`daemon/src/plugins/window/setup.rs`). While one waits, `job.setup` has its file name (else the field is not there), and `:setup` is its name in `window/pin` and `window/open`. `POST /api/plugins/window/done` `{"session"}` ends it and takes what it brought; `/api/plugins/cancel` ends it and takes nothing. It runs in Live's Wine folder, see [docs/architecture.md](../../docs/architecture.md), "Installers".
 
@@ -461,7 +470,7 @@ An upload that stops for 60 seconds gets 400 `The request was cut off: ...`. A d
 
 `parts` in `GET /api/status` is there for older hacks and pages. Everything in it says `rust`. A file `go-parts` from an older version has no effect any more.
 
-Until 0.2.1 Push Manager was a Go program. What works in another way since then: the lists "Wanted differences" in `plans/2026-12-23-rust-push-manager-files.md` (F1 to F33) and `plans/2026-12-24-rust-push-manager-plugins.md` (F34 to F55), `plans/2026-12-25-rust-updates-slice.md` (U1 to U7) and `plans/2026-12-25-rust-last-slice.md` (L1 to L8). Times in the log are UTC, with a `Z`.
+Until 0.2.1 Push Manager was a Go program. Times in the log are UTC, with a `Z`.
 
 **One case needs a restart of the Push:** if the worker hangs in the kernel and the watcher is killed with `kill -9` at the same moment, the old worker keeps port 7701 until the Push is turned off. The log says `server error: port 7701`.
 

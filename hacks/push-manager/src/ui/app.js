@@ -2946,9 +2946,51 @@ async function winLook() {
   } catch (e) { lost = true; }
   if (seq !== WIN.seq) return;
   if (lost) winSay(PLUG_LOST);
-  else winDraw(WIN.id ? w : null);
-  WIN.timer = setTimeout(winLook, w && w.phase === 'open' && WIN.rfb ? 3000 : 1000);
+  else { winDraw(WIN.id ? w : null); winPage(WIN.id && w ? w.page : 0); }
+  WIN.timer = setTimeout(winLook, w && w.phase === 'open' && WIN.rfb ? 2000 : 1000);
 }
+
+// A web page that the plugin wants to open: Push has no browser. Everybody can read its number, only we
+// get the address. `number` 0: none
+async function winPage(number) {
+  if (!number) { winNoPage(); return; }
+  const id = WIN.id;
+  try {
+    const {address, waits, port, app} = await plugPost('window/page', {session: id});
+    if (id !== WIN.id || !address) { winNoPage(); return; }
+    const to = new URL(address); // as the browser reads it: this host is where it goes
+    if (!['http:', 'https:'].includes(to.protocol)) { winNoPage(); return; }
+    plugText('win-page-host', to.host);
+    $('win-page-open').href = to.href;
+    if (number !== WIN.page) { WIN.page = number; $('win-answer-text').value = ''; plugText('win-answer-msg', ''); }
+    $('win-page-app').hidden = !port;
+    plugText('win-page-app', app ? 'The installer app is ready. Press Open page on the computer where it runs: the plugin then gets its answer by itself.'
+      : 'Easier: before you press Open page, open the installer app on this computer and choose Sign in to a plugin.');
+    if (waits) $('win-answer').hidden = false; // stays: it has the answer to the last one
+    $('win-page').hidden = false;
+  } catch (e) { if (e.status) winNoPage(); } // else Push does not answer now: the next look says more
+}
+function winNoPage() {
+  WIN.page = 0;
+  $('win-page').hidden = $('win-answer').hidden = true;
+  $('win-answer-text').value = '';
+  $('win-page-open').removeAttribute('href');
+}
+// The answer of the maker's page is for the plugin, but it came to this computer. Push gives it on
+$('win-answer').addEventListener('submit', async e => {
+  e.preventDefault();
+  const button = $('win-answer-go'), address = $('win-answer-text').value;
+  if (button.disabled || !address.trim()) return;
+  button.disabled = true;
+  plugText('win-answer-msg', 'The plugin gets it...');
+  try {
+    const {text} = await plugPost('window/answer', {session: WIN.id, address});
+    $('win-answer-text').value = '';
+    plugText('win-answer-msg', text);
+  } catch (err) { plugText('win-answer-msg', err.message); }
+  finally { button.disabled = false; }
+});
+$('win-page-done').onclick = () => { winNoPage(); plugPost('window/page-done', {session: WIN.id}).catch(() => {}); };
 
 // What is missing until this window changes the Set: text, and the button for the next step
 function winLinkStep(link) {

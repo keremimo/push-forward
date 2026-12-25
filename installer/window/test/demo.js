@@ -9,11 +9,11 @@ const pages = {
   looking: new Promise(() => {}),
 };
 if (want === "welcome") localStorage.removeItem("read"); else localStorage.setItem("read", "1");
-let hear = () => {}, verb = "install", tries = 3, state = pages[want] || pages.none;
+let hear = () => {}, sign = () => {}, verb = "install", tries = 3, state = pages[want] || pages.none;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 window.called = [];
 window.__TAURI__ = {
-  event: { listen: async (_, f) => { hear = f; } },
+  event: { listen: async (what, f) => { if (what === "sign-in") sign = f; else hear = f; } },
   core: { invoke: async (command, args = {}) => {
     window.called.push([command, args]);
     switch (command) {
@@ -22,6 +22,7 @@ window.__TAURI__ = {
       case "answer": if (args.code === "123456") return { right: true }; tries -= 1; return tries ? { left: tries } : { locked: true };
       case "add_key": await wait(window.slow || 1500); state = pages.none; return true;
       case "start": verb = args.verb; return null;
+      case "sign_ins": return new Promise((_, no) => { window.signFails = no; }); // the test says what comes
       case "report": return "/Users/you/Downloads/push-hack-report.txt";
       case "watch": {
         const steps = verb === "uninstall" ? ["check", "screen", "plugins", "services", "files"] : ["check", "save", "files", "services", "screen"];

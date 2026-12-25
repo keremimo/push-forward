@@ -318,8 +318,10 @@ fn same_as_go() {
             "end" => {
                 if let Some((c, _)) = &drawn {
                     let calls = calls.take().unwrap();
-                    if case.starts_with("Midi/monitor") || case.starts_with("System/")
-                        || case.starts_with("Plugins/scan o") {
+                    if case.starts_with("Midi/monitor")
+                        || case.starts_with("System/")
+                        || case.starts_with("Plugins/scan o")
+                    {
                         // one event has a value that no button has, see `call`. Else `above` is enough.
                         // System: "Restart Live" is newer
                         let above = FRAME_W * BOTTOM as usize;

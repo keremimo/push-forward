@@ -1,7 +1,6 @@
 //! Number for what install.sh puts in /etc. It writes the number into each of our service scripts. An
 //! update cannot write /etc, so a release that needs a higher number needs install.sh. A system update
 //! takes scripts and number away together, so the number cannot be left over.
-//! Plan: plans/2026-12-23-own-identity.md, "When needs_reinstall can become false".
 
 use crate::whole;
 use std::path::{Path, PathBuf};

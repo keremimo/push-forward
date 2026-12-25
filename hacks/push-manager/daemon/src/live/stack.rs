@@ -263,7 +263,11 @@ impl Stack {
             }
             asked |= !open.is_empty() || blind && look > ASKS;
             self.asks.store(asked, Relaxed);
-            quiet = if open.is_empty() && !blind { quiet + 1 } else { 0 };
+            quiet = if open.is_empty() && !blind {
+                quiet + 1
+            } else {
+                0
+            };
             match asked {
                 true if quiet > ANSWERED => return Err(NOT_QUIT),
                 false if quiet > FROZEN => {

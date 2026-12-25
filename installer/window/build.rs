@@ -11,8 +11,19 @@ fn main() {
     }
     // the page may call these and no others
     const COMMANDS: &[&str] = &[
-        "brand", "begin", "trust", "ask_code", "answer", "add_key", "start", "watch", "report",
-        "forget", "show",
+        "brand",
+        "begin",
+        "trust",
+        "ask_code",
+        "answer",
+        "add_key",
+        "start",
+        "watch",
+        "report",
+        "forget",
+        "show",
+        "sign_ins",
+        "stop_sign_ins",
     ];
     let app = tauri_build::AppManifest::new().commands(COMMANDS);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(app)).unwrap();

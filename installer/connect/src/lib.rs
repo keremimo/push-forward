@@ -1,15 +1,17 @@
 //! Finds a Push, pairs with it, and works on it over SSH. No window here, so tests can use it.
-//! Pairing is what Ableton's own pages push.local/pair and /ssh do. See plans/2026-12-25-installer-app-design.md.
+//! Pairing is what Ableton's own pages push.local/pair and /ssh do.
 
 mod key;
 mod link;
 mod pair;
 mod setup;
+mod sign_in;
 
 pub use key::Keys;
 pub use link::{Link, Said};
 pub use pair::{Code, Pairing};
 pub use setup::{Release, Setup, Work, follow};
+pub use sign_in::{MANAGER, SignIn, sign_ins};
 
 /// Name of each Push in the local network.
 pub const HOST: &str = "push.local";

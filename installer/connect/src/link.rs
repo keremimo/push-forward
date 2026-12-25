@@ -15,7 +15,7 @@ const SILENCE: Duration = Duration::from_secs(30);
 const MOST: usize = 16 << 20;
 
 pub struct Link {
-    ssh: Handle<Eyes>,
+    pub(crate) ssh: Handle<Eyes>,
 }
 
 /// What a command said.
@@ -27,7 +27,7 @@ pub struct Said {
 }
 
 /// Looks at the key of the Push before anything is said.
-struct Eyes {
+pub(crate) struct Eyes {
     known: Option<String>,
     seen: Arc<Mutex<Option<String>>>,
 }

@@ -73,6 +73,7 @@ function more(which) {
     report: ["Save a report", saveReport],
     uninstall: ["Uninstall", uninstall],
     repair: ["Repair", () => ready("repair")],
+    signIn: ["Sign in to a plugin", signIn],
   };
   return make("div", { className: "more" }, ...which.map((w) => button(all[w][0], all[w][1], "plain")));
 }
@@ -196,14 +197,14 @@ function home() {
   if (newer > 0) {
     display("Update ready", os);
     return page(`Version ${has} is ready`, say(`Your Push has version ${look.version}.`), ...untested,
-      actions(button("Update", () => ready("install", "Update"), "main"), more(["uninstall", "report"])));
+      actions(button("Update", () => ready("install", "Update"), "main"), more(["signIn", "uninstall", "report"])));
   }
   display("All is well", os, "done");
   pads(8, 8);
   const older = newer < 0;
   page(`${name} ${look.version} is on your Push`,
     older ? say(`This app has the older version ${has}. Get the newer app to repair.`) : say("There is nothing to do here."), ...untested,
-    actions(button("Open its web page", () => invoke("show", { what: "push" }), "main"), more([...(older ? [] : ["repair"]), "uninstall", "report"])));
+    actions(button("Open its web page", () => invoke("show", { what: "push" }), "main"), more(["signIn", ...(older ? [] : ["repair"]), "uninstall", "report"])));
 }
 
 function ready(verb, word = { install: "Install", repair: "Repair" }[verb]) {
@@ -211,6 +212,53 @@ function ready(verb, word = { install: "Install", repair: "Repair" }[verb]) {
     say("You can close this app while it works. Your Push goes on alone.", "quiet"),
     actions(button(`${word} now`, () => begin(verb, false), "main"), button("Back", home)));
 }
+
+// A plugin on the Push signs in with the browser of this computer. While this page is open, the answer of the
+// maker's page finds its way to the Push.
+let signs = 0; // the turn of its page, 0: another page
+let signed = null; // the last state
+function signIn() {
+  signed = null;
+  signPage({ stage: "none" });
+  const mine = signs;
+  invoke("sign_ins").then(() => {}, (e) => { if (signs === mine) trouble(String(e)); });
+}
+function signLeave() {
+  signs = 0;
+  invoke("stop_sign_ins");
+  find();
+}
+function signPage(now, before) {
+  const { stage, plugin, port } = now;
+  const back = button(stage === "none" && before ? "Done" : "Back", signLeave);
+  const web = button("Open its web page", () => invoke("show", { what: "push" }), stage === "none" && !before ? "main" : "");
+  pads(3, { none: before ? 3 : 0, open: 1, taken: 1 }[stage], stage === "taken" ? "bad" : "lit");
+  if (stage === "open") {
+    display(`${plugin} waits for you`, host, "lit");
+    signs = page("Now sign in", say("Press Open page in the window of the plugin, on this computer. Sign in there."),
+      say("Leave this app open until the plugin has its answer."), actions(back));
+  } else if (stage === "taken") {
+    display("This app cannot help now", host, "bad");
+    signs = page(`Another program here uses port ${port}`, say(`${plugin} needs this port too. You can still sign in:`),
+      say("1. Press Open page in the window of the plugin, and sign in there."),
+      say("2. At the end the browser shows an error, or a page of the other program. Copy the whole address of that page."),
+      say("3. Paste it in the window of the plugin, under Open page."), actions(back));
+  } else if (before) {
+    display("The plugin has stopped waiting", host, "done");
+    signs = page("Look at the window of the plugin", say("It shows if the sign-in worked. If not, start it again there: this app still waits."), actions(web, back));
+  } else {
+    display("Waiting for a plugin", host, "lit");
+    signs = page("Sign in to a plugin", say("Some plugins sign in with a page in your browser. This app brings the answer to your Push."),
+      say("1. Open the window of the plugin on the web page of your Push."), say("2. Start the sign-in there. Then come back to this page."),
+      say("It works only while this page is open.", "quiet"), actions(web, back));
+  }
+}
+listen("sign-in", ({ payload }) => {
+  if (!signs || signs !== turn) return;
+  if (payload.stage === "none" && (!signed || signed.stage === "none")) return;
+  signPage(payload, signed);
+  signed = payload;
+});
 
 function uninstall() {
   const choice = (value, title, text) => make("label", { className: "choice" },

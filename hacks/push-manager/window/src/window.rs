@@ -14,6 +14,7 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -35,6 +36,9 @@ const SETTLE: Duration = Duration::from_millis(700);
 type Done<T = ()> = Result<T, Box<dyn Error>>;
 
 pub fn main(args: &[OsString]) -> Done {
+    if args.first().is_some_and(|a| a == "--page") {
+        return page(args.last().filter(|_| args.len() > 1));
+    }
     be_small();
     if args.first().is_some_and(|a| a == "--run") {
         let (program, args) = args[1..].split_first().ok_or("which program?")?;
@@ -95,6 +99,22 @@ pub fn main(args: &[OsString]) -> Done {
         eprintln!("{e}");
     }
     std::process::exit(i32::from(ended.is_err()))
+}
+
+/// Push Manager shows it to the user. `gio open ADDRESS`: the last one is it. Nothing here says the
+/// address: it can hold a secret.
+fn page(address: Option<&OsString>) -> Done {
+    let address = address.and_then(|a| a.to_str()).ok_or("which page?")?;
+    let web = |start: &str| {
+        let head = address.get(..start.len());
+        head.is_some_and(|head| head.eq_ignore_ascii_case(start))
+    };
+    if !web("https://") && !web("http://") {
+        return Err("only web pages".into());
+    }
+    let to = std::env::var_os("PUSH_HACK_PAGES").ok_or("no Push Manager")?;
+    UnixStream::connect(to)?.write_all(address.as_bytes())?;
+    Ok(())
 }
 
 /// The windows are of another program, that Push Manager runs. Until the end of the input or the screen.

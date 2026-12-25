@@ -833,13 +833,24 @@ body.win-on #footer { display: none; }
 #win-browsers[hidden] { display: none; }
 #win-link { background: var(--yellow); color: rgb(22, 22, 24); font-size: 14px; font-weight: 600; }
 #win-link-msg { min-width: 0; overflow-wrap: anywhere; }
+#win-page { border-top: 1px solid var(--border); font-size: 14px; }
+#win-page > span { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+#win-page[hidden] { display: none; }
+#win-page a { display: inline-flex; align-items: center; text-decoration: none; }
+#win-page #win-page-app { flex: 1 1 100%; font-size: 13px; color: var(--grey-mid); }
+#win-page-app[hidden] { display: none; }
+#win-answer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 100%; font-size: 13px; }
+#win-answer[hidden] { display: none; }
+#win-answer label { flex: 1 1 100%; color: var(--grey-mid); }
+#win-answer-msg { flex: 1 1 100%; }
+#win-answer-msg:empty { display: none; }
 #win-prog { margin: 0; flex-shrink: 0; }
 #win-screen { flex: 1; min-height: 0; }
-#win-text, #win-digits, #win-find {
+#win-text, #win-digits, #win-find, #win-answer-text {
   min-height: 40px; padding: 6px 10px; font: inherit; font-size: 16px; /* smaller: iPhone zooms in */
   background: var(--grey); color: var(--black); border: 1px solid var(--grey-mid); border-radius: 5px;
 }
-#win-text { flex: 1 1 160px; min-width: 0; }
+#win-text, #win-answer-text { flex: 1 1 160px; min-width: 0; }
 #win-find { width: 100%; }
 #win-found { max-height: 50dvh; overflow-y: auto; margin: 8px 0; }
 #win-found button {

@@ -10,9 +10,9 @@ rand = { version = "0.10", default-features = false, features = ["std", "std_rng
 # ring: no cmake or nasm needed on Windows. ecdh: for a Push with an older or newer sshd
 russh = { version = "0.67", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "key-ecdsa", "rsa"] }
 serde_json = "1"
-tokio = { version = "1", default-features = false, features = ["rt", "net", "time"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "time"] }
 # plain http in the local network, the Push has nothing else
 ureq = { version = "3.6", default-features = false }
 
 [dev-dependencies]
-tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "macros"] }
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "macros", "sync"] }

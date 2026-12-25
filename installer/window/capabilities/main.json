@@ -5,6 +5,6 @@
   "permissions": [
     "core:event:allow-listen", "core:event:allow-unlisten",
     "allow-brand", "allow-begin", "allow-trust", "allow-ask-code", "allow-answer", "allow-add-key", "allow-start",
-    "allow-watch", "allow-report", "allow-forget", "allow-show"
+    "allow-watch", "allow-report", "allow-forget", "allow-show", "allow-sign-ins", "allow-stop-sign-ins"
   ]
 }
