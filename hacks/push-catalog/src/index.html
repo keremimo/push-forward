@@ -194,6 +194,14 @@ function fmtDate(iso) {
   return isNaN(d) ? "?" : d.toISOString().slice(0, 10);
 }
 load();
+
+// While somebody looks at this page, Push's Wi-Fi does not sleep. Push Manager does that
+function pageOpen() {
+  if (!document.hidden) fetch("//" + location.hostname + ":7701/api/page/open", { mode: "no-cors" }).catch(() => {});
+}
+pageOpen();
+setInterval(pageOpen, 20000);
+document.addEventListener("visibilitychange", pageOpen);
 </script>
 </body>
 </html>

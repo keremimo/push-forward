@@ -17,6 +17,7 @@
 //!     POST /api/plugins/window/preset  {"session","number"}   loads one of this list
 //!     POST /api/plugins/window/close   {"session"}
 //!     POST /api/plugins/window/done    {"session"}   the user is done with the installer
+//!     GET  /api/page/open              one of our pages is looked at, see window/awake.rs
 //!
 //! The plugin ":setup" is the installer that needs the user, see window/setup.rs.
 //!
@@ -40,6 +41,7 @@ use super::store::Store;
 use super::windows::is_windows;
 use super::{conflict, no, texts};
 use crate::folders::{answer, method};
+use crate::front::Ends;
 use crate::link::Paths;
 use crate::live::Live;
 use crate::log;
@@ -47,7 +49,7 @@ use crate::owner::Owner;
 use crate::run::Stop;
 use crate::web::{AtEnd, Refused, work};
 use crate::winplugins::Wish;
-use axum::Router;
+use axum::{Extension, Router};
 use axum::extract::Request;
 use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::{Method, StatusCode};
@@ -474,7 +476,15 @@ impl Windows {
                 Err(e) => answer(Err(e)),
             }
         };
+        let folder = home(&self.owner.paths);
+        let page = async move |ends: Option<Extension<Ends>>| {
+            if let Some(Extension(Ends { to, from })) = ends {
+                awake::page(&folder, to, from);
+            }
+            StatusCode::NO_CONTENT
+        };
         Router::new()
+            .route("/api/page/open", axum::routing::get(page))
             .route("/api/plugins/window", any(get))
             .route("/api/plugins/window/pin", post!(["plugin"], Windows::pin))
             .route(

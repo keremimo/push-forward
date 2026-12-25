@@ -23,6 +23,7 @@ use hyper_util::service::TowerToHyperService;
 use std::convert::Infallible;
 use std::future::{pending, poll_fn};
 use std::io::{self, ErrorKind};
+use std::net::IpAddr;
 use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -50,6 +51,13 @@ const SEND: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 300 });
 pub struct Front {
     pub version: String,
     pub port: u16,
+}
+
+/// The two ends of the connection of a request: the browser, and our address there.
+#[derive(Clone, Copy)]
+pub struct Ends {
+    pub to: IpAddr,
+    pub from: IpAddr,
 }
 
 /// What each request needs.
@@ -122,9 +130,21 @@ pub async fn serve(
 
 async fn connection(stream: TcpStream, desk: Arc<Desk>) {
     let _ = stream.set_nodelay(true);
+    let ends = match (stream.peer_addr(), stream.local_addr()) {
+        (Ok(to), Ok(from)) => Some(Ends {
+            to: to.ip(),
+            from: from.ip(),
+        }),
+        _ => None,
+    };
     let (take, taken) = oneshot::channel::<Asks>();
     let take = Mutex::new(Some(take));
-    let service = service_fn(|request| answer(&desk, &take, request));
+    let service = service_fn(|mut request| {
+        if let Some(ends) = ends {
+            request.extensions_mut().insert(ends);
+        }
+        answer(&desk, &take, request)
+    });
     let io = TokioIo::new(Moving::new(stream));
     let mut served = http1::Builder::new()
         .timer(TokioTimer::new())

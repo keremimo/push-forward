@@ -45,6 +45,7 @@ between minor versions).
 
 - All texts for users read the product's name from `brand.env`, or name only the page: Home, Catalog. `make brand` writes it into `README.md` and `MANUAL.md`. What hacks rely on keeps its name: `/data/push-hack`, the services, the routes, the PushHack Remote Script.
 - The start picture on the Push says "Loading...", without a name.
+- Our web pages are fast over Wi-Fi now. While you look at Push Manager or the Catalog, the power saving of the Push's Wi-Fi is off. It goes on again within a minute after you close or leave the page. Before, only a plugin's window did that. Route: `GET /api/page/open`.
 - The installer app of the original project is not named as a way to install any more: it installs the original.
 - Push Manager is one Rust program now, and its Go code is gone from the repo. The program is 14 MB in place of 20 MB. Routes, files, options and the service script are the same. If it crashes, Live gets its screen and buttons back at once, and it starts again by itself after a second (five times in 10 minutes, then it stops). The same happens when it hangs while it has the buttons. The way back is an older release, installed with `install.sh`. Times in the log and in `/api/update/status` are UTC. `GET /api/status` has a new field `parts` for older pages: everything in it says `rust`. Building Push Manager needs Docker. Not yet tried on a Push.
 - A USB drive that hangs stops only the requests for that drive: at most 3 at the same time work on it.

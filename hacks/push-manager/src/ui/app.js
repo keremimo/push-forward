@@ -3152,6 +3152,12 @@ loadRoots(false);
 refreshOptionalFeatures();
 setInterval(refreshOptionalFeatures, 10000);
 
+// While somebody looks at this page, Push's Wi-Fi does not sleep (45 s after each call).
+function pageOpen() { if (!document.hidden) fetch('/api/page/open').catch(() => {}); }
+pageOpen();
+setInterval(pageOpen, 20000);
+document.addEventListener('visibilitychange', pageOpen);
+
 // Stop all streaming when tab hides or page unloads — prevents orphaned
 // streams that keep mode=2 locked and fight against "Off" mode changes.
 document.addEventListener('visibilitychange', () => {

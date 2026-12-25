@@ -1,6 +1,6 @@
 //! The Wi-Fi of the Push sleeps between packets, so a click needs half a second and more. While
-//! somebody looks at a window over Wi-Fi, its power saving is off, and on again after that. If that
-//! cannot be switched, small packets to the viewer keep it awake.
+//! somebody looks at a window or at one of our pages over Wi-Fi, its power saving is off, and on again
+//! after that. If that cannot be switched, small packets to the viewer of a window keep it awake.
 
 use crate::log;
 use std::fs;
@@ -10,11 +10,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use std::{panic, thread};
 
 const EVERY: Duration = Duration::from_millis(20);
 /// A cable can come and go.
 const LOOK: Duration = Duration::from_secs(5);
+/// A page that is looked at asks every 20 s. After this time without one, nobody looks.
+const STAY: Duration = Duration::from_secs(45);
 /// "discard": nobody listens there.
 const PORT: u16 = 9;
 /// In plugin-window/, with the name of the device: we have switched its power saving off.
@@ -23,6 +26,9 @@ const MARK: &str = "wifi-power-save";
 
 /// Viewers for which it is off. An old one can end after the new one has begun.
 static OFF: Mutex<usize> = Mutex::new(0);
+
+/// Until when it stays off for our pages. None: no thread waits for that.
+static PAGES: Mutex<Option<Instant>> = Mutex::new(None);
 
 struct Off<'a> {
     home: &'a Path,
@@ -42,7 +48,7 @@ impl Off<'_> {
                 let _ = fs::remove_file(&mark);
                 return None;
             }
-            log::line("window: Wi-Fi power saving off");
+            log::line("Wi-Fi power saving off");
         }
         *count += 1;
         Some(Off { home })
@@ -72,11 +78,11 @@ pub fn repair(home: &Path) {
         return;
     };
     if is_radio(&name) && iw(&[&name, "set", "power_save", "on"]).is_none() {
-        log::line("window: Wi-Fi power saving is still off");
+        log::line("Wi-Fi power saving is still off");
         return; // the next start tries again
     }
     let _ = fs::remove_file(&mark);
-    log::line("window: Wi-Fi power saving on");
+    log::line("Wi-Fi power saving on");
 }
 
 /// Its output, if it worked.
@@ -86,6 +92,53 @@ fn iw(args: &[&str]) -> Option<String> {
     let out = command.arg("dev").args(args).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     out.status.success().then_some(text)
+}
+
+/// Somebody looks at one of our pages now. Does not wait.
+pub fn page(home: &Path, to: IpAddr, from: IpAddr) {
+    if !stay(&PAGES, Instant::now() + STAY) {
+        return;
+    }
+    let home = home.to_owned();
+    let begun = thread::Builder::new().name("page awake".into());
+    let begun = begun.spawn(move || {
+        let part = || {
+            let name = radio(to, from)?;
+            let _ = fs::create_dir(&home); // comes with the first window
+            let _off = Off::new(&home, &name)?;
+            while let Some(left) = left(&PAGES, Instant::now()) {
+                thread::sleep(left);
+            }
+            Some(())
+        };
+        if !matches!(panic::catch_unwind(panic::AssertUnwindSafe(part)), Ok(Some(()))) {
+            forget(&PAGES); // a cable, or it cannot be switched: the next request looks again
+        }
+    });
+    if begun.is_err() {
+        forget(&PAGES);
+    }
+}
+
+/// true: nobody waits yet, the caller must.
+fn stay(until: &Mutex<Option<Instant>>, new: Instant) -> bool {
+    let mut until = until.lock().unwrap_or_else(PoisonError::into_inner);
+    until.replace(new).is_none()
+}
+
+/// None: over, and nobody waits any more.
+fn left(until: &Mutex<Option<Instant>>, now: Instant) -> Option<Duration> {
+    let mut until = until.lock().unwrap_or_else(PoisonError::into_inner);
+    let left = until.and_then(|u| u.checked_duration_since(now));
+    let left = left.filter(|left| !left.is_zero());
+    if left.is_none() {
+        *until = None;
+    }
+    left
+}
+
+fn forget(until: &Mutex<Option<Instant>>) {
+    *until.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// Until the other end of `ends` is dropped.
@@ -171,6 +224,20 @@ fn owner(addresses: &str, from: Ipv6Addr) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_waits_for_all_pages() {
+        let (until, now) = (Mutex::new(None), Instant::now());
+        let after = |seconds| now + Duration::from_secs(seconds);
+        assert!(stay(&until, after(45)));
+        assert!(!stay(&until, after(65)));
+        assert_eq!(left(&until, after(45)), Some(Duration::from_secs(20)));
+        assert_eq!(left(&until, after(65)), None);
+        assert!(stay(&until, after(100)));
+        forget(&until);
+        assert_eq!(left(&until, now), None);
+        assert!(stay(&until, after(45)));
+    }
 
     #[test]
     fn finds_the_way() {
