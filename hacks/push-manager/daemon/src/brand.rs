@@ -18,6 +18,8 @@ pub const HOME_URL: &str = or(option_env!("PUSH_HACK_HOME_URL"), "");
 pub const HELP_URL: &str = or(option_env!("PUSH_HACK_HELP_URL"), "");
 /// List of releases. Empty: this build never asks for updates.
 pub const UPDATE_URL: &str = or(option_env!("PUSH_HACK_UPDATE_URL"), "");
+/// List of hacks, for the hack.json of Push Catalog.
+pub const CATALOG_URL: &str = or(option_env!("PUSH_HACK_CATALOG_URL"), "");
 /// Of our yabridge. Empty: this build has none.
 pub const BRIDGE_URL: &str = or(option_env!("PUSH_HACK_BRIDGE_URL"), "");
 /// Public keys that updates must be signed with, a space between. Of a bench build: its own.

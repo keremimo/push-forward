@@ -5,7 +5,7 @@
 #   scripts/rust-program.sh --test PACKAGE   its tests, in the same place
 #   scripts/rust-program.sh --clippy PACKAGE clippy there, for what only builds on Linux
 #
-# PUSH_HACK_VERSION, _NAME, _SLUG, _UPDATE_URL, _BRIDGE_URL, _HOME_URL, _HELP_URL and _RELEASE_KEYS go into the program (the
+# PUSH_HACK_VERSION, _NAME, _SLUG, _UPDATE_URL, _CATALOG_URL, _BRIDGE_URL, _HOME_URL, _HELP_URL and _RELEASE_KEYS go into the program (the
 # Makefiles set them).
 # BOX_OPTIONS: more options for docker run, in all three. TEST_ARGS: for cargo test, only --test.
 # NATIVE=1: its tests on this computer's own processor, for tests that Rosetta stops (only --test).
@@ -26,6 +26,8 @@ SRC=(Cargo.toml Cargo.lock crates hacks/push-display/hook hacks/push-catalog/dae
     # built into push-manager, see helpers.rs
     hacks/push-manager/src/plugins/helper/{formats,unpack,plugin_job}.py hacks/push-manager/src/pluginracks/plugin_info.py
     core/livedevice/templates/vst3-instrument.adg.xml LICENSE THIRD-PARTY.txt
+    # the same, see setup/place.rs
+    lib/service.initd.in lib/links-out.sh lib/originals-out.sh releasemeta.json hacks/push-display/service.initd hacks/push-display/known-os hacks/push-display/hack.json hacks/push-catalog/hack.json
     # only tests read them
     hacks/push-display/start-guard hacks/push-manager/src/plugins/recipes.json)
 
@@ -44,7 +46,7 @@ in_box() { # <commands>
         -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -e CC_x86_64_unknown_linux_musl=gcc -e CC_aarch64_unknown_linux_musl=gcc \
         --tmpfs /small:size=64m,exec,mode=1777 \
         -e PUSH_HACK_VERSION -e PUSH_HACK_NAME -e PUSH_HACK_SLUG -e PUSH_HACK_UPDATE_URL \
-        -e PUSH_HACK_BRIDGE_URL -e PUSH_HACK_HOME_URL -e PUSH_HACK_HELP_URL -e PUSH_HACK_RELEASE_KEYS -v "$CACHE":/cargo "$IMAGE" \
+        -e PUSH_HACK_CATALOG_URL -e PUSH_HACK_BRIDGE_URL -e PUSH_HACK_HOME_URL -e PUSH_HACK_HELP_URL -e PUSH_HACK_RELEASE_KEYS -v "$CACHE":/cargo "$IMAGE" \
         sh -ec "for i in 1 2 3 4 5; do touch /cargo/.new && break; sleep 1; done
             mkdir /w; cd /w; tar -xf -; rustup target add $TARGET >&2; $1"
 }

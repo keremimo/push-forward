@@ -76,6 +76,13 @@ if [ -n "$MOVE" ] && live_runs; then
     # Connection lost now: go on, else no Live
     trap : HUP INT TERM PIPE
     planned
+    # Without a change in the Set it ends by itself then: no question about a crash at the next start
+    for P in /proc/[0-9]*; do
+        [ "$(tr '\0' '\n' 2>/dev/null <"$P/cmdline" | head -n 1)" = /opt/push3/Live ] || continue
+        kill "${P#/proc/}" 2>/dev/null
+        N=0
+        while [ -d "$P" ] && [ $N -lt 5 ]; do N=$((N + 1)); sleep 1; done
+    done
     /etc/init.d/push3 stop </dev/null >/dev/null 2>&1
     N=0
     while live_runs; do

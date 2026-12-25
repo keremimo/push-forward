@@ -174,6 +174,7 @@ processes". Design: [the last slice](../plans/2026-12-25-rust-last-slice.md).
 | Worker | `pm-parts` | Everything. Its command line never has `push-manager` in it: scripts find programs by that text |
 | Guard | `pm-live` | Only while Live is stopped: `live/guard.rs`. In a session of its own, with a pipe from the worker |
 | Update helper | `pm-update` | Only after the files were swapped: `update/finish.rs`. In a session of its own, `-finish-update` in its command line |
+| Setup | `setup` | Only when the installer app starts it, from `/data/push-hack-setup`: `setup/`. It is not Push Manager and does not need one. In a session of its own, with its lock as stdin |
 
 The worker gets its settings over standard input and the open port as standard output. So the port stays open while
 a new worker starts: requests wait and do not fail. When the watcher dies, the kernel sends SIGTERM to the worker.
@@ -229,6 +230,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `update/check.rs`, `update/sign.rs`, `update/layout.rs`, `update/settings.rs` | The daily look, the signature and the keys, the number of the service scripts, the two switches |
 | `update/apply.rs`, `update/swap.rs` | Download, checks and trial run, then the renames. `ORDER` is the order; `pending.json` is written before each step |
 | `update/finish.rs` | The helper after the swap, and the way back. An older version looks for `-finish-update` in its command line |
+| `setup/` | `push-manager -setup look\|install\|repair\|uninstall\|state\|report\|clean`, for the installer app. `place.rs`: what goes where. `kept.rs`: copies of all that was there, and the way back. `install.rs`, `remove.rs`, `report.rs`. `push.rs`: services and Live. The service scripts are built in: the same files that `install.sh` uses. Interface: `plans/2026-12-25-installer-app.md` |
 | `safestart/` | `/api/safestart*`: the state, **Prepare for update** and the way back. `hook.rs`: does Push3 have the hook. The quiet start: `web.rs` |
 | `presets.rs` | `/api/presets*`: the scan, filters, favourites and tags |
 | `script/` | `/api/live/*` but the plugin folders: the client of the Remote Script (`Script::call`), its files, the plugin tree |

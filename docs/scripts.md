@@ -255,12 +255,15 @@ It installs the original Push Hack (v0.2.1-alpha, from the history of this repo)
 ## rehearse_test.sh
 
 ```bash
-scripts/test/rehearse_test.sh FOLDER
+scripts/test/rehearse_test.sh FOLDER          # all
+scripts/test/rehearse_test.sh FOLDER setup    # only push-manager -setup
 ```
 
 The dress rehearsal before a release, with the **real programs** on a made-up Push in a container. It installs the original, then this software over it. Then Push Manager updates itself from a server in the container: a good release goes in; one without a signature, with another key, changed after signing, or older is refused; and one that is signed but does not run is taken back. Then it goes back to the original, to ours again, and uninstalls.
 
-FOLDER has two bench builds and test keys: the first lines of the script say how to make them. Each build takes some minutes, the rehearsal itself about two. It is not in `make test-all`.
+FOLDER has two bench builds and test keys: the first lines of the script say how to make them. Each build takes some minutes, the rehearsal itself about four, the last part alone two. It is not in `make test-all`.
+
+After the uninstall it does the same with `push-manager -setup`, as the installer app does: a new Push, a repair after an AbletonOS update, a cut in the middle, uninstall, and a version that does not come up over the original.
 
 ## third-party.sh
 

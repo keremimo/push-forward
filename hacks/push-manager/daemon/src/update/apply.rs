@@ -177,7 +177,7 @@ fn fits(setup: &Setup, manifest: &Manifest) -> Result<(), String> {
     if setup.machine.layout() < manifest.layout {
         return Err(NEEDS_INSTALLER.into());
     }
-    swap::files_fit(manifest, setup)
+    swap::files_fit(manifest, &setup.targets, setup.script.is_some())
 }
 
 fn download(checker: &Checker, url: &str, to: &Path, want: &swap::Entry) -> Result<(), String> {
@@ -196,7 +196,7 @@ fn download(checker: &Checker, url: &str, to: &Path, want: &swap::Entry) -> Resu
 }
 
 /// Size and hash of what came.
-fn copy(mut from: impl Read, to: &mut File) -> io::Result<(u64, String)> {
+pub fn copy(mut from: impl Read, to: &mut impl Write) -> io::Result<(u64, String)> {
     let (mut hash, mut size) = (Sha256::new(), 0);
     let mut piece = vec![0; 64 << 10];
     loop {
@@ -215,7 +215,7 @@ fn copy(mut from: impl Read, to: &mut File) -> io::Result<(u64, String)> {
 
 /// Only plain files that the manifest names are written, each checked against its hash. The top folder
 /// (push-hack-<version>/) is dropped.
-fn unpack(packed: &Path, to: &Path, manifest: &Manifest) -> Result<(), String> {
+pub fn unpack(packed: &Path, to: &Path, manifest: &Manifest) -> Result<(), String> {
     let text = |e: io::Error| e.to_string();
     let mut archive = tar::Archive::new(GzDecoder::new(File::open(packed).map_err(text)?));
     let mut got = BTreeSet::new();
@@ -272,7 +272,7 @@ fn clean(name: &str) -> Option<String> {
 }
 
 /// Does sh read this script? A release can come without the start check.
-fn check_shell(file: &Path, name: &str) -> Result<(), String> {
+pub fn check_shell(file: &Path, name: &str) -> Result<(), String> {
     if !file.exists() {
         return Ok(());
     }

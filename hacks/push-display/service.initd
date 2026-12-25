@@ -13,6 +13,7 @@
 #   stop     take lines out. Restart Push3 only if it run and lines were there
 #   apply    put lines in, restart Push3 once if it run. Exit 4: it does not run
 #   patch    put lines in, nothing else
+#   unpatch  take lines out, nothing else
 # No "timeout" on this Push: lines go out, no restart, exit 5.
 # Number in last line: Push Manager reads it (update/layout.go). Must stay last: file cut in copy = no number.
 HACK_DIR="{{HACK_DIR}}"
@@ -163,6 +164,8 @@ apply() {
 
 patch() { put_lines; }
 
+unpatch() { rewrite clean; }
+
 status() {
     if grep -q "$MARKER" "$PUSH3_INITD" 2>/dev/null; then
         echo "{{SVC_NAME}} is running (start-guard line in $PUSH3_INITD)"
@@ -173,10 +176,10 @@ status() {
 }
 
 case "$1" in
-    start | stop | apply | patch | status) "$1" ;;
+    start | stop | apply | patch | unpatch | status) "$1" ;;
     restart) apply ;;
     *)
-        echo "Usage: $0 {start|stop|restart|apply|patch|status}"
+        echo "Usage: $0 {start|stop|restart|apply|patch|unpatch|status}"
         exit 1
         ;;
 esac

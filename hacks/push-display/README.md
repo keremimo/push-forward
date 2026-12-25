@@ -42,7 +42,7 @@ and then moved in place. The uninstall removes it. The exact text is in
 | `start-guard` | Runs before each start of the Push app. Says if the hook is loaded. Any trouble: no hook. `start-guard planned` notes a restart of our own |
 | `guard-watch` | Started by the guard with the hook. Tells a healthy start from a crash loop. Restarts nothing |
 | `known-os` | AbletonOS versions on which this hook was tested on a real Push |
-| `service.initd` | `start` and `patch` (put the line in, never restart), `apply` and `restart` (put the line in and restart once), `stop` (take the line out, restart once if it was there and the Push app runs), `status`. The last line on the Push is the layout number, which Push Manager reads before an update |
+| `service.initd` | `start` and `patch` (put the line in, never restart), `unpatch` (take the line out, never restart), `apply` and `restart` (put the line in and restart once), `stop` (take the line out, restart once if it was there and the Push app runs), `status`. The last line on the Push is the layout number, which Push Manager reads before an update |
 
 The hook is left out after **Prepare for update**, after a crash loop or three starts in a row
 that did not stay up for a minute, on an AbletonOS version that is not known or allowed, and when

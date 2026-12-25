@@ -3,13 +3,13 @@
 //!
 //! An update cut at any point leaves a Push that starts: `swap` has the order, `finish` the way back.
 
-mod apply;
+pub mod apply;
 mod check;
 pub mod finish;
 mod layout;
 mod settings;
 pub mod sign;
-mod swap;
+pub mod swap;
 
 use crate::folders::go_letters;
 use crate::link::{Link, Turn};
@@ -660,4 +660,4 @@ async fn ack(updates: Arc<Updates>, request: Request) -> Answered {
 
 #[cfg(test)]
 #[path = "tests/mod.rs"]
-mod tests;
+pub mod tests;

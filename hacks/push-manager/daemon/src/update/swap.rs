@@ -134,7 +134,13 @@ fn start_mode(path: &str) -> Option<u32> {
 
 /// Every file must have a place here, and the ones that we run must be there. A file that we do not
 /// know is a release that we do not trust.
-pub fn files_fit(manifest: &Manifest, setup: &Setup) -> Result<(), String> {
+/// `script`: this Push takes the Remote Script.
+pub fn files_fit(
+    manifest: &Manifest,
+    targets: &[(&str, PathBuf)],
+    script: bool,
+) -> Result<(), String> {
+    let takes_script = script;
     let (mut seen, mut script) = (BTreeSet::new(), false);
     for file in &manifest.files {
         let path = file.path.as_str();
@@ -145,16 +151,16 @@ pub fn files_fit(manifest: &Manifest, setup: &Setup) -> Result<(), String> {
         if file.sha256.len() != 64 || file.size < 0 || !seen.insert(path) {
             return Err(format!("manifest entry for {path:?} is bad"));
         }
-        if setup.script.is_some() && in_script(path).is_some() {
+        if takes_script && in_script(path).is_some() {
             script = true;
-        } else if setup.target(path).is_none() {
+        } else if !targets.iter().any(|(name, _)| *name == path) {
             return Err(format!(
                 "manifest lists {path:?}, which this version does not know"
             ));
         }
     }
     let guard = START.iter().any(|(path, _)| seen.contains(path));
-    for (path, _) in &setup.targets {
+    for (path, _) in targets {
         if (guard || start_mode(path).is_none()) && !seen.contains(path) {
             return Err(format!("manifest has no entry for {path:?}"));
         }

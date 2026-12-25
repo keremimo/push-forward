@@ -30,8 +30,8 @@ pub const RESULT: &str = "last_result.json";
 
 const MANAGER: &str = "push-hack-push-manager";
 const CATALOG: &str = "push-hack-push-catalog";
-const MANAGER_URL: &str = "http://127.0.0.1:7701/api/status";
-const CATALOG_URL: &str = "http://127.0.0.1:7702/api/installed";
+pub const MANAGER_URL: &str = "http://127.0.0.1:7701/api/status";
+pub const CATALOG_URL: &str = "http://127.0.0.1:7702/api/installed";
 
 /// How long a service has to answer.
 const HEALTH_WAIT: Duration = Duration::from_secs(30);
@@ -180,7 +180,7 @@ fn again(services: &mut dyn Services, name: &str) -> Result<(), String> {
 
 /// Asks until it answers, then once more after `STABLE`: so a crash loop is seen. Not running at two
 /// looks in a row, after a first second to start: it has crashed, no need to wait longer.
-fn await_health(
+pub fn await_health(
     services: &mut dyn Services,
     url: &str,
     want: &str,
@@ -318,7 +318,7 @@ pub fn main(dir: &Path) -> i32 {
 }
 
 /// The real services.
-struct System {
+pub struct System {
     init: PathBuf,
     run: PathBuf,
     client: Client,
@@ -328,7 +328,7 @@ struct System {
 }
 
 impl System {
-    fn new() -> System {
+    pub fn new() -> System {
         System {
             init: "/etc/init.d".into(),
             run: "/var/run".into(),

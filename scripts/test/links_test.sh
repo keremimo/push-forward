@@ -67,11 +67,18 @@ eq "in .vst3" "$(cat "$V/$X/$SO")" newer
 eq "older one" "$(cat "$L/$X/$SO")" real
 has "$X: you put another version in its place" || fail "text"
 
-CASE="Live does not stop: nothing moves, nothing is removed"
+CASE="Live is asked to end first, before the script of Ableton kills it"
 linked
 bash -c 'exec -a /opt/push3/Live /bin/sleep 60' & OTHER=$!
+run scripts/uninstall.sh --yes || fail "exit $?"
+wait $OTHER 2>/dev/null; eq "how Live ended" $? 143 # TERM
+real_is_back
+
+CASE="Live does not stop: nothing moves, nothing is removed"
+linked
+bash -c 'trap "" TERM; exec -a /opt/push3/Live /bin/sleep 60' & OTHER=$!
 run scripts/uninstall.sh --yes --purge && fail "exit 0"
-kill $OTHER; wait $OTHER 2>/dev/null
+kill -9 $OTHER; wait $OTHER 2>/dev/null
 eq "in .vst3" "$(cat "$V/$X/$SO")" "ours 1"
 eq "real one" "$(cat "$L/$X/$SO")" real
 [ -d "$R/data/push-hack" ] || fail "removed"

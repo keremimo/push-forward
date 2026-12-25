@@ -54,6 +54,8 @@ mod script;
 #[cfg(target_os = "linux")]
 mod semver;
 #[cfg(target_os = "linux")]
+mod setup;
+#[cfg(target_os = "linux")]
 mod short;
 #[cfg(target_os = "linux")]
 mod system;
@@ -87,6 +89,9 @@ fn main() {
     if args.first().is_some_and(|arg| arg == flags::WORKER) {
         let _ = rustix::thread::set_name(c"pm-parts");
         web::exit(watch::worker(routes));
+    }
+    if args.first().is_some_and(|arg| arg == setup::SETUP) {
+        std::process::exit(setup::main(&args[1..]));
     }
     let code = match flags::read(&args) {
         flags::Do::Run(config, port) => watch::main(&config, port),

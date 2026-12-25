@@ -28,6 +28,8 @@ const USAGE: &str = "Usage of push-manager:
     \tprint the name of the product and exit
   -release-keys
     \tprint the numbers of the keys that updates must be signed with, one per line, and exit
+  -setup look|install|repair|uninstall|state|report|clean
+    \tinternal: for the installer app, must be first
   -finish-update
     \tinternal: restart services after an update and check them
   -update-dir string
@@ -125,10 +127,14 @@ fn key_texts() -> (&'static str, &'static str) {
     }
 }
 
-fn keys() -> Result<Vec<String>, String> {
+/// That releases for this build must be signed with.
+pub fn release_keys() -> Result<Vec<sign::Key>, String> {
     let (release, bench) = key_texts();
-    let keys = sign::built_in(brand::VERSION, release, bench)?;
-    Ok(keys.into_iter().map(|key| key.number).collect())
+    sign::built_in(brand::VERSION, release, bench)
+}
+
+fn keys() -> Result<Vec<String>, String> {
+    Ok(release_keys()?.into_iter().map(|key| key.number).collect())
 }
 
 /// What the worker gets: `hello` as `Hello::read` wants it, and what only the front needs.

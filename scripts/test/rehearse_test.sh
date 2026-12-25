@@ -1,9 +1,10 @@
 #!/bin/bash
 # Dress rehearsal of a release with the real programs, on a made-up Push in a container: the original,
 # ours over it, updates over https (good, not signed, changed, older, broken), back, and uninstall.
+# Then a new Push with push-manager -setup, as the installer app does it.
 # Not in make test-all: it needs two bench builds, some minutes each. Before a release.
 #
-# Run: scripts/test/rehearse_test.sh FOLDER (Docker, Go; a minute or two). In FOLDER:
+# Run: scripts/test/rehearse_test.sh FOLDER [setup] (Docker, Go; four minutes, only the last part: two). In FOLDER:
 #   1, 2      copies of the repo with VERSION 1.0.0-beta.1-bench and 1.0.0-beta.2-bench, each after
 #             PUSH_HACK_UPDATE_URL=https://updates.test:8443/releases PUSH_HACK_RELEASE_KEYS=<line 2 of good.pub> \
 #             PUSH_HACK_VERSION=<VERSION> scripts/package-release.sh
@@ -29,7 +30,7 @@ if [ "${1:-}" != inside ]; then
     (cd "$T/standin" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$T/minisign" .)
     COPYFILE_DISABLE=1 tar -C "$T" --exclude=standin --no-xattrs -cf - . | docker run --rm -i --init --platform linux/amd64 --memory 4g \
         --network none --add-host updates.test:127.0.0.1 rust:1.92.0-bullseye \
-        bash -c 'mkdir /w && tar -xof - -C /w && exec bash /w/rehearse_test.sh inside </dev/null'
+        bash -c 'mkdir /w && tar -xof - -C /w && exec bash /w/rehearse_test.sh inside $0 </dev/null' "${2:-}"
     exit
 fi
 
@@ -114,6 +115,7 @@ refused() { # <what> <version that runs>
 state() { get $U/status | field apply.phase; }
 
 # --- the rehearsal ---
+if [ "${2:-}" != setup ]; then
 
 CASE="the original"
 mkdir -p $H/hacks/demo $H/data/demo /data/.vst3/Synth.vst3
@@ -226,5 +228,128 @@ for P in 7701 7702; do get -o /dev/null http://127.0.0.1:$P/ && fail "port $P st
 [ -e /data/.vst3/Synth.vst3/x ] || fail "plugin of the user is gone"
 echo "ok: $CASE"
 
+fi
+
+# --- the installer app's way: push-manager -setup, no scripts ---
+
+ls $W/2/dist/*.minisig >/dev/null 2>&1 || sign good $W/2/dist
+
+# Processes that Push Manager takes for Live and the Push app. The path of the hook is a wrong one: only its
+# name counts, and it must not be loaded into sleep
+rm "$R/bin/ps" "$R/bin/start-stop-daemon"
+# In the place of the real one: Push Manager starts Live with the variables of a boot, so without ours
+rm -f /sbin/start-stop-daemon
+{ printf '#!/bin/bash\nR=%s LOG=%s\n' "$R" "$LOG"; cat; } >/sbin/start-stop-daemon <<'E'
+echo "start:${LD_PRELOAD:-none}" >>"$LOG"
+export H=${LD_PRELOAD:+/none$LD_PRELOAD}
+unset LD_PRELOAD
+(exec -a /opt/push3/XPython3Exe bash "$R/push3-launcher.py" </dev/null >/dev/null 2>&1) &
+echo $! >"$R/var/lib/push3.pid"
+E
+chmod 755 /sbin/start-stop-daemon
+cat >"$R/push3-launcher.py" <<'E'
+(exec -a /opt/push3/Live /bin/sleep 9999) &
+(export LD_PRELOAD=$H; exec -a /opt/push3/Push3 /bin/sleep 9999) &
+wait
+E
+new_push() {
+    pkill -9 -f '^/opt/push3/' || true
+    push 3.23
+    "$PUSH3" stop; "$PUSH3" start
+    cp "$R/etc/os-release" /etc/os-release
+    mkdir -p "/data/Music/Ableton/User Library"
+    : >"$LOG"
+}
+D=/data/push-hack-setup
+send() {
+    rm -rf $D && mkdir -m 700 $D && cp $W/2/dist/*.tar.gz $W/2/dist/manifest.json $W/2/dist/*.minisig $D
+    tar -xzOf $D/*.tar.gz --wildcards '*/push-manager/push-manager' >$D/setup && chmod 755 $D/setup
+}
+setup() { $D/setup -setup "$@"; }
+now() { setup state | field "$1"; }
+work() { # <seconds> <ok> <verb> [options]
+    local most=$1 ok=$2
+    shift 2
+    setup "$@" >>"$R/out" || fail "$1 did not start"
+    until_is "$most" "$1 ends" True now done
+    { setup state; cat $D/setup.log; } >>"$R/out"
+    eq "$1 went well" "$(now ok)" "$ok"
+}
+hooked() { grep -qz push_hook.so "/proc/$(pgrep -f '^/opt/push3/Push3')/environ" && echo yes || echo no; }
+
+CASE="setup: a Push without anything"
+new_push
+send
+eq "found" "$(setup look | field found)" none
+work 90 True install
+eq "notes" "$(now notes)" "[]"
+until_is 5 version $TWO running
+eq "screen in the Push app" "$(hooked)" yes
+[ -e "/data/Music/Ableton/User Library/Remote Scripts/PushHack/__init__.py" ] || fail "Remote Script"
+eq "found" "$(setup look | field found)" ours
+echo "ok: $CASE"
+
+CASE="setup: repair after an AbletonOS update"
+rm -f /etc/init.d/push-hack-* "$R"/etc/rc5.d/*
+cp "$R/orig" "$PUSH3" && chmod 755 "$PUSH3"
+pkill -f '^/data/push-hack/hacks/push-'; "$PUSH3" stop; "$PUSH3" start
+eq "it says so" "$(setup look | field start)" False
+eq "screen in the Push app" "$(hooked)" no
+work 90 True repair
+until_is 5 version $TWO running
+eq "screen in the Push app" "$(hooked)" yes
+echo "ok: $CASE"
+
+CASE="setup: cut in the middle, then again"
+setup install >/dev/null
+until_is 60 "step" services now step
+setup install >/dev/null && fail "two at once"
+pkill -9 -f -- '-setup work'
+until_is 5 "end" True now done
+eq "ok" "$(now ok)" False
+work 90 True install
+until_is 5 version $TWO running
+[ ! -e $D/before ] || fail "copies are left"
+echo "ok: $CASE"
+
+CASE="setup: uninstall"
+work 90 True uninstall -purge
+cmp "$PUSH3" "$R/orig" || fail "push3 is not Ableton's"
+eq "screen in the Push app" "$(hooked)" no
+[ -z "$(ls /etc/init.d | grep push-hack; ls "$R/etc/rc5.d" | grep push-hack; ls -d /data/push-hack 2>/dev/null)" ] || fail "something is left"
+setup clean >/dev/null
+[ ! -e $D ] || fail "its own folder is left"
+echo "ok: $CASE"
+
+CASE="setup: over the original, and ours does not come up"
+new_push
+mkdir -p $H/hacks/demo && echo demo >$H/hacks/demo/hack.json
+install original
+until_is 20 "the original answers" 200 get -o /dev/null -w '%{http_code}' http://127.0.0.1:7701/
+send
+eq "found" "$(setup look | field found)" original
+# framebuf and midiflt: how Push Manager and the hook talk, both write them while they run
+sums() { find $H/hacks /etc/init.d/ /data/Music -type f ! -name '*.log' ! -name framebuf ! -name midiflt -exec sha256sum {} + | sort -k 2; }
+sums >"$R/before"
+# Takes the port when the original lets it go
+python3 -c 'import socket, time
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+while 1:
+    try: s.bind(("0.0.0.0", 7701)); break
+    except OSError: time.sleep(0.01)
+s.listen(); time.sleep(999)' &
+THIEF=$!
+work 120 False install
+echo "  $(now error)"
+kill $THIEF; wait $THIEF 2>/dev/null
+sums | diff "$R/before" - >>"$R/out" || fail "not as before"
+/etc/init.d/push-hack-push-manager stop >/dev/null; /etc/init.d/push-hack-push-manager start >/dev/null
+until_is 20 "the original answers" 200 get -o /dev/null -w '%{http_code}' http://127.0.0.1:7701/
+work 90 True install
+until_is 5 version $TWO running
+eq "hack of the user" "$(cat $H/hacks/demo/hack.json)" demo
+echo "ok: $CASE"
+
+pkill -9 -f '^/opt/push3/'
 end_app
 echo "rehearse_test: ok"

@@ -399,69 +399,10 @@ generate_initd_script() {
     layout=$(layout_number)
     tmp=$(mktemp /tmp/push-hack-initd-XXXXXX)
 
-    cat > "${tmp}" <<EOF
-#!/bin/sh
-### BEGIN INIT INFO
-# Provides:          ${svc_name}
-# Required-Start:    \$network \$local_fs
-# Required-Stop:     \$network
-# Default-Start:     2 3 4 5
-# Default-Stop:      0 1 6
-# Short-Description: push-hack: ${hack_id}
-### END INIT INFO
-
-DAEMON="${binary_path}"
-PIDFILE="/var/run/${svc_name}.pid"
-LOGFILE="${log_path}"
-CONFIG="${config_path}"
-
-[ -x "\$DAEMON" ] || exit 0
-
-start() {
-    echo "Starting ${svc_name}..."
-    if [ -f "\$PIDFILE" ] && kill -0 \$(cat "\$PIDFILE") 2>/dev/null; then
-        echo "${svc_name} already running"
-        return 0
-    fi
-    mkdir -p "\$(dirname "\$LOGFILE")"
-    # Run at lowest CPU priority (nice 19), limit to 64MB virtual memory
-    nice -n 19 "\$DAEMON" -config "\$CONFIG" >> "\$LOGFILE" 2>&1 &
-    echo \$! > "\$PIDFILE"
-    echo "${svc_name} started (PID \$(cat \$PIDFILE))"
-}
-
-stop() {
-    echo "Stopping ${svc_name}..."
-    if [ -f "\$PIDFILE" ]; then
-        kill \$(cat "\$PIDFILE") 2>/dev/null || true
-        rm -f "\$PIDFILE"
-    fi
-    echo "${svc_name} stopped"
-}
-
-status() {
-    if [ -f "\$PIDFILE" ] && kill -0 \$(cat "\$PIDFILE") 2>/dev/null; then
-        echo "${svc_name} is running (PID \$(cat \$PIDFILE))"
-        return 0
-    else
-        echo "${svc_name} is not running"
-        return 1
-    fi
-}
-
-case "\$1" in
-    start)   start   ;;
-    stop)    stop    ;;
-    restart) stop; sleep 1; start ;;
-    status)  status  ;;
-    *)
-        echo "Usage: \$0 {start|stop|restart|status}"
-        exit 1
-        ;;
-esac
-
-# push-hack-layout: ${layout}
-EOF
+    # Also built into push-manager (daemon/src/setup)
+    sed -e "s|{{SVC_NAME}}|${svc_name}|g" -e "s|{{HACK_ID}}|${hack_id}|g" -e "s|{{BINARY}}|${binary_path}|g" \
+        -e "s|{{CONFIG}}|${config_path}|g" -e "s|{{LOG}}|${log_path}|g" -e "s|{{LAYOUT}}|${layout}|g" \
+        "$(dirname "${BASH_SOURCE[0]}")/service.initd.in" > "${tmp}"
 
     echo "${tmp}"
 }
