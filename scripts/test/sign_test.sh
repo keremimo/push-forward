@@ -73,7 +73,7 @@ trick() {
 # dist/ is signed, and has what is in the tag, not what is in the folder now
 tagged() {
     [ "$("$R/check" dist "$SHA" "$SIG")" = "$KEY" ] || fail "signature or files are not good"
-    tar -xOzf dist/*.tar.gz '*/push-display/known-os' | cmp - <(git show "v$V:hacks/push-display/known-os") || fail "archive has a file that is not in the tag"
+    tar -xOzf dist/*.tar.gz "$(tar -tzf dist/*.tar.gz | grep '/push-display/known-os$')" | cmp - <(git show "v$V:hacks/push-display/known-os") || fail "archive has a file that is not in the tag"
 }
 # refuses TEXT [ARGUMENT...]
 refuses() {
