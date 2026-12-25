@@ -2,6 +2,7 @@
 //! thread is their parent. They end with it, see `be_small` in window/src/window.rs.
 
 use super::pace::{Pace, SHARES};
+use super::pages::{self, Page, Pages, without_addresses};
 use super::registry::Both;
 use super::screen::{Programs, ready};
 use super::wine::{Crowd, Held, SCREEN as WIDE, Wine};
@@ -153,7 +154,7 @@ pub fn window(all: &Windows, store: &Store, number: u64) -> Result<(), String> {
     all.all().no_gpu.insert(plugin);
     all.with(number, |s| {
         (s.phase, s.manual) = (Phase::Starts, false);
-        (s.token, s.socket, s.input, s.alone) = (None, None, None, None);
+        (s.token, s.socket, s.input, s.alone, s.page) = (None, None, None, None, None);
         if let Some(viewer) = s.viewer.take() {
             let _ = viewer.shutdown(Shutdown::Both);
         }
@@ -189,10 +190,7 @@ fn one(
     };
     let said = opened.end(store);
     if alive.is_err() {
-        let said = said
-            .lock()
-            .map(|s| String::from_utf8_lossy(&s).into_owned());
-        let said = said.unwrap_or_default();
+        let said = text_of(&said);
         let skip = said.lines().count().saturating_sub(5);
         for line in said.lines().skip(skip) {
             log::line(&format!("window: {plugin}: {line}"));
@@ -210,6 +208,7 @@ struct Opened {
     news: Receiver<News>,
     said: Said,
     socket: PathBuf,
+    pages: Pages,
     gpu: bool,
     /// Live, and the socket of the device in it.
     link: Option<(u32, PathBuf)>,
@@ -252,6 +251,7 @@ impl Opened {
             }
             None => None,
         };
+        let pages = Pages::new(&place, &programs.ours, &user).map_err(own)?;
         give(&place, &cookie, &user).map_err(own)?;
         let socket = place.join("vnc.sock");
         let start = |command: &mut Command| {
@@ -354,13 +354,18 @@ impl Opened {
         let mut command = Command::new(&programs.ours);
         command
             .env_clear()
-            .envs(environment.iter().map(|(k, v)| (k, v)))
             .env("DISPLAY", &display)
             .stdin(Stdio::piped());
+        let more = wine.iter().flat_map(|wine| &wine.environment);
+        let mut environment = environment;
+        environment.extend(more.cloned());
+        // the last one counts
+        let path = environment.iter().rfind(|(name, _)| name == "PATH");
+        let path = path.map(|(_, path)| path.clone()).unwrap_or_default();
+        command.envs(environment).envs(pages.environment(&path));
         match (&wine, bundle) {
             (Some(wine), _) => {
-                let more = wine.environment.iter().map(|(k, v)| (k, v));
-                command.envs(more).arg(&wine.bundle);
+                command.arg(&wine.bundle);
                 command.args(["--kind", "windows"]);
             }
             (None, Some(bundle)) => _ = command.arg(bundle),
@@ -384,6 +389,7 @@ impl Opened {
             news,
             said,
             socket,
+            pages,
             gpu,
             link: all.live.number().zip(link.map(Path::to_path_buf)),
             begun: Instant::now(),
@@ -480,6 +486,12 @@ impl Opened {
                     return Err(self.why(open));
                 }
             }
+            if let Some(address) = self.pages.next() {
+                all.with(number, |s| {
+                    s.opened += 1;
+                    s.page = Some(Page::new(s.opened, address));
+                });
+            }
             if !open && begun.elapsed() > OPEN {
                 return Err("The plugin did not open its window in time.".into());
             }
@@ -509,7 +521,11 @@ impl Opened {
                 Some(_) => SETUP_ALONE,
                 None => ALONE,
             };
-            let alone = all.with(number, |s| s.alone.is_some_and(|t| t.elapsed() > most));
+            let alone = all.with(number, |s| {
+                // a phone drops us while its user is on the page of the maker
+                let most = s.page().map_or(most, |_| most.max(pages::COUNTS));
+                s.alone.is_some_and(|t| t.elapsed() > most)
+            });
             if alone.unwrap_or(true) {
                 return Err("The window was closed because no page showed it.".into());
             }
@@ -552,11 +568,7 @@ impl Opened {
         if open {
             return "The plugin has stopped. Live is not affected.".into();
         }
-        let said = self
-            .said
-            .lock()
-            .map(|s| String::from_utf8_lossy(&s).into_owned());
-        let said = said.unwrap_or_default();
+        let said = text_of(&self.said);
         let last = said.lines().last().unwrap_or("it stopped");
         format!("The plugin cannot show its window: {last}. Live is not affected.")
     }
@@ -599,11 +611,14 @@ fn listen(child: &mut Child, send: Sender<News>, said: &Said) -> Result<(), Stri
     begun.map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// An address that a plugin prints can hold a secret.
+fn text_of(said: &Said) -> String {
+    let said = said.lock().map(|s| s.clone()).unwrap_or_default();
+    without_addresses(&String::from_utf8_lossy(&said), said.len() >= TAIL)
+}
+
 fn no_screen(said: &Said) -> String {
-    let said = said
-        .lock()
-        .map(|s| String::from_utf8_lossy(&s).into_owned());
-    let said = said.unwrap_or_default();
+    let said = text_of(said);
     // the loader: "Xvnc: error while loading shared libraries: libpam.so.0: cannot open ..."
     let missing = said
         .lines()

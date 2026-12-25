@@ -15,6 +15,9 @@
 //!     POST /api/plugins/window/presets {"session"}   gives {"presets": [{"name","folder"}]}: those of
 //!                                      its plugin in the User Library
 //!     POST /api/plugins/window/preset  {"session","number"}   loads one of this list
+//!     POST /api/plugins/window/page    {"session"}   gives {"address"} that the plugin wants to open in a
+//!                                      browser, or null
+//!     POST /api/plugins/window/page-done {"session"}   the user does not need it any more
 //!     POST /api/plugins/window/close   {"session"}
 //!     POST /api/plugins/window/done    {"session"}   the user is done with the installer
 //!     GET  /api/page/open              one of our pages is looked at, see window/awake.rs
@@ -26,6 +29,7 @@
 mod awake;
 mod known;
 mod pace;
+mod pages;
 mod presets;
 mod registry;
 mod run;
@@ -156,6 +160,9 @@ struct Session {
     class: String,
     /// As the page has seen them.
     presets: Vec<presets::Preset>,
+    /// Web pages that the plugin has opened, and the last one.
+    opened: u64,
+    page: Option<pages::Page>,
 }
 
 /// In real pixels, and how many of them make one of the page.
@@ -211,9 +218,16 @@ impl Session {
             gpu: false,
             class: String::new(),
             presets: Vec::new(),
+            opened: 0,
+            page: None,
         }
     }
 
+    fn page(&self) -> Option<&pages::Page> {
+        self.page.as_ref().filter(|page| page.counts())
+    }
+
+    /// Everybody in the network can read it: no address, no secret.
     fn json(&self) -> Value {
         json!({
             "number": self.number,
@@ -233,6 +247,7 @@ impl Session {
             "manual": self.manual,
             "presets": !self.class.is_empty(),
             "error": self.error,
+            "page": self.page().map_or(0, |page| page.number),
         })
     }
 }
@@ -521,6 +536,14 @@ impl Windows {
                 post!(["session", "number"], Windows::preset),
             )
             .route(
+                "/api/plugins/window/page",
+                post!(["session"], Windows::page),
+            )
+            .route(
+                "/api/plugins/window/page-done",
+                post!(["session"], Windows::page_done),
+            )
+            .route(
                 "/api/plugins/window/close",
                 post!(["session"], Windows::close),
             )
@@ -694,7 +717,7 @@ impl Windows {
                 s.phase = Phase::Ended;
                 s.error = why;
                 s.ended = Some(Instant::now());
-                (s.token, s.socket, s.input) = (None, None, None);
+                (s.token, s.socket, s.input, s.page) = (None, None, None, None);
                 if let Some(viewer) = s.viewer.take() {
                     let _ = viewer.shutdown(Shutdown::Both);
                 }
@@ -777,6 +800,17 @@ impl Windows {
         let failed = |e| super::failed(format!("{} could not be loaded: {e}", preset.name));
         let file = put.map_err(failed)?;
         self.tell(&mine, &format!("load {}\n", file.display()))
+    }
+
+    /// Only for the page of this window.
+    fn page(self: &Arc<Self>, _: &Store, [mine]: [String; 1]) -> Result<Value, Refused> {
+        let address = self.mine(&mine, |s| s.page().map(|page| page.address.clone()))?;
+        Ok(json!({ "address": address }))
+    }
+
+    fn page_done(self: &Arc<Self>, _: &Store, [mine]: [String; 1]) -> Result<Value, Refused> {
+        self.mine(&mine, |s| s.page = None)?;
+        Ok(json!({ "ok": true }))
     }
 
     fn size(self: &Arc<Self>, _: &Store, [secret, room]: [String; 2]) -> Result<Value, Refused> {

@@ -2946,9 +2946,30 @@ async function winLook() {
   } catch (e) { lost = true; }
   if (seq !== WIN.seq) return;
   if (lost) winSay(PLUG_LOST);
-  else winDraw(WIN.id ? w : null);
-  WIN.timer = setTimeout(winLook, w && w.phase === 'open' && WIN.rfb ? 3000 : 1000);
+  else { winDraw(WIN.id ? w : null); winPage(WIN.id && w ? w.page : 0); }
+  WIN.timer = setTimeout(winLook, w && w.phase === 'open' && WIN.rfb ? 2000 : 1000);
 }
+
+// A web page that the plugin wants to open: Push has no browser. Everybody can read its number, only we
+// get the address. `number` 0: none
+async function winPage(number) {
+  if (!number) { winNoPage(); return; }
+  const id = WIN.id;
+  try {
+    const {address} = await plugPost('window/page', {session: id});
+    if (id !== WIN.id || !address) { winNoPage(); return; }
+    const to = new URL(address); // as the browser reads it: this host is where it goes
+    if (!['http:', 'https:'].includes(to.protocol)) { winNoPage(); return; }
+    plugText('win-page-host', to.host);
+    $('win-page-open').href = to.href;
+    $('win-page').hidden = false;
+  } catch (e) { if (e.status) winNoPage(); } // else Push does not answer now: the next look says more
+}
+function winNoPage() {
+  $('win-page').hidden = true;
+  $('win-page-open').removeAttribute('href');
+}
+$('win-page-done').onclick = () => { winNoPage(); plugPost('window/page-done', {session: WIN.id}).catch(() => {}); };
 
 // What is missing until this window changes the Set: text, and the button for the next step
 function winLinkStep(link) {

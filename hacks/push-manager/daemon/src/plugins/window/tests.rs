@@ -131,6 +131,25 @@ fn a_token_is_for_one_socket_and_a_secret_for_one_page() {
 }
 
 #[test]
+fn only_the_page_of_a_window_gets_an_address() {
+    let part = Part::new();
+    let (all, store) = (windows(&part), store(&part));
+    let mut session = Session::new("A.vst3".into(), None);
+    session.page = Some(pages::Page::new(3, "https://a.example/?t=secret".into()));
+    let secret = session.secret.clone();
+    let everybody = session.json();
+    assert_eq!(everybody["page"], 3);
+    assert!(!everybody.to_string().contains("a.example"));
+    all.all().session = Some(session);
+    assert!(all.page(&store, ["".into()]).is_err());
+    assert!(all.page_done(&store, ["".into()]).is_err());
+    let page = all.page(&store, [secret.clone()]).unwrap();
+    assert_eq!(page["address"], "https://a.example/?t=secret");
+    all.page_done(&store, [secret.clone()]).unwrap();
+    assert!(all.page(&store, [secret]).unwrap()["address"].is_null());
+}
+
+#[test]
 fn only_devices_of_this_live_in_their_order() {
     let top = std::env::temp_dir().join(format!("window-devices-{}", std::process::id()));
     fs::create_dir_all(&top).unwrap();

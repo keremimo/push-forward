@@ -833,6 +833,10 @@ body.win-on #footer { display: none; }
 #win-browsers[hidden] { display: none; }
 #win-link { background: var(--yellow); color: rgb(22, 22, 24); font-size: 14px; font-weight: 600; }
 #win-link-msg { min-width: 0; overflow-wrap: anywhere; }
+#win-page { border-top: 1px solid var(--border); font-size: 14px; }
+#win-page > span { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+#win-page[hidden] { display: none; }
+#win-page a { text-decoration: none; }
 #win-prog { margin: 0; flex-shrink: 0; }
 #win-screen { flex: 1; min-height: 0; }
 #win-text, #win-digits, #win-find {
