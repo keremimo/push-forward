@@ -264,6 +264,14 @@ If Live does not come up after an install, the page still works: press **Remove*
 - The first time, Push Manager downloads a program of 15 MB for it, so the Push must be on the internet.
 - The window closes by itself after 15 minutes without use, or 30 seconds after you leave the page.
 
+**The plugin wants to open a web page to sign in.** A bar above the plugin shows the name of the web site.
+
+1. Press **Open page** and sign in there.
+2. If the browser shows an error at the end, look at its address bar. Does the address start with `http://localhost:` or `http://127.0.0.1:`? Copy the whole address, paste it in the bar above the plugin and press **Give it to the plugin**.
+3. The installer app can do step 2 for you: open it on the same computer **before** step 1, and press **Sign in to a plugin**. Leave it open until the plugin is signed in.
+
+Do not show the copied address to others: for a short time it is like a password. Sign-ins that end with a link such as `makername://`, and iLok, do not work.
+
 The full guide is in [docs/vst3-on-push3.md](docs/vst3-on-push3.md).
 
 ## Additional Set up

@@ -250,6 +250,40 @@ window at once. Live gets it when you press **Restart Live**: the Plugins page s
 window. The window is as large as the plugin wants it. Many Windows plugins can be made larger
 at their lower right corner.
 
+#### Sign in with a web page
+
+Some plugins open a web page to sign in. The Push has no web browser, so the page comes to you:
+
+1. Start the sign-in in the plugin's window. A bar above the picture shows the name of the web site.
+2. Check the name. Then press **Open page**, and sign in there, in your own browser.
+3. Many plugins see it by themselves after some seconds. Then you are done.
+
+With some plugins, the browser shows an error at the end, such as "localhost refused to connect". The
+sign-in worked, but its answer went to your computer, not to the Push. There are two ways:
+
+- **Paste the address.** Copy the whole address from the address bar of the browser. It starts with
+  `http://localhost:` or `http://127.0.0.1:`. Paste it in the bar above the plugin and press **Give it to the plugin**.
+- **Let the installer app do it** (Mac or Windows PC, on the same computer as the browser). Before you
+  press **Open page**, open the app and press **Sign in to a plugin**. The bar in the web page says when
+  the app is ready. Leave the app on this page until the plugin has its answer. If the app says that
+  another program uses the port, paste the address.
+
+**The address that you paste is like a password for a short time.** Do not show it to others. Push Manager
+does not write it into its log. It gives it only to the plugin of this window, and only while the plugin waits
+for it.
+
+| Does not work | |
+|---|---|
+| Sign-ins that end with a link such as `makername://...` | Your browser gives such a link to a program on your computer. The Push never sees it. Look for a sign-in with a code or a licence file |
+| iLok | Not covered |
+| Plugins that show the web page inside their own window | Not covered |
+| Plugins that start a browser by its full path | Not covered. Nothing opens |
+| Web pages that an installer opens | Not covered |
+
+Tried only with a made-up plugin and a made-up web site, not with a real maker, and not yet on a Push.
+
+#### What to know
+
 Zoom, and copy and paste, do not work yet.
 A window gets only the processor time that Live leaves. The graphics chip of the Push draws it if it
 can. Without the chip, a plugin that draws all the time, such as Vital, moves slowly.
@@ -297,7 +331,7 @@ then open without it.
 |---|---|
 | 32-bit plugins | The page says so |
 | Plugins that hide a licence in Windows' own parts of the registry (`Microsoft`, `Classes`), or take one back with **Log out** | Only what a plugin adds or changes in its own part (`Software\Maker`) reaches Live |
-| Plugins with iLok | Not tried |
+| Plugins with iLok | Not covered |
 | Installers that only download the plugin, or that need .NET or a browser window inside | Not tried. Look for the maker's full ("offline") installer, a `.zip` or a `.vst3` |
 | Services and programs that an installer sets up to start with Windows | They stay on Wine's drive, and Wine can start them with the next Windows plugin. Push Manager does not look for them. **Turn off and delete everything** removes them |
 | An installer that brings only VST2, AAX, CLAP or 32-bit plugins | The page says what it brought |
