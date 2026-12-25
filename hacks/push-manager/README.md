@@ -43,6 +43,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/plugins/pack/remove` | `{"plugin", "pack"}`. Removes one preset set now. |
 | `POST` | `/api/plugins/windows` | `{"on", "delete"}`. Turns Windows plugins on (a job) or off. |
 | `POST` | `/api/plugins/restart` | Restarts Live. Plugins go in and out while it is stopped. **The Live session ends.** |
+| | `/api/page/open` | One of our pages is looked at: the Wi-Fi stays awake (`daemon/src/plugins/window/awake.rs`). |
 | | `/api/plugins/window` and below | A plugin's own window. See [Plugin windows](#plugin-windows). |
 | `GET` | `/api/display/status` | Display hook status: `{connected, direct, mode, frame_seq, width, height}`. `connected` is also true while `direct` is on. |
 | `POST` | `/api/display/direct` | JSON body `{"enabled": true\|false}`. `true` claims the screen over USB, so push-manager drives it without Push3. Every frame push-manager writes then goes to the screen, whatever `mode` is. Only works while Push3 is stopped (409 otherwise). Set `false` before you start Push3 again: the call returns after the screen is released. |
