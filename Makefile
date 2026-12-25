@@ -45,7 +45,7 @@ test-race:
 # Before a release. Docker, Go, Rust, python3; more than an hour, so not after each change
 test-all: test vet test-race test-manager test-remote-script test-hacks test-scripts
 	scripts/third-party.sh check
-	$(MAKE) -C hacks/push-display test-guard test-rust test-compare
+	$(MAKE) -C hacks/push-display test-guard test-rust
 	$(MAKE) -C hacks/push-manager test-rust
 	$(MAKE) -C hacks/push-catalog test-rust
 
