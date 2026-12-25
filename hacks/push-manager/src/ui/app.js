@@ -3173,7 +3173,7 @@ function renderScript() {
   $('scr-running').textContent = s.running ? 'yes (' + s.running_version + ')' : 'no';
   const msg = $('scr-msg');
   msg.classList.remove('err');
-  if (!s.installed) msg.textContent = 'PushHack is not installed. Run install.sh, or install a Push Hack release that includes it.';
+  if (!s.installed) msg.textContent = 'PushHack is not installed. Run install.sh, or install a {{NAME}} release that includes it.';
   else if (s.needs_restart && s.running) msg.textContent = 'A newer PushHack is installed. Restart Live to load it.';
   else if (!s.running) msg.textContent = 'In Live, choose PushHack in a control-surface slot (Preferences, Link/Tempo/MIDI; Input and Output: None), then restart Live.';
   else msg.textContent = 'PushHack is running.';
@@ -3221,7 +3221,7 @@ function renderUpdate() {
   const show = !!u.visible && !!u.latest;
   bar.style.display = show ? '' : 'none';
   document.body.classList.toggle('has-update-bar', show);
-  if (show) $('update-bar-msg').textContent = 'Push Hack ' + u.latest.version + ' is available (you have ' + u.installed + ')' + (u.needs_installer ? '. ' + u.refused + '.' : '');
+  if (show) $('update-bar-msg').textContent = '{{NAME}} ' + u.latest.version + ' is available (you have ' + u.installed + ')' + (u.needs_installer ? '. ' + u.refused + '.' : '');
 
   const busy = !!u.apply && u.apply.phase !== '' && u.apply.phase !== 'failed';
   $('upd-bar-install').style.display = (u.available && !busy) ? '' : 'none';
@@ -3230,7 +3230,7 @@ function renderUpdate() {
   // no update address: the reason, in place of the button and the switches
   for (const el of document.querySelectorAll('#update-card .upd-net')) el.style.display = u.disabled ? 'none' : '';
   if (busy) {
-    $('update-bar-msg').textContent = 'Updating Push Hack to ' + u.apply.version + ': ' + u.apply.phase + '...';
+    $('update-bar-msg').textContent = 'Updating {{NAME}} to ' + u.apply.version + ': ' + u.apply.phase + '...';
     bar.style.display = '';
     document.body.classList.add('has-update-bar');
     watchUpdate(u.installed);
@@ -3299,7 +3299,7 @@ async function updateSettingsChanged() {
 async function installUpdate() {
   if (!_upd || !_upd.latest) return;
   const v = _upd.latest.version;
-  if (!confirm('Install Push Hack ' + v + ' now?\n\nApps that hold the Push screen go back to Live, and the screen goes dark for a moment. Live and audio keep running.')) return;
+  if (!confirm('Install {{NAME}} ' + v + ' now?\n\nApps that hold the Push screen go back to Live, and the screen goes dark for a moment. Live and audio keep running.')) return;
   try {
     _upd = await api('POST', '/api/update/apply', {version: v});
     renderUpdate();
@@ -3477,20 +3477,20 @@ const SAFE_POWER = 'Turn your Push off and on with its power button.';
 const SAFE_NOT_READY = new Map([
   ['restart',   "Not ready yet: turn your Push off and on with its power button. Then start the update in Push's settings."],
   ['starting',  "Not ready yet: the Push app does not run. Wait until your Push has started."],
-  ['unchecked', "Not ready: Push Hack cannot check if its screen is off. Do not start the update. Run uninstall.sh from a computer first."],
+  ['unchecked', "Not ready: {{NAME}} cannot check if its screen is off. Do not start the update. Run uninstall.sh from a computer first."],
 ]);
 const SAFE_LOST = 'Push Manager does not answer. Do not start the update until this page says Ready.';
 const SAFE_CHECK = 'Checking if your Push is ready for the update. Wait a moment.';
-const SAFE_BACK = "Do not start the update. Push Hack's screen is being turned back on.";
+const SAFE_BACK = "Do not start the update. {{NAME}}'s screen is being turned back on.";
 const SAFE_BUSY = 'Something else is running (a plugin install, a restart or an update). Try again when it is done.';
-const SAFE_BROKEN = "Push Hack's screen is off: a part of it is missing or broken. Run install.sh from a computer.";
+const SAFE_BROKEN = "{{NAME}}'s screen is off: a part of it is missing or broken. Run install.sh from a computer.";
 const SAFE_HACKS_OFF = 'Some or all of your hacks are still off.', SAFE_HACKS_ON = 'Turn hacks back on';
 // Map, not an object: the word comes from a file
 const SAFE_WHY = new Map([
-  ['update',    ["Ready for an AbletonOS update. Push Hack's screen is off.", 'Turn it back on']],
-  ['crashes',   ["Live or the Push app stopped several times, so Push Hack's screen is off.", 'Try again']],
-  ['version',   ['This AbletonOS version is new to Push Hack, so its screen is off.', 'Turn on anyway']],
-  ['state',     ["Push Hack's screen is off: its state could not be saved. Check in Files if the storage is full.", 'Try again']],
+  ['update',    ["Ready for an AbletonOS update. {{NAME}}'s screen is off.", 'Turn it back on']],
+  ['crashes',   ["Live or the Push app stopped several times, so {{NAME}}'s screen is off.", 'Try again']],
+  ['version',   ['This AbletonOS version is new to {{NAME}}, so its screen is off.', 'Turn on anyway']],
+  ['state',     ["{{NAME}}'s screen is off: its state could not be saved. Check in Files if the storage is full.", 'Try again']],
   ['watcher',   [SAFE_BROKEN, '']],
   ['guard',     [SAFE_BROKEN, '']],
   ['suspended', [SAFE_HACKS_OFF, SAFE_HACKS_ON]],
@@ -3518,7 +3518,7 @@ function safeWhy() {
   }
   // comes back at the next start. "state" says that also before a press
   if (s.screen === 'off' && s.next === 'on' && s.reason !== 'suspended' && (SAFE.pressed || s.reason !== 'state')) return [SAFE_POWER, ''];
-  const [text, button] = SAFE_WHY.get(s.reason) || ["Push Hack's screen is off (?).", 'Try again'];
+  const [text, button] = SAFE_WHY.get(s.reason) || ["{{NAME}}'s screen is off (?).", 'Try again'];
   const soon = s.screen === 'on' && s.next === 'off';
   let why = soon ? text.replace('is off', 'will be off after the next start') : text;
   if (soon && s.reason === 'crashes') why += ' ' + SAFE_POWER; // Live can still be crashing
@@ -3623,7 +3623,7 @@ async function safePrepare() {
   if (SAFE.asking || $('safe-prepare').getAttribute('aria-disabled') === 'true') return;
   SAFE.asking = true;
   try {
-    if (await plugAsk("Hacks stop now, and Push Hack's screen is off after the next start. Continue?", 'Continue')) await safePost('prepare');
+    if (await plugAsk("Hacks stop now, and {{NAME}}'s screen is off after the next start. Continue?", 'Continue')) await safePost('prepare');
   } finally { SAFE.asking = false; }
 }
 

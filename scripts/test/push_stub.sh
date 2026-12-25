@@ -2,6 +2,7 @@
 # A made-up Push for tests: source this. Everything in the temp folder $R.
 # ssh and scp are stubs: never a real Push, never the real /etc or /data.
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+NAME=$(. "$REPO/brand.env" && echo "$NAME")
 R=$(mktemp -d)
 export R LOG="$R/log" TERM=xterm HOME="$R/home" PUSH_HOST=stub.invalid
 unset PUSH_USER PUSH_SSH_KEY PUSH_HACK_REMOTE_DIR RUNLEVEL LD_PRELOAD
@@ -72,7 +73,8 @@ done
 TO=$R${2#*:}
 echo "scp ${2%@*}: $TO" >>"$LOG"
 case $TO in
-    */push-manager | */push-catalog) [ -d "$1" ] || { printf '#!/bin/sh\n' >"$TO"; exit; } ;;
+    # Real ones do not run everywhere. $R/program: what stands in for them
+    */push-manager | */push-catalog) [ -d "$1" ] || { cat "$R/program" >"$TO" 2>/dev/null || printf '#!/bin/sh\n' >"$TO"; exit; } ;;
     */init.d/* | */start-guard* | */guard-watch*) there <"$1" >"$TO"; exit ;;
 esac
 exec cp -r "$1" "$TO"

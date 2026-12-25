@@ -55,6 +55,7 @@ endif
 # All that is in the program and not in its sources. daemon/src/brand.rs reads it
 STAMP      = PUSH_HACK_VERSION='$(VERSION)' PUSH_HACK_NAME='$(call brand,NAME)' PUSH_HACK_SLUG='$(call brand,SLUG)' \
              PUSH_HACK_UPDATE_URL='$(UPDATE_URL)' PUSH_HACK_BRIDGE_URL='$(call brand,BRIDGE_URL)' \
+             PUSH_HACK_HOME_URL='$(call brand,HOME_URL)' PUSH_HACK_HELP_URL='$(call brand,HELP_URL)' \
              PUSH_HACK_RELEASE_KEYS='$(KEYS)'
 
 .PHONY: plugin-link all build release-check old test-rust test-live test-drives test-compare test-back clean

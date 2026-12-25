@@ -1,4 +1,4 @@
-//! "Push Hack loaded...": stars fly out from the middle, for 5 s after the start.
+//! "Loading...": stars fly out from the middle, for 5 s after the start.
 
 use super::{LIVE, OURS, Push, hook, log};
 use push_draw::text::draw_basic;
@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-pub const TEXT: &str = "Push Hack loaded...";
+const TEXT: &str = "Loading...";
 const COUNT: usize = 150;
 const FRAME: Duration = Duration::from_millis(33);
 const TIME: Duration = Duration::from_secs(5);
@@ -108,12 +108,12 @@ fn center(c: &mut Canvas, s: &str, top: i32, scale: i32, col: Rgba) {
     draw_basic(c, W / 2 - wide * scale / 2, top, scale, s, col);
 }
 
-pub fn draw(c: &mut Canvas, stars: &Stars, version: &str, ms: f64) {
+pub fn draw(c: &mut Canvas, stars: &Stars, text: &str, version: &str, ms: f64) {
     c.fill(0, 0, W, H, gray(0));
     stars.draw(c);
-    let wide = 7 * TEXT.len() as i32 * 2;
+    let wide = 7 * text.len() as i32 * 2;
     c.fill(W / 2 - wide / 2 - 18, 54, wide + 36, 52, gray(0));
-    center(c, TEXT, 67, 2, gray(255));
+    center(c, text, 67, 2, gray(255));
     if !version.is_empty() && ms > VERSION_MS {
         center(c, &format!("v{version}"), 142, 1, gray(140));
     }
@@ -139,7 +139,7 @@ fn play(p: &Arc<Push>) {
     let (mut canvas, mut frame) = (Canvas::new(FRAME_W, FRAME_H), new_frame());
     let mut stars = Stars::new();
     let mut show = |stars: &Stars, ms: f64| {
-        draw(&mut canvas, stars, version, ms);
+        draw(&mut canvas, stars, TEXT, version, ms);
         encode(&canvas, &mut frame);
         p.write(&frame)
     };

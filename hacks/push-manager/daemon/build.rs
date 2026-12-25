@@ -1,10 +1,14 @@
-//! Builds in noVNC, and the program for plugin windows. scripts/rust-program.sh makes it first: it needs glibc,
+//! The name of the product for `env!("PRODUCT")`. Builds in noVNC, and the program for plugin windows. scripts/rust-program.sh makes it first: it needs glibc,
 //! we do not. Without it (tests) it is empty, and no window opens.
 
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 fn main() {
+    // Set by the Makefile, from brand.env. Without it, in tests: the name in crates/compare/rec
+    println!("cargo::rerun-if-env-changed=PUSH_HACK_NAME");
+    let name = env::var("PUSH_HACK_NAME").unwrap_or("Push Hack".into());
+    println!("cargo::rustc-env=PRODUCT={name}");
     println!("cargo::rerun-if-env-changed=PLUGIN_WINDOW");
     let program = env::var_os("PLUGIN_WINDOW").map(|path| {
         println!("cargo::rerun-if-changed={}", PathBuf::from(&path).display());

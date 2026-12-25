@@ -2,7 +2,7 @@
 
 ## The model: an index, not a host
 
-Push Hack Catalog does **not** host hacks. It is a **catalog** (`catalog/catalog.json`)
+Push Catalog does **not** host hacks. It is a **catalog** (`catalog/catalog.json`)
 that points at hacks living in **their authors' own repositories**. Each repo
 publishes its own GitHub Releases and keeps a `release.json` at its root
 pointing at the current one. Same shape as a Homebrew tap or a Go module: the
@@ -102,7 +102,7 @@ numbers — every entry is a live pointer at an owner's `release.json`.
 There is deliberately **no integrity pin** (no sha256, no signing) — the
 trust boundary is "this repo is on GitHub, served over HTTPS, and its
 catalog entry was reviewed at PR time," the same trust model as installing
-any open-source release binary directly. If Push Hack Catalog ever opens to
+any open-source release binary directly. If Push Catalog ever opens to
 unreviewed third-party taps, this is the layer to revisit.
 
 ## Adding your hack to the store

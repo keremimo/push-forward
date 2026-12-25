@@ -1,4 +1,4 @@
-# Publishing a hack to Push Hack Catalog
+# Publishing a hack to Push Catalog
 
 This is the step-by-step for getting your hack installable via `push-catalog`
 on any Push. For the field reference, see [`schema.md`](schema.md); for why

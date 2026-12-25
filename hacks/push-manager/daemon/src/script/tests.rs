@@ -414,7 +414,7 @@ fn only_an_old_script_of_ours_can_go() {
     ] {
         assert_eq!(
             remove(name),
-            (400, "not an old Push Hack script\n".into()),
+            (400, "not an old script of ours\n".into()),
             "{name}"
         );
     }

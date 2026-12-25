@@ -2,7 +2,7 @@
 
 This page shows how to make a new optional hack. Each optional hack lives
 in its own GitHub repository (for example `push-hack-<id>`), and users
-install it through Push Hack Catalog. The `hacks/` folder of this repo
+install it through Push Catalog. The `hacks/` folder of this repo
 holds only the three core hacks: push-manager, push-display, and
 push-catalog.
 
@@ -57,7 +57,7 @@ range 7701-7710 is reserved for the framework: 7701 is push-manager, and
 ## A hack that uses Push's screen, buttons and pads
 
 If your hack takes over Push's whole surface (as Stacks does), make
-it an app of Push Hack Home, push-manager's switcher. Users open Home with
+it an app of Home, push-manager's switcher. Users open Home with
 Shift + Help (or by holding Help) and pick your hack there, and press
 Help to go back to Live.
 Do not give your hack a button combination of its own: every hack sees
@@ -81,7 +81,7 @@ hack either: push-manager takes it while your hack owns the surface.
 push-manager switches the display and the MIDI intercept for you. Pass the
 buttons that Live should keep (such as Play and Record) to `RunSurface`.
 If your hack stops while it owns the surface, push-manager shows Home and
-says so. See push-manager's README, "Push Hack Home", for the details.
+says so. See push-manager's README, "Home", for the details.
 
 ## A hack with a web page
 
@@ -116,7 +116,7 @@ look in `core/`. It is a shared Go module with these pieces:
 See [`core/README.md`](../core/README.md).
 
 Pin `core` to the newest `core/vX.Y.Z` tag in `src/go.mod`. Do not use a
-`replace` line:
+`replace` line, but for the case below:
 
 ```
 require github.com/federico-pepe/ableton-push-hack/core v0.3.0
@@ -128,9 +128,21 @@ To get a newer `core` version later, run this command in `src/`:
 go get github.com/federico-pepe/ableton-push-hack/core@vX.Y.Z && go mod tidy
 ```
 
+These versions come from the original project's repository. The module path
+stays as it is, so your hack works with the original and with this software.
+Only if you need something that is new in **our** `core`, add one line to
+`src/go.mod`, with the `REPO` of [`brand.env`](../brand.env):
+
+```
+replace github.com/federico-pepe/ableton-push-hack/core => github.com/OWNER/REPO/core vX.Y.Z
+```
+
+The `import` lines stay the same. What hacks can rely on is in
+[contract.md](contract.md).
+
 ## Talking to Live
 
-A hack that needs Live (tempo, clips, devices, the selection) uses the PushHack Remote Script. It ships with Push Hack. Connect to `127.0.0.1:7704`, send `hello`, then ask for data or subscribe to topics. Do not ship your own Remote Script. See [pushhack-remote-script.md](pushhack-remote-script.md).
+A hack that needs Live (tempo, clips, devices, the selection) uses the PushHack Remote Script. It ships with this software. Connect to `127.0.0.1:7704`, send `hello`, then ask for data or subscribe to topics. Do not ship your own Remote Script. See [pushhack-remote-script.md](pushhack-remote-script.md).
 
 ## Playing audio
 

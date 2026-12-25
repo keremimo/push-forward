@@ -23,7 +23,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/rename` | Rename/move. JSON body: `{"old": "/abs/path", "new": "/abs/path"}` |
 | `POST` | `/api/copy` | Copy file or directory tree. JSON body: `{"src": "/abs/path", "dst": "/abs/path"}`. Both paths must be within allowed roots. Destination must not already exist. Chowns result to match destination directory owner. A link to a file in the allowed roots is copied as that file. Any other link stops the copy before anything is written. If a copy fails, nothing of it is left. 507 if there is not enough space. 409 if a file gets shorter while it is copied, or if two names in a folder are the same on the target disk (`A.wav` and `a.wav` on a FAT drive). |
 | `POST` | `/api/unmount?path=<path>` | Unmount a removable drive. Path must be directly under `/run/media/`. A link there is refused (500). Unmounts the drive, then removes the udev lock file (`/tmp/.automount-<name>`) so the drive can be mounted again when it is plugged in. |
-| `GET` | `/api/update/status` | Push Hack update state: `installed`, `latest`, `available`, `visible` (show the bar), `dismissed`, `refused` (why a newer release is not offered, or empty), `needs_installer` (refused, because only `install.sh` can bring it; the bar shows then too), `last_check`, `next_check`, `last_error`, `auto_check`, `include_prerelease`, `apply` (an update in progress or its failure), `result` (how the last update ended). Makes no request. |
+| `GET` | `/api/update/status` | Update state of this software: `installed`, `latest`, `available`, `visible` (show the bar), `dismissed`, `refused` (why a newer release is not offered, or empty), `needs_installer` (refused, because only `install.sh` can bring it; the bar shows then too), `last_check`, `next_check`, `last_error`, `auto_check`, `include_prerelease`, `apply` (an update in progress or its failure), `result` (how the last update ended). Makes no request. |
 | `POST` | `/api/update/check` | Check GitHub now. Returns the new status. `429` if the last try was under a minute ago. A failed request is `200` with `last_error` set. |
 | `POST` | `/api/update/apply` | Body `{"version":"0.1.11-alpha"}`. Must be the newest known release. `202` and the status; `409` if not allowed (reason in the body), also while a plugin job runs or Live restarts; `429` if an update already runs. Progress is `apply.phase` in the status. |
 | `POST` | `/api/update/ack` | Forget how the last update ended. |
@@ -31,8 +31,8 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `GET`/`POST` | `/api/update/settings` | `{"auto_check":bool,"include_prerelease":bool}`; POST takes either or both. |
 | `GET` | `/api/stats` | System stats: CPU %, memory, disk, IP addresses, battery, uptime, hotspot password |
 | `GET` | `/api/vst3` | VST3 scanning: `{state, file, plugins, busy, error}`. `state` is `on`, `off` or `unknown` (the `Preferences.cfg` layout is not the expected one). `error` says why the file cannot be read, or what the last restart of Live could not do. `plugins` counts `.vst3` folders in `/data/.vst3`. |
-| `POST` | `/api/vst3` | Body `{"enabled": bool}`. Sets the flag `AreSystemPathsEnabled` and restarts the Push stack (`restarting: true`). If the flag has this value already, nothing happens. 409 while a restart runs, while a job of the [Plugins page](#plugins-page) runs, while a plugin or preset set is being removed, or while Push Hack updates itself. 422 when the file is missing or its layout is wrong. **The Live session ends.** |
-| `GET` | `/api/safestart` | Is Push Hack's screen on, why not, and what the next start does. See [Safe start](#safe-start). |
+| `POST` | `/api/vst3` | Body `{"enabled": bool}`. Sets the flag `AreSystemPathsEnabled` and restarts the Push stack (`restarting: true`). If the flag has this value already, nothing happens. 409 while a restart runs, while a job of the [Plugins page](#plugins-page) runs, while a plugin or preset set is being removed, or while this software updates itself. 422 when the file is missing or its layout is wrong. **The Live session ends.** |
+| `GET` | `/api/safestart` | Is our screen on, why not, and what the next start does. See [Safe start](#safe-start). |
 | `POST` | `/api/safestart/prepare` | Prepare for a system update: the hacks go off now, the screen from the next start. |
 | `POST` | `/api/safestart/on` | Turns the screen on again, from the next start. |
 | `GET` | `/api/plugins` | The Plugins page: every row, the job, and if Live must restart. See [Plugins page](#plugins-page). |
@@ -49,17 +49,18 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/display/mode` | Set display mode. JSON body: `{"mode": 0\|1\|2}` (0=passthrough, 1=bar overlay, 2=custom). Entering mode 2 clears framebuf to black — no stale pixels from a previous session. |
 | `POST` | `/api/display/image` | Upload image to display. Multipart form field `image` (PNG or JPEG). Scales to 960×160. Does **not** auto-set mode — caller must set mode=2 explicitly before sending frames. |
 | `GET` | `/api/display/status` | Display hook status: `{connected, mode, frame_seq, width, height}` |
-| `POST` | `/api/display/mode` | Set display mode. JSON body: `{"mode": 0\|1\|2}` (0=passthrough, 1=bar overlay, 2=custom). Entering mode 2 clears framebuf to black — no stale pixels from a previous session. 409 while Push Hack Home or an app owns the surface, unless the call comes from the owning app (header `X-Push-Hack-App`). |
-| `POST` | `/api/display/image` | Upload image to display. Multipart form field `image` (PNG or JPEG). Scales to 960×160. Does **not** auto-set mode — caller must set mode=2 explicitly before sending frames. 409 unless the caller may draw: without `X-Push-Hack-App` only while nothing of Push Hack Home owns the surface, with it only while that app owns it. |
+| `POST` | `/api/display/mode` | Set display mode. JSON body: `{"mode": 0\|1\|2}` (0=passthrough, 1=bar overlay, 2=custom). Entering mode 2 clears framebuf to black — no stale pixels from a previous session. 409 while Home or an app owns the surface, unless the call comes from the owning app (header `X-Push-Hack-App`). |
+| `POST` | `/api/display/image` | Upload image to display. Multipart form field `image` (PNG or JPEG). Scales to 960×160. Does **not** auto-set mode — caller must set mode=2 explicitly before sending frames. 409 unless the caller may draw: without `X-Push-Hack-App` only while nothing of Home owns the surface, with it only while that app owns it. |
 | `POST` | `/api/display/frame` | Send one raw frame, `application/octet-stream`: exactly 327680 bytes of BGR565 little-endian at the framebuffer's 1024-pixel stride (`core/display.EncodeFrame`, `pmclient.PushFrame`). No decoding: about 1 ms a frame on device, against about 11 ms for a PNG through `/image`. Does not change the mode. The same 409 rule as `/image`: only the owner's frames reach the screen. |
 | `GET` | `/api/display/screenshot` | PNG of the current framebuf (960×160). For the real screen, native Ableton UI included, use `/api/display/mirror` instead. Only reflects **push-manager-owned** frames (Shadow UI, OSD, image upload) — the native Ableton UI is never copied into shm in passthrough, so it can't be captured (use `/api/display/mirror` for that). `X-Display-Mode` response header (`0`/`1`/`2`) lets the client warn when not in takeover (frame is stale). `Content-Disposition: attachment; filename="push-screenshot.png"`. Returns 503 if the hook isn't connected. |
 | `GET` | `/api/display/mirror` | A web page that shows the screen live, in every mode, with the native Ableton UI too. It draws into a `<canvas>` from `/api/display/mirror/frame`. The source is the hook's `mirror` file (see [push-display](../push-display/README.md)). Returns 503 if the hook has no mirror file: it needs the newer `push_hook.so`, loaded by a Push3 restart. |
 | `GET` | `/api/display/mirror/frame` | The newest screen frame as one PNG, 1920×320: the 960×160 screen with every pixel repeated 2×2 on the Push (`mirrorScale`), so the page can show it at 960 CSS pixels wide and stay sharp on a Retina display. Its number is in `X-Mirror-Seq`. `?since=<seq>` returns `204` with no body when nothing changed. This answer comes after up to 1 second: a new picture in that time is sent at once. If the hook stopped in the middle of a frame, the answer is 503, unless somebody watched in the last 10 seconds. At most 15 new pictures a second, encoded only when the pixels changed and only when asked. Lossless, so text and colors stay exact. (An MJPEG stream was tried first and lagged in Chrome.) |
 | `GET` | `/api/assets/<path>` | Proxy Push's own PNG assets from `/opt/push3/products/push3/assets/Images/`. Cached 24h. |
-| `GET` | `/api/status` | Health check + config summary. `hack_version` is the Push Hack release this binary was built from (`version` is the `hack.json` field). `parts` says who answers the routes of Files and of the screen picture, see "The part in Rust". |
+| `GET` | `/about` | A page with the version, the credit to the original project, the licence and the trademark line. `/about/third-party.txt` has the licences of others' code in our programs. |
+| `GET` | `/api/status` | Health check + config summary. `hack_version` is the release this binary was built from (`version` is the `hack.json` field). `parts` says who answers the routes of Files and of the screen picture, see "The part in Rust". |
 | `GET` | `/api/midi/events?n=<N>` | Return last N MIDI events from ring buffer (default 50). JSON: `{connected, total, write_idx, events[]}` |
 | `GET` | `/api/midi/stream` | SSE stream of live MIDI events. Sends `event: connected` on open, then `data: {json}` per event. |
-| `POST` | `/api/midi/filter` | Set MIDI intercept (409 while Push Hack Home or an app owns the surface, unless from the owning app). JSON body: `{"enabled": true\|false, "pass_cc": [85, 86]}`. `pass_cc` (CC 0-87) lists buttons that still reach Live while intercept is on; it is replaced on every enable and cleared on disable. Enabling through this API also means a hack paints the LEDs, so push-manager repaints Live's LEDs when the filter goes off. Writes to `midiflt` shm file read by push_hook.so. When enabled, the `snd_seq_event_input` hook inside Push3's process neutralizes Note On/Off, CC, Poly Pressure, Program Change, Channel Pressure, and Pitch Bend events (types 6–13) before RtMidi reads them — Live sees no input. SysEx and Active Sensing always pass through. When intercept goes off after the LEDs were cleared (Shadow UI, chord), push-manager repaints Push's button and pad LEDs by sending Shift and a pad-mode change to Push3's own MIDI input (see `docs/push3-internals.md`, "LED state after intercept OFF"). |
+| `POST` | `/api/midi/filter` | Set MIDI intercept (409 while Home or an app owns the surface, unless from the owning app). JSON body: `{"enabled": true\|false, "pass_cc": [85, 86]}`. `pass_cc` (CC 0-87) lists buttons that still reach Live while intercept is on; it is replaced on every enable and cleared on disable. Enabling through this API also means a hack paints the LEDs, so push-manager repaints Live's LEDs when the filter goes off. Writes to `midiflt` shm file read by push_hook.so. When enabled, the `snd_seq_event_input` hook inside Push3's process neutralizes Note On/Off, CC, Poly Pressure, Program Change, Channel Pressure, and Pitch Bend events (types 6–13) before RtMidi reads them — Live sees no input. SysEx and Active Sensing always pass through. When intercept goes off after the LEDs were cleared (Shadow UI, chord), push-manager repaints Push's button and pad LEDs by sending Shift and a pad-mode change to Push3's own MIDI input (see `docs/push3-internals.md`, "LED state after intercept OFF"). |
 | `GET` | `/api/midi/filter/status` | Returns `{"enabled": true\|false, "available": bool, "pass_cc": [...]}` — current MIDI intercept state. |
 | `GET` | `/api/midi/ports` | Returns array of ALSA sequencer ports: `[{client, port, name, active, writable}]`. Parses `/proc/asound/seq/clients`. Default lists **readable** ports (for input subscription); `?writable=1` lists **writable** ports (for remap output destinations). |
 | `POST` | `/api/midi/subscribe` | Switch subscription target. Body: `{"client": 16, "port": 0}`. Closes current seq fd to interrupt blocked read; goroutine restarts with new target. |
@@ -92,14 +93,14 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/live/play` | Starts Live's transport. Sends `transport.play` to the PushHack Remote Script. Returns `{ok:true}`. |
 | `POST` | `/api/live/stop` | Stops Live's transport. Sends `transport.stop` to the PushHack Remote Script. Returns `{ok:true}`. |
 | `GET` | `/api/presets/facets` | Distinct facet values for the Browser filter UI: `{categories, devices, sources, tags}`. |
-| `GET` | `/api/surface` | Push Hack Home: who owns the surface (`owner`: `outside`, `home` or `app`), the app that owns it, the last app, Home's `entries` in order (`ID`, `Label`, `App`, `Color`, `Star`, `Super`, `HasDeviceView`, `DeviceView`, `Running`, `Status`...), and `device_view` (an app standing in for Push's device view, see [The device view](#the-device-view)). A 404 here means a push-manager without Home. See [Push Hack Home](#push-hack-home-the-switcher). |
+| `GET` | `/api/surface` | Home: who owns the surface (`owner`: `outside`, `home` or `app`), the app that owns it, the last app, Home's `entries` in order (`ID`, `Label`, `App`, `Color`, `Star`, `Super`, `HasDeviceView`, `DeviceView`, `Running`, `Status`...), and `device_view` (an app standing in for Push's device view, see [The device view](#the-device-view)). A 404 here means a push-manager without Home. See [Home](#home-the-switcher). |
 | `GET` | `/api/surface/session?app=<id>&pass_cc=<cc,...>` | An app's session: server-sent events kept open while the app runs. Events: `ready`, `focus` (`{"input": true}`: the app owns the surface), `blur` (it does not), and a `: ping` comment every second. `pass_cc` are the buttons that still reach Live while the app owns the surface. 404 for an id that is not an installed, enabled hack with `surface` in its `hack.json`. A new session for the same app replaces the old one. |
 | `POST` | `/api/surface/status` | `{"app", "lines": ["...", "..."]}`: the two lines on the app's card in Home (ASCII, about 14 characters show). 409 without a session. |
 | `POST` | `/api/surface/input` | `{"app", "input": false}`: the owning app keeps the screen and gives the pads and buttons to Live (Stacks' listen mode); `true` takes them back. Giving them to Live switches every LED off first, and Live repaints its own. 409 if the app does not own the surface. |
 | `POST` | `/api/surface/leave` | `{"app", "to": "live"\|"home"}`: the owning app gives the surface up (its own LIVE button). |
 | `POST` | `/api/surface/open` | `{"id"}`: open an entry as if chosen in Home (a hack's web panel). 409 while another app owns the surface. |
 | `POST` | `/api/surface/star` | `{"id", "star": bool, "super": bool}`: star an entry, or make it the superstar (only one; a superstar is always starred). Saved in `ui_tabs.json`. |
-| `GET` | `/api/hacks/installed` | Every deployed hack, read live off each `/data/push-hack/hacks/<id>/hack.json`: `[{id, name, port, web_ui?, enabled}]` sorted by `id`. `enabled` is computed, not read from `hack.json` — it mirrors Push Hack Catalog's own boot-autostart check (see below), not "currently running". The web UI polls it every 10s to hide a feature whose dependency is missing (the Browser tab needs `browser-bridge`) and to build the menu-bar links — see [Menu bar links](#menu-bar-links-for-other-hacks). |
+| `GET` | `/api/hacks/installed` | Every deployed hack, read live off each `/data/push-hack/hacks/<id>/hack.json`: `[{id, name, port, web_ui?, enabled}]` sorted by `id`. `enabled` is computed, not read from `hack.json` — it mirrors Push Catalog's own boot-autostart check (see below), not "currently running". The web UI polls it every 10s to hide a feature whose dependency is missing (the Browser tab needs `browser-bridge`) and to build the menu-bar links — see [Menu bar links](#menu-bar-links-for-other-hacks). |
 | `GET` | `/api/ui/tabs` | The one ordered list behind both navigations: `{max: 8, entries: [{id, label, source, has_shadow, shadow, shadow_available, requires, has_web, web, web_label, web_path, port}]}`. Built-in Shadow panels plus every installed hack declaring `web_ui` or `shadow_ui`, with the user's saved order and switches applied. |
 | `POST` | `/api/ui/tabs` | Save that list. Body is the new order: `[{id, shadow, web}]`. Persisted to `<hackdir>/ui_tabs.json` and applied to a running Shadow UI immediately (panels for tabs that survive the change keep their state). Returns the same shape as `GET`. |
 | `POST` | `/api/presets/meta` | Set per-preset metadata. Body `{"path":"…","favourite":true,"tags":["warm"]}` — `favourite` and `tags` are independent (omit to leave unchanged). Persisted to `<hackdir>/preset_meta.json`; shared with the on-device Shadow UI Favourites filter. Returns `{ok, favourite, tags}`. `GET /api/presets` accepts `filter,q,fav,tag,device,source,rack` query params. |
@@ -169,7 +170,7 @@ CPU is sampled over a single 250ms window: two `/proc/stat` readings for overall
 
 ### VST3 scanning switch
 
-The **System** tab shows four cards, three in a row (PushHack Remote Script, VST3 Plugins, Push Hack update, AbletonOS update). On a narrow screen they stack. The **VST3 PLUGINS** card shows if Live scans for VST3 plugins, how many plugins are in `/data/.vst3`, and a button to turn scanning on or off. Code: `vst3.go` (routes) and `vst3scan/` (logic, tested off the device).
+The **System** tab shows four cards, three in a row (PushHack Remote Script, VST3 Plugins, the update of this software, AbletonOS update). On a narrow screen they stack. The **VST3 PLUGINS** card shows if Live scans for VST3 plugins, how many plugins are in `/data/.vst3`, and a button to turn scanning on or off. Code: `vst3.go` (routes) and `vst3scan/` (logic, tested off the device).
 
 Live reads the flag only at start. Live has no call to scan again, and a change to the file while Live runs has no effect (tested 2026-11-09). So the button restarts the Push stack:
 
@@ -309,7 +310,7 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
 | 404 | `install`, `remove`, `pack/remove` | No such recipe, no such managed plugin, no such set |
 | 405 | all | Wrong method |
 | 408 | `add` | The upload took more than 1 hour |
-| 409 | all POST routes but `cancel` | A job runs, Live restarts, something else is being changed (a removal, or Prepare for update), Push Hack updates itself, or Push Manager is still starting |
+| 409 | all POST routes but `cancel` | A job runs, Live restarts, something else is being changed (a removal, or Prepare for update), this software updates itself, or Push Manager is still starting |
 | 409 | `cancel` | No job runs |
 | 413 | `add` | More than 2 GB or more than 20,000 files |
 | 422 | `restart` | VST3 scanning must go on, and `Preferences.cfg` is missing or has an unknown layout. Live is not restarted |
@@ -333,7 +334,7 @@ curl -F 'relativePath=Lead.vital' -F 'file=@Lead.vital' http://push.local:7701/a
 
 ## Safe start
 
-At each start of the Push app, the script `start-guard` of [push-display](../push-display/README.md) decides if Push Hack's screen is loaded. Push Manager reads its answer and can change it. Code: `safestart_http.go` (routes, quiet start) and `safestart/` (the work, tested off the device). The fields and reasons are in [docs/api-reference.md](../../docs/api-reference.md), "Safe start".
+At each start of the Push app, the script `start-guard` of [push-display](../push-display/README.md) decides if our screen is loaded. Push Manager reads its answer and can change it. Code: `safestart_http.go` (routes, quiet start) and `safestart/` (the work, tested off the device). The fields and reasons are in [docs/api-reference.md](../../docs/api-reference.md), "Safe start".
 
 **Prepare for update** (`POST /api/safestart/prepare`):
 
@@ -355,7 +356,7 @@ Nothing here restarts Live or the Push app. The user turns the Push off and on.
 
 **On the Push screen:** the SYSTEM tab has `PREPARE UPDATE` on button 1. The first press asks. Press button 1 again within 8 seconds to confirm. Any other key cancels. Another tab, a knob, or closing the Shadow UI cancels too (the same for the VST3 switch). For half a second after a run, button 1 does nothing. When the Push is prepared, the tab says if the update may start, and button 1 is `CANCEL` (one press). The other reasons show only on the web page. Code: `ui_safestart.go`.
 
-**Quiet start:** when Push Manager starts, the Push is prepared, and no running Push app has `push_hook.so` loaded, it runs its web page only. First it gives the buttons and the screen back to Live in the files `midiflt` and `framebuf`, if an app had them. It does not open the display memory, a MIDI port or Push Hack Home, and it does not update the plugin racks. Routes that need the screen answer 503 (`/api/display/direct`: 409). `/api/midi/ports` answers with an empty list, and the header `X-Push-Hack-Note` says why. After **Turn it back on**, this lasts until the next start of Push Manager.
+**Quiet start:** when Push Manager starts, the Push is prepared, and no running Push app has `push_hook.so` loaded, it runs its web page only. First it gives the buttons and the screen back to Live in the files `midiflt` and `framebuf`, if an app had them. It does not open the display memory, a MIDI port or Home, and it does not update the plugin racks. Routes that need the screen answer 503 (`/api/display/direct`: 409). `/api/midi/ports` answers with an empty list, and the header `X-Push-Hack-Note` says why. After **Turn it back on**, this lasts until the next start of Push Manager.
 
 If the Push app has the hook, the power cycle has not come yet, and Push Manager starts as always. In a quiet start it looks every 5 seconds if a Push app with the hook comes, for example because another installer put its old line back. Then it goes on as in a normal start, but does not touch the buttons and the screen, and shows no splash: an app may have them already.
 
@@ -404,7 +405,7 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
 |------|--------|
 | `-config <path>` | Path to `hack.json` (default `hack.json`) |
 | `-port <n>` | Override the port from the config |
-| `-version` | Print the Push Hack release this binary comes from, then exit |
+| `-version` | Print the release this binary comes from, then exit |
 | `-release-keys` | Print the numbers of the keys that updates must be signed with, one per line, then exit. Prints nothing if there are none |
 | `-finish-update`, `-update-dir <dir>` | Internal. The update helper uses them. Do not run them by hand. |
 | `-live-guard` | Internal. push-manager starts itself with it before it stops Live. Do not run it by hand. |
@@ -449,7 +450,7 @@ If the worker ends by itself, Live gets its screen and buttons back at once. The
 
 If the worker ends while it restarts Live, a third process, `pm-live`, starts Live again. It does not need the other two. Updates and Prepare then say `Live is restarting. Try again when it is done.` until Live had time to come back (3 minutes at most, or as long as `pm-live` works).
 
-Only one of these runs at a time, no matter who does it: a job of the Plugins page, a change of plugins, a restart of Live, an update of Push Hack, Prepare for update.
+Only one of these runs at a time, no matter who does it: a job of the Plugins page, a change of plugins, a restart of Live, an update of this software, Prepare for update.
 
 A USB drive that hangs can keep an old worker alive after a restart of Push Manager. Then the new one cannot start, because only one may use `files-tmp/`. This does not count as one of the five ends. The watcher tries again after 5 seconds, after 10 seconds, and then every 30 seconds, until the drive answers or is pulled out. The log says `the Push Manager before this one still runs` for the first three tries, and then once an hour.
 
@@ -489,8 +490,8 @@ bar. There is no API to call and no code to add here — the hack declares
 ```
 
 Push Manager links it as `http://<this-host>:<port><path>`, using the
-`port` Push Hack Catalog assigned the hack at install time — the hack does
-not declare a port itself. This is the same field Push Hack Catalog reads
+`port` Push Catalog assigned the hack at install time — the hack does
+not declare a port itself. This is the same field Push Catalog reads
 for its "Open" links, so a hack that already works there needs no change.
 Full field reference:
 [catalog/schema.md](../../catalog/schema.md#navigation-hooks-hackjsons-web_ui-and-shadow_ui).
@@ -502,7 +503,7 @@ Notes:
 - Links come from `GET /api/ui/tabs`, polled every 10 seconds, so one appears
   or disappears within 10s of an install or removal — no restart.
 - The user can turn any link off and reorder them (see below).
-- Push Hack Catalog always has a link. It is a core hack on a fixed port, so
+- Push Catalog always has a link. It is a core hack on a fixed port, so
   the built-in **Catalog** entry carries the link itself rather than waiting
   for the installed copy to declare `web_ui` — an older catalog build, or one
   installed under a different id, still gets one. It is an ordinary entry
@@ -533,19 +534,19 @@ gets used on a phone, next to the hardware.
   end with both switches on, so new things show up rather than going missing.
 - Turning every Shadow tab off leaves the last frame on screen. The Shadow UI
   is still reachable; give it at least one tab to get a usable screen back.
-- A hack **disabled** through Push Hack Catalog (service stopped, its
+- A hack **disabled** through Push Catalog (service stopped, its
   boot-autostart link removed, files kept) drops out of the list entirely —
   no dead menu-bar link, no Shadow tab that never answers. Re-enabling it
   brings the entry back on the next poll with its saved order/switches
   untouched; it doesn't reset to "just installed".
-- Every entry that shows in [Push Hack Home](#push-hack-home-the-switcher)
+- Every entry that shows in [Home](#home-the-switcher)
   (an app, or a switched-on Shadow tab) also has a **star** switch and a
   **superstar** choice. Starred entries come first in Home; the superstar
   opens from anywhere with Shift + Help, Help. There is one superstar:
   choosing one clears the others, and choosing it again clears it. Home's
   STAR button sets the same switches. Both are saved in `ui_tabs.json` as
   `star` and `super`.
-- A hack that declares `surface` (an app of Push Hack Home) is listed here
+- A hack that declares `surface` (an app of Home) is listed here
   too, marked "app", even with no `web_ui` or `shadow_ui`.
 
 ### Plugin folders
@@ -702,7 +703,7 @@ Auto-refreshes every 3 seconds. Shows:
 - Network IPs (IPv4, without loopback)
 - Hotspot password (from `PushPreferences.json`) — shown inline next to Network row in monospace
 - Uptime (from `/proc/uptime`)
-- A card **Push Hack update**: installed and latest version, last check, Check now, Update now, the two switches, and how the last update ended. See "Push Hack update" below.
+- A card for the update of this software: installed and latest version, last check, Check now, Update now, the two switches, and how the last update ended. See "Updates" below.
 
 > **Battery not shown:** The reading comes from the Live Port after the boot wait (about 30 s after a cold boot). If it stays hidden, push-manager has no MIDI connection: see the MIDI status in the logs.
 
@@ -710,9 +711,9 @@ Auto-refreshes every 3 seconds. Shows:
 
 The System page also has a **PushHack Remote Script** card: if the script is in the User Library and the version, if Live runs it, and a hint when Live must be restarted or the script selected in a control-surface slot. If an old `PushHackBrowser` or `PushHackArrangement` is still there, the card lists it with a **Remove** button. Nothing removes an old script by itself: a hack that was not updated yet may still need it. Code: `src/script_status.go`, `src/rscript/`.
 
-### Push Hack update
+### Updates
 
-Push Manager can tell you that a newer Push Hack release exists, and can install it after you confirm.
+Push Manager can tell you that a newer release exists, and can install it after you confirm.
 
 **Check**
 
@@ -781,9 +782,9 @@ Start the install with **Update now**, the bar's **Update**, or UPDATE then OK o
 **What you see**
 
 - The screen goes dark for a few seconds. Live and the audio keep running. Apps that hold the Push surface go back to Live.
-- The bar and the System card show how the update ended: "Push Hack updated to ..." or "failed and was rolled back: ...". The message stays on the web page until you press OK.
+- The bar and the System card show how the update ended: "... updated to ..." or "failed and was rolled back: ...". The message stays on the web page until you press OK.
 - If the power fails during an update, the next start of push-manager settles it with `pending.json`. `push-manager` is replaced last. So if the new version runs, all files are in place. If the old version runs, it puts all old files back and removes the files that were not there before. It records the result, and removes the half-copied files and `staging/`. This also holds if the power fails while the old files go back.
-- If any other version runs, somebody installed Push Hack from a computer since. Push Manager then drops the record and changes no file. `install.sh` (also with `--hack` or `--repair`) and `push-display/deploy.sh` remove the record too.
+- If any other version runs, somebody installed this software from a computer since. Push Manager then drops the record and changes no file. `install.sh` (also with `--hack` or `--repair`) and `push-display/deploy.sh` remove the record too.
 - If an old file cannot be put back, the message says so. `pending.json` stays, and the next start of push-manager tries again.
 - A `pending.json` that cannot be read is renamed to `pending.json.bad`, and nothing else changes.
 
@@ -920,9 +921,9 @@ ALSA port is created**.
 
 ---
 
-## Push Hack Home (the switcher)
+## Home (the switcher)
 
-Push Hack Home is one place to open every hack that uses Push's screen,
+Home is one place to open every hack that uses Push's screen,
 buttons and pads (an **app**, such as Stacks or Riffs), and every Shadow
 UI panel (a **tool**: Files, System, MIDI, Browser, Plugins, Catalog, and
 any hack's Shadow UI tab). No hack needs a button combination of its own,
@@ -1056,10 +1057,11 @@ now), `hold` (the selection you left the app on).
 - An app that stops while it owns the surface (a crash, a restart) gives
   it back at once: Home opens, the card says STOPPED, and the bottom line
   says "STACKS STOPPED -- PRESS IT TO START AGAIN".
-- Pressing a stopped app asks Push Hack Catalog to start it
+- Pressing a stopped app asks Push Catalog to start it
   (`/api/enable`, which restarts its service). The card says STARTING...,
   and the app opens by itself when it connects. After 15 seconds without
-  it, Home says the app did not start.
+  it, Home says the app did not start. If the catalog cannot start it, Home
+  says why at once, in the bottom line.
 - The power button gives the surface to Live (`release.go`), also from the
   Shadow UI and from old hacks that hold it: its press
   is a flag (short or long press) in the power-state SysEx on the Push's
@@ -1145,9 +1147,9 @@ Uses `golang.org/x/image/font/basicfont.Face7x13` (7×13 px, pure Go, no CGo). E
 The chords that open and close the Shadow UI (CC 49 + CC 30, and Shift + Set) show no OSD. The Shadow UI opens and closes at once. The OSD still shows "Loaded" after a preset loads.
 
 These chords work only while Live or the Shadow UI has the surface. While
-Push Hack Home or an app owns it they do nothing, so they cannot open the
+Home or an app owns it they do nothing, so they cannot open the
 Shadow UI over an app. Shift + Help is not a chord: see
-[Push Hack Home](#push-hack-home-the-switcher).
+[Home](#home-the-switcher).
 
 ### Adding OSD to new chord actions
 
@@ -1253,7 +1255,7 @@ DELETE /api/midi/led/states   → {"cleared": N}   (turns off all active LEDs, c
 
 ## Startup splash (Approach C)
 
-On every Push 3 boot, "Push Hack loaded..." appears on the display via a two-stage handoff:
+On every Push 3 boot, "Loading..." appears on the display via a two-stage handoff:
 
 ### Stage A — C hook (instant, ~0ms after push3 starts)
 
@@ -1263,7 +1265,7 @@ The splash frame is generated by `gen_splash/main.go` using the same rendering p
 
 ### Stage B — push-manager (starts when the hook grace ends)
 
-On the first successful shm connection, `scheduleStartupSplash()` (guarded by `sync.Once`) plays a starfield for 5 seconds (`splash_stars.go`): 150 stars fly out from the centre at 30 fps, over the static text "Push Hack loaded..." on a small black plate. The Push Hack version (`buildVersion`) shows in small grey text at the bottom. Then it restores `mode=0`.
+On the first successful shm connection, `scheduleStartupSplash()` (guarded by `sync.Once`) plays a starfield for 5 seconds (`splash_stars.go`): 150 stars fly out from the centre at 30 fps, over the static text "Loading..." on a small black plate. The version (`buildVersion`) shows in small grey text at the bottom. Then it restores `mode=0`.
 
 The hook ignores the display mode for its first 8 seconds (`BOOT_GRACE_SECS`), and at a cold boot Push3 starts after push-manager. A splash that ran inside that time was never drawn, and the hook then showed the last frame, frozen. So the splash waits for Push3 to run (up to 90 s), writes its first frame and sets `mode=2` while the hook still ignores it, and starts the starfield when Push3 is 8 seconds old. It reads Push3's age from `/proc` (`src/hookage.go`), so the hook needs no change. When push-manager restarts alone and Push3 is already old, the splash starts at once. If Push3 never appears, it is skipped.
 
@@ -1275,8 +1277,10 @@ If push-manager never starts (push-display deployed but push-manager not running
 
 ```bash
 cd hacks/push-display
-# Edit gen_splash/main.go — change the `text` constant
+# Edit gen_splash/main.go — change the `text` constant. No product name in it.
+# Same text in hacks/push-manager/daemon/src/screen/stars.rs and crates/push-draw/examples/splash.rs
 make splash   # rebuilds gen_splash tool + regenerates src/splash_data.h
+make splash-bin # the same picture for the hook in Rust
 make          # rebuild push_hook.so with new splash
 hacks/push-display/deploy.sh  # deploy + restart Push3
 ```

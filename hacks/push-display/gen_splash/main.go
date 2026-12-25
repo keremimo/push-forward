@@ -104,7 +104,7 @@ func renderSplash(text string) []byte {
 }
 
 func main() {
-	text := "Push Hack loaded..."
+	text := "Loading..."
 	if len(os.Args) > 1 {
 		text = os.Args[1]
 	}

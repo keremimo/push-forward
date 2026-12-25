@@ -154,7 +154,7 @@ impl Surface {
             Owner::Outside => Ok(()),
             Owner::App if app == self.app => Ok(()),
             Owner::App => Err(format!("the surface belongs to {}", self.app)),
-            Owner::Home => Err("the surface belongs to Push Hack Home".into()),
+            Owner::Home => Err("the surface belongs to Home".into()),
         }
     }
 
@@ -324,6 +324,14 @@ impl Surface {
         }
         self.open_entry(io, id);
         Ok(())
+    }
+
+    /// The catalog did not start it. Home says why, at once.
+    pub fn refused(&mut self, io: &dyn Io, app: &str, why: &str) {
+        if self.starting.take_if(|(s, _)| s == app).is_some() {
+            self.notice = upper(&format!("{}: {why}", self.label(io, app)));
+            self.redraw(io);
+        }
     }
 
     pub fn waits(&self) -> bool {

@@ -5,6 +5,26 @@ LICENSE | * | credit, a fact
 catalog/catalog.json | "description" | the hack's own words
 core/livedevice/* | Push Hack | default maker of Live devices: Sets and hacks have it
 core/pmclient/* | Push Hack | hacks carry their own copy of core
+hacks/push-manager/src/ui/about.html | Based on Push Hack by | credit
+scripts/test/moveover_test.sh | Push Hack by Federico Pepe | the text of install.sh
+scripts/install.sh | Push Hack by Federico Pepe | says that it found the original
+hacks/push-manager/daemon/build.rs | unwrap_or | only without brand.env: tests compare with recordings of the original
+crates/compare/rec/* | * | recordings of the original
+crates/compare/go/* | * | makes these recordings
+hacks/push-manager/src/*.go | * | the old Go program: not built any more
+CLAUDE.md | * | for developers; only the owner changes this file
+core/README.md | Push Hack Harmony | name of the MIDI format, hacks have it
+docs/* | Push Hack Harmony | the same
+docs/harmony-sync.md | "PH" | why these bytes
+docs/* | Push Hack Virtual | name of the sound card that a hack makes
+README.md | Push Hack Virtual | the same
+docs/push3-internals.md | Push Hack Automation | name of a hack, made by the original project
+docs/scripts.md | original | the original
+docs/adding-a-hack.md | original project | credit
+README.md | the original Push Hack | the original
+MANUAL.md | based on Push Hack by | credit
+MANUAL.md | original | the original
+MANUAL.md | ## Coming from Push Hack | the original
 README.md | <!-- brand --> | marked line: make brand writes the name
 MANUAL.md | <!-- brand --> | marked line: make brand writes the name
 README.md | Based on Push Hack by | credit

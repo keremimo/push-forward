@@ -702,7 +702,7 @@ fn update_and_job() {
     all.recipes = f.all.recipes.clone();
     let _ = all.store.set(f.all.store.get().unwrap().clone());
     f.all = Arc::new(all);
-    let update = "Push Hack is being updated. Try again when it is done.";
+    let update = crate::turns::UPDATE;
     let held = f.part.app.link.turn(Turn::Update).unwrap();
     for (path, body) in OTHERS {
         assert_eq!(f.post(path, body, 409), update);

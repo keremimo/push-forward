@@ -93,7 +93,7 @@ no-binary hacks. Two more optional `hack.json` fields cover the one real
 case that doesn't fit the binary+service model at all: an Ableton Live
 Remote Script, which must land in Live's own User Library, not
 `hacks/<id>/`, and needs no running service since it lives inside Live.
-Most hacks do not need one: the PushHack Remote Script ships with Push Hack
+Most hacks do not need one: the PushHack Remote Script ships with this software
 and gives every hack access to Live (see `docs/pushhack-remote-script.md`).
 Do not ship a script that only does what PushHack already does.
 
@@ -161,7 +161,7 @@ declares (see "Ports are assigned by the store" below).
 
 Two readers, one declaration:
 
-- **Push Hack Catalog** puts an "Open" link on the installed hack's card.
+- **Push Catalog** puts an "Open" link on the installed hack's card.
   `GET /api/catalog` (given `hacks_dir`, which `cmd_catalog` always passes)
   reads it straight off the *installed* copy's `hack.json` alongside
   `installed_version`, so the card needs no second round-trip.
@@ -197,18 +197,18 @@ Omit a hook entirely for a hack that has no such UI (a Remote Script, or
 push-display). That is how a hack opts out — it then never appears in that
 navigation or in the settings list for it.
 
-### `surface` — an app of Push Hack Home
+### `surface` — an app of Home
 
 ```json
 "surface": { "label": "STACKS", "color": "amber" }
 ```
 
 A hack that takes Push's whole screen, buttons and pads declares
-`surface`. It then appears in Push Hack Home (push-manager's switcher,
+`surface`. It then appears in Home (push-manager's switcher,
 opened with Shift + Help) as an **app**, and push-manager lends it the
 surface when the user picks it. The hack has no button combination of its
 own; it holds a session with push-manager and draws only while it owns
-the surface (push-manager's README, "Push Hack Home", has the protocol;
+the surface (push-manager's README, "Home", has the protocol;
 `core/pmclient`'s `RunSurface` does it).
 
 | Field | Meaning |
@@ -248,7 +248,7 @@ its Catalog entry is built in rather than read from push-catalog's
 
 Neither reader probes whether a hack is actually *running* — no liveness
 poll. It does check whether a hack is *disabled* (stopped, boot-autostart
-removed, files kept — Push Hack Catalog's `POST /api/disable`): a disabled
+removed, files kept — Push Catalog's `POST /api/disable`): a disabled
 hack's `web_ui`/`shadow_ui` entry is left out of both navigations
 altogether, rather than showing a link or tab that reaches nothing.
 Re-enabling it (`POST /api/enable`) brings the entry back on the next 10s

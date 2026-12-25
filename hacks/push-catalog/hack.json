@@ -1,6 +1,6 @@
 {
   "id": "push-catalog",
-  "name": "Push Hack Catalog",
+  "name": "Catalog",
   "description": "Homebrew store for Push 3 — browse and install community hacks from your phone.",
   "version": "0.1.0",
   "author": "itsrave",

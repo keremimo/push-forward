@@ -8,9 +8,11 @@ own README has full request/response detail for every route below.
 
 **Routes:**
 
+`/about` and `/about/third-party.txt`: version, credit and licences, for people.
+
 `/api/list`, `/api/download` (and `/api/roots`) accept `?advanced=1`: any path under `/data`, read-only; `/api/upload`, `/api/delete`, `/api/rename`,
-`/api/copy`, `/api/unmount`, `/api/stats`, `/api/vst3` (GET: VST3 scan state; POST `{enabled}`: change it and restart the Push stack; 403 in read-only mode, 409 while a restart, a plugin job or an update of Push Hack runs, or while push-manager is still starting), `/api/safestart` (GET) and `/api/safestart/{prepare,on}` (POST, see "Safe start" below), `/api/update/{status,check,dismiss,settings,apply,ack}` (`disabled` in the status says why this build never updates, or is empty; then `check` and `apply` answer 409)
-(see push-manager's README, "Push Hack update"; `/api/status` also returns `hack_version`, and `parts`: who answers Files (`files`), the screen picture (`picture`) the plugin routes (`plugins`), updates and safe start (`updates`), `/api/presets*` (`presets`) and the other `/api/live/*` (`live`): `rust`, `go`, `starting` or `failed`), `/api/assets/<path>`,
+`/api/copy`, `/api/unmount`, `/api/stats`, `/api/vst3` (GET: VST3 scan state; POST `{enabled}`: change it and restart the Push stack; 403 in read-only mode, 409 while a restart, a plugin job or an update of this software runs, or while push-manager is still starting), `/api/safestart` (GET) and `/api/safestart/{prepare,on}` (POST, see "Safe start" below), `/api/update/{status,check,dismiss,settings,apply,ack}` (`disabled` in the status says why this build never updates, or is empty; then `check` and `apply` answer 409)
+(see push-manager's README, "Updates"; `/api/status` also returns `hack_version`, and `parts`: who answers Files (`files`), the screen picture (`picture`) the plugin routes (`plugins`), updates and safe start (`updates`), `/api/presets*` (`presets`) and the other `/api/live/*` (`live`): `rust`, `go`, `starting` or `failed`), `/api/assets/<path>`,
 `/api/display/{status,mode,image,screenshot,direct}` (`screenshot` is a GET
 `/api/display/{status,mode,image,frame,screenshot}` (`frame` takes one raw
 BGR565 frame, see push-manager's README) (`screenshot` is a GET
@@ -21,7 +23,7 @@ destinations; in a quiet start `ports` is `[]` and the header `X-Push-Hack-Note`
 `/api/live/load`, `/api/live/plugins`, `/api/live/plugin-tree`, `/api/live/plugin-folders` (GET, PUT), `/api/live/plugin-folders/{add,remove}` (POST `{plugin, path}`), `/api/pluginracks` (GET, POST `{enabled}`), `/api/pluginracks/rebuild` (POST), `/api/plugins` (GET), `/api/plugins/{install,add,cancel,remove,restart}` and `/api/plugins/pack/remove` (POST, see "Plugins page" below), `/api/live/tempo`, `/api/live/scale`, `/api/live/listen`, `/api/live/playing`, `/api/live/play`,
 `/api/live/stop`, `/api/live/script` (GET: is PushHack installed and running) and `/api/live/script/remove-old` (POST `{name}`: remove an old `PushHackBrowser` or `PushHackArrangement`), `/api/hacks/installed`, `/api/ui/tabs` (GET and POST),
 `/api/surface`, `/api/surface/{session,status,input,leave,open,star}`
-(Push Hack Home, below).
+(Home, below).
 
 ### Requests from web pages
 
@@ -50,7 +52,7 @@ switch is off.
 
 ### Safe start
 
-Tells if Push Hack's screen is on, and turns it off before a system update of the Push.
+Tells if our screen is on, and turns it off before a system update of the Push.
 
 | Method | Path | Answer |
 |---|---|---|
@@ -74,7 +76,7 @@ Tells if Push Hack's screen is on, and turns it off before a system update of th
   or `{"ok": false, "error": "<sentence>"}`. They can take some seconds, 4 minutes at most.
 - 503: Push Manager starts its Rust part again (plain text, `Retry-After: 1`); also for `/api/update/*` and
   `/api/presets*`. Nothing was changed.
-- 409: a plugin job, a restart of Live or an update of Push Hack runs, Push Catalog is busy, hacks
+- 409: a plugin job, a restart of Live or an update of this software runs, Push Catalog is busy, hacks
   are still being turned on, or something else is being changed. 501: `/etc/init.d/push3` does not
   ask the start check, or loads the screen without it ("Run install.sh once from a computer."), or
   the Push has no `timeout` program (the error then names `uninstall.sh`).
@@ -84,7 +86,7 @@ Tells if Push Hack's screen is on, and turns it off before a system update of th
 |---|---|
 | `update` | `prepare` was used |
 | `crashes` | Live or the Push app stopped several times |
-| `version` | This AbletonOS version is new to Push Hack. `on` allows this one version |
+| `version` | This AbletonOS version is new to us. `on` allows this one version |
 | `watcher` | The file `guard-watch` is missing or broken. `on` cannot repair it, but turns hacks on that `prepare` turned off |
 | `state` | The start check could not write its answer, for example because the disk is full |
 | `guard` | The file `start-guard` is missing, or `/etc/init.d/push3` has no line for the screen. The same for `on` |
@@ -129,7 +131,7 @@ phase:   "" | "restart" | "staged" | "ready" | "removing"
 
 - An answer is `{"ok": true}` or `{"ok": false, "error": "<sentence>"}`. 405 is plain text.
 - Status codes: 400 bad request, 403 another web site or read-only mode, 404 not known,
-  405 wrong method, 409 not now (a job, a restart, a removal, an update of Push Hack, or
+  405 wrong method, 409 not now (a job, a restart, a removal, an update of this software, or
   push-manager is still starting), 422 scanning cannot be turned on, 500 file error, 503 not possible on this
   system, or the Rust part starts again (plain text, `Retry-After: 1`). Only `/add`: 408 too slow, 413 too big, 507 not enough space.
 - `/api/vst3`, `/api/pluginracks*` and `/api/live/plugin-folders*` follow the same rules: 403 for a
@@ -139,12 +141,12 @@ phase:   "" | "restart" | "staged" | "ready" | "removing"
   restart can cost the user an unsaved Set.
 - **Cross-site rule:** see "Requests from web pages" above.
 
-### Push Hack Home: who owns the surface
+### Home: who owns the surface
 
 push-manager lends Push's screen, buttons and pads to one **app** at a time
 (a hack whose `hack.json` declares `surface`). The user opens Home with
 Shift + Help and picks the app; the superstar opens with Shift + Help,
-Help. Full behaviour: push-manager's README, "Push Hack Home".
+Help. Full behaviour: push-manager's README, "Home".
 
 - **Session.** `GET /api/surface/session?app=<id>&pass_cc=<cc,...>` is a
   server-sent event stream the app keeps open while it runs: `ready`,
@@ -208,7 +210,7 @@ total: 655376 bytes, permissions 0666
 
 A hack never mmaps this region on its own. See "Display-owning hacks" in
 [CLAUDE.md](../CLAUDE.md) for the rule. A hack that takes the whole surface
-is an app of Push Hack Home (above) and sends frames with
+is an app of Home (above) and sends frames with
 `pmclient.PushFrame`; a hack that only shows an image can still use
 `POST /api/display/mode` and `POST /api/display/image` while nothing of
 Home owns the surface.
@@ -247,7 +249,7 @@ total: 327696 bytes
 A reader copies the pixels, then reads `seq` again, and tries again if it
 changed or was odd. `Mirror` in `crates/push-screen` does this and removes the XOR, and so does `Mirror.Read` in `core/display`.
 
-## Push Hack Catalog — `http://push.local:7702`
+## Push Catalog — `http://push.local:7702`
 
 **Routes:**
 

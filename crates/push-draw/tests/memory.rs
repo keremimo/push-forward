@@ -89,7 +89,7 @@ fn a_frame_needs_no_memory() {
     c.icon(&small, 3, 3);
     text::draw(&mut c, 9, 20, &long, Rgba { a: 90, ..t.white });
     text::draw_scaled(&mut c, 9, 20, 3, "Large", t.white);
-    text::draw_basic(&mut c, 9, 20, 2, "Push Hack loaded...", t.white);
+    text::draw_basic(&mut c, 9, 20, 2, "Loading...", t.white);
     render_list(&mut c, t, &list, 18, 960, 16, 142);
     render_list_h(&mut c, t, &list, 18, 960, 40, 120, 960);
     draw_kv_rows(&mut c, t, 28, 960, 28, 120, 142, &[kv; 3]);

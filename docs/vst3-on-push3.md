@@ -303,7 +303,7 @@ then open without it.
 
 If the page says "Wine is damaged", press **Repair**. Until then, no Windows plugin that waits goes in.
 
-### If you uninstall Push Hack
+### If you uninstall this software
 
 `./scripts/uninstall.sh` leaves the plugins in `/data/.vst3/` and all presets in the User
 Library. Live can still use them. To remove them too, use the page before you uninstall.

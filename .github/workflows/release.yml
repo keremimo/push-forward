@@ -22,6 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # moveover_test wants the scripts of the original
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -30,13 +31,13 @@ jobs:
 
       - name: Tests
         run: |
-          make test vet test-manager test-remote-script
+          make test vet test-race test-manager test-remote-script
           (cd hacks/push-manager/src && go vet ./... && go test ./...)
           (cd hacks/push-catalog/src && go vet ./... && go test ./...)
 
       - name: Tests of the scripts
         run: |
-          make test-scripts
+          make test-scripts test-hacks
           make -C hacks/push-display test-guard
 
       - name: Build

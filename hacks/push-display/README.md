@@ -110,7 +110,7 @@ R/W (`mirror`: read-only). **Layouts must stay in sync between `src/push_hook.c`
 ```c
 typedef struct __attribute__((packed)) {
     uint32_t magic;          // 0x50555348 ("PUSH")
-    uint32_t version;        // 1 (SHM_VERSION in push_hook.c; the Push Hack updater compares it with the release)
+    uint32_t version;        // 1 (SHM_VERSION in push_hook.c; our updater compares it with the release)
     uint32_t mode;           // 0=passthrough, 1=bar overlay, 2=full takeover
     uint32_t frame_seq;      // incremented by push-manager on each frame write
     uint8_t  pixels[655360]; // raw BGR565 (960×160, stride 1024); hook applies XOR on copy
@@ -185,7 +185,7 @@ Log: `/data/push-hack/logs/push-hook.log`.
 
 ## Update
 
-A Push Hack update from Push Manager replaces `push_hook.so` and the start check files (`start-guard`, `guard-watch`, `known-os`) on disk when the release has different files. A release that needs a higher layout number than this Push has is not installed this way. It needs `install.sh`. The scripts are checked with `sh -n` first, and the folder `guard/` is not touched. Order and way back: push-manager README, "Push Hack update".
+An update of this software from Push Manager replaces `push_hook.so` and the start check files (`start-guard`, `guard-watch`, `known-os`) on disk when the release has different files. A release that needs a higher layout number than this Push has is not installed this way. It needs `install.sh`. The scripts are checked with `sh -n` first, and the folder `guard/` is not touched. Order and way back: push-manager README, "Updates".
 
 A new `guard-watch` must work with the `start-guard` of the release before: the Push app can start in the middle of an update. The running Push3 keeps the old hook until Push3 restarts. The updater never restarts Push3.
 

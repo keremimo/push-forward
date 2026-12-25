@@ -14,7 +14,7 @@ use rustix::fs::{Mode, OFlags, open};
 use serde_json::json;
 use std::fs::File;
 use std::path::{Component, Path};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// Pictures that hacks and our page show too. Read-only.
 const IMAGES: &str = "/opt/push3/products/push3/assets/Images";
@@ -24,6 +24,22 @@ const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "application/javascript; charset=utf-8";
 const TEXT: &str = "text/plain; charset=utf-8";
 
+static INDEX: LazyLock<String> = LazyLock::new(|| filled(include_str!("../../../src/ui/index.html")));
+static SCRIPT: LazyLock<String> = LazyLock::new(|| filled(include_str!("../../../src/ui/app.js")));
+static ABOUT: LazyLock<String> = LazyLock::new(|| filled(include_str!("../../../src/ui/about.html")));
+/// Made by scripts/third-party.sh.
+const THIRD_PARTY: &str = include_str!("../../../../../THIRD-PARTY.txt");
+
+/// Name and addresses in our pages. brand.env allows nothing in them that HTML or a JS text would read.
+fn filled(page: &str) -> String {
+    let license = include_str!("../../../../../LICENSE");
+    page.replace("{{NAME}}", brand::NAME)
+        .replace("{{HOME_URL}}", brand::HOME_URL)
+        .replace("{{HELP_URL}}", brand::HELP_URL)
+        .replace("{{VERSION}}", brand::VERSION)
+        .replace("{{LICENSE}}", &license.replace('<', "&lt;"))
+}
+
 // NOVNC: name below novnc/, and its text. As it came, see ui/novnc/README.md
 include!(concat!(env!("OUT_DIR"), "/novnc.rs"));
 
@@ -31,12 +47,14 @@ pub fn routes(app: &Arc<App>, front: Front) -> Router {
     let app = app.clone();
     let page = |kind, text: &'static str| any(async move || embedded(kind, text));
     Router::new()
-        .route("/", page(HTML, include_str!("../../../src/ui/index.html")))
+        .route("/", page(HTML, &INDEX))
         .route(
             "/app.css",
             page(CSS, include_str!("../../../src/ui/app.css")),
         )
-        .route("/app.js", page(JS, include_str!("../../../src/ui/app.js")))
+        .route("/app.js", page(JS, &SCRIPT))
+        .route("/about", page(HTML, &ABOUT))
+        .route("/about/third-party.txt", page(TEXT, THIRD_PARTY))
         .route("/novnc", any(to_novnc))
         .route("/novnc/{*path}", any(novnc))
         .route(
@@ -139,6 +157,8 @@ mod tests {
             ("/", HTML),
             ("/app.js", JS),
             ("/app.css", CSS),
+            ("/about", HTML),
+            ("/about/third-party.txt", TEXT),
             ("/novnc/core/rfb.js", JS),
             ("/novnc/LICENSE.txt", TEXT),
         ] {
@@ -147,6 +167,8 @@ mod tests {
             assert_eq!(answer.headers()["content-type"], kind);
             assert_eq!(answer.headers()["cache-control"], "no-store");
             assert!(answer.body().len() > 100);
+            let left = answer.body().windows(2).any(|two| two == b"{{");
+            assert!(!left || path.contains("novnc") || path.ends_with(".txt"), "{path}");
         }
         assert_eq!(get("/novnc/core").status(), 404);
         assert_eq!(get("/api/assets/none.png").status(), 404);

@@ -359,6 +359,21 @@ fn an_app_that_does_not_start() {
 }
 
 #[test]
+fn an_app_that_the_catalog_refuses() {
+    let mut b = Bench::new();
+    b.gesture(1);
+    b.cc(CC_SCREEN_TOP_1);
+    b.s.refused(&b.io, "stacks", "no");
+    assert!(b.s.waits(), "another app");
+    b.s.refused(&b.io, "riffs", "it has no service");
+    assert!(!b.s.waits());
+    assert_eq!(b.io.state.borrow().view.notice, "RIFFS: IT HAS NO SERVICE");
+    b.cc(CC_SCREEN_BOT_8);
+    b.s.refused(&b.io, "riffs", "late");
+    assert_eq!((b.s.owner().0, &*b.s.notice), (Owner::Outside, ""));
+}
+
+#[test]
 fn old_routes_and_open() {
     let mut b = Bench::new();
     b.connect("riffs", &[]);

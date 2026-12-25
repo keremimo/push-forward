@@ -11,7 +11,10 @@ const JOB: &str = "Another job is running.";
 const OUR_JOB: &str = "A plugin job is running. Try again when it is done.";
 const LIVE: &str = "Live is restarting.";
 const OUR_LIVE: &str = "Live is restarting. Try again when it is done.";
-const UPDATE: &str = "Push Hack is being updated. Try again when it is done.";
+pub const UPDATE: &str = concat!(
+    env!("PRODUCT"),
+    " is being updated. Try again when it is done."
+);
 const CHANGE: &str = "Something else is being changed. Try again in a moment.";
 const HACKS: &str = "Hacks are being turned off or on. Try again when it is done.";
 

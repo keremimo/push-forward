@@ -33,7 +33,7 @@ F0 7D 50 48 01 <type> <body> F7
 ```
 
 - `7D` is the MIDI manufacturer ID for non-commercial use.
-- `50 48` is "PH", for Push Hack.
+- `50 48` is "PH", for the original project, Push Hack.
 - `01` is the version.
 - Every body byte is 7-bit (0 to 7F).
 
@@ -107,7 +107,7 @@ by its messages only, and its notes are not read as chords.
 
 ## Apps that are not on screen
 
-With Push Hack Home only the app on screen normally plays. For sync, both
+With Home only the app on screen normally plays. For sync, both
 apps must play. Stacks has a "plays when closed" setting (off by default)
 that keeps it playing while another app has the screen; a follower needs
 the same.

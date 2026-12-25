@@ -14,7 +14,7 @@ P=hacks/push-manager
 # The .py and .xml are built into it, see daemon/src/helpers.rs
 FILES="VERSION brand.env $(ls keys/*.pub 2>/dev/null || true) $P/hack.json Cargo.toml Cargo.lock scripts/rust-program.sh $P/src/plugins/helper/formats.py
     $P/src/plugins/helper/unpack.py $P/src/plugins/helper/plugin_job.py $P/src/pluginracks/plugin_info.py
-    core/livedevice/templates/vst3-instrument.adg.xml"
+    core/livedevice/templates/vst3-instrument.adg.xml LICENSE THIRD-PARTY.txt"
 FOLDERS="crates/push-draw crates/push-midi crates/push-screen crates/push-shm $P/daemon $P/window"
 PAGE="$P/src/ui"
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }

@@ -293,7 +293,7 @@ mod tests {
         assert_eq!(asked("-version"), Do::Say("dev".into()));
         assert_eq!(asked("--version=true"), Do::Say("dev".into()));
         assert_eq!(asked("-version=false"), run("hack.json", 0));
-        assert_eq!(asked("-product"), Do::Say("dev".into()));
+        assert_eq!(asked("-product"), Do::Say(brand::NAME.into()));
         assert_eq!(asked("-release-keys"), Do::Say(String::new()));
         let finish = Do::Finish("/data/u".into());
         assert_eq!(asked("-finish-update -update-dir /data/u"), finish);
