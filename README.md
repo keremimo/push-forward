@@ -12,7 +12,7 @@ This project is inspired by the work done for Ableton Move in the [Move Anything
 
 * 📕 [Read the Manual](MANUAL.md)
 * 🛟 [Would you like to contribute to the project?](CONTRIBUTING.md)
-* 🏠 [PushForward on GitHub](https://github.com/keremimo/pushforward)
+* 🏠 [PushForward on GitHub](https://github.com/keremimo/push-forward)
 * 💬 [Discord: help and talk](https://discord.gg/ellicstudio)
 * 🎥 [Watch the original project's demo video on YouTube](https://www.youtube.com/watch?v=fsYWSZ-MSDk)
 
