@@ -237,7 +237,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `owner.rs` | What the plugin routes share: one change at a time here, then the turn |
 | `helpers.rs` | The Python helpers and the rack template (the same files as in Go, built in), and what `plugin_info.py` says |
 | `live/mod.rs` | `/api/vst3`, and the one way to restart Live: `Live::restart` (work to do while Live is off, and after it), `Live::recover` for our start. |
-| `live/stack.rs` | One restart: marker, stop, wait until the old Live is gone, changes, start until a new Live stays. The rules are at the top of `src/vst3scan/guard.go`, for Go and Rust |
+| `live/stack.rs` | One restart: marker, stop, wait until the old Live is gone, changes, start until a new Live stays. The rules are at the top of `live/guard.rs` |
 | `live/guard.rs` | The guard: this program again with `live-guard`, in a session of its own. It starts Live when Push Manager dies or hangs while Live is stopped |
 | `live/look.rs` | Which processes are Live, by command line and start time. Kills only what was noted before the stop |
 | `live/prefs.rs` | The switch for plugins in Live's `Preferences.cfg`: one byte, with a backup, safe over a power cut |
@@ -476,7 +476,7 @@ set. For the user's own files (`add.go`) it does the same without a download.
   the last script is gone, 30 seconds at most, and then does the same steps as above.
   From then on it gives no more permission, so there are never two starts at the same time.
   When the system goes down, it starts nothing. If the guard dies, push-manager goes on
-  alone. All rules: top of `vst3scan/guard.go`.
+  alone. All rules: top of `daemon/src/live/guard.rs`.
 - **The next start of push-manager.** `Ctl.Recover` finds the marker, waits until the guard
   is gone and the old Live too, waits 5 seconds, and starts Live if it does not run. This
   comes before all other work on plugins. If the old launcher and any Live still run after 30

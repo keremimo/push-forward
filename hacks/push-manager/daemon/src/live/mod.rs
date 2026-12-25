@@ -1,6 +1,6 @@
 //! /api/vst3, and the only code that stops or starts Live.
 //!
-//! The rules are at the top of src/vst3scan/guard.go. Where the plan says something else, they count:
+//! The rules are at the top of guard.rs. Where the plan says something else, they count:
 //! the guard takes over after 180 s without a word (not 120), and changes end 60 s after the stop.
 //!
 //! - All that we open must be close-on-exec. `start-stop-daemon` closes no descriptor for Live, so
