@@ -69,7 +69,9 @@ impl State {
 
     /// From the file in the plugin. Read again when it changes.
     fn devices(&mut self, p: &Push, plugin: &str) -> Option<&HashSet<String>> {
-        let path = p.at.vst3.join(format!("{plugin}.vst3/Contents/Resources/classes.json"));
+        let path =
+            p.at.vst3
+                .join(format!("{plugin}.vst3/Contents/Resources/classes.json"));
         let time = fs::metadata(&path).ok()?.modified().ok()?;
         if self.names.get(plugin).is_none_or(|(t, _)| *t != time) {
             let all: Value = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
@@ -220,11 +222,19 @@ impl Push {
     /// Plugins in the first chain. None: it is no rack.
     fn in_rack(&self, now: &Selected) -> Vec<String> {
         let args = json!({"track": now.track, "path": [now.device], "chain": 0});
-        let all = live::call(self.at.bridge, "device", "list", args, Duration::from_secs(3));
+        let all = live::call(
+            self.at.bridge,
+            "device",
+            "list",
+            args,
+            Duration::from_secs(3),
+        );
         let all = all.unwrap_or_default();
         let all = all["devices"].as_array().into_iter().flatten();
         let plugins = all.filter(|d| d["class"] == "PluginDevice");
-        plugins.filter_map(|d| d["name"].as_str().map(String::from)).collect()
+        plugins
+            .filter_map(|d| d["name"].as_str().map(String::from))
+            .collect()
     }
 
     /// For /api/surface.

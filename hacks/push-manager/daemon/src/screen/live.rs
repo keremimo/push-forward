@@ -10,7 +10,13 @@ const CONNECT: Duration = Duration::from_secs(2);
 const MOST: u64 = 4 << 20;
 
 /// One question. It runs on the engine thread of Live: ask rarely, and nothing large.
-pub fn call(at: SocketAddr, ns: &str, cmd: &str, args: Value, limit: Duration) -> io::Result<Value> {
+pub fn call(
+    at: SocketAddr,
+    ns: &str,
+    cmd: &str,
+    args: Value,
+    limit: Duration,
+) -> io::Result<Value> {
     let mut ask = json!({"id": 1, "ns": ns, "cmd": cmd});
     if let (Some(ask), Value::Object(args)) = (ask.as_object_mut(), args) {
         ask.extend(args);
@@ -20,7 +26,9 @@ pub fn call(at: SocketAddr, ns: &str, cmd: &str, args: Value, limit: Duration) -
     stream.set_write_timeout(Some(limit))?;
     stream.write_all(format!("{ask}\n").as_bytes())?;
     let mut line = Vec::new();
-    BufReader::new(stream).take(MOST).read_until(b'\n', &mut line)?;
+    BufReader::new(stream)
+        .take(MOST)
+        .read_until(b'\n', &mut line)?;
     let old = || io::Error::new(ErrorKind::InvalidData, "the Remote Script is too old");
     let mut answer: Value = serde_json::from_slice(&line).map_err(|_| old())?;
     match answer["ok"].as_bool() {

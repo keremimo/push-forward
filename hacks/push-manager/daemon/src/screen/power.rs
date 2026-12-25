@@ -94,7 +94,10 @@ mod tests {
     fn one_press_is_said_once() {
         let (p, now) = (Power::default(), Instant::now());
         let hear = |status| p.hear(&message(status, 50), now);
-        assert_eq!([0, 8, 8, 0, 0x10, 0x18].map(hear), [false, true, false, false, true, false]);
+        assert_eq!(
+            [0, 8, 8, 0, 0x10, 0x18].map(hear),
+            [false, true, false, false, true, false]
+        );
         assert!(p.latest(now + STALE).is_some());
         assert!(p.latest(now + STALE + Duration::from_millis(1)).is_none());
     }

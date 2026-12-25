@@ -111,7 +111,11 @@ impl Bar {
         if self.result_at.as_ref().is_none_or(|(old, _)| old != r) {
             self.result_at = Some((r.clone(), Instant::now()));
         }
-        if self.result_at.as_ref().is_some_and(|(_, t)| t.elapsed() >= RESULT) {
+        if self
+            .result_at
+            .as_ref()
+            .is_some_and(|(_, t)| t.elapsed() >= RESULT)
+        {
             return String::new();
         }
         let line = match r.ok {
@@ -132,7 +136,11 @@ impl Bar {
             "failed" => return ascii(&format!("Update failed: {}", i.error), 120),
             phase => return format!("Updating Push Hack to {}: {phase}...", i.version),
         }
-        if let Some((note, _)) = self.note.as_ref().filter(|(_, until)| Instant::now() < *until) {
+        if let Some((note, _)) = self
+            .note
+            .as_ref()
+            .filter(|(_, until)| Instant::now() < *until)
+        {
             return ascii(note, 120);
         }
         match self.result() {
@@ -191,7 +199,11 @@ impl Update {
             let ask = format!("Install Push Hack {}?", b.info.pending);
             for (line, down, ink) in [
                 (&*ask, 22, bar()),
-                ("Apps go back to Live. The screen goes dark for a moment.", 44, WHITE),
+                (
+                    "Apps go back to Live. The screen goes dark for a moment.",
+                    44,
+                    WHITE,
+                ),
                 ("Press OK to install, or CANCEL.", 64, WHITE),
             ] {
                 draw(c, (W - width(line)) / 2, y + down, line, ink);

@@ -51,7 +51,10 @@ mod tests {
     fn start_of_a_program() {
         let rest = "S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 4321 20 21";
         assert_eq!(super::started(&format!("77 (Push3) {rest}")), Some(4321));
-        assert_eq!(super::started(&format!("77 (a) b (c d) {rest}")), Some(4321));
+        assert_eq!(
+            super::started(&format!("77 (a) b (c d) {rest}")),
+            Some(4321)
+        );
         assert_eq!(super::started("77 (Push3) S 1 2"), None);
         assert_eq!(super::started(""), None);
     }

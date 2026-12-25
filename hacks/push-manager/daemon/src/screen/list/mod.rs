@@ -221,7 +221,10 @@ impl Cursor {
             return;
         }
         self.at = self.at.saturating_add_signed(by).min(rows - 1);
-        self.scroll = self.scroll.min(self.at).max((self.at + 1).saturating_sub(fit));
+        self.scroll = self
+            .scroll
+            .min(self.at)
+            .max((self.at + 1).saturating_sub(fit));
     }
 }
 
@@ -263,7 +266,10 @@ impl Question {
 
 /// Not ASCII: "?". At most `n` letters.
 fn ascii(s: &str, n: usize) -> String {
-    let all: String = s.chars().map(|c| if (' '..='~').contains(&c) { c } else { '?' }).collect();
+    let all: String = s
+        .chars()
+        .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
+        .collect();
     truncate(&all, n).into_owned()
 }
 
@@ -292,8 +298,10 @@ fn yes(v: &Value, key: &str) -> bool {
 impl Push {
     /// JSON of one of our own routes. Err: a line for the screen.
     fn get(&self, method: &str, path: &str, body: &str, limit: Duration) -> Result<Value, String> {
-        let (status, body) =
-            self.ask.ask(method, path, body.as_bytes(), limit).map_err(|e| e.to_string())?;
+        let (status, body) = self
+            .ask
+            .ask(method, path, body.as_bytes(), limit)
+            .map_err(|e| e.to_string())?;
         if status != 200 {
             let text = String::from_utf8_lossy(&body);
             return Err(text.split_whitespace().collect::<Vec<_>>().join(" "));

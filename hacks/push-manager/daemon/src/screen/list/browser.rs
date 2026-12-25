@@ -16,11 +16,20 @@ const LOAD: Duration = Duration::from_secs(40);
 const FILTERS: [(&str, &str); 10] = [
     ("All", ""),
     ("Instruments", "filter=Instruments&type=preset"),
-    ("Instrument Racks", "filter=Instruments&type=preset&rack=rack"),
+    (
+        "Instrument Racks",
+        "filter=Instruments&type=preset&rack=rack",
+    ),
     ("Audio FX", "filter=Audio%20Effects&type=preset"),
-    ("Audio FX Racks", "filter=Audio%20Effects&type=preset&rack=rack"),
+    (
+        "Audio FX Racks",
+        "filter=Audio%20Effects&type=preset&rack=rack",
+    ),
     ("MIDI FX", "filter=MIDI%20Effects&type=preset"),
-    ("MIDI FX Racks", "filter=MIDI%20Effects&type=preset&rack=rack"),
+    (
+        "MIDI FX Racks",
+        "filter=MIDI%20Effects&type=preset&rack=rack",
+    ),
     ("Drums", "filter=Drums&type=preset"),
     ("Samples", "type=sample"),
     ("Favourites", "fav=1"),
@@ -90,7 +99,12 @@ fn read(p: &Push, path: &str) -> Result<Vec<Preset>, String> {
         rack: yes(v, "is_rack"),
         sample: v["type"] == "sample",
     };
-    Ok(all["presets"].as_array().into_iter().flatten().map(one).collect())
+    Ok(all["presets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(one)
+        .collect())
 }
 
 impl Browser {
@@ -104,7 +118,11 @@ impl Browser {
     fn load(&self, p: &Push, s: &mut State) {
         s.asked += 1;
         let (asked, all) = (s.asked, self.0.clone());
-        let path = format!("/api/presets?{}&q={}", FILTERS[s.filter].1, escape(&s.query));
+        let path = format!(
+            "/api/presets?{}&q={}",
+            FILTERS[s.filter].1,
+            escape(&s.query)
+        );
         p.later(move |p| {
             let presets = read(p, &path);
             let mut s = lock(&all);
@@ -282,7 +300,11 @@ impl Tab for Browser {
             .collect();
         let names: Vec<_> = seen
             .clone()
-            .map(|i| s.presets.get(i).map_or("".into(), |e| truncate(&e.name, 108)))
+            .map(|i| {
+                s.presets
+                    .get(i)
+                    .map_or("".into(), |e| truncate(&e.name, 108))
+            })
             .collect();
         let row = |i: usize| match i.checked_sub(seen.start).filter(|n| *n < names.len()) {
             None => ListRow::default(),
@@ -311,12 +333,21 @@ fn keyboard(c: &mut Canvas, query: &str, count: usize, at: usize) {
     let head = format!("Search: {query}_   ({count})");
     draw(c, 4, TOP + HEAD - 3, &truncate(&head, 130), WHITE);
     let top = TOP + HEAD + 2;
-    let (wide, high) = (W / KEYS as i32, (BOTTOM - top) / COUNT.div_ceil(KEYS) as i32);
+    let (wide, high) = (
+        W / KEYS as i32,
+        (BOTTOM - top) / COUNT.div_ceil(KEYS) as i32,
+    );
     for i in 0..COUNT {
         let (x, y) = ((i % KEYS) as i32 * wide, top + (i / KEYS) as i32 * high);
         let ground = if i == at { SELECT } else { DARK };
         c.fill(x + 1, y + 1, wide - 2, high - 2, ground);
         let key = key_name(i);
-        draw(c, x + (wide - width(key)) / 2, y + (high + 10) / 2, key, WHITE);
+        draw(
+            c,
+            x + (wide - width(key)) / 2,
+            y + (high + 10) / 2,
+            key,
+            WHITE,
+        );
     }
 }

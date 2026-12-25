@@ -42,17 +42,23 @@ impl Asked {
     }
 
     pub fn want_post(&self) -> Result<(), Refused> {
-        self.post().then_some(()).ok_or_else(|| wrong("POST required"))
+        self.post()
+            .then_some(())
+            .ok_or_else(|| wrong("POST required"))
     }
 
     pub fn app(&self) -> &str {
-        self.headers.get(APP).and_then(|v| v.to_str().ok()).unwrap_or("")
+        self.headers
+            .get(APP)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
     }
 
     /// Err: `text`, 400.
     pub fn fields(&self, text: &str) -> Result<Fields, Refused> {
         let body = self.body.as_deref();
-        body.and_then(Fields::read).ok_or_else(|| Refused::new(StatusCode::BAD_REQUEST, text))
+        body.and_then(Fields::read)
+            .ok_or_else(|| Refused::new(StatusCode::BAD_REQUEST, text))
     }
 
     pub fn word(&self, key: &str) -> String {
@@ -153,7 +159,9 @@ impl Fields {
     }
 
     pub fn text(&self, key: &str) -> Result<String, Type> {
-        Ok(self.typed(key, |v| v.as_str().map(String::from))?.unwrap_or_default())
+        Ok(self
+            .typed(key, |v| v.as_str().map(String::from))?
+            .unwrap_or_default())
     }
 
     pub fn list<T>(&self, key: &str, f: impl Fn(&Value) -> Option<T>) -> Result<Vec<T>, Type> {

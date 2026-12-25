@@ -33,7 +33,10 @@ pub fn routes(p: &Arc<Push>) -> Router {
         "/api/display/image",
         any(async move |r: Request| image(image_of, r).await).layer(DefaultBodyLimit::max(MOST)),
     )
-    .route("/inside/pin", any(async move |body: Bytes| pin(pin_of, body).await))
+    .route(
+        "/inside/pin",
+        any(async move |body: Bytes| pin(pin_of, body).await),
+    )
 }
 
 fn status(p: &Arc<Push>, _: Asked) -> Answered {
@@ -74,7 +77,10 @@ fn direct(p: &Arc<Push>, r: Asked) -> Answered {
     if !r.post() {
         return Err(wrong("POST only"));
     }
-    let on = r.fields(NO_JSON)?.yes("enabled").map_err(|_| bad(NO_JSON))?;
+    let on = r
+        .fields(NO_JSON)?
+        .yes("enabled")
+        .map_err(|_| bad(NO_JSON))?;
     p.set_direct(on).map_err(conflict)?;
     if on {
         if let Some(f) = p.filter() {
@@ -91,7 +97,9 @@ fn frame(p: &Arc<Push>, r: Asked) -> Answered {
     let wrong_size = || {
         let size = size_of::<Frame>();
         let stride = size / FRAME_H / 2;
-        bad(format!("want exactly {size} bytes of BGR565 at stride {stride}"))
+        bad(format!(
+            "want exactly {size} bytes of BGR565 at stride {stride}"
+        ))
     };
     let all = r.body.as_deref().ok_or_else(wrong_size)?;
     let frame: &Frame = all.try_into().map_err(|_| wrong_size())?;
@@ -232,7 +240,8 @@ async fn pin(p: Arc<Push>, body: Bytes) -> Answered {
         return Err(away("the screen of the Push does not answer"));
     }
     let (send, wait) = tokio::sync::oneshot::channel();
-    p.osd.show(lines, Duration::from_secs(seconds as u64), Some(send));
+    p.osd
+        .show(lines, Duration::from_secs(seconds as u64), Some(send));
     let _ = wait.await; // it is never sent, only dropped
     Ok(done)
 }

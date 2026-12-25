@@ -108,9 +108,12 @@ fn enabled(etc: &Path, id: &str) -> bool {
     }
     let names = |dir: &Path| {
         let all = fs::read_dir(dir).into_iter().flatten().flatten();
-        all.map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>()
+        all.map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
     };
-    let levels = names(etc).into_iter().filter(|n| n.starts_with("rc") && n.ends_with(".d"));
+    let levels = names(etc)
+        .into_iter()
+        .filter(|n| n.starts_with("rc") && n.ends_with(".d"));
     let mut links = levels.flat_map(|n| names(&etc.join(n)));
     links.any(|n| n.starts_with('S') && n.ends_with(&service))
 }

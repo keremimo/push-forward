@@ -29,7 +29,11 @@ type Shares = Vec<(Vec<(usize, f64)>, f64)>;
 
 fn shares(new: usize, old: usize) -> Shares {
     let scale = old as f64 / new as f64;
-    let (half, narrow) = if scale > 1.0 { (scale, 1.0 / scale) } else { (1.0, 1.0) };
+    let (half, narrow) = if scale > 1.0 {
+        (scale, 1.0 / scale)
+    } else {
+        (1.0, 1.0)
+    };
     let one = |x: usize| {
         let center = (x as f64 + 0.5) * scale - 0.5;
         let from = (center - half).floor().max(0.0) as usize;
@@ -75,7 +79,8 @@ pub fn small(from: &Canvas) -> Canvas {
                 }
             }
             let a = sum[3];
-            let whole = |s: f64| ((65535.0 * (s.min(a) * over) + 0.5) as i32).clamp(0, 0xffff) as u32;
+            let whole =
+                |s: f64| ((65535.0 * (s.min(a) * over) + 0.5) as i32).clamp(0, 0xffff) as u32;
             let a = whole(a);
             // back to colours without alpha
             let color = |s: f64| match a {

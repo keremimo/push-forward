@@ -139,7 +139,11 @@ fn over(p: &Push, now: Shown, before: Before) {
         }
     }
     // the list or Home came meanwhile: they have the mode
-    let mode = if p.list.active() || !p.surface_outside() { OURS } else { before.mode };
+    let mode = if p.list.active() || !p.surface_outside() {
+        OURS
+    } else {
+        before.mode
+    };
     let mode = if mode > OURS { LIVE } else { mode };
     if let Err(e) = p.set_mode(mode) {
         log!("osd: restore mode: {e}");
@@ -157,7 +161,11 @@ const GAP: i32 = 6;
 /// All lines in the middle, on black.
 pub fn picture(lines: &[Line]) -> Canvas {
     let mut c = Canvas::new(FRAME_W, FRAME_H);
-    let lines = || lines.iter().filter(|(s, scale)| !s.is_empty() && *scale > 0);
+    let lines = || {
+        lines
+            .iter()
+            .filter(|(s, scale)| !s.is_empty() && *scale > 0)
+    };
     let high = lines().map(|(_, scale)| 13 * scale + GAP).sum::<i32>() - GAP;
     let mut y = (FRAME_H as i32 - high) / 2;
     for (s, scale) in lines() {

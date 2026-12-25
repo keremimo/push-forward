@@ -77,7 +77,11 @@ impl Io for Fake {
     }
     fn close_live_help(&self, held: bool) {
         let mut s = self.state.borrow_mut();
-        *(if held { &mut s.held_taps } else { &mut s.help_taps }) += 1;
+        *(if held {
+            &mut s.held_taps
+        } else {
+            &mut s.help_taps
+        }) += 1;
     }
     fn cover(&self, _: &View) {
         let mut s = self.state.borrow_mut();
@@ -182,7 +186,9 @@ impl Bench {
 
     fn heard(&mut self, app: &str) -> Vec<&'static str> {
         let events = self.events.get_mut(app).unwrap();
-        std::iter::from_fn(|| events.try_recv().ok()).map(|(name, _)| name).collect()
+        std::iter::from_fn(|| events.try_recv().ok())
+            .map(|(name, _)| name)
+            .collect()
     }
 
     fn cc(&mut self, cc: u8) {
@@ -210,7 +216,11 @@ impl Bench {
     }
 
     fn first(&self) -> Option<String> {
-        self.io.entries().into_iter().find(|e| e.first).map(|e| e.id)
+        self.io
+            .entries()
+            .into_iter()
+            .find(|e| e.first)
+            .map(|e| e.id)
     }
 
     #[track_caller]
@@ -225,12 +235,18 @@ impl Bench {
         let (s, f) = (&self.s, self.io.state.borrow());
         match s.own {
             Owner::Home => {
-                assert!(f.home && f.intercept && f.display && f.tool.is_empty(), "{step}");
+                assert!(
+                    f.home && f.intercept && f.display && f.tool.is_empty(),
+                    "{step}"
+                );
                 assert!(s.app.is_empty(), "{step}");
             }
             Owner::App => {
                 assert!(!f.home && f.display && f.intercept == s.input, "{step}");
-                assert!(f.tool.is_empty() && s.sessions.contains_key(&s.app), "{step}");
+                assert!(
+                    f.tool.is_empty() && s.sessions.contains_key(&s.app),
+                    "{step}"
+                );
             }
             Owner::Outside => assert!(!f.home, "{step}"),
         }
@@ -602,7 +618,9 @@ fn in_any_order() {
                     b.s.tick(&b.io);
                 }
                 97 => b.s.power_press(&b.io),
-                _ => b.io.set_star(ids[roll(4) as usize], roll(2) == 0, roll(3) == 0),
+                _ => {
+                    b.io.set_star(ids[roll(4) as usize], roll(2) == 0, roll(3) == 0)
+                }
             }
             let name = format!("run {run} step {step} ({what}, from {was:?})");
             b.rules(&name);
@@ -617,7 +635,10 @@ fn in_any_order() {
                     let key = ["t0/0/a", "t1/0/b"][roll(2) as usize];
                     b.follow(target, key, roll(3) > 0);
                     let kept = was == Owner::Outside || was == b.s.own;
-                    assert!(kept || (was, b.s.own) == (Owner::App, Owner::Outside), "{name}");
+                    assert!(
+                        kept || (was, b.s.own) == (Owner::App, Owner::Outside),
+                        "{name}"
+                    );
                     assert!(b.s.auto.is_none() || b.s.owns(target), "{name}");
                 }
                 assert!(b.s.auto.is_none() || b.s.own == Owner::App, "{name}");
@@ -630,5 +651,8 @@ fn in_any_order() {
     }
     // else it proves nothing
     assert!(seen.iter().all(|n| *n >= 2000), "{seen:?}");
-    assert!(screen_only >= 100 && stopped >= 100, "{screen_only} {stopped}");
+    assert!(
+        screen_only >= 100 && stopped >= 100,
+        "{screen_only} {stopped}"
+    );
 }

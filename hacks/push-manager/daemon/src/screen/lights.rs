@@ -200,7 +200,11 @@ impl Push {
         let value = if down { light.color } else { 0 };
         lock(&self.lights.state).insert(cc, value);
         self.send_light(cc, light, value);
-        self.say_light(cc, value, format!("led_momentary cc={cc} val={value} pressed={down}"));
+        self.say_light(
+            cc,
+            value,
+            format!("led_momentary cc={cc} val={value} pressed={down}"),
+        );
     }
 
     pub(super) fn exclusive(&self, cc: u8, light: &Light) {
@@ -223,7 +227,11 @@ impl Push {
         }
         self.send_light(cc, light, light.color);
         let (value, group) = (light.color, &light.group);
-        self.say_light(cc, value, format!("led_exclusive cc={cc} val={value} group={group:?}"));
+        self.say_light(
+            cc,
+            value,
+            format!("led_exclusive cc={cc} val={value} group={group:?}"),
+        );
     }
 
     fn say_light(&self, cc: u8, value: u8, text: String) {
@@ -329,7 +337,9 @@ impl Push {
             return;
         }
         let Some(to) = self.app_input() else {
-            super::log!("lights: Push3's input is not there, they stay dark until a button is pressed");
+            super::log!(
+                "lights: Push3's input is not there, they stay dark until a button is pressed"
+            );
             return;
         };
         let [now, other] = self.pad_modes();
@@ -374,7 +384,9 @@ mod tests {
 
     #[test]
     fn channels_of_movements() {
-        let all = KINDS.iter().flat_map(|k| SPEEDS.iter().map(move |s| (k.0, s.0)));
+        let all = KINDS
+            .iter()
+            .flat_map(|k| SPEEDS.iter().map(move |s| (k.0, s.0)));
         let got: Vec<u8> = all
             .map(|(kind, speed)| {
                 let mut l = Light::new("trigger", 1, "");
@@ -388,9 +400,21 @@ mod tests {
 
     #[test]
     fn colors() {
-        let some = [json!(0), json!(127), json!("red"), json!("RED"), json!("12")];
+        let some = [
+            json!(0),
+            json!(127),
+            json!("red"),
+            json!("RED"),
+            json!("12"),
+        ];
         assert_eq!(some.map(|v| color(&v)), [0, 127, 1, 1, 12].map(Some));
-        for v in [json!(128), json!(-1), json!("128"), json!("no"), json!(true)] {
+        for v in [
+            json!(128),
+            json!(-1),
+            json!("128"),
+            json!("no"),
+            json!(true),
+        ] {
             assert_eq!(color(&v), None, "{v}");
         }
     }
@@ -398,7 +422,10 @@ mod tests {
     #[test]
     fn a_light_as_json() {
         let mut l = Light::new("exclusive", 3, "tabs");
-        assert_eq!(l.json().to_string(), r#"{"mode":"exclusive","color":3,"group":"tabs"}"#);
+        assert_eq!(
+            l.json().to_string(),
+            r#"{"mode":"exclusive","color":3,"group":"tabs"}"#
+        );
         (l.kind, l.speed, l.second) = ("pulse".into(), "8th".into(), 5);
         assert_eq!(Light::read(&l.json()), Some(l));
     }

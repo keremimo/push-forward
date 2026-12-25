@@ -147,7 +147,11 @@ pub fn render(c: &mut Canvas, v: &View) {
 fn card(c: &mut Canvas, x: i32, e: &Entry, chosen: bool, last: bool) {
     let hue = hue(&e.color);
     let stopped = e.stopped();
-    let stripe = if stopped { blend(hue, GROUND, 0.72) } else { hue };
+    let stripe = if stopped {
+        blend(hue, GROUND, 0.72)
+    } else {
+        hue
+    };
     c.fill(x + 6, 0, COL - 12, 4, stripe); // below its button
     if chosen {
         c.fill(x + 3, 7, COL - 6, BOTTOM - 11, blend(GROUND, hue, 0.16));
@@ -164,7 +168,13 @@ fn card(c: &mut Canvas, x: i32, e: &Entry, chosen: bool, last: bool) {
         draw(c, x + 10, 29, &truncate(&name, 15), ink);
     }
     let kind = if e.app { "APP" } else { "TOOL" };
-    draw(c, x + 10, 50, kind, if e.app && !stopped { hue } else { DIM });
+    draw(
+        c,
+        x + 10,
+        50,
+        kind,
+        if e.app && !stopped { hue } else { DIM },
+    );
     if e.first {
         ring(c, x + COL - 18, 46, 8);
         star(c, x + COL - 18, 46, 5);
@@ -204,7 +214,13 @@ fn bottom(c: &mut Canvas, v: &View) {
         center(c, 0, COL, &format!("< {}", upper(last)), INK);
     }
     let lit = |c: &mut Canvas, col: i32, cols: i32, side: i32| {
-        c.fill(col * COL + side, BOTTOM + 2, cols * COL - 2 * side, 15, AMBER);
+        c.fill(
+            col * COL + side,
+            BOTTOM + 2,
+            cols * COL - 2 * side,
+            15,
+            AMBER,
+        );
         GROUND
     };
     if let Some(e) = v.entries.get(v.cursor) {
@@ -292,7 +308,10 @@ pub fn lights(v: &View) -> (Lit, Lit) {
             },
         };
         for row in 0..8 {
-            pads.insert(pad_note(col.into(), row), if row == PAD_ROW { pad } else { 0 });
+            pads.insert(
+                pad_note(col.into(), row),
+                if row == PAD_ROW { pad } else { 0 },
+            );
         }
         let top = match e {
             None => 0,

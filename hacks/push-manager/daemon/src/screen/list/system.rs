@@ -105,7 +105,10 @@ impl Prepare {
     }
 
     fn note(&self) -> &str {
-        let fresh = self.note.as_ref().filter(|(_, until)| Instant::now() < *until);
+        let fresh = self
+            .note
+            .as_ref()
+            .filter(|(_, until)| Instant::now() < *until);
         fresh.map_or("", |(text, _)| text)
     }
 
@@ -280,7 +283,10 @@ impl System {
         }
         let b = &s["battery"];
         if b.is_object() {
-            left.push(("Battery", format!("{}% {}", b["percent"], text(b, "status"))));
+            left.push((
+                "Battery",
+                format!("{}% {}", b["percent"], text(b, "status")),
+            ));
         }
         let minutes = number(s, "uptime_seconds") as u64 / 60;
         left.push(("Uptime", format!("{}h {:02}m", minutes / 60, minutes % 60)));

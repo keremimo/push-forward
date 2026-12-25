@@ -78,7 +78,12 @@ fn refresh(p: &Push, tab: &Mutex<State>) {
     s.read = Some(Instant::now());
     let Some(all) = all else {
         // it answers, so only its list is not there
-        s.status = if installed.is_some() { NO_LIST } else { OFFLINE }.into();
+        s.status = if installed.is_some() {
+            NO_LIST
+        } else {
+            OFFLINE
+        }
+        .into();
         return;
     };
     let hack = |v: &Value| Hack {
@@ -93,7 +98,9 @@ fn refresh(p: &Push, tab: &Mutex<State>) {
     s.hacks = all.iter().map(hack).collect();
     let installed = installed.unwrap_or_default();
     let installed = installed.as_array().into_iter().flatten();
-    s.installed = installed.map(|v| (text(v, "id"), yes(v, "enabled"))).collect();
+    s.installed = installed
+        .map(|v| (text(v, "id"), yes(v, "enabled")))
+        .collect();
     if s.cursor.at >= s.hacks.len() {
         s.cursor = Cursor::default();
     }
@@ -125,7 +132,11 @@ fn act(p: &Push, verb: &str, id: &str) -> Result<(), String> {
     if status != 200 {
         let text = String::from_utf8_lossy(&body[..body.len().min(1024)]).into_owned();
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        return Err(if text.is_empty() { failed() } else { ascii(&text, 120) });
+        return Err(if text.is_empty() {
+            failed()
+        } else {
+            ascii(&text, 120)
+        });
     }
     let answer: Value = serde_json::from_slice(&body).unwrap_or_default();
     yes(&answer, "ok").then_some(()).ok_or_else(failed)
@@ -165,7 +176,11 @@ impl Catalog {
     }
 
     fn start(&self, p: &Push, s: &mut State, verb: &'static str) {
-        let id = s.hacks.get(s.cursor.at).map(|h| h.id.clone()).unwrap_or_default();
+        let id = s
+            .hacks
+            .get(s.cursor.at)
+            .map(|h| h.id.clone())
+            .unwrap_or_default();
         if s.busy || id.is_empty() {
             return;
         }
@@ -309,7 +324,16 @@ impl Tab for Catalog {
         let (done, total) = s.done;
         if s.busy && total > 0 {
             let part = done as f64 / total as f64;
-            draw_meter(c, W / 2, TOP + 3, W / 2 - 8, 7, part, t.on_color, t.crumb_bg);
+            draw_meter(
+                c,
+                W / 2,
+                TOP + 3,
+                W / 2 - 8,
+                7,
+                part,
+                t.on_color,
+                t.crumb_bg,
+            );
         }
     }
 }

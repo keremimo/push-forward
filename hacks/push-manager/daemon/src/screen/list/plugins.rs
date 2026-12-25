@@ -56,7 +56,8 @@ impl Node {
     }
 
     fn find(&self, path: &[String]) -> Option<&Node> {
-        path.iter().try_fold(self, |at, name| at.folders.iter().find(|f| f.name == *name))
+        path.iter()
+            .try_fold(self, |at, name| at.folders.iter().find(|f| f.name == *name))
     }
 }
 
@@ -392,7 +393,11 @@ impl Tab for Plugins {
             cursor: s.cursor.at as i32,
             scroll: s.cursor.scroll as i32,
             breadcrumb: &title,
-            status: if s.status.is_empty() { &s.note } else { &s.status },
+            status: if s.status.is_empty() {
+                &s.note
+            } else {
+                &s.status
+            },
             empty_text: "No plugins - turn on VST3 scanning",
         };
         render_list(c, t, &view, TOP, W, ROW, BOTTOM);
@@ -416,7 +421,10 @@ fn ask(c: &mut Canvas, on: bool) {
     if on {
         lines.push("Presets of VST3 plugins stop loading until scanning is on.");
     }
-    lines.extend(["", "Press button 8 again to confirm. Any other key cancels."]);
+    lines.extend([
+        "",
+        "Press button 8 again to confirm. Any other key cancels.",
+    ]);
     for (i, line) in lines.iter().enumerate() {
         let ink = if i == 0 { RED } else { WHITE };
         draw(c, 16, TOP + 20 + i as i32 * 17, line, ink);

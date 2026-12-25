@@ -70,7 +70,8 @@ fn status(p: &Arc<Push>, r: Asked) -> Answered {
     let app = f.text("app")?;
     let mut lines = f.list("lines", |v| v.as_str().map(ascii))?.into_iter();
     let lines = std::array::from_fn(|_| lines.next().unwrap_or_default());
-    p.with_surface(|s, io| s.status(io, &app, lines)).map_err(conflict)?;
+    p.with_surface(|s, io| s.status(io, &app, lines))
+        .map_err(conflict)?;
     Ok(json_answer(&json!({"ok": true})))
 }
 
@@ -116,10 +117,15 @@ fn star(p: &Arc<Push>, r: Asked) -> Answered {
 
 fn ui_tabs(p: &Arc<Push>, r: Asked) -> Answered {
     if r.post() {
-        let all = r.body.as_deref().and_then(|b| serde_json::from_slice(b).ok());
+        let all = r
+            .body
+            .as_deref()
+            .and_then(|b| serde_json::from_slice(b).ok());
         let all = all.and_then(|v| tabs::choices(&v));
         let all = all.ok_or_else(|| bad("invalid body: a list of entries is wanted"))?;
-        p.tabs.save(all).map_err(|e| failed(format!("save failed: {e}")))?;
+        p.tabs
+            .save(all)
+            .map_err(|e| failed(format!("save failed: {e}")))?;
         p.list_reload();
     } else if !r.get() {
         return Err(wrong("GET or POST only"));

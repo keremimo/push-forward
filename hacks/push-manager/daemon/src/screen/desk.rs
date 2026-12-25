@@ -370,7 +370,10 @@ mod tests {
         assert_eq!(all(g, &[H, H0]), [Fired::HelpDown(1), Fired::HelpAlone]);
         assert_eq!(all(g, &[H, P, P0, H0]), [Fired::HelpDown(2)]);
         assert_eq!(all(g, &[H, S, H0, S0]), [Fired::HelpDown(3)]);
-        assert_eq!(all(g, &[H, TURN, H0]), [Fired::HelpDown(4), Fired::HelpAlone]);
+        assert_eq!(
+            all(g, &[H, TURN, H0]),
+            [Fired::HelpDown(4), Fired::HelpAlone]
+        );
         assert_eq!(all(g, &[H]), [Fired::HelpDown(5)]);
         assert!(!g.hold(4));
         assert!(g.hold(5));

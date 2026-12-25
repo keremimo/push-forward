@@ -100,7 +100,10 @@ fn filter(p: &Arc<Push>, r: Asked) -> Answered {
     };
     p.surface().may_take(r.app()).map_err(conflict)?;
     // only what always was in this list. The rest is for sessions
-    let ccs: Vec<i64> = ccs.into_iter().filter(|cc| on && (0..88).contains(cc)).collect();
+    let ccs: Vec<i64> = ccs
+        .into_iter()
+        .filter(|cc| on && (0..88).contains(cc))
+        .collect();
     if on {
         p.lights_taken();
     }
@@ -164,7 +167,8 @@ fn subscribe(p: &Arc<Push>, r: Asked) -> Answered {
 }
 
 fn chords(_: &Arc<Push>, _: Asked) -> Answered {
-    let one = |c: &super::midi::Chord| json!({"name": c.name, "ccs": c.ccs_text, "description": c.about});
+    let one =
+        |c: &super::midi::Chord| json!({"name": c.name, "ccs": c.ccs_text, "description": c.about});
     Ok(json_answer(&Value::Array(CHORDS.iter().map(one).collect())))
 }
 
@@ -213,7 +217,11 @@ fn led_states(p: &Arc<Push>, r: Asked) -> Answered {
         return Err(wrong("GET or DELETE required"));
     }
     let was = std::mem::take(&mut *lock(&p.lights.state));
-    let lit: Vec<u8> = was.into_iter().filter(|(_, v)| *v == 127).map(|(cc, _)| cc).collect();
+    let lit: Vec<u8> = was
+        .into_iter()
+        .filter(|(_, v)| *v == 127)
+        .map(|(cc, _)| cc)
+        .collect();
     for cc in &lit {
         if let Err(e) = p.midi.cc(0, *cc, 0) {
             super::log!("light cc={cc}: {e}");
@@ -228,7 +236,10 @@ fn led_config(p: &Arc<Push>, r: Asked) -> Answered {
         let all = by_text(all.iter().map(|(cc, l)| (*cc, l.json())));
         let mut names: Vec<_> = push_draw::palette::NAMES.to_vec();
         names.sort();
-        let names: Map<_, _> = names.iter().map(|(n, i)| (n.to_string(), json!(i))).collect();
+        let names: Map<_, _> = names
+            .iter()
+            .map(|(n, i)| (n.to_string(), json!(i)))
+            .collect();
         return Ok(json_answer(&json!({"configs": all, "named_colors": names})));
     }
     if r.delete() {
@@ -262,7 +273,9 @@ fn light(f: &Fields) -> Result<(u8, Light), Refused> {
     let cc = u8::try_from(cc).ok().filter(|cc| *cc <= 127);
     let cc = cc.ok_or_else(|| bad("cc must be 0–127"))?;
     if !MODES.iter().any(|(name, _)| *name == light.mode) {
-        return Err(bad("mode must be \"trigger\", \"momentary\", or \"exclusive\""));
+        return Err(bad(
+            "mode must be \"trigger\", \"momentary\", or \"exclusive\"",
+        ));
     }
     if let Some(v) = f.any("color") {
         light.color = color(v).ok_or_else(|| bad("color must be 0–127 or a named color"))?;
@@ -272,7 +285,9 @@ fn light(f: &Fields) -> Result<(u8, Light), Refused> {
     }
     let known = |all: &[(&str, u8)], name: &str| all.iter().any(|a| a.0 == name);
     if !known(&KINDS, &light.kind) {
-        return Err(bad("anim_type must be \"oneshot\", \"pulse\", or \"blink\""));
+        return Err(bad(
+            "anim_type must be \"oneshot\", \"pulse\", or \"blink\"",
+        ));
     }
     if light.speed.is_empty() {
         light.speed = "8th".into();
@@ -370,7 +385,12 @@ fn mapping_config(p: &Arc<Push>, r: Asked) -> Answered {
     r.want_post()?;
     let f = r.fields("bad JSON")?;
     let (on, only) = (f.yes("enabled")?, f.yes("require_intercept")?);
-    let to = address(&f, "out_client", "out_port", "out_client and out_port must be 0–255")?;
+    let to = address(
+        &f,
+        "out_client",
+        "out_port",
+        "out_client and out_port must be 0–255",
+    )?;
     {
         let mut rules = lock(&p.remap.0);
         (rules.on, rules.only_intercept) = (on, only);
@@ -379,4 +399,3 @@ fn mapping_config(p: &Arc<Push>, r: Asked) -> Answered {
     p.later(|p| p.save_config());
     Ok(json_answer(&json!({"ok": true})))
 }
-

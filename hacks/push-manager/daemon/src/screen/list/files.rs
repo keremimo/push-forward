@@ -85,7 +85,10 @@ impl State {
         };
         match path.len() {
             0..=50 => path.clone(),
-            n => format!("\u{2026}{}", String::from_utf8_lossy(&path.as_bytes()[n - 49..])),
+            n => format!(
+                "\u{2026}{}",
+                String::from_utf8_lossy(&path.as_bytes()[n - 49..])
+            ),
         }
     }
 }
@@ -182,7 +185,10 @@ impl Files {
     fn delete(&self, p: &Push, s: &mut State) {
         let Some(file) = s.file() else { return };
         if !s.delete {
-            let text = format!("Delete \"{}\"? Press DELETE again", truncate(&file.name, 30));
+            let text = format!(
+                "Delete \"{}\"? Press DELETE again",
+                truncate(&file.name, 30)
+            );
             s.delete = true;
             return s.said.say(text);
         }
@@ -287,7 +293,16 @@ impl Tab for Files {
     fn lights(&self, _: &Push) -> [u8; 8] {
         let s = lock(&self.0);
         let on = |on: bool| if on { LIT } else { 0 };
-        [LIT, on(!s.copied.is_empty()), RED_LIT, on(s.on_drive()), 0, 0, 0, 0]
+        [
+            LIT,
+            on(!s.copied.is_empty()),
+            RED_LIT,
+            on(s.on_drive()),
+            0,
+            0,
+            0,
+            0,
+        ]
     }
 
     fn draw(&self, p: &Arc<Push>, c: &mut Canvas) {
@@ -295,12 +310,17 @@ impl Tab for Files {
         let t = &Theme::DEFAULT;
         let icons: Vec<_> = s.files.iter().map(|f| p.icon(f.icon()?)).collect();
         let names: Vec<_> = s.files.iter().map(|f| truncate(&f.name, 110)).collect();
-        let rows = s.files.iter().zip(&names).zip(&icons).map(|((f, name), icon)| ListRow {
-            icon: icon.as_deref(),
-            text: name,
-            bg: t.black,
-            text_col: if f.folder { t.dir_color } else { t.white },
-        });
+        let rows = s
+            .files
+            .iter()
+            .zip(&names)
+            .zip(&icons)
+            .map(|((f, name), icon)| ListRow {
+                icon: icon.as_deref(),
+                text: name,
+                bg: t.black,
+                text_col: if f.folder { t.dir_color } else { t.white },
+            });
         let crumb = s.crumb();
         let view = ListView {
             rows: &rows.collect::<Vec<_>>(),

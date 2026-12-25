@@ -81,7 +81,13 @@ impl Stars {
             } else {
                 1
             };
-            c.fill(px, py, size, size, gray(((0.25 + 0.75 * near) * 255.0) as u8));
+            c.fill(
+                px,
+                py,
+                size,
+                size,
+                gray(((0.25 + 0.75 * near) * 255.0) as u8),
+            );
         }
     }
 }

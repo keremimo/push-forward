@@ -39,7 +39,10 @@ fn small_names(v: &Value) -> Value {
     match v {
         Value::Object(all) => {
             let one = |(k, v): (&String, &Value)| (k.to_lowercase(), small_names(v));
-            all.iter().map(one).collect::<serde_json::Map<_, _>>().into()
+            all.iter()
+                .map(one)
+                .collect::<serde_json::Map<_, _>>()
+                .into()
         }
         Value::Array(all) => all.iter().map(small_names).collect(),
         v => v.clone(),
@@ -68,7 +71,13 @@ fn tab(kind: &str, v: &Value) -> Arc<dyn Tab> {
         }
         "StatsPanel" => system_tab(v),
         "MidiPanel" => {
-            let hidden = ["hideSens", "hideSysex", "hideCC", "hideNote", "hideChanPres"];
+            let hidden = [
+                "hideSens",
+                "hideSysex",
+                "hideCC",
+                "hideNote",
+                "hideChanPres",
+            ];
             Arc::new(midi::Midi(Mutex::new(midi::State {
                 monitor: yes(v, "monitor"),
                 hidden: hidden.map(|key| yes(v, key)),
@@ -129,7 +138,9 @@ fn tab(kind: &str, v: &Value) -> Arc<dyn Tab> {
             let done = |key: &str| v[key].as_i64().unwrap_or(0);
             Arc::new(catalog::Catalog(Arc::new(Mutex::new(catalog::State {
                 hacks: all(&v["hacks"], hack),
-                installed: installed.map(|(id, _)| (id.clone(), yes(&v["enabled"], id))).collect(),
+                installed: installed
+                    .map(|(id, _)| (id.clone(), yes(&v["enabled"], id)))
+                    .collect(),
                 cursor: cursor(v),
                 status: text(v, "status"),
                 busy: yes(v, "busy"),
@@ -222,7 +233,9 @@ fn update_bar(v: &Value, check: Option<&Value>) -> update::Bar {
             pending: text(v, "Pending"),
             installer: text(v, "NeedsInstaller"),
             no_address: check.is_some_and(|c| c[1] == true),
-            refused: check.map(|c| c[2].as_str().unwrap().into()).unwrap_or_default(),
+            refused: check
+                .map(|c| c[2].as_str().unwrap().into())
+                .unwrap_or_default(),
             phase: text(v, "Phase"),
             version: text(v, "Version"),
             error: text(v, "Error"),
@@ -234,7 +247,9 @@ fn update_bar(v: &Value, check: Option<&Value>) -> update::Bar {
             }),
         },
         asks: yes(v, "Asks").then(|| Instant::now() + Duration::from_secs(15)),
-        note: v["Notice"].as_str().map(|t| (t.into(), Instant::now() + SAID)),
+        note: v["Notice"]
+            .as_str()
+            .map(|t| (t.into(), Instant::now() + SAID)),
         ..Default::default()
     }
 }
@@ -269,7 +284,10 @@ fn same_as_go() {
                 let got = p.icon(name).unwrap();
                 let pixel = |c: &Rgba| format!("{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a);
                 let pixels: String = got.pixels().iter().map(pixel).collect();
-                assert_eq!(json!([got.width(), got.height(), pixels]), json!([want[2], want[3], want[4]]));
+                assert_eq!(
+                    json!([got.width(), got.height(), pixels]),
+                    json!([want[2], want[3], want[4]])
+                );
                 icons += 1;
             }
             "update check" => check = Some(line),
@@ -277,7 +295,11 @@ fn same_as_go() {
                 let v = &line[1];
                 let front = tab(v["Kind"].as_str().unwrap(), &v["Panel"]);
                 assert_eq!(front.label(), v["Tabs"][number(&v["Active"])], "{case}");
-                let (p, _part) = if v["Events"].is_null() { (p.clone(), None) } else { fresh() };
+                let (p, _part) = if v["Events"].is_null() {
+                    (p.clone(), None)
+                } else {
+                    fresh()
+                };
                 show_events(&p, &v["Midi"], &v["Events"]);
                 *lock(&p.list.update.0) = update_bar(&v["Update"], check);
                 let names = texts(&v["Tabs"]);

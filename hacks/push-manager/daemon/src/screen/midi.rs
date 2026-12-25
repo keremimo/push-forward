@@ -18,7 +18,10 @@ pub const LIVE_PORT: &str = "Ableton Push 3 Live Port";
 /// Push3's own input, where the buttons enter the app.
 const APP_INPUT: &str = "Ableton Internal Input";
 /// Until the list of ports says something else.
-const DEFAULT: Addr = Addr { client: 16, port: 0 };
+const DEFAULT: Addr = Addr {
+    client: 16,
+    port: 0,
+};
 
 /// Events that the web page can ask for.
 pub const RING: usize = 256;
@@ -85,7 +88,9 @@ pub struct Seen {
 
 impl Seen {
     pub fn decoded(&self) -> String {
-        self.text.clone().unwrap_or_else(|| super::decode::text(&self.data))
+        self.text
+            .clone()
+            .unwrap_or_else(|| super::decode::text(&self.data))
     }
 
     pub fn dir(&self) -> &'static str {
@@ -140,7 +145,13 @@ impl Midi {
                 auto: true,
                 stop: None,
             }),
-            forward: Mutex::new((false, Addr { client: 16, port: 2 })),
+            forward: Mutex::new((
+                false,
+                Addr {
+                    client: 16,
+                    port: 2,
+                },
+            )),
             ring: Mutex::default(),
             news: watch::Sender::new(0),
             online: AtomicBool::new(false),
@@ -256,7 +267,11 @@ impl Midi {
         if let Some(stop) = &target.stop {
             stop.stop();
         }
-        super::log!("midi: subscribe target changed to {}:{}", to.client, to.port);
+        super::log!(
+            "midi: subscribe target changed to {}:{}",
+            to.client,
+            to.port
+        );
     }
 
     fn release(&self, cc: u8) {
@@ -398,7 +413,8 @@ impl Push {
             on
         });
         super::log!("midi chord: intercept_toggle, enabled={on}");
-        self.midi.say("CHORD", 0, Vec::new(), format!("intercept_toggle:{on}"));
+        self.midi
+            .say("CHORD", 0, Vec::new(), format!("intercept_toggle:{on}"));
         if on {
             self.clear_lights(CC_SETTINGS);
             self.list_start();

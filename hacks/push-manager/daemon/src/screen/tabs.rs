@@ -56,12 +56,54 @@ const KNOWN: [Known; 6] = {
         }
     }
     [
-        known("files", "FILES", "", Own::Files, "steel", ["SETS, SAMPLES", "USB"]),
-        known("stats", "SYSTEM", "", Own::System, "steel", ["CPU, MEMORY", "TEMPERATURE"]),
-        known("midi", "MIDI", "", Own::Midi, "steel", ["MONITOR", "INTERCEPT"]),
-        known("browser", "BROWSER", NEEDS_SCRIPT, Own::Browser, "lime", ["PRESETS AND", "SAMPLES"]),
-        known("plugins", "PLUGINS", NEEDS_SCRIPT, Own::Plugins, "teal", ["VST3 IN LIVE", ""]),
-        known("catalog", "CATALOG", "", Own::Catalog, "violet", ["INSTALL AND", "UPDATE HACKS"]),
+        known(
+            "files",
+            "FILES",
+            "",
+            Own::Files,
+            "steel",
+            ["SETS, SAMPLES", "USB"],
+        ),
+        known(
+            "stats",
+            "SYSTEM",
+            "",
+            Own::System,
+            "steel",
+            ["CPU, MEMORY", "TEMPERATURE"],
+        ),
+        known(
+            "midi",
+            "MIDI",
+            "",
+            Own::Midi,
+            "steel",
+            ["MONITOR", "INTERCEPT"],
+        ),
+        known(
+            "browser",
+            "BROWSER",
+            NEEDS_SCRIPT,
+            Own::Browser,
+            "lime",
+            ["PRESETS AND", "SAMPLES"],
+        ),
+        known(
+            "plugins",
+            "PLUGINS",
+            NEEDS_SCRIPT,
+            Own::Plugins,
+            "teal",
+            ["VST3 IN LIVE", ""],
+        ),
+        known(
+            "catalog",
+            "CATALOG",
+            "",
+            Own::Catalog,
+            "violet",
+            ["INSTALL AND", "UPDATE HACKS"],
+        ),
     ]
 };
 
@@ -118,7 +160,10 @@ impl Choice {
             web: f.yes("web")?,
             star: f.yes("star")?,
             first: f.yes("super")?,
-            device_view: f.any("device_view").map(|v| v.as_bool().ok_or(Type)).transpose()?,
+            device_view: f
+                .any("device_view")
+                .map(|v| v.as_bool().ok_or(Type))
+                .transpose()?,
         })
     }
 
@@ -140,7 +185,11 @@ impl Choice {
 pub fn choices(all: &Value) -> Option<Vec<Choice>> {
     match all {
         Value::Null => Some(Vec::new()),
-        all => all.as_array()?.iter().map(|v| Choice::read(v).ok()).collect(),
+        all => all
+            .as_array()?
+            .iter()
+            .map(|v| Choice::read(v).ok())
+            .collect(),
     }
 }
 
@@ -255,7 +304,11 @@ impl Push {
             needs: k.needs,
             available: k.needs.is_empty() || self.has_hack(k.needs),
             // the only one of ours with a page of its own
-            port: if k.own == Own::Catalog { self.at.catalog.into() } else { 0 },
+            port: if k.own == Own::Catalog {
+                self.at.catalog.into()
+            } else {
+                0
+            },
             link: (k.own == Own::Catalog).then(|| ("Catalog".into(), "/".into())),
             ..empty.clone()
         });
@@ -321,7 +374,9 @@ impl Push {
     /// Cards of Home: the superstar, the starred ones, the others.
     pub(super) fn home_entries(&self) -> Vec<home::Entry> {
         let all = self.entries();
-        let tabs = all.iter().filter(|e| e.kind != Kind::None && e.tab && e.available);
+        let tabs = all
+            .iter()
+            .filter(|e| e.kind != Kind::None && e.tab && e.available);
         let tabs: Vec<&str> = tabs.take(MOST).map(|e| &*e.id).collect();
         let mut out = Vec::new();
         for e in &all {

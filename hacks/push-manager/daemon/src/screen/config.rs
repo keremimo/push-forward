@@ -74,8 +74,10 @@ fn text(lights: &BTreeMap<u8, Light>, rules: &Rules) -> String {
     let mut lights = lights.clone();
     lights.extend(list_lights());
     // as Go's maps: in the order of the text
-    let lights: BTreeMap<String, Value> =
-        lights.iter().map(|(cc, l)| (cc.to_string(), l.json())).collect();
+    let lights: BTreeMap<String, Value> = lights
+        .iter()
+        .map(|(cc, l)| (cc.to_string(), l.json()))
+        .collect();
     let mut out = json!({ "led_configs": lights });
     // what is empty, off or 0 is left out
     if !rules.all.is_empty() {
@@ -89,7 +91,10 @@ fn text(lights: &BTreeMap<u8, Light>, rules: &Rules) -> String {
             out[key] = json!(true);
         }
     }
-    for (key, n) in [("remap_out_client", rules.client), ("remap_out_port", rules.port)] {
+    for (key, n) in [
+        ("remap_out_client", rules.client),
+        ("remap_out_port", rules.port),
+    ] {
         if n != 0 {
             out[key] = json!(n);
         }
@@ -108,14 +113,21 @@ impl Push {
             Err(e) if e.kind() == ErrorKind::NotFound => return,
             Err(e) => return super::log!("midi config: {path}: {e}"),
         };
-        super::log!("midi config: {} lights, {} remaps from {path}", lights.len(), rules.all.len());
+        super::log!(
+            "midi config: {} lights, {} remaps from {path}",
+            lights.len(),
+            rules.all.len()
+        );
         *lock(&self.lights.config) = lights;
         *lock(&self.remap.0) = rules;
     }
 
     pub(super) fn save_config(&self) {
         let _one = lock(&self.config.write);
-        let text = text(&lock(&self.lights.config).clone(), &lock(&self.remap.0).clone());
+        let text = text(
+            &lock(&self.lights.config).clone(),
+            &lock(&self.remap.0).clone(),
+        );
         if let Err(e) = replace(&self.config.path, text.as_bytes()) {
             super::log!("midi config: {}: {e}", self.config.path.display());
         }

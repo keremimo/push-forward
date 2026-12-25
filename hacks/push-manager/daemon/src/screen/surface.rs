@@ -260,7 +260,9 @@ impl Surface {
     /// The two lines of its card.
     pub fn status(&mut self, io: &dyn Io, app: &str, lines: [String; 2]) -> Result<(), String> {
         let session = self.sessions.get_mut(app);
-        session.ok_or_else(|| format!("{app} has no session"))?.status = lines;
+        session
+            .ok_or_else(|| format!("{app} has no session"))?
+            .status = lines;
         self.redraw(io);
         Ok(())
     }

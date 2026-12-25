@@ -73,7 +73,11 @@ fn refresh(port: u16, path: &str, tab: &Mutex<State>) {
         return;
     };
     s.error.clear();
-    s.scroll = s.scroll.min(view.cursor).max(view.cursor.saturating_sub(FIT - 1)).max(0);
+    s.scroll = s
+        .scroll
+        .min(view.cursor)
+        .max(view.cursor.saturating_sub(FIT - 1))
+        .max(0);
     s.view = view;
 }
 
@@ -147,7 +151,11 @@ impl Tab for Remote {
         let s = lock(&self.state);
         let mut b: [Soft; 8] = Default::default();
         for (b, label) in b.iter_mut().zip(&s.view.buttons) {
-            let look = if label.is_empty() { Look::Neutral } else { Look::On };
+            let look = if label.is_empty() {
+                Look::Neutral
+            } else {
+                Look::On
+            };
             *b = Soft::new(label, look);
         }
         (b, s.view.hint.clone())
@@ -177,7 +185,11 @@ impl Tab for Remote {
             cursor: v.cursor as i32,
             scroll: s.scroll as i32,
             breadcrumb: &v.title,
-            status: if s.error.is_empty() { &v.status } else { &s.error },
+            status: if s.error.is_empty() {
+                &v.status
+            } else {
+                &s.error
+            },
             empty_text: "Nothing to show",
         };
         render_list(c, t, &view, TOP, W, ROW, BOTTOM);

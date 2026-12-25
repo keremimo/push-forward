@@ -152,15 +152,23 @@ mod tests {
     }
 
     fn values(r: &mut Rules, all: &[u8]) -> Vec<u8> {
-        all.iter().map(|v| r.turn("cc:0:71", *v).unwrap().4).collect()
+        all.iter()
+            .map(|v| r.turn("cc:0:71", *v).unwrap().4)
+            .collect()
     }
 
     #[test]
     fn values_go_from_low_to_high() {
-        assert_eq!(values(&mut rules(false, "cc"), &[0, 64, 127]), [10, 55, 100]);
+        assert_eq!(
+            values(&mut rules(false, "cc"), &[0, 64, 127]),
+            [10, 55, 100]
+        );
         assert_eq!(values(&mut rules(false, "note"), &[0, 127]), [0, 100]);
         // a knob: from the low end, never outside
-        assert_eq!(values(&mut rules(true, "cc"), &[1, 5, 127, 127, 63, 63]), [10, 15, 14, 13, 76, 100]);
+        assert_eq!(
+            values(&mut rules(true, "cc"), &[1, 5, 127, 127, 63, 63]),
+            [10, 15, 14, 13, 76, 100]
+        );
     }
 
     #[test]

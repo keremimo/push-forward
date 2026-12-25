@@ -47,9 +47,14 @@ pub fn push_with(ask: Box<dyn Ask>, change: impl FnOnce(&mut Value)) -> (Arc<Pus
 
 /// Lines of a file in crates/compare/rec.
 pub fn recording(file: &str) -> Vec<Value> {
-    let path = format!("{}/../../../crates/compare/rec/{file}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/../../../crates/compare/rec/{file}",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let text = std::fs::read_to_string(path).unwrap();
-    text.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    text.lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
 }
 
 /// FNV-1a, as in the recordings.
@@ -117,12 +122,25 @@ fn same_pictures_as_go() {
             }
             "homeLEDs" => {
                 let (pads, ccs) = home::lights(&home);
-                assert_eq!(serde_json::json!([pads, ccs]), serde_json::json!([v, line[2]]), "{case}");
+                assert_eq!(
+                    serde_json::json!([pads, ccs]),
+                    serde_json::json!([v, line[2]]),
+                    "{case}"
+                );
             }
             "input" if case.starts_with("splash/") && v == stars::TEXT => {
-                let all = line[4].as_array().unwrap().iter().map(|s| floats(s).try_into().unwrap());
+                let all = line[4]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|s| floats(s).try_into().unwrap());
                 let mut c = canvas();
-                stars::draw(&mut c, &stars::Stars::of(all.collect()), &text(&line[2]), line[3].as_f64().unwrap());
+                stars::draw(
+                    &mut c,
+                    &stars::Stars::of(all.collect()),
+                    &text(&line[2]),
+                    line[3].as_f64().unwrap(),
+                );
                 drawn = Some((1, c));
             }
             "input" if case.starts_with("message/") && v.is_array() => {
@@ -162,7 +180,12 @@ fn home_view(v: &Value) -> home::View {
         }
     };
     home::View {
-        entries: v["Entries"].as_array().into_iter().flatten().map(entry).collect(),
+        entries: v["Entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(entry)
+            .collect(),
         cursor: v["Cursor"].as_u64().unwrap_or(0) as usize,
         last: v["Last"].as_str().unwrap_or("").into(),
         notice: v["Notice"].as_str().unwrap_or("").into(),
