@@ -61,8 +61,8 @@ for KEY in "${KEYS[@]}"; do
     WHERE="$(in_repo "$KEY")"
     [[ -z "$WHERE" ]] || die "the private key $KEY is inside the repo. Move it out."
 done
-# Any other one: in git, new, or ignored
-FOUND="$(git ls-files --cached --others -- ':(icase)*.key' | grep -vE '^hacks/push-manager/daemon/src/update/tests/sign/test-only-[a-z0-9]+\.key$' || true)"
+# Any other one: in git, new, or ignored. Not in what cargo downloaded for the builds: a crate has a public one
+FOUND="$(git ls-files --cached --others -- ':(icase)*.key' | grep -vE '^hacks/push-manager/daemon/src/update/tests/sign/test-only-[a-z0-9]+\.key$|^hacks/push-(manager|catalog)/build/cargo/registry/' || true)"
 [[ -z "$FOUND" ]] || die "private keys in the repo. Move them out:"$'\n'"$FOUND"
 
 CHANGES="$(git status --porcelain --untracked-files=all)"
