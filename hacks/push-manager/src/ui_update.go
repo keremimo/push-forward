@@ -12,8 +12,11 @@ package main
 // Text here reaches the screen: ASCII only (see CLAUDE.md).
 
 import (
+	"context"
+	"encoding/json"
 	"image"
 	"image/color"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -32,8 +35,7 @@ const (
 )
 
 var (
-	updateChecker *update.Checker // set by startUpdateChecker
-	updatePrompt  = &update.Prompt{Open: CCScreenBot8, OK: CCScreenBot7, Cancel: CCScreenBot8, Timeout: updPromptWait}
+	updatePrompt = &update.Prompt{Open: CCScreenBot8, OK: CCScreenBot7, Cancel: CCScreenBot8, Timeout: updPromptWait}
 
 	updMu         sync.Mutex
 	updNotice     string
@@ -54,30 +56,27 @@ func colorIdx(name string) uint8 { i, _ := push3.ColorByName(name); return i }
 
 // updatePending is the version the bar offers, if any.
 var updatePending = func() (string, bool) { // var: tests
-	if updateChecker == nil {
-		return "", false
-	}
-	return updateChecker.Pending()
+	v := updateNow().Offer
+	return v, v != ""
 }
 
 // updateNeedsInstaller is the version that only install.sh can bring, if any. It
 // gets the bar, but no button.
 var updateNeedsInstaller = func() (string, bool) { // var: tests
-	if updateChecker == nil {
-		return "", false
-	}
-	return updateChecker.NeedsInstaller()
+	v := updateNow().Installer
+	return v, v != ""
 }
 
 // updateInstall runs when the user presses OK.
 func updateInstall(version string) {
-	if updateAPI == nil {
-		updateNote("Install is not available")
-		return
-	}
-	if err := updateAPI.Install(version); err != nil {
-		updateNote(err.Error())
-	}
+	go func() { // the answer can take seconds
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		body, _ := json.Marshal(map[string]string{"version": version})
+		if err := asked(parts.Ask(ctx, "updates", handleUpdate, http.MethodPost, "/api/update/apply", body)); err != nil {
+			updateNote(err.Error())
+		}
+	}()
 }
 
 func updateNote(msg string) {
@@ -134,14 +133,12 @@ func asciiLine(s string, n int) string {
 // updateBarText picks what the bar says: progress, then a short note, then
 // the last result (a few seconds), then the plain offer.
 func updateBarText(version string, now time.Time) string {
-	if updateApplier != nil {
-		switch st := updateApplier.State(); st.Phase {
-		case "":
-		case "failed":
-			return asciiLine("Update failed: "+st.Error, 120)
-		default:
-			return "Updating Push Hack to " + st.Version + ": " + st.Phase + "..."
-		}
+	switch st := updateNow(); st.Phase {
+	case "":
+	case "failed":
+		return asciiLine("Update failed: "+st.Error, 120)
+	default:
+		return "Updating Push Hack to " + st.Version + ": " + st.Phase + "..."
 	}
 	updMu.Lock()
 	if now.Before(updUntil) {

@@ -47,6 +47,21 @@ pub struct Paths {
     pub music: PathBuf,
 }
 
+impl Paths {
+    /// In hello.
+    pub fn read(from: &Value) -> Option<Paths> {
+        let path = |key: &str| {
+            let path = from[key].as_str().map(PathBuf::from);
+            path.filter(|p| p.is_absolute())
+        };
+        Some(Paths {
+            index: path("index")?,
+            meta: path("meta")?,
+            music: path("music")?,
+        })
+    }
+}
+
 /// A preset, or a sample.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {

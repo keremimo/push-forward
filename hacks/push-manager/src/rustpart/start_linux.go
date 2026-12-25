@@ -24,18 +24,11 @@ var memfdCreate memfd = unix.MemfdCreate // var: tests
 // launch starts the program from memory: no file that can be old or cut. The
 // other end of link is its standard input, and all that it gets.
 func launch(create memfd) (*exec.Cmd, *net.UnixConn, error) {
-	fd, err := create("pm-parts", unix.MFD_CLOEXEC|unix.MFD_EXEC)
-	if err == unix.EINVAL { // before Linux 6.3
-		fd, err = create("pm-parts", unix.MFD_CLOEXEC)
-	}
+	file, err := inMemory(create)
 	if err != nil {
-		return nil, nil, fmt.Errorf("memfd: %w", err)
-	}
-	file := os.NewFile(uintptr(fd), "pm-parts")
-	defer file.Close()
-	if _, err := file.Write(program); err != nil {
 		return nil, nil, err
 	}
+	defer file.Close()
 	conn, theirs, err := socketPair(unix.SOCK_SEQPACKET)
 	if err != nil {
 		return nil, nil, err
@@ -46,7 +39,7 @@ func launch(create memfd) (*exec.Cmd, *net.UnixConn, error) {
 		path = "/usr/sbin:/usr/bin:/sbin:/bin"
 	}
 	cmd := &exec.Cmd{
-		Path:   fmt.Sprintf("/proc/self/fd/%d", fd),
+		Path:   fmt.Sprintf("/proc/self/fd/%d", file.Fd()),
 		Args:   []string{"pm-parts"}, // never "push-manager": /api/stats looks for that
 		Dir:    "/",
 		Env:    []string{"PATH=" + path},
@@ -58,6 +51,33 @@ func launch(create memfd) (*exec.Cmd, *net.UnixConn, error) {
 		return nil, nil, err
 	}
 	return cmd, conn.(*net.UnixConn), nil
+}
+
+func inMemory(create memfd) (*os.File, error) {
+	fd, err := create("pm-parts", unix.MFD_CLOEXEC|unix.MFD_EXEC)
+	if err == unix.EINVAL { // before Linux 6.3
+		fd, err = create("pm-parts", unix.MFD_CLOEXEC)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("memfd: %w", err)
+	}
+	file := os.NewFile(uintptr(fd), "pm-parts")
+	if _, err := file.Write(program); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+// Become makes this process the Rust program, with these arguments. Comes back only with an error,
+// and then nothing has changed.
+func Become(name string, args ...string) error {
+	file, err := inMemory(memfdCreate)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return syscall.Exec(fmt.Sprintf("/proc/self/fd/%d", file.Fd()), append([]string{name}, args...), os.Environ())
 }
 
 // passes: too much is open or running just now. Other errors of launch stay.

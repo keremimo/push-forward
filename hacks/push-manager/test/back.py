@@ -26,7 +26,7 @@ from drive import BOX, HACKS, MUSIC, OURS, PORT, SCREEN, is_part, processes, unt
 LOG, SHELF = BOX + "/log", OURS + "/files-tmp"
 CONFIG = {"id": "push-manager", "name": "Push Manager", "version": "0.1.0", "port": PORT, "binary": "push-manager",
           "allowed_roots": [MUSIC, "/run/media"], "settings": {"max_upload_size_mb": 2000, "show_hidden_files": False, "read_only": False}}
-SLICES = "files", "picture", "plugins"
+SLICES = "files", "live", "picture", "plugins", "presets", "updates"
 RUST, GO, FAILED, STARTING = (dict.fromkeys(SLICES, x) for x in ("rust", "go", "failed", "starting"))
 BAD = []
 
@@ -71,7 +71,7 @@ def parts():
 def seen():
     """Who answers, not what /api/status says of it."""
     out = {}
-    for part, path in ("files", "/api/%6cist"), ("picture", "/api/display/%73creenshot"), ("plugins", "/api/%70lugins"):
+    for part, path in ("files", "/api/%6cist"), ("picture", "/api/display/%73creenshot"), ("plugins", "/api/%70lugins"), ("updates", "/api/update/%73tatus"), ("presets", "/api/%70resets"), ("live", "/api/live/%74empo"):
         s = ask(path)[0]
         out[part] = {404: "rust", 200: "go"}.get(s, s)
     return out
@@ -176,7 +176,7 @@ def failed_and_works(m, what, limit, starts):
 # --- the groups: rows of the table ---
 
 def go_parts():
-    for text, want in ("files", {**RUST, "files": "go"}), ("picture\n", {**RUST, "picture": "go"}), ("plugins\n", {**RUST, "plugins": "go"}), ("all", GO), ("# mine\nfiles # why\npicture\nplugins\n", GO), ("nonsense\nfile\n\0\xff\n", RUST), ("\ufeffALL\r\n", GO), ("", RUST):
+    for text, want in ("files", {**RUST, "files": "go"}), ("picture\n", {**RUST, "picture": "go"}), ("plugins\n", {**RUST, "plugins": "go"}), ("all", GO), ("# mine\nfiles # why\npicture\nplugins\nlive\npresets\nupdates\n", GO), ("nonsense\nfile\n\0\xff\n", RUST), ("\ufeffALL\r\n", GO), ("", RUST):
         m = Manager(go_parts=text)
         s = m.state(want, 20)
         check("go-parts %r: %s" % (text, want), s is not None and seen() == want, (parts(), seen()))

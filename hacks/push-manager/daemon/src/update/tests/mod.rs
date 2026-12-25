@@ -20,11 +20,13 @@ pub const OLD: &str = "0.1.10-alpha";
 pub const NEW: &str = "0.1.11-alpha";
 
 thread_local! {
-    static CUT: RefCell<Option<Box<dyn FnMut(&str)>>> = const { RefCell::new(None) };
+    static CUT: RefCell<Cut> = const { RefCell::new(None) };
 }
 
 /// Called at each point of this thread where the power can go.
-pub fn on_cut(f: Option<Box<dyn FnMut(&str)>>) {
+type Cut = Option<Box<dyn FnMut(&str)>>;
+
+pub fn on_cut(f: Cut) {
     CUT.set(f);
 }
 
@@ -415,7 +417,7 @@ fn the_page_checks_installs_and_acknowledges() {
     );
     let soon = (429, "checked less than a minute ago\n".into());
     assert_eq!(ask(&u, "POST", "check", ""), soon);
-    part.said(r#"{"update":{"off":false,"offer":"0.1.11-alpha","installer":"","phase":"","version":"","error":""}}"#);
+    part.said(r#"{"update":{"off":false,"offer":"0.1.11-alpha","installer":"","refused":"","phase":"","version":"","error":""}}"#);
 
     let (_, text) = ask(&u, "POST", "dismiss", r#"{"version":"0.1.11-alpha"}"#);
     assert!(
@@ -543,7 +545,7 @@ fn without_an_address_nothing_is_asked_and_nothing_offered() {
     let u = updates(&w, &part);
     u.begin();
     part.said(
-        r#"{"update":{"off":true,"offer":"","installer":"","phase":"","version":"","error":""}}"#,
+        r#"{"update":{"off":true,"offer":"","installer":"","refused":"","phase":"","version":"","error":""}}"#,
     );
     assert_eq!(w.run(&release).unwrap_err(), NO_ADDRESS);
     let (_, text) = ask(&u, "GET", "status", "");
@@ -592,7 +594,10 @@ fn the_helper_starts_with_its_words() {
     let dir = path("update");
     assert_eq!(
         said,
-        format!("-finish-update -update-dir {} b=c\n/\n", dir.display())
+        format!(
+            "-finish-update -finish-in-rust -update-dir {} b=c\n/\n",
+            dir.display()
+        )
     );
     assert_eq!(real.layout(), 0);
     assert_eq!(real.loaded_hook(), None);

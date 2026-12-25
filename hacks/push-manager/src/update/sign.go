@@ -135,3 +135,6 @@ func decodeSignature(file []byte) (minisign.Signature, error) {
 	}
 	return minisign.DecodeSignature(string(file))
 }
+
+// KeyTexts: both lists as they are built in, for the Rust part.
+func KeyTexts() (release, bench string) { return releaseKeys, benchKeys }

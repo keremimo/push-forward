@@ -52,7 +52,7 @@ func switchVst3(want bool) (restarting bool, err error) {
 	if turn.held() {
 		return false, heldErr()
 	}
-	if updateRunningFn() { // it restarts us: Live would stay stopped
+	if turn.updates() { // it restarts us: Live would stay stopped
 		return false, errUpdateRuns
 	}
 	return vst3.Set(want)

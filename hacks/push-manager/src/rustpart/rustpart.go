@@ -23,11 +23,11 @@ import (
 )
 
 // known: the slices that the part must have, all of them.
-var known = []string{"files", "picture", "plugins"}
+var known = []string{"files", "live", "picture", "plugins", "presets", "updates"}
 
 // single: slices with one owner, Go or the part, because both would write the same files. Go's own
 // code answers only when Go is the owner, never "in the meantime".
-var single = map[string]bool{"plugins": true}
+var single = map[string]bool{"plugins": true, "presets": true, "updates": true}
 
 // limits. var: tests
 var limits = times{
@@ -87,6 +87,41 @@ type Hello struct {
 	Recipes     any      `json:"recipes"`
 	Environment []string `json:"environment"` // ours, for the start of Live
 	BridgeURL   string   `json:"bridge_url"`  // of our yabridge. Empty: this build has none
+
+	Updates *Updates `json:"updates"` // nil: without
+	Presets *Presets `json:"presets"` // nil: without
+	Script  string   `json:"script"`  // Live's folder Remote Scripts
+}
+
+// Updates: settings of the slice "updates".
+type Updates struct {
+	URL         string `json:"url"` // of the list of releases. Empty: this build never updates
+	Slug        string `json:"slug"`
+	ReleaseKeys string `json:"release_keys"`
+	BenchKeys   string `json:"bench_keys"`
+	Dir         string `json:"dir"`
+	Hacks       string `json:"hacks"`
+	Logs        string `json:"logs"`
+	Script      string `json:"script"` // where the Remote Script PushHack goes
+	Init        string `json:"init"`
+}
+
+// Presets: files of the slice "presets".
+type Presets struct {
+	Index string `json:"index"`
+	Meta  string `json:"meta"`
+	Music string `json:"music"`
+}
+
+// Update: news of the slice "updates", for the bar on the Push's screen.
+type Update struct {
+	Off       bool   `json:"off"`       // this build has no address
+	Offer     string `json:"offer"`     // version
+	Installer string `json:"installer"` // version that only install.sh can bring
+	Refused   string `json:"refused"`   // why the newest cannot be used
+	Phase     string `json:"phase"`
+	Version   string `json:"version"`
+	Error     string `json:"error"`
 }
 
 // Paths of the slice "plugins".
@@ -108,6 +143,15 @@ func (h Hello) check() error {
 	all := append([]string{h.ConfigDir, h.Files, h.Media}, h.Roots...)
 	if p := h.Plugins; p != nil {
 		all = append(all, p.Dir, p.VST3, p.Library, p.Configs, p.Database, p.Folders, p.Racks, p.PushDisplay, p.Backup, p.Marker)
+	}
+	if h.Script != "" {
+		all = append(all, h.Script)
+	}
+	if u := h.Updates; u != nil {
+		all = append(all, u.Dir, u.Hacks, u.Logs, u.Script, u.Init)
+	}
+	if p := h.Presets; p != nil {
+		all = append(all, p.Index, p.Meta, p.Music)
 	}
 	for _, p := range all {
 		if !filepath.IsAbs(p) || !utf8.ValidString(p) { // JSON would change it
@@ -142,14 +186,15 @@ type Config struct {
 	Battery func() (percent int, status string, ok bool) // for /api/stats
 	Logf    func(string, ...any)
 
-	Turn     func(do string) (refused string) // may the part begin? "" is yes, else a text for the user
-	TurnOver func(died bool)                  // died: the part ended and had it still. Its process is gone
-	Newest   func(names []string)             // plugins that Live got at this restart
+	Turn     func(do string) (refused string)    // may the part begin? "" is yes, else a text for the user
+	TurnOver func(do string, died bool)          // died: the part ended and had it still. Its process is gone
+	Newest   func(names []string)                // plugins that Live got at this restart
 	Show     func(lines []Line, d time.Duration) // on the Push's screen
 	Fetch    func(ctx context.Context, url string, size int64, to io.Writer) error
-	// Once, when Go becomes the owner of the single slices, and no process of the part is left. Comes
-	// back when Go may begin: until then they get 503, but from the start with go-parts
-	TakeOver func()
+	Update   func(Update) // does not wait
+	// Once for each single slice, when Go becomes its owner, and no process of the part is left. Comes
+	// back when Go may begin: until then it gets 503, but from the start with go-parts
+	TakeOver func(slice string)
 }
 
 // Line of text for the screen.
@@ -167,8 +212,8 @@ type Part struct {
 
 	mu      sync.Mutex
 	state   string
-	owner   bool // Go is it for the single slices
-	held    bool // starting, but a drive that hangs holds us up, and that can take days
+	owner   map[string]bool // single slices that are Go's
+	held    bool            // starting, but a drive that hangs holds us up, and that can take days
 	quiet   bool
 	talks   *run          // had hello
 	ready   *run          // answers
@@ -185,16 +230,17 @@ const (
 
 // Start returns at once, the part comes later.
 func Start(c Config) *Part {
-	p := &Part{c: c, lim: limits, memfd: memfdCreate, state: starting, quiet: c.Hello.Quiet, changed: make(chan struct{})}
+	p := &Part{c: c, lim: limits, memfd: memfdCreate, state: starting, quiet: c.Hello.Quiet, changed: make(chan struct{}), owner: map[string]bool{}}
 	p.chosen = goParts(c.GoParts, c.Logf)
 	p.c.Hello.Owns = []string{}
-	for s := range single {
-		if !p.chosen[s] {
+	for _, s := range known {
+		switch {
+		case !single[s]:
+		case p.chosen[s]:
+			go p.takeOver(s)
+		default:
 			p.c.Hello.Owns = append(p.c.Hello.Owns, s)
 		}
-	}
-	if len(p.c.Hello.Owns) == 0 {
-		go p.takeOver()
 	}
 	p.c.Hello.Environment = environment(c.Hello.Environment, c.Logf)
 	if len(p.chosen) == len(known) {
@@ -256,7 +302,7 @@ func (p *Part) Route(slice string, own http.HandlerFunc) http.HandlerFunc {
 			run.serve(w, r, back)
 		case back != nil:
 			back(w, r)
-		case own != nil && p.owns():
+		case own != nil && p.owns(slice):
 			own(w, r)
 		default:
 			away(w)
@@ -270,21 +316,21 @@ func away(w http.ResponseWriter) {
 	http.Error(w, "Push Manager is starting this part again. Try again in a moment.", http.StatusServiceUnavailable)
 }
 
-func (p *Part) owns() bool {
+func (p *Part) owns(slice string) bool {
 	if p == nil {
 		return false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.owner
+	return p.owner[slice]
 }
 
-func (p *Part) takeOver() {
+func (p *Part) takeOver(slice string) {
 	if p.c.TakeOver != nil {
-		p.c.TakeOver()
+		p.c.TakeOver(slice)
 	}
 	p.mu.Lock()
-	p.owner = true
+	p.owner[slice] = true
 	p.mu.Unlock()
 }
 
@@ -387,8 +433,8 @@ func (p *Part) giveUp(state, why string) {
 	p.mu.Lock()
 	p.change(state, nil)
 	p.mu.Unlock()
-	if len(p.c.Hello.Owns) > 0 { // else Go is the owner since the start
-		go p.takeOver()
+	for _, s := range p.c.Hello.Owns { // the others are Go's since the start
+		go p.takeOver(s)
 	}
 }
 
@@ -541,14 +587,14 @@ func (p *Part) workEnds(r *run, worked <-chan struct{}) {
 	})
 	<-worked
 	slow.Stop()
-	if r.turn != 0 {
-		p.turnOver(true)
+	for _, do := range r.turns {
+		p.turnOver(do, true)
 	}
 }
 
-func (p *Part) turnOver(died bool) {
+func (p *Part) turnOver(do string, died bool) {
 	if p.c.TurnOver != nil {
-		p.c.TurnOver(died)
+		p.c.TurnOver(do, died)
 	}
 }
 

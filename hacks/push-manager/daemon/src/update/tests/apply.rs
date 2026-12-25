@@ -128,6 +128,7 @@ fn bad_releases_leave_all_as_it_is() {
     }
     let nothing: Change = |_, _| {};
     // change before the build, after it, error, archive asked for
+    #[allow(clippy::type_complexity)]
     let cases: [(fn(&mut World), Change, &str, bool); 24] = [
         (
             |_| {},

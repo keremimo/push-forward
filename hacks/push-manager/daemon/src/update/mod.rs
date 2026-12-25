@@ -32,7 +32,6 @@ use rustix::rand::{GetRandomFlags, getrandom};
 use serde_json::{Map, Value, json};
 use settings::Settings;
 use sign::Key;
-use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -238,7 +237,7 @@ impl Machine for Real {
             .filter_map(|pair| pair.split_once('='));
         let mut command = Command::new(program);
         command
-            .args([OsStr::new(finish::FINISH), OsStr::new("-update-dir")])
+            .args([finish::FINISH, finish::IN_RUST, "-update-dir"])
             .arg(&self.paths.dir)
             .env_clear()
             .envs(pairs)
@@ -288,6 +287,8 @@ pub struct Bar {
     pub offer: String,
     /// The version that only install.sh can bring.
     pub installer: String,
+    /// Why the newest release cannot be used.
+    pub refused: String,
     pub apply: ApplyState,
 }
 
@@ -380,6 +381,7 @@ impl Updates {
             off: status.no_address,
             offer,
             installer,
+            refused: status.refused,
             apply: self.state(),
         }
     }

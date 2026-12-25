@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"net/http"
@@ -10,22 +11,24 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/federico-pepe/ableton-push-hack/core/gfx/widgets"
 
 	"push-manager/brand"
+	"push-manager/rustpart"
 )
 
 // wireUpdates starts the update routes in a temp folder that has the cache of
 // the original project's build. settings: content of settings.json, or "".
-func wireUpdates(t *testing.T, settings string) *http.ServeMux {
+func wireUpdates(t *testing.T, settings string) http.Handler {
 	t.Helper()
 	return wireUpdatesAs(t, "0.2.1-alpha", settings)
 }
 
 const oldState = `{"format":1,"releases":[{"tag":"v9.9.9","version":"9.9.9","url":"https://github.com/x"}]}`
 
-func wireUpdatesAs(t *testing.T, as, settings string) *http.ServeMux {
+func wireUpdatesAs(t *testing.T, as, settings string) http.Handler {
 	t.Helper()
 	root := t.TempDir()
 	dir := filepath.Join(root, "update")
@@ -44,14 +47,14 @@ func wireUpdatesAs(t *testing.T, as, settings string) *http.ServeMux {
 			t.Fatal(err)
 		}
 	}
-	version, checker, applier, api, was := buildVersion, updateChecker, updateApplier, updateAPI, updateDir
+	version, own, was := buildVersion, ownUpdates.Load(), updateDir
 	t.Cleanup(func() {
-		buildVersion, updateChecker, updateApplier, updateAPI, updateDir = version, checker, applier, api, was
+		buildVersion, updateDir = version, was
+		ownUpdates.Store(own)
 	})
-	buildVersion = as
-	mux := http.NewServeMux()
-	startUpdateChecker(filepath.Join(hack, "hack.json"), mux)
-	return mux
+	buildVersion, updateDir = as, dir
+	startUpdateChecker(filepath.Join(hack, "hack.json"))
+	return http.HandlerFunc(handleUpdate)
 }
 
 func ask(h http.Handler, method, path, body string) (int, string) {
@@ -151,6 +154,59 @@ func TestOldCacheIsNeverShown(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(updateDir, file)); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+// The Rust part owns the updates: the screen shows its news.
+func TestScreenShowsNewsOfThePart(t *testing.T) {
+	was := partUpdate.Load()
+	t.Cleanup(func() { partUpdate.Store(was) })
+	news := func(u rustpart.Update) { partUpdate.Store(&u) }
+	news(rustpart.Update{Offer: "1.2.0"})
+	if v, ok := updatePending(); !ok || v != "1.2.0" {
+		t.Errorf("%q %v", v, ok)
+	}
+	news(rustpart.Update{Installer: "1.3.0", Refused: "not signed by us"})
+	if v, ok := updateNeedsInstaller(); !ok || v != "1.3.0" {
+		t.Errorf("%q %v", v, ok)
+	}
+	sp := &StatsPanel{loaded: true, busy: true}
+	if _, right := sp.lines(); !strings.Contains(fmt.Sprint(right), "not signed by us") {
+		t.Errorf("System tab: %v", right)
+	}
+	news(rustpart.Update{Phase: "installing", Version: "1.2.0"})
+	if s := updateBarText("1.2.0", time.Now()); s != "Updating Push Hack to 1.2.0: installing..." {
+		t.Error(s)
+	}
+	news(rustpart.Update{Phase: "failed", Error: "no room"})
+	if s := updateBarText("1.2.0", time.Now()); s != "Update failed: no room" {
+		t.Error(s)
+	}
+	if code, body := ask(http.HandlerFunc(handleUpdate), "GET", "/api/update/status", ""); code != http.StatusConflict {
+		t.Errorf("our own code answers: %d %s", code, body)
+	}
+}
+
+// The Rust part owns the presets: we read its files when they are new.
+func TestPresetsOfThePart(t *testing.T) {
+	index, meta := presetIndexPath, presetMetaPath
+	t.Cleanup(func() { presetIndexPath, presetMetaPath = index, meta; presetIndex = nil })
+	dir := t.TempDir()
+	presetIndexPath, presetMetaPath = filepath.Join(dir, "presets.json"), filepath.Join(dir, "preset_meta.json")
+	put := func(path, text string, age time.Duration) {
+		at := time.Now().Add(-age)
+		if err := errors.Join(os.WriteFile(path, []byte(text), 0o644), os.Chtimes(path, at, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(presetIndexPath, `[{"name":"a","path":"/a","type":"preset"}]`, time.Hour)
+	if n, favs := len(QueryPresets(PresetFilter{})), len(QueryPresets(PresetFilter{FavOnly: true})); n != 1 || favs != 0 {
+		t.Errorf("%d, %d", n, favs)
+	}
+	put(presetIndexPath, `[{"name":"a","path":"/a","type":"preset"},{"name":"b","path":"/b","type":"preset"}]`, time.Minute)
+	put(presetMetaPath, `{"/b":{"favourite":true,"tags":null}}`, time.Minute)
+	if n, favs := len(QueryPresets(PresetFilter{})), len(QueryPresets(PresetFilter{FavOnly: true})); n != 2 || favs != 1 {
+		t.Errorf("%d, %d", n, favs)
 	}
 }
 

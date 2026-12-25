@@ -24,6 +24,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// Word in the command line of the helper. Push Managers of all versions look for it.
 pub const FINISH: &str = "-finish-update";
+/// More for Go's main: it hands over to this program.
+pub const IN_RUST: &str = "-finish-in-rust";
 pub const RESULT: &str = "last_result.json";
 
 const MANAGER: &str = "push-hack-push-manager";

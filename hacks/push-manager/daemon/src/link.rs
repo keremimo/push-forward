@@ -2,6 +2,7 @@
 //! descriptor with it.
 
 use crate::log;
+use crate::presets;
 use crate::run::{On, Stop};
 use crate::update::{self, Bar};
 use crate::web::{Refused, busy};
@@ -115,6 +116,10 @@ pub struct Hello {
     pub plugins: Option<Paths>,
     /// Of the slice "updates". None: a Go that does not know it.
     pub updates: Option<update::Paths>,
+    /// Of the slice "presets". None: the same.
+    pub presets: Option<presets::Paths>,
+    /// Live's folder Remote Scripts, for the slice "live". None: the same.
+    pub script: Option<PathBuf>,
     /// recipes.json, see `plugins::recipe`.
     pub recipes: Vec<Value>,
     /// Go's own, "A=b", to start Live with.
@@ -350,6 +355,7 @@ impl Link {
             "off": bar.off,
             "offer": bar.offer,
             "installer": bar.installer,
+            "refused": bar.refused,
             "phase": bar.apply.phase,
             "version": bar.apply.version,
             "error": bar.apply.error,
@@ -685,6 +691,14 @@ impl Hello {
             updates: match &from["updates"] {
                 Value::Null => None,
                 all => Some(update::Paths::read(all).ok_or("updates")?),
+            },
+            presets: match &from["presets"] {
+                Value::Null => None,
+                all => Some(presets::Paths::read(all).ok_or("presets")?),
+            },
+            script: match &from["script"] {
+                Value::Null => None,
+                _ => Some(path("script")?),
             },
             recipes: list("recipes")?,
             environment: texts("environment")?,

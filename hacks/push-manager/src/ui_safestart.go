@@ -128,11 +128,11 @@ func (u *updatePrep) press() {
 }
 
 func (u *updatePrep) run(cancel bool) {
-	do := safeStart.Prepare
+	path, own := "/api/safestart/prepare", handleSafeStartPrepare
 	if cancel {
-		do = safeStart.ScreenOn
+		path, own = "/api/safestart/on", handleSafeStartOn
 	}
-	err := safeStartDo(do)
+	err := askSafeStart(path, own)
 	st := safeStart.State()
 	switch {
 	case err != nil:

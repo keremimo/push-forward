@@ -70,6 +70,17 @@ fn main() {
     {
         std::process::exit(live::guard());
     }
+    // the same: Go's main hands over to us after an update
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args
+        .first()
+        .is_some_and(|arg| arg == update::finish::FINISH)
+    {
+        let _ = rustix::thread::set_name(c"pm-update");
+    }
+    if let Some(code) = update::finish::main(&args) {
+        std::process::exit(code);
+    }
     // else it is the number in /proc/self/fd/N. pkill and /api/stats of others look at it
     let _ = rustix::thread::set_name(c"pm-parts");
     let mut ready = Vec::new();
@@ -85,10 +96,29 @@ fn main() {
     if plugins {
         ready.push("plugins");
     }
+    // update and safe start: both change what the next start of Push finds
+    if update::READY && safestart::READY {
+        ready.push("updates");
+    }
+    if presets::READY {
+        ready.push("presets");
+    }
+    if script::READY {
+        ready.push("live");
+    }
     let routes = |app: std::sync::Arc<web::App>| {
-        let routes = files::routes(app.clone())
+        let mut routes = files::routes(app.clone())
             .merge(system::routes(app.clone()))
             .merge(picture::routes(app.clone()));
+        if let Some(script) = script::Script::new(&app.hello) {
+            routes = routes.merge(script::routes(script));
+        }
+        if app.owns("updates") {
+            routes = routes.merge(updates(&app));
+        }
+        if app.owns("presets") {
+            routes = routes.merge(list_of_presets(&app));
+        }
         let owner = owner::Owner::new(&app).filter(|_| plugins);
         let Some(owner) = owner else { return routes };
         let wine = winplugins::Host::new(&owner.app, std::path::Path::new("/data/push-hack"));
@@ -108,6 +138,41 @@ fn main() {
             ))
     };
     web::exit(web::run(&ready, routes))
+}
+
+/// Comes back when an update that was cut off is ended: before that nobody may ask.
+#[cfg(target_os = "linux")]
+fn updates(app: &std::sync::Arc<web::App>) -> axum::Router {
+    let mut routes = axum::Router::new();
+    if let Some(updates) = update::Updates::new(app) {
+        updates.begin();
+        routes = routes.merge(update::routes(updates));
+    }
+    if let Some(paths) = &app.hello.plugins {
+        let asks = app.clone();
+        let quiet = move || asks.quiet();
+        let environment = app.hello.environment.clone();
+        let guard = safestart::Guard::new(&paths.push_display, environment, quiet);
+        let changes = safestart::Changes::new(std::sync::Arc::new(guard), app.link.clone());
+        routes = routes.merge(safestart::routes(changes));
+    }
+    routes
+}
+
+/// And the line in Live's log.
+#[cfg(target_os = "linux")]
+fn list_of_presets(app: &std::sync::Arc<web::App>) -> axum::Router {
+    let hello = &app.hello;
+    if let (Some(plugins), Some(updates)) = (&hello.plugins, &hello.updates) {
+        let (configs, hacks) = (plugins.configs.clone(), updates.hacks.clone());
+        live_log::begin(configs, hacks, hello.version.clone());
+    }
+    let Some(paths) = hello.presets.clone() else {
+        return axum::Router::new();
+    };
+    let presets = presets::Presets::new(paths);
+    presets.begin();
+    presets::routes(presets)
 }
 
 #[cfg(not(target_os = "linux"))]

@@ -33,9 +33,9 @@ type run struct {
 	names     chan []string // from "ready"
 	end       chan struct{} // closed by stop
 	once      sync.Once
-	why       string      // set by stop
-	work      chan func() // from listen, one after the other: what can take long. turn is only for them
-	turn      uint64      // number of the turn that the part has. 0: none
+	why       string            // set by stop
+	work      chan func()       // from listen, one after the other: what can take long. turns is only for them
+	turns     map[uint64]string // that the part has, by number: what for
 
 	sending sync.Mutex
 
@@ -59,6 +59,7 @@ func newRun(p *Part, cmd *exec.Cmd, link *net.UnixConn) *run {
 		names:  make(chan []string, 1),
 		end:    make(chan struct{}),
 		work:   make(chan func(), 100),
+		turns:  map[uint64]string{},
 		conns:  map[*conn]struct{}{}, files: map[uint64]*handed{}, waiting: map[uint64]chan *os.File{},
 	}
 	r.setProxy()
@@ -202,12 +203,13 @@ func (r *run) take(text []byte, with []*os.File) error {
 				return errors.New("turn_over: no number")
 			}
 			r.later(func() {
-				if r.turn != t.N {
+				do, ok := r.turns[t.N]
+				if !ok {
 					r.p.c.Logf("parts: message ignored: turn_over %d, it does not have this turn", t.N)
 					return
 				}
-				r.turn = 0
-				r.p.turnOver(false)
+				delete(r.turns, t.N)
+				r.p.turnOver(do, false)
 			})
 		case key == "newest" && len(with) == 0:
 			var names []string
@@ -216,6 +218,14 @@ func (r *run) take(text []byte, with []*os.File) error {
 			}
 			if r.p.c.Newest != nil {
 				r.later(func() { r.p.c.Newest(names) })
+			}
+		case key == "update" && len(with) == 0:
+			var u Update
+			if err := json.Unmarshal(value, &u); err != nil {
+				return errors.New("update: bad fields")
+			}
+			if r.p.c.Update != nil {
+				r.p.c.Update(u) // does not wait
 			}
 		case key == "show" && len(with) == 0:
 			var s struct {
@@ -264,7 +274,7 @@ func (r *run) giveTurn(n uint64, do string) {
 		refused = r.p.c.Turn(do)
 	}
 	if refused == "" {
-		r.turn = n
+		r.turns[n] = do
 	}
 	r.tell("turn", struct {
 		N       uint64 `json:"n"`

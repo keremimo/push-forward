@@ -9,10 +9,12 @@ mod tree;
 
 pub use routes::routes;
 
+use crate::link::Hello;
 use serde_json::{Map, Value, json};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// All routes are here.
@@ -48,6 +50,15 @@ pub struct Plugin {
 }
 
 impl Script {
+    /// None: a Go that does not know this slice.
+    pub fn new(hello: &Hello) -> Option<Arc<Script>> {
+        Some(Arc::new(Script {
+            address: ([127, 0, 0, 1], 7704).into(),
+            root: hello.script.clone()?,
+            folders: hello.plugins.as_ref()?.folders.clone(),
+        }))
+    }
+
     /// One request. `space` "": a command of the script itself. Gives "data". Waits: never from a
     /// thread that draws or reads buttons.
     pub fn call(

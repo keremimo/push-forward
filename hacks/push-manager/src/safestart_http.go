@@ -7,12 +7,15 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -62,7 +65,7 @@ func safeStartBlocked() error {
 	switch {
 	case turn.job():
 		return errPluginJob
-	case updateRunningFn():
+	case turn.updates():
 		return errUpdateRuns
 	case turn.live():
 		return errors.New("Live is restarting. Try again when it is done.")
@@ -76,7 +79,7 @@ var errHacksRun = errors.New("Hacks are being turned off or on. Try again when i
 
 // heldErr: why "held" is on, for the user.
 func heldErr() error {
-	if safeStart.Running() {
+	if safeStart.Running() || turn.out == "prepare" {
 		return errHacksRun
 	}
 	return errHeld
@@ -101,6 +104,26 @@ func safeStartDo(do func() error) error {
 		st.Unlock()
 	}()
 	return do()
+}
+
+// askSafeStart: a change by who owns it, for the SYSTEM tab. It waits for all hacks: never where the
+// screen is drawn or a button is read.
+func askSafeStart(path string, own http.HandlerFunc) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	return asked(parts.Ask(ctx, "updates", own, http.MethodPost, path, nil))
+}
+
+// asked: the refusal in an answer, JSON or plain text.
+func asked(status int, answer []byte, err error) error {
+	if err != nil || status == http.StatusOK || status == http.StatusAccepted {
+		return err
+	}
+	var a struct{ Error string }
+	if json.Unmarshal(answer, &a) != nil || a.Error == "" {
+		a.Error = strings.TrimSpace(string(answer))
+	}
+	return errors.New(a.Error)
 }
 
 func safeStartChange(w http.ResponseWriter, r *http.Request, do func() error) {

@@ -2,7 +2,7 @@
 # Compare two builds of Push Manager. Run: run.sh [--only GROUP] [--rust SLICES] OLD NEW [WANTED]
 # OLD, NEW: PROGRAM or PROGRAM:go (with a file go-parts that says "all": Go answers).
 # NEW without :go must be answered by Rust: SLICES says which slices are ready, default
-# files,picture,plugins. "-ROUTE" more (files,-roots): this route stays in Go. drive.py proves it with the
+# all. "-ROUTE" more (files,-roots): this route stays in Go. drive.py proves it with the
 # Rust part stopped, so a Go answer cannot pass for a Rust one.
 # Same cases for both, in containers, at most JOBS at the same time (default 4).
 # Exit 0: differences are exactly those in WANTED (default: none). 1: they are not.
@@ -15,13 +15,13 @@ IMAGE=rust:1.92.0-bullseye@sha256:c6d501c039204c21e9fa374f234bd41bdc8b36cfd455a4
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../../.." && pwd)
 
-GROUPS_ALL="web read write links full system picture plugins racks restart folders turns"
+GROUPS_ALL="web read write links full system picture plugins racks restart folders turns others"
 usage() { echo "Usage: run.sh [--only GROUP] [--rust SLICES] OLD[:go] NEW[:go] [WANTED]   (groups: $GROUPS_ALL)"; exit 2; }
-ASKED=$GROUPS_ALL RUST=files,picture,plugins
+ASKED=$GROUPS_ALL RUST=files,live,picture,plugins,presets,updates
 while :; do
     case "${1:-} ${2:-}" in
-        "--only "web|"--only "read|"--only "write|"--only "links|"--only "full|"--only "system|"--only "picture|"--only "plugins|"--only "racks|"--only "restart|"--only "folders|"--only "turns) ASKED=$2; shift 2 ;;
-        "--rust files"|"--rust picture"|"--rust plugins"|"--rust files,"*|"--rust picture,"*|"--rust plugins,"*) RUST=$2; shift 2 ;;
+        "--only "web|"--only "read|"--only "write|"--only "links|"--only "full|"--only "system|"--only "picture|"--only "plugins|"--only "racks|"--only "restart|"--only "folders|"--only "turns|"--only "others) ASKED=$2; shift 2 ;;
+        "--rust "[a-z]*) RUST=$2; shift 2 ;;
         --*) usage ;;
         *) break ;;
     esac

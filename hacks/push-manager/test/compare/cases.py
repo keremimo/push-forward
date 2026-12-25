@@ -381,7 +381,7 @@ def _(t):
         t.expect(len(same) == 1, "answers differ")
 
 
-# All others of Push Manager. They stay in Go: a request must not end in the wrong place
+# All others of Push Manager. A request must not end in the wrong place
 OTHERS = """/ /app.css /app.js /none /api/assets/ /api/assets/a.png /api/assets/../a.png /api/hacks/installed /api/ui/tabs /api/surface /api/surface/session
 /api/surface/status /api/surface/input /api/surface/leave /api/surface/open /api/surface/star /api/vst3 /api/safestart /api/safestart/prepare /api/safestart/on
 /api/display/status /api/display/mode /api/display/image /api/display/direct /api/display/frame /api/midi/events /api/midi/stream /api/midi/filter
@@ -409,6 +409,109 @@ def _(t):
                     first += piece
         lines = first.partition(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
         t.steps.append({"step": "GET " + path, "status": lines[0], "headers": sorted(x for x in lines[1:] if not re.match("(?i)date|content-length|transfer-encoding|connection", x))})
+
+
+# --- others: updates, safe start, presets, the Remote Script ---
+
+@case("others", "updates: a build without an address")
+def _(t):
+    t.start()
+    t.do("/api/update/status", status=200)
+    for route, body in ("check", None), ("apply", {"version": "9.9.9"}), ("apply", {}), ("dismiss", {"version": "9.9.9"}), ("dismiss", {}), ("settings", {"auto_check": False}), ("settings", {}), ("ack", None):
+        t.do("/api/update/" + route)  # wrong method
+        t.post("update/" + route, body)
+    t.do("/api/update/status", name="after it", status=200)
+    t.start()
+    t.do("/api/update/status", name="after a restart", status=200)
+
+
+@case("others", "safe start: nothing installed, and prepared")
+def _(t):
+    t.start()
+    t.do("/api/safestart", status=200)
+    t.post("safestart", None)
+    for route in "prepare", "on":
+        t.do("/api/safestart/" + route)
+        t.post("safestart/" + route, None)
+    for name, text in ("prepared-off", "update\n"), ("newest-plugins", "Vital\nA\n"):
+        t.write(HACKS + "/push-display/guard/" + name, text)
+    t.do("/api/safestart", name="with files", status=200)
+
+
+@case("others", "presets: list, filters, facets, favourites")
+def _(t):
+    for path in ("Core Library/Devices/Instruments/Drift/Low <1>.adv", "Core Library/Racks/Audio Effects/Wide.adg", "Factory Packs/P1/Presets/Instruments/Pads/a.adg",
+                 "User Library/Presets/Instruments/Wavetable/Mine.adv", "User Library/Samples/One Shots/kick ä.wav", "User Library/Samples/x.txt"):
+        t.write("/data/Music/Ableton/" + path, "a")
+    t.start()
+    t.post("presets/refresh", None, status=200)
+    t.do("/api/presets/refresh")
+    for query in "", "?q=w", "?filter=Instruments", "?type=sample", "?rack=rack", "?rack=preset", "?device=Drift", "?subtype=One%20Shots", "?source=User%20Library", "?q=none":
+        t.do("/api/presets" + query, status=200)
+    t.do("/api/presets/facets", status=200)
+    path = "/data/Music/Ableton/User Library/Samples/One Shots/kick ä.wav"
+    for body in {"path": path, "favourite": True}, {"path": path, "tags": ["b", "a<"]}, {"path": path, "favourite": False}, {"path": path, "tags": []}, {}, b"x":
+        t.post("presets/meta", body)
+        t.do("/api/presets?fav=1", name="favourites", status=200)
+        t.do("/api/presets?tag=a", name="a tag", status=200)
+
+
+class Script:
+    """The Remote Script PushHack in Live, made up."""
+
+    def __init__(self, says):
+        self.says, self.heard, self.server = says, [], socket.create_server(("127.0.0.1", 7704))
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        with contextlib.suppress(OSError):
+            while True:
+                with self.server.accept()[0] as c:
+                    ask = json.loads(c.makefile().readline())
+                    self.heard.append(ask)
+                    says = self.says.get((ask.get("ns", ""), ask["cmd"]), {"ok": False, "error": "unknown_cmd"})
+                    c.sendall((says if isinstance(says, str) else json.dumps(says)).encode() + b"\n")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.server.shutdown(socket.SHUT_RDWR)
+        self.server.close()
+
+
+LIVE = "play", "stop", "playing", "tempo", "scale", "plugins", "plugin-tree", "listen", "script"
+
+
+@case("others", "live: the Remote Script")
+def _(t):
+    t.write("/data/Music/Ableton/User Library/Remote Scripts/PushHack/__init__.py", "")
+    t.write("/data/Music/Ableton/User Library/Remote Scripts/PushHack/protocol.py", 'SCRIPT_VERSION = "0.2.0"\n')
+    t.write("/data/Music/Ableton/User Library/Remote Scripts/PushHackBrowser/__init__.py", "")
+    t.start()
+    for route in LIVE:
+        t.do("/api/live/" + route, name=route + ": it does not run", status=200)
+    good = {"ok": True, "id": 1}
+    says = {("", "hello"): {**good, "data": {"protocol": 1, "script_version": "0.1.0"}}, ("transport", "get"): {**good, "data": {"playing": True, "tempo": 128.0}},
+            ("transport", "play"): good, ("transport", "stop"): good, ("notes", "scale"): {**good, "data": {"supported": True, "root": 9, "name": "Minor", "intervals": [0, 2, 3], "mode": True}},
+            ("browser", "list_plugins"): {**good, "data": {"plugins": [{"vendor": "Acme", "name": "Synth", "presets": ["Warm <1>"]}, {"vendor": "", "name": "x"}]}},
+            ("browser", "load"): {**good, "data": {}}, ("browser", "load_sample"): {"ok": False, "error": "not_found"}, ("browser", "load_plugin"): {**good, "data": {}},
+            ("listen", "get"): {**good, "data": {"on": False, "ok": True, "input": None, "x": 1.0}}, ("listen", "on"): {**good, "data": {"on": True}}, ("listen", "off"): {**good, "data": {"on": False}}}
+    with Script(says) as script:
+        for route in LIVE:
+            t.do("/api/live/" + route, name=route + ": it runs", status=200)
+        for body in ({"name": "a", "category": "Drums"}, {"name": "a", "type": "sample"}, {"name": "a", "type": "plugin", "preset": "b"}, {"name": "a", "type": "plugin"}, {}, b"x"):
+            t.post("live/load", body)
+        for body in {"on": True, "port": "P"}, {"on": True}, {"on": False}:
+            t.post("live/listen", body)
+        t.do("/api/live/load")
+        for body in {"name": "PushHack"}, {"name": "PushHackBrowser"}, {"name": "PushHackBrowser"}, b"x":
+            t.post("live/script/remove-old", body)
+        t.do("/api/live/script/remove-old")
+        t.add("what it was asked", {"heard": script.heard})
+    with Script({k: "OK" for k in says}):
+        for route in LIVE:
+            t.do("/api/live/" + route, name=route + ": an old one", status=200)
 
 
 # --- read ---

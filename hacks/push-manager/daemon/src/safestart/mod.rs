@@ -554,6 +554,7 @@ impl Guard {
 
     /// The names of the plugins that a Live restart put in: when Live then crashes, they are the first
     /// to look at. Old install: nothing.
+    #[allow(dead_code)] // Go writes this file for now, see `Link::newest`
     pub fn set_newest(&self, names: &[String]) -> Done {
         if self.open().is_err() {
             return Ok(());

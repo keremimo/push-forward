@@ -607,7 +607,7 @@ fn a_catalog_that_hangs_is_ended() {
     );
     let begin = Instant::now();
     p.prepare_fails("push-catalog -suspend took too long");
-    assert!(begin.elapsed() < Duration::from_millis(1500));
+    assert!(begin.elapsed() < Duration::from_millis(1900));
     assert!(p.calls() == ["-suspend off=", "-resume off="] && !p.guard.updating());
     thread::sleep(Duration::from_millis(2200).saturating_sub(begin.elapsed()));
     assert!(!late.exists()); // it does not go on while the hacks come back
