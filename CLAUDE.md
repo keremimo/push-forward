@@ -18,7 +18,7 @@ Shared facts for all Push repos (repo map, git identity, `core/` pinning, cross-
 
 `core/` is a shared Go module — extracted per `discovery/push-core-refactor.md` to kill the ALSA/HTTP/SSE triplication that had silently diverged across hacks. push-manager uses it via `require`+`replace ../../../core`. Every hack in its own repo, and `push-tethered-app`, pins a tagged version (`core/vX.Y.Z`, currently `v0.3.0`) with **no** `replace`. A `core/` change reaches them only after you tag a new `core/vX.Y.Z` and bump each consumer's pin. See [core/README.md](core/README.md).
 
-`core/` is frozen: only bug fixes go in. New shared code for our own programs goes into the Rust crates `push-draw`, `push-midi` and `push-screen` ([docs/architecture.md](docs/architecture.md), "Shared Rust crates"). `unsafe` there only in `push-midi/src/sys.rs`, `push-screen/src/map.rs` and `push-screen/src/usbfs.rs`, in `hacks/push-manager/window/src/plugin.rs` (the program that loads a plugin for its window), and in the tests that count memory (`tests/memory.rs` in `push-midi`, `push-draw` and `push-screen`). `plugin-link` runs inside Live, `unsafe` only in its `com.rs`, `real.rs`, `wrap.rs` and in `tests.rs`. Never a reference into memory shared with Push3.
+`core/` is frozen: only bug fixes go in. New shared code for our own programs goes into the Rust crates `push-draw`, `push-midi` and `push-screen` ([docs/architecture.md](docs/architecture.md), "Shared Rust crates"). `unsafe` there only in `push-midi/src/sys.rs`, `push-screen/src/map.rs` and `push-screen/src/usbfs.rs`, in `hacks/push-manager/window/src/plugin.rs` (the program that loads a plugin for its window), and in the tests that count memory (`tests/memory.rs` in `push-midi`, `push-draw` and `push-screen`). `plugin-link` runs inside Live, `unsafe` only in its `com.rs`, `real.rs`, `wrap.rs` and in `tests.rs`. `web-view` runs in the program of a Windows plugin's window, `unsafe` only in its `com.rs`, `win.rs` and `view.rs`. Never a reference into memory shared with Push3.
 
 **Core constraint:** Push is a live performance tool. Hacks must not crash it, hog CPU, or consume significant memory.
 
@@ -526,6 +526,7 @@ install` overwrites it with a dynamically assigned one on every install
 ### Ports
 
 - 7701 = push-manager, 7702 = push-catalog. Fixed, never reassigned.
+- 7705 = push-manager too, for the page of a plugin's window, open only while such a window is.
 - 7701–7710 is reserved for the framework as a block (also covers
   PushHack's fixed `127.0.0.1:7704` Remote Script socket). Do not assign a
   hack a port in this range.
