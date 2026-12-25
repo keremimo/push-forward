@@ -714,7 +714,7 @@ static void browser_file(size_t size) {   /* random bytes */
 }
 
 /* Flag show-plugins is never there: how to show Plugins is not the same in C and Rust.
- * C: test/filter_test.c. Rust: hook/test/extra.c. Without flag: every file is the real one. */
+ * See hook/test/extra.c. Without flag: every file is the real one. */
 static void browser_cases(void) {
     static const char *dirs[] = { "files/products", "files/products/push3", "files/products/push3/python", "files/products/push3/python/Push2",
                                   "files/cpython", "files/cpython/Lib", "files/cpython/Lib/logging" };

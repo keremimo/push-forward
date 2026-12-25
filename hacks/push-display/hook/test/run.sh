@@ -1,6 +1,6 @@
 #!/bin/bash
 # Tests of the Rust hook that test/compare cannot do. All in containers, no network.
-#   run.sh panic FILE   FILE = build with feature panic-test: Push3 sees what it sees without a hook
+#   run.sh panic FILE THROUGH   builds with features panic-test and through-test: Push3 sees the same
 #   run.sh extra FILE   errno, cancelled threads, Plugins category, full disk, 3 GiB without a header
 #   run.sh bench A B    speed of two hooks, one after the other in the same container
 set -eu
@@ -89,12 +89,10 @@ bench | extra)
     box --tmpfs /small:size=2m -v "$TMP/a.so":/a.so:ro -v "$TMP/b.so":/b.so:ro $IMAGE bash /src/run.sh --inside "$what"
     ;;
 panic)
-    cp "$DISPLAY_DIR/src/push_hook.c" "$DISPLAY_DIR/src/splash_data.h" "$TMP"
-    box $IMAGE sh -c 'gcc -D_GNU_SOURCE -O1 -shared -fPIC -o /tmp/t.so /src/through.c -ldl -lpthread && cat /tmp/t.so' >"$TMP/through.so"
     mkdir "$TMP/keep"
     # Its own verdict does not count: logs differ, they must.
     rc=0
-    KEEP="$TMP/keep" "$DISPLAY_DIR/test/compare/run.sh" "$TMP/through.so" "$1" >"$TMP/verdict" || rc=$?
+    KEEP="$TMP/keep" "$DISPLAY_DIR/test/compare/run.sh" "$2" "$1" >"$TMP/verdict" || rc=$?
     [ $rc -le 1 ] && [ -s "$TMP/keep/a/scenes" ] || { cat "$TMP/verdict"; echo "FAIL: compare did not run"; exit 1; }
     bad=0 n=0
     while read -r s; do

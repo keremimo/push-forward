@@ -596,11 +596,12 @@ the same limits.
 
 ## Push Display (`hacks/push-display/`)
 
-An LD_PRELOAD hook — a C shared library injected into the Push3 process only
+An LD_PRELOAD hook — a shared library in Rust (`hook/`), injected into the Push3 process only
 (it checks that `/proc/self/comm` equals `Push3`). It intercepts
 `libusb_bulk_transfer` for display overlay and takeover, and
 `snd_seq_event_input` for MIDI neutralization. It has an 8s boot grace window
-before it activates. `make splash` regenerates `src/splash_data.h`.
+before it activates. The start picture is `src/splash.bin`, drawn by
+`crates/push-draw/examples/splash.rs`.
 
 For the shared-memory layout and display geometry, see
 [api-reference.md](api-reference.md).

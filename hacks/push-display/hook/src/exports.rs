@@ -152,7 +152,11 @@ pub fn guard(name: &str, part: impl FnOnce()) {
     // SAFETY: same.
     let before = unsafe { *errno };
     let done = panic::catch_unwind(AssertUnwindSafe(|| {
-        if cfg!(feature = "panic-test") && name != "start" && name != "splash" {
+        let call = name != "start" && name != "splash";
+        if cfg!(feature = "through-test") && call {
+            return;
+        }
+        if cfg!(feature = "panic-test") && call {
             let _put_back = shm::NoCancel::new(); // must come back in a panic too
             panic!("panic-test");
         }

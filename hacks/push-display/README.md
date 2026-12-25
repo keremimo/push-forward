@@ -1,6 +1,6 @@
 # Push Display Hook (`push-display`)
 
-`LD_PRELOAD` hook (C shared library, `push_hook.so`) injected into the **Push3 process only** (the
+`LD_PRELOAD` hook (shared library in Rust, `push_hook.so`) injected into the **Push3 process only** (the
 constructor checks `/proc/self/comm == Push3`). It gives push-manager control of the Push 3 display and can
 neutralize MIDI into Live. Not a daemon — it lives inside Push3.
 
@@ -103,14 +103,14 @@ from `True` to `False`. No code of Ableton changes, on the disk or in memory.
 ## Shared memory (control surface for push-manager)
 
 Three world-writable (`0666`) files, created by the hook constructor on first load. push-manager mmaps them
-R/W (`mirror`: read-only). **Layouts must stay in sync between `src/push_hook.c` and `../push-manager/src/display.go`.**
+R/W (`mirror`: read-only). **The layouts are in `crates/push-shm`, for the hook and push-manager. `core/display/shm.go` (for hacks) must stay in sync.**
 
 `framebuf` — `/data/push-hack/hacks/push-display/framebuf` (655,376 bytes):
 
 ```c
 typedef struct __attribute__((packed)) {
     uint32_t magic;          // 0x50555348 ("PUSH")
-    uint32_t version;        // 1 (SHM_VERSION in push_hook.c; our updater compares it with the release)
+    uint32_t version;        // 1 (SHM_VERSION in crates/push-shm; our updater compares it with the release)
     uint32_t mode;           // 0=passthrough, 1=bar overlay, 2=full takeover
     uint32_t frame_seq;      // incremented by push-manager on each frame write
     uint8_t  pixels[655360]; // raw BGR565 (960×160, stride 1024); hook applies XOR on copy
@@ -160,15 +160,18 @@ Display geometry, protocol, and the XOR shaping are documented in
 
 `make test-guard` tests the guard, the watcher, the service and the install scripts in dash and BusyBox (Docker). It never contacts a Push.
 
-`make test-rust` builds the Rust hook and tests it (Docker, and `python3.11` on your computer). `make test-plugins` runs only the test of the script that shows the Plugins category. `make test-compare` compares the C hook with the Rust hook. It leaves out the Plugins category.
+`make test-rust` tests the hook (`cargo test`, then `push_hook.so` in Docker; needs Rust and `python3.11` on your computer). `make test-plugins` runs only the test of the script that shows the Plugins category. `make test-compare HOOK_A=before.so` gives the same input to two builds of the hook and compares all that comes out. Do it after a change that must not change what the hook does.
 
-`make test` builds and runs `test/filter_test.c`, which checks the MIDI and LED filter logic.
-
-Cross-compiles `push_hook.so` for linux/amd64 via Docker (no host toolchain needed):
+`make` builds `push_hook.so` for linux/amd64 in Docker (no Rust needed). Commit the file too:
 
 ```bash
-cd hacks/push-display && make            # builds push_hook.so
-make splash                              # regenerate src/splash_data.h from gen_splash/
+cd hacks/push-display && make
+```
+
+The start picture is `src/splash.bin`. To draw it again, from the root of the repo:
+
+```bash
+cargo run -p push-draw --example splash -- hacks/push-display/src/splash.bin
 ```
 
 ## Deploy
@@ -189,7 +192,7 @@ An update of this software from Push Manager replaces `push_hook.so` and the sta
 
 A new `guard-watch` must work with the `start-guard` of the release before: the Push app can start in the middle of an update. The running Push3 keeps the old hook until Push3 restarts. The updater never restarts Push3.
 
-Each release lists the `SHM_VERSION` of its hook in `manifest.json` (`shm_protocol`). If that number differs from the hook that Push3 has loaded now, the update refuses. Restart Push first, then update. Change `SHM_VERSION` in `push_hook.c` when you change the shared-memory layout.
+Each release lists the `SHM_VERSION` of its hook in `manifest.json` (`shm_protocol`). If that number differs from the hook that Push3 has loaded now, the update refuses. Restart Push first, then update. Change `SHM_VERSION` in `crates/push-shm/src/lib.rs` when you change the shared-memory layout.
 
 ## Risk
 
