@@ -42,6 +42,12 @@ impl Place {
     pub fn data(&self) -> PathBuf {
         self.0.join("data")
     }
+    /// Any VST3 plugin, also one that the user copied by hand.
+    pub fn has_plugins(&self) -> bool {
+        let all = std::fs::read_dir(self.data().join(".vst3"));
+        let mut all = all.into_iter().flatten().flatten();
+        all.any(|one| one.path().extension().is_some_and(|e| e == "vst3"))
+    }
     pub fn hack(&self, id: &str) -> PathBuf {
         self.base().join("hacks").join(id)
     }

@@ -536,6 +536,26 @@ fn the_user_presses_cancel() {
     assert!(w.fake().did.last().unwrap().contains("ACTION=patch"));
 }
 
+/// Push shows its Plugins category only with this file, and an uninstall takes it.
+#[test]
+fn plugins_show_again_after_a_new_install() {
+    let w = World::new();
+    let flag = w.at(&format!("{HACKS_AT}/push-display/show-plugins"));
+    assert_eq!(error(&w.install()), "");
+    assert!(!flag.exists(), "no plugins: an empty category");
+    w.write("data/.vst3/Mine.vst3/Contents/x", "mine");
+    assert_eq!(error(&w.install()), "");
+    assert!(flag.exists());
+    w.fake().next = Hook::No;
+    assert_eq!(error(&w.run("uninstall", Options::default())), "");
+    assert!(!flag.exists());
+    w.fake().did.clear();
+    assert_eq!(error(&w.install()), "");
+    let is = fs::metadata(&flag).unwrap();
+    assert_eq!((is.uid(), is.gid(), is.mode() & 0o777), (1000, 100, 0o644));
+    assert!(w.did("restart Live"));
+}
+
 #[test]
 fn uninstall() {
     for purge in [false, true] {

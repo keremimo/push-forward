@@ -89,7 +89,7 @@ const NEW: [&str; 2] = [
     "Restart Live: Push Manager, SYSTEM, Restart Live",
 ];
 /// In the folder of Push Display. There: Push shows its Plugins category.
-const FLAG: &str = "show-plugins";
+pub const FLAG: &str = "show-plugins";
 
 /// Live and the racks, for tests to play.
 trait Others: Send + Sync {

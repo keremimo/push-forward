@@ -8,6 +8,7 @@ use super::release::{Release, open, sha};
 use super::{Work, place::copy};
 use crate::brand::NAME;
 use crate::log;
+use crate::plugins::FLAG;
 use crate::safestart::Hook;
 use crate::update::finish;
 use crate::update::swap::{self, CATALOG, GUARD, HOOK, KNOWN_OS, WATCH, cut};
@@ -90,6 +91,7 @@ impl Work {
         }
         all.extend(swap::ORDER.map(|path| hacks.join(path)));
         all.extend(HACKS.map(|id| place.hack(id).join("hack.json")));
+        all.push(place.hack("push-display").join(FLAG));
         all.extend(["allowed-os", "off", "starts"].map(|name| place.guard(name)));
         all.extend(HACKS.map(|id| place.init(id)));
         if let Some(folder) = place.script().parent().filter(|f| !f.exists()) {
@@ -143,6 +145,11 @@ impl Work {
         for id in HACKS {
             let to = place.hack(id).join("hack.json");
             put(&mut place::config(id).as_bytes(), &to, 0o644, owner)?;
+        }
+        // An uninstall takes it away. The Push app reads it when it starts: before the screen's turn
+        let flag = place.hack("push-display").join(FLAG);
+        if place.has_plugins() && fs::symlink_metadata(&flag).is_err() {
+            put(&mut "".as_bytes(), &flag, 0o644, owner)?;
         }
         if let Some(os) = place.os().filter(|os| allow_os && !place.os_is_known(os)) {
             put(
