@@ -51,6 +51,7 @@ button.plain { padding: 0 10px; border-color: transparent; background: none; tex
 button.plain:hover { background: var(--off); }
 button:disabled { opacity: .45; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+main:focus-visible { outline: none; }
 
 label { font-weight: 500; }
 input[type=text] { display: block; width: 100%; max-width: 300px; min-height: 48px; margin-top: 6px; padding: 0 14px; border: 1px solid #77776f; border-radius: 4px; background: #fff; color: var(--ink); font: inherit; -webkit-user-select: text; user-select: text; }

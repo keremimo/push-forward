@@ -13,7 +13,7 @@ async function flows() {
   press("Install"); await until("Live restarts"); press("Back"); await until("not on your Push yet"); press("Install"); press("Install now");
   await until("does not answer"); await until("Live asks on your Push"); await until("works on your Push");
   press("Done"); await until("All is well");
-  press("Uninstall"); await until("Keep the data"); document.querySelector("[value=purge]").click(); press("Uninstall now");
+  press("Uninstall"); await until("Keep my data"); document.querySelector("[value=purge]").click(); press("Uninstall now");
   await until("is off your Push"); press("Remove this computer"); await until("no access any more");
   if (!called.some(([c, a]) => c === "start" && a.verb === "uninstall" && a.purge)) wrong.push("purge not asked");
   state = pages.update; find(); await until("AbletonOS was updated"); press("Repair"); press("Repair now"); await until("Repaired");

@@ -8,7 +8,7 @@ Please remember that this software is **unofficial**. Ableton, Live and Push are
 
 **Use it at your own risk**.
 
-I don't provide support for this but if you need help, the original project has a [Discord server](https://discord.gg/8y6aYxy9nU).
+If you need help, join our [Discord server](https://discord.gg/ellicstudio). The code is on [GitHub](https://github.com/keremimo/pushforward).
 
 ## Before we start
 1. This software works *only* with Push 3 Standalone.

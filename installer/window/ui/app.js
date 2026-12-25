@@ -196,7 +196,7 @@ function home() {
   if (newer > 0) {
     display("Update ready", os);
     return page(`Version ${has} is ready`, say(`Your Push has version ${look.version}.`), ...untested,
-      actions(button("Update", () => ready("install"), "main"), more(["uninstall", "report"])));
+      actions(button("Update", () => ready("install", "Update"), "main"), more(["uninstall", "report"])));
   }
   display("All is well", os, "done");
   pads(8, 8);
@@ -206,8 +206,7 @@ function home() {
     actions(button("Open its web page", () => invoke("show", { what: "push" }), "main"), more([...(older ? [] : ["repair"]), "uninstall", "report"])));
 }
 
-function ready(verb) {
-  const word = { install: "Install", repair: "Repair" }[verb];
+function ready(verb, word = { install: "Install", repair: "Repair" }[verb]) {
   page("Live restarts on your Push", say("Save your Set first. If there are changes, Live asks about them on your Push."),
     say("You can close this app while it works. Your Push goes on alone.", "quiet"),
     actions(button(`${word} now`, () => begin(verb, false), "main"), button("Back", home)));
@@ -217,9 +216,9 @@ function uninstall() {
   const choice = (value, title, text) => make("label", { className: "choice" },
     make("input", { type: "radio", name: "data", value, checked: value === "keep" }), make("span", {}, make("b", {}, title), make("br"), text));
   page(`Take ${name} off your Push`,
-    choice("keep", "Keep the data of my hacks", "They find it again if you install once more."),
-    choice("purge", "Delete everything", "This cannot be undone."),
-    say("Your plugins, presets and Sets stay in both cases. Live restarts: save your Set first.", "quiet"),
+    choice("keep", "Keep my data", "Settings of your hacks and your Windows plugins are back if you install once more."),
+    choice("purge", "Delete everything", "Also the settings of your hacks and the Windows plugins that you added. This cannot be undone."),
+    say("Your Sets, presets and other plugins stay in both cases. Live restarts: save your Set first.", "quiet"),
     actions(button("Uninstall now", () => begin("uninstall", document.querySelector("[value=purge]").checked), "main"), button("Back", home)));
 }
 
