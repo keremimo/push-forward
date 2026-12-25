@@ -4,15 +4,17 @@
 //!
 //!     wine/bin/yabridge-host.exe     what yabridge starts. First in PATH, so it takes this one
 //!     wine/prefix/dosdevices/c:      a link to Live's drive C: files of licences and presets are the same
-//!     wine/prefix/*.reg              copies of Live's registry. Changes in it end with the window
+//!     wine/prefix/*.reg              copies of Live's registry. What the plugin changes: see registry.rs
 //!     wine/yabridge.toml             editor on. In Live it is off
 //!     wine/X.vst3                    links to the plugin's two folders, below that file
 
 use super::super::bundles::exists;
 use super::super::disk::{read, top};
+use super::registry::{self, Both, Keys};
 use crate::log;
 use crate::run::User;
 use crate::winplugins;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Pid, PidfdFlags, Signal, geteuid, getpgid, pidfd_open, pidfd_send_signal};
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
@@ -36,10 +38,12 @@ pub const SCREEN: (u16, u16) = (3200, 2000);
 /// Wine's points for each inch, without scale. And the largest scale: more only costs the processor.
 const POINTS: f64 = 96.0;
 const SCALE: f64 = 2.0;
+/// For the server to write the registry. It takes 50 ms when the processor is free.
+const SAVE: Duration = Duration::from_secs(5);
 
 /// The folder with Wine and Live's Wine folder, `runtime` and `prefix`.
 pub struct Wine {
-    dir: PathBuf,
+    pub dir: PathBuf,
 }
 
 /// For the plugin's program.
@@ -47,6 +51,8 @@ pub struct Ready {
     pub bundle: PathBuf,
     pub environment: Vec<(OsString, OsString)>,
     pub crowd: Crowd,
+    /// The registry at the start.
+    pub before: Both,
 }
 
 impl Wine {
@@ -75,7 +81,8 @@ impl Wine {
             return Err("Windows plugins are not set up on this Push.".into());
         }
         let own = place.join("wine");
-        self.make(&own, bundle, scale, user)
+        let before = self
+            .make(&own, bundle, scale, user)
             .map_err(|e| format!("The window's Wine folder: {e}"))?;
         let prefix = own.join("prefix");
         let mut path = own.join("bin").into_os_string();
@@ -89,10 +96,11 @@ impl Wine {
             bundle: own.join(bundle.file_name().unwrap_or_default()),
             environment,
             crowd: Crowd::of(place),
+            before,
         })
     }
 
-    fn make(&self, own: &Path, bundle: &Path, scale: f64, user: &User) -> Result<(), String> {
+    fn make(&self, own: &Path, bundle: &Path, scale: f64, user: &User) -> Result<Both, String> {
         let (runtime, live) = (self.dir.join("runtime"), self.dir.join("prefix"));
         let (bin, prefix) = (own.join("bin"), own.join("prefix"));
         let copy = own.join(bundle.file_name().unwrap_or_default());
@@ -130,10 +138,16 @@ impl Wine {
         link(&live.join("drive_c"), drives.join("c:"))?;
         link(Path::new("/"), drives.join("z:"))?;
         let live = top(&live)?;
+        let (waiting, mut before) = (registry::waiting(&self.dir), Both::default());
         for name in REGISTRY {
             let mut data = read(&live, name.as_ref())?;
             if name == "user.reg" {
                 data.extend(values(scale).as_bytes());
+            }
+            // of windows since the last restart
+            if let Some(i) = registry::FILES.iter().position(|(file, _)| *file == name) {
+                data.extend(waiting[i].text().as_bytes());
+                before[i] = Keys::read(&data);
             }
             write(prefix.join(name), &data, 0o600)?;
         }
@@ -146,7 +160,7 @@ impl Wine {
                 lchown(path, Some(user.uid), Some(user.gid)).map_err(|e| e.to_string())?;
             }
         }
-        Ok(())
+        Ok(before)
     }
 }
 
@@ -251,6 +265,26 @@ impl Crowd {
         lives.then(|| all.keys().map(own).sum())
     }
 
+    /// The server writes the registry when it is asked to end. true: it has ended.
+    pub fn save(&self) -> bool {
+        let is_server = |pid: &Pid| {
+            let name = fs::read(format!("/proc/{}/comm", pid.as_raw_nonzero()));
+            name.is_ok_and(|name| name == b"wineserver\n")
+        };
+        for (pid, server) in self.look() {
+            if !is_server(&pid) {
+                continue;
+            }
+            let _ = pidfd_send_signal(&server, Signal::TERM);
+            let mut ends = [PollFd::new(&server, PollFlags::IN)];
+            let limit = Timespec::try_from(SAVE).ok();
+            if !matches!(poll(&mut ends, limit.as_ref()), Ok(1)) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Ends them, also what a cut left behind. Live's have another folder.
     pub fn end(&self) {
         for _ in 0..40 {
@@ -332,6 +366,9 @@ mod tests {
         for name in REGISTRY {
             put(dir.join("prefix").join(name), "live\n");
         }
+        let waits = "[Software\\\\Maker] 1\n\"s\"=\"new\"\n";
+        let waits = serde_json::json!({ "user.reg": waits }).to_string();
+        put(dir.join("settings.json"), &waits);
         let bundle = top.join("it's.vst3");
         put(bundle.join(WIN).join("it's.vst3"), "windows");
         put(bundle.join("Contents/x86_64-linux/it's.so"), "loader");
@@ -353,6 +390,11 @@ mod tests {
         assert_eq!(read(prefix.join("system.reg")), "live\n");
         assert!(read(prefix.join("user.reg")).contains("\"LogPixels\"=dword:000000c0\n"));
         assert_eq!(read(dir.join("prefix/user.reg")), "live\n");
+        // it has what waits, and that is not new at its end
+        assert!(read(prefix.join("user.reg")).contains("[Software\\\\Maker] 1\n\"s\"=\"new\"\n"));
+        let now = Keys::read(read(prefix.join("user.reg")).as_bytes());
+        assert_eq!(now, ready.before[0]);
+        assert_ne!(now, Keys::default());
         let host = place.join("wine/bin").join(HOST);
         assert!(read(host.clone()).contains("/plugin-window/run/wine/prefix'"));
         assert!(!read(host).contains("DISPLAY"));

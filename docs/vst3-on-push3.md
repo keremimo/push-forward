@@ -242,8 +242,9 @@ when the plugin crashes or needs too much memory. Live runs on.
 
 **Windows plugins** have the button too, when Wine is set up on the Push. In the window and in Live the
 plugin uses the same drive C, so a licence file, a preset or a settings file from the window is there
-in Live too. Changes in the Windows registry are **not** kept: a plugin that saves its serial number only
-there asks again. The window is as large as the plugin wants it. Many Windows plugins can be made larger
+in Live too. What it saves in the Windows registry, for example a serial number, is there in its next
+window at once. Live gets it when you press **Restart Live**: the Plugins page says so after you close the
+window. The window is as large as the plugin wants it. Many Windows plugins can be made larger
 at their lower right corner.
 
 Zoom, and copy and paste, do not work yet.
@@ -292,12 +293,12 @@ then open without it.
 | Does not work | |
 |---|---|
 | 32-bit plugins | The page says so |
-| Plugins that keep a serial number or a login only in the Windows registry | What you type in their window is gone when it closes. A licence file stays |
+| Plugins that hide a licence in Windows' own parts of the registry (`Microsoft`, `Classes`), or take one back with **Log out** | Only what a plugin adds or changes in its own part (`Software\Maker`) reaches Live |
 | Plugins with iLok | Not tried |
 | Installers that only download the plugin, or that need .NET or a browser window inside | Not tried. Look for the maker's full ("offline") installer, a `.zip` or a `.vst3` |
 | Services and programs that an installer sets up to start with Windows | They stay on Wine's drive, and Wine can start them with the next Windows plugin. Push Manager does not look for them. **Turn off and delete everything** removes them |
 | An installer that brings only VST2, AAX, CLAP or 32-bit plugins | The page says what it brought |
-| **Open window** and **Edit live** | Work too. The window has its own copy of the Windows registry: a licence that a plugin keeps there is gone when the window closes |
+| **Open window** and **Edit live** | Work too. The window has its own copy of the Windows registry: a serial number that a plugin keeps there works in its next window at once, and in Live after **Restart Live** |
 | Your own yabridge beside it | Take it away first: there can be only one |
 
 If the page says "Wine is damaged", press **Repair**. Until then, no Windows plugin that waits goes in.

@@ -26,6 +26,7 @@ mod awake;
 mod known;
 mod pace;
 mod presets;
+mod registry;
 mod run;
 pub(crate) mod screen;
 mod setup;
@@ -51,6 +52,7 @@ use axum::extract::Request;
 use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::{Method, StatusCode};
 use axum::routing::any;
+pub use registry::NOT_GIVEN;
 use rustix::rand::{GetRandomFlags, getrandom};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -299,8 +301,10 @@ impl Store {
         wine::Wine::beside(&home(&self.paths)).is_there()
     }
 
-    /// Wine is deleted: the window's folder has a copy of its registry. None is open.
+    /// Wine is deleted: the window's folder has a copy of its registry, and changes to it can wait. None is
+    /// open.
     pub(super) fn forget_wine(&self) -> Result<(), String> {
+        self.drop_settings()?;
         wine::forget(&home(&self.paths).join("run"))
             .map_err(|e| format!("The window's Wine folder: {e}"))
     }

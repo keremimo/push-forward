@@ -108,7 +108,7 @@ pub fn is_full(path: &Path) -> bool {
 }
 
 /// As Windows sees it.
-fn windows_path(path: &Path) -> OsString {
+pub fn windows_path(path: &Path) -> OsString {
     let mut all = OsString::from("Z:");
     all.push(path.to_string_lossy().replace('/', "\\"));
     all

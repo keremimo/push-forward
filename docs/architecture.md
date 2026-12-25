@@ -383,7 +383,9 @@ The switch is in `/data/push-hack/plugins/windows.json` (`windows_on`, `windows_
 - **Edit live:** before a Windows plugin goes to `staged/`, our bundle of the link goes out from in front of
   it (`links_out`). The switch of the link stays, so the link is back in when the plugin is.
 - **Open window:** Wine is not deleted while the window of a Windows plugin is open. Delete then says so.
-  It also deletes the window's own Wine folder, `plugin-window/run/wine/`.
+  It also deletes the window's own Wine folder, `plugin-window/run/wine/`, and `settings.json`.
+- **Settings:** what a plugin stores in the registry of its window waits in `windows-plugins/settings.json`.
+  A restart puts it into Live's registry (`Store::give_settings`) after the plugins, before Live starts.
 - **Delete:** after a restart, with Live back, `tidy` deletes the staged Windows plugins and their recipe
   presets, then Wine. Never while one of our Windows bundles is in `/data/.vst3/`, or while a program still
   uses Wine (it waits 30 s for that). If it fails, the next

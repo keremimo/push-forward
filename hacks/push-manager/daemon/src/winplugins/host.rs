@@ -2,7 +2,7 @@
 //! the user's settings and licenses. New ones are made beside them and change places at the end.
 
 use super::deb::{Kind, Take, Unpack};
-use super::installer::{FULL, Install, is_full};
+use super::installer::{FULL, Install, is_full, windows_path};
 use super::run::{HOME, Programs, Runner, Screen, Wine};
 use super::{Brought, Own, Trouble, Windows, Wish};
 use crate::files::place::{self, Folder, Owner, rename_new};
@@ -18,13 +18,13 @@ use rustix::io::Errno;
 use rustix::process::{getegid, geteuid};
 use std::cell::Cell;
 use std::ffi::OsStr;
-use std::fs::{self, DirBuilder};
-use std::io::{ErrorKind, Seek};
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{ErrorKind, Seek, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, fchown};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread;
 use std::time::Duration;
 
@@ -48,6 +48,8 @@ const NEW_PREFIX: &str = "prefix.new";
 const LEFT: [&str; 3] = [NEW_RUNTIME, "runtime.old", NEW_PREFIX];
 /// Packages that somebody put there, to save the download.
 const PARTS: &str = "parts";
+/// While `import` runs.
+const IMPORT: &str = "settings.reg";
 
 /// For the Windows drive, for one change of its registry, and until Wine has ended by itself.
 const PREPARE: Duration = Duration::from_secs(120);
@@ -443,6 +445,42 @@ impl Windows for Host {
     ) -> Result<Brought, String> {
         let stop = || wish() != Wish::Go;
         self.with_install(&stop, |install| install.show(exe, out, on, wish))
+    }
+
+    fn import(&self, data: &[u8], limit: Duration) -> Result<(), String> {
+        // Live is off: wait for nobody
+        let _one = match self.work.try_lock() {
+            Err(TryLockError::WouldBlock) => return Err("Wine is busy".into()),
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Ok(one) => one,
+        };
+        let user = self.user()?;
+        // the folder is root's: no link can be there
+        let path = self.dir.join(IMPORT);
+        let _ = fs::remove_file(&path);
+        let mut new = OpenOptions::new();
+        let file = new.write(true).create_new(true).mode(0o400).open(&path);
+        let written = file.and_then(|mut file| {
+            file.write_all(data)?;
+            match user.uid == geteuid().as_raw() {
+                true => Ok(()),
+                false => fchown(&file, Some(user.uid), Some(user.gid)),
+            }
+        });
+        let done = written.map_err(|e| e.to_string()).and_then(|()| {
+            let wine = Wine {
+                runtime: self.dir.join(RUNTIME),
+                prefix: self.dir.join(PREFIX),
+            };
+            let path = windows_path(&path);
+            let args = ["reg".as_ref(), "import".as_ref(), path.as_os_str()];
+            // with Push's screen: Live's plugins may get this server, and it has the screen of its start
+            let runner = &self.runner;
+            let done = runner.run(&wine, limit, Screen::Push, &args, &Stop::default());
+            done.map(drop).map_err(|e| e.to_string())
+        });
+        let _ = fs::remove_file(&path);
+        done
     }
 
     fn loader(&self) -> PathBuf {
