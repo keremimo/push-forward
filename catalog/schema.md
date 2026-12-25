@@ -109,6 +109,8 @@ Do not ship a script that only does what PushHack already does.
   `remote-script/` directory to (convention: that's the only source
   directory it knows to copy). Present only on hacks that need it; absent
   by default.
+  It must be one folder directly in `User Library/Remote Scripts/`, and not `PushHack`. Any
+  other place is refused.
 - `post_install` — a one-time-setup message surfaced to the user (catalog
   daemon's log output, shown in the web/on-device install log) after a
   successful install. The store never drives Live's own UI itself — no

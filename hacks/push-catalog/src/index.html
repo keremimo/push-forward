@@ -142,7 +142,7 @@ async function load() {
       `updated ${fmtDate(h.released_at)}`,
     ].filter(Boolean).join(" · ");
     const openLink = (on && enabled && h.web_ui && h.port)
-      ? `<a class="open" href="//${location.hostname}:${h.port}${h.web_ui.path || "/"}" target="_blank" rel="noopener">${esc(h.web_ui.label || "Open")} &#8599;</a>`
+      ? `<a class="open" href="//${location.hostname}:${h.port}${esc(h.web_ui.path || "/")}" target="_blank" rel="noopener">${esc(h.web_ui.label || "Open")} &#8599;</a>`
       : "";
     const toggleBtn = on
       ? (enabled

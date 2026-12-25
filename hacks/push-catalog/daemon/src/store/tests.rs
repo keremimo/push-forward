@@ -1,4 +1,4 @@
-//! self_test_enabled of push-catalog.sh with its names, then what is new.
+//! First the cases of the old shell program, with their names, then what is new.
 
 use super::*;
 use crate::file::tests::synced;
