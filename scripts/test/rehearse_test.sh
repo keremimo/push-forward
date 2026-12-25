@@ -9,7 +9,7 @@
 #             PUSH_HACK_UPDATE_URL=https://updates.test:8443/releases PUSH_HACK_RELEASE_KEYS=<line 2 of good.pub> \
 #             PUSH_HACK_VERSION=<VERSION> scripts/package-release.sh
 #   keys/     good.key, good.pub and other.key, other.pub, made with minisign_standin.go -G -E -W
-ORIGINAL=5bf2ce2957c84a718139da2cc113d3b8b79f18b0
+ORIGINAL=83c1f3eb7221bb04636e6ebbbf3128006c6d1f83
 if [ "${1:-}" != inside ]; then
     set -euo pipefail
     F=$(cd "$1" && pwd)

@@ -2,7 +2,7 @@
 # From the original Push Hack to ours and back, with the real scripts of both against a made-up Push.
 # Run: bash scripts/test/moveover_test.sh (git, Docker; half a minute)
 # The original: v0.2.1-alpha, by its number, so that the tag is not needed.
-ORIGINAL=5bf2ce2957c84a718139da2cc113d3b8b79f18b0
+ORIGINAL=83c1f3eb7221bb04636e6ebbbf3128006c6d1f83
 if [ "${1:-}" != inside ]; then
     set -euo pipefail
     cd "$(dirname "$0")/../.."
