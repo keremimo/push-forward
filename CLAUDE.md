@@ -175,7 +175,7 @@ must not break:
 
 ## Push Hack self-update
 
-push-manager can install a newer Push Hack release (`hacks/push-manager/src/update/`, flow in the push-manager README, "Push Hack update"). Rules that must not break:
+push-manager can install a newer Push Hack release (`hacks/push-manager/daemon/src/update/`, and the same in Go in `hacks/push-manager/src/update/` for when the Rust part is not used: change both; flow in the push-manager README, "Push Hack update"). Rules that must not break:
 
 - It writes only `push-manager`, `push-catalog`, `push_hook.so` and the start check (`push-display/start-guard`, `guard-watch`, `known-os`) under `/data/push-hack/hacks/<id>/`, the one folder `Remote Scripts/PushHack` in Live's User Library (the PushHack Remote Script, swapped as a whole, old copy kept in `/data/push-hack/update/remote-script.prev`), and its own files under `/data/push-hack/update/`. Never `/etc`, never a catalog hack, never `hack.json`, never another folder in the User Library (an old `PushHackBrowser` is only reported, never removed, unless the user presses Remove). A change that needs `/etc` needs a higher layout number, see the next point.
 - **The layout number** (`"layout"` in `releasemeta.json`, the one place) stands for what our scripts put in `/etc`. `install.sh`, `--repair` and `deploy.sh` write it as the last line of our three service scripts (`# push-hack-layout: 1`), `package-release.sh` into the signed manifest. The Push takes the lowest number of its three scripts; a missing script, no line or a damaged line is 0 (`update/layout.go`). Smaller than the manifest's: the bar says "This version needs the installer on a computer", and nothing is installed. A manifest without the number is refused.
@@ -383,7 +383,7 @@ Rules that must not break:
 - While Live is stopped, plugins are only hashed and renamed, 20 seconds at most. No
   download, no copy, no big delete. A plugin that is in `/data/.vst3` already is replaced
   or removed only in that time.
-- **One owner.** Rust, or Go only when `go-parts` names `plugins` or the Rust part has failed. Never
+- **One owner.** (The same for `updates` and `presets`, without a lock file.) Rust, or Go only when `go-parts` names `plugins` or the Rust part has failed. Never
   both, never "who is there". The owner holds `/data/push-hack/plugins/owner.lock` (`flock`) before it
   reads or writes anything of plugins, racks or plugin folders, until it ends. One thing at a time:
   jobs, restarts of Live, updates and Prepare ask for the turn, which is in Go (`src/turns.go`).

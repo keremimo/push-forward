@@ -438,7 +438,7 @@ fn wait(on: &mut [PollFd], left: Duration) -> io::Result<bool> {
     Ok(retry_on_intr(|| poll(on, Some(&left)))? > 0)
 }
 
-fn ends(process: &impl std::os::fd::AsFd, limit: Duration) -> io::Result<bool> {
+pub fn ends(process: &impl std::os::fd::AsFd, limit: Duration) -> io::Result<bool> {
     wait(&mut [PollFd::new(process, PollFlags::IN)], limit)
 }
 
@@ -453,7 +453,7 @@ fn reap(mut child: Child) -> Option<ExitStatus> {
 }
 
 /// As Go says it.
-fn how(status: ExitStatus) -> String {
+pub fn how(status: ExitStatus) -> String {
     let Some(signal) = status.signal() else {
         return format!("exit status {}", status.code().unwrap_or(-1));
     };

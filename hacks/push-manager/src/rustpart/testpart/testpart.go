@@ -92,7 +92,7 @@ func Main() {
 	}
 	p.hello, p.name = value, hello.Name
 	p.quiet.Store(hello.Quiet)
-	ready := `{"ready":["files","picture","plugins","screen"]}`
+	ready := `{"ready":["updates","files","live","picture","presets","screen","plugins"]}`
 	if _, err := os.Stat(hello.Dir + "/stop"); err == nil { // Go gives up
 		hello.Name = "other"
 	}

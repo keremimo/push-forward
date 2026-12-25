@@ -23,11 +23,11 @@ import (
 )
 
 // known: the slices that the part must have, all of them.
-var known = []string{"files", "picture", "plugins", "screen"}
+var known = []string{"files", "live", "picture", "plugins", "presets", "screen", "updates"}
 
 // single: slices with one owner, Go or the part, because both would write the same files, or draw on the
 // same screen. Go's own code answers only when Go is the owner, never "in the meantime".
-var single = map[string]bool{"plugins": true, "screen": true}
+var single = map[string]bool{"plugins": true, "presets": true, "screen": true, "updates": true}
 
 // limits. var: tests
 var limits = times{
@@ -89,6 +89,41 @@ type Hello struct {
 	BridgeURL   string   `json:"bridge_url"`  // of our yabridge. Empty: this build has none
 	Again       bool     `json:"again"`       // a part ran before this one. Both set by once
 	Freed       bool     `json:"freed"`       // it had the buttons, and Free gave them back
+
+	Updates *Updates `json:"updates"` // nil: without
+	Presets *Presets `json:"presets"` // nil: without
+	Script  string   `json:"script"`  // Live's folder Remote Scripts
+}
+
+// Updates: settings of the slice "updates".
+type Updates struct {
+	URL         string `json:"url"` // of the list of releases. Empty: this build never updates
+	Slug        string `json:"slug"`
+	ReleaseKeys string `json:"release_keys"`
+	BenchKeys   string `json:"bench_keys"`
+	Dir         string `json:"dir"`
+	Hacks       string `json:"hacks"`
+	Logs        string `json:"logs"`
+	Script      string `json:"script"` // where the Remote Script PushHack goes
+	Init        string `json:"init"`
+}
+
+// Presets: files of the slice "presets".
+type Presets struct {
+	Index string `json:"index"`
+	Meta  string `json:"meta"`
+	Music string `json:"music"`
+}
+
+// Update: news of the slice "updates", for the bar on the Push's screen.
+type Update struct {
+	Off       bool   `json:"off"`       // this build has no address
+	Offer     string `json:"offer"`     // version
+	Installer string `json:"installer"` // version that only install.sh can bring
+	Refused   string `json:"refused"`   // why the newest cannot be used
+	Phase     string `json:"phase"`
+	Version   string `json:"version"`
+	Error     string `json:"error"`
 }
 
 // Paths of the slice "plugins".
@@ -110,6 +145,15 @@ func (h Hello) check() error {
 	all := append([]string{h.ConfigDir, h.Files, h.Media}, h.Roots...)
 	if p := h.Plugins; p != nil {
 		all = append(all, p.Dir, p.VST3, p.Library, p.Configs, p.Database, p.Folders, p.Racks, p.PushDisplay, p.Backup, p.Marker)
+	}
+	if h.Script != "" {
+		all = append(all, h.Script)
+	}
+	if u := h.Updates; u != nil {
+		all = append(all, u.Dir, u.Hacks, u.Logs, u.Script, u.Init)
+	}
+	if p := h.Presets; p != nil {
+		all = append(all, p.Index, p.Meta, p.Music)
 	}
 	for _, p := range all {
 		if !filepath.IsAbs(p) || !utf8.ValidString(p) { // JSON would change it
@@ -145,10 +189,11 @@ type Config struct {
 	Logf    func(string, ...any)
 
 	Turn     func(do string) (refused string)    // may the part begin? "" is yes, else a text for the user
-	TurnOver func(died bool)                     // died: the part ended and had it still. Its process is gone
+	TurnOver func(do string, died bool)          // died: the part ended and had it still. Its process is gone
 	Newest   func(names []string)                // plugins that Live got at this restart
 	Show     func(lines []Line, d time.Duration) // on the Push's screen
 	Fetch    func(ctx context.Context, url string, size int64, to io.Writer) error
+	Update   func(Update) // does not wait
 	// Once for each single slice, when Go becomes its owner, and no process of the part is left. Comes
 	// back when Go may begin: until then it gets 503, but from the start with go-parts
 	TakeOver func(slice string)
@@ -571,14 +616,14 @@ func (p *Part) workEnds(r *run, worked <-chan struct{}) {
 	})
 	<-worked
 	slow.Stop()
-	if r.turn != 0 {
-		p.turnOver(true)
+	for _, do := range r.turns {
+		p.turnOver(do, true)
 	}
 }
 
-func (p *Part) turnOver(died bool) {
+func (p *Part) turnOver(do string, died bool) {
 	if p.c.TurnOver != nil {
-		p.c.TurnOver(died)
+		p.c.TurnOver(do, died)
 	}
 }
 

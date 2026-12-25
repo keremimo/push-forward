@@ -51,13 +51,14 @@ func TestTurns(t *testing.T) {
 		return err.Error()
 	}
 	take := func(do string) func() string { return func() string { return turn.take(do) } }
-	over := func() { turn.over(false) }
+	over := func() { turn.over("job", false) }
 	type side struct {
 		begin func() string // "" = it runs
 		end   func()
 	}
 	sides := map[string]side{
 		"job": {take("job"), over}, "change": {take("change"), over}, "restart": {take("restart"), over},
+		"rust's update": {take("update"), func() { turn.over("update", false) }}, "rust's prepare": {take("prepare"), func() { turn.over("prepare", false) }},
 		"update": {func() string { return refused(guardUpdate(func() error { updates.Store(true); return nil })) }, func() { updates.Store(false) }},
 		"prepare": {func() string {
 			began := make(chan string, 1)
@@ -75,18 +76,18 @@ func TestTurns(t *testing.T) {
 			until(t, "prepare", func() bool { pluginsState.Lock(); defer pluginsState.Unlock(); return !pluginsState.held })
 		}},
 	}
-	forRust := map[string]string{"job": "Another job is running.", "change": errHeld.Error(), "restart": "Live is restarting.", "update": errUpdateRuns.Error(), "prepare": errHeld.Error()}
-	forUs := map[string]string{"job": errPluginJob.Error(), "change": errHeld.Error(), "restart": liveText, "update": errUpdateRuns.Error(), "prepare": errHeld.Error()}
+	forRust := map[string]string{"job": "Another job is running.", "change": errHeld.Error(), "restart": "Live is restarting.", "update": errUpdateRuns.Error(), "prepare": errHeld.Error(), "rust's update": errUpdateRuns.Error(), "rust's prepare": errHacksRun.Error()}
+	forUs := map[string]string{"job": errPluginJob.Error(), "change": errHeld.Error(), "restart": liveText, "update": errUpdateRuns.Error(), "prepare": errHeld.Error(), "rust's update": errUpdateRuns.Error(), "rust's prepare": errHacksRun.Error()}
 	for first, a := range sides {
 		for second, b := range sides {
-			if first == second && first == "update" { // updateApplier looks itself
+			if strings.HasSuffix(first, "update") && second == "update" { // our applier looks itself, and only one half has updates
 				continue
 			}
 			if s := a.begin(); s != "" {
 				t.Fatalf("%s alone: %q", first, s)
 			}
 			want := forRust[first]
-			if second == "update" || second == "prepare" {
+			if strings.HasSuffix(second, "update") || strings.HasSuffix(second, "prepare") {
 				want = forUs[first]
 			}
 			if s := b.begin(); s != want {
@@ -117,7 +118,7 @@ func TestTurnsRace(t *testing.T) {
 			t.Fatalf("both or none: %v", us)
 		}
 		if !us {
-			turn.over(false)
+			turn.over("restart", false)
 		}
 		updates.Store(false)
 	}
@@ -129,18 +130,18 @@ func TestDeadPartAndGuard(t *testing.T) {
 	start := func() error { return guardUpdate(func() error { return nil }) }
 	for _, do := range []string{"job", "change", "restart"} {
 		turn.take(do)
-		turn.over(true)
+		turn.over(do, true)
 		if err := errors.Join(start(), safeStartDo(func() error { return nil })); err != nil {
 			t.Errorf("%s: %v", do, err)
 		}
 	}
 	guard.Store(true)
-	turn.over(false)
+	turn.over("job", false)
 	if err := start(); err != nil { // the marker counts only after a death
 		t.Errorf("ended well: %v", err)
 	}
 	turn.take("restart")
-	turn.over(true)
+	turn.over("restart", true)
 	if err := start(); err == nil || err.Error() != liveText {
 		t.Errorf("update: %v", err)
 	}
@@ -158,7 +159,7 @@ func TestDeadPartAndGuard(t *testing.T) {
 	if err := start(); err == nil || err.Error() != liveText {
 		t.Errorf("update in recover: %v", err)
 	}
-	turn.over(false)
+	turn.over("recover", false)
 	if err := start(); err != nil {
 		t.Errorf("after recover: %v", err)
 	}
@@ -167,6 +168,26 @@ func TestDeadPartAndGuard(t *testing.T) {
 	updateRunningFn = func() bool { return true }
 	if s := turn.take("recover"); s != "" {
 		t.Errorf("%q", s)
+	}
+}
+
+// The part died in an update: its helper can still be at work. And recover goes beside an update.
+func TestUpdateOfAPartThatDied(t *testing.T) {
+	useTurns(t)
+	if s := turn.take("update") + turn.take("recover"); s != "" {
+		t.Fatal(s)
+	}
+	turn.over("recover", false)
+	if s := turn.take("job"); s != errUpdateRuns.Error() {
+		t.Errorf("after recover: %q", s)
+	}
+	turn.over("update", true)
+	if s := turn.take("job"); s != errUpdateRuns.Error() {
+		t.Errorf("after its death: %q", s)
+	}
+	turn.helper = time.Now()
+	if s := turn.take("job"); s != "" {
+		t.Errorf("later: %q", s)
 	}
 }
 
@@ -180,12 +201,12 @@ func TestRestartFreesScreen(t *testing.T) {
 		if s := turn.take(do); s != "" || !shadowUIIsActive() {
 			t.Errorf("%s: %q, screen %v", do, s, shadowUIIsActive())
 		}
-		turn.over(false)
+		turn.over(do, false)
 	}
 	if s := turn.take("restart"); s != "" || shadowUIIsActive() {
 		t.Errorf("%q, screen %v", s, shadowUIIsActive())
 	}
-	turn.over(false)
+	turn.over("restart", false)
 	reopenShadowUI()
 	vst3.BeforeStop = func() { panic("broken") }
 	if s := turn.take("restart"); s != "" {
@@ -325,7 +346,7 @@ func TestAskVst3Ourselves(t *testing.T) {
 	if _, err := setVst3(true); err == nil || err.Error() != errPluginJob.Error() {
 		t.Errorf("%v", err)
 	}
-	turn.over(false)
+	turn.over("job", false)
 	code, a, err := askVst3(http.MethodGet, nil)
 	var st struct{ State string }
 	if e := json.Unmarshal(a, &st); code != 200 || err != nil || e != nil || st.State == "" {

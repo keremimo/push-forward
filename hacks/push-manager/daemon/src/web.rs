@@ -118,6 +118,11 @@ impl App {
         self.steps.get_or_init(new).clone()
     }
 
+    /// May we begin this slice by ourselves? Else it belongs to Go.
+    pub fn owns(&self, slice: &str) -> bool {
+        self.hello.owns.iter().any(|s| s == slice)
+    }
+
     /// Push Manager started quietly, before a system update: open nothing of the Push app.
     pub fn quiet(&self) -> bool {
         self.quiet.load(Ordering::Relaxed)

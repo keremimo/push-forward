@@ -256,14 +256,14 @@ func TestStart(t *testing.T) {
 	t.Setenv("SECRET", "1")
 	f := begin(t, "good", nil)
 	f.until("rust")
-	if got := f.p.State(); !maps.Equal(got, map[string]string{"files": "rust", "picture": "rust", "plugins": "rust", "screen": "rust"}) {
+	if got := f.p.State(); !maps.Equal(got, map[string]string{"files": "rust", "live": "rust", "picture": "rust", "plugins": "rust", "presets": "rust", "screen": "rust", "updates": "rust"}) {
 		t.Error(got)
 	}
 	s := f.seen("GET", "/x", nil)
 	if len(s.Env) != 1 || !strings.HasPrefix(s.Env[0], "PATH=/") || s.Dir != "/" || s.Comm != "pm-parts\x00" {
 		t.Errorf("env %q, dir %q, name %q", s.Env, s.Dir, s.Comm)
 	}
-	want := `{"version":"1.2.3","name":"good","config_dir":"/tmp","roots":["/data/Music"],"show_hidden":false,"read_only":false,"max_upload_mb":512,"quiet":false,"files":"/data","media":"/run/media","owns":["plugins","screen"],"plugins":null,"recipes":null,"environment":[],"bridge_url":"","again":false,"freed":false}`
+	want := `{"version":"1.2.3","name":"good","config_dir":"/tmp","roots":["/data/Music"],"show_hidden":false,"read_only":false,"max_upload_mb":512,"quiet":false,"files":"/data","media":"/run/media","owns":["plugins","presets","screen","updates"],"plugins":null,"recipes":null,"environment":[],"bridge_url":"","again":false,"freed":false,"updates":null,"presets":null,"script":""}`
 	if string(s.Hello) != want {
 		t.Errorf("hello %s", s.Hello)
 	}
@@ -320,7 +320,7 @@ func TestAnswersBeforeReady(t *testing.T) {
 func TestOneStartOnly(t *testing.T) {
 	for _, c := range []struct{ name, state, log string }{
 		{"empty", "go", "no slice is finished in Rust"},
-		{"other", "failed", `it has the slices ["files"], not files, picture, plugins, screen`},
+		{"other", "failed", `it has the slices ["files"], not files, live, picture, plugins, presets, screen, updates`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			with(t, func(l *times) { l.pause = time.Millisecond })
@@ -657,7 +657,7 @@ func TestGoParts(t *testing.T) {
 		{"plugins\n", "rust", "rust", "go", "rust", ""},
 		{"screen\n", "rust", "rust", "rust", "go", ""},
 		{"# why\r\n  picture # slow\r\n\r\n", "rust", "go", "rust", "rust", ""},
-		{"files\npicture\nplugins\nscreen", "go", "go", "go", "go", "names all"},
+		{"files\nlive\npicture\nplugins\npresets\nscreen\nupdates", "go", "go", "go", "go", "names all"},
 		{"all", "go", "go", "go", "go", "names all"},
 		{"nonsense\n", "rust", "rust", "rust", "rust", `"nonsense" is not known`},
 		{"Files\r\n", "go", "rust", "rust", "rust", ""},
@@ -677,7 +677,11 @@ func TestGoParts(t *testing.T) {
 			t.Fatal(err)
 		}
 		f := begin(t, "good", func(c *Config, _ *http.Server) { c.GoParts = file })
-		want := map[string]string{"files": c.files, "picture": c.picture, "plugins": c.plugins, "screen": c.screen}
+		others := "rust"
+		if strings.Contains(strings.ToLower(c.text), "all") || strings.Contains(c.text, "updates") {
+			others = "go"
+		}
+		want := map[string]string{"files": c.files, "picture": c.picture, "plugins": c.plugins, "screen": c.screen, "live": others, "presets": others, "updates": others}
 		eventually(t, fmt.Sprintf("%q: %v", c.text, want), func() bool { return maps.Equal(f.p.State(), want) })
 		if log := strings.Join(f.lines(), "\n"); (log == "") != (c.log == "") || !strings.Contains(log, c.log) {
 			t.Errorf("%q: log %q", c.text, log)

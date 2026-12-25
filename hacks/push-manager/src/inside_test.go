@@ -22,13 +22,7 @@ func TestInsideRoutes(t *testing.T) {
 	if code, text := ask("GET", "/inside/update", ""); code != 200 || !strings.HasPrefix(text, "{") {
 		t.Error(code, text)
 	}
-	if code, _ := ask("POST", "/inside/update/install", "x"); code != 400 {
-		t.Error("bad JSON:", code)
-	}
-	old := updateAPI
-	updateAPI = nil
-	defer func() { updateAPI = old }()
-	if code, text := ask("POST", "/inside/update/install", `{"version":"1.0.0"}`); code != 503 || text != "Install is not available" {
-		t.Error(code, text)
+	if code, text := ask("POST", "/inside/update/install", `{"version":"1.0.0"}`); code != 409 {
+		t.Error("nobody owns the updates yet:", code, text)
 	}
 }

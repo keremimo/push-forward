@@ -17,6 +17,8 @@ func launch(memfd) (*exec.Cmd, *net.UnixConn, error) {
 	return nil, nil, errors.New("only on Linux")
 }
 
+func Become(string, ...string) error { return errors.New("only on Linux") }
+
 func passes(error) bool { return false }
 
 func pair() (net.Conn, *os.File, error) { return nil, nil, errors.New("only on Linux") }

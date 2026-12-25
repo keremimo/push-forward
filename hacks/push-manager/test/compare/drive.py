@@ -49,7 +49,7 @@ PLAIN = {"date", "content-length", "transfer-encoding", "connection"}
 # Numbers in WANTED: "Wanted differences" and "Faults found in Go" of the plan
 NUMBERS = {"F%d" % n for n in range(1, 59)} | {"G%d" % n for n in range(1, 39)}
 WITH_PUSH = "web", "plugins", "racks", "restart", "folders", "turns"  # these get the made-up Push
-GROUPS = "read", "write", "links", "full", "system", "picture", *WITH_PUSH
+GROUPS = "read", "write", "links", "full", "system", "picture", "others", *WITH_PUSH
 RECIPES = "plugins", "restart", "turns"  # with the recipes of the test in the program
 # Other places where a program could leave something. By name, size and time only
 ELSEWHERE = "/", "/dev/shm", "/etc", "/home", "/mnt", "/opt", "/root", "/run", "/srv", "/var"
@@ -499,7 +499,11 @@ PROBES = [("files", "roots", "GET", "", None), ("files", "list", "GET", "", None
           ("plugins", "plugins", "GET", "", None), ("plugins", "plugins/install", "GET", "", None), ("plugins", "plugins/add", "GET", "", None), ("plugins", "plugins/cancel", "GET", "", None),
           ("plugins", "plugins/remove", "GET", "", None), ("plugins", "plugins/pack/remove", "GET", "", None), ("plugins", "plugins/restart", "GET", "", None), ("plugins", "vst3", "GET", "", None),
           ("plugins", "pluginracks", "GET", "", None), ("plugins", "pluginracks/rebuild", "GET", "", None), ("plugins", "live/plugin-folders", "GET", "", None),
-          ("plugins", "live/plugin-folders/add", "GET", "", None), ("plugins", "live/plugin-folders/remove", "GET", "", None)]
+          ("plugins", "live/plugin-folders/add", "GET", "", None), ("plugins", "live/plugin-folders/remove", "GET", "", None),
+          *(("updates", "update/" + x, "GET", "", None) for x in ("status", "check", "dismiss", "settings", "apply", "ack")),
+          ("updates", "safestart", "GET", "", None), ("updates", "safestart/prepare", "GET", "", None), ("updates", "safestart/on", "GET", "", None),
+          *(("presets", "presets" + x, "GET", "", None) for x in ("", "/refresh", "/facets", "/meta")),
+          *(("live", "live/" + x, "GET", "", None) for x in ("load", "plugins", "plugin-tree", "tempo", "scale", "listen", "script", "script/remove-old", "playing", "play", "stop"))]
 
 
 def good_requests(n):

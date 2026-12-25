@@ -10,7 +10,7 @@ own README has full request/response detail for every route below.
 
 `/api/list`, `/api/download` (and `/api/roots`) accept `?advanced=1`: any path under `/data`, read-only; `/api/upload`, `/api/delete`, `/api/rename`,
 `/api/copy`, `/api/unmount`, `/api/stats`, `/api/vst3` (GET: VST3 scan state; POST `{enabled}`: change it and restart the Push stack; 403 in read-only mode, 409 while a restart, a plugin job or an update of Push Hack runs, or while push-manager is still starting), `/api/safestart` (GET) and `/api/safestart/{prepare,on}` (POST, see "Safe start" below), `/api/update/{status,check,dismiss,settings,apply,ack}` (`disabled` in the status says why this build never updates, or is empty; then `check` and `apply` answer 409)
-(see push-manager's README, "Push Hack update"; `/api/status` also returns `hack_version`, and `parts`: who answers Files (`files`), the screen picture (`picture`) and the plugin routes (`plugins`): `rust`, `go`, `starting` or `failed`), `/api/assets/<path>`,
+(see push-manager's README, "Push Hack update"; `/api/status` also returns `hack_version`, and `parts`: who answers Files (`files`), the screen picture (`picture`) the plugin routes (`plugins`), updates and safe start (`updates`), `/api/presets*` (`presets`) and the other `/api/live/*` (`live`): `rust`, `go`, `starting` or `failed`), `/api/assets/<path>`,
 `/api/display/{status,mode,image,screenshot,direct}` (`screenshot` is a GET
 `/api/display/{status,mode,image,frame,screenshot}` (`frame` takes one raw
 BGR565 frame, see push-manager's README) (`screenshot` is a GET
@@ -72,6 +72,8 @@ Tells if Push Hack's screen is on, and turns it off before a system update of th
   the last **Restart Live** put in.
 - `prepare` and `on` need no body. They answer `{"ok": true, "state": {...}}`, with the new state,
   or `{"ok": false, "error": "<sentence>"}`. They can take some seconds, 4 minutes at most.
+- 503: Push Manager starts its Rust part again (plain text, `Retry-After: 1`); also for `/api/update/*` and
+  `/api/presets*`. Nothing was changed.
 - 409: a plugin job, a restart of Live or an update of Push Hack runs, Push Catalog is busy, hacks
   are still being turned on, or something else is being changed. 501: `/etc/init.d/push3` does not
   ask the start check, or loads the screen without it ("Run install.sh once from a computer."), or

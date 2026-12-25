@@ -23,16 +23,6 @@ var screenHad struct{ ran, buttons atomic.Bool }
 // screenIsOurs: the Rust part does not have it. Before anybody has it: no.
 func screenIsOurs() bool { return parts.Mine("screen") }
 
-// takeOver: Go becomes the owner of a slice.
-func takeOver(slice string) {
-	switch slice {
-	case "plugins":
-		ownPlugins()
-	case "screen":
-		close(screenOurs)
-	}
-}
-
 // freeScreen: the Rust part has ended. Live needs its buttons and its screen now, not when the next one
 // runs. Only bytes in files that are there: we draw nothing.
 func freeScreen() (buttons bool) {
@@ -159,19 +149,16 @@ func insideRoutes(public http.Handler) http.Handler {
 
 // handleInsideUpdate: what the bar about a new version needs (screen/list/update.rs).
 func handleInsideUpdate(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{}
-	if v, ok := updatePending(); ok {
-		out["pending"] = v
+	u := updateNow()
+	out := map[string]any{"no_address": u.Off, "refused": u.Refused}
+	if u.Offer != "" {
+		out["pending"] = u.Offer
 	}
-	if v, ok := updateNeedsInstaller(); ok {
-		out["needs_installer"] = v
+	if u.Installer != "" {
+		out["needs_installer"] = u.Installer
 	}
-	if updateChecker != nil {
-		st := updateChecker.Status()
-		out["no_address"], out["refused"] = st.NoAddress, st.Refused
-	}
-	if updateApplier != nil {
-		out["state"] = updateApplier.State()
+	if u.Phase != "" {
+		out["state"] = map[string]string{"phase": u.Phase, "version": u.Version, "error": u.Error}
 	}
 	if updateDir != "" {
 		if res, ok := update.LoadResult(updateDir); ok {
@@ -181,19 +168,13 @@ func handleInsideUpdate(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, out)
 }
 
+// handleInsideInstall goes to the owner of the updates: the same request from the web page.
 func handleInsideInstall(w http.ResponseWriter, r *http.Request) {
-	var body struct{ Version string }
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, "bad JSON", http.StatusBadRequest)
-		return
-	}
-	if updateAPI == nil {
-		http.Error(w, "Install is not available", http.StatusServiceUnavailable)
-		return
-	}
-	if err := updateAPI.Install(body.Version); err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	}
-	jsonResponse(w, map[string]bool{"ok": true})
+	parts.Route("updates", handleUpdate).ServeHTTP(w, applyRequest(r))
+}
+
+func applyRequest(r *http.Request) *http.Request {
+	r = r.Clone(r.Context())
+	r.URL.Path, r.URL.RawPath, r.RequestURI = "/api/update/apply", "", "/api/update/apply"
+	return r
 }

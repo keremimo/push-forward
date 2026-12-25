@@ -23,20 +23,7 @@ pub fn line(text: &str) {
 
 /// 2026/12/23 07:08:09Z
 pub fn stamp(secs: u64) -> String {
-    // year starts in March: leap day is its last. 719468: days from 0000-03-01 to 1970-01-01
-    let days = secs / 86400 + 719_468;
-    let (era, day) = (days / 146_097, days % 146_097); // 400 years
-    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
-    let day = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * day + 2) / 153;
-    let day = day - (153 * month + 2) / 5 + 1;
-    let (month, next) = if month < 10 {
-        (month + 3, 0)
-    } else {
-        (month - 9, 1)
-    };
-    let (h, m, s) = (secs / 3600 % 24, secs / 60 % 60, secs % 60);
-    let year = era * 400 + year + next;
+    let [year, month, day, h, m, s] = crate::clock::date(secs);
     format!("{year:04}/{month:02}/{day:02} {h:02}:{m:02}:{s:02}Z")
 }
 

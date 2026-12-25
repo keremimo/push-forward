@@ -174,7 +174,7 @@ func TestGoPartsNamesPlugins(t *testing.T) {
 		}
 		f.until("rust")
 		var hello struct{ Owns []string }
-		if err := json.Unmarshal(f.seen("GET", "/x", nil).Hello, &hello); err != nil || !slices.Equal(hello.Owns, []string{"screen"}) {
+		if err := json.Unmarshal(f.seen("GET", "/x", nil).Hello, &hello); err != nil || !slices.Equal(hello.Owns, []string{"presets", "screen", "updates"}) {
 			t.Errorf("%v %#v", err, hello.Owns)
 		}
 		f.p.giveUp(failed, "test")
@@ -208,7 +208,7 @@ func TestTurnMessages(t *testing.T) {
 	refuse := ""
 	f := begin(t, "good", func(c *Config, _ *http.Server) {
 		c.Turn = func(do string) string { did.add(do); return refuse }
-		c.TurnOver = func(died bool) { did.add(fmt.Sprint("over ", died)) }
+		c.TurnOver = func(_ string, died bool) { did.add(fmt.Sprint("over ", died)) }
 		c.Newest = func(names []string) { did.add(fmt.Sprint(names)) }
 	})
 	f.until("rust")
@@ -227,6 +227,18 @@ func TestTurnMessages(t *testing.T) {
 	f.heard(`{"turn":{"n":1,"refused":""}}`, `{"turn":{"n":2,"refused":"no"}}`)
 	f.say(`{"turn_over":{"n":2}}`) // it never had it
 	did.want(t, "job", "over false", "[Vital B]", "restart")
+}
+
+func TestUpdateNews(t *testing.T) {
+	var got atomic.Pointer[Update]
+	f := begin(t, "good", func(c *Config, _ *http.Server) { c.Update = func(u Update) { got.Store(&u) } })
+	f.until("rust")
+	f.say(`{"update":7}`)
+	f.say(`{"update":{"off":true,"offer":"1","installer":"2","refused":"3","phase":"4","version":"5","error":"6"}}`)
+	eventually(t, "the news", func() bool { return got.Load() != nil })
+	if want := (Update{true, "1", "2", "3", "4", "5", "6"}); *got.Load() != want {
+		t.Errorf("%+v", *got.Load())
+	}
 }
 
 type diary struct{ lines atomic.Pointer[[]string] }
@@ -279,7 +291,7 @@ func TestDeadPartFreesItsTurn(t *testing.T) {
 			}
 			return ""
 		}
-		c.TurnOver = func(died bool) { did.add(fmt.Sprint("over ", died, " ", syscall.Kill(int(pid.Load()), 0))) }
+		c.TurnOver = func(_ string, died bool) { did.add(fmt.Sprint("over ", died, " ", syscall.Kill(int(pid.Load()), 0))) }
 	})
 	gone := "over true " + syscall.ESRCH.Error() // also reaped
 	kill := func() {
@@ -311,7 +323,7 @@ func TestUselessPartFreesItsTurn(t *testing.T) {
 	var did diary
 	begin(t, "wrong after a turn", func(c *Config, _ *http.Server) {
 		c.Turn = func(do string) string { did.add(do); return "" }
-		c.TurnOver = func(died bool) { did.add(fmt.Sprint("over ", died)) }
+		c.TurnOver = func(_ string, died bool) { did.add(fmt.Sprint("over ", died)) }
 	})
 	did.want(t, "recover", "over true")
 }

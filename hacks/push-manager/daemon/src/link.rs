@@ -2,7 +2,9 @@
 //! descriptor with it.
 
 use crate::log;
+use crate::presets;
 use crate::run::{On, Stop};
+use crate::update::{self, Bar};
 use crate::web::{Refused, busy};
 use axum::http::StatusCode;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -82,6 +84,10 @@ pub enum Turn {
     Change,
     Restart,
     Recover,
+    /// An update of Push Hack: from the press until we end, or it has failed.
+    Update,
+    /// Hacks go off or on for a system update.
+    Prepare,
 }
 
 /// A turn that Go gave us. Gives it back when dropped, also after a panic.
@@ -108,6 +114,12 @@ pub struct Hello {
     pub owns: Vec<String>,
     /// None: a Go that does not know this slice.
     pub plugins: Option<Paths>,
+    /// Of the slice "updates". None: a Go that does not know it.
+    pub updates: Option<update::Paths>,
+    /// Of the slice "presets". None: the same.
+    pub presets: Option<presets::Paths>,
+    /// Live's folder Remote Scripts, for the slice "live". None: the same.
+    pub script: Option<PathBuf>,
     /// recipes.json, see `plugins::recipe`.
     pub recipes: Vec<Value>,
     /// Go's own, "A=b", to start Live with.
@@ -279,6 +291,8 @@ impl Link {
             Turn::Change => "change",
             Turn::Restart => "restart",
             Turn::Recover => "recover",
+            Turn::Update => "update",
+            Turn::Prepare => "prepare",
         };
         if let Err(e) = self.send(&json!({ "turn": { "n": n, "do": what } }), None) {
             log::line(&format!("control link: turn: {e}"));
@@ -344,6 +358,20 @@ impl Link {
         if let Err(e) = self.send(&json!({ "newest": names }), None) {
             log::line(&format!("control link: newest: {e}"));
         }
+    }
+
+    /// What the update bar on the Push's screen shows. Go draws.
+    pub fn update(&self, bar: &Bar) -> io::Result<()> {
+        let news = json!({
+            "off": bar.off,
+            "offer": bar.offer,
+            "installer": bar.installer,
+            "refused": bar.refused,
+            "phase": bar.apply.phase,
+            "version": bar.apply.version,
+            "error": bar.apply.error,
+        });
+        self.send(&json!({ "update": news }), None)
     }
 
     /// A PIN on the Push's screen: lines, each with its size, for so many seconds. None: it goes away.
@@ -671,6 +699,18 @@ impl Hello {
             media: path("media")?,
             owns: texts("owns")?,
             plugins,
+            updates: match &from["updates"] {
+                Value::Null => None,
+                all => Some(update::Paths::read(all).ok_or("updates")?),
+            },
+            presets: match &from["presets"] {
+                Value::Null => None,
+                all => Some(presets::Paths::read(all).ok_or("presets")?),
+            },
+            script: match &from["script"] {
+                Value::Null => None,
+                _ => Some(path("script")?),
+            },
             recipes: list("recipes")?,
             environment: texts("environment")?,
             bridge_url: match &from["bridge_url"] {
