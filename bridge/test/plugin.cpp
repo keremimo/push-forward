@@ -9,6 +9,7 @@
 //   BRIDGE_NOLOAD=1      refuses to load
 //   BRIDGE_LATE=1        calls the host a moment after it is told to stop: performEdit after
 //                        terminate, resizeView after removed
+//   BRIDGE_VBLANK=1      the editor opens only if the screen's refresh signal of DXGI comes, as in JUCE 9
 //   BRIDGE_COMBINED=1    one object is both component and controller
 //   BRIDGE_RESTART=1     setParamNormalized calls the host's restartComponent and waits for it
 // A component's state that starts with one of these letters changes only that instance:
@@ -20,8 +21,13 @@
 //   L  process needs 14 s, once
 //   C  process calls the host's restartComponent, once
 #include <windows.h>
+// Windows has a class of this name too
+#define IConnectionPoint WindowsConnectionPoint
+#include <dxgi.h>
+#undef IConnectionPoint
 
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -240,6 +246,19 @@ struct Component : IComponent, IAudioProcessor, IConnectionPoint {
     tresult PLUGIN_API notify(IMessage*) override { return kResultOk; }
 };
 
+// The first screen, as JUCE finds it
+static IDXGIOutput* screen() {
+    HMODULE dxgi = LoadLibraryA("dxgi.dll");
+    auto make = reinterpret_cast<HRESULT(WINAPI*)(REFIID, void**)>(GetProcAddress(dxgi, "CreateDXGIFactory"));
+    IDXGIFactory* factory = nullptr;
+    IDXGIAdapter* adapter = nullptr;
+    IDXGIOutput* output = nullptr;
+    if (make && SUCCEEDED(make(__uuidof(IDXGIFactory), reinterpret_cast<void**>(&factory))) &&
+        SUCCEEDED(factory->EnumAdapters(0, &adapter)))
+        adapter->EnumOutputs(0, &output);
+    return output;
+}
+
 struct View : IPlugView {
     REFS
     HWND window = nullptr;
@@ -248,6 +267,9 @@ struct View : IPlugView {
     // The threads can outlive us
     std::shared_ptr<std::atomic_bool> stop = std::make_shared<std::atomic_bool>(false);
     std::vector<std::thread> resizers;
+    IDXGIOutput* output = on("BRIDGE_VBLANK") ? screen() : nullptr;
+    // Without yabridge's help. With another answer, Wine can do it now
+    HRESULT before = output ? output->WaitForVBlank() : S_OK;
     virtual ~View() { quiet(); }
     void quiet() {
         *stop = true;
@@ -265,6 +287,14 @@ struct View : IPlugView {
     }
     tresult PLUGIN_API attached(void* parent, FIDString) override {
         here("attached");
+        if (on("BRIDGE_VBLANK")) {
+            const auto start = GetTickCount();
+            bool all = output != nullptr;
+            for (int i = 0; all && i < 30; i++) all = output->WaitForVBlank() == S_OK;
+            const auto time = GetTickCount() - start;
+            fprintf(stderr, "vblank: before %08lx, all %d, 30 in %lu ms\n", before, all, time);
+            if (!all || time < 300 || time > 3000) return kResultFalse;
+        }
         window = CreateWindowExA(0, "STATIC", "bridge test", WS_CHILD | WS_VISIBLE, 0, 0, 200, 100,
                                  static_cast<HWND>(parent), nullptr, nullptr, nullptr);
         if (on("BRIDGE_RESIZE") && frame) {

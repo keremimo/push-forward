@@ -283,7 +283,7 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
     "ready": false,
     "installed": false,
     "bytes": 0,
-    "download": 219786935,
+    "download": 219786920,
     "waits": false
   },
   "error": ""

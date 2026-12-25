@@ -29,9 +29,9 @@ use std::thread;
 use std::time::Duration;
 
 /// In runtime/version. Other parts or another way to prepare them: another text.
-const VERSION: &str = "wine-9.21 yabridge-5.1.1-push-hack-5 1";
+const VERSION: &str = "wine-9.21 yabridge-5.1.1-push-hack-6 1";
 /// All parts together.
-pub const DOWNLOAD: u64 = 219_786_935;
+pub const DOWNLOAD: u64 = 219_786_920;
 /// Must be free before the start.
 const FREE: u64 = 3 << 30;
 
@@ -132,10 +132,10 @@ fn parts(bridge_url: &str) -> Vec<Part> {
         ),
         // ours, made by bridge/build.sh and bridge/pack.sh
         Part {
-            name: "yabridge-5.1.1-push-hack-5.tar.gz",
+            name: "yabridge-5.1.1-push-hack-6.tar.gz",
             url: bridge_url.into(),
-            sha256: "622d7abfd354c1bdb2241006cdcb52e29fe353e8b9acdf73bf8aab7f8e058c7f".into(),
-            size: 1_513_325,
+            sha256: "1d363e42834a8ec4d4d5802ed8a554af3da6d40c64178c19766eb91f59e8e245".into(),
+            size: 1_513_310,
             kind: Kind::TarGz,
             takes: &[("yabridge", "yabridge")],
         },

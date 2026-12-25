@@ -102,6 +102,7 @@ ours() { # <case>
     refused:callback) run "$1" "$1" One BRIDGE_STORM=1 ;;
     refused:*) run "$1" "$1" One ;;
     crash) run "$1" "$1" One BRIDGE_DIE=process BRIDGE_CRASH=1 ;;
+    vblank) run "$1" plain One BRIDGE_VBLANK=1 ;;
     noeditor) DIR=off; run "$1" "$1" One BRIDGE_NO_EDITOR=1; DIR=vst3 ;;
     storm) run "$1" storm One BRIDGE_STORM=1 ;;
     resize) run "$1" resize One BRIDGE_RESIZE=1 ;;
@@ -112,7 +113,7 @@ ours() { # <case>
 if [ $# -gt 0 ]; then
     ALL=$*
 else
-    ALL="plain noeditor audio two threads all making storm resize child xerror reload"
+    ALL="plain noeditor vblank audio two threads all making storm resize child xerror reload"
     ALL="$ALL load:0 load:50 load:150 load:300 load:500 load:800 load:1200 load:1800"
     ALL="$ALL die:initialize die:ctrlInitialize die:create die:setActive die:process die:getState die:createView die:attached"
     for state in set read changed never two combined refused crash dead again; do ALL="$ALL state:$state"; done

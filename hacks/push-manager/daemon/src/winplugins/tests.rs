@@ -404,7 +404,7 @@ fn turn_on() {
     assert_eq!(bench.names(), ["prefix", "runtime"]);
     let dir = bench.dir();
     let version = fs::read_to_string(dir.join("runtime/version")).unwrap();
-    assert_eq!(version, "wine-9.21 yabridge-5.1.1-push-hack-5 1");
+    assert_eq!(version, "wine-9.21 yabridge-5.1.1-push-hack-6 1");
     let wine = fs::read_link(dir.join("runtime/bin/wine")).unwrap();
     assert_eq!(wine, Path::new("wine64"));
     let program = fs::read(dir.join("runtime/bin/wine64")).unwrap();

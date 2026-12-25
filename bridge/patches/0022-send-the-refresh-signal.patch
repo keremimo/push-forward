@@ -1,0 +1,110 @@
+Send the refresh signal that Wine lacks, so that the windows of JUCE 9 plugins are not black.
+
+diff --git a/meson.build b/meson.build
+index 1fcc1ce..bc85b49 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1,7 +1,7 @@
+ project(
+   'yabridge',
+   'cpp',
+-  version : '5.1.1-push-hack-5',
++  version : '5.1.1-push-hack-6',
+   meson_version : '>=0.56',
+   default_options : [
+     'warning_level=3',
+diff --git a/src/wine-host/editor.cpp b/src/wine-host/editor.cpp
+index 5186d40..8831449 100644
+--- a/src/wine-host/editor.cpp
++++ b/src/wine-host/editor.cpp
+@@ -19,6 +19,7 @@
+ #include <iostream>
+ #include <sstream>
+ 
++#include <dxgi.h>
+ #include <llvm/small-vector.h>
+ 
+ using namespace std::literals::chrono_literals;
+@@ -41,6 +42,73 @@ using namespace std::literals::string_literals;
+         }                                                               \
+     } while (0)
+ 
++/**
++ * Used in place of Wine's `IDXGIOutput::WaitForVBlank()`, see below. There's no
++ * real vertical blank to wait for here, so this is just 60 times per second.
++ */
++static HRESULT STDMETHODCALLTYPE wait_for_vblank(IDXGIOutput*) {
++    Sleep(16);
++
++    return S_OK;
++}
++
++/**
++ * Wine doesn't implement `IDXGIOutput::WaitForVBlank()`. JUCE 9 only draws after
++ * this function has returned successfully, so without it those plugins have a
++ * black editor. All outputs share a single vtable, so replacing the function
++ * there also changes it for the plugin's outputs, even when the plugin is
++ * already using them. This does nothing if the plugin doesn't use DXGI, or if
++ * Wine does implement the function.
++ */
++static void supply_vblank() {
++    // `IUnknown` has 3 functions, `IDXGIObject` has 4, and this is the fourth
++    // one in `IDXGIOutput`
++    constexpr size_t wait_for_vblank_index = 10;
++    constexpr GUID factory_id = {
++        0x7b7166ec,
++        0x21c7,
++        0x44ae,
++        {0xb2, 0x1a, 0xc9, 0xae, 0x32, 0x1a, 0xe3, 0x69}};
++
++    static bool done = false;
++    const HMODULE dxgi = GetModuleHandleA("dxgi.dll");
++    if (done || !dxgi) {
++        return;
++    }
++
++    const auto create_factory =
++        reinterpret_cast<HRESULT(WINAPI*)(REFIID, void**)>(
++            GetProcAddress(dxgi, "CreateDXGIFactory"));
++    IDXGIFactory* factory = nullptr;
++    if (!create_factory ||
++        FAILED(create_factory(factory_id, reinterpret_cast<void**>(&factory)))) {
++        return;
++    }
++
++    IDXGIAdapter* adapter = nullptr;
++    IDXGIOutput* output = nullptr;
++    if (SUCCEEDED(factory->EnumAdapters(0, &adapter))) {
++        if (SUCCEEDED(adapter->EnumOutputs(0, &output))) {
++            done = true;
++            void** function =
++                *reinterpret_cast<void***>(output) + wait_for_vblank_index;
++            DWORD protection = 0;
++            if (output->WaitForVBlank() == E_NOTIMPL &&
++                VirtualProtect(function, sizeof(*function), PAGE_READWRITE,
++                               &protection)) {
++                __atomic_store_n(function,
++                                 reinterpret_cast<void*>(wait_for_vblank),
++                                 __ATOMIC_SEQ_CST);
++                VirtualProtect(function, sizeof(*function), protection,
++                               &protection);
++            }
++            output->Release();
++        }
++        adapter->Release();
++    }
++    factory->Release();
++}
++
+ /**
+  * The Win32 timer ID we'll use to periodically call the VST2 `effeditidle`
+  * function with. We have to do this on a timer because the function has to be
+@@ -340,6 +408,8 @@ Editor::Editor(MainContext& main_context,
+                                     parent_window_,
+                                     xcb_wm_state_property_)
+                        .value_or(parent_window_)) {
++    supply_vblank();
++
+     logger.log_editor_trace([&]() {
+         return "DEBUG: host_window: " + std::to_string(host_window_);
+     });

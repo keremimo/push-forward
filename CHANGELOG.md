@@ -105,6 +105,7 @@ between minor versions).
 
 ### Fixed
 
+- The window of a Windows plugin made with JUCE 9 (TONE3000, for example) was black. Our yabridge, now 5.1.1-push-hack-6, sends the refresh signal that Wine lacks.
 - Live's question "Save changes?" no longer stays on the Push when Push Manager ends or is updated while Live asks: it is closed, as with Cancel. A question from before now also counts at the next restart, so Live is not taken for frozen and stopped.
 - Plugins page: a cancelled upload no longer ends with "Done." for screen readers.
 - Plugins page: no red "list of plugins is empty" after the first install. An **Install** after a restart that could not save its state no longer calls our own bundle your copy. A broken upload gives its space back also when Push Manager is busy, and a screen reader hears why an upload failed.
