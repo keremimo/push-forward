@@ -15,6 +15,7 @@ FILES=("$FROM"/manifest.json "$FROM"/*.minisig "$FROM"/*.tar.gz)
 rm -f release/*.json release/*.minisig release/*.tar.gz
 cp "${FILES[@]}" release/
 export LC_ALL=en_US.UTF-8 # makensis on a Mac crashes in "C"
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/home" # else the path with your user name is in the program
 TARGET=()
 [ "${2:-}" != windows ] || TARGET=(--target x86_64-pc-windows-gnu --bundles nsis)
 cargo tauri build ${TARGET[@]+"${TARGET[@]}"} --config "{\"productName\":\"$NAME Installer\",\"identifier\":\"org.$SLUG.installer\",\"version\":\"$VERSION\"}"
