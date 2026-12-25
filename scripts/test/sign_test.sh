@@ -19,7 +19,7 @@ has() { grep -qF -- "$1" "$R/out"; }
 mkdir "$C" "$R/bin" "$R/keys" "$R/tmp" "$R/trick"
 (cd "$REPO" && git ls-files -coz --exclude-standard -- VERSION LICENSE THIRD-PARTY.txt brand.env CHANGELOG.md releasemeta.json .go-version \
     .gitignore Makefile keys core lib scripts remote-script hacks/push-manager hacks/push-catalog/{Makefile,hack.json,push-catalog,src} \
-    Cargo.toml Cargo.lock rust-toolchain.toml crates hacks/push-catalog/daemon hacks/push-display/{hook,push_hook.so,start-guard,guard-watch,known-os,src} |
+    Cargo.toml Cargo.lock rust-toolchain.toml crates hacks/push-catalog/daemon hacks/push-display/{hook,push_hook.so,start-guard,guard-watch,known-os,service.initd,hack.json,src} |
     COPYFILE_DISABLE=1 tar --null -T - -cf -) | tar -xf - -C "$C" || fail copy
 TESTKEYS=$C/hacks/push-manager/daemon/src/update/tests/sign
 if [ -n "${MINISIGN:-}" ]; then
@@ -84,6 +84,7 @@ refuses() {
 early() { refuses "$@"; has "rust-program.sh" && fail "stops only after the build"; }
 
 git init -q . || fail init
+git config gc.auto 0 && git config maintenance.auto false || fail config # git tidies up behind us, a clone then misses files
 echo $V >VERSION
 set_brand UPDATE_URL https://updates.invalid/list
 set_brand REPO somebody/something
@@ -237,6 +238,7 @@ CASE="layout number"
 # release LAYOUT TAG: a commit with this number (or this text), and its tag
 layout() {
     printf '%s\n' "$1" | sed 's/^{\(..*\)}$/{+  \1+}/' | tr + '\n' >releasemeta.json # one line each: install.sh reads it so
+    programs # it is built in
     git commit -qam "$1" && git tag -f "$2" >/dev/null || fail "commit"
 }
 layout '{"layout": 3}' v7.8.7

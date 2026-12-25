@@ -156,7 +156,7 @@ For a test build with another version, set `PUSH_HACK_VERSION=0.1.99-alpha`. The
 
 - `release_keys_test.sh`: which update keys the Makefile of push-manager builds in.
 - `sign_test.sh`: `sign-release.sh`, see below.
-- `programs_test.sh`: the committed programs have the version in `VERSION`, and are no bench builds. `push-manager` is built from the sources of now, and is 15 MB at most, so that nothing grows without notice. The test also changes one byte in files that are built into it, on a copy, and expects that `program-sources.sh check` sees it.
+- `programs_test.sh`: the committed programs have the version in `VERSION`, and are no bench builds. `push-manager` is built from the sources of now, and is 16 MB at most, so that nothing grows without notice. The test also changes one byte in files that are built into it, on a copy, and expects that `program-sources.sh check` sees it.
 
 ## sign-release.sh
 

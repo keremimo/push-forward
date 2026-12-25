@@ -23,7 +23,7 @@ test-remote-script:
 # made-up Push, and moves to and from the original. install and uninstall: make -C hacks/push-display test-guard
 BOX = sh scripts/box.sh debian:bookworm-slim /repo . installer ""
 # With the sources of push-manager
-BOX_RUST = sh scripts/box.sh debian:bookworm-slim /repo . "installer LICENSE THIRD-PARTY.txt keys Cargo.toml Cargo.lock crates/push-draw crates/push-midi crates/push-screen crates/push-shm crates/plugin-link core/livedevice/templates" ""
+BOX_RUST = sh scripts/box.sh debian:bookworm-slim /repo . "installer LICENSE THIRD-PARTY.txt keys Cargo.toml Cargo.lock crates/push-draw crates/push-midi crates/push-screen crates/push-shm crates/plugin-link crates/web-view core/livedevice/templates" ""
 test-scripts:
 	sh scripts/test/ok.sh package_test bash scripts/test/package_test.sh
 	sh scripts/test/ok.sh release_keys_test bash scripts/test/release_keys_test.sh
