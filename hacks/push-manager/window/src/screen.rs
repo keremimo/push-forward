@@ -8,6 +8,7 @@ use x11rb::COPY_DEPTH_FROM_PARENT;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::randr::{self, ConnectionExt as _, ModeInfo};
+use x11rb::protocol::render::{ConnectionExt as _, PictType};
 use x11rb::protocol::xinput::{self, ConnectionExt as _, EventMask as Raw, XIEventMask};
 use x11rb::protocol::xproto::{
     AtomEnum, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, InputFocus,
@@ -20,12 +21,18 @@ const LEAST: (u16, u16) = (640, 480);
 const MOST: u16 = 4096;
 /// Thinner: nothing to type in.
 const SHADOW: u16 = 16;
+/// The arrow in X's own cursors, and the largest cursor we copy.
+pub const ARROW: u16 = 68;
+const CURSOR: u16 = 256;
 
 pub struct Screen {
     x: RustConnection,
     root: Window,
     pub window: Window,
     gc: u32,
+    /// The mouse cursor of our window, and X's format for a picture with see-through pixels.
+    cursor: Cell<u32>,
+    argb: Cell<Option<u32>>,
     size: Cell<(u16, u16)>,
     /// A button, the wheel or a key since `pressed`.
     pressed: Cell<bool>,
@@ -49,6 +56,8 @@ impl Screen {
             root,
             window,
             gc,
+            cursor: Cell::default(),
+            argb: Cell::default(),
             size: Cell::default(),
             pressed: Cell::default(),
             menus: RefCell::default(),
@@ -310,7 +319,83 @@ impl Screen {
         let aux = x11rb::protocol::xproto::CreateGCAux::new().graphics_exposures(0);
         self.x.create_gc(self.gc, self.window, &aux)?.check()?;
         self.focus_on(self.window);
+        // an arrow, until the plugin's own cursor is known: without one the page shows none at all
+        let (font, arrow) = (self.x.generate_id()?, self.x.generate_id()?);
+        self.x.open_font(font, b"cursor")?;
+        #[rustfmt::skip]
+        self.x.create_glyph_cursor(arrow, font, font, ARROW, ARROW + 1, 0, 0, 0, !0, !0, !0)?;
+        self.x.close_font(font)?;
+        self.set_cursor(arrow)?;
         Ok(())
+    }
+
+    fn set_cursor(&self, cursor: u32) -> Done {
+        let aux = x11rb::protocol::xproto::ChangeWindowAttributesAux::new().cursor(cursor);
+        self.x.change_window_attributes(self.window, &aux)?;
+        let old = self.cursor.replace(cursor);
+        if old != 0 {
+            self.x.free_cursor(old)?;
+        }
+        self.x.flush()?;
+        Ok(())
+    }
+
+    /// The mouse cursor over our window. `pixels` as XFixes gives them: one number a pixel, with how
+    /// much of it is seen in the highest byte. A cursor that cannot be made leaves the old one.
+    pub fn cursor(&self, width: u16, height: u16, hot: (u16, u16), pixels: &[u32]) -> Done {
+        let fits = (1..=CURSOR).contains(&width) && (1..=CURSOR).contains(&height);
+        if !fits || pixels.len() != usize::from(width) * usize::from(height) {
+            return Ok(());
+        }
+        let format = match self.argb.get() {
+            Some(format) => format,
+            None => {
+                let all = self.x.render_query_pict_formats()?.reply()?;
+                let found = all.formats.iter().find(|f| {
+                    let d = f.direct;
+                    f.type_ == PictType::DIRECT
+                        && f.depth == 32
+                        && (d.alpha_shift, d.red_shift, d.green_shift, d.blue_shift)
+                            == (24, 16, 8, 0)
+                        && (d.alpha_mask, d.red_mask, d.green_mask, d.blue_mask)
+                            == (255, 255, 255, 255)
+                });
+                let Some(found) = found else {
+                    return Ok(());
+                };
+                self.argb.set(Some(found.id));
+                found.id
+            }
+        };
+        let bytes: Vec<u8> = pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
+        let (pixmap, gc, picture, cursor) = (
+            self.x.generate_id()?,
+            self.x.generate_id()?,
+            self.x.generate_id()?,
+            self.x.generate_id()?,
+        );
+        self.x
+            .create_pixmap(32, pixmap, self.window, width, height)?;
+        self.x.create_gc(gc, pixmap, &Default::default())?;
+        let z = x11rb::protocol::xproto::ImageFormat::Z_PIXMAP;
+        self.x
+            .put_image(z, pixmap, gc, width, height, 0, 0, 0, 32, &bytes)?;
+        self.x
+            .render_create_picture(picture, pixmap, format, &Default::default())?;
+        let made = self.x.render_create_cursor(
+            cursor,
+            picture,
+            hot.0.min(width - 1),
+            hot.1.min(height - 1),
+        )?;
+        let made = made.check();
+        self.x.render_free_picture(picture)?;
+        self.x.free_gc(gc)?;
+        self.x.free_pixmap(pixmap)?;
+        match made {
+            Ok(()) => self.set_cursor(cursor),
+            Err(_) => Ok(self.x.flush()?),
+        }
     }
 
     pub fn next(&self) -> Done<Option<Event>> {

@@ -287,7 +287,9 @@ Push). Nobody sees that screen: it has no monitor, and Live's own window there i
   with the graphics card gives a whole new picture each time, so the window program compares it with the
   last one and draws only the part that differs; once a second it draws all of it. Mouse and keys from the page go to Live's screen with XTEST. The
   mouse stays inside the plugin's window. A key is sent only when the plugin's window has the focus there:
-  the window program gives it the focus first, so no key ever reaches Live's own window.
+  the window program gives it the focus first, so no key ever reaches Live's own window. The shape of the
+  mouse cursor there (XFixes tells of each change) becomes the cursor of the window on the page's screen. The
+  window that the plugin's window is in gets an arrow, for a plugin that sets no shape.
 - A preset from the Plugins page goes to the plugin in Live as a state (`S`), and its window shows it.
 - **The pace** (`hacks/push-manager/window/src/pace.rs`). Live's screen has no monitor, so X shows a new
   picture of a plugin only once in a second there: a click would be seen seconds later. An output with a

@@ -22,6 +22,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::damage::{self, ConnectionExt as _};
 use x11rb::protocol::shm::{ConnectionExt as _, Seg};
+use x11rb::protocol::xfixes::{ConnectionExt as _, CursorNotifyMask};
 use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat, InputFocus, Window};
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -188,6 +189,21 @@ impl Shared {
     }
 }
 
+/// An arrow for the window that the plugin's own window is in. A plugin that gives the mouse no
+/// shape would show the one of the screen behind it, which can be X's cross.
+fn arrow(x: &RustConnection, window: Window) -> Done {
+    let (font, arrow) = (x.generate_id()?, x.generate_id()?);
+    x.open_font(font, b"cursor")?;
+    #[rustfmt::skip]
+    x.create_glyph_cursor(arrow, font, font, crate::screen::ARROW, crate::screen::ARROW + 1, 0, 0, 0, !0, !0, !0)?;
+    x.close_font(font)?;
+    let aux = x11rb::protocol::xproto::ChangeWindowAttributesAux::new().cursor(arrow);
+    x.change_window_attributes(window, &aux)?;
+    // the window keeps it
+    x.free_cursor(arrow)?;
+    Ok(())
+}
+
 /// Live's screen.
 struct Far {
     x: RustConnection,
@@ -209,6 +225,8 @@ struct Far {
     focused: Option<Instant>,
     /// None: pictures come once in a second there.
     pace: Option<Pace>,
+    /// The mouse cursor there has a new shape. None: X there does not tell.
+    cursor: Option<bool>,
 }
 
 impl Far {
@@ -230,6 +248,15 @@ impl Far {
             }
         }
         let pace = Pace::open(&x, root);
+        // the plugin gives the mouse a shape there, over a knob or a text: the page shows ours
+        let tells = |x: &RustConnection| -> Done {
+            x.xfixes_query_version(4, 0)?.reply()?;
+            x.xfixes_select_cursor_input(root, CursorNotifyMask::DISPLAY_CURSOR)?
+                .check()?;
+            Ok(())
+        };
+        let cursor = tells(&x).is_ok().then_some(true);
+        arrow(&x, view.window)?;
         let now = Instant::now();
         let mut far = Far {
             x,
@@ -245,6 +272,7 @@ impl Far {
             keys: there,
             focused: None,
             pace,
+            cursor,
         };
         far.give_focus()?;
         Ok(far)
@@ -266,6 +294,9 @@ impl Far {
 
     fn events(&mut self) -> Done {
         while let Some(event) = self.x.poll_for_event()? {
+            if let Event::XfixesCursorNotify(_) = event {
+                self.cursor = self.cursor.map(|_| true);
+            }
             if let Event::DamageNotify(e) = event {
                 let (x, y) = (i32::from(e.area.x), i32::from(e.area.y));
                 let area = Area(
@@ -281,6 +312,23 @@ impl Far {
         }
         self.x.flush()?;
         Ok(())
+    }
+
+    /// Gives our window the shape that the mouse has there, if that changed.
+    fn shape(&mut self, near: &Screen) -> Done {
+        if self.cursor != Some(true) {
+            return Ok(());
+        }
+        self.cursor = Some(false);
+        let Ok(now) = self.x.xfixes_get_cursor_image()?.reply() else {
+            return Ok(());
+        };
+        near.cursor(
+            now.width,
+            now.height,
+            (now.xhot, now.yhot),
+            &now.cursor_image,
+        )
     }
 
     /// How long until the next picture is due. None: nothing to draw.
@@ -584,6 +632,8 @@ pub fn run(
             for message in link.receive()? {
                 if let Message::View(view) = message {
                     far.window = view.window;
+                    arrow(&far.x, view.window)?;
+                    far.cursor = far.cursor.map(|_| true);
                     far.size = (view.width, view.height);
                     far.dirty = Some(Area(0, 0, i32::MAX, i32::MAX));
                     near.resize(view.width as i32, view.height as i32);
@@ -592,6 +642,7 @@ pub fn run(
             }
         }
         far.events()?;
+        far.shape(near)?;
         far.draw(near)?;
     }
 }
