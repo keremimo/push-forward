@@ -11,6 +11,8 @@ crate-type = ["cdylib"]
 [dependencies]
 libc = "0.2" # dlopen, dladdr, signals of a thread
 rustix = { workspace = true, features = ["event", "net"] }
+# the window of the plugin, on the screen that Live has
+x11rb = { version = "0.13", default-features = false, features = ["randr"] }
 
 [lints.rust]
 unsafe_code = "deny" # allowed in com.rs, real.rs and wrap.rs only

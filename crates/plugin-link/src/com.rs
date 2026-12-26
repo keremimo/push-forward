@@ -25,6 +25,9 @@ pub const FACTORY_3: Id = id(0x4555A2AB, 0xC1234E57, 0x9B122910, 0x36878931);
 pub const COMPONENT: Id = id(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
 pub const CONTROLLER: Id = id(0xDCD7BBE3, 0x7742448D, 0xA874AACC, 0x979C759E);
 pub const STREAM: Id = id(0xC3BF6EA2, 0x30994752, 0x9B6BF990, 0x1EE33E9B);
+pub const FRAME: Id = id(0x367FAF01, 0xAFA94693, 0x8D4DA2A0, 0xED0882A3);
+pub const RUN_LOOP: Id = id(0x18C35366, 0x97764F1A, 0x9C5B8385, 0x7A871389);
+pub const SCALE: Id = id(0x65ED9690, 0x8AC44525, 0x8AADEF7A, 0x72EA703F);
 
 const fn id(a: u32, b: u32, c: u32, d: u32) -> Id {
     let (a, b, c, d) = (
@@ -113,6 +116,57 @@ table!(StreamV {
     seek(i64, i32, *mut i64) -> Res;
     tell(*mut i64) -> Res;
 });
+
+table!(
+    /// IPlugView: the plugin's window
+    ViewV {
+        supported(*const c_char) -> Res;
+        attached(Me, *const c_char) -> Res;
+        removed() -> Res;
+        wheel(f32) -> Res;
+        key_down(u16, i16, i16) -> Res;
+        key_up(u16, i16, i16) -> Res;
+        get_size(*mut Rect) -> Res;
+        on_size(*mut Rect) -> Res;
+        on_focus(u8) -> Res;
+        set_frame(Me) -> Res;
+        can_resize() -> Res;
+        check_size(*mut Rect) -> Res;
+    }
+);
+table!(ScaleV {
+    set(f32) -> Res;
+});
+table!(
+    /// IPlugFrame: ours, the plugin calls it
+    FrameV {
+        resize(Me, *mut Rect) -> Res;
+    }
+);
+table!(
+    /// IRunLoop: ours too. on Linux a plugin's window lives from it
+    RunLoopV {
+        add_fd(Me, i32) -> Res;
+        remove_fd(Me) -> Res;
+        add_timer(Me, u64) -> Res;
+        remove_timer(Me) -> Res;
+    }
+);
+table!(FdHandlerV {
+    ready(i32) -> ();
+});
+table!(TimerHandlerV {
+    fire() -> ();
+});
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
 
 #[repr(C)]
 pub struct ParameterInfo {

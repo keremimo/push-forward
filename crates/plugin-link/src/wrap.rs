@@ -222,7 +222,7 @@ impl Factory {
             }
             let (class, real) = (*class, *out);
             match *id {
-                COMPONENT => *out = calm(real, || Component::wrap(real, sockets())),
+                COMPONENT => *out = calm(real, || Component::wrap(real, sockets(), class)),
                 CONTROLLER => *out = calm(real, || Controller::wrap(real, link_for(&class))),
                 // Live asks for a component first. another host: the real one, without a link
                 _ => {}
@@ -333,10 +333,10 @@ table_of!(CONTROLLER_V: ControllerV for Controller, on {
 impl Component {
     /// # Safety
     /// `real`: IComponent, its one reference goes to us
-    pub(crate) unsafe fn wrap(real: Me, folder: PathBuf) -> Me {
+    pub(crate) unsafe fn wrap(real: Me, folder: PathBuf, class: Id) -> Me {
         // SAFETY: caller promises
         match unsafe { Com::own(real) } {
-            Some(real) => Front::give(&COMPONENT_V, real.clone(), Link::new(folder, real)),
+            Some(real) => Front::give(&COMPONENT_V, real.clone(), Link::new(folder, class, real)),
             None => null_mut(),
         }
     }

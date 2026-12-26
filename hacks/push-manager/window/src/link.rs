@@ -1,6 +1,9 @@
 //! The link to the plugin in Live. Each message: length of the data (u32), type (u8), data. All
 //! little-endian. B, E: parameter (u32). P: parameter, value (f64). S: state of the component.
 //! K: state of the controller, comes once, after the first S.
+//! W: scale (f32), opens the own window of the plugin in Live. X closes it. The answer is V: window, width,
+//! height (u32), class (16 bytes), display (text). Or F: why not (text). Before both comes A, at once: a link
+//! that does not know W says nothing.
 
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -19,6 +22,34 @@ pub enum Message {
     End(u32),
     State(Vec<u8>),
     Controller(Vec<u8>),
+    Show(f32),
+    Hide,
+    View(View),
+    Failed(String),
+    Heard,
+}
+
+/// The window of the plugin in Live, on the screen of Live.
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    pub window: u32,
+    pub width: u32,
+    pub height: u32,
+    pub class: [u8; 16],
+    pub display: String,
+}
+
+impl View {
+    fn read(data: &[u8]) -> Option<View> {
+        let number = |at: usize| Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?));
+        Some(View {
+            window: number(0)?,
+            width: number(4)?,
+            height: number(8)?,
+            class: data.get(12..28)?.try_into().ok()?,
+            display: String::from_utf8(data.get(28..)?.to_vec()).ok()?,
+        })
+    }
 }
 
 impl Message {
@@ -29,6 +60,10 @@ impl Message {
             Message::Change(id, v) => (b'P', [&id.to_le_bytes()[..], &v.to_le_bytes()].concat()),
             Message::State(state) => (b'S', state.clone()),
             Message::Controller(state) => (b'K', state.clone()),
+            Message::Show(scale) => (b'W', scale.to_le_bytes().to_vec()),
+            Message::Hide => (b'X', Vec::new()),
+            // only Live's side sends them
+            Message::View(_) | Message::Failed(_) | Message::Heard => (b'?', Vec::new()),
         };
         let mut all = (data.len() as u32).to_le_bytes().to_vec();
         all.push(kind);
@@ -50,6 +85,9 @@ impl Message {
             }
             b'S' => Some(Message::State(data.into())),
             b'K' => Some(Message::Controller(data.into())),
+            b'V' => View::read(data).map(Message::View),
+            b'F' => Some(Message::Failed(String::from_utf8_lossy(data).into())),
+            b'A' => Some(Message::Heard),
             _ => None,
         }
     }
@@ -115,6 +153,30 @@ impl Link {
         &self.stream
     }
 
+    /// Waits for the next message of this kind, `most` at the longest.
+    pub fn wait_for<T>(
+        &mut self,
+        most: Duration,
+        pick: impl Fn(Message) -> Option<T>,
+    ) -> io::Result<T> {
+        let end = Instant::now() + most;
+        self.stream.set_nonblocking(false)?;
+        loop {
+            while let Some((kind, data)) = cut(&mut self.got)? {
+                if let Some(found) = Message::read(kind, &data).and_then(&pick) {
+                    self.stream.set_nonblocking(true)?;
+                    return Ok(found);
+                }
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::Error::other("no answer from the plugin in Live"));
+            }
+            self.stream.set_read_timeout(Some(left))?;
+            self.fill()?;
+        }
+    }
+
     fn fill(&mut self) -> io::Result<()> {
         let mut piece = [0; 64 << 10];
         match self.stream.read(&mut piece) {
@@ -159,6 +221,21 @@ mod tests {
         assert_eq!(Message::Begin(7).write(), b"\x04\0\0\0B\x07\0\0\0");
         assert_eq!(Message::End(7).write(), b"\x04\0\0\0E\x07\0\0\0");
         assert_eq!(Message::State(b"abc".into()).write(), b"\x03\0\0\0Sabc");
+        assert_eq!(Message::Show(2.0).write(), b"\x04\0\0\0W\0\0\0\x40");
+        assert_eq!(Message::Hide.write(), b"\0\0\0\0X");
+        let mut view = vec![5, 0, 0, 0, 0x20, 3, 0, 0, 0x58, 2, 0, 0];
+        view.extend([9; 16]);
+        view.extend(b":0");
+        let read = Message::read(b'V', &view);
+        let want = View {
+            window: 5,
+            width: 800,
+            height: 600,
+            class: [9; 16],
+            display: ":0".into(),
+        };
+        assert_eq!(read, Some(Message::View(want)));
+        assert_eq!(Message::read(b'V', &view[..20]), None);
     }
 
     #[test]

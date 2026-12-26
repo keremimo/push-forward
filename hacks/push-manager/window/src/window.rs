@@ -68,6 +68,24 @@ pub fn main(args: &[OsString]) -> Done {
 
     let link = link.map(|path| Link::open(&path)).transpose()?;
     let screen = Rc::new(Screen::open().map_err(|e| format!("no screen: {e}"))?);
+    // a plugin of Linux that plays in Live shows its own window: no second copy
+    let scale = room.as_ref().map_or(1.0, |room| room.scale as f32);
+    let mut link = link;
+    let own = match &mut link {
+        Some((link, ..)) if !windows => crate::mirror::ask(link, scale)?,
+        _ => None,
+    };
+    if let Some(view) = own {
+        let (link, ..) = link.take().ok_or("no link")?;
+        let name = Path::new(bundle).file_stem().unwrap_or_default();
+        let name = name.to_string_lossy().replace(char::is_control, " ");
+        let mut input = File::from(rustix::io::dup(io::stdin())?);
+        let ended = crate::mirror::run(link, view, &screen, &name, &mut input, &mut out);
+        if let Err(e) = &ended {
+            eprintln!("{e}");
+        }
+        std::process::exit(i32::from(ended.is_err()))
+    }
     let mut plugin = Plugin::load(&program(Path::new(bundle))?, class, screen.clone())?;
     plugin.windows = windows;
     let link = link.map(|(link, state, controller)| {

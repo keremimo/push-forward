@@ -242,6 +242,293 @@ impl Host {
     }
 }
 
+/// the plugin's own window
+pub struct View(Com<ViewV>);
+
+const X11: &CStr = c"X11EmbedWindowID";
+
+impl View {
+    /// None: it has none, or none for X
+    pub fn of(device: &Device) -> Option<View> {
+        let c = &device.controller;
+        // SAFETY: living object and a text. gives one reference or null. then a text again
+        unsafe {
+            let view = Com::<ViewV>::own((c.table().create_view)(c.me(), c"editor".as_ptr()))?;
+            let fits = (view.table().supported)(view.me(), X11.as_ptr()) == OK;
+            fits.then_some(View(view))
+        }
+    }
+
+    pub fn size(&self) -> Option<(i32, i32)> {
+        let mut rect = Rect::default();
+        // SAFETY: living object, room for a rect
+        let ok = unsafe { (self.0.table().get_size)(self.0.me(), &mut rect) } == OK;
+        ok.then_some((rect.right - rect.left, rect.bottom - rect.top))
+    }
+
+    /// its window has this size now
+    pub fn set_size(&self, width: i32, height: i32) {
+        let mut rect = Rect {
+            right: width,
+            bottom: height,
+            ..Rect::default()
+        };
+        // SAFETY: living object, a rect of ours
+        unsafe { (self.0.table().on_size)(self.0.me(), &mut rect) };
+    }
+
+    pub fn set_frame(&self, frame: Option<&Frame>) {
+        let frame = frame.map_or(null_mut(), |f| f.0.me());
+        // SAFETY: living object. the frame is ours, or null
+        unsafe { (self.0.table().set_frame)(self.0.me(), frame) };
+    }
+
+    /// false: it draws for one size only
+    pub fn set_scale(&self, scale: f32) -> bool {
+        let Some(sizes) = self.0.query::<ScaleV>(&SCALE) else {
+            return false;
+        };
+        // SAFETY: living object
+        unsafe { (sizes.table().set)(sizes.me(), scale) == OK }
+    }
+
+    /// `window`: of X, on the screen that the plugin itself draws on
+    pub fn attach(&self, window: u32) -> bool {
+        // SAFETY: living object. for X the parent is the number of a window, not an address
+        unsafe { (self.0.table().attached)(self.0.me(), window as usize as Me, X11.as_ptr()) == OK }
+    }
+
+    pub fn remove(&self) {
+        // SAFETY: living object
+        unsafe { (self.0.table().removed)(self.0.me()) };
+    }
+}
+
+/// what the plugin has asked our run loop for. its handlers are called on the link's thread only
+pub trait Jobs: Send + Sync {
+    fn add_fd(&self, fd: i32, handler: Com<FdHandlerV>);
+    fn remove_fd(&self, handler: Me);
+    fn add_timer(&self, handler: Com<TimerHandlerV>, ms: u64);
+    fn remove_timer(&self, handler: Me);
+    /// the plugin wants its window in this size
+    fn want(&self, width: i32, height: i32);
+}
+
+pub fn fd_ready(handler: &Com<FdHandlerV>, fd: i32) {
+    // SAFETY: living object of the plugin, on the thread that runs its window
+    unsafe { (handler.table().ready)(handler.me(), fd) };
+}
+
+pub fn timer_fire(handler: &Com<TimerHandlerV>) {
+    // SAFETY: as fd_ready
+    unsafe { (handler.table().fire)(handler.me()) };
+}
+
+/// waits until one of `fds` has something, `most` at the longest. gives what poll says of each
+pub fn wait(fds: &[i32], most: Option<std::time::Duration>) -> Vec<i16> {
+    let one = |fd: &i32| libc::pollfd {
+        fd: *fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let mut all: Vec<_> = fds.iter().map(one).collect();
+    // up: a wait of 0 for a time that is not there yet would spin
+    let ms = most.map_or(-1, |t| {
+        i32::try_from(t.as_micros().div_ceil(1000)).unwrap_or(i32::MAX)
+    });
+    // SAFETY: `all` is ours and has that many entries
+    let n = unsafe { libc::poll(all.as_mut_ptr(), all.len() as libc::nfds_t, ms) };
+    if n < 0 {
+        return vec![0; fds.len()]; // a signal
+    }
+    all.iter().map(|fd| fd.revents).collect()
+}
+
+pub const GONE: i16 = libc::POLLNVAL;
+
+/// true: `fd` is a connection to an X screen
+pub fn to_screen(fd: i32) -> bool {
+    // SAFETY: zeroed is a valid sockaddr_un, and the kernel writes at most `size` bytes into it
+    let (name, size) = unsafe {
+        let mut name: libc::sockaddr_un = std::mem::zeroed();
+        let mut size = size_of::<libc::sockaddr_un>() as libc::socklen_t;
+        if libc::getpeername(fd, (&raw mut name).cast(), &raw mut size) != 0 {
+            return false;
+        }
+        (name, size)
+    };
+    if i32::from(name.sun_family) != libc::AF_UNIX {
+        return false;
+    }
+    let most = (size as usize).saturating_sub(size_of::<libc::sa_family_t>());
+    let path: Vec<u8> = name.sun_path.iter().take(most).map(|c| *c as u8).collect();
+    // also the one without a file: it starts with a 0
+    let path = path.strip_prefix(&[0]).unwrap_or(&path);
+    path.starts_with(b"/tmp/.X11-unix/X")
+}
+
+/// IPlugFrame and IRunLoop in one object: the plugin asks the frame for the loop
+#[repr(C)]
+struct FrameObject {
+    frame: *const FrameV,
+    run: *const RunLoopV,
+    refs: AtomicU32,
+    jobs: std::sync::Arc<dyn Jobs>,
+}
+
+static FRAME_V: FrameV = FrameV {
+    query: FrameObject::query,
+    add_ref: FrameObject::add_ref,
+    release: FrameObject::release,
+    resize: FrameObject::resize,
+};
+
+static RUN_LOOP_V: RunLoopV = RunLoopV {
+    query: FrameObject::loop_query,
+    add_ref: FrameObject::loop_add_ref,
+    release: FrameObject::loop_release,
+    add_fd: FrameObject::add_fd,
+    remove_fd: FrameObject::remove_fd,
+    add_timer: FrameObject::add_timer,
+    remove_timer: FrameObject::remove_timer,
+};
+
+/// our side of the plugin's window
+pub struct Frame(Com<FrameV>);
+
+impl Frame {
+    pub fn new(jobs: std::sync::Arc<dyn Jobs>) -> Frame {
+        let it = FrameObject {
+            frame: &FRAME_V,
+            run: &RUN_LOOP_V,
+            refs: AtomicU32::new(1),
+            jobs,
+        };
+        // SAFETY: starts with its table. the one reference goes to Com
+        Frame(unsafe { Com::own(Box::into_raw(Box::new(it)).cast()) }.expect("not null"))
+    }
+}
+
+impl FrameObject {
+    /// # Safety
+    /// `me` is a living FrameObject
+    unsafe fn of<'a>(me: Me) -> &'a FrameObject {
+        // SAFETY: caller promises
+        unsafe { &*me.cast() }
+    }
+
+    /// # Safety
+    /// `me` is the run loop of a living FrameObject: the address of its second field
+    unsafe fn whole(me: Me) -> Me {
+        // SAFETY: repr(C), so the object starts one pointer before
+        unsafe { me.cast::<*const RunLoopV>().sub(1).cast() }
+    }
+
+    unsafe extern "C-unwind" fn query(me: Me, id: *const Id, out: *mut Me) -> Res {
+        // SAFETY: rules of FUnknown: id and out are good, me is alive
+        unsafe {
+            *out = match *id {
+                FRAME | UNKNOWN => me,
+                RUN_LOOP => (&raw const FrameObject::of(me).run).cast_mut().cast(),
+                _ => {
+                    *out = null_mut();
+                    return NO_INTERFACE;
+                }
+            };
+            FrameObject::add_ref(me);
+        }
+        OK
+    }
+
+    unsafe extern "C-unwind" fn add_ref(me: Me) -> u32 {
+        // SAFETY: called on a living object
+        unsafe { FrameObject::of(me) }
+            .refs
+            .fetch_add(1, Ordering::Relaxed)
+            + 1
+    }
+
+    unsafe extern "C-unwind" fn release(me: Me) -> u32 {
+        // SAFETY: called on a living object. the last one frees it
+        unsafe {
+            let left = FrameObject::of(me).refs.fetch_sub(1, Ordering::AcqRel) - 1;
+            if left == 0 {
+                drop(Box::from_raw(me.cast::<FrameObject>()));
+            }
+            left
+        }
+    }
+
+    unsafe extern "C-unwind" fn resize(me: Me, _view: Me, rect: *mut Rect) -> Res {
+        // SAFETY: me is alive, rect is null or good
+        unsafe {
+            let Some(rect) = rect.as_ref() else {
+                return BAD_ARGUMENT;
+            };
+            let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+            FrameObject::of(me).jobs.want(width, height);
+        }
+        OK
+    }
+
+    unsafe extern "C-unwind" fn loop_query(me: Me, id: *const Id, out: *mut Me) -> Res {
+        // SAFETY: me is our run loop
+        unsafe { FrameObject::query(FrameObject::whole(me), id, out) }
+    }
+
+    unsafe extern "C-unwind" fn loop_add_ref(me: Me) -> u32 {
+        // SAFETY: me is our run loop
+        unsafe { FrameObject::add_ref(FrameObject::whole(me)) }
+    }
+
+    unsafe extern "C-unwind" fn loop_release(me: Me) -> u32 {
+        // SAFETY: me is our run loop
+        unsafe { FrameObject::release(FrameObject::whole(me)) }
+    }
+
+    unsafe extern "C-unwind" fn add_fd(me: Me, handler: Me, fd: i32) -> Res {
+        // SAFETY: me is our run loop. handler: null or the plugin's IEventHandler
+        unsafe {
+            let Some(handler) = Com::share(handler) else {
+                return BAD_ARGUMENT;
+            };
+            FrameObject::of(FrameObject::whole(me))
+                .jobs
+                .add_fd(fd, handler);
+        }
+        OK
+    }
+
+    unsafe extern "C-unwind" fn remove_fd(me: Me, handler: Me) -> Res {
+        // SAFETY: me is our run loop. the handler is only compared
+        unsafe { FrameObject::of(FrameObject::whole(me)) }
+            .jobs
+            .remove_fd(handler);
+        OK
+    }
+
+    unsafe extern "C-unwind" fn add_timer(me: Me, handler: Me, ms: u64) -> Res {
+        // SAFETY: me is our run loop. handler: null or the plugin's ITimerHandler
+        unsafe {
+            let Some(handler) = Com::share(handler) else {
+                return BAD_ARGUMENT;
+            };
+            FrameObject::of(FrameObject::whole(me))
+                .jobs
+                .add_timer(handler, ms);
+        }
+        OK
+    }
+
+    unsafe extern "C-unwind" fn remove_timer(me: Me, handler: Me) -> Res {
+        // SAFETY: me is our run loop. the handler is only compared
+        unsafe { FrameObject::of(FrameObject::whole(me)) }
+            .jobs
+            .remove_timer(handler);
+        OK
+    }
+}
+
 /// IBStream in memory. counted: a plugin may keep it
 #[repr(C)]
 struct Stream {

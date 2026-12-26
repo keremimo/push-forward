@@ -219,7 +219,13 @@ type a serial number, to log in, or to look at the plugin's presets and settings
 Press one, and the plugin loads it, also a plugin that has no browser. With **Edit live**, the plugin in your Set
 loads it too.
 
-The window is a second copy of the plugin. With **Edit live** it changes the plugin in your Set too. If the plugin is not
+With **Edit live**, and for a plugin for Linux that is in your Set, the window is the plugin's own window: the one of
+the plugin that plays. What you change there is the sound, at once. The window's code runs inside Live then, as in every
+other host. If a plugin's window crashes, Live ends with it: save your Set before you open the window of a plugin that
+you do not know yet.
+
+For a Windows plugin, and for a plugin that is not in your Set, the window is a second copy of the plugin. With
+**Edit live** it changes the plugin in your Set too. If the plugin is not
 in your Set, the changes stay in the window. What the
 plugin saves on the disk, such as a preset or a serial number, is saved in the same place as from
 Live. Some plugins look for it only when they load: restart Live, or load the plugin again.

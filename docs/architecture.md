@@ -267,8 +267,30 @@ program is measured is in `hacks/push-manager/test/README.md`.
 
 ### The live link
 
-A window of a plugin in the web page is a second copy of the plugin. `plugin-link`
-(`crates/plugin-link/`) joins it to the one in Live.
+`plugin-link` (`crates/plugin-link/`) is a small VST3 of ours that Live loads in front of a plugin. Through
+it the page can show the plugin's window.
+
+**The plugin's own window** (plugins for Linux, when the plugin is in the Set and its link is on). No second
+copy of the plugin is loaded. A plugin draws on the screen that Live's process has (`DISPLAY`, `:0` on the
+Push). Nobody sees that screen: it has no monitor, and Live's own window there is empty.
+
+- The window program asks the link (`W`). The link's thread asks the real plugin for its window
+  (`createView`), makes a window on Live's screen, in the corner, on top and without the window manager, and
+  puts the plugin's window in it (`src/view.rs`). It is the frame and the run loop of that window: the
+  plugin's timers and its X events run on the link's thread, only while the page shows the window.
+- If the plugin's window is larger than Live's screen (1024 x 768), the link makes the screen larger, and
+  puts the old size back when the window closes.
+- The window program does not load the plugin (`hacks/push-manager/window/src/mirror.rs`). It reads the
+  picture from Live's screen (X Damage tells what changed, 25 pictures a second at most) and draws it into
+  its own window on the page's screen. Mouse and keys from the page go to Live's screen with XTEST. The
+  mouse stays inside the plugin's window. A key is sent only when the plugin's window has the focus there:
+  the window program gives it the focus first, so no key ever reaches Live's own window.
+- A preset from the Plugins page goes to the plugin in Live as a state (`S`), and its window shows it.
+- **The cost:** the code of the plugin's window runs inside Live, on our thread. If it crashes, Live ends.
+  The second copy below does not have this risk.
+
+**A second copy** is still what the page shows for a Windows plugin, and for a plugin that is not in the Set.
+The link joins the copy to the plugin in Live:
 
 - Live loads our bundle in place of the plugin. Ours loads the real one and passes everything on:
   class IDs, names, buses, state. The sound does not go through us: Live gets the plugin's

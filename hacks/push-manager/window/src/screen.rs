@@ -25,6 +25,7 @@ pub struct Screen {
     x: RustConnection,
     root: Window,
     pub window: Window,
+    gc: u32,
     size: Cell<(u16, u16)>,
     /// A button, the wheel or a key since `pressed`.
     pressed: Cell<bool>,
@@ -42,10 +43,12 @@ impl Screen {
         let (x, number) = x11rb::connect(None)?;
         let root = x.setup().roots[number].root;
         let window = x.generate_id()?;
+        let gc = x.generate_id()?;
         Ok(Screen {
             x,
             root,
             window,
+            gc,
             size: Cell::default(),
             pressed: Cell::default(),
             menus: RefCell::default(),
@@ -294,6 +297,70 @@ impl Screen {
     pub fn fd(&self) -> BorrowedFd<'_> {
         self.x.stream().as_fd()
     }
+
+    /// Mouse and keys in our window come as events, for `next`. For a window that only shows another one.
+    pub fn hear(&self) -> Done {
+        let all = EventMask::BUTTON_PRESS
+            | EventMask::BUTTON_RELEASE
+            | EventMask::POINTER_MOTION
+            | EventMask::KEY_PRESS
+            | EventMask::KEY_RELEASE;
+        let aux = x11rb::protocol::xproto::ChangeWindowAttributesAux::new().event_mask(all);
+        self.x.change_window_attributes(self.window, &aux)?;
+        let aux = x11rb::protocol::xproto::CreateGCAux::new().graphics_exposures(0);
+        self.x.create_gc(self.gc, self.window, &aux)?.check()?;
+        self.focus_on(self.window);
+        Ok(())
+    }
+
+    pub fn next(&self) -> Done<Option<Event>> {
+        Ok(self.x.poll_for_event()?)
+    }
+
+    /// Pixels of 4 bytes each, as X gives them for a depth of 24.
+    pub fn draw(&self, x: i16, y: i16, width: u16, data: &[u8]) -> Done {
+        let format = x11rb::protocol::xproto::ImageFormat::Z_PIXMAP;
+        let row = usize::from(width) * 4;
+        // one request has a largest size
+        let most = (x11rb::connection::RequestConnection::maximum_request_bytes(&self.x)
+            .saturating_sub(64)
+            / row.max(1))
+        .clamp(1, 256);
+        for (n, rows) in data.chunks(row * most).enumerate() {
+            let (top, high) = (y + (n * most) as i16, (rows.len() / row.max(1)) as u16);
+            self.x.put_image(
+                format,
+                self.window,
+                self.gc,
+                width,
+                high,
+                x,
+                top,
+                0,
+                24,
+                rows,
+            )?;
+        }
+        self.x.flush()?;
+        Ok(())
+    }
+
+    /// The first two signs of each key: without and with Shift.
+    pub fn keys(&self) -> Done<HashMap<u8, [u32; 2]>> {
+        keys(&self.x)
+    }
+}
+
+/// The first two signs of each key of a screen: without and with Shift.
+pub fn keys(x: &RustConnection) -> Done<HashMap<u8, [u32; 2]>> {
+    let (first, last) = (x.setup().min_keycode, x.setup().max_keycode);
+    let all = x.get_keyboard_mapping(first, last - first + 1)?.reply()?;
+    let each = usize::from(all.keysyms_per_keycode).max(1);
+    let signs = all.keysyms.chunks(each).enumerate().map(|(n, signs)| {
+        let second = signs.get(1).copied().unwrap_or(0);
+        (first + n as u8, [signs[0], second])
+    });
+    Ok(signs.collect())
 }
 
 fn limits(width: i32, height: i32) -> (u16, u16) {

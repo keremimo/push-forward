@@ -269,7 +269,7 @@ impl Live {
         let _one = lock(&ONE); // Live makes one device after the other
         // SAFETY: made-up objects live for ever
         unsafe {
-            let component = Com::own(Component::wrap(me(real.0), folder.clone())).unwrap();
+            let component = Com::own(Component::wrap(me(real.0), folder.clone(), [7; 16])).unwrap();
             let link = link_for(&CLASS).unwrap();
             assert!(link_for(b"another class of").is_none());
             let controller: Com<ControllerV> =

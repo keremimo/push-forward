@@ -4,10 +4,15 @@
 //!          S data                 whole state, for the plugin in Live
 //!          G                      give S and K
 //!          L                      give N
+//!          W scale (f32)          open the plugin's own window. answer: V or F
+//!          X                      close it
 //! from us: S, K                   state of component and controller. first thing after connect
 //!          S                      Live has loaded another state. can come more than once
 //!          P id f64               changed in Live: automation, a knob on the Push
 //!          N text                 one line for each parameter: number, value, name (tabs)
+//!          V window, width, height (u32 each), class (16 bytes), display (text)   the window is open, or has a new size
+//!          F text                 no window: why
+//!          A                      W was heard, V or F comes. a plugin can need seconds to open
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,6 +42,8 @@ pub enum Ask {
     State(Vec<u8>),
     GiveState,
     GiveNames,
+    Show(f32),
+    Hide,
 }
 
 impl Ask {
@@ -56,6 +63,16 @@ impl Ask {
             b'S' if !data.is_empty() => Ask::State(data.to_vec()),
             b'G' => Ask::GiveState,
             b'L' => Ask::GiveNames,
+            b'W' => {
+                let scale = f32::from_le_bytes(*data.first_chunk()?);
+                // not a number: 1
+                Ask::Show(if (0.5..=4.0).contains(&scale) {
+                    scale
+                } else {
+                    1.0
+                })
+            }
+            b'X' => Ask::Hide,
             _ => return None,
         })
     }
@@ -168,7 +185,14 @@ mod tests {
         ] {
             inbox.put(&bad).unwrap();
         }
+        inbox.put(&message(b'W', b"")).unwrap();
+        inbox.put(&message(b'W', &f32::NAN.to_le_bytes())).unwrap();
+        inbox.put(&message(b'W', &2f32.to_le_bytes())).unwrap();
+        inbox.put(&message(b'X', b"")).unwrap();
         inbox.put(&message(b'L', b"")).unwrap();
+        assert_eq!(inbox.next(), Some(Ask::Show(1.0)));
+        assert_eq!(inbox.next(), Some(Ask::Show(2.0)));
+        assert_eq!(inbox.next(), Some(Ask::Hide));
         assert_eq!(inbox.next(), Some(Ask::GiveNames));
         assert_eq!(inbox.next(), None);
         assert!(inbox.put(&[255; 5]).is_err());

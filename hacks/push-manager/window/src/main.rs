@@ -1,5 +1,6 @@
 //! Shows the own window of one VST3 plugin on the screen in DISPLAY. Push Manager starts it, as user
-//! ableton. No sound.
+//! ableton. No sound. With --link, for a plugin of Linux: no copy of the plugin is loaded. The plugin
+//! in Live opens its own window on Live's screen, and we show that one here (mirror.rs).
 //!
 //!     plugin-window BUNDLE.vst3 [--class HEX] [--link SOCKET] [--room "W H SCALE"] [--kind windows]
 //!     plugin-window --watch                       no plugin: only gives the keys to new windows
@@ -17,6 +18,8 @@
 mod compare;
 #[cfg(target_os = "linux")]
 mod link;
+#[cfg(target_os = "linux")]
+mod mirror;
 #[cfg(target_os = "linux")]
 mod plugin;
 #[cfg(target_os = "linux")]

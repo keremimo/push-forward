@@ -1,16 +1,17 @@
 //! the link of one device to its window. a thread that sleeps until a window comes.
 
-use crate::com::{Com, ComponentV, ControllerV};
+use crate::com::{Com, ComponentV, ControllerV, Id};
 use crate::lock;
-use crate::real::{Device, Host, thread};
+use crate::real::{Device, Host, thread, wait};
+use crate::view::Shown;
 use crate::wire::{Ask, Edits, Inbox, change, message};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use rustix::net::{SendFlags, send};
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::fs::{self, DirBuilder, Permissions};
 use std::io::{self, Read};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -42,6 +43,8 @@ pub struct Link {
     /// link-PID-NO.sock
     no: usize,
     folder: PathBuf,
+    /// of the component
+    class: Id,
     /// both real objects, None after the end
     component: Mutex<Option<Com<ComponentV>>>,
     controller: Mutex<Option<Com<ControllerV>>>,
@@ -56,10 +59,11 @@ pub struct Link {
 }
 
 impl Link {
-    pub fn new(folder: PathBuf, component: Com<ComponentV>) -> Arc<Link> {
+    pub fn new(folder: PathBuf, class: Id, component: Com<ComponentV>) -> Arc<Link> {
         let link = Arc::new(Link {
             no: NEXT.fetch_add(1, Ordering::Relaxed),
             folder,
+            class,
             component: Mutex::new(Some(component)),
             controller: Mutex::default(),
             host: Mutex::default(),
@@ -144,10 +148,13 @@ impl Link {
                     due: Vec::new(),
                     fresh: false,
                     seen: Vec::new(),
+                    shown: None,
+                    resized: false,
                 };
                 if let Err(e) = serve.run(&woken) {
                     eprintln!("push-link: no link to a window: {e}");
                 }
+                drop(serve); // the plugin's window goes before its controller can
                 // the last reference must go on Live's thread, if it still waits
                 *lock(&link.component) = Some(device.component);
                 *lock(&link.controller) = Some(device.controller);
@@ -207,6 +214,10 @@ struct Serve<'a> {
     fresh: bool,
     /// values that Live was told last
     seen: Vec<(u32, u64)>,
+    /// the plugin's own window, while a page shows it
+    shown: Option<Shown>,
+    /// it has a new size, and the page does not know
+    resized: bool,
 }
 
 /// one window
@@ -279,10 +290,11 @@ impl Serve<'_> {
                 (None, Some(_)) => Some(LOOK),
                 (t, None) => t,
             };
-            let ready = match &window {
-                Some(w) => ready(wake, &w.stream, wait),
-                None => ready(wake, &listener, wait),
-            }?;
+            let other = match &window {
+                Some(w) => w.stream.as_raw_fd(),
+                None => listener.as_raw_fd(),
+            };
+            let ready = self.wait(wake.as_raw_fd(), other, wait);
             if self.stops() {
                 break;
             }
@@ -297,6 +309,29 @@ impl Serve<'_> {
             self.closed();
         }
         Ok(())
+    }
+
+    /// waits, and lets the plugin's window work if it is open. true: something at `other`
+    fn wait(&mut self, wake: i32, other: i32, most: Option<Duration>) -> bool {
+        let mut fds = vec![wake, other];
+        let mut most = most;
+        if let Some(shown) = &self.shown {
+            fds.extend(shown.fds());
+            let timer = shown
+                .due()
+                .map(|t| t.saturating_duration_since(Instant::now()));
+            most = match (most, timer) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+        }
+        let news = wait(&fds, most);
+        if let Some(shown) = &mut self.shown
+            && !self.link.stop.load(Ordering::Acquire)
+        {
+            self.resized |= shown.work(&fds[2..], &news[2..]);
+        }
+        news[1] != 0
     }
 
     fn welcome(&mut self, listener: &UnixListener) -> Option<Window> {
@@ -337,6 +372,11 @@ impl Serve<'_> {
         let back = lock(&self.link.edits).take_back();
         for (id, value) in back {
             window.send(&change(id, value))?;
+        }
+        if std::mem::take(&mut self.resized)
+            && let Some(shown) = &self.shown
+        {
+            window.send(&shown.told(&self.link.class))?;
         }
         self.pass_state(window)?;
         if !ready {
@@ -422,6 +462,19 @@ impl Serve<'_> {
                 }
                 window.send(&message(b'N', text.as_bytes()))?;
             }
+            Ask::Show(scale) => {
+                self.shown = None; // one at a time
+                // at once: an older link says nothing, and the window program must not wait for it
+                window.send(&message(b'A', b""))?;
+                match Shown::open(self.device, scale) {
+                    Ok(shown) => {
+                        window.send(&shown.told(&self.link.class))?;
+                        self.shown = Some(shown);
+                    }
+                    Err(e) => window.send(&message(b'F', e.as_bytes()))?,
+                }
+            }
+            Ask::Hide => self.shown = None,
             Ask::Begin(_) | Ask::Change(..) => {}
         }
         Ok(())
@@ -478,8 +531,9 @@ impl Serve<'_> {
         new
     }
 
-    /// no edit stays open in Live
+    /// no edit stays open in Live, and no window
     fn closed(&mut self) {
+        self.shown = None;
         self.link.open.store(false, Ordering::Relaxed);
         let held = lock(&self.link.edits).close();
         for id in held {
@@ -511,22 +565,5 @@ impl Window {
             }
         }
         Ok(())
-    }
-}
-
-/// waits. true: something at `b`
-fn ready(
-    wake: &UnixStream,
-    b: &impl std::os::fd::AsFd,
-    wait: Option<Duration>,
-) -> io::Result<bool> {
-    let mut both = [
-        PollFd::new(wake, PollFlags::IN),
-        PollFd::new(b, PollFlags::IN),
-    ];
-    let wait = wait.and_then(|t| Timespec::try_from(t).ok());
-    match poll(&mut both, wait.as_ref()) {
-        Ok(_) | Err(Errno::INTR) => Ok(!both[1].revents().is_empty()),
-        Err(e) => Err(e.into()),
     }
 }
