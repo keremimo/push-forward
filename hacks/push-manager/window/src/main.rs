@@ -8,7 +8,7 @@
 //!     plugin-window --page ADDRESS                stands for a browser, see pages.rs in the daemon
 //!
 //! Standard output, one line each: `open W H NAME`, `alive` every 2 s from the window's loop,
-//! `class HEX` before `open`, `manual`: the state cannot be compared, so a preset goes to Live only when asked.
+//! `class HEX` before `open`, `own` before it too: this is the window of the plugin in Live, `manual`: the state cannot be compared, so a preset goes to Live only when asked.
 //! Standard input: `send` gives Live the whole state, `load FILE` takes this state in and gives it to Live,
 //! `size W H SCALE` is the room in the page, in real
 //! pixels. Its end ends us.

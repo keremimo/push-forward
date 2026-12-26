@@ -464,6 +464,8 @@ impl Opened {
         let _pace = Pace::hold(both, crowd, SHARES[usize::from(!self.gpu)], touch);
         let begun = Instant::now();
         let (mut open, mut last) = (false, Instant::now());
+        // the window is the one of the plugin in Live: no program of Wine is ours to watch
+        let mut own = false;
         loop {
             if stop.stopped() {
                 return Ok(());
@@ -493,6 +495,7 @@ impl Opened {
                             all.with(number, |s| s.class = class);
                         }
                         Some("manual") => _ = all.with(number, |s| s.manual = true),
+                        Some("own") => own = true,
                         _ => {}
                     }
                 }
@@ -518,7 +521,7 @@ impl Opened {
                 return Err("The plugin does not answer any more. Live is not affected.".into());
             }
             let wine = match self.wine.as_ref().map(|(held, _)| held.0.memory(both[1])) {
-                Some(None) if open => {
+                Some(None) if open && !own => {
                     return Err("The plugin has stopped. Live is not affected.".into());
                 }
                 wine => wine.flatten().unwrap_or(0),

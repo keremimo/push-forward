@@ -551,6 +551,8 @@ pub fn run(
     near.make(name, view.width as i32, view.height as i32, true)?;
     near.hear()?;
     let signs = near.keys()?;
+    // before "open": Push Manager must not look for a second copy
+    writeln!(out, "own")?;
     writeln!(out, "class {}", hex(&view.class))?;
     writeln!(out, "open {} {} {name}", view.width, view.height)?;
     writeln!(out, "alive")?;
