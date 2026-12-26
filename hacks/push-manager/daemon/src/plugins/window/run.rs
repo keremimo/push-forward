@@ -340,6 +340,9 @@ impl Opened {
                 node,
             ])
             .args(["-MaxIdleTime", IDLE, "-xkbdir", "/usr/share/X11/xkb"])
+            // each program gets its turn. Else one that draws all the time can keep the screen for itself:
+            // our question for the mouse gets no answer, and the window stands still until FROZEN
+            .arg("-dumbSched")
             .stdin(Stdio::null());
         let mut screen = start(&mut command)?;
         let (send, news) = channel();

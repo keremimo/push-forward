@@ -10,6 +10,7 @@ between minor versions).
 ### Fixed
 
 - **Open window** with **Edit live** no longer ends at once with some plugins. The second, hidden copy of the plugin had no host to report to, and plugins that report without a check crashed. Only the window ended, never Live.
+- A plugin's window no longer stands still, and then closes after a minute with "The plugin does not answer any more". A plugin that draws all the time could keep the screen program busy, so that clicks and knobs got no answer. Now each program gets its turn.
 
 ## [1.0.0] - 2026-12-25
 

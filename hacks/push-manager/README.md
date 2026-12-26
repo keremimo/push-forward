@@ -198,7 +198,7 @@ push-manager keeps running while Push3 stops. The screen and MIDI come back abou
 
 Two programs run while a window is open, both as user `ableton`, on the last processor core, and only when nobody else wants it (nice 15, `SCHED_IDLE`). Together they get 60 % of one core with the graphics chip and 30 % without it: some plugins draw all the time, and Vital needs a whole core for it without the chip. When they have used it up, Push Manager stops them for a moment (`window/pace.rs`), but not while the user turns something:
 
-- **Xvnc** from TigerVNC 1.16.2, the screen. It is fetched on first use (15 MB, fixed SHA-256) into `/data/push-hack/plugin-window/xvnc-1.16.2/`. It opens no network port, only a Unix socket, and needs a key. If the Push lacks one of its libraries, the page names it. A folder `lib/` beside `Xvnc` is searched first.
+- **Xvnc** from TigerVNC 1.16.2, the screen. It is fetched on first use (15 MB, fixed SHA-256) into `/data/push-hack/plugin-window/xvnc-1.16.2/`. It opens no network port, only a Unix socket, and needs a key. It runs with `-dumbSched`, so that each program gets its turn: without it, a plugin that draws all the time can keep the screen for itself, and then the window stands still and closes after 60 seconds. If the Push lacks one of its libraries, the page names it. A folder `lib/` beside `Xvnc` is searched first.
 - **`plugin-window`** ([window/](window)), which loads the plugin and shows its window there. It is built into `push-manager`.
 
 The page is [noVNC](src/ui/novnc/README.md). Push Manager checks the origin of its WebSocket, and a token that works once.
