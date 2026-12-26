@@ -15,11 +15,13 @@ use std::error::Error;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::AsFd;
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::damage::{self, ConnectionExt as _};
+use x11rb::protocol::shm::{ConnectionExt as _, Seg};
 use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat, InputFocus, Window};
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -77,6 +79,115 @@ impl Area {
     }
 }
 
+/// Pixels that are compared in one piece, as bytes. The part that is drawn again is this exact.
+const PIECE: usize = 64 * 4;
+
+/// What of `new` differs from what was seen at this place, and remembers `new`. `new` is `width`
+/// pixels wide and lies at `left`, `top` in `seen`, which is `across` pixels wide. The answer is in
+/// the pixels of `new`. None: all as before.
+///
+/// A plugin that draws with the graphics card gives a whole new picture each time, also when one
+/// knob has moved. To draw all of it again costs our screen as much as it cost us to fetch it.
+fn changed(
+    seen: &mut [u8],
+    across: usize,
+    (left, top): (usize, usize),
+    new: &[u8],
+    width: usize,
+) -> Option<Area> {
+    let row = width * 4;
+    let mut area: Option<Area> = None;
+    for (y, now) in new.chunks_exact(row.max(1)).enumerate() {
+        let at = ((top + y) * across + left) * 4;
+        let Some(before) = seen.get_mut(at..at + row) else {
+            break;
+        };
+        if before == now {
+            continue;
+        }
+        let differs = |n: usize| {
+            before[n * PIECE..row.min((n + 1) * PIECE)] != now[n * PIECE..row.min((n + 1) * PIECE)]
+        };
+        let pieces = row.div_ceil(PIECE);
+        let first = (0..pieces).find(|n| differs(*n)).unwrap_or(0);
+        let last = (0..pieces).rfind(|n| differs(*n)).unwrap_or(pieces - 1);
+        let here = Area(
+            (first * PIECE / 4) as i32,
+            y as i32,
+            (row.min((last + 1) * PIECE) / 4) as i32,
+            y as i32 + 1,
+        );
+        area = Some(area.map_or(here, |all| all.with(here)));
+        before.copy_from_slice(now);
+    }
+    area
+}
+
+/// The pixels of `area` out of a picture that is `width` pixels wide.
+fn cut(picture: &[u8], width: usize, area: Area) -> Vec<u8> {
+    let Area(left, top, right, bottom) = area;
+    let mut part = Vec::with_capacity(((right - left) * (bottom - top) * 4) as usize);
+    for y in top as usize..bottom as usize {
+        let at = (y * width + left as usize) * 4;
+        part.extend_from_slice(&picture[at..at + (right - left) as usize * 4]);
+    }
+    part
+}
+
+/// Memory that X on Live's screen writes a picture into, and we read as a file. Through the
+/// connection a picture comes in thousands of small pieces, 25 times a second.
+struct Shared {
+    seg: Seg,
+    file: File,
+    room: usize,
+}
+
+impl Shared {
+    fn open(x: &RustConnection, room: usize) -> Done<Shared> {
+        let version = x.shm_query_version()?.reply()?;
+        if (version.major_version, version.minor_version) < (1, 2) {
+            return Err("no memory by file".into());
+        }
+        let seg = x.generate_id()?;
+        let made = x.shm_create_segment(seg, room as u32, false)?.reply()?;
+        Ok(Shared {
+            seg,
+            file: File::from(made.shm_fd),
+            room,
+        })
+    }
+
+    /// The picture of this part of the screen, into `to`. False: X did not give it.
+    fn fetch(
+        &self,
+        x: &RustConnection,
+        root: Window,
+        (left, top, width, height): (i16, i16, u16, u16),
+        to: &mut Vec<u8>,
+    ) -> Done<bool> {
+        let size = usize::from(width) * usize::from(height) * 4;
+        if size > self.room {
+            return Ok(false);
+        }
+        let format = u8::from(ImageFormat::Z_PIXMAP);
+        let got = x
+            .shm_get_image(root, left, top, width, height, !0, format, self.seg, 0)?
+            .reply();
+        match got {
+            Ok(picture) if picture.depth == 24 && picture.size as usize == size => {
+                to.resize(size, 0);
+                self.file.read_exact_at(to, 0)?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn close(&self, x: &RustConnection) {
+        let _ = x.shm_detach(self.seg);
+    }
+}
+
 /// Live's screen.
 struct Far {
     x: RustConnection,
@@ -85,6 +196,12 @@ struct Far {
     size: (u32, u32),
     /// Changed since the last picture.
     dirty: Option<Area>,
+    /// The window as we drew it last, and how wide that is.
+    seen: (Vec<u8>, usize),
+    /// None: pictures come through the connection.
+    shared: Option<Shared>,
+    /// The newest picture. Kept, so that not each one asks for memory.
+    picture: Vec<u8>,
     drawn: Instant,
     whole: Instant,
     /// Key of a sign there.
@@ -120,6 +237,9 @@ impl Far {
             window: view.window,
             size: (view.width, view.height),
             dirty: Some(Area(0, 0, i32::MAX, i32::MAX)),
+            seen: (Vec::new(), 0),
+            shared: None,
+            picture: Vec::new(),
             drawn: now - FRAME,
             whole: now,
             keys: there,
@@ -179,7 +299,9 @@ impl Far {
             pace.rest(&self.x);
         }
         let now = Instant::now();
-        if now.duration_since(self.whole) >= WHOLE {
+        // all of it is drawn again then, changed or not: our window may have lost a part
+        let all = now.duration_since(self.whole) >= WHOLE;
+        if all {
             self.whole = now;
             self.dirty = Some(Area(0, 0, i32::MAX, i32::MAX));
         }
@@ -199,25 +321,72 @@ impl Far {
             return Ok(());
         };
         let (width, height) = ((right - left) as u16, (bottom - top) as u16);
-        // with all that lies on it: a menu of the plugin is a window of its own
-        let got = self
-            .x
-            .get_image(
-                ImageFormat::Z_PIXMAP,
-                self.root,
-                left as i16,
-                top as i16,
-                width,
-                height,
-                !0,
-            )?
-            .reply();
-        let Ok(picture) = got else {
-            return Ok(()); // the screen changed its size in between
-        };
-        if picture.depth == 24 && picture.data.len() == usize::from(width) * usize::from(height) * 4
+        let (across, down) = (self.size.0 as usize, self.size.1 as usize);
+        if self
+            .shared
+            .as_ref()
+            .is_none_or(|s| s.room < across * down * 4)
         {
-            near.draw(left as i16, top as i16, width, &picture.data)?;
+            if let Some(old) = self.shared.take() {
+                old.close(&self.x);
+            }
+            // an error here is one of X: the next question still gets its own answer
+            self.shared = Shared::open(&self.x, across * down * 4).ok();
+        }
+        let mut picture = std::mem::take(&mut self.picture);
+        let part = (left as i16, top as i16, width, height);
+        let shared = match &self.shared {
+            Some(shared) => shared.fetch(&self.x, self.root, part, &mut picture)?,
+            None => false,
+        };
+        if !shared {
+            // with all that lies on it: a menu of the plugin is a window of its own
+            let got = self
+                .x
+                .get_image(
+                    ImageFormat::Z_PIXMAP,
+                    self.root,
+                    part.0,
+                    part.1,
+                    width,
+                    height,
+                    !0,
+                )?
+                .reply();
+            let Ok(got) = got else {
+                return Ok(()); // the screen changed its size in between
+            };
+            if got.depth != 24 || got.data.len() != usize::from(width) * usize::from(height) * 4 {
+                return Ok(());
+            }
+            picture = got.data;
+        }
+        let done = self.show(near, &picture, (left, top, width), all);
+        self.picture = picture;
+        done
+    }
+
+    /// Draws what of this picture is new into our window.
+    fn show(
+        &mut self,
+        near: &Screen,
+        picture: &[u8],
+        (left, top, width): (i32, i32, u16),
+        all: bool,
+    ) -> Done {
+        let (across, down) = (self.size.0 as usize, self.size.1 as usize);
+        if self.seen.1 != across || self.seen.0.len() != across * down * 4 {
+            self.seen = (vec![0; across * down * 4], across);
+        }
+        let place = (left as usize, top as usize);
+        let new = changed(&mut self.seen.0, across, place, picture, width.into());
+        if all {
+            return near.draw(left as i16, top as i16, width, picture);
+        }
+        if let Some(part) = new {
+            let pixels = cut(picture, width.into(), part);
+            let (x, y) = (left + part.0, top + part.1);
+            near.draw(x as i16, y as i16, (part.2 - part.0) as u16, &pixels)?;
         }
         Ok(())
     }
@@ -443,6 +612,38 @@ mod tests {
         assert_eq!(Area(5, 5, 5, 9).inside(800, 600), None);
         let both = Area(10, 20, 30, 40).with(Area(0, 25, 15, 90));
         assert_eq!(both, Area(0, 20, 30, 90));
+    }
+
+    #[test]
+    fn only_what_differs_from_the_last_picture_is_drawn_again() {
+        // a window of 200 x 4 pixels, and a picture of 100 x 2 that lies at 50, 1 in it
+        let mut seen = vec![0u8; 200 * 4 * 4];
+        let mut new = vec![0u8; 100 * 2 * 4];
+        assert_eq!(changed(&mut seen, 200, (50, 1), &new, 100), None);
+        new[(100 + 70) * 4] = 9; // second row, pixel 70
+        let part = changed(&mut seen, 200, (50, 1), &new, 100);
+        assert_eq!(part, Some(Area(64, 1, 100, 2)));
+        assert_eq!(seen[(2 * 200 + 50 + 70) * 4], 9, "it is remembered");
+        assert_eq!(changed(&mut seen, 200, (50, 1), &new, 100), None);
+        new[3 * 4] = 1; // first row, pixel 3
+        new[(100 + 99) * 4 + 3] = 1; // second row, the last byte
+        let part = changed(&mut seen, 200, (50, 1), &new, 100);
+        assert_eq!(part, Some(Area(0, 0, 100, 2)));
+        // a picture that reaches out of the window: what is inside still counts, nothing breaks
+        let tall = vec![5u8; 100 * 9 * 4];
+        assert_eq!(
+            changed(&mut seen, 200, (50, 1), &tall, 100),
+            Some(Area(0, 0, 100, 3))
+        );
+    }
+
+    #[test]
+    fn a_part_is_cut_out_of_a_picture() {
+        let picture: Vec<u8> = (0..4 * 3 * 4).map(|n| n as u8).collect(); // 4 x 3 pixels
+        let part = cut(&picture, 4, Area(1, 1, 3, 3));
+        assert_eq!(part.len(), 2 * 2 * 4);
+        assert_eq!(&part[..8], &picture[(4 + 1) * 4..(4 + 3) * 4]);
+        assert_eq!(&part[8..], &picture[(8 + 1) * 4..(8 + 3) * 4]);
     }
 
     #[test]

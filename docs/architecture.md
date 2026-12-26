@@ -282,7 +282,10 @@ Push). Nobody sees that screen: it has no monitor, and Live's own window there i
   puts the old size back when the window closes.
 - The window program does not load the plugin (`hacks/push-manager/window/src/mirror.rs`). It reads the
   picture from Live's screen (X Damage tells what changed, 25 pictures a second at most) and draws it into
-  its own window on the page's screen. Mouse and keys from the page go to Live's screen with XTEST. The
+  its own window on the page's screen. X writes each picture into shared memory, which the window program
+  reads as a file (MIT-SHM by file descriptor; through the connection if X has none). A plugin that draws
+  with the graphics card gives a whole new picture each time, so the window program compares it with the
+  last one and draws only the part that differs; once a second it draws all of it. Mouse and keys from the page go to Live's screen with XTEST. The
   mouse stays inside the plugin's window. A key is sent only when the plugin's window has the focus there:
   the window program gives it the focus first, so no key ever reaches Live's own window.
 - A preset from the Plugins page goes to the plugin in Live as a state (`S`), and its window shows it.
@@ -294,7 +297,7 @@ Push). Nobody sees that screen: it has no monitor, and Live's own window there i
   It never changes the size of the screen. If a monitor is connected, or no output takes the mode, there is
   no pace and the window works at one picture a second. A change that does not come from the page (a knob
   on the Push) shows in the window 1 to 3 seconds later. Measured with one synth on a Push: no cost while
-  nothing is done, about a quarter of one processor core while the mouse moves.
+  nothing is done, about a fifth of one processor core while the mouse moves.
 - **The cost:** the code of the plugin's window runs inside Live, on our thread. If it crashes, Live ends.
   The second copy below does not have this risk.
 
