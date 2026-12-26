@@ -9,4 +9,4 @@ publish = false
 libc = "0.2"
 rustix = { workspace = true, features = ["event", "param", "process", "stdio", "thread"] }
 vst3 = "0.3"
-x11rb = { version = "0.13", default-features = false, features = ["randr", "xinput"] }
+x11rb = { version = "0.13", default-features = false, features = ["randr", "xinput", "xtest"] }

@@ -2,6 +2,8 @@
 //! ableton. No sound.
 //!
 //!     plugin-window BUNDLE.vst3 [--class HEX] [--link SOCKET] [--room "W H SCALE"] [--kind windows]
+//!     plugin-window BUNDLE.vst3 --presets FOLDER [--class HEX] [--kind windows] [--most N] [--limit SECONDS]
+//!                                                 no window for a user: lists its presets, see collect.rs
 //!     plugin-window --watch                       no plugin: only gives the keys to new windows
 //!     plugin-window --run PROGRAM ARGUMENTS...    another program (Xvnc) with the same limits
 //!     plugin-window --page ADDRESS                stands for a browser, see pages.rs in the daemon
@@ -14,7 +16,11 @@
 #![deny(unsafe_code)] // allowed only in plugin.rs
 
 #[cfg(target_os = "linux")]
+mod collect;
+#[cfg(target_os = "linux")]
 mod compare;
+#[cfg(target_os = "linux")]
+mod find;
 #[cfg(target_os = "linux")]
 mod link;
 #[cfg(target_os = "linux")]

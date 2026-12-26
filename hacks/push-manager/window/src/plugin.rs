@@ -499,6 +499,57 @@ impl IParamValueQueueTrait for Queue {
     }
 }
 
+/// What a plugin reports while it runs, like a meter. We do not need it, but some do not ask if there is a list.
+struct Unheard(ComWrapper<UnheardQueue>);
+
+struct UnheardQueue;
+
+impl Class for Unheard {
+    type Interfaces = (IParameterChanges,);
+}
+
+impl Class for UnheardQueue {
+    type Interfaces = (IParamValueQueue,);
+}
+
+impl IParameterChangesTrait for Unheard {
+    unsafe fn getParameterCount(&self) -> int32 {
+        0
+    }
+
+    unsafe fn getParameterData(&self, _: int32) -> *mut IParamValueQueue {
+        null_mut()
+    }
+
+    unsafe fn addParameterData(&self, _: *const ParamID, at: *mut int32) -> *mut IParamValueQueue {
+        if let Some(at) = unsafe { at.as_mut() } {
+            *at = 0;
+        }
+        self.0.as_com_ref().map_or(null_mut(), |q| q.as_ptr())
+    }
+}
+
+impl IParamValueQueueTrait for UnheardQueue {
+    unsafe fn getParameterId(&self) -> ParamID {
+        0
+    }
+
+    unsafe fn getPointCount(&self) -> int32 {
+        0
+    }
+
+    unsafe fn getPoint(&self, _: int32, _: *mut int32, _: *mut ParamValue) -> tresult {
+        kInvalidArgument
+    }
+
+    unsafe fn addPoint(&self, _: int32, _: ParamValue, at: *mut int32) -> tresult {
+        if let Some(at) = unsafe { at.as_mut() } {
+            *at = 0;
+        }
+        kResultOk
+    }
+}
+
 /// No notes. Some plugins do not ask if there is a list.
 struct NoEvents;
 
@@ -527,6 +578,7 @@ struct Runner {
     processor: ComPtr<IAudioProcessor>,
     changes: ComWrapper<Changes>,
     events: ComWrapper<NoEvents>,
+    unheard: ComWrapper<Unheard>,
     /// channels of each bus: inputs, outputs
     buses: [Vec<usize>; 2],
     at: i64,
@@ -562,6 +614,7 @@ impl Runner {
             processor,
             changes: ComWrapper::new(Changes::default()),
             events: ComWrapper::new(NoEvents),
+            unheard: ComWrapper::new(Unheard(ComWrapper::new(UnheardQueue))),
             buses,
             at: 0,
         })
@@ -595,6 +648,7 @@ impl Runner {
             context.projectTimeSamples = self.at;
             let changes = self.changes.as_com_ref::<IParameterChanges>();
             let events = self.events.as_com_ref::<IEventList>();
+            let unheard = self.unheard.as_com_ref::<IParameterChanges>();
             let mut data = ProcessData {
                 processMode: ProcessModes_::kRealtime as int32,
                 symbolicSampleSize: SymbolicSampleSizes_::kSample32 as int32,
@@ -604,9 +658,9 @@ impl Runner {
                 inputs: inputs.as_mut_ptr(),
                 outputs: outputs.as_mut_ptr(),
                 inputParameterChanges: changes.map_or(null_mut(), |c| c.as_ptr()),
-                outputParameterChanges: null_mut(),
+                outputParameterChanges: unheard.map_or(null_mut(), |c| c.as_ptr()),
                 inputEvents: events.map_or(null_mut(), |e| e.as_ptr()),
-                outputEvents: null_mut(),
+                outputEvents: events.map_or(null_mut(), |e| e.as_ptr()),
                 processContext: &mut context,
             };
             self.processor.process(&mut data);
@@ -1043,6 +1097,44 @@ impl Plugin {
             .collect()
     }
 
+    /// The parameter that changes the program, and its steps, if the plugin has one that a user may turn.
+    pub fn program(&self) -> Option<(u32, i32)> {
+        const READ_ONLY: i32 = 1 << 1;
+        const HIDDEN: i32 = 1 << 4;
+        const PROGRAM: i32 = 1 << 15;
+        unsafe {
+            (0..self.controller.getParameterCount()).find_map(|n| {
+                let mut info: ParameterInfo = std::mem::zeroed();
+                let ok = self.controller.getParameterInfo(n, &mut info) == kResultOk;
+                let fits = info.flags & PROGRAM != 0 && info.flags & (READ_ONLY | HIDDEN) == 0;
+                (ok && fits && info.stepCount >= 1).then_some((info.id, info.stepCount))
+            })
+        }
+    }
+
+    /// How the plugin writes a value.
+    pub fn text(&self, id: u32, value: f64) -> String {
+        let mut text: String128 = [0; 128];
+        unsafe { self.controller.getParamStringByValue(id, value, &mut text) };
+        let end = text.iter().position(|c| *c == 0).unwrap_or(text.len());
+        String::from_utf16_lossy(&text[..end])
+    }
+
+    /// The bits of all parameters, as the plugin shows them now.
+    pub fn values(&self) -> Vec<u64> {
+        unsafe {
+            let all = 0..self.controller.getParameterCount();
+            all.map(|n| {
+                let mut info: ParameterInfo = std::mem::zeroed();
+                match self.controller.getParameterInfo(n, &mut info) == kResultOk {
+                    true => self.controller.getParamNormalized(info.id).to_bits(),
+                    false => 0,
+                }
+            })
+            .collect()
+        }
+    }
+
     pub fn states(&self) -> (Vec<u8>, Vec<u8>) {
         let hidden = self.hidden.as_ref().map(Component::state);
         (self.window.state(), hidden.unwrap_or_default())
@@ -1065,6 +1157,12 @@ impl Plugin {
             hidden.set_state(state);
             hidden.run();
         }
+    }
+
+    /// Ends the program at once. For a copy that nobody sees: its threads may still run, and some
+    /// plugins fall over when they are closed in that state.
+    pub fn leave(code: i32) -> ! {
+        unsafe { libc::_exit(code) }
     }
 
     /// The program must end after it: threads of the plugin can still run.

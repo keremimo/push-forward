@@ -2505,6 +2505,22 @@ function winSwitches(wins) {
   }).join('')}</div>`;
 }
 
+// The search for a plugin's presets, for its Preset knob on the Push, in the open row
+function winLists(r, wins) {
+  if (!wins.length || r.windows) return '';
+  const l = WIN.list, runs = l && !l.over;
+  return `<div class="plug-live"><p>Preset knob: Push Manager can look through the plugin's own window for its presets. Then the first knob on the Push steps through them. This takes 2 to 4 seconds for each preset and changes nothing in your Set.</p>
+    ${wins.map((w, i) => {
+    const name = esc(winName(w)), mine = l && l.plugin === winName(w);
+    const said = !mine ? '' : runs ? `${l.step}${l.found ? `, ${plugNum(l.found)} so far` : ''}`
+      : l.error ? l.error : `${plugNum(l.found)} presets found. Load the plugin again in your Set to get the knob.`;
+    const btn = mine && runs
+      ? `<button class="plug-btn" data-act="listStop" data-k="liststop${i}" aria-label="Stop the search ${name}">Stop</button>`
+      : `<button class="plug-btn" data-act="list" data-i="${i}" data-k="list${i}"${runs ? ' aria-disabled="true"' : ''} aria-label="Find presets ${name}">${wins.length > 1 ? name + ': ' : ''}Find presets</button>`;
+    return `${said ? `<span class="plug-meta" role="status">${esc(said)}</span>` : ''}${btn}`;
+  }).join('')}</div>`;
+}
+
 function plugRowHTML(r, open, id) {
   const total = r.packs.reduce((n, p) => n + p.count, 0);
   const meta = [r.windows ? 'Windows' : '', r.kind, !r.installed && r.size ? plugMB(r.size) : '', total ? plugCount(total) : ''].filter(Boolean).join(' · ');
@@ -2546,6 +2562,7 @@ function plugRowHTML(r, open, id) {
       ${packs ? `<ul>${packs}</ul>` : missing ? '' : '<p>No presets added yet.</p>'}
       ${missing}
       ${r.phase === 'removing' ? '' : winSwitches(wins)}
+      ${r.phase === 'removing' || !r.installed ? '' : winLists(r, wins)}
       ${from || home ? `<p>${from} ${home}</p>` : ''}
     </div>`;
 }
@@ -2604,7 +2621,7 @@ async function plugDo(path, body, signal) {
   plugRender();
   try {
     const out = await plugPost(path, body, signal);
-    if (path !== 'pack/remove' && path !== 'leftovers') PLUG.settle = 0; // those need no restart
+    if (path !== 'pack/remove' && path !== 'leftovers' && !path.startsWith('window/list')) PLUG.settle = 0; // those need no restart
     return out;
   }
   catch (e) { if (path === 'add' && !e.busy) PLUG.failed = e.message || 'The upload was cancelled.'; plugFailed(e); return null; }
@@ -2730,6 +2747,13 @@ const PLUG_ACTS = {
     if (await plugDo('link', {plugin, on: on ? '' : 'on'}))
       plugSay(!on === !!is_in ? 'No restart is needed.' : `Edit live goes ${on ? 'off' : 'on'} when you press Restart Live.`);
   },
+  async list(r, btn) {
+    const plugin = (WIN.plugins[r.id] || [])[btn.dataset.i];
+    if (plugin && await plugDo('window/list', {plugin})) await winPlugins();
+  },
+  async listStop() {
+    if (await plugDo('window/list/stop', {})) await winPlugins();
+  },
   async forget() {
     if (await plugAsk('Forget all browsers? Each one needs a new PIN before it opens a plugin window again.', 'Forget', '', true)
         && await plugDo('window/forget', {session: WIN.id})) { toast('All browsers are forgotten.', 'success'); plugSay('All browsers are forgotten.'); }
@@ -2832,6 +2856,7 @@ document.addEventListener('visibilitychange', () => {
 const WIN = {
   plugins: {},       // row id -> bundles that have a window
   links: {},         // bundle -> {on, is_in, waits, devices}: the window can edit the one in Live
+  list: null,        // the search for presets: {plugin, step, found, error, over}
   shown: false,
   id: sessionStorage.getItem('win') || '', // secret of our window: also good after a reload
   rfb: null,
@@ -2845,13 +2870,17 @@ async function winPlugins() {
   try {
     const res = await fetch('/api/plugins/window', {signal: AbortSignal.timeout(8000)});
     if (!res.ok) return;
-    const {plugins, links, known} = await res.json();
+    const {plugins, links, known, list} = await res.json();
     WIN.known = known;
     $('win-browsers').hidden = !Object.keys(plugins).length;
-    const same = JSON.stringify([plugins, links]) === JSON.stringify([WIN.plugins, WIN.links]);
+    const same = JSON.stringify([plugins, links, list || null]) === JSON.stringify([WIN.plugins, WIN.links, WIN.list]);
     WIN.plugins = plugins;
     WIN.links = links;
+    WIN.list = list || null;
     if (!same) plugRender();
+    // a search runs: ask again, it says how far it is
+    clearTimeout(WIN.listTimer);
+    if (list && !list.over) WIN.listTimer = setTimeout(winPlugins, 2000);
   } catch (e) { /* the page says it for the list */ }
 }
 

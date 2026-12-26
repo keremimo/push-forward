@@ -390,6 +390,24 @@ Library. Live can still use them. To remove them too, use the page before you un
 still works. Open it on your computer, press **Remove** on the new plugin, then **Restart
 Live**.
 
+## The Preset knob
+
+A plugin can have a **Preset** knob on the Push: the first knob on its first page. Turn it, and the screen shows the name of each preset. The sound loads where the knob stops.
+
+To get the knob for a plugin:
+
+1. Open the Plugins page, and open the plugin's row.
+2. Press **Find presets**. Push Manager starts a copy of the plugin that you do not see or hear, and steps through its presets, 1000 at most. Each preset takes 2 to 4 seconds, so a plugin with many presets takes up to an hour. You can go on playing, and **Stop** ends it. The page shows how many it has found.
+3. When it is done, remove the plugin from your track and load it again. The knob is there now.
+
+The search clicks in the plugin's window by itself. It cannot change a file on the Push while it does this, so it cannot save or delete anything of yours.
+
+The list keeps the whole sound of each preset. For a synth with many presets it can take some hundred MB on the Push.
+
+Some plugins have no "next preset" button that the search can find. Then the page says so, and the plugin has no knob. Windows plugins cannot be searched yet. If a preset has no name that the search can read, the knob shows "Preset 1", "Preset 2" and so on.
+
+After a Set loads, the knob shows the first name, also when the plugin has another sound. Turn it to pick one.
+
 ## What works and what is not tested
 
 | Item | Status |

@@ -35,6 +35,7 @@
 
 mod awake;
 mod known;
+mod lists;
 mod pace;
 mod pages;
 mod ports;
@@ -123,6 +124,8 @@ struct All {
     setup: Option<setup::Setup>,
     /// The app on a computer asked for sign-ins.
     app: Option<Instant>,
+    /// The search for a plugin's presets: the last one, and what stops the one that runs.
+    list: Option<(lists::Making, Stop)>,
 }
 
 struct Pin {
@@ -422,6 +425,62 @@ impl Windows {
         self.all.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn with_list(&self, f: impl FnOnce(&mut lists::Making)) {
+        if let Some((making, _)) = self.all().list.as_mut() {
+            f(making);
+        }
+    }
+
+    /// Starts the search for the presets of a plugin, for its Preset knob. One at a time.
+    fn list(self: &Arc<Self>, store: &Arc<Store>, [plugin]: [String; 1]) -> Result<Value, Refused> {
+        store.can_open(&plugin)?;
+        let stop = Stop::default();
+        {
+            let mut all = self.all();
+            if all.list.as_ref().is_some_and(|(making, _)| !making.over) {
+                return Err(conflict("A search for presets runs already. Wait for it."));
+            }
+            let making = lists::Making {
+                plugin: plugin.clone(),
+                step: "Starting".into(),
+                ..Default::default()
+            };
+            all.list = Some((making, stop.clone()));
+        }
+        let (all, store) = (self.clone(), store.clone());
+        let ends = stop.clone();
+        let begun = thread::Builder::new()
+            .name("presets".into())
+            .spawn(move || {
+                let _end = all.owner.app.at_end(move || ends.stop());
+                let made = super::caught(|| lists::make(&all, &store, &plugin, &stop));
+                let made = made.and_then(|made| made);
+                if let Some(why) = made.as_ref().err().filter(|why| !why.is_empty()) {
+                    log::line(&format!("presets: {plugin}: {why}"));
+                }
+                all.with_list(|m| {
+                    m.over = true;
+                    match made {
+                        Ok(found) => m.found = found as u64,
+                        Err(why) => m.error = why,
+                    }
+                });
+            });
+        if let Err(e) = begun {
+            self.all().list = None;
+            return Err(super::failed(e.to_string()));
+        }
+        Ok(json!({ "ok": true }))
+    }
+
+    /// Ends the search that runs.
+    fn list_stop(self: &Arc<Self>, _: &Arc<Store>, []: [String; 0]) -> Result<Value, Refused> {
+        if let Some((_, stop)) = &self.all().list {
+            stop.stop();
+        }
+        Ok(json!({ "ok": true }))
+    }
+
     /// `f` on the session with this number, if it is still the one.
     fn with<T>(&self, number: u64, f: impl FnOnce(&mut Session) -> T) -> Option<T> {
         let mut all = self.all();
@@ -480,7 +539,10 @@ impl Windows {
                 let links: Map<_, _> = links.into_iter().map(link).collect();
                 let all = all.all();
                 let window = all.session.as_ref().map(Session::json);
-                Ok(json!({ "plugins": plugins, "links": links, "known": known, "window": window }))
+                let list = all.list.as_ref().map(|(making, _)| making.json());
+                Ok(
+                    json!({ "plugins": plugins, "links": links, "known": known, "window": window, "list": list }),
+                )
             });
             answer(look.await)
         };
@@ -541,6 +603,11 @@ impl Windows {
                 post!(["ask"], Windows::cancel),
             )
             .route("/api/plugins/window/open", any(open))
+            .route("/api/plugins/window/list", post!(["plugin"], Windows::list))
+            .route(
+                "/api/plugins/window/list/stop",
+                post!([], Windows::list_stop),
+            )
             .route(
                 "/api/plugins/window/forget",
                 post!(["session"], Windows::forget),

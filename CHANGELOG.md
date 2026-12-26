@@ -9,7 +9,8 @@ between minor versions).
 
 ### Added
 
-- A **Preset** knob for a plugin, first on its first page on the Push. The screen shows the name of the preset, and the sound loads where the knob stops. It is there for a plugin that has a list of sounds in `/data/push-hack/plugins/preset-lists/`. Nothing makes these lists yet: this is the first part. Tried on one Push with one Windows plugin and a list made by hand.
+- A **Preset** knob for a plugin, first on its first page on the Push. The screen shows the name of the preset, and the sound loads where the knob stops. It is there for a plugin that has a list of sounds in `/data/push-hack/plugins/preset-lists/`. Tried on one Push with two plugins.
+- **Find presets** in a plugin's row on the Plugins page makes this list. Push Manager starts a copy of the plugin that nobody sees or hears, and looks for the plugin's own list of programs. If there is none, it clicks the small things in the plugin's window, the ones that look like arrows first. Two of them count as "next" and "back" only when each click on one gives a new sound and a click on the other brings the sound before back. Then it steps through the sounds and saves each with its name. The copy runs in a closed box where no file of the Push can change, so a wrong click on Save or Delete does nothing. The steps are the same for every plugin. Not every plugin has presets that can be found this way: then the page says so, and there is no knob. Not for Windows plugins yet. A list keeps the whole sound of each preset, so it can be large: 450 MB for 554 presets of one synth. Tried on one Push with one plugin (554 of its 555 presets found, in 23 minutes), and off the Push with 14 plugins, 9 of which gave a list.
 
 ### Changed
 

@@ -1,5 +1,6 @@
 //! Our window on Xvnc's screen. There is no window manager: size and focus are ours to set.
 
+use crate::find::Picture;
 use rustix::fd::{AsFd, BorrowedFd};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -10,14 +11,21 @@ use x11rb::protocol::Event;
 use x11rb::protocol::randr::{self, ConnectionExt as _, ModeInfo};
 use x11rb::protocol::xinput::{self, ConnectionExt as _, EventMask as Raw, XIEventMask};
 use x11rb::protocol::xproto::{
-    AtomEnum, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, InputFocus,
-    PropMode, Window, WindowClass,
+    AtomEnum, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, ImageFormat,
+    InputFocus, MapState, PropMode, Window, WindowClass,
 };
+use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 
 /// A message of a small plugin needs room too.
 const LEAST: (u16, u16) = (640, 480);
 const MOST: u16 = 4096;
+/// Events of the X protocol, for a made-up mouse and key.
+const KEY_DOWN: u8 = 2;
+const KEY_UP: u8 = 3;
+const BUTTON_DOWN: u8 = 4;
+const BUTTON_UP: u8 = 5;
+const MOTION: u8 = 6;
 /// Thinner: nothing to type in.
 const SHADOW: u16 = 16;
 
@@ -289,6 +297,66 @@ impl Screen {
         let pointer = self.x.query_pointer(self.root)?.reply()?;
         let keys = self.x.query_keymap()?.reply()?;
         Ok(u16::from(pointer.mask) & 0x1f00 != 0 || keys.keys.iter().any(|k| *k != 0))
+    }
+
+    /// How many windows the screen shows. One more after a click: a menu.
+    pub fn windows(&self) -> Done<usize> {
+        let mut shown = 0;
+        for window in self.x.query_tree(self.root)?.reply()?.children {
+            let Ok(Ok(is)) = self.x.get_window_attributes(window).map(|a| a.reply()) else {
+                continue; // gone since
+            };
+            shown += usize::from(is.map_state == MapState::VIEWABLE);
+        }
+        Ok(shown)
+    }
+
+    /// All of the screen, in grey. For the search for presets.
+    pub fn picture(&self) -> Done<Picture> {
+        let now = self.x.get_geometry(self.root)?.reply()?;
+        let (width, height) = (now.width, now.height);
+        let format = ImageFormat::Z_PIXMAP;
+        let got = self
+            .x
+            .get_image(format, self.root, 0, 0, width, height, !0)?
+            .reply()?;
+        let (width, height) = (usize::from(width), usize::from(height));
+        let each = got.data.len() / (width * height).max(1);
+        if each < 3 {
+            return Err("this screen has no colours".into());
+        }
+        // blue, green, red
+        let grey = |p: &[u8]| {
+            ((u32::from(p[2]) * 299 + u32::from(p[1]) * 587 + u32::from(p[0]) * 114) / 1000) as u8
+        };
+        Ok(Picture {
+            width,
+            height,
+            grey: got.data.chunks_exact(each).map(grey).collect(),
+        })
+    }
+
+    /// The mouse goes there, as if a user moved it.
+    pub fn point(&self, x: i32, y: i32) -> Done {
+        let at = |n: i32| n.clamp(0, i32::from(MOST)) as i16;
+        self.fake(MOTION, 0, at(x), at(y))
+    }
+
+    /// The left button.
+    pub fn button(&self, down: bool) -> Done {
+        self.fake(if down { BUTTON_DOWN } else { BUTTON_UP }, 1, 0, 0)
+    }
+
+    pub fn key(&self, code: u8, down: bool) -> Done {
+        self.fake(if down { KEY_DOWN } else { KEY_UP }, code, 0, 0)
+    }
+
+    fn fake(&self, kind: u8, detail: u8, x: i16, y: i16) -> Done {
+        let sent =
+            self.x
+                .xtest_fake_input(kind, detail, x11rb::CURRENT_TIME, self.root, x, y, 0)?;
+        sent.check()?; // a screen without it: the search ends and says why
+        Ok(())
     }
 
     pub fn fd(&self) -> BorrowedFd<'_> {
