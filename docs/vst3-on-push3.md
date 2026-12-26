@@ -219,13 +219,13 @@ type a serial number, to log in, or to look at the plugin's presets and settings
 Press one, and the plugin loads it, also a plugin that has no browser. With **Edit live**, the plugin in your Set
 loads it too.
 
-With **Edit live**, and for a plugin for Linux that is in your Set, the window is the plugin's own window: the one of
+With **Edit live**, and for a plugin that is in your Set, the window is the plugin's own window: the one of
 the plugin that plays. What you change there is the sound, at once. The window's code runs inside Live then, as in every
 other host. If a plugin's window crashes, Live ends with it: save your Set before you open the window of a plugin that
 you do not know yet. The window draws fast while you use mouse or keys in it, and slowly when you do not: a value
 that you change with a knob on the Push shows in the window 1 to 3 seconds later.
 
-For a Windows plugin, and for a plugin that is not in your Set, the window is a second copy of the plugin. With
+For a Windows plugin whose window is a web page (see below), and for a plugin that is not in your Set, the window is a second copy of the plugin. A Windows plugin that was in Live before this version of Push Manager was installed also gets a second copy, until you press **Restart Live** once. With
 **Edit live** it changes the plugin in your Set too. If the plugin is not
 in your Set, the changes stay in the window. What the
 plugin saves on the disk, such as a preset or a serial number, is saved in the same place as from

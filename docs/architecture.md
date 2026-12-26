@@ -270,7 +270,8 @@ program is measured is in `hacks/push-manager/test/README.md`.
 `plugin-link` (`crates/plugin-link/`) is a small VST3 of ours that Live loads in front of a plugin. Through
 it the page can show the plugin's window.
 
-**The plugin's own window** (plugins for Linux, when the plugin is in the Set and its link is on). No second
+**The plugin's own window** (when the plugin is in the Set and its link is on; not for a Windows plugin whose
+window is a web page). No second
 copy of the plugin is loaded. A plugin draws on the screen that Live's process has (`DISPLAY`, `:0` on the
 Push). Nobody sees that screen: it has no monitor, and Live's own window there is empty.
 
@@ -278,8 +279,20 @@ Push). Nobody sees that screen: it has no monitor, and Live's own window there i
   (`createView`), makes a window on Live's screen, in the corner, on top and without the window manager, and
   puts the plugin's window in it (`src/view.rs`). It is the frame and the run loop of that window: the
   plugin's timers and its X events run on the link's thread, only while the page shows the window.
-- If the plugin's window is larger than Live's screen (1024 x 768), the link makes the screen larger, and
-  puts the old size back when the window closes.
+- Live's screen is 1024 x 768 at first. Before the link loads the real plugin, it makes the screen 2560 x 1600
+  (`roomy` in `src/view.rs`), and it stays so. A Windows plugin needs that: Wine keeps the size that the
+  screen had when its first program started, and draws nothing outside of it. If a plugin's window is larger
+  still, the link makes the screen larger, and puts the old size back when the window closes.
+- **Windows plugins.** Our build of yabridge gives Live no editor (`bridge/README.md`, patch 4), unless a
+  `yabridge.toml` above the plugin says `editor_enabled = true`. Push Manager writes that file into
+  `/data/.vst3-linked/` (`links.rs`), where a plugin is only while our link is in front of it. So only the link
+  can ask such a plugin for its window, and Live never gets one: the link gives Live none. The file is
+  removed when no plugin is behind a link any more, and by `lib/links-out.sh`. One that the user changed
+  stays. yabridge reads it when the plugin's process starts, so a new file works after the next
+  **Restart Live**. Until then the page shows a second copy, as before.
+- A Windows plugin whose window is a web page gets the second copy: the window program looks for the text
+  `WebView2` in the files of `Contents/x86_64-win` (`is_web` in `window.rs`). In Live nothing stands where
+  such a plugin looks for the browser, so its window would stay white there.
 - The window program does not load the plugin (`hacks/push-manager/window/src/mirror.rs`). It reads the
   picture from Live's screen (X Damage tells what changed, 25 pictures a second at most) and draws it into
   its own window on the page's screen. X writes each picture into shared memory, which the window program
@@ -303,7 +316,8 @@ Push). Nobody sees that screen: it has no monitor, and Live's own window there i
 - **The cost:** the code of the plugin's window runs inside Live, on our thread. If it crashes, Live ends.
   The second copy below does not have this risk.
 
-**A second copy** is still what the page shows for a Windows plugin, and for a plugin that is not in the Set.
+**A second copy** is still what the page shows for a Windows plugin whose window is a web page, and for a
+plugin that is not in the Set.
 The link joins the copy to the plugin in Live:
 
 - Live loads our bundle in place of the plugin. Ours loads the real one and passes everything on:

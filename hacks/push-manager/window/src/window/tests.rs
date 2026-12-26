@@ -186,3 +186,19 @@ fn only_the_user_changes_the_set() {
     drop(stdin);
     assert_eq!(runs.join().unwrap(), Ok(()));
 }
+
+#[test]
+fn the_mark_of_a_web_page_is_found_in_both_spellings_and_over_a_border() {
+    let wide: Vec<u8> = b"WebView2".iter().flat_map(|b| [*b, 0]).collect();
+    assert!(has_mark(&b"xxWebView2Loader.dll"[..], b"WebView2").unwrap());
+    assert!(has_mark(&wide[..], b"WebView2").unwrap());
+    assert!(!has_mark(&b"WebView3 WebVie w2"[..], b"WebView2").unwrap());
+    // the first piece ends in the middle of the mark
+    let mut long = vec![b'a'; (1 << 20) - 3];
+    long.extend(b"WebView2");
+    assert!(has_mark(&long[..], b"WebView2").unwrap());
+    let mut long = vec![b'a'; (1 << 20) - 5];
+    long.extend(&wide);
+    assert!(has_mark(&long[..], b"WebView2").unwrap());
+    assert!(!has_mark(&vec![b'a'; 3 << 20][..], b"WebView2").unwrap());
+}

@@ -90,6 +90,32 @@ pub struct Shown {
     news: Instant,
 }
 
+/// the screen is this large at least before a plugin loads. a Windows plugin keeps the size that the
+/// screen had when its first program started, and draws nothing outside of it
+const ROOMY: (u16, u16) = (2560, 1600);
+
+/// before the real plugin loads. no screen or no luck: nothing, the plugin loads all the same
+pub fn roomy() {
+    let grow = || -> Result<(), Box<dyn std::error::Error>> {
+        std::env::var("DISPLAY")?;
+        let (x, screen) = x11rb::connect(None)?;
+        let root = x.setup().roots.get(screen).ok_or("no root")?.root;
+        let now = x.get_geometry(root)?.reply()?;
+        let (width, height) = (now.width.max(ROOMY.0), now.height.max(ROOMY.1));
+        if (width, height) != (now.width, now.height) {
+            x.randr_set_screen_size(root, width, height, mm(width), mm(height))?
+                .check()?;
+        }
+        Ok(())
+    };
+    let _ = grow();
+}
+
+/// of a screen with 96 dots per inch
+fn mm(n: u16) -> u32 {
+    u32::from(n) * 254 / 960
+}
+
 fn limits((width, height): (i32, i32)) -> (u16, u16) {
     let fit = |n: i32| n.clamp(1, MOST) as u16;
     (fit(width), fit(height))
@@ -163,7 +189,6 @@ impl Shown {
             return Ok(());
         }
         self.before.get_or_insert((now.width, now.height));
-        let mm = |n: u16| u32::from(n) * 254 / 960;
         let set = self
             .x
             .randr_set_screen_size(self.root, width, height, mm(width), mm(height))?;

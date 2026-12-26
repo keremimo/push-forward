@@ -32,6 +32,10 @@ const PROGRAM: &[u8] = include_bytes!("plugin-link.so");
 const WHERE: &str = "link.txt";
 const PROGRAMS: &str = "Contents/x86_64-linux";
 const NEW: &str = ".new";
+/// In the folder beside, for the bridge of Windows plugins: a plugin behind ours may open its editor, when
+/// ours asks for it. Live never gets one from ours. One in `.vst3` has no such file: no editor, as before.
+const EDITORS: &str = "yabridge.toml";
+const EDITORS_ON: &[u8] = b"[\"*\"]\neditor_enabled = true\n";
 /// Sockets: gone at a boot. Ours makes it.
 const SOCKETS: &str = "/tmp/push-link";
 /// The racks look for these in a bundle, and the store for the last: it marks a Windows plugin.
@@ -379,6 +383,10 @@ impl Store {
                 return Ok(());
             }
             let two = self.make_two()?;
+            // one that is there stays, also one of the user
+            if !disk::there(&two.linked, EDITORS)? {
+                self.disk.write(&two.linked, EDITORS, EDITORS_ON)?;
+            }
             for name in wanted {
                 if let Err(e) = self.prepare(&two, &ours, &name) {
                     no_link(&name, e);
@@ -631,6 +639,14 @@ impl Store {
             if !wanted && is_ours(&two.linked, name)? {
                 done = join(done, self.drop_ours(&two, name).map_err(String::from));
             }
+        }
+        // alone there: no plugin is behind a link now. ours goes, if nobody changed it
+        let left = two.linked.names();
+        let left = left.map_err(|e| disk::fault("linked".as_ref(), e))?;
+        let alone = matches!(&left[..], [(name, _)] if name == EDITORS);
+        if alone && disk::read(&two.linked, EDITORS.as_ref())? == EDITORS_ON {
+            let gone = self.disk.remove(&two.linked, EDITORS.as_ref());
+            done = join(done, gone.map_err(String::from));
         }
         done
     }

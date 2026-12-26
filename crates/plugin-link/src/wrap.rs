@@ -53,6 +53,7 @@ fn load() -> Result<(), String> {
     if fs::canonicalize(real).ok() == fs::canonicalize(&own).ok() {
         return Err(format!("{real}: missing, or this file"));
     }
+    crate::view::roomy();
     let (module, one) = Module::open(real.as_ref())?;
     let parts = Parts {
         two: one.query(&FACTORY_2),

@@ -47,7 +47,9 @@ editor_enabled = true
 
 `["*"]` is for all plugins. yabridge reads the file when the plugin's process starts.
 
-Plugins made with some versions of JUCE 8, such as Dexed, freeze when their editor closes. JUCE has a thread that waits for the screen with `IDXGIOutput::WaitForVBlank()`. In Wine 9.21 this function does nothing and gives an error. After an error the thread only sleeps and tries again, and never sees that it should end. JUCE waits for that thread without a limit. This also happens with plain yabridge. With the editor on, such a plugin is ended 60 s after its editor closes (next patch). Live stands still until then, and after that all its instances are silent.
+Push Manager writes such a file into `/data/.vst3-linked/`, for the plugins behind our live link. Live gets no editor from the link, so only the link opens one, when the page shows the plugin's window.
+
+Plugins made with some versions of JUCE 8, such as Dexed, freeze when their editor closes. JUCE has a thread that waits for the screen with `IDXGIOutput::WaitForVBlank()`. In Wine 9.21 this function does nothing and gives an error. After an error the thread only sleeps and tries again, and never sees that it should end. JUCE waits for that thread without a limit. This also happens with plain yabridge. With the editor on, such a plugin is ended 60 s after its editor closes (next patch). Live stands still until then, and after that all its instances are silent. Since patch 22 gives the plugin that signal, this freeze was not seen again: on 2026-12-26 the test with Dexed and its editor ran without the two waits.
 
 **`patches/0005-kill-a-frozen-plugin.patch`**
 

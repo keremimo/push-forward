@@ -212,8 +212,28 @@ fn on_for_what_we_installed() {
     sh.tidied();
     assert_eq!(
         fs::read_dir(sh.top.join("vst3-linked")).unwrap().count(),
-        1 + usize::from(sh.top.join("vst3-linked/Vital FX.vst3").exists())
+        // the plugin and the file that lets plugins behind ours open their editor
+        2 + usize::from(sh.top.join("vst3-linked/Vital FX.vst3").exists())
     );
+    let editors = sh.top.join("vst3-linked/yabridge.toml");
+    assert_eq!(
+        fs::read(&editors).unwrap(),
+        b"[\"*\"]\neditor_enabled = true\n"
+    );
+}
+
+#[test]
+fn the_editor_file_of_the_user_stays() {
+    let sh = with_vital();
+    let editors = sh.top.join("vst3-linked/yabridge.toml");
+    let _ = fs::remove_file(&editors);
+    fs::create_dir_all(sh.top.join("vst3-linked")).unwrap();
+    fs::write(&editors, "mine").unwrap();
+    sh.tidied();
+    sh.set_link(V, false).unwrap();
+    sh.restarted();
+    sh.tidied();
+    assert_eq!(fs::read(&editors).unwrap(), b"mine");
 }
 
 #[test]

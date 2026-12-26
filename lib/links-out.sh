@@ -115,6 +115,12 @@ if [ -n "$DROP" ]; then
     done
 fi
 [ -z "$YABRIDGE" ] || rm -f "$YABRIDGE" || BAD=1
+# Ours, if nobody changed it: it lets the plugins behind our link open their editor
+EDITORS=$LINKED/yabridge.toml
+if [ -f "$EDITORS" ] && [ ! -L "$EDITORS" ] && [ "$(cat "$EDITORS")" = '["*"]
+editor_enabled = true' ]; then
+    rm -f "$EDITORS" || BAD=1
+fi
 sync
 
 if [ -n "$WAS" ]; then

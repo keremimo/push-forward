@@ -68,11 +68,14 @@ pub fn main(args: &[OsString]) -> Done {
 
     let link = link.map(|path| Link::open(&path)).transpose()?;
     let screen = Rc::new(Screen::open().map_err(|e| format!("no screen: {e}"))?);
-    // a plugin of Linux that plays in Live shows its own window: no second copy
+    // a plugin that plays in Live shows its own window: no second copy. not one of Windows whose window is
+    // a web page: in Live nothing stands where it looks for the browser, its window stays white there
     let scale = room.as_ref().map_or(1.0, |room| room.scale as f32);
     let mut link = link;
     let own = match &mut link {
-        Some((link, ..)) if !windows => crate::mirror::ask(link, scale)?,
+        Some((link, ..)) if !(windows && is_web(Path::new(bundle))) => {
+            crate::mirror::ask(link, scale)?
+        }
         _ => None,
     };
     if let Some(view) = own {
@@ -135,6 +138,47 @@ fn page(address: Option<&OsString>) -> Done {
     let to = std::env::var_os("PUSH_HACK_PAGES").ok_or("no Push Manager")?;
     UnixStream::connect(to)?.write_all(address.as_bytes())?;
     Ok(())
+}
+
+/// In a Windows plugin's files: it asks for Microsoft's WebView2. As text of 1 byte or 2 a letter.
+const WEB: &[u8] = b"WebView2";
+/// Of a bundle's files that we read.
+const WINDOWS: &str = "Contents/x86_64-win";
+
+/// Cannot be read: yes, the second copy shows every kind of window.
+fn is_web(bundle: &Path) -> bool {
+    let Ok(files) = std::fs::read_dir(bundle.join(WINDOWS)) else {
+        return true;
+    };
+    files.into_iter().any(|file| match file {
+        Ok(file) if file.path().is_file() => {
+            File::open(file.path()).map_or(true, |file| has_mark(file, WEB).unwrap_or(true))
+        }
+        Ok(_) => false,
+        Err(_) => true,
+    })
+}
+
+/// `mark` is in what `from` gives, with or without a zero byte after each letter.
+fn has_mark(mut from: impl Read, mark: &[u8]) -> io::Result<bool> {
+    let wide: Vec<u8> = mark.iter().flat_map(|b| [*b, 0]).collect();
+    let found = |data: &[u8], mark: &[u8]| data.windows(mark.len()).any(|part| part == mark);
+    // the end of the last piece comes again: a mark can lie over the border
+    let (mut data, keep) = (vec![0; 1 << 20], wide.len() - 1);
+    let mut filled = 0;
+    loop {
+        let got = from.read(&mut data[filled..])?;
+        if got == 0 {
+            return Ok(false);
+        }
+        filled += got;
+        if found(&data[..filled], mark) || found(&data[..filled], &wide) {
+            return Ok(true);
+        }
+        let from = filled.saturating_sub(keep);
+        data.copy_within(from..filled, 0);
+        filled -= from;
+    }
 }
 
 /// The windows are of another program, that Push Manager runs. Until the end of the input or the screen.
