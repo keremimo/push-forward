@@ -6,6 +6,7 @@
 //! there. So the page shows the real thing, and a knob that turns there has turned in Live.
 
 use crate::link::{Link, Message, View};
+use crate::pace::Pace;
 use crate::screen::{Screen, keys};
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
@@ -89,6 +90,8 @@ struct Far {
     /// Key of a sign there.
     keys: HashMap<u32, u8>,
     focused: Option<Instant>,
+    /// None: pictures come once in a second there.
+    pace: Option<Pace>,
 }
 
 impl Far {
@@ -109,6 +112,7 @@ impl Far {
                 there.entry(sign).or_insert(key);
             }
         }
+        let pace = Pace::open(&x, root);
         let now = Instant::now();
         let mut far = Far {
             x,
@@ -120,6 +124,7 @@ impl Far {
             whole: now,
             keys: there,
             focused: None,
+            pace,
         };
         far.give_focus()?;
         Ok(far)
@@ -164,11 +169,15 @@ impl Far {
             .dirty
             .map(|_| FRAME.saturating_sub(self.drawn.elapsed()));
         let whole = WHOLE.saturating_sub(self.whole.elapsed());
-        Some(frame.map_or(whole, |frame| frame.min(whole)))
+        let rest = self.pace.as_ref().and_then(Pace::due).unwrap_or(whole);
+        Some(frame.map_or(whole, |frame| frame.min(whole)).min(rest))
     }
 
     /// Draws what has changed into our window.
     fn draw(&mut self, near: &Screen) -> Done {
+        if let Some(pace) = &self.pace {
+            pace.rest(&self.x);
+        }
         let now = Instant::now();
         if now.duration_since(self.whole) >= WHOLE {
             self.whole = now;
@@ -213,7 +222,22 @@ impl Far {
         Ok(())
     }
 
+    /// The user does something: the plugin's pictures come fast for a while.
+    fn used(&self) {
+        if let Some(pace) = &self.pace {
+            pace.used(&self.x);
+        }
+    }
+
+    /// Before the link closes the window: it gives the screen its old size back.
+    fn close(&mut self) {
+        if let Some(pace) = self.pace.take() {
+            pace.close(&self.x);
+        }
+    }
+
     fn fake(&self, kind: u8, detail: u8, x: i16, y: i16) -> Done {
+        self.used();
         self.x
             .xtest_fake_input(kind, detail, x11rb::CURRENT_TIME, self.root, x, y, 0)?;
         Ok(())
@@ -256,6 +280,13 @@ impl Far {
             return Ok(());
         }
         self.fake(if down { KEY_DOWN } else { KEY_UP }, key, 0, 0)
+    }
+}
+
+/// Also when we end with an error: the output must not stay on.
+impl Drop for Far {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -365,6 +396,7 @@ pub fn run(
             let mut piece = [0; 256];
             let n = input.read(&mut piece)?;
             if n == 0 {
+                far.close();
                 let _ = link.send(&Message::Hide);
                 return Ok(());
             }
@@ -373,6 +405,7 @@ pub fn run(
                 let preset = said[..end].strip_prefix("load ");
                 if let Some(state) = preset.and_then(|path| read_preset(Path::new(path))) {
                     // the plugin in Live takes it, and its window shows it
+                    far.used();
                     link.send(&Message::State(state))?;
                 }
                 said.drain(..=end);

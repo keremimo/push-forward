@@ -20,6 +20,7 @@ mod compare;
 mod link;
 #[cfg(target_os = "linux")]
 mod mirror;
+mod pace;
 #[cfg(target_os = "linux")]
 mod plugin;
 #[cfg(target_os = "linux")]

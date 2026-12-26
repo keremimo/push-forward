@@ -9,7 +9,7 @@ between minor versions).
 
 ### Changed
 
-- **Open window** shows the window of the plugin that plays in Live, for plugins for Linux that are in the Set. No second copy of the plugin is loaded any more, and nothing has to be sent to Live: what you change in the window is the sound. The cost: the window's code now runs inside Live, so a plugin whose window crashes ends Live. Windows plugins, and plugins that are not in the Set, still open as a second copy.
+- **Open window** shows the window of the plugin that plays in Live, for plugins for Linux that are in the Set. No second copy of the plugin is loaded any more, and nothing has to be sent to Live: what you change in the window is the sound. The cost: the window's code now runs inside Live, so a plugin whose window crashes ends Live. Windows plugins, and plugins that are not in the Set, still open as a second copy. The window draws fast only while you use it: a value changed with a knob on the Push shows there 1 to 3 seconds later.
 
 - No plugin has encoder pages picked by hand any more. All plugins get their pages by the same rules.
 

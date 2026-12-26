@@ -222,7 +222,8 @@ loads it too.
 With **Edit live**, and for a plugin for Linux that is in your Set, the window is the plugin's own window: the one of
 the plugin that plays. What you change there is the sound, at once. The window's code runs inside Live then, as in every
 other host. If a plugin's window crashes, Live ends with it: save your Set before you open the window of a plugin that
-you do not know yet.
+you do not know yet. The window draws fast while you use mouse or keys in it, and slowly when you do not: a value
+that you change with a knob on the Push shows in the window 1 to 3 seconds later.
 
 For a Windows plugin, and for a plugin that is not in your Set, the window is a second copy of the plugin. With
 **Edit live** it changes the plugin in your Set too. If the plugin is not

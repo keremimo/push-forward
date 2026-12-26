@@ -286,6 +286,15 @@ Push). Nobody sees that screen: it has no monitor, and Live's own window there i
   mouse stays inside the plugin's window. A key is sent only when the plugin's window has the focus there:
   the window program gives it the focus first, so no key ever reaches Live's own window.
 - A preset from the Plugins page goes to the plugin in Live as a state (`S`), and its window shows it.
+- **The pace** (`hacks/push-manager/window/src/pace.rs`). Live's screen has no monitor, so X shows a new
+  picture of a plugin only once in a second there: a click would be seen seconds later. An output with a
+  monitor has a clock, and X shows pictures at its rate. So while mouse, keys or a preset come, the window
+  program switches on one output that nothing is plugged into (HDMI first), with a mode of its own
+  (`push-hack-pace`, 1024 x 768, 30 pictures a second), and switches it off 2 seconds after the last one.
+  It never changes the size of the screen. If a monitor is connected, or no output takes the mode, there is
+  no pace and the window works at one picture a second. A change that does not come from the page (a knob
+  on the Push) shows in the window 1 to 3 seconds later. Measured with one synth on a Push: no cost while
+  nothing is done, about a quarter of one processor core while the mouse moves.
 - **The cost:** the code of the plugin's window runs inside Live, on our thread. If it crashes, Live ends.
   The second copy below does not have this risk.
 
