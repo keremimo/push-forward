@@ -7,6 +7,10 @@ between minor versions).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Open window** with **Edit live** no longer ends at once with some plugins. The second, hidden copy of the plugin had no host to report to, and plugins that report without a check crashed. Only the window ended, never Live.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added

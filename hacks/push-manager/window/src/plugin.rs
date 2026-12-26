@@ -407,6 +407,31 @@ fn memory(data: &[u8]) -> (ComWrapper<Memory>, ComPtr<IBStream>) {
     (all, stream)
 }
 
+/// Host of the hidden copy: hears nothing. Nobody turns a knob there.
+struct Deaf;
+
+impl Class for Deaf {
+    type Interfaces = (IComponentHandler,);
+}
+
+impl IComponentHandlerTrait for Deaf {
+    unsafe fn beginEdit(&self, _: ParamID) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn performEdit(&self, _: ParamID, _: ParamValue) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn endEdit(&self, _: ParamID) -> tresult {
+        kResultOk
+    }
+
+    unsafe fn restartComponent(&self, _: int32) -> tresult {
+        kResultOk
+    }
+}
+
 /// Changes of parameters for one block: one value for each.
 #[derive(Default)]
 struct Changes(RefCell<Vec<ComWrapper<Queue>>>);
@@ -638,6 +663,7 @@ pub struct Plugin {
     window: Component,
     /// Gets only parameters, see compare.rs. Only with a link.
     hidden: Option<Component>,
+    deaf: ComWrapper<Deaf>,
     controller: ComPtr<IEditController>,
     separate: bool,
     view: Option<ComPtr<IPlugView>>,
@@ -785,6 +811,7 @@ impl Plugin {
                 host,
                 window,
                 hidden: None,
+                deaf: ComWrapper::new(Deaf),
                 controller,
                 separate,
                 scaled: Cell::new(false),
@@ -810,15 +837,14 @@ impl Plugin {
             let (_all, stream) = memory(controller);
             unsafe { self.controller.setState(stream.as_ptr()) };
         }
-        let hidden = unsafe { create::<IComponent>(&self.factory, &self.class) };
-        if let Some(is) = hidden
-            && unsafe { is.initialize(context(&self.host)) } == kResultOk
-        {
+        let context = context(&self.host);
+        let hidden = unsafe { second(&self.factory, &self.class, context, &self.deaf) };
+        self.hidden = hidden.map(|is| {
             let mut hidden = Component { is, runner: None };
             hidden.set_state(state);
             hidden.runner = Runner::start(&hidden.is);
-            self.hidden = Some(hidden);
-        }
+            hidden
+        });
         self.window.runner = Runner::start(&self.window.is);
         self.run();
     }
@@ -1084,6 +1110,25 @@ unsafe fn create<I: Interface>(
     unsafe { ComPtr::from_raw(made.cast()) }
 }
 
+/// The hidden copy, ready to take a state in.
+unsafe fn second(
+    factory: &ComPtr<IPluginFactory>,
+    class: &TUID,
+    context: *mut FUnknown,
+    deaf: &ComWrapper<Deaf>,
+) -> Option<ComPtr<IComponent>> {
+    let is = unsafe { create::<IComponent>(factory, class) }?;
+    if unsafe { is.initialize(context) } != kResultOk {
+        return None;
+    }
+    // Is the controller too: it can tell its host of a new state without asking if one is there
+    if let Some(controller) = is.cast::<IEditController>() {
+        let deaf = deaf.as_com_ref::<IComponentHandler>();
+        unsafe { controller.setComponentHandler(deaf.map_or(null_mut(), |d| d.as_ptr())) };
+    }
+    Some(is)
+}
+
 fn find(factory: &ComPtr<IPluginFactory>, class: Option<[u8; 16]>) -> Option<(TUID, String)> {
     unsafe {
         for i in 0..factory.countClasses() {
@@ -1132,5 +1177,122 @@ unsafe fn other_half(
             b.connect(a.as_ptr());
         }
         Ok(controller)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! A made-up plugin that is its own controller, and tells its host of each state that it takes in.
+    use super::*;
+
+    #[derive(Default)]
+    struct Whole {
+        host: RefCell<Option<ComPtr<IComponentHandler>>>,
+        told: Rc<RefCell<Vec<bool>>>,
+    }
+
+    impl Class for Whole {
+        type Interfaces = (IComponent, IEditController);
+    }
+
+    /// Methods that nobody needs here.
+    macro_rules! nothing {
+        ($($name:ident($($kind:ty),*) -> $out:ty = $value:expr;)*) => {
+            $(unsafe fn $name(&self, $(_: $kind),*) -> $out { $value })*
+        };
+    }
+
+    impl IPluginBaseTrait for Whole {
+        nothing! {
+            initialize(*mut FUnknown) -> tresult = kResultOk;
+            terminate() -> tresult = kResultOk;
+        }
+    }
+
+    impl IComponentTrait for Whole {
+        nothing! {
+            getControllerClassId(*mut TUID) -> tresult = kNotImplemented;
+            setIoMode(IoMode) -> tresult = kNotImplemented;
+            getBusCount(MediaType, BusDirection) -> int32 = 0;
+            getBusInfo(MediaType, BusDirection, int32, *mut BusInfo) -> tresult = kInvalidArgument;
+            getRoutingInfo(*mut RoutingInfo, *mut RoutingInfo) -> tresult = kNotImplemented;
+            activateBus(MediaType, BusDirection, int32, TBool) -> tresult = kResultOk;
+            setActive(TBool) -> tresult = kResultOk;
+            getState(*mut IBStream) -> tresult = kResultOk;
+        }
+
+        unsafe fn setState(&self, _: *mut IBStream) -> tresult {
+            // a real one does not look if there is a host, and crashes
+            let host = self.host.borrow();
+            let heard = host.as_ref().map(|h| unsafe {
+                h.restartComponent(RestartFlags_::kParamValuesChanged as int32)
+            });
+            self.told.borrow_mut().push(heard == Some(kResultOk));
+            kResultOk
+        }
+    }
+
+    impl IEditControllerTrait for Whole {
+        nothing! {
+            setComponentState(*mut IBStream) -> tresult = kResultOk;
+            setState(*mut IBStream) -> tresult = kResultOk;
+            getState(*mut IBStream) -> tresult = kResultOk;
+            getParameterCount() -> int32 = 0;
+            getParameterInfo(int32, *mut ParameterInfo) -> tresult = kInvalidArgument;
+            getParamStringByValue(ParamID, ParamValue, *mut String128) -> tresult = kNotImplemented;
+            getParamValueByString(ParamID, *mut TChar, *mut ParamValue) -> tresult = kNotImplemented;
+            normalizedParamToPlain(ParamID, ParamValue) -> ParamValue = 0.0;
+            plainParamToNormalized(ParamID, ParamValue) -> ParamValue = 0.0;
+            getParamNormalized(ParamID) -> ParamValue = 0.0;
+            setParamNormalized(ParamID, ParamValue) -> tresult = kResultOk;
+            createView(FIDString) -> *mut IPlugView = null_mut();
+        }
+
+        unsafe fn setComponentHandler(&self, host: *mut IComponentHandler) -> tresult {
+            *self.host.borrow_mut() = unsafe { ComRef::from_raw(host) }.map(|h| h.to_com_ptr());
+            kResultOk
+        }
+    }
+
+    struct Maker(Rc<RefCell<Vec<bool>>>);
+
+    impl Class for Maker {
+        type Interfaces = (IPluginFactory,);
+    }
+
+    impl IPluginFactoryTrait for Maker {
+        nothing! {
+            getFactoryInfo(*mut PFactoryInfo) -> tresult = kNotImplemented;
+            countClasses() -> int32 = 1;
+            getClassInfo(int32, *mut PClassInfo) -> tresult = kNotImplemented;
+        }
+
+        unsafe fn createInstance(
+            &self,
+            _: FIDString,
+            _: FIDString,
+            made: *mut *mut c_void,
+        ) -> tresult {
+            let whole = ComWrapper::new(Whole {
+                told: self.0.clone(),
+                ..Whole::default()
+            });
+            let is = whole.to_com_ptr::<IComponent>().unwrap();
+            unsafe { *made = is.into_raw().cast() };
+            kResultOk
+        }
+    }
+
+    #[test]
+    fn the_hidden_copy_has_a_host_to_tell() {
+        let told = Rc::default();
+        let maker = ComWrapper::new(Maker(Rc::clone(&told)));
+        let factory = maker.to_com_ptr::<IPluginFactory>().unwrap();
+        let deaf = ComWrapper::new(Deaf);
+        let is = unsafe { second(&factory, &[0; 16], null_mut(), &deaf) }.unwrap();
+        let hidden = Component { is, runner: None };
+        hidden.set_state(b"one");
+        hidden.set_state(b"two");
+        assert_eq!(*told.borrow(), [true, true]);
     }
 }
