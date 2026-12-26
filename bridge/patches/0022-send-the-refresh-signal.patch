@@ -1,7 +1,7 @@
 Send the refresh signal that Wine lacks, so that the windows of JUCE 9 plugins are not black.
 
 diff --git a/meson.build b/meson.build
-index 1fcc1ce..bc85b49 100644
+index 77ddd3a9..89b89a21 100644
 --- a/meson.build
 +++ b/meson.build
 @@ -1,7 +1,7 @@
@@ -14,7 +14,7 @@ index 1fcc1ce..bc85b49 100644
    default_options : [
      'warning_level=3',
 diff --git a/src/wine-host/editor.cpp b/src/wine-host/editor.cpp
-index 5186d40..8831449 100644
+index f6782897..3dea5f1f 100644
 --- a/src/wine-host/editor.cpp
 +++ b/src/wine-host/editor.cpp
 @@ -19,6 +19,7 @@
@@ -99,9 +99,9 @@ index 5186d40..8831449 100644
  /**
   * The Win32 timer ID we'll use to periodically call the VST2 `effeditidle`
   * function with. We have to do this on a timer because the function has to be
-@@ -340,6 +408,8 @@ Editor::Editor(MainContext& main_context,
+@@ -347,6 +415,8 @@ Editor::Editor(MainContext& main_context,
                                      parent_window_,
-                                     xcb_wm_state_property_)
+                                     xcb_wm_window_role_property_)
                         .value_or(parent_window_)) {
 +    supply_vblank();
 +

@@ -62,7 +62,7 @@ END
 } >yabridge/NOTICES
 if [ "$KIND" = patched ]; then
     {
-        echo "This is not the original yabridge. It is yabridge 5.1.1 by Robbert van der Helm, changed by the"
+        echo "This is not the original yabridge. It is yabridge by Robbert van der Helm, the commit below (after 5.1.1), changed by the"
         echo "push-hack project from 24 December 2026 on. Version: $(sed -n "s/^  version : '\(.*\)',/\1/p" ../meson.build)"
         echo
         echo "Changes:"

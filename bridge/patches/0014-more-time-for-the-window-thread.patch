@@ -1,7 +1,7 @@
 Calls that wait for the plugin's window thread get 60 s, because it may be busy with something else.
 
 diff --git a/src/plugin/bridges/common.h b/src/plugin/bridges/common.h
-index c5ef876..4b14e2d 100644
+index a47806e2..c18b1779 100644
 --- a/src/plugin/bridges/common.h
 +++ b/src/plugin/bridges/common.h
 @@ -51,8 +51,11 @@ constexpr int rttime_min_safe_threshold = 30'000'000;
@@ -17,7 +17,7 @@ index c5ef876..4b14e2d 100644
  
  /**
 diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
-index 8267d23..a5d9fb3 100644
+index 055de84e..671d208a 100644
 --- a/src/plugin/bridges/vst3.cpp
 +++ b/src/plugin/bridges/vst3.cpp
 @@ -591,14 +591,15 @@ void Vst3PluginBridge::watch_calls() {
@@ -44,7 +44,7 @@ index 8267d23..a5d9fb3 100644
                      }
                  }
 diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
-index 7fecf9e..fbf462d 100644
+index 4db95df1..5ec6a8c7 100644
 --- a/src/plugin/bridges/vst3.h
 +++ b/src/plugin/bridges/vst3.h
 @@ -369,10 +369,34 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {

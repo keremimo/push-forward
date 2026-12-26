@@ -1,7 +1,7 @@
 A new window from the host ends the requests to the old one, nobody would answer them. Also sets our version.
 
 diff --git a/meson.build b/meson.build
-index 0e4b81c..1fcc1ce 100644
+index 4cdaefa4..77ddd3a9 100644
 --- a/meson.build
 +++ b/meson.build
 @@ -1,7 +1,7 @@
@@ -14,7 +14,7 @@ index 0e4b81c..1fcc1ce 100644
    default_options : [
      'warning_level=3',
 diff --git a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
-index 96db0dd..b4068ff 100644
+index 1d9c7935..59abf303 100644
 --- a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
 @@ -223,9 +223,15 @@ Vst3PlugViewProxyImpl::setFrame(Steinberg::IPlugFrame* frame) {

@@ -2,7 +2,7 @@ Live through a lost Wine process: no exception reaches the host, calls fail at o
 silent, new instances get a new process. Also sets our version.
 
 diff --git a/meson.build b/meson.build
-index 9e69128..7731a43 100644
+index 12ecb974..799b29e6 100644
 --- a/meson.build
 +++ b/meson.build
 @@ -1,7 +1,7 @@
@@ -15,7 +15,7 @@ index 9e69128..7731a43 100644
    default_options : [
      'warning_level=3',
 diff --git a/src/chainloader/vst3-chainloader.cpp b/src/chainloader/vst3-chainloader.cpp
-index 91fc614..c9872ea 100644
+index 7ce9790e..49fbdb6e 100644
 --- a/src/chainloader/vst3-chainloader.cpp
 +++ b/src/chainloader/vst3-chainloader.cpp
 @@ -121,8 +121,9 @@ bool initialize_library() {
@@ -63,7 +63,7 @@ index 91fc614..c9872ea 100644
      return yabridge_module_get_plugin_factory(bridge.get());
  }
 diff --git a/src/common/communication/common.h b/src/common/communication/common.h
-index 7fd490f..238c871 100644
+index 6f49d4ca..17616425 100644
 --- a/src/common/communication/common.h
 +++ b/src/common/communication/common.h
 @@ -20,6 +20,8 @@
@@ -75,7 +75,7 @@ index 7fd490f..238c871 100644
  #include <bitsery/adapter/buffer.h>
  #include <bitsery/bitsery.h>
  #include <bitsery/traits/vector.h>
-@@ -116,6 +118,16 @@ inline ASIO_MUTABLE_BUFFER buffer(llvm::SmallVectorImpl<PodType>& data,
+@@ -117,6 +119,16 @@ ASIO_NODISCARD inline mutable_buffer buffer(
  
  }  // namespace asio
  
@@ -92,7 +92,7 @@ index 7fd490f..238c871 100644
  /**
   * Serialize an object using bitsery and write it to a socket. This will write
   * both the size of the serialized object and the object itself over the socket.
-@@ -575,6 +587,7 @@ class AdHocSocketHandler {
+@@ -576,6 +588,7 @@ class AdHocSocketHandler {
              ghc::filesystem::create_directories(
                  ghc::filesystem::path(endpoint.path()).parent_path());
              acceptor_.emplace(io_context, endpoint);
@@ -100,7 +100,7 @@ index 7fd490f..238c871 100644
          }
      }
  
-@@ -597,6 +610,17 @@ class AdHocSocketHandler {
+@@ -598,6 +611,17 @@ class AdHocSocketHandler {
          } else {
              socket_.connect(endpoint_);
          }
@@ -118,7 +118,7 @@ index 7fd490f..238c871 100644
      }
  
      /**
-@@ -665,6 +689,7 @@ class AdHocSocketHandler {
+@@ -666,6 +690,7 @@ class AdHocSocketHandler {
                  asio::local::stream_protocol::socket secondary_socket(
                      io_context_);
                  secondary_socket.connect(endpoint_);
@@ -126,7 +126,7 @@ index 7fd490f..238c871 100644
  
                  return callback(secondary_socket);
              } catch (const std::system_error&) {
-@@ -738,6 +763,7 @@ class AdHocSocketHandler {
+@@ -739,6 +764,7 @@ class AdHocSocketHandler {
          // The previous acceptor has already been shut down by
          // `AdHocSocketHandler::connect()`
          acceptor_.emplace(secondary_context, endpoint_);
@@ -134,7 +134,7 @@ index 7fd490f..238c871 100644
  
          // This works the exact same was as `active_plugins` and
          // `next_plugin_id` in `GroupBridge`
-@@ -755,7 +781,18 @@ class AdHocSocketHandler {
+@@ -756,7 +782,18 @@ class AdHocSocketHandler {
                  active_secondary_requests[request_id] = Thread(
                      [&, request_id](
                          asio::local::stream_protocol::socket secondary_socket) {
@@ -154,7 +154,7 @@ index 7fd490f..238c871 100644
  
                          // When we have processed this request, we'll join the
                          // thread again with the thread that's handling
-@@ -790,6 +827,14 @@ class AdHocSocketHandler {
+@@ -791,6 +828,14 @@ class AdHocSocketHandler {
                  // This happens when the sockets got closed because the plugin
                  // is being shut down
                  break;
@@ -169,7 +169,7 @@ index 7fd490f..238c871 100644
              }
          }
  
-@@ -848,6 +893,7 @@ class AdHocSocketHandler {
+@@ -849,6 +894,7 @@ class AdHocSocketHandler {
                      return;
                  }
  
@@ -178,10 +178,10 @@ index 7fd490f..238c871 100644
  
                  accept_requests(acceptor, logger, callback);
 diff --git a/src/common/process.cpp b/src/common/process.cpp
-index d9f407d..15fd562 100644
+index ffd84b1a..6940b5c0 100644
 --- a/src/common/process.cpp
 +++ b/src/common/process.cpp
-@@ -220,6 +220,14 @@ pid_t Process::Handle::pid() const noexcept {
+@@ -221,6 +221,14 @@ pid_t Process::Handle::pid() const noexcept {
  }
  
  bool Process::Handle::running() const noexcept {
@@ -197,7 +197,7 @@ index d9f407d..15fd562 100644
  }
  
 diff --git a/src/common/serialization/common.h b/src/common/serialization/common.h
-index 9b25e10..f54ac4f 100644
+index c552bdcf..d8b2833e 100644
 --- a/src/common/serialization/common.h
 +++ b/src/common/serialization/common.h
 @@ -63,7 +63,7 @@ class PrimitiveResponse {
@@ -210,10 +210,10 @@ index 9b25e10..f54ac4f 100644
  
  /**
 diff --git a/src/plugin/bridges/common.h b/src/plugin/bridges/common.h
-index 8a54b89..0b5d6a4 100644
+index 676ecce0..41af374b 100644
 --- a/src/plugin/bridges/common.h
 +++ b/src/plugin/bridges/common.h
-@@ -361,12 +361,12 @@ class PluginBridge {
+@@ -355,12 +355,12 @@ class PluginBridge {
      }
  
      /**
@@ -232,7 +232,7 @@ index 8a54b89..0b5d6a4 100644
       *
       * TODO: Asynchronously connect our sockets so we can interrupt it, maybe
       */
-@@ -378,28 +378,30 @@ class PluginBridge {
+@@ -372,28 +372,30 @@ class PluginBridge {
          // and throw when it is not. The alternative would be to rewrite this to
          // using `async_accept`, Asio timers, and another IO context, but
          // I feel like this a much simpler solution.
@@ -279,7 +279,7 @@ index 8a54b89..0b5d6a4 100644
                  }
  
                  std::this_thread::sleep_for(20ms);
-@@ -409,7 +411,17 @@ class PluginBridge {
+@@ -403,7 +405,17 @@ class PluginBridge {
  
          sockets_.connect();
  #ifndef WITH_WINEDBG
@@ -298,7 +298,7 @@ index 8a54b89..0b5d6a4 100644
  #endif
      }
  
-@@ -499,14 +511,4 @@ class PluginBridge {
+@@ -493,14 +505,4 @@ class PluginBridge {
       * STDOUT and STDERR messages.
       */
      std::jthread wine_io_handler_;
@@ -314,7 +314,7 @@ index 8a54b89..0b5d6a4 100644
 -    std::jthread host_watchdog_handler_;
  };
 diff --git a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
-index 4a44d31..1a6043c 100644
+index 24b576ce..92e1e2d7 100644
 --- a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
 @@ -93,9 +93,6 @@ Vst3PlugViewProxyImpl::Vst3PlugViewProxyImpl(
@@ -328,7 +328,7 @@ index 4a44d31..1a6043c 100644
          Vst3PlugViewProxy::Destruct{.owner_instance_id = owner_instance_id()});
  }
 diff --git a/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
-index 87d7b1c..38f19d6 100644
+index baf56c49..1638216b 100644
 --- a/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
 @@ -47,6 +47,20 @@ Vst3PluginFactoryProxyImpl::createInstance(Steinberg::FIDString cid,
@@ -374,7 +374,7 @@ index 87d7b1c..38f19d6 100644
                  // We return a properly downcasted version of the proxy object
                  // we just created
 diff --git a/src/plugin/bridges/vst3-impls/plugin-factory-proxy.h b/src/plugin/bridges/vst3-impls/plugin-factory-proxy.h
-index e6d893a..b2f2ca3 100644
+index 66b77adc..aca3a3a8 100644
 --- a/src/plugin/bridges/vst3-impls/plugin-factory-proxy.h
 +++ b/src/plugin/bridges/vst3-impls/plugin-factory-proxy.h
 @@ -40,6 +40,12 @@ class Vst3PluginFactoryProxyImpl : public Vst3PluginFactoryProxy {
@@ -402,7 +402,7 @@ index e6d893a..b2f2ca3 100644
 -    Steinberg::IPtr<Steinberg::FUnknown> host_context_;
  };
 diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
-index e47ce3b..caafeb1 100644
+index 340db728..cc94fa93 100644
 --- a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 @@ -16,6 +16,8 @@
@@ -538,7 +538,7 @@ index e47ce3b..caafeb1 100644
          //       `IEditController` interface after this point, so we need to
          //       update the list of interfaces we support for this object.
 diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
-index a7e995f..8c978f7 100644
+index 7d2bf8e0..a46e9971 100644
 --- a/src/plugin/bridges/vst3.cpp
 +++ b/src/plugin/bridges/vst3.cpp
 @@ -36,7 +36,8 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
@@ -647,7 +647,7 @@ index a7e995f..8c978f7 100644
  }
  
 diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
-index 2dc40f2..5a4aa14 100644
+index 912ebf1e..2fac966f 100644
 --- a/src/plugin/bridges/vst3.h
 +++ b/src/plugin/bridges/vst3.h
 @@ -85,9 +85,13 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {

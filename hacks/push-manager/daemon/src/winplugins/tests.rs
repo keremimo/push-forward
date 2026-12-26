@@ -274,12 +274,12 @@ impl Bench {
                 "wine.deb",
                 Kind::Deb,
                 BIN,
-                deb(&[("./opt/w/bin/wine64", File(&program))]),
+                deb(&[("./opt/w/bin/wine", File(&program))]),
             ),
             (
                 "lib.deb",
                 Kind::Deb,
-                &[("usr/l", "lib64/l")][..],
+                &[("usr/l", "lib/l")][..],
                 deb(&[("./usr/l", File(b"library"))]),
             ),
             (
@@ -404,10 +404,8 @@ fn turn_on() {
     assert_eq!(bench.names(), ["prefix", "runtime"]);
     let dir = bench.dir();
     let version = fs::read_to_string(dir.join("runtime/version")).unwrap();
-    assert_eq!(version, "wine-9.21 yabridge-5.1.1-push-hack-7 2");
-    let wine = fs::read_link(dir.join("runtime/bin/wine")).unwrap();
-    assert_eq!(wine, Path::new("wine64"));
-    let program = fs::read(dir.join("runtime/bin/wine64")).unwrap();
+    assert_eq!(version, "wine-11.0 yabridge-5.1.1-push-hack-8 1");
+    let program = fs::read(dir.join("runtime/bin/wine")).unwrap();
     assert_eq!(program, [b"\x7fELF", PUSH_LOADER].concat());
     let link = fs::read_link(&host.link).unwrap();
     assert_eq!(link, dir.join("runtime/yabridge"));
@@ -625,9 +623,9 @@ fn host_script() {
     );
     // it needs nothing but Wine: run it with a Wine that says what it got
     let fake = "#!/bin/sh\necho \"$@\"; env; ";
-    fs::write(runtime.join("bin/wine64"), fake).unwrap();
+    fs::write(runtime.join("bin/wine"), fake).unwrap();
     let mode = fs::Permissions::from_mode(0o755);
-    fs::set_permissions(runtime.join("bin/wine64"), mode).unwrap();
+    fs::set_permissions(runtime.join("bin/wine"), mode).unwrap();
     let said = std::process::Command::new(&path)
         .args(["a b", "c"])
         .env_clear()
@@ -1061,11 +1059,7 @@ fn start_removes_what_a_cut_left() {
     let host = bench.host();
     host.clean_up(); // nothing there
     go(&host).unwrap();
-    for name in [
-        "runtime.new/lib64/a",
-        "runtime.old/b",
-        "prefix.new/drive_c/c",
-    ] {
+    for name in ["runtime.new/lib/a", "runtime.old/b", "prefix.new/drive_c/c"] {
         put(&bench.dir(), name);
     }
     symlink("/etc", bench.dir().join("prefix.new/link")).unwrap();

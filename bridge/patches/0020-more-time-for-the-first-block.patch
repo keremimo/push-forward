@@ -1,7 +1,7 @@
 The first block of audio after a call that loads gets 60 s, because the plugin may still load in the background.
 
 diff --git a/src/plugin/bridges/common.h b/src/plugin/bridges/common.h
-index 4b14e2d..f07a209 100644
+index c18b1779..67ee2061 100644
 --- a/src/plugin/bridges/common.h
 +++ b/src/plugin/bridges/common.h
 @@ -52,7 +52,8 @@ constexpr int rttime_min_safe_threshold = 30'000'000;
@@ -15,7 +15,7 @@ index 4b14e2d..f07a209 100644
  constexpr int loading_call_limit = 120;
  constexpr int gui_call_limit = 60;
 diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
-index ce8c4eb..2707cdb 100644
+index 9106011b..cc959a47 100644
 --- a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 @@ -284,10 +284,14 @@ Vst3PluginProxyImpl::process(Steinberg::Vst::ProcessData& data) {
@@ -34,7 +34,7 @@ index ce8c4eb..2707cdb 100644
      if (!processed) {
          return process_silence(data);
 diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
-index 4cebcdf..c4fcccb 100644
+index c52f6f0b..06c70f9a 100644
 --- a/src/plugin/bridges/vst3.cpp
 +++ b/src/plugin/bridges/vst3.cpp
 @@ -604,7 +604,10 @@ void Vst3PluginBridge::watch_calls() {
@@ -50,7 +50,7 @@ index 4cebcdf..c4fcccb 100644
                      } else {
                          watch.last_count = count;
 diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
-index 0cb1331..a830b8a 100644
+index 1bcd9c25..756e5738 100644
 --- a/src/plugin/bridges/vst3.h
 +++ b/src/plugin/bridges/vst3.h
 @@ -326,12 +326,26 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {

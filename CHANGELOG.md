@@ -9,6 +9,8 @@ between minor versions).
 
 ### Changed
 
+- Windows plugins run on Wine Staging 11.0 (before: 9.21), with our bridge built from yabridge's newer code. Push Manager downloads the new Wine when Windows plugins are updated. The Windows drive with your plugins stays.
+
 - **Open window** shows the window of the plugin that plays in Live, for plugins for Linux that are in the Set. No second copy of the plugin is loaded any more, and nothing has to be sent to Live: what you change in the window is the sound. The cost: the window's code now runs inside Live, so a plugin whose window crashes ends Live. Windows plugins, and plugins that are not in the Set, still open as a second copy. The window draws fast only while you use it: a value changed with a knob on the Push shows there 1 to 3 seconds later.
 
 - **Open window** shows the window of the plugin that plays in Live for Windows plugins too, after one **Restart Live**. Windows plugins whose window is a web page keep the second copy. Live's hidden screen is now 2560 x 1600, so that large windows of Windows plugins are drawn in full.

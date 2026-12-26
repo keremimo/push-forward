@@ -1205,7 +1205,8 @@ static void case_factory(Module& module) {
 static void case_context(Module& module) {
     auto* factory = Instance::ask<IPluginFactory3>(module.factory);
     if (!factory) fail("no IPluginFactory3");
-    App first, second, third;
+    // the bridge lets go of them when the module unloads: they must still be there
+    static App first, second, third;
     factory->setHostContext(&first);
     if (first.asked != 1) fail("living plugin did not get the context");
     module.kill9();

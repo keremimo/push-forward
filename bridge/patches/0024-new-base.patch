@@ -1,0 +1,29 @@
+Built from yabridge's main branch of 8 November 2026, which works with Wine 9.22 and newer.
+The build tool of Ubuntu 22.04 knows pkg-config only under its old name.
+
+diff --git a/cross-wine.conf b/cross-wine.conf
+index 3e3301ac..f2c0d4de 100644
+--- a/cross-wine.conf
++++ b/cross-wine.conf
+@@ -4,7 +4,7 @@ cpp = 'wineg++'
+ ar = 'ar'
+ strip = 'strip'
+ # Needs to be specified explicitely for Fedora 32
+-pkg-config = 'pkg-config'
++pkgconfig = 'pkg-config'
+ # Useful for packaging so Meson can resolve dependencies without a pkg-config
+ # file from the repositories
+ cmake = 'cmake'
+diff --git a/meson.build b/meson.build
+index a939b926..ff744363 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1,7 +1,7 @@
+ project(
+   'yabridge',
+   'cpp',
+-  version : '5.1.1-push-hack-7',
++  version : '5.1.1-push-hack-8',
+   meson_version : '>=0.56',
+   default_options : [
+     'warning_level=3',

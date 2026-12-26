@@ -2,7 +2,7 @@
 # Build our yabridge for the Push. Needs Docker and git.
 #
 #   bridge/build.sh OUT           with our patches, into OUT/yabridge
-#   bridge/build.sh --plain OUT   5.1.1 as it is, to compare
+#   bridge/build.sh --plain OUT   yabridge as it is, to compare
 #
 # Sources and scratch: BRIDGE_WORK, or bridge/.build (git ignores it).
 set -euo pipefail

@@ -1,7 +1,7 @@
 When the system refuses a thread, a socket or memory, the host gets an error and does not end.
 
 diff --git a/src/common/audio-shm.cpp b/src/common/audio-shm.cpp
-index 11abbaa..b556a11 100644
+index 5d984877..048f61c6 100644
 --- a/src/common/audio-shm.cpp
 +++ b/src/common/audio-shm.cpp
 @@ -31,7 +31,14 @@ AudioShmBuffer::AudioShmBuffer(const Config& config)
@@ -54,10 +54,10 @@ index 11abbaa..b556a11 100644
              }
          }
 diff --git a/src/common/communication/common.h b/src/common/communication/common.h
-index 2052e0b..b656736 100644
+index 08ba9f0a..99dcdaeb 100644
 --- a/src/common/communication/common.h
 +++ b/src/common/communication/common.h
-@@ -842,7 +842,12 @@ class AdHocSocketHandler {
+@@ -843,7 +843,12 @@ class AdHocSocketHandler {
  
          // The previous acceptor has already been shut down by
          // `AdHocSocketHandler::connect()`
@@ -71,7 +71,7 @@ index 2052e0b..b656736 100644
          close_on_exec(*acceptor_);
  
          // This works the exact same was as `active_plugins` and
-@@ -889,14 +894,21 @@ class AdHocSocketHandler {
+@@ -890,14 +895,21 @@ class AdHocSocketHandler {
                      std::move(secondary_socket));
              });
  
@@ -99,7 +99,7 @@ index 2052e0b..b656736 100644
  
          // Now we'll handle reads on the primary socket in a loop until the
          // socket shuts down
-@@ -974,7 +986,17 @@ class AdHocSocketHandler {
+@@ -975,7 +987,17 @@ class AdHocSocketHandler {
                  }
  
                  close_on_exec(secondary_socket);
@@ -119,7 +119,7 @@ index 2052e0b..b656736 100644
                  accept_requests(acceptor, logger, callback);
              });
 diff --git a/src/common/linking.cpp b/src/common/linking.cpp
-index 48de9c0..1c8328c 100644
+index 9c44695e..c0248db7 100644
 --- a/src/common/linking.cpp
 +++ b/src/common/linking.cpp
 @@ -31,8 +31,10 @@ fs::path get_this_file_location() {
@@ -136,7 +136,7 @@ index 48de9c0..1c8328c 100644
      std::string this_file(info.dli_fname);
  
 diff --git a/src/common/mutual-recursion.h b/src/common/mutual-recursion.h
-index d7f166c..ae8ccf2 100644
+index 0278b084..d7ce9813 100644
 --- a/src/common/mutual-recursion.h
 +++ b/src/common/mutual-recursion.h
 @@ -98,7 +98,8 @@ class MutualRecursionHelper {
@@ -169,10 +169,10 @@ index d7f166c..ae8ccf2 100644
          // Accept work from the other thread until we receive a response, at
          // which point the context will be stopped
 diff --git a/src/common/process.cpp b/src/common/process.cpp
-index 173218b..5dd8cd8 100644
+index f8f00c30..2fb74302 100644
 --- a/src/common/process.cpp
 +++ b/src/common/process.cpp
-@@ -84,9 +84,7 @@ std::vector<fs::path> get_augmented_search_path() {
+@@ -85,9 +85,7 @@ std::vector<fs::path> get_augmented_search_path() {
  
      // NOLINTNEXTLINE(concurrency-mt-unsafe)
      const char* path_env = getenv("PATH");
@@ -183,7 +183,7 @@ index 173218b..5dd8cd8 100644
  
      // NOLINTNEXTLINE(concurrency-mt-unsafe)
      if (const char* xdg_data_home = getenv("XDG_DATA_HOME")) {
-@@ -280,7 +278,9 @@ Process::StringResult Process::spawn_get_stdout_line() const {
+@@ -281,7 +279,9 @@ Process::StringResult Process::spawn_get_stdout_line() const {
      // We'll read the results from a pipe. The child writes to the second pipe,
      // we'll read from the first one.
      int stdout_pipe_fds[2];
@@ -194,7 +194,7 @@ index 173218b..5dd8cd8 100644
  
      const auto argv = build_argv();
      const auto envp = env_ ? env_->make_environ() : environ;
-@@ -310,19 +310,25 @@ Process::StringResult Process::spawn_get_stdout_line() const {
+@@ -311,19 +311,25 @@ Process::StringResult Process::spawn_get_stdout_line() const {
      // Try to read the first line out the output until the line feed
      std::array<char, 1024> output{0};
      FILE* output_pipe_stream = fdopen(stdout_pipe_fds[0], "r");
@@ -226,7 +226,7 @@ index 173218b..5dd8cd8 100644
              output_str.pop_back();
          }
  
-@@ -344,7 +350,7 @@ Process::StatusResult Process::spawn_get_status() const {
+@@ -345,7 +351,7 @@ Process::StatusResult Process::spawn_get_status() const {
      }
  
      int status = 0;
@@ -235,7 +235,7 @@ index 173218b..5dd8cd8 100644
      if (!WIFEXITED(status) || WEXITSTATUS(status) == 127) {
          return Process::CommandNotFound{};
      } else {
-@@ -364,8 +370,15 @@ Process::HandleResult Process::spawn_child_piped(
+@@ -407,8 +413,15 @@ Process::HandleResult Process::spawn_child_piped(
      // and the child process will write to the second elements.
      int stdout_pipe_fds[2];
      int stderr_pipe_fds[2];
@@ -253,7 +253,7 @@ index 173218b..5dd8cd8 100644
  
      const auto argv = build_argv();
      const auto envp = env_ ? env_->make_environ() : environ;
-@@ -416,7 +429,7 @@ Process::HandleResult Process::spawn_child_piped(
+@@ -446,7 +459,7 @@ Process::HandleResult Process::spawn_child_piped(
      // with status 127 instead. I have no idea how we'd check for that without
      // waiting here though, so this check may not work
      int status = 0;
@@ -262,7 +262,7 @@ index 173218b..5dd8cd8 100644
      if (WIFEXITED(status) && WEXITSTATUS(status) == 127) {
          return Process::CommandNotFound{};
      } else {
-@@ -457,7 +470,7 @@ Process::HandleResult Process::spawn_child_redirected(
+@@ -478,7 +491,7 @@ Process::HandleResult Process::spawn_child_redirected(
      }
  
      int status = 0;
@@ -272,7 +272,7 @@ index 173218b..5dd8cd8 100644
          return Process::CommandNotFound{};
      } else {
 diff --git a/src/common/serialization/vst3/bstream.cpp b/src/common/serialization/vst3/bstream.cpp
-index 5388f8a..b6a0269 100644
+index 46ea80a2..b5ee09a2 100644
 --- a/src/common/serialization/vst3/bstream.cpp
 +++ b/src/common/serialization/vst3/bstream.cpp
 @@ -43,13 +43,24 @@ YaBStream::YaBStream(Steinberg::IBStream* stream) {
@@ -318,7 +318,7 @@ index 5388f8a..b6a0269 100644
  
      // Write back any attributes written by the plugin if the host supports
 diff --git a/src/common/serialization/vst3/physical-ui-map-list.cpp b/src/common/serialization/vst3/physical-ui-map-list.cpp
-index b7dc746..389261f 100644
+index a5e8c499..52e93506 100644
 --- a/src/common/serialization/vst3/physical-ui-map-list.cpp
 +++ b/src/common/serialization/vst3/physical-ui-map-list.cpp
 @@ -16,8 +16,6 @@
@@ -343,10 +343,10 @@ index b7dc746..389261f 100644
      // Write the note expression IDs as updated by the plugin (if the plugin
      // updated them) back to the original list we've read from
 diff --git a/src/plugin/bridges/common.h b/src/plugin/bridges/common.h
-index 8810c51..ce94085 100644
+index 8c584d60..c2c75887 100644
 --- a/src/plugin/bridges/common.h
 +++ b/src/plugin/bridges/common.h
-@@ -422,19 +422,12 @@ class PluginBridge {
+@@ -416,19 +416,12 @@ class PluginBridge {
  #ifndef WITH_WINEDBG
              if (!host_exited)
  #endif
@@ -366,7 +366,7 @@ index 8810c51..ce94085 100644
              throw std::runtime_error(
                  "The Wine host process has exited unexpectedly. Check the "
                  "output above for more information.");
-@@ -528,4 +521,16 @@ class PluginBridge {
+@@ -522,4 +515,16 @@ class PluginBridge {
       * STDOUT and STDERR messages.
       */
      std::jthread wine_io_handler_;
@@ -384,7 +384,7 @@ index 8810c51..ce94085 100644
 +    } stop_io_context_{io_context_};
  };
 diff --git a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
-index 9c60820..0d0736d 100644
+index 2df5fc0f..48f25122 100644
 --- a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
 @@ -60,9 +60,11 @@ void RunLoopTasks::schedule(fu2::unique_function<void()> task) {
@@ -413,7 +413,7 @@ index 9c60820..0d0736d 100644
  
      tasks_.clear();
 diff --git a/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
-index 5253a30..de66e99 100644
+index 78d8a3d7..43ba6f77 100644
 --- a/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plugin-factory-proxy.cpp
 @@ -86,10 +86,12 @@ Vst3PluginFactoryProxyImpl::createInstance(Steinberg::FIDString cid,
@@ -443,7 +443,7 @@ index 5253a30..de66e99 100644
  
  tresult PLUGIN_API
 diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
-index 962e33e..e1594b6 100644
+index 6a95af36..52813fac 100644
 --- a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 @@ -238,8 +238,8 @@ static tresult process_silence(Steinberg::Vst::ProcessData& data) noexcept {
@@ -530,7 +530,7 @@ index 962e33e..e1594b6 100644
          bridge_.logger_.log(
              "WARNING: Null pointer passed to 'IUnitData::getUnitData()'");
 diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.h b/src/plugin/bridges/vst3-impls/plugin-proxy.h
-index f5c321b..789ef11 100644
+index 34075915..cff8c8a4 100644
 --- a/src/plugin/bridges/vst3-impls/plugin-proxy.h
 +++ b/src/plugin/bridges/vst3-impls/plugin-proxy.h
 @@ -480,6 +480,13 @@ class Vst3PluginProxyImpl : public Vst3PluginProxy {
@@ -548,7 +548,7 @@ index f5c321b..789ef11 100644
  
      /**
 diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
-index 545dfd9..ac45601 100644
+index 6e50e703..909c5e42 100644
 --- a/src/plugin/bridges/vst3.cpp
 +++ b/src/plugin/bridges/vst3.cpp
 @@ -67,380 +67,406 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
@@ -1322,7 +1322,7 @@ index 545dfd9..ac45601 100644
          // The sockets are closed, so there's either no Wine plugin host anymore
          // or we're shutting down
 diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
-index f1fb655..78944c4 100644
+index deca467d..970ce23e 100644
 --- a/src/plugin/bridges/vst3.h
 +++ b/src/plugin/bridges/vst3.h
 @@ -239,8 +239,34 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
@@ -1363,7 +1363,7 @@ index f1fb655..78944c4 100644
  
      /**
 diff --git a/src/plugin/utils.cpp b/src/plugin/utils.cpp
-index 441345c..b8c2869 100644
+index 86fac91f..eeb21f59 100644
 --- a/src/plugin/utils.cpp
 +++ b/src/plugin/utils.cpp
 @@ -91,7 +91,9 @@ ghc::filesystem::path PluginInfo::normalize_wine_prefix() const {

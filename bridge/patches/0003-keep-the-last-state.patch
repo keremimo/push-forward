@@ -2,7 +2,7 @@ Give back the last state of a lost plugin, so that saving does not lose the user
 our version.
 
 diff --git a/meson.build b/meson.build
-index 412d716..e77ae38 100644
+index bed53dc4..29797545 100644
 --- a/meson.build
 +++ b/meson.build
 @@ -1,7 +1,7 @@
@@ -15,7 +15,7 @@ index 412d716..e77ae38 100644
    default_options : [
      'warning_level=3',
 diff --git a/src/common/serialization/vst3/bstream.h b/src/common/serialization/vst3/bstream.h
-index 6ca8ac1..f8a59d4 100644
+index 724b1408..a2e3b920 100644
 --- a/src/common/serialization/vst3/bstream.h
 +++ b/src/common/serialization/vst3/bstream.h
 @@ -53,6 +53,13 @@ class YaBStream : public Steinberg::IBStream,
@@ -33,7 +33,7 @@ index 6ca8ac1..f8a59d4 100644
  
      DECLARE_FUNKNOWN_METHODS
 diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
-index caafeb1..c931f92 100644
+index cc94fa93..d29a5161 100644
 --- a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 @@ -464,6 +464,14 @@ tresult PLUGIN_API Vst3PluginProxyImpl::setActive(TBool state) {
@@ -114,7 +114,7 @@ index caafeb1..c931f92 100644
          //       `IEditController` interface after this point, so we need to
          //       update the list of interfaces we support for this object.
 diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.h b/src/plugin/bridges/vst3-impls/plugin-proxy.h
-index 4cb6b30..f5c321b 100644
+index 947753d1..34075915 100644
 --- a/src/plugin/bridges/vst3-impls/plugin-proxy.h
 +++ b/src/plugin/bridges/vst3-impls/plugin-proxy.h
 @@ -568,4 +568,24 @@ class Vst3PluginProxyImpl : public Vst3PluginProxy {

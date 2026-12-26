@@ -1,7 +1,7 @@
 Free only our own memory after a refused change of its size.
 
 diff --git a/src/common/audio-shm.cpp b/src/common/audio-shm.cpp
-index b556a11..c5be8cb 100644
+index 048f61c6..3baaa61e 100644
 --- a/src/common/audio-shm.cpp
 +++ b/src/common/audio-shm.cpp
 @@ -46,7 +46,10 @@ AudioShmBuffer::~AudioShmBuffer() noexcept {

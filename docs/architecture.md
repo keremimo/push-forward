@@ -562,7 +562,7 @@ Push and runs the installers of plugins. The switch and the plugins themselves b
 
 ```
 /data/push-hack/windows-plugins/
-  runtime/    Wine 9.21, libunwind and our yabridge. Can be replaced. Belongs to root
+  runtime/    Wine 11.0, libunwind and our yabridge. Can be replaced. Belongs to root
   prefix/     Wine's Windows drive: settings and licenses of the plugins. Belongs to ableton
   parts/      optional: packages that you put there by hand
 /data/.local/share/yabridge -> runtime/yabridge

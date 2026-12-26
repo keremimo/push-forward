@@ -1,9 +1,9 @@
 //! Wine and yabridge in windows-plugins/: runtime/ can be replaced, prefix/ is the Windows drive with
 //! the user's settings and licenses. New ones are made beside them and change places at the end.
 
+use super::Moment;
 use super::deb::{Kind, Take, Unpack};
 use super::installer::{FULL, Install, is_full, windows_path};
-use super::Moment;
 use super::run::{HOME, Programs, Runner, Screen, Wine};
 use super::{Brought, Own, Trouble, Windows, Wish};
 use crate::files::place::{self, Folder, Owner, rename_new};
@@ -30,9 +30,9 @@ use std::thread;
 use std::time::Duration;
 
 /// In runtime/version. Other parts or another way to prepare them: another text.
-const VERSION: &str = "wine-9.21 yabridge-5.1.1-push-hack-7 2";
+const VERSION: &str = "wine-11.0 yabridge-5.1.1-push-hack-8 1";
 /// All parts together.
-pub const DOWNLOAD: u64 = 219_789_402;
+pub const DOWNLOAD: u64 = 248_154_508;
 /// Must be free before the start.
 const FREE: u64 = 3 << 30;
 
@@ -86,19 +86,17 @@ fn parts(bridge_url: &str) -> Vec<Part> {
     vec![
         deb(
             POOL,
-            "wine-staging-amd64_9.21~jammy-1_amd64.deb",
-            109_015_358,
-            "a38ce8d2a370c5795ff635002484d8b0a3e1bad79412e5ae192d90c28a58d577",
-            &[
-                ("opt/wine-staging/bin", "bin"),
-                ("opt/wine-staging/lib64", "lib64"),
-            ],
+            "wine-staging-amd64_11.0.0~jammy-1_amd64.deb",
+            124_508_908,
+            "af94cb2ff2db6e353f079655cb0a49447ee4efccd6ee335235557c37f8caa35a",
+            // Wine's own programs look for it there, from bin
+            &[("opt/wine-staging/lib", "lib")],
         ),
         deb(
             POOL,
-            "wine-staging_9.21~jammy-1_amd64.deb",
-            4_702_698,
-            "7dfbecc1dd366beab284148a0862041450780d4397606c6a2f64c346bc1e541b",
+            "wine-staging_11.0.0~jammy-1_amd64.deb",
+            4_792_490,
+            "ca0c87cf2346e7828dd4c83bfb21b7d831dc5a887379360dad270bbc1683bf20",
             &[
                 ("opt/wine-staging/bin", "bin"),
                 ("opt/wine-staging/share", "share"),
@@ -107,12 +105,12 @@ fn parts(bridge_url: &str) -> Vec<Part> {
         // for 32-bit installers. Without its programs for Linux: Push has no libraries for them
         deb(
             POOL,
-            "wine-staging-i386_9.21~jammy-1_i386.deb",
-            104_501_052,
-            "1ecad43f41320cd95227026b0fed450f26565552a1a6e78bdc81dd065a5698a1",
+            "wine-staging-i386_11.0.0~jammy-1_i386.deb",
+            117_250_872,
+            "1094be840ba7995d7e3f632df2d5616e8429c76d7ed9ba8e9c197ac99663ecf7",
             &[(
                 "opt/wine-staging/lib/wine/i386-windows",
-                "lib64/wine/i386-windows",
+                "lib/wine/i386-windows",
             )],
         ),
         deb(
@@ -123,20 +121,20 @@ fn parts(bridge_url: &str) -> Vec<Part> {
             &[
                 (
                     "usr/lib/x86_64-linux-gnu/libunwind.so.8",
-                    "lib64/libunwind.so.8",
+                    "lib/libunwind.so.8",
                 ),
                 (
                     "usr/lib/x86_64-linux-gnu/libunwind.so.8.0.1",
-                    "lib64/libunwind.so.8.0.1",
+                    "lib/libunwind.so.8.0.1",
                 ),
             ],
         ),
         // ours, made by bridge/build.sh and bridge/pack.sh
         Part {
-            name: "yabridge-5.1.1-push-hack-7.tar.gz",
+            name: "yabridge-5.1.1-push-hack-8.tar.gz",
             url: bridge_url.into(),
-            sha256: "c33af6ff0411e878476e4145183e3cbdd6b0e2b5f69ae84b4ca3540377d878c8".into(),
-            size: 1_515_792,
+            sha256: "2835b3fdcf55b50f87d54e365ba7b39fd1f29c4e62f90c0194da1c1890c09974".into(),
+            size: 1_547_736,
             kind: Kind::TarGz,
             takes: &[("yabridge", "yabridge")],
         },
@@ -628,9 +626,6 @@ impl Make<'_> {
             unpacked.map_err(|e| format!("{}: {e}", part.name))?;
             done += part.size;
         }
-        let bin = enter(new, "bin")?;
-        let linked = symlinkat("wine64", &bin, "wine");
-        linked.map_err(|e| String::from(fault("wine".as_ref(), e)))?;
         // its own start script looks for things that can be missing
         let bridge = enter(new, "yabridge")?;
         let script = "yabridge-host.exe";

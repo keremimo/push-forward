@@ -1,10 +1,10 @@
 An error in a callback of a living plugin only fails that callback.
 
 diff --git a/src/common/communication/common.h b/src/common/communication/common.h
-index eae34c8..8db3b0a 100644
+index 6460d1c3..9bc2f5c6 100644
 --- a/src/common/communication/common.h
 +++ b/src/common/communication/common.h
-@@ -1224,7 +1224,11 @@ class TypedMessageHandler : public AdHocSocketHandler<Thread> {
+@@ -1225,7 +1225,11 @@ class TypedMessageHandler : public AdHocSocketHandler<Thread> {
                  // type, and we can scrap a lot of boilerplate elsewhere.
                  std::visit(
                      [&]<typename T>(T object) {
@@ -17,7 +17,7 @@ index eae34c8..8db3b0a 100644
  
                          if (should_log_response) {
                              auto [logger, is_host_plugin] = *logging;
-@@ -1246,6 +1250,31 @@ class TypedMessageHandler : public AdHocSocketHandler<Thread> {
+@@ -1247,6 +1251,31 @@ class TypedMessageHandler : public AdHocSocketHandler<Thread> {
                      : std::nullopt,
              process_message);
      }
@@ -50,7 +50,7 @@ index eae34c8..8db3b0a 100644
  
  /**
 diff --git a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
-index 1a6043c..9c60820 100644
+index 92e1e2d7..2df5fc0f 100644
 --- a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
 @@ -91,6 +91,8 @@ Vst3PlugViewProxyImpl::Vst3PlugViewProxyImpl(
@@ -85,7 +85,7 @@ index 1a6043c..9c60820 100644
          return bridge_.send_mutually_recursive_message(
              YaPlugView::SetFrame{.owner_instance_id = owner_instance_id(),
 diff --git a/src/plugin/bridges/vst3-impls/plug-view-proxy.h b/src/plugin/bridges/vst3-impls/plug-view-proxy.h
-index 17bb6a9..daeb967 100644
+index 12ea05ef..ded4ddd5 100644
 --- a/src/plugin/bridges/vst3-impls/plug-view-proxy.h
 +++ b/src/plugin/bridges/vst3-impls/plug-view-proxy.h
 @@ -135,10 +135,19 @@ class Vst3PlugViewProxyImpl : public Vst3PlugViewProxy {
@@ -145,7 +145,7 @@ index 17bb6a9..daeb967 100644
  
      // From `IPlugView`
 diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
-index 11a9f08..962e33e 100644
+index 8e5a9c61..6a95af36 100644
 --- a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 @@ -865,6 +865,7 @@ Vst3PluginProxyImpl::createView(Steinberg::FIDString name) {
@@ -157,7 +157,7 @@ index 11a9f08..962e33e 100644
  
              return plug_view_proxy;
 diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
-index da98b37..81fbe06 100644
+index 06354aa1..1b3b4bc3 100644
 --- a/src/plugin/bridges/vst3.cpp
 +++ b/src/plugin/bridges/vst3.cpp
 @@ -22,6 +22,19 @@
@@ -460,7 +460,7 @@ index da98b37..81fbe06 100644
      Vst3PluginProxyImpl& proxy_object) {
      std::unique_lock lock(plugin_proxies_mutex_);
 diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
-index b8e79e9..00e84d2 100644
+index a0a0df3d..9ad51f4e 100644
 --- a/src/plugin/bridges/vst3.h
 +++ b/src/plugin/bridges/vst3.h
 @@ -31,6 +31,7 @@

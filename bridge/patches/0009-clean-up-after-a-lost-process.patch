@@ -1,7 +1,7 @@
 Reap a lost process and close its files right away, not when the host unloads the plugin.
 
 diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
-index 81fbe06..edc4ac2 100644
+index 1b3b4bc3..d1798db9 100644
 --- a/src/plugin/bridges/vst3.cpp
 +++ b/src/plugin/bridges/vst3.cpp
 @@ -62,6 +62,7 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
@@ -118,7 +118,7 @@ index 81fbe06..edc4ac2 100644
          } else {
              watch_calls();
 diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
-index 00e84d2..3d3d812 100644
+index 9ad51f4e..a2699955 100644
 --- a/src/plugin/bridges/vst3.h
 +++ b/src/plugin/bridges/vst3.h
 @@ -270,6 +270,7 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
@@ -160,7 +160,7 @@ index 00e84d2..3d3d812 100644
      static constexpr int call_limit =
          is_any_of<T,
 diff --git a/src/plugin/host-process.cpp b/src/plugin/host-process.cpp
-index 57d68e6..3c33259 100644
+index 10a48769..552e46ca 100644
 --- a/src/plugin/host-process.cpp
 +++ b/src/plugin/host-process.cpp
 @@ -164,8 +164,10 @@ void IndividualHost::terminate() {

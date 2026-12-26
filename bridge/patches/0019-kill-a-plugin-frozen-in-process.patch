@@ -1,7 +1,7 @@
 End a plugin that does not come back from process(), else all audio of the host stands still. Also sets our version.
 
 diff --git a/meson.build b/meson.build
-index fb85580..0e4b81c 100644
+index ff7046a2..4cdaefa4 100644
 --- a/meson.build
 +++ b/meson.build
 @@ -1,7 +1,7 @@
@@ -14,7 +14,7 @@ index fb85580..0e4b81c 100644
    default_options : [
      'warning_level=3',
 diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
-index 0868cbb..ce8c4eb 100644
+index c7241e7b..9106011b 100644
 --- a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 @@ -185,6 +185,11 @@ uint32 PLUGIN_API Vst3PluginProxyImpl::getLatencySamples() {
@@ -49,7 +49,7 @@ index 0868cbb..ce8c4eb 100644
      }
  
 diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.h b/src/plugin/bridges/vst3-impls/plugin-proxy.h
-index 789ef11..d1815e3 100644
+index cff8c8a4..2e6f0e30 100644
 --- a/src/plugin/bridges/vst3-impls/plugin-proxy.h
 +++ b/src/plugin/bridges/vst3-impls/plugin-proxy.h
 @@ -397,6 +397,11 @@ class Vst3PluginProxyImpl : public Vst3PluginProxy {
@@ -65,7 +65,7 @@ index 789ef11..d1815e3 100644
      /**
       * Query information for all of the plugin's parameters and writes the
 diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
-index 7641480..4cebcdf 100644
+index fb6612f0..c52f6f0b 100644
 --- a/src/plugin/bridges/vst3.cpp
 +++ b/src/plugin/bridges/vst3.cpp
 @@ -581,27 +581,50 @@ void Vst3PluginBridge::clean_up() noexcept {
@@ -128,7 +128,7 @@ index 7641480..4cebcdf 100644
                  }
              }
 diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
-index 921420f..0cb1331 100644
+index dca2b716..1bcd9c25 100644
 --- a/src/plugin/bridges/vst3.h
 +++ b/src/plugin/bridges/vst3.h
 @@ -314,6 +314,24 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {

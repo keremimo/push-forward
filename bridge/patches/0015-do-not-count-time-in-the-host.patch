@@ -1,7 +1,7 @@
 Time in which the plugin waits for the host does not count towards its limit.
 
 diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
-index a5d9fb3..7641480 100644
+index 671d208a..fb6612f0 100644
 --- a/src/plugin/bridges/vst3.cpp
 +++ b/src/plugin/bridges/vst3.cpp
 @@ -70,7 +70,7 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
@@ -41,7 +41,7 @@ index a5d9fb3..7641480 100644
                  }
              }
 diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
-index fbf462d..921420f 100644
+index 5ec6a8c7..dca2b716 100644
 --- a/src/plugin/bridges/vst3.h
 +++ b/src/plugin/bridges/vst3.h
 @@ -292,6 +292,28 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {

@@ -1,10 +1,10 @@
 Log X11 errors in the plugin's process and go on, Xlib would end it.
 
 diff --git a/meson.build b/meson.build
-index 7731a43..412d716 100644
+index 799b29e6..bed53dc4 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -280,7 +280,9 @@ rt_dep = declare_dependency(link_args : '-lrt')
+@@ -253,7 +253,9 @@ rt_dep = declare_dependency(link_args : '-lrt')
  
  wine_ole32_dep = declare_dependency(link_args : '-lole32')
  # The SDK includes a comment pragma that would link to this on MSVC
@@ -16,7 +16,7 @@ index 7731a43..412d716 100644
  wine_threads_dep = declare_dependency(link_args : '-lpthread')
  wine_uuid_dep = declare_dependency(link_args : '-luuid')
 diff --git a/src/wine-host/host.cpp b/src/wine-host/host.cpp
-index 072c003..d1c888f 100644
+index 66760151..16a380c0 100644
 --- a/src/wine-host/host.cpp
 +++ b/src/wine-host/host.cpp
 @@ -14,9 +14,12 @@

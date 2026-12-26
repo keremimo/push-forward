@@ -38,9 +38,9 @@ RUN set -e; cd /tmp; \
         dpkg-deb -x "$1" /; \
         rm "$1"; \
     }; \
-    get wine-staging-amd64_9.21~jammy-1_amd64.deb a38ce8d2a370c5795ff635002484d8b0a3e1bad79412e5ae192d90c28a58d577; \
-    get wine-staging_9.21~jammy-1_amd64.deb 7dfbecc1dd366beab284148a0862041450780d4397606c6a2f64c346bc1e541b; \
-    get wine-staging-dev_9.21~jammy-1_amd64.deb 57812270d1c18bde80a0b12c86c835305da5bd159cbb8de48163ace229ec1a27; \
+    get wine-staging-amd64_11.0.0~jammy-1_amd64.deb af94cb2ff2db6e353f079655cb0a49447ee4efccd6ee335235557c37f8caa35a; \
+    get wine-staging_11.0.0~jammy-1_amd64.deb ca0c87cf2346e7828dd4c83bfb21b7d831dc5a887379360dad270bbc1683bf20; \
+    get wine-staging-dev_11.0.0~jammy-1_amd64.deb 97886006de885b00458dc92d5e0d230f374c630e214e7647ce7afea370e6c705; \
     [ -e /opt/wine-staging/bin/wine ] || ln -s wine64 /opt/wine-staging/bin/wine
 
 ENV PATH=/opt/wine-staging/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

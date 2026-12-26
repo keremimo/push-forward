@@ -1,7 +1,7 @@
 The audio thread finds its socket safely while the host adds and removes other instances.
 
 diff --git a/src/common/communication/vst3.h b/src/common/communication/vst3.h
-index 04cb4df..34d3ddd 100644
+index 54a2ff46..e01255eb 100644
 --- a/src/common/communication/vst3.h
 +++ b/src/common/communication/vst3.h
 @@ -96,9 +96,13 @@ class Vst3Sockets final : public Sockets {
@@ -182,7 +182,7 @@ index 04cb4df..34d3ddd 100644
      std::mutex audio_processor_sockets_mutex_;
  };
 diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
-index 78944c4..bc3024a 100644
+index 970ce23e..c6afb658 100644
 --- a/src/plugin/bridges/vst3.h
 +++ b/src/plugin/bridges/vst3.h
 @@ -298,7 +298,7 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {

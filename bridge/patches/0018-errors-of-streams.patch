@@ -1,7 +1,7 @@
 If a stream of the host refuses what we write, say so.
 
 diff --git a/src/common/serialization/vst3/bstream.cpp b/src/common/serialization/vst3/bstream.cpp
-index b6a0269..b3171cf 100644
+index b5ee09a2..779068b9 100644
 --- a/src/common/serialization/vst3/bstream.cpp
 +++ b/src/common/serialization/vst3/bstream.cpp
 @@ -122,14 +122,17 @@ tresult YaBStream::write_back(Steinberg::IBStream* stream) const {
@@ -31,7 +31,7 @@ index b6a0269..b3171cf 100644
  
      // Write back any attributes written by the plugin if the host supports
 diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
-index e1594b6..0868cbb 100644
+index 52813fac..c7241e7b 100644
 --- a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 @@ -543,8 +543,9 @@ tresult PLUGIN_API Vst3PluginProxyImpl::getState(Steinberg::IBStream* state) {

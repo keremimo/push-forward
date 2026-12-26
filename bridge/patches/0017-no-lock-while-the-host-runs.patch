@@ -1,7 +1,7 @@
 Hold no lock while code of the host runs, else two threads could wait for each other for ever.
 
 diff --git a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
-index 0d0736d..96db0dd 100644
+index 48f25122..1d9c7935 100644
 --- a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
 @@ -36,6 +36,9 @@ RunLoopTasks::RunLoopTasks(Steinberg::IPtr<Steinberg::IPlugFrame> plug_frame)
@@ -114,7 +114,7 @@ index 0d0736d..96db0dd 100644
          return bridge_.send_mutually_recursive_message(
              YaPlugView::SetFrame{.owner_instance_id = owner_instance_id(),
 diff --git a/src/plugin/bridges/vst3-impls/plug-view-proxy.h b/src/plugin/bridges/vst3-impls/plug-view-proxy.h
-index daeb967..17e9214 100644
+index ded4ddd5..0e4b4aaa 100644
 --- a/src/plugin/bridges/vst3-impls/plug-view-proxy.h
 +++ b/src/plugin/bridges/vst3-impls/plug-view-proxy.h
 @@ -55,8 +55,7 @@ class RunLoopTasks : public Steinberg::Linux::IEventHandler {

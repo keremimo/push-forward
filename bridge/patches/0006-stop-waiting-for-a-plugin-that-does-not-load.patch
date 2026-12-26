@@ -1,7 +1,7 @@
 Stop waiting when a plugin cannot load. Before, the host waited forever.
 
 diff --git a/src/common/communication/clap.h b/src/common/communication/clap.h
-index 56e036e..23014fc 100644
+index f0718caf..4f5a0113 100644
 --- a/src/common/communication/clap.h
 +++ b/src/common/communication/clap.h
 @@ -153,6 +153,11 @@ class ClapSockets final : public Sockets {
@@ -17,10 +17,10 @@ index 56e036e..23014fc 100644
          // Manually close all sockets so we break out of any blocking operations
          // that may still be active
 diff --git a/src/common/communication/common.h b/src/common/communication/common.h
-index 238c871..eae34c8 100644
+index 17616425..6460d1c3 100644
 --- a/src/common/communication/common.h
 +++ b/src/common/communication/common.h
-@@ -345,6 +345,14 @@ class Sockets {
+@@ -346,6 +346,14 @@ class Sockets {
       */
      virtual void connect() = 0;
  
@@ -35,7 +35,7 @@ index 238c871..eae34c8 100644
      /**
       * Shut down and close all sockets. Called during the destructor and also
       * explicitly called when shutting down a plugin in a group host process.
-@@ -402,6 +410,15 @@ class SocketHandler {
+@@ -403,6 +411,15 @@ class SocketHandler {
          }
      }
  
@@ -51,7 +51,7 @@ index 238c871..eae34c8 100644
      /**
       * Close the socket. Both sides that are actively listening will be thrown a
       * `std::system_error` when this happens.
-@@ -605,7 +622,10 @@ class AdHocSocketHandler {
+@@ -606,7 +623,10 @@ class AdHocSocketHandler {
              // recreated in `receive_multi()` on another context, and
              // potentially on the other side of the connection in the case
              // where we're handling `plugin_host_callback_` VST2 events
@@ -63,7 +63,7 @@ index 238c871..eae34c8 100644
              ghc::filesystem::remove(endpoint_.path());
          } else {
              socket_.connect(endpoint_);
-@@ -614,6 +634,16 @@ class AdHocSocketHandler {
+@@ -615,6 +635,16 @@ class AdHocSocketHandler {
          close_on_exec(socket_);
      }
  
@@ -80,7 +80,7 @@ index 238c871..eae34c8 100644
      /**
       * Shut down the primary socket without closing it. Unlike with `close()`,
       * other threads may still be using the socket. They will be thrown a
-@@ -922,6 +952,12 @@ class AdHocSocketHandler {
+@@ -923,6 +953,12 @@ class AdHocSocketHandler {
       */
      std::optional<asio::local::stream_protocol::acceptor> acceptor_;
  
@@ -94,7 +94,7 @@ index 238c871..eae34c8 100644
       * After the socket gets closed, we do some cleanup at the end of
       * `receive_multi()`. To prevent use-after-frees, we should wait for this
 diff --git a/src/common/communication/vst2.h b/src/common/communication/vst2.h
-index 0e06920..bdbcb80 100644
+index 56953cf0..f369ee0a 100644
 --- a/src/common/communication/vst2.h
 +++ b/src/common/communication/vst2.h
 @@ -381,6 +381,14 @@ class Vst2Sockets final : public Sockets {
@@ -113,7 +113,7 @@ index 0e06920..bdbcb80 100644
          // Manually close all sockets so we break out of any blocking operations
          // that may still be active
 diff --git a/src/common/communication/vst3.h b/src/common/communication/vst3.h
-index 6dc0d96..04cb4df 100644
+index 7fa2c7e9..54a2ff46 100644
 --- a/src/common/communication/vst3.h
 +++ b/src/common/communication/vst3.h
 @@ -84,6 +84,11 @@ class Vst3Sockets final : public Sockets {
@@ -129,10 +129,10 @@ index 6dc0d96..04cb4df 100644
          // Manually close all sockets so we break out of any blocking operations
          // that may still be active
 diff --git a/src/plugin/bridges/common.h b/src/plugin/bridges/common.h
-index 07d435f..8810c51 100644
+index 6453c853..8c584d60 100644
 --- a/src/plugin/bridges/common.h
 +++ b/src/plugin/bridges/common.h
-@@ -372,9 +372,9 @@ class PluginBridge {
+@@ -366,9 +366,9 @@ class PluginBridge {
  
      /**
       * Connect the sockets, while another thread watches the Wine host process.
@@ -145,7 +145,7 @@ index 07d435f..8810c51 100644
       *
       * @throw std::runtime_error If the Wine host process has exited.
       *
-@@ -397,29 +397,18 @@ class PluginBridge {
+@@ -391,29 +391,18 @@ class PluginBridge {
              // The plugin may also freeze while it's being loaded
              int loading_time_ms = 0;
              while (!st.stop_requested()) {
@@ -181,7 +181,7 @@ index 07d435f..8810c51 100644
                  }
  
                  std::this_thread::sleep_for(20ms);
-@@ -427,7 +416,17 @@ class PluginBridge {
+@@ -421,7 +410,17 @@ class PluginBridge {
          });
  #endif
  

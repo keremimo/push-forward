@@ -1,7 +1,7 @@
 Also close the files that asio holds for a lost process.
 
 diff --git a/meson.build b/meson.build
-index e77ae38..fb85580 100644
+index 29797545..ff7046a2 100644
 --- a/meson.build
 +++ b/meson.build
 @@ -1,7 +1,7 @@
@@ -14,7 +14,7 @@ index e77ae38..fb85580 100644
    default_options : [
      'warning_level=3',
 diff --git a/src/plugin/bridges/common.h b/src/plugin/bridges/common.h
-index ce94085..c5ef876 100644
+index c2c75887..a47806e2 100644
 --- a/src/plugin/bridges/common.h
 +++ b/src/plugin/bridges/common.h
 @@ -88,12 +88,15 @@ class PluginBridge {
@@ -35,7 +35,7 @@ index ce94085..c5ef876 100644
            generic_logger_(Logger::create_from_environment(
                create_logger_prefix(sockets_.base_dir_))),
            plugin_host_(
-@@ -460,7 +463,13 @@ class PluginBridge {
+@@ -454,7 +457,13 @@ class PluginBridge {
          }
      }
  
@@ -50,7 +50,7 @@ index ce94085..c5ef876 100644
  
      /**
       * The configuration for this instance of yabridge. Set based on the values
-@@ -483,7 +492,8 @@ class PluginBridge {
+@@ -477,7 +486,8 @@ class PluginBridge {
       *
       * @see PluginBridge::connect_sockets_guarded
       */
@@ -60,7 +60,7 @@ index ce94085..c5ef876 100644
  
      /**
       * The logging facility used for this instance of yabridge. See
-@@ -529,8 +539,12 @@ class PluginBridge {
+@@ -523,8 +533,12 @@ class PluginBridge {
       * to them.
       */
      struct StopIoContext {
@@ -77,7 +77,7 @@ index ce94085..c5ef876 100644
 +    } stop_io_context_{io_context_storage_};
  };
 diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
-index ac45601..8267d23 100644
+index 909c5e42..055de84e 100644
 --- a/src/plugin/bridges/vst3.cpp
 +++ b/src/plugin/bridges/vst3.cpp
 @@ -569,12 +569,18 @@ void Vst3PluginBridge::clean_up() noexcept {
@@ -114,7 +114,7 @@ index ac45601..8267d23 100644
      }
  }
 diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
-index bc3024a..7fecf9e 100644
+index c6afb658..4db95df1 100644
 --- a/src/plugin/bridges/vst3.h
 +++ b/src/plugin/bridges/vst3.h
 @@ -404,7 +404,7 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {

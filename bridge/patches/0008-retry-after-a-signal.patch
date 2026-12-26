@@ -1,7 +1,7 @@
 Try again when a signal interrupts a call. Before, the plugin counted as lost.
 
 diff --git a/src/common/communication/common.h b/src/common/communication/common.h
-index 8db3b0a..2052e0b 100644
+index 9bc2f5c6..08ba9f0a 100644
 --- a/src/common/communication/common.h
 +++ b/src/common/communication/common.h
 @@ -16,6 +16,7 @@
@@ -12,7 +12,7 @@ index 8db3b0a..2052e0b 100644
  #include <iostream>
  #include <mutex>
  #include <variant>
-@@ -128,6 +129,47 @@ inline void close_on_exec(Socket& socket) {
+@@ -129,6 +130,47 @@ inline void close_on_exec(Socket& socket) {
      fcntl(socket.native_handle(), F_SETFD, FD_CLOEXEC);
  }
  
@@ -60,7 +60,7 @@ index 8db3b0a..2052e0b 100644
  /**
   * Serialize an object using bitsery and write it to a socket. This will write
   * both the size of the serialized object and the object itself over the socket.
-@@ -158,10 +200,9 @@ inline void write_object(Socket& socket,
+@@ -159,10 +201,9 @@ inline void write_object(Socket& socket,
      //       bit bridge. This won't make any function difference aside from the
      //       32-bit host application having to convert between 64 and 32 bit
      //       integers.
@@ -74,7 +74,7 @@ index 8db3b0a..2052e0b 100644
  }
  
  /**
-@@ -199,8 +240,7 @@ inline T& read_object(Socket& socket,
+@@ -200,8 +241,7 @@ inline T& read_object(Socket& socket,
                        SerializationBufferBase& buffer) {
      // See the note above on the use of `uint64_t` instead of `size_t`
      std::array<uint64_t, 1> message_length;
@@ -84,7 +84,7 @@ index 8db3b0a..2052e0b 100644
  
      // Make sure the buffer is large enough
      const size_t size = message_length[0];
-@@ -209,7 +249,7 @@ inline T& read_object(Socket& socket,
+@@ -210,7 +250,7 @@ inline T& read_object(Socket& socket,
      // `asio::read/write` will handle all the packet splitting and
      // merging for us, since local domain sockets have packet limits somewhere
      // in the hundreds of kilobytes
@@ -93,7 +93,7 @@ index 8db3b0a..2052e0b 100644
  
      auto [_, success] =
          bitsery::quickDeserialization<InputAdapter<SerializationBufferBase>>(
-@@ -314,6 +354,10 @@ class Sockets {
+@@ -315,6 +355,10 @@ class Sockets {
              //       we'll have it!
              const ghc::filesystem::path temp_dir = get_temporary_directory();
              if (base_dir_.string().starts_with(temp_dir.string())) {
@@ -104,7 +104,7 @@ index 8db3b0a..2052e0b 100644
                  ghc::filesystem::remove_all(base_dir_);
              } else {
                  Logger logger = Logger::create_exception_logger();
-@@ -404,9 +448,11 @@ class SocketHandler {
+@@ -405,9 +449,11 @@ class SocketHandler {
       */
      void connect() {
          if (acceptor_) {
@@ -118,7 +118,7 @@ index 8db3b0a..2052e0b 100644
          }
      }
  
-@@ -616,7 +662,8 @@ class AdHocSocketHandler {
+@@ -617,7 +663,8 @@ class AdHocSocketHandler {
       */
      void connect() {
          if (acceptor_) {
@@ -128,7 +128,7 @@ index 8db3b0a..2052e0b 100644
  
              // As mentioned in `acceptor's` docstring, this acceptor will be
              // recreated in `receive_multi()` on another context, and
-@@ -628,7 +675,8 @@ class AdHocSocketHandler {
+@@ -629,7 +676,8 @@ class AdHocSocketHandler {
              }
              ghc::filesystem::remove(endpoint_.path());
          } else {
@@ -138,7 +138,7 @@ index 8db3b0a..2052e0b 100644
          }
  
          close_on_exec(socket_);
-@@ -718,7 +766,9 @@ class AdHocSocketHandler {
+@@ -719,7 +767,9 @@ class AdHocSocketHandler {
              try {
                  asio::local::stream_protocol::socket secondary_socket(
                      io_context_);
@@ -150,10 +150,10 @@ index 8db3b0a..2052e0b 100644
  
                  return callback(secondary_socket);
 diff --git a/src/common/process.cpp b/src/common/process.cpp
-index b963678..173218b 100644
+index b36fc652..f8f00c30 100644
 --- a/src/common/process.cpp
 +++ b/src/common/process.cpp
-@@ -265,7 +265,7 @@ std::optional<int> Process::Handle::wait() const noexcept {
+@@ -266,7 +266,7 @@ std::optional<int> Process::Handle::wait() const noexcept {
      // This may fail if we've already reaped the process and terminate gets
      // called another time, so we won't check the result here
      int status = 0;

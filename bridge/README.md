@@ -6,7 +6,7 @@ In yabridge 5.1.1, Live crashes when a plugin's process ends. In our build Live 
 
 ## What we changed
 
-Version: `5.1.1-push-hack-7`, from the tag 5.1.1. The changes are of 24 and 25 December 2026.
+Version: `5.1.1-push-hack-8`, from yabridge's main branch of 8 November 2026 (after the tag 5.1.1). This newer code works with Wine 9.22 and later, the tag 5.1.1 does not. The changes are of 24 to 26 December 2026.
 
 **`patches/0001-live-through-a-lost-process.patch`**
 
@@ -158,7 +158,7 @@ bridge/build.sh OUT           # with our patches, into OUT/yabridge
 bridge/build.sh --plain OUT   # 5.1.1 without them, to compare
 ```
 
-The build runs in Ubuntu 22.04 with Wine Staging 9.21. The same source gives the same bytes. `sources.txt` has the address, commit and SHA-256 of each source. The Wine packages and their SHA-256 are in `Dockerfile`, and one SHA-256 for the list of all Ubuntu packages. The build stops if a package is not the right one, or is not there any more. The first run downloads about 1 GB and takes some minutes.
+The build runs in Ubuntu 22.04 with Wine Staging 11.0. The same source gives the same bytes. `sources.txt` has the address, commit and SHA-256 of each source. The Wine packages and their SHA-256 are in `Dockerfile`, and one SHA-256 for the list of all Ubuntu packages. The build stops if a package is not the right one, or is not there any more. The first run downloads about 1 GB and takes some minutes.
 
 Always use the files of one build together: the two libraries, `yabridge-host.exe` and `yabridge-host.exe.so`. The copy of `libyabridge-chainloader-vst3.so` in each plugin's folder must be from this build too.
 

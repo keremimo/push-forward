@@ -1,22 +1,22 @@
 Give the host no editor, unless editor_enabled is set in yabridge.toml.
 
 diff --git a/README.md b/README.md
-index bd7655c..4366d2f 100644
+index a98951b1..860c7187 100644
 --- a/README.md
 +++ b/README.md
-@@ -337,6 +337,7 @@ you load a new plugin._
+@@ -353,6 +353,7 @@ you load a new plugin._
+ | ----------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
  | `disable_pipes`               | `{true,false,<string>}` | When this option is enabled, yabridge will redirect the Wine plugin host's output streams to a file without any further processing. See the [known issues](#known-issues-and-fixes) section for a list of plugins where this may be useful. This can be set to a boolean, in which case the output will be written to `$XDG_RUNTIME_DIR/yabridge-plugin-output.log`, or to an absolute path (with no expansion for tildes or environment variables). Defaults to `false`.           |
- | `editor_coordinate_hack`      | `{true,false}`          | Compatibility option for plugins that rely on the absolute screen coordinates of the window they're embedded in. Since the Wine window gets embedded inside of a window provided by your DAW, these coordinates won't match up and the plugin would end up drawing in the wrong location without this option. Currently the only known plugins that require this option are _PSPaudioware E27_ and _Soundtoys Crystallizer_. Defaults to `false`.                                   |
  | `editor_disable_host_scaling` | `{true,false}`          | Disable host-driven HiDPI scaling for VST3 and CLAP plugins. Wine currently does not have proper fractional HiDPI support, so you might have to enable this option if you're using a HiDPI display. In most cases setting the font DPI in `winecfg`'s graphics tab to 192 will cause plugins to scale correctly at 200% size. Defaults to `false`.                                                                                                                                  |
 +| `editor_enabled`              | `{true,false}`          | Let the host open the plugin's editor. Only affects VST3 plugins. Defaults to `false`. |
  | `editor_force_dnd`            | `{true,false}`          | This option forcefully enables drag-and-drop support in _REAPER_. Because REAPER's FX window supports drag-and-drop itself, dragging a file onto a plugin editor will cause the drop to be intercepted by the FX window. This makes it impossible to drag files onto plugins in REAPER under normal circumstances. Setting this option to `true` will strip drag-and-drop support from the FX window, thus allowing files to be dragged onto the plugin again. Defaults to `false`. |
- | `editor_xembed`               | `{true,false}`          | Use Wine's XEmbed implementation instead of yabridge's normal window embedding method. Some plugins will have redrawing issues when using XEmbed and editor resizing won't always work properly with it, but it could be useful in certain setups. You may need to use [this Wine patch](https://github.com/psycha0s/airwave/blob/master/fix-xembed-wine-windows.patch) if you're getting blank editor windows. Defaults to `false`.                                                |
  | `frame_rate`                  | `<number>`              | The rate at which Win32 events are being handled and usually also the refresh rate of a plugin's editor GUI. When using plugin groups all plugins share the same event handling loop, so in those the last loaded plugin will set the refresh rate. Defaults to `60`.                                                                                                                                                                                                               |
+ | `hide_daw`                    | `{true,false}`          | Don't report the name of the actual DAW to the plugin. See the [known issues](#known-issues-and-fixes) section for a list of situations where this may be useful. This affects VST2, VST3, and CLAP plugins. Defaults to `false`.                                                                                                                                                                                                                                                   |
 diff --git a/src/common/configuration.cpp b/src/common/configuration.cpp
-index e0b5527..f1387b9 100644
+index c7130439..c228c878 100644
 --- a/src/common/configuration.cpp
 +++ b/src/common/configuration.cpp
-@@ -109,6 +109,12 @@ Configuration::Configuration(const fs::path& config_path,
+@@ -103,6 +103,12 @@ Configuration::Configuration(const fs::path& config_path,
                  } else {
                      invalid_options.emplace_back(key);
                  }
@@ -30,12 +30,12 @@ index e0b5527..f1387b9 100644
                  if (const auto parsed_value = value.as_boolean()) {
                      editor_force_dnd = parsed_value->get();
 diff --git a/src/common/configuration.h b/src/common/configuration.h
-index 7536e37..691711c 100644
+index fe3fb9b7..f5c673cd 100644
 --- a/src/common/configuration.h
 +++ b/src/common/configuration.h
-@@ -103,6 +103,14 @@ class Configuration {
+@@ -91,6 +91,14 @@ class Configuration {
       */
-     bool editor_coordinate_hack = false;
+     std::optional<ghc::filesystem::path> disable_pipes;
  
 +    /**
 +     * Whether the host can open the plugin's editor. When this is disabled the
@@ -48,19 +48,19 @@ index 7536e37..691711c 100644
      /**
       * If set to `true`, we'll remove the `XdndAware` property all ancestor
       * windows in `editor.cpp`. This is needed for REAPER as REAPER implements
-@@ -198,6 +206,7 @@ class Configuration {
+@@ -177,6 +185,7 @@ class Configuration {
+ 
          s.ext(disable_pipes, bitsery::ext::InPlaceOptional(),
                [](S& s, auto& v) { s.ext(v, bitsery::ext::GhcPath{}); });
-         s.value1b(editor_coordinate_hack);
 +        s.value1b(editor_enabled);
          s.value1b(editor_force_dnd);
-         s.value1b(editor_xembed);
          s.ext(frame_rate, bitsery::ext::InPlaceOptional(),
+               [](S& s, auto& v) { s.value4b(v); });
 diff --git a/src/plugin/bridges/common.h b/src/plugin/bridges/common.h
-index 0b5d6a4..5b48f3f 100644
+index 41af374b..cd9022a5 100644
 --- a/src/plugin/bridges/common.h
 +++ b/src/plugin/bridges/common.h
-@@ -295,6 +295,9 @@ class PluginBridge {
+@@ -292,6 +292,9 @@ class PluginBridge {
          if (config_.editor_disable_host_scaling) {
              other_options.push_back("editor: no host DPI scaling");
          }
@@ -71,7 +71,7 @@ index 0b5d6a4..5b48f3f 100644
              other_options.push_back("editor: force drag-and-drop");
          }
 diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
-index c931f92..11a9f08 100644
+index d29a5161..8e5a9c61 100644
 --- a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 +++ b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
 @@ -847,6 +847,11 @@ tresult PLUGIN_API Vst3PluginProxyImpl::setComponentHandler(
@@ -108,7 +108,7 @@ index c931f92..11a9f08 100644
          .instance_id = instance_id(), .only_check = onlyCheck});
  }
 diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
-index 5a4aa14..325a9aa 100644
+index 2fac966f..dfef203e 100644
 --- a/src/plugin/bridges/vst3.h
 +++ b/src/plugin/bridges/vst3.h
 @@ -178,6 +178,13 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {

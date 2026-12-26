@@ -1,7 +1,7 @@
 Kill a plugin that lives but does not come back from a call, so that the host does not freeze.
 
 diff --git a/src/common/process.cpp b/src/common/process.cpp
-index 15fd562..b963678 100644
+index 6940b5c0..b36fc652 100644
 --- a/src/common/process.cpp
 +++ b/src/common/process.cpp
 @@ -17,7 +17,10 @@
@@ -13,9 +13,9 @@ index 15fd562..b963678 100644
  #include <iostream>
 +#include <thread>
  
+ #include <dlfcn.h>
  #include <spawn.h>
- #include <sys/wait.h>
-@@ -235,8 +238,26 @@ void Process::Handle::detach() noexcept {
+@@ -236,8 +239,26 @@ void Process::Handle::detach() noexcept {
      detached_ = true;
  }
  
@@ -43,7 +43,7 @@ index 15fd562..b963678 100644
  }
  
 diff --git a/src/common/process.h b/src/common/process.h
-index a076d5a..ee65c73 100644
+index 4a4e7d25..f5525e06 100644
 --- a/src/common/process.h
 +++ b/src/common/process.h
 @@ -178,8 +178,13 @@ class Process {
@@ -63,7 +63,7 @@ index a076d5a..ee65c73 100644
          void terminate() const noexcept;
  
 diff --git a/src/plugin/bridges/common.h b/src/plugin/bridges/common.h
-index 5b48f3f..07d435f 100644
+index cd9022a5..6453c853 100644
 --- a/src/plugin/bridges/common.h
 +++ b/src/plugin/bridges/common.h
 @@ -48,6 +48,13 @@ constexpr int memlock_min_safe_threshold = 256 << 20;
@@ -80,7 +80,7 @@ index 5b48f3f..07d435f 100644
  /**
   * Handles all common operations for hosting plugins such as initializing up the
   * plugin host process, setting up the logger, and logging debug information on
-@@ -387,7 +394,15 @@ class PluginBridge {
+@@ -381,7 +388,15 @@ class PluginBridge {
  
              pthread_setname_np(pthread_self(), "watchdog");
  
@@ -97,7 +97,7 @@ index 5b48f3f..07d435f 100644
                  //       that waits for the sockets one by one
                  if (!plugin_host_->running()) {
 diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
-index 8c978f7..da98b37 100644
+index a46e9971..06354aa1 100644
 --- a/src/plugin/bridges/vst3.cpp
 +++ b/src/plugin/bridges/vst3.cpp
 @@ -419,6 +419,8 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
@@ -177,7 +177,7 @@ index 8c978f7..da98b37 100644
                  proxy_object.instance_id());
  
 diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
-index 325a9aa..b8e79e9 100644
+index dfef203e..a0a0df3d 100644
 --- a/src/plugin/bridges/vst3.h
 +++ b/src/plugin/bridges/vst3.h
 @@ -16,9 +16,13 @@
@@ -282,7 +282,7 @@ index 325a9aa..b8e79e9 100644
      std::atomic_bool shutting_down_ = false;
  
 diff --git a/src/plugin/host-process.cpp b/src/plugin/host-process.cpp
-index 7518da8..57d68e6 100644
+index 6c5dac27..10a48769 100644
 --- a/src/plugin/host-process.cpp
 +++ b/src/plugin/host-process.cpp
 @@ -148,6 +148,14 @@ bool IndividualHost::running() {
@@ -301,7 +301,7 @@ index 7518da8..57d68e6 100644
      // NOTE: This technically shouldn't be needed, but in Wine 6.5 sending
      //       SIGKILL to a Wine process no longer terminates the threads spawned
 diff --git a/src/plugin/host-process.h b/src/plugin/host-process.h
-index cf6ace8..45f12e4 100644
+index 244c0d69..655fc485 100644
 --- a/src/plugin/host-process.h
 +++ b/src/plugin/host-process.h
 @@ -52,6 +52,16 @@ class HostProcess {
