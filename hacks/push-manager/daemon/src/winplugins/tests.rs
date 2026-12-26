@@ -396,6 +396,7 @@ fn turn_on() {
         "wineboot -i",
         r"reg add HKCU\Software\Wine\X11 Driver /v UseXRandR /d N /f",
         r"reg add HKCU\Software\Wine\X11 Driver /v UseXVidMode /d N /f",
+        r"reg add HKCU\Software\Wine\X11 Driver /v UseEGL /d N /f",
         "rest",
         "cmd /c ver (display)",
         "rest",
@@ -404,7 +405,7 @@ fn turn_on() {
     assert_eq!(bench.names(), ["prefix", "runtime"]);
     let dir = bench.dir();
     let version = fs::read_to_string(dir.join("runtime/version")).unwrap();
-    assert_eq!(version, "wine-11.0 yabridge-5.1.1-push-hack-8 1");
+    assert_eq!(version, "wine-11.0 yabridge-5.1.1-push-hack-8 2");
     let program = fs::read(dir.join("runtime/bin/wine")).unwrap();
     assert_eq!(program, [b"\x7fELF", PUSH_LOADER].concat());
     let link = fs::read_link(&host.link).unwrap();

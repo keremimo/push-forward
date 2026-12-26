@@ -30,7 +30,7 @@ use std::thread;
 use std::time::Duration;
 
 /// In runtime/version. Other parts or another way to prepare them: another text.
-const VERSION: &str = "wine-11.0 yabridge-5.1.1-push-hack-8 1";
+const VERSION: &str = "wine-11.0 yabridge-5.1.1-push-hack-8 2";
 /// All parts together.
 pub const DOWNLOAD: u64 = 248_154_508;
 /// Must be free before the start.
@@ -673,8 +673,9 @@ impl Make<'_> {
             &["wineboot", if old { "-u" } else { "-i" }],
         )?;
         self.own_folders(&drive, !old)?;
-        // Push's X server has no monitor: Wine would ask it for ever
-        for value in ["UseXRandR", "UseXVidMode"] {
+        // Push's X server has no monitor: Wine would ask it for ever.
+        // EGL (new in Wine 10): a window stays blank until the first click
+        for value in ["UseXRandR", "UseXVidMode", "UseEGL"] {
             let key = r"HKCU\Software\Wine\X11 Driver";
             run(
                 SHORT,

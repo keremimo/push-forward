@@ -193,7 +193,7 @@ fn values(scale: f64) -> String {
     let points = (POINTS * scale.clamp(1.0, SCALE)).round() as u32;
     format!(
         "\n[Control Panel\\\\Desktop] 1\n\"LogPixels\"=dword:{points:08x}\n\n\
-         [Software\\\\Wine\\\\X11 Driver] 1\n\"UseXRandR\"=\"N\"\n\"UseXVidMode\"=\"N\"\n\"Managed\"=\"N\"\n"
+         [Software\\\\Wine\\\\X11 Driver] 1\n\"UseXRandR\"=\"N\"\n\"UseXVidMode\"=\"N\"\n\"UseEGL\"=\"N\"\n\"Managed\"=\"N\"\n"
     )
 }
 
