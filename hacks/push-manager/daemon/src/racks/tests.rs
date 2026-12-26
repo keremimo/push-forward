@@ -418,22 +418,6 @@ fn a_short_list_keeps_its_order() {
     assert_eq!(got, ["Mix", "Patch Volume"]);
 }
 
-/// The knob that our link adds is first, before a plugin's own program parameter. In a big plugin too.
-#[test]
-fn our_preset_knob_is_first() {
-    let mut own = param(2, "Program");
-    own.flags |= 1 << 15;
-    let mut ours = param(0x5046_5052, "Preset");
-    ours.flags |= 1 << 15;
-    let got = encoders("", &[param(1, "Mix"), own, ours.clone()]);
-    assert_eq!(got, ["Preset", "Mix"]);
-    let mut many: Vec<Param> = (0..40)
-        .map(|n| param(n, &format!("Osc 1 Thing {n}")))
-        .collect();
-    many.push(ours);
-    assert_eq!(encoders("any plugin", &many)[0], "Preset");
-}
-
 // one run
 
 #[test]

@@ -1097,44 +1097,6 @@ impl Plugin {
             .collect()
     }
 
-    /// The parameter that changes the program, and its steps, if the plugin has one that a user may turn.
-    pub fn program(&self) -> Option<(u32, i32)> {
-        const READ_ONLY: i32 = 1 << 1;
-        const HIDDEN: i32 = 1 << 4;
-        const PROGRAM: i32 = 1 << 15;
-        unsafe {
-            (0..self.controller.getParameterCount()).find_map(|n| {
-                let mut info: ParameterInfo = std::mem::zeroed();
-                let ok = self.controller.getParameterInfo(n, &mut info) == kResultOk;
-                let fits = info.flags & PROGRAM != 0 && info.flags & (READ_ONLY | HIDDEN) == 0;
-                (ok && fits && info.stepCount >= 1).then_some((info.id, info.stepCount))
-            })
-        }
-    }
-
-    /// How the plugin writes a value.
-    pub fn text(&self, id: u32, value: f64) -> String {
-        let mut text: String128 = [0; 128];
-        unsafe { self.controller.getParamStringByValue(id, value, &mut text) };
-        let end = text.iter().position(|c| *c == 0).unwrap_or(text.len());
-        String::from_utf16_lossy(&text[..end])
-    }
-
-    /// The bits of all parameters, as the plugin shows them now.
-    pub fn values(&self) -> Vec<u64> {
-        unsafe {
-            let all = 0..self.controller.getParameterCount();
-            all.map(|n| {
-                let mut info: ParameterInfo = std::mem::zeroed();
-                match self.controller.getParameterInfo(n, &mut info) == kResultOk {
-                    true => self.controller.getParamNormalized(info.id).to_bits(),
-                    false => 0,
-                }
-            })
-            .collect()
-        }
-    }
-
     pub fn states(&self) -> (Vec<u8>, Vec<u8>) {
         let hidden = self.hidden.as_ref().map(Component::state);
         (self.window.state(), hidden.unwrap_or_default())
@@ -1157,12 +1119,6 @@ impl Plugin {
             hidden.set_state(state);
             hidden.run();
         }
-    }
-
-    /// Ends the program at once. For a copy that nobody sees: its threads may still run, and some
-    /// plugins fall over when they are closed in that state.
-    pub fn leave(code: i32) -> ! {
-        unsafe { libc::_exit(code) }
     }
 
     /// The program must end after it: threads of the plugin can still run.

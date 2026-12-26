@@ -1,6 +1,5 @@
 //! Start, limits and the loop.
 
-use crate::collect::Wish;
 use crate::compare::Base;
 use crate::link::{Link, Message};
 use crate::plugin::{Plugin, Room};
@@ -51,16 +50,12 @@ pub fn main(args: &[OsString]) -> Done {
         return watch();
     }
     let (mut link, mut class, mut room, mut windows) = (None, None, None, false);
-    let (mut presets, mut most, mut limit) = (None::<PathBuf>, 512, 600);
     let (bundle, rest) = args.split_first().ok_or("which plugin?")?;
     for pair in rest.chunks(2) {
         match (pair[0].to_str(), pair.get(1)) {
             (Some("--link"), Some(path)) => link = Some(PathBuf::from(path)),
             (Some("--room"), Some(text)) => room = text.to_str().and_then(read_room),
             (Some("--kind"), Some(kind)) => windows = kind == "windows",
-            (Some("--presets"), Some(folder)) => presets = Some(PathBuf::from(folder)),
-            (Some("--most"), Some(n)) => most = number(n).ok_or("bad number")?,
-            (Some("--limit"), Some(n)) => limit = number(n).ok_or("bad number")?,
             (Some("--class"), Some(hex)) => {
                 class = Some(read_class(hex.to_str()).ok_or("bad class")?)
             }
@@ -80,24 +75,6 @@ pub fn main(args: &[OsString]) -> Done {
         link
     });
     let (width, height) = plugin.show(room)?;
-    if let Some(folder) = presets {
-        screen.focus();
-        writeln!(out, "class {}", plugin.class_id())?;
-        let wish = Wish {
-            folder,
-            most: most.clamp(2, 4096),
-            limit: Duration::from_secs(limit as u64),
-        };
-        let found = crate::collect::run(&mut plugin, &screen, &wish, &mut out);
-        if let Ok(found) = &found {
-            writeln!(out, "found {found}")?;
-        }
-        if let Err(e) = &found {
-            eprintln!("{e}");
-        }
-        out.flush()?;
-        Plugin::leave(i32::from(found.is_err()))
-    }
     // JUCE reads the size of the screen once, when it loads, and keeps its menus inside, but it forgets
     // our scale there. So such a plugin starts a second time, on a screen of its size without scale
     if plugin.scaled.get() && std::env::var_os(AGAIN).is_none() {
@@ -124,10 +101,6 @@ pub fn main(args: &[OsString]) -> Done {
         eprintln!("{e}");
     }
     std::process::exit(i32::from(ended.is_err()))
-}
-
-fn number(text: &OsString) -> Option<usize> {
-    text.to_str()?.parse().ok()
 }
 
 /// Push Manager shows it to the user. `gio open ADDRESS`: the last one is it. Nothing here says the

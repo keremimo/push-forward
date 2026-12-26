@@ -8,8 +8,6 @@ const READ_ONLY: i32 = 2;
 const HIDDEN: i32 = 16;
 const PROGRAM: i32 = 1 << 15;
 const BYPASS: i32 = 1 << 16;
-/// The Preset knob that our link adds to a plugin: `ID` in crates/plugin-link/src/presets.rs.
-const KNOB: u32 = 0x5046_5052;
 
 /// Up to here the plugin's own order is good enough. Also the most of it.
 const SHORT: usize = 32;
@@ -202,14 +200,12 @@ impl Picker {
         if named.is_empty() { all } else { named }
     }
 
-    /// Ours, if we have a list of its sounds. Else by its flag, else by its name: most plugins have none.
+    /// By its flag, else by its name. Most plugins have none.
     fn preset<'a>(&self, all: &'a [Param]) -> Option<&'a Param> {
         let good = |p: &&Param| p.flags & (AUTO | READ_ONLY | HIDDEN | BYPASS) == AUTO;
         let mut good = all.iter().filter(good);
-        let ours = good.clone().find(|p| p.id == KNOB);
-        let by_flag = || good.clone().find(|p| p.flags & PROGRAM != 0);
-        ours.or_else(by_flag)
-            .or_else(|| good.find(|p| self.preset.is_match(&p.title)))
+        let by_flag = good.clone().find(|p| p.flags & PROGRAM != 0);
+        by_flag.or_else(|| good.find(|p| self.preset.is_match(&p.title)))
     }
 
     fn by_role<'a>(&self, all: &[&'a Param]) -> Vec<&'a Param> {

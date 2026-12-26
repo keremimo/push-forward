@@ -192,10 +192,6 @@ The switch does nothing while a plugin job runs (409). **Restart Live** on the P
 
 push-manager keeps running while Push3 stops. The screen and MIDI come back about 30 seconds after the start. The page asks for a confirmation first. Because Live quits by itself, it does not ask to recover the Set at its next start. Turning scanning off keeps `/data/.vst3`, the plugin database and all presets. A preset for a plugin that Live does not scan fails to load. An Ableton OS update can reset the flag. Press the button again then. More: [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md).
 
-### The Preset knob
-
-A plugin with a list of presets gets a **Preset** knob, first on its first page on the Push. **Find presets** in the plugin's row on the Plugins page makes the list: a hidden copy of the plugin runs in a box where no file can change, and Push Manager steps through its presets. How it works: [docs/architecture.md](../../docs/architecture.md), "The Preset knob". For the user's view, see [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md#the-preset-knob).
-
 ### Plugin windows
 
 **Open window** on the Plugins page shows the plugin's own window. For the user's view, see [docs/vst3-on-push3.md](../../docs/vst3-on-push3.md#a-plugins-own-window). Routes: [docs/api-reference.md](../../docs/api-reference.md).

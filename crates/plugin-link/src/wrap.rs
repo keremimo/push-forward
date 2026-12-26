@@ -5,7 +5,6 @@
 use crate::com::*;
 use crate::link::{self, Link};
 use crate::lock;
-use crate::presets::{ID, Presets};
 use crate::real::{Host, Module, own_file};
 use std::ffi::{c_char, c_void};
 use std::fs;
@@ -14,21 +13,6 @@ use std::path::PathBuf;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-
-/// of a parameter: Live may record it, it is a list, it changes the program
-const AUTOMATE: i32 = 1;
-const LIST: i32 = 1 << 3;
-const PROGRAM: i32 = 1 << 15;
-
-/// a text for Live, cut, with a zero at its end
-fn write(to: &mut [u16; 128], text: &str) {
-    let mut end = 0;
-    for (place, unit) in to[..127].iter_mut().zip(text.encode_utf16()) {
-        *place = unit;
-        end += 1;
-    }
-    to[end] = 0;
-}
 
 /// beside our file. line 1: file of the real plugin. line 2: folder for the sockets
 const WHERE: &str = "link.txt";
@@ -238,11 +222,7 @@ impl Factory {
             }
             let (class, real) = (*class, *out);
             match *id {
-                COMPONENT => {
-                    *out = calm(real, || {
-                        Component::wrap(real, sockets(), Presets::of(&class))
-                    })
-                }
+                COMPONENT => *out = calm(real, || Component::wrap(real, sockets())),
                 CONTROLLER => *out = calm(real, || Controller::wrap(real, link_for(&class))),
                 // Live asks for a component first. another host: the real one, without a link
                 _ => {}
@@ -341,21 +321,22 @@ table_of!(CONTROLLER_V: ControllerV for Controller, on {
     set_component_state(stream: Me) -> Res;
     set_state(stream: Me) -> Res;
     get_state(stream: Me) -> Res;
-} own {
-    query, add_ref, release, terminate, count, info, text_of, value_of, to_plain, to_normalized, get,
-    set, set_handler, create_view,
-});
+    count() -> i32;
+    info(n: i32, out: *mut ParameterInfo) -> Res;
+    text_of(id: u32, value: f64, out: Me) -> Res;
+    value_of(id: u32, text: Me, out: *mut f64) -> Res;
+    to_plain(id: u32, value: f64) -> f64;
+    to_normalized(id: u32, value: f64) -> f64;
+    get(id: u32) -> f64;
+} own { query, add_ref, release, terminate, set, set_handler, create_view, });
 
 impl Component {
     /// # Safety
     /// `real`: IComponent, its one reference goes to us
-    pub(crate) unsafe fn wrap(real: Me, folder: PathBuf, presets: Option<Presets>) -> Me {
+    pub(crate) unsafe fn wrap(real: Me, folder: PathBuf) -> Me {
         // SAFETY: caller promises
         match unsafe { Com::own(real) } {
-            Some(real) => {
-                let link = Link::new(folder, real.clone(), presets);
-                Front::give(&COMPONENT_V, real, link)
-            }
+            Some(real) => Front::give(&COMPONENT_V, real.clone(), Link::new(folder, real)),
             None => null_mut(),
         }
     }
@@ -466,124 +447,10 @@ impl Controller {
         }
     }
 
-    /// the list of the Preset knob: one more parameter, after the plugin's own
-    fn knob(&self) -> Option<&Presets> {
-        calm(None, || self.link.as_ref()?.knob(&self.real))
-    }
-
-    /// ours, if `id` is the knob's
-    fn knob_of(&self, id: u32) -> Option<&Presets> {
-        self.knob().filter(|_| id == ID)
-    }
-
-    unsafe extern "C-unwind" fn count(me: Me) -> i32 {
-        // SAFETY: living object
-        unsafe {
-            let it = Self::of(me);
-            let own = (it.real.table().count)(it.real.me());
-            own + i32::from(it.knob().is_some())
-        }
-    }
-
-    unsafe extern "C-unwind" fn info(me: Me, n: i32, out: *mut ParameterInfo) -> Res {
-        // SAFETY: living object, Live's room for one parameter
-        unsafe {
-            let it = Self::of(me);
-            let own = (it.real.table().count)(it.real.me());
-            let Some(presets) = it.knob().filter(|_| n == own && !out.is_null()) else {
-                return (it.real.table().info)(it.real.me(), n, out);
-            };
-            out.write_bytes(0, 1);
-            let info = &mut *out;
-            info.id = ID;
-            write(&mut info.title, "Preset");
-            write(&mut info.short_title, "Preset");
-            info.steps = presets.steps();
-            info.flags = AUTOMATE | LIST | PROGRAM;
-            OK
-        }
-    }
-
-    unsafe extern "C-unwind" fn text_of(me: Me, id: u32, value: f64, out: Me) -> Res {
-        // SAFETY: living object, Live's room for 128 characters
-        unsafe {
-            let it = Self::of(me);
-            match it.knob_of(id) {
-                Some(_) if out.is_null() => BAD_ARGUMENT,
-                Some(presets) => {
-                    write(&mut *out.cast(), presets.name(presets.index(value)));
-                    OK
-                }
-                None => (it.real.table().text_of)(it.real.me(), id, value, out),
-            }
-        }
-    }
-
-    unsafe extern "C-unwind" fn value_of(me: Me, id: u32, text: Me, out: *mut f64) -> Res {
-        // SAFETY: living object, Live's text with a zero at its end, room for a number
-        unsafe {
-            let it = Self::of(me);
-            let Some(presets) = it.knob_of(id) else {
-                return (it.real.table().value_of)(it.real.me(), id, text, out);
-            };
-            if text.is_null() || out.is_null() {
-                return BAD_ARGUMENT;
-            }
-            let text: *const u16 = text.cast();
-            let long = (0..128).find(|n| *text.add(*n) == 0).unwrap_or(127);
-            let name = String::from_utf16_lossy(std::slice::from_raw_parts(text, long));
-            match presets.find(&name) {
-                Some(index) => {
-                    *out = presets.value(index);
-                    OK
-                }
-                None => FAILED,
-            }
-        }
-    }
-
-    unsafe extern "C-unwind" fn to_plain(me: Me, id: u32, value: f64) -> f64 {
-        // SAFETY: living object
-        unsafe {
-            let it = Self::of(me);
-            match it.knob_of(id) {
-                Some(presets) => presets.index(value) as f64,
-                None => (it.real.table().to_plain)(it.real.me(), id, value),
-            }
-        }
-    }
-
-    unsafe extern "C-unwind" fn to_normalized(me: Me, id: u32, value: f64) -> f64 {
-        // SAFETY: living object
-        unsafe {
-            let it = Self::of(me);
-            match it.knob_of(id) {
-                Some(presets) => presets.value(value.max(0.0).round() as usize),
-                None => (it.real.table().to_normalized)(it.real.me(), id, value),
-            }
-        }
-    }
-
-    unsafe extern "C-unwind" fn get(me: Me, id: u32) -> f64 {
-        // SAFETY: living object
-        unsafe {
-            let it = Self::of(me);
-            match it.knob_of(id) {
-                Some(presets) => presets.value(presets.now()),
-                None => (it.real.table().get)(it.real.me(), id),
-            }
-        }
-    }
-
     unsafe extern "C-unwind" fn set(me: Me, id: u32, value: f64) -> Res {
         // SAFETY: living object
         unsafe {
             let it = Self::of(me);
-            // ours never reaches the plugin
-            if let (Some(presets), Some(link)) = (it.knob_of(id), &it.link) {
-                calm((), || link.want(presets.index(value)));
-                return OK;
-            }
             if let Some(link) = &it.link {
                 calm((), || link.live_set(id, value));
             }

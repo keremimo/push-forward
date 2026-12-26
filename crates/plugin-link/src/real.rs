@@ -208,16 +208,6 @@ impl Device {
     }
 }
 
-/// the plugin has a parameter with this number
-pub fn has(controller: &Com<ControllerV>, id: u32) -> bool {
-    let (v, me) = (controller.table(), controller.me());
-    // SAFETY: living object. numbers and texts, all may be zero. the plugin fills it
-    unsafe {
-        let mut info = Box::<ParameterInfo>::new_zeroed().assume_init();
-        (0..(v.count)(me)).any(|n| (v.info)(me, n, &mut *info) == OK && info.id == id)
-    }
-}
-
 /// Live's side of an edit
 #[derive(Clone)]
 pub struct Host(Com<HandlerV>);

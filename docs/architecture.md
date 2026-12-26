@@ -316,43 +316,6 @@ fails, the plugin goes to `off`.
 Live, the two bundles change places in one step of the disk, so a power cut leaves
 the one or the other. An update or a removal of the plugin takes ours out first.
 
-**The Preset knob.** Our link adds one parameter to a plugin, after the plugin's own: `Preset`
-(`crates/plugin-link/src/presets.rs`). It is there when the folder
-`/data/push-hack/plugins/preset-lists/<class, 32 hex digits>/` has a list: a file `names` with one name in
-each line (2 to 4096), and the whole sound of line N as `N.state` (the state of the VST3 component, from 0).
-The names are the texts of its values, so Push shows them. Live turns it like any parameter. The plugin
-never gets it: when the knob has rested for 120 ms, the link's thread reads the file and gives the state
-to the plugin, as it does with a sound from a window. A window that is open gets the sound too. Racks and
-parameter files put this knob first (`racks/params.rs`). A plugin that has a parameter with our number
-(`0x50465052`) gets no knob. After a Set is loaded the knob shows the first name, whatever sound the Set
-has. Nothing makes the lists yet.
-
-**Who makes the list.** **Find presets** on the Plugins page (`daemon/src/plugins/window/lists.rs`,
-`POST /api/plugins/window/list`). It starts the window program with `--presets FOLDER` on a screen that
-nobody sees, in a box (`window/lists-box.sh`): a mount namespace of its own in which each disk is
-read-only, with an empty `/tmp`, and only the folder for the result can be written. The script checks
-that `/data` cannot be written before it starts anything, and ends with code 3 if it can. The plugin and
-its screen run as user ableton, the script as root. So a click on Save, Delete or a settings switch in
-the plugin's window changes nothing on the Push. The search (`window/src/collect.rs`, `find.rs`) has
-two ways, the same for every plugin:
-
-1. The plugin's own list: a parameter with the program flag. It counts only if the state really changes
-   with its steps.
-2. Clicks. `find.rs` finds each small thing in a picture of the window, and puts the ones that look like
-   an arrow with a mirror picture beside it first. A thing counts as "next" only if each click on it gives
-   a new sound (another name in the state, or many values at once: a knob that moved is no new sound) and
-   a click on a thing in the same row brings the sound before back. A button for a random sound never
-   passes this. A click that opens a menu or a list over the window is undone (Escape, then the same
-   click again); if the window stays changed, the search looks at it anew and goes on.
-
-The name of a sound is read from its state, only if the state says it in one usual way (`name`,
-`preset`, `patch`, `program` in XML, JSON or `key=value`); else the knob shows "Preset N". The search
-writes `N.state` and `names` as user ableton into `preset-lists/.making`. Push Manager then copies only
-plain files into a new folder of its own and renames that to the class, so the link never sees half a
-list, and an old list stays if nothing was found. One search at a time, 1000 sounds and one hour at most. It ends when the search says
-nothing for 60 s. The list is over when a click changes nothing more, or brings the first sound again; a
-name alone never ends it, because two presets can have one name. Not for Windows plugins yet: their Wine folder cannot run read-only.
-
 Our program is built into `push-manager` (`daemon/src/plugins/plugin-link.so`, committed), so every
 install, release and update has it. After a change of `crates/plugin-link`, run
 `make -C hacks/push-manager plugin-link all`, and commit `plugin-link.sources` too: with it,

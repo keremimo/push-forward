@@ -7,16 +7,13 @@ between minor versions).
 
 ## [Unreleased]
 
-### Added
-
-- A **Preset** knob for a plugin, first on its first page on the Push. The screen shows the name of the preset, and the sound loads where the knob stops. It is there for a plugin that has a list of sounds in `/data/push-hack/plugins/preset-lists/`. Tried on one Push with two plugins.
-- **Find presets** in a plugin's row on the Plugins page makes this list. Push Manager starts a copy of the plugin that nobody sees or hears, and looks for the plugin's own list of programs. If there is none, it clicks the small things in the plugin's window, the ones that look like arrows first. Two of them count as "next" and "back" only when each click on one gives a new sound and a click on the other brings the sound before back. Then it steps through the sounds and saves each with its name. The copy runs in a closed box where no file of the Push can change, so a wrong click on Save or Delete does nothing. The steps are the same for every plugin. Not every plugin has presets that can be found this way: then the page says so, and there is no knob. Not for Windows plugins yet. A list keeps the whole sound of each preset, so it can be large: 450 MB for 554 presets of one synth. Tried on one Push with one plugin (554 of its 555 presets found, in 23 minutes), and off the Push with 14 plugins, 9 of which gave a list.
-
 ### Changed
 
 - No plugin has encoder pages picked by hand any more. All plugins get their pages by the same rules.
 
 ### Fixed
+
+- The hidden copy of a plugin behind **Open window** no longer crashes with plugins that report values while they play and do not check if there is a list for them.
 
 - **Open window** with **Edit live** no longer ends at once with some plugins. The second, hidden copy of the plugin had no host to report to, and plugins that report without a check crashed. Only the window ended, never Live.
 - A plugin's window no longer stands still, and then closes after a minute with "The plugin does not answer any more". A plugin that draws all the time could keep the screen program busy, so that clicks and knobs got no answer. Now each program gets its turn.

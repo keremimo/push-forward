@@ -711,7 +711,7 @@ fn environment(live: Option<u32>, user: &User) -> Vec<(OsString, OsString)> {
 }
 
 /// Bytes that programs can still get. None: cannot be read.
-pub(super) fn available() -> Option<u64> {
+fn available() -> Option<u64> {
     let text = fs::read_to_string("/proc/meminfo").ok()?;
     let line = text.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
     Some(line.trim().split(' ').next()?.parse::<u64>().ok()? << 10)
