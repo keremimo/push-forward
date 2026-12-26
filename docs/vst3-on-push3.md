@@ -920,9 +920,7 @@ a bigger one, such as a synth, Push Manager looks for the usual controls by name
 makes these pages: filter and amp envelope, oscillator 1, 2 and 3, mixer, filter envelope
 and filter 2, LFO 1 and 2, glide and output. If it finds fewer than 8 controls, it uses
 the plugin's first 32 parameters. A parameter that changes the preset is first, when the
-plugin has one. Surge XT, Vital and Valhalla Supermassive do not have one. Vital has pages picked by hand
-(`hacks/push-manager/daemon/src/racks/params.rs`): filter 1 and amp envelope, oscillator 1,
-2 and 3, filter 2 and envelope 2, LFOs, effects, macros.
+plugin has one. The **Preset** knob that Push Manager adds to a plugin comes before the plugin's own. No plugin has an order of its own in the code.
 
 Turn it on in the web UI: System page, VST3 PLUGINS card, **Racks and encoders on Push**.
 It is off by default, also after an update. An install on the Plugins page turns it on.

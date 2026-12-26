@@ -3,11 +3,13 @@
 //!
 //! audio: Live gets the real plugin's own audio object. nothing of ours runs in process().
 //! link: thread and socket to the window, one for each device. blocked while no window is open.
+//! presets: the list of sounds for the Preset knob, one more parameter that is ours.
 //! wire: messages on the socket, and which window values may go in. pure logic.
 //! com, real, wrap: VST3 itself. only these three have unsafe.
 //!   com: layout of the interfaces. real: calls into the plugin and Live. wrap: what Live calls.
 
 mod link;
+mod presets;
 mod wire;
 
 #[allow(unsafe_code)]

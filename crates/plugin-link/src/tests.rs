@@ -3,6 +3,7 @@
 
 use crate::com::*;
 use crate::lock;
+use crate::presets::{ID, Presets};
 use crate::wire::{change, message};
 use crate::wrap::{Component, Controller, link_for};
 use std::io::{Read, Write};
@@ -257,6 +258,10 @@ struct Live {
 
 impl Live {
     fn new(name: &str) -> Live {
+        Live::with(name, None)
+    }
+
+    fn with(name: &str, list: Option<Presets>) -> Live {
         let folder =
             std::env::temp_dir().join(format!("plugin-link-{}-{name}", std::process::id()));
         let world: &World = Box::leak(Box::default());
@@ -269,7 +274,7 @@ impl Live {
         let _one = lock(&ONE); // Live makes one device after the other
         // SAFETY: made-up objects live for ever
         unsafe {
-            let component = Com::own(Component::wrap(me(real.0), folder.clone())).unwrap();
+            let component = Com::own(Component::wrap(me(real.0), folder.clone(), list)).unwrap();
             let link = link_for(&CLASS).unwrap();
             assert!(link_for(b"another class of").is_none());
             let controller: Com<ControllerV> =
@@ -400,6 +405,63 @@ fn the_window_gets_a_state_that_live_loads() {
     window.set_read_timeout(more).unwrap();
     assert!(window.read(&mut [0]).is_err());
     live.end();
+}
+
+/// the Preset knob: one more parameter with the names of the list. a turn loads the sound where the
+/// knob rests, tells Live and a window, and never reaches the plugin as a parameter
+#[test]
+fn the_preset_knob_loads_the_sound_where_it_rests() {
+    let list = std::env::temp_dir().join(format!("plugin-link-{}-list", std::process::id()));
+    std::fs::create_dir_all(&list).unwrap();
+    std::fs::write(list.join("names"), "Soft\n\nLoud \u{1}\n").unwrap();
+    for (n, state) in [10u8, 20, 30].iter().enumerate() {
+        std::fs::write(list.join(format!("{n}.state")), [*state]).unwrap();
+    }
+    std::fs::write(list.join("one"), "Alone\n").unwrap();
+    assert!(Presets::open(&list.join("none")).is_none());
+    let live = Live::with("knob", Presets::open(&list));
+    let mut window = live.window();
+    let (v, c) = (live.controller.table(), live.controller.me());
+    // SAFETY: living objects, own room
+    unsafe {
+        assert_eq!((v.count)(c), 2);
+        let mut info = Box::<ParameterInfo>::new_zeroed().assume_init();
+        assert_eq!((v.info)(c, 0, &mut *info), OK);
+        assert_eq!(info.id, KNOB);
+        assert_eq!((v.info)(c, 1, &mut *info), OK);
+        assert_eq!((info.id, info.steps), (ID, 2));
+        assert_eq!(String::from_utf16_lossy(&info.title[..7]), "Preset\0");
+        let mut text = [1u16; 128];
+        for (value, name) in [(0.0, "Soft\0"), (0.5, "Preset 2\0"), (1.0, "Loud\0")] {
+            assert_eq!((v.text_of)(c, ID, value, text.as_mut_ptr().cast()), OK);
+            assert_eq!(String::from_utf16_lossy(&text[..name.len()]), name);
+        }
+        let mut value = 0.0;
+        assert_eq!(
+            (v.value_of)(c, ID, text.as_mut_ptr().cast(), &mut value),
+            OK
+        );
+        assert_eq!(value, 1.0);
+        assert_eq!((v.to_plain)(c, ID, 0.6), 1.0);
+        assert_eq!((v.to_normalized)(c, ID, 1.0), 0.5);
+        // a turn over the middle one, to the last
+        assert_eq!((v.set)(c, ID, 0.5), OK);
+        assert_eq!((v.set)(c, ID, 1.0), OK);
+        assert_eq!((v.get)(c, ID), 1.0);
+        assert_eq!(
+            *lock(&live.world.shown),
+            0.0,
+            "the plugin got our parameter"
+        );
+    }
+    until(|| *lock(&live.world.knob) == 0.3);
+    assert_eq!(
+        get(&mut window),
+        (b'S', vec![30]),
+        "the middle one was loaded"
+    );
+    live.end();
+    std::fs::remove_dir_all(&list).unwrap();
 }
 
 /// our call into Live does not come back while Live deletes the device

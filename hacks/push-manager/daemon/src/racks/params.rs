@@ -8,6 +8,8 @@ const READ_ONLY: i32 = 2;
 const HIDDEN: i32 = 16;
 const PROGRAM: i32 = 1 << 15;
 const BYPASS: i32 = 1 << 16;
+/// The Preset knob that our link adds to a plugin: `ID` in crates/plugin-link/src/presets.rs.
+const KNOB: u32 = 0x5046_5052;
 
 /// Up to here the plugin's own order is good enough. Also the most of it.
 const SHORT: usize = 32;
@@ -129,81 +131,6 @@ const LAST: [Role; 8] = [
     ),
 ];
 
-/// Pages by hand for plugins where names do not say enough. A title that the plugin does not have is
-/// skipped.
-const VITAL: &str = "56535456697461766974616C00000000";
-/// Envelope 1 is the amp envelope. Filters and effects start switched off.
-const VITAL_FIRST: [&str; 8] = [
-    "Filter 1 Switch",
-    "Filter 1 Cutoff",
-    "Filter 1 Resonance",
-    "Filter 1 Drive",
-    "Envelope 1 Attack",
-    "Envelope 1 Decay",
-    "Envelope 1 Sustain",
-    "Envelope 1 Release",
-];
-const VITAL_OSCILLATOR: [&str; 8] = [
-    "Switch",
-    "Level",
-    "Wave Frame",
-    "Transpose",
-    "Tune",
-    "Unison Voices",
-    "Unison Detune",
-    "Distortion Amount",
-];
-const VITAL_REST: [&str; 32] = [
-    "Filter 2 Switch",
-    "Filter 2 Cutoff",
-    "Filter 2 Resonance",
-    "Filter 2 Drive",
-    "Envelope 2 Attack",
-    "Envelope 2 Decay",
-    "Envelope 2 Sustain",
-    "Envelope 2 Release",
-    //
-    "LFO 1 Frequency",
-    "LFO 1 Tempo",
-    "LFO 2 Frequency",
-    "LFO 2 Tempo",
-    "Sample Switch",
-    "Sample Level",
-    "Portamento Time",
-    "Volume",
-    //
-    "Distortion Switch",
-    "Distortion Drive",
-    "Chorus Switch",
-    "Chorus Mix",
-    "Delay Switch",
-    "Delay Mix",
-    "Reverb Switch",
-    "Reverb Mix",
-    //
-    "Delay Feedback",
-    "Delay Tempo",
-    "Reverb Size",
-    "Reverb Decay Time",
-    "Macro 1",
-    "Macro 2",
-    "Macro 3",
-    "Macro 4",
-];
-
-fn by_hand(uid: &str) -> Vec<String> {
-    if uid != VITAL {
-        return Vec::new();
-    }
-    let oscillators = ["1", "2", "3"].into_iter().flat_map(|n| {
-        let title = move |what| format!("Oscillator {n} {what}");
-        VITAL_OSCILLATOR.into_iter().map(title)
-    });
-    let first = VITAL_FIRST.into_iter().map(String::from);
-    let rest = VITAL_REST.into_iter().map(String::from);
-    first.chain(oscillators).chain(rest).collect()
-}
-
 /// All patterns. Made for one run: they need memory, and runs are rare.
 pub struct Picker {
     junk: Regex,
@@ -239,13 +166,15 @@ impl Picker {
 
     /// Those of a class, encoder 1 first.
     pub fn encoders<'a>(&self, class: &'a Class) -> Vec<&'a Param> {
-        let all = &class.params;
-        let find = |title: String| all.iter().find(|p| p.title == title && p.flags & AUTO != 0);
-        let found: Vec<_> = by_hand(&class.uid).into_iter().filter_map(find).collect();
-        if found.len() < FEW {
-            return self.usable(all);
+        self.usable(&class.params)
+    }
+
+    fn preset_first<'a>(&self, all: &'a [Param], mut out: Vec<&'a Param>) -> Vec<&'a Param> {
+        if let Some(preset) = self.preset(all) {
+            out.retain(|p| p.id != preset.id);
+            out.insert(0, preset);
         }
-        found
+        out
     }
 
     /// The one that changes the preset is first. A short list keeps the plugin's order, a long one (a
@@ -260,11 +189,7 @@ impl Picker {
                 out = picked;
             }
         }
-        if let Some(preset) = self.preset(all) {
-            out.retain(|p| p.id != preset.id);
-            out.insert(0, preset);
-        }
-        out
+        self.preset_first(all, out)
     }
 
     /// Names that say nothing go too, unless nothing else is left.
@@ -277,12 +202,14 @@ impl Picker {
         if named.is_empty() { all } else { named }
     }
 
-    /// By its flag, else by its name. Most plugins have none.
+    /// Ours, if we have a list of its sounds. Else by its flag, else by its name: most plugins have none.
     fn preset<'a>(&self, all: &'a [Param]) -> Option<&'a Param> {
         let good = |p: &&Param| p.flags & (AUTO | READ_ONLY | HIDDEN | BYPASS) == AUTO;
         let mut good = all.iter().filter(good);
-        let by_flag = good.clone().find(|p| p.flags & PROGRAM != 0);
-        by_flag.or_else(|| good.find(|p| self.preset.is_match(&p.title)))
+        let ours = good.clone().find(|p| p.id == KNOB);
+        let by_flag = || good.clone().find(|p| p.flags & PROGRAM != 0);
+        ours.or_else(by_flag)
+            .or_else(|| good.find(|p| self.preset.is_match(&p.title)))
     }
 
     fn by_role<'a>(&self, all: &[&'a Param]) -> Vec<&'a Param> {

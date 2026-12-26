@@ -2,11 +2,12 @@
 
 use crate::com::{Com, ComponentV, ControllerV};
 use crate::lock;
-use crate::real::{Device, Host, thread};
+use crate::presets::{ID, Presets};
+use crate::real::{Device, Host, has, thread};
 use crate::wire::{Ask, Edits, Inbox, change, message};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
-use rustix::net::{SendFlags, send};
+use rustix::net::{RecvFlags, SendFlags, recv, send};
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::fs::{self, DirBuilder, Permissions};
@@ -15,7 +16,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
 
@@ -32,6 +33,8 @@ const AGAIN: [Duration; 4] = [
     Duration::from_millis(1000),
     Duration::from_millis(3000),
 ];
+/// the Preset knob stands still: now its sound goes in. a turn passes many sounds
+const REST: Duration = Duration::from_millis(120);
 /// a knob is held: ask later
 const LATER: Duration = Duration::from_millis(100);
 
@@ -53,10 +56,16 @@ pub struct Link {
     /// Live has loaded another state, the window does not know it
     loaded: AtomicBool,
     stop: AtomicBool,
+    /// the list for the Preset knob
+    presets: Option<Presets>,
+    /// the plugin has no parameter with the number of ours
+    free: OnceLock<bool>,
+    /// by the Preset knob, and since when
+    wanted: Mutex<Option<(usize, Instant)>>,
 }
 
 impl Link {
-    pub fn new(folder: PathBuf, component: Com<ComponentV>) -> Arc<Link> {
+    pub fn new(folder: PathBuf, component: Com<ComponentV>, presets: Option<Presets>) -> Arc<Link> {
         let link = Arc::new(Link {
             no: NEXT.fetch_add(1, Ordering::Relaxed),
             folder,
@@ -68,6 +77,9 @@ impl Link {
             open: AtomicBool::new(false),
             loaded: AtomicBool::new(false),
             stop: AtomicBool::new(false),
+            presets,
+            free: OnceLock::new(),
+            wanted: Mutex::default(),
         });
         let mut all = lock(&ALL);
         all.retain(|l| l.strong_count() > 0);
@@ -96,6 +108,24 @@ impl Link {
         drop(old);
         if starts {
             self.start();
+        }
+    }
+
+    /// None: no Preset knob for this device. asks the plugin once, so only after its `initialize`
+    pub fn knob(&self, controller: &Com<ControllerV>) -> Option<&Presets> {
+        let presets = self.presets.as_ref()?;
+        self.free
+            .get_or_init(|| !has(controller, ID))
+            .then_some(presets)
+    }
+
+    /// Live has turned the Preset knob. the sound goes in on our thread, when the knob rests
+    pub fn want(&self, index: usize) {
+        let Some(presets) = &self.presets else { return };
+        presets.turn(index);
+        *lock(&self.wanted) = Some((index, Instant::now()));
+        if let Some((_, wake)) = &*lock(&self.thread) {
+            let _ = send(wake, &[1], SendFlags::DONTWAIT | SendFlags::NOSIGNAL);
         }
     }
 
@@ -274,6 +304,11 @@ impl Serve<'_> {
                 .iter()
                 .min()
                 .map(|t| t.saturating_duration_since(Instant::now()));
+            let knob = lock(&self.link.wanted).map(|(_, at)| REST.saturating_sub(at.elapsed()));
+            let wait = match (wait, knob) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
             let wait = match (wait, &window) {
                 (Some(t), Some(_)) => Some(t.min(LOOK)),
                 (None, Some(_)) => Some(LOOK),
@@ -287,6 +322,7 @@ impl Serve<'_> {
                 break;
             }
             self.settle();
+            self.turn(wake);
             window = match window {
                 None if ready => self.welcome(&listener),
                 None => None,
@@ -441,6 +477,23 @@ impl Serve<'_> {
         self.fresh = self.tell_values();
         let now = Instant::now();
         self.due = AGAIN.iter().map(|t| now + *t).collect();
+    }
+
+    /// the sound of the Preset knob goes in, as one from a window. the window gets it as one of Live
+    fn turn(&mut self, wake: &UnixStream) {
+        let mut woken = [0; 64];
+        let _ = recv(wake, &mut woken, RecvFlags::DONTWAIT);
+        let mut wanted = lock(&self.link.wanted);
+        let Some((index, _)) = wanted.filter(|(_, at)| at.elapsed() >= REST) else {
+            return;
+        };
+        *wanted = None;
+        drop(wanted);
+        let state = self.link.presets.as_ref().and_then(|p| p.state(index));
+        if let Some(state) = state {
+            self.take_state(&state);
+            self.link.live_loaded();
+        }
     }
 
     fn settle(&mut self) {

@@ -7,6 +7,14 @@ between minor versions).
 
 ## [Unreleased]
 
+### Added
+
+- A **Preset** knob for a plugin, first on its first page on the Push. The screen shows the name of the preset, and the sound loads where the knob stops. It is there for a plugin that has a list of sounds in `/data/push-hack/plugins/preset-lists/`. Nothing makes these lists yet: this is the first part. Tried on one Push with one Windows plugin and a list made by hand.
+
+### Changed
+
+- No plugin has encoder pages picked by hand any more. All plugins get their pages by the same rules.
+
 ### Fixed
 
 - **Open window** with **Edit live** no longer ends at once with some plugins. The second, hidden copy of the plugin had no host to report to, and plugins that report without a check crashed. Only the window ended, never Live.

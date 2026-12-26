@@ -316,6 +316,17 @@ fails, the plugin goes to `off`.
 Live, the two bundles change places in one step of the disk, so a power cut leaves
 the one or the other. An update or a removal of the plugin takes ours out first.
 
+**The Preset knob.** Our link adds one parameter to a plugin, after the plugin's own: `Preset`
+(`crates/plugin-link/src/presets.rs`). It is there when the folder
+`/data/push-hack/plugins/preset-lists/<class, 32 hex digits>/` has a list: a file `names` with one name in
+each line (2 to 4096), and the whole sound of line N as `N.state` (the state of the VST3 component, from 0).
+The names are the texts of its values, so Push shows them. Live turns it like any parameter. The plugin
+never gets it: when the knob has rested for 120 ms, the link's thread reads the file and gives the state
+to the plugin, as it does with a sound from a window. A window that is open gets the sound too. Racks and
+parameter files put this knob first (`racks/params.rs`). A plugin that has a parameter with our number
+(`0x50465052`) gets no knob. After a Set is loaded the knob shows the first name, whatever sound the Set
+has. Nothing makes the lists yet.
+
 Our program is built into `push-manager` (`daemon/src/plugins/plugin-link.so`, committed), so every
 install, release and update has it. After a change of `crates/plugin-link`, run
 `make -C hacks/push-manager plugin-link all`, and commit `plugin-link.sources` too: with it,

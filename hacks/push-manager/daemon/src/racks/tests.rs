@@ -331,7 +331,10 @@ fn parameter_files_have_the_same_bytes_as_from_go() {
 fn encoders_are_the_same_as_from_go() {
     let all = recorded();
     assert_eq!(array(&all, "Encoders").len(), 14);
-    for one in array(&all, "Encoders") {
+    // two were recorded with an order by hand for one plugin. that is gone: one way for all
+    let general = |one: &&Value| text(one, "UID").is_empty();
+    assert_eq!(array(&all, "Encoders").iter().filter(general).count(), 12);
+    for one in array(&all, "Encoders").iter().filter(general) {
         let params = (0..).zip(array(one, "Params")).map(|(id, p)| {
             let (flags, title) = p.as_str().unwrap().split_once('\t').unwrap();
             Param {
@@ -413,6 +416,22 @@ fn a_short_list_keeps_its_order() {
     assert_eq!(got, ["Preset", "Mix", "Size"]);
     let got = encoders("", &named(&["Mix", "Patch Volume"]));
     assert_eq!(got, ["Mix", "Patch Volume"]);
+}
+
+/// The knob that our link adds is first, before a plugin's own program parameter. In a big plugin too.
+#[test]
+fn our_preset_knob_is_first() {
+    let mut own = param(2, "Program");
+    own.flags |= 1 << 15;
+    let mut ours = param(0x5046_5052, "Preset");
+    ours.flags |= 1 << 15;
+    let got = encoders("", &[param(1, "Mix"), own, ours.clone()]);
+    assert_eq!(got, ["Preset", "Mix"]);
+    let mut many: Vec<Param> = (0..40)
+        .map(|n| param(n, &format!("Osc 1 Thing {n}")))
+        .collect();
+    many.push(ours);
+    assert_eq!(encoders("any plugin", &many)[0], "Preset");
 }
 
 // one run
