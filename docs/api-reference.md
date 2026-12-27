@@ -33,7 +33,7 @@ destinations; in a quiet start `ports` is `[]` and the header `X-Push-Hack-Note`
   `/api/surface/session` also act on `GET`. A `GET` or `HEAD` to them from a browser gets 403.
 - A client that is not a browser (a hack, `curl`) is accepted. It sends no `Origin` and no
   `Sec-Fetch-Site` header.
-- `/api/roots`, `/api/list`, `/api/download` and `/api/stats` answer only to pages of the same
+- `/api/roots`, `/api/list`, `/api/download`, `/api/stats` and `/api/report` answer only to pages of the same
   host (any port, so the page of a hack too). A page of another host gets 403. These routes
   send the page's own origin in `Access-Control-Allow-Origin`, never `*`.
 - A browser gets 403 on every route if it opened the page under a name that a web site can have,
@@ -222,6 +222,15 @@ is an app of Home (above) and sends frames with
 `pmclient.PushFrame`; a hack that only shows an image can still use
 `POST /api/display/mode` and `POST /api/display/image` while nothing of
 Home owns the surface.
+
+### Support report
+
+See push-manager's README, "Support report", for what is in it.
+
+- `GET /api/report`: the report that is there now: `{"id", "name", "size", "path", "short", "link", "minutes"}`. `path` is `/api/report/<id>.zip`, `short` is `/r/<id>`, `link` is `http://<address>:7701/r/<id>` or `""` if the Push has no IPv4 address, `minutes` is how long it stays. No report: `{"id": ""}`. Only for pages of the same host.
+- `POST /api/report`: makes a new one in place of the old one, and answers the same. Takes up to a few seconds.
+- `GET /api/report/<id>.zip`, `GET /r/<id>` and `GET /R/<ID>`: the ZIP, as a download. `404` when the report is gone or the name is wrong.
+- `GET /api/report/<id>.svg`: the QR code of `HTTP://<ADDRESS>:7701/R/<ID>` as an SVG picture. `503` if the Push has no IPv4 address.
 
 ### Push Display mirror
 

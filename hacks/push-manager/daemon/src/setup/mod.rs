@@ -6,11 +6,11 @@
 
 mod install;
 mod kept;
-mod place;
-mod push;
+pub mod place;
+pub mod push;
 mod release;
 mod remove;
-mod report;
+pub mod report;
 #[cfg(test)]
 mod tests;
 

@@ -224,6 +224,7 @@ fn system_tab(v: &Value) -> Arc<dyn Tab> {
             note: time(&u["noteUntil"]).map(|t| (text(u, "note"), t)),
             ..Default::default()
         })),
+        phone: Arc::default(),
     })
 }
 
@@ -361,7 +362,8 @@ fn same_as_go() {
             "leds" => {
                 let (_, mut lights) = drawn.take().unwrap();
                 if case.starts_with("System/") {
-                    lights[2] = 0; // "Restart Live" is newer
+                    // "Restart Live" is newer, and so are the two codes
+                    (lights[2], lights[4], lights[6]) = (0, 0, 0);
                 }
                 if json!(lights) != line[1] {
                     wrong.push(format!("{case}: lights {lights:?}, not {}", line[1]));
@@ -502,4 +504,158 @@ fn an_update_needs_two_buttons() {
     lock(&p.list.update.0).asks = Some(Instant::now()); // 15 s are over
     assert!(!asks());
     assert!(!p.update_key(CC_SCREEN_BOT_7, 127));
+}
+
+/// Makes a report at once.
+struct Reports;
+
+impl super::super::ask::Ask for Reports {
+    fn ask(&self, method: &str, path: &str, _: &[u8], _: Duration) -> super::super::ask::Answer {
+        assert_eq!((method, path), ("POST", "/api/report"));
+        Ok((
+            200,
+            br#"{"id": "0123456789ab", "short": "/r/0123456789ab"}"#.to_vec(),
+        ))
+    }
+}
+
+/// The squares of the code of `address`, as the tab draws them. No address: no white at all.
+#[track_caller]
+fn shows_code(system: &system::System, p: &Arc<Push>, address: Option<&str>) {
+    let mut c = Canvas::new(FRAME_W, FRAME_H);
+    system.draw(p, &mut c);
+    let at = |x: i32, y: i32| c.pixels()[y as usize * FRAME_W + x as usize];
+    let Some(address) = address else {
+        // letters are white too, but never 20 pixels in a row
+        let band = |y: i32| (0..110).any(|x| (x..x + 20).all(|x| at(x, y) == WHITE));
+        assert!(!(TOP..BOTTOM).any(band), "a code is there");
+        return;
+    };
+    let code = crate::qr::Code::of(&address.to_uppercase()).unwrap();
+    let side = code.side() as i32;
+    let top = TOP + (HIGH - side * 4) / 2;
+    assert!(
+        top >= TOP && top + side * 4 <= BOTTOM,
+        "{address}: {side} squares"
+    );
+    for y in 0..side {
+        for x in 0..side {
+            let want = if code.dark(x as usize, y as usize) {
+                BLACK
+            } else {
+                WHITE
+            };
+            for inside in [0, 3] {
+                let got = at(8 + x * 4 + inside, top + y * 4 + inside);
+                assert_eq!(got, want, "square {x},{y} of {address}");
+            }
+        }
+    }
+    // what a user can type, in small letters
+    let mut said = Canvas::new(FRAME_W, FRAME_H);
+    draw(&mut said, 0, 20, address, WHITE);
+    let (left, line) = (8 + side * 4 + 16, TOP + 24 + 2 * 20);
+    for y in 0..13 {
+        for x in 0..width(address) {
+            let want = said.pixels()[(20 - 12 + y) as usize * FRAME_W + x as usize];
+            assert_eq!(
+                at(left + x, line - 12 + y) == WHITE,
+                want == WHITE,
+                "letters of {address}"
+            );
+        }
+    }
+}
+
+#[test]
+fn codes_for_a_phone() {
+    let system = Arc::new(system::System::default());
+    {
+        let mut f = lock(&system.facts);
+        f.stats = json!({ "ip_addresses": ["wlan0: 192.168.100.123", "usb0: 10.0.0.2"] });
+        (f.loaded, f.busy) = (true, true); // reads nothing
+    }
+    let (p, _part) = super::super::tests::push_with(Box::new(Reports), |_| {});
+    p.list.put(vec![system.clone()], 0);
+    lock(&p.list.now).active = true;
+    let key = |cc| p.list.key(&p, cc, 127);
+    let shown = || {
+        let phone = lock(&system.phone);
+        (phone.path.clone(), phone.at)
+    };
+    let lights = || {
+        let all = system.lights(&p);
+        (all[4], all[6])
+    };
+    shows_code(&system, &p, None);
+    assert_eq!(lights(), (LIT, LIT));
+
+    // our page: each address of the Push, then it goes
+    key(CC_SCREEN_BOT_5);
+    assert_eq!(shown(), (Some(String::new()), 0));
+    shows_code(&system, &p, Some("http://192.168.100.123:7701"));
+    assert_eq!(lights(), (GREEN_LIT, LIT));
+    key(CC_SCREEN_BOT_5);
+    shows_code(&system, &p, Some("http://10.0.0.2:7701"));
+    key(CC_SCREEN_BOT_5);
+    assert_eq!(shown().0, None);
+    shows_code(&system, &p, None);
+
+    // a report: made first, then its short address
+    key(CC_SCREEN_BOT_5);
+    key(CC_SCREEN_BOT_7);
+    for _ in 0..500 {
+        if !lock(&system.phone).busy {
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert_eq!(shown(), (Some("/r/0123456789ab".into()), 0));
+    shows_code(
+        &system,
+        &p,
+        Some("http://192.168.100.123:7701/r/0123456789ab"),
+    );
+    assert_eq!(lights(), (LIT, GREEN_LIT));
+    key(CC_SCREEN_BOT_7);
+    shows_code(&system, &p, Some("http://10.0.0.2:7701/r/0123456789ab"));
+    // the other button: the page again, from the first address
+    key(CC_SCREEN_BOT_5);
+    assert_eq!(shown(), (Some(String::new()), 0));
+
+    // any other key, the wheel, and a question take it away
+    key(CC_DPAD_UP);
+    assert_eq!(shown().0, None);
+    key(CC_SCREEN_BOT_5);
+    p.list.key(&p, CC_JOG_WHEEL, 1);
+    assert_eq!(shown().0, None);
+    key(CC_SCREEN_BOT_5);
+    key(CC_SCREEN_BOT_3);
+    assert_eq!(shown().0, None);
+    assert!(lock(&system.prepare).restart.open());
+    key(CC_SCREEN_BOT_5); // and a code closes the question
+    assert!(!lock(&system.prepare).restart.open());
+    assert_eq!(shown().0, Some(String::new()));
+}
+
+#[test]
+fn no_network_and_no_report_say_so() {
+    let system = Arc::new(system::System::default());
+    lock(&system.facts).busy = true; // reads nothing
+    let (p, _part) = open(vec![system.clone()]);
+    p.list.key(&p, CC_SCREEN_BOT_5, 127);
+    assert_eq!(lock(&system.phone).path, Some(String::new()));
+    shows_code(&system, &p, None);
+    p.list.key(&p, CC_SCREEN_BOT_5, 127);
+    assert_eq!(lock(&system.phone).path, None);
+    // nobody answers: no code, and a line that says why
+    p.list.key(&p, CC_SCREEN_BOT_7, 127);
+    for _ in 0..500 {
+        if !lock(&system.phone).busy {
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert_eq!(lock(&system.phone).path, None);
+    assert!(lock(&system.prepare).note.is_some());
 }

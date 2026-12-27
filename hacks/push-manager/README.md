@@ -371,6 +371,8 @@ Nothing here restarts Live or the Push app. The user turns the Push off and on.
 
 **Restart Live on the Push:** the SYSTEM tab has `RESTART LIVE` on button 3. Press it twice. It does the same as **Restart Live** on the Plugins page. After an install the Push shows for 6 seconds that new plugins are ready.
 
+**Codes for a phone on the Push:** the SYSTEM tab has `WEB PAGE QR` on button 5 and `REPORT` on button 7. Button 5 shows a QR code of `http://<address>:7701`, with the address as text beside it. Button 7 makes a support report first (see "Support report") and then shows the code of its short address. With more than one address, the same button shows the next one, and after the last one the code goes. Any other key, a knob or a question takes it away. The button of the code that is shown is green. The addresses are the IPv4 ones of `/api/stats`. No address: the screen says that the Push is in no network.
+
 **On the Push screen:** the SYSTEM tab has `PREPARE UPDATE` on button 1. The first press asks. Press button 1 again within 8 seconds to confirm. Any other key cancels. Another tab, a knob, or closing the Shadow UI cancels too (the same for the VST3 switch). For half a second after a run, button 1 does nothing. When the Push is prepared, the tab says if the update may start, and button 1 is `CANCEL` (one press). The other reasons show only on the web page. Code: `daemon/src/screen/list/system.rs`.
 
 **Quiet start:** when Push Manager starts, the Push is prepared, and no running Push app has `push_hook.so` loaded, it runs its web page only. First it gives the buttons and the screen back to Live in the files `midiflt` and `framebuf`, if an app had them. It does not open the display memory, a MIDI port or Home, and it does not update the plugin racks. Routes that need the screen answer 503 (`/api/display/direct`: 409). `/api/midi/ports` answers with an empty list, and the header `X-Push-Hack-Note` says why. After **Turn it back on**, this lasts until the next start of Push Manager.
@@ -394,7 +396,7 @@ If the Push app has the hook, the power cycle has not come yet, and Push Manager
   - A `POST`, `PUT` or `DELETE` from a page on another host or another port gets 403 and `{"ok": false, "error": "This request comes from another web site."}`. This includes the page of a hack on the same Push.
   - `/api/delete`, `/api/unmount`, `/api/live/play`, `/api/live/stop` and `/api/surface/session` also act on `GET`. A `GET` or `HEAD` to them from any browser gets 403.
   - Hacks and `curl` do not send these headers, so they work as before. The page of a hack calls the hack's own server, and that server calls Push Manager. Do not copy the browser's `Origin` or `Sec-Fetch-Site` header into that call.
-- **Reading from other web sites:** `/api/roots`, `/api/list`, `/api/download` and `/api/stats` (which contains the hotspot password) are closed to pages of other web sites. Such a request gets 403 before the route runs, with the same error text.
+- **Reading from other web sites:** `/api/roots`, `/api/list`, `/api/download`, `/api/stats` (which contains the hotspot password) and `/api/report` (the address of a support report) are closed to pages of other web sites. Such a request gets 403 before the route runs, with the same error text.
   - The page of a hack on the same Push may read them: the same host, any port. The answer then has the page's own origin in `Access-Control-Allow-Origin`. The host must be written in the same way. A page opened as `http://push.local:7711` cannot read from `http://192.168.1.5:7701`.
   - Hacks and `curl` send no `Origin` and no `Sec-Fetch-Site`, so they work as before.
   - A foreign page can load an address as a picture, a script, a form or a link. To plain `http`, browsers then send neither header, so the route runs. The page cannot read the answer: `Cross-Origin-Resource-Policy: same-site` and `X-Content-Type-Options: nosniff` tell the browser to drop pictures and scripts, and a form or a link only opens or downloads the answer for the user.
@@ -721,6 +723,24 @@ Auto-refreshes every 3 seconds. Shows:
 - Hotspot password (from `PushPreferences.json`) — shown inline next to Network row in monospace
 - Uptime (from `/proc/uptime`)
 - A card for the update of this software: installed and latest version, last check, Check now, Update now, the two switches, and how the last update ended. See "Updates" below.
+
+- A **Support report** card. See the next section.
+
+### Support report
+
+One ZIP file that a user sends us with a question. **Make a report** on the System page, or `REPORT` on the Push.
+
+| File in the ZIP | What |
+|---|---|
+| `report.txt` | Versions, AbletonOS, kernel, memory, free space, if the hook is in the Push app, the files of the start check, the services, the last work of the installer app, and the last 80 lines of each log |
+| `add-ons.txt` | Each folder in `/data/push-hack/hacks/`, its version, and if it starts with the Push |
+| `logs/*.log` | The last 256 KB of `push-manager.log`, `push-catalog.log`, `push-display.log`, `push-hook.log` and `update.log` |
+
+Each line goes through one filter first (`clean` in `daemon/src/setup/report.rs`, the same as for the report of the installer app). A line with a word such as `password`, `ssid`, `serial` or `token` goes. A path outside our own folders is cut. A line with the name of a Set, a sample or a plugin file is cut to 20 letters. Text in quotes becomes `<text>`. Logs of add-ons from the Catalog stay out: we do not know what they write.
+
+The report is kept in memory, never on the disk, one at a time. After one hour it is gone. A new report replaces the old one. Its name is 12 random hex letters, so nobody can guess its address. `GET /api/report` answers only to pages of the same host, as `/api/stats` does.
+
+The QR code holds a short address in big letters, `HTTP://<ADDRESS>:7701/R/<ID>`. A QR code writes big letters, digits and `:/.` in fewer bits, so the code has 25 squares a row and each square is 4 pixels on the Push. The page takes the address that your browser came to, so a phone beside the computer reaches the same one. Over IPv6 and on the Push itself it is the first IPv4 address of the Push.
 
 > **Battery not shown:** The reading comes from the Live Port after the boot wait (about 30 s after a cold boot). If it stays hidden, push-manager has no MIDI connection: see the MIDI status in the logs.
 

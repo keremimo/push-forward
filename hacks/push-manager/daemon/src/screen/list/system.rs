@@ -1,9 +1,11 @@
-//! Tab SYSTEM: the same facts as the System page, "Prepare for update" on button 1, and "Restart Live"
-//! on button 3.
+//! Tab SYSTEM: the same facts as the System page, "Prepare for update" on button 1, "Restart Live"
+//! on button 3, and two QR codes for a phone: of our page on button 5, of a new support report on 7.
 
 use super::super::{Push, lock, log};
 use super::update::{BAR, DARK as BAR_INK, bar};
 use super::*;
+use crate::qr::{Code, link};
+use crate::report::ip;
 
 const ROW: i32 = 16;
 /// Facts are read again after.
@@ -87,10 +89,34 @@ pub struct Prepare {
     pub note: Option<(String, Instant)>,
 }
 
+/// A QR code over the facts.
+#[derive(Default)]
+pub struct Phone {
+    /// Below our address. "": our page. Else a report. None: no code now.
+    pub path: Option<String>,
+    /// Which address of the Push.
+    pub at: usize,
+    /// The report is being made.
+    pub busy: bool,
+}
+
+const PAGE: [&str; 3] = [
+    "Push Manager on your phone",
+    "Scan the code, or type this address in a browser:",
+    "The phone must be in the same network as your Push.",
+];
+const REPORT: [&str; 3] = [
+    "Support report",
+    "Scan the code: your phone saves the ZIP. Then send it to us.",
+    "No names of Sets or files and no passwords are in it. It is gone in an hour.",
+];
+const NO_NETWORK: &str = "Your Push is in no network. Connect it to Wi-Fi or a cable first.";
+
 #[derive(Default)]
 pub struct System {
     pub facts: Arc<Mutex<Facts>>,
     pub prepare: Arc<Mutex<Prepare>>,
+    pub phone: Arc<Mutex<Phone>>,
 }
 
 /// Breaks at spaces. The end of a very long text is cut.
@@ -208,6 +234,121 @@ impl System {
         u.note = None;
         u.question.close();
         u.restart.close();
+    }
+
+    fn no_code(&self) {
+        lock(&self.phone).path = None;
+    }
+
+    /// Of the Push, without the names of their networks.
+    fn addresses(&self) -> Vec<String> {
+        let f = lock(&self.facts);
+        let all = f.stats["ip_addresses"].as_array().into_iter().flatten();
+        let all = all.filter_map(|a| ip(a.as_str()?));
+        all.map(str::to_owned).collect()
+    }
+
+    /// Button 5 (our page) or 7 (a report). Again: the next address of the Push, and after the last one
+    /// the code goes.
+    fn code(&self, p: &Push, report: bool) {
+        let addresses = self.addresses().len();
+        let mut phone = lock(&self.phone);
+        if phone.busy {
+            return;
+        }
+        if phone
+            .path
+            .as_ref()
+            .is_some_and(|path| path.is_empty() != report)
+        {
+            phone.at += 1;
+            if phone.at >= addresses {
+                phone.path = None;
+            }
+            return;
+        }
+        (phone.path, phone.at) = (None, 0);
+        if !report {
+            phone.path = Some(String::new());
+            return;
+        }
+        phone.busy = true;
+        let (phone, prepare) = (self.phone.clone(), self.prepare.clone());
+        p.later(move |p| {
+            let made = p.get("POST", "/api/report", "", READ);
+            let path = made.as_ref().map(|v| text(v, "short")).unwrap_or_default();
+            if path.is_empty() {
+                let why = made.err();
+                let why = why.unwrap_or_else(|| "No report was made. Try again.".into());
+                log!("report: {why}");
+                lock(&prepare).note = Some((why, Instant::now() + NOTE));
+            }
+            let mut phone = lock(&phone);
+            phone.busy = false;
+            phone.path = (!path.is_empty()).then_some(path);
+        });
+    }
+
+    /// Over the facts. No: nothing to show.
+    fn draw_code(&self, p: &Push, c: &mut Canvas) -> bool {
+        let addresses = self.addresses();
+        let phone = lock(&self.phone);
+        let mut lines: Vec<String> = Vec::new();
+        let mut code = None;
+        if phone.busy {
+            lines.extend([REPORT[0].into(), "Reading the logs...".into()]);
+        } else if let Some(path) = &phone.path {
+            let words = if path.is_empty() { PAGE } else { REPORT };
+            lines.push(words[0].into());
+            // a network went away while the code was shown: the last one that is left
+            let at = phone.at.min(addresses.len().saturating_sub(1));
+            match addresses.get(at) {
+                None => lines.push(NO_NETWORK.into()),
+                Some(ip) => {
+                    let address = format!("http://{ip}:{}{path}", p.app.port());
+                    code = Code::of(&link(&address));
+                    lines.extend([words[1].into(), address, words[2].into()]);
+                }
+            }
+            if addresses.len() > 1 {
+                let (n, of) = (at + 1, addresses.len());
+                lines.push(format!(
+                    "Address {n} of {of}. Press the button again for the next one."
+                ));
+            }
+        } else {
+            return false;
+        }
+        c.fill(0, TOP, W, HIGH, BLACK);
+        let mut x = 16;
+        if let Some(code) = code {
+            let side = code.side() as i32;
+            let square = ((HIGH - 4) / side).max(1);
+            let (left, top) = (8, TOP + (HIGH - side * square) / 2);
+            c.fill(left, top, side * square, side * square, WHITE);
+            for (x, y, long) in code.runs() {
+                let (x, y, long) = (x as i32, y as i32, long as i32);
+                c.fill(
+                    left + x * square,
+                    top + y * square,
+                    long * square,
+                    square,
+                    BLACK,
+                );
+            }
+            x = left + side * square + 16;
+        }
+        for (i, line) in lines.iter().enumerate() {
+            // the title, and what a user types
+            let ink = if i == 0 || line.starts_with("http://") {
+                WHITE
+            } else {
+                GRAY
+            };
+            let line = truncate(line, (W - x - 8) as usize / 7);
+            draw(c, x, TOP + 24 + i as i32 * 20, &line, ink);
+        }
+        true
     }
 
     /// The first press asks. After the second one, Live has the screen.
@@ -361,15 +502,29 @@ impl Tab for System {
 
     fn key(&self, p: &Arc<Push>, cc: u8, value: u8) {
         match (cc, value) {
-            (CC_SCREEN_BOT_1, 127) => self.press(p),
-            (CC_SCREEN_BOT_3, 127) => self.restart(p),
-            (_, 127) => self.other_key(),
+            (CC_SCREEN_BOT_1, 127) => {
+                self.no_code();
+                self.press(p)
+            }
+            (CC_SCREEN_BOT_3, 127) => {
+                self.no_code();
+                self.restart(p)
+            }
+            (CC_SCREEN_BOT_5 | CC_SCREEN_BOT_7, 127) => {
+                self.other_key();
+                self.code(p, cc == CC_SCREEN_BOT_7)
+            }
+            (_, 127) => {
+                self.other_key();
+                self.no_code()
+            }
             _ => {}
         }
     }
 
     fn turn(&self, _: &Arc<Push>, _: u8) {
         self.other_key();
+        self.no_code();
     }
 
     fn question(&self) -> u8 {
@@ -393,13 +548,26 @@ impl Tab for System {
             true => Soft::new("CONFIRM?", Look::Confirm),
             false => Soft::plain("RESTART LIVE"),
         };
+        drop(u);
+        let phone = lock(&self.phone);
+        b[4] = Soft::plain("WEB PAGE QR");
+        b[6] = Soft::plain(if phone.busy { "..." } else { "REPORT" });
         (b, String::new())
     }
 
     fn lights(&self, _: &Push) -> [u8; 8] {
         let u = lock(&self.prepare);
         let restart = if u.restart.open() { GREEN_LIT } else { LIT };
-        [u.button().1, 0, restart, 0, 0, 0, 0, 0]
+        let first = u.button().1;
+        drop(u);
+        let phone = lock(&self.phone);
+        // green: its code is on the screen
+        let shown = |report: bool| match &phone.path {
+            Some(path) if path.is_empty() != report => GREEN_LIT,
+            _ => LIT,
+        };
+        let report = if phone.busy { 0 } else { shown(true) };
+        [first, 0, restart, 0, shown(false), 0, report, 0]
     }
 
     fn draw(&self, p: &Arc<Push>, c: &mut Canvas) {
@@ -420,6 +588,13 @@ impl Tab for System {
                 c.fill(x + 4, y + ROW - 1, HALF - 12, 1, t.dark_gray);
             }
         }
-        lock(&self.prepare).draw(c);
+        // a question is more urgent than a code
+        let asks = {
+            let u = lock(&self.prepare);
+            u.asks() || u.restart.open()
+        };
+        if asks || !self.draw_code(p, c) {
+            lock(&self.prepare).draw(c);
+        }
     }
 }

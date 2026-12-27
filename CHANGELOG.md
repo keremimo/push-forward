@@ -9,6 +9,8 @@ between minor versions).
 
 ### Added
 
+- A QR code for a phone, on the Push: the SYSTEM tab has `WEB PAGE QR` on button 5. Scan the code and the phone opens Push Manager. No address to type. The address is on the screen too. If your Push has more than one address, press the button again for the next one.
+- A support report: one ZIP file to send us when something is wrong. **Make a report** on Push Manager's System page, or `REPORT` on button 7 of the SYSTEM tab on the Push. Then download it, or scan the QR code with a phone and the phone saves it. In it are versions, the state of the start check and the services, the list of add-ons and the end of the logs of our own programs. No names of Sets, files or networks, no serial numbers and no passwords are in it. The file is kept in memory for one hour, then it is gone.
 - Push Manager's **Display** page has a **Mirror** tab. It shows what the screen of your Push shows now, live, with Live's own pages. **Save as PNG** saves the picture. It asks the Push for pictures only while the tab is on your screen.
 
 ### Fixed

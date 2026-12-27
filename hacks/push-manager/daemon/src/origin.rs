@@ -21,8 +21,15 @@ const GET_ACTS: [&str; 5] = [
     "/api/surface/session", // new session throws out the app's own
 ];
 
-/// Files, and the password of the hotspot. All other GET routes stay open to every page.
-const PRIVATE: [&str; 4] = ["/api/roots", "/api/list", "/api/download", "/api/stats"];
+/// Files, the password of the hotspot, and the address of a support report: who has that can take the
+/// report. All other GET routes stay open to every page.
+const PRIVATE: [&str; 5] = [
+    "/api/roots",
+    "/api/list",
+    "/api/download",
+    "/api/stats",
+    "/api/report",
+];
 
 const ANY: &str = "GET, POST, DELETE, OPTIONS";
 const ALLOW: HeaderName = HeaderName::from_static("access-control-allow-origin");

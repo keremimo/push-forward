@@ -247,6 +247,21 @@
         <button type="button" class="upd-btn" id="safe-prepare" onclick="safePrepare()" aria-describedby="safe-msg" aria-disabled="true">Prepare for update</button>
       </div>
     </div>
+
+    <!-- One file to send when something is wrong -->
+    <div id="report-card" style="padding:10px;background:var(--bg2);border-radius:6px;border:1px solid var(--border)">
+      <div style="font-size:11px;font-weight:600;color:var(--grey-mid);margin-bottom:8px;letter-spacing:.05em">SUPPORT REPORT</div>
+      <div class="upd-msg" style="margin-top:0">One ZIP file to send us when something is wrong: versions, the state of {{NAME}} and the end of its logs. No names of Sets, files or networks, no serial numbers and no passwords are in it.</div>
+      <div id="report-msg" class="upd-msg" aria-live="polite"></div>
+      <div class="upd-actions">
+        <button type="button" class="upd-btn" id="report-make" onclick="makeReport()">Make a report</button>
+        <a id="report-get" class="upd-link" style="display:none" download>Download</a>
+      </div>
+      <div id="report-phone" style="display:none;margin-top:10px">
+        <img id="report-qr" alt="QR code of the address of the report" width="148" height="148" style="display:block;background:#fff;border-radius:4px">
+        <div class="upd-msg">Or scan this code with a phone in the same network: it saves the file.</div>
+      </div>
+    </div>
     </div>
   </div>
 

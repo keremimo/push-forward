@@ -211,12 +211,47 @@ function showStats() {
   $('header-sep').style.display = 'none';
   $('header-nav').style.display = 'none';
 }
+// ── Support report ──────────────────────────────
+// One at a time on the Push, gone after an hour. `r.id` empty: none.
+function showReport(r) {
+  const has = !!(r && r.id);
+  const get = $('report-get');
+  get.style.display = has ? '' : 'none';
+  $('report-phone').style.display = has && r.link ? '' : 'none';
+  if (!has) { $('report-msg').textContent = ''; return; }
+  get.href = r.path;
+  get.download = r.name;
+  get.textContent = 'Download (' + fmtSize(r.size) + ')';
+  if (r.link) $('report-qr').src = '/api/report/' + r.id + '.svg';
+  $('report-msg').textContent = 'A report is ready. It is gone in ' +
+    (r.minutes > 1 ? r.minutes + ' minutes.' : 'a minute.');
+}
+
+async function loadReport() {
+  try { showReport(await api('GET', '/api/report')); } catch (e) { /* an older Push Manager has none */ }
+}
+
+async function makeReport() {
+  const btn = $('report-make');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  showReport(null);
+  $('report-msg').textContent = 'Reading the logs...';
+  try {
+    showReport(await api('POST', '/api/report'));
+  } catch (e) {
+    $('report-msg').textContent = 'No report was made: ' + e.message;
+  }
+  btn.disabled = false;
+}
+
 function startStatsPolling() {
   loadUpdate();
   loadScript();
   loadVst3();
   loadPluginracks();
   safeLoad();
+  loadReport();
   loadStats();
   _statsTimer = setInterval(loadStats, 3000);
 }

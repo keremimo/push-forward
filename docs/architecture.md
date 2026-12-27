@@ -252,6 +252,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `files/zip.rs`, `files/zip/sound.rs` | Writes a ZIP while it reads. Looks at each block of 256 KB first: leaves it as it is, packs it with our own small packer for sound, or with `miniz_oxide` |
 | `system.rs`, `system/` | `roots`, `stats`, `unmount`, USB input with a time limit for `modprobe` |
 | `picture.rs` | `screenshot` and `mirror`. No work without a viewer |
+| `report.rs`, `qr.rs` | The support report: a ZIP in memory for one hour, made from the report of `setup/` and the ends of our logs. `qr.rs`: a QR code as squares and as SVG, for the report and for the System tab of the Push |
 | `tests.rs`, `tests/go.rs`, `tests/part.rs` | What all tests share. `Part` in `part.rs`: an `App` and an `Owner` for a test of one module, with our own end to play with |
 
 `make` (Docker) builds `push-manager`. The file is committed, together with the hashes of its sources and of itself

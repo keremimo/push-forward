@@ -46,7 +46,18 @@ If you never connected to your Push via SSH the installation script will automat
 
 After the installation, open `http://push.local:7701` in a browser on your computer.
 
+On a phone, or if `push.local` does not work: on your Push, hold **Help** for half a second. Home opens. Open **SYSTEM** there, and press button 5 below the screen (`WEB PAGE QR`). Scan the code with the camera of your phone. The address is on the screen too, if you want to type it. The phone must be in the same network as your Push. Any other button takes the code away.
+
 To watch the screen of your Push in the browser, go to **Display**, then **Mirror**.
+
+### When you ask for help
+
+Send us a support report with your question. It is one ZIP file with the versions, the state of our programs, the list of your add-ons and the end of our logs. No names of Sets, files or networks, no serial numbers and no passwords are in it.
+
+- **From a computer:** open **System** in Push Manager, press **Make a report**, then **Download**.
+- **From the Push, with a phone:** open **SYSTEM** on your Push, as above, and press button 7 (`REPORT`). After a few seconds a QR code is on the screen. Scan it: the phone saves the file.
+
+The page shows the same QR code, if you want the file on your phone. A report is gone after one hour. Make a new one then.
 
 ## Windows users
 

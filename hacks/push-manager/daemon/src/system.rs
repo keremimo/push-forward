@@ -1,7 +1,7 @@
 //! state of the Push: roots, stats, unmount, USB input. Answers as Go's main.go, stats.go and
 //! usbinput.go. Nothing of a drive stays open here.
 
-mod addresses;
+pub mod addresses;
 mod modprobe;
 mod stats;
 #[cfg(test)]

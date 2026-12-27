@@ -18,6 +18,8 @@ PROGRAMS = ["push-manager", "plugin-window", "plugin-link", "push-catalog", "pus
 STD = ["cfg-if", "gimli", "hashbrown", "libc", "rustc-demangle"]
 # No text in the package, but in one of the same authors and the same repo
 SAME = {"com-scrape-types": "vst3"}
+# No file with the text in the package: it is at the top of its src/lib.rs, and a copy of it here
+OWN = {"qrcodegen": "scripts/licenses/qrcodegen.txt"}
 
 all_ = []  # name, licence, text
 
@@ -71,6 +73,8 @@ for one in seen:
         texts = files(os.path.dirname(p["manifest_path"]))
         if not texts and p["name"] in SAME:
             texts = files(os.path.dirname(others[SAME[p["name"]]]["manifest_path"]))
+        if not texts and p["name"] in OWN:
+            texts = [read(OWN[p["name"]])]
         add(f"{p['name']} {p['version']}", p["license"], *texts)
 
 doc = os.environ["RUST_DOC"]

@@ -38,9 +38,13 @@ mod plugins;
 #[cfg(target_os = "linux")]
 mod presets;
 #[cfg(target_os = "linux")]
+mod qr;
+#[cfg(target_os = "linux")]
 mod query;
 #[cfg(target_os = "linux")]
 mod racks;
+#[cfg(target_os = "linux")]
+mod report;
 #[cfg(target_os = "linux")]
 mod rest;
 #[cfg(target_os = "linux")]
@@ -118,6 +122,7 @@ fn main() {
 fn routes(app: std::sync::Arc<web::App>) -> axum::Router {
     let mut routes = files::routes(app.clone())
         .merge(system::routes(app.clone()))
+        .merge(report::routes(app.clone()))
         .merge(front::pin::hides(
             app.pin.clone(),
             picture::routes(app.clone()),

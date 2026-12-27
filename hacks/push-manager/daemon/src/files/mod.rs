@@ -8,7 +8,7 @@ pub mod place;
 mod shelf;
 pub mod steps;
 mod transfer;
-mod zip;
+pub mod zip;
 
 use crate::query::{Query, text};
 use crate::web::{App, Refused, THREAD_WAIT};

@@ -77,20 +77,21 @@ pub fn text(place: &Place, dir: &Path, push: &mut dyn Push) -> String {
     let logs = names.map(|name| (name, logs.join(name)));
     for (name, path) in logs.into_iter().chain([(LOG, dir.join(LOG))]) {
         all.push(format!("\n== {name}"));
-        let end = end_of(&path);
+        let end = end_of(&path, 64 << 10);
         let lines: Vec<_> = end.lines().filter_map(clean).collect();
         all.extend_from_slice(&lines[lines.len().saturating_sub(LINES)..]);
     }
     all.join("\n") + "\n"
 }
 
-fn end_of(path: &Path) -> String {
+/// The last `most` bytes of a text file. "": cannot be read.
+pub fn end_of(path: &Path, most: u64) -> String {
     let read = || {
         let mut file = fs::File::open(path)?;
         let size = file.metadata()?.len();
-        file.seek(SeekFrom::Start(size.saturating_sub(64 << 10)))?;
+        file.seek(SeekFrom::Start(size.saturating_sub(most)))?;
         let mut text = Vec::new();
-        file.take(64 << 10).read_to_end(&mut text)?;
+        file.take(most).read_to_end(&mut text)?;
         Ok::<_, std::io::Error>(String::from_utf8_lossy(&text).into_owned())
     };
     read().unwrap_or_default()

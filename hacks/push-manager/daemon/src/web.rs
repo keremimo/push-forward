@@ -78,6 +78,8 @@ pub struct App {
     pub pin: Shown,
     /// All routes, for requests from inside. Set when all of them are made.
     pub inside: OnceLock<(Handle, Router)>,
+    /// Where browsers find us. Not set: a test.
+    port: OnceLock<u16>,
 }
 
 /// Percent, and a word for the page.
@@ -176,7 +178,13 @@ impl App {
             say: OnceLock::new(),
             pin: Shown::default(),
             inside: OnceLock::new(),
+            port: OnceLock::new(),
         }
+    }
+
+    /// Of our pages, for an address that a phone opens.
+    pub fn port(&self) -> u16 {
+        *self.port.get().unwrap_or(&7701)
     }
 
     /// Does this slice work here? A test can have less.
@@ -381,6 +389,7 @@ fn start(
     push_screen::log_to(log::line);
     let began = Instant::now();
     let app = Arc::new(App::new(hello, link, OnceLock::new()));
+    let _ = app.port.set(front.port);
 
     // before anything that waits: this thread ends us
     let (over, ended) = oneshot::channel::<()>();
