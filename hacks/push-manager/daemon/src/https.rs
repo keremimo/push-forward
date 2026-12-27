@@ -21,6 +21,24 @@ const CONNECT: Duration = Duration::from_secs(30);
 /// Of a download without a byte.
 const STALL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 const STALLED: &str = "no data came for too long";
+/// Then the status. `advice` knows it by this.
+const ANSWERED: &str = "the server answered ";
+
+/// For the end of a message about a download that failed with `why`, a text of `download` or of
+/// `plugins::fetch`: a sentence with a space before it, or nothing. A server that answered shows that the
+/// Push is on the internet, so the question about it comes only when none did.
+pub fn advice(why: &str) -> &'static str {
+    let gone = |status: &str| status.starts_with("404") || status.starts_with("410");
+    match why.strip_prefix(ANSWERED) {
+        Some(status) if gone(status) => {
+            " The file is not at its address. That is not a problem of your Push."
+        }
+        Some(_) => " Try again later.",
+        // the file changed, is not the one we tested, or its address is not https
+        None if why.starts_with("the file ") || why.starts_with("the address ") => "",
+        None => " Is the Push on the internet?",
+    }
+}
 
 /// Made at the first use: the list of certificates is long.
 pub struct Client {
@@ -96,7 +114,7 @@ impl Client {
             (e, None) => e.to_string(),
         })?;
         if answer.status() != StatusCode::OK {
-            return Err(format!("the server answered {}", answer.status()));
+            return Err(format!("{ANSWERED}{}", answer.status()));
         }
         let length = answer.headers().get(CONTENT_LENGTH);
         let length = length.and_then(|n| n.to_str().ok()?.parse::<u64>().ok());

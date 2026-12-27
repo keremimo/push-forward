@@ -45,6 +45,8 @@ pub struct Switch {
 pub struct Shown {
     pub on: bool,
     pub ready: bool,
+    /// Not ready, only because another build of ours made it.
+    pub old: bool,
     pub installed: bool,
     pub bytes: u64,
     /// Off, and one is still in the plugin folder: Live must restart.
@@ -192,6 +194,7 @@ impl Store {
         Shown {
             on,
             ready: wine.is_some_and(|wine| wine.ready()),
+            old: wine.is_some_and(|wine| wine.old()),
             installed: wine.is_some_and(|wine| wine.installed()),
             bytes: wine.map_or(0, |wine| wine.bytes()),
             waits,

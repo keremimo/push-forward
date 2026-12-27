@@ -20,6 +20,8 @@ type Files = Vec<(String, Vec<u8>)>;
 pub struct Wine {
     pub loader: PathBuf,
     pub broken: AtomicBool,
+    /// Broken only because another build made it.
+    pub old: AtomicBool,
     pub installed: AtomicBool,
     pub fails: Mutex<String>,
     pub did: Mutex<Vec<String>>,
@@ -64,6 +66,10 @@ impl Windows for Wine {
         self.installed() && !self.broken.load(Relaxed)
     }
 
+    fn old(&self) -> bool {
+        !self.ready() && self.old.load(Relaxed)
+    }
+
     fn installed(&self) -> bool {
         self.installed.load(Relaxed)
     }
@@ -81,6 +87,7 @@ impl Windows for Wine {
         }
         self.installed.store(true, Relaxed);
         self.broken.store(false, Relaxed);
+        self.old.store(false, Relaxed);
         Ok(())
     }
 

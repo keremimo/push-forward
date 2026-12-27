@@ -247,6 +247,8 @@ impl Runner for Played {
 #[derive(Clone, Default)]
 struct Net {
     files: HashMap<String, Vec<u8>>,
+    /// What goes wrong at an address that has no file. None: "no such file".
+    fails: HashMap<String, String>,
     asked: Arc<Mutex<Vec<String>>>,
 }
 
@@ -254,7 +256,8 @@ impl Source for Net {
     fn open(&self, url: &str, _: u64, _: &Stop) -> io::Result<Box<dyn Read>> {
         self.asked.lock().unwrap().push(url.into());
         let file = self.files.get(url).cloned();
-        let file = file.ok_or_else(|| io::Error::other("no such file"))?;
+        let why = self.fails.get(url).map_or("no such file", |why| why);
+        let file = file.ok_or_else(|| io::Error::other(why))?;
         Ok(Box::new(io::Cursor::new(file)))
     }
 }
@@ -445,6 +448,55 @@ fn turn_on() {
     assert!(!host.ready() && !host.installed() && host.bytes() == 0);
     assert!(fs::symlink_metadata(&host.link).is_err());
     assert!(bench.names().is_empty());
+}
+
+/// Whole, but made by another build of ours: old, not damaged.
+#[test]
+fn of_another_build_is_old() {
+    let bench = Bench::new();
+    let host = bench.host();
+    assert!(!host.old()); // nothing there
+    go(&host).unwrap();
+    assert!(host.ready() && !host.old());
+    let version = bench.dir().join("runtime/version");
+    fs::write(&version, "wine-11.0 yabridge-5.1.1-push-hack-8 2").unwrap();
+    assert!(!host.ready() && host.old());
+    // not a text of ours
+    for bad in ["", "\0\0\0\0"] {
+        fs::write(&version, bad).unwrap();
+        assert!(!host.ready() && !host.old(), "{bad:?}");
+    }
+    // a part is missing: damaged, whatever the version says
+    fs::write(&version, "wine-9.21 yabridge-5.1.1-push-hack-7 2").unwrap();
+    assert!(host.old());
+    fs::remove_file(host.loader()).unwrap();
+    assert!(!host.ready() && !host.old());
+    go(&host).unwrap();
+    assert!(host.ready() && !host.old());
+}
+
+/// A server that answered shows that the Push is on the internet.
+#[test]
+fn asks_for_the_internet_only_when_no_server_answered() {
+    let mut bench = Bench::new();
+    let third = bench.parts[2].url.clone();
+    bench.net.files.remove(&third).unwrap();
+    let mut ends = |why: &str, end: &str| {
+        bench.net.fails.insert(third.clone(), why.into());
+        let e = go(&bench.host()).unwrap_err();
+        let want = format!("bridge.tar.gz could not be downloaded: {why}.{end}");
+        assert!(e.ends_with(&want), "{e}");
+    };
+    let gone = " The file is not at its address. That is not a problem of your Push.";
+    ends("the server answered 404 Not Found", gone);
+    ends("the server answered 410 Gone", gone);
+    ends("the server answered 503 Service Unavailable", " Try again later.");
+    ends("the file changed: it has 5 bytes, not 9", "");
+    ends("the address is not https", "");
+    let ask = " Is the Push on the internet?";
+    ends("io: failed to lookup address information", ask);
+    ends("no data came for too long", ask);
+    ends("the download ended early, at 3 of 9 bytes", ask);
 }
 
 #[test]

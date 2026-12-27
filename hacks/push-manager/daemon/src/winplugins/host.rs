@@ -8,6 +8,7 @@ use super::run::{HOME, Programs, Runner, Screen, Wine};
 use super::{Brought, Own, Trouble, Windows, Wish};
 use crate::files::place::{self, Folder, Owner, rename_new};
 use crate::files::steps::{Batch, Made, New, Steps};
+use crate::https::advice;
 use crate::log;
 use crate::plugins::disk::{Clock, enter, fault, hash_file, plain, there, top};
 use crate::plugins::fetch::{Wanted, fetch};
@@ -372,13 +373,27 @@ impl Host {
     }
 }
 
+impl Host {
+    /// What runtime/version says. None: no file, or it cannot be read.
+    fn version(&self) -> Option<String> {
+        fs::read_to_string(self.dir.join(RUNTIME).join("version")).ok()
+    }
+
+    /// Link is ours, loader and Windows drive are there.
+    fn whole(&self) -> bool {
+        self.our_link() == Ok(true) && self.loader().is_file() && self.dir.join(PREFIX).is_dir()
+    }
+}
+
 impl Windows for Host {
     fn ready(&self) -> bool {
-        let version = fs::read_to_string(self.dir.join(RUNTIME).join("version"));
-        version.is_ok_and(|v| v == VERSION)
-            && self.our_link() == Ok(true)
-            && self.loader().is_file()
-            && self.dir.join(PREFIX).is_dir()
+        self.version().is_some_and(|v| v == VERSION) && self.whole()
+    }
+
+    fn old(&self) -> bool {
+        // each VERSION of ours began so. Another text: the file is damaged
+        let ours = |v: String| v != VERSION && v.starts_with("wine-") && v.contains(" yabridge-");
+        self.version().is_some_and(ours) && self.whole()
     }
 
     fn installed(&self) -> bool {
@@ -604,7 +619,7 @@ impl Make<'_> {
             let name = OsStr::new(&part.name);
             fetch(from, steps, wanted, new, name, told).map_err(|e| {
                 let name = &part.name;
-                format!("{name} could not be downloaded: {e}. Is the Push on the internet?")
+                format!("{name} could not be downloaded: {e}.{}", advice(&e))
             })?;
             fetched.push(plain(new, name)?);
             // its space is free as soon as it is closed

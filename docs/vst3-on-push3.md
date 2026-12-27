@@ -354,7 +354,7 @@ then open without it.
 | **Open window** and **Edit live** | Work too. The window has its own copy of the Windows registry: a serial number that a plugin keeps there works in its next window at once, and in Live after **Restart Live** |
 | Your own yabridge beside it | Take it away first: there can be only one |
 
-If the page says "Wine is damaged", press **Repair**. Until then, no Windows plugin that waits goes in.
+If the page says "Wine is damaged", press **Repair**. If it says "Wine needs an update", press **Update**: this version of Push Manager needs another Wine or another bridge than the one on your Push. Nothing is broken, and your Windows drive stays. Until then, no Windows plugin that waits goes in.
 
 ### If you uninstall this software
 

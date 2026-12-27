@@ -2538,12 +2538,15 @@ function plugRenderWine(w) {
   $('plug-wine').hidden = !w;
   if (!w) return;
   const size = w.bytes ? ` (${plugMB(w.bytes)})` : '';
-  plugText('plug-wine-say', w.on ? (w.ready ? "On. Add the maker's Windows download with the button above." : 'Wine is damaged.')
+  // old: whole, but of another version of ours. Not damaged
+  plugText('plug-wine-say', w.on ? (w.ready ? "On. Add the maker's Windows download with the button above."
+      : w.old ? 'Wine needs an update. Press Update.' : 'Wine is damaged.')
     : w.waits ? 'Off after you press Restart Live.'
     : w.installed ? `Off. Wine is still on Push${size}.`
     : `Off. Turn this on to use plugins made for Windows. It downloads ${plugMB(w.download)} and needs 2.6 GB on Push.`);
   $('plug-wine-on').hidden = w.on;
   $('plug-wine-repair').hidden = !w.on || w.ready;
+  $('plug-wine-repair').textContent = w.old ? 'Update' : 'Repair';
   $('plug-wine-off').hidden = !w.on;
   $('plug-wine-delete').hidden = w.on || w.waits || !w.installed;
 }
@@ -2573,7 +2576,8 @@ function plugStatus(r) {
   if (r.windows && r.managed) {
     const w = (PLUG.data || {}).windows;
     if (w && !w.on) return 'Off, with Windows plugins';
-    if (w && !w.ready && r.phase === 'staged') return 'Not in use, because Wine is damaged. Press Repair below.';
+    if (w && !w.ready && r.phase === 'staged') return w.old ? 'Not in use, because Wine needs an update. Press Update below.'
+      : 'Not in use, because Wine is damaged. Press Repair below.';
   }
   const restart = 'Restart Live to use it.' + (some ? ' Some presets are missing.' : '');
   if (r.phase === 'staged') return restart;
@@ -2736,7 +2740,8 @@ const PLUG_ACTS = {
     if (await plugAskWine() && await plugDo('windows', {on: true, delete: false})) plugReveal('plug-job');
   },
   async wineRepair() {
-    if (await plugAsk(`Repair Wine? This can download it again (${plugMB(PLUG.data.windows.download)}).`, 'Repair')
+    const act = PLUG.data.windows.old ? 'Update' : 'Repair';
+    if (await plugAsk(`${act} Wine? This can download it again (${plugMB(PLUG.data.windows.download)}).`, act)
         && await plugDo('windows', {on: true, delete: false})) plugReveal('plug-job');
   },
   async leftDelete() {

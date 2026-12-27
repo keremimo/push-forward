@@ -6,6 +6,7 @@ use super::super::fetch::{Wanted, fetch};
 use super::super::store::Store;
 use super::run::Report;
 use crate::files::place::Folder;
+use crate::https::advice;
 use crate::link::Link;
 use crate::run::Stop;
 use flate2::read::GzDecoder;
@@ -61,10 +62,11 @@ pub fn ready(store: &Store, link: &Link, stop: &Stop, report: &Report) -> Result
     let folder = store.disk.make(&top(parent)?, "plugin-window")?;
     let run = |name: &OsStr, folder: &Folder| -> Done { mode(folder, name, 0o755) };
     if !there(&folder, FOLDER)? {
-        let cannot = |e| match stop.stopped() {
+        let cannot = |e: String| match stop.stopped() {
             true => String::new(),
             false => format!(
-                "The screen program could not be fetched: {e}. Is the Push on the internet?"
+                "The screen program could not be fetched: {e}.{}",
+                advice(&e)
             ),
         };
         get(store, link, stop, report, &folder).map_err(cannot)?;

@@ -52,6 +52,8 @@ pub enum Wish {
 pub trait Windows: Send + Sync {
     /// Version file is ours, link is ours, loader and Windows drive are there.
     fn ready(&self) -> bool;
+    /// All is there, but another build of ours made it. `turn_on` makes it new.
+    fn old(&self) -> bool;
     /// runtime/ or prefix/ exists.
     fn installed(&self) -> bool;
     /// Space that both use, as counted at the end of `turn_on`.

@@ -1127,6 +1127,9 @@ impl Shows {
         if self.windows.settings {
             all["windows"]["settings"] = true.into();
         }
+        if self.windows.old {
+            all["windows"]["old"] = true.into();
+        }
         if !self.windows.left.is_empty() {
             let left = self.windows.left.iter();
             let left = left.map(|(name, bytes)| json!({ "name": name, "bytes": bytes }));

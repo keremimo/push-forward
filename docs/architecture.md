@@ -442,7 +442,7 @@ The switch is in `/data/push-hack/plugins/windows.json` (`windows_on`, `windows_
 - **Off:** while Live is stopped, Windows bundles go from `/data/.vst3/` to `plugins/staged/`, phase
   `staged`. The state is saved first, with both places, so a power cut leaves the bundle in one of them and
   the next restart goes on. A bundle that the user changed stays.
-- **On again:** they come back as every staged plugin does. While Wine is damaged, none goes in.
+- **On again:** they come back as every staged plugin does. While Wine is damaged, or of another build (`old`), none goes in.
 - **Edit live:** before a Windows plugin goes to `staged/`, our bundle of the link goes out from in front of
   it (`links_out`). The switch of the link stays, so the link is back in when the plugin is.
 - **Open window:** Wine is not deleted while the window of a Windows plugin is open. Delete then says so.

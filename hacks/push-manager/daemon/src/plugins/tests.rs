@@ -1102,6 +1102,28 @@ const ON: &str = r#"{"on":true,"delete":false}"#;
 const OFF: &str = r#"{"on":false,"delete":false}"#;
 const ALL_GOES: &str = r#"{"on":false,"delete":true}"#;
 
+/// The page can tell a Wine of another build from a damaged one.
+#[test]
+fn an_old_wine_is_not_a_damaged_one() {
+    let (f, wine) = with_wine(|_| {});
+    f.post("/windows", ON, 200);
+    assert_eq!(f.wait().error, "");
+    wine.broken.store(true, Ordering::Relaxed);
+    let damaged = windows_of(&f);
+    assert_eq!(damaged["ready"], false);
+    assert_eq!(damaged["old"], Value::Null);
+    wine.old.store(true, Ordering::Relaxed);
+    let old = windows_of(&f);
+    assert_eq!(old["ready"], false);
+    assert_eq!(old["old"], true);
+    // Repair is the same request as Turn on, and renews it
+    f.post("/windows", ON, 200);
+    assert_eq!(f.wait().error, "");
+    let whole = windows_of(&f);
+    assert_eq!(whole["ready"], true);
+    assert_eq!(whole["old"], Value::Null);
+}
+
 #[test]
 fn turns_windows_plugins_on_and_off() {
     let (f, wine) = with_wine(|_| {});
