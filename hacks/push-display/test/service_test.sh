@@ -92,6 +92,7 @@ if [ -e "$LOG.asks" ]; then
 else
     trap 'echo live:quit >>"$LOG"; exit 0' TERM
 fi
+: >"$LOG.up" # trap stands
 while :; do sleep 0.1; done
 END
 chmod +x /opt/push3/*
@@ -130,13 +131,16 @@ live_pid() {
 # App with a Live below the launcher. Sets OLD.
 start_live() {
     : >"$LOG.live"
+    rm -f "$LOG.up"
     start_app
-    for I in 1 2 3 4 5 6 7 8 9 10; do
-        OLD=$(live_pid) && break
-        sleep 0.2
+    # Wait for its word, not a guessed time: busy computer needs seconds to start four programs.
+    # 2 s was too short on GitHub once
+    I=0
+    while [ ! -e "$LOG.up" ] && [ $I -lt 200 ]; do
+        sleep 0.1
+        I=$((I + 1))
     done
-    [ -n "$OLD" ] || fail "stub Live does not run"
-    sleep 0.3 # its trap must stand
+    OLD=$(live_pid) || fail "stub Live does not run"
 }
 
 # --- the line ---
