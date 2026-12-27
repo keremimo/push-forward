@@ -7,6 +7,10 @@ between minor versions).
 
 ## [Unreleased]
 
+### Changed
+
+- The Catalog reads its list of hacks from this project's own repository (`catalog/catalog.json`), no longer from the original project's. The list has the same 16 hacks. A Push that was installed before keeps the old address until you install again from a computer: an update on the device does not change it.
+
 ## [1.0.0] - 2026-12-27
 
 ### Added
