@@ -21,7 +21,15 @@ running() {
 }
 
 # All launchers we ever started, pid file or not
-end_app() { [ -e "$LOG.pids" ] && kill -9 $(cat "$LOG.pids") 2>/dev/null; rm -f "$PUSH3_PIDFILE" "$LOG.pids"; }
+end_app() {
+    [ -e "$LOG.pids" ] && kill -9 $(cat "$LOG.pids") 2>/dev/null
+    rm -f "$PUSH3_PIDFILE" "$LOG.pids"
+    # A stub Live of the case before must not be the Live of the next one
+    for I in 1 2 3 4 5 6 7 8 9 10; do
+        grep -qs '^/opt/push3/Live' /proc/[0-9]*/cmdline || break
+        sleep 0.2
+    done
+}
 
 start_app() { "$PUSH3_INITD" start >/dev/null 2>&1; running || fail "stub app does not run"; : >"$LOG"; }
 
@@ -48,6 +56,7 @@ new() {
     mkdir -p "$TMP/hack"
     cp "$TMP/orig" "$PUSH3_INITD"
     chmod 754 "$PUSH3_INITD"
+    rm -f "$LOG.live" "$LOG.asks"
     : >"$HOOK"
     : >"$LOG"
     guard <<END
@@ -62,7 +71,29 @@ mkdir "$TMP/bin"
 PATH=$TMP/bin:$PATH
 # Real names, /opt/push3 is a tmpfs. docker-init: small program that run its argument.
 cp /sbin/docker-init /opt/push3/XPython3Exe || exit 1
-printf '#!/bin/sh\nexec sleep 60\n' >/opt/push3/push3-launcher.pyc
+# $LOG.live: the launcher has a Live below it, and brings a new one when it ends, as the real one
+cat >/opt/push3/push3-launcher.pyc <<'END'
+#!/bin/sh
+[ -e "$LOG.live" ] || exec sleep 60
+echo $$ >>"$LOG.pids"
+while kill -0 $PPID 2>/dev/null; do
+    /opt/push3/Live /opt/push3/live-stub --crashpad-fd 5 &
+    wait $!
+    sleep 0.3
+done
+END
+# Live: quits when asked. $LOG.asks: it has a Set with changes, asks on the Push and stays
+cp /sbin/docker-init /opt/push3/Live || exit 1
+cat >/opt/push3/live-stub <<'END'
+#!/bin/sh
+echo $$ >>"$LOG.pids"
+if [ -e "$LOG.asks" ]; then
+    trap 'echo live:asks >>"$LOG"' TERM
+else
+    trap 'echo live:quit >>"$LOG"; exit 0' TERM
+fi
+while :; do sleep 0.1; done
+END
 chmod +x /opt/push3/*
 cat >"$TMP/bin/start-stop-daemon" <<'END'
 #!/bin/sh
@@ -85,6 +116,28 @@ render() {
 }
 render "$TMP/hack" >"$TMP/service"
 ONCE="planned stop start:$HOOK "
+
+# Number of a stub Live, when it is there
+live_pid() {
+    for D in /proc/[0-9]*; do
+        case $(tr '\0' ' ' 2>/dev/null <"$D/cmdline") in
+            "/opt/push3/Live "*) echo "${D#/proc/}"; return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# App with a Live below the launcher. Sets OLD.
+start_live() {
+    : >"$LOG.live"
+    start_app
+    for I in 1 2 3 4 5 6 7 8 9 10; do
+        OLD=$(live_pid) && break
+        sleep 0.2
+    done
+    [ -n "$OLD" ] || fail "stub Live does not run"
+    sleep 0.3 # its trap must stand
+}
 
 # --- the line ---
 
@@ -311,6 +364,42 @@ start_app
 svc restart || fail "exit $?"
 eq log "$(log)" "$ONCE"
 eq line "$(lines "$MARKER")" 1
+
+# push3 stop is kill -9: Live would ask "recover your work?" at its next start
+
+new "apply: Live quits by itself before the stop"
+start_live
+svc apply || fail "exit $?: $(cat "$TMP/out")"
+eq log "$(log)" "planned live:quit planned stop start:$HOOK "
+[ -d "/proc/$OLD" ] && fail "old Live still runs"
+grep -q "Look at your Push" "$TMP/out" && fail "asks the user for nothing: $(cat "$TMP/out")"
+running || fail "app not back"
+
+new "apply: Live asks if it should save: we wait, tell the user, then go on"
+: >"$LOG.asks"
+start_live
+PUSH3_QUIT_WAIT=4 svc apply || fail "exit $?: $(cat "$TMP/out")"
+eq log "$(log)" "planned live:asks planned stop start:$HOOK "
+grep -q "^Look at your Push: if Live asks to save your Set, answer there. Waiting up to 4 seconds.$" "$TMP/out" || fail "no word to the user: $(cat "$TMP/out")"
+grep -q "^Live did not quit" "$TMP/out" || fail "does not say that it went on: $(cat "$TMP/out")"
+running || fail "app not back"
+
+new "apply: a program named Live that the launcher did not start gets no signal"
+start_app
+/opt/push3/Live /opt/push3/live-stub --crashpad-fd 5 >/dev/null 2>&1 &
+OTHER=$!
+sleep 0.5
+svc apply || fail "exit $?: $(cat "$TMP/out")"
+eq log "$(log)" "$ONCE"
+[ -d "/proc/$OTHER" ] || fail "it was ended"
+kill -9 "$OTHER" 2>/dev/null
+
+new "stop: Live quits by itself before the stop"
+svc patch || fail "patch"
+start_live
+svc stop || fail "exit $?: $(cat "$TMP/out")"
+eq log "$(log)" "planned live:quit planned stop start:none "
+[ -d "/proc/$OLD" ] && fail "old Live still runs"
 
 new "apply without a running app: patch only, exit 4"
 svc apply

@@ -1043,8 +1043,8 @@ the update.
 process under it, Live included. Live then reports "Detected a prior
 crash" at its next start, offers to recover the set, and loses
 preferences it had not saved (for example Sync on a hack's MIDI port).
-push-hack's `install.sh` and push-display's service restart Push3 this way
-(once per install).
+push-hack's `install.sh` and push-display's service restarted Push3 this way
+until 2026-12-27. Now the service asks Live to quit first, see below.
 
 Ableton's own scripts ask Live to quit gracefully with SIGTERM:
 `/opt/push3/power.sh` (power button) and `/opt/push3/reboot.sh` (used by the
@@ -1063,6 +1063,22 @@ SIGTERM to Live alone (`killall Live`, tested 2026-12-25, AbletonOS 3.23):
   Live waits there. `_NET_CLOSE_WINDOW` closes it. The Push app itself never uses that window:
   its Save button suggests a name and saves in the standard folder, and before a shutdown it
   asks and saves that way first.
+
+**What push-display's service does** (`quit_live` in `service.initd`, for `install.sh`,
+`deploy.sh` and its own `apply`, `restart` and `stop`): before `push3 stop`, it sends SIGTERM to
+Live. It takes only the process with the program `/opt/push3/Live` whose parents lead to the
+launcher in `/var/lib/push3.pid`. Then it waits until that process is gone, by its start time.
+
+- Live ends: `push3 stop` and `push3 start` follow at once. The new Live asks nothing.
+- Live is still there after 3 seconds: the script says "Look at your Push", because Live asks
+  there if it should save. It waits 60 seconds in all (`PUSH3_QUIT_WAIT`).
+- Still there after that: `push3 stop` ends it as before, and the next Live offers to recover the
+  Set. The same happens after **Cancel**, and after **Save** for a Set without a name: a shell
+  script cannot see or close Live's windows. Push Manager's own restart can
+  (`docs/architecture.md`, "Live quits first").
+
+The script writes the planned note before the signal: the launcher's new Live has a new number,
+and the watcher would count it.
 
 `power.sh` touches `/data/settings/.shutdown` before it asks Live to quit.
 That file is a command, not a log: when Live exits and the file exists, the

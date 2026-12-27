@@ -75,7 +75,7 @@ An AbletonOS update removes our startup files and leaves `/data`. `./scripts/ins
 2. If the AbletonOS version is new to us, it asks "Turn ... screen on anyway? [y/N]". Without a yes, everything else is repaired and the screen stays off. `--yes` is not a yes to this question.
 3. It copies the start guard and the list of known versions, and ends **Prepare for update**.
 4. It puts back the services of Push Manager, the Catalog and `push-display`, and turns on the hacks that were on.
-5. It restarts Live and the Push app once.
+5. It restarts Live and the Push app once. Live is asked to quit first, as in an install.
 
 It copies no programs and deletes no hacks. If a hack cannot be turned on, it does the rest, says so at the end, and exits with an error. If Live or the Push app stopped several times before, the screen stays off, and it says so. If the connection is lost, run it again: it is safe to repeat.
 

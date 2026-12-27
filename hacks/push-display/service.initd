@@ -21,6 +21,11 @@ LOG_DIR="{{LOG_DIR}}"
 HOOK_SO="$HACK_DIR/push_hook.so"
 PUSH3_INITD="${PUSH3_INITD:-/etc/init.d/push3}"
 PUSH3_PIDFILE="${PUSH3_PIDFILE:-/var/lib/push3.pid}"
+# Seconds for the user to answer Live's question about a changed Set
+QUIT_WAIT="${PUSH3_QUIT_WAIT:-60}"
+case $QUIT_WAIT in
+    '' | *[!0-9]* | ?????*) QUIT_WAIT=60 ;;
+esac
 LOGFILE="$LOG_DIR/push-display.log"
 MARKER="# push-hack: push-display"
 
@@ -106,11 +111,69 @@ launcher_lives() {
     return 1
 }
 
+# Start time of process $1. Number alone is not enough: launcher bring a new Live at once.
+born() {
+    sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20
+}
+
+# Print number of the Live below launcher $1. Program and parents must fit, never the name alone.
+live_of() {
+    case $1 in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    for D in /proc/[0-9]*; do
+        case $(tr '\0' ' ' 2>/dev/null <"$D/cmdline") in
+            "/opt/push3/Live "*) ;;
+            *) continue ;;
+        esac
+        Q=${D#/proc/}
+        for UP in 1 2 3; do
+            Q=$(sed 's/.*) . //' "/proc/$Q/stat" 2>/dev/null | cut -d' ' -f1)
+            case $Q in
+                '' | *[!0-9]* | 0 | 1) break ;;
+            esac
+            [ "$Q" = "$1" ] && { echo "${D#/proc/}"; return 0; }
+        done
+    done
+    return 1
+}
+
+# push3 stop is kill -9: next Live ask "recover your work?". So ask Live to quit first, as the
+# power button does. Nothing to save: gone in a second, crash files gone too. Set changed: Live
+# ask on the Push, we wait. No answer: go on, stop end it as before and Live offer the Set again.
+# Signal for Live only. Launcher bring a new Live a second later: stop must come at once.
+# Never fail, never hang: restart go on in every case.
+quit_live() {
+    L=$(live_of "$(cat "$PUSH3_PIDFILE" 2>/dev/null)") || return 0
+    AT=$(born "$L")
+    [ -n "$AT" ] || return 0
+    # New Live of the launcher is a new number for the watcher
+    sh "$HACK_DIR/start-guard" planned >/dev/null 2>&1
+    kill -TERM "$L" 2>/dev/null || return 0
+    # Looks, no clock: empty number in $(( )) end the script
+    NAP=0.2 PER=5
+    sleep $NAP 2>/dev/null || NAP=1 PER=1
+    K=0
+    while [ "$(born "$L")" = "$AT" ]; do
+        K=$((K + 1))
+        if [ $K -gt $((QUIT_WAIT * PER)) ]; then
+            log "Live did not quit. It is stopped now, and offers to recover your Set at its start."
+            return 0
+        fi
+        [ $K -ne $((3 * PER)) ] ||
+            log "Look at your Push: if Live asks to save your Set, answer there. Waiting up to $QUIT_WAIT seconds."
+        # No sleep: go on, not spin
+        sleep $NAP || return 0
+    done
+    return 0
+}
+
 # Return 3: Push3 does not run
 restart_push3() {
     log "Restarting Push3..."
     # Connection lost now: go on, else no Live. ":" and not '': Push3 must not inherit it.
     trap : HUP INT TERM PIPE
+    quit_live
     for TRY in 1 2 3; do
         sh "$HACK_DIR/start-guard" planned >/dev/null 2>&1
         [ $TRY -gt 1 ] || "$PUSH3_INITD" stop </dev/null >/dev/null 2>&1

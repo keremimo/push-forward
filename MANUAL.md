@@ -30,7 +30,7 @@ You install from a computer. Do you have the original Push Hack on your Push? Th
 
 Your computer and Push 3 Standalone must be connected to the same Wi‑Fi network. Make sure the connection is **stable** and that it doesn't drop during installation. If you're concerned about network reliability, you can enable the hotspot directly on Push from the settings and connect to it instead.
 
-At the end of the installation, Live and the Push app restart once. Save your work first.
+At the end of the installation, Live and the Push app restart once. Save your work first. If the open Set has changes, your Push asks if you want to save them: answer there within a minute. Without an answer the installation goes on, and Live offers to recover the Set when it is back.
 
 * Go to http://push.local/pair to pair your computer with Push.
 * Download this software and unzip it

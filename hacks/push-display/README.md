@@ -149,11 +149,11 @@ typedef struct __attribute__((packed)) {
 nothing". The file must be writable by `ableton` (Push3 runs as that user); push-manager keeps it
 at mode 0666, owned like its folder.
 
-Applying a new `push_hook.so` needs a Push3 restart. `install.sh` and this hack's service restart
-Push3 with `/etc/init.d/push3 stop`, which is `kill -9` — Live then reports a crash and offers
-recovery at the next start, and unsaved preferences are lost. To update the hook without that, copy
-it next to the old one, rename it over the old one (Push3 keeps the old one mapped), and restart the
-Push with its power button. See `docs/push3-internals.md`, "Restarting Push3 safely".
+Applying a new `push_hook.so` needs a Push3 restart. `/etc/init.d/push3 stop` is `kill -9`: after
+it, Live reports a crash and offers recovery at the next start. So `install.sh` and this hack's
+service ask Live to quit first. If the Set has changes, Live asks on the Push if it should save, and
+the script waits 60 seconds for the answer. Without an answer it stops Live the hard way, and Live
+offers to recover the Set at its next start. See `docs/push3-internals.md`, "Restarting Push3 safely".
 
 Display geometry, protocol, and the XOR shaping are documented in
 [`../../docs/push3-internals.md`](../../docs/push3-internals.md).
