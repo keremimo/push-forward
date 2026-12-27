@@ -71,13 +71,15 @@ mkdir "$TMP/bin"
 PATH=$TMP/bin:$PATH
 # Real names, /opt/push3 is a tmpfs. docker-init: small program that run its argument.
 cp /sbin/docker-init /opt/push3/XPython3Exe || exit 1
-# $LOG.live: the launcher has a Live below it, and brings a new one when it ends, as the real one
+# $LOG.live: the launcher has a Live below it, and brings a new one when it ends, as the real one.
+# "--" after Live: docker-init of a Linux computer (glibc) reads the stub's own options as its own
+# and never starts it. The one of Docker on a Mac does not: the test passed there and failed on GitHub
 cat >/opt/push3/push3-launcher.pyc <<'END'
 #!/bin/sh
 [ -e "$LOG.live" ] || exec sleep 60
 echo $$ >>"$LOG.pids"
 while kill -0 $PPID 2>/dev/null; do
-    /opt/push3/Live /opt/push3/live-stub --crashpad-fd 5 &
+    /opt/push3/Live -- /opt/push3/live-stub --crashpad-fd 5 &
     wait $!
     sleep 0.3
 done
@@ -133,8 +135,7 @@ start_live() {
     : >"$LOG.live"
     rm -f "$LOG.up"
     start_app
-    # Wait for its word, not a guessed time: busy computer needs seconds to start four programs.
-    # 2 s was too short on GitHub once
+    # Wait for its word, not a guessed time: busy computer needs seconds to start four programs
     I=0
     while [ ! -e "$LOG.up" ] && [ $I -lt 200 ]; do
         sleep 0.1
@@ -390,7 +391,7 @@ running || fail "app not back"
 
 new "apply: a program named Live that the launcher did not start gets no signal"
 start_app
-/opt/push3/Live /opt/push3/live-stub --crashpad-fd 5 >/dev/null 2>&1 &
+/opt/push3/Live -- /opt/push3/live-stub --crashpad-fd 5 >/dev/null 2>&1 &
 OTHER=$!
 sleep 0.5
 svc apply || fail "exit $?: $(cat "$TMP/out")"
