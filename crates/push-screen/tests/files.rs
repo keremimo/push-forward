@@ -169,7 +169,7 @@ fn screen_follows_a_new_file() {
     assert!(keeps_old(), "short");
     anew(&framebuf(0, 0));
     assert!(s.recheck() && s.mode() == MODE_PASS && !s.recheck());
-    assert_eq!(s.ensure(), None, "splash over an app");
+    assert_eq!(s.ensure(), None, "a new file is no new start");
     s.write(&frame(1)).unwrap();
     let got = fs::read(&path).unwrap();
     let (a, b) = got[16..].split_at(FRAME_BYTES);
@@ -192,9 +192,9 @@ fn mirror_follows_a_new_file() {
     assert!(m.recheck() && m.seq() == 2);
 }
 
-// The start splash: takes the screen, gives it back only if nobody else took it since.
+// Who takes the screen for a moment gives it back only if nobody else took it since.
 #[test]
-fn splash_takes_nothing_from_others() {
+fn a_short_visit_takes_nothing_from_others() {
     let dir = Folder::new();
     let path = dir.0.join("framebuf");
     put(&path, &framebuf(MODE_PASS, 0));

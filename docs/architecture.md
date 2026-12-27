@@ -640,9 +640,9 @@ the same limits.
 An LD_PRELOAD hook — a shared library in Rust (`hook/`), injected into the Push3 process only
 (it checks that `/proc/self/comm` equals `Push3`). It intercepts
 `libusb_bulk_transfer` for display overlay and takeover, and
-`snd_seq_event_input` for MIDI neutralization. It has an 8s boot grace window
-before it activates. The start picture is `src/splash.bin`, drawn by
-`crates/push-draw/examples/splash.rs`.
+`snd_seq_event_input` for MIDI neutralization. For its first 8 seconds it leaves the screen alone,
+whatever the mode says. It shows no picture of its own: at a start of the Push, the screen is the Push app's
+until a hack or Push Manager asks for it.
 
 For the shared-memory layout and display geometry, see
 [api-reference.md](api-reference.md).

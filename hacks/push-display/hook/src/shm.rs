@@ -7,7 +7,7 @@
 use crate::exports::real_open;
 use crate::frame::{Chunk, mirror_seq};
 use crate::log::logf;
-use libc::{O_CREAT, O_RDONLY, O_RDWR, c_int, c_void, mode_t};
+use libc::{O_CREAT, O_RDONLY, O_RDWR, c_int, mode_t};
 use push_shm::*;
 use std::ffi::CStr;
 use std::mem::{MaybeUninit, size_of};
@@ -24,9 +24,6 @@ const FRAMEBUF_FILE: &str = dir!("framebuf\0");
 const MIRROR_FILE: &str = dir!("mirror\0");
 const FILTER_FILE: &str = dir!("midiflt\0");
 const PASS_FILE: &str = dir!("midipass\0");
-
-/// boot picture, one half. Push 3 sends each frame twice, so framebuf gets it twice.
-static SPLASH: &[u8; FRAME_BYTES] = include_bytes!("../../src/splash.bin");
 
 // null = not there. else: whole mapping of that struct, for ever.
 static FRAMEBUF: AtomicPtr<Framebuf> = AtomicPtr::new(ptr::null_mut());
@@ -123,26 +120,9 @@ pub fn now() -> i64 {
     unsafe { libc::time(ptr::null_mut()) }
 }
 
-pub fn sleep(secs: u32) {
-    // SAFETY: no pointers.
-    unsafe { libc::sleep(secs) };
-}
-
 pub fn ids() -> (i32, i32) {
     // SAFETY: no pointers, cannot fail.
     unsafe { (libc::getpid(), libc::getuid() as i32) }
-}
-
-/// thread with the settings pthread gives, as C. nobody waits for it.
-pub fn start_thread(run: extern "C" fn(*mut c_void) -> *mut c_void) {
-    let mut id = MaybeUninit::uninit();
-    // SAFETY: id has room. null = default settings, and run does not use its argument.
-    // detach only when 0 = id is a real thread.
-    unsafe {
-        if libc::pthread_create(id.as_mut_ptr(), ptr::null(), run, ptr::null_mut()) == 0 {
-            libc::pthread_detach(id.assume_init());
-        }
-    }
 }
 
 /// first bytes of a file.
@@ -275,7 +255,7 @@ fn map_shared<T>(tag: &str, fd: OwnedFd, say: bool) -> *mut T {
 
 // --- framebuf ---
 
-/// picture in, mode off. screen stays Live's until the splash.
+/// black picture, mode off: screen is Live's until somebody asks. hook shows nothing of its own.
 pub fn framebuf_init() {
     let _whole = NoCancel::new();
     let Some(fd) = open_shared(FRAMEBUF_FILE) else {
@@ -287,7 +267,7 @@ pub fn framebuf_init() {
         return;
     }
     // SAFETY: p = fresh mapping of a whole Framebuf, page aligned, read-write. raw access only,
-    // no reference. SPLASH is half of pixels, written twice, so it ends exactly at the end.
+    // no reference. pixels: plain bytes, all of them inside the mapping.
     let first = unsafe {
         let first = ptr::read_volatile(&raw const (*p).magic) != SHM_MAGIC;
         if first {
@@ -295,16 +275,15 @@ pub fn framebuf_init() {
             ptr::write_volatile(&raw mut (*p).magic, SHM_MAGIC);
             ptr::write_volatile(&raw mut (*p).version, SHM_VERSION);
         }
-        let pixels = (&raw mut (*p).pixels).cast::<u8>();
-        ptr::copy_nonoverlapping(SPLASH.as_ptr(), pixels, FRAME_BYTES);
-        ptr::copy_nonoverlapping(SPLASH.as_ptr(), pixels.add(FRAME_BYTES), FRAME_BYTES);
+        // old picture of the last run must not show when a hack takes the screen before it draws
+        ptr::write_bytes(&raw mut (*p).pixels, 0, 1);
         word(&raw mut (*p).mode).store(MODE_PASS, Release);
         // 0: push-manager sees a fresh load
         word(&raw mut (*p).frame_seq).store(0, Release);
         first
     };
     logf!(
-        "shm: {} at {} — splash buffered, mode=passthrough, frame_seq=0\n",
+        "shm: {} at {} — mode=passthrough, frame_seq=0\n",
         if first { "initialized" } else { "re-attached" },
         shown(FRAMEBUF_FILE)
     );
@@ -326,12 +305,6 @@ fn mode_word() -> Option<&'static AtomicU32> {
 /// None: no framebuf.
 pub fn mode() -> Option<u32> {
     mode_word().map(|m| m.load(Acquire)) // picture first, then mode
-}
-
-pub fn set_mode(mode: u32) {
-    if let Some(m) = mode_word() {
-        m.store(mode, Relaxed);
-    }
 }
 
 pub fn framebuf_address() -> usize {

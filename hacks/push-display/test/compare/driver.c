@@ -213,7 +213,7 @@ static void scene_modes(void) {
     set_mode(1); say("grace, last moment, bar");      frame(0, 16384, FRAME);
     set_mode(2); say("grace, last moment, takeover"); frame(1, 16384, FRAME);
     by(7.9);
-    /* mode stay 2 over the end of grace: hook must not show its splash */
+    /* mode stay 2 over the end of grace */
     until(8.6);
     say("grace just over, takeover"); rec_mode(); frame(0, 16384, FRAME);
     set_mode(1); say("grace just over, bar"); frame(0, 16384, FRAME);
@@ -244,19 +244,20 @@ static void scene_modes(void) {
     new_pixels(); frame(0, 16384, FRAME); rec_mirror(); rec_mode();
 }
 
-static void scene_splash(void) {
-    say("before the splash"); rec_mode(); rec_threads(); frame(0, FRAME, FRAME);
-    until(7.6); say("grace not over: no splash"); rec_mode(); frame(0, 16384, FRAME); by(7.9);
-    until(8.7); say("splash on screen"); rec_mode(); frame(0, 16384, FRAME); rec_mirror();
-    until(10.7); say("splash still there"); rec_mode(); frame(1, FRAME, FRAME); by(11.05);
-    until(11.8); say("splash over"); rec_mode(); frame(0, 16384, FRAME); rec_mirror(); rec_threads();
+/* Nobody asks for the screen: hook shows no picture of its own, at any time. Mode stay 0, no thread. */
+static void scene_alone(void) {
+    say("at start"); rec_mode(); rec_threads(); frame(0, FRAME, FRAME);
+    until(7.6); say("grace not over"); rec_mode(); frame(0, 16384, FRAME); by(7.9);
+    until(8.7); say("grace over: still the screen of Push3"); rec_mode(); frame(0, 16384, FRAME); rec_mirror();
+    until(10.7); say("later: the same"); rec_mode(); frame(1, FRAME, FRAME); by(11.05);
+    until(11.8); say("and later"); rec_mode(); frame(0, 16384, FRAME); rec_mirror(); rec_threads();
     by(25);   /* nothing changes any more: only the 30 s limit count */
 }
 
 static void scene_interrupt(void) {   /* mirror cannot be opened here */
-    until(9.3); say("splash, no mirror"); rec_mode(); frame(0, 16384, FRAME);
-    set_mode(1); say("bar wins over the splash"); frame(0, 16384, FRAME); by(11.0);
-    until(11.8); say("bar stays after splash time"); rec_mode(); frame(0, 16384, FRAME); frame(1, 0, FRAME);
+    until(9.3); say("grace over, no mirror"); rec_mode(); frame(0, 16384, FRAME);
+    set_mode(1); say("bar"); frame(0, 16384, FRAME); by(11.0);
+    until(11.8); say("bar stays"); rec_mode(); frame(0, 16384, FRAME); frame(1, 0, FRAME);
 }
 
 static pthread_barrier_t gate;
@@ -333,7 +334,7 @@ static void shared_frames(void) {
  * (shared_frames) no place in a frame given twice. Not proved: that the lock
  * cover every single line, for example the frame counter. */
 static void scene_threads(void) {
-    set_mode(2);   /* no splash */
+    set_mode(2);
     say("three calls, so the log is full"); for (int i = 0; i < 3; i++) usb(0, 1, wire, 2);
     until(8.6);
     for (uint32_t m = 0; m < 3; m++) {
@@ -750,7 +751,7 @@ static void scene_start(void) {   /* short, old, rotate, limit, nolog, syslog, f
     if (filt) { set_filter(1); say("filter on"); play_all(); put_write(dev_at("/dev/snd/seq", 40), note, 28); }
     /* Name in front of our own line: hook must not call openlog */
     syslog(LOG_INFO, "a line of Push3 itself");
-    by(7.0);   /* splash not yet */
+    by(7.0);
 }
 
 static void scene_locked(void) {
@@ -783,7 +784,7 @@ static void scene_other(void) {
 
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } scenes[] = {
-        { "usb", scene_usb }, { "modes", scene_modes }, { "splash", scene_splash }, { "interrupt", scene_interrupt },
+        { "usb", scene_usb }, { "modes", scene_modes }, { "alone", scene_alone }, { "interrupt", scene_interrupt },
         { "threads", scene_threads }, { "midi-in", scene_midi_in }, { "midi-miss", scene_midi_miss },
         { "seq-out", scene_seq_out }, { "late-in", scene_late_in }, { "late-out", scene_late_out },
         { "write", scene_write }, { "locked", scene_locked }, { "other", scene_other }, { "lower", scene_other },
@@ -806,10 +807,6 @@ int main(int argc, char **argv) {
         mir = map_file(HOOK_DIR "mirror", 16 + HALF);
         filt = map_file(HOOK_DIR "midiflt", 16);
     }
-    /* Splash come 8 s after start and change mode and log. Scene that is about
-     * something else and may still run then: unknown mode, so no splash. */
-    static const char *no_splash[] = { "usb", "midi-in", "midi-miss", "seq-out", "write", "open", "late-in", "late-out" };
-    for (size_t i = 0; i < sizeof no_splash / sizeof *no_splash; i++) if (strcmp(argv[1], no_splash[i]) == 0) set_mode(3);
     if (strcmp(argv[1], "full") == 0) fb = mir = NULL;   /* files too short: touch = SIGBUS */
     say("start");
     void (*run)(void) = scene_start;

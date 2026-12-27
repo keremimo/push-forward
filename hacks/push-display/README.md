@@ -25,7 +25,9 @@ neutralize MIDI into Live. Not a daemon — it lives inside Push3.
   Live's LEDs.
 - **Filter file retry** — if `midiflt` cannot be opened (for example a root-owned file), the hook tries
   again every 2 seconds instead of staying without a filter until Push3 restarts.
-- **8s boot grace** before activating; passes all calls through to the real libusb until then.
+- **8s boot grace** — for its first 8 seconds the hook leaves the screen alone, whatever the mode says.
+- **No picture of its own** — at a start of the Push, the screen is the Push app's. The hook paints only when
+  a hack or Push Manager asks for the screen.
 
 ## Injection
 
@@ -166,12 +168,6 @@ Display geometry, protocol, and the XOR shaping are documented in
 
 ```bash
 cd hacks/push-display && make
-```
-
-The start picture is `src/splash.bin`. To draw it again, from the root of the repo:
-
-```bash
-cargo run -p push-draw --example splash -- hacks/push-display/src/splash.bin
 ```
 
 ## Deploy

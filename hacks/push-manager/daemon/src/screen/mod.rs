@@ -10,7 +10,6 @@ mod devview;
 mod display_http;
 mod hacks;
 mod home;
-mod hook;
 mod http;
 mod lights;
 mod list;
@@ -20,7 +19,6 @@ mod midi_http;
 mod osd;
 mod power;
 mod remap;
-mod stars;
 mod stream;
 mod surface;
 mod surface_http;
@@ -198,12 +196,10 @@ impl Push {
         }
     }
 
-    /// The first time that the hook is there, the start picture comes.
+    /// Quiet: the files of the Push app stay closed.
     fn ensure_screen(&self) {
-        let new = !self.app.quiet() && self.screen.ensure().is_some();
-        // after an update that did not come, or our own end, somebody can be in the middle of a song
-        if new && !self.app.hello.quiet && !self.app.hello.again {
-            self.spawn("splash", stars::at_start);
+        if !self.app.quiet() {
+            self.screen.ensure();
         }
     }
 

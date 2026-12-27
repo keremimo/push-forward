@@ -25,7 +25,7 @@
 
 /* Order = order of compare. First difference named comes from here. */
 static const struct scene { const char *name, *exe; } scenes[] = {
-    { "modes", "Push3" },    { "usb", "Push3" },       { "splash", "Push3" },    { "interrupt", "Push3" },
+    { "modes", "Push3" },    { "usb", "Push3" },       { "alone", "Push3" },     { "interrupt", "Push3" },
     { "threads", "Push3" },  { "midi-in", "Push3" },   { "midi-miss", "Push3" }, { "seq-out", "Push3" },
     { "late-in", "Push3" },  { "late-out", "Push3" },
     { "write", "Push3" },    { "open", "Push3" },      { "short", "Push3" },     { "old", "Push3" },

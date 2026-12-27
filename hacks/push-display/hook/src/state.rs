@@ -4,16 +4,16 @@
 use crate::line::{Addr, Hex4, HexEach};
 use crate::log::logf;
 use crate::{exports, frame, midi, plugins, shm};
-use libc::{O_CLOEXEC, O_RDONLY, c_int, c_void};
-use push_shm::{MODE_BAR, MODE_PASS, MODE_TAKEOVER};
+use libc::{O_CLOEXEC, O_RDONLY, c_int};
+use push_shm::{MODE_BAR, MODE_TAKEOVER};
 use std::ffi::CStr;
 use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// hands off the screen this long after load. taking it at once left the USB-A port dead.
+/// hands off the screen this long after load: Push3 still brings up its USB then.
+/// taking the screen at once was seen with a dead USB-A port.
 const BOOT_GRACE_SECS: u32 = 8;
-const SPLASH_SHOW_SECS: u32 = 3;
 /// missing MIDI file: look again this often.
 const RETRY_SECS: i64 = 2;
 const LED_LOG_SECS: i64 = 10;
@@ -53,9 +53,6 @@ pub fn start() {
     exports::quiet_panics();
     ACTIVE.store(true, Relaxed);
     shm::framebuf_init();
-    if shm::mode().is_some() {
-        shm::start_thread(splash);
-    }
     shm::mirror_init();
     shm::filter_init();
     let (pid, uid) = shm::ids();
@@ -66,25 +63,6 @@ pub fn start() {
         Addr(shm::framebuf_address()),
         Addr(seq_input),
     );
-}
-
-/// boot splash, after the quiet time. only if push-manager did not take the screen.
-extern "C" fn splash(_: *mut c_void) -> *mut c_void {
-    exports::guard("splash", || {
-        let _whole = shm::NoCancel::new(); // sleep too: nobody has this thread's id anyway
-        shm::sleep(BOOT_GRACE_SECS);
-        if shm::mode() != Some(MODE_PASS) {
-            return;
-        }
-        shm::set_mode(MODE_TAKEOVER);
-        logf!("splash: grace elapsed, showing splash (takeover)\n");
-        shm::sleep(SPLASH_SHOW_SECS);
-        if shm::mode() == Some(MODE_TAKEOVER) {
-            shm::set_mode(MODE_PASS);
-            logf!("splash: done, mode=passthrough\n");
-        }
-    });
-    std::ptr::null_mut()
 }
 
 // --- USB ---

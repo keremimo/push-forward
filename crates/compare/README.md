@@ -119,9 +119,8 @@ The stand-in for the kernel reads like this (`snd_seq_read` and `snd_seq_event_d
   cannot happen: all that can wait has at most 5600 bytes. The case uses a pool of 2000 cells.
 - **JPEG.** `request/JPEG` has the picture as Go unpacks it. Another program for JPEG may give slightly other
   colors. This is no mistake.
-- **Stars of the splash.** After the first frame they may fly in another way, because Rust has other random numbers.
-  In `splash/moves` compare the first picture, the times and the number of pictures. The case `stars` in
-  `screens.txt` has the random numbers for its own frames.
+- **The splash.** Push Manager shows no start picture any more. The cases `splash/...` in `screens.txt` and
+  `surface.txt` stay in the files, but no test reads them.
 
 The stand-in fills bytes that the kernel does not set with old bytes, not with zeros, as the kernel does.
 Code that trusts them fails here.

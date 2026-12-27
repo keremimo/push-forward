@@ -5,8 +5,7 @@ BOX         = sh ../../scripts/box.sh
 RUST_PANIC  = build/push_hook_panic.so
 RUST_THROUGH = build/push_hook_through.so
 RUST_IMAGE  = rust:1.92.0-bullseye@sha256:c6d501c039204c21e9fa374f234bd41bdc8b36cfd455a407ef145d9bef19f2b7
-RUST_SRC    = Cargo.toml Cargo.lock crates hacks/push-catalog/daemon hacks/push-manager/daemon hacks/push-manager/window hacks/push-display/hook \
-              hacks/push-display/src/splash.bin
+RUST_SRC    = Cargo.toml Cargo.lock crates hacks/push-catalog/daemon hacks/push-manager/daemon hacks/push-manager/window hacks/push-display/hook
 
 .PHONY: all build clean test-guard test-compare test-rust test-plugins bench-rust
 
@@ -60,7 +59,6 @@ test-plugins:
 # a panic in every function, errno, cancelled threads, full disk, 3 GiB
 test-rust: test-plugins
 	cargo test --locked -p push-hook
-	cargo run -q --locked -p push-draw --example splash -- --check src/splash.bin
 	$(call cargo_so,$(RUST_PANIC),--features panic-test)
 	$(call cargo_so,$(RUST_THROUGH),--features through-test)
 	sh test/exports_test.sh $(HOOK_OUT)

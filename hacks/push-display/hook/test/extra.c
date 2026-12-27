@@ -350,7 +350,6 @@ int main(int argc, char **argv) {
         cancel(stuck_open, "open cancelled");
     } else if (!strcmp(what, "bench")) {
         volatile uint32_t *fb = map(DIR "framebuf", 16 + FRAME);
-        fb[2] = 3;   /* no splash */
         sleep(9);    /* grace over */
         for (int piece = 16384; piece <= FRAME; piece *= 40) {
             bench(fb, 0, piece, "passthrough");

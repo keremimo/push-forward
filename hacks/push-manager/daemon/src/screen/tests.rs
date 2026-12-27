@@ -80,16 +80,7 @@ fn check(case: &str, c: &push_draw::Canvas, end: &Value) -> usize {
     1
 }
 
-/// Numbers with a point are text.
-fn floats(v: &Value) -> Vec<f64> {
-    let one = |v: &Value| match v {
-        Value::String(s) => s.parse().unwrap(),
-        v => v.as_f64().unwrap(),
-    };
-    v.as_array().unwrap().iter().map(one).collect()
-}
-
-/// Home, the start picture and messages.
+/// Home and messages.
 /// The worker sleeps without the lock of the surface: routes and buttons need it.
 #[test]
 fn the_worker_waits_without_the_lock() {
@@ -107,7 +98,7 @@ fn the_worker_waits_without_the_lock() {
 #[test]
 fn same_pictures_as_go() {
     let canvas = || push_draw::Canvas::new(push_draw::FRAME_W, push_draw::FRAME_H);
-    let (mut case, mut drawn, mut seen) = (String::new(), None, [0; 3]);
+    let (mut case, mut drawn, mut seen) = (String::new(), None, [0; 2]);
     let mut home = home::View::default();
     for line in recording("screens.txt") {
         let v = &line[1];
@@ -128,26 +119,11 @@ fn same_pictures_as_go() {
                     "{case}"
                 );
             }
-            "input" if case.starts_with("splash/") => {
-                let all = line[4]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|s| floats(s).try_into().unwrap());
-                let mut c = canvas();
-                stars::draw(
-                    &mut c,
-                    &stars::Stars::of(all.collect()),
-                    &text(v),
-                    &text(&line[2]),
-                    line[3].as_f64().unwrap(),
-                );
-                drawn = Some((1, c));
-            }
+            // "splash/": the start picture is gone, its cases are not drawn
             "input" if case.starts_with("message/") && v.is_array() => {
                 let one = |l: &Value| (text(&l["Text"]), l["Scale"].as_i64().unwrap_or(0) as i32);
                 let lines: Vec<_> = v.as_array().unwrap().iter().map(one).collect();
-                drawn = Some((2, osd::picture(&lines)));
+                drawn = Some((1, osd::picture(&lines)));
             }
             "end" => {
                 if let Some((kind, c)) = drawn.take() {
@@ -157,7 +133,7 @@ fn same_pictures_as_go() {
             _ => {}
         }
     }
-    assert_eq!(seen, [23, 8, 6]);
+    assert_eq!(seen, [23, 6]);
 }
 
 fn home_view(v: &Value) -> home::View {

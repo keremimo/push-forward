@@ -375,7 +375,7 @@ Nothing here restarts Live or the Push app. The user turns the Push off and on.
 
 **Quiet start:** when Push Manager starts, the Push is prepared, and no running Push app has `push_hook.so` loaded, it runs its web page only. First it gives the buttons and the screen back to Live in the files `midiflt` and `framebuf`, if an app had them. It does not open the display memory, a MIDI port or Home, and it does not update the plugin racks. Routes that need the screen answer 503 (`/api/display/direct`: 409). `/api/midi/ports` answers with an empty list, and the header `X-Push-Hack-Note` says why. After **Turn it back on**, this lasts until the next start of Push Manager.
 
-If the Push app has the hook, the power cycle has not come yet, and Push Manager starts as always. In a quiet start it looks every 5 seconds if a Push app with the hook comes, for example because another installer put its old line back. Then it goes on as in a normal start, but does not touch the buttons and the screen, and shows no splash: an app may have them already.
+If the Push app has the hook, the power cycle has not come yet, and Push Manager starts as always. In a quiet start it looks every 5 seconds if a Push app with the hook comes, for example because another installer put its old line back. Then it goes on as in a normal start, but does not touch the buttons and the screen: an app may have them already.
 
 **Our own restarts** do not count as failed starts. Before each stop and each start of the Push app, `vst3scan.Ctl` runs `start-guard planned`. If this fails, the restart goes on.
 
@@ -1259,36 +1259,16 @@ DELETE /api/midi/led/states   → {"cleared": N}   (turns off all active LEDs, c
 
 ---
 
-## Startup splash (Approach C)
+## No picture at the start
 
-On every Push 3 boot, "Loading..." appears on the display via a two-stage handoff:
+When the Push starts, Push Manager and the hook show nothing of their own. The screen is the Push app's from
+the first frame. There was a "Loading..." picture until 1.0.0. It could only come 8 seconds after the Push app
+started, it covered the Push app's own start screen for 5 seconds, and it knew nothing about what was loading.
 
-### Stage A — the hook (instant, ~0ms after push3 starts)
-
-The hook writes a ready picture (`src/splash.bin`, BGR565) to `framebuf`, sets `mode=2` (takeover), and resets `frame_seq=0`. A background thread sleeps 10 seconds and resets to `mode=0` if push-manager never connects.
-
-The picture is drawn by `crates/push-draw/examples/splash.rs` (basicfont 7×13 @ 2×, white on black, centered 960×160).
-
-### Stage B — push-manager (starts when the hook grace ends)
-
-On the first successful shm connection, push-manager plays a starfield, once, for 5 seconds (`daemon/src/screen/stars.rs`): 150 stars fly out from the centre at 30 fps, over the static text "Loading..." on a small black plate. The version shows in small grey text at the bottom. Then it restores `mode=0`.
-
-The hook ignores the display mode for its first 8 seconds (`BOOT_GRACE_SECS`), and at a cold boot Push3 starts after push-manager. A splash that ran inside that time was never drawn, and the hook then showed the last frame, frozen. So the splash waits for Push3 to run (up to 90 s), writes its first frame and sets `mode=2` while the hook still ignores it, and starts the starfield when Push3 is 8 seconds old. It reads Push3's age from `/proc` (`daemon/src/screen/hook.rs`), so the hook needs no change. When push-manager restarts alone and Push3 is already old, the splash starts at once. If Push3 never appears, it is skipped.
-
-### Fallback
-
-If push-manager never starts (push-display deployed but push-manager not running), the hook's timer resets `mode=0` after 10 seconds, so Push's own UI always returns.
-
-### Regenerating the splash text
-
-```bash
-# Edit TEXT in crates/push-draw/examples/splash.rs. No product name in it.
-# Same text in hacks/push-manager/daemon/src/screen/stars.rs
-cargo run -p push-draw --example splash -- hacks/push-display/src/splash.bin
-cd hacks/push-display
-make          # rebuild push_hook.so with new splash
-./deploy.sh   # deploy + restart Push3
-```
+The hook still leaves the screen alone for its first 8 seconds (`BOOT_GRACE_SECS` in
+`hacks/push-display/hook/src/state.rs`). A hack that asks for the screen in that time gets it when the time
+is over. At its start the hook makes the picture in `framebuf` black, so that no old picture shows when a hack
+takes the screen before it has drawn.
 
 ---
 

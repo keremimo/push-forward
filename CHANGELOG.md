@@ -7,6 +7,10 @@ between minor versions).
 
 ## [Unreleased]
 
+### Removed
+
+- The "Loading..." picture at the start of the Push, in the hook and in Push Manager. It could only come 8 seconds after the Push app started, then it covered the Push app's own start screen for 5 seconds. Now the screen is the Push app's from the first frame. `push_hook.so` starts no thread of its own any more. A new `push_hook.so` loads at the next start of the Push app.
+
 ## [1.0.0] - 2026-12-27
 
 ### Added

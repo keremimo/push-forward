@@ -29,10 +29,8 @@ enum Wish {
 pub struct Osd {
     send: Mutex<Sender<Wish>>,
     wishes: Mutex<Option<Receiver<Wish>>>,
-    /// A message is there: the start picture ends.
+    /// A message is there.
     pub shown: AtomicBool,
-    /// The start picture runs, see `stars::at_start`.
-    pub start: AtomicBool,
 }
 
 impl Osd {
@@ -42,7 +40,6 @@ impl Osd {
             send: Mutex::new(send),
             wishes: Mutex::new(Some(wishes)),
             shown: AtomicBool::new(false),
-            start: AtomicBool::new(false),
         }
     }
 
@@ -73,7 +70,7 @@ struct Shown {
 /// What was there before the first of them.
 struct Before {
     mode: u32,
-    /// The list, Home, an app or the start picture had the screen: `mode` is theirs.
+    /// The list, Home or an app had the screen: `mode` is theirs.
     ours: bool,
     frame: Box<Frame>,
 }
@@ -119,8 +116,7 @@ pub fn run(p: &Arc<Push>) {
                     Some((old, before)) => (Some(old), before),
                     None => {
                         let mut frame = new_frame();
-                        // before `mode`: the start picture gives it back first
-                        let ours = p.osd.start.load(Ordering::SeqCst) || owned(p);
+                        let ours = owned(p);
                         let mode = p.mode();
                         let _ = p.screen.read(&mut frame);
                         (None, Before { mode, ours, frame })
@@ -268,20 +264,6 @@ mod tests {
         p.osd.pin_away();
         until("Home", || now(&p) == home);
         assert_eq!(p.mode(), OURS);
-    }
-
-    #[test]
-    fn live_comes_after_the_start_picture() {
-        let (p, _part) = push();
-        p.osd.start.store(true, Ordering::SeqCst);
-        p.write(&new_frame())
-            .and_then(|_| p.set_mode(OURS))
-            .unwrap();
-        let _away = pin(&p);
-        p.osd.start.store(false, Ordering::SeqCst); // it sees `shown`
-        p.osd.pin_away();
-        assert_eq!(p.mode(), LIVE);
-        assert!(!p.osd.shown.load(Ordering::SeqCst));
     }
 
     /// Gone again before anybody saw it, and never the other way round.
