@@ -24,7 +24,7 @@ These instructions are written for users of the macOS operating system. Windows 
 
 You install from a computer. Do you have the original Push Hack on your Push? Then read [Coming from Push Hack](#coming-from-push-hack) first.
 
-**With the installer app (easiest).** Download the app for your computer from the [Releases page](https://github.com/keremimo/push-forward/releases): there is one for macOS and one for Windows. Open it and follow its steps: it asks you to accept that you use PushForward at your own risk, finds your Push, connects to it with a code, and installs. The same app updates, repairs and uninstalls. The app is not registered with Apple or Microsoft yet, so your computer warns you at the first start. On a Mac, open it once, then press **Open Anyway** in System Settings > Privacy & Security. On Windows, press **More info**, then **Run anyway**.
+**With the installer app (easiest).** Download the app for your computer from the [Releases page](https://github.com/keremimo/push-forward/releases): there is one for macOS and one for Windows. Open it and follow its steps: it asks you to accept that you use PushForward at your own risk, finds your Push, connects to it with a code, and installs. The same app updates, repairs and uninstalls. The Mac app is signed and checked by Apple: unpack the ZIP file and open the app. The Windows app is not registered with Microsoft yet, so Windows warns you at the first start: press **More info**, then **Run anyway**.
 
 **With the scripts in this folder.** The rest of this part is for them.
 
