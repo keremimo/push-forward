@@ -22,6 +22,12 @@ tar = { version = "0.4", default-features = false }
 tokio = { version = "1", default-features = false, features = ["rt", "net", "signal", "sync", "time"] }
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider"] }
 
+# tests and clippy: the crates we use are built fast, our own code as it is. Without this a test that
+# packs 4 GB spent two minutes in the deflate of a debug build. Programs are not touched: they are
+# built with "service" and "release"
+[profile.dev.package."*"]
+opt-level = 3
+
 # panic unwinds: hook catches it, Push3 lives
 [profile.release]
 panic = "unwind"

@@ -291,7 +291,7 @@ fn nothing_in_it() {
     assert_eq!(python(&t.0.join("x.zip")), "None 0 0\n");
 }
 
-/// Over 65,535 files, and one with a hole over 4 GB between small ones.
+/// Over 65,535 files.
 #[test]
 fn long_numbers() {
     let t = Temp::new();
@@ -305,7 +305,15 @@ fn long_numbers() {
     zip(&set, &t.0.join("x.zip")).unwrap();
     assert!(python(&t.0.join("x.zip")).starts_with("None 66000 0\n"));
     unzip(&t.0.join("x.zip"));
+}
 
+/// A file with a hole over 4 GB between small ones. All 4 GB go through the packer, which takes
+/// minutes in a test build. `numbers_of_a_file` and `far_behind` check the long numbers each time,
+/// without the bytes.
+#[test]
+#[ignore = "4 GB: make test-rust-long, before a release"]
+fn slow_long_numbers_of_a_big_file() {
+    let t = Temp::new();
     let big = t.0.join("big");
     fs::create_dir(&big).unwrap();
     fs::write(big.join("a"), "a").unwrap();

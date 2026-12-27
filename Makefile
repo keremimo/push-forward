@@ -48,7 +48,7 @@ test-all: test vet test-race test-manager test-remote-script test-hacks test-scr
 	scripts/third-party.sh check
 	scripts/rust-program.sh --forget
 	$(MAKE) -C hacks/push-display test-guard test-rust
-	$(MAKE) -C hacks/push-manager test-rust
+	$(MAKE) -C hacks/push-manager test-rust test-rust-long test-rust-push
 	$(MAKE) -C hacks/push-catalog test-rust
 
 vet:

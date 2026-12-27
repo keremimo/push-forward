@@ -74,7 +74,7 @@ cargo test -p push-screen   # files shared with the hook, in Rust: the steps rec
 crates/plugin-link/build.sh --test   # the live link in front of a plugin, with a made-up plugin (Docker). OUT in place of --test builds it
 make -C hacks/push-manager test-drives   # Files on made-up USB drives: pulled out, full, mounted in a folder (Docker)
 make -C hacks/push-manager test-live   # Live comes back when Push Manager is killed in a restart, or push3 hangs (Docker)
-make -C hacks/push-manager test-rust   # the part of push-manager in Rust (Docker). After a change of its sources: make -C hacks/push-manager rust
+make -C hacks/push-manager test-rust   # push-manager's tests, on this computer's processor (Docker). As x86-64, as on the Push: test-rust-push (make test-all runs both)
 crates/push-screen/tests/hook.sh   # push-screen against the real hook: shows our picture, holds the buttons (Docker). After make -C hacks/push-display rust also with that file
 crates/compare/fonts.sh --check    # crates/push-draw/src/fonts.bin is still what Go draws (Go, Docker). After a change of a font: fonts.sh
 crates/compare/record.sh --check   # what the Go code draws, sends and stores is still what crates/compare/rec/ says (Go, Docker). After a wanted change: record.sh

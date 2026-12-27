@@ -9,7 +9,8 @@
 # PUSH_HACK_VERSION, _NAME, _SLUG, _UPDATE_URL, _CATALOG_URL, _BRIDGE_URL, _HOME_URL, _HELP_URL and _RELEASE_KEYS go into the program (the
 # Makefiles set them).
 # BOX_OPTIONS: more options for docker run, in all three. TEST_ARGS: for cargo test, only --test.
-# NATIVE=1: its tests on this computer's own processor, for tests that Rosetta stops (only --test).
+# NATIVE=1: on this computer's own processor, not as an x86-64 program under Rosetta: three times as fast
+# on a Mac with Apple silicon, and no test is stopped by Rosetta (only --test and --clippy).
 # Cargo's downloads stay in build/cargo of the folder it is called from.
 # --test and --clippy keep what they built in Docker volumes, one set for each folder of the repo and each
 # processor: the next stage, and the next run, build only what changed. A program (the first form) is always
@@ -20,7 +21,7 @@ set -euo pipefail
 IMAGE=rust:1.92.0-bullseye@sha256:c6d501c039204c21e9fa374f234bd41bdc8b36cfd455a407ef145d9bef19f2b7
 TARGET=x86_64-unknown-linux-musl
 PLATFORM=linux/amd64
-if [ -n "${NATIVE:-}" ] && [ "${1:-}" = --test ] && [ "$(docker version --format '{{.Server.Arch}}')" = arm64 ]; then
+if [ -n "${NATIVE:-}" ] && { [ "${1:-}" = --test ] || [ "${1:-}" = --clippy ]; } && [ "$(docker version --format '{{.Server.Arch}}')" = arm64 ]; then
     TARGET=aarch64-unknown-linux-musl
     PLATFORM=linux/arm64
 fi

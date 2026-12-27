@@ -260,10 +260,10 @@ crates that it uses, of the Python helpers, of the rack template
 (`core/livedevice/templates/vst3-instrument.adg.xml`), of `VERSION`, `brand.env`, `keys/` or `hack.json`, of
 `scripts/rust-program.sh`, or of the root `Cargo.toml` and `Cargo.lock`. The same sources give the same bytes.
 
-`make test-rust` (Docker) builds its tests once for each processor and runs them four times: as they are, those of restarts and
-scripts and the one that measures memory on the processor of this computer (Rosetta on a Mac can freeze a program there, and
-makes each process bigger), with a real mount (`SYS_ADMIN`), and with
-FAT and ext4 images that are pulled out in the middle (`--privileged`, because of the loop devices). How the whole
+`make test-rust` (Docker) builds its tests once and runs them three times, on the processor of this computer:
+all of them, then the one with a real mount (`SYS_ADMIN`), then those with
+FAT and ext4 images that are pulled out in the middle (`--privileged`, because of the loop devices).
+`make test-rust-push` runs them as x86-64 programs, as on the Push (Rosetta on a Mac), before a release. How the whole
 program is measured is in `hacks/push-manager/test/README.md`.
 
 ### The live link

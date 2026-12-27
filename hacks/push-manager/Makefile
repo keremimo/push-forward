@@ -37,7 +37,7 @@ STAMP      = PUSH_HACK_VERSION='$(VERSION)' PUSH_HACK_NAME='$(call brand,NAME)' 
              PUSH_HACK_HOME_URL='$(call brand,HOME_URL)' PUSH_HACK_HELP_URL='$(call brand,HELP_URL)' \
              PUSH_HACK_RELEASE_KEYS='$(KEYS)'
 
-.PHONY: plugin-link web-view all build release-check test-rust clean
+.PHONY: plugin-link web-view all build release-check test-rust test-rust-long test-rust-push clean
 
 all: build
 
@@ -69,24 +69,35 @@ web-view:
 	../../crates/web-view/build.sh $(CURDIR)/daemon/src/plugins/window/web-view.dll
 	../../scripts/program-sources.sh view >daemon/src/plugins/window/web-view.sources
 
-# Its tests, only on Linux (Docker)
+# Its tests, only on Linux (Docker), on this computer's own processor: our code has nothing in it that
+# depends on the processor, and as x86-64 programs under Rosetta the same tests take three times as long.
+# What they built stays (scripts/rust-program.sh), so each stage after the first builds nothing.
+# As on the Push: test-rust-push
 test-rust:
-	../../scripts/rust-program.sh --clippy push-manager
+	NATIVE=1 ../../scripts/rust-program.sh --clippy push-manager
 	@# SYS_NICE: Live gets nice 0 back, as root on the Push can
-	BOX_OPTIONS="--cap-add SYS_NICE" TEST_ARGS="-- --skip live::guard::tests --skip run::tests --skip tests::many_connections_need_little_memory" \
-	  ../../scripts/rust-program.sh --test push-manager
-	@# Rosetta can stop a program for minutes when many processes start at once: these count seconds.
-	@# And its translator is in the memory of each process, 9 MB more: the test of memory counts kB
-	NATIVE=1 BOX_OPTIONS="--cap-add SYS_NICE" TEST_ARGS="--bin push-manager -- live:: run:: owner:: tests::many_connections_need_little_memory" \
-	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "[1-9][0-9]* passed; 0 failed" >/dev/null
+	NATIVE=1 BOX_OPTIONS="--cap-add SYS_NICE" ../../scripts/rust-program.sh --test push-manager
 	@# with real drives, in a container of its own: it may mount
-	BOX_OPTIONS="--cap-add SYS_ADMIN --security-opt apparmor=unconfined" \
+	NATIVE=1 BOX_OPTIONS="--cap-add SYS_ADMIN --security-opt apparmor=unconfined" \
 	  TEST_ARGS="--bin push-manager -- --ignored --exact system::tests::real_drives" \
 	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "1 passed" >/dev/null
 	@# drives that are pulled out, full, mounted in a folder, or hang (/dev/fuse): loop devices need --privileged.
 	@# One at a time: some look at what is not written yet, and a sync of another test writes it
-	BOX_OPTIONS=--privileged TEST_ARGS="--bin push-manager -- --ignored --test-threads=1 real_disks" \
+	NATIVE=1 BOX_OPTIONS=--privileged TEST_ARGS="--bin push-manager -- --ignored --test-threads=1 real_disks" \
 	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "[1-9][0-9]* passed; 0 failed" >/dev/null
+
+# Tests that take minutes, before a release (make test-all): their names begin with slow_
+test-rust-long:
+	NATIVE=1 TEST_ARGS="--bin push-manager -- --ignored slow_" \
+	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "[1-9][0-9]* passed; 0 failed" >/dev/null
+
+# The same as x86-64 programs, as on the Push. Before a release (make test-all). On a Mac this is Rosetta.
+# Rosetta can stop a program for minutes when many processes start at once: the tests that count seconds
+# are left out here. And its translator is in the memory of each process, 9 MB more: so is the test of memory
+test-rust-push:
+	../../scripts/rust-program.sh --clippy push-manager
+	BOX_OPTIONS="--cap-add SYS_NICE" TEST_ARGS="-- --skip live::guard::tests --skip run::tests --skip tests::many_connections_need_little_memory" \
+	  ../../scripts/rust-program.sh --test push-manager
 
 clean:
 	rm -rf $(BUILD_DIR) $(BINARY)

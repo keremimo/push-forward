@@ -490,8 +490,20 @@ fn cut_job(sh: &mut Shop, case: &Case, how: How, n: usize) -> Option<Result<(), 
     cut::at(how, n, move || act(&part)).0
 }
 
+/// Each case on a thread of its own, all at once: a case has its own folder, and a cut belongs to the
+/// thread that asked for it (`cut`). One after the other they took a minute.
+fn all_at_once(cases: &[&'static Case], f: impl Fn(&'static Case) + Sync) {
+    std::thread::scope(|s| {
+        for &case in cases {
+            let f = &f;
+            s.spawn(move || f(case));
+        }
+    });
+}
+
 fn each(from: usize, to: usize, how: How) {
-    for case in &CASES[from..to] {
+    let cases: Vec<_> = CASES[from..to].iter().collect();
+    all_at_once(&cases, |case| {
         let (all, steps) = known(case);
         assert!(steps > 2, "{}", case.name);
         println!("{how:?}: {}, {steps} steps", case.name);
@@ -510,7 +522,7 @@ fn each(from: usize, to: usize, how: How) {
             }
             check(&mut sh, &known, case, &at);
         }
-    }
+    });
 }
 
 const N: usize = CASES.len();
@@ -572,7 +584,8 @@ fn an_error_is_taken_back_at_once() {
 /// Killed, and at the start after it again, before each step of that.
 #[test]
 fn killed_again_at_the_start() {
-    for case in CASES {
+    let cases: Vec<_> = CASES.iter().collect();
+    all_at_once(&cases, |case| {
         let (all, steps) = known(case);
         for n in 1..=steps {
             for again in 1.. {
@@ -592,5 +605,5 @@ fn killed_again_at_the_start() {
                 }
             }
         }
-    }
+    });
 }
