@@ -445,7 +445,7 @@ impl Guard {
     fn begin(&self) -> Done<Change<'_>> {
         let lock = self.change.lock().unwrap_or_else(PoisonError::into_inner);
         if self.late.load(Ordering::SeqCst) {
-            let text = "The hacks are still being turned on. Try again in a moment.";
+            let text = "The add-ons are still being turned on. Try again in a moment.";
             return Err(Trouble::Busy(text.into()));
         }
         self.running.store(true, Ordering::SeqCst);
@@ -474,7 +474,7 @@ impl Guard {
             }
             Err(Failed::Ran(e)) => {
                 let text =
-                    "Not every hack could be turned off, so your Push is not ready for an update";
+                    "Not every add-on could be turned off, so your Push is not ready for an update";
                 e.within(|e| format!("{text}: {e}"))
             }
             Ok(()) => {
@@ -494,7 +494,10 @@ impl Guard {
         }
         if let Err(back) = self.resume() {
             // first: the Push's screen cuts a long text at its end
-            let back = format!("Not every hack could be turned on again: {}.", back.text());
+            let back = format!(
+                "Not every add-on could be turned on again: {}.",
+                back.text()
+            );
             error = error.within(|e| format!("{back} {e}"));
         }
         Err(error)
@@ -535,7 +538,7 @@ impl Guard {
         if hacks {
             self.resume().map_err(|e| {
                 let text =
-                    "'s screen is not held back any more, but not every hack could be turned on";
+                    "'s screen is not held back any more, but not every add-on could be turned on";
                 e.within(|e| format!("{NAME}{text}: {e}"))
             })?;
             if [GUARD, WATCHER].contains(&&*state.reason) {

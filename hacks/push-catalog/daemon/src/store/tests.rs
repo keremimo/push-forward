@@ -375,7 +375,7 @@ fn repair_without_a_list_turns_all_on() {
     t.json("d", "broken");
     let said = t.good(t.all(repair));
     assert!(
-        said.starts_with(">> no list of hacks that were on — turning on all: a b\n"),
+        said.starts_with(">> no list of add-ons that were on — turning on all: a b\n"),
         "{said}"
     );
     assert!(t.linked("a") && t.linked("b") && !t.linked("push-manager"));
@@ -544,7 +544,7 @@ fn what_is_on_cannot_be_written_down_stop_nothing() {
     t.json("b", "broken\n");
     assert_eq!(
         t.bad(t.all(suspend)),
-        "error: cannot write down which hacks are on (bad hack.json?): nothing stopped\n"
+        "error: cannot write down which add-ons are on (bad hack.json?): nothing stopped\n"
     );
     assert!(t.linked("a"));
 }
@@ -554,11 +554,11 @@ fn nothing_there_at_all() {
     let t = Push::new();
     fs::remove_dir_all(&t.p.push_hack).unwrap();
     assert_eq!(installed(&t.p), []);
-    assert_eq!(t.good(t.all(repair)), ">> no hacks installed\n");
+    assert_eq!(t.good(t.all(repair)), ">> no add-ons installed\n");
     assert_eq!(t.good(t.all(suspend)), "");
     assert_eq!(
         t.good(t.all(resume)),
-        ">> no list of hacks that were on — nothing to turn on\n"
+        ">> no list of add-ons that were on — nothing to turn on\n"
     );
     t.good(t.all(remember));
     for (f, want) in [
@@ -568,7 +568,7 @@ fn nothing_there_at_all() {
         ),
         (disable, "is not installed"),
     ] {
-        assert_eq!(t.bad(t.act(f, "a")), format!("error: hack 'a' {want}\n"));
+        assert_eq!(t.bad(t.act(f, "a")), format!("error: add-on 'a' {want}\n"));
     }
     assert_eq!(t.good(t.act(remove, "a")), ">> removed a\n");
     assert!(!t.p.push_hack.exists());
@@ -777,12 +777,12 @@ fn what_is_nowhere_is_not_installed() {
     t.on(&["b"]);
     t.enabled("b\n");
     t.script("a"); // alone it says nothing
-    let want = "error: hack 'a' is not installed\n";
+    let want = "error: add-on 'a' is not installed\n";
     assert_eq!(t.bad(t.act(disable, "a")), want);
     t.list_is("b\n");
     // fine, but without a service: as before
     t.hack("c", "");
-    let want = "error: hack 'c' has no service to disable\n";
+    let want = "error: add-on 'c' has no service to disable\n";
     assert_eq!(t.bad(t.act(disable, "c")), want);
     // core is never listed, and never off for that
     t.json("push-manager", "broken");

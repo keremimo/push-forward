@@ -461,7 +461,7 @@ apply_display() {
 say_screen_off() {
     [[ "${DRY_RUN}" == false ]] || return 0
     case "$(push_exec_root "cat '${PUSH_HACK_REMOTE_DIR}/hacks/push-display/guard/off' 2>/dev/null" || true)" in
-        update) warn "You pressed Prepare for update before, so ${NAME}'s screen and your hacks are still off. To bring them back, run ./scripts/install.sh --repair." ;;
+        update) warn "You pressed Prepare for update before, so ${NAME}'s screen and your add-ons are still off. To bring them back, run ./scripts/install.sh --repair." ;;
         crashes) warn "Live or the Push app stopped several times, so ${NAME}'s screen stays off. To turn it on, use Try again in Push Manager." ;;
     esac
 }
@@ -512,7 +512,7 @@ check_found() {
         return 0
     fi
     info "Found on your Push: Push Hack by Federico Pepe ${found#|}"
-    echo "  Your hacks, plugins and files stay. Its programs are replaced."
+    echo "  Your add-ons, plugins and files stay. Its programs are replaced."
     [[ "${YES}" == false && "${DRY_RUN}" == false ]] || return 0
     echo -n "  Go on? [y/N] "
     read -r answer || true
@@ -627,16 +627,16 @@ repair() {
             "$(hack_json_field "${REPO_ROOT}/hacks/${hack_id}/hack.json" "port")"
     done
 
-    info "Bringing back your hacks..."
+    info "Bringing back your add-ons..."
     maybe push_exec_root "'${PUSH_HACK_REMOTE_DIR}/hacks/push-catalog/push-catalog' -repair" || hacks_rc=$?
     case "${hacks_rc}" in
         # Push Manager's note "your hacks are off"
         0) maybe push_exec_root "rm -f '${guard}/suspended'" ;;
         255) die "The connection to your Push was lost." ;;
-        75) HACKS_NOTE="Push Catalog was busy, so your hacks were not turned on. Run --repair again." ;;
+        75) HACKS_NOTE="Push Catalog was busy, so your add-ons were not turned on. Run --repair again." ;;
         # Go's flag package: does not know -repair
-        2) HACKS_NOTE="The Catalog on your Push is too old to bring back your hacks. Run ./scripts/install.sh, then this again." ;;
-        *) HACKS_NOTE="Not every hack could be turned on, see above. Run --repair again." ;;
+        2) HACKS_NOTE="The Catalog on your Push is too old to bring back your add-ons. Run ./scripts/install.sh, then this again." ;;
+        *) HACKS_NOTE="Not every add-on could be turned on, see above. Run --repair again." ;;
     esac
 
     apply_display

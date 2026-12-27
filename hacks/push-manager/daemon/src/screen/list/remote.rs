@@ -69,7 +69,7 @@ fn refresh(port: u16, path: &str, tab: &Mutex<State>) {
     let mut s = lock(tab);
     s.read = Some(Instant::now());
     let Some(view) = view else {
-        s.error = "hack not responding - is it running?".into();
+        s.error = "add-on not responding - is it running?".into();
         return;
     };
     s.error.clear();

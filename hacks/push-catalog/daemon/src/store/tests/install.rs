@@ -275,7 +275,7 @@ fn a_hack_that_cannot_be_installed() {
     assert_eq!(s.t.bad(s.install("../a")), "error: invalid id: ../a\n");
     assert!(s.site.asked().is_empty());
     s.simple("a", "1", json!({}));
-    assert_eq!(s.t.bad(s.install("nope")), "error: no such hack: nope\n");
+    assert_eq!(s.t.bad(s.install("nope")), "error: no such add-on: nope\n");
     s.hacks[0]["release_url"] = Value::Null;
     s.catalog();
     let want = "error: catalog entry 'a' has no github_repo or release_url\n";
@@ -304,7 +304,7 @@ fn an_error_changes_nothing() {
     let path = |path: &Path| json(&json!({"install_path": path}).to_string());
     let binary = "a was not installed: its hack.json names a binary that is not allowed\n";
     let bad_path =
-        "a was not installed: its install_path is not a folder of a hack in Remote Scripts";
+        "a was not installed: its install_path is not a folder of an add-on in Remote Scripts";
     let unpack = "the archive of a cannot be unpacked: ";
     for (data, why) in [
         (whole[..whole.len() / 2].to_vec(), unpack),
@@ -336,7 +336,7 @@ fn an_error_changes_nothing() {
         (json(r#"{"install_path":5}"#), bad_path),
         (
             path(&scripts.join("A")),
-            "hack 'a' declares install_path but has no remote-script/ payload\n",
+            "add-on 'a' declares install_path but has no remote-script/ payload\n",
         ),
     ] {
         s.publish("a", "2", &data, json!({}));

@@ -310,7 +310,7 @@ impl Tab for Catalog {
         });
         let crumb = match s.hacks.get(s.cursor.at) {
             Some(hack) => hack.origin(),
-            None => format!("Catalog - {} hacks", s.hacks.len()),
+            None => format!("Catalog - {} add-ons", s.hacks.len()),
         };
         let view = ListView {
             rows: &rows.collect::<Vec<_>>(),
@@ -318,7 +318,7 @@ impl Tab for Catalog {
             scroll: s.cursor.scroll as i32,
             breadcrumb: &crumb,
             status: &s.status,
-            empty_text: "No hacks - is the push-catalog daemon running?",
+            empty_text: "No add-ons - is the push-catalog daemon running?",
         };
         render_list(c, t, &view, TOP, W, ROW, BOTTOM);
         let (done, total) = s.done;

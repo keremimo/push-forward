@@ -9,9 +9,9 @@ mod run;
 #[cfg(test)]
 mod tests;
 
+pub use crate::files::place::Moment;
 pub use host::{DOWNLOAD, Host};
 pub use installer::{DESKTOP_SIZE, FULL, KIND, is_full};
-pub use crate::files::place::Moment;
 pub use priority::watch;
 pub use run::{JOB, Own, Wine, end_dead, memory, new_job, run_beside};
 

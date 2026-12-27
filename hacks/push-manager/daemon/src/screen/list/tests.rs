@@ -1,6 +1,7 @@
 use super::super::tests::{hash, hash_canvas, push, recording};
 use super::*;
 use crate::tests::part::Part;
+use push_draw::widgets::{ListView, render_list};
 use push_draw::{encode, new_frame};
 use serde_json::json;
 use std::collections::HashMap;
@@ -315,15 +316,35 @@ fn same_as_go() {
                     call(calls, line);
                 }
             }
+            // Go's list without rows, with the words of today
+            "RenderList" if case == "Catalog/loading" || case == "Catalog/empty" => {
+                let a = &line[1];
+                assert!(a[0] == "default" && a[1]["Rows"].as_array().unwrap().is_empty());
+                let text = |name: &str| new_words(a[1][name].as_str().unwrap_or(""));
+                let [crumb, status, empty] = ["Breadcrumb", "Status", "EmptyText"].map(text);
+                let view = ListView {
+                    rows: &[],
+                    cursor: 0,
+                    scroll: 0,
+                    breadcrumb: &crumb,
+                    status: &status,
+                    empty_text: &empty,
+                };
+                let int = |i: usize| a[i].as_i64().unwrap() as i32;
+                let to = calls.as_mut().unwrap();
+                render_list(to, &Theme::DEFAULT, &view, int(2), int(3), int(4), int(5));
+            }
             "end" => {
                 if let Some((c, _)) = &drawn {
                     let calls = calls.take().unwrap();
                     if case.starts_with("Midi/monitor")
                         || case.starts_with("System/")
                         || case.starts_with("Plugins/scan o")
+                        || case == "Catalog/loading"
+                        || case == "Catalog/empty"
                     {
                         // one event has a value that no button has, see `call`. Else `above` is enough.
-                        // System: "Restart Live" is newer
+                        // System: "Restart Live" is newer. Catalog: "add-ons", see `new_words`
                         let above = FRAME_W * BOTTOM as usize;
                         if c.pixels()[..above] != calls.pixels()[..above] {
                             wrong.push(case.clone());
@@ -362,6 +383,13 @@ fn fresh() -> (Arc<Push>, Option<Part>) {
 /// Of the question about the scan.
 const NEW_TEXT: &str = "Live restarts. If your Set has changes, it asks if it should save them.";
 
+/// Users read "add-ons" now. Go wrote "hacks".
+fn new_words(text: &str) -> String {
+    let text = text.replace("Hacks stop now", "Add-ons stop now");
+    let text = text.replace("Catalog - 0 hacks", "Catalog - 0 add-ons");
+    text.replace("No hacks - is", "No add-ons - is")
+}
+
 /// Does what Go did.
 fn call(c: &mut Canvas, line: &Value) {
     let a = &line[1];
@@ -376,6 +404,7 @@ fn call(c: &mut Canvas, line: &Value) {
     } else {
         let text = a[2].as_str().unwrap().replace("31 12C", "31 2C");
         let text = text.replace("Live restarts. The current set is lost.", NEW_TEXT);
+        let text = new_words(&text);
         draw(c, int(0), int(1), &text, color(3));
     }
 }

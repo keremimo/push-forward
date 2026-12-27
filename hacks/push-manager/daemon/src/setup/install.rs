@@ -236,7 +236,7 @@ impl Work {
             Err((how, said)) => {
                 log::line(&format!("hacks: {how}: {said}"));
                 self.note(
-                    "Not every hack could be turned on. You can turn them on in the Catalog."
+                    "Not every add-on could be turned on. You can turn them on in the Catalog."
                         .into(),
                 );
             }

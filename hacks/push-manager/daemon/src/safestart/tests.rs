@@ -555,7 +555,7 @@ fn a_hack_that_stays_on_means_not_ready() {
     let p = Push::new(&[]);
     p.catalog(BAD, "echo '>> a: on'");
     let e = p.prepare_fails("b: could not be turned off");
-    let text = "Not every hack could be turned off, so your Push is not ready for an update: b: could not be turned off";
+    let text = "Not every add-on could be turned off, so your Push is not ready for an update: b: could not be turned off";
     assert_eq!(e.text(), text);
     assert_eq!(p.calls(), ["-suspend off=", "-resume off="]);
     p.is("on", "", "on");
@@ -565,14 +565,14 @@ fn a_hack_that_stays_on_means_not_ready() {
     let e = p.prepare_fails("b: could not");
     assert!(
         e.text()
-            .starts_with("Not every hack could be turned on again: c: could not be turned on. ")
+            .starts_with("Not every add-on could be turned on again: c: could not be turned on. ")
     );
     // no list: the program says so on one line
     p.catalog(
-        r#"echo "error: cannot write down which hacks are on: nothing stopped" >&2; exit 1"#,
+        r#"echo "error: cannot write down which add-ons are on: nothing stopped" >&2; exit 1"#,
         OK,
     );
-    p.prepare_fails(": cannot write down which hacks are on: nothing stopped");
+    p.prepare_fails(": cannot write down which add-ons are on: nothing stopped");
 
     let mut p = Push::new(&[]);
     p.set().catalog = "/none".into();
@@ -724,7 +724,7 @@ fn trouble_on_the_way_back_is_said() {
         p.guard.prepare().unwrap();
         p.put("guard/last", "update\n");
         p.catalog(OK, resume);
-        p.on_fails("not every hack could be turned on");
+        p.on_fails("not every add-on could be turned on");
         p.is("off", "suspended", "on");
         p.catalog(OK, OK);
         p.guard.screen_on().unwrap();

@@ -46,7 +46,7 @@ const TEXTS: [(&str, &str); 4] = [
 const ASK: [&str; 4] = [
     "Prepare for update?",
     concat!(
-        "Hacks stop now, and ",
+        "Add-ons stop now, and ",
         env!("PRODUCT"),
         "'s screen is off after the next start. Continue?"
     ),

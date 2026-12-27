@@ -28,7 +28,7 @@ print_banner() {
     clear
     echo ""
     echo -e "${BLUE}${BOLD} ${NAME}${NC}"
-    echo " An UNOFFICIAL extensible hack framework for Ableton Push 3 Standalone"
+    echo " An UNOFFICIAL framework for add-ons on Ableton Push 3 Standalone"
 }
 
 # A line of a warning box, 62 wide

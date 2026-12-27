@@ -307,7 +307,7 @@ impl<'a, 'b> Lines<'a, 'b> {
 /// list (from before there was one): all on. List first, so a repair cut short can run again.
 pub fn repair(p: &Places, say: Say) -> Done {
     if !p.hacks().is_dir() {
-        say(">> no hacks installed");
+        say(">> no add-ons installed");
         return Ok(());
     }
     if let Err(e) = fs::create_dir_all(p.logs()) {
@@ -324,7 +324,7 @@ pub fn repair(p: &Places, say: Say) -> Done {
             write_list(p, all.clone(), say)?;
             let names: String = all.iter().flat_map(|id| [" ", id]).collect();
             say(&format!(
-                ">> no list of hacks that were on — turning on all:{names}"
+                ">> no list of add-ons that were on — turning on all:{names}"
             ));
             all
         }
@@ -371,7 +371,7 @@ pub fn suspend(p: &Places, say: Say) -> Done {
         return Ok(());
     }
     let Some(mut ids) = list(p, say)? else {
-        let why = "cannot write down which hacks are on (bad hack.json?): nothing stopped";
+        let why = "cannot write down which add-ons are on (bad hack.json?): nothing stopped";
         return fail(say, why);
     };
     // on but not listed: list it first, or it stays off. listed but off stays
@@ -394,7 +394,7 @@ pub fn suspend(p: &Places, say: Say) -> Done {
 /// Listed hacks on again.
 pub fn resume(p: &Places, say: Say) -> Done {
     let Some(ids) = list(p, say)? else {
-        say(">> no list of hacks that were on — nothing to turn on");
+        say(">> no list of add-ons that were on — nothing to turn on");
         return Ok(());
     };
     let mut done = Ok(());
@@ -446,7 +446,7 @@ pub fn enable(p: &Places, id: &str, say: Say) -> Done {
         return fail(say, &format!("{id} is {HALF}"));
     }
     if !p.script(id).is_file() {
-        let why = format!("hack '{id}' has no service to enable — was it installed?");
+        let why = format!("add-on '{id}' has no service to enable — was it installed?");
         return fail(say, &why);
     }
     if !is_core(id) {
@@ -481,12 +481,12 @@ pub fn disable(p: &Places, id: &str, say: Say) -> Done {
     if !folder && !service::has_link(p, id) {
         let ids = list(p, say)?.unwrap_or_default();
         if !ids.iter().any(|i| i == id) {
-            return fail(say, &format!("hack '{id}' is not installed"));
+            return fail(say, &format!("add-on '{id}' is not installed"));
         }
     }
     let trouble = trouble(&p.hack(id));
     if trouble.is_none() && !p.script(id).is_file() && !is_half(p, id) {
-        return fail(say, &format!("hack '{id}' has no service to disable"));
+        return fail(say, &format!("add-on '{id}' has no service to disable"));
     }
     let (mut listed, mut why) = (Ok(()), String::new());
     if trouble.is_some() && folder && !p.list().is_file() {
@@ -566,7 +566,7 @@ fn remove_payload(p: &Places, hack: &HackJson, say: Say) -> Done {
         None => {
             let shown = path.escape_debug(); // one line, whatever is in it
             say(&format!(
-                ">> left {shown} alone: not a folder of a hack in Remote Scripts"
+                ">> left {shown} alone: not a folder of an add-on in Remote Scripts"
             ));
             Ok(())
         }

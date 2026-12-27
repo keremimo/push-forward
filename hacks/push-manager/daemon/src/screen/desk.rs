@@ -379,8 +379,8 @@ mod tests {
     fn why_the_catalog_refuses() {
         let why = |status, body: &str| refusal(status, body.as_bytes());
         assert_eq!(why(200, r#"{"ok":true,"output":">> enabled a\n"}"#), None);
-        let no = r#"{"ok":false,"output":">> x\nerror: hack 'a' has no service — to enable\n"}"#;
-        let text = "hack 'a' has no service  to enable";
+        let no = r#"{"ok":false,"output":">> x\nerror: add-on 'a' has no service — to enable\n"}"#;
+        let text = "add-on 'a' has no service  to enable";
         assert_eq!(why(200, no).as_deref(), Some(text));
         assert_eq!(why(409, "busy\n").as_deref(), Some("busy"));
         let nothing = Some("the catalog refused it");

@@ -45,7 +45,7 @@ confirm() {
         echo "  ║                    !!! --purge WARNING !!!                     ║"
         echo "  ║                                                                ║"
         box_line "This will permanently delete ALL ${SLUG} data on Push:"
-        echo "  ║  binaries, configs, logs, and any hack-specific files.         ║"
+        echo "  ║  binaries, configs, logs, and the files of your add-ons.       ║"
         echo "  ║  This action CANNOT be undone.                                 ║"
         echo "  ║                                                                ║"
         echo "  ║  Kept: your own plugins that Push Manager replaced. They move  ║"

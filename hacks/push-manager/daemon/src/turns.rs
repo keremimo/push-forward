@@ -16,7 +16,7 @@ pub const UPDATE: &str = concat!(
     " is being updated. Try again when it is done."
 );
 const CHANGE: &str = "Something else is being changed. Try again in a moment.";
-const HACKS: &str = "Hacks are being turned off or on. Try again when it is done.";
+const HACKS: &str = "Add-ons are being turned off or on. Try again when it is done.";
 
 /// So long after a stop of Live we believe that somebody starts it.
 const GUARD: Duration = Duration::from_secs(180);

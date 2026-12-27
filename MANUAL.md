@@ -2,7 +2,7 @@
 
 This is a simple getting started guide that explains how to install, uninstall, configure and use **<!-- brand -->PushForward<!-- /brand -->**. The rest of this manual calls it "this software".
 
-It is based on Push Hack by Federico Pepe and contributors. Some hacks still write "Push Hack" or "Push Manager" in their texts. They mean this software too.
+It is based on Push Hack by Federico Pepe and contributors. Some add-ons still write "Push Hack" or "Push Manager" in their texts. They mean this software too.
 
 Please remember that this software is **unofficial**. Ableton, Live and Push are trademarks of Ableton AG. This project is not made, supported or approved by Ableton.
 
@@ -64,7 +64,7 @@ Browse to the downloaded folder and run the uninstall script:
 
 `./scripts/uninstall.sh`
 
-This also removes the hacks that you got from the Catalog. It does not remove the plugins that you installed on the Plugins page, or their presets. To remove them too, use the Plugins page before you uninstall.
+This also removes the add-ons that you got from the Catalog. It does not remove the plugins that you installed on the Plugins page, or their presets. To remove them too, use the Plugins page before you uninstall.
 
 If you want to remove ALL the data, add the --purge flag
 
@@ -77,7 +77,7 @@ This deletes the folder `/data/push-hack`. Your own plugins that Push Manager re
 You have the original Push Hack by Federico Pepe on your Push. Install this software over it, once, from a computer: run `./scripts/install.sh`, see [Installing](#installing). An update by button from the original to this software is not possible.
 
 - The script says what it found on your Push and asks before it goes on.
-- Your hacks, their settings and your plugins stay. Hacks made for the original are meant to work here too.
+- Your add-ons, their settings and your plugins stay. Add-ons made for the original are meant to work here too. The original calls them hacks.
 - The programs of the original are replaced: Push Manager, Push Catalog, the screen, and the PushHack Remote Script. There are never two of them side by side. **The last installer wins.**
 - Live and the Push app restart once at the end. Save your work first.
 
@@ -85,8 +85,8 @@ Do not use the original's Push Hack Installer, or its update button, while you w
 
 ### Going back
 
-1. Did you press **Prepare for update**? Then press **Turn it back on** in Push Manager first, and turn your Push off and on. The original does not know this note, and your hacks would stay off.
-2. Install the original over this software, as its manual says. Your hacks stay.
+1. Did you press **Prepare for update**? Then press **Turn it back on** in Push Manager first, and turn your Push off and on. The original does not know this note, and your add-ons would stay off.
+2. Install the original over this software, as its manual says. Your add-ons stay.
 
 The original has no check before each start and no **Plugins** page. Your plugins and presets stay. We have not tested Windows plugins and **Edit live** without our Push Manager. So before you go back, remove Windows plugins on the **Plugins** page, turn **Edit live** off for the others, and press **Restart Live**.
 
@@ -145,7 +145,7 @@ Open the System tab. In the card **... UPDATE** with the name of this software:
 - **The release has a new display hook.** The update refuses until you restart Push. Push Manager never restarts Push itself, because that ends your Live session.
 - **The display hook file changes.** Push Manager puts the new file in place. Push loads it at the next restart.
 
-The update changes only Push Manager, Push Catalog, the display hook, the check that runs before each start, and the PushHack Remote Script. It does not change hacks that you installed from the Catalog.
+The update changes only Push Manager, Push Catalog, the display hook, the check that runs before each start, and the PushHack Remote Script. It does not change add-ons that you installed from the Catalog.
 
 The original Push Hack does not update to this software. See [Coming from Push Hack](#coming-from-push-hack).
 
@@ -161,14 +161,14 @@ You have two ways to get ready.
 2. Turn your Push off and on with its power button.
 3. Start the update in Push's settings.
 4. After the update, run `./scripts/install.sh`. It may ask you to trust a new key, see [After an AbletonOS update](#after-an-abletonos-update).
-5. Install your hacks from the Catalog again. The uninstall removes them, and their settings can be lost.
+5. Install your add-ons from the Catalog again. The uninstall removes them, and their settings can be lost.
 
-**The short way: Prepare for update.** Before the update it needs no Terminal, but you need a phone or a computer with a browser for the check in step 5. Your hacks stay on the Push.
+**The short way: Prepare for update.** Before the update it needs no Terminal, but you need a phone or a computer with a browser for the check in step 5. Your add-ons stay on the Push.
 
 1. Save your work in Live.
 2. In a browser, open Push Manager (`http://push.local:7701`) and go to **System**. In the box **AbletonOS update**, press **Prepare for update**, then **Continue**.
    On the Push you can do the same: press **Shift + Help**, open **System**, and press the first button under the screen (**PREPARE UPDATE**). Press it again within 8 seconds.
-3. Your hacks stop now.
+3. Your add-ons stop now.
 4. Turn your Push off and on with its power button. **Do not skip this.** Our screen is still running until you do.
 5. On a phone or a computer, open Push Manager in a browser again. The yellow bar must say: "Ready for an AbletonOS update. ..." The Push itself cannot show this, because our screen is off now.
 6. Start the update in Push's settings.
@@ -181,7 +181,7 @@ If you forgot all of this and the Push froze or stays black after an update: hol
 
 ## After an AbletonOS update
 
-This is for you if you did not uninstall first. The update removes the part that starts this software. Your Push works as Ableton made it, and the Push Manager page does not open. Your files and hacks are still on the Push.
+This is for you if you did not uninstall first. The update removes the part that starts this software. Your Push works as Ableton made it, and the Push Manager page does not open. Your files and add-ons are still on the Push.
 
 1. Connect your computer and your Push to the same Wi-Fi.
 2. Save your work in Live. Live restarts once at the end.
@@ -198,7 +198,7 @@ If the script says that files are missing or damaged, run `./scripts/install.sh`
 
 ## Start without our screen
 
-Before each start, a check decides if our screen is safe to load. If it is not, your Push starts as Ableton made it. Live works. Your plugins load. Missing are our screens on the Push (Home, System, Files and more), hacks that draw on the screen, and the **Plugins** category in **Add Device**.
+Before each start, a check decides if our screen is safe to load. If it is not, your Push starts as Ableton made it. Live works. Your plugins load. Missing are our screens on the Push (Home, System, Files and more), add-ons that draw on the screen, and the **Plugins** category in **Add Device**.
 
 ### Do it yourself
 
@@ -234,7 +234,7 @@ Open Push Manager in a browser. A yellow bar at the top says why the screen is o
 | "This AbletonOS version is new to ..., so its screen is off." | Nobody has tested the screen on this version | Wait for a newer version of this software, or press **Turn on anyway**. It counts for this one version |
 | "... screen is off: its state could not be saved. ..." | The check could not write its notes | See in **Files** if the storage is full. Free some space, then press **Try again** |
 | "... screen is off: a part of it is missing or broken. ..." | A file is missing or damaged | Run `./scripts/install.sh` from your computer |
-| "Some or all of your hacks are still off." | **Prepare for update** did not finish, or not every hack could be turned on again. It can also stand after another message | Press **Turn hacks back on** |
+| "Some or all of your add-ons are still off." | **Prepare for update** did not finish, or not every add-on could be turned on again. It can also stand after another message | Press **Turn add-ons back on** |
 | "... screen is off (a word)." | A reason that this page does not know | Press **Try again** |
 
 If the bar says "will be off after the next start", the screen is still on now.
@@ -277,16 +277,16 @@ Do not show the copied address to others: for a short time it is like a password
 The full guide is in [docs/vst3-on-push3.md](docs/vst3-on-push3.md).
 
 ## Additional Set up
-Some hacks required additional set up to work properly. Please follow these instructions.
+Some add-ons required additional set up to work properly. Please follow these instructions.
 
 ### PushHack Remote Script
-Push Manager's preset browser, plugin list, scale and tempo features, and several hacks, talk to Live through the **PushHack** Remote Script. It installs with this software. You select it once in Live:
+Push Manager's preset browser, plugin list, scale and tempo features, and several add-ons, talk to Live through the **PushHack** Remote Script. It installs with this software. You select it once in Live:
 
 1. On Push, open **Settings > MIDI** (or Live's **Preferences > Link, Tempo & MIDI**).
 2. In an empty slot under **Control Surface**, choose **PushHack**. Leave Input and Output set to None.
 3. Restart Live.
 
-The **System** page in Push Manager shows if PushHack is installed and running. It also lists the old **PushHackBrowser** and **PushHackArrangement** scripts if they are still there, with a Remove button for each. The old Browser Bridge hack is no longer needed.
+The **System** page in Push Manager shows if PushHack is installed and running. It also lists the old **PushHackBrowser** and **PushHackArrangement** scripts if they are still there, with a Remove button for each. The old Browser Bridge add-on is no longer needed.
 
-### Automation Hack
-The **Automation** hack is not installed by default — install it from the Catalog. For the setup steps and screenshots, see its own repo: [push-hack-automation](https://github.com/federico-pepe/push-hack-automation).
+### Automation add-on
+The **Automation** add-on is not installed by default — install it from the Catalog. For the setup steps and screenshots, see its own repo: [push-hack-automation](https://github.com/federico-pepe/push-hack-automation).

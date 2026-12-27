@@ -1,5 +1,9 @@
 # Adding a new hack
 
+Users read **add-on** for what this page, the code and the file names call a **hack**: the pages, the
+screen of the Push and the manual say "add-on". Write "add-on" in texts that a user reads. The names
+`hack.json` and `/data/push-hack/hacks/` stay.
+
 This page shows how to make a new optional hack. Each optional hack lives
 in its own GitHub repository (for example `push-hack-<id>`), and users
 install it through Push Catalog. The `hacks/` folder of this repo

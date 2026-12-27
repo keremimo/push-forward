@@ -1,7 +1,7 @@
 {
   "id": "push-catalog",
   "name": "Catalog",
-  "description": "Homebrew store for Push 3 — browse and install community hacks from your phone.",
+  "description": "Homebrew store for Push 3 — browse and install community add-ons from your phone.",
   "version": "0.1.0",
   "author": "itsrave",
   "port": 7702,

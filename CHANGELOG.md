@@ -9,7 +9,8 @@ between minor versions).
 
 ### Changed
 
-- The Catalog reads its list of hacks from this project's own repository (`catalog/catalog.json`), no longer from the original project's. The list has the same 16 hacks. A Push that was installed before keeps the old address until you install again from a computer: an update on the device does not change it.
+- What the original calls **hacks** is now called **add-ons** in all that you read: the pages of Push Manager and the Catalog, the screen of the Push, the installer, the messages of the scripts, the README and the manual. Nothing else changes. Names in files and in the API stay (`hack.json`, `/data/push-hack/hacks/`, `--hack`), so hacks made for the original work as before. The developer docs still say "hack".
+- The Catalog reads its list of add-ons from this project's own repository (`catalog/catalog.json`), no longer from the original project's. The list has the same 16 hacks. A Push that was installed before keeps the old address until you install again from a computer: an update on the device does not change it.
 
 ## [1.0.0] - 2026-12-27
 

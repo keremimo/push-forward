@@ -36,7 +36,7 @@ pub fn load(client: &Client, registry: &str) -> Result<Vec<Value>, String> {
     }
     match all["hacks"].take() {
         Value::Array(hacks) => Ok(hacks),
-        _ => Err("the catalog has no list of hacks".into()),
+        _ => Err("the catalog has no list of add-ons".into()),
     }
 }
 
@@ -84,7 +84,7 @@ pub fn show(p: &Places, registry: &str) -> Result<Value, String> {
     let client = client(registry);
     let hacks = load(&client, registry).map_err(error)?;
     if hacks.iter().any(|h| !h["id"].is_string()) {
-        return Err(error("the catalog has a hack without an id".into()));
+        return Err(error("the catalog has an add-on without an id".into()));
     }
     let releases: Vec<_> = hacks.iter().map(|_| OnceLock::new()).collect();
     let next = AtomicUsize::new(0);
@@ -210,11 +210,11 @@ mod tests {
             ),
             (
                 r#"{"catalog_version":2}"#,
-                "the catalog has no list of hacks",
+                "the catalog has no list of add-ons",
             ),
             (
                 r#"{"catalog_version":2,"hacks":{}}"#,
-                "the catalog has no list of hacks",
+                "the catalog has no list of add-ons",
             ),
         ] {
             site.put("/catalog.json", text.as_bytes());
@@ -361,7 +361,7 @@ mod tests {
         let registry = serve(&site, json!([{"name": "x"}]));
         assert_eq!(
             show(&p, &registry).unwrap_err(),
-            "error: the catalog has a hack without an id"
+            "error: the catalog has an add-on without an id"
         );
         let why = show(&p, &site.url("/none")).unwrap_err();
         assert!(why.starts_with("error: download failed: "), "{why}");

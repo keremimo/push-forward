@@ -2140,7 +2140,7 @@ function renderUITabs() {
     ? conflicts.map(([port, ids]) =>
         `<div class="tabs-warn-row">Port ${esc(port)} is claimed by ` +
         `${ids.map(esc).join(', ')} — only one of them can be running. ` +
-        `Fix the <code>port</code> in one hack's <code>hack.json</code>, or remove it.</div>`
+        `Fix the <code>port</code> in one add-on's <code>hack.json</code>, or remove it.</div>`
       ).join('')
     : '';
   let shadowCount = 0;
@@ -2158,7 +2158,7 @@ function renderUITabs() {
     // In Push Hack Home: an app (hack.json "surface"), or a Shadow tab.
     const inHome = e.has_app || (e.has_shadow && e.shadow && e.shadow_available);
     const sub = [
-      e.source === 'builtin' ? 'built in' : (e.has_app ? 'app' : 'hack'),
+      e.source === 'builtin' ? 'built in' : (e.has_app ? 'app' : 'add-on'),
       e.requires && !e.shadow_available ? `needs ${esc(e.requires)}` : '',
       over ? `over the ${max}-tab limit` : '',
       clash ? `<span class="tabs-clash">${clash}</span>` : '',
@@ -3311,7 +3311,7 @@ function renderScript() {
 }
 
 async function removeOldScript(name) {
-  if (!confirm('Remove ' + name + ' from the User Library?\n\nOnly do this when PushHack is selected in Live and no hack needs ' + name + ' any more. Live keeps it until you restart Live.')) return;
+  if (!confirm('Remove ' + name + ' from the User Library?\n\nOnly do this when PushHack is selected in Live and no add-on needs ' + name + ' any more. Live keeps it until you restart Live.')) return;
   try {
     _scr = await api('POST', '/api/live/script/remove-old', {name: name});
     renderScript();
@@ -3600,7 +3600,7 @@ const SAFE_CHECK = 'Checking if your Push is ready for the update. Wait a moment
 const SAFE_BACK = "Do not start the update. {{NAME}}'s screen is being turned back on.";
 const SAFE_BUSY = 'Something else is running (a plugin install, a restart or an update). Try again when it is done.';
 const SAFE_BROKEN = "{{NAME}}'s screen is off: a part of it is missing or broken. Run install.sh from a computer.";
-const SAFE_HACKS_OFF = 'Some or all of your hacks are still off.', SAFE_HACKS_ON = 'Turn hacks back on';
+const SAFE_HACKS_OFF = 'Some or all of your add-ons are still off.', SAFE_HACKS_ON = 'Turn add-ons back on';
 // Map, not an object: the word comes from a file
 const SAFE_WHY = new Map([
   ['update',    ["Ready for an AbletonOS update. {{NAME}}'s screen is off.", 'Turn it back on']],
@@ -3739,7 +3739,7 @@ async function safePrepare() {
   if (SAFE.asking || $('safe-prepare').getAttribute('aria-disabled') === 'true') return;
   SAFE.asking = true;
   try {
-    if (await plugAsk("Hacks stop now, and {{NAME}}'s screen is off after the next start. Continue?", 'Continue')) await safePost('prepare');
+    if (await plugAsk("Add-ons stop now, and {{NAME}}'s screen is off after the next start. Continue?", 'Continue')) await safePost('prepare');
   } finally { SAFE.asking = false; }
 }
 

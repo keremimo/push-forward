@@ -108,7 +108,7 @@ impl Install<'_> {
         }
         check(id, say)?;
         let Some(entry) = catalog::find(&self.hacks, id).cloned() else {
-            return fail(say, &format!("no such hack: {id}"));
+            return fail(say, &format!("no such add-on: {id}"));
         };
         chain.push(id.into());
         for dep in entry["requires"].as_array().into_iter().flatten() {
@@ -254,13 +254,13 @@ impl Install<'_> {
             let Some(name) = own_folder(self.p, Path::new(&path)) else {
                 let path = path.escape_debug();
                 return Err(not(&format!(
-                    "its install_path is not a folder of a hack in Remote Scripts: {path}"
+                    "its install_path is not a folder of an add-on in Remote Scripts: {path}"
                 )));
             };
             let from = new.join("remote-script");
             if !fs::symlink_metadata(&from).is_ok_and(|m| m.is_dir()) {
                 return Err(format!(
-                    "hack '{id}' declares install_path but has no remote-script/ payload"
+                    "add-on '{id}' declares install_path but has no remote-script/ payload"
                 ));
             }
             // a file with many names is there once, its copy many times

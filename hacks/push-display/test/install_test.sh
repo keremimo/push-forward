@@ -279,7 +279,7 @@ mkdir -p "$D/guard"
 echo update >"$D/guard/off"
 run scripts/install.sh --yes || fail "exit $?"
 eq app "$(app)" "stop start:none "
-has "You pressed Prepare for update before, so $NAME's screen and your hacks are still off. To bring them back, run ./scripts/install.sh --repair." || fail "text"
+has "You pressed Prepare for update before, so $NAME's screen and your add-ons are still off. To bring them back, run ./scripts/install.sh --repair." || fail "text"
 eq off "$(cat "$D/guard/off")" update
 CASE="install after crashes: says it too"
 echo crashes >"$D/guard/off"

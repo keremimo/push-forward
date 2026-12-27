@@ -644,7 +644,7 @@ Notes:
 - push-manager scrolls the list to keep your `cursor` visible. You do not get
   told the window size; move the cursor and the window follows.
 - A soft-button with a non-empty label is lit; an empty one is dark.
-- If the hack does not answer, the tab shows "hack not responding" rather
+- If the hack does not answer, the tab shows "add-on not responding" rather
   than disappearing.
 - This is deliberately **not** a pixel protocol. A PNG per frame would cost an
   encode plus a decode 30 times a second on a device whose whole point is not

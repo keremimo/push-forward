@@ -57,7 +57,7 @@ When it deploys `push-manager` (or all hacks), `install.sh` also copies `remote-
 
 A full install does not turn the screen on again if you pressed **Prepare for update** before, or if Live or the Push app stopped several times. It says so at the end. After **Prepare for update**, `./scripts/install.sh --repair` brings the screen and your hacks back.
 
-It says what it finds on the Push: this software with its version, or the original "Push Hack by Federico Pepe". For the original it asks once: "Your hacks, plugins and files stay. Its programs are replaced. Go on? [y/N]". `--yes` means yes. A build of ours from before 2026-12-23 counts as the original.
+It says what it finds on the Push: this software with its version, or the original "Push Hack by Federico Pepe". For the original it asks once: "Your add-ons, plugins and files stay. Its programs are replaced. Go on? [y/N]". `--yes` means yes. A build of ours from before 2026-12-23 counts as the original.
 
 It stops before it touches the Push if `CATALOG_URL` in `brand.env` is empty or missing, because the Catalog would have no list. This does not stop `--repair`, or `--hack` with another hack than `push-catalog`.
 

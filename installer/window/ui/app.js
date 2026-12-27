@@ -14,7 +14,7 @@ const STEPS = {
   save: "Keep a copy of what is there",
   files: "Copy the programs",
   services: "Start the programs",
-  hacks: "Turn your hacks on again",
+  hacks: "Turn your add-ons on again",
   screen: "Add our screen and restart Live",
 };
 const AWAY = {
@@ -81,7 +81,7 @@ function more(which) {
 function welcome() {
   display(name, "for Ableton Push 3 Standalone");
   pads();
-  page("Add hacks, plugins and new screens to your Push",
+  page("Add-ons, plugins and new screens for your Push",
     say("You can take it off again at any time, with this same app."),
     actions(button("Go on", terms, "main")));
 }
@@ -204,12 +204,12 @@ function home() {
   }
   if (look.found === "original") {
     display("Push found", os);
-    return page("The original Push Hack is on your Push", say(`${name} ${has} takes its place. Your hacks and their data stay.`), ...untested,
+    return page("The original Push Hack is on your Push", say(`${name} ${has} takes its place. Your add-ons and their data stay.`), ...untested,
       actions(button("Install over it", () => ready("install"), "main"), more(["report"])));
   }
   if (!look.start) {
     display("Repair needed", os, "lit");
-    return page("AbletonOS was updated", say(`An update takes ${name} out. Your hacks, plugins and presets are still there. Repair brings it back.`), ...untested,
+    return page("AbletonOS was updated", say(`An update takes ${name} out. Your add-ons, plugins and presets are still there. Repair brings it back.`), ...untested,
       actions(button("Repair", () => ready("repair"), "main"), more(["uninstall", "report"])));
   }
   if (newer > 0) {
@@ -282,8 +282,8 @@ function uninstall() {
   const choice = (value, title, text) => make("label", { className: "choice" },
     make("input", { type: "radio", name: "data", value, checked: value === "keep" }), make("span", {}, make("b", {}, title), make("br"), text));
   page(`Take ${name} off your Push`,
-    choice("keep", "Keep my data", "Settings of your hacks and your Windows plugins are back if you install once more."),
-    choice("purge", "Delete everything", "Also the settings of your hacks and the Windows plugins that you added. This cannot be undone."),
+    choice("keep", "Keep my data", "Settings of your add-ons and your Windows plugins are back if you install once more."),
+    choice("purge", "Delete everything", "Also the settings of your add-ons and the Windows plugins that you added. This cannot be undone."),
     say("Your Sets, presets and other plugins stay in both cases. Live restarts: save your Set first.", "quiet"),
     actions(button("Uninstall now", () => begin("uninstall", document.querySelector("[value=purge]").checked), "main"), button("Back", home)));
 }
@@ -336,7 +336,7 @@ function done(end) {
       }), "main"), button("Leave it", () => find())));
   }
   display(end.verb === "repair" ? "Repaired" : "Installed", `Version ${end.version}`, "done");
-  page(`${name} works on your Push`, ...notes, say("Hacks, plugins and settings are on its web page. Every computer and phone in your network can open it."),
+  page(`${name} works on your Push`, ...notes, say("Add-ons, plugins and settings are on its web page. Every computer and phone in your network can open it."),
     actions(button("Open its web page", () => invoke("show", { what: "push" }), "main"), button("Done", () => find())));
 }
 

@@ -705,7 +705,10 @@ mod tests {
             let mut all = String::new();
             c.read_to_string(&mut all).unwrap();
             assert!(all.starts_with(&format!("HTTP/1.1 {status} ")), "{all}");
-            assert_eq!(all.contains("Open http://push.local:7702 or"), status == "403");
+            assert_eq!(
+                all.contains("Open http://push.local:7702 or"),
+                status == "403"
+            );
         }
     }
 
@@ -994,7 +997,7 @@ mod tests {
             (
                 "enable",
                 false,
-                "error: hack 'a' has no service to enable — was it installed?\n",
+                "error: add-on 'a' has no service to enable — was it installed?\n",
             ),
             ("remove", true, ">> removed a\n"),
         ] {

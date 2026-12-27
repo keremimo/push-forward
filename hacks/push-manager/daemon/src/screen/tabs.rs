@@ -102,7 +102,7 @@ const KNOWN: [Known; 6] = {
             "",
             Own::Catalog,
             "violet",
-            ["INSTALL AND", "UPDATE HACKS"],
+            ["INSTALL AND", "UPDATE ADD-ONS"],
         ),
     ]
 };

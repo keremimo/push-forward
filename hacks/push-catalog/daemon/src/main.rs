@@ -128,9 +128,9 @@ fn usage() -> String {
   -config FILE   path to hack.json (default hack.json)
   -addr ADDRESS  listen here (default :PORT, with the port from the config)
   -version       print the {NAME} release this program is from and exit
-  -repair        after a system update: bring back the services of the hacks and exit (run as root)
-  -suspend       before a system update: turn off the hacks, keep the list, and exit (run as root)
-  -resume        turn the listed hacks on again and exit (run as root)
+  -repair        after a system update: bring back the services of the add-ons and exit (run as root)
+  -suspend       before a system update: turn off the add-ons, keep the list, and exit (run as root)
+  -resume        turn the listed add-ons on again and exit (run as root)
 "
     )
 }
