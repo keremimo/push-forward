@@ -110,7 +110,7 @@ use super::stack::{Action, Stack};
 use crate::log;
 use crate::run;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::retry_on_intr;
+use rustix::io::Errno;
 use rustix::process::setsid;
 use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
@@ -157,7 +157,8 @@ impl<R: Read + AsFd> Lines<R> {
             let left = end.map(|end| end.saturating_duration_since(Instant::now()));
             let left = left.map(|left| Timespec::try_from(left).unwrap_or_default());
             let mut on = [PollFd::new(&self.from, PollFlags::IN)];
-            match retry_on_intr(|| poll(&mut on, left.as_ref())) {
+            match poll(&mut on, left.as_ref()) {
+                Err(Errno::INTR) => continue, // with the time that is left, not all of it again
                 Ok(0) => return Heard::Nothing,
                 Ok(_) => {}
                 Err(_) => return Heard::Closed,

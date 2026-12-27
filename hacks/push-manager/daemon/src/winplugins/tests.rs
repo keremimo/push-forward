@@ -1,7 +1,7 @@
 //! As root, in a container. Packages are small ones, Wine is played. The last one is real.
 
 use super::deb::{Kind, Take, Unpack};
-use super::host::{Host, Part};
+use super::host::{Host, Part, bridge_name};
 use super::installer::{How, KIND, NOTHING, UNKNOWN, WAITS, how};
 use super::priority::{Watch, higher};
 use super::run::{DESKTOP, Programs, Runner, Screen, Wine, ours, shared};
@@ -125,6 +125,25 @@ fn tree(folder: &Path, at: &str, all: &mut HashMap<String, Vec<u8>>) {
 }
 
 const BIN: &[Take] = &[("opt/w/bin", "bin")];
+
+/// the file is called as at its address. an address that gives no good name: a plain one
+#[test]
+fn bridge_has_the_name_of_its_address() {
+    assert_eq!(
+        bridge_name("https://a/b/v1/yabridge-1-x-8.tar.gz"),
+        "yabridge-1-x-8.tar.gz"
+    );
+    for odd in [
+        "",
+        "https://a/b/",
+        "https://a/..",
+        "https://a/b?c=d",
+        "https://a/.hidden",
+        "a b",
+    ] {
+        assert_eq!(bridge_name(odd), "yabridge.tar.gz", "{odd}");
+    }
+}
 
 #[test]
 fn unpack_deb() {
@@ -297,7 +316,7 @@ impl Bench {
         let parts = packages.into_iter().map(|(name, kind, takes, data)| {
             let url = format!("https://a/{name}");
             let part = Part {
-                name,
+                name: name.into(),
                 url: url.clone(),
                 sha256: hex(Sha256::new_with_prefix(&data)),
                 size: data.len() as u64,
@@ -405,7 +424,7 @@ fn turn_on() {
     assert_eq!(bench.names(), ["prefix", "runtime"]);
     let dir = bench.dir();
     let version = fs::read_to_string(dir.join("runtime/version")).unwrap();
-    assert_eq!(version, "wine-11.0 yabridge-5.1.1-push-hack-8 2");
+    assert_eq!(version, "wine-11.0 yabridge-5.1.1-8 2");
     let program = fs::read(dir.join("runtime/bin/wine")).unwrap();
     assert_eq!(program, [b"\x7fELF", PUSH_LOADER].concat());
     let link = fs::read_link(&host.link).unwrap();

@@ -261,7 +261,8 @@ crates that it uses, of the Python helpers, of the rack template
 `scripts/rust-program.sh`, or of the root `Cargo.toml` and `Cargo.lock`. The same sources give the same bytes.
 
 `make test-rust` (Docker) runs its tests four times: as they are, those of restarts and
-scripts on the processor of this computer (Rosetta on a Mac can freeze a program there), with a real mount (`SYS_ADMIN`), and with
+scripts and the one that measures memory on the processor of this computer (Rosetta on a Mac can freeze a program there, and
+makes each process bigger), with a real mount (`SYS_ADMIN`), and with
 FAT and ext4 images that are pulled out in the middle (`--privileged`, because of the loop devices). How the whole
 program is measured is in `hacks/push-manager/test/README.md`.
 
@@ -574,7 +575,8 @@ Push and runs the installers of plugins. The switch and the plugins themselves b
    build has no address for our yabridge.
 2. It downloads four packages of Wine and Ubuntu and our yabridge ([bridge/README.md](../bridge/README.md)),
    220 MB. Size and SHA-256 of each are in the code. A file in `parts/` with the right name, size
-   and SHA-256 is not downloaded.
+   and SHA-256 is not downloaded. The name is the end of the address, for our yabridge the end of
+   `BRIDGE_URL` in `brand.env`.
 3. It unpacks them into `runtime.new`. Programs get the loader path of the Push,
    because the Push has no `/lib64`.
 4. It makes the Windows drive in `prefix.new`, or brings the one that is there up to date. The first

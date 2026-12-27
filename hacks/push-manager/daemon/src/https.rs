@@ -1,7 +1,7 @@
 //! GET over http:// and https://, with redirects, as Go does it. For updates, and downloads of plugins.
 //! Blocks.
 
-use crate::run::{On, Stop};
+use crate::run::{On, Stop, readable};
 use axum::http::header::CONTENT_LENGTH;
 use axum::http::{HeaderMap, StatusCode};
 use rustls::crypto::aws_lc_rs;
@@ -118,6 +118,8 @@ impl Client {
 /// ends also a read that waits.
 pub struct Download {
     ours: UnixStream,
+    /// The longest time without a byte.
+    quiet: Duration,
     began: bool,
     whole: bool,
     /// After the last byte: went all well?
@@ -132,7 +134,6 @@ impl Download {
         stop: &Stop,
     ) -> io::Result<Download> {
         let (ours, mut theirs) = UnixStream::pair()?;
-        ours.set_read_timeout(Some(CONNECT * 3 + STALL / 6))?; // connect, certificate, answer
         let (tell, word) = channel();
         thread::Builder::new()
             .name("download".into())
@@ -147,6 +148,7 @@ impl Download {
         });
         Ok(Download {
             ours,
+            quiet: CONNECT * 3 + STALL / 6, // connect, certificate, answer
             began: false,
             whole: false,
             word,
@@ -158,15 +160,14 @@ impl Download {
 
 impl Read for Download {
     fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
-        let n = match self.ours.read(into) {
-            Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                return Err(io::Error::new(ErrorKind::TimedOut, STALLED));
-            }
-            n => n?,
-        };
+        // not a time limit of the socket: each signal would start that one again
+        if !readable(&self.ours, self.quiet)? {
+            return Err(io::Error::new(ErrorKind::TimedOut, STALLED));
+        }
+        let n = self.ours.read(into)?;
         if n > 0 && !self.began {
             self.began = true;
-            self.ours.set_read_timeout(Some(STALL))?;
+            self.quiet = STALL;
         }
         if n == 0 && !into.is_empty() && !self.whole {
             if self.stopped.load(Ordering::SeqCst) {

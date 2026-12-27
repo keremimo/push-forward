@@ -488,7 +488,8 @@ fn real_disks_that_hang_in_close_of_a_folder() {
         let pings = (0..20).map(|_| {
             std::thread::sleep(Duration::from_millis(50));
             let begin = Instant::now();
-            assert_eq!(p.get("/ping").status, 200);
+            // no disk in this answer: only the thread of the server
+            p.get("/api/download").want(400, "path required");
             begin.elapsed()
         });
         pings.max().unwrap()
@@ -671,6 +672,17 @@ fn real_disks_tell_an_error_to_all() {
     }
 }
 
+/// 4 seconds for the kernel to write, with the upload open. A body that stands still for 1 second is
+/// ended in a test build (`STALL` in front.rs): so a byte each half second. Waits them all, also after an error.
+fn slowly(to: &mut TcpStream, bytes: &[u8]) -> std::io::Result<()> {
+    let mut sent = Ok(());
+    for byte in bytes {
+        std::thread::sleep(Duration::from_millis(500));
+        sent = sent.and_then(|()| to.write_all(std::slice::from_ref(byte)));
+    }
+    sent
+}
+
 /// The kernel tells it once for an opened file, and we hear it when we wait for a part. The disk works
 /// again, and fsync in the end says ok: the user must hear it all the same.
 #[test]
@@ -690,10 +702,11 @@ fn real_disks_tell_an_error_that_fsync_does_not() {
     for (what, body) in cases {
         f.fail();
         let mut to = p.begin("/api/upload?path=TOP/other", BOUNDARY, body.len());
-        let sent = to.write_all(&body[..body.len() - 9]); // it may answer in the middle
-        std::thread::sleep(Duration::from_secs(4));
+        let (most, end) = body.split_at(body.len() - 9);
+        let sent = to.write_all(most); // it may answer in the middle
+        let sent = sent.and(slowly(&mut to, &end[..8]));
         f.works();
-        let _ = sent.and_then(|()| to.write_all(&body[body.len() - 9..]));
+        let _ = sent.and_then(|()| to.write_all(&end[8..]));
         let a = answer(to);
         let text = String::from_utf8_lossy(&a.body);
         assert_eq!(a.status, 507, "{what}: {text}");
@@ -727,15 +740,16 @@ fn real_disks_tell_an_error_before_it_moves_to_another() {
         }
         f.fail();
         let mut to = p.begin("/api/upload?path=TOP/other", BOUNDARY, body.len());
-        to.write_all(&body[..body.len() - 9]).unwrap();
-        std::thread::sleep(Duration::from_secs(4));
+        let (most, end) = body.split_at(body.len() - 9);
+        to.write_all(most).unwrap();
+        slowly(&mut to, &end[..8]).unwrap();
         for e in fs::read_dir(p.at("config/files-tmp")).unwrap() {
             let file = File::open(e.unwrap().path()).unwrap();
             // memory is needed for something else
             rustix::fs::fadvise(&file, 0, None, rustix::fs::Advice::DontNeed).unwrap();
         }
         f.works();
-        to.write_all(&body[body.len() - 9..]).unwrap();
+        to.write_all(&end[8..]).unwrap();
         answer(to).want(507, "Not enough space: the disk is full.");
         until("it is removed", || f.written() == 0);
         let all = tree(&away.0).into_iter().collect::<Vec<_>>();

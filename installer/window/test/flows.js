@@ -6,6 +6,19 @@ async function flows() {
   const press = (label) => { const b = [...document.querySelectorAll("button")].find((b) => b.textContent === label); b ? b.click() : wrong.push(`no button ${label}`); };
   const code = (value) => { document.querySelector(".code").value = value; press("Pair"); };
   window.slow = 120;
+  // a new user: no look for a Push before the yes
+  const before = called.length, begun = () => called.slice(before).some(([c]) => c === "begin");
+  localStorage.removeItem("agreed");
+  state = pages.none; start(); await until("take it off again"); press("Go on"); await until("Before you install");
+  press("Back"); await until("take it off again"); press("Go on"); await until("at your own risk");
+  press("Go on"); await wait(150);
+  if (begun() || !text().includes("Before you install")) wrong.push("goes on without a yes");
+  if (localStorage.getItem("agreed") !== null) wrong.push("a yes that nobody gave");
+  document.querySelector("[type=checkbox]").click(); press("Go on"); await until("not on your Push yet");
+  if (localStorage.getItem("agreed") !== "1" || !begun()) wrong.push("the yes is not kept");
+  // the next launch does not ask again
+  const asks = () => ["take it off again", "Before you install"].some((words) => text().includes(words));
+  start(); await wait(20); if (asks()) wrong.push("asks at each launch"); await until("not on your Push yet");
   state = pages.pair; find();
   await until("Type the code"); await wait(50);
   code("1"); await until("2 tries left"); code("123456");

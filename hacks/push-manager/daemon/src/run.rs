@@ -4,7 +4,7 @@
 use crate::log;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{MemfdFlags, memfd_create};
-use rustix::io::retry_on_intr;
+use rustix::io::Errno;
 use rustix::process::{
     Pid, PidfdFlags, Resource, Rlimit, Signal, geteuid, kill_process, kill_process_group,
     pidfd_open, prlimit, setpriority_process,
@@ -429,14 +429,39 @@ fn start(mut command: Command, nice: i32) -> io::Result<Child> {
         .unwrap_or_else(|_| Err(io::Error::other("cannot be started")))
 }
 
+/// `poll` with the time that is left, until it says something else than "a signal came".
+/// A signal must not start the time again: with one after the other a limit would never end.
+pub(crate) fn limited<T>(
+    limit: Duration,
+    mut poll: impl FnMut(Duration) -> Result<T, Errno>,
+) -> Result<T, Errno> {
+    let end = Instant::now().checked_add(limit);
+    loop {
+        // no end that the clock can say: all of it, as before
+        let left = end.map_or(limit, |end| end.saturating_duration_since(Instant::now()));
+        match poll(left) {
+            Err(Errno::INTR) => {}
+            done => return done,
+        }
+    }
+}
+
 /// Ready to read, or an end, for `left` at most.
 fn wait(on: &mut [PollFd], left: Duration) -> io::Result<bool> {
-    let left = Timespec::try_from(left).map_err(io::Error::other)?;
-    Ok(retry_on_intr(|| poll(on, Some(&left)))? > 0)
+    let ready = limited(left, |left| {
+        let left = Timespec::try_from(left).map_err(|_| Errno::INVAL)?;
+        poll(on, Some(&left))
+    })?;
+    Ok(ready > 0)
 }
 
 pub fn ends(process: &impl std::os::fd::AsFd, limit: Duration) -> io::Result<bool> {
-    wait(&mut [PollFd::new(process, PollFlags::IN)], limit)
+    readable(process, limit)
+}
+
+/// Something to read there, or its end, within `limit`.
+pub fn readable(from: &impl std::os::fd::AsFd, limit: Duration) -> io::Result<bool> {
+    wait(&mut [PollFd::new(from, PollFlags::IN)], limit)
 }
 
 /// Waits for one that has ended or got SIGKILL. None: it is stuck in the kernel.

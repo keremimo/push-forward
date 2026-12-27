@@ -8,7 +8,7 @@ const pages = {
   cut: look({ work: { verb: "install", step: "services", steps: ["check", "save", "files", "services", "screen"], done: true, ok: false, error: "It was stopped before it was done. Start it again: that is safe." } }),
   looking: new Promise(() => {}),
 };
-if (want === "welcome") localStorage.removeItem("read"); else localStorage.setItem("read", "1");
+if (want === "welcome") localStorage.removeItem("agreed"); else localStorage.setItem("agreed", "1");
 let hear = () => {}, sign = () => {}, verb = "install", tries = 3, state = pages[want] || pages.none;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 window.called = [];

@@ -5,6 +5,7 @@ set -eu
 exec 3>&1 1>&2
 KIND=$1
 export HOME=/tmp SOURCE_DATE_EPOCH=0
+. ./brand.env
 mkdir src
 tar -xf sources/yabridge.tar -C src
 cd src/yabridge
@@ -14,6 +15,9 @@ done
 for sub in asio bitsery function2 ghc_filesystem; do cp -R "subprojects/packagefiles/$sub/." "subprojects/$sub/"; done
 if [ "$KIND" = patched ]; then
     for patch in ../../patches/*.patch; do git apply "$patch"; done
+    # The patches count the version up under the inner name. The programs show the name of brand.env
+    sed -i "s|^\(  version : '.*\)-push-hack-\([0-9]*',\)\$|\1-$SLUG-\2|" meson.build
+    grep -q "^  version : '.*-$SLUG-[0-9]*',\$" meson.build
 fi
 # As yabridge's own release, but no VST2-only or 32-bit extras. No download: all is here.
 # NDEBUG: a failed check must not end Live. Not for plain 5.1.1: some of its checks do real work.
@@ -63,14 +67,14 @@ END
 if [ "$KIND" = patched ]; then
     {
         echo "This is not the original yabridge. It is yabridge by Robbert van der Helm, the commit below (after 5.1.1), changed by the"
-        echo "push-hack project from 24 December 2026 on. Version: $(sed -n "s/^  version : '\(.*\)',/\1/p" ../meson.build)"
+        echo "$NAME project from 24 December 2026 on. Version: $(sed -n "s/^  version : '\(.*\)',/\1/p" ../meson.build)"
         echo
         echo "Changes:"
         for patch in ../../../patches/*.patch; do echo "- $(sed '/^$/,$d' "$patch" | tr '\n' ' ' | sed 's/ $//')"; done
         echo
         echo "License: GNU General Public License, version 3 or later, see COPYING. Parts by others: NOTICES."
         echo "Who gives you these programs must also offer you the source: the sources below, and the folder"
-        echo "bridge of push-hack with the patches and the build scripts."
+        echo "bridge of $NAME${HOME_URL:+ ($HOME_URL)} with the patches and the build scripts."
         echo
         cut -d' ' -f1-3 ../../../sources.txt
     } >yabridge/CHANGES

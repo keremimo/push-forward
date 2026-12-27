@@ -83,8 +83,26 @@ function welcome() {
   pads();
   page("Add hacks, plugins and new screens to your Push",
     say("You can take it off again at any time, with this same app."),
-    say(`${name} is not made by Ableton, and Ableton gives no support for it. You use it at your own risk.`),
-    actions(button("I understand, go on", () => { localStorage.setItem("read", "1"); find(); }, "main")));
+    actions(button("Go on", terms, "main")));
+}
+
+/** Until the user has said yes here, the app does not look for a Push. Asked once: the yes is kept on this computer. */
+function terms() {
+  display("Read this first", "You use it at your own risk", "lit");
+  pads();
+  const yes = make("input", { type: "checkbox" });
+  const go = button("Go on", () => { localStorage.setItem("agreed", "1"); find(); }, "main");
+  go.disabled = true;
+  yes.onchange = () => { go.disabled = !yes.checked; };
+  page("Before you install",
+    make("ul", { className: "terms" },
+      make("li", {}, `${name} is not made, supported or approved by Ableton. Ableton, Live and Push are trademarks of Ableton AG.`),
+      make("li", {}, "It changes how your Push works. Things can go wrong: a Push that needs a repair, lost Sets or files, or trouble in the middle of a show."),
+      make("li", {}, `${name} comes as it is, with no warranty of any kind. The people who make it are not responsible for any damage or loss.`),
+      make("li", {}, "You install and use it at your own risk. Back up your Sets, files and samples first.")),
+    make("label", { className: "choice" }, yes, make("span", {}, "I have read this, and I accept it.")),
+    actions(go, button("Back", welcome)));
+  yes.focus(); // the button is off until then
 }
 
 function find(address) {
@@ -340,9 +358,14 @@ function saveReport() {
     actions(button("Show the folder", () => invoke("show", { what: "downloads" }), "main"), button("Back", () => find()))));
 }
 
+/** The first page of each launch. */
+function start() {
+  if (localStorage.getItem("agreed")) find();
+  else welcome();
+}
+
 invoke("brand").then((said) => {
   ({ name, host } = said);
   document.title = `${name} Installer`;
-  if (localStorage.getItem("read")) find();
-  else welcome();
+  start();
 });

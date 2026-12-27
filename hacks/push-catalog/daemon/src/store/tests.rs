@@ -16,7 +16,8 @@ use std::time::Instant;
 
 mod install;
 
-const SLEEPS: &str = "#!/bin/sh\nexec sleep 60\n";
+/// Stands for a service: lives longer than any test. With 60 s it ended in a test that was slow under Rosetta
+const SLEEPS: &str = "#!/bin/sh\nexec sleep 600\n";
 const ENDS: &str = "#!/bin/sh\nexit 0\n";
 const SLOW: &str = "#!/bin/sh\ntrap 'sleep 2; exit 0' TERM\nwhile :; do sleep 0.1; done\n";
 const CORE: [&str; 3] = ["push-manager", "push-display", "push-catalog"];

@@ -7,35 +7,18 @@ between minor versions).
 
 ## [Unreleased]
 
-### Changed
-
-- Windows plugins run on Wine Staging 11.0 (before: 9.21), with our bridge built from yabridge's newer code. Push Manager downloads the new Wine when Windows plugins are updated. The Windows drive with your plugins stays. Wine's new way to draw (EGL) is switched off: with it, the window of some Windows plugins stayed blank until the first click.
-
-- **Open window** shows the window of the plugin that plays in Live, for plugins for Linux that are in the Set. No second copy of the plugin is loaded any more, and nothing has to be sent to Live: what you change in the window is the sound. The cost: the window's code now runs inside Live, so a plugin whose window crashes ends Live. Windows plugins, and plugins that are not in the Set, still open as a second copy. The window draws fast only while you use it: a value changed with a knob on the Push shows there 1 to 3 seconds later.
-
-- **Open window** shows the window of the plugin that plays in Live for Windows plugins too, after one **Restart Live**. Windows plugins whose window is a web page keep the second copy. Live's hidden screen is now 2560 x 1600, so that large windows of Windows plugins are drawn in full.
-
-- No plugin has encoder pages picked by hand any more. All plugins get their pages by the same rules.
-
-### Fixed
-
-- The hidden copy of a plugin behind **Open window** no longer crashes with plugins that report values while they play and do not check if there is a list for them.
-
-- **Open window** with **Edit live** no longer ends at once with some plugins. The second, hidden copy of the plugin had no host to report to, and plugins that report without a check crashed. Only the window ended, never Live.
-- A plugin's window no longer stands still, and then closes after a minute with "The plugin does not answer any more". A plugin that draws all the time could keep the screen program busy, so that clicks and knobs got no answer. Now each program gets its turn.
-
-## [1.0.0] - 2026-12-25
+## [1.0.0] - 2026-12-27
 
 ### Added
 
 - The product has a name: **PushForward**. Folders and services on the Push keep `push-hack`, because hacks need them. Website and help are now https://github.com/keremimo/push-forward and https://discord.gg/ellicstudio, in the programs, the manual and the installer.
-- An installer app with its own window, in `installer/`: finds the Push, pairs with a code, then installs, updates, repairs or uninstalls. Tried on a Mac, and on Windows 11 for pairing and checking a Push. If VST3 plugins are on the Push, an install also turns on Push's own **Plugins** category, which an uninstall hides.
-- Safe start: before each start of the Push app, a check decides if Push Hack's screen is loaded. It is left out after a crash loop, after three starts in a row that did not stay up for a minute, on an AbletonOS version that was not tested (only 3.23 is known), and when the check itself is broken. The Push then starts as Ableton made it. Push Manager shows why, with a button. Not yet tested on a Push. See the manual, "Start without Push Hack".
+- An installer app with its own window, in `installer/`: finds the Push, pairs with a code, then installs, updates, repairs or uninstalls. Before it looks for a Push the first time, it shows what can go wrong and that Ableton does not support it, and goes on only after a tick at **I have read this, and I accept it**. It asks once on each computer. Tried on a Mac, and on Windows 11 for pairing and checking a Push. If VST3 plugins are on the Push, an install also turns on Push's own **Plugins** category, which an uninstall hides.
+- Safe start: before each start of the Push app, a check decides if PushForward's screen is loaded. It is left out after a crash loop, after three starts in a row that did not stay up for a minute, on an AbletonOS version that was not tested (only 3.23 is known), and when the check itself is broken. The Push then starts as Ableton made it. Push Manager shows why, with a button. Not yet tested on a Push. See the manual, "Start without our screen".
 - **Prepare for update**, on Push Manager's System page and on the Push (System tab): turns the hacks off, and the screen off from the next start, before an AbletonOS update. "Ready" shows only after the Push was turned off and on and the running Push app was checked, and only while Push Manager answers. Not yet seen with a real update.
-- `./scripts/install.sh --repair` brings Push Hack and the hacks that were on back after an AbletonOS update. It copies no programs and deletes nothing.
+- `./scripts/install.sh --repair` brings PushForward and the hacks that were on back after an AbletonOS update. It copies no programs and deletes nothing.
 - `push-manager -setup`: installs, repairs and uninstalls on the Push itself, for the installer app that is being built. It checks the signature and all files, copies what is there, and puts it back if the new version does not run or the power goes. An unsaved Set is not lost: Live asks first, and Cancel leaves all as it is. Install and repair were tried on a real Push, uninstall only on a made-up one.
 - Push Catalog remembers which hacks are on. New commands: `push-catalog -repair`, `-suspend` and `-resume`.
-- Releases carry the start check (`start-guard`, `guard-watch`, `known-os`), and the Push Hack update replaces it together with the other files. Both scripts are checked first.
+- Releases carry the start check (`start-guard`, `guard-watch`, `known-os`), and the PushForward update replaces it together with the other files. Both scripts are checked first.
 - Push Manager has a **Plugins** page. **Add...** takes a VST3 plugin that you downloaded from its maker, checks it, converts its presets and puts both on the Push. Press **Restart Live** once, and the plugin and its presets are in **Add Device > Plugins**. The page has no list of plugins to install: any plugin comes in the same way. Live restarts only when you press the button. See `docs/vst3-on-push3.md`.
 - Plugins page: **Add...** (or drop files on the page) takes your own Linux plugins (`.vst3` folder, `.zip`, `.deb`, `.tar.gz`, `.tar.xz`) and presets for Vital (`.vital`, `.vitalbank`), Surge XT (`.fxp`), Diva (`.h2p`) and any installed plugin (`.vstpreset`). Presets need no restart. A preset you have already is not added twice. A Mac plugin is refused with a reason.
 - Plugins page: **Windows plugins**, off at first. **Turn on** puts Wine and yabridge on the Push. It downloads 220 MB from winehq.org, launchpad.net and `BRIDGE_URL` in `brand.env`. Then **Add...** takes a Windows VST3 plugin (`.vst3`, or the maker's installer, also in a `.zip`) with its presets, and it loads, updates and goes away like a Linux one. **Turn off** takes Windows plugins out at the next **Restart Live** and keeps them for later, or deletes all of it. New presets that can be read: `.vpreset` of Valhalla Supermassive. 32-bit plugins do not work. Tested on a Push with Valhalla Supermassive. See `docs/vst3-on-push3.md`.
@@ -100,17 +83,21 @@ between minor versions).
 - The product's name and addresses are in one file, `brand.env`. `push-manager -product` prints the name. The scripts show the name in plain text, not in drawn letters.
 - Install this release with the installer app, or run `./scripts/install.sh` once. The update from Push Manager refuses it, because the line in `/etc/init.d/push3` changes. After that, later updates work from Push Manager, unless one needs the installer again.
 - `install.sh` restarts Live and the Push app once, not three times. It says so if the screen stays off: after **Prepare for update**, after several crashes, or if the Push has no `timeout` program.
-- `uninstall.sh` says "Uninstall complete" only when no running Push app has Push Hack's screen. Otherwise it says what to do. With `--hack` it no longer says that the Push is clean.
+- `uninstall.sh` says "Uninstall complete" only when no running Push app has PushForward's screen. Otherwise it says what to do. With `--hack` it no longer says that the Push is clean.
 - The `push-display` service never restarts the Push app at boot.
 - Push Catalog runs one changing action at a time. A second one is answered "Something else is running in Push Catalog."
 - Read-only mode: the VST3 scanning switch, plugin racks and plugin folders can no longer be changed (403).
 - For scripts that use the routes for plugins: JSON keys must be exact, and nothing may follow the JSON (400).
-- `POST /api/vst3` (the VST3 scanning switch) answers 409 while a plugin job or an update of Push Hack runs. A Push Hack update does not start while a plugin job or a restart of Live runs (409). If Live does not start after a restart, Push Manager tries again, 3 times in all.
+- `POST /api/vst3` (the VST3 scanning switch) answers 409 while a plugin job or an update of PushForward runs. A PushForward update does not start while a plugin job or a restart of Live runs (409). If Live does not start after a restart, Push Manager tries again, 3 times in all.
 - `surge-fxp-to-vstpreset.py`, `vital-to-vstpreset.py` and `diva-h2p-to-vstpreset.py` use the same code as the Plugins page (`hacks/push-manager/src/plugins/helper/formats.py`).
 - `scripts/VST/vst3_params.py` is now `hacks/push-manager/src/pluginracks/plugin_info.py`. `make-vst3-preset.py` uses it.
 
 - Push Manager's page no longer jumps back to the file list when you open another view while the page is still loading.
 - `uninstall.sh --purge` keeps your own plugins that Push Manager replaced: it moves them to `/data/push-hack-replaced-plugins` first, and stops if that fails. It deletes `/data/push-hack/` as root, because some folders in it belong to root.
+- Windows plugins run on Wine Staging 11.0 (before: 9.21), with our bridge built from yabridge's newer code. Push Manager downloads the new Wine when Windows plugins are updated. The Windows drive with your plugins stays. Wine's new way to draw (EGL) is switched off: with it, the window of some Windows plugins stayed blank until the first click.
+- **Open window** shows the window of the plugin that plays in Live, for plugins for Linux that are in the Set. No second copy of the plugin is loaded any more, and nothing has to be sent to Live: what you change in the window is the sound. The cost: the window's code now runs inside Live, so a plugin whose window crashes ends Live. Windows plugins, and plugins that are not in the Set, still open as a second copy. The window draws fast only while you use it: a value changed with a knob on the Push shows there 1 to 3 seconds later.
+- **Open window** shows the window of the plugin that plays in Live for Windows plugins too, after one **Restart Live**. Windows plugins whose window is a web page keep the second copy. Live's hidden screen is now 2560 x 1600, so that large windows of Windows plugins are drawn in full.
+- No plugin has encoder pages picked by hand any more. All plugins get their pages by the same rules.
 
 ### Security
 
@@ -128,8 +115,8 @@ between minor versions).
 
 - Windows installers can write files with letters like `ō` in their names, and plugins find them. Installers stopped there with "Error opening file for writing".
 - An installer that brings thousands of files no longer ends with "No file descriptors available", or with a window although it can run by itself. Only presets are looked at, not samples.
-- Windows of Windows plugins that draw with Direct2D use less of the processor: Wine compiled its shaders again for each new drawing surface, up to 60 times a second. Our yabridge, now 5.1.1-push-hack-7, keeps them. On the Plugins page, update the Windows files to get it.
-- The window of a Windows plugin made with JUCE 9 was black. Our yabridge, since 5.1.1-push-hack-6, sends the refresh signal that Wine lacks.
+- Windows of Windows plugins that draw with Direct2D use less of the processor: Wine compiled its shaders again for each new drawing surface, up to 60 times a second. Our yabridge keeps them. On the Plugins page, update the Windows files to get it.
+- The window of a Windows plugin made with JUCE 9 was black. Our yabridge sends the refresh signal that Wine lacks.
 - Live's question "Save changes?" no longer stays on the Push when Push Manager ends or is updated while Live asks: it is closed, as with Cancel. A question from before now also counts at the next restart, so Live is not taken for frozen and stopped.
 - Plugins page: a cancelled upload no longer ends with "Done." for screen readers.
 - Plugins page: no red "list of plugins is empty" after the first install. An **Install** after a restart that could not save its state no longer calls our own bundle your copy. A broken upload gives its space back also when Push Manager is busy, and a screen reader hears why an upload failed.
@@ -174,14 +161,18 @@ between minor versions).
 - Push Catalog no longer turns itself off when it is asked to turn itself on (`POST /api/enable?id=push-catalog`). It answers that it is running already.
 - Push Catalog could not install a hack from a site that refuses Python's own name (Pung, from `pung.live`). All its requests now say `User-Agent: push-catalog/<version>`.
 - Push Manager could stop when the storage was full, or when it started in the same moment as the Push app: it used a shared file (`framebuf`, `midiflt`, `midipass`) that was still too short or had no space on the disk. It now waits and tries again.
-- Push Hack's screens and the button filter work again by themselves after `uninstall.sh --hack push-display` and `install.sh --hack push-display`. Push Manager kept using the deleted shared files until it was restarted. It now looks every 5 seconds if the files are new, connects again, and gives the screen and the buttons back to Live.
+- PushForward's screens and the button filter work again by themselves after `uninstall.sh --hack push-display` and `install.sh --hack push-display`. Push Manager kept using the deleted shared files until it was restarted. It now looks every 5 seconds if the files are new, connects again, and gives the screen and the buttons back to Live.
 - Push Manager connects by itself to a Push Display that is installed while it runs. Before, it connected only when something asked for the display.
 - `install.sh` could report a stopped service as active.
-- Push Hack update: a power cut in the middle of the file swap could leave new and old files mixed. The next start of Push Manager now puts all old files back. This also works if the power fails while the old files go back.
-- Push Hack update: a record of an interrupted update could put old files over files installed later from a computer. It is dropped now, also by `install.sh --hack`, `--repair` and `deploy.sh`. If an old file cannot be put back, the message says so and Push Manager tries again at its next start.
+- PushForward update: a power cut in the middle of the file swap could leave new and old files mixed. The next start of Push Manager now puts all old files back. This also works if the power fails while the old files go back.
+- PushForward update: a record of an interrupted update could put old files over files installed later from a computer. It is dropped now, also by `install.sh --hack`, `--repair` and `deploy.sh`. If an old file cannot be put back, the message says so and Push Manager tries again at its next start.
 - Plugin racks: a newly scanned plugin gets its rack and encoders within seconds. Live writes a new scan to the `-wal` file of its plugin database, and Push Manager watched only the main file.
 - Plugin racks: a plugin whose class ID contains a zero byte (for example Vital) got a rack without parameters. The ID was cut at the zero byte.
 - The VST3 scan switch works with Live 12.4. Live 12.4 has 3 fields in its `Vst3Preferences` block, not 4, so Push Manager said "unexpected Preferences.cfg layout" and could not turn scanning on.
+- The hidden copy of a plugin behind **Open window** no longer crashes with plugins that report values while they play and do not check if there is a list for them.
+- **Open window** with **Edit live** no longer ends at once with some plugins. The second, hidden copy of the plugin had no host to report to, and plugins that report without a check crashed. Only the window ended, never Live.
+- A plugin's window no longer stands still, and then closes after a minute with "The plugin does not answer any more". A plugin that draws all the time could keep the screen program busy, so that clicks and knobs got no answer. Now each program gets its turn.
+- A time limit could last much longer than it should. Each time a signal came while Push Manager waited for a helper program, for a kernel module, for the guard of Live or for data of a download, the whole time started again. Now it waits only for the rest of the time.
 
 
 ## [0.2.1-alpha] - 2026-12-10

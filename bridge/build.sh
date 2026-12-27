@@ -20,8 +20,9 @@ SEND=$(mktemp -d "$WORK/send/XXXXXX")
 trap 'rm -rf "$SEND"' EXIT
 mkdir "$SEND/sources"
 cp "$WORK"/sources/*.tar "$SEND/sources/"
-cp -R "$HERE/patches" "$HERE/inside.sh" "$HERE/sources.txt" "$SEND/"
-BOX_USER=root sh "$HERE/../scripts/box.sh" bridge-box /w "$SEND" "sources patches inside.sh sources.txt" \
+# brand.env: its name goes into the version and the notes of the build
+cp -R "$HERE/patches" "$HERE/inside.sh" "$HERE/sources.txt" "$HERE/../brand.env" "$SEND/"
+BOX_USER=root sh "$HERE/../scripts/box.sh" bridge-box /w "$SEND" "sources patches inside.sh sources.txt brand.env" \
     "--platform linux/amd64 --name bridge-build-$KIND --network none" \
     sh inside.sh "$KIND" >"$SEND/out.tar"
 rm -rf "$OUT/yabridge"

@@ -5,7 +5,7 @@ use crate::log;
 use crate::web::{App, Refused};
 use axum::http::StatusCode;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::retry_on_intr;
+use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, Signal, kill_process_group, pidfd_open};
 use std::io::{self, ErrorKind, PipeReader, Read};
 use std::os::unix::process::CommandExt;
@@ -99,7 +99,10 @@ fn listen(child: &Child, from: &mut PipeReader, said: &mut Vec<u8>) -> io::Resul
             PollFd::new(&*from, PollFlags::IN),
         ];
         let on = &mut on[..if open { 2 } else { 1 }];
-        retry_on_intr(|| poll(on, Some(&left)))?;
+        match poll(on, Some(&left)) {
+            Err(Errno::INTR) => continue, // with the time that is left, not all of it again
+            done => done?,
+        };
         let text = on.get(1).is_some_and(|pipe| !pipe.revents().is_empty());
         if ended && (!text || said.len() == MOST) {
             break;

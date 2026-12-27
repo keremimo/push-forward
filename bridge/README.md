@@ -6,7 +6,7 @@ In yabridge 5.1.1, Live crashes when a plugin's process ends. In our build Live 
 
 ## What we changed
 
-Version: `5.1.1-push-hack-8`, from yabridge's main branch of 8 November 2026 (after the tag 5.1.1). This newer code works with Wine 9.22 and later, the tag 5.1.1 does not. The changes are of 24 to 26 December 2026.
+Version: `5.1.1-SLUG-8`, with `SLUG` from `brand.env` in place of the word, from yabridge's main branch of 8 November 2026 (after the tag 5.1.1). This newer code works with Wine 9.22 and later, the tag 5.1.1 does not. The changes are of 24 to 26 December 2026.
 
 **`patches/0001-live-through-a-lost-process.patch`**
 
@@ -160,6 +160,8 @@ bridge/build.sh --plain OUT   # 5.1.1 without them, to compare
 
 The build runs in Ubuntu 22.04 with Wine Staging 11.0. The same source gives the same bytes. `sources.txt` has the address, commit and SHA-256 of each source. The Wine packages and their SHA-256 are in `Dockerfile`, and one SHA-256 for the list of all Ubuntu packages. The build stops if a package is not the right one, or is not there any more. The first run downloads about 1 GB and takes some minutes.
 
+The build reads `brand.env`. The version in the programs has its `SLUG`, and the file `CHANGES` has its `NAME` and `HOME_URL`. With another name the build gives other bytes.
+
 Always use the files of one build together: the two libraries, `yabridge-host.exe` and `yabridge-host.exe.so`. The copy of `libyabridge-chainloader-vst3.so` in each plugin's folder must be from this build too.
 
 There is no 32-bit, VST2 or CLAP support in this build.
@@ -170,7 +172,7 @@ There is no 32-bit, VST2 or CLAP support in this build.
 bridge/pack.sh OUT FILE.tar.gz   # packs OUT/yabridge into one file
 ```
 
-The same files give the same bytes, with the same version of Python and zlib. The script prints the size and the SHA-256. Push Manager takes only the file that it knows: write both numbers into `hacks/push-manager/daemon/src/winplugins/host.rs`, and change `VERSION` there. The file itself is not in this repo. Put its address into `BRIDGE_URL` in `brand.env`.
+The same files give the same bytes, with the same version of Python and zlib. The script prints the size and the SHA-256. Push Manager takes only the file that it knows: write both numbers into `hacks/push-manager/daemon/src/winplugins/host.rs`, and change `VERSION` there. The file itself is not in this repo. Put its address into `BRIDGE_URL` in `brand.env`. Push Manager takes the name of the file from the end of this address.
 
 Push Manager does not use the `yabridge-host.exe` of the build. This is a start script, and Push Manager writes its own.
 

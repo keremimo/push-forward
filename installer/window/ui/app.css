@@ -60,6 +60,9 @@ input.code { max-width: 220px; font-size: 26px; font-variant-numeric: tabular-nu
 .choice input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--ink); }
 .choice b { font-weight: 600; }
 
+/* what the user says yes to */
+.terms { display: grid; gap: 8px; max-width: 62ch; padding-left: 1.2em; }
+
 /* keys of the Push to press at the same time */
 .keys { display: flex; align-items: center; gap: 12px; padding: 8px 0; color: var(--quiet); font-size: 20px; }
 .keys span { display: grid; place-items: center; width: 104px; height: 58px; border-radius: 5px; background: #262625; color: #fff; font-size: 16px; font-weight: 500; }

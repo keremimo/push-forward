@@ -73,16 +73,19 @@ web-view:
 test-rust:
 	../../scripts/rust-program.sh --clippy push-manager
 	@# SYS_NICE: Live gets nice 0 back, as root on the Push can
-	BOX_OPTIONS="--cap-add SYS_NICE" TEST_ARGS="-- --skip live::guard::tests --skip run::tests" ../../scripts/rust-program.sh --test push-manager
-	@# Rosetta can stop a program for minutes when many processes start at once: these count seconds
-	NATIVE=1 BOX_OPTIONS="--cap-add SYS_NICE" TEST_ARGS="--bin push-manager -- live:: run:: owner::" \
+	BOX_OPTIONS="--cap-add SYS_NICE" TEST_ARGS="-- --skip live::guard::tests --skip run::tests --skip tests::many_connections_need_little_memory" \
+	  ../../scripts/rust-program.sh --test push-manager
+	@# Rosetta can stop a program for minutes when many processes start at once: these count seconds.
+	@# And its translator is in the memory of each process, 9 MB more: the test of memory counts kB
+	NATIVE=1 BOX_OPTIONS="--cap-add SYS_NICE" TEST_ARGS="--bin push-manager -- live:: run:: owner:: tests::many_connections_need_little_memory" \
 	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "[1-9][0-9]* passed; 0 failed" >/dev/null
 	@# with real drives, in a container of its own: it may mount
 	BOX_OPTIONS="--cap-add SYS_ADMIN --security-opt apparmor=unconfined" \
 	  TEST_ARGS="--bin push-manager -- --ignored --exact system::tests::real_drives" \
 	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "1 passed" >/dev/null
-	@# drives that are pulled out, full, mounted in a folder, or hang (/dev/fuse): loop devices need --privileged
-	BOX_OPTIONS=--privileged TEST_ARGS="--bin push-manager -- --ignored real_disks" \
+	@# drives that are pulled out, full, mounted in a folder, or hang (/dev/fuse): loop devices need --privileged.
+	@# One at a time: some look at what is not written yet, and a sync of another test writes it
+	BOX_OPTIONS=--privileged TEST_ARGS="--bin push-manager -- --ignored --test-threads=1 real_disks" \
 	  ../../scripts/rust-program.sh --test push-manager | tee /dev/stderr | grep "[1-9][0-9]* passed; 0 failed" >/dev/null
 
 clean:

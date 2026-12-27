@@ -30,9 +30,9 @@ use std::thread;
 use std::time::Duration;
 
 /// In runtime/version. Other parts or another way to prepare them: another text.
-const VERSION: &str = "wine-11.0 yabridge-5.1.1-push-hack-8 2";
+const VERSION: &str = "wine-11.0 yabridge-5.1.1-8 2";
 /// All parts together.
-pub const DOWNLOAD: u64 = 248_154_508;
+pub const DOWNLOAD: u64 = 248_154_517;
 /// Must be free before the start.
 const FREE: u64 = 3 << 30;
 
@@ -64,7 +64,7 @@ const PAUSE: Duration = Duration::from_millis(20);
 /// One download.
 #[derive(Clone)]
 pub struct Part {
-    pub name: &'static str,
+    pub name: String,
     /// Empty: this build has none.
     pub url: String,
     pub sha256: String,
@@ -75,8 +75,8 @@ pub struct Part {
 
 fn parts(bridge_url: &str) -> Vec<Part> {
     const POOL: &str = "https://dl.winehq.org/wine-builds/ubuntu/pool/main/w/wine-staging/";
-    let deb = |folder: &str, name: &'static str, size, sha256: &str, takes| Part {
-        name,
+    let deb = |folder: &str, name: &str, size, sha256: &str, takes| Part {
+        name: name.into(),
         url: format!("{folder}{name}"),
         sha256: sha256.into(),
         size,
@@ -131,14 +131,24 @@ fn parts(bridge_url: &str) -> Vec<Part> {
         ),
         // ours, made by bridge/build.sh and bridge/pack.sh
         Part {
-            name: "yabridge-5.1.1-push-hack-8.tar.gz",
+            name: bridge_name(bridge_url),
             url: bridge_url.into(),
-            sha256: "2835b3fdcf55b50f87d54e365ba7b39fd1f29c4e62f90c0194da1c1890c09974".into(),
-            size: 1_547_736,
+            sha256: "4d1fc8627fdebc74bfb84be1f0bf64d3dece4b710821861274e8270225d0075b".into(),
+            size: 1_547_745,
             kind: Kind::TarGz,
             takes: &[("yabridge", "yabridge")],
         },
     ]
+}
+
+/// The file's name at the address, so brand.env has it. No address or a strange one: a plain name.
+pub(super) fn bridge_name(url: &str) -> String {
+    let name = url.rsplit('/').next().unwrap_or_default();
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._~+-".contains(c);
+    match name.chars().all(plain) && !name.is_empty() && !name.starts_with('.') {
+        true => name.into(),
+        false => "yabridge.tar.gz".into(),
+    }
 }
 
 type Report<'a> = dyn Fn(&str, u64, u64) + 'a;
@@ -591,9 +601,9 @@ impl Make<'_> {
             };
             let from = (&*self.host.source as &dyn Source, self.stop);
             let told = |n| (self.tell)(step(part), before + n, total);
-            let name = OsStr::new(part.name);
+            let name = OsStr::new(&part.name);
             fetch(from, steps, wanted, new, name, told).map_err(|e| {
-                let name = part.name;
+                let name = &part.name;
                 format!("{name} could not be downloaded: {e}. Is the Push on the internet?")
             })?;
             fetched.push(plain(new, name)?);

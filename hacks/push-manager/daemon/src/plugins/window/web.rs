@@ -519,7 +519,10 @@ mod tests {
         assert!(enter(&web.token().unwrap()).starts_with("HTTP/1.1 303"));
         assert!(get(cookie, "").starts_with("HTTP/1.1 403"));
         drop(door);
-        assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+        // a child of another test can hold the port for a moment, between fork and exec
+        crate::tests::go::until("the port is free", || {
+            TcpStream::connect(("127.0.0.1", port)).is_err()
+        });
         assert_eq!(web.json(), Value::Null);
         fs::remove_dir_all(folder).unwrap();
     }

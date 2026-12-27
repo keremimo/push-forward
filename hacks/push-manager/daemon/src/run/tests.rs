@@ -443,3 +443,23 @@ fn a_script_that_dies_at_the_gate_leaves_nothing() {
     });
     assert!(at_the_gate);
 }
+
+/// signals that come one after the other: the limit still ends, and is never asked for as a whole again
+#[test]
+fn signals_do_not_start_a_limit_again() {
+    let (start, mut asked) = (Instant::now(), Vec::new());
+    let done = limited(Duration::from_millis(300), |left| {
+        asked.push(left);
+        if left.is_zero() || asked.len() == 50 {
+            return Ok(asked.len());
+        }
+        sleep(left.min(Duration::from_millis(100)));
+        Err(Errno::INTR)
+    });
+    assert!(done.is_ok_and(|calls| calls < 10), "{asked:?}");
+    assert!(asked.windows(2).all(|two| two[1] < two[0]), "{asked:?}");
+    assert!(start.elapsed() < Duration::from_secs(2));
+    // another error is told at once
+    let bad = limited(Duration::from_secs(9), |_| Err::<(), _>(Errno::BADF));
+    assert_eq!(bad, Err(Errno::BADF));
+}
