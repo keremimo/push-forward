@@ -7,10 +7,6 @@ between minor versions).
 
 ## [Unreleased]
 
-### Removed
-
-- The "Loading..." picture at the start of the Push, in the hook and in Push Manager. It could only come 8 seconds after the Push app started, then it covered the Push app's own start screen for 5 seconds. Now the screen is the Push app's from the first frame. `push_hook.so` starts no thread of its own any more. A new `push_hook.so` loads at the next start of the Push app.
-
 ## [1.0.0] - 2026-12-27
 
 ### Added
@@ -60,7 +56,6 @@ between minor versions).
 - Restart Live lets Live quit by itself, so it no longer asks to recover the Set after each restart. If the Set has changes, the Push asks if you want to save them, also for a Set that has no name yet. After **Cancel**, Live runs on and nothing changes.
 - Push Catalog: **Remove** asks first, and takes the plugin of the hack's Live devices away too. Before, it stayed in Live's list.
 - All texts for users read the product's name from `brand.env`, or name only the page: Home, Catalog. `make brand` writes it into `README.md` and `MANUAL.md`. What hacks rely on keeps its name: `/data/push-hack`, the services, the routes, the PushHack Remote Script.
-- The start picture on the Push says "Loading...", without a name.
 - Our web pages are fast over Wi-Fi now. While you look at Push Manager or the Catalog, the power saving of the Push's Wi-Fi is off. It goes on again within a minute after you close or leave the page. Before, only a plugin's window did that. Route: `GET /api/page/open`.
 - The installer app of the original project is not named as a way to install any more: it installs the original.
 - Push Manager is one Rust program now, and its Go code is gone from the repo. The program is 14 MB in place of 20 MB. Routes, files, options and the service script are the same. If it crashes, Live gets its screen and buttons back at once, and it starts again by itself after a second (five times in 10 minutes, then it stops). The same happens when it hangs while it has the buttons. The way back is an older release, installed with `install.sh`. Times in the log and in `/api/update/status` are UTC. `GET /api/status` has a new field `parts` for older pages: everything in it says `rust`. Building Push Manager needs Docker. Not yet tried on a Push.
@@ -102,6 +97,10 @@ between minor versions).
 - **Open window** shows the window of the plugin that plays in Live, for plugins for Linux that are in the Set. No second copy of the plugin is loaded any more, and nothing has to be sent to Live: what you change in the window is the sound. The cost: the window's code now runs inside Live, so a plugin whose window crashes ends Live. Windows plugins, and plugins that are not in the Set, still open as a second copy. The window draws fast only while you use it: a value changed with a knob on the Push shows there 1 to 3 seconds later.
 - **Open window** shows the window of the plugin that plays in Live for Windows plugins too, after one **Restart Live**. Windows plugins whose window is a web page keep the second copy. Live's hidden screen is now 2560 x 1600, so that large windows of Windows plugins are drawn in full.
 - No plugin has encoder pages picked by hand any more. All plugins get their pages by the same rules.
+
+### Removed
+
+- The "Loading..." picture at the start of the Push, in the hook and in Push Manager. It could only come 8 seconds after the Push app started, then it covered the Push app's own start screen for 5 seconds. Now the screen is the Push app's from the first frame. `push_hook.so` starts no thread of its own any more. A new `push_hook.so` loads at the next start of the Push app.
 
 ### Security
 
