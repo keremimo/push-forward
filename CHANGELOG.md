@@ -7,6 +7,10 @@ between minor versions).
 
 ## [Unreleased]
 
+### Changed
+
+- The licence names Kerem Kilic beside Federico Pepe. It is still the MIT licence, and the line of the original stays.
+
 ## [1.0.0] - 2026-12-27
 
 ### Added
