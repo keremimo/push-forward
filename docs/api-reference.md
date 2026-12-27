@@ -225,6 +225,8 @@ Home owns the surface.
 
 ### Push Display mirror
 
+The **Mirror** tab of Push Manager's Display page shows the same picture as this page.
+
 `GET /api/display/mirror` is a web page that shows the screen live, in every
 mode, with Live's own UI too. Open `http://push.local:7701/api/display/mirror`
 in a browser. It fetches one PNG at a time into a `<canvas>` from

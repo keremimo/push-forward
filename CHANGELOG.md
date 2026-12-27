@@ -7,6 +7,10 @@ between minor versions).
 
 ## [Unreleased]
 
+### Added
+
+- Push Manager's **Display** page has a **Mirror** tab. It shows what the screen of your Push shows now, live, with Live's own pages. **Save as PNG** saves the picture. It asks the Push for pictures only while the tab is on your screen.
+
 ### Fixed
 
 - After `./scripts/install.sh`, `--repair` or `deploy.sh`, Live no longer asks "Live unexpectedly quit ... Would you like to recover your work?". The restart at the end stopped Live with `kill -9`. Now Live is asked to quit first. If the open Set has changes, your Push asks if you want to save them, and the script says "Look at your Push" and waits 60 seconds. Without an answer it goes on as before, and Live offers to recover the Set. Push Manager's own **Restart Live** and the installer app did this already.

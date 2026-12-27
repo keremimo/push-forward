@@ -187,6 +187,27 @@ Port 80 is open on a stock Push 3 (checked 2026-11-09, Push3 2.4.25-beta.1). The
 `/api/v1/` without credentials gets `401 {"error":"Unset credentials"}`. push-hack adds
 port 7701+. Do not use port 80 for a hack.
 
+### The name `push.local` (checked 2026-12-27, AbletonOS 3.23)
+
+`avahi-daemon` 0.8 answers for `push.local` and holds UDP port 5353. Its files are in
+`/etc/avahi/`, where we must not write: `hosts` is empty, and `services/` announces SSH and a
+web server on port 80. The Push has no `avahi-publish`, no `libavahi-client` and no D-Bus module
+for Python. It has `dbus-send` and `gdbus`, and root may call avahi on the system bus
+(`/var/run/dbus/system_bus_socket`):
+
+```
+gdbus call --system --dest org.freedesktop.Avahi --object-path / --method org.freedesktop.Avahi.Server.GetHostNameFqdn
+```
+
+A record that a client adds (`EntryGroupNew`, `AddRecord`, `Commit`) lives only as long as the
+connection of that client. So a tool that makes one call and ends cannot add a name.
+
+A second name for Push Manager (a CNAME record to `push.local`) was tried on 2026-12-27 and worked,
+but it was taken out again: a name does not pick a port, so the page still needed `:7701`. Port 80
+is Ableton's on every IPv4 and IPv6 address, the kernel has NAT only for IPv4 (`iptable_nat.ko`, not
+loaded, no `ip6tables`), and a rule that sends port 80 to us would make Ableton's web service depend
+on Push Manager.
+
 ---
 
 ## Init system

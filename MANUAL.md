@@ -42,6 +42,12 @@ At the end of the installation, Live and the Push app restart once. Save your wo
 
 If you never connected to your Push via SSH the installation script will automatically create an SSH key for you. Follow the instruction provided by the script. Make sure that you add your SSH key to http://push.local/ssh and then press `Shift`+`Select`+`Preferences` (gear icon) on your Push.
 
+### Open Push Manager
+
+After the installation, open `http://push.local:7701` in a browser on your computer.
+
+To watch the screen of your Push in the browser, go to **Display**, then **Mirror**.
+
 ## Windows users
 
 The install/uninstall scripts are bash scripts — they don't run in PowerShell or `cmd.exe`. Use **[Git for Windows](https://git-scm.com/download/win)**, which includes **Git Bash**.

@@ -1225,8 +1225,11 @@ function showDispTab(tab) {
   $('dtab-control').style.display = tab === 'control' ? '' : 'none';
   $('dtab-draw').style.display    = tab === 'draw'    ? '' : 'none';
   $('dtab-tabs').style.display    = tab === 'tabs'    ? '' : 'none';
+  $('dtab-mirror').style.display  = tab === 'mirror'  ? '' : 'none';
   document.querySelectorAll('.disp-tab').forEach(b =>
     b.classList.toggle('active', b.dataset.tab === tab));
+  _mirrorTab = tab === 'mirror';
+  if (_mirrorTab) startMirror(); else stopMirror();
   if (tab === 'tabs') { uiTabsDirty = false; loadUITabs(); }
   if (tab === 'draw') {
     initDrawCanvas();
@@ -1236,7 +1239,60 @@ function showDispTab(tab) {
   }
 }
 
+// ── Mirror: the screen of the Push, live ─────────────────────────────────────
+// One picture after the other, as /api/display/mirror does: the route waits until there is a new one.
+// It runs only while the Mirror tab is on the screen: each picture is work for the Push.
+let _mirrorTab = false;   // the tab is chosen
+let _mirrorStop = null;   // AbortController of the loop that runs
+
+function startMirror() {
+  if (_mirrorStop || document.hidden) return;
+  const stop = _mirrorStop = new AbortController();
+  const ctx = $('mirror-canvas').getContext('2d');
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const say = text => {
+    $('mirror-label').textContent = text;
+    $('mirror-label').style.display = text ? '' : 'none';
+  };
+  (async () => {
+    let since = 0;
+    while (!stop.signal.aborted) {
+      try {
+        const r = await fetch('/api/display/mirror/frame?since=' + since, {cache: 'no-store', signal: stop.signal});
+        if (r.status === 200) {
+          const picture = await createImageBitmap(await r.blob());
+          if (stop.signal.aborted) return;
+          since = r.headers.get('X-Mirror-Seq');
+          ctx.drawImage(picture, 0, 0);
+          say('');
+        } else if (r.status === 204) {
+          await wait(16);
+        } else {
+          // the route says why: no screen of ours, or it is off for a system update
+          say((await r.text()).trim().slice(0, 200) || 'No picture (' + r.status + ')');
+          await wait(2000);
+        }
+      } catch (e) {
+        if (stop.signal.aborted) return;
+        say('No answer from your Push');
+        await wait(1000);
+      }
+    }
+  })();
+}
+
+function stopMirror() {
+  if (_mirrorStop) _mirrorStop.abort();
+  _mirrorStop = null;
+}
+
+// The link's own click saves what we put into it here.
+function saveMirror(link) {
+  link.href = $('mirror-canvas').toDataURL('image/png');
+}
+
 function startDisplayPolling() {
+  if (_mirrorTab) startMirror();
   if (!_dispCanvas) {
     _dispCanvas = $('push-canvas');
     _dispCtx    = _dispCanvas.getContext('2d');
@@ -1279,6 +1335,7 @@ function stopDisplayPolling() {
   if (_dispTimer) { clearInterval(_dispTimer); _dispTimer = null; }
   stopDrawStream();
   stopVideoStream();
+  stopMirror();
   $('btn-display').classList.remove('active');
 }
 
@@ -3268,9 +3325,10 @@ document.addEventListener('visibilitychange', pageOpen);
 // Stop all streaming when tab hides or page unloads — prevents orphaned
 // streams that keep mode=2 locked and fight against "Off" mode changes.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { stopVideoStream(); stopDrawStream(); }
+  if (document.hidden) { stopVideoStream(); stopDrawStream(); stopMirror(); }
+  else if (_mirrorTab && $('view-display').style.display !== 'none') startMirror();
 });
-window.addEventListener('pagehide', () => { stopVideoStream(); stopDrawStream(); });
+window.addEventListener('pagehide', () => { stopVideoStream(); stopDrawStream(); stopMirror(); });
 
 
 // ── PushHack Remote Script ─────────────────────────────────────────────────

@@ -839,6 +839,12 @@ Without `-bench` at the end of the version, `make` refuses the two variables, an
 ### Display page
 Accessed via "Display" button in header. Tab-based layout:
 
+**Mirror tab:**
+- The screen of the Push, live, in every mode and with Live's own UI. It draws the PNGs of `GET /api/display/mirror/frame` into a canvas, one after the other, as the page `/api/display/mirror` does.
+- It asks only while the tab is on the screen: another tab of the page, another view or a hidden browser tab stops it, and the request that waits is cancelled.
+- When the route refuses (no mirror file of the hook, or the screen is off for a system update), the reason stands in place of the picture, and it asks again after 2 seconds.
+- **Save as PNG** saves the picture that is shown. **Open in its own tab** opens `/api/display/mirror`.
+
 **Control tab:**
 - Status indicator (dot): green = hook connected, red = disconnected
 - Mode pills: **Off** (passthrough), **Debug** (orange bar overlay), **Image** (static upload), **Video** (stream video from browser in real time)
