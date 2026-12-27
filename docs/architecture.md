@@ -310,8 +310,15 @@ Push). Nobody sees that screen: it has no monitor, and Live's own window there i
   picture of a plugin only once in a second there: a click would be seen seconds later. An output with a
   monitor has a clock, and X shows pictures at its rate. So while mouse, keys or a preset come, the window
   program switches on one output that nothing is plugged into (HDMI first), with a mode of its own
-  (`push-hack-pace`, 1024 x 768, 30 pictures a second), and switches it off 2 seconds after the last one.
-  It never changes the size of the screen. If a monitor is connected, or no output takes the mode, there is
+  (`push-hack-pace`, 30 pictures a second), and switches it off 2 seconds after the last one. The mode is
+  as large as the plugin's window, 1024 x 768 at least. When the window grows out of it, the mode goes at
+  once, and the new one is made when the size has been still for 0.4 seconds: a window that grows step by
+  step switches the graphics chip once, not at each step (until then, one picture a second). It must
+  never be smaller than the window: X keeps the mouse inside the outputs that are on, so with a smaller
+  mode the mouse did not reach the rest of a large window. How large a window is depends on the plugin
+  and on the screen of the user's computer (a screen with two pixels for one doubles it). If no output
+  takes that size, a mode as large as the screen is tried. A very large mode gets fewer pictures a
+  second, so that the clock stays below 160 MHz. It never changes the size of the screen. If a monitor is connected, or no output takes a mode, there is
   no pace and the window works at one picture a second. A change that does not come from the page (a knob
   on the Push) shows in the window 1 to 3 seconds later. Measured with one synth on a Push: no cost while
   nothing is done, about a fifth of one processor core while the mouse moves.

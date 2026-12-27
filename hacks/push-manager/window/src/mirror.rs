@@ -6,7 +6,7 @@
 //! there. So the page shows the real thing, and a knob that turns there has turned in Live.
 
 use crate::link::{Link, Message, View};
-use crate::pace::Pace;
+use crate::pace::{Pace, Settle};
 use crate::screen::{Screen, keys};
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
@@ -225,6 +225,8 @@ struct Far {
     focused: Option<Instant>,
     /// None: pictures come once in a second there.
     pace: Option<Pace>,
+    /// the window grew out of the pace: a new one comes when its size is still
+    settle: Settle,
     /// The mouse cursor there has a new shape. None: X there does not tell.
     cursor: Option<bool>,
 }
@@ -247,7 +249,7 @@ impl Far {
                 there.entry(sign).or_insert(key);
             }
         }
-        let pace = Pace::open(&x, root);
+        let pace = Pace::open(&x, root, (view.width, view.height));
         // the plugin gives the mouse a shape there, over a knob or a text: the page shows ours
         let tells = |x: &RustConnection| -> Done {
             x.xfixes_query_version(4, 0)?.reply()?;
@@ -272,6 +274,7 @@ impl Far {
             keys: there,
             focused: None,
             pace,
+            settle: Settle::default(),
             cursor,
         };
         far.give_focus()?;
@@ -338,7 +341,13 @@ impl Far {
             .map(|_| FRAME.saturating_sub(self.drawn.elapsed()));
         let whole = WHOLE.saturating_sub(self.whole.elapsed());
         let rest = self.pace.as_ref().and_then(Pace::due).unwrap_or(whole);
-        Some(frame.map_or(whole, |frame| frame.min(whole)).min(rest))
+        let settle = self.settle.due(Instant::now()).unwrap_or(whole);
+        Some(
+            frame
+                .map_or(whole, |frame| frame.min(whole))
+                .min(rest)
+                .min(settle),
+        )
     }
 
     /// Draws what has changed into our window.
@@ -443,6 +452,27 @@ impl Far {
     fn used(&self) {
         if let Some(pace) = &self.pace {
             pace.used(&self.x);
+        }
+    }
+
+    /// The window has another size. A pace smaller than it would hold the mouse in a part of it: it
+    /// goes at once. Not the new one at once: see Settle.
+    fn fit(&mut self) {
+        let (width, height) = self.size;
+        let held = self
+            .pace
+            .as_ref()
+            .is_none_or(|pace| pace.holds(width, height));
+        if self.settle.changed(held, Instant::now()) {
+            self.close();
+        }
+    }
+
+    /// The pace for the size that the window has now, when it has been still.
+    fn settle(&mut self) {
+        if self.settle.done(Instant::now()) {
+            self.close();
+            self.pace = Pace::open(&self.x, self.root, self.size);
         }
     }
 
@@ -637,6 +667,7 @@ pub fn run(
                     arrow(&far.x, view.window)?;
                     far.cursor = far.cursor.map(|_| true);
                     far.size = (view.width, view.height);
+                    far.fit();
                     far.dirty = Some(Area(0, 0, i32::MAX, i32::MAX));
                     near.resize(view.width as i32, view.height as i32);
                     writeln!(out, "open {} {} {name}", view.width, view.height)?;
@@ -644,6 +675,7 @@ pub fn run(
             }
         }
         far.events()?;
+        far.settle();
         far.shape(near)?;
         far.draw(near)?;
     }

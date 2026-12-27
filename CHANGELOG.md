@@ -184,6 +184,7 @@ between minor versions).
 - After an update of Push Manager that needs another Wine or another bridge, the Plugins page said "Wine is damaged". Nothing was damaged. It now says "Wine needs an update", and the button is **Update**. "Wine is damaged" and **Repair** are only for files that are missing.
 - When a server answered that it does not have a file (404), the Plugins page asked "Is the Push on the internet?". It asks this now only when no server answered. For a 404 it says that the file is not at its address, and that this is not a problem of your Push. For other answers of a server it says "Try again later."
 - After `./scripts/install.sh`, `--repair` or `deploy.sh`, Live no longer asks "Live unexpectedly quit ... Would you like to recover your work?". The restart at the end stopped Live with `kill -9`. Now Live is asked to quit first. If the open Set has changes, your Push asks if you want to save them, and the script says "Look at your Push" and waits 60 seconds. Without an answer it goes on as before, and Live offers to recover the Set. Push Manager's own **Restart Live** and the installer app did this already.
+- In the window of a large plugin that plays in Live (Vital), the mouse reaches the whole window. Before, it stopped 1024 pixels from the left and 768 from the top: nothing right of that or below it could be clicked.
 
 ## [0.2.1-alpha] - 2026-12-10
 
