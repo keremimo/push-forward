@@ -7,25 +7,6 @@ between minor versions).
 
 ## [Unreleased]
 
-### Added
-
-- A QR code for a phone, on the Push: the SYSTEM tab has `WEB PAGE QR` on button 5. Scan the code and the phone opens Push Manager. No address to type. The address is on the screen too. If your Push has more than one address, press the button again for the next one.
-- A support report: one ZIP file to send us when something is wrong. **Make a report** on Push Manager's System page, or `REPORT` on button 7 of the SYSTEM tab on the Push. Then download it, or scan the QR code with a phone and the phone saves it. In it are versions, the state of the start check and the services, the list of add-ons and the end of the logs of our own programs. No names of Sets, files or networks, no serial numbers and no passwords are in it. The file is kept in memory for one hour, then it is gone.
-- Push Manager's **Display** page has a **Mirror** tab. It shows what the screen of your Push shows now, live, with Live's own pages. **Save as PNG** saves the picture. It asks the Push for pictures only while the tab is on your screen.
-
-### Fixed
-
-- After an update of Push Manager that needs another Wine or another bridge, the Plugins page said "Wine is damaged". Nothing was damaged. It now says "Wine needs an update", and the button is **Update**. "Wine is damaged" and **Repair** are only for files that are missing.
-
-- When a server answered that it does not have a file (404), the Plugins page asked "Is the Push on the internet?". It asks this now only when no server answered. For a 404 it says that the file is not at its address, and that this is not a problem of your Push. For other answers of a server it says "Try again later."
-
-- After `./scripts/install.sh`, `--repair` or `deploy.sh`, Live no longer asks "Live unexpectedly quit ... Would you like to recover your work?". The restart at the end stopped Live with `kill -9`. Now Live is asked to quit first. If the open Set has changes, your Push asks if you want to save them, and the script says "Look at your Push" and waits 60 seconds. Without an answer it goes on as before, and Live offers to recover the Set. Push Manager's own **Restart Live** and the installer app did this already.
-
-### Changed
-
-- What the original calls **hacks** is now called **add-ons** in all that you read: the pages of Push Manager and the Catalog, the screen of the Push, the installer, the messages of the scripts, the README and the manual. Nothing else changes. Names in files and in the API stay (`hack.json`, `/data/push-hack/hacks/`, `--hack`), so hacks made for the original work as before. The developer docs still say "hack".
-- The Catalog reads its list of add-ons from this project's own repository (`catalog/catalog.json`), no longer from the original project's. The list has the same 16 hacks. A Push that was installed before keeps the old address until you install again from a computer: an update on the device does not change it.
-
 ## [1.0.0] - 2026-12-27
 
 ### Added
@@ -69,6 +50,9 @@ between minor versions).
 - `scripts/catalog-diff.sh FILE` shows what differs between our list of hacks and another one.
 - `docs/contract.md`: what community hacks rely on. `make test-hacks` checks it with `core` as hacks use it. `make test-all` runs all tests.
 - **Restart Live** on the Push: Push Manager, tab SYSTEM, button 3, twice. After an install the Push shows that new plugins are ready.
+- A QR code for a phone, on the Push: the SYSTEM tab has `WEB PAGE QR` on button 5. Scan the code and the phone opens Push Manager. No address to type. The address is on the screen too. If your Push has more than one address, press the button again for the next one.
+- A support report: one ZIP file to send us when something is wrong. **Make a report** on Push Manager's System page, or `REPORT` on button 7 of the SYSTEM tab on the Push. Then download it, or scan the QR code with a phone and the phone saves it. In it are versions, the state of the start check and the services, the list of add-ons and the end of the logs of our own programs. No names of Sets, files or networks, no serial numbers and no passwords are in it. The file is kept in memory for one hour, then it is gone.
+- Push Manager's **Display** page has a **Mirror** tab. It shows what the screen of your Push shows now, live, with Live's own pages. **Save as PNG** saves the picture. It asks the Push for pictures only while the tab is on your screen.
 
 ### Changed
 
@@ -116,6 +100,8 @@ between minor versions).
 - **Open window** shows the window of the plugin that plays in Live, for plugins for Linux that are in the Set. No second copy of the plugin is loaded any more, and nothing has to be sent to Live: what you change in the window is the sound. The cost: the window's code now runs inside Live, so a plugin whose window crashes ends Live. Windows plugins, and plugins that are not in the Set, still open as a second copy. The window draws fast only while you use it: a value changed with a knob on the Push shows there 1 to 3 seconds later.
 - **Open window** shows the window of the plugin that plays in Live for Windows plugins too, after one **Restart Live**. Windows plugins whose window is a web page keep the second copy. Live's hidden screen is now 2560 x 1600, so that large windows of Windows plugins are drawn in full.
 - No plugin has encoder pages picked by hand any more. All plugins get their pages by the same rules.
+- What the original calls **hacks** is now called **add-ons** in all that you read: the pages of Push Manager and the Catalog, the screen of the Push, the installer, the messages of the scripts, the README and the manual. Nothing else changes. Names in files and in the API stay (`hack.json`, `/data/push-hack/hacks/`, `--hack`), so hacks made for the original work as before. The developer docs still say "hack".
+- The Catalog reads its list of add-ons from this project's own repository (`catalog/catalog.json`), no longer from the original project's. The list has the same 16 hacks. A Push that was installed before keeps the old address until you install again from a computer: an update on the device does not change it.
 
 ### Removed
 
@@ -195,7 +181,9 @@ between minor versions).
 - **Open window** with **Edit live** no longer ends at once with some plugins. The second, hidden copy of the plugin had no host to report to, and plugins that report without a check crashed. Only the window ended, never Live.
 - A plugin's window no longer stands still, and then closes after a minute with "The plugin does not answer any more". A plugin that draws all the time could keep the screen program busy, so that clicks and knobs got no answer. Now each program gets its turn.
 - A time limit could last much longer than it should. Each time a signal came while Push Manager waited for a helper program, for a kernel module, for the guard of Live or for data of a download, the whole time started again. Now it waits only for the rest of the time.
-
+- After an update of Push Manager that needs another Wine or another bridge, the Plugins page said "Wine is damaged". Nothing was damaged. It now says "Wine needs an update", and the button is **Update**. "Wine is damaged" and **Repair** are only for files that are missing.
+- When a server answered that it does not have a file (404), the Plugins page asked "Is the Push on the internet?". It asks this now only when no server answered. For a 404 it says that the file is not at its address, and that this is not a problem of your Push. For other answers of a server it says "Try again later."
+- After `./scripts/install.sh`, `--repair` or `deploy.sh`, Live no longer asks "Live unexpectedly quit ... Would you like to recover your work?". The restart at the end stopped Live with `kill -9`. Now Live is asked to quit first. If the open Set has changes, your Push asks if you want to save them, and the script says "Look at your Push" and waits 60 seconds. Without an answer it goes on as before, and Live offers to recover the Set. Push Manager's own **Restart Live** and the installer app did this already.
 
 ## [0.2.1-alpha] - 2026-12-10
 
