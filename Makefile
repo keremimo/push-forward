@@ -42,9 +42,11 @@ test-hacks:
 test-race:
 	cd core && go test -race ./...
 
-# Before a release. Docker, Go, Rust, python3; more than an hour, so not after each change
+# Before a release. Docker, Go, Rust, python3; not after each change. The Rust tests start from nothing:
+# what earlier runs built is thrown away first
 test-all: test vet test-race test-manager test-remote-script test-hacks test-scripts
 	scripts/third-party.sh check
+	scripts/rust-program.sh --forget
 	$(MAKE) -C hacks/push-display test-guard test-rust
 	$(MAKE) -C hacks/push-manager test-rust
 	$(MAKE) -C hacks/push-catalog test-rust

@@ -498,8 +498,8 @@ Rules that must not break:
 - As long as the Go code of a route is there, a fix goes into both. A wanted difference between them
   gets a number and
   its lines in `test/compare/wanted.txt`.
-- Before a commit of a new `program`: `make -C hacks/push-manager test-rust test-compare test-back`
-  (Docker, about 2 hours).
+- Before a commit of a new program: `make -C hacks/push-manager test-rust` (Docker). Tests and clippy keep
+  their build in Docker volumes, so no stage builds twice. `scripts/rust-program.sh --forget` removes it.
 
 ## Adding a New Hack
 

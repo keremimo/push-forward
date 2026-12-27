@@ -4,12 +4,16 @@
 #   scripts/rust-program.sh PACKAGE OUT      the program, into the file OUT
 #   scripts/rust-program.sh --test PACKAGE   its tests, in the same place
 #   scripts/rust-program.sh --clippy PACKAGE clippy there, for what only builds on Linux
+#   scripts/rust-program.sh --forget         throw away what --test and --clippy kept
 #
 # PUSH_HACK_VERSION, _NAME, _SLUG, _UPDATE_URL, _CATALOG_URL, _BRIDGE_URL, _HOME_URL, _HELP_URL and _RELEASE_KEYS go into the program (the
 # Makefiles set them).
 # BOX_OPTIONS: more options for docker run, in all three. TEST_ARGS: for cargo test, only --test.
 # NATIVE=1: its tests on this computer's own processor, for tests that Rosetta stops (only --test).
 # Cargo's downloads stay in build/cargo of the folder it is called from.
+# --test and --clippy keep what they built in Docker volumes, one set for each folder of the repo and each
+# processor: the next stage, and the next run, build only what changed. A program (the first form) is always
+# built from nothing, so that the same sources give the same bytes.
 set -euo pipefail
 
 # Same image as hacks/push-display/Makefile
@@ -31,8 +35,25 @@ SRC=(Cargo.toml Cargo.lock crates hacks/push-display/hook hacks/push-catalog/dae
     # only tests read them
     hacks/push-display/start-guard hacks/push-manager/src/plugins/recipes.json)
 
-[ $# -eq 2 ] || { sed -n '4,6s/^# *//p' "$0" >&2; exit 2; }
+[ $# -eq 2 ] || [ "$*" = --forget ] || { sed -n '4,7s/^# *//p' "$0" >&2; exit 2; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+# Kept between runs, only for --test and --clippy. Volumes, not folders of this computer: they are
+# inside Docker, where no old state shows. The folder of the repo is in the name: cargo knows a changed
+# file by its time, and another copy of the repo can have other text with an older time.
+# The toolchain too: else each run downloads the target and clippy again. Its name has the image in it.
+KEPT=push-hack-rust-$(printf %s "$ROOT" | cksum | cut -d' ' -f1)
+TOOLS=push-hack-rustup-$(printf %s "$IMAGE" | cksum | cut -d' ' -f1)
+if [ "$1" = --forget ]; then
+    for V in "$KEPT" "$TOOLS"; do
+        for ARCH in amd64 arm64; do docker volume rm -f "$V-$ARCH" >/dev/null; done
+    done
+    exit 0
+fi
+KEEP=
+case $1 in
+--test | --clippy) KEEP="-v $KEPT-${PLATFORM#linux/}:/w/target -v $TOOLS-${PLATFORM#linux/}:/usr/local/rustup" ;;
+esac
 CACHE=$PWD/build/cargo
 mkdir -p "$CACHE"
 
@@ -42,13 +63,13 @@ mkdir -p "$CACHE"
 # RUSTUP_TOOLCHAIN: no download because of rust-toolchain.toml.
 in_box() { # <commands>
     # shellcheck disable=SC2086
-    tar -C "$ROOT" --no-xattrs -cf - "${SRC[@]}" | docker run --rm -i --platform "$PLATFORM" ${BOX_OPTIONS:-} \
+    tar -C "$ROOT" --no-xattrs -cf - "${SRC[@]}" | docker run --rm -i --platform "$PLATFORM" ${BOX_OPTIONS:-} $KEEP \
         -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -e CC_x86_64_unknown_linux_musl=gcc -e CC_aarch64_unknown_linux_musl=gcc \
         --tmpfs /small:size=64m,exec,mode=1777 \
         -e PUSH_HACK_VERSION -e PUSH_HACK_NAME -e PUSH_HACK_SLUG -e PUSH_HACK_UPDATE_URL \
         -e PUSH_HACK_CATALOG_URL -e PUSH_HACK_BRIDGE_URL -e PUSH_HACK_HOME_URL -e PUSH_HACK_HELP_URL -e PUSH_HACK_RELEASE_KEYS -v "$CACHE":/cargo "$IMAGE" \
         sh -ec "for i in 1 2 3 4 5; do touch /cargo/.new && break; sleep 1; done
-            mkdir /w; cd /w; tar -xf -; rustup target add $TARGET >&2; $1"
+            mkdir -p /w; cd /w; tar -xf -; rustup target add $TARGET >&2; $1"
 }
 
 if [ "$1" = --test ]; then

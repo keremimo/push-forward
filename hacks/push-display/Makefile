@@ -23,6 +23,19 @@ define cargo_so
 	mv $(1).new $(1)
 endef
 
+# The two builds that only tests use, in one container: what they share is built once. Out as tar
+define cargo_test_so
+	mkdir -p build/cargo
+	BOX_USER=root $(BOX) $(RUST_IMAGE) /w ../.. "$(RUST_SRC)" "--platform linux/amd64 \
+	  -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -v $(CURDIR)/build/cargo:/cargo" \
+	  sh -ec 'for V in panic through; do \
+	      cargo build --release --locked -p push-hook --features $$V-test >&2; \
+	      cp target/release/libpush_hook.so /tmp/push_hook_$$V.so; done; \
+	    chmod 755 /tmp/push_hook_*.so; tar -C /tmp -cf - push_hook_panic.so push_hook_through.so' >build/test_so.tar
+	tar -C build -xf build/test_so.tar
+	rm build/test_so.tar
+endef
+
 build:
 	mkdir -p build
 	$(call cargo_so,build/$(HOOK_OUT))
@@ -59,8 +72,7 @@ test-plugins:
 # a panic in every function, errno, cancelled threads, full disk, 3 GiB
 test-rust: test-plugins
 	cargo test --locked -p push-hook
-	$(call cargo_so,$(RUST_PANIC),--features panic-test)
-	$(call cargo_so,$(RUST_THROUGH),--features through-test)
+	$(cargo_test_so)
 	sh test/exports_test.sh $(HOOK_OUT)
 	sh test/exports_test.sh $(RUST_PANIC) | grep 'test build'   # must see that this one is
 	hook/test/run.sh extra $(HOOK_OUT)
