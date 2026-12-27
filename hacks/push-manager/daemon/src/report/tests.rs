@@ -113,7 +113,9 @@ fn a_report_is_made_and_a_phone_can_take_it() {
         "data/push-hack/hacks/odd name/hack.json",
         r#"{"version": "9"}"#,
     );
-    w.write("data/push-hack/enabled-hacks", "push-manager\n");
+    // not this list: Prepare keeps it, and on most Pushes it is empty
+    w.write("data/push-hack/enabled-hacks", "riffs\n");
+    w.write("etc/init.d/push-hack-push-manager", "#!/bin/sh\n");
     w.write("etc/os-release", "VERSION_ID=\"1.0-v3.23\"\n");
 
     assert_eq!(w.json("GET", "/api/report", None), json!({ "id": "" }));
@@ -190,7 +192,7 @@ fn a_report_is_made_and_a_phone_can_take_it() {
     }
     for good in [
         "AbletonOS: 3.23",
-        "== add-ons.txt\npush-manager 1.0.0, starts with the Push\nriffs 0.3.1, off\n",
+        "== add-ons.txt\npush-manager 1.0.0, service yes, runs no\nriffs 0.3.1, service no, runs no\n",
         "== logs/push-manager.log\n2026/12/27 10:00:00Z GET /api/stats 1ms\n",
         "push_hook.so is fine",
         "browser: waiting",

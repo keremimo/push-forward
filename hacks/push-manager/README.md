@@ -733,7 +733,7 @@ One ZIP file that a user sends us with a question. **Make a report** on the Syst
 | File in the ZIP | What |
 |---|---|
 | `report.txt` | Versions, AbletonOS, kernel, memory, free space, if the hook is in the Push app, the files of the start check, the services, the last work of the installer app, and the last 80 lines of each log |
-| `add-ons.txt` | Each folder in `/data/push-hack/hacks/`, its version, and if it starts with the Push |
+| `add-ons.txt` | Each folder in `/data/push-hack/hacks/`, its version, if it has a service (then it starts with the Push), and if it runs now |
 | `logs/*.log` | The last 256 KB of `push-manager.log`, `push-catalog.log`, `push-display.log`, `push-hook.log` and `update.log` |
 
 Each line goes through one filter first (`clean` in `daemon/src/setup/report.rs`, the same as for the report of the installer app). A line with a word such as `password`, `ssid`, `serial` or `token` goes. A path outside our own folders is cut. A line with the name of a Set, a sample or a plugin file is cut to 20 letters. Text in quotes becomes `<text>`. Logs of add-ons from the Catalog stay out: we do not know what they write.

@@ -11,10 +11,10 @@ use crate::brand;
 use crate::files::zip::Writer;
 use crate::front::Ends;
 use crate::qr::{Code, link};
-use crate::setup::place::Place;
+use crate::setup::place::{Place, service_name};
 use crate::setup::report::{clean, end_of, text};
 use crate::system::addresses;
-use crate::update::finish::System;
+use crate::update::finish::{Services, System};
 use crate::web::{App, Refused, work};
 use axum::extract::Path as Name;
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
@@ -244,21 +244,19 @@ fn one(all: Arc<Reports>, method: Method, from: From, file: &str) -> Result<Resp
     }
 }
 
-/// Add-ons on this Push: folder, version, and if it starts with the Push. No other word of `hack.json`.
-fn add_ons(base: &Path) -> String {
+/// Add-ons on this Push: folder, version, if it has a service (then it starts with the Push), and if it
+/// runs now. No other word of `hack.json`. Not `enabled-hacks`: that is only the list that Prepare keeps.
+fn add_ons(place: &Place, runs: &dyn Fn(&str) -> bool) -> String {
     let plain = |s: &str| {
         !s.is_empty()
             && s.len() < 60
             && s.chars()
                 .all(|c| c.is_ascii_alphanumeric() || "._-+".contains(c))
     };
-    let enabled = fs::read_to_string(base.join("enabled-hacks")).unwrap_or_default();
+    let word = |yes: bool| if yes { "yes" } else { "no" };
     let mut all = Vec::new();
-    for one in fs::read_dir(base.join("hacks"))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
+    let folders = fs::read_dir(place.base().join("hacks"));
+    for one in folders.into_iter().flatten().flatten() {
         let id = one.file_name().to_string_lossy().into_owned();
         if !plain(&id) {
             continue;
@@ -269,13 +267,9 @@ fn add_ons(base: &Path) -> String {
             .as_str()
             .filter(|v| plain(v))
             .unwrap_or("-");
-        let starts = enabled.lines().any(|line| line.trim() == id);
-        let starts = if starts {
-            "starts with the Push"
-        } else {
-            "off"
-        };
-        all.push(format!("{id} {version}, {starts}"));
+        let service = word(place.init(&id).exists());
+        let runs = word(runs(&service_name(&id)));
+        all.push(format!("{id} {version}, service {service}, runs {runs}"));
     }
     all.sort();
     all.join("\n") + "\n"
@@ -298,11 +292,13 @@ fn log(path: &Path) -> String {
 fn pack(at: &At) -> Result<Vec<u8>, Refused> {
     let place = Place(at.root.clone());
     let base = place.base();
-    let mut files = vec![(
-        "report.txt".to_owned(),
-        text(&place, &at.setup, &mut System::new()),
-    )];
-    files.push(("add-ons.txt".into(), add_ons(&base)));
+    let mut system = System::new();
+    let report = text(&place, &at.setup, &mut system);
+    let add_ons = add_ons(&place, &|service| system.is_alive(service));
+    let mut files = vec![
+        ("report.txt".to_owned(), report),
+        ("add-ons.txt".to_owned(), add_ons),
+    ];
     for name in LOGS {
         let path = base.join("logs").join(name);
         if path.exists() {
