@@ -7,6 +7,9 @@
 # MAC_SIGN_AS="Developer ID Application: NAME (TEAM)": the Mac app is signed with this certificate of the
 # keychain (security find-identity -v -p codesigning). Without it: signed by nobody, and a Mac that got it
 # from the internet refuses to open it. The name is not in the repo: it is the owner's.
+# MAC_NOTARY_PROFILE=NAME, with MAC_SIGN_AS: Apple checks the signed app and its answer is put into the app,
+# so that a Mac opens it without a warning. NAME: a login saved with
+# xcrun notarytool store-credentials NAME --team-id TEAM (asks for an app-specific password itself).
 set -euo pipefail
 FROM=$(cd "${1:?which release?}" && pwd)
 cd "$(dirname "$0")/window"
@@ -34,3 +37,15 @@ if sign:
     c["bundle"] = {"macOS": {"signingIdentity": sign}}
 print(json.dumps(c))' "$NAME" "$SLUG" "$VERSION" "$SIGN")
 cargo tauri build ${TARGET[@]+"${TARGET[@]}"} --config "$CONFIG"
+
+if [ -n "$SIGN" ] && [ -n "${MAC_NOTARY_PROFILE:-}" ]; then
+    APP="../target/release/bundle/macos/$NAME Installer.app"
+    SENT=$(mktemp -d)
+    trap 'rm -rf "$SENT"' EXIT
+    # Apple takes a zip. The answer goes into the app itself, so the zip to hand out is made after this
+    ditto -c -k --keepParent "$APP" "$SENT/app.zip"
+    xcrun notarytool submit "$SENT/app.zip" --keychain-profile "$MAC_NOTARY_PROFILE" --wait | tee "$SENT/answer"
+    grep -q "status: Accepted" "$SENT/answer" || { echo "Apple did not accept the app: xcrun notarytool log ID --keychain-profile $MAC_NOTARY_PROFILE" >&2; exit 1; }
+    xcrun stapler staple "$APP"
+    xcrun stapler validate "$APP"
+fi
