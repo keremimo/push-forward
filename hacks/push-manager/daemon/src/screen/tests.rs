@@ -219,25 +219,24 @@ fn session_button_opens_its_app() {
     press(CC_SESSION, 20);
     p.push_lights(CC_NOTE.into(), 14);
     p.push_lights(CC_SESSION.into(), 127);
-    p.button(0, CC_SESSION, 127); // at the press
+    press(CC_SESSION, 20);
     hears("focus");
-    p.button(0, CC_SESSION, 0);
     p.button(0, CC_NOTE, 127); // as in Live: at the press
     hears("blur");
     p.button(0, CC_NOTE, 0);
     assert_eq!(p.pad_mode(), CC_NOTE);
-    // held: the app for that time only, then the notes again
-    press(CC_SESSION, 550);
-    hears("focus");
-    hears("blur");
-    until("the notes", || {
-        p.pad_mode() == CC_NOTE && p.surface_outside()
-    });
-    // with a pad, and not long
+    // held, or with a pad: Live's, though the app was last
+    let nothing = || {
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(p.surface_outside() && lock(&events).try_recv().is_err());
+    };
+    press(CC_SESSION, 350);
+    nothing();
     p.button(0, CC_SESSION, 127);
-    hears("focus");
     p.surface_pad(40, 90);
     p.button(0, CC_SESSION, 0);
-    std::thread::sleep(Duration::from_millis(300));
+    nothing();
+    press(CC_SESSION, 20);
+    hears("focus");
     assert!(!p.surface_outside());
 }

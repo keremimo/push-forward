@@ -3,7 +3,7 @@
 
 use super::home::{self, Entry, Lit, View};
 use super::list;
-use super::surface::{Held, Io, Owner, is_view};
+use super::surface::{Io, Owner, is_view};
 use super::surface_http::ascii;
 use super::{OURS, Push, ask, lock, log};
 use push_midi::Addr;
@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 
 /// So long Help is held to open Home.
 const HOLD: Duration = Duration::from_millis(500);
+/// Longer, Session is held. As in Ableton's own scripts.
+const LOOK: Duration = Duration::from_millis(300);
 /// Longest wait until Push3 has read its buttons, or the whole one if nobody knows.
 const SETTLE: Duration = Duration::from_millis(120);
 /// After the kernel says that Push3 has read all.
@@ -98,13 +100,10 @@ impl Tap {
         (self.since, self.used) = (Some(now), false);
     }
 
-    fn up(&mut self, now: Instant) -> Option<Held> {
+    /// true: short and alone.
+    fn up(&mut self, now: Instant) -> Option<bool> {
         let since = self.since.take()?;
-        Some(match self.used {
-            _ if now.duration_since(since) >= HOLD => Held::Long,
-            true => Held::Used,
-            false => Held::Tapped,
-        })
+        Some(!self.used && now.duration_since(since) < LOOK)
     }
 }
 
@@ -226,8 +225,8 @@ impl Push {
                 self.surface_soon(move |s, io| s.session_down(io, was));
             }
             (CC_SESSION, false) => {
-                if let Some(held) = tap.up(Instant::now()) {
-                    self.surface_soon(move |s, io| s.session_up(io, held));
+                if let Some(tapped) = tap.up(Instant::now()) {
+                    self.surface_soon(move |s, io| s.session_up(io, tapped));
                 }
             }
             (_, true) if super::lights::has_light(cc) => {
@@ -250,9 +249,8 @@ impl Push {
     }
 
     /// Before the intercept goes on. We read "Shift is up" in the same moment as Push3; if the hook takes it
-    /// away first, Live believes Shift is held, and Play comes as Shift + Play. Session opens an app while it
-    /// is down, and Live never sees it let go. So tell Push3 again, and
-    /// wait until it has read all. That is half a millisecond, as a rule.
+    /// away first, Live believes Shift is held, and Play comes as Shift + Play. The same with
+    /// Session. So tell Push3 again, and wait until it has read all. That is half a millisecond, as a rule.
     fn settle(&self) {
         if self.filter().is_none_or(|f| f.on()) {
             return;
@@ -483,16 +481,15 @@ mod tests {
         let mut t = Tap::default();
         assert_eq!(t.up(at(0)), None); // its press was not for us
         t.down(at(0));
-        assert_eq!(t.up(at(499)), Some(Held::Tapped));
-        assert_eq!(t.up(at(500)), None); // once
+        assert_eq!(t.up(at(299)), Some(true));
+        assert_eq!(t.up(at(300)), None); // once
         t.down(at(1000));
         t.used = true; // a pad, another button
-        assert_eq!(t.up(at(1100)), Some(Held::Used));
+        assert_eq!(t.up(at(1100)), Some(false));
         t.down(at(2000));
-        assert_eq!(t.up(at(2100)), Some(Held::Tapped));
+        assert_eq!(t.up(at(2100)), Some(true));
         t.down(at(3000));
-        t.used = true;
-        assert_eq!(t.up(at(3500)), Some(Held::Long));
+        assert_eq!(t.up(at(3300)), Some(false));
     }
 
     #[test]

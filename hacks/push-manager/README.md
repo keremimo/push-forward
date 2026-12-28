@@ -1106,18 +1106,17 @@ An app that is another view of Live's clips (the Arrangement add-on) can
 share Push's Session button (above Layout). It declares
 `"session_button": true` in its `surface`. Then:
 
-| Press | Then |
+| Tap | Then |
 |---|---|
 | Session, from the notes | What you saw last: Live's clips, or the app. |
 | Session, on Live's clips | The app. |
 | Session, in the app | Live's clips. |
 | Note, in the app | The notes. The next Session shows the app again. |
 
-- The app opens when you press Session. If you hold Session for 0.5 s or
-  more, the app shows for that time only, as Push's own views do: when you
-  let go, you are back where you were (Live's clips or the notes).
-- In the app, Session acts when you let it go, and only after a short tap
-  (less than 0.5 s) without a pad or another button. A longer hold belongs
+- Session acts when you let it go, and only after a short tap (less than
+  0.3 s) without a pad or another button.
+- Held, Session is Live's: from the notes, Push shows its clips for that
+  time only, as always. The app does not open. In the app, the hold belongs
   to the app.
 - Note acts when you press it, as in Live, not when you let it go.
 - If Live must change its layout, push-manager presses that button in Live.
@@ -1131,9 +1130,7 @@ share Push's Session button (above Layout). It declares
 - With more than one such app, the first one in Home has the button.
 - What you saw last is forgotten when push-manager starts again.
 
-Live gets the press of Session too. push-manager then tells Live that
-Session is up, before it takes the buttons: Live does not hear when you let
-go. push-manager reads the layout from the lights of Session and Note on Push3's output
+Live gets the tap of Session too. push-manager reads the layout from the lights of Session and Note on Push3's output
 (127: this layout, 14: the other one), as for the device view, and from the
 presses. When the app closes and Live is in the other layout, push-manager
 presses Session or Note in Live for you.

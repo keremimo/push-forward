@@ -85,14 +85,10 @@ struct Session {
     events: Sender<Event>,
 }
 
-/// How the Session button was held, when it is let go.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Held {
-    /// Short and alone.
-    Tapped,
-    /// Short, and something else was pressed meanwhile.
-    Used,
-    Long,
+/// What Session does, if it is only tapped.
+enum Tap {
+    Open,
+    Leave,
 }
 
 /// Name and data, for the app.
@@ -120,8 +116,8 @@ pub struct Surface {
     hold: String,
     /// The Session button showed its app last, not Live's clips.
     app_last: bool,
-    /// Session opened the app and is still down: Live's pads before that.
-    look: Option<u8>,
+    /// Session is down.
+    tap: Option<Tap>,
 }
 
 impl Default for Surface {
@@ -141,7 +137,7 @@ impl Default for Surface {
             auto_key: String::new(),
             hold: String::new(),
             app_last: false,
-            look: None,
+            tap: None,
         }
     }
 }
@@ -434,30 +430,31 @@ impl Surface {
             .next()
     }
 
-    /// Opens the app at once. In the app it waits: held with a pad it is the app's. `was`: Live's pads
-    /// before the press.
+    /// Only looks: held, Session is Live's, or the app's in the app. `was`: Live's pads before the press.
     pub fn session_down(&mut self, io: &dyn Io, was: u8) {
-        self.look = None;
+        self.tap = None;
         let Some(app) = self.sharer(io) else { return };
-        // from the notes: whichever of the two was there last
-        let its = was == CC_SESSION || self.app_last;
-        let there = self.sessions.contains_key(&app);
-        if its && there && self.own == Owner::Outside && io.live_owns() {
-            io.take(self.pass(&app));
-            self.focus(io, &app, false);
-            self.look = Some(was);
+        if self.owns(&app) {
+            self.tap = Some(Tap::Leave);
+        } else if self.own == Owner::Outside && (was == CC_SESSION || self.app_last) {
+            // from the notes: whichever of the two was there last
+            self.tap = Some(Tap::Open);
         }
     }
 
-    pub fn session_up(&mut self, io: &dyn Io, held: Held) {
-        let look = self.look.take();
-        if !self.sharer(io).is_some_and(|app| self.owns(&app)) {
+    /// `tapped`: short, and nothing else was pressed meanwhile.
+    pub fn session_up(&mut self, io: &dyn Io, tapped: bool) {
+        let tap = self.tap.take().filter(|_| tapped);
+        let (Some(tap), Some(app)) = (tap, self.sharer(io)) else {
             return;
-        }
-        match (look, held) {
-            // as Push's own views: for that time only
-            (Some(was), Held::Long) => self.layout(io, was),
-            (None, Held::Tapped) => self.layout(io, CC_SESSION),
+        };
+        let there = self.sessions.contains_key(&app);
+        match tap {
+            Tap::Leave if self.owns(&app) => self.layout(io, CC_SESSION),
+            Tap::Open if there && self.own == Owner::Outside && io.live_owns() => {
+                io.take(self.pass(&app));
+                self.focus(io, &app, false);
+            }
             _ => {}
         }
     }
@@ -582,7 +579,7 @@ impl Surface {
     /// `stands_in`: in place of Push's device view. The app is told.
     fn focus(&mut self, io: &dyn Io, id: &str, stands_in: bool) {
         self.auto = stands_in.then(|| io.now());
-        self.look = None;
+        self.tap = None;
         match self.own {
             Owner::App if self.app == id => {}
             _ => self.let_go(io),
