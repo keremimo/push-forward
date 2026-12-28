@@ -3,9 +3,10 @@
 
 use super::home::{self, Entry, Lit, View};
 use super::list;
-use super::surface::{Io, Owner, is_view};
+use super::surface::{Held, Io, Owner, is_view};
 use super::surface_http::ascii;
 use super::{OURS, Push, ask, lock, log};
+use push_midi::Addr;
 use push_midi::buttons::*;
 use push_screen::Pass;
 use serde_json::Value;
@@ -17,8 +18,10 @@ use std::time::{Duration, Instant};
 
 /// So long Help is held to open Home.
 const HOLD: Duration = Duration::from_millis(500);
-/// Push3 reads a press or a release that we got too.
+/// Longest wait until Push3 has read its buttons, or the whole one if nobody knows.
 const SETTLE: Duration = Duration::from_millis(120);
+/// After the kernel says that Push3 has read all.
+const READ: Duration = Duration::from_millis(5);
 
 /// Shift + Help, Help held, Help alone. It counts when the button is let go, so Live has seen Shift go up.
 /// Another button in between is somebody else's shortcut.
@@ -83,25 +86,25 @@ impl Gesture {
     }
 }
 
-/// Session or Note, pressed alone and let go.
+/// The Session button, while it is down.
 #[derive(Default)]
-struct Tap(Option<(u8, u8, Instant)>);
+struct Tap {
+    since: Option<Instant>,
+    used: bool,
+}
 
 impl Tap {
-    /// `pads`: the layout before this press.
-    fn down(&mut self, cc: u8, pads: u8, now: Instant) {
-        self.0 = Some((cc, pads, now));
+    fn down(&mut self, now: Instant) {
+        (self.since, self.used) = (Some(now), false);
     }
 
-    fn spoil(&mut self) {
-        self.0 = None;
-    }
-
-    /// The layout before the press, if it was a tap. Session held is something else, in Push and in an app:
-    /// its clips for that time only.
-    fn up(&mut self, cc: u8, now: Instant) -> Option<u8> {
-        let (_, pads, since) = self.0.take_if(|t| t.0 == cc)?;
-        (cc != CC_SESSION || now.duration_since(since) < HOLD).then_some(pads)
+    fn up(&mut self, now: Instant) -> Option<Held> {
+        let since = self.since.take()?;
+        Some(match self.used {
+            _ if now.duration_since(since) >= HOLD => Held::Long,
+            true => Held::Used,
+            false => Held::Tapped,
+        })
     }
 }
 
@@ -123,7 +126,7 @@ impl Desk {
         g.alone = false;
         g.taps = 0;
         drop(g);
-        lock(&self.tap).spoil();
+        lock(&self.tap).since = None;
     }
 
     fn forget(&self) {
@@ -214,24 +217,32 @@ impl Push {
 
     /// Session and Note, for the app that shares Push's Session button.
     fn layout_cc(self: &Arc<Self>, cc: u8, down: bool) {
-        let layout = matches!(cc, CC_SESSION | CC_NOTE);
         let shift = lock(&self.desk.gesture).shift;
         let mut tap = lock(&self.desk.tap);
-        if down && layout && !shift {
-            tap.down(cc, self.pad_mode(), Instant::now());
-        } else if down && super::lights::has_light(cc) {
-            tap.spoil();
-        } else if !down
-            && layout
-            && let Some(was) = tap.up(cc, Instant::now())
-        {
-            self.surface_soon(move |s, io| s.layout_button(io, cc, was));
+        match (cc, down) {
+            (CC_SESSION, true) if !shift => {
+                tap.down(Instant::now());
+                let was = self.pad_mode();
+                self.surface_soon(move |s, io| s.session_down(io, was));
+            }
+            (CC_SESSION, false) => {
+                if let Some(held) = tap.up(Instant::now()) {
+                    self.surface_soon(move |s, io| s.session_up(io, held));
+                }
+            }
+            (_, true) if super::lights::has_light(cc) => {
+                tap.used = true;
+                if cc == CC_NOTE && !shift {
+                    self.surface_soon(|s, io| s.note_down(io));
+                }
+            }
+            _ => {}
         }
     }
 
     pub(super) fn surface_pad(&self, note: u8, velocity: u8) {
         if note >= PAD_NOTE_MIN && velocity > 0 {
-            lock(&self.desk.tap).spoil();
+            lock(&self.desk.tap).used = true;
         }
         if !self.direct() && self.surface().owner().0 == Owner::Home {
             self.surface_soon(move |s, io| s.home_pad(io, note, velocity));
@@ -239,17 +250,38 @@ impl Push {
     }
 
     /// Before the intercept goes on. We read "Shift is up" in the same moment as Push3; if the hook takes it
-    /// away first, Live believes Shift is held, and Play comes as Shift + Play. So tell Push3 again, and
-    /// give it time.
+    /// away first, Live believes Shift is held, and Play comes as Shift + Play. Session opens an app while it
+    /// is down, and Live never sees it let go. So tell Push3 again, and
+    /// wait until it has read all. That is half a millisecond, as a rule.
     fn settle(&self) {
         if self.filter().is_none_or(|f| f.on()) {
             return;
         }
-        if let Some(to) = self.app_input() {
-            let _ = self.midi.cc_to(to, 0, CC_HELP, 0);
-            let _ = self.midi.cc_to(to, 0, CC_SHIFT, 0);
+        let to = self.app_input();
+        if let Some(to) = to {
+            for cc in [CC_HELP, CC_SHIFT, CC_SESSION] {
+                let _ = self.midi.cc_to(to, 0, cc, 0);
+            }
         }
-        sleep(SETTLE);
+        self.wait_read(to);
+    }
+
+    /// Until Push3 has read all that came to its input `to`: what it reads after that meets the new filter.
+    fn wait_read(&self, to: Option<Addr>) {
+        let start = Instant::now();
+        while let Some(left) = SETTLE.checked_sub(start.elapsed()) {
+            match to.and_then(|to| self.unread(to.client)) {
+                Some(0) => return sleep(READ), // the hook looks at each one right after the read
+                Some(_) => sleep(Duration::from_millis(1)),
+                None => sleep(left),
+            }
+        }
+    }
+
+    /// Events that wait for this client.
+    fn unread(&self, client: u8) -> Option<u32> {
+        let list = std::fs::read(self.at.proc.join("asound/seq/clients")).ok()?;
+        push_midi::unread(&String::from_utf8_lossy(&list), client)
     }
 
     fn cover_with(&self, v: &View) {
@@ -302,6 +334,19 @@ impl Io for Push {
         self.desk.pads_live.store(false, Ordering::Relaxed);
         self.desk.forget();
         self.lights_back(|| {
+            self.free();
+        });
+    }
+
+    fn release_to(&self, cc: u8) {
+        self.desk.pads_live.store(false, Ordering::Relaxed);
+        self.desk.forget();
+        let Some(to) = self.app_input() else {
+            self.release();
+            return log!("surface: Push3 has no input, its pads stay as they are");
+        };
+        self.wait_read(Some(to)); // the press that we answer: Live would get it a second time
+        self.lights_back_as(to, cc, || {
             self.free();
         });
     }
@@ -411,8 +456,11 @@ impl Io for Push {
     /// Never between the taps that paint Live's lights.
     fn tap_live(&self, cc: u8) {
         self.later(move |p| {
-            sleep(SETTLE);
-            if p.taps(|to| p.tap(to, cc)).is_none() {
+            let tapped = p.taps(|to| {
+                p.wait_read(Some(to)); // the press itself
+                p.tap(to, cc);
+            });
+            if tapped.is_none() {
                 log!("surface: Push3 has no input, a view button is lost");
             }
         });
@@ -429,24 +477,22 @@ mod tests {
     }
 
     #[test]
-    fn layout_buttons_are_tapped() {
+    fn how_session_is_held() {
         let t0 = Instant::now();
         let at = |ms| t0 + Duration::from_millis(ms);
         let mut t = Tap::default();
-        t.down(CC_SESSION, CC_NOTE, at(0));
-        assert_eq!(t.up(CC_SESSION, at(200)), Some(CC_NOTE));
-        assert_eq!(t.up(CC_SESSION, at(210)), None); // once
-        t.down(CC_SESSION, CC_NOTE, at(1000));
-        assert_eq!(t.up(CC_SESSION, at(1500)), None); // held: Push or the app shows it for that time only
-        t.down(CC_NOTE, CC_SESSION, at(2000));
-        assert_eq!(t.up(CC_NOTE, at(3000)), Some(CC_SESSION)); // no such thing for Note
-        t.down(CC_SESSION, CC_NOTE, at(4000));
-        t.spoil(); // a pad, another button
-        assert_eq!(t.up(CC_SESSION, at(4100)), None);
-        t.down(CC_SESSION, CC_NOTE, at(5000));
-        t.down(CC_NOTE, CC_SESSION, at(5010));
-        assert_eq!(t.up(CC_SESSION, at(5020)), None);
-        assert_eq!(t.up(CC_NOTE, at(5030)), Some(CC_SESSION));
+        assert_eq!(t.up(at(0)), None); // its press was not for us
+        t.down(at(0));
+        assert_eq!(t.up(at(499)), Some(Held::Tapped));
+        assert_eq!(t.up(at(500)), None); // once
+        t.down(at(1000));
+        t.used = true; // a pad, another button
+        assert_eq!(t.up(at(1100)), Some(Held::Used));
+        t.down(at(2000));
+        assert_eq!(t.up(at(2100)), Some(Held::Tapped));
+        t.down(at(3000));
+        t.used = true;
+        assert_eq!(t.up(at(3500)), Some(Held::Long));
     }
 
     #[test]

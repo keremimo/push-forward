@@ -37,6 +37,8 @@ struct Sent {
 struct Tape {
     all: Arc<Mutex<Vec<Sent>>>,
     dir: PathBuf,
+    /// Live shows the notes so long after it got the press.
+    notes: Arc<Mutex<Option<Duration>>>,
     /// Push3 changes a pad when we have sent that many.
     change: Arc<Mutex<Option<(usize, u8, u8)>>>,
 }
@@ -47,7 +49,8 @@ impl super::super::midi::Wire for Tape {
             kind::CONTROLLER => (128 + usize::from(data[4]), data[8]),
             _ => (usize::from(data[1]), data[2]),
         };
-        let held = fs::read(self.dir.join("midiflt")).unwrap()[4] != 0;
+        // a thread can outlive its test, and the folder
+        let held = fs::read(self.dir.join("midiflt"))?[4] != 0;
         let mut all = lock(&self.all);
         all.push(Sent {
             to,
@@ -56,6 +59,16 @@ impl super::super::midi::Wire for Tape {
             value,
             held,
         });
+        if to == LIVE_IN
+            && (place, value) == (128 + usize::from(CC_NOTE), 127)
+            && let Some(after) = lock(&self.notes).take()
+        {
+            let live = self.clone();
+            std::thread::spawn(move || {
+                sleep(after);
+                live.layout(CC_NOTE, 44);
+            });
+        }
         let mut change = lock(&self.change);
         if change.is_some_and(|(n, ..)| n == all.len()) {
             let (_, note, value) = change.take().unwrap();
@@ -78,6 +91,14 @@ impl Tape {
             .unwrap();
         file.write_all_at(&light.to_le_bytes(), 16 + 4 * place as u64)
             .unwrap();
+    }
+    /// Live's layout, and the colour of pad 60 in it.
+    fn layout(&self, cc: u8, pad: u8) {
+        for c in [CC_NOTE, CC_SESSION] {
+            let value = if c == cc { 127 } else { 14 };
+            self.push3_lights(128 + usize::from(c), light_after(0, 0, value));
+        }
+        self.push3_lights(60, light_after(0, 0, pad));
     }
     fn take(&self) -> Vec<Sent> {
         std::mem::take(&mut lock(&self.all))
@@ -124,6 +145,7 @@ fn bench(noted: bool) -> (Arc<Push>, Tape, Part) {
     let tape = Tape {
         all: Default::default(),
         dir,
+        notes: Default::default(),
         change: Default::default(),
     };
     if noted {
@@ -276,4 +298,128 @@ fn the_list_closes() {
     let all = tape.take();
     assert_eq!(last(&all, 60), Some((0, 21)));
     assert_eq!(last(&all, 128 + usize::from(CC_PLAY)), Some((8, 9)));
+}
+
+// ---- the way in
+
+/// The kernel's list says that Push3 has so many events to read.
+fn unread(p: &Push, n: u32) {
+    let text = format!(
+        "Client  16 : \"Ableton Push 3\" [Kernel]\n\
+         Client 128 : \"RtMidi Input Client\" [User]\n\
+         \x20 Port   0 : \"Ableton Internal Input\" (-We-)\n\
+         \x20 Output pool :\n    Cells in use       : 7\n\
+         \x20 Input pool :\n    Pool size          : 200\n    Cells in use       : {n}\n"
+    );
+    let file = p.at.proc.join("asound/seq/clients");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, text).unwrap();
+}
+fn take(p: &Push) -> Duration {
+    let start = Instant::now();
+    p.take(Pass::default());
+    start.elapsed()
+}
+
+#[test]
+fn a_hack_has_the_buttons_as_soon_as_push3_has_read() {
+    let (p, tape, _part) = bench(true);
+    unread(&p, 0);
+    let took = take(&p);
+    assert!(took < Duration::from_millis(50), "{took:?}");
+    let all = tape.take();
+    // else Shift stays down in Live
+    let up = [CC_HELP, CC_SHIFT, CC_SESSION].map(|cc| (usize::from(cc), 0));
+    assert_eq!(to_live(&all), up);
+    assert!(all.iter().all(|s| s.held == (s.to == PUSH)));
+}
+
+#[test]
+fn push3_is_busy() {
+    let (p, _tape, _part) = bench(true);
+    unread(&p, 2);
+    let start = Instant::now();
+    let later = p.clone();
+    let reads = std::thread::spawn(move || {
+        sleep(Duration::from_millis(60));
+        assert!(!later.intercept(), "Push3 has not read yet");
+        unread(&later, 0);
+    });
+    p.take(Pass::default());
+    reads.join().unwrap();
+    let took = start.elapsed();
+    let most = Duration::from_millis(110);
+    assert!(took > Duration::from_millis(60) && took < most, "{took:?}");
+}
+
+#[test]
+fn nobody_knows_what_push3_has_read() {
+    let (p, _tape, _part) = bench(true);
+    let took = take(&p); // no list
+    assert!(took >= Duration::from_millis(120), "{took:?}");
+    p.release();
+    unread(&p, 1); // it hangs
+    let took = take(&p);
+    let limits = Duration::from_millis(120)..Duration::from_millis(250);
+    assert!(limits.contains(&took), "{took:?}");
+}
+
+/// It hears a moment later that Live has the surface.
+#[test]
+fn a_hack_lights_a_pad_after_live_has_them() {
+    let (p, tape, _part) = bench(true);
+    p.take(Pass::default());
+    p.release();
+    let _ = p.midi.note(0, 61, 9);
+    sleep(Duration::from_millis(300));
+    assert_eq!(last(&tape.take(), 61), Some((0, 0)));
+}
+
+// ---- out of a hack, to Live's other layout
+
+#[test]
+fn live_shows_its_notes_and_never_the_clips_before() {
+    let (p, tape, _part) = bench(true);
+    unread(&p, 0);
+    tape.layout(CC_SESSION, 21);
+    p.take(Pass::default());
+    tape.take();
+    *lock(&tape.notes) = Some(Duration::from_millis(40));
+    p.release_to(CC_NOTE);
+    sleep(Duration::from_millis(35));
+    let early = tape.take();
+    assert_eq!(to_live(&early), [(usize::from(CC_NOTE), 127)], "at once");
+    assert_eq!(last(&early, 60), None, "Live has the clips still");
+    sleep(Duration::from_millis(45));
+    let then = tape.take();
+    assert_eq!(last(&then, 60), Some((0, 44)));
+    assert_eq!(to_live(&then), [(usize::from(CC_NOTE), 0)]);
+    assert!(
+        then.iter()
+            .all(|s| !s.held && (s.place, s.value) != (60, 21))
+    );
+    sleep(LONG);
+    assert_eq!(to_live(&tape.take()), []);
+}
+
+#[test]
+fn live_does_not_change_its_layout() {
+    let (p, tape, _part) = bench(true);
+    unread(&p, 0);
+    tape.layout(CC_SESSION, 21);
+    p.take(Pass::default());
+    tape.take();
+    p.release_to(CC_NOTE);
+    sleep(Duration::from_millis(300));
+    assert_eq!(last(&tape.take(), 60), Some((0, 21)), "what it has");
+}
+
+#[test]
+fn to_the_notes_without_lights_noted() {
+    let (p, tape, _part) = bench(false);
+    p.take(Pass::default());
+    tape.take();
+    p.release_to(CC_NOTE);
+    sleep(Duration::from_millis(400));
+    assert_eq!(to_live(&tape.take())[0], (usize::from(CC_NOTE), 127));
 }

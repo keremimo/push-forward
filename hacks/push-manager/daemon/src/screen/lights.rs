@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Push3 only sends a light when it changes. The hook notes each one, so after the intercept we send
 /// them all again. A hook that notes nothing (older): we press Shift, which paints the buttons, and then
@@ -45,6 +45,10 @@ pub const SPEEDS: [(&str, u8); 5] = [
     ("half", 5),
 ];
 
+/// A hack hears a moment later that Live has the lights, and can send one more until then.
+const LAST_ONES: Duration = Duration::from_millis(100);
+/// So long Live can take for its other layout. It is 40 to 60 ms.
+const NEW_LAYOUT: Duration = Duration::from_millis(150);
 /// Push3 can change a light while we send: so often we look again.
 const ROUNDS: usize = 8;
 
@@ -404,7 +408,6 @@ impl Push {
         }
         self.lights.cleared.store(false, Ordering::Relaxed);
         lock(&self.lights.state).clear();
-        super::log!("lights: Live's own again");
         Painted::Yes
     }
 
@@ -416,9 +419,43 @@ impl Push {
             None => self.clear_lights(0),
         }
         off();
-        if self.paint_live() != Painted::Yes {
+        if self.paint_live() == Painted::Yes {
+            super::log!("lights: Live's own again");
+            self.later(|p| {
+                sleep(LAST_ONES);
+                p.paint_live();
+            });
+        } else {
             self.me().restore_soon();
         }
+    }
+
+    /// The same, and Live goes to its other layout, with a press of `cc`. The lights go out when it is there,
+    /// so the layout before does not show.
+    pub(super) fn lights_back_as(&self, to: Addr, cc: u8, off: impl FnOnce()) {
+        let Some(before) = self.wanted().map(|l| l.button(cc)) else {
+            self.lights_back(off);
+            return self.later(move |p| {
+                p.taps(|_| p.tap(to, cc));
+            });
+        };
+        // else watch_intercept paints what is there now
+        self.lights.cleared.store(false, Ordering::Relaxed);
+        off();
+        let _ = self.midi.cc_to(to, 0, cc, 127);
+        let start = Instant::now();
+        self.later(move |p| {
+            let same = || p.wanted().is_some_and(|l| l.button(cc) == before);
+            while same() && start.elapsed() < NEW_LAYOUT {
+                sleep(Duration::from_millis(1));
+            }
+            p.paint_live();
+            super::log!("lights: Live's own again, layout {cc}");
+            sleep(TAP.saturating_sub(start.elapsed()));
+            let _ = p.midi.cc_to(to, 0, cc, 0);
+            sleep(LAST_ONES);
+            p.paint_live();
+        });
     }
 
     /// Live paints its pads again: Home drew on them, and the app that comes leaves them to Live.
@@ -470,6 +507,9 @@ impl Push {
         if self.lights.cleared.load(Ordering::Relaxed) {
             self.later(|p| {
                 let known = p.paint_live() == Painted::Yes;
+                if known {
+                    super::log!("lights: Live's own again");
+                }
                 sleep(RESTORE_DELAY);
                 if known {
                     p.paint_live(); // an old hack takes its own down only now

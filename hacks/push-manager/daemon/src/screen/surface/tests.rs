@@ -77,6 +77,10 @@ impl Io for Fake {
     fn release(&self) {
         self.state.borrow_mut().release();
     }
+    fn release_to(&self, cc: u8) {
+        self.release();
+        self.tap_live(cc);
+    }
     fn close_live_help(&self, held: bool) {
         let mut s = self.state.borrow_mut();
         *(if held {
@@ -213,11 +217,21 @@ impl Bench {
 
     /// Session or Note, tapped. Live has read it already, if it has the buttons.
     fn layout(&mut self, cc: u8) {
+        self.layout_down(cc);
+        if cc == CC_SESSION {
+            self.s.session_up(&self.io, Held::Tapped);
+        }
+    }
+
+    fn layout_down(&mut self, cc: u8) {
         let was = self.io.pads();
         if self.io.live_owns() {
             self.io.set_pads(cc);
         }
-        self.s.layout_button(&self.io, cc, was);
+        match cc {
+            CC_SESSION => self.s.session_down(&self.io, was),
+            _ => self.s.note_down(&self.io),
+        }
     }
 
     fn follow(&mut self, target: &str, key: &str, device_view: bool) {
@@ -663,7 +677,7 @@ fn session_button_is_lives_without_the_app() {
     let riffs = b.connect("riffs", &[]);
     b.connect("stacks", &[]);
     b.io.state.borrow_mut().old_hack = true;
-    b.s.layout_button(&b.io, CC_SESSION, CC_SESSION);
+    b.s.session_down(&b.io, CC_SESSION);
     b.is(Owner::Outside, "");
     b.io.state.borrow_mut().old_hack = false;
     for cc in [CC_SESSION, CC_NOTE] {
@@ -683,6 +697,88 @@ fn session_button_is_lives_without_the_app() {
     b.connect("riffs", &[]);
     b.layout(CC_SESSION);
     b.is(Owner::Outside, "");
+}
+
+#[test]
+fn session_button_opens_at_the_press() {
+    let mut b = sharing();
+    b.connect("riffs", &[]);
+    b.layout_down(CC_SESSION);
+    b.is(Owner::Outside, ""); // from the notes: Live's clips
+    b.s.session_up(&b.io, Held::Tapped);
+    b.is(Owner::Outside, "");
+    b.layout_down(CC_SESSION);
+    b.is(Owner::App, "riffs");
+    b.s.session_up(&b.io, Held::Tapped);
+    b.is(Owner::App, "riffs");
+    // in the app only when let go: held with a pad it is the app's
+    b.layout_down(CC_SESSION);
+    b.is(Owner::App, "riffs");
+    for held in [Held::Used, Held::Long] {
+        b.s.session_up(&b.io, held);
+        b.is(Owner::App, "riffs");
+        b.layout_down(CC_SESSION);
+    }
+    b.s.session_up(&b.io, Held::Tapped);
+    b.is(Owner::Outside, "");
+}
+
+/// As Push's own views: held, it shows for that time only.
+#[test]
+fn session_button_held_goes_back() {
+    let mut b = sharing();
+    b.connect("riffs", &[]);
+    b.layout(CC_SESSION); // Live's clips
+    b.layout_down(CC_SESSION);
+    b.is(Owner::App, "riffs");
+    b.s.session_up(&b.io, Held::Long);
+    b.is(Owner::Outside, "");
+    assert_eq!(b.io.pads(), CC_SESSION);
+    assert!(b.io.state.borrow().live_taps.is_empty());
+    b.layout(CC_NOTE);
+    b.layout_down(CC_SESSION); // saw Live's clips last, not the app
+    b.is(Owner::Outside, "");
+    b.s.session_up(&b.io, Held::Long);
+    // from the notes, and the app was last
+    b.io.set_pads(CC_SESSION);
+    b.layout(CC_SESSION);
+    b.layout(CC_NOTE);
+    b.io.state.borrow_mut().live_taps.clear();
+    for _ in 0..2 {
+        b.layout_down(CC_SESSION);
+        b.is(Owner::App, "riffs");
+        b.s.session_up(&b.io, Held::Long);
+        b.is(Owner::Outside, "");
+        assert_eq!(b.io.pads(), CC_NOTE);
+    }
+    assert_eq!(b.io.state.borrow().live_taps, [CC_NOTE, CC_NOTE]);
+    // short, and a pad in between: the player is in the app
+    b.layout_down(CC_SESSION);
+    b.s.session_up(&b.io, Held::Used);
+    b.is(Owner::App, "riffs");
+}
+
+/// The player goes on before Session is let go.
+#[test]
+fn session_button_held_and_something_else() {
+    let mut b = sharing();
+    b.connect("riffs", &[]);
+    b.layout(CC_SESSION);
+    b.layout_down(CC_SESSION);
+    b.layout(CC_NOTE);
+    b.is(Owner::Outside, "");
+    b.s.session_up(&b.io, Held::Long);
+    b.is(Owner::Outside, "");
+    assert_eq!(b.io.pads(), CC_NOTE);
+    b.layout_down(CC_SESSION);
+    b.is(Owner::App, "riffs");
+    b.gesture(1);
+    b.s.session_up(&b.io, Held::Long);
+    b.is(Owner::Home, "");
+    b.open("riffs").unwrap();
+    b.layout_down(CC_SESSION);
+    b.s.session_up(&b.io, Held::Long); // opened from Home: the hold is the app's
+    b.is(Owner::App, "riffs");
 }
 
 /// Live's lights can come back without a press: then nobody else changes its layout.
@@ -773,7 +869,12 @@ fn in_any_order() {
             let name = format!("run {run} step {step} ({what}, from {was:?})");
             b.rules(&name);
             if roll(6) == 0 {
-                b.layout([CC_SESSION, CC_NOTE][roll(2) as usize]);
+                b.layout_down([CC_SESSION, CC_NOTE][roll(2) as usize]);
+                b.rules(&name);
+            }
+            if roll(6) == 0 {
+                let held = [Held::Tapped, Held::Used, Held::Long][roll(3) as usize];
+                b.s.session_up(&b.io, held);
                 b.rules(&name);
             }
             if roll(6) == 0 {

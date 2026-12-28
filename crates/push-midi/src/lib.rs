@@ -18,7 +18,7 @@ mod sys;
 pub use event::{Event, Raw, events, kind, raw};
 pub use listen::{Got, Names, Source, listen};
 pub use out::Out;
-pub use ports::{Addr, Caps, Port, find, parse_ports, ports, subscribed};
+pub use ports::{Addr, Caps, Port, find, parse_ports, ports, subscribed, unread};
 pub use settle::{Settled, wait_settled};
 pub use sys::Stop;
 

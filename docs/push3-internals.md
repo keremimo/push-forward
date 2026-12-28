@@ -957,6 +957,10 @@ light that Push3 sends, also those that it holds back, in the file `lights`. Whe
 `daemon/src/screen/lights.rs` in push-manager sends them all from there at once.
 Not known: which lights of Push3 use the MIDI channels for pulse and blink. The file keeps the channel.
 
+How fast Push3 reads its MIDI input (measured 2026-12-28, 400 times): all is read after 0.25 ms, in 99 of 100
+cases after 0.5 ms, 4.3 ms at most. `/proc/asound/seq/clients` shows what is not read yet: "Cells in use" of the
+input pool of "RtMidi Input Client".
+
 Push3 writes seldom: 4 `write()` calls in a second while nothing plays (`/proc/<n>/io`, 2026-12-28). So
 the hook can ask for each one if it goes to the sequencer.
 

@@ -12,7 +12,7 @@ between minor versions).
 - Windows plugins: **Turn on** now also brings a Vulkan driver for the graphics chip of the Push (Mesa 23.2.1) and DXVK 2.4.1, so that a plugin's window that draws with Direct3D 9 to 11 uses the chip. The download is 270 MB now, from `github.com` too. Push Manager asks the driver at each of its starts, and plugins get DXVK only after a yes. Else they draw with Wine's own Direct3D, as before. The driver answers on a Push 3 with AbletonOS 3.23 (Vulkan 1.3 on Intel UHD Graphics), and Serum 2 draws its window with DXVK there. If Windows plugins are on already, the page says "Wine needs an update": press **Turn on** again.
 - A plugin's own window: the screen for a second copy of a plugin and for an installer has a compositor now (xcompmgr 1.1.8, 18 KB, fetched with Xvnc). Windows with see-through parts are no longer black there. If it cannot be fetched, the window opens without it.
 - PushHack Remote Script 0.6.2: `arrangement.edit` moves, copies, deletes, splits, mutes and makes clips in the arrangement, changes their length, places Session clips, copies or clears a part of the song on all tracks, and sets locators. Each edit is one step for Undo. Restart Live after the update.
-- Push Manager: an app of Home can share Push's Session button (`"session_button": true` in its `hack.json`). A tap goes round between Live's clips and the app, and from the notes it shows the one you saw last. For the Arrangement add-on
+- Push Manager: an app of Home can share Push's Session button (`"session_button": true` in its `hack.json`). It goes round between Live's clips and the app, and from the notes it shows the one you saw last. The app opens when you press the button. Hold it for 0.5 seconds or more, and you are back where you were when you let go. For the Arrangement add-on
 
 ### Fixed
 
@@ -23,6 +23,9 @@ between minor versions).
 - Windows plugins: a plugin in Live's Set could not open a web page, for example Serum 2's OK button to sign in. Only the second copy of a plugin had a stand-in for the browser. Wine's runtime now has one too (`bin/xdg-open`), and the address goes to the plugin's open window. New with **Turn on**. The answer of the sign-in gets back too: the window now takes an address for a port of Live's Wine.
 
 - Back in Live from Home, an add-on or the list, the lights of buttons and pads came about a second late, and the pads showed the other pad mode for a moment. Push Manager pressed buttons in Live to get them painted. Now the screen hook notes each light that the Push app sends, and Push Manager sends them again at once. Two faults are gone with the presses: Live could stay in the wrong pad mode after a quick way back into an add-on, and it went to Note mode after a restart of Push Manager. New after the next restart of the Push app. Until then, and with an older hook, it works as before.
+- An add-on, Home and the list open 0.1 seconds faster. Push Manager waited a fixed 120 ms before it took the buttons, so that Live does not believe that Shift is still held. Now it looks when the Push app has read all buttons, which takes about 5 ms.
+- From an add-on that shares the Session button to Live's notes: the pads came about 0.2 seconds after you let go of Note, and showed Live's clips before. Now Note acts when you press it, and the notes come at once.
+- A light that an add-on sent just after Live had the pads again could stay on.
 - The screen hook could let Live's lights through to an add-on's buttons and pads if the Push app opened its MIDI connection with a file number that it had used for something else before.
 
 ### Changed

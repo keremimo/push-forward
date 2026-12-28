@@ -50,6 +50,8 @@ pub trait Io {
     fn screen_only(&self);
     /// All to Live.
     fn release(&self);
+    /// The same, and Live shows the notes or its clips (CC_NOTE, CC_SESSION): not what it has now.
+    fn release_to(&self, cc: u8);
     /// Live saw our Help and opened its own.
     fn close_live_help(&self, held: bool);
     /// Home's picture, before the buttons are taken.
@@ -83,6 +85,16 @@ struct Session {
     events: Sender<Event>,
 }
 
+/// How the Session button was held, when it is let go.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Held {
+    /// Short and alone.
+    Tapped,
+    /// Short, and something else was pressed meanwhile.
+    Used,
+    Long,
+}
+
 /// Name and data, for the app.
 pub type Event = (&'static str, Value);
 
@@ -108,6 +120,8 @@ pub struct Surface {
     hold: String,
     /// The Session button showed its app last, not Live's clips.
     app_last: bool,
+    /// Session opened the app and is still down: Live's pads before that.
+    look: Option<u8>,
 }
 
 impl Default for Surface {
@@ -127,6 +141,7 @@ impl Default for Surface {
             auto_key: String::new(),
             hold: String::new(),
             app_last: false,
+            look: None,
         }
     }
 }
@@ -412,26 +427,55 @@ impl Surface {
 
     // ---- Push's Session button: Live's clips, an app's, and round again
 
-    /// Session or Note, pressed alone and let go. `was`: Live's pads before the press.
-    pub fn layout_button(&mut self, io: &dyn Io, cc: u8, was: u8) {
-        let Some(app) = io.entries().into_iter().find(|e| e.app && e.session_button) else {
-            return;
-        };
-        if self.owns(&app.id) {
-            let has = io.pads();
-            io.set_pads(cc);
-            self.go_live(io);
-            if has != cc {
-                io.tap_live(cc);
-            }
+    fn sharer(&self, io: &dyn Io) -> Option<String> {
+        let all = io.entries().into_iter();
+        all.filter(|e| e.app && e.session_button)
+            .map(|e| e.id)
+            .next()
+    }
+
+    /// Opens the app at once. In the app it waits: held with a pad it is the app's. `was`: Live's pads
+    /// before the press.
+    pub fn session_down(&mut self, io: &dyn Io, was: u8) {
+        self.look = None;
+        let Some(app) = self.sharer(io) else { return };
+        // from the notes: whichever of the two was there last
+        let its = was == CC_SESSION || self.app_last;
+        let there = self.sessions.contains_key(&app);
+        if its && there && self.own == Owner::Outside && io.live_owns() {
+            io.take(self.pass(&app));
+            self.focus(io, &app, false);
+            self.look = Some(was);
+        }
+    }
+
+    pub fn session_up(&mut self, io: &dyn Io, held: Held) {
+        let look = self.look.take();
+        if !self.sharer(io).is_some_and(|app| self.owns(&app)) {
             return;
         }
-        // from the notes: whichever of the two was there last
-        let its = cc == CC_SESSION && (was == CC_SESSION || self.app_last);
-        let there = self.sessions.contains_key(&app.id);
-        if its && there && self.own == Owner::Outside && io.live_owns() {
-            io.take(self.pass(&app.id));
-            self.focus(io, &app.id, false);
+        match (look, held) {
+            // as Push's own views: for that time only
+            (Some(was), Held::Long) => self.layout(io, was),
+            (None, Held::Tapped) => self.layout(io, CC_SESSION),
+            _ => {}
+        }
+    }
+
+    /// At the press, as in Live: held it is nothing else.
+    pub fn note_down(&mut self, io: &dyn Io) {
+        if self.sharer(io).is_some_and(|app| self.owns(&app)) {
+            self.layout(io, CC_NOTE);
+        }
+    }
+
+    /// From the app to Live's notes or clips.
+    fn layout(&mut self, io: &dyn Io, cc: u8) {
+        let has = io.pads();
+        io.set_pads(cc);
+        match has == cc {
+            true => self.go_live(io),
+            false => self.give_live(io, |io| io.release_to(cc)),
         }
     }
 
@@ -482,10 +526,14 @@ impl Surface {
     }
 
     fn go_live(&mut self, io: &dyn Io) {
+        self.give_live(io, |io| io.release());
+    }
+
+    fn give_live(&mut self, io: &dyn Io, release: impl FnOnce(&dyn Io)) {
         self.leave_auto();
         self.let_go(io);
         self.app_last &= io.pads() != CC_SESSION; // else the player sees Live's clips now
-        io.release();
+        release(io);
         self.outside();
     }
 
@@ -534,6 +582,7 @@ impl Surface {
     /// `stands_in`: in place of Push's device view. The app is told.
     fn focus(&mut self, io: &dyn Io, id: &str, stands_in: bool) {
         self.auto = stands_in.then(|| io.now());
+        self.look = None;
         match self.own {
             Owner::App if self.app == id => {}
             _ => self.let_go(io),

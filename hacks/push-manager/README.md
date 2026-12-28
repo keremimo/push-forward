@@ -1014,8 +1014,11 @@ half second. Help is the button that stays lit while Home or an app has the
 surface, so the lit button is the way out.
 
 When Home takes the buttons from Live, push-manager first tells Push3
-that Shift and Help are up (through Push3's own MIDI input) and waits
-120 ms before it switches the intercept on. Without this, the intercept
+that Shift and Help are up (through Push3's own MIDI input). Then it waits
+until Push3 has read all of its input, before it switches the intercept on.
+The kernel says so in `/proc/asound/seq/clients` ("Cells in use" of the
+input pool is 0). That takes about half a millisecond, plus 5 ms to be sure.
+If the list cannot be read, or Push3 is busy, it waits 120 ms at most. Without this, the intercept
 could swallow your Shift release before Push3 read it: Live then thought
 Shift was still held, and Play inside an app arrived as Shift + Play,
 which does nothing.
@@ -1103,16 +1106,23 @@ An app that is another view of Live's clips (the Arrangement add-on) can
 share Push's Session button (above Layout). It declares
 `"session_button": true` in its `surface`. Then:
 
-| Tap | Then |
+| Press | Then |
 |---|---|
 | Session, from the notes | What you saw last: Live's clips, or the app. |
 | Session, on Live's clips | The app. |
 | Session, in the app | Live's clips. |
 | Note, in the app | The notes. The next Session shows the app again. |
 
-- Only a short tap (less than 0.5 s) without a pad or another button
-  counts. Session held is as before: Push shows its clips for that time
-  only, and in the app the hold belongs to the app.
+- The app opens when you press Session. If you hold Session for 0.5 s or
+  more, the app shows for that time only, as Push's own views do: when you
+  let go, you are back where you were (Live's clips or the notes).
+- In the app, Session acts when you let it go, and only after a short tap
+  (less than 0.5 s) without a pad or another button. A longer hold belongs
+  to the app.
+- Note acts when you press it, as in Live, not when you let it go.
+- If Live must change its layout, push-manager presses that button in Live.
+  The lights change when Live has the new layout, 150 ms later at most. So the
+  old layout does not show in between.
 - If the app does not run, the button is Live's alone. The app is never
   started for this. It takes the surface only from Live, never from Home,
   another app, the Shadow UI or an older hack.
@@ -1121,8 +1131,9 @@ share Push's Session button (above Layout). It declares
 - With more than one such app, the first one in Home has the button.
 - What you saw last is forgotten when push-manager starts again.
 
-Live gets the tap too, so the app opens when you let go. push-manager
-reads the layout from the lights of Session and Note on Push3's output
+Live gets the press of Session too. push-manager then tells Live that
+Session is up, before it takes the buttons: Live does not hear when you let
+go. push-manager reads the layout from the lights of Session and Note on Push3's output
 (127: this layout, 14: the other one), as for the device view, and from the
 presses. When the app closes and Live is in the other layout, push-manager
 presses Session or Note in Live for you.

@@ -121,6 +121,25 @@ pub fn subscribed(text: &str, from: Addr, to: Addr) -> bool {
     false
 }
 
+/// How many events wait until `client` reads them, says the kernel's list. None: not there, or it reads
+/// nothing.
+pub fn unread(text: &str, client: u8) -> Option<u32> {
+    let (mut its, mut input) = (false, false);
+    for line in text.split('\n').map(str::trim) {
+        if let Some(rest) = line.strip_prefix("Client ") {
+            (its, input) = (leading_number(rest) == Some(client.into()), false);
+        } else if line.ends_with(" pool :") {
+            input = line == "Input pool :";
+        } else if its
+            && input
+            && let Some(rest) = line.strip_prefix("Cells in use")
+        {
+            return rest.split_once(':')?.1.trim().parse().ok();
+        }
+    }
+    None
+}
+
 /// Go's `%d`: what stands behind the number does not matter.
 fn leading_number(text: &str) -> Option<i64> {
     let text = text.trim_start();
@@ -129,4 +148,28 @@ fn leading_number(text: &str) -> Option<i64> {
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(digits.len());
     text.get(..text.len() - digits.len() + end)?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIST: &str = "Client info\n  cur  clients : 3\n\n\
+        Client   0 : \"System\" [Kernel]\n  Port   0 : \"Timer\" (Rwe-)\n\
+        Client 128 : \"RtMidi Input Client\" [User]\n  Port   0 : \"Ableton Internal Input\" (-We-)\n    \
+        Connected From: 16:0\n  Output pool :\n    Pool size          : 500\n    Cells in use       : 9\n  \
+        Input pool :\n    Pool size          : 200\n    Cells in use       : 3\n    Peak cells in use  : 8\n\
+        Client 129 : \"Input pool : 5\" [User]\n  Port   0 : \"x\" (R-e-)\n  Output pool :\n    Cells in use       : 4\n\
+        Client 130 : \"b\" [User]\n  Input pool :\n    Cells in use       : 0\n";
+
+    #[test]
+    fn events_not_read_yet() {
+        assert_eq!(unread(LIST, 128), Some(3));
+        assert_eq!(unread(LIST, 130), Some(0));
+        assert_eq!(unread(LIST, 129), None, "it does not read");
+        assert_eq!(unread(LIST, 0), None);
+        assert_eq!(unread(LIST, 12), None, "not there");
+        assert_eq!(unread("", 128), None);
+        assert_eq!(unread(&LIST.replace(": 3\n    Peak", ": x\n"), 128), None);
+    }
 }
