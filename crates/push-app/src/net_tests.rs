@@ -37,7 +37,7 @@ fn head(s: &mut TcpStream) -> String {
 }
 fn home_on(addr: SocketAddr) -> Receiver<Home> {
     let (tx, rx) = channel();
-    thread::spawn(move || home::run(addr, "braids", &[3, 9], QUIET, |h| tx.send(h).is_ok()));
+    thread::spawn(move || home::run(addr, "braids", &[3, 9], true, QUIET, |h| tx.send(h).is_ok()));
     rx
 }
 
@@ -45,13 +45,14 @@ fn home_on(addr: SocketAddr) -> Receiver<Home> {
 fn reads_ready_focus_blur() {
     let addr = server(vec![|s| {
         assert!(
-            head(s).starts_with("GET /api/surface/session?app=braids&pass_cc=3,9 HTTP/1.0\r\n")
+            head(s)
+                .starts_with("GET /api/surface/session?app=braids&pass_cc=3,9&pads=1 HTTP/1.0\r\n")
         );
         s.write_all(b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: ready\ndata: {}\n\n: ping\n\nevent: fo")
             .unwrap();
         thread::sleep(Duration::from_millis(30));
         s.write_all(
-            b"cus\ndata: {\"input\": true}\n\nevent: blur\ndata: {}\n\nevent: focus\ndata: {}\n\n",
+            b"cus\ndata: {\"input\": true, \"device_view\": true}\n\nevent: blur\ndata: {}\n\nevent: focus\n\n",
         )
         .unwrap();
         thread::sleep(WAIT);
@@ -63,9 +64,9 @@ fn reads_ready_focus_blur() {
         got,
         [
             Home::Ready,
-            Home::Focus,
+            Home::Focus { device_view: true },
             Home::Blur,
-            Home::Focus,
+            Home::Focus { device_view: false },
             Home::Blur
         ]
     );
@@ -85,7 +86,10 @@ fn a_404_waits_and_tries_again() {
             thread::sleep(WAIT);
         },
     ]);
-    assert_eq!(home_on(addr).recv_timeout(WAIT), Ok(Home::Focus));
+    assert_eq!(
+        home_on(addr).recv_timeout(WAIT),
+        Ok(Home::Focus { device_view: false })
+    );
 }
 
 #[test]

@@ -10,6 +10,7 @@ const CONFIG: Config = Config {
     name: "Smallest",
     version: env!("CARGO_PKG_VERSION"),
     pass: &[b::CC_VOLUME, b::CC_VOLUME_PRESS, b::CC_PLAY],
+    pads_to_live: false,
 };
 const BLACK: Rgba = Rgba {
     r: 0,
@@ -29,7 +30,7 @@ struct Counter(u8);
 impl App for Counter {
     fn on(&mut self, news: News, _now: Duration, out: &mut Out) {
         match news {
-            News::Focus | News::Push => {} // draw all, light all
+            News::Focus { .. } | News::Push => {} // draw all, light all
             News::Control {
                 cc: b::CC_JOG_WHEEL,
                 value,
@@ -39,6 +40,7 @@ impl App for Counter {
                     return; // nothing new to show
                 }
                 self.0 = n;
+                out.save(n.into()); // there again after a restart
             }
             _ => return,
         }
@@ -46,7 +48,6 @@ impl App for Counter {
             c.fill(0, 0, FRAME_W as i32, FRAME_H as i32, BLACK);
             text::draw_scaled(c, 40, 100, 4, &format!("TURN THE WHEEL: {}", self.0), WHITE);
         });
-        // all of them have a new colour
         for note in b::PAD_NOTE_MIN..b::PAD_NOTE_MIN + 64 {
             out.light(Light::Pad {
                 note,
@@ -57,5 +58,7 @@ impl App for Counter {
 }
 
 fn main() {
-    run(CONFIG, &mut Counter(0));
+    run(CONFIG, |saved| {
+        Counter(saved.as_u64().unwrap_or(0).min(122) as u8)
+    });
 }

@@ -3,10 +3,13 @@
 use crate::home::{self, Home};
 use crate::http::Poster;
 use crate::live::{self, LiveMsg};
+use crate::store;
 use push_draw::{Canvas, FRAME_H, FRAME_W, Frame, encode, new_frame};
 use push_midi::{Addr, Event, Got, Names, Source, Stop, kind};
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -15,6 +18,10 @@ use std::time::{Duration, Instant};
 
 const PUSH: &str = "Ableton Push 3 Live Port";
 const TICK: Duration = Duration::from_millis(25);
+/// Between two cards.
+const CARD_PAUSE: Duration = Duration::from_millis(500);
+/// Between two writes of the settings.
+const SAVE_PAUSE: Duration = Duration::from_secs(1);
 
 /// Who the add-on is.
 #[derive(Clone, Copy, Debug)]
@@ -27,6 +34,9 @@ pub struct Config {
     pub version: &'static str,
     /// Controllers that stay with Live while the screen is ours, for example Volume.
     pub pass: &'static [u8],
+    /// The pads, their pressure and the touch strip play in Live also while the screen is ours. We hear them too. Put the
+    /// buttons that change what the pads do (Note, Layout, Scale, the octaves) into `pass` then.
+    pub pads_to_live: bool,
 }
 
 /// The add-on itself. All of it runs in one thread: never wait in here.
@@ -37,8 +47,12 @@ pub trait App {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
-    /// The screen, the buttons and the pads are ours. Draw all, and send all lights.
-    Focus,
+    /// The screen, the buttons and the pads are ours. Draw all, and send all lights. Can come again.
+    /// `device_view`: in place of Push's device view, because one of our Live devices is selected
+    /// (`surface.device_view` in `hack.json`).
+    Focus {
+        device_view: bool,
+    },
     /// They are not any more. Nothing is held.
     Blur,
     /// Push is there, or there again: it has forgotten its lights, and the end of a press can be lost. That it is
@@ -52,6 +66,14 @@ pub enum News {
         note: u8,
         velocity: u8,
     },
+    /// How hard a pad is held, 0 to 127. None: all of them together. Only while the screen is ours.
+    Pressure {
+        note: Option<u8>,
+        value: u8,
+    },
+    /// Where a finger is on the touch strip: -8192 (bottom) to 8191. That it comes and goes is a [`News::Note`], number 12.
+    /// Only while the screen is ours.
+    Strip(i16),
     /// A button or a knob. Only while the screen is ours.
     Control {
         cc: u8,
@@ -65,12 +87,41 @@ pub enum Light {
     Button { cc: u8, value: u8 },
 }
 
-/// Where the add-on's answers go. Pictures and lights only while the screen is ours, else they are dropped.
-pub struct Out<'a> {
-    canvas: &'a mut Canvas,
-    card: &'a mut Option<[String; 2]>,
+/// Who gets the screen after us.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum To {
+    Live,
+    Home,
+}
+
+/// What each light shows now, as far as we know. Pads from 0, buttons from 128.
+struct Lit([Option<u8>; 256]);
+
+impl Lit {
+    fn change(&mut self, l: Light) -> bool {
+        let (at, value) = match l {
+            Light::Pad { note, value } => (note & 127, value),
+            Light::Button { cc, value } => (cc | 128, value),
+        };
+        self.0[at as usize].replace(value) != Some(value)
+    }
+}
+
+/// What the loop keeps between two news.
+struct Kept {
+    canvas: Canvas,
+    card: Option<[String; 2]>,
+    lit: Lit,
+    saved: Value,
     push: Option<Addr>,
     open: bool,
+    /// The buttons are ours too.
+    input: bool,
+}
+
+/// Where the add-on's answers go. Pictures and lights only while the screen is ours, else they are dropped.
+pub struct Out<'a> {
+    kept: &'a mut Kept,
     to: &'a Sides,
     lamps: &'a dyn Fn(Addr, Light),
 }
@@ -78,19 +129,22 @@ pub struct Out<'a> {
 impl Out<'_> {
     /// Draws the next picture on the one before. If Push Manager is slow, only the newest is sent.
     pub fn frame(&mut self, draw: impl FnOnce(&mut Canvas)) {
-        if !self.open {
+        if !self.kept.open {
             return;
         }
-        draw(self.canvas);
+        draw(&mut self.kept.canvas);
         let mut f = new_frame();
-        encode(self.canvas, &mut f);
-        self.to.post.put(Some(f), None);
+        encode(&self.kept.canvas, &mut f);
+        self.to.post.put(|next| next.frame = Some(f));
     }
 
-    /// Only what changed: Push keeps its lights. All of them after [`News::Focus`] and [`News::Push`].
+    /// Goes out only if the light shows something else now. After [`News::Focus`] and [`News::Push`] we know of none, so
+    /// send all of them then.
     pub fn light(&mut self, l: Light) {
-        if let Some(at) = self.push
-            && self.open
+        if let Some(at) = self.kept.push
+            && self.kept.open
+            && self.kept.input
+            && self.kept.lit.change(l)
         {
             (self.lamps)(at, l);
         }
@@ -106,11 +160,45 @@ impl Out<'_> {
         self.to.live.hang_up();
     }
 
-    /// The two lines on the add-on's card in Home. ASCII, about 14 characters show. When they change, at most twice a
-    /// second.
+    /// The two lines on the add-on's card in Home. ASCII, about 14 characters show. The same again costs nothing, and of
+    /// many changes only the newest goes out.
     pub fn card(&mut self, lines: [String; 2]) {
-        *self.card = Some(lines.clone());
-        self.to.post.put(None, Some(lines));
+        if self.kept.card.as_ref() != Some(&lines) {
+            self.kept.card = Some(lines.clone());
+            self.to.post.put(|next| next.card = Some(lines));
+        }
+    }
+
+    /// Keeps this for the next start: [`run`] gives it back. On disk within about a second. The same again costs nothing.
+    pub fn save(&mut self, settings: Value) {
+        if self.kept.saved != settings {
+            self.kept.saved = settings.clone();
+            let _ = self.to.save.send(settings);
+        }
+    }
+
+    /// Gives the screen away. [`News::Blur`] comes when it is gone.
+    pub fn leave(&mut self, to: To) {
+        let to = if to == To::Home { "home" } else { "live" };
+        self.act("leave", json!({"app": self.to.id, "to": to}));
+    }
+
+    /// false: Live has buttons, pads and lights, we keep the screen. We hear the presses too. true: they are ours again,
+    /// and [`News::Focus`] comes. Only while the screen is ours.
+    pub fn input(&mut self, on: bool) {
+        if self.kept.open {
+            self.kept.input &= on;
+            self.act("input", json!({"app": self.to.id, "input": on}));
+        }
+    }
+
+    /// Asks for the screen, as if the user had chosen us in Home. No [`News::Focus`] if another add-on has it.
+    pub fn open(&mut self) {
+        self.act("open", json!({"id": self.to.id}));
+    }
+
+    fn act(&self, what: &'static str, body: Value) {
+        self.to.post.put(|next| next.acts.push_back((what, body)));
     }
 }
 
@@ -120,6 +208,8 @@ enum Inside {
     /// Push is there: send lights to this port.
     Push(Addr),
     NewSession,
+    /// Push Manager gave us the buttons again.
+    Input,
 }
 
 /// What the loop has of the others.
@@ -128,9 +218,11 @@ struct Sides {
     open: Arc<AtomicBool>,
     post: Arc<Post>,
     live: live::Sender,
+    save: Sender<Value>,
+    id: &'static str,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Where {
     manager: SocketAddr,
     script: SocketAddr,
@@ -138,11 +230,19 @@ struct Where {
     quiet: Duration,
     /// Before the next try to reach Live.
     pause: Duration,
+    /// Where the settings are.
+    data: PathBuf,
 }
 
-type Next = (Option<Box<Frame>>, Option<[String; 2]>);
-
 /// The newest of each for Push Manager. An older picture that did not go out yet is not worth sending.
+#[derive(Default)]
+struct Next {
+    frame: Option<Box<Frame>>,
+    card: Option<[String; 2]>,
+    /// All of them, in this order: the last part of the path, and the body.
+    acts: VecDeque<(&'static str, Value)>,
+}
+
 #[derive(Default)]
 struct Post {
     next: Mutex<Next>,
@@ -150,45 +250,76 @@ struct Post {
 }
 
 impl Post {
-    fn put(&self, frame: Option<Box<Frame>>, card: Option<[String; 2]>) {
-        let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
-        next.0 = frame.or(next.0.take());
-        next.1 = card.or(next.1.take());
+    fn put(&self, f: impl FnOnce(&mut Next)) {
+        f(&mut self.next.lock().unwrap_or_else(PoisonError::into_inner));
         self.there.notify_one();
     }
 
-    /// Never ends. What Push Manager did not take is sent again, if nothing newer is there.
-    fn run(&self, manager: SocketAddr, app: &'static str) {
-        let mut to = Poster::new(manager, app);
+    /// Waits for work. A card waits until `card_at`.
+    fn take(&self, card_at: Instant) -> Next {
+        let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
-            let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
-            while next.0.is_none() && next.1.is_none() {
-                next = self
-                    .there
-                    .wait(next)
-                    .unwrap_or_else(PoisonError::into_inner);
+            let wait = card_at.saturating_duration_since(Instant::now());
+            let card = next.card.is_some();
+            if next.frame.is_some() || !next.acts.is_empty() || (card && wait.is_zero()) {
+                let card = next.card.take_if(|_| wait.is_zero());
+                return Next {
+                    frame: next.frame.take(),
+                    card,
+                    acts: std::mem::take(&mut next.acts),
+                };
             }
-            let (frame, card) = std::mem::take(&mut *next);
-            drop(next);
-            // 409: the screen is not ours any more, or no session yet. Then all comes again by itself
-            let lost = |r: std::io::Result<u16>| !matches!(r, Ok(200..=299 | 409));
-            let mut again = (None, None);
-            if let Some(f) = frame
-                && lost(to.post("/api/display/frame", "application/octet-stream", &f[..]))
-            {
-                again.0 = Some(f);
-            }
-            if let Some(lines) = card {
-                let body = json!({"app": app, "lines": lines}).to_string();
-                if lost(to.post("/api/surface/status", "application/json", body.as_bytes())) {
-                    again.1 = Some(lines);
+            next = if card {
+                let got = self.there.wait_timeout(next, wait);
+                got.unwrap_or_else(PoisonError::into_inner).0
+            } else {
+                let got = self.there.wait(next);
+                got.unwrap_or_else(PoisonError::into_inner)
+            };
+        }
+    }
+
+    /// Ends with the loop. A picture or a card that Push Manager did not take is sent again, if nothing newer is there.
+    fn run(&self, manager: SocketAddr, app: &'static str, tell: &Sender<Inside>) {
+        let mut to = Poster::new(manager, app);
+        let mut card_at = Instant::now();
+        loop {
+            let next = self.take(card_at);
+            // not again: the screen can be somebody else's by then
+            for (what, body) in next.acts {
+                let path = format!("/api/surface/{what}");
+                match to.post(&path, "application/json", body.to_string().as_bytes()) {
+                    Ok(200) if body["input"] == true => {
+                        if tell.send(Inside::Input).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(200) => {}
+                    Ok(n) => eprintln!("{what}: status {n}"),
+                    Err(e) => eprintln!("{what}: {e}"),
                 }
             }
-            if again.0.is_some() || again.1.is_some() {
+            // 409: the screen is not ours any more, or no session yet. Then all comes again by itself
+            let lost = |r: std::io::Result<u16>| !matches!(r, Ok(200..=299 | 409));
+            let (mut frame, mut card) = (None, None);
+            if let Some(f) = next.frame
+                && lost(to.post("/api/display/frame", "application/octet-stream", &f[..]))
+            {
+                frame = Some(f);
+            }
+            if let Some(lines) = next.card {
+                card_at = Instant::now() + CARD_PAUSE;
+                let body = json!({"app": app, "lines": lines}).to_string();
+                if lost(to.post("/api/surface/status", "application/json", body.as_bytes())) {
+                    card = Some(lines);
+                }
+            }
+            if frame.is_some() || card.is_some() {
                 thread::sleep(Duration::from_millis(500));
-                let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
-                next.0 = next.0.take().or(again.0);
-                next.1 = next.1.take().or(again.1);
+                self.put(|next| {
+                    next.frame = next.frame.take().or(frame);
+                    next.card = next.card.take().or(card);
+                });
             }
         }
     }
@@ -207,6 +338,16 @@ fn hear(got: Got, open: &AtomicBool) -> Option<Inside> {
                 note: data[1],
                 velocity: 0,
             },
+            kind::KEY_PRESS => News::Pressure {
+                note: Some(data[1]),
+                value: data[2],
+            },
+            kind::CHANNEL_PRESS => News::Pressure {
+                note: None,
+                value: data[8] & 0x7F,
+            },
+            // the kernel has it as a number with a sign
+            kind::PITCH_BEND => News::Strip(i16::from_le_bytes([data[8], data[9]])),
             kind::CONTROLLER => News::Control {
                 cc: data[4],
                 value: data[8] & 0x7F,
@@ -221,14 +362,18 @@ fn hear(got: Got, open: &AtomicBool) -> Option<Inside> {
 /// The threads for Push Manager, Home and Live.
 fn start(c: Config, at: Where) -> (Sides, Receiver<Inside>) {
     let (tx, rx) = channel();
+    let (save, values) = channel();
     let sides = Sides {
         tx,
         open: Arc::default(),
         post: Arc::default(),
         live: live::Sender::default(),
+        save,
+        id: c.id,
     };
-    let p = sides.post.clone();
-    thread::spawn(move || p.run(at.manager, c.id));
+    thread::spawn(move || store::run(&at.data, &values, SAVE_PAUSE));
+    let (p, t) = (sides.post.clone(), sides.tx.clone());
+    thread::spawn(move || p.run(at.manager, c.id, &t));
     let (t, to) = (sides.tx.clone(), sides.live.clone());
     thread::spawn(move || {
         live::run(at.script, &to, at.pause, |m| {
@@ -242,10 +387,10 @@ fn start(c: Config, at: Where) -> (Sides, Receiver<Inside>) {
     });
     let t = sides.tx.clone();
     thread::spawn(move || {
-        home::run(at.manager, c.id, c.pass, at.quiet, |h| {
+        home::run(at.manager, c.id, c.pass, c.pads_to_live, at.quiet, |h| {
             t.send(match h {
                 Home::Ready => Inside::NewSession,
-                Home::Focus => Inside::News(News::Focus),
+                Home::Focus { device_view } => Inside::News(News::Focus { device_view }),
                 Home::Blur => Inside::News(News::Blur),
             })
             .is_ok()
@@ -255,13 +400,27 @@ fn start(c: Config, at: Where) -> (Sides, Receiver<Inside>) {
 }
 
 /// The loop. Sleeps until something happens while the screen is not ours.
-fn work(rx: &Receiver<Inside>, sides: &Sides, app: &mut impl App, lamps: &dyn Fn(Addr, Light)) {
+fn work(
+    rx: &Receiver<Inside>,
+    sides: &Sides,
+    saved: Value,
+    app: &mut impl App,
+    lamps: &dyn Fn(Addr, Light),
+) {
     let start = Instant::now();
-    let mut canvas = Canvas::new(FRAME_W, FRAME_H);
-    let (mut card, mut push, mut open) = (None, None, false);
+    let mut kept = Kept {
+        canvas: Canvas::new(FRAME_W, FRAME_H),
+        card: None,
+        lit: Lit([None; 256]),
+        saved,
+        push: None,
+        open: false,
+        input: false,
+    };
+    let mut focus = News::Focus { device_view: false };
     let mut ticked = Instant::now();
     loop {
-        let got = if open {
+        let got = if kept.open {
             match rx.recv_timeout(TICK.saturating_sub(ticked.elapsed())) {
                 Err(RecvTimeoutError::Disconnected) => return,
                 got => got.ok(),
@@ -273,28 +432,36 @@ fn work(rx: &Receiver<Inside>, sides: &Sides, app: &mut impl App, lamps: &dyn Fn
         let news = match got {
             Some(Inside::News(n)) => Some(n),
             Some(Inside::Push(at)) => {
-                push = Some(at);
+                kept.push = Some(at);
                 Some(News::Push)
             }
             Some(Inside::NewSession) => {
-                sides.post.put(None, card.clone());
+                if let Some(card) = kept.card.clone() {
+                    sides.post.put(|next| next.card = Some(card));
+                }
                 None
             }
+            // too late: the screen went in the meantime
+            Some(Inside::Input) => kept.open.then(|| focus.clone()),
             None => None,
         };
-        match news {
-            Some(News::Focus) => open = true,
-            Some(News::Blur) => open = false,
+        match &news {
+            Some(n @ News::Focus { .. }) => {
+                focus = n.clone();
+                (kept.open, kept.input, kept.lit) = (true, true, Lit([None; 256]));
+            }
+            Some(News::Blur) => kept.open = false,
+            Some(News::Push) => kept.lit = Lit([None; 256]),
             // it was on its way when the screen went
-            Some(News::Note { .. } | News::Control { .. }) if !open => continue,
+            Some(
+                News::Note { .. } | News::Control { .. } | News::Pressure { .. } | News::Strip(_),
+            ) if !kept.open => continue,
             _ => {}
         }
-        sides.open.store(open, Relaxed);
+        sides.open.store(kept.open, Relaxed);
+        let open = kept.open;
         let mut out = Out {
-            canvas: &mut canvas,
-            card: &mut card,
-            push,
-            open,
+            kept: &mut kept,
             to: sides,
             lamps,
         };
@@ -309,13 +476,14 @@ fn work(rx: &Receiver<Inside>, sides: &Sides, app: &mut impl App, lamps: &dyn Fn
 }
 
 /// None: only the version was asked for.
-fn read_args(mut args: impl Iterator<Item = String>) -> Option<Where> {
+fn read_args(id: &str, mut args: impl Iterator<Item = String>) -> Option<Where> {
     let here = |port| SocketAddr::from(([127, 0, 0, 1], port));
     let mut at = Where {
         manager: here(7701),
         script: here(7704),
         quiet: Duration::from_secs(5),
         pause: Duration::from_secs(2),
+        data: Path::new("/data/push-hack/data").join(id),
     };
     while let Some(a) = args.next() {
         match a.trim_start_matches('-') {
@@ -332,19 +500,32 @@ fn read_args(mut args: impl Iterator<Item = String>) -> Option<Where> {
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(at.script)
             }
-            _ => {} // -config FILE of the service
+            // of the service: FOLDER/hacks/ID/hack.json, and data/ is beside hacks/
+            "config" => {
+                if let Some(top) = args
+                    .next()
+                    .as_ref()
+                    .and_then(|f| Path::new(f).ancestors().nth(3))
+                {
+                    at.data = top.join("data").join(id);
+                }
+            }
+            _ => {}
         }
     }
     Some(at)
 }
 
-/// Runs the add-on. Never ends.
+/// Runs the add-on. Never ends. `make` gets what [`Out::save`] kept, Null at the first start.
 ///
-/// Reads the arguments of the program: `-version`, and for tests `-manager` and `-live` with an address.
-pub fn run(config: Config, app: &mut impl App) {
-    let Some(at) = read_args(std::env::args().skip(1)) else {
+/// Reads the arguments of the program: `-version`, `-config` with the path of `hack.json`, and for tests `-manager` and
+/// `-live` with an address.
+pub fn run<A: App>(config: Config, make: impl FnOnce(&Value) -> A) {
+    let Some(at) = read_args(config.id, std::env::args().skip(1)) else {
         return println!("{}", config.version);
     };
+    let saved = store::load(&at.data);
+    let mut app = make(&saved);
     let (sides, rx) = start(config, at);
     let port = |what| &*Box::leak(format!("{} {what}", config.name).into_boxed_str()); // twice in a program's life
 
@@ -378,7 +559,7 @@ pub fn run(config: Config, app: &mut impl App) {
             },
         );
     });
-    work(&rx, &sides, app, &|to, light| {
+    work(&rx, &sides, saved, &mut app, &|to, light| {
         let Some(lamps) = &lamps else { return };
         let _ = match light {
             Light::Pad { note, value } => lamps.note(to, 0, note, value),

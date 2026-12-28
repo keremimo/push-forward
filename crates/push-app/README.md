@@ -3,8 +3,7 @@
 What every add-on in Rust needs: the session with Push Hack Home, pictures, buttons and lights, and the line to Live.
 Use it with `push-draw` (drawing) and `push-midi` (MIDI).
 
-It is small, and has only what an add-on already needed. Not in here yet, but in `core/` for Go: `SurfaceLeave`,
-`SurfaceInput`, pads that stay with Live, the device view, audio, Live devices, harmony and web pages.
+Not in here yet, but in `core/` for Go: audio, Live devices, harmony and web pages.
 
 Start with [`examples/smallest.rs`](examples/smallest.rs). How to set up the repository is in
 [docs/adding-a-hack.md](../../docs/adding-a-hack.md), "In Rust".
@@ -13,6 +12,7 @@ Start with [`examples/smallest.rs`](examples/smallest.rs). How to set up the rep
 |---|---|
 | `run`, `App`, `News`, `Out` | The threads and the loop. Your `App` gets news and answers with pictures, lights and lines for Live |
 | `script::Script` | Numbers your questions to Live, finds the answers, turns topics on and off, and sees when Live hangs. For an add-on that talks to Live |
+| `store` | The settings file alone, for an add-on that cannot use `run` |
 | `home`, `http`, `live` | The connections alone, for an add-on that cannot use `run` |
 
 What `run` takes care of:
@@ -21,16 +21,32 @@ What `run` takes care of:
 - If Push Manager is slow, it gets only the newest picture.
 - Push Manager, Live and the Push itself may go away and come back at any time. Your `App` hears when the screen is
   gone (`Blur`), when Live is gone or back, and when the Push is back (`Push`).
+- `Out::light` remembers what each light shows. Only what changed goes to the Push, so you can send all lights each time.
+- `Out::card` sends the card only when it changed, at most twice a second. The last one always goes out.
+- `Out::save` keeps one JSON value for the next start, in `/data/push-hack/data/<id>/settings.json`. After a power cut
+  the file has the old value or the new one. A damaged file is renamed to `settings.json.bad`, and you start with
+  `Null`.
 - While the screen is not yours, the loop sleeps. There is no `Tick`.
 - `/dev/snd` stays closed for the first 30 seconds after power on (USB-A, see `push-midi`).
 
 What you take care of:
 
 - Never wait in `App::on`. All of your add-on runs in that one thread. For long work make a thread of your own.
-- After `Focus` and after `Push`, send all lights. Else send only what changed.
-- Send the card only when it changes, at most twice a second.
+- After `Focus` and after `Push`, draw all and send all lights. `Focus` can come again while the screen is yours.
+- `Out::save`: send what the user set, not what changes by itself. Read it with care, it can be from another version.
 - With `Script`: pass on each `News::Live` (`hear`) and each `News::Tick` (`tick`), then send what `take` gives. Ask only
   while `state()` is `Ready`.
 - Text on the screen is ASCII.
+
+More that you can do with the screen:
+
+| Call | What it does |
+|---|---|
+| `Out::leave(To::Live)`, `Out::leave(To::Home)` | Gives the screen away. `Blur` comes when it is gone |
+| `Out::open()` | Asks for the screen, as if the user had chosen you in Home |
+| `Out::input(false)` | You keep the screen, Live gets buttons, pads and lights. With `true` you get them back, and `Focus` comes |
+| `Config::pads_to_live` | Live keeps the pads and the touch strip all the time. You hear them too |
+| `Focus { device_view }` | You are open in place of Push's device view, because one of your Live devices is selected |
+| `Pressure`, `Strip` | How hard a pad is held, and where a finger is on the touch strip |
 
 Tests: `cargo test -p push-app`. They need no Push and no Live.

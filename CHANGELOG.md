@@ -13,7 +13,7 @@ between minor versions).
 - A plugin's own window: the screen for a second copy of a plugin and for an installer has a compositor now (xcompmgr 1.1.8, 18 KB, fetched with Xvnc). Windows with see-through parts are no longer black there. If it cannot be fetched, the window opens without it.
 - PushHack Remote Script 0.6.2: `arrangement.edit` moves, copies, deletes, splits, mutes and makes clips in the arrangement, changes their length, places Session clips, copies or clears a part of the song on all tracks, and sets locators. Each edit is one step for Undo. Restart Live after the update.
 - Push Manager: an app of Home can share Push's Session button (`"session_button": true` in its `hack.json`). It goes round between Live's clips and the app, and from the notes it shows the one you saw last. Only a short tap does this, when you let go of the button. If you hold it, it is Live's: from the notes you see the clips for that time only, as always. For the Arrangement add-on
-- For add-ons in Rust: the crate `push-app` has the session with Home, the buttons and lights, and the line to Live. An add-on writes only what it shows and does ([docs/adding-a-hack.md](docs/adding-a-hack.md), "In Rust").
+- For add-ons in Rust: the crate `push-app` has the session with Home, the buttons and lights, and the line to Live. An add-on writes only what it shows and does ([docs/adding-a-hack.md](docs/adding-a-hack.md), "In Rust"). It can keep settings for the next start, hears the pressure of the pads and the touch strip, can give the screen back or leave the buttons or the pads to Live, and sends only the lights that changed.
 
 ### Fixed
 

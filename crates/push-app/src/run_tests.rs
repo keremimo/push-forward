@@ -16,7 +16,9 @@ const CONFIG: Config = Config {
     name: "Braids",
     version: "1.2.3",
     pass: &[3, 9],
+    pads_to_live: false,
 };
+const FOCUS: News = News::Focus { device_view: false };
 
 fn listener() -> (TcpListener, SocketAddr) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -114,6 +116,10 @@ const LIGHT: u8 = 22;
 const LINE: u8 = 23;
 const CARD: u8 = 24;
 const HANG_UP: u8 = 25;
+const LEAVE: u8 = 26;
+const INPUT: u8 = 27;
+const OPEN: u8 = 28;
+const SAVE_IT: u8 = 29;
 
 fn plain(red: u8) -> Vec<u8> {
     let mut c = Canvas::new(FRAME_W, FRAME_H);
@@ -147,8 +153,15 @@ impl App for Probe {
             }
             News::Control { cc: LIGHT, value } => out.light(Light::Pad { note: 36, value }),
             News::Control { cc: LINE, value } => out.live(&json!({"n": value})),
-            News::Control { cc: CARD, .. } => out.card(["ONE".into(), "TWO".into()]),
+            News::Control { cc: CARD, value: 1 } => out.card(["ONE".into(), "TWO".into()]),
+            News::Control { cc: CARD, value } => out.card([value.to_string(), String::new()]),
             News::Control { cc: HANG_UP, .. } => out.hang_up(),
+            News::Control { cc: LEAVE, value } => {
+                out.leave(if value == 0 { To::Live } else { To::Home })
+            }
+            News::Control { cc: INPUT, value } => out.input(value > 0),
+            News::Control { cc: OPEN, .. } => out.open(),
+            News::Control { cc: SAVE_IT, value } => out.save(json!({"grid": value})),
             News::Blur => {
                 // too late: both are Live's again
                 out.frame(|c| paint(c, 255));
@@ -167,7 +180,20 @@ struct Rig {
     open: Arc<AtomicBool>,
 }
 
+/// A folder of its own for the settings, not there yet.
+fn folder() -> PathBuf {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, Relaxed);
+    let f = std::env::temp_dir().join(format!("push-app-run-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&f);
+    f
+}
+
 fn rig(manager: SocketAddr, script: SocketAddr) -> Rig {
+    rig_in(manager, script, folder(), Value::Null)
+}
+
+fn rig_in(manager: SocketAddr, script: SocketAddr, data: PathBuf, saved: Value) -> Rig {
     let (quiet, pause) = (WAIT, Duration::from_millis(20));
     let (sides, rx) = start(
         CONFIG,
@@ -176,13 +202,14 @@ fn rig(manager: SocketAddr, script: SocketAddr) -> Rig {
             script,
             quiet,
             pause,
+            data,
         },
     );
     let (tx, open) = (sides.tx.clone(), sides.open.clone());
     let (n, news) = channel();
     let (l, lamps) = channel();
     thread::spawn(move || {
-        work(&rx, &sides, &mut Probe(n), &|at, light| {
+        work(&rx, &sides, saved, &mut Probe(n), &|at, light| {
             l.send((at, light)).unwrap()
         })
     });
@@ -235,13 +262,19 @@ fn a_press_counts_only_while_the_screen_is_ours() {
     let mut s = m.sessions.recv_timeout(WAIT).unwrap();
     r.press(DRAW, 8);
     say(&mut s, "focus");
-    assert_eq!(r.next(), News::Focus); // and not the press
+    assert_eq!(r.next(), FOCUS); // and not the press
     r.press(DRAW, 16);
     r.midi(kind::NOTE_ON, [0, 36, 90, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     r.midi(kind::NOTE_OFF, [0, 36, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     r.midi(kind::KEY_PRESS, [0, 36, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    r.midi(kind::CHANNEL_PRESS, [0, 0, 0, 0, 9, 9, 9, 9, 65, 0, 0, 0]);
+    for v in [-8192_i32, 0, 8191] {
+        let [a, b, c, d] = v.to_le_bytes();
+        r.midi(kind::PITCH_BEND, [0, 0, 0, 0, 9, 9, 9, 9, a, b, c, d]);
+    }
+    r.midi(kind::CLOCK, [0; 12]); // not for us
     r.press(DRAW + 100, 127);
-    let got: Vec<_> = (0..4).map(|_| r.next()).collect();
+    let got: Vec<_> = (0..9).map(|_| r.next()).collect();
     let want = [
         News::Control {
             cc: DRAW,
@@ -255,6 +288,17 @@ fn a_press_counts_only_while_the_screen_is_ours() {
             note: 36,
             velocity: 0,
         },
+        News::Pressure {
+            note: Some(36),
+            value: 64,
+        },
+        News::Pressure {
+            note: None,
+            value: 65,
+        },
+        News::Strip(-8192),
+        News::Strip(0),
+        News::Strip(8191),
         News::Control {
             cc: DRAW + 100,
             value: 127,
@@ -267,14 +311,24 @@ fn a_press_counts_only_while_the_screen_is_ours() {
     assert_eq!(r.next(), News::Blur);
     assert!(!r.open.load(Relaxed)); // else each pad played in Live wakes the loop
     r.press(DRAW, 24);
-    // one that was on its way when the screen went
+    // some that were on their way when the screen went
+    let late = [
+        News::Strip(5),
+        News::Pressure {
+            note: None,
+            value: 5,
+        },
+    ];
+    for n in late {
+        r.tx.send(Inside::News(n)).unwrap();
+    }
     r.tx.send(Inside::News(News::Control {
         cc: DRAW,
         value: 32,
     }))
     .unwrap();
     say(&mut s, "focus");
-    assert_eq!(r.next(), News::Focus);
+    assert_eq!(r.next(), FOCUS);
     // and what was drawn after the blur went nowhere
     r.press(DRAW, 40);
     assert!(m.posts.recv_timeout(WAIT).unwrap().1 == plain(40));
@@ -286,7 +340,7 @@ fn lights_go_to_push_when_it_is_there_and_ours() {
     let r = rig(m.addr, nobody());
     let mut s = m.sessions.recv_timeout(WAIT).unwrap();
     say(&mut s, "focus");
-    assert_eq!(r.next(), News::Focus);
+    assert_eq!(r.next(), FOCUS);
     r.press(LIGHT, 1); // no Push yet
     r.push();
     r.press(LIGHT, 2);
@@ -298,7 +352,7 @@ fn lights_go_to_push_when_it_is_there_and_ours() {
     say(&mut s, "blur");
     r.until(&News::Blur); // sends a light
     say(&mut s, "focus");
-    r.until(&News::Focus);
+    r.until(&FOCUS);
     r.press(LIGHT, 3);
     assert_eq!(
         r.lamps.recv_timeout(WAIT).unwrap(),
@@ -324,7 +378,7 @@ fn a_slow_push_manager_gets_only_the_newest_picture() {
     let r = rig(m.addr, nobody());
     let mut s = m.sessions.recv_timeout(WAIT).unwrap();
     say(&mut s, "focus");
-    assert_eq!(r.next(), News::Focus);
+    assert_eq!(r.next(), FOCUS);
     let slow = m.gate.lock().unwrap();
     r.press(DRAW, 8);
     assert!(m.posts.recv_timeout(WAIT).unwrap().1 == plain(8)); // it has no answer yet
@@ -350,7 +404,7 @@ fn a_new_push_manager_gets_the_card_again() {
     let r = rig(m.addr, nobody());
     let mut s = m.sessions.recv_timeout(WAIT).unwrap();
     say(&mut s, "focus");
-    assert_eq!(r.next(), News::Focus);
+    assert_eq!(r.next(), FOCUS);
     r.press(CARD, 1);
     let card = m.posts.recv_timeout(WAIT).unwrap();
     assert_eq!(card.0, "/api/surface/status");
@@ -360,7 +414,7 @@ fn a_new_push_manager_gets_the_card_again() {
     let mut s = m.sessions.recv_timeout(WAIT).unwrap();
     assert_eq!(m.posts.recv_timeout(WAIT).unwrap(), card);
     say(&mut s, "focus");
-    assert_eq!(r.next(), News::Focus);
+    assert_eq!(r.next(), FOCUS);
 }
 
 #[test]
@@ -385,7 +439,7 @@ fn live_can_go_and_come_back() {
     assert_eq!(r.next(), News::Live(LiveMsg::Line(json!({"id": 7}))));
     let mut home = m.sessions.recv_timeout(WAIT).unwrap();
     say(&mut home, "focus");
-    assert_eq!(r.next(), News::Focus);
+    assert_eq!(r.next(), FOCUS);
     r.press(LINE, 5);
     let mut line = String::new();
     b.read_line(&mut line).unwrap();
@@ -416,19 +470,20 @@ fn ticks_only_while_the_screen_is_ours() {
             script: nobody(),
             quiet: WAIT,
             pause: WAIT,
+            data: folder(),
         },
     );
     let (tx, news) = channel();
     let ticks = Arc::new(Mutex::new(vec![]));
     let t = ticks.clone();
     let inside = sides.tx.clone();
-    thread::spawn(move || work(&rx, &sides, &mut Count(t, tx), &|_, _| {}));
+    thread::spawn(move || work(&rx, &sides, Value::Null, &mut Count(t, tx), &|_, _| {}));
     let mut s = m.sessions.recv_timeout(WAIT).unwrap();
     let count = || ticks.lock().unwrap().len();
     thread::sleep(Duration::from_millis(100));
     assert_eq!(count(), 0);
     say(&mut s, "focus");
-    assert_eq!(news.recv_timeout(WAIT), Ok(News::Focus));
+    assert_eq!(news.recv_timeout(WAIT), Ok(FOCUS));
     let end = Instant::now() + WAIT;
     while count() < 5 && Instant::now() < end {
         inside.send(Inside::Push(AT)).unwrap(); // much news: no more ticks for it
@@ -454,10 +509,15 @@ fn ticks_only_while_the_screen_is_ours() {
 
 #[test]
 fn reads_its_arguments() {
-    let args = |a: &[&str]| read_args(a.iter().map(|s| s.to_string()));
+    let args = |a: &[&str]| read_args("braids", a.iter().map(|s| s.to_string()));
     let normal = args(&["-config", "/data/push-hack/hacks/braids/hack.json"]).unwrap();
     assert_eq!((normal.manager.port(), normal.script.port()), (7701, 7704));
     assert!(normal.manager.ip().is_loopback() && normal.script.ip().is_loopback());
+    assert_eq!(normal.data, Path::new("/data/push-hack/data/braids"));
+    assert_eq!(args(&[]).unwrap().data, normal.data);
+    let moved = args(&["-config", "/x/hacks/braids/hack.json"]).unwrap();
+    assert_eq!(moved.data, Path::new("/x/data/braids"));
+    assert_eq!(args(&["-config", "hack.json"]).unwrap().data, normal.data);
     let other = args(&["--manager", "127.0.0.1:1", "-live", "127.0.0.1:2"]).unwrap();
     assert_eq!((other.manager.port(), other.script.port()), (1, 2));
     assert!(args(&["-version"]).is_none());
@@ -483,7 +543,7 @@ fn what_was_not_taken_is_sent_again_if_nothing_is_newer() {
     let r = rig(m.addr, nobody());
     let mut s = m.sessions.recv_timeout(WAIT).unwrap();
     say(&mut s, "focus");
-    assert_eq!(r.next(), News::Focus);
+    assert_eq!(r.next(), FOCUS);
     let next = || m.posts.recv_timeout(WAIT).unwrap();
     *m.says.lock().unwrap() = vec![409, 503, 503];
     r.press(DRAW, 8);
@@ -497,4 +557,184 @@ fn what_was_not_taken_is_sent_again_if_nothing_is_newer() {
     let card = next();
     assert!(card.0 == "/api/surface/status" && next() == card);
     assert!(m.posts.recv_timeout(Duration::from_millis(700)).is_err());
+}
+
+#[test]
+fn a_light_goes_out_only_when_it_changes_or_is_forgotten() {
+    let m = manager();
+    let r = rig(m.addr, nobody());
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    let lamp = |value| (AT, Light::Pad { note: 36, value });
+    say(&mut s, "focus");
+    r.until(&FOCUS);
+    r.push();
+    for v in [2, 2, 0, 0, 2] {
+        r.press(LIGHT, v);
+    }
+    for v in [2, 0, 2] {
+        assert_eq!(r.lamps.recv_timeout(WAIT).unwrap(), lamp(v));
+    }
+    r.push(); // it has forgotten
+    r.press(LIGHT, 2);
+    assert_eq!(r.lamps.recv_timeout(WAIT).unwrap(), lamp(2));
+    say(&mut s, "blur");
+    r.until(&News::Blur);
+    say(&mut s, "focus"); // Live had them
+    r.until(&FOCUS);
+    r.press(LIGHT, 2);
+    r.press(LIGHT, 2);
+    r.press(CARD, 1);
+    r.until(&News::Control { cc: CARD, value: 1 });
+    assert_eq!(r.lamps.try_iter().collect::<Vec<_>>(), [lamp(2)]);
+}
+
+/// A pad and a button with the same number are two lights.
+#[test]
+fn each_light_is_remembered_for_itself() {
+    let mut lit = Lit([None; 256]);
+    for i in 0..128 {
+        assert!(lit.change(Light::Pad { note: i, value: i }));
+        assert!(lit.change(Light::Button {
+            cc: i,
+            value: 127 - i
+        }));
+    }
+    for i in 0..128 {
+        assert!(!lit.change(Light::Pad { note: i, value: i }));
+        assert!(!lit.change(Light::Button {
+            cc: i,
+            value: 127 - i
+        }));
+    }
+}
+
+#[test]
+fn of_many_cards_few_go_out_and_the_last_one_does() {
+    let m = manager();
+    let r = rig(m.addr, nobody());
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    say(&mut s, "focus");
+    r.until(&FOCUS);
+    let start = Instant::now();
+    for v in 2..100 {
+        r.press(CARD, v);
+        r.press(CARD, v);
+        thread::sleep(Duration::from_millis(7));
+    }
+    let mut got = vec![];
+    while got.last() != Some(&json!({"app": "braids", "lines": ["99", ""]})) {
+        let (path, body) = m.posts.recv_timeout(WAIT).unwrap();
+        assert_eq!(path, "/api/surface/status");
+        got.push(serde_json::from_slice(&body).unwrap());
+    }
+    let most = start.elapsed().as_millis() / CARD_PAUSE.as_millis() + 1;
+    assert!(got.len() as u128 <= most, "{got:?}");
+    r.press(CARD, 99);
+    assert!(m.posts.recv_timeout(Duration::from_millis(700)).is_err());
+    // a picture does not wait for the card
+    r.press(CARD, 98);
+    m.posts.recv_timeout(WAIT).unwrap();
+    r.press(CARD, 97);
+    r.press(DRAW, 8);
+    assert_eq!(
+        m.posts.recv_timeout(CARD_PAUSE / 2).unwrap().0,
+        "/api/display/frame"
+    );
+    assert_eq!(m.posts.recv_timeout(WAIT).unwrap().0, "/api/surface/status");
+}
+
+#[test]
+fn the_screen_can_be_given_away_and_asked_for() {
+    let m = manager();
+    let r = rig(m.addr, nobody());
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    say(&mut s, "focus");
+    r.until(&FOCUS);
+    let sent = || {
+        let (path, body) = m.posts.recv_timeout(WAIT).unwrap();
+        (path, serde_json::from_slice::<Value>(&body).unwrap())
+    };
+    for (cc, value, path, want) in [
+        (LEAVE, 0, "leave", json!({"app": "braids", "to": "live"})),
+        (LEAVE, 1, "leave", json!({"app": "braids", "to": "home"})),
+        (OPEN, 0, "open", json!({"id": "braids"})),
+        (INPUT, 0, "input", json!({"app": "braids", "input": false})),
+    ] {
+        r.press(cc, value);
+        assert_eq!(sent(), (format!("/api/surface/{path}"), want));
+    }
+    // refused, or nobody there: not again, the screen can be somebody else's by then
+    *m.says.lock().unwrap() = vec![503, 409];
+    r.press(LEAVE, 0);
+    r.press(LEAVE, 1);
+    assert_eq!(
+        (sent().1["to"].clone(), sent().1["to"].clone()),
+        (json!("live"), json!("home"))
+    );
+    assert!(m.posts.recv_timeout(Duration::from_millis(700)).is_err());
+}
+
+#[test]
+fn live_can_have_the_buttons_while_we_keep_the_screen() {
+    let m = manager();
+    let r = rig(m.addr, nobody());
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    let lamp = |value| (AT, Light::Pad { note: 36, value });
+    s.write_all(b"event: focus\ndata: {\"input\":true,\"device_view\":true}\n\n")
+        .unwrap();
+    let focus = News::Focus { device_view: true };
+    assert_eq!(r.next(), focus);
+    r.push();
+    r.press(LIGHT, 2);
+    assert_eq!(r.lamps.recv_timeout(WAIT).unwrap(), lamp(2));
+    r.press(INPUT, 0);
+    m.posts.recv_timeout(WAIT).unwrap();
+    r.press(LIGHT, 3); // Live's now
+    r.press(DRAW, 8); // still ours, and the press is heard
+    assert_eq!(m.posts.recv_timeout(WAIT).unwrap().0, "/api/display/frame");
+    r.press(INPUT, 1);
+    r.until(&focus); // all lights again
+    r.press(LIGHT, 2);
+    assert_eq!(r.lamps.recv_timeout(WAIT).unwrap(), lamp(2));
+    m.posts.recv_timeout(WAIT).unwrap();
+    // refused: then we do not have them
+    *m.says.lock().unwrap() = vec![409];
+    r.press(INPUT, 0);
+    m.posts.recv_timeout(WAIT).unwrap();
+    // an answer that comes after the screen went
+    say(&mut s, "blur");
+    r.until(&News::Blur);
+    r.tx.send(Inside::Input).unwrap();
+    say(&mut s, "focus");
+    assert_eq!(r.next(), FOCUS);
+    assert!(r.news.recv_timeout(Duration::from_millis(100)).is_err());
+}
+
+#[test]
+fn settings_are_kept_and_the_same_again_is_not_written() {
+    let m = manager();
+    let data = folder();
+    let r = rig_in(m.addr, nobody(), data.clone(), json!({"grid": 1}));
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    say(&mut s, "focus");
+    r.until(&FOCUS);
+    r.press(SAVE_IT, 1); // what was loaded
+    r.press(CARD, 1);
+    r.until(&News::Control { cc: CARD, value: 1 });
+    thread::sleep(Duration::from_millis(50));
+    assert!(!data.exists());
+    let until = |want: Value| {
+        let end = Instant::now() + WAIT;
+        while store::load(&data) != want {
+            assert!(Instant::now() < end, "{want}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    r.press(SAVE_IT, 2);
+    until(json!({"grid": 2}));
+    for v in 3..60 {
+        r.press(SAVE_IT, v);
+    }
+    until(json!({"grid": 59}));
+    std::fs::remove_dir_all(&data).unwrap();
 }
