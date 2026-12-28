@@ -685,6 +685,26 @@ fn session_button_is_lives_without_the_app() {
     b.is(Owner::Outside, "");
 }
 
+/// Live's lights can come back without a press: then nobody else changes its layout.
+#[test]
+fn session_button_changes_lives_layout() {
+    let mut b = sharing();
+    b.connect("riffs", &[]);
+    b.layout(CC_SESSION);
+    b.layout(CC_SESSION);
+    b.layout(CC_SESSION); // Live has its clips there already
+    assert!(b.io.state.borrow().live_taps.is_empty());
+    b.layout(CC_SESSION);
+    b.layout(CC_NOTE);
+    assert_eq!(b.io.state.borrow().live_taps, [CC_NOTE]);
+    b.open("riffs").unwrap(); // over the notes
+    b.layout(CC_NOTE);
+    assert_eq!(b.io.state.borrow().live_taps, [CC_NOTE]);
+    b.open("riffs").unwrap();
+    b.layout(CC_SESSION);
+    assert_eq!(b.io.state.borrow().live_taps, [CC_NOTE, CC_SESSION]);
+}
+
 /// All that can happen, in any order. The rules hold after each step.
 #[test]
 fn in_any_order() {

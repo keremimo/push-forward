@@ -1124,8 +1124,8 @@ share Push's Session button (above Layout). It declares
 Live gets the tap too, so the app opens when you let go. push-manager
 reads the layout from the lights of Session and Note on Push3's output
 (127: this layout, 14: the other one), as for the device view, and from the
-presses. When the app closes, push-manager paints Live's pads again by
-tapping one layout and then the other, and ends on the one you chose.
+presses. When the app closes and Live is in the other layout, push-manager
+presses Session or Note in Live for you.
 
 ### When an app stops or does not start
 

@@ -418,8 +418,13 @@ impl Surface {
             return;
         };
         if self.owns(&app.id) {
+            let has = io.pads();
             io.set_pads(cc);
-            return self.go_live(io);
+            self.go_live(io);
+            if has != cc {
+                io.tap_live(cc);
+            }
+            return;
         }
         // from the notes: whichever of the two was there last
         let its = cc == CC_SESSION && (was == CC_SESSION || self.app_last);
