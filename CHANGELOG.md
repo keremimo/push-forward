@@ -7,6 +7,11 @@ between minor versions).
 
 ## [Unreleased]
 
+### Added
+
+- Windows plugins: **Turn on** now also brings a Vulkan driver for the graphics chip of the Push (Mesa 23.2.1) and DXVK 2.4.1, so that a plugin's window that draws with Direct3D 9 to 11 uses the chip. The download is 270 MB now, from `github.com` too. Push Manager asks the driver at each of its starts, and plugins get DXVK only after a yes. Else they draw with Wine's own Direct3D, as before. The driver answers on a Push 3 with AbletonOS 3.23 (Vulkan 1.3 on Intel UHD Graphics). Not yet tried with a plugin. If Windows plugins are on already, the page says "Wine needs an update": press **Turn on** again.
+- A plugin's own window: the screen for a second copy of a plugin and for an installer has a compositor now (xcompmgr 1.1.8, 18 KB, fetched with Xvnc). Windows with see-through parts are no longer black there. If it cannot be fetched, the window opens without it.
+
 ### Changed
 
 - The licence names Kerem Kilic beside Federico Pepe. It is still the MIT licence, and the line of the original stays.

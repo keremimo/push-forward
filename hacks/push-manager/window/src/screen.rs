@@ -11,8 +11,8 @@ use x11rb::protocol::randr::{self, ConnectionExt as _, ModeInfo};
 use x11rb::protocol::render::{ConnectionExt as _, PictType};
 use x11rb::protocol::xinput::{self, ConnectionExt as _, EventMask as Raw, XIEventMask};
 use x11rb::protocol::xproto::{
-    AtomEnum, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, InputFocus,
-    PropMode, Window, WindowClass,
+    AtomEnum, ConfigureWindowAux, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask,
+    InputFocus, PropMode, Rectangle, Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 
@@ -102,6 +102,38 @@ impl Screen {
         }
         x11rb::wrapper::ConnectionExt::sync(&self.x)?;
         Ok(())
+    }
+
+    /// A compositor paints the ground of the screen grey when the screen names no picture for it. Ours
+    /// is black, as X's own. Before the compositor starts. No luck: grey.
+    pub fn black_ground(&self) {
+        let set = || -> Done {
+            let depth = self.x.get_geometry(self.root)?.reply()?.depth;
+            let (picture, gc) = (self.x.generate_id()?, self.x.generate_id()?);
+            self.x.create_pixmap(depth, picture, self.root, 1, 1)?;
+            let black = CreateGCAux::new().foreground(0);
+            self.x.create_gc(gc, picture, &black)?;
+            let all = Rectangle {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            };
+            self.x.poly_fill_rectangle(picture, gc, &[all])?;
+            self.x.free_gc(gc)?;
+            let name = self.x.intern_atom(false, b"_XROOTPMAP_ID")?.reply()?.atom;
+            x11rb::wrapper::ConnectionExt::change_property32(
+                &self.x,
+                PropMode::REPLACE,
+                self.root,
+                name,
+                AtomEnum::PIXMAP,
+                &[picture],
+            )?;
+            x11rb::wrapper::ConnectionExt::sync(&self.x)?;
+            Ok(())
+        };
+        let _ = set();
     }
 
     /// Without a window of ours: to see those of another program. Gives the size of the screen.

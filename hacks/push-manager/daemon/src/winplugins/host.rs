@@ -5,6 +5,7 @@ use super::Moment;
 use super::deb::{Kind, Take, Unpack};
 use super::installer::{FULL, Install, is_full, windows_path};
 use super::run::{HOME, Programs, Runner, Screen, Wine};
+use super::vulkan;
 use super::{Brought, Own, Trouble, Windows, Wish};
 use crate::files::place::{self, Folder, Owner, rename_new};
 use crate::files::steps::{Batch, Made, New, Steps};
@@ -15,7 +16,7 @@ use crate::plugins::fetch::{Wanted, fetch};
 use crate::plugins::helper::Source;
 use crate::run::{RunError, Stop, User};
 use crate::web::App;
-use rustix::fs::{RenameFlags, fstatvfs, readlinkat, renameat_with, symlinkat};
+use rustix::fs::{RenameFlags, fstatvfs, readlinkat, renameat, renameat_with, symlinkat};
 use rustix::io::Errno;
 use rustix::process::{getegid, geteuid};
 use std::cell::Cell;
@@ -31,9 +32,9 @@ use std::thread;
 use std::time::Duration;
 
 /// In runtime/version. Other parts or another way to prepare them: another text.
-const VERSION: &str = "wine-11.0 yabridge-5.1.1-8 2";
+const VERSION: &str = "wine-11.0 yabridge-5.1.1-8 3";
 /// All parts together.
-pub const DOWNLOAD: u64 = 248_154_517;
+pub const DOWNLOAD: u64 = 268_571_055;
 /// Must be free before the start.
 const FREE: u64 = 3 << 30;
 
@@ -50,6 +51,14 @@ const NEW_PREFIX: &str = "prefix.new";
 const LEFT: [&str; 3] = [NEW_RUNTIME, "runtime.old", NEW_PREFIX];
 /// Packages that somebody put there, to save the download.
 const PARTS: &str = "parts";
+/// In the runtime: DXVK's libraries for 64 bits. And those of them that go into the Windows drive.
+const DXVK: &str = "dxvk";
+const DIRECT3D: [&str; 4] = ["d3d9.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll"];
+/// In the runtime, for Vulkan's loader: the driver in lib/. A path from this file's folder.
+const DRIVER_LIST: &str = "intel_icd.json";
+const DRIVER: &str = "libvulkan_intel.so";
+/// See `Wine::vulkan_mark`.
+const VULKAN: &str = "vulkan-works";
 /// While `import` runs.
 const IMPORT: &str = "settings.reg";
 
@@ -76,6 +85,7 @@ pub struct Part {
 
 fn parts(bridge_url: &str) -> Vec<Part> {
     const POOL: &str = "https://dl.winehq.org/wine-builds/ubuntu/pool/main/w/wine-staging/";
+    const UBUNTU: &str = "https://launchpad.net/ubuntu/+archive/primary/+files/";
     let deb = |folder: &str, name: &str, size, sha256: &str, takes| Part {
         name: name.into(),
         url: format!("{folder}{name}"),
@@ -115,7 +125,7 @@ fn parts(bridge_url: &str) -> Vec<Part> {
             )],
         ),
         deb(
-            "https://launchpad.net/ubuntu/+archive/primary/+files/",
+            UBUNTU,
             "libunwind8_1.3.2-2build2_amd64.deb",
             54_502,
             "475ae509da614dd5d7210f605fd5894a3c98b6fb8c18738b16d8d4b700553c30",
@@ -130,6 +140,60 @@ fn parts(bridge_url: &str) -> Vec<Part> {
                 ),
             ],
         ),
+        // Vulkan: the loader, the driver for Intel's chips (Mesa) and the makers' test program. As
+        // Ubuntu 22.04 has them, like Wine above. What the driver needs itself (libdrm, libxcb) is the
+        // Push's own: its OpenGL driver uses the same, and ours in lib/ would stand in front.
+        // Seen on a Push 3 with AbletonOS 3.23: Vulkan 1.3.255, Intel UHD Graphics (TGL GT2)
+        deb(
+            UBUNTU,
+            "libvulkan1_1.3.204.1-2_amd64.deb",
+            128_014,
+            "192adcff489996b3398e7e7c0012b98e9586b46fe9a9eb13fb02c0feba88548b",
+            &[
+                (
+                    "usr/lib/x86_64-linux-gnu/libvulkan.so.1",
+                    "lib/libvulkan.so.1",
+                ),
+                (
+                    "usr/lib/x86_64-linux-gnu/libvulkan.so.1.3.204",
+                    "lib/libvulkan.so.1.3.204",
+                ),
+            ],
+        ),
+        deb(
+            UBUNTU,
+            "mesa-vulkan-drivers_23.2.1-1ubuntu3.1~22.04.4_amd64.deb",
+            10_744_642,
+            "f863c419ffafef9a83bfb8c67363f0798ea39e11da7c12766613e493dd643ca8",
+            &[(
+                "usr/lib/x86_64-linux-gnu/libvulkan_intel.so",
+                "lib/libvulkan_intel.so",
+            )],
+        ),
+        // the one library of the driver's own needs that AbletonOS 3.23 does not have
+        deb(
+            UBUNTU,
+            "libwayland-client0_1.20.0-1ubuntu0.1_amd64.deb",
+            25_950,
+            "2c06ef99bc387136e6357014fcb9fa6f47e0cb4e54d9b5ee10c750743a216e5a",
+            &[
+                (
+                    "usr/lib/x86_64-linux-gnu/libwayland-client.so.0",
+                    "lib/libwayland-client.so.0",
+                ),
+                (
+                    "usr/lib/x86_64-linux-gnu/libwayland-client.so.0.20.0",
+                    "lib/libwayland-client.so.0.20.0",
+                ),
+            ],
+        ),
+        deb(
+            UBUNTU,
+            "vulkan-tools_1.3.204.0+dfsg1-1_amd64.deb",
+            241_064,
+            "0c83c0dc652efd7f503762a79deba3e67efc8d3ec8d8a8d5f0c5acef27136bcb",
+            &[("usr/bin/vulkaninfo", "vulkan/vulkaninfo")],
+        ),
         // ours, made by bridge/build.sh and bridge/pack.sh
         Part {
             name: bridge_name(bridge_url),
@@ -138,6 +202,17 @@ fn parts(bridge_url: &str) -> Vec<Part> {
             size: 1_547_745,
             kind: Kind::TarGz,
             takes: &[("yabridge", "yabridge")],
+        },
+        // Direct3D 9 to 11 on Vulkan, by Philip Rebohle and others (zlib licence). 2.4.1: from 2.5 on
+        // it counts on a part of Vulkan that Mesa 23.2 does not have, and 2.7 does not start without
+        Part {
+            name: "dxvk-2.4.1.tar.gz".into(),
+            url: "https://github.com/doitsujin/dxvk/releases/download/v2.4.1/dxvk-2.4.1.tar.gz"
+                .into(),
+            sha256: "7b23db4e1386b5d9a3ec0d83daa8b06096b758639185c11a673373a5ae478d54".into(),
+            size: 9_276_868,
+            kind: Kind::TarGz,
+            takes: &[("dxvk-2.4.1/x64", DXVK)],
         },
     ]
 }
@@ -374,6 +449,48 @@ impl Host {
 }
 
 impl Host {
+    /// Asks the Vulkan driver of this Wine, and makes or removes `vulkan-works` after its answer. No
+    /// answer is a no: then plugins get Wine's own Direct3D, as before. The mark changes only when
+    /// the answer does.
+    pub(super) fn look_at_vulkan(&self, wine: &Wine, stop: &Stop) {
+        let works = match wine.vulkan_tool().is_file() {
+            true => {
+                let said = self.runner.vulkan(wine, SHORT, stop);
+                let said = said.map(|out| String::from_utf8_lossy(&out).into_owned());
+                let device = said.as_ref().ok().and_then(|said| vulkan::device(said));
+                if device.is_none() {
+                    // the last line says what is missing
+                    let why = match &said {
+                        Ok(said) => said.lines().last().unwrap_or("it says nothing").to_owned(),
+                        Err(e) => e.to_string(),
+                    };
+                    log::line(&format!("wine: Vulkan does not work here, no DXVK: {why}"));
+                }
+                device
+            }
+            false => None,
+        };
+        let set = || -> Result<(), String> {
+            let dir = top(&self.dir)?;
+            match (&works, there(&dir, VULKAN)?) {
+                (Some(device), false) => {
+                    let own = |e| String::from(fault(VULKAN.as_ref(), e));
+                    let mut file = dir.new_file(VULKAN.as_ref()).map_err(own)?;
+                    let written = file.write_all(device.as_bytes());
+                    written.map_err(|e| e.to_string())?;
+                    root().give(&file, 0o644);
+                    log::line(&format!("wine: Vulkan works here ({device}): DXVK is used"));
+                    Ok(())
+                }
+                (None, true) => remove(&dir, VULKAN),
+                _ => Ok(()),
+            }
+        };
+        if let Err(e) = set() {
+            log::line(&format!("wine: {VULKAN}: {e}"));
+        }
+    }
+
     /// What runtime/version says. None: no file, or it cannot be read.
     fn version(&self) -> Option<String> {
         fs::read_to_string(self.dir.join(RUNTIME).join("version")).ok()
@@ -432,7 +549,7 @@ impl Windows for Host {
             return Ok(());
         }
         let dir = top(&self.dir)?;
-        let all = [RUNTIME, PREFIX, NEW_RUNTIME, NEW_PREFIX, "left.json"];
+        let all = [RUNTIME, PREFIX, NEW_RUNTIME, NEW_PREFIX, "left.json", VULKAN];
         all.into_iter().try_for_each(|name| remove(&dir, name))
     }
 
@@ -465,6 +582,14 @@ impl Windows for Host {
             if let Err(e) = done {
                 log::line(&format!("wine: {left}: {e}"));
             }
+        }
+        // at each start of ours: an update of AbletonOS can take the driver's libraries away
+        if self.ready() {
+            let wine = Wine {
+                runtime: self.dir.join(RUNTIME),
+                prefix: self.dir.join(PREFIX),
+            };
+            self.look_at_vulkan(&wine, &Stop::default());
         }
     }
 
@@ -601,7 +726,7 @@ impl Make<'_> {
         let parts = || self.host.parts.iter().enumerate();
         let step = |part: &Part| match part.kind {
             Kind::Deb => "Downloading Wine",
-            Kind::TarGz => "Downloading yabridge",
+            Kind::TarGz => "Downloading yabridge and DXVK",
         };
         let mut fetched = Vec::new();
         for (i, part) in parts().filter(|(i, _)| missing(*i)) {
@@ -650,6 +775,19 @@ impl Make<'_> {
             let unpacked = unpack.package(file, part.kind, part.takes);
             unpacked.map_err(|e| format!("{}: {e}", part.name))?;
             done += part.size;
+        }
+        // Ubuntu's own list names the driver by a path of Ubuntu. A build without the driver: no list
+        if there(new, "lib")? && there(&enter(new, "lib")?, DRIVER)? {
+            let list = format!(
+                "{{\"file_format_version\":\"1.0.0\",\"ICD\":{{\"library_path\":\"../lib/{DRIVER}\",\"api_version\":\"1.3.255\"}}}}\n"
+            );
+            let name = OsStr::new("vulkan");
+            let folder = match new.make_hidden(name, 0o755, root()) {
+                Err(Errno::EXIST) => new.open(name),
+                made => made,
+            };
+            let folder = folder.map_err(|e| String::from(fault(name, e)))?;
+            self.write(&folder, DRIVER_LIST, list.as_bytes(), false)?;
         }
         // its own start script looks for things that can be missing
         let bridge = enter(new, "yabridge")?;
@@ -712,7 +850,44 @@ impl Make<'_> {
         self.rest(&wine, old)?;
         run(SHORT, Screen::Push, &["cmd", "/c", "ver"])?;
         self.rest(&wine, old)?;
+        self.direct3d(&drive)?;
+        self.host.look_at_vulkan(&wine, self.stop);
         Ok(drive)
+    }
+
+    /// DXVK's libraries into the Windows drive, in place of Wine's copies there. That alone changes
+    /// nothing: which of the two a plugin gets is in its start script (`Wine::script`). Each file comes
+    /// in one step: a plugin that starts now loads the old or the new one.
+    fn direct3d(&self, drive: &Folder) -> Result<(), String> {
+        let new = enter(self.dir, NEW_RUNTIME)?;
+        if !there(&new, DXVK)? {
+            return Ok(()); // a build without it
+        }
+        let from = enter(&new, DXVK)?;
+        // through no link: the drive is the user's
+        let mut to = drive.again().map_err(|e| e.to_string())?;
+        for name in ["drive_c", "windows", "system32"] {
+            to = enter(&to, name)?;
+        }
+        let unpack = Unpack {
+            steps: &self.host.steps,
+            batch: &self.batch,
+            to: &to,
+            owner: self.user,
+            stop: self.stop,
+        };
+        for name in DIRECT3D {
+            let fresh = format!("{name}.push-hack");
+            let own = |e| String::from(fault(name.as_ref(), e));
+            match to.unlink(fresh.as_ref()) {
+                Ok(()) | Err(Errno::NOENT) => {} // of a cut before
+                Err(e) => return Err(own(e)),
+            }
+            let mut file = plain(&from, name.as_ref())?;
+            unpack.file(&to, fresh.as_ref(), &mut file, false)?;
+            renameat(&to, &fresh, &to, name).map_err(own)?;
+        }
+        Ok(())
     }
 
     /// Live's plugins can hold an old drive open: then its server had a screen before us.

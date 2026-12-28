@@ -308,14 +308,20 @@ Tested on one Push 3 with Valhalla Supermassive.
 
 Push can also run 64-bit VST3 plugins made for Windows, with Wine and yabridge. This is off at first.
 
-1. At the end of the Plugins page, under **Windows plugins**, press **Turn on**. It downloads about 220 MB
-   from `winehq.org`, `launchpad.net` and our own address, and needs 2.6 GB on the Push.
+1. At the end of the Plugins page, under **Windows plugins**, press **Turn on**. It downloads about 270 MB
+   from `winehq.org`, `launchpad.net`, `github.com` and our own address, and needs 2.6 GB on the Push.
 2. Press **Add...** and choose the maker's Windows download: a
    `.vst3`, or an installer (`.exe` or `.msi`), also in a `.zip`. Its presets come too, if Push Manager
    can read them.
 3. Press **Restart Live**.
 
 An installer is a program, and it runs on your Push. Add only files from the maker's own site.
+
+Many Windows plugins draw their window with Direct3D. For them, **Turn on** also brings a Vulkan
+driver for the graphics chip of the Push, and DXVK, which draws Direct3D with it. Push Manager asks
+the driver at each of its starts. If the driver does not answer, plugins draw as before. If you
+turned Windows plugins on with an older version, the page says "Wine needs an update": press
+**Turn on** again to get both. Not yet tried with a plugin on a Push.
 
 Push Manager first runs an installer without its window. If that is not possible, or if it brings no
 VST3 plugin, the page says **This installer needs you**:

@@ -1,11 +1,12 @@
 //! Windows plugins: Wine and yabridge on the Push, and the installers of plugins.
 
-mod deb;
+pub(crate) mod deb;
 mod host;
 mod installer;
 mod leftovers;
 mod priority;
 mod run;
+mod vulkan;
 #[cfg(test)]
 mod tests;
 

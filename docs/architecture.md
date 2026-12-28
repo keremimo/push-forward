@@ -222,7 +222,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `plugins/job.rs`, `plugins/{install,add}.rs` | A job. Each thing it does leaves an `Undo`; an error, a stop or a panic runs them from last to first. A job is done or stopped, never both |
 | `plugins/fetch.rs`, `plugins/upload.rs` | What comes from the net: a download (`https.rs`, then size and SHA-256) and the user's files. An upload holds no thread while it waits |
 | `plugins/helper.rs` | `plugin_job.py`: how it is asked, and what of its answer is believed |
-| `plugins/window.rs`, `plugins/window/` | A plugin's own window: PIN, session and tokens; `screen.rs` fetches Xvnc, `run.rs` starts and watches both programs, `pace.rs` limits their processor time, `awake.rs` keeps the Wi-Fi awake, `socket.rs` is the WebSocket, `pages.rs` catches a web page that the plugin opens, `ports.rs` gives the plugin the answer of a sign-in, `web.rs` is the door to a window that is a web page. `front.rs` gives it the connection, `screen/osd.rs` draws the PIN |
+| `plugins/window.rs`, `plugins/window/` | A plugin's own window: PIN, session and tokens; `screen.rs` fetches Xvnc and the compositor, `run.rs` starts and watches both programs, `pace.rs` limits their processor time, `awake.rs` keeps the Wi-Fi awake, `socket.rs` is the WebSocket, `pages.rs` catches a web page that the plugin opens, `ports.rs` gives the plugin the answer of a sign-in, `web.rs` is the door to a window that is a web page. `front.rs` gives it the connection, `screen/osd.rs` draws the PIN |
 | `../window/` | Crate `plugin-window`, the program that loads the plugin: glibc, because plugins need it. `scripts/rust-program.sh` builds it first and `daemon/build.rs` puts it into the program. `src/plugin.rs` is its only file with `unsafe` |
 | `plugins/store.rs`, `plugins/{state,disk,apply,bundles,packs,rows}.rs` | What we installed, `state.json`. Every change on the disk is one step of `disk.rs`. New files are synced one by one, never the whole disk. After a power cut before any step, the next start (`fill_empty`, `clean_up`) makes the old or the new state of it. Exceptions: of two bundles one can be in while the other still waits (the next restart of Live ends it), or a new plugin has only one of them; an update that still waited can be lost, then the plugin is what is in the plugin folder; of a job that was taking its work back a whole part can stay; and a bundle that is out already can be listed until the next restart. No file of the user changes in any of them. No step begins after Go has ended. `plugins/disk/cut.rs` cuts there in tests. `owner.lock` in the plugins folder: only one program changes it |
 | `folders.rs` | `/api/live/plugin-folders`: the user's folders for plugins. |
@@ -571,9 +571,10 @@ Push and runs the installers of plugins. The switch and the plugins themselves b
 
 ```
 /data/push-hack/windows-plugins/
-  runtime/    Wine 11.0, libunwind and our yabridge. Can be replaced. Belongs to root
+  runtime/    Wine 11.0, libunwind, our yabridge, a Vulkan driver and DXVK. Can be replaced. Belongs to root
   prefix/     Wine's Windows drive: settings and licenses of the plugins. Belongs to ableton
   parts/      optional: packages that you put there by hand
+  vulkan-works  there while the Vulkan driver works on this Push. Holds the name of the chip
 /data/.local/share/yabridge -> runtime/yabridge
 ```
 
@@ -581,8 +582,8 @@ Push and runs the installers of plugins. The switch and the plugins themselves b
 
 1. It stops if another yabridge is at the place of the link, if less than 3 GB are free, or if this
    build has no address for our yabridge.
-2. It downloads four packages of Wine and Ubuntu and our yabridge ([bridge/README.md](../bridge/README.md)),
-   220 MB. Size and SHA-256 of each are in the code. A file in `parts/` with the right name, size
+2. It downloads four packages of Wine and Ubuntu, our yabridge ([bridge/README.md](../bridge/README.md)),
+   four packages of Ubuntu for Vulkan, and DXVK 2.4.1 from its makers, 270 MB together. Size and SHA-256 of each are in the code. A file in `parts/` with the right name, size
    and SHA-256 is not downloaded. The name is the end of the address, for our yabridge the end of
    `BRIDGE_URL` in `brand.env`.
 3. It unpacks them into `runtime.new`. Programs get the loader path of the Push,
@@ -593,6 +594,32 @@ Push and runs the installers of plugins. The switch and the plugins themselves b
    the screen.
 5. It writes all of it to the disk, in groups of 64 files with one sync each. Then the new folders get
    their names. An error or a power cut before that leaves the old state.
+
+**Direct3D with the graphics chip.** Many Windows plugins draw their window with Direct3D or
+Direct2D. Wine's own Direct3D draws with OpenGL, and some windows stay empty with it. DXVK draws
+Direct3D 9 to 11 with Vulkan. AbletonOS has no Vulkan, so the runtime brings it:
+
+- `runtime/lib/`: Vulkan's loader, Mesa's driver for Intel chips (`libvulkan_intel.so`, 23.2.1) and
+  `libwayland-client`, which the driver needs and AbletonOS 3.23 does not have. The other libraries
+  that the driver needs are the Push's own.
+- `runtime/vulkan/`: `intel_icd.json`, which names the driver for the loader, and `vulkaninfo`, the
+  test program of Vulkan's makers. `VK_ICD_FILENAMES` points at the list, so the loader looks
+  nowhere else.
+- `runtime/dxvk/`: DXVK's libraries for 64 bits. `d3d9.dll`, `d3d10core.dll`, `d3d11.dll` and
+  `dxgi.dll` are also copied into `system32` of the Windows drive, in place of Wine's copies.
+
+The copies alone change nothing. `WINEDLLOVERRIDES` decides which Direct3D a program gets. Wine's
+set-up and the installers always get Wine's own. A plugin gets DXVK only while the file
+`vulkan-works` is there: its start script (`yabridge-host.exe`) looks at each start of a plugin.
+A window that opens without the graphics chip sets `PUSH_HACK_PLAIN_DIRECT3D`, and the script then
+keeps Wine's own: a screen without the chip cannot show what Vulkan draws.
+Push Manager makes or removes the file after it asked the driver with `vulkaninfo --summary`
+(`winplugins/vulkan.rs`): after Wine was prepared, and at each start of Push Manager. Yes means a
+device that is no processor, with Vulkan 1.3 or newer. So after an AbletonOS update that takes a
+library away, plugins get Wine's own Direct3D again, and the log says which library is missing.
+On a Push 3 with AbletonOS 3.23 the answer is yes: Vulkan 1.3.255 on Intel UHD Graphics (TGL GT2),
+and the driver can show pictures on Push's own screen. DXVK itself was not yet seen with a plugin
+on a Push.
 
 Wine makes links from `Documents`, `Desktop` and others to `/data`. Push Manager replaces them
 with real folders. Without this, an installer would write into the user's own folder. A link that you put

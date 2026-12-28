@@ -20,6 +20,11 @@ pub const HOME: &str = "/data";
 const DISPLAY: &str = ":0";
 /// Marks all that one run has started.
 pub const JOB: &str = "PUSH_HACK_JOB";
+/// Wine's own libraries stand for these, and we have none: always so.
+const OVERRIDES: &str = "mscoree,mshtml=;winemenubuilder.exe=d";
+/// Direct3D. DXVK's libraries of these lie in the Windows drive (`direct3d` in host.rs). "b": Wine's own
+/// are taken all the same. "n,b": DXVK's.
+const DIRECT3D: &str = "d3d9,d3d10core,d3d11,dxgi";
 /// Between two looks for programs that others need too.
 const LOOK: Duration = Duration::from_secs(1);
 const TWICE: Duration = Duration::from_millis(500);
@@ -36,7 +41,23 @@ impl Wine {
         self.runtime.join("bin/wine")
     }
 
-    /// The one place for these.
+    /// Set for a plugin that draws on a screen without the graphics chip: no DXVK there, though Vulkan
+    /// works. Such a screen cannot show what Vulkan draws.
+    pub const PLAIN_DIRECT3D: &'static str = "PUSH_HACK_PLAIN_DIRECT3D";
+
+    /// There while Vulkan works on this Push: Push Manager asks the driver at each of its starts
+    /// (`look_at_vulkan` in host.rs). A plugin's start script takes DXVK only with it.
+    pub fn vulkan_mark(&self) -> PathBuf {
+        self.runtime.with_file_name("vulkan-works")
+    }
+
+    /// The test program of Vulkan's makers. Not there in a build without the driver.
+    pub fn vulkan_tool(&self) -> PathBuf {
+        self.runtime.join("vulkan/vulkaninfo")
+    }
+
+    /// The one place for these. What we start ourselves (Wine's set-up, installers) has Wine's own
+    /// Direct3D: the script below changes that for plugins.
     fn environment(&self) -> Vec<(&'static str, OsString)> {
         let bin = self.runtime.join("bin");
         let mut path = bin.clone().into_os_string();
@@ -49,14 +70,16 @@ impl Wine {
             ("WINESERVER", bin.join("wineserver").into()),
             ("WINEDLLPATH", self.runtime.join("yabridge").into()),
             ("LD_LIBRARY_PATH", self.runtime.join("lib").into()),
+            // the list that names our Vulkan driver in lib/. Vulkan's loader looks nowhere else then
+            (
+                "VK_ICD_FILENAMES",
+                self.runtime.join("vulkan/intel_icd.json").into(),
+            ),
             // without it Wine makes no file with a letter outside ASCII in its name
             ("LC_ALL", "en_US.UTF-8".into()),
             ("WINEARCH", "win64".into()),
             ("WINEDEBUG", "-all".into()),
-            (
-                "WINEDLLOVERRIDES",
-                "mscoree,mshtml=;winemenubuilder.exe=d".into(),
-            ),
+            ("WINEDLLOVERRIDES", format!("{OVERRIDES};{DIRECT3D}=b").into()),
         ]
     }
 
@@ -81,6 +104,14 @@ impl Wine {
                 quoted(first.as_os_str())
             );
         }
+        // looked at when a plugin starts: after an update of AbletonOS the driver may not work any more
+        let mark = self.vulkan_mark();
+        let _ = writeln!(
+            text,
+            "[ -e '{}' ] && [ -z \"${}\" ] && export WINEDLLOVERRIDES='{OVERRIDES};{DIRECT3D}=n,b'",
+            quoted(mark.as_os_str()),
+            Self::PLAIN_DIRECT3D
+        );
         let program = self.runtime.join("yabridge/yabridge-host.exe.so");
         if let Some(display) = display {
             let _ = writeln!(text, "export DISPLAY={display}");
@@ -134,6 +165,9 @@ pub trait Runner: Send + Sync {
 
     /// Until all programs of this drive have ended by themselves, and the server with them.
     fn rest(&self, wine: &Wine, limit: Duration, stop: &Stop) -> Result<(), RunError>;
+
+    /// What `vulkaninfo --summary` says, with our driver. No program of Wine.
+    fn vulkan(&self, wine: &Wine, limit: Duration, stop: &Stop) -> Result<Vec<u8>, RunError>;
 
     /// Kills all of this drive, its server too. Only for a drive that no plugin has.
     fn end(&self, wine: &Wine);
@@ -193,6 +227,12 @@ impl Runner for Programs {
         let server = wine.runtime.join("bin/wineserver");
         let run = self.with(wine, limit, stop);
         run.go(&[server.as_ref(), "-w".as_ref()]).map(drop)
+    }
+
+    fn vulkan(&self, wine: &Wine, limit: Duration, stop: &Stop) -> Result<Vec<u8>, RunError> {
+        let tool = wine.vulkan_tool();
+        let run = self.with(wine, limit, stop);
+        run.go(&[tool.as_ref(), "--summary".as_ref()])
     }
 
     fn end(&self, wine: &Wine) {

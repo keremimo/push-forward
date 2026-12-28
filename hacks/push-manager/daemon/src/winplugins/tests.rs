@@ -58,10 +58,21 @@ fn tar(entries: &[(&str, Is)]) -> Vec<u8> {
 }
 
 fn deb(entries: &[(&str, Is)]) -> Vec<u8> {
-    let mut all = b"!<arch>\n".to_vec();
     let data = compress_to_vec(&tar(entries)[..], CompressionLevel::Fastest);
+    ar("data.tar.zst", &data)
+}
+
+/// As older packages are: xz, not zstd.
+fn deb_xz(entries: &[(&str, Is)]) -> Vec<u8> {
+    let mut data = Vec::new();
+    lzma_rs::xz_compress(&mut &tar(entries)[..], &mut data).unwrap();
+    ar("data.tar.xz", &data)
+}
+
+fn ar(name: &str, data: &[u8]) -> Vec<u8> {
+    let mut all = b"!<arch>\n".to_vec();
     // the first one has an odd length
-    for (name, data) in [("debian-binary", &b"2.0"[..]), ("data.tar.zst", &data)] {
+    for (name, data) in [("debian-binary", &b"2.0"[..]), (name, data)] {
         let size = data.len();
         writeln!(
             all,
@@ -145,6 +156,23 @@ fn bridge_has_the_name_of_its_address() {
     }
 }
 
+/// xcompmgr's package is from 2019: xz. the same files come out
+#[test]
+fn unpack_deb_with_xz() {
+    let entries = [
+        ("./opt/w/bin/tool", File(b"program")),
+        ("./opt/w/bin/link", Link("tool")),
+        ("./other", File(b"not wanted")),
+    ];
+    let all = unpack(&deb_xz(&entries), BIN).unwrap();
+    assert_eq!(all["bin/tool"], b"program");
+    assert_eq!(all["bin/link"], b"-> tool");
+    assert_eq!(all.len(), 2);
+    // cut in the middle: an error, no panic
+    let whole = deb_xz(&entries);
+    assert!(unpack(&whole[..whole.len() - 40], BIN).is_err());
+}
+
 #[test]
 fn unpack_deb() {
     let good = [
@@ -209,6 +237,8 @@ type Play = dyn Fn(&Wine, &[String], &Stop) -> Result<(), RunError> + Send + Syn
 struct Played {
     calls: Arc<Mutex<Vec<String>>>,
     play: Arc<Play>,
+    /// What vulkaninfo says.
+    vulkan: Arc<Mutex<String>>,
 }
 
 impl Runner for Played {
@@ -236,6 +266,12 @@ impl Runner for Played {
     fn rest(&self, _: &Wine, _: Duration, _: &Stop) -> Result<(), RunError> {
         self.calls.lock().unwrap().push("rest".into());
         Ok(())
+    }
+
+    fn vulkan(&self, wine: &Wine, _: Duration, _: &Stop) -> Result<Vec<u8>, RunError> {
+        assert!(wine.vulkan_tool().exists());
+        self.calls.lock().unwrap().push("vulkaninfo".into());
+        Ok(self.vulkan.lock().unwrap().clone().into_bytes())
     }
 
     fn end(&self, wine: &Wine) {
@@ -268,6 +304,7 @@ struct Bench {
     parts: Vec<Part>,
     calls: Arc<Mutex<Vec<String>>>,
     play: Arc<Play>,
+    vulkan: Arc<Mutex<String>>,
 }
 
 fn failed(why: &str) -> RunError {
@@ -284,13 +321,59 @@ fn wine(wine: &Wine, args: &[String], _: &Stop) -> Result<(), RunError> {
         let user = wine.prefix.join("drive_c/users/ableton");
         fs::create_dir_all(&user).unwrap();
         let _ = symlink("/data", user.join("Documents"));
+        let system = wine.prefix.join("drive_c/windows/system32");
+        fs::create_dir_all(&system).unwrap();
+        for name in ["d3d8.dll", "d3d11.dll"] {
+            fs::write(system.join(name), "wine's").unwrap();
+        }
     }
     Ok(())
 }
 
+/// What vulkaninfo says of a chip that will do.
+const CHIP: &str = "\nDevices:\n========\nGPU0:\n\tapiVersion = 4206847 (1.3.255)\n\
+                    \tdeviceType = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU\n\tdeviceName = chip\n";
+const DIRECT3D: [&str; 4] = ["d3d9.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll"];
+
 impl Bench {
     fn new() -> Bench {
+        Bench::of(false)
+    }
+
+    /// With the Vulkan driver, its test program and DXVK, as a real build has them.
+    fn with_direct3d() -> Bench {
+        Bench::of(true)
+    }
+
+    fn of(direct3d: bool) -> Bench {
         let program = [b"\x7fELF", OLD_LOADER].concat();
+        let more = [
+            (
+                "vulkan.deb",
+                Kind::Deb,
+                &[
+                    ("usr/lib/libvulkan_intel.so", "lib/libvulkan_intel.so"),
+                    ("usr/bin/vulkaninfo", "vulkan/vulkaninfo"),
+                ][..],
+                deb(&[
+                    ("./usr/lib/libvulkan_intel.so", File(b"driver")),
+                    ("./usr/bin/vulkaninfo", File(b"tool")),
+                ]),
+            ),
+            (
+                "dxvk.tar.gz",
+                Kind::TarGz,
+                &[("dxvk-1/x64", "dxvk")][..],
+                targz(&[
+                    ("dxvk-1/x32/d3d11.dll", File(b"for 32 bits")),
+                    ("dxvk-1/x64/d3d8.dll", File(b"dxvk d3d8.dll")),
+                    ("dxvk-1/x64/d3d9.dll", File(b"dxvk d3d9.dll")),
+                    ("dxvk-1/x64/d3d10core.dll", File(b"dxvk d3d10core.dll")),
+                    ("dxvk-1/x64/d3d11.dll", File(b"dxvk d3d11.dll")),
+                    ("dxvk-1/x64/dxgi.dll", File(b"dxvk dxgi.dll")),
+                ]),
+            ),
+        ];
         let packages = [
             (
                 "wine.deb",
@@ -316,7 +399,9 @@ impl Bench {
             ),
         ];
         let mut net = Net::default();
-        let parts = packages.into_iter().map(|(name, kind, takes, data)| {
+        let packages = packages.into_iter();
+        let packages = packages.chain(more.into_iter().filter(|_| direct3d));
+        let parts = packages.map(|(name, kind, takes, data)| {
             let url = format!("https://a/{name}");
             let part = Part {
                 name: name.into(),
@@ -338,6 +423,7 @@ impl Bench {
             t,
             calls: Arc::default(),
             play: Arc::new(wine),
+            vulkan: Arc::default(),
         }
     }
 
@@ -351,6 +437,7 @@ impl Bench {
             runner: Box::new(Played {
                 calls: self.calls.clone(),
                 play: self.play.clone(),
+                vulkan: self.vulkan.clone(),
             }),
             user: Some(ableton()),
             free: 0,
@@ -409,7 +496,7 @@ fn turn_on() {
     host.turn_on(&|| false, &report).unwrap();
     let want = [
         "Downloading Wine",
-        "Downloading yabridge",
+        "Downloading yabridge and DXVK",
         "Unpacking Wine",
         "Preparing Wine",
     ];
@@ -427,7 +514,7 @@ fn turn_on() {
     assert_eq!(bench.names(), ["prefix", "runtime"]);
     let dir = bench.dir();
     let version = fs::read_to_string(dir.join("runtime/version")).unwrap();
-    assert_eq!(version, "wine-11.0 yabridge-5.1.1-8 2");
+    assert_eq!(version, "wine-11.0 yabridge-5.1.1-8 3");
     let program = fs::read(dir.join("runtime/bin/wine")).unwrap();
     assert_eq!(program, [b"\x7fELF", PUSH_LOADER].concat());
     let link = fs::read_link(&host.link).unwrap();
@@ -621,6 +708,10 @@ impl Runner for InUse {
         Err(RunError::Late(limit))
     }
 
+    fn vulkan(&self, _: &Wine, _: Duration, _: &Stop) -> Result<Vec<u8>, RunError> {
+        Ok(Vec::new())
+    }
+
     fn end(&self, _: &Wine) {}
 }
 
@@ -717,6 +808,105 @@ fn host_script() {
     assert!(has(&format!("WINEPREFIX={}", prefix.display())));
     assert!(has("LC_ALL=en_US.UTF-8"), "{said}");
     assert!(!said.contains("PYTHON"));
+}
+
+/// What a plugin's start script gives Wine: its environment, one line each.
+fn script_says(bench: &Bench) -> String {
+    script_with(bench, &[])
+}
+
+fn script_with(bench: &Bench, more: &[(&str, &str)]) -> String {
+    let runtime = bench.dir().join("runtime");
+    let fake = "#!/bin/sh\nenv\n";
+    fs::write(runtime.join("bin/wine"), fake).unwrap();
+    let mode = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(runtime.join("bin/wine"), mode).unwrap();
+    let said = std::process::Command::new(runtime.join("yabridge/yabridge-host.exe"))
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .envs(more.iter().copied())
+        .output()
+        .unwrap();
+    assert!(said.status.success(), "{said:?}");
+    String::from_utf8(said.stdout).unwrap()
+}
+
+const WINES: &str = "WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d;d3d9,d3d10core,d3d11,dxgi=b";
+const DXVKS: &str = "WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d;d3d9,d3d10core,d3d11,dxgi=n,b";
+
+/// DXVK's libraries lie in the Windows drive, the driver has its list, and a plugin gets DXVK: the
+/// driver said yes
+#[test]
+fn direct3d_with_vulkan() {
+    let bench = Bench::with_direct3d();
+    *bench.vulkan.lock().unwrap() = CHIP.into();
+    let host = bench.host();
+    go(&host).unwrap();
+    let dir = bench.dir();
+    let calls = bench.calls();
+    assert_eq!(calls.last().unwrap(), "vulkaninfo", "{calls:?}");
+    let system = dir.join("prefix/drive_c/windows/system32");
+    for name in DIRECT3D {
+        let data = fs::read(system.join(name)).unwrap();
+        assert_eq!(data, format!("dxvk {name}").into_bytes());
+        assert_eq!(fs::metadata(system.join(name)).unwrap().uid(), 1000);
+    }
+    // not one of those that DXVK replaces here, and nothing half is left
+    assert_eq!(fs::read(system.join("d3d8.dll")).unwrap(), b"wine's");
+    assert_eq!(fs::read_dir(&system).unwrap().count(), 5);
+    let list = fs::read_to_string(dir.join("runtime/vulkan/intel_icd.json")).unwrap();
+    assert!(
+        list.contains(r#""library_path":"../lib/libvulkan_intel.so""#),
+        "{list}"
+    );
+    assert_eq!(fs::read_to_string(dir.join("vulkan-works")).unwrap(), "chip");
+    let said = script_says(&bench);
+    assert!(said.lines().any(|l| l == DXVKS), "{said}");
+    let list = dir.join("runtime/vulkan/intel_icd.json");
+    assert!(said.contains(&format!("VK_ICD_FILENAMES={}\n", list.display())));
+    // a window on a screen without the graphics chip
+    let said = script_with(&bench, &[("PUSH_HACK_PLAIN_DIRECT3D", "1")]);
+    assert!(said.lines().any(|l| l == WINES), "{said}");
+
+    // an update of AbletonOS took a library of the driver away: our next start sees it, and a plugin
+    // that starts then has Wine's own Direct3D again
+    *bench.vulkan.lock().unwrap() = "ERROR: libwayland-client.so.0: cannot open".into();
+    host.clean_up();
+    assert!(!dir.join("vulkan-works").exists());
+    let said = script_says(&bench);
+    assert!(said.lines().any(|l| l == WINES), "{said}");
+    // and back
+    *bench.vulkan.lock().unwrap() = CHIP.into();
+    host.clean_up();
+    assert!(dir.join("vulkan-works").exists());
+
+    host.delete().unwrap();
+    assert!(bench.names().is_empty());
+}
+
+/// no yes from the driver at the start: the libraries lie there, and nobody takes them
+#[test]
+fn direct3d_without_vulkan() {
+    let bench = Bench::with_direct3d();
+    let host = bench.host();
+    go(&host).unwrap();
+    assert_eq!(bench.calls().last().unwrap(), "vulkaninfo");
+    assert_eq!(bench.names(), ["prefix", "runtime"]);
+    let said = script_says(&bench);
+    assert!(said.lines().any(|l| l == WINES), "{said}");
+}
+
+/// a build without these parts: nobody is asked, and the script is as before
+#[test]
+fn no_direct3d_parts() {
+    let bench = Bench::new();
+    go(&bench.host()).unwrap();
+    assert!(!bench.calls().contains(&"vulkaninfo".to_owned()));
+    assert!(!bench.dir().join("runtime/vulkan").exists());
+    let system = bench.dir().join("prefix/drive_c/windows/system32");
+    assert_eq!(fs::read(system.join("d3d11.dll")).unwrap(), b"wine's");
+    let said = script_says(&bench);
+    assert!(said.lines().any(|l| l == WINES), "{said}");
 }
 
 const INNO: &[u8] = b"MZ....Inno Setup Setup Data (6.2.0)";

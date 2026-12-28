@@ -39,12 +39,17 @@ def add(name, licence, *texts):
 def files(folder):
     """The MIT text if there is a choice, and all that is no choice."""
     word = re.compile(r"(licen[cs]e|copying|copyright|notice|unlicense)", re.I)
-    names = sorted(n for n in os.listdir(folder) if word.match(n))
-    if any("MIT" in n.upper() for n in names):
+    names = []
+    for n in sorted(n for n in os.listdir(folder) if word.match(n)):
+        inner = os.path.join(folder, n)
+        # a folder LICENSES with one file for each licence
+        names += [os.path.join(n, m) for m in sorted(os.listdir(inner))] if os.path.isdir(inner) else [n]
+    base = os.path.basename
+    if any("MIT" in base(n).upper() for n in names):
         other = re.compile(r"apache|isc|zlib|0bsd|unlicense|boost|copying", re.I)
-        names = [n for n in names if not other.search(n)]
-    elif any("apache" in n.lower() for n in names):
-        names = [n for n in names if "boost" not in n.lower()]
+        names = [n for n in names if not other.search(base(n))]
+    elif any("apache" in base(n).lower() for n in names):
+        names = [n for n in names if "boost" not in base(n).lower()]
     return [read(os.path.join(folder, n)) for n in names]
 
 

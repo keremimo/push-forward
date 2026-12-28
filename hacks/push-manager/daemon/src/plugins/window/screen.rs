@@ -1,14 +1,16 @@
-//! The programs of a window, in plugin-window/ beside our folder: Xvnc from its maker, fetched on
-//! first use, and our own, built into us.
+//! The programs of a window, in plugin-window/ beside our folder: Xvnc from its maker and a compositor
+//! from Ubuntu, both fetched on first use, and our own, built into us.
 
 use super::super::disk::{Done, enter, fault, read, there, top};
 use super::super::fetch::{Wanted, fetch};
 use super::super::store::Store;
 use super::run::Report;
-use crate::files::place::Folder;
+use crate::files::place::{Folder, Owner};
 use crate::https::advice;
 use crate::link::Link;
+use crate::log;
 use crate::run::Stop;
+use crate::winplugins::deb::{Kind, Take, Unpack};
 use flate2::read::GzDecoder;
 use std::ffi::OsStr;
 use std::fs::{File, Permissions};
@@ -35,6 +37,21 @@ const FILES: [(&str, &str); 3] = [
     ),
 ];
 const FOLDER: &str = "xvnc-1.16.2";
+
+/// xcompmgr of X.Org, as Ubuntu 22.04 has it: built for the C library that the Push has. MIT: a
+/// program of its own, never part of ours. Its libraries are the Push's own. Our screen has no window
+/// manager, so nothing blends there: windows with see-through parts are black without it (compose.rs
+/// in window/). Live's screen needs none: its window manager does that.
+const COMPOSITOR: Wanted = Wanted {
+    url: "https://launchpad.net/ubuntu/+archive/primary/+files/xcompmgr_1.1.8-1_amd64.deb",
+    sha256: "f5fb62fa71692259f4f294c340c42720041d91bde4ea9cd524ec71c539c22d2f",
+    size: 17_992,
+};
+const COMPOSITOR_FILES: &[Take] = &[
+    ("usr/bin/xcompmgr", "xcompmgr"),
+    ("usr/share/doc/xcompmgr/copyright", "LICENCE.TXT"),
+];
+const COMPOSITOR_FOLDER: &str = "xcompmgr-1.1.8";
 /// Where Linux programs look for their loader, and where the Push has it. Same length.
 const LOADER: &[u8] = b"/lib64/ld-linux-x86-64.so.2\0";
 const OUR_LOADER: &[u8] = b"/lib/ld-linux-x86-64.so.2\0\0\0";
@@ -48,7 +65,9 @@ pub struct Programs {
     /// Xvnc, swrast_dri.so. lib/ in it: libraries that this Push lacks, put there by hand.
     pub xvnc: PathBuf,
     pub ours: PathBuf,
-    /// The folder of both.
+    /// The folder of xcompmgr. None: it could not be fetched, windows open without it.
+    pub compositor: Option<PathBuf>,
+    /// The folder of all.
     pub home: PathBuf,
 }
 
@@ -75,9 +94,20 @@ pub fn ready(store: &Store, link: &Link, stop: &Stop, report: &Report) -> Result
         store.disk.write(&folder, PROGRAM, OURS)?;
     }
     run(PROGRAM.as_ref(), &folder)?;
+    // nothing depends on it: a window without it is as before
+    let compositor = match compositor(store, link, stop, &folder) {
+        Ok(()) => Some(home.join(COMPOSITOR_FOLDER)),
+        Err(e) => {
+            if !stop.stopped() {
+                log::line(&format!("window: no compositor: {e}"));
+            }
+            None
+        }
+    };
     Ok(Programs {
         xvnc: home.join(FOLDER),
         ours: home.join(PROGRAM),
+        compositor,
         home,
     })
 }
@@ -127,6 +157,42 @@ fn get(
         Ok(store.disk.sync(folder)?)
     })();
     let _ = folder.unlink(archive).map_err(|e| fault(archive, e));
+    if done.is_err() {
+        let _ = store.disk.remove_tree(folder, new);
+    }
+    done
+}
+
+/// Fetches the compositor, if it is not there. 18 KB.
+fn compositor(store: &Store, link: &Link, stop: &Stop, folder: &Folder) -> Result<(), String> {
+    if there(folder, COMPOSITOR_FOLDER)? {
+        return Ok(());
+    }
+    let (archive, new) = (OsStr::new("compositor.deb.tmp"), OsStr::new("compositor.tmp"));
+    for left in [archive, new] {
+        store.disk.remove_tree(folder, left)?; // of a cut before
+    }
+    let done = (|| {
+        let steps = store.disk.steps();
+        fetch((link, stop), steps, COMPOSITOR, folder, archive, |_| ())?;
+        let to = store.disk.make_new(folder, new)?;
+        let unpack = Unpack {
+            steps,
+            batch: &steps.batch(),
+            to: &to,
+            owner: Owner {
+                uid: 0,
+                gid: 0,
+                setgid: false,
+            },
+            stop,
+        };
+        let from = folder.plain(archive).map_err(|e| e.text)?;
+        unpack.package(from, Kind::Deb, COMPOSITOR_FILES)?;
+        store.disk.rename(folder, new, folder, COMPOSITOR_FOLDER)?;
+        Ok(store.disk.sync(folder)?)
+    })();
+    let _ = folder.unlink(archive);
     if done.is_err() {
         let _ = store.disk.remove_tree(folder, new);
     }

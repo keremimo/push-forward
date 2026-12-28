@@ -1,6 +1,7 @@
 //! Start, limits and the loop.
 
 use crate::compare::Base;
+use crate::compose::Compositor;
 use crate::link::{Link, Message};
 use crate::plugin::{Plugin, Room};
 use crate::screen::Screen;
@@ -89,6 +90,9 @@ pub fn main(args: &[OsString]) -> Done {
         }
         std::process::exit(i32::from(ended.is_err()))
     }
+    // before the plugin: a toolkit asks for the compositor when it makes its window
+    screen.black_ground();
+    let _compositor = Compositor::start();
     let mut plugin = Plugin::load(&program(Path::new(bundle))?, class, screen.clone())?;
     plugin.windows = windows;
     let link = link.map(|(link, state, controller)| {
@@ -185,6 +189,8 @@ fn has_mark(mut from: impl Read, mark: &[u8]) -> io::Result<bool> {
 fn watch() -> Done {
     let screen = Screen::open().map_err(|e| format!("no screen: {e}"))?;
     let (width, height) = screen.see_windows()?;
+    screen.black_ground();
+    let _compositor = Compositor::start();
     let (mut out, input) = (io::stdout(), io::stdin());
     writeln!(out, "open {width} {height} ")?;
     let mut alive = Instant::now();

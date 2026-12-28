@@ -402,6 +402,8 @@ Rules that must not break:
   the open Set use the same server. All that can start Wine goes through `winplugins::run_beside`.
   User ableton can change the Windows drive and `/data/.local`: as root go through no link there (`Folder`). `lib/links-out.sh` (`uninstall.sh --purge`) knows them by the same file: change both.
   Go has no support for them and must leave them alone (`src/plugins/windows.go`).
+  A plugin gets DXVK only while `windows-plugins/vulkan-works` is there, and only Push Manager's look at the
+  driver (`look_at_vulkan`) makes that file. Wine's set-up and installers always get Wine's own Direct3D.
 - No new field in `state.json`: an older release drops it at the first save. New things get a file
   of their own.
 - The makers' own preset files outside the User Library (`plugins/originals.rs`) are ours only when `originals.json`

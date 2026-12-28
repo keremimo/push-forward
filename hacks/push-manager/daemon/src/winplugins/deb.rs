@@ -1,4 +1,5 @@
-//! Unpacks the packages: a .deb (ar, with data.tar.zst in it) and a .tar.gz. Only wanted parts.
+//! Unpacks the packages: a .deb (ar, with data.tar.zst or data.tar.xz in it) and a .tar.gz. Only wanted
+//! parts.
 
 use crate::files::place::{Folder, Owner};
 use crate::files::steps::{Batch, Steps};
@@ -11,11 +12,13 @@ use rustix::io::Errno;
 use ruzstd::decoding::StreamingDecoder;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom};
+use std::io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path};
 use tar::EntryType;
 
 const BUFFER: usize = 256 << 10;
+/// Of a package with xz, unpacked. It is held in memory: only small old packages have xz.
+const XZ_MOST: usize = 64 << 20;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -42,9 +45,20 @@ impl Unpack<'_> {
         match kind {
             Kind::TarGz => self.tar(GzDecoder::new(BufReader::new(from)), takes),
             Kind::Deb => {
-                let data = data(from).map_err(text)?;
-                let data = StreamingDecoder::new(BufReader::with_capacity(BUFFER, data));
-                self.tar(data.map_err(|e| e.to_string())?, takes)
+                let (packed, data) = data(from).map_err(text)?;
+                let mut data = BufReader::with_capacity(BUFFER, data);
+                match packed {
+                    Packed::Zstd => {
+                        let data = StreamingDecoder::new(data);
+                        self.tar(data.map_err(|e| e.to_string())?, takes)
+                    }
+                    Packed::Xz => {
+                        let mut all = Most(Vec::new());
+                        let done = lzma_rs::xz_decompress(&mut data, &mut all);
+                        done.map_err(|e| format!("not a package: {e}"))?;
+                        self.tar(&all.0[..], takes)
+                    }
+                }
             }
         }
     }
@@ -187,8 +201,32 @@ fn stays(target: &Path, deep: usize) -> bool {
     })
 }
 
-/// data.tar.zst of a .deb. ar: 8 bytes, then for each file 60 bytes and its data, to an even length.
-fn data(mut from: File) -> io::Result<impl Read> {
+/// How the files of a .deb are packed. Packages from before 2021 have xz.
+enum Packed {
+    Zstd,
+    Xz,
+}
+
+/// Takes XZ_MOST bytes and no more.
+struct Most(Vec<u8>);
+
+impl Write for Most {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.0.len() + data.len() > XZ_MOST {
+            return Err(io::Error::other("too large"));
+        }
+        self.0.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// data.tar.zst or data.tar.xz of a .deb. ar: 8 bytes, then for each file 60 bytes and its data, to an
+/// even length.
+fn data(mut from: File) -> io::Result<(Packed, impl Read)> {
     let bad = |why: &str| io::Error::other(format!("not a package: {why}"));
     let mut magic = [0; 8];
     from.read_exact(&mut magic)?;
@@ -199,15 +237,20 @@ fn data(mut from: File) -> io::Result<impl Read> {
         let mut head = [0; 60];
         if let Err(e) = from.read_exact(&mut head) {
             return Err(match e.kind() {
-                ErrorKind::UnexpectedEof => bad("no data.tar.zst"),
+                ErrorKind::UnexpectedEof => bad("no data.tar.zst and no data.tar.xz"),
                 _ => e,
             });
         }
         let text = |part: &[u8]| String::from_utf8_lossy(part).trim().to_owned();
         let size = text(&head[48..58]).parse::<u64>();
         let size = size.map_err(|_| bad("a size is no number"))?;
-        if text(&head[..16]).trim_end_matches('/') == "data.tar.zst" {
-            return Ok(from.take(size));
+        let packed = match text(&head[..16]).trim_end_matches('/') {
+            "data.tar.zst" => Some(Packed::Zstd),
+            "data.tar.xz" => Some(Packed::Xz),
+            _ => None,
+        };
+        if let Some(packed) = packed {
+            return Ok((packed, from.take(size)));
         }
         let next = i64::try_from(size + size % 2).map_err(|_| bad("a size is too big"))?;
         from.seek(SeekFrom::Current(next))?;

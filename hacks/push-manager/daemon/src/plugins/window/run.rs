@@ -52,6 +52,8 @@ const GPU: &str = "/dev/dri/renderD128";
 const DRIVERS: &str = "/usr/lib/dri";
 /// Ended so soon after it was open: with the graphics chip, we try it without.
 const SOON: Duration = Duration::from_secs(15);
+/// For the window's program: the folder of the compositor. See compose.rs in window/.
+const COMPOSITOR: &str = "PUSH_HACK_COMPOSITOR";
 /// Nice 15, as the kernel counts it for its limit.
 const BACK: u64 = 5;
 const LOOK: Duration = Duration::from_secs(1);
@@ -370,6 +372,13 @@ impl Opened {
         let path = environment.iter().rfind(|(name, _)| name == "PATH");
         let path = path.map(|(_, path)| path.clone()).unwrap_or_default();
         command.envs(environment).envs(pages.environment(&path));
+        if let Some(compositor) = &programs.compositor {
+            command.env(COMPOSITOR, compositor);
+        }
+        if !gpu {
+            // our screen has no chip now: what Vulkan draws would not show there
+            command.env(crate::winplugins::Wine::PLAIN_DIRECT3D, "1");
+        }
         match (&wine, bundle) {
             (Some(wine), _) => {
                 command.arg(&wine.bundle);
