@@ -550,6 +550,7 @@ class RunnerTest(unittest.TestCase):
         before = spans(t)
         r = self.runner(s)
         r.start(s, {"op": "copy", "clips": [[0, 4 * i, 4 * i + 4] for i in range(40)], "by": 200})
+        r.tick(s)            # the hub does this in the tick of the command
         while r.state(s)["state"] == "running":
             s.next_tick()
             r.tick(s)
@@ -566,6 +567,7 @@ class RunnerTest(unittest.TestCase):
         s = song_of((0, 8), (12, 16))
         r = self.runner(s)
         r.start(s, {"op": "section_copy", "start": 4, "end": 14, "to": 40, "name": "Drop"})
+        r.tick(s)            # the hub does this in the tick of the command
         for _ in range(20):
             s.next_tick()
             r.tick(s)
@@ -656,7 +658,7 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaises(CommandError) as e:
             r.start(s, {"op": "locator", "at": 8, "name": "y"})
         self.assertEqual(e.exception.code, "busy")
-        for _ in range(5):
+        for _ in range(8):
             s.next_tick()
             r.tick(s)
         self.assertEqual(r.state(s)["state"], "done")

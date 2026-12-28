@@ -432,6 +432,7 @@ class Runner(object):
         self._clock = clock or time.perf_counter
         self._log = log or (lambda m: None)
         self._step = self._far = self._song = None
+        self._begun = False        # the undo step began in this tick
         self._result = None        # the state to tell when all is closed
         self._long = False         # takes more than this tick
         self._stood = None         # (position, start) before the edit
@@ -459,6 +460,7 @@ class Runner(object):
         self._state = {"n": self._state["n"] + 1, "state": "running", "error": "", "clips": [], "notes": []}
         if _groups(song):
             song.begin_undo_step()
+        self._begun = self._long
         if not self._long:
             self._go()
         return self._state
@@ -470,6 +472,8 @@ class Runner(object):
         if song != self._song:     # another Set was opened, the old one is gone
             self._step = self._far = self._song = self._result = None
             self._state = dict(self._state, state="failed", error="failed")
+        elif self._begun:          # the hub calls this in the tick of the command too
+            self._begun = False
         elif self._result is not None:
             self._close()
         else:
