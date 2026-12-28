@@ -233,11 +233,13 @@ fn session_button_opens_its_app() {
     until("the notes", || {
         p.pad_mode() == CC_NOTE && p.surface_outside()
     });
-    // with a pad, and not long
-    p.button(0, CC_SESSION, 127);
+    // out of it at the press too
+    press(CC_SESSION, 20);
     hears("focus");
-    p.surface_pad(40, 90);
+    p.button(0, CC_SESSION, 127);
+    hears("blur");
+    until("the clips", || p.pad_mode() == CC_SESSION);
     p.button(0, CC_SESSION, 0);
     std::thread::sleep(Duration::from_millis(300));
-    assert!(!p.surface_outside());
+    assert!(p.surface_outside());
 }
