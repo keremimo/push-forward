@@ -15,6 +15,8 @@ hacks/*/src/vendor/
 # no Go/Docker toolchain out of the box. Rebuild + recommit them on release.
 hacks/*/build/
 crates/plugin-link/build/
+# Cargo's downloads, when scripts/rust-program.sh runs from the root
+/build/
 hacks/*/automation
 hacks/*/src/automation
 hacks/*/src/keyboard-visualizer
