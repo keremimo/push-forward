@@ -16,7 +16,7 @@ between minor versions).
 
 - Windows plugins: a plugin's window that draws only after a change (Serum 2) was black until the first click, and showed each change one step late. Wine copied each picture to the window before the graphics driver had put it in. The driver now puts it in at once (`MESA_VK_WSI_PRESENT_MODE=immediate`), and DXVK holds a plugin to 60 pictures a second (`DXVK_FRAME_RATE=60`). Measured on a Push 3 with Serum 2. The page says "Wine needs an update" once more: press **Turn on** again, then **Restart Live**.
 
-- Windows plugins: a plugin in Live's Set could not open a web page, for example Serum 2's OK button to sign in. Only the second copy of a plugin had a stand-in for the browser. Wine's runtime now has one too (`bin/xdg-open`), and the address goes to the plugin's open window. New with **Turn on**.
+- Windows plugins: a plugin in Live's Set could not open a web page, for example Serum 2's OK button to sign in. Only the second copy of a plugin had a stand-in for the browser. Wine's runtime now has one too (`bin/xdg-open`), and the address goes to the plugin's open window. New with **Turn on**. The answer of the sign-in gets back too: the window now takes an address for a port of Live's Wine.
 
 ### Changed
 

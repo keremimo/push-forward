@@ -225,7 +225,7 @@ With **Edit live**, the window of a plugin for Linux that is in the Set is the p
 
 **The answer of a sign-in** (`daemon/src/plugins/window/ports.rs`). Some makers send the browser to `http://localhost:PORT/...`, where the plugin waits, but on the Push. Two ways lead there:
 
-- The user pastes the address: `POST /api/plugins/window/answer`. Only loopback, only a port on which a program of this window listens now (its programs are the ones with `PUSH_HACK_PAGES` in their environment, its ports come from `/proc/net/tcp`), never below 1024 or 7701 to 7710. One GET, no redirect, 15 s and 64 KB at most.
+- The user pastes the address: `POST /api/plugins/window/answer`. Only loopback, only a port on which a program of this window listens now (its programs are the ones with `PUSH_HACK_PAGES` in their environment, its ports come from `/proc/net/tcp`), never below 1024 or 7701 to 7710. A Windows plugin that plays in Live is no program of the window, and its sockets belong to Live's Wine server: for its window, the programs with `WINEPREFIX` of Live's Wine folder count. One GET, no redirect, 15 s and 64 KB at most.
 - The installer app forwards the port (`installer/connect/src/sign_in.rs`). While its page **Sign in to a plugin** is open, it asks `GET /api/plugins/window/sign-in` through SSH each second. While the Push names a port, the app listens on it on loopback of the computer, and sends each connection through SSH to that port only. 16 connections and 15 minutes at most.
 
 Not covered: links such as `makername://`, iLok, a browser inside the plugin's window, a browser called by its full path, pages that an installer opens.

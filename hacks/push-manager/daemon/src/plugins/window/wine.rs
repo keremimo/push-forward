@@ -111,6 +111,14 @@ impl Wine {
         })
     }
 
+    /// "WINEPREFIX=...", of Live's Wine folder: its Wine server has it, and that server has the sockets of
+    /// each Windows plugin that plays in Live (ports.rs).
+    pub fn live_mark(&self) -> Vec<u8> {
+        let mut mark = b"WINEPREFIX=".to_vec();
+        mark.extend(self.dir.join("prefix").as_os_str().as_bytes());
+        mark
+    }
+
     fn make(&self, own: &Path, bundle: &Path, scale: f64, user: &User) -> Result<Both, String> {
         let (runtime, live) = (self.dir.join("runtime"), self.dir.join("prefix"));
         let (bin, prefix) = (own.join("bin"), own.join("prefix"));
@@ -370,6 +378,22 @@ mod tests {
         let path = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         fs::create_dir(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn the_mark_of_lives_wine_is_in_its_start_script() {
+        let ours = Wine::beside(Path::new("/x/push-hack/plugin-window"));
+        let live = winplugins::Wine {
+            runtime: ours.dir.join("runtime"),
+            prefix: ours.dir.join("prefix"),
+        };
+        assert_eq!(
+            ours.live_mark(),
+            b"WINEPREFIX=/x/push-hack/windows-plugins/prefix"
+        );
+        // what each plugin of Live, and so Live's Wine server, has in its environment
+        let line = "export WINEPREFIX='/x/push-hack/windows-plugins/prefix'\n";
+        assert!(live.host_script().contains(line));
     }
 
     fn me() -> User {

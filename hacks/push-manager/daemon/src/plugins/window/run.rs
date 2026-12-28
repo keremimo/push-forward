@@ -249,9 +249,12 @@ impl Opened {
         let room = room.flatten();
         let own = |e: io::Error| format!("{}: {e}", place.display());
         let cookie = make_room(&place).map_err(own)?;
+        let mut live = None;
         let wine = match bundle.filter(|bundle| is_windows(bundle)) {
             Some(bundle) => {
                 let wine = Wine::beside(&programs.home);
+                // the plugin plays in Live: where it waits for a sign-in is a socket of Live's Wine
+                live = link.is_some().then(|| wine.live_mark());
                 let scale = room.map_or(1.0, |room| room.scale);
                 Some(wine.ready(&place, bundle, scale, &user)?)
             }
@@ -403,7 +406,7 @@ impl Opened {
             .as_ref()
             .map(|wine| Door::new(&wine.web, touch, input.as_ref().and_then(copy)));
         all.with(number, |s| {
-            (s.input, s.mark) = (input, pages.mark());
+            (s.input, s.mark) = (input, live.unwrap_or_else(|| pages.mark()));
             s.web = web.as_ref().map(Door::web);
         });
         Ok(Opened {

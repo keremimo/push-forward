@@ -1,7 +1,8 @@
 //! The maker's page can send the browser to `http://localhost:PORT/...`, where the plugin waits for the
 //! answer. But the browser is on the user's computer, and the plugin is here. So the user gives us that
 //! address, and we ask the plugin ourselves. Never another program: only a port on which one of this window
-//! listens right now, only on loopback, one GET, and no redirect.
+//! listens right now, only on loopback, one GET, and no redirect. A Windows plugin that plays in Live is no
+//! program of the window: for its window, the ports of Live's Wine server count (`live_mark` in wine.rs).
 
 use super::pages::{MOST, strip};
 use super::wine::is_marked;
