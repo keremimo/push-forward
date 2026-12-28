@@ -52,7 +52,7 @@ This software can't interact directly with what's happening inside Live on Push 
 
 ### Main components
 
-The main component is the `core library`: a shared Go module that can be used and referenced by any additional modules.
+The shared code is a few small Rust crates in [crates/](crates/). Add-ons use them too: see [push-app](crates/push-app/README.md).
 
 There are three required *base modules*:
 
@@ -86,7 +86,7 @@ You can switch the automatic check off on the System page of the web app. Read [
 
 In the code, in file names and in the developer docs, an add-on is called a **hack** (`hack.json`, `/data/push-hack/hacks/`). These names stay, so that hacks made for the original work here.
 
-See [docs/adding-a-hack.md](docs/adding-a-hack.md) for the full walkthrough — folder layout, `hack.json`/`Makefile` examples, port rules, and the `core/` shared library.
+See [docs/adding-a-hack.md](docs/adding-a-hack.md) for the full walkthrough — folder layout, examples, port rules, and the shared crates.
 
 ---
 
@@ -95,7 +95,7 @@ See [docs/adding-a-hack.md](docs/adding-a-hack.md) for the full walkthrough — 
 `docs/` = architecture, API, and Push hardware/OS references; each hack documents itself in its folder README.
 
 **Framework and API** (`docs/`):
-- `docs/architecture.md` — deploy framework, hack structure, `core/` shared library, per-hack file layout
+- `docs/architecture.md` — deploy framework, hack structure, shared crates, per-hack file layout
 - `docs/contract.md` — what community hacks rely on, and must not change
 - `docs/api-reference.md` — HTTP routes, the RemotePanel contract, the push-display shared-memory protocol
 - `docs/vst3-on-push3.md` — VST3 plugins in Live on Push 3: the Plugins page, install by hand, presets

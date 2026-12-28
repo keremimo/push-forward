@@ -275,9 +275,7 @@ that is the wrong color. 38 of the 128 indices differ from the table above.
 The 26 primary colors (1-26) are correct.
 
 If a module draws any index above 40 on the screen, build its palette from the
-"Full Hardware Palette" table in this file. `bcaseq` does this with
-`scripts/gen_palette.py`, which reads the table rows and writes all 128
-entries.
+"Full Hardware Palette" table in this file. `push-draw` has it as `palette`.
 
 ### 2. The screen draws a track color differently from the pad LED
 

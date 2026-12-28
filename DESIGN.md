@@ -1,5 +1,9 @@
 # Design system decisions
 
+> The drawing code is Rust now: `crates/push-draw`. The names of packages and functions
+> below (`core/gfx`, `core/push3`, ...) are those of the Go code it was made from. That
+> code is in git before 2026-12-29. The decisions still hold.
+
 Living index of decisions for the shared Push widget/design system
 (`core/gfx`, `core/gfx/text`, `core/gfx/widgets`, `core/gfx/layout`), used
 by both this repo's hacks and `push-tethered-app`'s modules. Links to the

@@ -137,7 +137,7 @@ echo -e "${GREEN}Recommendation:${NC}"
 echo "  Install dir  : ${USER_DATA}/push-hack"
 echo "  Service type : ${INIT}"
 if [[ "${ARCH}" != "x86_64" ]]; then
-    warn "  Non-x86_64 arch detected (${ARCH}). Adjust Go build target: GOARCH=arm64 or GOARCH=arm"
+    warn "  Non-x86_64 arch detected (${ARCH}). The programs here are built for x86_64 and do not run on it"
 fi
 echo ""
 echo -e "${YELLOW}Next step:${NC} run ./scripts/install.sh"

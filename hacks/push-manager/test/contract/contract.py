@@ -488,6 +488,25 @@ def test_unknown_app():
     assert code == 404, (code, text)
 
 
+def test_a_sign_of_life():
+    """core gives the session up after 5 s without a line, and takes the screen away from the app."""
+    write(HACKS + "/alive/hack.json", json.dumps({
+        "id": "alive", "name": "alive", "port": 7790, "binary": "", "surface": {"label": "A", "color": "violet"}}))
+    with socket.create_connection(MANAGER, 5) as s:
+        s.sendall(raw("app RunSurface none", "alive"))
+        r = http.client.HTTPResponse(s)
+        r.begin()
+        assert r.status == 200, r.status
+        end = time.time() + 7
+        last = time.time()
+        longest = 0
+        while time.time() < end:
+            assert r.readline(), "closed"
+            longest, last = max(longest, time.time() - last), time.time()
+        assert longest < 3, longest
+    shutil.rmtree(HACKS + "/alive")
+
+
 def test_tab_of_a_hack():
     """A tab in the list on the Push ("shadow_ui"): asked for its view again and again, and drawn. Presses need ALSA:
     screen/list/tests.rs."""

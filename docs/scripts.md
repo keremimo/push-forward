@@ -161,7 +161,7 @@ For a test build with another version, set `PUSH_HACK_VERSION=0.1.99-alpha`. The
 
 ## sign-release.sh
 
-This script builds the release of the current commit and signs it. It is for the owner, on the owner's Mac. It needs Docker, Rust, Go, Python 3 and minisign 2 (`brew install minisign`).
+This script builds the release of the current commit and signs it. It is for the owner, on the owner's Mac. It needs Docker, Rust, Python 3 and minisign 2 (`brew install minisign`).
 
 ```bash
 EXPECT=<number from GitHub> scripts/sign-release.sh

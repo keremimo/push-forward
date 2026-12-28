@@ -253,7 +253,7 @@ The code is in `hacks/push-manager/daemon/src/picture.rs`.
 The source is a second shared-memory file, `/data/push-hack/hacks/push-display/mirror`,
 permissions 0666. The hook is the only writer; push-manager maps it read-only.
 It is separate from `framebuf`, so the `framebuf` layout and `SHM_VERSION` do
-not change. `crates/push-shm` and `core/display/mirror.go` must stay in sync:
+not change. `crates/push-shm` and the `core` that Go hacks bring must stay in sync:
 
 ```
 offset  0: uint32 magic     (0x4D495252 "MIRR")
@@ -265,7 +265,7 @@ total: 327696 bytes
 ```
 
 A reader copies the pixels, then reads `seq` again, and tries again if it
-changed or was odd. `Mirror` in `crates/push-screen` does this and removes the XOR, and so does `Mirror.Read` in `core/display`.
+changed or was odd. `Mirror` in `crates/push-screen` does this and removes the XOR, and so does `Mirror.Read` in the `core/display` that Go hacks bring.
 
 ### Push Display lights
 

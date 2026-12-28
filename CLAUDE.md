@@ -18,7 +18,7 @@ Shared facts for all Push repos (repo map, git identity, cross-repo hardware fac
 
 **No Go in this repo.** What was Go is Rust now. The old shared Go module `core/` was removed on 2026-12-29 (it is in git before that). Community hacks in Go get it from the original project's repository, with a tagged version: what they rely on here is in [docs/contract.md](docs/contract.md), tested by `make test-hacks`.
 
-Shared code goes into the Rust crates `push-draw`, `push-midi`, `push-rack`, `push-screen` and, for add-ons, `push-app` and `push-device` ([docs/architecture.md](docs/architecture.md), "Shared Rust crates"). Add-ons name them by git commit (`rev`), so a change reaches an add-on only when it takes a newer commit. `unsafe` there only in `push-midi/src/sys.rs`, `push-device/src/sys.rs`, `push-screen/src/map.rs` and `push-screen/src/usbfs.rs`, in `hacks/push-manager/window/src/plugin.rs` (the program that loads a plugin for its window), and in the tests that count memory (`tests/memory.rs` in `push-midi`, `push-draw` and `push-screen`). `plugin-link` runs inside Live, `unsafe` only in its `com.rs`, `real.rs`, `wrap.rs` and in `tests.rs`. `web-view` runs in the program of a Windows plugin's window, `unsafe` only in its `com.rs`, `win.rs` and `view.rs`. Never a reference into memory shared with Push3.
+Shared code goes into the Rust crates `push-draw`, `push-midi`, `push-rack`, `push-screen` and, for add-ons, `push-app` and `push-device` ([docs/architecture.md](docs/architecture.md), "Shared Rust crates"). Add-ons name them by git commit (`rev`), so a change reaches an add-on only when it takes a newer commit. `unsafe` there only in `push-midi/src/sys.rs`, `push-device/src/sys.rs`, `push-screen/src/map.rs` and `push-screen/src/usbfs.rs`, in `hacks/push-manager/window/src/plugin.rs` (the program that loads a plugin for its window), and in the tests that count memory (`tests/memory.rs` in `push-device`, `push-midi`, `push-draw` and `push-screen`). `plugin-link` runs inside Live, `unsafe` only in its `com.rs`, `real.rs`, `wrap.rs` and in `tests.rs`. `web-view` runs in the program of a Windows plugin's window, `unsafe` only in its `com.rs`, `win.rs` and `view.rs`. Never a reference into memory shared with Push3.
 
 **Core constraint:** Push is a live performance tool. Hacks must not crash it, hog CPU, or consume significant memory.
 
@@ -353,9 +353,10 @@ A hack that wants its engines in Live as devices uses the crate `push-device`
 - Live scans plugins only when it starts. On a device, restart it with
   `scripts/restart-live.sh`, never `killall Live` alone. Do not
   remove a plugin that the open Set has used: Live crashes when it recovers
-  the Set. For the same reason the class file lives inside the bundle, and
-  `push-catalog remove` removes only a hack's browser folders (`hack.json`'s
-  `live_devices`), never its bundle.
+  the Set. For the same reason the class file lives inside the bundle. An add-on never
+  removes its bundle. `push-catalog remove` does, on the user's yes (`docs/live-devices.md`).
+- A rack or a plugin of the user is never written over, also not one with our name
+  (`is_ours`, `is_theirs` in `push-device/src/files.rs`).
 
 ## Installing plugins (the Plugins page)
 

@@ -216,7 +216,7 @@ the crate `push-app` does it).
 | Field | Meaning |
 |-------|---------|
 | `label` | The name on the app's card in Home. ASCII; at most 7 letters fit the large type. Defaults to the hack's `name`. |
-| `color` | A name from Push's palette (`core/push3` `NamedColors`, for example `sky`, `amber`, `lime`, `violet`): the card's stripe and the pad column's LEDs. |
+| `color` | A name from Push's palette ([docs/push3-led-colors.md](../docs/push3-led-colors.md), for example `sky`, `amber`, `lime`, `violet`): the card's stripe and the pad column's LEDs. |
 | `device_view` | `true`: the app can show its own view instead of Push's device view while one of its Live devices is selected. Needs `live_devices` (above). On by default; the user switches it per app (Home's `DEVICE` button, or Display → Tabs). See push-manager's README, "The device view". |
 | `session_button` | `true`: Push's Session button goes round between Live's clips and this app. Only one app can have it: with more, the first one in Home. See push-manager's README, "The Session button". |
 

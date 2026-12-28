@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/sign-release.sh -- build the release of this commit into dist/ and sign it.
-# For the owner, on the owner's Mac. Needs Docker, Rust, Go, git, python3 and minisign 2 (brew install minisign).
+# For the owner, on the owner's Mac. Needs Docker, Rust, git, python3 and minisign 2 (brew install minisign).
 # It uploads nothing. minisign asks for the password of the key, this script never sees it.
 #
 # It clones the tagged commit into a private temp folder, builds, checks and signs there, and

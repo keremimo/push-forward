@@ -1,6 +1,6 @@
 #!/bin/bash
 # Is the name only in brand.env? Builds a copy of the repo with another name, then looks for
-# the old one in ours. Needs Go, make and python3. Run: bash scripts/test/name_test.sh
+# the old one in ours. Needs make and python3. Run: bash scripts/test/name_test.sh
 # push-manager is a stand-in: only what its Makefile stamps into it. FULL=1 builds the real one too (Docker,
 # 7 minutes) and looks into that.
 set -uo pipefail
