@@ -1,9 +1,10 @@
 //! The web page of an add-on. Each request goes to [`App::web`](crate::App::web), in the one thread of the add-on.
 //!
-//! Anyone in the network can ask, as with Push Manager. But a page of another site in the user's browser cannot. Each
-//! connection has a limit in time and size, and there are only so many: a strange client costs no more than that.
+//! Anyone in the network can ask, as with Push Manager. But a page of another site in the user's browser cannot change
+//! anything or read an answer, also not with a name of its own that leads to the Push. Each connection has a limit in time and size, and there are only so many: a strange client costs no more than that.
 
 use crate::http::read_line;
+use crate::names;
 use serde_json::Value;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
@@ -187,7 +188,11 @@ impl Write for Limited<'_> {
 /// One request for each connection.
 fn talk(s: &TcpStream, pages: &Pages, ask: &impl Ask, time: Duration) -> io::Result<()> {
     let mut r = BufReader::new(Limited(s, Instant::now() + time));
-    let answer = match read(&mut r)? {
+    let got = read(&mut r).or_else(|e| match e.kind() {
+        io::ErrorKind::InvalidData => Ok(Err(Answer::text(400, "bad request"))), // no text
+        _ => Err(e),
+    });
+    let answer = match got? {
         Ok(q) if q.path == "/events" && q.method == "GET" => match pages.join() {
             Some(news) => return listen(s, &news, time),
             None => Answer::text(503, "too many pages are open"),
@@ -254,6 +259,7 @@ fn read(r: &mut BufReader<Limited>) -> io::Result<Result<Request, Answer>> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let (mut length, mut chunks) = (0, false);
     let (mut host, mut origin, mut site) = (String::new(), None, String::new());
+    let mut agent = String::new();
     for n in 0.. {
         let line = read_line(r)?;
         if line.is_empty() {
@@ -270,6 +276,7 @@ fn read(r: &mut BufReader<Limited>) -> io::Result<Result<Request, Answer>> {
             },
             "transfer-encoding" => chunks = true,
             "host" => host = value.into(),
+            "user-agent" => agent = value.into(),
             "origin" => origin = Some(value.to_owned()),
             "sec-fetch-site" => site = value.into(),
             _ => {}
@@ -278,7 +285,12 @@ fn read(r: &mut BufReader<Limited>) -> io::Result<Result<Request, Answer>> {
             return no(431, "too many headers");
         }
     }
-    if other_site(method, &host, origin.as_deref(), &site) {
+    if names::foreign_name(&agent, &host) {
+        return no(403, &names::refusal(names::port(&host)));
+    }
+    // /events: there are only a few places
+    let reads = ["GET", "HEAD"].contains(&method) && path != "/events";
+    if !reads && other_site(&host, origin.as_deref(), &site) {
         return no(403, "not from another site");
     }
     if chunks {
@@ -300,12 +312,9 @@ fn read(r: &mut BufReader<Limited>) -> io::Result<Result<Request, Answer>> {
     }))
 }
 
-/// Did a page of another site make the browser ask? The same rule as Push Manager. A GET goes through: without
+/// Did a page of another site make the browser ask? The same rule as Push Manager. Not asked for a GET: without
 /// permission the other page cannot read the answer. No browser: no such headers.
-fn other_site(method: &str, host: &str, origin: Option<&str>, site: &str) -> bool {
-    if ["GET", "HEAD"].contains(&method) {
-        return false;
-    }
+fn other_site(host: &str, origin: Option<&str>, site: &str) -> bool {
     match (site, origin) {
         ("same-origin" | "none", _) | ("", None) => false,
         ("", Some(o)) => host.is_empty() || o.split_once("://").is_none_or(|(_, o)| o != host),

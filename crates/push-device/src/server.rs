@@ -11,6 +11,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -39,9 +40,12 @@ pub trait Sound: Send {
 
 /// The half that Live saves in the Set. It is called in other threads than the sound: share numbers as atomics, and give
 /// bigger things over with a channel, or a lock that the sound only tries (`try_lock`).
+///
+/// The plugin does not wait for ever: 2 s for `save`, then Live keeps the state from before. 3 s for `load`, 20 s for
+/// [`Provider::open`]: after that it takes the device for dead and asks for a new one. So load big files in a thread.
 pub trait State: Send {
     fn save(&mut self) -> String;
-    /// What `save` gave once, maybe another version of you. The error goes into Live's log.
+    /// What `save` gave once, maybe another version of you. The error goes into the add-on's log: Live has no place for it.
     fn load(&mut self, state: &str) -> Result<(), String>;
 }
 
@@ -261,7 +265,10 @@ impl Inside {
                 _ => break,
             }
             let answer = match serde_json::from_slice(&line) {
-                Ok(v) => self.answer(&v, &mut ours),
+                // A bug in the add-on. Without this the thread ends and leaves its devices, and the plugin comes back
+                // for a new one, each time
+                Ok(v) => catch_unwind(AssertUnwindSafe(|| self.answer(&v, &mut ours)))
+                    .unwrap_or_else(|_| Err("the add-on has a bug".into())),
                 Err(_) => Err("bad request".into()),
             };
             let answer = match answer {
@@ -312,7 +319,10 @@ impl Inside {
                 Ok(json!({"state": state}))
             }
             "set_state" => {
-                lock(&device(false)?.state).load(text("state"))?;
+                let device = device(false)?;
+                lock(&device.state)
+                    .load(text("state"))
+                    .inspect_err(|e| eprintln!("devices: {id} {}: {e}", device.class.name))?;
                 Ok(json!({}))
             }
             op => Err(format!("unknown op {op}")),

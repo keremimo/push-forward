@@ -31,10 +31,15 @@ pub fn load(folder: &Path) -> Value {
 }
 
 pub fn save(folder: &Path, v: &Value) -> io::Result<()> {
+    let text = v.to_string();
+    if text.len() as u64 > MOST {
+        let why = format!("{} bytes are too much, {MOST} at most", text.len());
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+    }
     fs::create_dir_all(folder)?;
     let new = folder.join("settings.json.new");
     let mut f = File::create(&new)?;
-    f.write_all(v.to_string().as_bytes())?;
+    f.write_all(text.as_bytes())?;
     f.sync_all()?;
     fs::rename(new, folder.join(FILE))?;
     File::open(folder)?.sync_all()
@@ -101,6 +106,18 @@ mod tests {
         assert_eq!(kept, "{\"grid\": 2");
         save(&t.0, &json!(3)).unwrap();
         assert_eq!(load(&t.0), json!(3));
+    }
+
+    /// Else it is gone at the next start.
+    #[test]
+    fn what_cannot_be_read_again_is_not_written() {
+        let t = Folder::new("big");
+        save(&t.0, &json!("good")).unwrap();
+        assert!(save(&t.0, &json!("x".repeat(MOST as usize))).is_err());
+        assert_eq!(load(&t.0), json!("good"));
+        let most = json!("x".repeat(MOST as usize - 2)); // and its two quotes
+        save(&t.0, &most).unwrap();
+        assert_eq!(load(&t.0), most);
     }
 
     #[test]

@@ -6,6 +6,8 @@ pub mod harmony;
 pub mod home;
 pub mod http;
 pub mod live;
+#[path = "../../../hacks/push-manager/daemon/src/names.rs"]
+mod names; // the same as Push Manager and Push Catalog
 mod run;
 pub mod script;
 pub mod store;

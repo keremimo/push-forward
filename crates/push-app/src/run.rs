@@ -10,10 +10,11 @@ use push_midi::{Addr, Event, Got, Names, Source, Stop, kind};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::net::SocketAddr;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -225,7 +226,7 @@ enum Inside {
     NewSession,
     /// Push Manager gave us the buttons again.
     Input,
-    Web(Request, SyncSender<Answer>),
+    Web(Request, Instant, SyncSender<Answer>),
 }
 
 /// What the loop has of the others.
@@ -397,7 +398,7 @@ fn start(c: Config, at: Where) -> (Sides, Receiver<Inside>) {
             web::run(port, &pages, move |ask| {
                 let (tx, rx) = sync_channel(1);
                 let t = t.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                t.send(Inside::Web(ask, tx)).ok()?;
+                t.send(Inside::Web(ask, Instant::now() + WEB, tx)).ok()?;
                 rx.recv_timeout(WEB).ok()
             });
         });
@@ -462,7 +463,9 @@ fn work(
         };
         let mut ask = None;
         let news = match got {
-            Some(Inside::Web(q, to)) => {
+            // the browser was told that there is no answer, and the user maybe pressed again
+            Some(Inside::Web(_, until, _)) if Instant::now() >= until => None,
+            Some(Inside::Web(q, _, to)) => {
                 ask = Some((q, to));
                 None
             }
@@ -505,7 +508,9 @@ fn work(
             app.on(n, start.elapsed(), &mut out);
         }
         if let Some((q, to)) = ask {
-            let _ = to.send(app.web(&q, start.elapsed(), &mut out)); // it may have given up
+            // a bug in the page must not end the music
+            let web = catch_unwind(AssertUnwindSafe(|| app.web(&q, start.elapsed(), &mut out)));
+            let _ = to.send(web.unwrap_or_else(|_| Answer::text(500, "the add-on has a bug")));
         }
         if open && ticked.elapsed() >= TICK {
             ticked = Instant::now();
@@ -577,11 +582,7 @@ pub fn run<A: App>(config: Config, make: impl FnOnce(&Value) -> A) {
     let (sides, rx) = start(config, at);
     let port = |what| &*Box::leak(format!("{} {what}", config.name).into_boxed_str()); // twice in a program's life
 
-    // Not before 30 s after power on: see push-midi, "USB-A". Nobody opens us that early
-    let settled = push_midi::wait_settled();
-    let lamps = push_midi::Out::open(&settled, port("Out"))
-        .inspect_err(|e| eprintln!("no lights: {e}"))
-        .ok();
+    let lamps = Arc::new(OnceLock::new());
     let (open, tx, me) = (
         sides.open.clone(),
         sides.tx.clone(),
@@ -590,7 +591,15 @@ pub fn run<A: App>(config: Config, make: impl FnOnce(&Value) -> A) {
             port: port("In"),
         },
     );
+    let (name, l) = (port("Out"), lamps.clone());
+    // Not before 30 s after power on: see push-midi, "USB-A". The page and Live do not wait for that. No light is lost:
+    // they go out only after `listen` has found Push
     thread::spawn(move || {
+        let settled = push_midi::wait_settled();
+        match push_midi::Out::open(&settled, name) {
+            Ok(out) => _ = l.set(out),
+            Err(e) => eprintln!("no lights: {e}"),
+        }
         let Ok(stop) = Stop::new() else { return };
         push_midi::listen(
             &settled,
@@ -608,7 +617,7 @@ pub fn run<A: App>(config: Config, make: impl FnOnce(&Value) -> A) {
         );
     });
     work(&rx, &sides, saved, &mut app, &|to, light| {
-        let Some(lamps) = &lamps else { return };
+        let Some(lamps) = lamps.get() else { return };
         let _ = match light {
             Light::Pad { note, value } => lamps.note(to, 0, note, value),
             Light::Button { cc, value } => lamps.cc(to, 0, cc, value.into()),

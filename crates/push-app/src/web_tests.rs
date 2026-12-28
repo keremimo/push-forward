@@ -104,6 +104,51 @@ fn a_page_of_another_site_can_change_nothing() {
     );
 }
 
+/// Its owner can point it at the Push at any time. For the browser the page is then one of ours, and can read all.
+#[test]
+fn a_name_that_a_web_site_can_have_is_refused() {
+    let (to, _) = door(WAIT, echo);
+    let get = |path: &str, agent: &str, host: &str| {
+        ask(
+            to,
+            &format!("GET {path} HTTP/1.1\r\nUser-Agent: {agent}\r\nHost: {host}\r\n\r\n"),
+        )
+    };
+    let browser = "Mozilla/5.0 (iPhone)";
+    for path in ["/", "/events"] {
+        let (status, _, body) = get(path, browser, "evil.example:7711");
+        assert_eq!(status, 403);
+        assert!(body.contains("http://push.local:7711"), "{body}");
+    }
+    let evil = "POST / HTTP/1.1\r\nUser-Agent: Mozilla/5.0\r\nHost: evil.example:7711\r\nOrigin: http://evil.example:7711\r\n\r\n";
+    assert_eq!(ask(to, evil).0, 403);
+    assert_eq!(get("/", browser, "push.local:7711").0, 200);
+    assert_eq!(get("/", browser, "192.168.1.20:7711").0, 200);
+    assert_eq!(get("/", "curl/8", "my-tunnel.example").0, 200);
+}
+
+/// There are only a few places for pages that listen.
+#[test]
+fn a_page_of_another_site_cannot_listen() {
+    let (to, _) = door(WAIT, echo);
+    for no in [
+        "Origin: http://evil.example\r\n",
+        "Sec-Fetch-Site: cross-site\r\n",
+    ] {
+        let text = format!("GET /events HTTP/1.1\r\nHost: push.local:7711\r\n{no}\r\n");
+        assert_eq!(ask(to, &text).0, 403, "{no}");
+    }
+}
+
+#[test]
+fn a_header_that_is_no_text_gets_an_answer() {
+    let (to, _) = door(WAIT, echo);
+    let mut all = String::new();
+    let mut s = send(to, b"GET / HTTP/1.1\r\nCookie: \xff\r\n\r\n");
+    s.read_to_string(&mut all).unwrap();
+    assert!(all.starts_with("HTTP/1.1 400 "), "{all}");
+}
+
 #[test]
 fn what_is_too_much_is_refused() {
     let (to, _) = door(WAIT, echo);

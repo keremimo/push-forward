@@ -67,16 +67,24 @@ impl Plugin<'_> {
         self.folder.join(format!("{}.vst3/Contents", self.name))
     }
 
-    /// All of it. The list of devices is in the plugin's folder: it stays there when the add-on goes, so a Set with our
-    /// devices still opens. Without its plugin, Live 13.0b25 crashed when it recovered such a Set.
+    /// All of it. The list of devices is in the plugin's folder, so Live finds them also while the add-on does not run.
+    /// Without its plugin, Live 13.0b25 crashed when it recovered a Set with our devices. Only Push Catalog removes it,
+    /// when the user removes the add-on.
     pub fn install(&self, classes: &[Class]) -> io::Result<()> {
         let program = self
             .contents()
             .join(format!("x86_64-linux/{}.so", self.name));
         let resources = self.contents().join("Resources");
-        write(&program, PLUGIN, 0o755)?;
+        if self.is_theirs()? {
+            return Err(no(format!(
+                "{}.vst3 is there and is not ours: our devices are not in Live",
+                self.name
+            )));
+        }
         let list = resources.join("classes.json");
+        // First: it says that the plugin is ours, also after a power cut
         self.settings(&resources, &list, classes)?;
+        write(&program, PLUGIN, 0o755)?;
         // Made when a plugin is built. Live would believe it, and it would name no devices
         let _ = fs::remove_file(resources.join("moduleinfo.json"));
         let all: Vec<_> = classes.iter().map(Class::json).collect();
@@ -92,6 +100,28 @@ impl Plugin<'_> {
                 .set_modified(SystemTime::now())?;
         }
         self.racks(classes)
+    }
+
+    /// A plugin of the user with our name.
+    fn is_theirs(&self) -> io::Result<bool> {
+        let contents = self.contents();
+        if contents.join("Resources/livedevice.json").exists() {
+            return Ok(false);
+        }
+        let bundle = contents.parent().unwrap_or(&contents);
+        // a power cut can leave this much of ours, and no more
+        for (folder, ours) in [(bundle, "Contents"), (&contents, "Resources")] {
+            match fs::read_dir(folder) {
+                Ok(mut all) => {
+                    if all.any(|f| f.is_ok_and(|f| f.file_name() != ours)) {
+                        return Ok(true);
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(false)
     }
 
     fn settings(&self, resources: &Path, list: &Path, classes: &[Class]) -> io::Result<()> {
@@ -152,13 +182,12 @@ impl Plugin<'_> {
             let path = folder.join(&file);
             let files = want.entry(folder.clone()).or_default();
             let xml = xml(c).map_err(no)?;
-            let old = unpack(&path);
-            if old.as_deref().is_some_and(saved_by_user) {
+            if !is_ours(&path) {
                 continue;
             }
             files.insert(file);
             // by what is in it: another version packs in another way
-            if old.is_some_and(|old| old == xml) {
+            if unpack(&path).is_some_and(|old| old == xml) {
                 continue;
             }
             write(&path, &pack(&xml)?, 0o644)?;
@@ -189,7 +218,7 @@ fn clear(folder: &Path, keep: &BTreeSet<String>) -> io::Result<()> {
         files.filter(|f| f.ends_with(".adg") && !f.contains(['/', '\\']) && !keep.contains(*f))
     {
         let path = folder.join(file);
-        if unpack(&path).as_deref().is_some_and(saved_by_user) {
+        if !is_ours(&path) {
             continue;
         }
         match fs::remove_file(path) {
@@ -209,9 +238,16 @@ pub(crate) fn xml(c: &Class) -> Result<String, String> {
     rack(&c.uid, &c.name, c.kind == Kind::Effect, &knobs)
 }
 
-/// A rack that Push saved has the state of its plugin. Ours never has: the user saved over it.
-fn saved_by_user(xml: &str) -> bool {
-    xml.contains("<ProcessorState>")
+/// Nothing there, an empty file, or a rack with a plugin that has no state. A rack that Live saved has the state of its
+/// plugin, or no plugin at all: the user's, and we cannot make it again. What we cannot read is the user's too.
+fn is_ours(path: &Path) -> bool {
+    match fs::metadata(path) {
+        Err(e) => return e.kind() == io::ErrorKind::NotFound,
+        Ok(m) if m.len() == 0 => return true,
+        Ok(_) => {}
+    }
+    unpack(path)
+        .is_some_and(|x| x.contains("<ProcessorState />") && !x.contains("<ProcessorState>"))
 }
 
 fn unpack(path: &Path) -> Option<String> {

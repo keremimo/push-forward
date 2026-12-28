@@ -483,7 +483,56 @@ fn a_rack_of_the_user_is_never_touched() {
     .unwrap();
     fs::write(t.0.join("p/x.adg"), "far").unwrap();
     run(vec![b]);
-    assert!(t.0.join("p/x.adg").exists() && !user[0].exists());
+    assert!(t.0.join("p/x.adg").exists() && user[0].exists()); // no rack of ours, whatever the list says
+}
+
+/// Without a plugin in it a rack has no state either, and we cannot make it again.
+#[test]
+fn a_rack_with_only_lives_own_devices_is_the_users() {
+    let t = Folder::new();
+    let run = |classes: Vec<Class>| drop(start(&t.config(), classes, Nothing).unwrap());
+    let inst = t.0.join("p/Instruments/The Vendor");
+    let (rack, list) = (inst.join("A.adg"), inst.join(".livedevice-presets"));
+    let a = one(Kind::Instrument, "A");
+    let native = push_rack::pack("<Ableton><Drift /></Ableton>").unwrap();
+    fs::create_dir_all(&inst).unwrap();
+    for (what, listed) in [(&native[..], false), (&native, true), (b"torn", true)] {
+        fs::write(&rack, what).unwrap();
+        if listed {
+            fs::write(&list, r#"["A.adg"]"#).unwrap();
+        }
+        run(vec![a.clone()]);
+        assert_eq!(fs::read(&rack).unwrap(), what);
+        assert_eq!(fs::read_to_string(&list).unwrap(), "[]");
+        fs::write(&list, r#"["A.adg"]"#).unwrap();
+        run(vec![one(Kind::Instrument, "B")]);
+        assert_eq!(fs::read(&rack).unwrap(), what);
+    }
+    // cut by a power failure: nobody's
+    fs::write(&rack, "").unwrap();
+    run(vec![a.clone()]);
+    assert!(!fs::read(&rack).unwrap().is_empty());
+    assert_eq!(fs::read_to_string(&list).unwrap(), r#"["A.adg"]"#);
+}
+
+#[test]
+fn a_plugin_of_the_user_with_our_name_stays() {
+    let t = Folder::new();
+    let so =
+        t.0.join("vst3/My Hack.vst3/Contents/x86_64-linux/My Hack.so");
+    fs::create_dir_all(so.parent().unwrap()).unwrap();
+    fs::write(&so, "theirs").unwrap();
+    let run = || drop(start(&t.config(), vec![one(Kind::Effect, "A")], Nothing).unwrap());
+    run();
+    assert_eq!(fs::read(&so).unwrap(), b"theirs");
+    assert!(!t.0.join("vst3/My Hack.vst3/Contents/Resources").exists());
+    // ours, cut by a power failure before the program was there
+    fs::remove_dir_all(t.0.join("vst3")).unwrap();
+    let resources = t.0.join("vst3/My Hack.vst3/Contents/Resources");
+    fs::create_dir_all(&resources).unwrap();
+    fs::write(resources.join("livedevice.json.tmp"), "{").unwrap();
+    run();
+    assert_eq!(&fs::read(&so).unwrap()[..4], b"\x7fELF");
 }
 
 #[test]
@@ -533,7 +582,9 @@ impl Drop for Gain {
 struct Text(Arc<Mutex<String>>);
 impl State for Text {
     fn save(&mut self) -> String {
-        self.0.lock().unwrap().clone()
+        let text = self.0.lock().unwrap().clone();
+        assert!(text != "13", "a bug");
+        text
     }
     fn load(&mut self, state: &str) -> Result<(), String> {
         if state == "bad" {
@@ -818,6 +869,50 @@ fn a_bug_in_one_sound_ends_only_that_one() {
     assert!(!path.exists());
     b.block(8, 1., &[], &[]);
     assert_eq!(b.out(0, 8), [1.; 8]);
+}
+
+/// Not a new device each time: Live asks for the state again and again.
+#[test]
+fn a_bug_in_a_state_is_an_error_and_the_device_stays() {
+    let t = Folder::new();
+    let _s = start(&t.config(), vec![gain()], Rig::default()).unwrap();
+    let (mut a, path) = Plug::open(&t, "Gain", Kind::Effect);
+    a.line
+        .ask(json!({"op": "set_state", "id": a.id, "state": "13"}));
+    for _ in 0..2 {
+        let got = a.line.ask(json!({"op": "get_state", "id": a.id}));
+        assert_eq!(got["ok"], false, "{got}");
+    }
+    a.block(8, 1., &[], &[]);
+    assert_eq!(a.out(0, 8), [1.; 8]);
+    drop(a);
+    until("the device is still there", || !path.exists());
+}
+
+/// `output[side][m.at]` is what everyone writes.
+#[test]
+fn an_event_is_always_inside_the_block() {
+    let t = Folder::new();
+    let f = File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(t.0.join("m"))
+        .unwrap();
+    f.set_len(at::SIZE as u64 * 4).unwrap();
+    let mem = Shared::map(&f, at::SIZE * 4).unwrap();
+    let put = |i: usize, v: u32| mem.words()[i].store(v, Relaxed);
+    put(at::EVENTS, 2);
+    put(at::EVENT, 8);
+    put(at::EVENT + 1, u32::from_le_bytes([3, 0x90, 60, 1]));
+    put(at::EVENT + 2, 7);
+    put(at::EVENT + 3, u32::from_le_bytes([3, 0x90, 61, 1]));
+    let mut b = Block::new(&gain(), 16);
+    for (frames, want) in [(8, 7), (0, 0)] {
+        put(at::FRAMES, frames);
+        b.read(mem.words());
+        assert_eq!(b.events.iter().map(|m| m.at).max(), Some(want));
+    }
 }
 
 #[test]

@@ -56,6 +56,13 @@ parameter). It runs on a realtime thread at Live's own audio priority. It must
 not wait, take memory, print or touch files. A `State` is what Live saves in
 the Set. It is called in other threads than the sound.
 
+The plugin does not wait without end: 2 seconds for `State::save` (then Live keeps the
+state from before), 3 seconds for `State::load`, 20 seconds for `Provider::open`. After
+that it asks for a new device. So load big files in a thread of your own. An error of
+`load` goes into the log of the add-on.
+
+If the user has a plugin or a rack with your name, it stays, and yours is not written.
+
 Put `"live_devices": "MyHack"` (the name of the plugin) in the hack's `hack.json`.
 When the user removes the hack, push-catalog then removes its browser
 entries. See [Remove a hack](#remove-a-hack).

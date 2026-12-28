@@ -37,7 +37,7 @@ pub(crate) mod at {
 pub(crate) const MAGIC: u32 = 0x5645_444C; // "LDEV"
 pub(crate) const VERSION: u32 = 2;
 
-/// 1 to 3 bytes of MIDI, `at` samples behind the start of the block.
+/// 1 to 3 bytes of MIDI, `at` samples behind the start of the block. One that comes in is never behind its end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Midi {
     pub at: usize,
@@ -233,7 +233,7 @@ impl Block {
         for i in 0..(word(at::EVENTS) as usize).min(MAX_EVENTS) {
             let [len, bytes @ ..] = word(at::EVENT + i * 2 + 1).to_le_bytes();
             if (1..=3).contains(&len) {
-                let at = word(at::EVENT + i * 2) as usize;
+                let at = (word(at::EVENT + i * 2) as usize).min(frames.saturating_sub(1));
                 self.events.push(Midi { at, len, bytes });
             }
         }

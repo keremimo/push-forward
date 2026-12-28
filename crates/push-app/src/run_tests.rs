@@ -173,6 +173,7 @@ impl App for Probe {
     }
 
     fn web(&mut self, ask: &Request, _: Duration, out: &mut Out) -> Answer {
+        assert!(ask.path != "/bug", "a bug");
         out.page(&json!({"asked": ask.path}));
         out.frame(|c| paint(c, 64));
         Answer::json(&ask.json())
@@ -801,6 +802,25 @@ fn the_web_page_asks_the_add_on_itself() {
     let (path, body) = m.posts.recv_timeout(WAIT).unwrap();
     assert!(path == "/api/display/frame" && body == plain(64));
     assert!(m.posts.try_recv().is_err());
+}
+
+#[test]
+fn a_bug_in_the_page_ends_only_that_request() {
+    let r = rig(nobody(), nobody());
+    let ask = |path: &str, until: Instant| {
+        let (tx, rx) = sync_channel(1);
+        let q = Request {
+            path: path.into(),
+            ..Request::default()
+        };
+        r.tx.send(Inside::Web(q, until, tx)).unwrap();
+        rx.recv_timeout(WAIT).ok().map(|a| a.status)
+    };
+    let later = Instant::now() + WAIT;
+    assert_eq!(ask("/bug", later), Some(500));
+    assert_eq!(ask("/", later), Some(200));
+    // the browser was told "no answer": it must not happen after that
+    assert_eq!(ask("/", Instant::now()), None);
 }
 
 #[test]

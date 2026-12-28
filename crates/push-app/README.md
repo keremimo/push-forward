@@ -25,9 +25,10 @@ What `run` takes care of:
 - `Out::card` sends the card only when it changed, at most twice a second. The last one always goes out.
 - `Out::save` keeps one JSON value for the next start, in `/data/push-hack/data/<id>/settings.json`. After a power cut
   the file has the old value or the new one. A damaged file is renamed to `settings.json.bad`, and you start with
-  `Null`.
+  `Null`. More than 1 MB is not written: the log says so.
 - While the screen is not yours, the loop sleeps. There is no `Tick`.
-- `/dev/snd` stays closed for the first 30 seconds after power on (USB-A, see `push-midi`).
+- `/dev/snd` stays closed for the first 30 seconds after power on (USB-A, see `push-midi`). Your web page and Live work
+  before that.
 
 What you take care of:
 
