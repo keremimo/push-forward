@@ -22,6 +22,9 @@ SONG_END = 30000.0   # no edit in a song that goes on longer
 MAX_CLIPS = 2000     # in one edit
 SLICE = 0.04         # seconds of Live's thread in one tick
 AT_ONCE = 16         # an edit of more clips takes several ticks
+JUMP_TICKS = 32      # so long Live can take to go to a place
+BACK_TICKS = 12      # after an edit, so long the song is brought back to where it stood
+AGAIN = 4            # ticks until we tell Live once more
 SHORTEST = 0.25      # beats, a sixteenth
 NEXT_TICK = object() # yielded: go on in the next tick, not before
 
@@ -96,7 +99,6 @@ class Far(object):
         self._song = song
         self._next = FAR
         self._used = set()
-        self._stood = song.current_song_time, safe(lambda: song.start_time)
         self.notes = []      # what the edit left out
         self.changes = 0     # made in Live
 
@@ -141,18 +143,12 @@ class Far(object):
         raise RuntimeError("the piece is not there")
 
     def clean(self):
-        """Removes all pieces. One that Live refuses gets a second try. Then the song stands where it stood:
-        Live goes to each new clip."""
+        """Removes all pieces. One that Live refuses gets a second try."""
         for _ in range(2):
             for ti in self._used:
                 for c in _clips(self._song.tracks[ti]):
                     if c.end_time > SONG_END:
                         safe(lambda: self.remove(ti, c))
-        song, (time_, start) = self._song, self._stood
-        if not song.is_playing and song.current_song_time != time_:
-            song.current_song_time = time_
-            if start is not None:
-                song.start_time = start      # the line before has set it too
 
 
 # ---- edits ----
@@ -385,14 +381,19 @@ def _cue_at(song, at):
 
 def _cues(song, gone, at, name, far):
     """Removes the locators at the times in gone, and adds one. Live has one call for both, for the
-    place where the song stands, and it stands there only a tick after we said so."""
+    place where the song stands, and it stands there only some ticks after we said so."""
     for beat in gone + ([] if at is None or _cue_at(song, at) else [at]):
-        if not song.is_playing:
-            song.current_song_time = beat
+        for i in range(JUMP_TICKS):
+            if song.is_playing:            # it would jump
+                far.notes.append("no_locator")
+                return
+            if _same(song.current_song_time, beat):
+                break
+            if i % AGAIN == 0:             # each time it starts to wait anew
+                song.current_song_time = beat
             yield NEXT_TICK
-        if song.is_playing:            # it would jump
-            far.notes.append("no_locator")
-            return
+        else:
+            raise RuntimeError("the song does not go to beat %s" % beat)
         song.set_or_delete_cue()
         far.changes += 1
     cue = _cue_at(song, at) if at is not None else None
@@ -432,6 +433,9 @@ class Runner(object):
         self._log = log or (lambda m: None)
         self._step = self._far = self._song = None
         self._long = False         # takes more than this tick
+        self._stood = None         # (position, start) before the edit
+        self._edited = None        # the Set of the last edit
+        self._back = 0             # ticks left to bring the song back there
         self._state = {"n": 0, "state": "none", "error": "", "clips": [], "notes": []}
 
     def state(self, song):
@@ -449,6 +453,8 @@ class Runner(object):
         step = fn(song, msg, far)
         self._long = next(step) is NEXT_TICK      # the checks. They raise, and nothing has changed
         self._step, self._far, self._song = step, far, song
+        if not self._back:         # else it still stands where the edit before has put it
+            self._stood = song.current_song_time, safe(lambda: song.start_time)
         self._state = {"n": self._state["n"] + 1, "state": "running", "error": "", "clips": [], "notes": []}
         if _groups(song):
             song.begin_undo_step()
@@ -458,12 +464,25 @@ class Runner(object):
 
     def tick(self, song):
         if self._step is None:
+            self._go_back(song)
             return
         if song != self._song:     # another Set was opened, the old one is gone
             self._step = self._far = self._song = None
             self._state = dict(self._state, state="failed", error="failed")
             return
         self._go()
+
+    def _go_back(self, song):
+        """Live goes to each new clip, some ticks later. Bring it back."""
+        if not self._back:
+            return
+        self._back -= 1
+        if song != self._edited or song.is_playing:
+            self._back = 0
+        elif self._back % AGAIN == 0 and song.current_song_time != self._stood[0]:
+            song.current_song_time = self._stood[0]
+            if self._stood[1] is not None:
+                safe(lambda: setattr(song, "start_time", self._stood[1]))     # the line before has set it too
 
     def _go(self):
         t0 = self._clock()
@@ -479,6 +498,7 @@ class Runner(object):
 
     def _end(self, clips=(), error=""):
         song, far = self._song, self._far
+        self._edited, self._back = song, BACK_TICKS
         self._step = self._far = self._song = None
         try:
             far.clean()

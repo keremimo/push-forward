@@ -28,7 +28,9 @@ def run(song, op, **msg):
     step = getattr(edit, op)(song, msg, far)
     try:
         while True:
-            song.waits += next(step) is edit.NEXT_TICK
+            if next(step) is edit.NEXT_TICK:
+                song.waits += 1
+                song.next_tick()
     except StopIteration as end:
         return end.value
     finally:
@@ -131,8 +133,12 @@ class MadeUpLiveTest(unittest.TestCase):
 
     def test_a_new_clip_takes_the_position_with_it(self):
         s = song_of()
-        s.current_song_time = 3.0
+        s.stand(3.0)
         s.tracks[0].create_midi_clip(16.0, 4.0)
+        self.assertEqual((s.current_song_time, s.start_time), (3.0, 3.0))
+        s.current_song_time = 3.0        # does nothing
+        for _ in range(3):
+            s.next_tick()
         self.assertEqual((s.current_song_time, s.start_time), (16.0, 3.0))
 
     def test_automation_stays_behind_a_deleted_clip(self):
@@ -154,7 +160,7 @@ class MadeUpLiveTest(unittest.TestCase):
 
     def test_a_locator_goes_on_and_off_at_the_position(self):
         s = song_of()
-        s.current_song_time = 16.0
+        s.stand(16.0)
         s.set_or_delete_cue()
         self.assertEqual([c.time for c in s.cue_points], [16.0])
         s.set_or_delete_cue()
@@ -363,18 +369,19 @@ class SectionTest(EditCase):
 
 
 class LocatorTest(EditCase):
-    def test_locator_waits_a_tick_and_puts_the_position_back(self):
+    def test_locator_waits_until_the_song_stands_there(self):
         s = song_of()
-        s.current_song_time = 3.0
+        s.stand(3.0)
         run(s, "locator", at=16, name="Drop")
         self.assertEqual([(c.time, c.name) for c in s.cue_points], [(16.0, "Drop")])
-        self.assertEqual((s.current_song_time, s.waits), (3.0, 2))
+        self.assertGreaterEqual(s.waits, 3)
         run(s, "locator", at=16, name="x")
         self.assertEqual(s.cue_points, [])
 
     def test_no_locator_while_playing(self):
         s = song_of((0, 4))
-        s.is_playing, s.current_song_time = True, 1.0
+        s.stand(1.0)
+        s.is_playing = True
         self.refused("playing", s, "locator", at=16, name="Drop")
         run(s, "section_copy", start=0, end=8, to=16, name="Drop")
         self.assertEqual((spans(s.tracks[0]), s.cue_points), ([(0, 4), (16, 20)], []))
@@ -495,7 +502,7 @@ class RunnerTest(unittest.TestCase):
                 s.fail_after = calls + fail
                 r = self.runner(s)
                 out = r.start(s, msg)
-                for _ in range(9):
+                for _ in range(20):
                     s.next_tick()
                     r.tick(s)
                 out = r.state(s)
@@ -553,16 +560,52 @@ class RunnerTest(unittest.TestCase):
 
     def test_the_position_stays(self):
         for msg in ({"op": "move", "clips": [[0, 0, 8]], "by": 4}, {"op": "split", "clips": [[0, 0, 8]], "at": 5},
-                    {"op": "section_copy", "start": 0, "end": 8, "to": 40, "name": "B"}):
+                    {"op": "section_copy", "start": 0, "end": 8, "to": 40, "name": "B"},
+                    {"op": "make", "track": 0, "start": 20, "length": 4}, {"op": "locator", "at": 16, "name": "B"}):
             s = song_of((0, 8))
-            s.current_song_time = 6.0
-            s.start_time = 3.0
+            s.stand(6.0, 3.0)
             r = self.runner(s)
             r.start(s, msg)
-            s.next_tick()
-            for _ in range(5):
+            for _ in range(20):
+                s.next_tick()
                 r.tick(s)
             self.assertEqual((r.state(s)["state"], s.current_song_time, s.start_time), ("done", 6.0, 3.0), msg)
+
+    def test_the_position_stays_after_two_quick_edits(self):
+        s = song_of()
+        s.stand(6.0, 3.0)
+        r = self.runner(s)
+        for start in (20, 30):
+            r.start(s, {"op": "make", "track": 0, "start": start, "length": 4})
+            for _ in range(3):
+                s.next_tick()
+            if start == 20:
+                self.assertEqual(s.current_song_time, 20.0)
+        for _ in range(20):
+            s.next_tick()
+            r.tick(s)
+        self.assertEqual((s.current_song_time, s.start_time), (6.0, 3.0))
+
+    def test_the_user_moves_the_position_a_while_later(self):
+        s = song_of()
+        r = self.runner(s)
+        r.start(s, {"op": "make", "track": 0, "start": 20, "length": 4})
+        for _ in range(20):
+            s.next_tick()
+            r.tick(s)
+        s.current_song_time = 12.0
+        for _ in range(20):
+            s.next_tick()
+            r.tick(s)
+        self.assertEqual(s.current_song_time, 12.0)
+
+    def test_a_song_that_never_gets_there(self):
+        s = song_of()
+        r = self.runner(s)
+        r.start(s, {"op": "locator", "at": 16, "name": "x"})
+        for _ in range(100):
+            r.tick(s)             # Live's own ticks do not come
+        self.assertEqual((r.state(s)["state"], s.cue_points), ("failed", []))
 
     def test_the_song_does_not_get_longer(self):
         for msg, last in (({"op": "move", "clips": [[0, 0, 8]], "by": 4}, 16), ({"op": "split", "clips": [[0, 0, 8]], "at": 5}, 16),
@@ -577,7 +620,8 @@ class RunnerTest(unittest.TestCase):
         s = song_of((0, 4))
         r = self.runner(s)
         r.start(s, {"op": "section_copy", "start": 0, "end": 8, "to": 16, "name": "Drop"})
-        s.is_playing, s.current_song_time = True, 1.0
+        s.stand(1.0)
+        s.is_playing = True
         for _ in range(5):
             s.next_tick()
             r.tick(s)
@@ -590,8 +634,9 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaises(CommandError) as e:
             r.start(s, {"op": "locator", "at": 8, "name": "y"})
         self.assertEqual(e.exception.code, "busy")
-        r.tick(s)
-        r.tick(s)
+        for _ in range(5):
+            s.next_tick()
+            r.tick(s)
         self.assertEqual(r.state(s)["state"], "done")
         r.start(s, {"op": "locator", "at": 8, "name": "y"})
 

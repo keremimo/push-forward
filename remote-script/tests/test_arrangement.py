@@ -142,8 +142,9 @@ class EditTest(unittest.TestCase):
     def test_a_locator_needs_the_next_tick(self):
         out = self.ask(id=1, ns="arrangement", cmd="edit", op="locator", at=8, name="Drop")
         self.assertEqual(out["data"]["state"], "running")
-        self.hub.tick()
-        self.hub.tick()
+        for _ in range(6):
+            self.song.next_tick()
+            self.hub.tick()
         self.assertEqual([(c.time, c.name) for c in self.song.cue_points], [(8.0, "Drop")])
 
 

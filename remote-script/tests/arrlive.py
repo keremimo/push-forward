@@ -1,11 +1,12 @@
 # A made-up arrangement that behaves as Live 12.4.17 did on a Push: a clip put over another one cuts it,
 # start_time cannot be set, loop_end sets the length only while the clip does not loop. A new clip takes the
-# play position with it. A deleted clip leaves the end of its automation behind. An undo step ends with the
+# play position with it. The position changes some ticks after it was set, and to set what it still is does nothing. A deleted clip leaves the end of its automation behind. An undo step ends with the
 # tick (next_tick), and changes outside a step become one step, over all ticks until the next begin.
 import copy
 
 BEATS_A_SECOND = 2.0      # 120 BPM
 LAST_BEAT = 1576800.0
+JUMP = 3                  # ticks
 
 
 def spans(track):
@@ -126,7 +127,7 @@ class ArrTrack(object):
                 left.append(c)
         self._clips = sorted(left + [clip], key=lambda c: c._start)
         if self.song and not self.song.is_playing:
-            self.song._time = a      # start_time stays
+            self.song._jump = [a, JUMP]      # start_time stays
         return clip
 
     def create_midi_clip(self, start, length):
@@ -167,6 +168,7 @@ class ArrSong(object):
             t.song = self
         self.cue_points = []
         self._time = self.start_time = 0.0
+        self._jump = None
         self.is_playing = self.record_mode = False
         self.signature_numerator = self.signature_denominator = 4
         self.tempo = 120.0
@@ -184,7 +186,13 @@ class ArrSong(object):
 
     @current_song_time.setter
     def current_song_time(self, beat):
-        self._time = self.start_time = beat
+        if beat != self._time:
+            self._jump = [beat, JUMP]
+            self.start_time = beat
+
+    def stand(self, beat, start=None):
+        """For the tests: the song stands here now."""
+        self._time, self._jump, self.start_time = beat, None, beat if start is None else start
 
     @property
     def last_event_time(self):
@@ -214,6 +222,10 @@ class ArrSong(object):
 
     def next_tick(self):
         self._open = False
+        if self._jump:
+            self._jump[1] -= 1
+            if not self._jump[1]:
+                self._time, self._jump = self._jump[0], None
 
     def undo(self):
         self._loose = False
