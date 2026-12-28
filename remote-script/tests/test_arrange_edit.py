@@ -523,8 +523,8 @@ class RunnerTest(unittest.TestCase):
                     break
                 if out["state"] == "failed":
                     self.assertEqual(out["error"], "failed")
-                    self.assertEqual([[(c._start, c._end, c._v) for c in t] for t, _ in s._now()[0]],
-                                     [[(c._start, c._end, c._v) for c in t] for t, _ in before], (msg, fail))
+                    self.assertEqual([[(c._start, c._end, c._v) for c in t] for _, t, _ in s._now()[0]],
+                                     [[(c._start, c._end, c._v) for c in t] for _, t, _ in before], (msg, fail))
                     self.assertEqual(s.cue_points, [])
             else:
                 self.fail("never done: %r" % msg)
@@ -679,6 +679,225 @@ class RunnerTest(unittest.TestCase):
         s = Plain([ArrTrack("A").put(0, 8)])
         self.assertEqual(self.runner(s).start(s, {"op": "move", "clips": [[0, 0, 8]], "by": 4})["state"], "done")
         self.assertEqual(spans(s.tracks[0]), [(4, 12)])
+
+
+class RoundedTest(EditCase):
+    """Clips and locators at times that no short number says: triplets, and what was played without quantisation."""
+
+    def test_deleting_a_locator_adds_none(self):
+        s = song_of()
+        s.cue_points = [Cue(17.123456, "X")]
+        run(s, "locator", at=17.1235)
+        self.assertEqual(s.cue_points, [])
+
+    def test_to_the_start_of_the_song(self):
+        s = song_of((14 / 3, 20 / 3))
+        self.assertEqual(run(s, "move", clips=[[0, 4.6667, 6.6667]], by=-4.6667)[0][1], 0)
+        self.assertEqual(s.tracks[0].arrangement_clips[0].start_time, 0)
+
+    def test_the_neighbour_keeps_its_start(self):
+        for op, by in (("copy", 0.3334), ("move", 0.3334)):
+            s = song_of((1 / 3, 2 / 3), (1, 5))
+            run(s, op, clips=[[0, 0.3333, 0.6667]], by=by)
+            self.assertAlmostEqual(s.tracks[0].arrangement_clips[-1].start_time, 1, places=9)     # 40000 beats away, a float is that coarse
+            self.assertAlmostEqual(s.tracks[0].arrangement_clips[-2].end_time, 1, places=9)
+
+    def test_new_clips_too(self):
+        s = song_of((1 / 3, 2 / 3))
+        run(s, "make", track=0, start=0.6666, length=1)
+        self.assertEqual([c.end_time for c in s.tracks[0].arrangement_clips][0], 2 / 3)
+
+    def test_clips_say_where_they_are(self):
+        s = song_of((14 / 3, 20 / 3))
+        self.assertEqual(run(s, "copy", clips=[[0, 14 / 3, 20 / 3]], by=4), [[0, round(26 / 3, 9), round(32 / 3, 9)]])
+
+
+class TempoTest(EditCase):
+    def test_no_cut_where_the_tempo_makes_another_length(self):
+        for op, msg in (("section_clear", {"start": 0, "end": 4}), ("section_copy", {"start": 0, "end": 4, "to": 20}),
+                        ("split", {"clips": [[0, 0, 8]], "at": 4}), ("length", {"clips": [[0, 0, 8]], "by": -4})):
+            s = song_of((0, 8), midi=False)
+            s.tracks[0].arrangement_clips[0].warping = False
+            s.stretch = 0.75
+            r = edit.Runner(lambda: None)
+            out = r.start(s, dict(msg, op=op))
+            self.assertEqual((out["state"], out["error"], spans(s.tracks[0])), ("failed", "not_warped", [(0, 8)]), op)
+
+    def test_a_whole_clip_goes_anywhere(self):
+        s = song_of((0, 8), midi=False)
+        s.tracks[0].arrangement_clips[0].warping = False
+        s.stretch = 0.75
+        run(s, "move", clips=[[0, 0, 8]], by=16)
+        self.assertEqual(s.tracks[0].arrangement_clips[0].start_time, 16)
+
+    def test_length_by_nothing(self):
+        for by in (0, -1e-4):
+            s = song_of((0, 8), midi=False)
+            s.tracks[0].arrangement_clips[0].warping = False
+            calls = s.calls
+            self.assertEqual(run(s, "length", clips=[[0, 0, 8]], by=by), [[0, 0, 8]])
+            self.assertEqual(s.calls, calls)
+
+
+class DisturbedTest(unittest.TestCase):
+    """A long edit, and somebody else does something in the middle of it."""
+    MOVE = {"op": "move", "clips": [[0, 4 * i, 4 * i + 4] for i in range(40)], "by": 200}
+    EDITS = [MOVE, {"op": "delete", "clips": MOVE["clips"]}, {"op": "mute", "clips": MOVE["clips"], "on": True}]
+
+    def song(self):
+        s = ArrSong([ArrTrack("A"), ArrTrack("B")])
+        for i in range(40):
+            s.tracks[0].put(4 * i, 4 * i + 4, "c%d" % i)
+        s.tracks[0].create_midi_clip(400, 4)        # the edit of the user before it
+        s.next_tick()
+        return s
+
+    def start(self, s, msg):
+        self.now = 0.0
+
+        def clock():
+            self.now += edit.SLICE / 9
+            return self.now
+        r = edit.Runner(lambda: None, clock=clock)
+        r.start(s, msg)
+        r.tick(s)
+        return r
+
+    def go(self, s, r, at, act):
+        """To the end. act: in tick number at."""
+        for i in range(400):
+            if r.state(s)["state"] != "running":
+                return i
+            s.next_tick()
+            if i == at:
+                act()
+                s.next_tick()
+            r.tick(s)
+        self.fail("never done")
+
+    def all_moments(self, act, check, edits=None):
+        for msg in edits or self.EDITS:
+            at, last = 0, 1
+            while at < last:
+                s = self.song()
+                track = s.tracks[0]
+                before = [(c.start_time, c.end_time, c.muted) for c in track.arrangement_clips]
+                r = self.start(s, msg)
+                last = self.go(s, r, at, lambda: act(s, r))
+                check(s, r, track, before, (msg["op"], at))
+                at += 1
+            self.assertGreater(at, 3)
+
+    def look(self, track):
+        return [(c.start_time, c.end_time, c.muted) for c in track.arrangement_clips]
+
+    def test_undo_waits(self):
+        def act(s, r):
+            with self.assertRaises(CommandError) as e:
+                r.undo(s)
+            self.assertEqual(e.exception.code, "busy")
+
+        def check(s, r, track, before, what):
+            self.assertEqual(r.state(s)["state"], "done", what)
+        self.all_moments(act, check)
+
+    def test_undo_in_live_itself(self):
+        def check(s, r, track, before, what):
+            if r.state(s)["state"] == "failed":       # before our first change it took back the edit of the user
+                self.assertEqual(self.look(track), before[:-1] if what[1] == 0 else before, what)
+        self.all_moments(lambda s, r: s.undo(), check)
+
+    def test_a_change_of_somebody_else_and_then_an_error(self):
+        def act(s, r):
+            s.foreign()
+            s.fail_after = s.calls + 5
+
+        def check(s, r, track, before, what):
+            if r.state(s)["state"] == "failed":
+                self.assertEqual(self.look(track), before, what)
+        self.all_moments(act, check)
+
+    def test_a_change_of_somebody_else_and_then_undo(self):
+        def check(s, r, track, before, what):
+            self.assertEqual(r.state(s)["state"], "done", what)
+            self.undo(s, r, track, before, what)
+        self.all_moments(lambda s, r: s.foreign(), check)
+
+    def undo(self, s, r, track, before, what):
+        """One undo. Two if the change of somebody else came behind our last one."""
+        after = self.look(track)
+        r.undo(s)
+        if self.look(track) == after:
+            r.undo(s)
+        self.assertEqual(self.look(track), before, what)
+
+    def test_undo_takes_back_no_more_than_the_last_thing(self):
+        s = self.song()
+        r = self.start(s, self.MOVE)
+        self.go(s, r, -1, None)
+        after = self.look(s.tracks[0])
+        s.foreign()                 # volume, or a clip on another track
+        r.undo(s)
+        self.assertEqual(self.look(s.tracks[0]), after)
+        r.undo(s)
+        self.assertEqual(len(after), len(self.look(s.tracks[0])))
+        self.assertEqual(self.look(s.tracks[0])[0][0], 0)
+        r.undo(s)                   # the edit of the user before it
+        self.assertEqual(len(self.look(s.tracks[0])), 40)
+
+    def test_a_song_that_never_comes_back_as_it_was(self):
+        s = self.song()
+        r = self.start(s, self.MOVE)
+
+        def act():
+            s.foreign()
+            s.tracks[0].put(1000, 1004)          # no undo knows this one
+            for past in s._past:
+                past[0][0][1].append(s.tracks[0]._clips[-1].to(s.tracks[0], 1000))
+            s.fail_after = s.calls + 5
+        steps = len(s._past)
+        self.go(s, r, 5, act)
+        self.assertEqual(r.state(s)["state"], "failed")
+        self.assertGreaterEqual(len(s._past), steps)          # nothing of the user is gone
+        self.assertLess(max(c.end_time for c in s.tracks[0].arrangement_clips), edit.SONG_END)
+
+    def test_a_track_comes_in_above(self):
+        def act(s, r):
+            t = ArrTrack("New").put(0, 4, "new")
+            t.song = s
+            s.foreign(lambda: s.tracks.insert(0, t))
+
+        def check(s, r, track, before, what):
+            self.assertEqual(r.state(s)["state"], "done", what)
+            self.assertEqual(r.state(s)["clips"], [], what)          # they would name another track
+            self.assertEqual(spans(s.tracks[0]), [(0, 4)], what)
+            self.assertLess(max([c.end_time for c in track.arrangement_clips] or [0]), 1000, what)
+            self.undo(s, r, track, before, what)
+        self.all_moments(act, check)
+
+    def test_a_piece_that_stays_is_told(self):
+        s = song_of((0, 8), (8, 16))
+        s.stuck = True
+        out = edit.Runner(lambda: None).start(s, {"op": "section_clear", "start": 0, "end": 8})
+        self.assertEqual((out["state"], out["notes"]), ("done", []))      # no piece was needed
+        for piece in (False, True):
+            s = song_of((0, 8), (8, 16))
+            far = edit.Far(s)
+            if piece:
+                s.tracks[0].put(41000, 41004)
+                far.used.add(0)
+                s.stuck = True
+            far.clean()
+            self.assertEqual(far.notes, ["pieces_left"] if piece else [])
+
+    def test_the_clips_are_read_once(self):
+        def asked(n):
+            s = song_of(*[(4 * i, 4 * i + 4) for i in range(n)])
+            s.asked = 0
+            step = edit.move(s, {"clips": [[0, 4 * i, 4 * i + 4] for i in range(n)], "by": 4}, edit.Far(s))
+            next(step)
+            return s.asked
+        self.assertLessEqual(asked(400), 3 * 400)
 
 
 if __name__ == "__main__":

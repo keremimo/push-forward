@@ -95,16 +95,24 @@ def _set(song, msg):
     return {"changed": done}
 
 
-def _undo(song, msg):
-    if not song.can_undo:
-        raise CommandError("nothing_to_undo")
-    song.undo()
+def _undo(reg):
+    def fn(song, msg):
+        if reg.busy():
+            raise CommandError("busy")
+        if not song.can_undo:
+            raise CommandError("nothing_to_undo")
+        reg.undo(song)
+    return fn
 
 
-def _redo(song, msg):
-    if not song.can_redo:
-        raise CommandError("nothing_to_redo")
-    song.redo()
+def _redo(reg):
+    def fn(song, msg):
+        if reg.busy():
+            raise CommandError("busy")
+        if not song.can_redo:
+            raise CommandError("nothing_to_redo")
+        song.redo()
+    return fn
 
 
 def _tap_tempo(song, msg):
@@ -143,8 +151,8 @@ def register(reg):
     reg.command("transport", "set_punch_in", _flag("punch_in"))
     reg.command("transport", "set_punch_out", _flag("punch_out"))
     reg.command("transport", "set", _set)
-    reg.command("transport", "undo", _undo)
-    reg.command("transport", "redo", _redo)
+    reg.command("transport", "undo", _undo(reg))
+    reg.command("transport", "redo", _redo(reg))
     reg.command("transport", "tap_tempo", _tap_tempo)
     reg.command("transport", "jump_cue", _jump_cue)
     reg.command("transport", "continue", _continue)

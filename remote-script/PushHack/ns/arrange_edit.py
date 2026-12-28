@@ -9,11 +9,17 @@
 # Runner makes one undo step of it. Live ends a step with the tick. So an edit is done in one tick, or the step
 # begins a tick before the first change: Live joins all changes behind it. One that fails halfway is taken back.
 #
+# Between two ticks others can change the Set: Live itself, another hack. That can part our undo step in two. So a
+# long edit keeps the tracks themselves, not their numbers, and remembers how they were (Far.look). An error, and
+# the first undo behind it (Runner.undo), go back until the tracks are like that again, and never further.
+#
 # A clip is named by track, start and end (beats). Live has no number for a clip that stays.
 
+import bisect
 import math
 import time
 
+from ..errors import CommandError
 from .common import bad, safe, slot_of, to_float, to_int
 
 SAME = 1e-3          # beats: two times are the same
@@ -26,6 +32,7 @@ JUMP_TICKS = 32      # so long Live can take to go to a place
 BACK_TICKS = 12      # after an edit, so long the song is brought back to where it stood
 AGAIN = 4            # ticks until we tell Live once more
 SHORTEST = 0.25      # beats, a sixteenth
+TRIES = 6            # undo steps an edit can be parted into
 NEXT_TICK = object() # yielded: go on in the next tick, not before
 
 
@@ -45,35 +52,7 @@ def _same(a, b):
     return abs(float(a) - float(b)) < SAME
 
 
-def find(song, ref):
-    """(track index, clip) of [track, start, end]. The Set can have changed since: clip_changed."""
-    if not isinstance(ref, list) or len(ref) != 3:
-        raise bad("bad_arg")
-    ti, start, end = to_int(ref[0]), _number(ref[1]), _number(ref[2])
-    tracks = list(song.tracks)
-    if 0 <= ti < len(tracks):
-        for c in _clips(tracks[ti]):
-            if _same(c.start_time, start) and _same(c.end_time, end):
-                return ti, c
-    raise bad("clip_changed")
-
-
-def _can_edit(song, ti):
-    """The track, if its clips can be changed now."""
-    tracks = list(song.tracks)
-    if not 0 <= ti < len(tracks) or safe(lambda: tracks[ti].is_foldable, False):
-        raise bad("bad_target")
-    t = tracks[ti]
-    if safe(lambda: t.is_frozen, False):
-        raise bad("track_frozen")
-    if song.is_playing and safe(lambda: song.record_mode, False) and safe(lambda: t.arm, False):
-        raise bad("recording")
-    if any(c.end_time > SONG_END for c in _clips(t)):
-        raise bad("song_too_long")
-    return t
-
-
-def _sources(song, msg):
+def _sources(msg, far):
     """[(track index, clip)] of msg["clips"], each once, all on tracks that can be changed."""
     refs = msg.get("clips")
     if not isinstance(refs, list) or not refs:
@@ -82,29 +61,93 @@ def _sources(song, msg):
         raise bad("too_many")
     found = {}
     for ref in refs:
-        ti, clip = find(song, ref)
-        found[(ti, float(clip.start_time))] = (ti, clip)
+        ti, start, clip = far.find(ref)
+        found[(ti, start)] = (ti, clip)
     for ti in set(ti for ti, _ in found):
-        _can_edit(song, ti)
+        far.track(ti)
     return [found[k] for k in sorted(found)]
 
 
+def beats(v):
+    """As we tell it. 9 digits: a triplet that comes back to us is still at its place."""
+    return round(float(v), 9)
+
+
 def _ref(ti, clip):
-    return [ti, round(float(clip.start_time), 4), round(float(clip.end_time), 4)]
+    return [ti, beats(clip.start_time), beats(clip.end_time)]
+
+
+def _state(clip):
+    """All that an edit can change."""
+    get = [safe(lambda: getattr(clip, k)) for k in ("muted", "looping", "loop_start", "loop_end", "start_marker", "has_envelopes")]
+    return [clip.start_time, clip.end_time] + get
 
 
 # ---- pieces far behind the song ----
 class Far(object):
     def __init__(self, song):
         self._song = song
+        self.tracks = list(song.tracks)      # those of the start: a number can name another one later
         self._next = FAR
-        self._used = set()
+        self._clips = {}     # track index -> [(start, end, number, clip)] of the start, in order
+        self._free = {}      # track index -> a track that can be changed
+        self.used = set()
         self.notes = []      # what the edit left out
         self.changes = 0     # made in Live
 
+    # -- checks: before the first change
+    def clips(self, ti):
+        if ti not in self._clips:
+            self._clips[ti] = sorted((float(c.start_time), float(c.end_time), i, c) for i, c in enumerate(_clips(self.tracks[ti])))
+        return self._clips[ti]
+
+    def find(self, ref):
+        """(track index, start, clip) of [track, start, end]. The Set can have changed since: clip_changed."""
+        if not isinstance(ref, list) or len(ref) != 3:
+            raise bad("bad_arg")
+        ti, start, end = to_int(ref[0]), _number(ref[1]), _number(ref[2])
+        if 0 <= ti < len(self.tracks):
+            clips = self.clips(ti)
+            for a, b, _, c in clips[bisect.bisect_left(clips, (start - SAME,)):]:
+                if a > start + SAME:
+                    break
+                if _same(a, start) and _same(b, end):
+                    return ti, a, c
+        raise bad("clip_changed")
+
+    def track(self, ti):
+        """The track, if its clips can be changed now."""
+        if ti not in self._free:
+            if not 0 <= ti < len(self.tracks) or safe(lambda: self.tracks[ti].is_foldable, False):
+                raise bad("bad_target")
+            t = self.tracks[ti]
+            if safe(lambda: t.is_frozen, False):
+                raise bad("track_frozen")
+            if self._song.is_playing and safe(lambda: self._song.record_mode, False) and safe(lambda: t.arm, False):
+                raise bad("recording")
+            if any(end > SONG_END for _, end, _, _ in self.clips(ti)):
+                raise bad("song_too_long")
+            self._free[ti] = t
+        return self._free[ti]
+
+    def off(self, ti, start, end):
+        """How far a new clip there is off the edge that it must meet: a client knows only rounded beats, and a
+        hair of overlap would cut the neighbour. 0 if there is none."""
+        clips = self.clips(ti)
+        i = bisect.bisect_left(clips, (start,))
+        near = [0.0] + [e for c in clips[max(0, i - 1):i + 1] for e in c[:2]]
+        j = bisect.bisect_left(clips, (end - SAME,))
+        return next((e - start for e in near if _same(e, start)), None) or next((c[0] - end for c in clips[j:j + 1] if _same(c[0], end)), 0.0)
+
+    def look(self):
+        """How all is that this edit can change."""
+        tracks = [safe(lambda: [_state(c) for c in t.arrangement_clips]) for _, t in sorted(self._free.items())]
+        return tracks, [(q.time, q.name) for q in self._song.cue_points]
+
+    # -- changes
     def lay(self, ti, clip, at):
         """Puts a copy of the clip at beat at. It cuts what is there."""
-        new = self._song.tracks[ti].duplicate_clip_to_arrangement(clip, at)
+        new = self.tracks[ti].duplicate_clip_to_arrangement(clip, at)
         self.changes += 1
         return new
 
@@ -112,7 +155,7 @@ class Far(object):
         """Deletes the clip and its automation. Live leaves that behind, and the song stays as long as before."""
         clip.clear_all_envelopes()
         self.changes += 1
-        self._song.tracks[ti].delete_clip(clip)
+        self.tracks[ti].delete_clip(clip)
 
     def place(self, ti, piece, to, at):
         """Brings a piece of track ti to track to, beat at."""
@@ -122,33 +165,38 @@ class Far(object):
 
     def part(self, ti, clip, a=None, b=None):
         """A copy of the clip from beat a to beat b of the song, far behind the song on the same track."""
-        track = self._song.tracks[ti]
         start, end = float(clip.start_time), float(clip.end_time)
         a = start if a is None else max(a, start)
         b = end if b is None else min(b, end)
         n = end - start
         at = self._next + n            # room for the cover before it
         self._next = at + 2 * n + 1
-        self._used.add(ti)
+        self.used.add(ti)
         whole = self.lay(ti, clip, at)
         if a - start <= SAME and end - b <= SAME:
             return whole
+        if not _same(whole.end_time - whole.start_time, n):
+            raise bad("not_warped")    # the tempo is another one there, so is the length: we would cut at a wrong place
         if a - start > SAME:           # the same clip once more, over what is before a
             self.lay(ti, clip, at - n + (a - start))
         if end - b > SAME:             # and over what is after b
             self.lay(ti, clip, at + (b - start))
-        for c in track.arrangement_clips:
+        for c in self.tracks[ti].arrangement_clips:
             if _same(c.start_time, at + (a - start)):
                 return c
         raise RuntimeError("the piece is not there")
 
     def clean(self):
-        """Removes all pieces. One that Live refuses gets a second try."""
+        """Removes all pieces. One that Live refuses gets a second try, then we say so."""
+        def pieces():
+            return [(ti, c) for ti in self.used for c in _clips(self.tracks[ti]) if safe(lambda: c.end_time > SONG_END, False)]
         for _ in range(2):
-            for ti in self._used:
-                for c in _clips(self._song.tracks[ti]):
-                    if c.end_time > SONG_END:
-                        safe(lambda: self.remove(ti, c))
+            for ti, c in pieces():
+                safe(c.clear_all_envelopes)
+                safe(lambda: self.tracks[ti].delete_clip(c))
+                self.changes += 1
+        if pieces() and "pieces_left" not in self.notes:
+            self.notes.append("pieces_left")
 
 
 # ---- edits ----
@@ -158,20 +206,23 @@ def _pause(clips):
 
 
 def _shift(song, msg, far, keep):
-    clips = _sources(song, msg)
+    clips = _sources(msg, far)
     by, over = _number(msg.get("by", 0.0)), to_int(msg.get("tracks", 0))
     for ti, c in clips:
-        target = _can_edit(song, ti + over)
+        far.track(ti + over)
+    by += next((d for d in (far.off(ti + over, c.start_time + by, c.end_time + by) for ti, c in clips) if d), 0.0)
+    for ti, c in clips:
+        target = far.track(ti + over)
         if bool(c.is_midi_clip) != bool(target.has_midi_input):
             raise bad("wrong_track_kind")
-        if c.start_time + by < 0:
+        if c.start_time + by < -SAME:
             raise bad("bad_arg")
         if c.end_time + by > SONG_END:
             raise bad("song_too_long")
     yield _pause(clips)
     pieces = []
     for ti, c in clips:
-        pieces.append((ti, far.part(ti, c), float(c.start_time) + by))
+        pieces.append((ti, far.part(ti, c), max(0.0, float(c.start_time) + by)))
         yield
     if not keep:
         for ti, c in clips:
@@ -196,7 +247,7 @@ def copy(song, msg, far):
 
 def delete(song, msg, far):
     """{clips}"""
-    clips = _sources(song, msg)
+    clips = _sources(msg, far)
     yield _pause(clips)
     for ti, c in clips:
         far.remove(ti, c)
@@ -206,7 +257,7 @@ def delete(song, msg, far):
 
 def split(song, msg, far):
     """{clips, at: beat}. Selects the right pieces."""
-    clips, at = _sources(song, msg), _number(msg.get("at"))
+    clips, at = _sources(msg, far), _number(msg.get("at"))
     if any(at - c.start_time < SAME or c.end_time - at < SAME for _, c in clips):
         raise bad("bad_arg")
     yield _pause(clips)
@@ -239,9 +290,12 @@ def _set_length(clip, n, far):
 
 def length(song, msg, far):
     """{clips, by: beats}. A longer clip ends where the next one starts, as in Live."""
-    clips, by = _sources(song, msg), _number(msg.get("by"))
+    clips, by = _sources(msg, far), _number(msg.get("by"))
+    if abs(by) < SAME:
+        yield
+        return [_ref(ti, c) for ti, c in clips]
     no_warp = [bool(c.is_audio_clip) and not c.warping for _, c in clips]   # there Live counts in seconds
-    if any(c.end_time - c.start_time + by < SHORTEST for _, c in clips):
+    if any(c.end_time - c.start_time + by < SHORTEST - SAME for _, c in clips):
         raise bad("bad_arg")
     if any(c.end_time + by > SONG_END for _, c in clips):
         raise bad("song_too_long")
@@ -259,7 +313,7 @@ def length(song, msg, far):
 
 def mute(song, msg, far):
     """{clips, on}"""
-    clips, on = _sources(song, msg), msg.get("on")
+    clips, on = _sources(msg, far), msg.get("on")
     if not isinstance(on, bool):
         raise bad("bad_arg")
     yield _pause(clips)
@@ -271,16 +325,16 @@ def mute(song, msg, far):
     return [_ref(ti, c) for ti, c in clips]
 
 
-def _place_for(song, ti, midi, start, n):
-    """The track, if a new clip can go there."""
-    target = _can_edit(song, ti)
+def _place_for(far, ti, midi, start, n):
+    """(track, start), if a new clip can go there."""
+    target = far.track(ti)
     if bool(target.has_midi_input) != midi:
         raise bad("wrong_track_kind")
     if start < 0:
         raise bad("bad_arg")
     if start + n > SONG_END:
         raise bad("song_too_long")
-    return target
+    return target, start + far.off(ti, start, start + n)
 
 
 def make(song, msg, far):
@@ -288,7 +342,7 @@ def make(song, msg, far):
     ti, start, n = to_int(msg.get("track")), _number(msg.get("start")), _number(msg.get("length"))
     if n < SHORTEST:
         raise bad("bad_arg")
-    target = _place_for(song, ti, True, start, n)
+    target, start = _place_for(far, ti, True, start, n)
     yield
     clip = target.create_midi_clip(start, n)
     far.changes += 1
@@ -301,19 +355,19 @@ def place(song, msg, far):
     if not slot.has_clip:
         raise bad("no_clip")
     clip = slot.clip
-    _place_for(song, ti, bool(clip.is_midi_clip), start, float(clip.length))
+    _, start = _place_for(far, ti, bool(clip.is_midi_clip), start, float(clip.length))
     yield
     return [_ref(ti, far.lay(ti, clip, start))]
 
 
 # ---- sections: a piece of the song on all tracks ----
-def _in(song, a, b):
+def _in(far, a, b):
     """[(track index, clip)] of all clips that sound between a and b, on tracks that can be changed."""
     found = []
-    for ti, t in enumerate(song.tracks):
-        here = [c for c in _clips(t) if c.start_time < b - SAME and c.end_time > a + SAME]
+    for ti in range(len(far.tracks)):
+        here = [c for start, end, _, c in far.clips(ti) if start < b - SAME and end > a + SAME]
         if here:
-            _can_edit(song, ti)
+            far.track(ti)
             found += [(ti, c) for c in here]
     if len(found) > MAX_CLIPS:
         raise bad("too_many")
@@ -338,7 +392,7 @@ def _range(msg):
 def section_clear(song, msg, far):
     """{start, end}"""
     a, b = _range(msg)
-    clips = _in(song, a, b)
+    clips = _in(far, a, b)
     yield _pause(clips)
     for ti, c in clips:
         _cut_out(ti, c, a, b, far)
@@ -355,7 +409,7 @@ def section_copy(song, msg, far):
         raise bad("bad_arg")
     if to + n > SONG_END:
         raise bad("song_too_long")
-    clips, old = _in(song, a, b), _in(song, to, to + n)
+    clips, old = _in(far, a, b), _in(far, to, to + n)
     yield NEXT_TICK if name else _pause(clips + old)
     pieces = []
     for ti, c in clips:
@@ -409,8 +463,9 @@ def locator(song, msg, far):
     if song.is_playing:
         raise bad("playing")
     yield NEXT_TICK
-    if _cue_at(song, at):
-        yield from _cues(song, [at], None, "", far)
+    there = _cue_at(song, at)
+    if there:
+        yield from _cues(song, [there.time], None, "", far)      # its own time: elsewhere the call would add one
     else:
         yield from _cues(song, [], at, name, far)
     return []
@@ -427,7 +482,8 @@ def _groups(song):
 
 
 class Runner(object):
-    def __init__(self, renew, clock=None, log=None):
+    def __init__(self, renew, clock=None, log=None, order=None):
+        self._order = order or (lambda song: None)     # a number for the list of tracks
         self._renew = renew        # the song is another one now
         self._clock = clock or time.perf_counter
         self._log = log or (lambda m: None)
@@ -438,10 +494,15 @@ class Runner(object):
         self._stood = None         # (position, start) before the edit
         self._edited = None        # the Set of the last edit
         self._back = 0             # ticks left to bring the song back there
+        self._before = None        # how all was, before a long edit
+        self._last = None          # (far, before, after) of a long edit
         self._state = {"n": 0, "state": "none", "error": "", "clips": [], "notes": []}
 
     def state(self, song):
         return self._state
+
+    def busy(self):
+        return self._song is not None
 
     def start(self, song, msg):
         """{op, ...}. A small edit is done in the answer, else the topic "edit" tells when."""
@@ -451,10 +512,14 @@ class Runner(object):
         fn = EDITS.get(op) if isinstance(op, str) else None
         if fn is None:
             raise bad("bad_arg")
+        if "order" in msg and msg["order"] != self._order(song):
+            raise bad("clip_changed")      # its track numbers name other tracks now
         far = Far(song)
         step = fn(song, msg, far)
         self._long = next(step) is NEXT_TICK      # the checks. They raise, and nothing has changed
         self._step, self._far, self._song = step, far, song
+        self._before = far.look() if self._long else None
+        self._last = None
         if not self._back:         # else it still stands where the edit before has put it
             self._stood = song.current_song_time, safe(lambda: song.start_time)
         self._state = {"n": self._state["n"] + 1, "state": "running", "error": "", "clips": [], "notes": []}
@@ -470,7 +535,7 @@ class Runner(object):
             self._go_back(song)
             return
         if song != self._song:     # another Set was opened, the old one is gone
-            self._step = self._far = self._song = self._result = None
+            self._step = self._far = self._song = self._result = self._last = None
             self._state = dict(self._state, state="failed", error="failed")
         elif self._begun:          # the hub calls this in the tick of the command too
             self._begun = False
@@ -501,7 +566,7 @@ class Runner(object):
             self._end(clips=done.value)
         except Exception as e:
             self._log("PushHack: arrangement edit failed: %r" % (e,))
-            self._end(error="failed")
+            self._end(error=e.code if isinstance(e, CommandError) else "failed")
 
     def _end(self, clips=(), error=""):
         far = self._far
@@ -519,11 +584,40 @@ class Runner(object):
         song, far, result = self._song, self._far, self._result
         self._far = self._song = self._result = None
         self._edited, self._back = song, BACK_TICKS
+        if result["clips"] and list(song.tracks) != far.tracks:
+            result["clips"] = []       # their numbers name other tracks now
         if _groups(song):
-            if result["error"] and far.changes:   # none made: that would take back what the user did
+            if result["error"] and self._long:
+                self._take_back(song, far, self._before)
+                far.clean()
+            elif result["error"] and far.changes:   # none made: that would take back what the user did
                 safe(song.undo)
             elif self._long:           # what comes next is not a part of this
                 safe(song.begin_undo_step)
                 safe(song.end_undo_step)
+                self._last = far, self._before, far.look()
+        if far.notes:
+            self._log("PushHack: arrangement edit: %s" % ", ".join(far.notes))
         self._state = result
         self._renew()
+
+    def _take_back(self, song, far, before, done=0):
+        """Undo until all is as before. done: how often already. If it never is, only the first undo counts."""
+        n = done
+        while far.look() != before:
+            if n >= TRIES or not safe(lambda: song.can_undo, False):
+                for _ in range(n - 1):
+                    safe(song.redo)
+                return
+            song.undo()
+            n += 1
+
+    def undo(self, song):
+        """Live's undo. A long edit that somebody's change has parted goes back as one."""
+        if self.busy():
+            raise bad("busy")
+        far, before, after = self._last or (None, None, None)
+        ours = self._last is not None and song == self._edited and far.look() == after
+        song.undo()
+        if ours and far.look() != after:       # else it was something else that went back
+            self._take_back(song, far, before, 1)

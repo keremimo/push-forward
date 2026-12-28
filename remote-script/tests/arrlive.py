@@ -23,16 +23,23 @@ class ArrClip(object):
         self.is_midi_clip, self.is_audio_clip = midi, not midi
         self.is_recording = False
         self.has_envelopes = False
+        self.gone = False         # an undo has put another object in its place
 
-    start_time = property(lambda self: self._start)
-    end_time = property(lambda self: self._end)
+    start_time = property(lambda self: self.alive()._start)
+    end_time = property(lambda self: self.alive()._end)
     length = property(lambda self: self._end - self._start)
+
+    def alive(self):
+        if self.gone:
+            raise RuntimeError("Live has no such clip any more")
+        return self
 
     def _unit(self):
         """Beats in one step of the loop: a second if there is no Warp."""
         return BEATS_A_SECOND if self.is_audio_clip and not self._v["warping"] else 1.0
 
     def _set(self, key, value):
+        self.alive()
         self._track.changed()
         v, n = self._v, self._end - self._start
         if key == "looping" and v["looping"] and not value:   # without loop, the loop is what shows
@@ -65,19 +72,21 @@ class ArrClip(object):
             self._v["loop_end"] = self._v["loop_start"] + (to - self._start) / self._unit()
 
     def clear_all_envelopes(self):
+        self.alive()
         self._track.changed()
         self.has_envelopes = False
 
     def to(self, track, start):
         c = copy.copy(self)
         c._v = dict(self._v)
+        c.gone = False
         c._track, c._start = track, float(start)
         c._end = float(start) + (self._end - self._start)
         return c
 
 
 for _key in ("looping", "loop_start", "loop_end", "start_marker", "end_marker", "warping", "muted", "name", "color"):
-    setattr(ArrClip, _key, property(lambda self, k=_key: self._v[k], lambda self, value, k=_key: self._set(k, value)))
+    setattr(ArrClip, _key, property(lambda self, k=_key: self.alive()._v[k], lambda self, value, k=_key: self._set(k, value)))
 
 
 class ArrTrack(object):
@@ -94,6 +103,8 @@ class ArrTrack(object):
     def arrangement_clips(self):
         if self.is_foldable:
             raise RuntimeError("Group tracks have no arrangement clips")
+        if self.song:
+            self.song.asked += len(self._clips)
         return tuple(self._clips)
 
     def changed(self):
@@ -138,12 +149,17 @@ class ArrTrack(object):
         return self._lay(ArrClip(self, start, start + length))
 
     def duplicate_clip_to_arrangement(self, clip, time):
+        clip.alive()
         self.changed()
-        return self._lay(clip.to(self, time))
+        new = clip.to(self, time)
+        if clip.is_audio_clip and not clip.warping and time >= 30000:
+            new._end = new._start + (new._end - new._start) * self.song.stretch
+        return self._lay(new)
 
     def delete_clip(self, clip):
+        clip.alive()
         self.changed()
-        if clip not in self._clips:
+        if clip not in self._clips or self.song and self.song.stuck and clip._start >= 30000:
             raise RuntimeError("The clip belongs to another track")
         self._clips.remove(clip)
         if clip.has_envelopes:
@@ -173,13 +189,17 @@ class ArrSong(object):
         self.is_playing = self.record_mode = False
         self.signature_numerator = self.signature_denominator = 4
         self.tempo = 120.0
+        self.stretch = 1.0        # tempo far behind the song, against the tempo in it
         self.loop, self.loop_start, self.loop_length = False, 0.0, 4.0
         self.punch_in = self.punch_out = False
+        self.stuck = False        # pieces far behind the song cannot be deleted
         self.calls = 0            # changes made
         self.fail_after = None    # this call fails, those behind it work again
         self.begins = self.ends = 0
         self._open = self._loose = False
         self._past = []
+        self._ahead = []          # what redo brings back
+        self.asked = 0            # how often somebody read the clips of a track
         self._tick = None         # how it was before this tick, if loose changes went on in it
 
     @property
@@ -202,11 +222,12 @@ class ArrSong(object):
         return max(ends + [self._time, self.loop_start + self.loop_length])
 
     def _now(self):
-        return ([([c.to(t, c._start) for c in t._clips], list(t.left)) for t in self.tracks],
+        return ([(t, [c.to(t, c._start) for c in t._clips], list(t.left)) for t in self.tracks],
                 [(c.time, c.name) for c in self.cue_points])
 
     def changed(self):
         self.calls += 1
+        self._ahead = []
         if self.calls == self.fail_after:
             raise RuntimeError("Live said no")
         if self._open == "empty" or not self._open and not self._loose:
@@ -234,12 +255,35 @@ class ArrSong(object):
             if not self._jump[1]:
                 self._time, self._jump = self._jump[0], None
 
+    can_undo = property(lambda self: bool(self._past))
+    can_redo = property(lambda self: bool(self._ahead))
+
     def undo(self):
+        self._ahead.append(self._now())
+        self._back_to(self._past.pop())
+
+    def redo(self):
+        self._past.append(self._now())
+        self._back_to(self._ahead.pop())
+
+    def _back_to(self, then):
         self._loose, self._tick = False, None
-        clips, cues = self._past.pop()
-        for t, (old, left) in zip(self.tracks, clips):
-            t._clips, t.left = old, left
+        clips, cues = then
+        for t in self.tracks:
+            for c in t._clips:
+                c.gone = True
+        self.tracks = [t for t, _, _ in clips]
+        for t, old, left in clips:
+            t._clips, t.left = [c.to(t, c._start) for c in old], list(left)
         self.cue_points = [Cue(a, n) for a, n in cues]
+
+    def foreign(self, change=None):
+        """For the tests: somebody else changes something, and it is a step of its own."""
+        self.begin_undo_step()
+        self.changed()
+        if change:
+            change()
+        self.end_undo_step()
 
     def set_or_delete_cue(self):
         self.changed()

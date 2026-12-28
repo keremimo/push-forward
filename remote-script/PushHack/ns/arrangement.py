@@ -8,7 +8,7 @@
 # shows up almost at once.
 
 from ..errors import CommandError
-from .arrange_edit import Runner
+from .arrange_edit import Runner, beats
 
 SNAPSHOT_EVERY_TICKS = 10         # update_display runs ~10x/s -> ~1 build/s
 BUILD_BUDGET_TICKS_PER_SEC = 200  # wait (build seconds x 200) ticks: <= ~5% of the time
@@ -41,8 +41,8 @@ def build_snapshot(song):
                 if _safe(lambda: c.muted, False):
                     muted.append(len(clips))
                 clips.append([
-                    round(float(c.start_time), 4),
-                    round(float(c.end_time), 4),
+                    beats(c.start_time),
+                    beats(c.end_time),
                     _safe(lambda: c.name, "") or "",
                     _safe(lambda: int(c.color), 0),
                 ])
@@ -57,7 +57,7 @@ def build_snapshot(song):
         })
     locators = []
     for cp in _safe(lambda: list(song.cue_points), []):
-        locators.append({"time": round(float(cp.time), 4), "name": _safe(lambda: cp.name, "") or ""})
+        locators.append({"time": beats(cp.time), "name": _safe(lambda: cp.name, "") or ""})
     return {
         "tracks": tracks,
         "locators": locators,
@@ -81,22 +81,37 @@ def build_position(song):
     }
 
 
+class Order(object):
+    """A number for the list of tracks: another one after a track came, went or moved, and in another Set."""
+
+    def __init__(self):
+        self._tracks, self._n = None, 0
+
+    def __call__(self, song):
+        tracks = list(song.tracks)
+        if tracks != self._tracks:
+            self._tracks, self._n = tracks, self._n + 1
+        return self._n
+
+
 class Feed(object):
     """Rate-limited snapshot shared by every subscriber."""
 
-    def __init__(self, log=None, clock=None):
+    def __init__(self, log=None, clock=None, busy=None, build=None):
         import time
+        self._busy = busy or (lambda: False)      # an edit runs: its pieces are not the song
         self._log = log or (lambda m: None)
         self._clock = clock or time.time
         self._tick = 0
         self._next = 0
+        self._build = build or (lambda song: build_snapshot(song))
         self._cache = None
 
     def snapshot(self, song):
         self._tick += 1
-        if self._cache is None or self._tick >= self._next:
+        if self._cache is None or self._tick >= self._next and not self._busy():
             t0 = self._clock()
-            self._cache = build_snapshot(song)
+            self._cache = self._build(song)
             took = self._clock() - t0
             self._next = self._tick + max(SNAPSHOT_EVERY_TICKS, int(took * BUILD_BUDGET_TICKS_PER_SEC))
             if took > 0.1:
@@ -162,16 +177,21 @@ def _toggles():
 
 
 def register(reg):
-    feed = Feed(lambda m: reg.log(m))
+    order = Order()
+
+    def build(song):
+        return dict(build_snapshot(song), order=order(song))
+    feed = Feed(lambda m: reg.log(m), busy=lambda: runner.busy(), build=build)
 
     def renew():
         feed.renew()
         reg.renew("arrangement")
-    runner = Runner(renew, log=lambda m: reg.log(m))
+    runner = Runner(renew, log=lambda m: reg.log(m), order=order)
+    reg.busy, reg.undo = runner.busy, runner.undo
     reg.command("arrangement", "edit", runner.start)
     reg.topic("edit", runner.state)
     reg.on_tick(runner.tick)
-    reg.command("arrangement", "snapshot", lambda song, msg: build_snapshot(song))
+    reg.command("arrangement", "snapshot", lambda song, msg: build(song))
     reg.command("arrangement", "position", lambda song, msg: feed.position(song))
     reg.command("arrangement", "bta", _bta)
     reg.command("arrangement", "select_clip", _select_clip)

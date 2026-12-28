@@ -136,11 +136,13 @@ pads that hold a chain), `set_drum_pad {note, mute, solo}`, `select_drum_pad {no
 `select_clip {track, start}`: selects the arrangement clip on `track` (an index) that starts at `start` (beats). The
 track becomes the selected track and the clip shows in the Detail view. Errors: `bad_track`, `bad_arg`, `no_clip`.
 
-In the snapshot, each track has `muted` (a list of indexes into `clips`) and `frozen`. The position has `record`
+In the snapshot, each track has `muted` (a list of indexes into `clips`) and `frozen`. `order` is a number for the list
+of tracks: it is another one after a track was added, deleted or moved, and in another Set. The position has `record`
 (true if Live's record mode is on).
 
 `edit {op, ...}` changes the arrangement. Times and lengths are in beats. A clip is `[track, start, end]`, as in the
-snapshot.
+snapshot. Send `order` from the snapshot too: if the tracks have another order now, the edit is refused with
+`clip_changed`. Without it, an edit can change a clip on another track.
 
 | `op` | Fields | What it does |
 |---|---|---|
@@ -161,14 +163,23 @@ A clip that comes to a place where another clip is replaces that part of it. The
 The answer and the topic `edit` are `{n, state, error, clips, notes}`. `n` counts the edits. `state` is `running`, `done` or
 `failed` (`none` before the first edit). `clips` are the clips to select next. `notes` has `no_locator` if no locator
 was set because Live was playing. A small edit is `done` in the answer. An edit of more than 16 clips, or with a
-locator, takes more than one tick: wait for the topic. Do not send `transport.undo` while an edit runs.
+locator, takes more than one tick: wait for the topic. `notes` has `pieces_left` if Live did not delete a piece (see
+below). Until an edit ends, `transport.undo` and `transport.redo` answer `busy`, and the topic `arrangement` keeps the song
+from before.
 
-Each edit is one step for Live's Undo. An edit that fails halfway is taken back.
+Each edit is one step for Live's Undo. An edit that fails halfway is taken back. If something else changes in Live during a
+long edit, Live makes more than one step of it. `transport.undo` then takes back the whole edit. The Undo button of the
+Push takes back one step for each press.
+
+A new clip that comes within 0.001 beat of the edge of another clip, or of the start of the song, meets it exactly.
 
 Errors in the answer, and then nothing has changed: `busy` (an edit is running), `clip_changed` (no clip with this track,
 start and end is there now), `bad_target` (a group track, or no such track), `track_frozen`, `recording` (the track is
 recording), `wrong_track_kind`, `not_warped` (an audio clip without Warp cannot get longer), `song_too_long` (a clip ends
 after beat 30000), `too_many`, `playing` (a locator cannot be set while Live plays), `no_clip`, `bad_arg`.
+
+An edit that fails later has `failed` as `error`, or `not_warped`: an audio clip without Warp cannot be cut in a song where
+the tempo changes. Both are taken back.
 
 The script makes pieces of clips after beat 40000 and deletes them again before the edit ends. The automation in a clip
 moves with it, and goes when the clip is deleted. The play position stays where it was.

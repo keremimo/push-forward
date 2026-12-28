@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from arrlive import ArrSong as LiveSong, ArrTrack as LiveTrack  # noqa: E402
 from fakes import FakeSong, FakeTrack  # noqa: E402
 from PushHack.hub import Hub  # noqa: E402
-from PushHack.ns import arrangement as arr  # noqa: E402
+from PushHack.ns import arrange_edit, arrangement as arr  # noqa: E402
 
 
 class Clip(object):
@@ -138,6 +138,46 @@ class EditTest(unittest.TestCase):
             self.assertEqual(len(slow), 2)
         finally:
             arr.build_snapshot = real
+
+    def test_another_order_of_the_tracks_is_told_and_refused(self):
+        self.song = LiveSong([LiveTrack("A").put(0, 8, "a"), LiveTrack("B").put(0, 8, "b")])
+        self.ask(id=1, cmd="subscribe", topics=["arrangement"])
+        self.hub.tick()
+        order = self.events("arrangement")[0]["order"]
+        self.assertEqual(self.ask(id=2, ns="arrangement", cmd="snapshot")["data"]["order"], order)
+        edit = dict(ns="arrangement", cmd="edit", op="mute", clips=[[1, 0, 8]], on=True)
+        self.assertTrue(self.ask(id=3, order=order, **edit)["ok"])
+        self.song.tracks.reverse()
+        self.assertEqual(self.ask(id=4, order=order, **edit)["error"], "clip_changed")
+        self.assertFalse(self.song.tracks[1].arrangement_clips[0].muted)
+        new = self.ask(id=5, ns="arrangement", cmd="snapshot")["data"]["order"]
+        self.assertNotEqual(new, order)
+        self.assertTrue(self.ask(id=6, order=new, **edit)["ok"])
+        self.assertTrue(self.ask(id=7, **edit)["ok"])            # a client that does not say
+
+    def test_nobody_sees_or_undoes_half_an_edit(self):
+        self.song = LiveSong([LiveTrack("A")])
+        for i in range(40):
+            self.song.tracks[0].put(4 * i, 4 * i + 4)
+        clips = [[0, 4 * i, 4 * i + 4] for i in range(40)]
+        self.ask(id=1, cmd="subscribe", topics=["arrangement"])
+        self.hub.tick()
+        self.addCleanup(setattr, arrange_edit, "SLICE", arrange_edit.SLICE)
+        arrange_edit.SLICE = 0        # one change in each tick
+        self.ask(id=2, ns="arrangement", cmd="edit", op="move", clips=clips, by=200)
+        codes, seen = [], []
+        for _ in range(200):
+            codes.append(self.ask(id=3, ns="transport", cmd="undo").get("error"))
+            codes.append(self.ask(id=3, ns="transport", cmd="redo").get("error"))
+            self.song.next_tick()
+            self.hub.tick()
+            seen += self.events("arrangement")
+            if seen:
+                break
+        self.assertEqual(set(codes), {"busy"})
+        self.assertEqual([c[:2] for c in seen[0]["tracks"][0]["clips"]], [[4.0 * i + 200, 4.0 * i + 204] for i in range(40)])
+        self.assertTrue(self.ask(id=4, ns="transport", cmd="undo")["ok"])
+        self.assertEqual(self.song.tracks[0].arrangement_clips[0].start_time, 0)
 
     def test_a_locator_needs_the_next_tick(self):
         out = self.ask(id=1, ns="arrangement", cmd="edit", op="locator", at=8, name="Drop")
