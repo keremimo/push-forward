@@ -1116,8 +1116,10 @@ share Push's Session button (above Layout). It declares
 - The app opens when you press Session. If you hold Session for 0.5 s or
   more, the app shows for that time only, as Push's own views do: when you
   let go, you are back where you were (Live's clips or the notes).
-- In the app, Session and Note act when you press them, as in Live, not when
-  you let them go. So an app cannot use Session for something of its own.
+- In the app, Session acts when you let it go, and only after a short tap
+  (less than 0.5 s) without a pad or another button. A longer hold belongs
+  to the app.
+- Note acts when you press it, as in Live, not when you let it go.
 - If Live must change its layout, push-manager presses that button in Live.
   The lights change when Live has the new layout, 150 ms later at most. So the
   old layout does not show in between.

@@ -3,7 +3,7 @@
 
 use super::home::{self, Entry, Lit, View};
 use super::list;
-use super::surface::{Io, Owner, is_view};
+use super::surface::{Held, Io, Owner, is_view};
 use super::surface_http::ascii;
 use super::{OURS, Push, ask, lock, log};
 use push_midi::Addr;
@@ -86,11 +86,32 @@ impl Gesture {
     }
 }
 
+/// The Session button, while it is down.
+#[derive(Default)]
+struct Tap {
+    since: Option<Instant>,
+    used: bool,
+}
+
+impl Tap {
+    fn down(&mut self, now: Instant) {
+        (self.since, self.used) = (Some(now), false);
+    }
+
+    fn up(&mut self, now: Instant) -> Option<Held> {
+        let since = self.since.take()?;
+        Some(match self.used {
+            _ if now.duration_since(since) >= HOLD => Held::Long,
+            true => Held::Used,
+            false => Held::Tapped,
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct Desk {
     gesture: Mutex<Gesture>,
-    /// Session is down, since then.
-    session: Mutex<Option<Instant>>,
+    tap: Mutex<Tap>,
     /// What Home lit last: only what is new goes to the Push. None: all is new.
     lit: Mutex<Option<(Lit, Lit)>>,
     /// The owner leaves the pads to Live.
@@ -105,7 +126,7 @@ impl Desk {
         g.alone = false;
         g.taps = 0;
         drop(g);
-        *lock(&self.session) = None;
+        lock(&self.tap).since = None;
     }
 
     fn forget(&self) {
@@ -197,25 +218,32 @@ impl Push {
     /// Session and Note, for the app that shares Push's Session button.
     fn layout_cc(self: &Arc<Self>, cc: u8, down: bool) {
         let shift = lock(&self.desk.gesture).shift;
-        let mut session = lock(&self.desk.session);
+        let mut tap = lock(&self.desk.tap);
         match (cc, down) {
             (CC_SESSION, true) if !shift => {
-                *session = Some(Instant::now());
+                tap.down(Instant::now());
                 let was = self.pad_mode();
                 self.surface_soon(move |s, io| s.session_down(io, was));
             }
             (CC_SESSION, false) => {
-                if let Some(since) = session.take() {
-                    let long = since.elapsed() >= HOLD;
-                    self.surface_soon(move |s, io| s.session_up(io, long));
+                if let Some(held) = tap.up(Instant::now()) {
+                    self.surface_soon(move |s, io| s.session_up(io, held));
                 }
             }
-            (CC_NOTE, true) if !shift => self.surface_soon(|s, io| s.note_down(io)),
+            (_, true) if super::lights::has_light(cc) => {
+                tap.used = true;
+                if cc == CC_NOTE && !shift {
+                    self.surface_soon(|s, io| s.note_down(io));
+                }
+            }
             _ => {}
         }
     }
 
     pub(super) fn surface_pad(&self, note: u8, velocity: u8) {
+        if note >= PAD_NOTE_MIN && velocity > 0 {
+            lock(&self.desk.tap).used = true;
+        }
         if !self.direct() && self.surface().owner().0 == Owner::Home {
             self.surface_soon(move |s, io| s.home_pad(io, note, velocity));
         }
@@ -446,6 +474,25 @@ mod tests {
     fn all(g: &mut Gesture, presses: &[(u8, bool)]) -> Vec<Fired> {
         let fired = presses.iter().map(|(cc, down)| g.cc(*cc, *down));
         fired.filter(|f| *f != Fired::Nothing).collect()
+    }
+
+    #[test]
+    fn how_session_is_held() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut t = Tap::default();
+        assert_eq!(t.up(at(0)), None); // its press was not for us
+        t.down(at(0));
+        assert_eq!(t.up(at(499)), Some(Held::Tapped));
+        assert_eq!(t.up(at(500)), None); // once
+        t.down(at(1000));
+        t.used = true; // a pad, another button
+        assert_eq!(t.up(at(1100)), Some(Held::Used));
+        t.down(at(2000));
+        assert_eq!(t.up(at(2100)), Some(Held::Tapped));
+        t.down(at(3000));
+        t.used = true;
+        assert_eq!(t.up(at(3500)), Some(Held::Long));
     }
 
     #[test]

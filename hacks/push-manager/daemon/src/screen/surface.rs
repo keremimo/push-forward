@@ -85,6 +85,16 @@ struct Session {
     events: Sender<Event>,
 }
 
+/// How the Session button was held, when it is let go.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Held {
+    /// Short and alone.
+    Tapped,
+    /// Short, and something else was pressed meanwhile.
+    Used,
+    Long,
+}
+
 /// Name and data, for the app.
 pub type Event = (&'static str, Value);
 
@@ -424,13 +434,11 @@ impl Surface {
             .next()
     }
 
-    /// At the press, as in Live: into the app or out of it. `was`: Live's pads before the press.
+    /// Opens the app at once. In the app it waits: held with a pad it is the app's. `was`: Live's pads
+    /// before the press.
     pub fn session_down(&mut self, io: &dyn Io, was: u8) {
         self.look = None;
         let Some(app) = self.sharer(io) else { return };
-        if self.owns(&app) {
-            return self.layout(io, CC_SESSION);
-        }
         // from the notes: whichever of the two was there last
         let its = was == CC_SESSION || self.app_last;
         let there = self.sessions.contains_key(&app);
@@ -441,13 +449,16 @@ impl Surface {
         }
     }
 
-    /// Held long, the app was there for that time only, as Push's own views.
-    pub fn session_up(&mut self, io: &dyn Io, long: bool) {
-        let look = self.look.take().filter(|_| long);
-        if let Some(was) = look
-            && self.sharer(io).is_some_and(|app| self.owns(&app))
-        {
-            self.layout(io, was);
+    pub fn session_up(&mut self, io: &dyn Io, held: Held) {
+        let look = self.look.take();
+        if !self.sharer(io).is_some_and(|app| self.owns(&app)) {
+            return;
+        }
+        match (look, held) {
+            // as Push's own views: for that time only
+            (Some(was), Held::Long) => self.layout(io, was),
+            (None, Held::Tapped) => self.layout(io, CC_SESSION),
+            _ => {}
         }
     }
 
