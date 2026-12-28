@@ -80,7 +80,8 @@ Live's Log.txt), `bad_arg`, `no_changes`, `bad_track`, `bad_scene`, `bad_device`
 ## Namespaces
 
 ### transport
-`get` (playing, tempo, beat, signature, loop, punch, metronome, record, undo state), `play`, `stop`,
+`get` (playing, tempo, beat, signature, loop, punch, metronome, record, undo state), `play {from}` (`from`: the beat to start at. Without it, Live
+starts at its own start mark, not at the play position), `stop`,
 `play_toggle`, `continue`, `set_tempo {v}`, `set_time {v}`, `set_loop {start, length}`,
 `set_loop_on {on}`, `set_punch_in {on}`, `set_punch_out {on}`,
 `set {metronome, record_mode, session_record, overdub, groove_amount, swing}`, `undo`, `redo`,

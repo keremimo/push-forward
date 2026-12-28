@@ -486,6 +486,17 @@ class NotesAndModesTest(Base):
 
 
 class TransportExtrasTest(Base):
+    def test_play_from_a_place(self):
+        s = self.song
+        s.start_time = s.current_song_time = 3.0
+        self.ok("transport", "play")
+        self.assertEqual((s.is_playing, s.start_time, s.current_song_time), (True, 3.0, 3.0))
+        s.is_playing = False
+        self.ok("transport", "play", **{"from": 16})
+        self.assertEqual((s.is_playing, s.start_time, s.current_song_time), (True, 16.0, 16.0))
+        self.ok("transport", "play", **{"from": -4})
+        self.assertEqual(s.start_time, 0.0)
+
     def test_set_undo_tap_jump(self):
         self.ok("transport", "set", metronome=True, record_mode=True, overdub=True, groove_amount=3, swing=-1)
         s = self.song

@@ -12,6 +12,7 @@ class Registry(object):
         self._renewed = set()
         self.log = lambda msg: None   # the hub points this at Live's log
         self.undo = lambda song: song.undo()   # a namespace with edits over many ticks has its own
+        self.redo = lambda song: song.redo()
         self.busy = lambda: False              # such an edit runs
 
     def command(self, ns, name, fn):

@@ -187,7 +187,15 @@ def register(reg):
         feed.renew()
         reg.renew("arrangement")
     runner = Runner(renew, log=lambda m: reg.log(m), order=order)
-    reg.busy, reg.undo = runner.busy, runner.undo
+
+    def undo(song):
+        runner.undo(song)
+        renew()
+
+    def redo(song):
+        song.redo()
+        renew()
+    reg.busy, reg.undo, reg.redo = runner.busy, undo, redo
     reg.command("arrangement", "edit", runner.start)
     reg.topic("edit", runner.state)
     reg.on_tick(runner.tick)

@@ -38,6 +38,9 @@ def _get(song, msg):
 
 
 def _play(song, msg):
+    """{from}: this beat. Without it Live starts at its start mark, wherever the song stands."""
+    if msg.get("from") is not None:
+        song.current_song_time = song.start_time = max(0.0, float(msg["from"]))
     song.start_playing()
 
 
@@ -111,7 +114,7 @@ def _redo(reg):
             raise CommandError("busy")
         if not song.can_redo:
             raise CommandError("nothing_to_redo")
-        song.redo()
+        reg.redo(song)
     return fn
 
 

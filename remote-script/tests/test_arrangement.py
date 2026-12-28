@@ -179,6 +179,18 @@ class EditTest(unittest.TestCase):
         self.assertTrue(self.ask(id=4, ns="transport", cmd="undo")["ok"])
         self.assertEqual(self.song.tracks[0].arrangement_clips[0].start_time, 0)
 
+    def test_the_song_comes_at_once_after_undo_and_redo(self):
+        self.song = LiveSong([LiveTrack("A").put(0, 8, "a")])
+        self.ask(id=1, cmd="subscribe", topics=["arrangement"])
+        self.ask(id=2, ns="arrangement", cmd="edit", op="move", clips=[[0, 0, 8]], by=4)
+        self.song.next_tick()
+        self.hub.tick()
+        self.events("arrangement")
+        for cmd, start in (("undo", 0), ("redo", 4)):
+            self.assertTrue(self.ask(id=3, ns="transport", cmd=cmd)["ok"])
+            self.hub.tick()
+            self.assertEqual([e["tracks"][0]["clips"][0][0] for e in self.events("arrangement")], [start], cmd)
+
     def test_a_locator_needs_the_next_tick(self):
         out = self.ask(id=1, ns="arrangement", cmd="edit", op="locator", at=8, name="Drop")
         self.assertEqual(out["data"]["state"], "running")
