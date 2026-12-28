@@ -411,6 +411,10 @@ impl Push {
             let _ = self.midi.cc(0, cc, 0);
         }
         self.list.no_questions(0);
+        if !self.intercept() {
+            self.lights_taken(); // some went dark just now
+            self.me().restore_soon();
+        }
         log!("list: closed");
     }
 

@@ -4,6 +4,7 @@
  *   Push3 pending  cancel already waiting when the hook does its own file work: hook part ends whole, then the thread
  *   Push3 plugins  flag show-plugins: logging file of Python has our script at its end, all else is real
  *   Push3 unseen   browser code without a logging file before it: one line in the log
+ *   Push3 lights   lights file: whose it is, each light that Push3 sends, held back or not
  *   Push3 full     no room for the shared files: Push3 lives, frames and events go through
  *   Push3 submit   first call is libusb_submit_transfer
  *   Push3 load     the shared files are there and Push3 can use them
@@ -268,6 +269,47 @@ static void test_pending(void) {   /* run.sh made midiflt a folder: hook could n
     check(in_log("MIDI    ep=0x03 OUT"), "other thread can log after that");
 }
 
+static void light(int fd, unsigned char type, unsigned char channel, unsigned char n, int value, unsigned char *e) {
+    memset(e, 0, 28);
+    e[0] = type; e[16] = channel;
+    if (type == 10) { e[20] = n; memcpy(e + 24, &value, 4); } else { e[17] = n; e[18] = (unsigned char)value; }
+    write(fd, e, 28);   /* real one fails: node without driver. hook part runs before */
+}
+
+static void test_lights(void) {
+    struct stat st;
+    unsigned char e[28];
+    char boot[9] = { 0 };
+    int zero = 1, plain, seq = open("/dev/snd/seq", O_PATH), id = open("/proc/sys/kernel/random/boot_id", O_RDONLY);
+    if (stat(DIR "lights", &st) != 0) { check(0, "lights is there"); return; }
+    check(st.st_size == 1040, "lights has its size");
+    volatile uint32_t *w = map(DIR "lights", 1040), *all = w + 4;
+    unsigned char *filt = map(DIR "midiflt", 16);
+    check(w[0] == 0x4C495445 && w[1] == 1, "magic and version");
+    check(read(id, boot, 8) == 8 && w[2] == (uint32_t)getpid() && w[3] == strtoul(boot, NULL, 16), "this Push3, this boot");
+    for (int i = 0; i < 256; i++) zero &= all[i] == 0;
+    check(zero, "a new Push3 has sent no light: nothing of the last one");
+    filt[4] = 0;
+    light(seq, 6, 0, 60, 21, e);
+    check(all[60] == 0x1501 && e[0] == 6, "filter off: pad noted, and sent");
+    filt[4] = 1;
+    light(seq, 10, 0, 85, 127, e);
+    check(all[128 + 85] == 0x7F01 && e[0] == 0, "filter on: button noted, and held back");
+    light(seq, 10, 8, 85, 3, e);
+    check(all[128 + 85] == 0x08037F01, "it pulses");
+    filt[4] = 0;
+    /* number of a text file, then the sequencer's: "no sequencer" must not stick */
+    plain = open("/tmp/text", O_RDWR | O_CREAT, 0600);
+    check(write(plain, "a line of text, long enough for it\n", 35) == 35, "text goes through");
+    light(plain, 6, 0, 61, 9, e);
+    check(all[61] == 0, "an event into a file is no light");
+    dup2(seq, plain);
+    light(plain, 6, 0, 62, 9, e);
+    check(all[62] == 0x0901, "number used again for the sequencer: noted");
+    errno = 77;
+    check(write(open("/tmp/text", O_RDWR), e, 28) == 28 && errno == 77, "errno after a good write");
+}
+
 static void test_full(void) {
     static unsigned char head[16] = { 0xFF, 0xCC, 0xAA, 0x88 }, wire[FRAME];
     void *ev = NULL;
@@ -335,8 +377,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(what, "pending")) test_pending();
     else if (!strcmp(what, "plugins")) test_plugins();
     else if (!strcmp(what, "unseen")) test_unseen();
+    else if (!strcmp(what, "lights")) test_lights();
     else if (!strcmp(what, "full")) test_full();
-    else if (!strcmp(what, "load")) check(in_log("shm=0x") && in_log("mirror: ready") && in_log("midi_filt: initialized"), "all shared files in use");
+    else if (!strcmp(what, "load")) check(in_log("shm=0x") && in_log("mirror: ready") && in_log("midi_filt: initialized") && in_log("lights: ready"), "all shared files in use");
     else if (!strcmp(what, "submit")) {
         unsigned char d[4] = { 1, 2, 3, 4 };
         struct libusb_transfer t = { .ep = 0x83, .length = 4, .buf = d };

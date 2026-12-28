@@ -5,7 +5,7 @@ use crate::link::{Link, clock};
 use crate::map::fake::{self, Now};
 use crate::map::{Access, Map, reserve};
 use crate::mirror::from_wire;
-use crate::{Filter, Mirror, NoHook, Pass, Screen, Watch};
+use crate::{Filter, Lights, Mirror, NoHook, Pass, Screen, Watch};
 use push_draw::{Frame, new_frame, to_wire};
 use push_shm::*;
 use rustix::io::Errno;
@@ -138,6 +138,89 @@ fn mirror_gives_the_picture() {
         (false, None, 0)
     );
     assert!(!dir.0.join("none").exists());
+}
+
+/// `lights` of Push3 number `pid`, and a /proc where 7 is a Push3 and 8 is not.
+fn lights(pid: u32, boot: u32, some: &[(usize, u32)]) -> Vec<u8> {
+    let mut f = file([LIGHTS_MAGIC, LIGHTS_VERSION, pid, boot], 1040);
+    for (place, light) in some {
+        f[16 + 4 * place..][..4].copy_from_slice(&light.to_le_bytes());
+    }
+    f
+}
+fn proc(dir: &Folder) -> PathBuf {
+    let proc = dir.0.join("proc");
+    for (path, text) in [
+        (
+            "sys/kernel/random/boot_id",
+            "dec0e6c4-0000-4000-8000-000000000000\n",
+        ),
+        ("7/comm", "Push3\n"),
+        ("8/comm", "sh\n"),
+    ] {
+        let path = proc.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    proc
+}
+const BOOT: u32 = 0xdec0_e6c4;
+
+#[test]
+fn lights_as_push3_wants_them() {
+    let dir = Folder::new();
+    let path = dir.0.join("lights");
+    let some = [
+        (60, light_after(0, 0, 21)),
+        (128 + 85, light_after(light_after(0, 0, 5), 8, 9)),
+    ];
+    put(&path, &lights(7, BOOT, &some));
+    let l = Lights::at(&path, &proc(&dir));
+    assert!(l.read().is_none(), "ensure connects");
+    l.ensure();
+    let got = l.read().unwrap();
+    let sends = |s: [Option<(u8, u8)>; 2]| s.into_iter().flatten().collect::<Vec<_>>();
+    assert_eq!(sends(got.pad(60)), [(0, 21)]);
+    assert_eq!(sends(got.button(85)), [(0, 5), (8, 9)]);
+    // Push3 never lit it: dark. What stands there now is a hack's
+    assert_eq!(sends(got.pad(61)), [(0, 0)]);
+    assert_eq!(sends(got.button(60)), [(0, 0)]);
+}
+
+// An older hook leaves the file as it was, and so does a Push3 without the hook.
+#[test]
+fn old_lights_do_not_count() {
+    let dir = Folder::new();
+    let (path, proc) = (dir.0.join("lights"), proc(&dir));
+    let one = [(60, light_after(0, 0, 21))];
+    let reads = |bytes: &[u8]| {
+        put(&path, bytes);
+        let l = Lights::at(&path, &proc);
+        l.ensure();
+        l.read().is_some()
+    };
+    assert!(reads(&lights(7, BOOT, &one)));
+    assert!(!reads(&lights(8, BOOT, &one)), "another program");
+    assert!(!reads(&lights(9, BOOT, &one)), "no program");
+    assert!(!reads(&lights(7, BOOT + 1, &one)), "before the last start");
+    assert!(!reads(&lights(7, BOOT, &[])), "no light yet");
+    assert!(!reads(&lights(7, BOOT, &one)[..1039]), "short");
+    let mut other = lights(7, BOOT, &one);
+    other[4] = 2;
+    assert!(!reads(&other), "another version");
+}
+
+#[test]
+fn lights_follow_a_new_file() {
+    let dir = Folder::new();
+    let path = dir.0.join("lights");
+    let l = Lights::at(&path, &proc(&dir));
+    put(&path, &lights(7, BOOT, &[(60, light_after(0, 0, 21))]));
+    l.ensure();
+    assert!(!l.recheck());
+    put(&path, &lights(7, BOOT, &[(60, light_after(0, 0, 3))]));
+    assert!(l.recheck());
+    assert_eq!(l.read().unwrap().pad(60), [Some((0, 3)), None]);
 }
 
 // Push Display was installed anew: the folder is new, we have the deleted file.

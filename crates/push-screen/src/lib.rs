@@ -1,6 +1,6 @@
 //! The files shared with the screen hook inside Push3, from push-manager's side: `framebuf` (what
 //! we draw), `mirror` (what the screen really shows), `midiflt` and `midipass` (which buttons Live
-//! gets). And the screen over USB while Push3 is stopped. Same bytes as the Go code:
+//! gets), `lights` (what Live's own lights are). And the screen over USB while Push3 is stopped. Same bytes as the Go code:
 //! tests/recorded.rs replays what it stored.
 //!
 //! Only one program may draw: `Screen`. Another one that wants to see the picture takes `Watch`, which
@@ -17,6 +17,7 @@
 //! program (SIGBUS). Nobody cuts these files: the hook and push-manager only make them longer.
 
 mod filter;
+mod lights;
 mod link;
 mod map;
 mod mirror;
@@ -27,6 +28,7 @@ mod usb;
 mod usbfs;
 
 pub use filter::{Filter, Pass};
+pub use lights::{Lights, Lit, Sends};
 pub use mirror::Mirror;
 pub use screen::{NoHook, Screen, Watch};
 #[cfg(target_os = "linux")]

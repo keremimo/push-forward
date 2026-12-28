@@ -293,18 +293,17 @@ impl Io for Push {
     fn screen_only(&self) {
         self.desk.pads_live.store(false, Ordering::Relaxed);
         self.desk.forget();
-        self.clear_lights(0);
-        self.set_filter(false, Pass::default());
+        self.lights_back(|| self.set_filter(false, Pass::default()));
     }
 
-    /// All lights dark first: Live paints only those that it has on. The painting is asked for here too, as
-    /// `watch_intercept` does not see an app that had the surface for a moment only.
+    /// The lights are asked for here too, as `watch_intercept` does not see an app that had the surface for a
+    /// moment only.
     fn release(&self) {
         self.desk.pads_live.store(false, Ordering::Relaxed);
         self.desk.forget();
-        self.clear_lights(0);
-        self.free();
-        self.me().restore_soon();
+        self.lights_back(|| {
+            self.free();
+        });
     }
 
     /// While Live still has the buttons. `held`: Live thinks that Help is down.

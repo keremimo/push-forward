@@ -55,6 +55,7 @@ pub fn start() {
     shm::framebuf_init();
     shm::mirror_init();
     shm::filter_init();
+    shm::lights_init();
     let (pid, uid) = shm::ids();
     logf!(
         "=== push_hook loaded: pid={pid} uid={uid} comm=Push3 bulk={} submit={} shm={} seq_input={} ===\n",
@@ -172,25 +173,15 @@ pub fn input_passes(filter: &push_shm::MidiFilter, event: &[u8; 28]) -> bool {
 
 // --- LEDs ---
 
-const FD_CACHE: usize = 4096;
-const SEQ: u8 = 1;
-const OTHER: u8 = 2;
-static FD_KIND: [AtomicU8; FD_CACHE] = [const { AtomicU8::new(0) }; FD_CACHE]; // 0 = not known
 static LED_HELD: AtomicU64 = AtomicU64::new(0);
 static LED_LOGGED: AtomicU64 = AtomicU64::new(0);
 static LED_NEXT_LOG: AtomicI64 = AtomicI64::new(0);
 
-/// sequencer? answer "no" is kept. "yes" is asked again each time: number may be closed and reused.
-pub fn is_sequencer(fd: c_int) -> bool {
-    let Some(kind) = usize::try_from(fd).ok().and_then(|fd| FD_KIND.get(fd)) else {
-        return false;
-    };
-    if kind.load(Relaxed) == OTHER {
-        return false;
-    }
-    let yes = shm::is_sequencer(fd);
-    kind.store(if yes { SEQ } else { OTHER }, Relaxed);
-    yes
+/// Push3 sends lights: note what each wants to be, held back or not. push-manager paints from that
+/// when Live gets the surface back.
+pub fn note_lights(events: &[u8]) {
+    midi::each_light(events, shm::light);
+    shm::lights_noted();
 }
 
 /// Push3 lights LEDs while a hack owns the surface: hold back what is not left to Live.

@@ -98,7 +98,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `GET` | `/api/surface` | Home: who owns the surface (`owner`: `outside`, `home` or `app`), the app that owns it, the last app, Home's `entries` in order (`ID`, `Label`, `App`, `Color`, `Star`, `Super`, `HasDeviceView`, `DeviceView`, `Running`, `Status`...), and `device_view` (an app standing in for Push's device view, see [The device view](#the-device-view)). A 404 here means a push-manager without Home. See [Home](#home-the-switcher). |
 | `GET` | `/api/surface/session?app=<id>&pass_cc=<cc,...>` | An app's session: server-sent events kept open while the app runs. Events: `ready`, `focus` (`{"input": true}`: the app owns the surface), `blur` (it does not), and a `: ping` comment every second. `pass_cc` are the buttons that still reach Live while the app owns the surface. 404 for an id that is not an installed, enabled hack with `surface` in its `hack.json`. A new session for the same app replaces the old one. |
 | `POST` | `/api/surface/status` | `{"app", "lines": ["...", "..."]}`: the two lines on the app's card in Home (ASCII, about 14 characters show). 409 without a session. |
-| `POST` | `/api/surface/input` | `{"app", "input": false}`: the owning app keeps the screen and gives the pads and buttons to Live (Stacks' listen mode); `true` takes them back. Giving them to Live switches every LED off first, and Live repaints its own. 409 if the app does not own the surface. |
+| `POST` | `/api/surface/input` | `{"app", "input": false}`: the owning app keeps the screen and gives the pads and buttons to Live (Stacks' listen mode); `true` takes them back. Giving them to Live brings Live's own LEDs back at once. 409 if the app does not own the surface. |
 | `POST` | `/api/surface/leave` | `{"app", "to": "live"\|"home"}`: the owning app gives the surface up (its own LIVE button). |
 | `POST` | `/api/surface/open` | `{"id"}`: open an entry as if chosen in Home (a hack's web panel). 409 while another app owns the surface. |
 | `POST` | `/api/surface/star` | `{"id", "star": bool, "super": bool}`: star an entry, or make it the superstar (only one; a superstar is always starred). Saved in `ui_tabs.json`. |
@@ -1142,7 +1142,7 @@ presses Session or Note in Live for you.
   is a flag (short or long press) in the power-state SysEx on the Push's
   Live Port, and Push3 asks "shut down?" a second later. Nothing latches. After Cancel, Shift + Help opens Home
   again.
-- push-manager gives the surface to Live when it starts. If the buttons were taken, it also repaints Live's LEDs once MIDI is up.
+- push-manager gives the surface to Live when it starts. If the buttons were taken, it also sends Live's LEDs again once MIDI is up.
   Apps connect again by themselves.
 
 ### Who owns the surface

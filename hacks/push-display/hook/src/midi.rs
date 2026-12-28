@@ -75,35 +75,61 @@ pub fn input_passes(p: &Pass, event: &[u8; EVENT]) -> bool {
     }
 }
 
+/// where the event after this one starts. None: C spins here, we stop.
+fn next(event: &[u8; EVENT], off: usize) -> Option<usize> {
+    let ext = if event[1] & LENGTH_VARIABLE != 0 {
+        u32::from_ne_bytes([event[16], event[17], event[18], event[19]])
+    } else {
+        0
+    };
+    // C adds in 32 bits, so step wraps. same here.
+    let step = (EVENT as u32).wrapping_add(ext) as usize;
+    (step != 0).then(|| off.saturating_add(step))
+}
+
+/// lights in Push3's write to the sequencer: place in push_shm::Lights, channel, value.
+pub fn each_light(buf: &[u8], mut light: impl FnMut(usize, u8, u8)) {
+    let mut at = Some(0);
+    while let Some(off) = at
+        && let Some(event) = buf.get(off..).and_then(|b| b.first_chunk::<EVENT>())
+    {
+        let channel = event[16] & 15;
+        let note = usize::from(event[17]);
+        match event[0] {
+            NOTEON if note < 128 && event[18] < 128 => light(note, channel, event[18]),
+            NOTEOFF if note < 128 => light(note, 0, 0),
+            CONTROLLER => {
+                let value = u32::from_ne_bytes([event[24], event[25], event[26], event[27]]);
+                if let (cc @ 0..128, value @ 0..128) = (param(event), value) {
+                    light(128 + cc as usize, channel, value as u8);
+                }
+            }
+            _ => {}
+        }
+        at = next(event, off);
+    }
+}
+
 /// Push3's write to the sequencer (LEDs): held note and CC events get type 0.
 /// returns how many.
 pub fn filter_write(p: &Pass, buf: &mut [u8]) -> usize {
     let mut held = 0;
-    let mut off = 0;
-    while let Some(event) = buf
-        .get_mut(off..)
-        .and_then(|b| b.first_chunk_mut::<EVENT>())
+    let mut at = Some(0);
+    while let Some(off) = at
+        && let Some(event) = buf
+            .get_mut(off..)
+            .and_then(|b| b.first_chunk_mut::<EVENT>())
     {
         let hold = match event[0] {
             NOTEON | NOTEOFF => !(p.pads && is_pad(event[17])),
             CONTROLLER => !cc_passes(p, param(event)),
             _ => false,
         };
-        let ext = if event[1] & LENGTH_VARIABLE != 0 {
-            u32::from_ne_bytes([event[16], event[17], event[18], event[19]])
-        } else {
-            0
-        };
         if hold {
             event[0] = 0; // SND_SEQ_EVENT_NONE: driver sends no bytes
             held += 1;
         }
-        // C adds in 32 bits, so step wraps. same here. step 0: C spins, we stop.
-        let step = (EVENT as u32).wrapping_add(ext) as usize;
-        if step == 0 {
-            break;
-        }
-        off = off.saturating_add(step);
+        at = next(event, off);
     }
     held
 }
@@ -162,6 +188,34 @@ mod tests {
         }
         assert_eq!(&b[84..90], SYSEX, "SysEx payload changed");
         assert_eq!(held, 3);
+    }
+
+    #[test]
+    fn lights_in_a_write() {
+        let mut b = Vec::new();
+        let mut pad = note(6, 60);
+        (pad[16], pad[18]) = (8, 21);
+        b.extend(pad); // pad 60, pulse, colour 21
+        b.extend(ev(130, 4, 6)); // SysEx between
+        b.extend(SYSEX);
+        let mut cc = ev(10, 0, 110);
+        cc[24..28].copy_from_slice(&127i32.to_ne_bytes());
+        b.extend(cc);
+        let mut off = note(7, 36);
+        off[18] = 64; // note off has a velocity too, light is off
+        b.extend(off);
+        for (n, value) in [(200, 1), (20, 128), (20, -1)] {
+            let mut bad = ev(10, 0, n);
+            bad[24..28].copy_from_slice(&i32::to_ne_bytes(value));
+            b.extend(bad); // no such controller, no such value
+        }
+        b.extend(note(8, 60)); // pressure: no light
+        b.extend([6; 20]); // cut short
+        let mut got = Vec::new();
+        each_light(&b, |place, channel, value| {
+            got.push((place, channel, value))
+        });
+        assert_eq!(got, [(60, 8, 21), (128 + 110, 0, 127), (36, 0, 0)]);
     }
 
     #[test]

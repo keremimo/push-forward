@@ -5,7 +5,7 @@
 #![forbid(unsafe_code)]
 
 use push_draw::{Frame, new_frame};
-use push_screen::{Filter, Mirror, Pass, Screen};
+use push_screen::{Filter, Lights, Mirror, Pass, Screen};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
@@ -25,6 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Mirror::at(&dir.join("mirror")),
     );
     let filter = Filter::at(&dir);
+    let lights = Lights::at(&dir.join("lights"), "/proc".as_ref());
     let mut frame = new_frame();
     for line in std::io::stdin().lock().lines() {
         let line = line?;
@@ -39,11 +40,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "connect" => {
                 screen.ensure();
                 mirror.ensure();
+                lights.ensure();
                 filter.ensure() && screen.connected() && mirror.connected()
             }
             "recheck" => {
                 // each one is a new file
-                [screen.recheck(), mirror.recheck(), filter.recheck()] == [true; 3]
+                let old = [screen.recheck(), mirror.recheck(), filter.recheck()];
+                old == [true; 3] && lights.recheck()
             }
             "restarted" => {
                 let new = screen.recheck() | mirror.recheck() | filter.recheck();
@@ -56,6 +59,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             // does the screen show picture N?
             "shows" => mirror.read(&mut frame).is_some() && frame == picture(number(1) as usize),
+            // does Live want pad N in colour C?
+            "pad" => lights
+                .read()
+                .is_some_and(|l| l.pad(number(1) as u8) == [Some((0, number(2) as u8)), None]),
+            // Push3 has sent no light yet
+            "no_lights" => lights.read().is_none(),
             // buttons for us, but for CC A, CC B and maybe the pads
             "hold" => {
                 let ccs = 1 << number(1) | 1 << number(2);

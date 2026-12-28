@@ -49,6 +49,13 @@ static int arrives(int type, uint32_t n) {
     return ev && memcmp(ev, s.ev, 28) == 0;
 }
 
+/* Push3 lights a pad. Does it go out? */
+static int pad(uint8_t n, uint8_t color) {
+    uint8_t e[28] = { 6, [17] = n, [18] = color };
+    write(40, e, sizeof e);
+    return e[0] == 6;
+}
+
 int main(int argc, char **argv) {
     struct timeval t;
     gettimeofday(&t, NULL);
@@ -59,15 +66,19 @@ int main(int argc, char **argv) {
     ask_fd = raw_open("/tmp/ask", O_RDWR, 0);
     answer_fd = raw_open("/tmp/answer", O_RDWR, 0);
     if (ask_fd < 0 || answer_fd < 0) broken("fifo");
+    dev_at("/dev/snd/seq", 40);
     arrives(6, 60);   /* first event: hook has made midiflt now, if not before */
     if (argc > 1 && strcmp(argv[1], "restart") == 0) {
         check(!arrives(10, 50) && lives_own(), "started again: Live has the screen, but not the buttons");
         check(ask("restarted"), "only restarted says so, once");
+        check(ask("no_lights"), "lights of the last Push3 do not count");
+        check(pad(60, 33) && ask("pad 60 33"), "but its own are known (pads were left to Live)");
         check(ask("live") && lives_own() && arrives(6, 60) && arrives(10, 50), "Live has all back");
         return bad;
     }
     if (again) check(ask("recheck"), "new files are found, all of them");
     else check(ask("connect"), "connected to the files of the hook");
+    check(ask("no_lights") && pad(60, 21) && ask("pad 60 21"), "filter off: a light goes out, and is known");
     check(ask("draw 0 0") && lives_own(), "mode 0: Live's own picture");
     check(ask("draw 5 2") && lives_own(), "the hook's first 8 s: Live's picture, also if we want the screen");
     check(arrives(6, 60) && arrives(10, 50), "filter off: Live gets a pad and a button");
@@ -76,6 +87,7 @@ int main(int argc, char **argv) {
     usleep(2500000);  /* hook looks for midipass every 2 s */
     arrives(10, 1);
     check(!arrives(6, 60) && !arrives(10, 50) && !arrives(10, 86) && !arrives(10, 117), "Live does not get them");
+    check(!pad(60, 99) && ask("pad 60 99"), "filter on: a light is held back, and is known");
     check(arrives(10, 85) && arrives(10, 118), "but the ones in both pass lists");
     check(ask("hold 86 119 1") && arrives(6, 60) && arrives(10, 86) && arrives(10, 119) && !arrives(10, 85) && !arrives(10, 118), "other lists, and the pads");
     until(9.5);

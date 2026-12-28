@@ -22,6 +22,14 @@ pub fn push() -> (Arc<Push>, Part) {
 }
 
 pub fn push_with(ask: Box<dyn Ask>, change: impl FnOnce(&mut Value)) -> (Arc<Push>, Part) {
+    push_at(ask, change, |_| {})
+}
+
+pub fn push_at(
+    ask: Box<dyn Ask>,
+    change: impl FnOnce(&mut Value),
+    place: impl FnOnce(&mut At),
+) -> (Arc<Push>, Part) {
     let part = Part::with(|hello| {
         hello["version"] = "1.2.3".into();
         change(hello);
@@ -32,9 +40,10 @@ pub fn push_with(ask: Box<dyn Ask>, change: impl FnOnce(&mut Value)) -> (Arc<Pus
         std::fs::create_dir_all(&dir).unwrap();
         dir
     };
-    let at = At {
+    let mut at = At {
         own: dir("own"),
         display: dir("display"),
+        proc: dir("proc"),
         hacks: dir("hacks"),
         etc: dir("etc"),
         scripts: dir("scripts"),
@@ -44,6 +53,7 @@ pub fn push_with(ask: Box<dyn Ask>, change: impl FnOnce(&mut Value)) -> (Arc<Pus
         catalog: 9,
         ports: || Ok(Vec::new()),
     };
+    place(&mut at);
     (Push::new(part.app.clone(), at, ask), part)
 }
 

@@ -737,6 +737,7 @@ dependencies = [
  "push-draw",
  "push-midi",
  "push-screen",
+ "push-shm",
  "qrcodegen",
  "regex-lite",
  "rustix",
