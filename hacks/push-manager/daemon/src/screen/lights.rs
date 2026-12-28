@@ -294,13 +294,22 @@ impl Push {
             return;
         }
         if self.filter().is_some_and(|f| !f.on() || f.pass().pads) {
-            self.lights.pad_mode.store(cc, Ordering::Relaxed);
+            self.set_pad_mode(cc);
         }
+    }
+
+    /// 0: not seen yet.
+    pub(super) fn pad_mode(&self) -> u8 {
+        self.lights.pad_mode.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn set_pad_mode(&self, cc: u8) {
+        self.lights.pad_mode.store(cc, Ordering::Relaxed);
     }
 
     /// Current pad mode, and the other one.
     fn pad_modes(&self) -> [u8; 2] {
-        match self.lights.pad_mode.load(Ordering::Relaxed) {
+        match self.pad_mode() {
             CC_SESSION => [CC_SESSION, CC_NOTE],
             _ => [CC_NOTE, CC_SESSION],
         }

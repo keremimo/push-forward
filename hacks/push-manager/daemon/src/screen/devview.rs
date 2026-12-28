@@ -114,12 +114,21 @@ impl Push {
             Got::Event(Event::Fixed { kind, data, .. }) if kind == kind::CONTROLLER => {
                 let cc = u32::from_le_bytes([data[4], data[5], data[6], data[7]]);
                 let value = i32::from_le_bytes([data[8], data[9], data[10], data[11]]);
-                if cc == u32::from(CC_DEVICE_VIEW) && value != 0 {
-                    self.push_shows(value >= 64);
-                }
+                self.push_lights(cc, value);
             }
             Got::Event(_) => {}
         });
+    }
+
+    /// A button on Push3's own output.
+    pub(super) fn push_lights(self: &Arc<Self>, cc: u32, value: i32) {
+        match u8::try_from(cc) {
+            _ if value == 0 => {}
+            Ok(CC_DEVICE_VIEW) => self.push_shows(value >= 64),
+            // surer than the press: held, a layout is there for that time only
+            Ok(cc @ (CC_NOTE | CC_SESSION)) if value >= 64 => self.set_pad_mode(cc),
+            _ => {}
+        }
     }
 
     fn push_shows(self: &Arc<Self>, device: bool) {

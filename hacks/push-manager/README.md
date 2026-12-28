@@ -1097,6 +1097,36 @@ view button within 300 ms of the app opening is the press that opened it.
 started), `selected`, `app` (whose device it is), `auto` (an app stands in
 now), `hold` (the selection you left the app on).
 
+### The Session button
+
+An app that is another view of Live's clips (the Arrangement add-on) can
+share Push's Session button (above Layout). It declares
+`"session_button": true` in its `surface`. Then:
+
+| Tap | Then |
+|---|---|
+| Session, from the notes | What you saw last: Live's clips, or the app. |
+| Session, on Live's clips | The app. |
+| Session, in the app | Live's clips. |
+| Note, in the app | The notes. The next Session shows the app again. |
+
+- Only a short tap (less than 0.5 s) without a pad or another button
+  counts. Session held is as before: Push shows its clips for that time
+  only, and in the app the hold belongs to the app.
+- If the app does not run, the button is Live's alone. The app is never
+  started for this. It takes the surface only from Live, never from Home,
+  another app, the Shadow UI or an older hack.
+- If you leave the app with Help and Live shows its clips, those count as
+  what you saw last.
+- With more than one such app, the first one in Home has the button.
+- What you saw last is forgotten when push-manager starts again.
+
+Live gets the tap too, so the app opens when you let go. push-manager
+reads the layout from the lights of Session and Note on Push3's output
+(127: this layout, 14: the other one), as for the device view, and from the
+presses. When the app closes, push-manager paints Live's pads again by
+tapping one layout and then the other, and ends on the one you chose.
+
 ### When an app stops or does not start
 
 - An app that stops while it owns the surface (a crash, a restart) gives

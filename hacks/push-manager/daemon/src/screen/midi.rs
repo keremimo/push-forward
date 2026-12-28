@@ -383,7 +383,7 @@ impl Push {
         }
     }
 
-    fn button(self: &Arc<Self>, ch: u8, cc: u8, value: u8) {
+    pub(super) fn button(self: &Arc<Self>, ch: u8, cc: u8, value: u8) {
         self.remap("cc", ch, cc, value);
         // Home first: its gesture, and each press while it is open. What it takes, nobody else gets
         let took = self.surface_cc(cc, value);

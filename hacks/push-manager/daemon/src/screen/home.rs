@@ -40,6 +40,8 @@ pub struct Entry {
     pub first: bool,
     pub has_device_view: bool,
     pub device_view: bool,
+    /// Push's Session button goes round between Live's clips and this app.
+    pub session_button: bool,
     /// Lines of a tool.
     pub about: [String; 2],
     pub running: bool,

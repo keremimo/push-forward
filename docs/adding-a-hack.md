@@ -75,6 +75,8 @@ hack either: push-manager takes it while your hack owns the surface.
    ```
 
    `label` is ASCII, at most 7 letters. `color` is a Push palette name.
+   If your hack is another view of Live's clips, add `"session_button": true`:
+   Push's Session button then goes round between Live's clips and your hack.
 2. Set `pmclient.Client.App` to your hack's id, and call `RunSurface`. Draw
    and react to presses only between `OnFocus` and `OnBlur`. Send frames
    with `Push` (it uses `PushFrame` and falls back to `PushImage` on an older push-manager).

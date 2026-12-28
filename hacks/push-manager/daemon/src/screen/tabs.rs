@@ -136,6 +136,7 @@ pub struct Entry {
     first: bool,
     has_device_view: bool,
     device_view: bool,
+    session_button: bool,
     devices: String,
 }
 
@@ -295,6 +296,7 @@ impl Push {
             first: false,
             has_device_view: false,
             device_view: false,
+            session_button: false,
             devices: String::new(),
         };
         let own = KNOWN.iter().map(|k| Entry {
@@ -329,6 +331,7 @@ impl Push {
                 e.label = or(a.label, &e.label);
                 e.has_device_view = a.device_view && !h.devices.is_empty();
                 e.device_view = e.has_device_view;
+                e.session_button = a.session_button;
                 e.devices = h.devices;
             }
             e.link = h.web.map(|w| (or(w.label, &h.name), or(w.path, "/")));
@@ -395,6 +398,7 @@ impl Push {
                 first: e.first,
                 has_device_view: e.has_device_view,
                 device_view: e.device_view,
+                session_button: e.session_button,
                 about: about.map(String::from),
                 ..Default::default()
             });

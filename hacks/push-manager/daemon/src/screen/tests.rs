@@ -2,7 +2,9 @@
 
 use super::ask::{Answer, Ask};
 use super::*;
+use crate::tests::go::until;
 use crate::tests::part::Part;
+use push_midi::buttons::{CC_NOTE, CC_SESSION};
 use serde_json::Value;
 use std::io::ErrorKind;
 
@@ -150,6 +152,7 @@ fn home_view(v: &Value) -> home::View {
             first: yes("Super"),
             has_device_view: yes("HasDeviceView"),
             device_view: yes("DeviceView"),
+            session_button: false,
             about: two("About"),
             running: yes("Running"),
             starting: yes("Starting"),
@@ -181,4 +184,47 @@ fn same_words_as_go() {
         seen += 1;
     }
     assert_eq!(seen, 1542);
+}
+
+/// From hack.json, the presses on the Push and Push3's lights, to the app.
+#[test]
+fn session_button_opens_its_app() {
+    let (p, _part) = push();
+    let hack = p.at.hacks.join("song");
+    std::fs::create_dir_all(&hack).unwrap();
+    let text = r#"{"id":"song","name":"Song","port":7790,"surface":{"label":"SONG","session_button":true}}"#;
+    std::fs::write(hack.join("hack.json"), text).unwrap();
+    p.set_filter(false, Pass::default());
+    let worker = p.clone();
+    std::thread::spawn(move || worker.run_surface());
+    let (_, events) = p.with_surface(|s, io| s.connect(io, "song", Pass::default()));
+    let press = |cc, time| {
+        p.button(0, cc, 127);
+        std::thread::sleep(Duration::from_millis(time));
+        p.button(0, cc, 0);
+    };
+    let events = Mutex::new(events);
+    let hears = |want: &str| until(want, || lock(&events).try_recv().is_ok_and(|e| e.0 == want));
+    p.push_lights(CC_NOTE.into(), 127);
+    press(CC_SESSION, 20);
+    p.push_lights(CC_NOTE.into(), 14);
+    p.push_lights(CC_SESSION.into(), 127);
+    press(CC_SESSION, 20);
+    hears("focus");
+    press(CC_NOTE, 20);
+    hears("blur");
+    assert_eq!(p.pad_mode(), CC_NOTE);
+    // held: Push goes back to the notes, and nothing opens
+    press(CC_SESSION, 550);
+    p.push_lights(CC_NOTE.into(), 127);
+    assert_eq!(p.pad_mode(), CC_NOTE);
+    // held with a pad
+    p.button(0, CC_SESSION, 127);
+    p.surface_pad(40, 90);
+    p.button(0, CC_SESSION, 0);
+    p.push_lights(CC_NOTE.into(), 127);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(p.surface_outside());
+    press(CC_SESSION, 20);
+    hears("focus");
 }

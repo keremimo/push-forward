@@ -65,6 +65,10 @@ pub trait Io {
     fn live_owns(&self) -> bool;
     /// Press a button in Live, when it has the buttons again.
     fn tap_live(&self, cc: u8);
+    /// Layout of Live's pads: `CC_NOTE` or `CC_SESSION`. 0: not seen yet.
+    fn pads(&self) -> u8;
+    /// Live has this one when it gets its pads back. Before `release`.
+    fn set_pads(&self, cc: u8);
     fn now(&self) -> Instant {
         Instant::now()
     }
@@ -102,6 +106,8 @@ pub struct Surface {
     auto_key: String,
     /// The player left the app on this selection: not again before that changes.
     hold: String,
+    /// The Session button showed its app last, not Live's clips.
+    app_last: bool,
 }
 
 impl Default for Surface {
@@ -120,6 +126,7 @@ impl Default for Surface {
             auto: None,
             auto_key: String::new(),
             hold: String::new(),
+            app_last: false,
         }
     }
 }
@@ -403,6 +410,26 @@ impl Surface {
         io.tap_live(cc);
     }
 
+    // ---- Push's Session button: Live's clips, an app's, and round again
+
+    /// Session or Note, pressed alone and let go. `was`: Live's pads before the press.
+    pub fn layout_button(&mut self, io: &dyn Io, cc: u8, was: u8) {
+        let Some(app) = io.entries().into_iter().find(|e| e.app && e.session_button) else {
+            return;
+        };
+        if self.owns(&app.id) {
+            io.set_pads(cc);
+            return self.go_live(io);
+        }
+        // from the notes: whichever of the two was there last
+        let its = cc == CC_SESSION && (was == CC_SESSION || self.app_last);
+        let there = self.sessions.contains_key(&app.id);
+        if its && there && self.own == Owner::Outside && io.live_owns() {
+            io.take(self.pass(&app.id));
+            self.focus(io, &app.id, false);
+        }
+    }
+
     pub fn device_view(&self) -> [(&'static str, Value); 3] {
         [
             ("auto", json!(self.stands_in())),
@@ -452,6 +479,7 @@ impl Surface {
     fn go_live(&mut self, io: &dyn Io) {
         self.leave_auto();
         self.let_go(io);
+        self.app_last &= io.pads() != CC_SESSION; // else the player sees Live's clips now
         io.release();
         self.outside();
     }
@@ -509,6 +537,7 @@ impl Surface {
         (self.own, self.input) = (Owner::App, true);
         (self.app, self.last) = (id.into(), id.into());
         self.notice.clear();
+        self.app_last |= io.entries().iter().any(|e| e.id == id && e.session_button);
         let data = json!({"device_view": stands_in, "input": true});
         self.send(id, ("focus", data));
         super::log!("surface: {id} has the surface");

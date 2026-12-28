@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// So long Help is held to open Home.
 const HOLD: Duration = Duration::from_millis(500);
@@ -83,9 +83,32 @@ impl Gesture {
     }
 }
 
+/// Session or Note, pressed alone and let go.
+#[derive(Default)]
+struct Tap(Option<(u8, u8, Instant)>);
+
+impl Tap {
+    /// `pads`: the layout before this press.
+    fn down(&mut self, cc: u8, pads: u8, now: Instant) {
+        self.0 = Some((cc, pads, now));
+    }
+
+    fn spoil(&mut self) {
+        self.0 = None;
+    }
+
+    /// The layout before the press, if it was a tap. Session held is something else, in Push and in an app:
+    /// its clips for that time only.
+    fn up(&mut self, cc: u8, now: Instant) -> Option<u8> {
+        let (_, pads, since) = self.0.take_if(|t| t.0 == cc)?;
+        (cc != CC_SESSION || now.duration_since(since) < HOLD).then_some(pads)
+    }
+}
+
 #[derive(Default)]
 pub struct Desk {
     gesture: Mutex<Gesture>,
+    tap: Mutex<Tap>,
     /// What Home lit last: only what is new goes to the Push. None: all is new.
     lit: Mutex<Option<(Lit, Lit)>>,
     /// The owner leaves the pads to Live.
@@ -99,6 +122,8 @@ impl Desk {
         g.shift = false;
         g.alone = false;
         g.taps = 0;
+        drop(g);
+        lock(&self.tap).spoil();
     }
 
     fn forget(&self) {
@@ -150,6 +175,7 @@ impl Push {
             }
             return true; // letting go too: Live never saw the press
         }
+        self.layout_cc(cc, down);
         let live_has = || self.filter().is_some_and(|f| !f.on());
         let view = matches!(
             cc,
@@ -186,7 +212,27 @@ impl Push {
         false
     }
 
+    /// Session and Note, for the app that shares Push's Session button.
+    fn layout_cc(self: &Arc<Self>, cc: u8, down: bool) {
+        let layout = matches!(cc, CC_SESSION | CC_NOTE);
+        let shift = lock(&self.desk.gesture).shift;
+        let mut tap = lock(&self.desk.tap);
+        if down && layout && !shift {
+            tap.down(cc, self.pad_mode(), Instant::now());
+        } else if down && super::lights::has_light(cc) {
+            tap.spoil();
+        } else if !down
+            && layout
+            && let Some(was) = tap.up(cc, Instant::now())
+        {
+            self.surface_soon(move |s, io| s.layout_button(io, cc, was));
+        }
+    }
+
     pub(super) fn surface_pad(&self, note: u8, velocity: u8) {
+        if note >= PAD_NOTE_MIN && velocity > 0 {
+            lock(&self.desk.tap).spoil();
+        }
         if !self.direct() && self.surface().owner().0 == Owner::Home {
             self.surface_soon(move |s, io| s.home_pad(io, note, velocity));
         }
@@ -355,6 +401,14 @@ impl Io for Push {
         buttons && self.mode() == super::LIVE && !self.list.active() && !self.direct()
     }
 
+    fn pads(&self) -> u8 {
+        self.pad_mode()
+    }
+
+    fn set_pads(&self, cc: u8) {
+        self.set_pad_mode(cc);
+    }
+
     /// Never between the taps that paint Live's lights.
     fn tap_live(&self, cc: u8) {
         self.later(move |p| {
@@ -373,6 +427,27 @@ mod tests {
     fn all(g: &mut Gesture, presses: &[(u8, bool)]) -> Vec<Fired> {
         let fired = presses.iter().map(|(cc, down)| g.cc(*cc, *down));
         fired.filter(|f| *f != Fired::Nothing).collect()
+    }
+
+    #[test]
+    fn layout_buttons_are_tapped() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut t = Tap::default();
+        t.down(CC_SESSION, CC_NOTE, at(0));
+        assert_eq!(t.up(CC_SESSION, at(200)), Some(CC_NOTE));
+        assert_eq!(t.up(CC_SESSION, at(210)), None); // once
+        t.down(CC_SESSION, CC_NOTE, at(1000));
+        assert_eq!(t.up(CC_SESSION, at(1500)), None); // held: Push or the app shows it for that time only
+        t.down(CC_NOTE, CC_SESSION, at(2000));
+        assert_eq!(t.up(CC_NOTE, at(3000)), Some(CC_SESSION)); // no such thing for Note
+        t.down(CC_SESSION, CC_NOTE, at(4000));
+        t.spoil(); // a pad, another button
+        assert_eq!(t.up(CC_SESSION, at(4100)), None);
+        t.down(CC_SESSION, CC_NOTE, at(5000));
+        t.down(CC_NOTE, CC_SESSION, at(5010));
+        assert_eq!(t.up(CC_SESSION, at(5020)), None);
+        assert_eq!(t.up(CC_NOTE, at(5030)), Some(CC_SESSION));
     }
 
     #[test]

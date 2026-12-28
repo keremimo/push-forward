@@ -20,6 +20,8 @@ pub struct App {
     pub label: String,
     pub color: String,
     pub device_view: bool,
+    /// Push's Session button goes round between Live's clips and this app.
+    pub session_button: bool,
 }
 
 pub struct Hack {
@@ -56,6 +58,7 @@ fn read(text: &[u8]) -> Option<Hack> {
             label: f.text("label")?,
             color: f.text("color")?,
             device_view: f.yes("device_view")?,
+            session_button: f.yes("session_button")?,
         })
     };
     let hack = || {

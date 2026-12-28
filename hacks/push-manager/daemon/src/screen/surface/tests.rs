@@ -21,6 +21,8 @@ struct State {
     old_hack: bool,
     entries: Vec<Entry>,
     device_views: Vec<(String, bool)>,
+    /// The layout of Live's pads: CC_NOTE or CC_SESSION.
+    pads: u8,
 }
 
 struct Fake {
@@ -129,6 +131,12 @@ impl Io for Fake {
     fn tap_live(&self, cc: u8) {
         self.state.borrow_mut().live_taps.push(cc);
     }
+    fn pads(&self) -> u8 {
+        self.state.borrow().pads
+    }
+    fn set_pads(&self, cc: u8) {
+        self.state.borrow_mut().pads = cc;
+    }
     fn now(&self) -> Instant {
         *self.now.borrow()
     }
@@ -201,6 +209,15 @@ impl Bench {
 
     fn open(&mut self, id: &str) -> Result<(), String> {
         self.s.open(&self.io, id)
+    }
+
+    /// Session or Note, tapped. Live has read it already, if it has the buttons.
+    fn layout(&mut self, cc: u8) {
+        let was = self.io.pads();
+        if self.io.live_owns() {
+            self.io.set_pads(cc);
+        }
+        self.s.layout_button(&self.io, cc, was);
     }
 
     fn follow(&mut self, target: &str, key: &str, device_view: bool) {
@@ -572,6 +589,102 @@ fn device_button_of_home() {
     assert_eq!(b.io.state.borrow().device_views.len(), 2);
 }
 
+/// Riffs shares the Session button with Live.
+fn sharing() -> Bench {
+    let b = Bench::new();
+    b.io.state.borrow_mut().entries[0].session_button = true;
+    b.io.set_pads(CC_NOTE);
+    b
+}
+
+#[test]
+fn session_button_goes_round() {
+    let mut b = sharing();
+    b.connect("riffs", &[85]);
+    b.layout(CC_SESSION);
+    b.is(Owner::Outside, ""); // from the notes: Live's clips first
+    b.layout(CC_SESSION);
+    b.is(Owner::App, "riffs");
+    assert!(b.io.state.borrow().pass == ccs_of(&[85]));
+    assert_eq!(b.heard("riffs"), ["focus"]);
+    b.layout(CC_SESSION);
+    b.is(Owner::Outside, "");
+    assert_eq!(b.io.pads(), CC_SESSION);
+    b.layout(CC_SESSION);
+    b.is(Owner::App, "riffs");
+}
+
+#[test]
+fn session_button_remembers() {
+    let mut b = sharing();
+    b.connect("riffs", &[]);
+    b.layout(CC_SESSION);
+    b.layout(CC_SESSION);
+    b.layout(CC_NOTE); // out of the app, to the notes
+    b.is(Owner::Outside, "");
+    assert_eq!(b.io.pads(), CC_NOTE);
+    b.layout(CC_SESSION); // it was the app
+    b.is(Owner::App, "riffs");
+    b.layout(CC_SESSION);
+    b.layout(CC_NOTE);
+    b.layout(CC_SESSION); // it was Live's
+    b.is(Owner::Outside, "");
+    assert_eq!(b.io.pads(), CC_SESSION);
+}
+
+#[test]
+fn session_button_after_home_and_help() {
+    let mut b = sharing();
+    b.connect("riffs", &[]);
+    b.open("riffs").unwrap(); // from Home, over the notes
+    b.s.help_alone(&b.io);
+    assert_eq!(b.io.pads(), CC_NOTE);
+    b.layout(CC_SESSION);
+    b.is(Owner::App, "riffs");
+    b.s.help_alone(&b.io); // Live's clips are below it: those are what you see last
+    b.layout(CC_NOTE);
+    b.layout(CC_SESSION);
+    b.is(Owner::Outside, "");
+    // opened over the notes, and Session: Live's clips
+    b.layout(CC_NOTE);
+    b.open("riffs").unwrap();
+    b.layout(CC_SESSION);
+    b.is(Owner::Outside, "");
+    assert_eq!(b.io.pads(), CC_SESSION);
+}
+
+#[test]
+fn session_button_is_lives_without_the_app() {
+    let mut b = sharing();
+    b.layout(CC_SESSION);
+    b.layout(CC_SESSION); // not connected: never started for this
+    b.is(Owner::Outside, "");
+    assert!(b.io.state.borrow().started.is_empty());
+    let riffs = b.connect("riffs", &[]);
+    b.connect("stacks", &[]);
+    b.io.state.borrow_mut().old_hack = true;
+    b.s.layout_button(&b.io, CC_SESSION, CC_SESSION);
+    b.is(Owner::Outside, "");
+    b.io.state.borrow_mut().old_hack = false;
+    for cc in [CC_SESSION, CC_NOTE] {
+        b.gesture(1);
+        b.layout(cc);
+        b.is(Owner::Home, "");
+        b.cc(CC_SCREEN_TOP_1 + 1);
+        b.layout(cc); // the button of another app
+        b.is(Owner::App, "stacks");
+        b.s.help_alone(&b.io);
+    }
+    b.s.close(&b.io, "riffs", riffs);
+    b.layout(CC_SESSION);
+    b.is(Owner::Outside, "");
+    // an app that did not ask for it
+    b.io.state.borrow_mut().entries[0].session_button = false;
+    b.connect("riffs", &[]);
+    b.layout(CC_SESSION);
+    b.is(Owner::Outside, "");
+}
+
 /// All that can happen, in any order. The rules hold after each step.
 #[test]
 fn in_any_order() {
@@ -585,7 +698,7 @@ fn in_any_order() {
             dice ^= dice << 17;
             (dice >> 20) % n
         };
-        let mut b = Bench::new();
+        let mut b = sharing();
         let mut old: Vec<(&str, u64)> = Vec::new();
         let ids = ["riffs", "stacks", "browser", "files"];
         for step in 0..60 {
@@ -639,6 +752,10 @@ fn in_any_order() {
             }
             let name = format!("run {run} step {step} ({what}, from {was:?})");
             b.rules(&name);
+            if roll(6) == 0 {
+                b.layout([CC_SESSION, CC_NOTE][roll(2) as usize]);
+                b.rules(&name);
+            }
             if roll(6) == 0 {
                 let was = b.s.own;
                 let target = ["", "riffs", "stacks", "nope"][roll(4) as usize];
