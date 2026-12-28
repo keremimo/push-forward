@@ -109,7 +109,7 @@ class Hub(object):
     def _topic_value(self, t, song):
         st = self._tstate.setdefault(t, [0, 0, None])
         st[0] += 1
-        if st[2] is not None and st[0] < st[1]:
+        if not self.registry.take_renewed(t) and st[2] is not None and st[0] < st[1]:
             return st[2]
         t0 = self._clock()
         try:

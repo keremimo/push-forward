@@ -11,6 +11,7 @@ between minor versions).
 
 - Windows plugins: **Turn on** now also brings a Vulkan driver for the graphics chip of the Push (Mesa 23.2.1) and DXVK 2.4.1, so that a plugin's window that draws with Direct3D 9 to 11 uses the chip. The download is 270 MB now, from `github.com` too. Push Manager asks the driver at each of its starts, and plugins get DXVK only after a yes. Else they draw with Wine's own Direct3D, as before. The driver answers on a Push 3 with AbletonOS 3.23 (Vulkan 1.3 on Intel UHD Graphics), and Serum 2 draws its window with DXVK there. If Windows plugins are on already, the page says "Wine needs an update": press **Turn on** again.
 - A plugin's own window: the screen for a second copy of a plugin and for an installer has a compositor now (xcompmgr 1.1.8, 18 KB, fetched with Xvnc). Windows with see-through parts are no longer black there. If it cannot be fetched, the window opens without it.
+- PushHack Remote Script 0.6.0: `arrangement.edit` moves, copies, deletes, splits, mutes and makes clips in the arrangement, changes their length, places Session clips, copies or clears a part of the song on all tracks, and sets locators. Each edit is one step for Undo. Restart Live after the update.
 
 ### Fixed
 

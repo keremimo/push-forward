@@ -4,12 +4,14 @@
 # Pieces are made far behind the song (FAR), then copied to where they belong: clips that move over
 # each other never eat each other. Far.clean() removes the pieces, also after an error.
 #
-# Each edit is a generator: it checks everything before the first change, then does one clip at a time
+# Each edit is a generator: it checks everything, yields once, and only then changes one clip at a time
 # (yield), so that Live's thread never waits long. Its result: the clips to select, [[track, start, end]].
+# Runner makes one undo step of it. One that fails halfway is taken back.
 #
 # A clip is named by track, start and end (beats). Live has no number for a clip that stays.
 
 import math
+import time
 
 from .common import bad, safe, slot_of, to_float, to_int
 
@@ -17,6 +19,7 @@ SAME = 1e-3          # beats: two times are the same
 FAR = 40000.0        # pieces are made from here on
 SONG_END = 30000.0   # no edit in a song that goes on longer
 MAX_CLIPS = 2000     # in one edit
+SLICE = 0.04         # seconds of Live's thread in one tick
 SHORTEST = 0.25      # beats, a sixteenth
 NEXT_TICK = object() # yielded: go on in the next tick, not before
 
@@ -92,6 +95,17 @@ class Far(object):
         self._next = FAR
         self._used = set()
         self.notes = []      # what the edit left out
+        self.changes = 0     # made in Live
+
+    def lay(self, ti, clip, at):
+        """Puts a copy of the clip at beat at. It cuts what is there."""
+        new = self._song.tracks[ti].duplicate_clip_to_arrangement(clip, at)
+        self.changes += 1
+        return new
+
+    def remove(self, ti, clip):
+        self._song.tracks[ti].delete_clip(clip)
+        self.changes += 1
 
     def part(self, ti, clip, a=None, b=None):
         """A copy of the clip from beat a to beat b of the song, far behind the song on the same track."""
@@ -103,11 +117,11 @@ class Far(object):
         at = self._next + n            # room for the cover before it
         self._next = at + 2 * n + 1
         self._used.add(ti)
-        track.duplicate_clip_to_arrangement(clip, at)
+        self.lay(ti, clip, at)
         if a - start > SAME:           # the same clip once more, over what is before a
-            track.duplicate_clip_to_arrangement(clip, at - n + (a - start))
+            self.lay(ti, clip, at - n + (a - start))
         if end - b > SAME:             # and over what is after b
-            track.duplicate_clip_to_arrangement(clip, at + (b - start))
+            self.lay(ti, clip, at + (b - start))
         for c in track.arrangement_clips:
             if _same(c.start_time, at + (a - start)):
                 return c
@@ -135,17 +149,18 @@ def _shift(song, msg, far, keep):
             raise bad("bad_arg")
         if c.end_time + by > SONG_END:
             raise bad("song_too_long")
+    yield
     pieces = []
     for ti, c in clips:
         pieces.append((ti + over, float(c.start_time) + by, far.part(ti, c)))
         yield
     if not keep:
         for ti, c in clips:
-            song.tracks[ti].delete_clip(c)
+            far.remove(ti, c)
             yield
     placed = []
     for ti, start, piece in pieces:
-        placed.append(_ref(ti, song.tracks[ti].duplicate_clip_to_arrangement(piece, start)))
+        placed.append(_ref(ti, far.lay(ti, piece, start)))
         yield
     return placed
 
@@ -162,8 +177,10 @@ def copy(song, msg, far):
 
 def delete(song, msg, far):
     """{clips}"""
-    for ti, c in _sources(song, msg):
-        song.tracks[ti].delete_clip(c)
+    clips = _sources(song, msg)
+    yield
+    for ti, c in clips:
+        far.remove(ti, c)
         yield
     return []
 
@@ -173,18 +190,22 @@ def split(song, msg, far):
     clips, at = _sources(song, msg), _number(msg.get("at"))
     if any(at - c.start_time < SAME or c.end_time - at < SAME for _, c in clips):
         raise bad("bad_arg")
+    yield
     right = []
     for ti, c in clips:
-        right.append(_ref(ti, song.tracks[ti].duplicate_clip_to_arrangement(far.part(ti, c, at), at)))
+        right.append(_ref(ti, far.lay(ti, far.part(ti, c, at), at)))
         yield
     return right
 
 
-def _set_length(clip, n):
+def _set_length(clip, n, far):
     """Only without loop does loop_end set the length. Then the loop is put back as it was."""
     was, a, b, m = clip.looping, clip.loop_start, clip.loop_end, clip.start_marker
-    clip.looping = False
+    if was:
+        clip.looping = False
+        far.changes += 1
     clip.loop_end = clip.loop_start + n
+    far.changes += 1
     if not was:
         return
     clip.looping = True
@@ -207,11 +228,12 @@ def length(song, msg, far):
         raise bad("song_too_long")
     if by > 0 and any(no_warp):
         raise bad("not_warped")
+    yield
     for (ti, c), seconds in zip(clips, no_warp):
         if seconds:
-            _cut_out(song, ti, c, c.end_time + by, c.end_time, far)
+            _cut_out(ti, c, c.end_time + by, c.end_time, far)
         else:
-            _set_length(c, c.end_time - c.start_time + by)
+            _set_length(c, c.end_time - c.start_time + by, far)
         yield
     return [_ref(ti, c) for ti, c in clips]
 
@@ -221,8 +243,11 @@ def mute(song, msg, far):
     clips, on = _sources(song, msg), msg.get("on")
     if not isinstance(on, bool):
         raise bad("bad_arg")
+    yield
     for _, c in clips:
-        c.muted = on
+        if bool(c.muted) != on:
+            c.muted = on
+            far.changes += 1
         yield
     return [_ref(ti, c) for ti, c in clips]
 
@@ -246,7 +271,9 @@ def make(song, msg, far):
         raise bad("bad_arg")
     target = _place_for(song, ti, True, start, n)
     yield
-    return [_ref(ti, target.create_midi_clip(start, n))]
+    clip = target.create_midi_clip(start, n)
+    far.changes += 1
+    return [_ref(ti, clip)]
 
 
 def place(song, msg, far):
@@ -255,9 +282,9 @@ def place(song, msg, far):
     if not slot.has_clip:
         raise bad("no_clip")
     clip = slot.clip
-    target = _place_for(song, ti, bool(clip.is_midi_clip), start, float(clip.length))
+    _place_for(song, ti, bool(clip.is_midi_clip), start, float(clip.length))
     yield
-    return [_ref(ti, target.duplicate_clip_to_arrangement(clip, start))]
+    return [_ref(ti, far.lay(ti, clip, start))]
 
 
 # ---- sections: a piece of the song on all tracks ----
@@ -274,13 +301,12 @@ def _in(song, a, b):
     return found
 
 
-def _cut_out(song, ti, clip, a, b, far):
+def _cut_out(ti, clip, a, b, far):
     """Takes beats a to b out of the clip. What is outside stays."""
-    track = song.tracks[ti]
     if clip.start_time < a - SAME or clip.end_time > b + SAME:
         at = max(a, float(clip.start_time))
-        clip = track.duplicate_clip_to_arrangement(far.part(ti, clip, a, b), at)
-    track.delete_clip(clip)
+        clip = far.lay(ti, far.part(ti, clip, a, b), at)
+    far.remove(ti, clip)
 
 
 def _range(msg):
@@ -293,8 +319,10 @@ def _range(msg):
 def section_clear(song, msg, far):
     """{start, end}"""
     a, b = _range(msg)
-    for ti, c in _in(song, a, b):
-        _cut_out(song, ti, c, a, b, far)
+    clips = _in(song, a, b)
+    yield
+    for ti, c in clips:
+        _cut_out(ti, c, a, b, far)
         yield
     return []
 
@@ -309,23 +337,24 @@ def section_copy(song, msg, far):
     if to + n > SONG_END:
         raise bad("song_too_long")
     clips, old = _in(song, a, b), _in(song, to, to + n)
+    yield
     pieces = []
     for ti, c in clips:
         pieces.append((ti, to + max(0.0, float(c.start_time) - a), far.part(ti, c, a, b)))
         yield
     for ti, c in old:
-        _cut_out(song, ti, c, to, to + n, far)
+        _cut_out(ti, c, to, to + n, far)
         yield
     placed = []
     for ti, start, piece in pieces:
-        placed.append(_ref(ti, song.tracks[ti].duplicate_clip_to_arrangement(piece, start)))
+        placed.append(_ref(ti, far.lay(ti, piece, start)))
         yield
     if name:
         if song.is_playing:            # it would jump
             far.notes.append("no_locator")
         else:
             gone = [q.time for q in song.cue_points if to + SAME < q.time < to + n - SAME]
-            yield from _cues(song, gone, to, name)
+            yield from _cues(song, gone, to, name, far)
     return placed
 
 
@@ -334,15 +363,16 @@ def _cue_at(song, at):
     return next((q for q in song.cue_points if _same(q.time, at)), None)
 
 
-def _cues(song, gone, at, name):
+def _cues(song, gone, at, name, far):
     """Removes the locators at the times in gone, and adds one. Live has one call for both, for the
     place where the song stands, and it stands there only a tick after we said so."""
     before = song.current_song_time
     try:
-        for time in gone + ([] if at is None or _cue_at(song, at) else [at]):
-            song.current_song_time = time
+        for beat in gone + ([] if at is None or _cue_at(song, at) else [at]):
+            song.current_song_time = beat
             yield NEXT_TICK
             song.set_or_delete_cue()
+            far.changes += 1
         cue = _cue_at(song, at) if at is not None else None
         if cue is not None:
             cue.name = name
@@ -357,8 +387,84 @@ def locator(song, msg, far):
         raise bad("bad_arg")
     if song.is_playing:
         raise bad("playing")
+    yield
     if _cue_at(song, at):
-        yield from _cues(song, [at], None, "")
+        yield from _cues(song, [at], None, "", far)
     else:
-        yield from _cues(song, [], at, name)
+        yield from _cues(song, [], at, name, far)
     return []
+
+
+# ---- one edit at a time, one undo step for each ----
+EDITS = {"move": move, "copy": copy, "delete": delete, "split": split, "length": length, "mute": mute,
+         "make": make, "place": place, "section_copy": section_copy, "section_clear": section_clear, "locator": locator}
+
+
+def _groups(song):
+    """Live can put many calls into one undo step. Not in its documentation, so ask."""
+    return hasattr(song, "begin_undo_step") and hasattr(song, "end_undo_step")
+
+
+class Runner(object):
+    def __init__(self, renew, clock=None, log=None):
+        self._renew = renew        # the song is another one now
+        self._clock = clock or time.perf_counter
+        self._log = log or (lambda m: None)
+        self._step = self._far = self._song = None
+        self._state = {"n": 0, "state": "none", "error": "", "clips": [], "notes": []}
+
+    def state(self, song):
+        return self._state
+
+    def start(self, song, msg):
+        """{op, ...}. A small edit is done in the answer, else the topic "edit" tells when."""
+        if self._step is not None:
+            raise bad("busy")
+        op = msg.get("op")
+        fn = EDITS.get(op) if isinstance(op, str) else None
+        if fn is None:
+            raise bad("bad_arg")
+        far = Far(song)
+        step = fn(song, msg, far)
+        next(step)                 # the checks. They raise, and nothing has changed
+        self._step, self._far, self._song = step, far, song
+        self._state = {"n": self._state["n"] + 1, "state": "running", "error": "", "clips": [], "notes": []}
+        if _groups(song):
+            song.begin_undo_step()
+        self._go()
+        return self._state
+
+    def tick(self, song):
+        if self._step is None:
+            return
+        if song != self._song:     # another Set was opened, the old one is gone
+            self._step = self._far = self._song = None
+            self._state = dict(self._state, state="failed", error="failed")
+            return
+        self._go()
+
+    def _go(self):
+        t0 = self._clock()
+        try:
+            while next(self._step) is not NEXT_TICK:
+                if self._clock() - t0 >= SLICE:
+                    return
+        except StopIteration as done:
+            self._end(clips=done.value)
+        except Exception as e:
+            self._log("PushHack: arrangement edit failed: %r" % (e,))
+            self._end(error="failed")
+
+    def _end(self, clips=(), error=""):
+        song, far = self._song, self._far
+        self._step = self._far = self._song = None
+        try:
+            far.clean()
+        finally:
+            if _groups(song):
+                safe(song.end_undo_step)
+            if error and _groups(song) and far.changes:   # none made: that would take back what the user did
+                safe(song.undo)
+            self._state = dict(self._state, state="failed" if error else "done", error=error,
+                               clips=list(clips), notes=far.notes)
+            self._renew()

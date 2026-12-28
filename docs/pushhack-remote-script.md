@@ -74,7 +74,8 @@ An error reply may carry `data` with detail (for example the valid names for `ba
 Live's Log.txt), `bad_arg`, `no_changes`, `bad_track`, `bad_scene`, `bad_device`, `bad_param`,
 `param_disabled`, `bad_pad`, `bad_view`, `no_clip`, `slot_taken`, `too_big`, `cannot_arm`,
 `wrong_clip_kind`, `not_looping`, `not_a_drum_rack`, `not_a_simpler`, `not_sliced`, `not_found`, `not_loadable`,
-`nothing_to_undo`, `nothing_to_redo`, `no_cue`, `nothing_to_capture`.
+`nothing_to_undo`, `nothing_to_redo`, `no_cue`, `nothing_to_capture`, `busy`, `clip_changed`, `bad_target`,
+`track_frozen`, `recording`, `not_warped`, `song_too_long`, `too_many`, `playing`.
 
 ## Namespaces
 
@@ -135,6 +136,42 @@ pads that hold a chain), `set_drum_pad {note, mute, solo}`, `select_drum_pad {no
 `select_clip {track, start}`: selects the arrangement clip on `track` (an index) that starts at `start` (beats). The
 track becomes the selected track and the clip shows in the Detail view. Errors: `bad_track`, `bad_arg`, `no_clip`.
 
+In the snapshot, each track has `muted` (a list of indexes into `clips`) and `frozen`. The position has `record`
+(true if Live's record mode is on).
+
+`edit {op, ...}` changes the arrangement. Times and lengths are in beats. A clip is `[track, start, end]`, as in the
+snapshot.
+
+| `op` | Fields | What it does |
+|---|---|---|
+| `move` | `clips`, `by`, `tracks` | Moves the clips by `by` beats and `tracks` tracks (a negative number is up) |
+| `copy` | `clips`, `by`, `tracks` | The same, and the clips stay |
+| `delete` | `clips` | Deletes the clips |
+| `split` | `clips`, `at` | Cuts each clip at the beat `at` |
+| `length` | `clips`, `by` | Makes the clips longer or shorter at the end. A longer clip stops where the next clip starts |
+| `mute` | `clips`, `on` | Turns the clips off (`true`) or on |
+| `make` | `track`, `start`, `length` | Makes an empty MIDI clip |
+| `place` | `track`, `scene`, `to_track`, `start` | Copies a Session clip into the arrangement |
+| `section_copy` | `start`, `end`, `to`, `name` | Copies this part of the song on all tracks. `name`: name of the locator at the new place, or `""` for no locator |
+| `section_clear` | `start`, `end` | Deletes this part of the song on all tracks. The rest of the song does not move |
+| `locator` | `at`, `name` | Adds a locator, or deletes the one that is there |
+
+A clip that comes to a place where another clip is replaces that part of it. The rest of the other clip stays.
+
+The answer and the topic `edit` are `{n, state, error, clips, notes}`. `n` counts the edits. `state` is `running`, `done` or
+`failed` (`none` before the first edit). `clips` are the clips to select next. `notes` has `no_locator` if a section came
+without its locator because Live was playing. A small edit is `done` in the answer. A large one takes more than one tick:
+wait for the topic. Do not send `transport.undo` while an edit runs.
+
+Each edit is one step for Live's Undo. An edit that fails halfway is taken back.
+
+Errors in the answer, and then nothing has changed: `busy` (an edit is running), `clip_changed` (no clip with this track,
+start and end is there now), `bad_target` (a group track, or no such track), `track_frozen`, `recording` (the track is
+recording), `wrong_track_kind`, `not_warped` (an audio clip without Warp cannot get longer), `song_too_long` (a clip ends
+after beat 30000), `too_many`, `playing` (a locator cannot be set while Live plays), `no_clip`, `bad_arg`.
+
+The script makes pieces of clips after beat 40000 and deletes them again before the edit ends.
+
 ### modes
 `get`, `focus {view}`, `show {view}`, `hide {view}`, `toggle_browse`, `set {follow_song, draw_mode}`.
 Views: `Browser`, `Arranger`, `Session`, `Detail`, `Detail/Clip`, `Detail/DeviceChain`.
@@ -152,7 +189,8 @@ this Live has a property before you rely on it.
 |---|---|---|
 | `tempo` | `{tempo}` | every tick |
 | `transport` | the `transport.get` data | every tick |
-| `position`, `arrangement` | the arrangement snapshot and the playhead position | every tick, about 1 s |
+| `position`, `arrangement` | the playhead position, and the arrangement snapshot (at once after an `edit`) | every tick, about 1 s |
+| `edit` | the state of the last `arrangement.edit` | every tick |
 | `scale` | the `notes.scale` data | 5 ticks |
 | `tracks` | the `track.list` data | 5 ticks |
 | `session` | the `session.get` data (24 tracks x 40 scenes) | 3 ticks |
@@ -187,7 +225,7 @@ large Set (topics have a time budget for it).
 ## Limits and safety
 
 - A request that would change the Set (clips, notes, devices, tracks) is one Live can undo with
-  Live's own undo, but the script does not group them.
+  Live's own undo. Only `arrangement.edit` groups its changes into one step.
 - It does not delete tracks.
 - `session.get` asks for at most 2000 cells; `clip.notes` returns at most 2000 notes.
 - Every Live call runs on Live's engine thread. A hack must not call in a tight loop: use topics.

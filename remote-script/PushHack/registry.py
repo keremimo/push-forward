@@ -9,6 +9,7 @@ class Registry(object):
         self._commands = {}
         self._topics = {}
         self._ticks = []
+        self._renewed = set()
         self.log = lambda msg: None   # the hub points this at Live's log
 
     def command(self, ns, name, fn):
@@ -19,6 +20,16 @@ class Registry(object):
         second). The hub also waits longer after a slow build, so a big Set
         never costs Live more than a few percent of the tick."""
         self._topics[name] = (fn, max(1, int(every)))
+
+    def renew(self, name):
+        """The topic changed because of a command: the hub builds it in this tick or the next."""
+        self._renewed.add(name)
+
+    def take_renewed(self, name):
+        if name not in self._renewed:
+            return False
+        self._renewed.discard(name)
+        return True
 
     def on_tick(self, fn):
         """fn(song) runs once per Live tick, even with nobody connected."""

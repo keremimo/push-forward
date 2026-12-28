@@ -4,6 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from arrlive import ArrSong as LiveSong, ArrTrack as LiveTrack  # noqa: E402
 from fakes import FakeSong, FakeTrack  # noqa: E402
 from PushHack.hub import Hub  # noqa: E402
 from PushHack.ns import arrangement as arr  # noqa: E402
@@ -47,8 +48,19 @@ class SnapshotTest(unittest.TestCase):
         p = arr.build_position(ArrSong())
         self.assertTrue(p["bta"])
         self.assertEqual(p["loop_length"], 4.0)
+        self.assertFalse(p["record"])
         self.assertEqual(set(p), {"time", "playing", "bta", "loop_on", "loop_start",
-                                  "loop_length", "punch_in", "punch_out"})
+                                  "loop_length", "punch_in", "punch_out", "record"})
+
+    def test_muted_and_frozen_stand_beside_the_old_keys(self):
+        song = ArrSong()
+        song.tracks[1].arrangement_clips = [Clip(0, 4), Clip(4, 8)]
+        song.tracks[1].arrangement_clips[1].muted = True
+        song.tracks[1].is_frozen = True
+        t = arr.build_snapshot(song)["tracks"][1]
+        self.assertEqual(t["clips"], [[0.0, 4.0, "c", 5], [4.0, 8.0, "c", 5]])
+        self.assertEqual((t["muted"], t["frozen"]), ([1], True))
+        self.assertEqual(arr.build_snapshot(song)["tracks"][0]["muted"], [])
 
     def test_a_broken_track_does_not_break_the_snapshot(self):
         song = ArrSong()
@@ -75,6 +87,64 @@ class FeedTest(unittest.TestCase):
         feed = arr.Feed(clock=lambda: next(times))
         feed.snapshot(ArrSong())       # took 0.5 s -> wait 100 ticks
         self.assertEqual(feed._next - feed._tick, 100)
+
+
+class EditTest(unittest.TestCase):
+    """arrangement.edit through the hub, as a client sees it."""
+
+    def setUp(self):
+        self.song = LiveSong([LiveTrack("A").put(0, 8, "x")])
+        self.sent = []
+        self.now = 0.0
+        self.hub = Hub(lambda: self.song, lambda c, t: self.sent.append(json.loads(t)), clock=lambda: self.now)
+
+    def ask(self, **msg):
+        self.sent = []
+        self.hub.on_line("c", json.dumps(msg).encode())
+        return self.sent[0]
+
+    def events(self, topic):
+        return [m["data"] for m in self.sent if m.get("topic") == topic]
+
+    def test_edit_answers_and_tells(self):
+        self.ask(id=1, cmd="subscribe", topics=["edit", "arrangement"])
+        self.hub.tick()
+        self.assertEqual(self.events("edit")[0]["state"], "none")
+        out = self.ask(id=2, ns="arrangement", cmd="edit", op="move", clips=[[0, 0, 8]], by=4)
+        self.assertEqual((out["ok"], out["data"]["clips"]), (True, [[0, 4.0, 12.0]]))
+        self.hub.tick()
+        self.assertEqual(self.events("edit")[0]["n"], 1)
+        out = self.ask(id=3, ns="arrangement", cmd="edit", op="move", clips=[[0, 0, 8]], by=4)
+        self.assertEqual((out["ok"], out["error"]), (False, "clip_changed"))
+
+    def test_the_snapshot_is_new_after_an_edit(self):
+        real, slow = arr.build_snapshot, []
+
+        def build(song):          # a big Set: half a second for each
+            self.now += 0.5
+            slow.append(1)
+            return real(song)
+        arr.build_snapshot = build
+        try:
+            self.ask(id=1, cmd="subscribe", topics=["arrangement"])
+            self.hub.tick()
+            self.hub.tick()
+            self.assertEqual(len(slow), 1)
+            self.ask(id=2, ns="arrangement", cmd="edit", op="move", clips=[[0, 0, 8]], by=4)
+            self.hub.tick()
+            self.assertEqual(self.events("arrangement")[0]["tracks"][0]["clips"], [[4.0, 12.0, "x", 0]])
+            for _ in range(20):
+                self.hub.tick()
+            self.assertEqual(len(slow), 2)
+        finally:
+            arr.build_snapshot = real
+
+    def test_a_locator_needs_the_next_tick(self):
+        out = self.ask(id=1, ns="arrangement", cmd="edit", op="locator", at=8, name="Drop")
+        self.assertEqual(out["data"]["state"], "running")
+        self.hub.tick()
+        self.assertEqual([(c.time, c.name) for c in self.song.cue_points], [(8.0, "Drop")])
+
 
 class ArrangementCommandsTest(unittest.TestCase):
     def setUp(self):

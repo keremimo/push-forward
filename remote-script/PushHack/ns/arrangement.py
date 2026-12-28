@@ -8,6 +8,7 @@
 # shows up almost at once.
 
 from ..errors import CommandError
+from .arrange_edit import Runner
 
 SNAPSHOT_EVERY_TICKS = 10         # update_display runs ~10x/s -> ~1 build/s
 BUILD_BUDGET_TICKS_PER_SEC = 200  # wait (build seconds x 200) ticks: <= ~5% of the time
@@ -34,9 +35,11 @@ def build_snapshot(song):
         g = _safe(lambda: t.group_track)
         if g is not None:
             group = _safe(lambda: all_tracks.index(g), -1)
-        clips = []
+        clips, muted = [], []
         if kind != "group":
             for c in _safe(lambda: list(t.arrangement_clips), []):
+                if _safe(lambda: c.muted, False):
+                    muted.append(len(clips))
                 clips.append([
                     round(float(c.start_time), 4),
                     round(float(c.end_time), 4),
@@ -49,6 +52,8 @@ def build_snapshot(song):
             "color": _safe(lambda: int(t.color), 0),
             "group": group,
             "clips": clips,
+            "muted": muted,       # indexes into clips
+            "frozen": bool(_safe(lambda: t.is_frozen, False)),
         })
     locators = []
     for cp in _safe(lambda: list(song.cue_points), []):
@@ -72,6 +77,7 @@ def build_position(song):
         "loop_length": round(float(_safe(lambda: song.loop_length, 4.0)), 4),
         "punch_in": bool(_safe(lambda: song.punch_in, False)),
         "punch_out": bool(_safe(lambda: song.punch_out, False)),
+        "record": bool(_safe(lambda: song.record_mode, False)),
     }
 
 
@@ -97,6 +103,10 @@ class Feed(object):
                 self._log("PushHack: arrangement snapshot took %.0f ms; next in %d ticks"
                           % (took * 1000, self._next - self._tick))
         return self._cache
+
+    def renew(self):
+        """The song changed just now: do not wait."""
+        self._cache = None
 
     def position(self, song):
         return build_position(song)
@@ -153,6 +163,14 @@ def _toggles():
 
 def register(reg):
     feed = Feed(lambda m: reg.log(m))
+
+    def renew():
+        feed.renew()
+        reg.renew("arrangement")
+    runner = Runner(renew, log=lambda m: reg.log(m))
+    reg.command("arrangement", "edit", runner.start)
+    reg.topic("edit", runner.state)
+    reg.on_tick(runner.tick)
     reg.command("arrangement", "snapshot", lambda song, msg: build_snapshot(song))
     reg.command("arrangement", "position", lambda song, msg: feed.position(song))
     reg.command("arrangement", "bta", _bta)
