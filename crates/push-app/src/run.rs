@@ -4,6 +4,7 @@ use crate::home::{self, Home};
 use crate::http::Poster;
 use crate::live::{self, LiveMsg};
 use crate::store;
+use crate::web::{self, Answer, Pages, Request};
 use push_draw::{Canvas, FRAME_H, FRAME_W, Frame, encode, new_frame};
 use push_midi::{Addr, Event, Got, Names, Source, Stop, kind};
 use serde_json::{Value, json};
@@ -11,7 +12,7 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,6 +21,8 @@ const PUSH: &str = "Ableton Push 3 Live Port";
 const TICK: Duration = Duration::from_millis(25);
 /// Between two cards.
 const CARD_PAUSE: Duration = Duration::from_millis(500);
+/// A page waits no longer for the add-on.
+const WEB: Duration = Duration::from_secs(10);
 /// Between two writes of the settings.
 const SAVE_PAUSE: Duration = Duration::from_secs(1);
 
@@ -43,6 +46,12 @@ pub struct Config {
 pub trait App {
     /// `now`: since the start of the program.
     fn on(&mut self, news: News, now: Duration, out: &mut Out);
+
+    /// A request to the port of the add-on, if `hack.json` has `web_ui` or `shadow_ui`. A GET must change nothing: a page
+    /// of another site can send one too. `/events` never comes: pages hear there what [`Out::page`] sends.
+    fn web(&mut self, _ask: &Request, _now: Duration, _out: &mut Out) -> Answer {
+        Answer::not_found()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -177,6 +186,12 @@ impl Out<'_> {
         }
     }
 
+    /// To each web page that listens: `new EventSource("/events")`. A page that opens later does not hear it, so let it ask
+    /// first.
+    pub fn page(&mut self, news: &Value) {
+        self.to.pages.send(news);
+    }
+
     /// Gives the screen away. [`News::Blur`] comes when it is gone.
     pub fn leave(&mut self, to: To) {
         let to = if to == To::Home { "home" } else { "live" };
@@ -210,6 +225,7 @@ enum Inside {
     NewSession,
     /// Push Manager gave us the buttons again.
     Input,
+    Web(Request, SyncSender<Answer>),
 }
 
 /// What the loop has of the others.
@@ -219,6 +235,7 @@ struct Sides {
     post: Arc<Post>,
     live: live::Sender,
     save: Sender<Value>,
+    pages: Pages,
     id: &'static str,
 }
 
@@ -232,6 +249,8 @@ struct Where {
     pause: Duration,
     /// Where the settings are.
     data: PathBuf,
+    /// Port of the web page.
+    web: Option<u16>,
 }
 
 /// The newest of each for Push Manager. An older picture that did not go out yet is not worth sending.
@@ -369,8 +388,20 @@ fn start(c: Config, at: Where) -> (Sides, Receiver<Inside>) {
         post: Arc::default(),
         live: live::Sender::default(),
         save,
+        pages: Pages::default(),
         id: c.id,
     };
+    if let Some(port) = at.web {
+        let (pages, t) = (sides.pages.clone(), Mutex::new(sides.tx.clone()));
+        thread::spawn(move || {
+            web::run(port, &pages, move |ask| {
+                let (tx, rx) = sync_channel(1);
+                let t = t.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                t.send(Inside::Web(ask, tx)).ok()?;
+                rx.recv_timeout(WEB).ok()
+            });
+        });
+    }
     thread::spawn(move || store::run(&at.data, &values, SAVE_PAUSE));
     let (p, t) = (sides.post.clone(), sides.tx.clone());
     thread::spawn(move || p.run(at.manager, c.id, &t));
@@ -429,7 +460,12 @@ fn work(
             let Ok(n) = rx.recv() else { return };
             Some(n)
         };
+        let mut ask = None;
         let news = match got {
+            Some(Inside::Web(q, to)) => {
+                ask = Some((q, to));
+                None
+            }
             Some(Inside::News(n)) => Some(n),
             Some(Inside::Push(at)) => {
                 kept.push = Some(at);
@@ -468,11 +504,22 @@ fn work(
         if let Some(n) = news {
             app.on(n, start.elapsed(), &mut out);
         }
+        if let Some((q, to)) = ask {
+            let _ = to.send(app.web(&q, start.elapsed(), &mut out)); // it may have given up
+        }
         if open && ticked.elapsed() >= TICK {
             ticked = Instant::now();
             app.on(News::Tick, start.elapsed(), &mut out);
         }
     }
+}
+
+/// Push Catalog writes the port into `hack.json`. None: the add-on says there that it has no page.
+fn web_port(hack: &Path) -> Option<u16> {
+    let v: Value = serde_json::from_slice(&std::fs::read(hack).ok()?).ok()?;
+    let page = v["web_ui"].is_object() || v["shadow_ui"].is_object();
+    let port = u16::try_from(v["port"].as_u64()?).ok()?;
+    (page && port > 0).then_some(port)
 }
 
 /// None: only the version was asked for.
@@ -484,6 +531,7 @@ fn read_args(id: &str, mut args: impl Iterator<Item = String>) -> Option<Where> 
         quiet: Duration::from_secs(5),
         pause: Duration::from_secs(2),
         data: Path::new("/data/push-hack/data").join(id),
+        web: None,
     };
     while let Some(a) = args.next() {
         match a.trim_start_matches('-') {
@@ -502,13 +550,13 @@ fn read_args(id: &str, mut args: impl Iterator<Item = String>) -> Option<Where> 
             }
             // of the service: FOLDER/hacks/ID/hack.json, and data/ is beside hacks/
             "config" => {
-                if let Some(top) = args
-                    .next()
-                    .as_ref()
-                    .and_then(|f| Path::new(f).ancestors().nth(3))
-                {
+                let Some(file) = args.next().map(PathBuf::from) else {
+                    break;
+                };
+                if let Some(top) = file.ancestors().nth(3) {
                     at.data = top.join("data").join(id);
                 }
+                at.web = web_port(&file);
             }
             _ => {}
         }

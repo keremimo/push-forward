@@ -2,12 +2,14 @@
 //!
 //! [`run`] does all of it for an [`App`]. An add-on that needs something else takes the parts.
 
+pub mod harmony;
 pub mod home;
 pub mod http;
 pub mod live;
 mod run;
 pub mod script;
 pub mod store;
+pub mod web;
 
 pub use live::LiveMsg;
 pub use run::{App, Config, Light, News, Out, To, run};

@@ -6,8 +6,9 @@ that follows can then play in that harmony. Stacks sends it, and the
 format is open: any app, a Live track or a keyboard can drive a follower,
 and any app can follow.
 
-The code is in [`core/harmony`](../core/harmony): the message format, chord
-names from notes, a key finder.
+The code is in [`crates/push-app/src/harmony.rs`](../crates/push-app/src/harmony.rs):
+the messages, chord names from notes, a key finder. It opens nothing. Ports
+and MIDI are in `push-midi`. Add-ons in Go have the same in their own `core`.
 
 ## Ports
 
@@ -87,11 +88,27 @@ played.
 
 ## Notes instead of messages
 
-A follower can also take plain notes as chords: `harmony.Grouper` groups
+A follower can also take plain notes as chords: `Grouper` groups
 notes that start within 30 ms into one chord and names it. The chord holds after the
 keys are released, until the next chord. A key finder guesses the key from
 the chords played. A sender that has sent any harmony message is followed
 by its messages only, and its notes are not read as chords.
+
+## In code
+
+A sender:
+
+```rust
+use push_app::harmony::{Harmony, MAJOR, Message};
+use push_midi::Addr;
+
+let out = push_midi::Out::open(&settled, "Riffs Harmony")?;
+let harmony = Harmony { key: Some(0), scale: MAJOR, root: Some(9), chord: 0x89, bass: Some(9), playing: true, armed: false };
+out.sysex(Addr::LISTENERS, &Message::Harmony { harmony, after: 6 }.bytes())?;
+```
+
+A follower gives the bytes of each SysEx to `Message::read`. `None` means that
+it is not ours, or broken.
 
 ## Many apps
 

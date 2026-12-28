@@ -10,17 +10,19 @@ fn bad(why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why)
 }
 
+/// One line of a head. Longer than 8 kB: an error.
+pub(crate) fn read_line(r: &mut impl BufRead) -> io::Result<String> {
+    let mut line = String::new();
+    r.take(8192).read_line(&mut line)?;
+    if !line.ends_with('\n') {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(line.trim_end().to_owned())
+}
+
 /// Status and the length of what comes behind.
 fn read_head(r: &mut impl BufRead) -> io::Result<(u16, Option<usize>)> {
-    let mut line = String::new();
-    let mut next = |r: &mut dyn BufRead| {
-        line.clear();
-        if r.take(8192).read_line(&mut line)? == 0 {
-            return Err(io::ErrorKind::UnexpectedEof.into());
-        }
-        io::Result::Ok(line.trim_end().to_owned())
-    };
-    let first = next(r)?;
+    let first = read_line(r)?;
     let status = first
         .split(' ')
         .nth(1)
@@ -28,7 +30,7 @@ fn read_head(r: &mut impl BufRead) -> io::Result<(u16, Option<usize>)> {
         .ok_or_else(|| bad("no status"))?;
     let mut length = None;
     loop {
-        let l = next(r)?;
+        let l = read_line(r)?;
         if l.is_empty() {
             return Ok((status, length));
         }

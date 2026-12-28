@@ -171,6 +171,12 @@ impl App for Probe {
         }
         self.0.send(news).unwrap();
     }
+
+    fn web(&mut self, ask: &Request, _: Duration, out: &mut Out) -> Answer {
+        out.page(&json!({"asked": ask.path}));
+        out.frame(|c| paint(c, 64));
+        Answer::json(&ask.json())
+    }
 }
 
 struct Rig {
@@ -194,6 +200,16 @@ fn rig(manager: SocketAddr, script: SocketAddr) -> Rig {
 }
 
 fn rig_in(manager: SocketAddr, script: SocketAddr, data: PathBuf, saved: Value) -> Rig {
+    rig_at(manager, script, data, saved, None)
+}
+
+fn rig_at(
+    manager: SocketAddr,
+    script: SocketAddr,
+    data: PathBuf,
+    saved: Value,
+    web: Option<u16>,
+) -> Rig {
     let (quiet, pause) = (WAIT, Duration::from_millis(20));
     let (sides, rx) = start(
         CONFIG,
@@ -203,6 +219,7 @@ fn rig_in(manager: SocketAddr, script: SocketAddr, data: PathBuf, saved: Value) 
             quiet,
             pause,
             data,
+            web,
         },
     );
     let (tx, open) = (sides.tx.clone(), sides.open.clone());
@@ -471,6 +488,7 @@ fn ticks_only_while_the_screen_is_ours() {
             quiet: WAIT,
             pause: WAIT,
             data: folder(),
+            web: None,
         },
     );
     let (tx, news) = channel();
@@ -737,4 +755,79 @@ fn settings_are_kept_and_the_same_again_is_not_written() {
     }
     until(json!({"grid": 59}));
     std::fs::remove_dir_all(&data).unwrap();
+}
+
+#[test]
+fn the_web_page_asks_the_add_on_itself() {
+    let m = manager();
+    let port = nobody().port();
+    let r = rig_at(m.addr, nobody(), folder(), Value::Null, Some(port));
+    let send = |text: &str| {
+        let end = Instant::now() + WAIT;
+        loop {
+            match TcpStream::connect(("127.0.0.1", port)) {
+                Ok(mut s) => {
+                    s.write_all(text.as_bytes()).unwrap();
+                    return BufReader::new(s);
+                }
+                Err(e) => assert!(Instant::now() < end, "{e}"),
+            }
+        }
+    };
+    let ask = || {
+        let mut all = String::new();
+        let mut s = send("POST /api/x HTTP/1.1\r\nContent-Length: 7\r\n\r\n{\"a\":1}");
+        s.read_to_string(&mut all).unwrap();
+        assert!(
+            all.starts_with("HTTP/1.1 200 ") && all.ends_with("\r\n\r\n{\"a\":1}"),
+            "{all}"
+        );
+    };
+    let mut page = send("GET /events HTTP/1.1\r\n\r\n");
+    let mut hear = |want: &str| {
+        let mut line = String::new();
+        while line.trim_end() != want {
+            line.clear();
+            assert!(page.read_line(&mut line).unwrap() > 0);
+        }
+    };
+    hear(": hello");
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    ask(); // the screen is not ours: no picture
+    hear(r#"data: {"asked":"/api/x"}"#);
+    say(&mut s, "focus");
+    r.until(&FOCUS);
+    ask();
+    let (path, body) = m.posts.recv_timeout(WAIT).unwrap();
+    assert!(path == "/api/display/frame" && body == plain(64));
+    assert!(m.posts.try_recv().is_err());
+}
+
+#[test]
+fn the_port_of_the_page_is_in_hack_json() {
+    let f = folder().join("hacks/braids");
+    std::fs::create_dir_all(&f).unwrap();
+    let path = f.join("hack.json");
+    let port = |text: &str| {
+        std::fs::write(&path, text).unwrap();
+        let args = ["-config".to_owned(), path.to_str().unwrap().into()];
+        read_args("braids", args.into_iter()).unwrap().web
+    };
+    assert_eq!(
+        port(r#"{"port": 7712, "web_ui": {"label": "B", "path": "/"}}"#),
+        Some(7712)
+    );
+    assert_eq!(
+        port(r#"{"port": 7712, "shadow_ui": {"label": "B", "path": "/"}}"#),
+        Some(7712)
+    );
+    for none in [
+        r#"{"port": 7712}"#,
+        r#"{"port": 0, "web_ui": {}}"#,
+        r#"{"port": 99999, "web_ui": {}}"#,
+        "no",
+    ] {
+        assert_eq!(port(none), None, "{none}");
+    }
+    assert_eq!(read_args("braids", std::iter::empty()).unwrap().web, None);
 }

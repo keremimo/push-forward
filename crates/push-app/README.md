@@ -1,9 +1,7 @@
 # push-app
 
-What every add-on in Rust needs: the session with Push Hack Home, pictures, buttons and lights, and the line to Live.
-Use it with `push-draw` (drawing) and `push-midi` (MIDI).
-
-Not in here yet, but in `core/` for Go: audio, Live devices, harmony and web pages.
+What every add-on in Rust needs: the session with Home, pictures, buttons and lights, and the line to Live.
+Use it with `push-draw` (drawing), `push-midi` (MIDI) and `push-device` (instruments and effects in Live).
 
 Start with [`examples/smallest.rs`](examples/smallest.rs). How to set up the repository is in
 [docs/adding-a-hack.md](../../docs/adding-a-hack.md), "In Rust".
@@ -12,6 +10,8 @@ Start with [`examples/smallest.rs`](examples/smallest.rs). How to set up the rep
 |---|---|
 | `run`, `App`, `News`, `Out` | The threads and the loop. Your `App` gets news and answers with pictures, lights and lines for Live |
 | `script::Script` | Numbers your questions to Live, finds the answers, turns topics on and off, and sees when Live hangs. For an add-on that talks to Live |
+| `web::{Request, Answer}`, `App::web` | The web page of your add-on, see below |
+| `harmony` | Tells other add-ons what you play, or follows them ([docs/harmony-sync.md](../../docs/harmony-sync.md)). Names chords, finds the key |
 | `store` | The settings file alone, for an add-on that cannot use `run` |
 | `home`, `http`, `live` | The connections alone, for an add-on that cannot use `run` |
 
@@ -48,5 +48,33 @@ More that you can do with the screen:
 | `Config::pads_to_live` | Live keeps the pads and the touch strip all the time. You hear them too |
 | `Focus { device_view }` | You are open in place of Push's device view, because one of your Live devices is selected |
 | `Pressure`, `Strip` | How hard a pad is held, and where a finger is on the touch strip |
+
+## A web page
+
+Give `hack.json` a `web_ui` and a port. Then `App::web` gets each request to that port:
+
+```rust
+fn web(&mut self, ask: &Request, _now: Duration, out: &mut Out) -> Answer {
+    match (ask.method.as_str(), ask.path.as_str()) {
+        ("GET", "/") => Answer::page(include_str!("page.html")),
+        ("GET", "/api/state") => Answer::json(&json!({ "grid": self.grid })),
+        ("POST", "/api/grid") => {
+            self.grid = ask.json()["grid"].as_u64().unwrap_or(4);
+            out.page(&json!({ "grid": self.grid })); // to all open pages
+            Answer::json(&json!({ "ok": true }))
+        }
+        _ => Answer::not_found(),
+    }
+}
+```
+
+- It runs in the same thread as `App::on`, so your data needs no lock. Answer fast: a page waits 10 seconds at most.
+- `out.page` sends to each open page: `new EventSource("/events").onmessage = e => ...JSON.parse(e.data)`. A page that
+  opens later has missed it, so let it ask for the state first, and again in `onopen`.
+- A `GET` must change nothing. The other methods come only from your own page, and from programs that are no browser: the
+  page of another site gets 403.
+- Everyone in the network can open the page, as with Push Manager.
+- Limits: 4 MB for a request, 20 seconds, 24 connections, 12 pages that listen. A request must say its length.
+- Texts from a file or from Live are not HTML. Put them into the page with `textContent`.
 
 Tests: `cargo test -p push-app`. They need no Push and no Live.
