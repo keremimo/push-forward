@@ -1,0 +1,314 @@
+== DisplayStatus
+GET /api/display/status HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Accept-Encoding: gzip
+
+== SetMode 0
+POST /api/display/mode HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 10
+Content-Type: application/json
+Accept-Encoding: gzip
+
+{"mode":0}
+
+== SetMode 2
+POST /api/display/mode HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 10
+Content-Type: application/json
+Accept-Encoding: gzip
+
+{"mode":2}
+
+== PushImage 1
+POST /api/display/image HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 3760
+Content-Type: multipart/form-data; boundary=000000000000000000000000000000000000000000000000000000000000
+Accept-Encoding: gzip
+
+@c0e5004e.gz
+
+== PushImage small
+POST /api/display/image HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 984
+Content-Type: multipart/form-data; boundary=000000000000000000000000000000000000000000000000000000000000
+Accept-Encoding: gzip
+
+@f294423b.gz
+
+== PushFrame 2
+POST /api/display/frame HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 327680
+Content-Type: application/octet-stream
+Accept-Encoding: gzip
+
+@4834a9e0.gz
+
+== SetMidiFilterPass true 85,86
+POST /api/midi/filter HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 34
+Content-Type: application/json
+Accept-Encoding: gzip
+
+{"enabled":true,"pass_cc":[85,86]}
+
+== SetMidiFilterPass true nil
+POST /api/midi/filter HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 31
+Content-Type: application/json
+Accept-Encoding: gzip
+
+{"enabled":true,"pass_cc":null}
+
+== SetMidiFilter true
+POST /api/midi/filter HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 16
+Content-Type: application/json
+Accept-Encoding: gzip
+
+{"enabled":true}
+
+== SetMidiFilter false
+POST /api/midi/filter HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 17
+Content-Type: application/json
+Accept-Encoding: gzip
+
+{"enabled":false}
+
+== MidiFilterStatus
+GET /api/midi/filter/status HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Accept-Encoding: gzip
+
+== Tempo
+GET /api/live/tempo HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Accept-Encoding: gzip
+
+== LiveScale
+GET /api/live/scale HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Accept-Encoding: gzip
+
+== LiveListen on Contract
+POST /api/live/listen HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 29
+Content-Type: application/json
+Accept-Encoding: gzip
+
+{"on":true,"port":"Contract"}
+
+== LiveListen on No such port
+POST /api/live/listen HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 33
+Content-Type: application/json
+Accept-Encoding: gzip
+
+{"on":true,"port":"No such port"}
+
+== LiveListen off
+POST /api/live/listen HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 22
+Content-Type: application/json
+Accept-Encoding: gzip
+
+{"on":false,"port":""}
+
+== HasSwitcher
+GET /api/surface HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Accept-Encoding: gzip
+
+== app SetMode 2
+POST /api/display/mode HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 10
+Content-Type: application/json
+X-Push-Hack-App: one
+Accept-Encoding: gzip
+
+{"mode":2}
+
+== app SetMidiFilterPass true 85
+POST /api/midi/filter HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 31
+Content-Type: application/json
+X-Push-Hack-App: one
+Accept-Encoding: gzip
+
+{"enabled":true,"pass_cc":[85]}
+
+== app SetMidiFilter false
+POST /api/midi/filter HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 17
+Content-Type: application/json
+X-Push-Hack-App: one
+Accept-Encoding: gzip
+
+{"enabled":false}
+
+== app PushFrame 5
+POST /api/display/frame HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 327680
+Content-Type: application/octet-stream
+X-Push-Hack-App: one
+Accept-Encoding: gzip
+
+@379ddb67.gz
+
+== app PushImage 6
+POST /api/display/image HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 3772
+Content-Type: multipart/form-data; boundary=000000000000000000000000000000000000000000000000000000000000
+X-Push-Hack-App: one
+Accept-Encoding: gzip
+
+@232d0482.gz
+
+== app SurfaceStatus
+POST /api/surface/status HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 41
+Content-Type: application/json
+X-Push-Hack-App: one
+Accept-Encoding: gzip
+
+{"app":"one","lines":["LINE 1","LINE 2"]}
+
+== app SurfaceInput false
+POST /api/surface/input HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 27
+Content-Type: application/json
+X-Push-Hack-App: one
+Accept-Encoding: gzip
+
+{"app":"one","input":false}
+
+== app SurfaceInput true
+POST /api/surface/input HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 26
+Content-Type: application/json
+X-Push-Hack-App: one
+Accept-Encoding: gzip
+
+{"app":"one","input":true}
+
+== app SurfaceLeave live
+POST /api/surface/leave HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 25
+Content-Type: application/json
+X-Push-Hack-App: one
+Accept-Encoding: gzip
+
+{"app":"one","to":"live"}
+
+== app SurfaceLeave home
+POST /api/surface/leave HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 25
+Content-Type: application/json
+X-Push-Hack-App: one
+Accept-Encoding: gzip
+
+{"app":"one","to":"home"}
+
+== app SurfaceOpen
+POST /api/surface/open HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 12
+Content-Type: application/json
+X-Push-Hack-App: one
+Accept-Encoding: gzip
+
+{"id":"one"}
+
+== app RunSurface 85,86,110
+GET /api/surface/session?app=one&pass_cc=85,86,110 HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Accept-Encoding: gzip
+
+== app RunSurface none
+GET /api/surface/session?app=one&pass_cc= HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Accept-Encoding: gzip
+
+== Push 2
+POST /api/display/frame HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 327680
+Content-Type: application/octet-stream
+Accept-Encoding: gzip
+
+@4834a9e0.gz
+
+== Push gray
+POST /api/display/image HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Content-Length: 362
+Content-Type: multipart/form-data; boundary=000000000000000000000000000000000000000000000000000000000000
+Accept-Encoding: gzip
+
+@a63d1ad6.gz
+
+== app RunSurface pads 85,100
+GET /api/surface/session?app=one&pass_cc=85,100&pads=1 HTTP/1.1
+Host: HOST
+User-Agent: Go-http-client/1.1
+Accept-Encoding: gzip
+
+== framebuf
+1 38d05c3177551a7578df713111561683e86f39b1a40bad4d7ed854c539a47a51
+2 9a56b46840808c579592208a1e2a3e88baefdf5eafae09fd6152349434657ee4
+5 3a3466536f634ba01348bc6e04a34c87620109c567ac6b611c7e56047498608d
+6 1df6ce1d2578ff161b6d0ece36abf76c8552501c67dc7ba2e8f038bf42245d48
