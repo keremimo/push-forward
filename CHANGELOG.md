@@ -9,8 +9,14 @@ between minor versions).
 
 ### Added
 
-- Windows plugins: **Turn on** now also brings a Vulkan driver for the graphics chip of the Push (Mesa 23.2.1) and DXVK 2.4.1, so that a plugin's window that draws with Direct3D 9 to 11 uses the chip. The download is 270 MB now, from `github.com` too. Push Manager asks the driver at each of its starts, and plugins get DXVK only after a yes. Else they draw with Wine's own Direct3D, as before. The driver answers on a Push 3 with AbletonOS 3.23 (Vulkan 1.3 on Intel UHD Graphics). Not yet tried with a plugin. If Windows plugins are on already, the page says "Wine needs an update": press **Turn on** again.
+- Windows plugins: **Turn on** now also brings a Vulkan driver for the graphics chip of the Push (Mesa 23.2.1) and DXVK 2.4.1, so that a plugin's window that draws with Direct3D 9 to 11 uses the chip. The download is 270 MB now, from `github.com` too. Push Manager asks the driver at each of its starts, and plugins get DXVK only after a yes. Else they draw with Wine's own Direct3D, as before. The driver answers on a Push 3 with AbletonOS 3.23 (Vulkan 1.3 on Intel UHD Graphics), and Serum 2 draws its window with DXVK there. If Windows plugins are on already, the page says "Wine needs an update": press **Turn on** again.
 - A plugin's own window: the screen for a second copy of a plugin and for an installer has a compositor now (xcompmgr 1.1.8, 18 KB, fetched with Xvnc). Windows with see-through parts are no longer black there. If it cannot be fetched, the window opens without it.
+
+### Fixed
+
+- Windows plugins: a plugin's window that draws only after a change (Serum 2) was black until the first click, and showed each change one step late. Wine copied each picture to the window before the graphics driver had put it in. The driver now puts it in at once (`MESA_VK_WSI_PRESENT_MODE=immediate`), and DXVK holds a plugin to 60 pictures a second (`DXVK_FRAME_RATE=60`). Measured on a Push 3 with Serum 2. The page says "Wine needs an update" once more: press **Turn on** again, then **Restart Live**.
+
+- Windows plugins: a plugin in Live's Set could not open a web page, for example Serum 2's OK button to sign in. Only the second copy of a plugin had a stand-in for the browser. Wine's runtime now has one too (`bin/xdg-open`), and the address goes to the plugin's open window. New with **Turn on**.
 
 ### Changed
 

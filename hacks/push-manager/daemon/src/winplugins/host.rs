@@ -4,7 +4,7 @@
 use super::Moment;
 use super::deb::{Kind, Take, Unpack};
 use super::installer::{FULL, Install, is_full, windows_path};
-use super::run::{HOME, Programs, Runner, Screen, Wine};
+use super::run::{BROWSER, HOME, Programs, Runner, Screen, Wine};
 use super::vulkan;
 use super::{Brought, Own, Trouble, Windows, Wish};
 use crate::files::place::{self, Folder, Owner, rename_new};
@@ -32,7 +32,7 @@ use std::thread;
 use std::time::Duration;
 
 /// In runtime/version. Other parts or another way to prepare them: another text.
-const VERSION: &str = "wine-11.0 yabridge-5.1.1-8 3";
+const VERSION: &str = "wine-11.0 yabridge-5.1.1-8 4";
 /// All parts together.
 pub const DOWNLOAD: u64 = 268_571_055;
 /// Must be free before the start.
@@ -798,7 +798,14 @@ impl Make<'_> {
             runtime: self.host.dir.join(RUNTIME),
             prefix: self.host.dir.join(PREFIX),
         };
-        self.write(&bridge, script, wine.host_script().as_bytes(), true)
+        self.write(&bridge, script, wine.host_script().as_bytes(), true)?;
+        // a plugin in Live that asks for a web page finds this in place of a browser
+        if there(new, "bin")? {
+            let window = self.host.dir.with_file_name("plugin-window");
+            let text = Wine::browser_script(&window);
+            self.write(&enter(new, "bin")?, BROWSER, text.as_bytes(), true)?;
+        }
+        Ok(())
     }
 
     fn write(&self, to: &Folder, name: &str, mut data: &[u8], runs: bool) -> Result<(), String> {

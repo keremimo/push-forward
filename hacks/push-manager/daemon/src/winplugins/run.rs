@@ -20,6 +20,11 @@ pub const HOME: &str = "/data";
 const DISPLAY: &str = ":0";
 /// Marks all that one run has started.
 pub const JOB: &str = "PUSH_HACK_JOB";
+/// In run/ of a plugin's window, while that window shows a plugin that plays in Live: a link to the
+/// socket for web pages (`Pages` in plugins/window/pages.rs).
+pub const DOOR: &str = "pages.sock";
+/// In bin/ of the runtime: the first name under which Wine looks for a browser.
+pub const BROWSER: &str = "xdg-open";
 /// Wine's own libraries stand for these, and we have none: always so.
 const OVERRIDES: &str = "mscoree,mshtml=;winemenubuilder.exe=d";
 /// Direct3D. DXVK's libraries of these lie in the Windows drive (`direct3d` in host.rs). "b": Wine's own
@@ -75,12 +80,36 @@ impl Wine {
                 "VK_ICD_FILENAMES",
                 self.runtime.join("vulkan/intel_icd.json").into(),
             ),
+            // Wine copies a picture to the window right after the plugin shows it. With "wait for the
+            // screen" the driver puts it in later: the window was one picture behind, and black until
+            // the plugin drew twice (Serum 2, measured on a Push)
+            ("MESA_VK_WSI_PRESENT_MODE", "immediate".into()),
+            // nothing waits for the screen now: DXVK holds a plugin that draws on and on to 60 a second
+            ("DXVK_FRAME_RATE", "60".into()),
             // without it Wine makes no file with a letter outside ASCII in its name
             ("LC_ALL", "en_US.UTF-8".into()),
             ("WINEARCH", "win64".into()),
             ("WINEDEBUG", "-all".into()),
             ("WINEDLLOVERRIDES", format!("{OVERRIDES};{DIRECT3D}=b").into()),
         ]
+    }
+
+    /// bin/xdg-open. A plugin that plays in Live asks for a web page, to sign in: Wine looks for a
+    /// browser in PATH, the Push has none, and bin/ is in the PATH of each plugin. The address goes to
+    /// the window of ours that is open for a plugin of Live. No such window: nothing happens, as before.
+    /// `window`: the home of the window's program. Its names are in plugins/window too: change both.
+    pub fn browser_script(window: &Path) -> String {
+        let quoted = |path: PathBuf| path.to_string_lossy().replace('\'', r"'\''");
+        let door = quoted(window.join("run").join(DOOR));
+        let program = quoted(window.join("plugin-window"));
+        let mut text = String::from("#!/bin/sh\n# Made by Push Manager\n");
+        // what we start ourselves (an installer) is no plugin of Live
+        let _ = writeln!(text, "[ -z \"${JOB}\" ] || exit 1");
+        // Wine's libraries are not for our program
+        text.push_str("unset LD_LIBRARY_PATH\n");
+        let _ = writeln!(text, "export PUSH_HACK_PAGES='{door}'");
+        let _ = writeln!(text, "exec '{program}' --page \"$@\"");
+        text
     }
 
     /// yabridge-host.exe: yabridge starts it from Live, for each plugin. It has all in itself, no other

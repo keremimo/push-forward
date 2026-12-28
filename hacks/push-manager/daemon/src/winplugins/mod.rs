@@ -14,7 +14,7 @@ pub use crate::files::place::Moment;
 pub use host::{DOWNLOAD, Host};
 pub use installer::{DESKTOP_SIZE, FULL, KIND, is_full};
 pub use priority::watch;
-pub use run::{JOB, Own, Wine, end_dead, memory, new_job, run_beside};
+pub use run::{DOOR, JOB, Own, Wine, end_dead, memory, new_job, run_beside};
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

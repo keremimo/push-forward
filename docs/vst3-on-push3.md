@@ -321,7 +321,7 @@ Many Windows plugins draw their window with Direct3D. For them, **Turn on** also
 driver for the graphics chip of the Push, and DXVK, which draws Direct3D with it. Push Manager asks
 the driver at each of its starts. If the driver does not answer, plugins draw as before. If you
 turned Windows plugins on with an older version, the page says "Wine needs an update": press
-**Turn on** again to get both. Not yet tried with a plugin on a Push.
+**Turn on** again to get both. Seen on a Push 3 with Serum 2.
 
 Push Manager first runs an installer without its window. If that is not possible, or if it brings no
 VST3 plugin, the page says **This installer needs you**:

@@ -257,7 +257,7 @@ impl Opened {
             }
             None => None,
         };
-        let pages = Pages::new(&place, &programs.ours, &user).map_err(own)?;
+        let pages = Pages::new(&place, &programs.ours, &user, link.is_some()).map_err(own)?;
         give(&place, &cookie, &user).map_err(own)?;
         let socket = place.join("vnc.sock");
         let start = |command: &mut Command| {

@@ -1,10 +1,13 @@
 //! Web pages that a plugin opens, for example to sign in. The Push has no browser. So the window's program
 //! finds a script of ours under the names of browsers, and we show the address in the page of the window.
-//! Live has nothing of this: only our program gets the PATH with the scripts.
+//! Only our program gets the PATH with the scripts. A plugin that plays in Live has one script of its own,
+//! in Wine's bin/ (`Wine::browser_script`): it comes in through a link with a fixed name, which is there
+//! only while the window shows a plugin of Live.
 //!
 //! An address can hold a secret. It is never logged, and only the page of this window gets it.
 
 use crate::run::User;
+use crate::winplugins::DOOR;
 use rustix::process::geteuid;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, Permissions};
@@ -70,12 +73,18 @@ pub struct Pages {
 
 impl Pages {
     /// `place` is still root's alone: nobody can put a link in our way. `program`: plugin-window.
-    pub fn new(place: &Path, program: &Path, user: &User) -> io::Result<Pages> {
-        let path = place.join(format!("pages-{}.sock", super::secret()));
+    /// `live`: the window shows a plugin that plays in Live. That plugin is no program of the window, so
+    /// it cannot know the random name: it gets a door with a fixed one.
+    pub fn new(place: &Path, program: &Path, user: &User, live: bool) -> io::Result<Pages> {
+        let name = format!("pages-{}.sock", super::secret());
+        let path = place.join(&name);
         let socket = UnixListener::bind(&path)?;
         socket.set_nonblocking(true)?;
         if user.uid != geteuid().as_raw() {
             chown(&path, Some(user.uid), Some(user.gid))?;
+        }
+        if live {
+            symlink(&name, place.join(DOOR))?;
         }
         let folder = folder(place);
         DirBuilder::new().mode(0o755).create(&folder)?;
@@ -207,7 +216,8 @@ mod tests {
         let program = place.join("it's");
         fs::write(&program, "#!/bin/sh\necho \"$#-$1-$2-$LD_LIBRARY_PATH\"\n").unwrap();
         fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
-        let pages = Pages::new(&place, &program, &me).unwrap();
+        let pages = Pages::new(&place, &program, &me, false).unwrap();
+        assert!(!place.join(DOOR).exists());
         let environment = pages.environment("/usr/bin:/bin".as_ref());
         // as JUCE does it
         let said = Command::new("/bin/sh")
@@ -232,6 +242,44 @@ mod tests {
         let silent = UnixStream::connect(&environment[2].1).unwrap();
         assert_eq!(pages.next(), None); // comes back
         drop(silent);
+
+        // a plugin that plays in Live: the script in Wine's bin/, which knows only the fixed name
+        let home = place.join("home");
+        let run = home.join("run");
+        fs::create_dir_all(&run).unwrap();
+        let live = Pages::new(&run, &program, &me, true).unwrap();
+        // stands for plugin-window: says what it got, and where the door is
+        let ours = "#!/bin/sh\necho \"$1 $2 $LD_LIBRARY_PATH\"\necho \"$PUSH_HACK_PAGES\"\n";
+        fs::write(home.join("plugin-window"), ours).unwrap();
+        let runs = Permissions::from_mode(0o755);
+        fs::set_permissions(home.join("plugin-window"), runs.clone()).unwrap();
+        let script = place.join("xdg-open");
+        fs::write(&script, crate::winplugins::Wine::browser_script(&home)).unwrap();
+        fs::set_permissions(&script, runs).unwrap();
+        let ask = |job: Option<&str>| {
+            let mut command = Command::new(&script);
+            command.arg("https://live.example/").env_clear();
+            command.env("PATH", "/usr/bin:/bin").env("LD_LIBRARY_PATH", "/wine");
+            command.envs(job.map(|job| ("PUSH_HACK_JOB", job)));
+            let said = command.output().unwrap();
+            (said.status.success(), String::from_utf8(said.stdout).unwrap())
+        };
+        assert_eq!(ask(Some("7")), (false, String::new())); // an installer of ours
+        let (went, said) = ask(None);
+        let door = run.join(DOOR);
+        let wanted = format!("--page https://live.example/ \n{}\n", door.display());
+        assert_eq!((went, said), (true, wanted));
+        assert_eq!(live.next(), None);
+        let mut to = UnixStream::connect(&door).unwrap();
+        to.write_all(b"https://live.example/").unwrap();
+        drop(to);
+        assert_eq!(live.next().unwrap(), "https://live.example/");
+        // a window with a second copy has no door
+        drop(live);
+        fs::remove_dir_all(&run).unwrap();
+        fs::create_dir_all(&run).unwrap();
+        let _own = Pages::new(&run, &program, &me, false).unwrap();
+        assert!(UnixStream::connect(&door).is_err());
         fs::remove_dir_all(place).unwrap();
     }
 

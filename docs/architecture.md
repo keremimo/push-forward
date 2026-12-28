@@ -618,8 +618,24 @@ Push Manager makes or removes the file after it asked the driver with `vulkaninf
 device that is no processor, with Vulkan 1.3 or newer. So after an AbletonOS update that takes a
 library away, plugins get Wine's own Direct3D again, and the log says which library is missing.
 On a Push 3 with AbletonOS 3.23 the answer is yes: Vulkan 1.3.255 on Intel UHD Graphics (TGL GT2),
-and the driver can show pictures on Push's own screen. DXVK itself was not yet seen with a plugin
-on a Push.
+and the driver can show pictures on Push's own screen. Serum 2 draws its window with DXVK there.
+
+**One picture behind.** A plugin's window in a host is a child window, and Wine draws such a window
+off-screen: the plugin's picture goes into a hidden X window, and Wine copies it to the visible
+one right after the plugin shows it. With Vulkan's usual "wait for the screen", the driver puts
+the picture into the hidden window a moment later. So Wine copied the picture before, and the
+window was always one picture behind. A plugin that draws all the time hides this. A plugin that
+draws only after a change (Serum 2) stayed black until the first click, and showed each change one
+step late. Wine 12.0-rc3 has the same code. Two lines in Wine's environment (`environment` in
+`winplugins/run.rs`) end it:
+
+- `MESA_VK_WSI_PRESENT_MODE=immediate`: the driver puts each picture in at once. Measured on a
+  Push 3 with Serum 2: the picture is there at each open, and the hidden and the visible window
+  are the same after each change.
+- `DXVK_FRAME_RATE=60`: nothing waits for the screen any more, so DXVK holds a plugin that draws
+  without a pause to 60 pictures a second.
+
+A plugin that draws with OpenGL, or with Wine's own Direct3D, does not read these two lines.
 
 Wine makes links from `Documents`, `Desktop` and others to `/data`. Push Manager replaces them
 with real folders. Without this, an installer would write into the user's own folder. A link that you put

@@ -514,9 +514,15 @@ fn turn_on() {
     assert_eq!(bench.names(), ["prefix", "runtime"]);
     let dir = bench.dir();
     let version = fs::read_to_string(dir.join("runtime/version")).unwrap();
-    assert_eq!(version, "wine-11.0 yabridge-5.1.1-8 3");
+    assert_eq!(version, "wine-11.0 yabridge-5.1.1-8 4");
     let program = fs::read(dir.join("runtime/bin/wine")).unwrap();
     assert_eq!(program, [b"\x7fELF", PUSH_LOADER].concat());
+    // for a plugin in Live that asks for a web page: it runs, and names the window's program beside us
+    let browser = dir.join("runtime/bin/xdg-open");
+    assert_eq!(fs::metadata(&browser).unwrap().mode() & 0o777, 0o755);
+    let window = dir.with_file_name("plugin-window");
+    let wanted = format!("exec '{}/plugin-window' --page \"$@\"\n", window.display());
+    assert!(fs::read_to_string(&browser).unwrap().ends_with(&wanted));
     let link = fs::read_link(&host.link).unwrap();
     assert_eq!(link, dir.join("runtime/yabridge"));
     let owner = |path: &Path| fs::symlink_metadata(path).unwrap().uid();
@@ -864,6 +870,12 @@ fn direct3d_with_vulkan() {
     assert!(said.lines().any(|l| l == DXVKS), "{said}");
     let list = dir.join("runtime/vulkan/intel_icd.json");
     assert!(said.contains(&format!("VK_ICD_FILENAMES={}\n", list.display())));
+    // a picture is in the window at once, and a plugin draws 60 a second at most
+    assert!(
+        said.lines().any(|l| l == "MESA_VK_WSI_PRESENT_MODE=immediate"),
+        "{said}"
+    );
+    assert!(said.lines().any(|l| l == "DXVK_FRAME_RATE=60"), "{said}");
     // a window on a screen without the graphics chip
     let said = script_with(&bench, &[("PUSH_HACK_PLAIN_DIRECT3D", "1")]);
     assert!(said.lines().any(|l| l == WINES), "{said}");
