@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from arrlive import ArrSong, ArrTrack, spans  # noqa: E402
+from arrlive import ArrClip, ArrSong, ArrTrack, Cue, Slot, spans  # noqa: E402
 from PushHack.errors import CommandError  # noqa: E402
 from PushHack.ns import arrange_edit as edit  # noqa: E402
 
@@ -22,12 +22,13 @@ def two_kinds():
 
 
 def run(song, op, **msg):
-    """One edit from start to end, as the runner does it."""
-    far = edit.Far(song)
+    """One edit from start to end, as the runner does it. song.waits: how often it wanted the next tick."""
+    song.far = far = edit.Far(song)
+    song.waits = 0
     step = getattr(edit, op)(song, msg, far)
     try:
         while True:
-            next(step)
+            song.waits += next(step) is edit.NEXT_TICK
     except StopIteration as end:
         return end.value
     finally:
@@ -198,6 +199,159 @@ class DeleteSplitTest(EditCase):
             self.refused("bad_arg", song_of((0, 8)), "split", clips=[[0, 0, 8]], at=at)
 
 
+class LengthTest(EditCase):
+    def test_length_of_a_loop_keeps_the_loop(self):
+        s = song_of((0, 4))
+        self.assertEqual(run(s, "length", clips=[[0, 0, 4]], by=6), [[0, 0.0, 10.0]])
+        c = s.tracks[0].arrangement_clips[0]
+        self.assertEqual((c.looping, c.loop_start, c.loop_end, c.start_marker), (True, 0.0, 4.0, 0.0))
+
+    def test_length_of_a_later_piece_of_a_loop(self):
+        s = song_of((0, 10))
+        s.tracks[0].arrangement_clips[0].loop_end = 4.0
+        run(s, "split", clips=[[0, 0, 10]], at=7)
+        self.assertEqual(run(s, "length", clips=[[0, 7, 10]], by=-1), [[0, 7.0, 9.0]])
+        c = s.tracks[0].arrangement_clips[1]
+        self.assertEqual((c.looping, c.loop_start, c.loop_end, c.start_marker), (True, 0.0, 4.0, 3.0))
+
+    def test_length_when_the_clip_starts_behind_its_loop(self):
+        s = song_of((0, 8))
+        c = s.tracks[0].arrangement_clips[0]
+        c.loop_end, c.start_marker = 2.0, 5.0
+        run(s, "length", clips=[[0, 0, 8]], by=2)
+        c = s.tracks[0].arrangement_clips[0]
+        self.assertEqual((c.end_time, c.loop_start, c.loop_end, c.start_marker), (10.0, 0.0, 2.0, 5.0))
+
+    def test_length_without_loop(self):
+        s = song_of((0, 8))
+        s.tracks[0].arrangement_clips[0].looping = False
+        run(s, "length", clips=[[0, 0, 8]], by=-3)
+        self.assertEqual(spans(s.tracks[0]), [(0, 5)])
+        self.assertFalse(s.tracks[0].arrangement_clips[0].looping)
+
+    def test_length_without_warp(self):
+        s = song_of((0, 8), midi=False)
+        s.tracks[0].arrangement_clips[0].warping = False
+        self.refused("not_warped", s, "length", clips=[[0, 0, 8]], by=2)
+        self.assertEqual(run(s, "length", clips=[[0, 0, 8]], by=-2), [[0, 0.0, 6.0]])
+        self.assertEqual(spans(s.tracks[0]), [(0, 6)])
+
+    def test_length_says_where_it_ended(self):
+        s = song_of((0, 6), (12, 16))
+        self.assertEqual(run(s, "length", clips=[[0, 0, 6]], by=8), [[0, 0.0, 12.0]])
+
+    def test_length_below_a_sixteenth(self):
+        self.refused("bad_arg", song_of((0, 8)), "length", clips=[[0, 0, 8]], by=-7.8)
+
+
+class MakeTest(EditCase):
+    def test_mute(self):
+        s = song_of((0, 4), (4, 8))
+        self.assertEqual(run(s, "mute", clips=[[0, 0, 4]], on=True), [[0, 0.0, 4.0]])
+        self.assertEqual([c.muted for c in s.tracks[0].arrangement_clips], [True, False])
+        run(s, "mute", clips=[[0, 0, 4]], on=False)
+        self.assertFalse(s.tracks[0].arrangement_clips[0].muted)
+        self.refused("bad_arg", s, "mute", clips=[[0, 0, 4]], on="yes")
+
+    def test_make(self):
+        s = song_of((0, 8))
+        self.assertEqual(run(s, "make", track=0, start=4, length=8), [[0, 4.0, 12.0]])
+        self.assertEqual(spans(s.tracks[0]), [(0, 4), (4, 12)])
+        self.refused("bad_arg", s, "make", track=0, start=-1, length=4)
+        self.refused("bad_arg", s, "make", track=0, start=0, length=0)
+        self.refused("bad_target", s, "make", track=7, start=0, length=4)
+
+    def test_make_on_an_audio_track(self):
+        self.refused("wrong_track_kind", two_kinds(), "make", track=2, start=0, length=4)
+
+    def test_place_a_session_clip(self):
+        s = two_kinds()
+        clip = ArrClip(s.tracks[0], 0, 4, name="Hook")
+        s.tracks[0].clip_slots = [Slot(), Slot(clip)]
+        self.assertEqual(run(s, "place", track=0, scene=1, to_track=1, start=8), [[1, 8.0, 12.0]])
+        self.assertEqual(named(s.tracks[1]), [("Hook", 8, 12)])
+        self.assertIs(s.tracks[0].clip_slots[1].clip, clip)
+        self.refused("no_clip", s, "place", track=0, scene=0, to_track=1, start=8)
+        self.refused("wrong_track_kind", s, "place", track=0, scene=1, to_track=2, start=8)
+
+
+class SectionTest(EditCase):
+    def test_section_copy_cuts_at_both_edges(self):
+        s = song_of((0, 8), (10, 20))
+        run(s, "section_copy", start=4, end=12, to=40, name="")
+        self.assertEqual(spans(s.tracks[0]), [(0, 8), (10, 20), (40, 44), (46, 48)])
+        self.assertEqual(s.tracks[0].arrangement_clips[2].start_marker, 4.0)
+
+    def test_section_copy_of_all_tracks(self):
+        s = two_kinds()
+        s.tracks[0].put(0, 4)
+        s.tracks[2].put(2, 6)
+        self.assertEqual(run(s, "section_copy", start=0, end=8, to=16, name=""), [[0, 16.0, 20.0], [2, 18.0, 22.0]])
+
+    def test_section_copy_empties_the_place_first(self):
+        s = song_of((0, 2), (6, 8), (43, 46))
+        run(s, "section_copy", start=0, end=8, to=40, name="")
+        self.assertEqual(spans(s.tracks[0]), [(0, 2), (6, 8), (40, 42), (46, 48)])
+
+    def test_section_copy_onto_itself(self):
+        for to in (0, 4, -4):
+            self.refused("bad_arg", song_of((0, 8)), "section_copy", start=0, end=8, to=to, name="")
+
+    def test_section_copy_right_behind_itself(self):
+        s = song_of((0, 8))
+        run(s, "section_copy", start=0, end=8, to=8, name="")
+        self.assertEqual(spans(s.tracks[0]), [(0, 8), (8, 16)])
+
+    def test_section_clear_keeps_what_is_outside(self):
+        s = song_of((0, 16), (16, 20))
+        self.assertEqual(run(s, "section_clear", start=4, end=8), [])
+        self.assertEqual(spans(s.tracks[0]), [(0, 4), (8, 16), (16, 20)])
+        self.assertEqual(s.tracks[0].arrangement_clips[1].start_marker, 8.0)
+
+    def test_only_tracks_with_clips_there_count(self):
+        s = two_kinds()
+        s.tracks[0].put(0, 4)
+        s.tracks[1].put(20, 24)
+        s.tracks[1].is_frozen = True
+        run(s, "section_clear", start=0, end=8)
+        self.refused("track_frozen", s, "section_clear", start=0, end=21)
+
+    def test_sections_need_a_length(self):
+        for op, more in (("section_copy", {"to": 40}), ("section_clear", {})):
+            self.refused("bad_arg", song_of((0, 8)), op, start=8, end=8, **more)
+
+
+class LocatorTest(EditCase):
+    def test_locator_waits_a_tick_and_puts_the_position_back(self):
+        s = song_of()
+        s.current_song_time = 3.0
+        run(s, "locator", at=16, name="Drop")
+        self.assertEqual([(c.time, c.name) for c in s.cue_points], [(16.0, "Drop")])
+        self.assertEqual((s.current_song_time, s.waits), (3.0, 1))
+        run(s, "locator", at=16, name="x")
+        self.assertEqual(s.cue_points, [])
+
+    def test_no_locator_while_playing(self):
+        s = song_of((0, 4))
+        s.is_playing, s.current_song_time = True, 1.0
+        self.refused("playing", s, "locator", at=16, name="Drop")
+        run(s, "section_copy", start=0, end=8, to=16, name="Drop")
+        self.assertEqual((spans(s.tracks[0]), s.cue_points), ([(0, 4), (16, 20)], []))
+        self.assertEqual((s.current_song_time, s.far.notes), (1.0, ["no_locator"]))
+
+    def test_a_section_brings_its_locator(self):
+        s = song_of((0, 4))
+        s.cue_points = [Cue(0.0, "A"), Cue(18.0, "Old"), Cue(24.0, "Next")]
+        run(s, "section_copy", start=0, end=8, to=16, name="A")
+        self.assertEqual([(c.time, c.name) for c in s.cue_points], [(0.0, "A"), (16.0, "A"), (24.0, "Next")])
+
+    def test_a_locator_that_is_there_gets_the_name(self):
+        s = song_of((0, 4))
+        s.cue_points = [Cue(16.0, "Old")]
+        run(s, "section_copy", start=0, end=8, to=16, name="A")
+        self.assertEqual([(c.time, c.name) for c in s.cue_points], [(16.0, "A")])
+
+
 class ChecksTest(EditCase):
     EDITS = [("move", {"by": 4}), ("copy", {"by": 4}), ("delete", {}), ("split", {"at": 5})]
 
@@ -240,8 +394,10 @@ class ChecksTest(EditCase):
         self.refused("too_many", s, "delete", clips=[[0, 4 * i, 4 * i + 4] for i in range(n)])
 
     def test_nothing_is_left_behind_the_song(self):
-        for op, more in self.EDITS:
-            for fail in [None] + list(range(1, 13)):
+        more_edits = [("length", {"by": -2}), ("section_copy", {"start": 4, "end": 12, "to": 40, "name": "B"}),
+                      ("section_clear", {"start": 4, "end": 12})]
+        for op, more in self.EDITS + more_edits:
+            for fail in [None] + list(range(1, 25)):
                 s = song_of((0, 8), (8, 16))
                 s.fail_after = fail
                 try:
