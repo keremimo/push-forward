@@ -24,8 +24,7 @@ const WHITE: Rgba = Rgba {
     a: 255,
 };
 
-#[derive(Default)]
-struct Counter(i32);
+struct Counter(u8);
 
 impl App for Counter {
     fn on(&mut self, news: News, _now: Duration, out: &mut Out) {
@@ -34,23 +33,29 @@ impl App for Counter {
             News::Control {
                 cc: b::CC_JOG_WHEEL,
                 value,
-            } => self.0 = (self.0 + b::decode_rel(value)).clamp(0, 122),
+            } => {
+                let n = (i32::from(self.0) + b::decode_rel(value)).clamp(0, 122) as u8;
+                if n == self.0 {
+                    return; // nothing new to show
+                }
+                self.0 = n;
+            }
             _ => return,
         }
         out.frame(|c| {
             c.fill(0, 0, FRAME_W as i32, FRAME_H as i32, BLACK);
             text::draw_scaled(c, 40, 100, 4, &format!("TURN THE WHEEL: {}", self.0), WHITE);
         });
+        // all of them have a new colour
         for note in b::PAD_NOTE_MIN..b::PAD_NOTE_MIN + 64 {
             out.light(Light::Pad {
                 note,
-                value: self.0 as u8,
+                value: self.0,
             });
         }
-        out.card([format!("AT {}", self.0), String::new()]);
     }
 }
 
 fn main() {
-    run(CONFIG, &mut Counter::default());
+    run(CONFIG, &mut Counter(0));
 }

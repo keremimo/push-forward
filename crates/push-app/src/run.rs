@@ -41,7 +41,8 @@ pub enum News {
     Focus,
     /// They are not any more. Nothing is held.
     Blur,
-    /// Push is there, or there again: it has forgotten its lights, and the end of a press can be lost.
+    /// Push is there, or there again: it has forgotten its lights, and the end of a press can be lost. That it is
+    /// gone is not said.
     Push,
     /// Each 25 ms, only while the screen is ours.
     Tick,
@@ -105,7 +106,8 @@ impl Out<'_> {
         self.to.live.hang_up();
     }
 
-    /// The two lines on the add-on's card in Home. ASCII, about 14 characters show.
+    /// The two lines on the add-on's card in Home. ASCII, about 14 characters show. When they change, at most twice a
+    /// second.
     pub fn card(&mut self, lines: [String; 2]) {
         *self.card = Some(lines.clone());
         self.to.post.put(None, Some(lines));

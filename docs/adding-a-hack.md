@@ -148,9 +148,9 @@ The `import` lines stay the same. What hacks can rely on is in
 
 ## In Rust
 
-An add-on can also be a Rust program. Three crates of this repo do what `core/` does for Go: `push-app` (Home, the
-buttons and lights, Live), `push-draw` (drawing) and `push-midi` (MIDI). What is above about `hack.json`, ports, Home
-and web pages stays the same.
+An add-on can also be a Rust program. Three crates of this repo take the place of `core/`: `push-app` (Home, the
+buttons and lights, Live), `push-draw` (drawing) and `push-midi` (MIDI). `hack.json`, ports, web pages and what Home
+does stay the same. The Rust crates can do less than `core/` for now: the list is in the README of `push-app`.
 
 1. Name all three in `Cargo.toml`, with the same commit of this repo:
 
@@ -162,8 +162,9 @@ and web pages stays the same.
    ```
 
    `OWNER/REPO` is the `REPO` of [`brand.env`](../brand.env). There are no tags for the crates. To get a newer version,
-   put a newer commit in all three lines.
-2. Start from [`crates/push-app/examples/smallest.rs`](../crates/push-app/examples/smallest.rs): a whole add-on in 40
+   put a newer commit in all three lines. An add-on that talks to Live also needs
+   `serde_json = { version = "1", default-features = false, features = ["std"] }`.
+2. Start from [`crates/push-app/examples/smallest.rs`](../crates/push-app/examples/smallest.rs): a whole add-on in 60
    lines. Set `id` to the `id` in your `hack.json`, and add the `surface` part there.
 3. Build for the target `x86_64-unknown-linux-musl`, so the program needs no library of the Push.
 

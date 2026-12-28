@@ -9,6 +9,8 @@ use std::time::Duration;
 /// script that was turned off, can leave it open.
 const ASK: Duration = Duration::from_secs(3);
 const GONE: Duration = Duration::from_secs(8);
+/// No tick for so long: the screen was not ours.
+const CLOSED: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -25,6 +27,15 @@ pub enum ToLive {
     HangUp,
 }
 
+/// Live said no.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Refused {
+    /// See docs/pushhack-remote-script.md, "Error codes".
+    pub code: String,
+    /// Some errors say more, for example which names would have been right. Else Null.
+    pub data: Value,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Heard {
     /// A new connection: it knows nothing of what we asked before. Look at [`Script::state`].
@@ -32,8 +43,7 @@ pub enum Heard {
     Lost,
     Answer {
         id: u64,
-        /// Or the code of the error.
-        data: Result<Value, String>,
+        data: Result<Value, Refused>,
     },
     Topic {
         name: String,
@@ -53,6 +63,9 @@ pub struct Script {
     /// The last line from Live, and if we asked for one since.
     heard: Duration,
     asked: bool,
+    ticked: Duration,
+    /// Questions of [`Script::topics`]: the add-on does not know their numbers.
+    own: Vec<u64>,
     out: Vec<ToLive>,
 }
 
@@ -66,6 +79,8 @@ impl Script {
             on: vec![],
             heard: Duration::ZERO,
             asked: false,
+            ticked: Duration::ZERO,
+            own: vec![],
             out: vec![],
         }
     }
@@ -87,16 +102,21 @@ impl Script {
     }
 
     /// `more`: the arguments, an object. The number comes back with the answer.
+    ///
+    /// Only while [`Script::state`] is `Ready`: else nobody may hear it, and no answer comes. After [`Heard::Lost`] the
+    /// answers to all open questions are lost too.
     pub fn ask(&mut self, ns: &str, cmd: &str, more: Value) -> u64 {
-        let mut v = json!({"ns": ns, "cmd": cmd});
-        if let (Value::Object(v), Value::Object(more)) = (&mut v, more) {
-            v.extend(more);
-        }
+        debug_assert!(more.is_object(), "arguments have names: {more}");
+        let mut v = if more.is_object() { more } else { json!({}) };
+        v["ns"] = ns.into();
+        v["cmd"] = cmd.into();
         self.send(v)
     }
 
     /// Which topics Live shall send. Say it as often as you like: only a change goes out. The ones that go on come first,
-    /// in this order.
+    /// in this order. A topic that is not in the list stays as it is.
+    ///
+    /// Live refuses all of them if it does not know one. That is a mistake in the add-on: it is in the log.
     pub fn topics(&mut self, want: &[(&'static str, bool)]) {
         if self.state != State::Ready {
             return;
@@ -110,7 +130,8 @@ impl Script {
             if names.is_empty() {
                 continue;
             }
-            self.send(json!({"cmd": cmd, "topics": names}));
+            let id = self.send(json!({"cmd": cmd, "topics": names}));
+            self.own.push(id);
             if on {
                 self.on.extend(names);
             } else {
@@ -122,6 +143,7 @@ impl Script {
     fn lost(&mut self) {
         self.state = State::Away;
         self.on.clear();
+        self.own.clear();
         self.out.clear();
     }
 
@@ -151,14 +173,22 @@ impl Script {
                     }
                 } else if let Some(id) = v["id"].as_u64() {
                     let ok = v["ok"].as_bool() == Some(true);
-                    Heard::Answer {
-                        id,
-                        data: if ok {
-                            Ok(data)
-                        } else {
-                            Err(v["error"].as_str().unwrap_or("failed").into())
-                        },
+                    let data = if ok {
+                        Ok(data)
+                    } else {
+                        Err(Refused {
+                            code: v["error"].as_str().unwrap_or("failed").into(),
+                            data,
+                        })
+                    };
+                    if let Some(i) = self.own.iter().position(|&n| n == id) {
+                        self.own.swap_remove(i);
+                        if let Err(no) = data {
+                            eprintln!("live: no topics: {}", no.code);
+                        }
+                        return Heard::Nothing;
                     }
+                    Heard::Answer { id, data }
                 } else {
                     Heard::Nothing
                 }
@@ -166,13 +196,21 @@ impl Script {
         }
     }
 
-    /// Call it when the screen is ours again: the silence before that does not count.
+    /// The silence until now does not count. [`Script::tick`] sees by itself that the screen was not ours; this is
+    /// for the exact moment.
     pub fn wake(&mut self, now: Duration) {
         (self.heard, self.asked) = (now, false);
     }
 
-    /// Call it often while the screen is ours. True: Live is silent for too long, it counts as lost.
+    /// Call it with each [`crate::News::Tick`]. True: Live is silent for 8 s though we asked, it counts as lost.
+    ///
+    /// Live answers nothing while it works on a command. One that takes longer than that (a big plugin) looks like a
+    /// Live that hangs: do not just send it again.
     pub fn tick(&mut self, now: Duration) -> bool {
+        if now > self.ticked + CLOSED {
+            self.wake(now);
+        }
+        self.ticked = now;
         if self.state == State::Away {
             return false;
         }

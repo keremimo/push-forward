@@ -78,14 +78,20 @@ fn an_answer_names_its_question() {
         hear(json!({"id": a, "ok": false, "error": "bad_ref"})),
         Heard::Answer {
             id: a,
-            data: Err("bad_ref".into())
+            data: Err(Refused {
+                code: "bad_ref".into(),
+                data: Value::Null
+            })
         }
     );
     assert_eq!(
         hear(json!({"id": a})),
         Heard::Answer {
             id: a,
-            data: Err("failed".into())
+            data: Err(Refused {
+                code: "failed".into(),
+                data: Value::Null
+            })
         }
     );
     assert_eq!(
@@ -192,4 +198,81 @@ fn nobody_there_is_not_asked() {
     let mut s = Script::new([0, 6, 2]);
     assert!((0..20_000).step_by(25).all(|t| !s.tick(ms(t))));
     assert!(s.take().is_empty());
+}
+
+/// For example the names that would have been right.
+#[test]
+fn an_error_can_say_more() {
+    let mut s = ready();
+    let id = s.ask("track", "set", json!({"input": "x"}));
+    let got = s.hear(
+        line(json!({"id": id, "ok": false, "error": "bad_routing", "data": {"valid": ["Ext"]}})),
+        ms(1),
+    );
+    assert_eq!(
+        got,
+        Heard::Answer {
+            id,
+            data: Err(Refused {
+                code: "bad_routing".into(),
+                data: json!({"valid": ["Ext"]})
+            })
+        }
+    );
+}
+
+#[test]
+fn an_argument_cannot_take_the_number() {
+    let mut s = ready();
+    let id = s.ask("clip", "get", json!({"id": 1000, "ns": "x", "cmd": "y"}));
+    let v = &lines(&mut s)[0];
+    assert_eq!(
+        (v["id"].as_u64(), &v["ns"], &v["cmd"]),
+        (Some(id), &json!("clip"), &json!("get"))
+    );
+}
+
+/// Closed for a while: nobody called tick, and with no topics on Live had nothing to say.
+#[test]
+fn silence_counts_only_while_we_tick() {
+    let mut s = ready();
+    for t in (0..2000).step_by(25) {
+        assert!(!s.tick(ms(t)));
+    }
+    assert!(!s.tick(ms(60_000)));
+    assert!(s.take().is_empty() && s.state() == State::Ready);
+    assert!(!s.tick(ms(60_025)));
+    // from then on it does
+    assert_eq!(
+        (60_050..90_000).step_by(25).find(|&t| s.tick(ms(t))),
+        Some(68_000)
+    );
+}
+
+/// Nobody asked for the answer to a subscribe, so the log has to say it.
+#[test]
+fn refused_topics_are_named() {
+    let mut s = ready();
+    s.topics(&[("tempoo", true)]);
+    let id = lines(&mut s)[0]["id"].as_u64().unwrap();
+    assert_eq!(
+        s.hear(
+            line(json!({"id": id, "ok": false, "error": "unknown_topic"})),
+            ms(1)
+        ),
+        Heard::Nothing
+    );
+    s.topics(&[("tempoo", true)]);
+    assert!(s.take().is_empty()); // not again and again
+    s.topics(&[("tempoo", false), ("song", true)]);
+    let ids: Vec<_> = lines(&mut s)
+        .iter()
+        .map(|v| v["id"].as_u64().unwrap())
+        .collect();
+    for id in ids {
+        assert_eq!(
+            s.hear(line(json!({"id": id, "ok": true, "data": {}})), ms(1)),
+            Heard::Nothing
+        );
+    }
 }

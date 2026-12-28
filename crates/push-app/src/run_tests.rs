@@ -31,6 +31,8 @@ struct Manager {
     posts: Receiver<(String, Vec<u8>)>,
     /// Held: no answer to what is sent.
     gate: Arc<Mutex<()>>,
+    /// The next answers, from the end. Then always 200.
+    says: Arc<Mutex<Vec<u16>>>,
 }
 
 fn manager() -> Manager {
@@ -38,11 +40,12 @@ fn manager() -> Manager {
     let (session, sessions) = channel();
     let (post, posts) = channel();
     let gate = Arc::new(Mutex::new(()));
-    let g = gate.clone();
+    let says = Arc::new(Mutex::new(vec![]));
+    let (g, a) = (gate.clone(), says.clone());
     thread::spawn(move || {
         for s in l.incoming() {
-            let (session, post, gate) = (session.clone(), post.clone(), g.clone());
-            thread::spawn(move || serve(s.unwrap(), &session, &post, &gate));
+            let (session, post, gate, says) = (session.clone(), post.clone(), g.clone(), a.clone());
+            thread::spawn(move || serve(s.unwrap(), &session, &post, &gate, &says));
         }
     });
     Manager {
@@ -50,6 +53,7 @@ fn manager() -> Manager {
         sessions,
         posts,
         gate,
+        says,
     }
 }
 
@@ -58,6 +62,7 @@ fn serve(
     session: &Sender<TcpStream>,
     post: &Sender<(String, Vec<u8>)>,
     gate: &Mutex<()>,
+    says: &Mutex<Vec<u16>>,
 ) {
     let mut r = BufReader::new(s);
     loop {
@@ -88,8 +93,9 @@ fn serve(
         r.read_exact(&mut body).unwrap();
         let _ = post.send((path, body));
         drop(gate.lock().unwrap());
+        let status = says.lock().unwrap().pop().unwrap_or(200);
         r.get_mut()
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .write_all(format!("HTTP/1.1 {status} X\r\nContent-Length: 0\r\n\r\n").as_bytes())
             .unwrap();
     }
 }
@@ -259,6 +265,7 @@ fn a_press_counts_only_while_the_screen_is_ours() {
     assert!(path == "/api/display/frame" && body == plain(16));
     say(&mut s, "blur");
     assert_eq!(r.next(), News::Blur);
+    assert!(!r.open.load(Relaxed)); // else each pad played in Live wakes the loop
     r.press(DRAW, 24);
     // one that was on its way when the screen went
     r.tx.send(Inside::News(News::Control {
@@ -296,6 +303,18 @@ fn lights_go_to_push_when_it_is_there_and_ours() {
     assert_eq!(
         r.lamps.recv_timeout(WAIT).unwrap(),
         (AT, Light::Pad { note: 36, value: 3 })
+    );
+    // Push came back under another number
+    let new = Addr {
+        client: 20,
+        port: 1,
+    };
+    r.tx.send(hear(Got::Connected { from: new }, &r.open).unwrap())
+        .unwrap();
+    r.press(LIGHT, 4);
+    assert_eq!(
+        r.lamps.recv_timeout(WAIT).unwrap(),
+        (new, Light::Pad { note: 36, value: 4 })
     );
 }
 
@@ -456,4 +475,26 @@ fn a_press_in_live_does_not_wake_the_loop() {
     assert!(hear(Got::Event(press), &open).is_none());
     open.store(true, Relaxed);
     assert!(hear(Got::Event(press), &open).is_some());
+}
+
+#[test]
+fn what_was_not_taken_is_sent_again_if_nothing_is_newer() {
+    let m = manager();
+    let r = rig(m.addr, nobody());
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    say(&mut s, "focus");
+    assert_eq!(r.next(), News::Focus);
+    let next = || m.posts.recv_timeout(WAIT).unwrap();
+    *m.says.lock().unwrap() = vec![409, 503, 503];
+    r.press(DRAW, 8);
+    assert!(next().1 == plain(8));
+    r.press(DRAW, 16); // newer than the one that failed
+    assert!(next().1 == plain(16));
+    assert!(next().1 == plain(16)); // again, and now 409: the screen is not ours
+    assert!(m.posts.recv_timeout(Duration::from_millis(700)).is_err());
+    *m.says.lock().unwrap() = vec![503];
+    r.press(CARD, 1);
+    let card = next();
+    assert!(card.0 == "/api/surface/status" && next() == card);
+    assert!(m.posts.recv_timeout(Duration::from_millis(700)).is_err());
 }
