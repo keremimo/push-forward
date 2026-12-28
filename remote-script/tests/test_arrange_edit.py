@@ -131,6 +131,17 @@ class MadeUpLiveTest(unittest.TestCase):
         s.undo()
         self.assertEqual(spans(t), [(0, 1)])
 
+    def test_a_step_parts_all_of_its_tick(self):
+        s = song_of()
+        t = s.tracks[0]
+        for start in (0.0, 4.0, 8.0):
+            s.next_tick()
+            t.create_midi_clip(start, 1.0)
+        s.begin_undo_step()
+        s.end_undo_step()
+        s.undo()
+        self.assertEqual(spans(t), [(0, 1), (4, 5)])
+
     def test_a_new_clip_takes_the_position_with_it(self):
         s = song_of()
         s.stand(3.0)
@@ -550,6 +561,17 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(spans(t), after)
         s.undo()
         self.assertEqual(spans(t), before)
+
+    def test_one_undo_takes_back_a_section_with_its_locator(self):
+        s = song_of((0, 8), (12, 16))
+        r = self.runner(s)
+        r.start(s, {"op": "section_copy", "start": 4, "end": 14, "to": 40, "name": "Drop"})
+        for _ in range(20):
+            s.next_tick()
+            r.tick(s)
+        self.assertEqual((spans(s.tracks[0])[2:], len(s.cue_points)), ([(40, 44), (48, 50)], 1))
+        s.undo()
+        self.assertEqual((spans(s.tracks[0]), s.cue_points), ([(0, 8), (12, 16)], []))
 
     def test_a_small_edit_does_not_stop_halfway(self):
         s = song_of(*[(4 * i, 4 * i + 4) for i in range(edit.AT_ONCE)])

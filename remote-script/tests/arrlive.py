@@ -1,7 +1,8 @@
 # A made-up arrangement that behaves as Live 12.4.17 did on a Push: a clip put over another one cuts it,
 # start_time cannot be set, loop_end sets the length only while the clip does not loop. A new clip takes the
 # play position with it. The position changes some ticks after it was set, and to set what it still is does nothing. A deleted clip leaves the end of its automation behind. An undo step ends with the
-# tick (next_tick), and changes outside a step become one step, over all ticks until the next begin.
+# tick (next_tick), and changes outside a step become one step, over all ticks until
+# the tick of the next begin: that parts all changes of its own tick from those before.
 import copy
 
 BEATS_A_SECOND = 2.0      # 120 BPM
@@ -179,6 +180,7 @@ class ArrSong(object):
         self.begins = self.ends = 0
         self._open = self._loose = False
         self._past = []
+        self._tick = None         # how it was before this tick, if loose changes went on in it
 
     @property
     def current_song_time(self):
@@ -209,11 +211,16 @@ class ArrSong(object):
             raise RuntimeError("Live said no")
         if self._open == "empty" or not self._open and not self._loose:
             self._past.append(self._now())
+        elif self._loose and self._tick is None:
+            self._tick = self._now()
         self._loose = not self._open
         self._open = self._open and "used"
 
     def begin_undo_step(self):
         self.begins += 1
+        if self._tick is not None:
+            self._past.append(self._tick)
+            self._tick = None
         self._open, self._loose = "empty", False
 
     def end_undo_step(self):
@@ -221,14 +228,14 @@ class ArrSong(object):
         self._open = False
 
     def next_tick(self):
-        self._open = False
+        self._open, self._tick = False, None
         if self._jump:
             self._jump[1] -= 1
             if not self._jump[1]:
                 self._time, self._jump = self._jump[0], None
 
     def undo(self):
-        self._loose = False
+        self._loose, self._tick = False, None
         clips, cues = self._past.pop()
         for t, (old, left) in zip(self.tracks, clips):
             t._clips, t.left = old, left

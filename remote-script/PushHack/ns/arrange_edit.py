@@ -432,6 +432,7 @@ class Runner(object):
         self._clock = clock or time.perf_counter
         self._log = log or (lambda m: None)
         self._step = self._far = self._song = None
+        self._result = None        # the state to tell when all is closed
         self._long = False         # takes more than this tick
         self._stood = None         # (position, start) before the edit
         self._edited = None        # the Set of the last edit
@@ -443,7 +444,7 @@ class Runner(object):
 
     def start(self, song, msg):
         """{op, ...}. A small edit is done in the answer, else the topic "edit" tells when."""
-        if self._step is not None:
+        if self._song is not None:
             raise bad("busy")
         op = msg.get("op")
         fn = EDITS.get(op) if isinstance(op, str) else None
@@ -463,14 +464,16 @@ class Runner(object):
         return self._state
 
     def tick(self, song):
-        if self._step is None:
+        if self._song is None:
             self._go_back(song)
             return
         if song != self._song:     # another Set was opened, the old one is gone
-            self._step = self._far = self._song = None
+            self._step = self._far = self._song = self._result = None
             self._state = dict(self._state, state="failed", error="failed")
-            return
-        self._go()
+        elif self._result is not None:
+            self._close()
+        else:
+            self._go()
 
     def _go_back(self, song):
         """Live goes to each new clip, some ticks later. Bring it back."""
@@ -497,19 +500,26 @@ class Runner(object):
             self._end(error="failed")
 
     def _end(self, clips=(), error=""):
-        song, far = self._song, self._far
-        self._edited, self._back = song, BACK_TICKS
-        self._step = self._far = self._song = None
+        far = self._far
+        self._step = None
+        self._result = dict(self._state, state="failed" if error else "done", error=error, clips=list(clips), notes=far.notes)
         try:
             far.clean()
         finally:
-            if _groups(song):
+            if _groups(self._song):
+                safe(self._song.end_undo_step)
+            if not self._long:         # else in the next tick: a step parts all of its tick from what was before
+                self._close()
+
+    def _close(self):
+        song, far, result = self._song, self._far, self._result
+        self._far = self._song = self._result = None
+        self._edited, self._back = song, BACK_TICKS
+        if _groups(song):
+            if result["error"] and far.changes:   # none made: that would take back what the user did
+                safe(song.undo)
+            elif self._long:           # what comes next is not a part of this
+                safe(song.begin_undo_step)
                 safe(song.end_undo_step)
-                if error and far.changes:   # none made: that would take back what the user did
-                    safe(song.undo)
-                if self._long:              # what comes next is not a part of this
-                    safe(song.begin_undo_step)
-                    safe(song.end_undo_step)
-            self._state = dict(self._state, state="failed" if error else "done", error=error,
-                               clips=list(clips), notes=far.notes)
-            self._renew()
+        self._state = result
+        self._renew()
