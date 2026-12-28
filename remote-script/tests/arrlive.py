@@ -287,7 +287,8 @@ class ArrSong(object):
 
     def set_or_delete_cue(self):
         self.changed()
-        kept = [c for c in self.cue_points if c.time != self.current_song_time]
+        at = int(self.current_song_time * 4 + 0.5) / 4      # seen on a Push: always on a 1/16, a half goes up
+        kept = [c for c in self.cue_points if c.time != at]
         if len(kept) == len(self.cue_points):
-            kept.append(Cue(self.current_song_time, str(len(kept) + 1)))
+            kept.append(Cue(at, str(len(kept) + 1)))
         self.cue_points = sorted(kept, key=lambda c: c.time)

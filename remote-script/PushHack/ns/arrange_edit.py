@@ -431,9 +431,15 @@ def _cue_at(song, at):
     return next((q for q in song.cue_points if _same(q.time, at)), None)
 
 
+def _sixteenth(beat):
+    """Where Live puts a new locator."""
+    return int(beat * 4 + 0.5) / 4.0        # a half goes up
+
+
 def _cues(song, gone, at, name, far):
     """Removes the locators at the times in gone, and adds one. Live has one call for both, for the
-    place where the song stands, and it stands there only some ticks after we said so."""
+    1/16 nearest to where the song stands, and it stands there only some ticks after we said so."""
+    at = None if at is None else _sixteenth(at)
     for beat in gone + ([] if at is None or _cue_at(song, at) else [at]):
         for i in range(JUMP_TICKS):
             if song.is_playing:            # it would jump
@@ -446,8 +452,14 @@ def _cues(song, gone, at, name, far):
             yield NEXT_TICK
         else:
             raise RuntimeError("the song does not go to beat %s" % beat)
+        names = {q.time: q.name for q in song.cue_points}
         song.set_or_delete_cue()
         far.changes += 1
+        if beat in names and _cue_at(song, beat):     # not on a 1/16: the call was for another place
+            song.set_or_delete_cue()
+            for q in song.cue_points:
+                if q.name != names.get(q.time, q.name):
+                    q.name = names[q.time]
     cue = _cue_at(song, at) if at is not None else None
     if cue is not None:
         cue.name = name
@@ -461,9 +473,12 @@ def locator(song, msg, far):
     if song.is_playing:
         raise bad("playing")
     yield NEXT_TICK
-    there = _cue_at(song, at)
+    there = _cue_at(song, at) or _cue_at(song, _sixteenth(at))
     if there:
-        yield from _cues(song, [there.time], None, "", far)      # its own time: elsewhere the call would add one
+        beat = there.time              # its own: elsewhere the call would add one
+        yield from _cues(song, [beat], None, "", far)
+        if _cue_at(song, beat) and "no_locator" not in far.notes:
+            raise RuntimeError("Live does not remove the locator at beat %s" % beat)
     else:
         yield from _cues(song, [], at, name, far)
     return []

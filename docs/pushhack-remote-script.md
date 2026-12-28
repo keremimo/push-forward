@@ -156,7 +156,7 @@ snapshot. Send `order` from the snapshot too: if the tracks have another order n
 | `place` | `track`, `scene`, `to_track`, `start` | Copies a Session clip into the arrangement |
 | `section_copy` | `start`, `end`, `to`, `name` | Copies this part of the song on all tracks. `name`: name of the locator at the new place, or `""` for no locator |
 | `section_clear` | `start`, `end` | Deletes this part of the song on all tracks. The rest of the song does not move |
-| `locator` | `at`, `name` | Adds a locator, or deletes the one that is there |
+| `locator` | `at`, `name` | Adds a locator, or deletes the one that is there. Live puts a new locator on the nearest 1/16 (0.25 beats) |
 
 A clip that comes to a place where another clip is replaces that part of it. The rest of the other clip stays.
 

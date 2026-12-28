@@ -686,9 +686,32 @@ class RoundedTest(EditCase):
 
     def test_deleting_a_locator_adds_none(self):
         s = song_of()
-        s.cue_points = [Cue(17.123456, "X")]
-        run(s, "locator", at=17.1235)
+        s.cue_points = [Cue(17.25, "X")]
+        run(s, "locator", at=17.2501)
         self.assertEqual(s.cue_points, [])
+
+    def test_live_puts_a_locator_on_the_next_sixteenth(self):
+        s = song_of((0, 4))
+        run(s, "locator", at=7.3, name="Odd")
+        self.assertEqual([(c.time, c.name) for c in s.cue_points], [(7.25, "Odd")])
+        run(s, "locator", at=7.3, name="x")            # the same press again
+        self.assertEqual(s.cue_points, [])
+        run(s, "section_copy", start=0, end=4, to=8.6667, name="Two")
+        self.assertEqual([(c.time, c.name) for c in s.cue_points], [(8.75, "Two")])
+        run(s, "locator", at=7.125, name="Half")       # Python's round() goes down here, Live up
+        self.assertEqual([(c.time, c.name) for c in s.cue_points], [(7.25, "Half"), (8.75, "Two")])
+
+    def test_a_locator_between_two_sixteenths_stays_alone(self):
+        s = song_of((0, 4))
+        s.cue_points = [Cue(17.0, "Y"), Cue(17.123456, "X")]
+        with self.assertRaises(RuntimeError):
+            run(s, "locator", at=17.1235)
+        both = [(17.0, "Y"), (17.123456, "X")]
+        self.assertEqual([(c.time, c.name) for c in s.cue_points], both)
+        run(s, "section_copy", start=0, end=4, to=16.0625, name="")
+        self.assertEqual([(c.time, c.name) for c in s.cue_points], both)
+        run(s, "section_copy", start=0, end=4, to=16.0, name="A")
+        self.assertEqual([(c.time, c.name) for c in s.cue_points], [(16.0, "A"), (17.123456, "X")])
 
     def test_to_the_start_of_the_song(self):
         s = song_of((14 / 3, 20 / 3))
