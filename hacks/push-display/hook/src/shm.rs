@@ -13,7 +13,7 @@ use std::ffi::CStr;
 use std::mem::{MaybeUninit, size_of};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering::*, fence};
 
 macro_rules! dir {
     ($name:literal) => {
@@ -24,12 +24,14 @@ const FRAMEBUF_FILE: &str = dir!("framebuf\0");
 const MIRROR_FILE: &str = dir!("mirror\0");
 const FILTER_FILE: &str = dir!("midiflt\0");
 const PASS_FILE: &str = dir!("midipass\0");
+const LIGHTS_FILE: &str = dir!("lights\0");
 
 // null = not there. else: whole mapping of that struct, for ever.
 static FRAMEBUF: AtomicPtr<Framebuf> = AtomicPtr::new(ptr::null_mut());
 static MIRROR: AtomicPtr<Mirror> = AtomicPtr::new(ptr::null_mut());
 static FILTER: AtomicPtr<MidiFilter> = AtomicPtr::new(ptr::null_mut());
 static PASS: AtomicPtr<MidiPass> = AtomicPtr::new(ptr::null_mut());
+static LIGHTS: AtomicPtr<Lights> = AtomicPtr::new(ptr::null_mut());
 
 fn there<T>(at: &AtomicPtr<T>) -> Option<*mut T> {
     Some(at.load(Acquire)).filter(|p| !p.is_null())
@@ -462,4 +464,56 @@ pub fn pass_init() {
 pub fn pass() -> Option<MidiPass> {
     // SAFETY: read-only mapping of a whole MidiPass. volatile copy, as filter_on.
     there(&PASS).map(|p| unsafe { ptr::read_volatile(p) })
+}
+
+// --- lights ---
+
+/// start of boot_id, as a number. 0: cannot read.
+fn boot() -> u32 {
+    let mut id = [0u8; 8];
+    real_open(c"/proc/sys/kernel/random/boot_id", O_RDONLY, 0)
+        .filter(|fd| read_start(fd, &mut id) == id.len())
+        .and_then(|_| u32::from_str_radix(str::from_utf8(&id).ok()?, 16).ok())
+        .unwrap_or(0)
+}
+
+/// empty at each start: a new Push3 has sent no light yet. best effort, as mirror.
+pub fn lights_init() {
+    let _whole = NoCancel::new();
+    let Some(fd) = open_shared(LIGHTS_FILE) else {
+        logf!("lights: open failed: {}\n", shown(LIGHTS_FILE));
+        return;
+    };
+    let p = map_shared::<Lights>("lights", fd, true);
+    if p.is_null() {
+        return;
+    }
+    // SAFETY: p = fresh mapping of a whole Lights, page aligned, read-write. raw access only.
+    // magic last: who reads before that sees no lights.
+    unsafe {
+        word(&raw mut (*p).magic).store(0, SeqCst);
+        ptr::write_bytes((&raw mut (*p).all).cast::<u32>(), 0, LIGHT_COUNT);
+        ptr::write_volatile(&raw mut (*p).version, LIGHTS_VERSION);
+        ptr::write_volatile(&raw mut (*p).pid, ids().0 as u32);
+        ptr::write_volatile(&raw mut (*p).boot, boot());
+        word(&raw mut (*p).magic).store(LIGHTS_MAGIC, Release);
+    }
+    LIGHTS.store(p, Release);
+    logf!("lights: ready at {}\n", shown(LIGHTS_FILE));
+}
+
+/// Push3 sends this light. place: as in push_shm::Lights.
+pub fn light(place: usize, channel: u8, value: u8) {
+    let Some(p) = there(&LIGHTS).filter(|_| place < LIGHT_COUNT) else {
+        return;
+    };
+    // SAFETY: mapping of a whole Lights, place is inside `all`, checked above. aligned (offset 16).
+    let word = unsafe { word((&raw mut (*p).all).cast::<u32>().add(place)) };
+    word.store(light_after(word.load(Relaxed), channel, value), Relaxed);
+}
+
+/// lights are noted, now look at the filter. push-manager does it the other way round: filter off,
+/// then lights. so it never misses one that we still hold back.
+pub fn lights_noted() {
+    fence(SeqCst);
 }

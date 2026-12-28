@@ -107,7 +107,7 @@ New shared code for our own programs goes into the crates.
 |---|---|---|
 | `push-draw` | Draws the screen: `Canvas`, `text`, `widgets`, `palette`, `layout`, and the pixel formats (`encode`, `decode`, `to_wire`). Same pixels as Go. No `unsafe`, no new memory while it draws | `core/gfx`, colors of `core/push3`, `core/display/codec.go` |
 | `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads. Nothing opens `/dev/snd` before 30 s of uptime: `Out::open` and `listen` want a value that only `wait_settled` gives | `core/alsaseq`, buttons and encoders of `core/push3` |
-| `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`). And `Usb`: the screen while Push3 is stopped | `core/display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
+| `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`), `Lights` (`lights`, only for reading). And `Usb`: the screen while Push3 is stopped | `core/display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
 | `push-shm` | The layout of the shared files. The hook uses it too | |
 | `plugin-link` | A VST3 that Live loads in front of a real plugin. See "The live link" below | |
 | `web-view` | Not in the workspace: a library for Windows, for plugins whose window is a web page. See "Windows that are a web page" below | |
@@ -123,7 +123,7 @@ How `push-screen` works:
   writes, so the compiler keeps the rule "one program draws". `read_whole` compares
   both halves of the file, and tries again up to 10 times if a frame is just being
   written.
-- `framebuf` and `mirror` are made by the hook only. `midiflt` and `midipass` are
+- `framebuf`, `mirror` and `lights` are made by the hook only. `midiflt` and `midipass` are
   made here if they are missing, with real disk space, mode 0666 and the owner of
   the folder. They are never made shorter.
 - A file that is missing, too short or not ready counts as not connected. The size
@@ -140,6 +140,9 @@ How `push-screen` works:
   before you take the buttons: without a frame a restart cannot be seen. A true
   `Screen::recheck` clears this answer, so `recheck() || restarted()` on a `Screen`
   says one event only once.
+- `Lights::read` gives all lights as Push3 wants them. It gives nothing if the Push3 that wrote the file does
+  not run any more: then the hook is older, or there is none. Call it after `Filter::set(false, ..)`. The hook
+  notes a light first and then looks at the filter, so no light is missed.
 - Only one program may draw, through one `Screen`: frames from a second one can hide a
   restart of Push3.
 - `midiflt` and `midipass` are never opened through a link. The folder belongs to user
@@ -757,8 +760,8 @@ PR-reviewed once." See `catalog/ARCHITECTURE.md` for the full model and
 ```
 /data/push-hack/
 ├── hacks/push-manager/   push-manager binary + hack.json
-├── hacks/push-display/   push_hook.so, framebuf shm, midiflt shm, start-guard, guard-watch,
-│                         known-os, guard/ (state of the start check)
+├── hacks/push-display/   push_hook.so, framebuf shm, midiflt shm, lights shm, start-guard,
+│                         guard-watch, known-os, guard/ (state of the start check)
 ├── enabled-hacks         catalog hacks that are on, one id per line
 ├── half-installed        only while Push Catalog replaces files of a hack,
 │                         or after that was cut: ids of these hacks, one per line

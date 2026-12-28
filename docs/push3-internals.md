@@ -951,8 +951,14 @@ pad grid stay dark until something changes in the app. Tested on device:
   client 16, and Push3's output port `Ableton Internal Output` (client 129) is
   not subscribable.
 
-`daemon/src/screen/lights.rs` in push-manager uses this: 600 ms after intercept goes OFF it
-taps Shift, then the other pad-mode button, then the current one.
+These presses are slow (about 1 s in all), show the wrong pad mode for a moment, and can change the
+player's pad mode. So push-manager uses them only with an older hook. A hook since 2026-12-28 notes each
+light that Push3 sends, also those that it holds back, in the file `lights`. When intercept goes OFF,
+`daemon/src/screen/lights.rs` in push-manager sends them all from there at once.
+Not known: which lights of Push3 use the MIDI channels for pulse and blink. The file keeps the channel.
+
+Push3 writes seldom: 4 `write()` calls in a second while nothing plays (`/proc/<n>/io`, 2026-12-28). So
+the hook can ask for each one if it goes to the sequencer.
 
 **Reference implementation:** [schwung-spi](https://github.com/charlesvestal/schwung-spi) does this for Ableton Move (SPI instead of USB) — same shadow-buffer + callback pattern.
 

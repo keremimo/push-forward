@@ -26,7 +26,7 @@ if [ "${1:-}" = --inside ]; then
         chown -R 65534:65534 /data /tmp/products /tmp/cpython
         nobody() { setpriv --reuid 65534 --regid 65534 --clear-groups env LD_PRELOAD=/a.so "$@"; }
         tn() { rm -f $L; nobody timeout -k 1 30 /p/Push3 $1 || { echo "FAIL: $1: exit $?"; bad=1; }; }
-        tn pending; tn plugins; tn unseen
+        tn pending; tn lights; tn lights; tn plugins; tn unseen
         # A real Python in the place of Push3, all the way: hook, logging, script, value.
         # 3.9 is what this image has. 3.11: test/plugins_test.py.
         rm -rf /tmp/cpython; mkdir -p /tmp/cpython /p/py; rm -f $L
@@ -48,13 +48,13 @@ if [ "${1:-}" = --inside ]; then
         cp $D/mirror $D/midiflt /p/
         t load
         for f in mirror midiflt; do cmp $D/$f /p/$f && echo "ok: old $f unchanged" || { echo "FAIL: $f changed"; bad=1; }; done
-        for f in framebuf mirror; do
+        for f in framebuf mirror lights; do
             [ $(($(stat -c %b $D/$f) * 512)) -ge "$(stat -c %s $D/$f)" ] || { echo "FAIL: $f has holes"; bad=1; }
         done
         rm -rf ${D:?}; ln -s /small $D
         # Every file full size, also without room: push-manager maps it, a short one kills it.
         sizes() {
-            for f in framebuf:655376 mirror:327696 midiflt:16; do
+            for f in framebuf:655376 mirror:327696 midiflt:16 lights:1040; do
                 n=$(stat -c %s /small/${f%:*} 2>/dev/null || echo none)
                 [ "$n" = ${f#*:} ] || { echo "FAIL: $1: ${f%:*} has size $n"; bad=1; }
             done

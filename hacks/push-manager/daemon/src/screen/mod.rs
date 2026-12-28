@@ -69,8 +69,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct At {
     /// midi.json, ui_tabs.json
     pub own: PathBuf,
-    /// framebuf, midiflt, midipass
+    /// framebuf, midiflt, midipass, lights
     pub display: PathBuf,
+    /// /proc
+    pub proc: PathBuf,
     pub hacks: PathBuf,
     /// init.d and rc*.d
     pub etc: PathBuf,
@@ -91,6 +93,7 @@ impl At {
         At {
             own: app.hello.config_dir.clone(),
             display: DIR.into(),
+            proc: "/proc".into(),
             hacks: "/data/push-hack/hacks".into(),
             etc: "/etc".into(),
             scripts: "/data/Music/Ableton/User Library/Remote Scripts".into(),
@@ -112,6 +115,8 @@ pub struct Push {
     ask: Box<dyn Ask>,
     filter: Filter,
     screen: Screen,
+    /// What Live's own lights are.
+    wants: push_screen::Lights,
     /// We drive the screen ourselves: Push3 does not run.
     usb: Mutex<Option<Usb>>,
     midi: midi::Midi,
@@ -137,6 +142,7 @@ impl Push {
             app,
             filter: Filter::at(&at.display).on_take(crate::watch::buttons_taken),
             screen: Screen::at(&at.display.join("framebuf")),
+            wants: push_screen::Lights::at(&at.display.join("lights"), &at.proc),
             usb: Mutex::default(),
             midi: midi::Midi::new(),
             config: config::Config::at(&at.own),
@@ -272,6 +278,8 @@ impl Push {
                 continue;
             }
             self.ensure_screen();
+            self.wants.ensure();
+            self.wants.recheck();
             let new = [
                 self.screen.recheck(),
                 self.screen.restarted(),

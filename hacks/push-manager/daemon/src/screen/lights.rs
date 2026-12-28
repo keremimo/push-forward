@@ -4,6 +4,7 @@
 use super::{Push, lock};
 use push_midi::Addr;
 use push_midi::buttons::*;
+use push_screen::Lit;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -11,9 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::Duration;
 
-/// Push3 only sends a light when it changes. So after the intercept we press Shift, which paints the
-/// buttons, and then the other pad mode and the current one, which paints the pads. The list still takes
-/// its lights down, and a plugin can load: wait a moment first.
+/// Push3 only sends a light when it changes. The hook notes each one, so after the intercept we send
+/// them all again. A hook that notes nothing (older): we press Shift, which paints the buttons, and then
+/// the other pad mode and the current one, which paints the pads. An old hack still takes its lights
+/// down, and a plugin can load: wait a moment first.
 const RESTORE_DELAY: Duration = Duration::from_millis(600);
 const BETWEEN_TAPS: Duration = Duration::from_millis(150);
 const TAP: Duration = Duration::from_millis(40);
@@ -42,6 +44,18 @@ pub const SPEEDS: [(&str, u8); 5] = [
     ("quarter", 4),
     ("half", 5),
 ];
+
+/// Push3 can change a light while we send: so often we look again.
+const ROUNDS: usize = 8;
+
+#[derive(PartialEq, Debug)]
+pub enum Painted {
+    Yes,
+    /// Somebody has the buttons, and the lights with them.
+    Taken,
+    /// The hook has noted nothing.
+    NotKnown,
+}
 
 /// How the light of one button answers.
 #[derive(Clone, PartialEq, Debug)]
@@ -146,6 +160,8 @@ pub struct Lights {
     cleared: AtomicBool,
     /// Pad mode that the player chose last, Note or Session. 0: not seen yet.
     pad_mode: AtomicU8,
+    /// Live's lights go on, or all go off: never both at once.
+    paint: Mutex<()>,
     /// One at a time taps into Live: Shift of one and Help of another would be Shift + Help.
     taps: Mutex<()>,
 }
@@ -260,6 +276,7 @@ impl Push {
 
     /// The buttons in `keep`, and the pads if `pads`, stay Live's: it goes on lighting them.
     pub(super) fn clear_lights_but(&self, anchor: u8, keep: &BTreeSet<u8>, pads: bool) {
+        let _one = lock(&self.lights.paint);
         self.lights.cleared.store(true, Ordering::Relaxed);
         for cc in LIGHTS {
             if cc != anchor && !keep.contains(&cc) && self.midi.cc(0, cc, 0).is_err() {
@@ -319,8 +336,93 @@ impl Push {
         Some(())
     }
 
+    /// None: quiet, or the hook has noted nothing.
+    fn wanted(&self) -> Option<Lit> {
+        if self.app.quiet() {
+            return None;
+        }
+        self.wants.ensure();
+        self.wants.read()
+    }
+
+    /// All that Live wants lit, and dark what it does not. false: not known, or no port.
+    fn send_wanted(&self, buttons: bool) -> bool {
+        let mut sent: Option<Lit> = None;
+        for _ in 0..ROUNDS {
+            let Some(now) = self.wanted() else {
+                return sent.is_some();
+            };
+            if sent.as_ref() == Some(&now) {
+                return true;
+            }
+            let old = sent.as_ref();
+            for note in PAD_NOTE_MIN..=PAD_NOTE_MAX {
+                let sends = now.pad(note);
+                if old.is_some_and(|old| old.pad(note) == sends) {
+                    continue;
+                }
+                for (channel, value) in sends.into_iter().flatten() {
+                    if self.midi.note(channel, note, value).is_err() {
+                        return false;
+                    }
+                }
+            }
+            for cc in LIGHTS.into_iter().filter(|_| buttons) {
+                let sends = now.button(cc);
+                if old.is_some_and(|old| old.button(cc) == sends) {
+                    continue;
+                }
+                for (channel, value) in sends.into_iter().flatten() {
+                    if self.midi.cc(channel, cc, value).is_err() {
+                        return false;
+                    }
+                }
+            }
+            sent = Some(now);
+        }
+        true
+    }
+
+    /// Live's lights as they are now, at once. Only after the intercept went off: from then on Push3's
+    /// own reach the Push.
+    pub(super) fn paint_live(&self) -> Painted {
+        let _one = lock(&self.lights.paint);
+        if self.intercept() {
+            return Painted::Taken;
+        }
+        if !self.send_wanted(true) {
+            return Painted::NotKnown;
+        }
+        self.lights.cleared.store(false, Ordering::Relaxed);
+        lock(&self.lights.state).clear();
+        super::log!("lights: Live's own again");
+        Painted::Yes
+    }
+
+    /// `off` gives Live the buttons, then it gets its lights. Not known: all dark first, as Live paints
+    /// only those that it has on.
+    pub(super) fn lights_back(&self, off: impl FnOnce()) {
+        match self.wanted() {
+            Some(_) => self.lights_taken(),
+            None => self.clear_lights(0),
+        }
+        off();
+        if self.paint_live() != Painted::Yes {
+            self.me().restore_soon();
+        }
+    }
+
     /// Live paints its pads again: Home drew on them, and the app that comes leaves them to Live.
     pub(super) fn repaint_pads(&self) {
+        {
+            let _one = lock(&self.lights.paint);
+            if self.filter().is_some_and(|f| f.on() && !f.pass().pads) {
+                return; // another one has them already
+            }
+            if self.send_wanted(false) {
+                return;
+            }
+        }
         self.taps(|to| {
             let [now, other] = self.pad_modes();
             self.tap(to, other);
@@ -330,9 +432,13 @@ impl Push {
         });
     }
 
-    /// Once, however often it is asked. Nothing if we never took them.
-    pub(super) fn restore_lights(&self) {
+    /// Once, however often it is asked. Nothing if we never took them, or if somebody has the buttons:
+    /// the hook holds our presses back too, and Live could stay in the other pad mode.
+    fn press_lights(&self) {
         let _one = lock(&self.lights.taps);
+        if self.intercept() {
+            return;
+        }
         if !self.lights.cleared.swap(false, Ordering::Relaxed) {
             return;
         }
@@ -354,8 +460,13 @@ impl Push {
     pub(super) fn restore_soon(self: &Arc<Self>) {
         if self.lights.cleared.load(Ordering::Relaxed) {
             self.later(|p| {
+                let known = p.paint_live() == Painted::Yes;
                 sleep(RESTORE_DELAY);
-                p.restore_lights();
+                if known {
+                    p.paint_live(); // an old hack takes its own down only now
+                } else {
+                    p.press_lights();
+                }
             });
         }
     }
@@ -377,6 +488,9 @@ impl Push {
 fn cc_text(cc: u8) -> String {
     format!("cc={cc}")
 }
+
+#[cfg(test)]
+mod back;
 
 #[cfg(test)]
 mod tests {

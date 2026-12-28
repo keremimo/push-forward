@@ -335,16 +335,17 @@ pub unsafe extern "C-unwind" fn open64(path: *const c_char, flags: c_int, mode: 
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn write(fd: c_int, buf: *const c_void, n: size_t) -> ssize_t {
     let Some(real) = WRITE.get() else { return -1 };
-    if state::active()
-        && (28..=isize::MAX as usize).contains(&n)
-        && !buf.is_null()
-        && let Some(filter) = shm::filter_on()
-    {
+    if state::active() && (28..=isize::MAX as usize).contains(&n) && !buf.is_null() {
         guard("write", || {
-            if state::is_sequencer(fd) {
-                // SAFETY: caller has n bytes at buf. sequencer: buffer of alsa-lib's output, plain
-                // memory that is thrown away after this call. we change held events in place, as C.
-                let events = unsafe { std::slice::from_raw_parts_mut(buf.cast_mut().cast(), n) };
+            // asked each time: a file number is used again for something else. few writes a second
+            if !shm::is_sequencer(fd) {
+                return;
+            }
+            // SAFETY: caller has n bytes at buf. sequencer: buffer of alsa-lib's output, plain
+            // memory that is thrown away after this call. we change held events in place, as C.
+            let events = unsafe { std::slice::from_raw_parts_mut(buf.cast_mut().cast(), n) };
+            state::note_lights(events);
+            if let Some(filter) = shm::filter_on() {
                 state::led_write(&filter, events);
             }
         });

@@ -268,6 +268,12 @@ total: 327696 bytes
 A reader copies the pixels, then reads `seq` again, and tries again if it
 changed or was odd. `Mirror` in `crates/push-screen` does this and removes the XOR, and so does `Mirror.Read` in `core/display`.
 
+### Push Display lights
+
+A third file, `/data/push-hack/hacks/push-display/lights` (1040 bytes), holds what Push3 wants each light to
+be. The hook writes it, and only push-manager reads it (`Lights` in `crates/push-screen`). The layout is in
+`crates/push-shm` and in push-display's README. It is not for hacks.
+
 ## Push Catalog — `http://push.local:7702`
 
 **Routes:**

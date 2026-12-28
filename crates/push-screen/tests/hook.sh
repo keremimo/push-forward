@@ -15,6 +15,7 @@ if [ "${1:-}" = --inside ]; then
         gcc $F -shared -fPIC -o /p/libfakeasound.so fake_asound.c
         gcc $F -o /p/Push3 hook.c -Wl,--no-as-needed -L/p -lfakeusb -lfakeasound -Wl,-rpath,/p -ldl -lpthread
     }
+    mkdir -p /dev/snd && mknod /dev/snd/seq c 116 1   # no driver. only its numbers count
     mkfifo /tmp/ask /tmp/answer
     exec 5<>/tmp/ask 6<>/tmp/answer
     bad=0

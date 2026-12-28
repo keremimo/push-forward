@@ -18,6 +18,9 @@ between minor versions).
 
 - Windows plugins: a plugin in Live's Set could not open a web page, for example Serum 2's OK button to sign in. Only the second copy of a plugin had a stand-in for the browser. Wine's runtime now has one too (`bin/xdg-open`), and the address goes to the plugin's open window. New with **Turn on**. The answer of the sign-in gets back too: the window now takes an address for a port of Live's Wine.
 
+- Back in Live from Home, an add-on or the list, the lights of buttons and pads came about a second late, and the pads showed the other pad mode for a moment. Push Manager pressed buttons in Live to get them painted. Now the screen hook notes each light that the Push app sends, and Push Manager sends them again at once. Two faults are gone with the presses: Live could stay in the wrong pad mode after a quick way back into an add-on, and it went to Note mode after a restart of Push Manager. New after the next restart of the Push app. Until then, and with an older hook, it works as before.
+- The screen hook could let Live's lights through to an add-on's buttons and pads if the Push app opened its MIDI connection with a file number that it had used for something else before.
+
 ### Changed
 
 - The licence names Kerem Kilic beside Federico Pepe. It is still the MIT licence, and the line of the original stays.

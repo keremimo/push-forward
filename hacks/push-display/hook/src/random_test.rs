@@ -98,6 +98,9 @@ fn random_buffers() {
         r.fill(&mut p.cc);
         r.fill(&mut p.hi);
         let mut b = all.clone();
+        midi::each_light(&b[inside.clone()], |place, channel, value| {
+            assert!(place < push_shm::LIGHT_COUNT && channel < 16 && value < 128)
+        });
         let held = midi::filter_write(&p, &mut b[inside.clone()]);
         let changed: Vec<_> = b.iter().zip(&before).filter(|(a, z)| a != z).collect();
         assert_eq!(changed.len(), held);

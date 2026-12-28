@@ -21,8 +21,10 @@ neutralize MIDI into Live. Not a daemon — it lives inside Push3.
 - **LED hold-back** — while `midiflt->enabled`, Push3's own pad and button LED writes are held back, so a
   hack that owns the surface keeps its colours. Push3 writes them as note and controller events straight
   to its `/dev/snd/seq` file descriptor, so the hook filters `write()` on that descriptor (in Push3 only).
-  Pass-through buttons keep Live's light. SysEx passes. When the filter goes off, push-manager repaints
-  Live's LEDs.
+  Pass-through buttons keep Live's light. SysEx passes.
+- **LED memory** — the hook notes each light that Push3 sends in the shared file `lights`, also while it
+  holds the light back. Push3 sends a light only when it changes, so nobody else knows them all. When the
+  filter goes off, push-manager sends Live's lights again from this file, at once.
 - **Filter file retry** — if `midiflt` cannot be opened (for example a root-owned file), the hook tries
   again every 2 seconds instead of staying without a filter until Push3 restarts.
 - **8s boot grace** — for its first 8 seconds the hook leaves the screen alone, whatever the mode says.
@@ -104,8 +106,8 @@ from `True` to `False`. No code of Ableton changes, on the disk or in memory.
 
 ## Shared memory (control surface for push-manager)
 
-Three world-writable (`0666`) files, created by the hook constructor on first load. push-manager mmaps them
-R/W (`mirror`: read-only). **The layouts are in `crates/push-shm`, for the hook and push-manager. `core/display/shm.go` (for hacks) must stay in sync.**
+Four world-writable (`0666`) files, created by the hook constructor on first load. push-manager mmaps them
+R/W (`mirror` and `lights`: read-only). **The layouts are in `crates/push-shm`, for the hook and push-manager. `core/display/shm.go` (for hacks) must stay in sync.**
 
 `framebuf` — `/data/push-hack/hacks/push-display/framebuf` (655,376 bytes):
 
@@ -148,6 +150,23 @@ typedef struct __attribute__((packed)) {
 `pass_cc` was reserved padding before, so an older writer leaves it zero, which means "pass
 nothing". The file must be writable by `ableton` (Push3 runs as that user); push-manager keeps it
 at mode 0666, owned like its folder.
+
+`lights` — `/data/push-hack/hacks/push-display/lights` (1,040 bytes). What Push3 wants each light to be.
+Only the hook writes it, and it empties it at each start of Push3. Hacks do not read it.
+
+```c
+typedef struct {
+    uint32_t magic;      // 0x4C495445 ("LITE"), written last
+    uint32_t version;    // 1 (LIGHTS_VERSION; separate from SHM_VERSION)
+    uint32_t pid;        // the Push3 that writes here
+    uint32_t boot;       // first 8 digits of boot_id: a pid counts only in one boot
+    uint32_t all[256];   // 0-127: note n. 128-255: CC n - 128
+} push_lights_t;
+```
+
+Each light is one word, the low byte first: 1 if it is known, the first colour, the second colour, the MIDI
+channel of the movement (0: none, 1-5: one shot, 6-10: pulse, 11-15: blink). `pid` and `boot` show if the
+file is of the Push3 that runs now. An older hook does not write this file, and leaves an old one as it was.
 
 Applying a new `push_hook.so` needs a Push3 restart. `/etc/init.d/push3 stop` is `kill -9`: after
 it, Live reports a crash and offers recovery at the next start. So `install.sh` and this hack's
