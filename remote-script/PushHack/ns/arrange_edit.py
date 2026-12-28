@@ -209,9 +209,6 @@ def _shift(song, msg, far, keep):
     clips = _sources(msg, far)
     by, over = _number(msg.get("by", 0.0)), to_int(msg.get("tracks", 0))
     for ti, c in clips:
-        far.track(ti + over)
-    by += next((d for d in (far.off(ti + over, c.start_time + by, c.end_time + by) for ti, c in clips) if d), 0.0)
-    for ti, c in clips:
         target = far.track(ti + over)
         if bool(c.is_midi_clip) != bool(target.has_midi_input):
             raise bad("wrong_track_kind")
@@ -219,6 +216,7 @@ def _shift(song, msg, far, keep):
             raise bad("bad_arg")
         if c.end_time + by > SONG_END:
             raise bad("song_too_long")
+    by += next((d for d in (far.off(ti + over, c.start_time + by, c.end_time + by) for ti, c in clips) if d), 0.0)
     yield _pause(clips)
     pieces = []
     for ti, c in clips:
