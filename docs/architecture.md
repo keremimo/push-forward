@@ -97,8 +97,9 @@ reasoning behind it.
 ## Shared Rust crates (`crates/`)
 
 Push Manager was a Go program and is a Rust program now. Its base is a few small
-crates. `hacks/push-manager/daemon/` uses all of them
-(see "The Rust program" below).
+crates. `hacks/push-manager/daemon/` uses `push-draw`, `push-midi`, `push-screen` and
+`push-shm` (see "The Rust program" below). Add-ons in Rust use `push-app`, `push-draw`
+and `push-midi`.
 
 `core/` is frozen: hacks pin it by tag, so it stays, but only bug fixes go in.
 New shared code for our own programs goes into the crates.
@@ -107,6 +108,7 @@ New shared code for our own programs goes into the crates.
 |---|---|---|
 | `push-draw` | Draws the screen: `Canvas`, `text`, `widgets`, `palette`, `layout`, and the pixel formats (`encode`, `decode`, `to_wire`). Same pixels as Go. No `unsafe`, no new memory while it draws | `core/gfx`, colors of `core/push3`, `core/display/codec.go` |
 | `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads. Nothing opens `/dev/snd` before 30 s of uptime: `Out::open` and `listen` want a value that only `wait_settled` gives | `core/alsaseq`, buttons and encoders of `core/push3` |
+| `push-app` | For add-ons, not for Push Manager: the threads and the loop (`run`), the session with Home, the line to the Remote Script ([README](../crates/push-app/README.md)). No `unsafe` | `core/pmclient`, for add-ons in Rust |
 | `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`), `Lights` (`lights`, only for reading). And `Usb`: the screen while Push3 is stopped | `core/display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
 | `push-shm` | The layout of the shared files. The hook uses it too | |
 | `plugin-link` | A VST3 that Live loads in front of a real plugin. See "The live link" below | |

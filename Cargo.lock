@@ -685,6 +685,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "push-app"
+version = "0.1.0"
+dependencies = [
+ "push-draw",
+ "push-midi",
+ "serde_json",
+]
+
+[[package]]
 name = "push-catalog"
 version = "0.0.0"
 dependencies = [

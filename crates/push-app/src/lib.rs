@@ -1,0 +1,15 @@
+//! What every add-on in Rust needs: the session with Push Hack Home, pictures, buttons and lights, and the line to Live.
+//!
+//! [`run`] does all of it for an [`App`]. An add-on that needs something else takes the parts.
+
+pub mod home;
+pub mod http;
+pub mod live;
+mod run;
+pub mod script;
+
+pub use live::LiveMsg;
+pub use run::{App, Config, Light, News, Out, run};
+
+#[cfg(test)]
+mod net_tests;

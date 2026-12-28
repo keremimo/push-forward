@@ -1,0 +1,459 @@
+//! The loop against a made-up Push Manager and a made-up Live, on free ports of this computer. Presses come as the
+//! kernel gives them.
+
+use super::*;
+use push_draw::Rgba;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+
+const WAIT: Duration = Duration::from_secs(5);
+const AT: Addr = Addr {
+    client: 16,
+    port: 0,
+};
+const CONFIG: Config = Config {
+    id: "braids",
+    name: "Braids",
+    version: "1.2.3",
+    pass: &[3, 9],
+};
+
+fn listener() -> (TcpListener, SocketAddr) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    (l, addr)
+}
+
+/// Push Manager: `sessions` has each new session, `posts` what came in: path, body.
+struct Manager {
+    addr: SocketAddr,
+    sessions: Receiver<TcpStream>,
+    posts: Receiver<(String, Vec<u8>)>,
+    /// Held: no answer to what is sent.
+    gate: Arc<Mutex<()>>,
+}
+
+fn manager() -> Manager {
+    let (l, addr) = listener();
+    let (session, sessions) = channel();
+    let (post, posts) = channel();
+    let gate = Arc::new(Mutex::new(()));
+    let g = gate.clone();
+    thread::spawn(move || {
+        for s in l.incoming() {
+            let (session, post, gate) = (session.clone(), post.clone(), g.clone());
+            thread::spawn(move || serve(s.unwrap(), &session, &post, &gate));
+        }
+    });
+    Manager {
+        addr,
+        sessions,
+        posts,
+        gate,
+    }
+}
+
+fn serve(
+    s: TcpStream,
+    session: &Sender<TcpStream>,
+    post: &Sender<(String, Vec<u8>)>,
+    gate: &Mutex<()>,
+) {
+    let mut r = BufReader::new(s);
+    loop {
+        let (mut path, mut n) = (String::new(), 0);
+        loop {
+            let mut line = String::new();
+            if r.read_line(&mut line).unwrap_or(0) == 0 {
+                return;
+            }
+            let line = line.trim_end();
+            if path.is_empty() {
+                path = line.split(' ').nth(1).unwrap().into();
+            } else if let Some(v) = line.strip_prefix("Content-Length: ") {
+                n = v.parse().unwrap();
+            } else if line.is_empty() {
+                break;
+            }
+        }
+        if path.starts_with("/api/surface/session") {
+            assert_eq!(path, "/api/surface/session?app=braids&pass_cc=3,9");
+            r.get_mut()
+                .write_all(b"HTTP/1.0 200 OK\r\n\r\nevent: ready\ndata: {}\n\n")
+                .unwrap();
+            let _ = session.send(r.into_inner());
+            return;
+        }
+        let mut body = vec![0; n];
+        r.read_exact(&mut body).unwrap();
+        let _ = post.send((path, body));
+        drop(gate.lock().unwrap());
+        r.get_mut()
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
+    }
+}
+
+fn say(s: &mut TcpStream, event: &str) {
+    s.write_all(format!("event: {event}\ndata: {{}}\n\n").as_bytes())
+        .unwrap();
+}
+
+/// Says what it hears, and does what a button tells it.
+struct Probe(Sender<News>);
+
+const DRAW: u8 = 20;
+const DRAW_MANY: u8 = 21;
+const LIGHT: u8 = 22;
+const LINE: u8 = 23;
+const CARD: u8 = 24;
+const HANG_UP: u8 = 25;
+
+fn plain(red: u8) -> Vec<u8> {
+    let mut c = Canvas::new(FRAME_W, FRAME_H);
+    paint(&mut c, red);
+    let mut f = new_frame();
+    encode(&c, &mut f);
+    f.to_vec()
+}
+fn paint(c: &mut Canvas, red: u8) {
+    c.fill(
+        0,
+        0,
+        FRAME_W as i32,
+        FRAME_H as i32,
+        Rgba {
+            r: red,
+            g: 0,
+            b: 0,
+            a: 255,
+        },
+    );
+}
+
+impl App for Probe {
+    fn on(&mut self, news: News, _: Duration, out: &mut Out) {
+        match news {
+            News::Tick => return, // too many to look at
+            News::Control { cc: DRAW, value } => out.frame(|c| paint(c, value)),
+            News::Control { cc: DRAW_MANY, .. } => {
+                (1..=20).for_each(|i| out.frame(|c| paint(c, i * 8)))
+            }
+            News::Control { cc: LIGHT, value } => out.light(Light::Pad { note: 36, value }),
+            News::Control { cc: LINE, value } => out.live(&json!({"n": value})),
+            News::Control { cc: CARD, .. } => out.card(["ONE".into(), "TWO".into()]),
+            News::Control { cc: HANG_UP, .. } => out.hang_up(),
+            News::Blur => {
+                // too late: both are Live's again
+                out.frame(|c| paint(c, 255));
+                out.light(Light::Button { cc: 85, value: 127 });
+            }
+            _ => {}
+        }
+        self.0.send(news).unwrap();
+    }
+}
+
+struct Rig {
+    news: Receiver<News>,
+    lamps: Receiver<(Addr, Light)>,
+    tx: Sender<Inside>,
+    open: Arc<AtomicBool>,
+}
+
+fn rig(manager: SocketAddr, script: SocketAddr) -> Rig {
+    let (quiet, pause) = (WAIT, Duration::from_millis(20));
+    let (sides, rx) = start(
+        CONFIG,
+        Where {
+            manager,
+            script,
+            quiet,
+            pause,
+        },
+    );
+    let (tx, open) = (sides.tx.clone(), sides.open.clone());
+    let (n, news) = channel();
+    let (l, lamps) = channel();
+    thread::spawn(move || {
+        work(&rx, &sides, &mut Probe(n), &|at, light| {
+            l.send((at, light)).unwrap()
+        })
+    });
+    Rig {
+        news,
+        lamps,
+        tx,
+        open,
+    }
+}
+
+impl Rig {
+    fn next(&self) -> News {
+        self.news.recv_timeout(WAIT).unwrap()
+    }
+    fn until(&self, n: &News) {
+        while self.next() != *n {}
+    }
+    /// 28 bytes of the kernel, as listen gives them.
+    fn midi(&self, kind: u8, data: [u8; 12]) {
+        if let Some(n) = hear(
+            Got::Event(Event::Fixed {
+                kind,
+                from: AT,
+                data,
+            }),
+            &self.open,
+        ) {
+            self.tx.send(n).unwrap();
+        }
+    }
+    fn press(&self, cc: u8, value: u8) {
+        self.midi(kind::CONTROLLER, [0, 0, 0, 0, cc, 0, 0, 0, value, 0, 0, 0]);
+    }
+    fn push(&self) {
+        self.tx
+            .send(hear(Got::Connected { from: AT }, &self.open).unwrap())
+            .unwrap();
+    }
+}
+
+fn nobody() -> SocketAddr {
+    listener().1 // closed again
+}
+
+#[test]
+fn a_press_counts_only_while_the_screen_is_ours() {
+    let m = manager();
+    let r = rig(m.addr, nobody());
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    r.press(DRAW, 8);
+    say(&mut s, "focus");
+    assert_eq!(r.next(), News::Focus); // and not the press
+    r.press(DRAW, 16);
+    r.midi(kind::NOTE_ON, [0, 36, 90, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    r.midi(kind::NOTE_OFF, [0, 36, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    r.midi(kind::KEY_PRESS, [0, 36, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    r.press(DRAW + 100, 127);
+    let got: Vec<_> = (0..4).map(|_| r.next()).collect();
+    let want = [
+        News::Control {
+            cc: DRAW,
+            value: 16,
+        },
+        News::Note {
+            note: 36,
+            velocity: 90,
+        },
+        News::Note {
+            note: 36,
+            velocity: 0,
+        },
+        News::Control {
+            cc: DRAW + 100,
+            value: 127,
+        },
+    ];
+    assert_eq!(got, want);
+    let (path, body) = m.posts.recv_timeout(WAIT).unwrap();
+    assert!(path == "/api/display/frame" && body == plain(16));
+    say(&mut s, "blur");
+    assert_eq!(r.next(), News::Blur);
+    r.press(DRAW, 24);
+    // one that was on its way when the screen went
+    r.tx.send(Inside::News(News::Control {
+        cc: DRAW,
+        value: 32,
+    }))
+    .unwrap();
+    say(&mut s, "focus");
+    assert_eq!(r.next(), News::Focus);
+    // and what was drawn after the blur went nowhere
+    r.press(DRAW, 40);
+    assert!(m.posts.recv_timeout(WAIT).unwrap().1 == plain(40));
+}
+
+#[test]
+fn lights_go_to_push_when_it_is_there_and_ours() {
+    let m = manager();
+    let r = rig(m.addr, nobody());
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    say(&mut s, "focus");
+    assert_eq!(r.next(), News::Focus);
+    r.press(LIGHT, 1); // no Push yet
+    r.push();
+    r.press(LIGHT, 2);
+    r.until(&News::Push);
+    assert_eq!(
+        r.lamps.recv_timeout(WAIT).unwrap(),
+        (AT, Light::Pad { note: 36, value: 2 })
+    );
+    say(&mut s, "blur");
+    r.until(&News::Blur); // sends a light
+    say(&mut s, "focus");
+    r.until(&News::Focus);
+    r.press(LIGHT, 3);
+    assert_eq!(
+        r.lamps.recv_timeout(WAIT).unwrap(),
+        (AT, Light::Pad { note: 36, value: 3 })
+    );
+}
+
+#[test]
+fn a_slow_push_manager_gets_only_the_newest_picture() {
+    let m = manager();
+    let r = rig(m.addr, nobody());
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    say(&mut s, "focus");
+    assert_eq!(r.next(), News::Focus);
+    let slow = m.gate.lock().unwrap();
+    r.press(DRAW, 8);
+    assert!(m.posts.recv_timeout(WAIT).unwrap().1 == plain(8)); // it has no answer yet
+    r.press(DRAW_MANY, 1);
+    r.press(CARD, 1);
+    r.until(&News::Control { cc: CARD, value: 1 });
+    drop(slow);
+    assert!(m.posts.recv_timeout(WAIT).unwrap().1 == plain(160));
+    let (path, body) = m.posts.recv_timeout(WAIT).unwrap();
+    assert_eq!(
+        (path.as_str(), body.as_slice()),
+        (
+            "/api/surface/status",
+            &br#"{"app":"braids","lines":["ONE","TWO"]}"#[..]
+        )
+    );
+    assert!(m.posts.recv_timeout(Duration::from_millis(100)).is_err());
+}
+
+#[test]
+fn a_new_push_manager_gets_the_card_again() {
+    let m = manager();
+    let r = rig(m.addr, nobody());
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    say(&mut s, "focus");
+    assert_eq!(r.next(), News::Focus);
+    r.press(CARD, 1);
+    let card = m.posts.recv_timeout(WAIT).unwrap();
+    assert_eq!(card.0, "/api/surface/status");
+    r.until(&News::Control { cc: CARD, value: 1 });
+    s.shutdown(Shutdown::Both).unwrap();
+    assert_eq!(r.next(), News::Blur); // the screen went with it
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    assert_eq!(m.posts.recv_timeout(WAIT).unwrap(), card);
+    say(&mut s, "focus");
+    assert_eq!(r.next(), News::Focus);
+}
+
+#[test]
+fn live_can_go_and_come_back() {
+    let m = manager();
+    let (l, live) = listener();
+    let r = rig(m.addr, live);
+    let talk = || {
+        let s = l.accept().unwrap().0;
+        let mut b = BufReader::new(s.try_clone().unwrap());
+        let mut line = String::new();
+        b.read_line(&mut line).unwrap();
+        assert_eq!(line, "{\"cmd\":\"hello\",\"id\":0}\n");
+        (&s).write_all(b"{\"id\":0,\"ok\":true,\"data\":{\"script_version\":\"0.6.2\"}}\n")
+            .unwrap();
+        (s, b)
+    };
+    let up = News::Live(LiveMsg::Up("0.6.2".into()));
+    let (mut s, mut b) = talk();
+    assert_eq!(r.next(), up); // also while the screen is Live's
+    s.write_all(b"{\"id\":7}\n").unwrap();
+    assert_eq!(r.next(), News::Live(LiveMsg::Line(json!({"id": 7}))));
+    let mut home = m.sessions.recv_timeout(WAIT).unwrap();
+    say(&mut home, "focus");
+    assert_eq!(r.next(), News::Focus);
+    r.press(LINE, 5);
+    let mut line = String::new();
+    b.read_line(&mut line).unwrap();
+    assert_eq!(line, "{\"n\":5}\n");
+    r.press(HANG_UP, 1);
+    r.until(&News::Live(LiveMsg::Lost));
+    let _new = talk();
+    assert_eq!(r.next(), up);
+}
+
+#[test]
+fn ticks_only_while_the_screen_is_ours() {
+    struct Count(Arc<Mutex<Vec<Duration>>>, Sender<News>);
+    impl App for Count {
+        fn on(&mut self, news: News, now: Duration, _: &mut Out) {
+            if news == News::Tick {
+                self.0.lock().unwrap().push(now)
+            } else {
+                self.1.send(news).unwrap()
+            }
+        }
+    }
+    let m = manager();
+    let (sides, rx) = start(
+        CONFIG,
+        Where {
+            manager: m.addr,
+            script: nobody(),
+            quiet: WAIT,
+            pause: WAIT,
+        },
+    );
+    let (tx, news) = channel();
+    let ticks = Arc::new(Mutex::new(vec![]));
+    let t = ticks.clone();
+    let inside = sides.tx.clone();
+    thread::spawn(move || work(&rx, &sides, &mut Count(t, tx), &|_, _| {}));
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    let count = || ticks.lock().unwrap().len();
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(count(), 0);
+    say(&mut s, "focus");
+    assert_eq!(news.recv_timeout(WAIT), Ok(News::Focus));
+    let end = Instant::now() + WAIT;
+    while count() < 5 && Instant::now() < end {
+        inside.send(Inside::Push(AT)).unwrap(); // much news: no more ticks for it
+        thread::sleep(Duration::from_millis(2));
+    }
+    say(&mut s, "blur");
+    while news.recv_timeout(WAIT).unwrap() != News::Blur {}
+    let all = ticks.lock().unwrap().clone();
+    assert!(
+        all.len() >= 5
+            && all
+                .windows(2)
+                .all(|w| w[1] - w[0] >= TICK - Duration::from_millis(1)),
+        "{all:?}"
+    );
+    thread::sleep(Duration::from_millis(100));
+    inside.send(Inside::Push(AT)).unwrap();
+    assert_eq!(news.recv_timeout(WAIT), Ok(News::Push));
+    inside.send(Inside::Push(AT)).unwrap();
+    assert_eq!(news.recv_timeout(WAIT), Ok(News::Push)); // the first one is over
+    assert_eq!(count(), all.len());
+}
+
+#[test]
+fn reads_its_arguments() {
+    let args = |a: &[&str]| read_args(a.iter().map(|s| s.to_string()));
+    let normal = args(&["-config", "/data/push-hack/hacks/braids/hack.json"]).unwrap();
+    assert_eq!((normal.manager.port(), normal.script.port()), (7701, 7704));
+    assert!(normal.manager.ip().is_loopback() && normal.script.ip().is_loopback());
+    let other = args(&["--manager", "127.0.0.1:1", "-live", "127.0.0.1:2"]).unwrap();
+    assert_eq!((other.manager.port(), other.script.port()), (1, 2));
+    assert!(args(&["-version"]).is_none());
+}
+
+/// The pads are played in Live then: the loop shall sleep.
+#[test]
+fn a_press_in_live_does_not_wake_the_loop() {
+    let open = AtomicBool::new(false);
+    let press = Event::Fixed {
+        kind: kind::NOTE_ON,
+        from: AT,
+        data: [0, 36, 90, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    };
+    assert!(hear(Got::Event(press), &open).is_none());
+    open.store(true, Relaxed);
+    assert!(hear(Got::Event(press), &open).is_some());
+}

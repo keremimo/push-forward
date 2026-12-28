@@ -1,0 +1,15 @@
+[package]
+name = "push-app"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+push-draw = { path = "../push-draw" }
+push-midi = { path = "../push-midi" }
+# not the workspace's: that one keeps the order of the keys, and every add-on would get that too
+serde_json = { version = "1", default-features = false, features = ["std"] }
+
+[lints.rust]
+unsafe_code = "forbid"

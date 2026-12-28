@@ -146,6 +146,29 @@ replace github.com/federico-pepe/ableton-push-hack/core => github.com/OWNER/REPO
 The `import` lines stay the same. What hacks can rely on is in
 [contract.md](contract.md).
 
+## In Rust
+
+An add-on can also be a Rust program. Three crates of this repo do what `core/` does for Go: `push-app` (Home, the
+buttons and lights, Live), `push-draw` (drawing) and `push-midi` (MIDI). What is above about `hack.json`, ports, Home
+and web pages stays the same.
+
+1. Name all three in `Cargo.toml`, with the same commit of this repo:
+
+   ```toml
+   [dependencies]
+   push-app = { git = "https://github.com/OWNER/REPO", rev = "COMMIT" }
+   push-draw = { git = "https://github.com/OWNER/REPO", rev = "COMMIT" }
+   push-midi = { git = "https://github.com/OWNER/REPO", rev = "COMMIT" }
+   ```
+
+   `OWNER/REPO` is the `REPO` of [`brand.env`](../brand.env). There are no tags for the crates. To get a newer version,
+   put a newer commit in all three lines.
+2. Start from [`crates/push-app/examples/smallest.rs`](../crates/push-app/examples/smallest.rs): a whole add-on in 40
+   lines. Set `id` to the `id` in your `hack.json`, and add the `surface` part there.
+3. Build for the target `x86_64-unknown-linux-musl`, so the program needs no library of the Push.
+
+The rest is in [`crates/push-app/README.md`](../crates/push-app/README.md).
+
 ## Talking to Live
 
 A hack that needs Live (tempo, clips, devices, the selection) uses the PushHack Remote Script. It ships with this software. Connect to `127.0.0.1:7704`, send `hello`, then ask for data or subscribe to topics. Do not ship your own Remote Script. See [pushhack-remote-script.md](pushhack-remote-script.md).
