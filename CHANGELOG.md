@@ -14,6 +14,12 @@ between minor versions).
 - PushHack Remote Script 0.6.2: `arrangement.edit` moves, copies, deletes, splits, mutes and makes clips in the arrangement, changes their length, places Session clips, copies or clears a part of the song on all tracks, and sets locators. Each edit is one step for Undo. Restart Live after the update.
 - Push Manager: an app of Home can share Push's Session button (`"session_button": true` in its `hack.json`). It goes round between Live's clips and the app, and from the notes it shows the one you saw last. Only a short tap does this, when you let go of the button. If you hold it, it is Live's: from the notes you see the clips for that time only, as always. For the Arrangement add-on
 - For add-ons in Rust: the crate `push-app` has the session with Home, the buttons and lights, and the line to Live. An add-on writes only what it shows and does ([docs/adding-a-hack.md](docs/adding-a-hack.md), "In Rust"). It can keep settings for the next start, hears the pressure of the pads and the touch strip, can give the screen back or leave the buttons or the pads to Live, and sends only the lights that changed.
+- For add-ons in Rust: the crate `push-device` shows an add-on's instruments and effects in Live as devices. The plugin for Live is the same file, so Sets keep their devices. A rack that the user saved under the name of one of the add-on's own racks now stays ([docs/live-devices.md](docs/live-devices.md)).
+- For add-ons in Rust: `push-app` can serve the add-on's web page (`App::web`, and `Out::page` for all open pages), tell other add-ons its key and chord and follow theirs (`push_app::harmony`, [docs/harmony-sync.md](docs/harmony-sync.md)).
+
+### Removed
+
+- **`core/`, the shared code in Go.** This repository has no Go any more, and building and testing it needs none. New add-ons use the crates `push-app`, `push-draw`, `push-midi` and `push-device` ([docs/adding-a-hack.md](docs/adding-a-hack.md)). Installed add-ons go on as before: those in Go have their own copy of `core`, from the original project. `make test-hacks` sends the recorded requests of `core` and still checks all they rely on. The audio bus has no part in the crates: an add-on with sound shows Live its instruments as devices.
 
 ### Fixed
 

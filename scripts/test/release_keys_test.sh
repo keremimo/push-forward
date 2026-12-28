@@ -10,7 +10,7 @@ unset PUSH_HACK_VERSION PUSH_HACK_RELEASE_KEYS PUSH_HACK_UPDATE_URL
 fail() { echo "FAIL: $CASE: $*"; cat "$R/out" 2>/dev/null; exit 1; }
 
 mkdir -p "$R/hacks/push-manager" "$R/keys" "$R/scripts"
-cp "$REPO/VERSION" "$REPO/brand.env" "$REPO/.go-version" "$R/"
+cp "$REPO/VERSION" "$REPO/brand.env" "$R/"
 sed -i.bak 's|^UPDATE_URL=.*|UPDATE_URL="https://normal.invalid/list"|' "$R/brand.env"
 cp "$REPO/hacks/push-manager/Makefile" "$R/hacks/push-manager/"
 cp "$REPO/scripts/test/rust_standin.sh" "$R/scripts/rust-program.sh"

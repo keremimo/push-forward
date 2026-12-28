@@ -225,7 +225,7 @@ though they aren't SysEx-verified the way the table above is:
   `color_picker_grid`) mirrors what Push's own hardware color-choose flow
   does.
 
-**Suggestion, not a rule:** if this repo's `core/push3` package ever grows
+**Suggestion, not a rule:** if this repo's `push-draw` crate ever grows
 a shared "assignable item color" concept (a `TrackColors`/`ClipColors`-
 style curated index list, or a reusable color-picker helper for process
 modules), the `gridseq` module is worth pulling in as reference prior art
@@ -268,7 +268,7 @@ There were three causes.
 
 ### 1. A palette with only the named entries is wrong for most dark colors
 
-`core/push3.Palette` (and the `palette.json` that `cmd/genpalette` writes from
+`Palette` of the original project's `core/push3` (and the `palette.json` made from
 it) holds only the 90 named entries. `ColorForIndex` returns the nearest named
 entry at or below the index. For an index with no name, such as 41, 43 or 67,
 that is the wrong color. 38 of the 128 indices differ from the table above.

@@ -101,7 +101,7 @@ See [docs/adding-a-hack.md](docs/adding-a-hack.md) for the full walkthrough — 
 - `docs/vst3-on-push3.md` — VST3 plugins in Live on Push 3: the Plugins page, install by hand, presets
 - `docs/plugin-recipes.md` — write a recipe, so that the Plugins page can install one more plugin
 - `docs/scripts.md` — every flag for `discover.sh`, `install.sh`, `uninstall.sh`, and `hacks/push-display/deploy.sh`
-- `docs/adding-a-hack.md` — full walkthrough for a new hack: folder layout, `hack.json`/`Makefile` examples, port rules, `core/` shared library
+- `docs/adding-a-hack.md` — full walkthrough for a new hack: folder layout, `hack.json`/`Makefile` examples, port rules, the shared crates
 
 **Push hardware / OS** (`docs/`):
 - `docs/push3-internals.md` — OS, filesystem, XMOS USB protocol, display, MIDI routing
@@ -109,8 +109,9 @@ See [docs/adding-a-hack.md](docs/adding-a-hack.md) for the full walkthrough — 
 - `docs/push3-led-colors.md` — full 128-entry LED color palette
 - `docs/push3-assets.md` — Push UI image assets (`/api/assets/<path>`)
 
-**Shared library:**
-- `core/README.md` — package-by-package guide to the shared Go module (push3, gfx, display, httpx, hackcfg, sse, pmclient, alsaseq, alsapcm, audiobus)
+**Shared crates for add-ons:**
+- `crates/push-app/README.md` — Home, buttons and lights, Live, settings, a web page, harmony with other add-ons
+- `crates/push-device/README.md` — an add-on's instruments and effects as devices in Live
 
 **Per-hack** (folder README):
 - `hacks/push-manager/README.md` — full API reference, features, display control, MIDI monitor

@@ -9,6 +9,7 @@ This page lists the shell scripts in `scripts/` and `hacks/push-display/`. Use t
 | `./scripts/uninstall.sh` | Remove all hacks and services |
 | `./scripts/package-release.sh` | Build the release files into `dist/` |
 | `./scripts/sign-release.sh` | Build the release of this commit and sign it. Only for the owner |
+| `scripts/restart-live.sh` | Runs on the Push: restart Live with no one there, and answer Yes when it offers to recover the Set ([live-devices.md](live-devices.md), "Test") |
 | `hacks/push-display/deploy.sh` | Build and deploy `push_hook.so` on its own, without the rest of the framework |
 
 ## A new SSH key
@@ -210,7 +211,7 @@ This script runs one command in a new Docker container, on a copy of the files. 
 
 A program is always built from nothing, so that the same sources give the same bytes. Tests and clippy keep what they built, so that nothing is built twice: the next stage of `test-rust`, and the next run, build only what changed. What they keep is in Docker volumes, not in a folder of your computer: `push-hack-rust-<number>-amd64` and `-arm64` for the build (the number stands for the folder of the repo, so two copies of the repo never share one), and `push-hack-rustup-<number>-...` for the parts of the toolchain that the image does not have. `scripts/rust-program.sh --forget` removes them. Do that if a test result looks like it comes from old code. `make test-all` does it first, so the tests before a release start from nothing.
 
-`program-sources.sh` prints the SHA-256 of all that push-manager is built from: `hacks/push-manager/daemon`, `window` and `src/ui`, `hack.json`, `VERSION`, `brand.env`, `keys/`, the crates `push-draw`, `push-midi`, `push-screen` and `push-shm`, the Python helpers in `src/plugins/helper/` and `src/pluginracks/plugin_info.py`, the rack template `core/livedevice/templates/vst3-instrument.adg.xml`, the root `Cargo.toml` and `Cargo.lock`, and `rust-program.sh`. `make -C hacks/push-manager` writes this number and the SHA-256 of the program itself into `push-manager.sources`. `make -C hacks/push-manager plugin-link` writes the same two numbers for `crates/plugin-link` and `plugin-link.so` into `daemon/src/plugins/plugin-link.sources`, and `make -C hacks/push-manager web-view` those for `crates/web-view` into `daemon/src/plugins/window/web-view.sources`. With `check` the script compares all. If one differs, `programs_test.sh` fails. This also happens after a change in `Cargo.toml` or `Cargo.lock` for another program. Then run `make -C hacks/push-manager` and commit both files.
+`program-sources.sh` prints the SHA-256 of all that push-manager is built from: `hacks/push-manager/daemon`, `window` and `src/ui`, `hack.json`, `VERSION`, `brand.env`, `keys/`, the crates `push-draw`, `push-midi`, `push-rack`, `push-screen` and `push-shm`, the Python helpers in `src/plugins/helper/` and `src/pluginracks/plugin_info.py`, the rack template `scripts/VST/templates/vst3-instrument.adg.xml`, the root `Cargo.toml` and `Cargo.lock`, and `rust-program.sh`. `make -C hacks/push-manager` writes this number and the SHA-256 of the program itself into `push-manager.sources`. `make -C hacks/push-manager plugin-link` writes the same two numbers for `crates/plugin-link` and `plugin-link.so` into `daemon/src/plugins/plugin-link.sources`, and `make -C hacks/push-manager web-view` those for `crates/web-view` into `daemon/src/plugins/window/web-view.sources`. With `check` the script compares all. If one differs, `programs_test.sh` fails. This also happens after a change in `Cargo.toml` or `Cargo.lock` for another program. Then run `make -C hacks/push-manager` and commit both files.
 
 For tests that need more rights, `rust-program.sh` takes two variables: `BOX_OPTIONS` (more options for `docker run`) and `TEST_ARGS` (for `cargo test`). `make -C hacks/push-manager test-rust` uses them for the tests with real drives. These need `--privileged`, because of loop devices, and run one at a time: a `sync` in one test writes out what another test wants to find not written yet.
 
@@ -241,7 +242,7 @@ scripts/test/contract_test.sh PUSH_MANAGER          # another build
 scripts/test/contract_test.sh PUSH_MANAGER CATALOG  # and another Push Catalog
 ```
 
-It checks what community hacks rely on: see [contract.md](contract.md). You need Docker and Go. It takes less than a minute, and stops itself after two minutes for each version of `core`.
+It checks what community hacks rely on: see [contract.md](contract.md). You need Docker. It takes half a minute, and stops itself after two minutes.
 
 ## name_test.sh
 
@@ -281,7 +282,7 @@ scripts/third-party.sh          # writes THIRD-PARTY.txt
 scripts/third-party.sh check    # is it still right?
 ```
 
-`THIRD-PARTY.txt` has the name and the licence text of everything that others wrote and that is in our programs. Push Manager shows it on its page **About**. Run the script after a change of `Cargo.lock`, `rust-toolchain.toml`, `.go-version` or noVNC. It stops if something has no licence text. It needs Rust, Go and Python 3.
+`THIRD-PARTY.txt` has the name and the licence text of everything that others wrote and that is in our programs. Push Manager shows it on its page **About**. Run the script after a change of `Cargo.lock`, `rust-toolchain.toml` or noVNC. It stops if something has no licence text. It needs Rust and Python 3.
 
 ## catalog-diff.sh
 

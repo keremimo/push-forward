@@ -35,11 +35,6 @@ hacks/*/src/keyboard-visualizer
 # Local-only discovery / research notes (not shipped)
 /discovery/
 
-# Apple/Monotype-licensed font, loaded at runtime if present (see
-# core/gfx/text/face.go's PUSHAPP_STYLED_FONT_DIR) — not redistributable
-# in this public repo, so never track it even if a developer drops a copy
-# in the expected assets/ path.
-core/gfx/text/assets/*.otf
 hacks/push-store/push-store
 hacks/random-preset/random-preset
 .vscode/PythonImportHelper-v2-Completion.json
@@ -52,8 +47,8 @@ dist/
 __pycache__/
 
 # livedevice plugin build: the VST3 SDK (fetched) and the CMake tree
-core/livedevice/vst3/.sdk/
-core/livedevice/vst3/.build/
+crates/push-device/plugin/.sdk/
+crates/push-device/plugin/.build/
 
 # Rust build output
 target/

@@ -179,9 +179,8 @@ Help. Full behaviour: push-manager's README, "Home".
   device, and whether an app stands in for Push's device view (push-manager's
   README, "The device view").
 
-`core/pmclient` does all of it: `Client.App`, `RunSurface`,
-`SurfaceStatus`, `SurfaceInput`, `SurfaceLeave`, `SurfaceOpen`,
-`HasSwitcher` (see core/README.md).
+The crate `push-app` does all of it: see
+[its README](../crates/push-app/README.md).
 
 ### RemotePanel contract
 
@@ -193,7 +192,7 @@ JSON `remoteView`:
 { "title": ..., "status": ..., "rows": [...], "cursor": ..., "buttons": [...], "hint": ... }
 ```
 
-push-manager renders that view with `core/gfx/widgets.RenderList`, and posts
+push-manager renders that view as a list, and posts
 every button press back to the same hack as `{cc, value}`. The hack owns all
 state; push-manager only renders and forwards input. See
 push-manager's README
@@ -201,8 +200,8 @@ for the full field list.
 
 ## Push Display — shared memory protocol
 
-Push Display and push-manager talk over a shared-memory region. Both
-`crates/push-shm` and `core/display/shm.go` must stay in sync with this layout:
+Push Display and push-manager talk over a shared-memory region. The layout
+is in `crates/push-shm`:
 
 ```
 offset  0: uint32 magic      (0x50555348 "PUSH")
@@ -219,7 +218,7 @@ total: 655376 bytes, permissions 0666
 A hack never mmaps this region on its own. See "Display-owning hacks" in
 [CLAUDE.md](../CLAUDE.md) for the rule. A hack that takes the whole surface
 is an app of Home (above) and sends frames with
-`pmclient.PushFrame`; a hack that only shows an image can still use
+`POST /api/display/frame` (`Out::frame` of `push-app`); a hack that only shows an image can still use
 `POST /api/display/mode` and `POST /api/display/image` while nothing of
 Home owns the surface.
 

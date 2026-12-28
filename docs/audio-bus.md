@@ -1,7 +1,8 @@
 # Audio bus: many hacks, one loopback card
 
-Status: released, working on a Push 3. Link Audio mode and inputs: see the sections below. The server and client are in `core/audiobus`
-(`core/v0.5.3` and later). The mixer runs inside push-audio-loopback.
+Status: released, working on a Push 3. Link Audio mode and inputs: see the sections below. The server and client are in Go, in `core/audiobus` of the original project
+(`core/v0.5.3` and later). This repository no longer has that code, and the Rust crates have no part for it: a new
+add-on with sound uses [live-devices.md](live-devices.md). This page stays, because hacks and the service use the bus. The mixer runs inside push-audio-loopback.
 Braids, MachineModule and MonoModule are clients.
 
 ## The problem

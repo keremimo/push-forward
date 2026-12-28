@@ -121,7 +121,7 @@ Do not ship a script that only does what PushHack already does.
 
 ## Hacks with Live devices (`hack.json`'s `live_devices`)
 
-A hack that shows its engines in Live as devices (`core/livedevice`, see
+A hack that shows its engines in Live as devices (`crates/push-device`, see
 `docs/live-devices.md`) names its plugin bundle:
 
 ```jsonc
@@ -211,7 +211,7 @@ opened with Shift + Help) as an **app**, and push-manager lends it the
 surface when the user picks it. The hack has no button combination of its
 own; it holds a session with push-manager and draws only while it owns
 the surface (push-manager's README, "Home", has the protocol;
-`core/pmclient`'s `RunSurface` does it).
+the crate `push-app` does it).
 
 | Field | Meaning |
 |-------|---------|

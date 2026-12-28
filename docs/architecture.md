@@ -1,7 +1,7 @@
 # Architecture
 
 This document describes the internal structure of `push-hack`: the deploy
-framework, the hack layout convention, the shared `core/` library, and each
+framework, the hack layout convention, the shared crates, and each
 core hack's file layout. For safety rules, build/deploy commands, and quick
 facts, see [CLAUDE.md](../CLAUDE.md). For HTTP routes and wire protocols, see
 [api-reference.md](api-reference.md).
@@ -39,7 +39,7 @@ updates. An empty `REPO` means: we have no repo at GitHub yet. An empty
 - `install.sh` writes `CATALOG_URL` into the `hack.json` of push-catalog.
 - `lib/common.sh` and `scripts/package-release.sh` source the file.
 
-The folder `/data/push-hack`, the service names and the Go module path do not
+The folder `/data/push-hack` and the service names do not
 come from this file. Hacks rely on them.
 
 ## Hack structure (`hacks/<hack-id>/`)
@@ -62,55 +62,26 @@ After an AbletonOS update, `/etc` is new and `/data` is kept.
 and the line in `push3`, runs `push-catalog -repair` for the catalog hacks, and
 restarts the Push app once. It copies no programs.
 
-## Core shared library (`core/`)
-
-`core/` is a nested Go module
-(`github.com/federico-pepe/ableton-push-hack/core`, its own `go.mod`).
-push-manager pulls it in with `require` + `replace ../../../core`, so it
-always builds against the `core/` in the same commit. Hacks in their own
-repos (automation, keyboard-visualizer, and the other catalog hacks) and
-`push-tethered-app` pin a tagged version (`core/vX.Y.Z`) with no `replace`.
-Go resolves the tag from GitHub. A `core/` change reaches those repos only
-after a new tag and a pin bump in each repo. See
-[core/README.md](../core/README.md).
-
-See `discovery/push-core-refactor.md` for the extraction plan and the
-reasoning behind it.
-
-| Package | Contents |
-|---|---|
-| `core/push3` | Zero-import Push 3 facts: the full button and encoder MIDI map (`buttons.go`), a 128-entry named LED palette plus `ColorByName` (`colors.go`), display geometry `VisW`/`VisH`/`Stride`/`FrameBytes`/`TotalBytes` (`geometry.go`), and encoder helpers `IsEncoderCC`/`DecodeRel`/`ScaleVal`/`ClampInt` (`encoder.go`, tested in `encoder_test.go`). push-manager's `push3_buttons.go` re-exports the button and encoder constants as package-`main` aliases (`const CCShift = push3.CCShift`, and so on), so its roughly 180 existing call sites across `midi.go` and `ui_shadow.go` did not need to change. `core/push3` stays the single source of truth. |
-| `core/gfx`, `core/gfx/text` | `gfx` holds stdlib-only image primitives (`FillRect`, `DrawIcon`). `gfx/text` holds the only consumer of `golang.org/x/image` (`DrawText`, `TextWidth`, `Truncate`, `basicfont`), split out so automation's and keyboard-visualizer's zero-external-dependency binaries stay that way — checked with `go list -deps`. Everything drawn through `gfx/text` must be ASCII; see [CLAUDE.md's "Drawing text" rule](../CLAUDE.md#drawing-text--ascii-only). |
-| `core/gfx/widgets` | Shared Shadow-UI drawing components built on `gfx` and `gfx/text`: `Theme` (a named color palette), `SoftButton`/`DrawBotStrip` (button state driven by semantics, not by matching label text), `ListRow`/`ListView`/`RenderList` (a scrollable list with breadcrumb and scrollbar — a generalized form of push-manager's `FilePanel`/`BrowserPanel`), `KVRow`/`DrawKVRows` (label:value rows — a generalized form of `StatsPanel`/`MidiPanel`), `DrawTouchHeader`/`HeaderCol`/`DimImage`/`DrawOnOffBox` (the overlay Push shows while you touch a knob or press a button above the screen: the screen dims, then each of the 8 columns shows the button function with an On/Off box, the knob name and its value), and ahead-of-need primitives (`DrawBorder`/`DrawMeter`/`DrawArc`, `Knob`). It works only on plain `image.NRGBA` — no shared memory, no hack-specific state — so any hack that draws on Push's screen can use it. See `discovery/shadow-ui-component-framework.md`. All 4 push-manager panels use it now; the `Panel` interface's old `BotStrip()` method is gone, replaced by `SoftBotStrip()`. |
-| `core/display` | `codec.go` holds `ToBGR565`/`FromBGR565` pixel codecs, `DecodeRGBA` (a no-allocation decode into a caller-owned `*image.RGBA`) and `ToWire` (the XOR) (tested in `codec_test.go` for the duplicate-frame invariant, stride padding, and round-trip). `shm.go` holds the `Shm` struct, which wraps the push_hook.so shared-memory mmap (`Ensure`/`Connected`/`Mode`/`SetMode`/`ReadFrame`/`WritePixels`/`CompareAndSetMode`/`FrameSeq`). It opens with `os.O_RDWR` and no `O_CREATE` — push_hook.so is the sole creator, push-manager is the sole writer (see "Display-owning hacks" in CLAUDE.md). `mirror.go` holds `Mirror`: a read-only (`PROT_READ`, no `O_CREATE`) view of the hook's `mirror` file, with a seqlock `Read` that removes the wire XOR. push-manager is the only consumer; other hacks reach the display through `core/pmclient` instead. `usb.go` holds `USB` (`OpenUSB`/`Set`/`Close`): it claims the screen's USB interface over usbfs and sends frames to endpoint `0x01` itself, at up to 30 fps, and resends the last frame every 500 ms so the screen does not go dark. Use it only while Push3 is stopped, since Push3 claims the same interface. `ToWire` (in `codec.go`) applies the screen's XOR pattern. |
-| `core/display` | `codec.go` holds `ToBGR565`/`FromBGR565` pixel codecs and `EncodeFrame` (one frame from a 960x160 NRGBA, no allocation; the raw-frame path) (tested in `codec_test.go` for the duplicate-frame invariant, stride padding, and round-trip). `shm.go` holds the `Shm` struct, which wraps the push_hook.so shared-memory mmap (`Ensure`/`Connected`/`Mode`/`SetMode`/`ReadFrame`/`WritePixels`/`CompareAndSetMode`/`FrameSeq`). It opens with `os.O_RDWR` and no `O_CREATE` — push_hook.so is the sole creator, push-manager is the sole writer (see "Display-owning hacks" in CLAUDE.md). push-manager is the only consumer; other hacks reach the display through `core/pmclient` instead. |
-| `core/httpx` | `WithLogging`, `WithCORS(allowMethods, next)` (allowMethods is the one setting that differs per hack, pinned by `middleware_test.go`), `JSON`, `Error`, `NewServer` (a 30s read / 5min write / 120s idle timeout set), and `ServeEmbedded` (the single-file `handleUI` shared by automation and keyboard-visualizer; push-manager's three-file UI keeps its own handler). |
-| `core/hackcfg` | `Config` and `Load(path, defaultPort)` — the minimal id/name/version/port shape that automation and keyboard-visualizer both used. push-manager's config is a strict superset (it adds allowed_roots, settings, `~` expansion) and stays separate. |
-| `core/sse` | A generic `Broker[T]` (`Register`/`Unregister`/`Broadcast`) plus a `Serve[T]` SSE HTTP helper. `NewBroker`'s `pruneDropped` parameter keeps a real behavioral difference: automation drops a client whose channel is full (`true`); keyboard-visualizer does not (`false`). Pinned by `broker_test.go`. |
-| `core/pmclient` | An HTTP client for push-manager's display and tempo API — `SetMode`, `PushImage`, `Push` (raw frame when push-manager has it, PNG when not), `PushFrame` (raw frames, about 1 ms each), `DisplayStatus` (with the display `Mode`), `SetMidiFilter`, `SetMidiFilterPass` (intercept with pass-through buttons), `MidiFilterStatus` (tells whether push-manager supports hacks that own the surface), `Tempo`, `LiveScale` (the Set's scale, through Browser Bridge), `LiveListen` (the listen track, for the notes played on Push). It turns the "display-owning hacks go through push-manager's HTTP API" rule into one the compiler enforces. Used by keyboard-visualizer (display takeover, dependency watcher) and automation (BPM poll fallback). |
-| `core/harmony` | Push Hack Harmony, one app telling others what it plays over MIDI: the SysEx message (`Encode`, `Decode`, ALIVE, BYE), chord names from notes (`Detect`, `Grouper`), a key finder, chord roles and scales. No I/O. The wire format and the rules for senders and followers are in [harmony-sync.md](harmony-sync.md). Stacks sends. |
-| `core/audiobus` | The audio bus: many hacks play through the one loopback card. `Server` (in the mixer of push-audio-loopback) accepts clients, mixes them in float into each client's channel pair, and `Mix` takes no lock and allocates nothing. `Client` (in an audio hack) writes stereo float blocks into a shared-memory ring and reconnects by itself. `ring.go` is the one-writer one-reader ring in a `/dev/shm` file. Design and measurements: [audio-bus.md](audio-bus.md). Since `core/v0.5.5` a client can declare inputs (`OpenWithInputs`) and read them (`Client.Read`), and the server writes them (`Server.Inputs`, `Input.Write`). In Link mode the service reads each client's pair on its own and sends it to a Link sink. `abusrec` records an input. See [`docs/audio-bus.md`](docs/audio-bus.md). |
-| `core/livedevice` | Live devices from a hack. The engine runs in the hack's process; the device in Live is the `livedevice` VST3 plugin (`vst3/`, C++ on the VST3 SDK, committed as `livedevice.so` and built by `vst3/build.sh` in Docker), one binary that every hack installs under its own name with a `livedevice.json`. One audio block at a time goes through `/dev/shm/<hack>-dev-<n>` (`ipc.go`, the same layout as `vst3/source/livedevice_ipc.h`, checked by `ipc_test.go`); the plugin waits at most half a block, then plays silence. `Server` serves the control socket and one realtime thread per device. `PadBanks` lays banks out on Push's pages of 8, `WritePresets` writes the racks Push's browser lists (the same template as `scripts/VST`). Example hack `cmd/ldexample`; `tools/restart-live.sh` restarts Live with no one at the Push. Guide: [live-devices.md](live-devices.md). |
-| `core/alsapcm` (HWParams) | `ReadHWParams(card)` reads the format that Live negotiated on the loopback card (channels, rate, period, buffer) from `/proc/asound`. The mixer uses it. Hacks that write the card directly use it too. |
-| `core/alsaseq` | The ALSA sequencer layer: `/dev/snd/seq` ioctls, no cgo. `const.go` holds the kernel ABI (ioctl numbers, struct offsets, event types), moved verbatim and diffed against all three hacks' prior copies. `bootsettle.go` holds `WaitForBootSettle`, which defers `/dev/snd` access past the USB-A cold-boot enumeration window. `client.go` holds `Client`/`Open`/`CreatePort`/`SetName`/`Subscribe`/`Unsubscribe`/`Addr`/`FD`/`Close`. `event.go` holds `WriteEvent`/`SendCC`/`SendNote`/`SendSysEx`. `midi.go` holds `EncodeMIDI`/`DecodeMIDI`/`SendMIDI`, which turn raw MIDI bytes into events and back, and `Subscribers`, the address for sending to every port connected to yours. `ports.go` holds `Port`/`ParseClients`/`EnumPorts`/`FindByName`, tested against `testdata/seq_clients_*.txt` fixtures (a bare case and a shifted-client-number case, both hand-made, plus `seq_clients_device_v323.txt`, captured off a real Push 3 on AbletonOS v3.23). `reader.go` holds the `Handler` interface plus `Walk`/`ReadLoop` — the shared event decoder that fixed automation's SysEx desync bug (its own walker had no variable-length branch; `reader_test.go`'s `TestWalkFixedVarlenFixed` is the regression test). |
-
 ## Shared Rust crates (`crates/`)
 
 Push Manager was a Go program and is a Rust program now. Its base is a few small
-crates. `hacks/push-manager/daemon/` uses `push-draw`, `push-midi`, `push-screen` and
-`push-shm` (see "The Rust program" below). Add-ons in Rust use `push-app`, `push-draw`
-and `push-midi`.
+crates. `hacks/push-manager/daemon/` uses `push-draw`, `push-midi`, `push-rack`, `push-screen` and
+`push-shm` (see "The Rust program" below). Add-ons in Rust use `push-app`, `push-draw`,
+`push-midi` and, for devices in Live, `push-device`.
 
-`core/` is frozen: hacks pin it by tag, so it stays, but only bug fixes go in.
-New shared code for our own programs goes into the crates.
+Until 2026-12 the shared code was `core/`, in Go. It is in git before the commit that removed it. Community
+hacks in Go get it from the original project ([contract.md](contract.md)).
 
-| Crate | Contents | In place of |
+| Crate | Contents | In place of, in `core` |
 |---|---|---|
-| `push-draw` | Draws the screen: `Canvas`, `text`, `widgets`, `palette`, `layout`, and the pixel formats (`encode`, `decode`, `to_wire`). Same pixels as Go. No `unsafe`, no new memory while it draws | `core/gfx`, colors of `core/push3`, `core/display/codec.go` |
-| `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads. Nothing opens `/dev/snd` before 30 s of uptime: `Out::open` and `listen` want a value that only `wait_settled` gives | `core/alsaseq`, buttons and encoders of `core/push3` |
-| `push-app` | For add-ons, not for Push Manager: the threads and the loop (`run`), the session with Home, the line to the Remote Script, the settings ([README](../crates/push-app/README.md)). No `unsafe` | `core/pmclient`, for add-ons in Rust |
-| `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`), `Lights` (`lights`, only for reading). And `Usb`: the screen while Push3 is stopped | `core/display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
+| `push-draw` | Draws the screen: `Canvas`, `text`, `widgets`, `palette`, `layout`, and the pixel formats (`encode`, `decode`, `to_wire`). Same pixels as Go. No `unsafe`, no new memory while it draws | `gfx`, colors of `push3`, `display/codec.go` |
+| `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads. Nothing opens `/dev/snd` before 30 s of uptime: `Out::open` and `listen` want a value that only `wait_settled` gives | `alsaseq`, buttons and encoders of `push3` |
+| `push-app` | For add-ons, not for Push Manager: the threads and the loop (`run`), the session with Home, the line to the Remote Script, the settings, a web page, the messages of [harmony-sync.md](harmony-sync.md) ([README](../crates/push-app/README.md)). No `unsafe` | `pmclient`, `httpx`, `sse`, `hackcfg`, `harmony` |
+| `push-device` | For add-ons: their instruments and effects as devices in Live ([README](../crates/push-device/README.md), [live-devices.md](live-devices.md)). `plugin/` is the VST3 plugin that Live loads (C++), built into the add-on. `unsafe` only in `sys.rs` | `livedevice` |
+| `push-rack` | The rack for a plugin in Push's browser. Push Manager and `push-device` use it | |
+| `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`), `Lights` (`lights`, only for reading). And `Usb`: the screen while Push3 is stopped | `display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
 | `push-shm` | The layout of the shared files. The hook uses it too | |
+| none | The audio bus has no part here ([audio-bus.md](audio-bus.md)) | `audiobus`, `alsapcm` |
 | `plugin-link` | A VST3 that Live loads in front of a real plugin. See "The live link" below | |
 | `web-view` | Not in the workspace: a library for Windows, for plugins whose window is a web page. See "Windows that are a web page" below | |
 | `compare` | Not a crate: the recordings of what the Go code did ([README](../crates/compare/README.md)) | |
@@ -245,7 +216,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `racks/mod.rs` | `/api/pluginracks`: the switch, and one thread for the timer and all runs. Racks off: it sleeps without a wake-up. If a cut left racks there after the switch went off, they go once at the next start. On: every 3 s it compares the times of Live's database, its `-wal` file and the folders. Not during a quiet start, not in the first 30 s after power on. If Live's list cannot be read, it tries again after 10 s, then after twice as long, up to 640 s |
 | `racks/sync.rs`, `racks/list.rs` | One run. New racks are written hidden, then the list `.pluginracks` with old and new names, then each rack gets its name, then old ones go: after a cut anywhere each rack of ours is on the list. A rack that the user saved leaves the list and is never touched |
 | `racks/configs.rs` | `Default.appc` for each plugin, and `configs.json` with the hash of each file we wrote |
-| `racks/params.rs`, `racks/render.rs` | Which parameters go on the encoders; the XML of a rack. The same results as the old Go code: `testdata/recorded.json` came from it and cannot be made again |
+| `racks/params.rs`, `crates/push-rack` | Which parameters go on the encoders; the XML of a rack. The same results as the old Go code: `testdata/recorded.json` came from it and cannot be made again |
 | `racks/top.rs` | A folder that racks and folders are written in: no link is followed, a file is hidden until it is whole, and one that changed meanwhile stays: a file is swapped or moved out first and looked at again |
 | `tmp.rs` | The folder `files-tmp`: one worker at a time (waits 2 s for the one before, else exit code 3 without a line in the log), emptied at the start. A wrong owner or mode is put right. Refused if it is no folder or a link |
 | `rest.rs` | An answer before the whole body has come (403, 413, 507): the client can read it before the connection closes |
@@ -263,7 +234,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 `make` (Docker) builds `push-manager`. The file is committed, together with the hashes of its sources and of itself
 in `push-manager.sources`. Run `make` and commit both after a change of `daemon/`, `window/` or `src/ui/`, of the
 crates that it uses, of the Python helpers, of the rack template
-(`core/livedevice/templates/vst3-instrument.adg.xml`), of `VERSION`, `brand.env`, `keys/` or `hack.json`, of
+(`scripts/VST/templates/vst3-instrument.adg.xml`), of `VERSION`, `brand.env`, `keys/` or `hack.json`, of
 `scripts/rust-program.sh`, or of the root `Cargo.toml` and `Cargo.lock`. The same sources give the same bytes.
 
 `make test-rust` (Docker) builds its tests once and runs them three times, on the processor of this computer:
@@ -811,7 +782,7 @@ links, no way out of a folder) against broken archives and mistakes.
   36-99.
 - **LED colors:** see `docs/push3-led-colors.md`, a 128-entry palette. The
   same index applies to a pad's Note velocity and a button's CC value.
-  `core/push3/colors.go`'s `NamedColors` table was wrong for every entry
+  The table of named colours was wrong for every entry
   until 2026-08-18 — it claimed a Push-2-derived even/odd split that does not
   hold for Push 3 (each of the 128 raw velocities is its own distinct
   color). The fix rebuilt the table from that doc's SysEx-queried data; see

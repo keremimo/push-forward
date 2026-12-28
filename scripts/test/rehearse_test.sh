@@ -4,11 +4,11 @@
 # Then a new Push with push-manager -setup, as the installer app does it.
 # Not in make test-all: it needs two bench builds, some minutes each. Before a release.
 #
-# Run: scripts/test/rehearse_test.sh FOLDER [setup] (Docker, Go; four minutes, only the last part: two). In FOLDER:
+# Run: scripts/test/rehearse_test.sh FOLDER [setup] (Docker; four minutes, only the last part: two). In FOLDER:
 #   1, 2      copies of the repo with VERSION 1.0.0-beta.1-bench and 1.0.0-beta.2-bench, each after
 #             PUSH_HACK_UPDATE_URL=https://updates.test:8443/releases PUSH_HACK_RELEASE_KEYS=<line 2 of good.pub> \
 #             PUSH_HACK_VERSION=<VERSION> scripts/package-release.sh
-#   keys/     good.key, good.pub and other.key, other.pub, made with minisign_standin.go -G -E -W
+#   keys/     good.key, good.pub and other.key, other.pub, made with minisign_standin.py -G -E -W
 ORIGINAL=83c1f3eb7221bb04636e6ebbbf3128006c6d1f83
 if [ "${1:-}" != inside ]; then
     set -euo pipefail
@@ -16,7 +16,7 @@ if [ "${1:-}" != inside ]; then
     cd "$(dirname "$0")/../.."
     T=$(mktemp -d)
     trap 'rm -rf "${T:?}"' EXIT
-    mkdir "$T/original" "$T/standin" "$T/keys"
+    mkdir "$T/original" "$T/keys"
     git archive "$ORIGINAL" lib scripts remote-script releasemeta.json VERSION hacks | tar -xf - -C "$T/original"
     for N in 1 2; do
         mkdir "$T/$N"
@@ -25,10 +25,8 @@ if [ "${1:-}" != inside ]; then
     done
     cp "$F"/keys/* "$T/keys"
     cp scripts/test/rehearse_test.sh scripts/test/push_stub.sh "$T"
-    cp scripts/test/minisign_standin.go "$T/standin/main.go"
-    for S in mod sum; do cp scripts/test/minisign_standin.$S "$T/standin/go.$S"; done
-    (cd "$T/standin" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$T/minisign" .)
-    COPYFILE_DISABLE=1 tar -C "$T" --exclude=standin --no-xattrs -cf - . | docker run --rm -i --init --platform linux/amd64 --memory 4g \
+    cp scripts/test/minisign_standin.py "$T/minisign"
+    COPYFILE_DISABLE=1 tar -C "$T" --no-xattrs -cf - . | docker run --rm -i --init --platform linux/amd64 --memory 4g \
         --network none --add-host updates.test:127.0.0.1 rust:1.92.0-bullseye \
         bash -c 'mkdir /w && tar -xof - -C /w && exec bash /w/rehearse_test.sh inside $0 </dev/null' "${2:-}"
     exit

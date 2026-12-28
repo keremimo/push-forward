@@ -1,5 +1,5 @@
 #!/bin/bash
-# Test sign-release.sh in a clone of its own, with keys made here. Needs Rust, Go, make, git, python3.
+# Test sign-release.sh in a clone of its own, with keys made here. Needs Rust, make, git, python3.
 # With the real minisign: MINISIGN=/path/to/minisign (version 2). Else a stand-in signs.
 # Run: make test-scripts
 set -uo pipefail
@@ -17,18 +17,15 @@ has() { grep -qF -- "$1" "$R/out"; }
 
 # --- the clone: our files as they are now, with an address, a key and a changelog ---
 mkdir "$C" "$R/bin" "$R/keys" "$R/tmp" "$R/trick"
-(cd "$REPO" && git ls-files -coz --exclude-standard -- VERSION LICENSE THIRD-PARTY.txt brand.env CHANGELOG.md releasemeta.json .go-version \
-    .gitignore Makefile keys core lib scripts remote-script hacks/push-manager hacks/push-catalog/{Makefile,hack.json,push-catalog,src} \
+(cd "$REPO" && git ls-files -coz --exclude-standard -- VERSION LICENSE THIRD-PARTY.txt brand.env CHANGELOG.md releasemeta.json \
+    .gitignore Makefile keys lib scripts remote-script hacks/push-manager hacks/push-catalog/{Makefile,hack.json,push-catalog,src} \
     Cargo.toml Cargo.lock rust-toolchain.toml crates hacks/push-catalog/daemon hacks/push-display/{hook,push_hook.so,start-guard,guard-watch,known-os,service.initd,hack.json,src} |
     COPYFILE_DISABLE=1 tar --null -T - -cf -) | tar -xf - -C "$C" || fail copy
 TESTKEYS=$C/hacks/push-manager/daemon/src/update/tests/sign
 if [ -n "${MINISIGN:-}" ]; then
     ln -s "$MINISIGN" "$R/bin/minisign"
 else
-    mkdir "$R/standin"
-    cp "$REPO/scripts/test/minisign_standin.go" "$R/standin/main.go"
-    for F in mod sum; do cp "$REPO/scripts/test/minisign_standin.$F" "$R/standin/go.$F"; done
-    (cd "$R/standin" && go build -o "$R/bin/minisign" .) || fail "stand-in"
+    cp "$REPO/scripts/test/minisign_standin.py" "$R/bin/minisign"
 fi
 cp "$REPO/scripts/test/rust_standin.sh" "$C/scripts/rust-program.sh"
 chmod +x "$C/scripts/rust-program.sh"

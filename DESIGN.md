@@ -18,6 +18,9 @@ against the remaining content rect.
 
 ## Typography (2026-08-21, fonts replaced 2026-08-22)
 
+This part was written for the drawing code in Go. The Rust crate `push-draw` draws the same pixels: its
+`src/fonts.bin` was made by that code, which is in git before 2026-12-29.
+
 `core/gfx/text.Draw`/`Width` is the **default** basic face; `text.NewFace`/
 `DrawWith`/`WidthWith` is the opt-in styled face at an arbitrary point
 size — split into two paths (not one `TextParams` field) since they're

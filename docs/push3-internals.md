@@ -261,7 +261,7 @@ push-hack services are registered with `update-rc.d <name> defaults`. This gives
 
 Python 3 (`/opt/push3/XPython3Exe`) is used by Push's own launcher. The system `python3` is standard Python 3.10.
 
-For push-hack services: cross-compile Go binaries on dev machine (`GOOS=linux GOARCH=amd64`), deploy static binary to Push. No runtime deps needed.
+For push-hack services: build a static program for `x86_64-unknown-linux-musl` on your computer, and copy it to the Push. No runtime deps needed.
 
 ---
 
@@ -528,7 +528,7 @@ for Live, with no change to Live:
   its own input port (`Ableton Live:midi_out_N`) and connects it to the
   hack's port. Live does not need to restart. In Push's MIDI settings, the
   port is listed as an input under its **port** name.
-- **Notes play on the selected track.** Send to `alsaseq.Subscribers`, the
+- **Notes play on the selected track.** Send to `Addr::LISTENERS` of `push-midi`, the
   address that reaches every port connected to yours. The selected track
   plays the notes, and Push lights its pads for them.
 - **Clock needs one setting.** A port with `CapWrite | CapSubsWrite` is
@@ -541,8 +541,7 @@ On v3.23, client numbers moved again. `RtMidi Input Client` (128) holds
 Push3's `Ableton Internal Input`, `RtMidi Output Client` (129) holds
 `Ableton Internal Output`, and `Ableton Live` is client 130. Live 130 has
 one `midi_in_N` or `midi_out_N` port per device. Find ports by name, not by
-number. `core/alsaseq/testdata/seq_clients_device_v323.txt` is a real
-capture of this layout.
+number. `crates/compare/rec/ports.txt` has a real capture of this layout.
 
 #### Push3's LED writes and the surface takeover (2026-10-17)
 

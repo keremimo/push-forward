@@ -2,8 +2,8 @@
 # FILE (shell pattern) | text in the line | reason
 LICENSE | * | credit, a fact
 catalog/catalog.json | "description" | the hack's own words
-core/livedevice/* | Push Hack | default maker of Live devices: Sets and hacks have it
-core/pmclient/* | Push Hack | hacks carry their own copy of core
+crates/push-device/plugin/* | Push Hack | default maker of Live devices: Sets and hacks have it
+crates/push-device/examples/devices.rs | Push Hack Example | the maker of the example's devices: Sets have it
 hacks/push-manager/src/ui/about.html | Based on Push Hack by | credit
 scripts/test/moveover_test.sh | Push Hack by Federico Pepe | the text of install.sh
 scripts/test/rehearse_test.sh | Push Hack by Federico Pepe | the text of install.sh
@@ -12,8 +12,7 @@ scripts/install.sh | Push Hack by Federico Pepe | says that it found the origina
 hacks/push-manager/daemon/build.rs | unwrap_or | only without brand.env: tests compare with recordings of the original
 crates/compare/rec/* | * | recordings of the original
 CLAUDE.md | * | for developers; only the owner changes this file
-core/README.md | Push Hack Harmony | name of the MIDI format, hacks have it
-docs/* | Push Hack Harmony | the same
+docs/* | Push Hack Harmony | name of the MIDI format, hacks have it
 docs/harmony-sync.md | "PH" | why these bytes
 docs/* | Push Hack Virtual | name of the sound card that a hack makes
 README.md | Push Hack Virtual | the same

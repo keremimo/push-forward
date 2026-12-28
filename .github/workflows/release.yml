@@ -23,14 +23,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0 # moveover_test wants the scripts of the original
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: .go-version
-          cache: false
-
       - name: Tests
         run: |
-          make test vet test-race test-manager test-remote-script
+          make test test-manager test-remote-script
 
       - name: Tests of the scripts
         run: |

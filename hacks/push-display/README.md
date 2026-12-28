@@ -107,7 +107,7 @@ from `True` to `False`. No code of Ableton changes, on the disk or in memory.
 ## Shared memory (control surface for push-manager)
 
 Four world-writable (`0666`) files, created by the hook constructor on first load. push-manager mmaps them
-R/W (`mirror` and `lights`: read-only). **The layouts are in `crates/push-shm`, for the hook and push-manager. `core/display/shm.go` (for hacks) must stay in sync.**
+R/W (`mirror` and `lights`: read-only). **The layouts are in `crates/push-shm`, for the hook and push-manager.**
 
 `framebuf` — `/data/push-hack/hacks/push-display/framebuf` (655,376 bytes):
 

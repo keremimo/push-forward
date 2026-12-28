@@ -5,7 +5,7 @@ These tests use the finished program `push-manager`, not its source code. The un
 
 | File | What it does |
 |---|---|
-| `contract/` | A small hack that uses `core` from Go's module server. `scripts/test/contract_test.sh` runs it: [what hacks rely on](../../../docs/contract.md) |
+| `contract/` | A small hack, and the requests of the hacks out there, recorded. `scripts/test/contract_test.sh` runs it: [what hacks rely on](../../../docs/contract.md) |
 | `measure.py` | Measures memory, processor time and duration |
 | `load.py` | Measures how long another program must wait for the disk while Push Manager works |
 | `made.py` | Plugins, presets and a server that the two scripts above make |
@@ -24,7 +24,7 @@ They start a second Push Manager on its own port. It has its own view of the dis
 **The lines about plugins** need the user `ableton`, the program `openssl`, 5 GB of free space, and three files beside `measure.py`:
 
 ```sh
-cp measure.py load.py made.py ../../../core/livedevice/vst3/livedevice.so FOLDER
+cp measure.py load.py made.py ../../../crates/push-device/plugin/livedevice.so FOLDER
 cp ../src/plugins/recipes.json FOLDER/recipes-real.json
 ```
 

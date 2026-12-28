@@ -4,8 +4,12 @@ The code that draws, sends MIDI and writes the shared files was written in Go, a
 holds what the Go code did, written down as text. `cargo test` reads it: the Rust code must do the same.
 
 **These files cannot be made again.** The Go code and the tools that made them are gone. They are in git, in
-the commits before the old Go code of Push Manager was removed. So never change a file in `rec/`. If Rust shall do something
+the commits before the old Go code of Push Manager was removed. (The shared code for hacks, `core/`, stayed until 2026-12-29; the commit before its end has it.) So never change a file in `rec/`. If Rust shall do something
 else on purpose, write that into the test that reads the file.
+
+More recordings of the same kind are where their tests are: `crates/push-app/src/rec/harmony.txt`,
+`crates/push-device/tests/rec/devices.txt` and `hacks/push-manager/test/contract/rec/core.txt`. The programs that made
+them are in the commit "Record what core sends, writes and plays, before it goes".
 
 The letters are not here: `crates/push-draw/src/fonts.bin` is the source itself. The format is at the top of
 `crates/push-draw/src/text.rs`.

@@ -55,7 +55,7 @@ To be installable, a hack repo must provide exactly three things:
 ```
 <owner>/<repo>/
   hack.json           # framework metadata (bundled into the release tarball)
-  Makefile             # builds GOOS=linux GOARCH=amd64
+  Makefile             # builds for Linux on x86-64
   README.md
   src/ …               # source
   release.json          # {version, download_url} — updated by the release workflow

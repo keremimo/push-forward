@@ -14,7 +14,7 @@ At minimum:
 ```
 your-repo/
   hack.json     # standard framework metadata: id, name, version, port, binary, enabled, ...
-  Makefile       # builds GOOS=linux GOARCH=amd64 (Push 3 Standalone is x86-64)
+  Cargo.toml    # builds for x86_64-unknown-linux-musl (Push 3 Standalone is x86-64)
   src/ …
 ```
 `hack.json`'s `version` is what you bump for each release, and what the
@@ -26,18 +26,14 @@ Add `.github/workflows/release.yml`, triggered on `v*` tags, that:
 
 1. Checks the pushed tag (`vX.Y.Z`) matches `hack.json`'s `version` — fail
    fast if you forgot to bump it.
-2. Builds the binary: `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o dist/<id>/<id> ./src`
-   (or your build system's equivalent). **`CGO_ENABLED=0` is not optional if
-   your CI runner is `ubuntu-latest`** — Go only disables cgo automatically
-   when cross-compiling to a *different* OS/arch than the build host, so a
-   linux/amd64 GitHub Actions runner building for linux/amd64 (same OS/arch)
-   silently produces a binary dynamically linked against the runner's glibc.
-   It builds fine and looks static, but fails to exec at all on Push 3
-   (`No such file or directory` — the kernel can't find that exact glibc's
-   dynamic linker path). Building on a non-Linux dev machine masks this,
-   since a cross-OS build disables cgo by default regardless of the flag —
-   so this only bites you in CI. Learned the hard way; see this repo's own
-   `.github/workflows/release.yml` for a known-good example.
+2. Builds the binary for Linux on x86-64, **statically linked**:
+   ```bash
+   rustup target add x86_64-unknown-linux-musl
+   cargo build --locked --release --target x86_64-unknown-linux-musl
+   ```
+   A binary that is linked to the runner's own C library builds fine, but does not start on Push 3 (`No such file or
+   directory`, or a too old glibc: the Push has 2.35). Let the workflow check it, and fail if not:
+   `file <id> | grep -Eq "static(ally|-pie) linked"`. In Go the same needs `CGO_ENABLED=0`.
 3. Copies `hack.json` (and any other runtime files — `remote-script/`, data
    files, etc.) into `dist/<id>/` alongside the binary.
 4. Packages it: `tar -czf <id>.tar.gz -C dist <id>/` — the tarball's single
@@ -59,25 +55,12 @@ Add `.github/workflows/release.yml`, triggered on `v*` tags, that:
 [`federico-pepe/push-hack-keyboard-visualizer`](https://github.com/federico-pepe/push-hack-keyboard-visualizer)
 has a working example of this workflow — copy it as a starting point.
 
-### If your hack has C code (cgo)
+### If your hack has C code
 
-`CGO_ENABLED=0` is not possible when your hack links C code. Link the
-binary **statically** instead. Push 3 has glibc 2.35, and a dynamic cgo
-binary built against a newer glibc fails to start on Push. Build in a Go
-container (Debian, amd64) with:
+The musl target links C code statically too: the crate `cc` needs `musl-gcc` for it (`apt-get install musl-tools`).
 
-```bash
-docker run --rm -v "$PWD":/w -w /w/src -e CGO_ENABLED=1 golang:1.25 \
-  go build -trimpath -tags netgo,osusergo \
-    -ldflags "-s -w -linkmode external -extldflags -static" -o ../<id> .
-```
-
-- `netgo` and `osusergo` keep the network and user lookups in Go, so a
-  static binary does not need glibc's NSS at run time.
-- Check the result in the workflow, and fail if it is not static:
-  `file <id> | grep -q "statically linked"`.
-- [`rgeissen/push-hack-stacks`](https://github.com/rgeissen/push-hack-stacks)
-  has a working workflow for a hack with a C core.
+A hack in Go with cgo links with `-tags netgo,osusergo -ldflags "-linkmode external -extldflags -static"`, in a Debian
+container for amd64. [`rgeissen/push-hack-stacks`](https://github.com/rgeissen/push-hack-stacks) has a working workflow.
 
 ## 3. Cut your first release
 

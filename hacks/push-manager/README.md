@@ -53,7 +53,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `GET` | `/api/display/status` | Display hook status: `{connected, mode, frame_seq, width, height}` |
 | `POST` | `/api/display/mode` | Set display mode. JSON body: `{"mode": 0\|1\|2}` (0=passthrough, 1=bar overlay, 2=custom). Entering mode 2 clears framebuf to black — no stale pixels from a previous session. 409 while Home or an app owns the surface, unless the call comes from the owning app (header `X-Push-Hack-App`). |
 | `POST` | `/api/display/image` | Upload image to display. Multipart form field `image` (PNG or JPEG). Scales to 960×160. Does **not** auto-set mode — caller must set mode=2 explicitly before sending frames. 409 unless the caller may draw: without `X-Push-Hack-App` only while nothing of Home owns the surface, with it only while that app owns it. |
-| `POST` | `/api/display/frame` | Send one raw frame, `application/octet-stream`: exactly 327680 bytes of BGR565 little-endian at the framebuffer's 1024-pixel stride (`core/display.EncodeFrame`, `pmclient.PushFrame`). No decoding: about 1 ms a frame on device, against about 11 ms for a PNG through `/image`. Does not change the mode. The same 409 rule as `/image`: only the owner's frames reach the screen. |
+| `POST` | `/api/display/frame` | Send one raw frame, `application/octet-stream`: exactly 327680 bytes of BGR565 little-endian at the framebuffer's 1024-pixel stride (`push_draw::encode`, `Out::frame` of `push-app`). No decoding: about 1 ms a frame on device, against about 11 ms for a PNG through `/image`. Does not change the mode. The same 409 rule as `/image`: only the owner's frames reach the screen. |
 | `GET` | `/api/display/screenshot` | PNG of the current framebuf (960×160). For the real screen, native Ableton UI included, use `/api/display/mirror` instead. Only reflects **push-manager-owned** frames (Shadow UI, OSD, image upload) — the native Ableton UI is never copied into shm in passthrough, so it can't be captured (use `/api/display/mirror` for that). `X-Display-Mode` response header (`0`/`1`/`2`) lets the client warn when not in takeover (frame is stale). `Content-Disposition: attachment; filename="push-screenshot.png"`. Returns 503 if the hook isn't connected. |
 | `GET` | `/api/display/mirror` | A web page that shows the screen live, in every mode, with the native Ableton UI too. It draws into a `<canvas>` from `/api/display/mirror/frame`. The source is the hook's `mirror` file (see [push-display](../push-display/README.md)). Returns 503 if the hook has no mirror file: it needs the newer `push_hook.so`, loaded by a Push3 restart. |
 | `GET` | `/api/display/mirror/frame` | The newest screen frame as one PNG, 1920×320: the 960×160 screen with every pixel repeated 2×2 on the Push (`mirrorScale`), so the page can show it at 960 CSS pixels wide and stay sharp on a Retina display. Its number is in `X-Mirror-Seq`. `?since=<seq>` returns `204` with no body when nothing changed. This answer comes after up to 1 second: a new picture in that time is sent at once. If the hook stopped in the middle of a frame, the answer is 503, unless somebody watched in the last 10 seconds. At most 15 new pictures a second, encoded only when the pixels changed and only when asked. Lossless, so text and colors stay exact. (An MJPEG stream was tried first and lagged in Chrome.) |
@@ -636,7 +636,7 @@ with JSON — every field optional:
 ```
 
 CC numbers are the standard Push 3 map (`docs/push3-button-map.md`, also in
-`core/push3`) — under-screen buttons are CC 20–27, the jog wheel is CC 14
+`push_midi::buttons`) — under-screen buttons are CC 20–27, the jog wheel is CC 14
 with value 127 = clockwise / 1 = counter-clockwise. push-manager re-polls
 immediately after a POST, so a press shows its result on the next frame.
 
@@ -1057,7 +1057,7 @@ Record), and the app draws until you leave it.
 
 ### The device view
 
-An app with Live devices (`core/livedevice`, for example Pung) can stand
+An app with Live devices (`crates/push-device`, for example Pung) can stand
 in for Push's own device view. It declares `"device_view": true` in its
 `surface` and `live_devices` in `hack.json`, and it is on until you switch
 it off (Home's `DEVICE`, or the web UI's Display → Tabs, "device view").
@@ -1081,7 +1081,7 @@ from an older hack, and it never starts a stopped app.
 | Shift + Help | Home. |
 
 The app knows it stands in: its focus event carries `"device_view": true`
-(`core/pmclient`'s `SurfaceHandler.OnFocusInfo`). It then leaves the buttons
+(`device_view` of `Focus` in `push-app`). It then leaves the buttons
 above to push-manager and navigates tracks the way Push's device view does.
 
 How push-manager knows (`devview.rs`): Push3 lights the button of the view
@@ -1188,26 +1188,26 @@ push-manager.
    ```
 
    `label` is ASCII, at most 7 letters for the large type. `color` is a
-   name from Push's palette (`core/push3` `NamedColors`). See
+   name from Push's palette ([push3-led-colors.md](../../docs/push3-led-colors.md)). See
    [catalog/schema.md](../../catalog/schema.md).
-2. Hold a session and draw only between focus and blur, with
-   `core/pmclient`:
+2. Hold a session and draw only between focus and blur. The crate
+   [`push-app`](../../crates/push-app/README.md) does it:
 
-   ```go
-   pm := pmclient.New("http://127.0.0.1:7701")
-   pm.App = "riffs" // frames and calls now carry X-Push-Hack-App
-   go pm.RunSurface(ctx, passToLive, pmclient.SurfaceHandler{
-       OnFocus: func() { active.Store(true) },  // draw, act on presses
-       OnBlur:  func() { active.Store(false) }, // stop both
-   })
-   pm.SurfaceStatus("FUNK", "EMIN G")  // the card's two lines
-   pm.SurfaceLeave("live")             // the app's own LIVE button
+   ```rust
+   fn on(&mut self, news: News, _now: Duration, out: &mut Out) {
+       match news {
+           News::Focus { .. } => {
+               out.card(["FUNK".into(), "EMIN G".into()]); // the card's two lines
+               out.frame(|canvas| self.draw(canvas));
+           }
+           News::Control { cc: 20, value: 127 } => out.leave(To::Live), // the app's own LIVE button
+           _ => {} // presses come only while the surface is yours
+       }
+   }
    ```
 
    An app does not open itself with a button combination, and does not
    call `/api/display/mode` or `/api/midi/filter`: push-manager does both.
-   `RunSurface` returns `pmclient.ErrNoSwitcher` on an older push-manager,
-   so a hack can fall back to taking the surface itself (Stacks does).
 
 ## OSD (On-Screen Display)
 

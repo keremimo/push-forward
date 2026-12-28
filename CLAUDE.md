@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Push family context
 
-Shared facts for all Push repos (repo map, git identity, `core/` pinning, cross-repo hardware facts):
+Shared facts for all Push repos (repo map, git identity, cross-repo hardware facts):
 
 @~/.claude/push-family.md
 
@@ -16,9 +16,9 @@ Shared facts for all Push repos (repo map, git identity, `core/` pinning, cross-
 
 `push-hack` — extensible hack framework for Ableton Push 3 (Intel Linux, runs full Ableton Live). Deploys via SSH. Never modifies system partition. Only three hacks are core — built from this repo, installed directly via `install.sh`: Push Manager (web file browser + display control, port 7701), Push Display (LD_PRELOAD display hook), Push Hack Catalog (on-device installer for community hacks, port 7702). A fourth part, the **PushHack Remote Script** (`remote-script/PushHack/`), is also core: the one script every hack uses to reach Live. Everything else is optional: each hack lives in its own repo and installs through Push Hack Catalog. The full list of community hacks is in [catalog/catalog.json](catalog/catalog.json). Push-catalog assigns each one a port dynamically at install time — see "Ports" below.
 
-`core/` is a shared Go module — extracted per `discovery/push-core-refactor.md` to kill the ALSA/HTTP/SSE triplication that had silently diverged across hacks. push-manager uses it via `require`+`replace ../../../core`. Every hack in its own repo, and `push-tethered-app`, pins a tagged version (`core/vX.Y.Z`, currently `v0.3.0`) with **no** `replace`. A `core/` change reaches them only after you tag a new `core/vX.Y.Z` and bump each consumer's pin. See [core/README.md](core/README.md).
+**No Go in this repo.** What was Go is Rust now. The old shared Go module `core/` was removed on 2026-12-29 (it is in git before that). Community hacks in Go get it from the original project's repository, with a tagged version: what they rely on here is in [docs/contract.md](docs/contract.md), tested by `make test-hacks`.
 
-`core/` is frozen: only bug fixes go in. New shared code for our own programs goes into the Rust crates `push-draw`, `push-midi`, `push-screen` and, for add-ons, `push-app` ([docs/architecture.md](docs/architecture.md), "Shared Rust crates"). `unsafe` there only in `push-midi/src/sys.rs`, `push-screen/src/map.rs` and `push-screen/src/usbfs.rs`, in `hacks/push-manager/window/src/plugin.rs` (the program that loads a plugin for its window), and in the tests that count memory (`tests/memory.rs` in `push-midi`, `push-draw` and `push-screen`). `plugin-link` runs inside Live, `unsafe` only in its `com.rs`, `real.rs`, `wrap.rs` and in `tests.rs`. `web-view` runs in the program of a Windows plugin's window, `unsafe` only in its `com.rs`, `win.rs` and `view.rs`. Never a reference into memory shared with Push3.
+Shared code goes into the Rust crates `push-draw`, `push-midi`, `push-rack`, `push-screen` and, for add-ons, `push-app` and `push-device` ([docs/architecture.md](docs/architecture.md), "Shared Rust crates"). Add-ons name them by git commit (`rev`), so a change reaches an add-on only when it takes a newer commit. `unsafe` there only in `push-midi/src/sys.rs`, `push-device/src/sys.rs`, `push-screen/src/map.rs` and `push-screen/src/usbfs.rs`, in `hacks/push-manager/window/src/plugin.rs` (the program that loads a plugin for its window), and in the tests that count memory (`tests/memory.rs` in `push-midi`, `push-draw` and `push-screen`). `plugin-link` runs inside Live, `unsafe` only in its `com.rs`, `real.rs`, `wrap.rs` and in `tests.rs`. `web-view` runs in the program of a Windows plugin's window, `unsafe` only in its `com.rs`, `win.rs` and `view.rs`. Never a reference into memory shared with Push3.
 
 **Core constraint:** Push is a live performance tool. Hacks must not crash it, hog CPU, or consume significant memory.
 
@@ -32,53 +32,52 @@ Shared facts for all Push repos (repo map, git identity, `core/` pinning, cross-
 
 ### Build
 ```bash
-cd hacks/push-manager && PATH=$PATH:/usr/local/go/bin make
-cd hacks/push-display && make          # cross-compiles push_hook.so via Docker
+make -C hacks/push-manager             # all three in Docker
+make -C hacks/push-catalog
+make -C hacks/push-display             # push_hook.so
 ```
 
-**Release version:** the `VERSION` file at the repo root (for example `0.1.15-alpha`) is the one source of the repo's release number. The push-manager and push-catalog Makefiles stamp it into the binary (`-X main.buildVersion`). Change `VERSION` in the release commit, rebuild both binaries, and tag `v` + that string.
+**Release version:** the `VERSION` file at the repo root (for example `0.1.15-alpha`) is the one source of the repo's release number. The push-manager and push-catalog Makefiles stamp it into the binary. Change `VERSION` in the release commit, rebuild both binaries, and tag `v` + that string.
 
-**Go version:** `.go-version` at the repo root is the one place for it. The Makefiles pass it on as `GOTOOLCHAIN` (Go downloads that version by itself), and GitHub reads the same file. With `-trimpath -buildvcs=false` the same source gives the same bytes on every computer. Keep both flags. After a change of the version, rebuild both binaries.
+**Rust version:** `rust-toolchain.toml` at the repo root, and the same number with the image in `scripts/rust-program.sh`. The same source gives the same bytes on every computer. After a change of the version, rebuild all programs.
 
-**Name and addresses:** `brand.env` at the repo root is the one source of the product's name, the update address and the catalog address. Never write one of them anywhere else. The Makefiles stamp the values in, the scripts source the file. After a change, rebuild both binaries. If `UPDATE_URL` is empty, a build never asks for updates. `install.sh` stops if `CATALOG_URL` is empty. The keys for updates are in `keys/`, not in this file. The inner `push-hack` (folders, services, module path) does not come from there and stays: hacks rely on it.
+**Name and addresses:** `brand.env` at the repo root is the one source of the product's name, the update address and the catalog address. Never write one of them anywhere else. The Makefiles stamp the values in, the scripts source the file. After a change, rebuild both binaries. If `UPDATE_URL` is empty, a build never asks for updates. `install.sh` stops if `CATALOG_URL` is empty. The keys for updates are in `keys/`, not in this file. The inner `push-hack` (folders, services) does not come from there and stays: hacks rely on it.
 
 **Committed pre-built binaries:** `hacks/push-manager/push-manager` and
 `hacks/push-catalog/push-catalog` are git-tracked (unlike `hacks/*/build/`,
-which stays gitignored) so `./scripts/install.sh` works with no Go/Docker
-toolchain on a fresh clone — see `.gitignore`. `push-display/push_hook.so`
-is committed the same way. **Whenever you change source under
-`hacks/push-manager/src/` or `hacks/push-catalog/src/` (or `core/`, which
-both depend on), rebuild and commit the updated binary in the same commit:**
+which stays gitignored) so `./scripts/install.sh` works with no Rust or Docker on a fresh clone — see `.gitignore`. `push-display/push_hook.so`
+is committed the same way. **Whenever you change what a program is built from (its `daemon/`, `src/ui/`, a
+crate it uses, the root `Cargo.toml` or `Cargo.lock`), rebuild and commit it in the same commit:**
 
 ```bash
-cd hacks/push-manager && PATH=$PATH:/usr/local/go/bin make && git add push-manager
-cd hacks/push-catalog && PATH=$PATH:/usr/local/go/bin make && git add push-catalog
+make -C hacks/push-manager && git add hacks/push-manager/push-manager hacks/push-manager/push-manager.sources
+make -C hacks/push-catalog && git add hacks/push-catalog/push-catalog
+sh scripts/program-sources.sh check   # is push-manager the one of these sources?
 ```
 
 A stale committed binary silently undoes the source change for anyone who
 installs without `--build`.
 
-### Test (core/ shared library)
+### Test
 ```bash
-make test    # go test ./core/...
-make vet     # GOOS=linux GOARCH=amd64 go vet ./core/... — off-device, no ALSA/shm coverage
-make test-manager   # push-manager's off-device packages (semver, update, rscript, wholefile, plugintree, vst3scan, plugins, pluginracks, safestart) and the plugin install's Python helpers
-make test-scripts   # package-release.sh (needs make, python3), the keys built into push-manager and sign-release.sh (Go, git), the version of the committed programs and install.sh --repair (Docker)
+make test    # the shared crates (tests and clippy). Needs only Rust
+make test-hacks   # what community hacks rely on, against the committed programs (Docker, half a minute)
+make test-manager   # the plugin install's Python helpers
+make test-scripts   # package-release.sh (needs make, python3), the keys built into push-manager and sign-release.sh (Rust, git), the version of the committed programs and install.sh --repair (Docker)
 MINISIGN=/path/to/minisign bash scripts/test/sign_test.sh   # sign-release.sh with the real minisign 2, not the stand-in
-bash scripts/test/name_test.sh   # the name is only in brand.env (needs Go, python3). Fails until all visible texts read it
+bash scripts/test/name_test.sh   # the name is only in brand.env (needs python3)
 make -C hacks/push-display test-guard   # start guard, watcher, service, install and uninstall (Docker)
 make -C hacks/push-display test-rust test-compare   # Rust hook, its Plugins script, and C against Rust (Docker, python3.11)
 cargo test -p push-draw   # drawing in Rust: must give the pixels recorded from Go. In Docker, as built for the Push: scripts/rust-program.sh --test push-draw
 cargo test -p push-midi   # MIDI in Rust: must send and read the bytes recorded from Go. On a Push, `examples/seqcheck.rs` asks the real kernel
 cargo test -p push-app   # for add-ons in Rust: the loop, the session with Home, the line to Live, against made-up ones. Needs no Push
+cargo test -p push-device   # an add-on's devices in Live, with a made-up plugin. With the real plugin and a VST3 host (Docker): crates/push-device/plugin/build.sh test
 cargo test -p push-screen   # files shared with the hook, in Rust: the steps recorded from Go. USB and a full disk only in Docker: scripts/rust-program.sh --test push-screen
 crates/plugin-link/build.sh --test   # the live link in front of a plugin, with a made-up plugin (Docker). OUT in place of --test builds it
 make -C hacks/push-manager test-drives   # Files on made-up USB drives: pulled out, full, mounted in a folder (Docker)
 make -C hacks/push-manager test-live   # Live comes back when Push Manager is killed in a restart, or push3 hangs (Docker)
 make -C hacks/push-manager test-rust   # push-manager's tests, on this computer's processor (Docker). As x86-64, as on the Push: test-rust-push (make test-all runs both)
 crates/push-screen/tests/hook.sh   # push-screen against the real hook: shows our picture, holds the buttons (Docker). After make -C hacks/push-display rust also with that file
-crates/compare/fonts.sh --check    # crates/push-draw/src/fonts.bin is still what Go draws (Go, Docker). After a change of a font: fonts.sh
-crates/compare/record.sh --check   # what the Go code draws, sends and stores is still what crates/compare/rec/ says (Go, Docker). After a wanted change: record.sh
 ```
 
 `bridge/` holds our patches to yabridge 5.1.1 (Windows plugins), so that a plugin's process that ends never takes Live with it. No source of yabridge and no program goes into the repo. After a change of a patch: `bridge/build.sh OUT`, then `bridge/test.sh OUT` (Docker, about 20 minutes). See [bridge/README.md](bridge/README.md).
@@ -86,9 +85,6 @@ crates/compare/record.sh --check   # what the Go code draws, sends and stores is
 Tests and builds in Docker get their files as a copy (`scripts/box.sh`, tar on stdin), never from a
 mounted repo: on a Mac a mounted folder shows old state for a moment after a change, so a test could
 say ok to old files.
-
-The rest of push-manager builds for Linux only. Check it with
-`cd hacks/push-manager/src && GOOS=linux GOARCH=amd64 go vet ./...`.
 
 ### Deploy
 ```bash
@@ -107,8 +103,8 @@ hacks/push-display/deploy.sh                      # standalone push-display re-d
 
 ## Architecture
 
-Full write-up (framework layer, hack structure convention, `core/` shared
-library package table, and each core hack's file-by-file layout) lives in
+Full write-up (framework layer, hack structure convention, the table of
+shared crates, and each core hack's file-by-file layout) lives in
 [docs/architecture.md](docs/architecture.md). HTTP routes and wire protocols
 live in [docs/api-reference.md](docs/api-reference.md). This file keeps only
 the rules that must not be violated.
@@ -142,7 +138,7 @@ must not break:
   said only after a look at the running Push3 (`/proc/<n>/maps` and `environ`):
   a file only says what the next start does. "Ready" needs all of: `off=update`,
   a quiet start, a running Push3, no hook in any Push3. Cannot be read: not ready.
-  One place decides (`prepared` in `safestart.go`), pages only show its word, and
+  One place decides (`prepared` in `daemon/src/safestart/mod.rs`), pages only show its word, and
   only from a fresh answer (`safeReady` in `app.js`).
 - The line in `push3` stays one line that ends in `# push_hook`, so old
   uninstallers still remove it. Only the exact hook path is accepted.
@@ -150,7 +146,7 @@ must not break:
   `update-rc.d`), and only changes the file. It must work in both orders. It never restarts
   Push3: a system update can be running. Only `apply`, `restart` and `stop` do.
 - `push3` is changed only through `service.initd`, as a whole new file (copy,
-  check, `mv`). Never edit it in place, and never from Go.
+  check, `mv`). Never edit it in place, and never from Push Manager.
 - The watcher finds Live and the Push app by their command line. The `comm` of
   Live is `MainThread`.
 - Our own restarts of the Push app write the planned note first
@@ -176,18 +172,18 @@ must not break:
 
 ## Push Hack self-update
 
-push-manager can install a newer Push Hack release (`hacks/push-manager/daemon/src/update/`, and the same in Go in `hacks/push-manager/src/update/` for when the Rust part is not used: change both; flow in the push-manager README, "Push Hack update"). Rules that must not break:
+push-manager can install a newer Push Hack release (`hacks/push-manager/daemon/src/update/`; flow in the push-manager README, "Push Hack update"). Rules that must not break:
 
 - It writes only `push-manager`, `push-catalog`, `push_hook.so` and the start check (`push-display/start-guard`, `guard-watch`, `known-os`) under `/data/push-hack/hacks/<id>/`, the one folder `Remote Scripts/PushHack` in Live's User Library (the PushHack Remote Script, swapped as a whole, old copy kept in `/data/push-hack/update/remote-script.prev`), and its own files under `/data/push-hack/update/`. Never `/etc`, never a catalog hack, never `hack.json`, never another folder in the User Library (an old `PushHackBrowser` is only reported, never removed, unless the user presses Remove). A change that needs `/etc` needs a higher layout number, see the next point.
-- **The layout number** (`"layout"` in `releasemeta.json`, the one place) stands for what our scripts put in `/etc`. `install.sh`, `--repair` and `deploy.sh` write it as the last line of our three service scripts (`# push-hack-layout: 1`), `package-release.sh` into the signed manifest. The Push takes the lowest number of its three scripts; a missing script, no line or a damaged line is 0 (`update/layout.go`). Smaller than the manifest's: the bar says "This version needs the installer on a computer", and nothing is installed. A manifest without the number is refused.
+- **The layout number** (`"layout"` in `releasemeta.json`, the one place) stands for what our scripts put in `/etc`. `install.sh`, `--repair` and `deploy.sh` write it as the last line of our three service scripts (`# push-hack-layout: 1`), `package-release.sh` into the signed manifest. The Push takes the lowest number of its three scripts; a missing script, no line or a damaged line is 0 (`update/layout.rs`). Smaller than the manifest's: the bar says "This version needs the installer on a computer", and nothing is installed. A manifest without the number is refused.
 - Raise the number by one only when a release needs something new in `/etc`. It never goes down: `sign-release.sh` compares it with all earlier release tags. New service scripts must still run the programs of the release before, because `--repair` copies no programs. The line stays the last one in the script, so a script that was cut while it was copied has no number.
 - Without an update address (`UPDATE_URL` in `brand.env` is empty) it makes no request, and offers and installs nothing, not even a release from the `state.json` of another build. Nothing in `settings.json` replaces it: user `ableton` can write that file.
-- **Only signed releases.** `update/sign.go` checks the signature of `manifest.json` before the JSON is read, with keys built in from `keys/*.pub`. `Checker.Vet` is the one way to a manifest, for the bar and for the install, and the install asks it again. No setting, header, empty key list or parse error may skip it: every doubt is a refusal. Without keys (now) every update is refused. Never a private key in the repo, but for the `test-only-*` ones in `update/testdata/sign/`, which normal builds refuse.
+- **Only signed releases.** `update/sign.rs` checks the signature of `manifest.json` before the JSON is read, with keys built in from `keys/*.pub`. `Checker::vet` is the one way to a manifest, for the bar and for the install, and the install asks it again. No setting, header, empty key list or parse error may skip it: every doubt is a refusal. Without keys (now) every update is refused. Never a private key in the repo, but for the `test-only-*` ones in `update/tests/sign/`, which normal builds refuse.
 - The saved verdict on a release counts only for the version of Push Manager that made it. Another version looks again.
 - A signed release must have the version of the list, be newer than the installed one, and not be older than `highest` in `release-state.json`. The old `state.json` is never read.
 - Bench builds (`PUSH_HACK_VERSION` ends in `-bench`) have their own address and key (`PUSH_HACK_UPDATE_URL`, `PUSH_HACK_RELEASE_KEYS`) and their own state file. Bench and normal builds refuse each other's releases. `install.sh` stops on one without `--bench`, and `scripts/test/programs_test.sh` fails if one is committed. Never commit or publish one.
-- The order of the swap is fixed in code (`swapOrder` in `apply.go`), never taken from the manifest: a file goes in after the files it reads (hook, `known-os`, `guard-watch`, `start-guard`), and `push-manager` last. The way back is the other way round. Each step is in `pending.json` before it is done, so a power cut at any point ends with all old or all new files, also a cut in the way back.
-- After a cut, the running version decides (`Recover` in `finish.go`): the target version runs = all is new, the old version runs = put the old files back. Any other version = something else was installed since: drop the record, touch no file. Each script that copies files of ours to the Push calls `drop_update_record` (`lib/common.sh`) before the first copy.
+- The order of the swap is fixed in code (`ORDER` in `swap.rs`), never taken from the manifest: a file goes in after the files it reads (hook, `known-os`, `guard-watch`, `start-guard`), and `push-manager` last. The way back is the other way round. Each step is in `pending.json` before it is done, so a power cut at any point ends with all old or all new files, also a cut in the way back.
+- After a cut, the running version decides (`recover` in `finish.rs`): the target version runs = all is new, the old version runs = put the old files back. Any other version = something else was installed since: drop the record, touch no file. Each script that copies files of ours to the Push calls `drop_update_record` (`lib/common.sh`) before the first copy.
 - If an old file cannot be put back, the record stays, and the result says so. A damaged record is renamed to `pending.json.bad`.
 - An old `start-guard` can run a new `guard-watch`. So a new `guard-watch` must work with the `start-guard` of the release before.
 - `start-guard` and `guard-watch` must pass `sh -n` before anything is swapped. A release has all three start check files or none. The updater never touches `push-display/guard/`.
@@ -197,7 +193,7 @@ push-manager can install a newer Push Hack release (`hacks/push-manager/daemon/s
 
 ## USB-A port safety
 
-**Fix (in `midi.go`):** `waitForBootSettle()` defers all `/dev/snd` access until uptime ≥ 30s. Opening ALSA seq during the cold-boot USB-A enumeration window (~3–15s) wedges the port permanently until power-cycle. HTTP server starts immediately; MIDI/LED/Shadow-UI come online ~30s after cold boot.
+**Fix (in `crates/push-midi/src/settle.rs`):** `wait_settled()` defers all `/dev/snd` access until uptime ≥ 30s. Opening ALSA seq during the cold-boot USB-A enumeration window (~3–15s) wedges the port permanently until power-cycle. HTTP server starts immediately; MIDI/LED/Shadow-UI come online ~30s after cold boot.
 
 **Recovery if wedged:** full power-cycle (hold until off, wait 15s, power on with device attached).
 
@@ -211,7 +207,7 @@ writable paths, MIDI routing, button map, LED colors).
 
 ## Drawing text — ASCII only
 
-`core/gfx/text` renders with `basicfont.Face7x13`, which has **no glyph beyond
+`push-draw` draws text with two small bitmap fonts, which have **no glyph beyond
 ASCII**: an em-dash, an ellipsis, an accent or a smart quote all draw as a
 missing-glyph box on the panel. Comments and docs are free to use whatever;
 **strings that reach the screen are not**.
@@ -219,16 +215,12 @@ missing-glyph box on the panel. Comments and docs are free to use whatever;
 This is easy to get wrong because it is invisible everywhere except the hardware
 — nothing errors, nothing logs, the frame rate stays healthy.
 
-- `text.Truncate` is the enforcement point and marks a cut with `"..."`. It
-  appended `U+2026` until **2026-08-17**, which meant every truncated filename
-  and breadcrumb in push-manager's browser (`ui_shadow.go:926/939/1619`, cut at
-  100–110 runes) drew a box on the panel. `core/gfx/text/text_test.go` now
-  asserts every output byte is printable ASCII.
-- The same fix removed a latent panic: `maxRunes <= 0` evaluated
-  `runes[:maxRunes-1]`.
+- `text::truncate` marks a cut with `"..."`. It was `U+2026` until **2026-08-17**, and
+  every cut filename in push-manager's browser drew a box on the panel. A test asserts
+  that every output byte is printable ASCII.
 - Truncated strings are now 2 characters shorter than before, since the marker is
-  3 runes rather than 1. Accepted deliberately.
-- `text.Width` counts **bytes** while `Truncate` counts **runes**. They agree on
+  3 characters rather than 1. Accepted deliberately.
+- `text::width` counts **bytes** while `truncate` counts **characters**. They agree on
   ASCII, which is the only thing that renders — but a multibyte string measures
   wider than it draws. Known inconsistency, not yet resolved.
 
@@ -248,9 +240,9 @@ plain HTTP, called like any other client: `POST /api/display/mode` to
 enter/exit takeover, `POST /api/display/image` to push frames.
 
 **A hack that takes the whole surface (screen, buttons and pads) is an app
-of Push Hack Home** (push-manager's switcher, `src/surface.go`): it declares
+of Push Hack Home** (push-manager's switcher, `daemon/src/screen/surface.rs`): it declares
 `"surface": {"label", "color"}` in `hack.json`, holds a session through
-`pmclient.RunSurface`, and draws only between focus and blur. It must not
+`push_app::run`, and draws only between focus and blur. It must not
 open itself with a button combination: every hack hears every press, and
 Riffs' Shift + Set collided with push-manager's own `browser_open` chord
 (two programs drawing on one screen, seen on device 2026-10-17). Shift +
@@ -263,7 +255,7 @@ frames from anyone but the owning app (`X-Push-Hack-App` header). Behaviour: pus
 **The device view:** an app with Live devices (`hack.json`
 `surface.device_view` + `live_devices`) stands in for Push's device view while
 one of its devices is selected and Push shows that view (push-manager
-`devview.go`, README "The device view"). Push's view is read from Push3's
+`screen/devview.rs`, README "The device view"). Push's view is read from Push3's
 own lights on its output port, never from presses alone: the press reaches
 Push3 and push-manager at once, and an app taking the buttons before Push3
 read it left Push in its old view (seen on device). A light value of 0 is a
@@ -290,7 +282,7 @@ explicitly:
 ## Harmony between hacks
 
 A hack that plays chords or a key can tell other hacks about it with Push
-Hack Harmony (`core/harmony`, spec in
+Hack Harmony (`push_app::harmony`, spec in
 [docs/harmony-sync.md](docs/harmony-sync.md)). Keep to its rules:
 
 - A sender opens a readable port named `<App> Harmony` and sends only the
@@ -307,10 +299,9 @@ Hack Harmony (`core/harmony`, spec in
 
 ## Audio from hacks
 
-A hack that makes sound sends it through `core/audiobus` to the push-audio-loopback service. It never opens `hw:PHVAudio,1,0` itself unless no service runs.
-The service sends the audio to Live over Ableton Link Audio (the default) or through the loopback card. Live keeps the sound card of the Push as its output. The hack code is the same for both.
-A hack that renders audio keeps rendering while the bus is not connected, or it drifts after a service restart. A hack can declare inputs (`OpenWithInputs`, `Client.Read`) and the user connects a Link channel to them in a matrix on the Audio page.
-Details: [docs/audio-bus.md](docs/audio-bus.md). Link Audio facts for the Push (stamps, glibc 2.35, no `/lib64`): [docs/push3-internals.md](docs/push3-internals.md).
+A new add-on with sound shows its instruments and effects to Live as devices (`push-device`, next section but one). The Rust crates have no part for the audio bus.
+Older hacks in Go send their sound over the bus (`core/audiobus` of the original project) to the service push-audio-loopback. It sends it to Live over Ableton Link Audio (the default) or through the loopback card.
+Details and the wire format: [docs/audio-bus.md](docs/audio-bus.md). Link Audio facts for the Push (stamps, glibc 2.35, no `/lib64`): [docs/push3-internals.md](docs/push3-internals.md).
 
 ## PushHack Remote Script
 
@@ -340,26 +331,27 @@ One Live Remote Script serves every hack (`remote-script/PushHack/`; reference:
 
 ## Live devices from hacks
 
-A hack that wants its engines in Live as devices uses `core/livedevice`
+A hack that wants its engines in Live as devices uses the crate `push-device`
 (guide: [docs/live-devices.md](docs/live-devices.md)). Rules:
 
 - The engine stays in the hack's process. Live loads only the `livedevice`
-  plugin (`core/livedevice/vst3/livedevice.so`, one binary for every hack,
-  installed as `/data/.vst3/<Name>.vst3` by `InstallBundle`). Never ship a
-  plugin of your own for this. A change under `core/livedevice/vst3/source/`
-  means: run `core/livedevice/vst3/build.sh` and commit the new
-  `livedevice.so` in the same commit, as for `push_hook.so`.
-- `Device.Process` runs on a realtime thread at Live's audio priority: no
-  blocking, no logging, no file access, little allocation. The plugin waits
+  plugin (`crates/push-device/plugin/livedevice.so`, one binary for every hack, built
+  into the hack, installed as `/data/.vst3/<Name>.vst3` by `start`). Never ship a
+  plugin of your own for this. A change under `crates/push-device/plugin/source/`
+  means: run `crates/push-device/plugin/build.sh` and commit the new
+  `livedevice.so` in the same commit, as for `push_hook.so`. Sets have its number:
+  `scripts/test/contract_test.sh` compares it byte for byte.
+- `Sound::process` runs on a realtime thread at Live's audio priority: no
+  blocking, no logging, no file access, no new memory. The plugin waits
   half a block, then plays silence.
-- A class UID never changes: Live saves it in every Set. A `Param.Default` is
-  the engine's real starting value: Live sends it into the device on load.
-- Push pages a plugin's parameters 8 at a time ("Bank N"). Lay banks out with
-  `PadBanks`, and list a parameter only once (Live keeps a value per entry).
+- A class UID never changes: Live saves it in every Set. The start value of a `Param` is
+  the engine's real one: Live sends it into the device on load.
+- Push pages a plugin's parameters 8 at a time ("Bank N"). `Class::new` fills
+  the pages. List a parameter only once (Live keeps a value per entry).
 - Live on Push has no slot for a MIDI-effect plugin (13.0b25 scans one as an
-  audio effect). Use the `MIDI` kind and Live's *MIDI From*.
+  audio effect). Use the kind `Midi` and Live's *MIDI From*.
 - Live scans plugins only when it starts. On a device, restart it with
-  `core/livedevice/tools/restart-live.sh`, never `killall Live` alone. Do not
+  `scripts/restart-live.sh`, never `killall Live` alone. Do not
   remove a plugin that the open Set has used: Live crashes when it recovers
   the Set. For the same reason the class file lives inside the bundle, and
   `push-catalog remove` removes only a hack's browser folders (`hack.json`'s
@@ -367,8 +359,7 @@ A hack that wants its engines in Live as devices uses `core/livedevice`
 
 ## Installing plugins (the Plugins page)
 
-Push Manager installs VST3 plugins with their presets (`hacks/push-manager/daemon/src/plugins/`, and
-`src/plugins/` in Go; how it works: [docs/architecture.md](docs/architecture.md), "How plugins are installed").
+Push Manager installs VST3 plugins with their presets (`hacks/push-manager/daemon/src/plugins/`; how it works: [docs/architecture.md](docs/architecture.md), "How plugins are installed").
 Rules that must not break:
 
 - Never delete, move or change a plugin or preset that `state.json` does not list, or
@@ -381,10 +372,9 @@ Rules that must not break:
 - While Live is stopped, plugins are only hashed and renamed, 20 seconds at most. No
   download, no copy, no big delete. A plugin that is in `/data/.vst3` already is replaced
   or removed only in that time.
-- **One owner.** (The same for `updates` and `presets`, without a lock file.) Rust, or Go only when `go-parts` names `plugins` or the Rust part has failed. Never
-  both, never "who is there". The owner holds `/data/push-hack/plugins/owner.lock` (`flock`) before it
+- **One owner.** (`daemon/src/owner.rs`.) The worker holds `/data/push-hack/plugins/owner.lock` (`flock`) before it
   reads or writes anything of plugins, racks or plugin folders, until it ends. One thing at a time:
-  jobs, restarts of Live, updates and Prepare ask for the turn, which is in Go (`src/turns.go`).
+  jobs, restarts of Live, updates and Prepare ask for the turn, `daemon/src/turns.rs`.
 - **Live link** (`daemon/src/plugins/links.rs`, `crates/plugin-link`): on for each plugin in `state.json`, only "off" is
   stored. Off for a plugin copied by hand, never by itself for a bundle with `livedevice.json`. Trouble with the link never
   keeps a plugin out. In and out is one
@@ -392,8 +382,8 @@ Rules that must not break:
   `.vst3` or in `.vst3-linked`. Ours is ours only when all its files have the hash in its `link.txt`.
   Else never touch it. Before plugins change, ours goes out (`links_out`); if that fails, no plugin
   changes. In `plugin-link`: nothing of ours in `process()`, no panic to Live, and if the real plugin is
-  missing, `ModuleEntry` says no. After a change there: `make -C hacks/push-manager plugin-link rust`, and
-  commit both files and `plugin-link.sources`. `lib/links-out.sh` (uninstall) has the same rule for what is ours: change both.
+  missing, `ModuleEntry` says no. After a change there: `make -C hacks/push-manager plugin-link build`, and
+  commit `plugin-link.so`, `push-manager` and both `.sources` files. `lib/links-out.sh` (uninstall) has the same rule for what is ours: change both.
 - **Windows plugins** (`daemon/src/plugins/windows.rs`, `daemon/src/winplugins/`): off by default. The
   switch is `/data/push-hack/plugins/windows.json`, damaged or missing = off. A bundle is ours for Windows
   only with `Contents/push-hack-windows` in it. Off moves them to `staged/`, only while Live is stopped.
@@ -402,22 +392,20 @@ Rules that must not break:
   over another one. Never `wineserver -k`, never a kill of a process group with Wine in it: the plugins of
   the open Set use the same server. All that can start Wine goes through `winplugins::run_beside`.
   User ableton can change the Windows drive and `/data/.local`: as root go through no link there (`Folder`). `lib/links-out.sh` (`uninstall.sh --purge`) knows them by the same file: change both.
-  Go has no support for them and must leave them alone (`src/plugins/windows.go`).
   A plugin gets DXVK only while `windows-plugins/vulkan-works` is there, and only Push Manager's look at the
   driver (`look_at_vulkan`) makes that file. Wine's set-up and installers always get Wine's own Direct3D.
 - No new field in `state.json`: an older release drops it at the first save. New things get a file
   of their own.
 - The makers' own preset files outside the User Library (`plugins/originals.rs`) are ours only when `originals.json`
   lists them with their hash. The record is written before the file gets its name, no file is ever replaced.
-- All stops and starts of Live for this go through `daemon/src/live/`, or through `vst3scan.Ctl`
-  when Go is the owner. Both follow the same rules, at the top of `vst3scan/guard.go`: a fix
-  goes into both. It writes the marker `/data/push-hack/plugins/live-stopped` before the stop and
+- All stops and starts of Live for this go through `daemon/src/live/`. The rules are
+  at the top of `live/guard.rs`. It writes the marker `/data/push-hack/plugins/live-stopped` before the stop and
   removes it when Live runs.
   At push-manager's start, the marker means: start Live if it does not run.
 - **No marker or no guard, no stop.** The guard is a second process of the owner
   (name `pm-live`), in its own session. It starts Live when
   push-manager dies or hangs while Live is stopped. Its rules are at the top of
-  `vst3scan/guard.go`. Never run `push3` past it: it must know the number of each script
+  `live/guard.rs`. Never run `push3` past it: it must know the number of each script
   before the script runs, or two Lives can start.
 - **A stop is done when we have looked, never when `push3 stop` says so.** The number and
   start time of each old process (Live, Push3, launcher, and Ableton's programs below
@@ -444,11 +432,10 @@ Rules that must not break:
   is ended first, else it ends Live later.
 - **A start is done when a new `/opt/push3/Live` is there, and 3 seconds later still.** Not
   the launcher, and not the exit code of `push3 start`: that is 0 before Live runs. While
-  the launcher lives, no second start. After we gave up, `StartError` looks again: if Live
+  the launcher lives, no second start. After we gave up, Push Manager looks again: if Live
   came late, the message and the marker go.
-- The look is at the exact command line of each process (`partOf` in
-  `vst3scan/running.go`), never a search for a text in it.
-- **Live gets what a boot gives it** (`vst3scan/boot.go`): nice 0, no ignored signal, limits
+- The look is at the exact command line of each process (`live/look.rs`), never a search for a text in it.
+- **Live gets what a boot gives it** (`daemon/src/run.rs`): nice 0, no ignored signal, limits
   of init, umask 022, own session, environment of the boot. push-manager runs at nice 19
   with SIGINT ignored, and a plain child inherits both. Seen on the Push on 2026-12-24: all
   of Live at nice 19. Each new way to start Live from push-manager must go through this.
@@ -459,48 +446,36 @@ Rules that must not break:
 - `push3` runs with a limit (30 seconds) and its output goes to a file, never to a pipe:
   a child that keeps a pipe open would hold us.
 - A rack in our folders is ours only if `.pluginracks` lists it **and** no plugin state is
-  in it (`isBareRack` in `pluginracks`). Else the user saved it: never write over it, never
+  in it (`daemon/src/racks/`). Else the user saved it: never write over it, never
   delete it, take it off the list. An empty file is ours. A file that the disk cannot read
   stays as it is, on the list.
 - `Preferences.cfg` is read again when Live is stopped, and only that content gets the new
-  flag. Files of the user are replaced with `wholefile.Write` (sync, then rename).
+  flag. Files of the user are replaced with `whole::write` (sync, then rename).
 - No plugins and no presets in this repo or its releases. A recipe has a fixed version,
   size and SHA-256, and the maker's own `https` address
   ([docs/plugin-recipes.md](docs/plugin-recipes.md)).
 
-## The part of Push Manager in Rust
+## The program of Push Manager
 
-Rust answers Files, `/api/stats`, drives, USB input, the picture of the screen and all about plugins, and it
-has Push's screen, buttons, lights and MIDI
-(`hacks/push-manager/daemon/`; how it works: [docs/architecture.md](docs/architecture.md),
-"The part in Rust"). Go starts it from memory and answers itself when it is not there (not for plugins and the screen: they have one owner).
+One program, in Rust (`hacks/push-manager/daemon/`; how it works: [docs/architecture.md](docs/architecture.md),
+"The Rust program"). It runs as a watcher (opens port 7701, starts the worker, sleeps: `watch.rs`) and a worker that does all.
 Rules that must not break:
 
-- After a change of `daemon/`, of `crates/push-draw`, `push-midi`, `push-screen` or `push-shm`, of the root
-  `Cargo.toml` or `Cargo.lock`, of `scripts/rust-program.sh`, or of a Python helper of the Plugins page
-  (`src/plugins/helper/*.py`, `src/pluginracks/plugin_info.py`, built in): run
-  `make -C hacks/push-manager rust`, then `make -C hacks/push-manager`, and commit
-  `src/rustpart/program`, `src/rustpart/program.sources` and `push-manager` in the same commit.
+- After a change of what it is built from (list: `scripts/program-sources.sh`): run `make -C hacks/push-manager`, and
+  commit `push-manager` and `push-manager.sources` in the same commit.
   A built program cannot be merged: build it again after a merge.
-- In the Rust part, `files/place.rs` is the only way to a file of the user. No other code opens,
+- `files/place.rs` is the only way to a file of the user. No other code opens,
   renames or deletes by a path that came from a request.
 - Blocking work of the file routes goes through `files/drives.rs`, never through `web::work` directly:
   a drive that hangs must not take the threads of the others. Files that stay open between two works
   are `Opened`: to close one can hang too.
-- **The screen has one owner** (slice `screen`: `daemon/src/screen/` or the Go files, `src/inside.go`):
-  Rust, or Go only when `go-parts` names `screen` or the Rust part has failed. Only the owner draws, writes
-  `midiflt` and `midipass`, and opens `/dev/snd`. Go code that needs the screen asks `screenIsOurs()` first,
-  and else the Rust part (`askScreen`). When the Rust part ends, Go only writes "off" into the files that are
-  there (`freeScreen`), so that Live has its buttons and screen at once.
+- **The screen has one owner**, the worker (`daemon/src/screen/`). Only it draws, writes
+  `midiflt` and `midipass`, and opens `/dev/snd`. When it ends, the watcher only writes "off" into the files that are
+  there (`free_screen`), so that Live has its buttons and screen at once.
 - In `daemon/src/screen/`: never sleep or wait with the lock of the surface, and never take it while a lock of
   the list is held. A lock in a `match` or `if let` lives until its end.
-- Headers between Go and Rust start with `Push-Part-`. Go removes them from each request of a client
-  and from each answer. Never read one of them before that, and never let one out.
-- The Rust part is called `pm-parts`, as `argv[0]` and as `comm`. Its command line never contains
+- The worker is called `pm-parts`, as `argv[0]` and as `comm`. Its command line never contains
   `push-manager`: `/api/stats` and scripts find programs by that text.
-- As long as the Go code of a route is there, a fix goes into both. A wanted difference between them
-  gets a number and
-  its lines in `test/compare/wanted.txt`.
 - Before a commit of a new program: `make -C hacks/push-manager test-rust` (Docker). Tests and clippy keep
   their build in Docker volumes, so no stage builds twice. `scripts/rust-program.sh --forget` removes it.
 
@@ -509,13 +484,13 @@ Rules that must not break:
 New optional hacks live in their **own repo** (`push-hack-<id>`), not in
 `hacks/`. `hacks/` holds only the three core hacks.
 
-1. New repo with `hack.json`, `Makefile` (`GOOS=linux GOARCH=amd64`), `src/`. A hack that needs Live uses the PushHack Remote Script (see above); it does not bring its own.
-2. `src/go.mod` pins `core` to the newest `core/vX.Y.Z` tag — no `replace`
+1. New repo with `hack.json`, `Cargo.toml`, `src/`, built for `x86_64-unknown-linux-musl`. A hack that needs Live uses the PushHack Remote Script (see above); it does not bring its own.
+2. `Cargo.toml` names `push-app`, `push-draw` and `push-midi` of this repo, all with the same `rev`
 3. Test on device: `make build`, `scp` binary + `hack.json` to `/data/push-hack/hacks/<id>/`, run it over SSH
 4. Publish: `v*` tag release workflow + entry in `catalog/catalog.json` (see `catalog/PUBLISHING.md`)
 
 See [docs/adding-a-hack.md](docs/adding-a-hack.md) for the full walkthrough
-with `hack.json`/`Makefile` examples and the `core/` shared library.
+with examples, and [crates/push-app/README.md](crates/push-app/README.md).
 
 Local testing does not assign a port for you — put any free port `>= 7711`
 in `hack.json`. That value only matters for
@@ -570,15 +545,15 @@ self-update").
 `docs/` holds architecture, API, and Push hardware/OS references; each hack also documents itself in its own folder README.
 
 Framework and API (`docs/`):
-- `docs/architecture.md` — framework layer, hack structure convention, `core/` shared library, per-hack file layout, deployed directory layout, Push 3 hardware/OS facts
+- `docs/architecture.md` — framework layer, hack structure convention, shared crates, per-hack file layout, deployed directory layout, Push 3 hardware/OS facts
 - `docs/api-reference.md` — HTTP routes for push-manager and push-catalog, the RemotePanel contract, the push-display shared-memory protocol
 - `docs/vst3-on-push3.md` — VST3 plugins in Live on Push 3: the Plugins page, install by hand, presets, the scan flag, `scripts/VST/`
 - `docs/plugin-recipes.md` — write a recipe, so that the Plugins page can install one more plugin
-- `docs/live-devices.md` — `core/livedevice`: a hack's engines as Live devices (the plugin, the block protocol, banks, MIDI devices, tests, measured Live facts)
+- `docs/live-devices.md` — `crates/push-device`: a hack's engines as Live devices (the plugin, the block protocol, banks, MIDI devices, tests, measured Live facts)
 - `docs/pushhack-remote-script.md` — PushHack Remote Script: how a hack connects to Live (JSON over `127.0.0.1:7704` or `/tmp/push-hack.sock`), references, every namespace and topic, error codes
 - `docs/harmony-sync.md` — Push Hack Harmony: how one hack tells others what it plays over MIDI (ports, the SysEx message, timing), and how a follower uses it
 - `docs/scripts.md` — every flag for `discover.sh`, `install.sh`, `uninstall.sh`, `package-release.sh`, `sign-release.sh`, and `hacks/push-display/deploy.sh`
-- `docs/adding-a-hack.md` — full walkthrough for a new hack: folder layout, `hack.json`/`Makefile` examples, port rules, `core/` shared library
+- `docs/adding-a-hack.md` — full walkthrough for a new hack: folder layout, examples, port rules, the shared crates
 
 Push hardware / OS (`docs/`):
 - `docs/push3-internals.md` — OS, filesystem, XMOS USB protocol, display, MIDI routing
