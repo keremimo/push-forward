@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build a program of the workspace for the Push: static, x86_64 Linux. Needs Docker, no Rust.
 #
-#   scripts/rust-program.sh PACKAGE OUT      the program, into the file OUT
+#   scripts/rust-program.sh PACKAGE OUT      the program, into the file OUT. PACKAGE/NAME: its example NAME
 #   scripts/rust-program.sh --test PACKAGE   its tests, in the same place
 #   scripts/rust-program.sh --clippy PACKAGE clippy there, for what only builds on Linux
 #   scripts/rust-program.sh --forget         throw away what --test and --clippy kept
@@ -30,7 +30,7 @@ SRC=(Cargo.toml Cargo.lock crates hacks/push-display/hook hacks/push-catalog/dae
     hacks/push-manager/daemon hacks/push-manager/hack.json hacks/push-manager/src/ui hacks/push-manager/window
     # built into push-manager, see helpers.rs
     hacks/push-manager/src/plugins/helper/{formats,unpack,plugin_job}.py hacks/push-manager/src/pluginracks/plugin_info.py
-    core/livedevice/templates/vst3-instrument.adg.xml LICENSE THIRD-PARTY.txt
+    scripts/VST/templates/vst3-instrument.adg.xml LICENSE THIRD-PARTY.txt
     # the same, see setup/place.rs
     lib/service.initd.in lib/links-out.sh lib/originals-out.sh releasemeta.json hacks/push-display/service.initd hacks/push-display/known-os hacks/push-display/hack.json hacks/push-catalog/hack.json
     # only tests read them
@@ -86,7 +86,9 @@ else
         FIRST="cargo build --profile service --locked -p plugin-window --target x86_64-unknown-linux-gnu >&2
             export PLUGIN_WINDOW=/w/target/x86_64-unknown-linux-gnu/service/plugin-window;"
     fi
-    in_box "$FIRST cargo build --profile service --locked -p $1 --target $TARGET >&2; cat target/$TARGET/service/$1" >"$2.new"
+    WHAT="-p $1" FILE=$1
+    case $1 in */*) WHAT="-p ${1%/*} --example ${1#*/}" FILE=examples/${1#*/} ;; esac
+    in_box "$FIRST cargo build --profile service --locked $WHAT --target $TARGET >&2; cat target/$TARGET/service/$FILE" >"$2.new"
     chmod 755 "$2.new"
     mv "$2.new" "$2"
 fi

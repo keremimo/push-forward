@@ -1,4 +1,4 @@
-//! entries of a hack's Live devices in Push's browser (core/livedevice, docs/live-devices.md), and
+//! entries of a hack's Live devices in Push's browser (crates/push-device, docs/live-devices.md), and
 //! their plugin bundle. User's racks stay.
 
 use crate::archive::MANY;
@@ -178,7 +178,7 @@ fn manifest(dir: &Path) -> Option<HashSet<String>> {
     })
 }
 
-/// A rack as livedevice writes it. One that Live saved has the plugin's state: the user's.
+/// A rack as push-device writes it. One that Live saved has the plugin's state: the user's.
 fn no_state(rack: &Path) -> bool {
     let mut xml = Vec::new();
     let read = file::open(rack).and_then(|f| {

@@ -542,6 +542,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
+name = "md-5"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+dependencies = [
+ "cfg-if",
+ "digest",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -712,6 +722,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "push-device"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "libc",
+ "md-5",
+ "push-rack",
+ "rustix",
+ "serde_json",
+]
+
+[[package]]
 name = "push-draw"
 version = "0.1.0"
 dependencies = [
@@ -745,6 +767,7 @@ dependencies = [
  "png",
  "push-draw",
  "push-midi",
+ "push-rack",
  "push-screen",
  "push-shm",
  "qrcodegen",
@@ -767,6 +790,13 @@ version = "0.1.0"
 dependencies = [
  "rustix",
  "serde_json",
+]
+
+[[package]]
+name = "push-rack"
+version = "0.1.0"
+dependencies = [
+ "flate2",
 ]
 
 [[package]]

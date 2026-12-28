@@ -1,4 +1,4 @@
-// proxy.cpp: the livedevice plugin, a thin proxy (core/livedevice).
+// proxy.cpp: the livedevice plugin, a thin proxy (crates/push-device).
 //
 // One VST3 class per device a hack describes (its class file). The engine
 // runs in the hack's process, outside Live: each audio block is handed over

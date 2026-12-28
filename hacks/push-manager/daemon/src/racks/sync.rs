@@ -3,16 +3,16 @@
 use super::configs::{self, Want as Config};
 use super::list::{self, List};
 use super::params::Picker;
-use super::render::{Knob, pack, rack};
 use super::top::{Hash, MOST, May, There, Top, hash};
 use crate::folders;
-use crate::helpers::{self, Class, Info, Listed, RACK};
+use crate::helpers::{self, Class, Info, Listed};
 use crate::link::Paths;
 use crate::log;
 use crate::owner::Owner;
 use crate::plugins::bundles::changed;
 use crate::run::Run;
 use flate2::read::MultiGzDecoder;
+use push_rack::{Knob, RACK, pack, rack, safe};
 use serde_json::{Map, Value, json};
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -120,16 +120,6 @@ impl At<'_> {
 /// The font of the panel has only ASCII.
 pub fn ascii(text: &str) -> String {
     text.replace(|c| !matches!(c, ' '..='~'), "_")
-}
-
-/// Name of a file or folder, by the same rule as in core/livedevice.
-pub fn safe(name: &str) -> String {
-    let good = |c: char| c.is_ascii_alphanumeric() || "_ .()-".contains(c);
-    let name = name.replace(|c| !good(c), "_");
-    match name.trim() {
-        name if name.trim_matches('.').is_empty() => "_".into(),
-        name => name.into(),
-    }
 }
 
 /// The folder .vst3 that a path of Live's list is in, else the path itself.

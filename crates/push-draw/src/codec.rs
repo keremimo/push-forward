@@ -1,4 +1,4 @@
-//! Canvas to the bytes in the shared file `framebuf`, and back. Same as core/display/codec.go.
+//! Canvas to the bytes in the shared file `framebuf`, and back. Same bytes as the Go code of before.
 
 use crate::{Canvas, Rgba};
 

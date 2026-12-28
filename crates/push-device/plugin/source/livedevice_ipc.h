@@ -3,8 +3,8 @@
  * livedevice VST3 plugin) and its engine in a hack's process.
  *
  * One file per device, /dev/shm/<hack>-dev-<id>, mode 0666 (Live runs as
- * ableton, a hack as root). Fixed offsets: the Go side
- * (core/livedevice/ipc.go) has the same numbers, and ipc_test.go reads this
+ * ableton, a hack as root). Fixed offsets: the Rust side
+ * (../../src/block.rs) has the same numbers, and src/tests.rs reads this
  * file to check they agree. Bump LD_IPC_VERSION on any change.
  *
  * One block:

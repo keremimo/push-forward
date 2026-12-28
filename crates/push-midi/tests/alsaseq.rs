@@ -1,4 +1,4 @@
-//! The tests of core/alsaseq, and the new rules of the plan.
+//! The tests that the Go code of before had, and the new rules of the plan.
 
 mod fake;
 

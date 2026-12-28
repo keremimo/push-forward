@@ -1691,7 +1691,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ==============================================================================
-Go, its standard library, and basicfont of golang.org/x/image (BSD-3-Clause)
+Go: parts of its library, here in Rust, and basicfont of golang.org/x/image (BSD-3-Clause)
 ------------------------------------------------------------------------------
 
 Copyright 2009 The Go Authors.

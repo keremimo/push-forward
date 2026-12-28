@@ -1,16 +1,14 @@
 #!/bin/sh
 # third-party.sh: names and licence texts of all that others wrote and that is in our programs, into
 # THIRD-PARTY.txt. Push Manager shows it on its page About. Run it after a change of Cargo.lock,
-# rust-toolchain.toml, .go-version or noVNC.
+# rust-toolchain.toml or noVNC.
 # third-party.sh check: is the file still right? 1 if not.
-# Needs cargo with the toolchain of rust-toolchain.toml, Go and python3. Stops if something has no licence text.
+# Needs cargo with the toolchain of rust-toolchain.toml and python3. Stops if something has no licence text.
 set -eu
 cd "$(dirname "$0")/.."
-GOTOOLCHAIN=go$(cat .go-version)
-export GOTOOLCHAIN
 OUT=$(mktemp)
 trap 'rm -f "$OUT"' EXIT
-GO_LICENSE="$(go env GOROOT)/LICENSE" RUST_DOC="$(rustc --print sysroot)/share/doc/rust" python3 - >"$OUT" <<'PY'
+RUST_DOC="$(rustc --print sysroot)/share/doc/rust" python3 - >"$OUT" <<'PY'
 import html, json, os, re, subprocess, sys
 
 PROGRAMS = ["push-manager", "plugin-window", "plugin-link", "push-catalog", "push-hook"]
@@ -95,7 +93,7 @@ for name in STD:
     mit = [html.unescape(t) for n, t in texts if "MIT" in n.upper()]
     add(f"{title} (in Rust's library)", "MIT OR Apache-2.0", *mit)
 add("musl", "MIT", read("scripts/licenses/musl.txt"))
-add("Go, its standard library, and basicfont of golang.org/x/image", "BSD-3-Clause", read(os.environ["GO_LICENSE"]))
+add("Go: parts of its library, here in Rust, and basicfont of golang.org/x/image", "BSD-3-Clause", read("scripts/licenses/go.txt"))
 add("WebView2 SDK, the names of its interfaces, in web-view.dll", "BSD-3-Clause", read("scripts/licenses/webview2.txt"))
 add("mingw-w64 runtime, in web-view.dll", "ZPL-2.1", read("scripts/licenses/mingw-w64.txt"))
 add("Tamzen, a font", "its own", read("scripts/licenses/tamzen.txt"))

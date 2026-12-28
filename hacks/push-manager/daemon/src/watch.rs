@@ -417,7 +417,7 @@ pub fn free_screen(display: &Path) -> bool {
     had
 }
 
-/// First number in midiflt. It and the others: core/display/shm.go and push-shm.
+/// First number in midiflt. It and the others: push-shm.
 const FILTER: u32 = 0x4d46_4c54;
 
 /// Was the first byte set?

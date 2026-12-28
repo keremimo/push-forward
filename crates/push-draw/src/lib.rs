@@ -1,5 +1,5 @@
 //! Draws Push's screen: rectangles, text, lists, knobs, and the frame for the hook. Same pixels as
-//! core/gfx and core/display/codec.go, bit by bit: tests/recorded.rs replays what Go drew.
+//! the Go code of before, bit by bit: tests/recorded.rs replays what Go drew.
 //!
 //! Nothing here allocates while it draws, and no argument makes it panic: outside is not drawn.
 //! A frame is 320 KB: too much for the stack, take [`new_frame`].

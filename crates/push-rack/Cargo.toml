@@ -1,0 +1,12 @@
+[package]
+name = "push-rack"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+flate2.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"

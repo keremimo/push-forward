@@ -1,5 +1,5 @@
 # livedevice: the VST3 proxy every hack installs as "<Name>.vst3"
-# (core/livedevice). Built by build.sh in Docker; the result is committed as
+# (crates/push-device). Built by build.sh in Docker; the result is committed as
 # livedevice.so.
 cmake_minimum_required(VERSION 3.25)
 project(LiveDevice VERSION 0.1.0 LANGUAGES C CXX)

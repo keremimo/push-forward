@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
     auto provider = owned(new PlugProvider(factory, found, true));
     if (!provider->initialize()) { std::fprintf(stderr, "initialize failed\n"); return 1; }
     auto component = provider->getComponentPtr();
-    // the titles as a host reads them (build.sh checks one that Go escapes)
+    // the titles as a host reads them (build.sh checks one)
     if (auto ctl = provider->getControllerPtr()) {
         for (int32 k = 0; k < ctl->getParameterCount(); k++) {
             ParameterInfo pi{};

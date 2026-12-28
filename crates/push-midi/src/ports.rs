@@ -9,6 +9,14 @@ pub struct Addr {
     pub port: u8,
 }
 
+impl Addr {
+    /// All that are connected to the port that sends. For `Out`.
+    pub const LISTENERS: Self = Self {
+        client: 254,
+        port: 253,
+    };
+}
+
 /// What others may do with a port.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Caps {

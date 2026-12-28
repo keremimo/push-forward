@@ -1,4 +1,4 @@
-//! shared files hook <-> push-manager. layout = hook README. same as core/display/shm.go.
+//! shared files hook <-> push-manager. layout = hook README. same as the Go code of before.
 //!
 //! other process writes these files any time: never make a reference into a mapping.
 //! keep raw pointers. `seq` and `mode`: AtomicU32::from_ptr on the raw field pointer.

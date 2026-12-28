@@ -1,5 +1,5 @@
 //! Colours of Push 3's LED palette, by number and by name. Asked from a real Push 3 (firmware
-//! 2.4.5b8), table in docs/push3-led-colors.md. Same as core/push3.
+//! 2.4.5b8), table in docs/push3-led-colors.md. Same as the Go code of before.
 
 use crate::Rgba;
 

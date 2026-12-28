@@ -16,7 +16,7 @@ size() { wc -c <"$1" | tr -d ' '; }
 COPY=$(mktemp -d)
 trap 'rm -rf "$COPY"' EXIT
 mkdir -p "$COPY/hacks/push-manager/src/plugins" "$COPY/hacks/push-display" "$COPY/hacks/push-catalog"
-cp -R VERSION releasemeta.json LICENSE THIRD-PARTY.txt brand.env keys Cargo.toml Cargo.lock scripts crates core lib "$COPY/"
+cp -R VERSION releasemeta.json LICENSE THIRD-PARTY.txt brand.env keys Cargo.toml Cargo.lock scripts crates lib "$COPY/"
 cp -R hacks/push-manager/daemon hacks/push-manager/window "$COPY/hacks/push-manager/"
 cp hacks/push-manager/hack.json hacks/push-manager/push-manager "$COPY/hacks/push-manager/"
 cp hacks/push-display/service.initd hacks/push-display/known-os hacks/push-display/hack.json "$COPY/hacks/push-display/"; cp hacks/push-catalog/hack.json "$COPY/hacks/push-catalog/"
@@ -26,7 +26,7 @@ SOURCES=$COPY/scripts/program-sources.sh
 sh "$SOURCES" check || { echo "FAIL: check says no to a copy that is in order"; exit 1; }
 for F in hacks/push-manager/src/plugins/helper/formats.py hacks/push-manager/src/plugins/helper/unpack.py \
     hacks/push-manager/src/plugins/helper/plugin_job.py hacks/push-manager/src/pluginracks/plugin_info.py \
-    core/livedevice/templates/vst3-instrument.adg.xml lib/service.initd.in VERSION THIRD-PARTY.txt brand.env hacks/push-manager/src/ui/index.html; do
+    scripts/VST/templates/vst3-instrument.adg.xml lib/service.initd.in VERSION THIRD-PARTY.txt brand.env hacks/push-manager/src/ui/index.html; do
     cp "$F" "$COPY/was"
     printf ' ' >>"$COPY/$F"
     ! sh "$SOURCES" check 2>/dev/null || { echo "FAIL: nobody sees a change in $F"; exit 1; }

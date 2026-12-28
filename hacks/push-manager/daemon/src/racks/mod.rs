@@ -3,7 +3,6 @@
 mod configs;
 mod list;
 mod params;
-mod render;
 mod sync;
 pub mod top;
 

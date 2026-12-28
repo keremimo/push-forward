@@ -1,10 +1,14 @@
-//! The XML of a rack.
+//! Racks for Push's browser: it lists racks of the User Library, not plugins. A rack here is one plugin with its
+//! parameters in order, 8 to a page of Push. For Push Manager (plugins of the user) and `push-device` (add-ons).
 
-use crate::helpers::RACK;
 use flate2::Compression;
+use flate2::read::MultiGzDecoder;
 use flate2::write::GzEncoder;
 use std::fmt::Write as _;
-use std::io::{self, Write as _};
+use std::io::{self, Read, Write as _};
+
+/// The rack around a plugin. `scripts/VST/make-vst3-preset.py` uses the same file.
+pub const RACK: &str = include_str!("../../../scripts/VST/templates/vst3-instrument.adg.xml");
 
 /// One encoder.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -13,7 +17,7 @@ pub struct Knob {
     pub list: bool,
 }
 
-/// The same bytes as core/livedevice.RenderRack. `uid`: class of the plugin.
+/// `uid`: class of the plugin.
 pub fn rack(uid: &str, name: &str, effect: bool, knobs: &[Knob]) -> Result<String, String> {
     let fields = fields(uid).ok_or_else(|| format!("uid {uid:?} is not 32 hex digits"))?;
     let mut xml = if effect { as_effect(RACK) } else { RACK.into() };
@@ -62,7 +66,7 @@ fn settings(knobs: &[Knob]) -> String {
     out + &pad + "</ParameterSettings>"
 }
 
-/// What Live's own Audio Effect Racks have different, see asEffect in core/livedevice.
+/// What Live's own Audio Effect Racks have different (compared with one of the Core Library, 2026-11-14).
 fn as_effect(xml: &str) -> String {
     const NOT_THERE: [&str; 3] = [
         "<ChainSelectorFilterMidiCtrl Value=",
@@ -97,4 +101,44 @@ pub fn pack(xml: &str) -> io::Result<Vec<u8>> {
     let mut out = GzEncoder::new(Vec::new(), Compression::default());
     out.write_all(xml.as_bytes())?;
     out.finish()
+}
+
+/// The XML again. Limit how much you read: the file can be somebody else's.
+pub fn unpack(data: &[u8]) -> impl Read {
+    MultiGzDecoder::new(data)
+}
+
+/// Name of a file or folder in the browser.
+pub fn safe(name: &str) -> String {
+    let good = |c: char| c.is_ascii_alphanumeric() || "_ .()-".contains(c);
+    let name = name.replace(|c| !good(c), "_");
+    match name.trim() {
+        name if name.trim_matches('.').is_empty() => "_".into(),
+        name => name.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_file_is_a_rack() {
+        assert!(RACK.contains("<InstrumentGroupDevice"));
+        let xml = rack(&"0".repeat(32), "A", true, &[]).unwrap();
+        assert!(!xml.contains('@') && !xml.contains("Instrument"));
+    }
+
+    #[test]
+    fn a_name_cannot_leave_its_folder() {
+        for (name, file) in [
+            ("Verb (2)", "Verb (2)"),
+            ("a/../b", "a_.._b"),
+            ("..", "_"),
+            (" ", "_"),
+            ("\u{dc}b", "_b"),
+        ] {
+            assert_eq!(safe(name), file);
+        }
+    }
 }

@@ -2,7 +2,6 @@
 
 use super::list::{List, NAME};
 use super::params::Picker;
-use super::render::Knob;
 use super::*;
 use crate::helpers::{Class, Info, Listed, Param};
 use crate::plugins::bundles::changed;
@@ -10,6 +9,7 @@ use crate::tests::go::until;
 use crate::tests::part::Part;
 use axum::body::Body;
 use flate2::read::GzDecoder;
+use push_rack::Knob;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -267,7 +267,7 @@ fn save(path: &Path, data: &[u8]) {
 fn saved_by_live(path: &Path) -> Vec<u8> {
     let state = "<ProcessorState>\n\t0011AABB\n</ProcessorState>";
     let xml = unzip(path).replacen("<ProcessorState />", state, 1);
-    render::pack(&xml).unwrap()
+    push_rack::pack(&xml).unwrap()
 }
 
 fn recorded() -> Value {
@@ -299,12 +299,12 @@ fn racks_have_the_same_bytes_as_from_go() {
         });
         let effect = one["Effect"].as_bool().unwrap();
         let knobs: Vec<_> = knobs.collect();
-        let xml = render::rack(text(one, "UID"), text(one, "Name"), effect, &knobs).unwrap();
+        let xml = push_rack::rack(text(one, "UID"), text(one, "Name"), effect, &knobs).unwrap();
         assert_eq!(xml.len() as u64, one["Size"].as_u64().unwrap(), "{one}");
         assert_eq!(hex(xml.as_bytes()), one["SHA256"], "{one}");
     }
     for bad in ["", "0", &"g".repeat(32), &"+".repeat(32), &"é".repeat(16)] {
-        assert!(render::rack(bad, "N", false, &[]).is_err());
+        assert!(push_rack::rack(bad, "N", false, &[]).is_err());
     }
 }
 
@@ -353,7 +353,7 @@ fn names_and_our_own_files_are_the_same_as_from_go() {
     let all = recorded();
     for one in array(&all, "Names") {
         let name = text(one, "In");
-        assert_eq!(sync::safe(name), one["Safe"], "{name:?}");
+        assert_eq!(push_rack::safe(name), one["Safe"], "{name:?}");
         assert_eq!(sync::ascii(name), one["ASCII"], "{name:?}");
         assert_eq!(configs::live_vendor(name), one["Vendor"], "{name:?}");
         let path = configs::path(name, &format!("P {name}")).unwrap_or_default();
@@ -692,11 +692,11 @@ fn saved_over_ours_is_the_users() {
         ("saved by Live", saved_by_live),
         ("saved by Live, the plugin gave no state", |path| {
             let xml = unzip(path).replacen("Ableton Live 12.4.6", "Ableton Live 12.4.25b1", 1);
-            render::pack(&xml).unwrap()
+            push_rack::pack(&xml).unwrap()
         }),
         ("with one more plugin", |path| {
             let more = "<ProcessorState>00</ProcessorState>\n</Ableton>";
-            render::pack(&unzip(path).replace("</Ableton>", more)).unwrap()
+            push_rack::pack(&unzip(path).replace("</Ableton>", more)).unwrap()
         }),
         ("not a rack", |_| b"mine".into()),
         ("cut", |path| saved_by_live(path)[..100].into()),
@@ -840,7 +840,7 @@ fn saved_right_after_the_look() {
 fn a_second_writer_loses_nothing() {
     let env = Env::new();
     let (top, file) = (top_of(&env), env.library("a"));
-    let ours = render::pack(&"ours ".repeat(20_000)).unwrap();
+    let ours = push_rack::pack(&"ours ".repeat(20_000)).unwrap();
     let look = |now: &[u8], _: Duration| {
         let mut text = String::new();
         let _ = GzDecoder::new(now).read_to_string(&mut text);
@@ -888,7 +888,7 @@ fn a_rack_that_is_empty_just_now_is_left_alone() {
 #[test]
 fn a_bare_or_empty_rack_stays_ours() {
     for data in [
-        render::pack("<Ableton><ProcessorState /></Ableton>").unwrap(),
+        push_rack::pack("<Ableton><ProcessorState /></Ableton>").unwrap(),
         Vec::new(),
     ] {
         let env = Env::new();

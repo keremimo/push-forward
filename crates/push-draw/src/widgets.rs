@@ -1,4 +1,4 @@
-//! Lists, rows of label and value, buttons, bars: core/gfx/widgets of Go. Knobs, arcs and the touch
+//! Lists, rows of label and value, buttons, bars: as in the Go code of before. Knobs, arcs and the touch
 //! header are in knobs.rs, but also found here.
 //!
 //! Colours: each one is an argument. Not set (the default) means "take the usual one", where the

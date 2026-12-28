@@ -35,10 +35,6 @@ const FILES: [(&str, &str); 4] = [
     ),
 ];
 
-/// The rack around a plugin, for Push's browser.
-pub const RACK: &str =
-    include_str!("../../../../core/livedevice/templates/vst3-instrument.adg.xml");
-
 /// One writes at a time. Folders that were synced since our start.
 static SYNCED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
@@ -342,10 +338,5 @@ mod tests {
         assert_eq!(Info::read(&json(b"[]").unwrap()), None);
         assert_eq!(Info::read(&json(br#"{"vendor":1}"#).unwrap()), None);
         assert!(json(b"no").unwrap_err().starts_with("bad helper output: "));
-    }
-
-    #[test]
-    fn the_rack_is_a_rack() {
-        assert!(RACK.contains("<InstrumentGroupDevice"));
     }
 }

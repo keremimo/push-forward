@@ -1,7 +1,7 @@
 #!/bin/sh
 # restart-live.sh: restart Live on the Push 3 with no one at the Push. Runs ON
 # the Push, as root. For a test that needs Live to start again: Live scans
-# plugins only when it starts (core/livedevice, docs/live-devices.md).
+# plugins only when it starts (docs/live-devices.md).
 #
 #   1. SIGTERM: Live saves its preferences (it does not quit: Push's own quit
 #      asks "save changes?" on the Push screen, which needs a hand).

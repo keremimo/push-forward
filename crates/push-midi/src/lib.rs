@@ -1,5 +1,5 @@
 //! Push 3's buttons, pads, encoders and lights, straight through the kernel's sequencer
-//! (`/dev/snd/seq`): no C library, no other program. Same bytes as core/alsaseq:
+//! (`/dev/snd/seq`): no C library, no other program. Same bytes as the Go code of before:
 //! tests/recorded.rs replays what Go sent and read.
 //!
 //! USB-A: nothing opens `/dev/snd` in the first 30 s after power on, else a device on that port can

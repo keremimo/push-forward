@@ -1,0 +1,22 @@
+[package]
+name = "push-device"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+libc = "0.2" # the realtime priority
+md-5 = "0.10" # numbers of the devices
+push-rack = { path = "../push-rack" }
+rustix = { workspace = true, features = ["mm", "thread"] }
+# as in push-app
+serde_json = { version = "1", default-features = false, features = ["std"] }
+
+# reads the recordings of the Go code
+[dev-dependencies]
+flate2.workspace = true
+
+[lints.rust]
+unsafe_code = "deny" # allowed in sys.rs
+unsafe_op_in_unsafe_fn = "deny"

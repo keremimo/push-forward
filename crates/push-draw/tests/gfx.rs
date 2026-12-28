@@ -1,4 +1,4 @@
-//! The tests of core/gfx, core/push3/colors and core/display/codec in Go, and arguments that Go
+//! The tests that the Go code of before had, and arguments that Go
 //! cannot take: Rust must not panic.
 
 use push_draw::layout::{Area, COLS, col_span, content};

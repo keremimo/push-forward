@@ -17,6 +17,7 @@ minisign-verify = "0.2" # updates are signed
 png.workspace = true
 push-draw = { path = "../../../crates/push-draw" }
 push-midi = { path = "../../../crates/push-midi" }
+push-rack = { path = "../../../crates/push-rack" }
 push-screen = { path = "../../../crates/push-screen" }
 qrcodegen = "1.8" # the address of the page, as a picture for a phone
 regex-lite.workspace = true
