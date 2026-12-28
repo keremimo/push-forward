@@ -1,5 +1,7 @@
 # A made-up arrangement that behaves as Live 12.4.17 did on a Push: a clip put over another one cuts it,
-# start_time cannot be set, loop_end sets the length only while the clip does not loop.
+# start_time cannot be set, loop_end sets the length only while the clip does not loop. A new clip takes the
+# play position with it. A deleted clip leaves the end of its automation behind. An undo step ends with the
+# tick (next_tick), and changes outside a step become one step, over all ticks until the next begin.
 import copy
 
 BEATS_A_SECOND = 2.0      # 120 BPM
@@ -18,6 +20,7 @@ class ArrClip(object):
                    "muted": False, "name": name, "color": color}
         self.is_midi_clip, self.is_audio_clip = midi, not midi
         self.is_recording = False
+        self.has_envelopes = False
 
     start_time = property(lambda self: self._start)
     end_time = property(lambda self: self._end)
@@ -59,6 +62,10 @@ class ArrClip(object):
         if not self._v["looping"]:
             self._v["loop_end"] = self._v["loop_start"] + (to - self._start) / self._unit()
 
+    def clear_all_envelopes(self):
+        self._track.changed()
+        self.has_envelopes = False
+
     def to(self, track, start):
         c = copy.copy(self)
         c._v = dict(self._v)
@@ -79,6 +86,7 @@ class ArrTrack(object):
         self.is_frozen = self.arm = False
         self.clip_slots = []
         self._clips = []
+        self.left = []          # ends of automation without a clip
 
     @property
     def arrangement_clips(self):
@@ -117,6 +125,8 @@ class ArrTrack(object):
                 c.cut_right(a)
                 left.append(c)
         self._clips = sorted(left + [clip], key=lambda c: c._start)
+        if self.song and not self.song.is_playing:
+            self.song._time = a      # start_time stays
         return clip
 
     def create_midi_clip(self, start, length):
@@ -134,6 +144,8 @@ class ArrTrack(object):
         if clip not in self._clips:
             raise RuntimeError("The clip belongs to another track")
         self._clips.remove(clip)
+        if clip.has_envelopes:
+            self.left.append(clip._end)
 
 
 class Cue(object):
@@ -154,38 +166,60 @@ class ArrSong(object):
         for t in tracks:
             t.song = self
         self.cue_points = []
-        self.current_song_time, self.is_playing, self.record_mode = 0.0, False, False
+        self._time = self.start_time = 0.0
+        self.is_playing = self.record_mode = False
         self.signature_numerator = self.signature_denominator = 4
         self.tempo = 120.0
         self.loop, self.loop_start, self.loop_length = False, 0.0, 4.0
         self.punch_in = self.punch_out = False
         self.calls = 0            # changes made
         self.fail_after = None    # this call fails, those behind it work again
-        self.steps, self.open = 0, 0
+        self.begins = self.ends = 0
+        self._open = self._loose = False
         self._past = []
 
+    @property
+    def current_song_time(self):
+        return self._time
+
+    @current_song_time.setter
+    def current_song_time(self, beat):
+        self._time = self.start_time = beat
+
+    @property
+    def last_event_time(self):
+        ends = [c._end for t in self.tracks for c in t._clips] + [e for t in self.tracks for e in t.left]
+        return max(ends + [self._time, self.loop_start + self.loop_length])
+
     def _now(self):
-        return [[c.to(t, c._start) for c in t._clips] for t in self.tracks], [(c.time, c.name) for c in self.cue_points]
+        return ([([c.to(t, c._start) for c in t._clips], list(t.left)) for t in self.tracks],
+                [(c.time, c.name) for c in self.cue_points])
 
     def changed(self):
         self.calls += 1
         if self.calls == self.fail_after:
             raise RuntimeError("Live said no")
-        if not self.open:
+        if self._open == "empty" or not self._open and not self._loose:
             self._past.append(self._now())
+        self._loose = not self._open
+        self._open = self._open and "used"
 
     def begin_undo_step(self):
-        self.open += 1
-        self._past.append(self._now())
+        self.begins += 1
+        self._open, self._loose = "empty", False
 
     def end_undo_step(self):
-        self.open -= 1
-        self.steps += 1
+        self.ends += 1
+        self._open = False
+
+    def next_tick(self):
+        self._open = False
 
     def undo(self):
+        self._loose = False
         clips, cues = self._past.pop()
-        for t, old in zip(self.tracks, clips):
-            t._clips = old
+        for t, (old, left) in zip(self.tracks, clips):
+            t._clips, t.left = old, left
         self.cue_points = [Cue(a, n) for a, n in cues]
 
     def set_or_delete_cue(self):

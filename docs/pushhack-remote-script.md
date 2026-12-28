@@ -159,9 +159,9 @@ snapshot.
 A clip that comes to a place where another clip is replaces that part of it. The rest of the other clip stays.
 
 The answer and the topic `edit` are `{n, state, error, clips, notes}`. `n` counts the edits. `state` is `running`, `done` or
-`failed` (`none` before the first edit). `clips` are the clips to select next. `notes` has `no_locator` if a section came
-without its locator because Live was playing. A small edit is `done` in the answer. A large one takes more than one tick:
-wait for the topic. Do not send `transport.undo` while an edit runs.
+`failed` (`none` before the first edit). `clips` are the clips to select next. `notes` has `no_locator` if no locator
+was set because Live was playing. A small edit is `done` in the answer. An edit of more than 16 clips, or with a
+locator, takes more than one tick: wait for the topic. Do not send `transport.undo` while an edit runs.
 
 Each edit is one step for Live's Undo. An edit that fails halfway is taken back.
 
@@ -170,7 +170,8 @@ start and end is there now), `bad_target` (a group track, or no such track), `tr
 recording), `wrong_track_kind`, `not_warped` (an audio clip without Warp cannot get longer), `song_too_long` (a clip ends
 after beat 30000), `too_many`, `playing` (a locator cannot be set while Live plays), `no_clip`, `bad_arg`.
 
-The script makes pieces of clips after beat 40000 and deletes them again before the edit ends.
+The script makes pieces of clips after beat 40000 and deletes them again before the edit ends. The automation in a clip
+moves with it, and goes when the clip is deleted. The play position stays where it was.
 
 ### modes
 `get`, `focus {view}`, `show {view}`, `hide {view}`, `toggle_browse`, `set {follow_song, draw_mode}`.

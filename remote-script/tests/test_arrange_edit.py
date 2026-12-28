@@ -105,6 +105,47 @@ class MadeUpLiveTest(unittest.TestCase):
         s.undo()
         self.assertEqual(spans(t), [(0, 8)])
 
+    def test_an_undo_step_ends_with_the_tick(self):
+        s = song_of()
+        t = s.tracks[0]
+        s.begin_undo_step()
+        for start in (0.0, 4.0, 8.0):
+            t.create_midi_clip(start, 1.0)
+            s.next_tick()
+        s.end_undo_step()
+        s.undo()
+        self.assertEqual(spans(t), [(0, 1)])
+
+    def test_an_empty_step_parts_the_changes_before_and_behind_it(self):
+        s = song_of()
+        t = s.tracks[0]
+        t.create_midi_clip(0.0, 1.0)
+        s.next_tick()
+        s.begin_undo_step()
+        s.next_tick()
+        t.create_midi_clip(4.0, 1.0)
+        s.next_tick()
+        t.create_midi_clip(8.0, 1.0)
+        s.undo()
+        self.assertEqual(spans(t), [(0, 1)])
+
+    def test_a_new_clip_takes_the_position_with_it(self):
+        s = song_of()
+        s.current_song_time = 3.0
+        s.tracks[0].create_midi_clip(16.0, 4.0)
+        self.assertEqual((s.current_song_time, s.start_time), (16.0, 3.0))
+
+    def test_automation_stays_behind_a_deleted_clip(self):
+        s = song_of((0, 4), (100, 104))
+        t = s.tracks[0]
+        t.arrangement_clips[1].has_envelopes = True
+        t.delete_clip(t.arrangement_clips[1])
+        self.assertEqual(s.last_event_time, 104.0)
+        s.undo()
+        t.arrangement_clips[1].clear_all_envelopes()
+        t.delete_clip(t.arrangement_clips[1])
+        self.assertEqual(s.last_event_time, 4.0)
+
     def test_the_kinds_do_not_mix(self):
         s = ArrSong([ArrTrack("M"), ArrTrack("A", midi=False)])
         s.tracks[0].put(0, 4)
@@ -327,7 +368,7 @@ class LocatorTest(EditCase):
         s.current_song_time = 3.0
         run(s, "locator", at=16, name="Drop")
         self.assertEqual([(c.time, c.name) for c in s.cue_points], [(16.0, "Drop")])
-        self.assertEqual((s.current_song_time, s.waits), (3.0, 1))
+        self.assertEqual((s.current_song_time, s.waits), (3.0, 2))
         run(s, "locator", at=16, name="x")
         self.assertEqual(s.cue_points, [])
 
@@ -426,7 +467,7 @@ class RunnerTest(unittest.TestCase):
         r = self.runner(s)
         out = r.start(s, {"op": "move", "clips": [[0, 0, 8]], "by": 4})
         self.assertEqual(out, {"n": 1, "state": "done", "error": "", "clips": [[0, 4.0, 12.0]], "notes": []})
-        self.assertEqual((s.steps, s.open, self.renewed), (1, 0, 1))
+        self.assertEqual((s.begins, s.ends, self.renewed), (1, 1, 1))
         s.undo()
         self.assertEqual(spans(s.tracks[0]), [(0, 8), (8, 16)])
         self.assertEqual(r.start(s, {"op": "delete", "clips": [[0, 0, 8]]})["n"], 2)
@@ -437,7 +478,7 @@ class RunnerTest(unittest.TestCase):
                           ({}, "bad_arg"), ({"op": ["move"]}, "bad_arg")):
             with self.assertRaises(CommandError) as e:
                 self.runner(s).start(s, msg)
-            self.assertEqual((e.exception.code, s.steps, s.calls), (code, 0, 0))
+            self.assertEqual((e.exception.code, s.begins, s.calls), (code, 0, 0))
 
     def test_an_edit_that_fails_leaves_the_song_as_it_was(self):
         edits = [{"op": "move", "clips": [[0, 0, 8]], "by": 4}, {"op": "split", "clips": [[0, 0, 8]], "at": 5},
@@ -455,16 +496,17 @@ class RunnerTest(unittest.TestCase):
                 r = self.runner(s)
                 out = r.start(s, msg)
                 for _ in range(9):
+                    s.next_tick()
                     r.tick(s)
                 out = r.state(s)
-                self.assertEqual(s.open, 0)
+                self.assertEqual(s.begins, s.ends)
                 if s.calls < s.fail_after:
                     self.assertEqual(out["state"], "done")
                     break
                 if out["state"] == "failed":
                     self.assertEqual(out["error"], "failed")
-                    self.assertEqual([[(c._start, c._end, c._v) for c in t] for t in s._now()[0]],
-                                     [[(c._start, c._end, c._v) for c in t] for t in before], (msg, fail))
+                    self.assertEqual([[(c._start, c._end, c._v) for c in t] for t, _ in s._now()[0]],
+                                     [[(c._start, c._end, c._v) for c in t] for t, _ in before], (msg, fail))
                     self.assertEqual(s.cue_points, [])
             else:
                 self.fail("never done: %r" % msg)
@@ -476,11 +518,70 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(out["state"], "running")
         ticks, before = 0, s.calls
         while r.state(s)["state"] == "running":
+            s.next_tick()
             r.tick(s)
-            self.assertLessEqual(s.calls - before, edit.SLICE / 0.001 + 1)
+            self.assertLessEqual(s.calls - before, 2 * edit.SLICE / 0.001 + 2)
             before, ticks = s.calls, ticks + 1
         self.assertGreater(ticks, 3)
-        self.assertEqual((spans(s.tracks[0]), s.steps, s.open), ([], 1, 0))
+        self.assertEqual((spans(s.tracks[0]), s.begins), ([], s.ends))
+
+    def test_one_undo_takes_back_a_long_edit_and_no_more(self):
+        s = song_of(*[(4 * i, 4 * i + 4) for i in range(40)])
+        t = s.tracks[0]
+        t.create_midi_clip(400.0, 4.0)       # what was done before
+        before = spans(t)
+        r = self.runner(s)
+        r.start(s, {"op": "copy", "clips": [[0, 4 * i, 4 * i + 4] for i in range(40)], "by": 200})
+        while r.state(s)["state"] == "running":
+            s.next_tick()
+            r.tick(s)
+        s.next_tick()
+        after = spans(t)
+        self.assertEqual(len(after), 81)
+        t.create_midi_clip(500.0, 4.0)       # and what comes behind
+        s.undo()
+        self.assertEqual(spans(t), after)
+        s.undo()
+        self.assertEqual(spans(t), before)
+
+    def test_a_small_edit_does_not_stop_halfway(self):
+        s = song_of(*[(4 * i, 4 * i + 4) for i in range(edit.AT_ONCE)])
+        r = self.runner(s)
+        r._clock = lambda: setattr(self, "now", self.now + 1) or self.now      # a slow Live
+        out = r.start(s, {"op": "delete", "clips": [[0, 4 * i, 4 * i + 4] for i in range(edit.AT_ONCE)]})
+        self.assertEqual(out["state"], "done")
+
+    def test_the_position_stays(self):
+        for msg in ({"op": "move", "clips": [[0, 0, 8]], "by": 4}, {"op": "split", "clips": [[0, 0, 8]], "at": 5},
+                    {"op": "section_copy", "start": 0, "end": 8, "to": 40, "name": "B"}):
+            s = song_of((0, 8))
+            s.current_song_time = 6.0
+            s.start_time = 3.0
+            r = self.runner(s)
+            r.start(s, msg)
+            s.next_tick()
+            for _ in range(5):
+                r.tick(s)
+            self.assertEqual((r.state(s)["state"], s.current_song_time, s.start_time), ("done", 6.0, 3.0), msg)
+
+    def test_the_song_does_not_get_longer(self):
+        for msg, last in (({"op": "move", "clips": [[0, 0, 8]], "by": 4}, 16), ({"op": "split", "clips": [[0, 0, 8]], "at": 5}, 16),
+                          ({"op": "section_clear", "start": 4, "end": 16}, 4), ({"op": "delete", "clips": [[0, 8, 16]]}, 8)):
+            s = song_of((0, 8), (8, 16))
+            for c in s.tracks[0].arrangement_clips:
+                c.has_envelopes = True
+            self.assertEqual(self.runner(s).start(s, msg)["state"], "done")
+            self.assertEqual(s.last_event_time, last, msg)
+
+    def test_play_pressed_before_the_locator(self):
+        s = song_of((0, 4))
+        r = self.runner(s)
+        r.start(s, {"op": "section_copy", "start": 0, "end": 8, "to": 16, "name": "Drop"})
+        s.is_playing, s.current_song_time = True, 1.0
+        for _ in range(5):
+            s.next_tick()
+            r.tick(s)
+        self.assertEqual((r.state(s)["notes"], s.cue_points, s.current_song_time), (["no_locator"], [], 1.0))
 
     def test_a_second_edit_waits(self):
         s = song_of()
@@ -490,6 +591,7 @@ class RunnerTest(unittest.TestCase):
             r.start(s, {"op": "locator", "at": 8, "name": "y"})
         self.assertEqual(e.exception.code, "busy")
         r.tick(s)
+        r.tick(s)
         self.assertEqual(r.state(s)["state"], "done")
         r.start(s, {"op": "locator", "at": 8, "name": "y"})
 
@@ -498,7 +600,7 @@ class RunnerTest(unittest.TestCase):
         r = self.runner(s)
         r.start(s, {"op": "locator", "at": 4, "name": "x"})
         r.tick(other)
-        self.assertEqual((r.state(other)["state"], other.calls, other.steps), ("failed", 0, 0))
+        self.assertEqual((r.state(other)["state"], other.calls, other.begins), ("failed", 0, 0))
         r.start(other, {"op": "delete", "clips": [[0, 0, 4]]})
         self.assertEqual(spans(other.tracks[0]), [])
 
