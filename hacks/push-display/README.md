@@ -65,7 +65,8 @@ than 3 seconds.
 
 Push's Add Device list leaves out its **Plugins** category when no Live window exists.
 The hook shows it when the file `show-plugins` exists in this hack's folder on the
-Push. The flag is read when the Push app starts, so a change needs a restart. `/opt`
+Push. Push Manager and both installers make this file (see
+[docs/vst3-on-push3.md](../../docs/vst3-on-push3.md#pushs-own-plugins-category)). The flag is read when the Push app starts, so a change needs a restart. `/opt`
 does not change.
 
 The browser object of the Push app keeps a value `_faceless`. The hook changes this value

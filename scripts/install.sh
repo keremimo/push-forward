@@ -457,6 +457,21 @@ apply_display() {
     check_service push-display
 }
 
+# Push shows its Plugins category only with this file, and an uninstall takes it.
+# Push app reads it at its start: call before the apply. No plugins: no empty category.
+# In daemon/src/setup/install.rs too: change both.
+show_plugins_category() {
+    maybe push_exec_root "
+        F='${PUSH_HACK_REMOTE_DIR}/hacks/push-display/show-plugins'
+        [ ! -e \"\$F\" ] && [ ! -L \"\$F\" ] || exit 0
+        for P in '${USER_DATA}/.vst3/'*.vst3; do
+            [ -e \"\$P\" ] || continue
+            : >\"\$F\" && chown ableton:users \"\$F\" && chmod 644 \"\$F\"
+            exit
+        done" \
+        || warn "Push's own Plugins category could not be turned on. To try again, run this script again."
+}
+
 # What holds the screen off after the apply. The install leaves guard/off alone.
 say_screen_off() {
     [[ "${DRY_RUN}" == false ]] || return 0
@@ -741,6 +756,7 @@ main() {
     fi
 
     if [[ "${APPLY_DISPLAY}" == true ]]; then
+        show_plugins_category
         apply_display
         say_screen_off
     fi

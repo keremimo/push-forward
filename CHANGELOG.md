@@ -26,6 +26,8 @@ between minor versions).
 
 ### Fixed
 
+- Plugins that you copied by hand did not show in **Add Device** on the Push, because only an install on the Plugins page or the installer app turned on Push's **Plugins** category. Now `install.sh` turns it on when plugins are on the Push, and so does the switch **Scanning** when you turn it on. If scanning is on already and the category is missing, turn **Scanning** off and on again, or run `install.sh` again.
+
 - Push Manager: after you held Session or Note for a moment, Push could be in the wrong pad layout when you came back from Home or an app. Push Manager now reads the layout from Push's own lights
 
 - Windows plugins: a plugin's window that draws only after a change (Serum 2) was black until the first click, and showed each change one step late. Wine copied each picture to the window before the graphics driver had put it in. The driver now puts it in at once (`MESA_VK_WSI_PRESENT_MODE=immediate`), and DXVK holds a plugin to 60 pictures a second (`DXVK_FRAME_RATE=60`). Measured on a Push 3 with Serum 2. The page says "Wine needs an update" once more: press **Turn on** again, then **Restart Live**.

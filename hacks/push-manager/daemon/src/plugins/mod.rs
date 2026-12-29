@@ -57,7 +57,7 @@ use serde_json::{Value, json};
 use state::{RESTART, State};
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
@@ -91,6 +91,17 @@ const NEW: [&str; 2] = [
 ];
 /// In the folder of Push Display. There: Push shows its Plugins category.
 pub const FLAG: &str = "show-plugins";
+
+/// Push shows its Plugins category from the next start of the Push app. false: flag is there already,
+/// or no Push Display to read it. Err: text for the user.
+pub fn show_category(push_display: &Path) -> Result<bool, String> {
+    let flag = push_display.join(FLAG);
+    if !push_display.is_dir() || fs::metadata(&flag).is_ok() {
+        return Ok(false);
+    }
+    let done = fs::write(&flag, "").map(|()| true);
+    done.map_err(|e| format!("Push's own Plugins category could not be turned on: {e}"))
+}
 
 /// Live and the racks, for tests to play.
 trait Others: Send + Sync {
@@ -800,15 +811,16 @@ impl Plugins {
     fn turn_on(&self) -> Vec<String> {
         let mut notes = Vec::new();
         let folder = &self.owner.paths.push_display;
-        let flag = folder.join(FLAG);
         if !folder.is_dir() {
             let text = "Push Display is not installed, so Push does not show its Plugins category.";
             notes.push(text.into());
-        } else if fs::metadata(&flag).is_err() {
-            notes.push(match fs::write(&flag, "") {
-                Ok(()) => "Push's own Plugins category is on from the next restart.".into(),
-                Err(e) => format!("Push's own Plugins category could not be turned on: {e}"),
-            });
+        }
+        match show_category(folder) {
+            Ok(true) => {
+                notes.push("Push's own Plugins category is on from the next restart.".into())
+            }
+            Ok(false) => {}
+            Err(e) => notes.push(e),
         }
         if !self.others.racks_are_on() {
             notes.push(match self.others.racks_on() {

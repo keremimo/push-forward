@@ -56,6 +56,8 @@ When it deploys `push-manager` (or all hacks), `install.sh` also copies `remote-
 
 `push-display` is handled by `./scripts/install.sh`. It copies `push_hook.so` and the start check (`start-guard`, `guard-watch`, `known-os`). Its `service.initd` puts the line that asks the start check into Push3's init script, and restarts Push3 once. If the Push has no `timeout` program, the line is left out, and our screen is off after the next start. The script says so: turn the Push off and on, and use `uninstall.sh` before an AbletonOS update. For a standalone re-deploy of `push-display`, use `deploy.sh` below.
 
+If a VST3 plugin is in `/data/.vst3`, an install of `push-display` (or all hacks) also turns on Push's own **Plugins** category: see [vst3-on-push3.md](vst3-on-push3.md#pushs-own-plugins-category). `--repair` does not change it.
+
 A full install does not turn the screen on again if you pressed **Prepare for update** before, or if Live or the Push app stopped several times. It says so at the end. After **Prepare for update**, `./scripts/install.sh --repair` brings the screen and your hacks back.
 
 It says what it finds on the Push: this software with its version, or the original "Push Hack by Federico Pepe". For the original it asks once: "Your add-ons, plugins and files stay. Its programs are replaced. Go on? [y/N]". `--yes` means yes. A build of ours from before 2026-12-23 counts as the original.

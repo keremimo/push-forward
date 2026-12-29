@@ -132,6 +132,42 @@ fn vst3_set_changes_flag_and_restarts() {
     b.part.took(&["Restart", "Restart over"]);
 }
 
+/// Scanned plugins do not show on Push without its Plugins category. Off leaves it as it is.
+#[test]
+fn vst3_on_shows_the_plugins_category() {
+    let b = Bench::new(Some(0), blind());
+    let folder = b.part.owner.paths.push_display.clone();
+    let flag = folder.join(crate::plugins::FLAG);
+    let ask = |body| {
+        assert_eq!(b.ask("POST", body).0, 200);
+        b.idle();
+        b.get()
+    };
+    // no Push Display: scanning goes on all the same
+    fs::remove_dir(&folder).unwrap();
+    let state = ask(ON);
+    assert_eq!(
+        (&state["state"], &state["error"]),
+        (&json!("on"), &json!(null))
+    );
+    assert!(!folder.exists());
+    fs::create_dir(&folder).unwrap();
+    assert_eq!(ask(OFF)["state"], "off");
+    assert!(!flag.exists());
+    assert_eq!(ask(ON)["state"], "on");
+    assert!(flag.exists());
+    assert_eq!(ask(OFF)["state"], "off");
+    assert!(flag.exists());
+    // cannot be written: the page says so, and scanning is on
+    fs::remove_file(&flag).unwrap();
+    std::os::unix::fs::symlink("no/such", &flag).unwrap();
+    let state = ask(ON);
+    let error = state["error"].as_str().unwrap_or_default();
+    let no = "Push's own Plugins category could not be turned on: No such file or directory";
+    assert!(error.starts_with(no), "{state}");
+    assert_eq!(state["state"], "on");
+}
+
 #[test]
 fn vst3_same_value_does_nothing() {
     let b = Bench::new(Some(1), blind());

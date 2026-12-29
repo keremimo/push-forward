@@ -31,6 +31,7 @@ test-scripts:
 	sh scripts/test/ok.sh programs_test $(BOX_RUST) sh /repo/scripts/test/programs_test.sh
 	sh scripts/test/ok.sh repair_test $(BOX) bash /repo/scripts/test/repair_test.sh
 	sh scripts/test/ok.sh links_test $(BOX) bash /repo/scripts/test/links_test.sh
+	sh scripts/test/ok.sh category_test $(BOX) bash /repo/scripts/test/category_test.sh
 	sh scripts/test/ok.sh name_test bash scripts/test/name_test.sh
 	sh scripts/test/ok.sh moveover_test bash scripts/test/moveover_test.sh
 

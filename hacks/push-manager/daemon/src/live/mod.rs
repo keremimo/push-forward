@@ -17,6 +17,7 @@ mod windows;
 use crate::link::Turn;
 use crate::log;
 use crate::owner::{Busy, Now, Owner};
+use crate::plugins;
 use crate::system::json_answer;
 use crate::web::{Refused, work};
 use axum::Router;
@@ -409,9 +410,15 @@ impl Live {
             if !self.owner.app.link.open() {
                 return; // we end. Live runs
             }
+            // before the stop: Push app reads it at its start. Off: stays, plugins page may need it
+            let category = match scan {
+                Some(true) => self.show_category(),
+                _ => String::new(),
+            };
             stack.restart(|stack, until| {
                 if let Some(on) = scan {
-                    stack.step = self.set_flag(on, until);
+                    let step = self.set_flag(on, until);
+                    stack.step = format!("{step} {category}").trim().into();
                 }
                 rest = work.take().map(|work| work.stopped(until));
             });
@@ -430,6 +437,16 @@ impl Live {
         if let Some(rest) = rest.or_else(|| work.map(Work::skipped)) {
             rest.after();
         }
+    }
+
+    /// Without its Plugins category, Push does not show what Live scanned. Gives what the page must say.
+    fn show_category(&self) -> String {
+        let done = plugins::show_category(&self.owner.paths.push_display);
+        let Err(e) = done else {
+            return String::new();
+        };
+        log::line(&e);
+        sentence(&e)
     }
 
     /// Gives what the page must say.

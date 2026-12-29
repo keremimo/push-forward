@@ -510,7 +510,7 @@ Live runs, and do not change a plugin that Push Manager installed: use the page 
 
 The **Restart Live** button of the Plugins page turns scanning on when a plugin that Push Manager installed needs it. It does not do this for a plugin that you copied by hand.
 
-The easy way: open the **System** tab of Push Manager and press **Turn on** in the **VST3 PLUGINS** card, or press button 8 (the last button under the screen) in the PLUGINS tab of the Shadow UI and press it again to confirm. Both do the steps below and restart the stack. The Live set is lost. To do it by hand, use the commands that follow.
+The easy way: open the **System** tab of Push Manager and press **Turn on** in the **VST3 PLUGINS** card, or press button 8 (the last button under the screen) in the PLUGINS tab of the Shadow UI and press it again to confirm. Both do the steps below, turn on [Push's own Plugins category](#pushs-own-plugins-category), and restart the stack. The Live set is lost. To do it by hand, use the commands that follow.
 
 Live reads the flag only at start, and a change to the file while Live runs has no effect (tested 2026-11-09). So stop the Push stack first, change the file, and start the stack again. In two tests Live did not write its own value back to the file when the stack stopped.
 
@@ -958,8 +958,14 @@ Tested on a Push 3 with AbletonOS 3.23 and Live 12.4.17 (2026-12-22), with Surge
 
 Push's Add Device list has a **Plugins** category of its own. The Push app hides it
 when it runs with no Live window (`faceless`), which is always the case on the
-standalone Push. The display hook can show it. An install on the Plugins page turns it
-on, and it shows after the next restart. To turn it on by hand, make one file, then
+standalone Push. The display hook can show it. It needs Push Display. These turn it on,
+and it shows after the next restart of the Push app:
+
+- an install on the Plugins page
+- **Scanning**, when you turn it on in the **VST3 PLUGINS** card
+- the installer app and `./scripts/install.sh`, if a plugin is in `/data/.vst3`
+
+To turn it on by hand, make one file, then
 restart the Push app and Live (the open Set is lost, so save it first):
 
 ```bash
