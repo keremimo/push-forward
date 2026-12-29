@@ -29,8 +29,9 @@ Every script that connects to the Push calls it, most through
 
 `brand.env` in the repo root holds the product's name and all its addresses, as
 plain `KEY="value"` lines: `NAME`, `SLUG`, `REPO`, `UPDATE_URL`, `CATALOG_URL`,
-`HOME_URL`, `HELP_URL`, `BRIDGE_URL`. An empty `UPDATE_URL` means: this build never asks for
-updates. An empty `REPO` means: we have no repo at GitHub yet. An empty
+`HOME_URL`, `HELP_URL`, `INSTALLER_HELP_URL`, `BRIDGE_URL`. **Get help** in the installer app opens
+`INSTALLER_HELP_URL`, the web pages of Push Manager link to `HELP_URL`. An empty `UPDATE_URL` means:
+this build never asks for updates. An empty `REPO` means: we have no repo at GitHub yet. An empty
 `BRIDGE_URL` means: Windows plugins cannot be turned on, except with the file in
 `parts/` (see "Wine and yabridge").
 

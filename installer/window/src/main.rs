@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder
 
 const NAME: &str = env!("APP_NAME");
 const SLUG: &str = env!("APP_SLUG");
-const HELP: &str = env!("APP_HELP_URL");
+const HELP: &str = env!("APP_INSTALLER_HELP_URL");
 
 struct App {
     /// Key of this computer, and the Push that we know.
