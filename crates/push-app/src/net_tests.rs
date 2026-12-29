@@ -3,9 +3,12 @@
 use crate::home::{self, Home};
 use crate::http::Poster;
 use crate::live::{self, LiveMsg};
+use crate::screen;
 use serde_json::json;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::Duration;
@@ -170,4 +173,87 @@ fn live_says_its_version_first() {
     assert_eq!(next(), LiveMsg::Lost);
     tx.send(&json!({"id": 2})); // nobody there: no harm
     assert_eq!(next(), LiveMsg::Up("0.7.0".into())); // one Lost, not two
+}
+
+/// What Push Manager says of the screen, one look after the other. Each line with the number of its look.
+fn screen_lines(looks: Vec<(&'static str, &'static str)>) -> Vec<(usize, String)> {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let look = Arc::new(AtomicUsize::new(0));
+    let (n, (done, end)) = (look.clone(), channel());
+    thread::spawn(move || {
+        let answer = |path: &str, body: &str| {
+            let mut s = l.accept().unwrap().0;
+            n.fetch_add(usize::from(path.ends_with("status")), SeqCst); // the look before is done
+            assert!(head(&mut s).starts_with(&format!("GET {path} HTTP/1.0\r\n")));
+            let code = if body.is_empty() { "503 X" } else { "200 OK" };
+            s.write_all(format!("HTTP/1.0 {code}\r\n\r\n{body}").as_bytes())
+                .unwrap();
+        };
+        for (status, guard) in looks {
+            answer("/api/display/status", status);
+            if status == THERE {
+                answer("/api/safestart", guard);
+            }
+        }
+        let _late = l.accept(); // the next look: all before it is done
+        done.send(()).unwrap();
+    });
+    let (tx, rx) = channel();
+    thread::spawn(move || {
+        screen::watch(addr, Duration::ZERO, |line| {
+            tx.send((look.load(SeqCst), line.to_owned())).is_ok()
+        });
+    });
+    end.recv_timeout(WAIT).unwrap();
+    rx.try_iter().collect()
+}
+const THERE: &str = r#"{"connected":true,"direct":false}"#;
+const NOT_THERE: &str = r#"{"connected":false,"direct":false}"#;
+const ON: &str = r#"{"screen":"on","reason":""}"#;
+const CRASHES: &str = r#"{"screen":"off","reason":"crashes"}"#;
+
+/// Push Manager is there, Push Display is not: said once for each change. One look is nothing: Push's own app starts
+/// again. No answer says nothing about the screen: `home` has a line for that.
+#[test]
+fn says_when_push_display_is_missing() {
+    let got = screen_lines(vec![
+        (NOT_THERE, ""),
+        (THERE, ON),
+        (NOT_THERE, ""),
+        ("", ""),
+        (NOT_THERE, ""),
+        (NOT_THERE, ""), // 6
+        (NOT_THERE, ""),
+        (THERE, ON), // 8
+        (THERE, ON),
+        ("no json", ""),
+        (r#"{"connected":7}"#, ""),
+        (NOT_THERE, ""),
+        (NOT_THERE, ""), // 13
+    ]);
+    let missing = "screen: Push Manager is there, but Push Display is not. No picture shows";
+    let back = "screen: Push Display is there again";
+    assert_eq!(
+        got,
+        [(6, missing), (8, back), (13, missing)].map(|(n, l)| (n, l.to_owned()))
+    );
+}
+
+/// The start check left the hook out. Its file is still there from before, so Push Manager is connected.
+#[test]
+fn says_when_push_started_without_push_display() {
+    let got = screen_lines(vec![
+        (THERE, CRASHES),
+        (THERE, CRASHES), // 2
+        (THERE, CRASHES),
+        (THERE, ""), // an older Push Manager does not know: no news
+        (THERE, ON), // 5
+        // the screen without Push's app, over USB
+        (r#"{"connected":true,"direct":true}"#, ""),
+        (r#"{"connected":true,"direct":true}"#, ""),
+    ]);
+    let out = "screen: Push has started without Push Display (reason: crashes). No picture shows";
+    let back = "screen: Push Display is there again";
+    assert_eq!(got, [(2, out), (5, back)].map(|(n, l)| (n, l.to_owned())));
 }

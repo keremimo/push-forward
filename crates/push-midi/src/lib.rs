@@ -16,7 +16,7 @@ mod settle;
 mod sys;
 
 pub use event::{Event, Raw, events, kind, raw};
-pub use listen::{Got, Names, Source, listen};
+pub use listen::{Got, Names, Source, listen, listen_all};
 pub use out::Out;
 pub use ports::{Addr, Caps, Port, find, parse_ports, ports, subscribed, unread};
 pub use settle::{Settled, wait_settled};

@@ -1,7 +1,7 @@
 //! One connection to the sequencer: which bytes go to the kernel, and how its answers are read.
 //! [`Kernel`] is the kernel itself (sys.rs) or, in tests, a stand-in.
 
-pub use crate::listen::listen_on;
+pub use crate::listen::{listen_all_on, listen_on};
 pub use crate::out::{open_on, out_from};
 pub use crate::settle::settle_time;
 use crate::{Addr, Settled, Stop, sys};

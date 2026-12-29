@@ -272,10 +272,12 @@ This means **display-owning hacks have a hard runtime dependency on
 push-manager + push-display also being installed and running** — declare it
 explicitly:
 - State it in the hack's `hack.json` description and README.
-- Add a dependency-watcher that polls `GET /api/display/status`
+- In Rust, `push_app::run` watches the dependency for you (`push-app/src/screen.rs`, `home.rs`). In another language, add a dependency-watcher that polls `GET /api/display/status`
   (`{"connected": bool}`) at startup and periodically, logging a clear,
   state-transition-only warning distinguishing "push-manager unreachable"
   from "push-manager up but push-display's framebuffer not connected".
+  `connected` is only the file, which stays when a start leaves the hook out:
+  ask `GET /api/safestart` too (`screen` is `off`).
   Without this, a hack that silently no-ops every display call because a
   dependency isn't installed is very hard to diagnose from the logs.
 
@@ -290,7 +292,8 @@ Hack Harmony (`push_app::harmony`, spec in
 - A follower opens its own writable port, connects it to every
   `* Harmony` port except its own, and tries again every few seconds (the
   kernel gives a restarted app the same client number, so subscribe again
-  and treat EBUSY as "still connected").
+  and treat EBUSY as "still connected"). `push_midi::listen_all` with
+  `harmony::Follower` does all of this.
 - Announce a change `delta` clock pulses before it happens; both sides
   count Live's clock from the same Start.
 - A hack that must keep playing while another app has the surface needs an

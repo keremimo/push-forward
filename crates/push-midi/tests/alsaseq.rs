@@ -3,7 +3,7 @@
 mod fake;
 
 use fake::Fake;
-use push_midi::kernel::{Client, Request, listen_on, settle_time};
+use push_midi::kernel::{Client, Request, listen_all_on, listen_on, settle_time};
 use push_midi::{
     Addr, Caps, Event, Got, Names, Source, Stop, events, find, kind, parse_ports, raw, subscribed,
 };
@@ -520,4 +520,181 @@ fn no_device_here() {
     k.plan("open", &[2]);
     let e = Client::open(k).err().unwrap();
     assert_eq!(e.raw_os_error(), Some(2));
+}
+
+const A: Addr = Addr {
+    client: 150,
+    port: 0,
+};
+const B: Addr = Addr {
+    client: 151,
+    port: 2,
+};
+
+/// What a follower gets, with the time: all ports called "... Harmony", but not ours.
+fn follow(k: &Fake) -> Vec<String> {
+    let mut got = Vec::new();
+    let wanted = |name: &str| name.ends_with(" Harmony") && name != "Ours Harmony";
+    listen_all_on(k, ME, wanted, &Stop::new().unwrap(), |g| {
+        let now = k.state().now;
+        got.push(match g {
+            Got::Connected { from } => format!("{now} {}:{}", from.client, from.port),
+            Got::Event(Event::Fixed { from, data, .. }) => {
+                format!("{now} {}:{} cc {}", from.client, from.port, data[8])
+            }
+            Got::Event(Event::SysEx { bytes, .. }) => format!("{now} sysex {}", bytes.len()),
+            Got::Lost => format!("{now} lost"),
+        });
+    });
+    got
+}
+
+fn from(a: Addr, value: u8) -> Vec<u8> {
+    let mut e = button(value);
+    (e[12], e[13]) = (a.client, a.port);
+    e
+}
+
+/// All senders at once, in any order, over one port that stays the same.
+#[test]
+fn all_that_are_wanted() {
+    let k = Fake::new();
+    k.port(A, "Stacks Harmony", "RWeX");
+    let ours = Addr {
+        client: 152,
+        port: 0,
+    };
+    k.port(ours, "Ours Harmony", "RWeX");
+    let other = Addr {
+        client: 153,
+        port: 0,
+    };
+    k.port(other, "Stacks Out", "RWeX");
+    let deaf = Addr {
+        client: 154,
+        port: 0,
+    };
+    k.port(deaf, "Deaf Harmony", "-We-");
+    k.step(1000, |k| k.send(&from(A, 1)));
+    k.step(2000, |k| k.port(B, "Riffs Harmony", "RWeX"));
+    k.step(6000, |k| {
+        k.send(&from(A, 2));
+        k.send(&from(B, 3));
+    });
+    k.step(7000, |k| k.gone(A));
+    k.step(30_000, |k| k.send(&from(B, 4)));
+    assert_eq!(
+        follow(&k),
+        [
+            "0 150:0",
+            "1000 150:0 cc 1",
+            "5000 151:2",
+            "6000 150:0 cc 2",
+            "6000 151:2 cc 3",
+            "30000 151:2 cc 4"
+        ]
+    );
+    let opened = |s: &str| k.state().trace.iter().filter(|l| l[0] == s).count();
+    assert_eq!((opened("open"), opened("close")), (1, 1));
+}
+
+/// Nobody is there yet: our port is, so a track of Live can already send to it.
+#[test]
+fn waits_with_an_open_port() {
+    let k = Fake::new();
+    k.step(12_000, |k| k.port(A, "Stacks Harmony", "RWeX"));
+    k.step(20_000, |_| {});
+    assert_eq!(follow(&k), ["15000 150:0"]);
+    let s = k.state();
+    assert_eq!(s.trace.iter().filter(|l| l[0] == "open").count(), 1);
+    assert_eq!(s.log, ["15000 In: hears 150:0"]);
+}
+
+/// A sender that restarted has its old address back, and nobody listens to it.
+#[test]
+fn a_sender_that_restarted() {
+    let k = Fake::new();
+    k.port(A, "Stacks Harmony", "RWeX");
+    k.port(B, "Riffs Harmony", "RWeX");
+    k.step(6000, |k| k.port(A, "Stacks Harmony", "RWeX"));
+    k.step(11_000, |k| k.send(&from(A, 1)));
+    assert_eq!(
+        follow(&k),
+        ["0 150:0", "0 151:2", "10000 150:0", "11000 150:0 cc 1"]
+    );
+}
+
+/// The list does not show the connections, but the kernel has them (EBUSY): nothing new.
+#[test]
+fn connections_not_in_the_list() {
+    let k = Fake::new();
+    k.port(A, "Stacks Harmony", "RWeX");
+    k.step(6000, |k| k.state().hide = true);
+    k.step(30_000, |k| k.send(&from(A, 1)));
+    assert_eq!(follow(&k), ["0 150:0", "30000 150:0 cc 1"]);
+}
+
+/// One that refuses does not keep the others away, and is tried again. One line for it, not one each 5 s.
+#[test]
+fn one_that_refuses() {
+    let k = Fake::new();
+    k.port(A, "Stacks Harmony", "RWeX");
+    k.port(B, "Riffs Harmony", "RWeX");
+    k.plan("SUBSCRIBE_PORT", &[1, 0, 1, 1]);
+    k.step(20_000, |_| {});
+    assert_eq!(follow(&k), ["0 151:2", "15000 150:0"]);
+    let s = k.state();
+    let no = s.log.iter().filter(|l| l.contains("150:0: ")).count();
+    assert_eq!(no, 1, "{:?}", s.log);
+}
+
+/// Too many events: said for each sender. Our own file breaks: a new one, with all of them.
+#[test]
+fn all_after_a_loss() {
+    let k = Fake::new();
+    k.port(A, "Stacks Harmony", "RWeX");
+    k.port(B, "Riffs Harmony", "RWeX");
+    k.step(1000, |k| (0..201).for_each(|_| k.send(&from(A, 1))));
+    k.step(2000, |k| k.plan("read", &[19]));
+    k.step(8000, |k| k.send(&from(B, 2)));
+    assert_eq!(
+        follow(&k),
+        [
+            "0 150:0",
+            "0 151:2",
+            "1000 150:0",
+            "1000 151:2",
+            "2000 lost",
+            "7000 150:0",
+            "7000 151:2",
+            "8000 151:2 cc 2"
+        ]
+    );
+}
+
+/// The list was cut once and showed only one of them. Both are still connected, so both are told of a loss.
+#[test]
+fn a_list_that_was_cut() {
+    let k = Fake::new();
+    k.port(A, "Stacks Harmony", "RWeX");
+    k.port(B, "Riffs Harmony", "RWeX");
+    k.step(4000, |k| k.state().cut = Some(A));
+    k.step(6000, |k| k.state().cut = None);
+    k.step(11_000, |k| (0..201).for_each(|_| k.send(&from(A, 1))));
+    assert_eq!(
+        follow(&k),
+        ["0 150:0", "0 151:2", "11000 150:0", "11000 151:2"]
+    );
+}
+
+/// Another program has connected it to our port before we did: it sends to us, so we say so.
+#[test]
+fn connected_by_somebody_else() {
+    let k = Fake::new();
+    k.port(A, "Stacks Harmony", "RWeX");
+    k.state().hide = true;
+    k.plan("SUBSCRIBE_PORT", &[16]);
+    k.step(20_000, |_| {});
+    let got = follow(&k);
+    assert_eq!(got.first().unwrap(), "0 150:0", "{got:?}");
 }

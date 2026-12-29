@@ -59,7 +59,9 @@ Example: A minor in C major, starting 6 clocks from now, playing:
 ### Type 02: ALIVE
 
 No body. A sender sends it about once a second when it has nothing new to
-say, so a follower can tell a quiet sender from one that has gone.
+say, so a follower can tell a quiet sender from one that has gone. A sender
+can send its HARMONY again in place of it, with delta 0, while no announced
+change is still to come. Then a follower that starts later knows the chord too.
 
 ### Type 03: BYE
 
@@ -81,6 +83,12 @@ each later clock adds one.
   held down) it sends with delta 0.
 - When the transport stops, a sender sends the chord the next Start will
   play, marked armed.
+- A newer message counts from its own time on. So a follower drops what the
+  sender announced before for that time or later. A message with delta 0
+  drops all of it.
+- Live sends its clock only to a port that has **Sync** on in Push's MIDI
+  settings. A follower without a clock can count the time instead, as at
+  120 beats a minute: 6 pulses are 125 ms.
 
 Measured on a Push with Stacks sending: a follower started each new chord
 within 3 ms of Stacks, and every note it played followed the chord Stacks
@@ -107,8 +115,26 @@ let harmony = Harmony { key: Some(0), scale: MAJOR, root: Some(9), chord: 0x89, 
 out.sysex(Addr::LISTENERS, &Message::Harmony { harmony, after: 6 }.bytes())?;
 ```
 
-A follower gives the bytes of each SysEx to `Message::read`. `None` means that
-it is not ours, or broken.
+A follower:
+
+```rust
+use push_app::harmony::Follower;
+
+let wanted = |port: &str| port.ends_with(" Harmony") && port != "Riffs Harmony"; // not our own
+push_midi::listen_all(&settled, names, wanted, &stop, |got| {
+    follower.lock().unwrap().got(&got, start.elapsed());
+});
+// before each step
+let now = follower.lock().unwrap().now(start.elapsed()); // Some((address of the sender, Harmony))
+```
+
+`listen_all` finds each sender within 5 seconds, also one that restarts. Its port is
+there all the time, so a Live track can send to it too. `Follower` keeps the rules
+of "Timing" and "Many apps": it follows the first sender that plays, for as long as that one plays,
+or the one given to `choose`. To move a change to the nearest step is up to you. A whole add-on:
+[`examples/follower.rs`](../crates/push-app/examples/follower.rs).
+
+To read one message alone, use `Message::read`. `None` means that it is not ours, or broken.
 
 ## Many apps
 

@@ -3,6 +3,7 @@
 use crate::home::{self, Home};
 use crate::http::Poster;
 use crate::live::{self, LiveMsg};
+use crate::screen;
 use crate::store;
 use crate::web::{self, Answer, Pages, Request};
 use push_draw::{Canvas, FRAME_H, FRAME_W, Frame, encode, new_frame};
@@ -12,7 +13,10 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool,
+    Ordering::{AcqRel, Relaxed},
+};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
@@ -26,6 +30,8 @@ const CARD_PAUSE: Duration = Duration::from_millis(500);
 const WEB: Duration = Duration::from_secs(10);
 /// Between two writes of the settings.
 const SAVE_PAUSE: Duration = Duration::from_secs(1);
+/// Between two looks for Push Display.
+const LOOK: Duration = Duration::from_secs(15);
 
 /// Who the add-on is.
 #[derive(Clone, Copy, Debug)]
@@ -45,6 +51,9 @@ pub struct Config {
 
 /// The add-on itself. All of it runs in one thread: never wait in here.
 pub trait App {
+    /// Once, before all news. For an add-on with threads of its own: give each a clone.
+    fn start(&mut self, _wake: Wake) {}
+
     /// `now`: since the start of the program.
     fn on(&mut self, news: News, now: Duration, out: &mut Out);
 
@@ -71,6 +80,8 @@ pub enum News {
     /// Each 25 ms, only while the screen is ours.
     Tick,
     Live(LiveMsg),
+    /// One of your own threads called [`Wake::wake`]. Also while the screen is not ours.
+    Woken,
     /// A pad, or a finger on a knob. Only while the screen is ours. Let go: velocity 0.
     Note {
         note: u8,
@@ -89,6 +100,35 @@ pub enum News {
         cc: u8,
         value: u8,
     },
+}
+
+/// Lets a thread of the add-on reach its [`App`]: put what you have where both find it (a channel, a mutex), then `wake`.
+/// [`News::Woken`] comes, once for many calls, so take all that is there. Not for the thread that makes sound: that one
+/// must not wait. The loop looks at its values in [`News::Tick`].
+#[derive(Clone, Debug)]
+pub struct Wake {
+    tx: Sender<Inside>,
+    /// The loop did not hear of the last one yet.
+    waits: Arc<AtomicBool>,
+}
+
+impl Wake {
+    fn new(tx: Sender<Inside>) -> Self {
+        let waits = Arc::default();
+        Self { tx, waits }
+    }
+
+    pub fn wake(&self) {
+        // both with AcqRel: if it waits already, the loop still sees what we put there before
+        if !self.waits.swap(true, AcqRel) {
+            let _ = self.tx.send(Inside::Woken);
+        }
+    }
+
+    /// Before the add-on looks: what comes from now on needs a new one.
+    fn taken(&self) {
+        self.waits.swap(false, AcqRel);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,6 +259,7 @@ impl Out<'_> {
 }
 
 /// What the threads tell the one that works.
+#[derive(Debug)]
 enum Inside {
     News(News),
     /// Push is there: send lights to this port.
@@ -226,6 +267,7 @@ enum Inside {
     NewSession,
     /// Push Manager gave us the buttons again.
     Input,
+    Woken,
     Web(Request, Instant, SyncSender<Answer>),
 }
 
@@ -450,6 +492,8 @@ fn work(
         input: false,
     };
     let mut focus = News::Focus { device_view: false };
+    let wake = Wake::new(sides.tx.clone());
+    app.start(wake.clone());
     let mut ticked = Instant::now();
     loop {
         let got = if kept.open {
@@ -470,6 +514,10 @@ fn work(
                 None
             }
             Some(Inside::News(n)) => Some(n),
+            Some(Inside::Woken) => {
+                wake.taken();
+                Some(News::Woken)
+            }
             Some(Inside::Push(at)) => {
                 kept.push = Some(at);
                 Some(News::Push)
@@ -579,6 +627,13 @@ pub fn run<A: App>(config: Config, make: impl FnOnce(&Value) -> A) {
     };
     let saved = store::load(&at.data);
     let mut app = make(&saved);
+    let manager = at.manager;
+    thread::spawn(move || {
+        screen::watch(manager, LOOK, |line| {
+            eprintln!("{line}");
+            true
+        });
+    });
     let (sides, rx) = start(config, at);
     let port = |what| &*Box::leak(format!("{} {what}", config.name).into_boxed_str()); // twice in a program's life
 

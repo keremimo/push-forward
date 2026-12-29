@@ -108,7 +108,7 @@ fn say(s: &mut TcpStream, event: &str) {
 }
 
 /// Says what it hears, and does what a button tells it.
-struct Probe(Sender<News>);
+struct Probe(Sender<News>, Sender<Wake>);
 
 const DRAW: u8 = 20;
 const DRAW_MANY: u8 = 21;
@@ -144,6 +144,10 @@ fn paint(c: &mut Canvas, red: u8) {
 }
 
 impl App for Probe {
+    fn start(&mut self, wake: Wake) {
+        self.1.send(wake).unwrap();
+    }
+
     fn on(&mut self, news: News, _: Duration, out: &mut Out) {
         match news {
             News::Tick => return, // too many to look at
@@ -162,6 +166,7 @@ impl App for Probe {
             News::Control { cc: INPUT, value } => out.input(value > 0),
             News::Control { cc: OPEN, .. } => out.open(),
             News::Control { cc: SAVE_IT, value } => out.save(json!({"grid": value})),
+            News::Woken => out.card(["WOKEN".into(), String::new()]),
             News::Blur => {
                 // too late: both are Live's again
                 out.frame(|c| paint(c, 255));
@@ -185,6 +190,7 @@ struct Rig {
     lamps: Receiver<(Addr, Light)>,
     tx: Sender<Inside>,
     open: Arc<AtomicBool>,
+    wake: Wake,
 }
 
 /// A folder of its own for the settings, not there yet.
@@ -226,8 +232,9 @@ fn rig_at(
     let (tx, open) = (sides.tx.clone(), sides.open.clone());
     let (n, news) = channel();
     let (l, lamps) = channel();
+    let (w, wakes) = channel();
     thread::spawn(move || {
-        work(&rx, &sides, saved, &mut Probe(n), &|at, light| {
+        work(&rx, &sides, saved, &mut Probe(n, w), &|at, light| {
             l.send((at, light)).unwrap()
         })
     });
@@ -236,6 +243,7 @@ fn rig_at(
         lamps,
         tx,
         open,
+        wake: wakes.recv_timeout(WAIT).unwrap(),
     }
 }
 
@@ -850,4 +858,34 @@ fn the_port_of_the_page_is_in_hack_json() {
         assert_eq!(port(none), None, "{none}");
     }
     assert_eq!(read_args("braids", std::iter::empty()).unwrap().web, None);
+}
+
+/// The add-on's own thread has something for the loop, also while the screen is not ours.
+#[test]
+fn a_thread_of_the_add_on_wakes_the_loop() {
+    let m = manager();
+    let r = rig(m.addr, nobody());
+    let session = m.sessions.recv_timeout(WAIT).unwrap();
+    let wake = r.wake.clone();
+    thread::spawn(move || wake.wake()).join().unwrap();
+    r.until(&News::Woken);
+    let (path, body) = m.posts.recv_timeout(WAIT).unwrap();
+    assert_eq!(path, "/api/surface/status");
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["lines"], json!(["WOKEN", ""]));
+    r.wake.wake();
+    r.until(&News::Woken); // each time again
+    drop(session);
+}
+
+/// Not one news for each: a fast thread must not fill the queue of a slow add-on.
+#[test]
+fn many_wakes_are_one_news() {
+    let (tx, rx) = channel();
+    let wake = Wake::new(tx);
+    (0..1000).for_each(|_| wake.clone().wake());
+    assert_eq!(rx.try_iter().count(), 1);
+    wake.taken();
+    wake.wake();
+    assert_eq!(rx.try_iter().count(), 1);
 }

@@ -3,6 +3,8 @@
 //!
 //! Notes of an octave are 0 to 11, from C. A set of them is a mask: bit n is n semitones above the key or the root.
 
+use push_midi::{Addr, Event, Got, kind};
+use std::collections::VecDeque;
 use std::time::Duration;
 
 /// What a sender plays.
@@ -399,6 +401,157 @@ fn alike(notes: &[f64; 12], profile: &[f64; 12], key: u8) -> f64 {
         0.
     } else {
         ab / (aa * bb).sqrt()
+    }
+}
+
+/// A sender that says nothing for so long is gone.
+const GONE: Duration = Duration::from_secs(3);
+/// No clock for so long: Live stands, or sends us none. More than one clock at 20 beats a minute.
+const NO_CLOCK: Duration = Duration::from_millis(500);
+/// One clock at 120 beats a minute.
+const CLOCK: Duration = Duration::from_micros(20_833);
+
+#[derive(Clone, Copy, Debug)]
+struct Announced {
+    /// Clocks until it is true.
+    left: u16,
+    /// When it is, if there is no clock.
+    at: Duration,
+    harmony: Harmony,
+}
+
+/// What one sender plays.
+#[derive(Clone, Debug)]
+struct Sender {
+    from: Addr,
+    heard: Duration,
+    now: Harmony,
+    /// The nearest first.
+    next: VecDeque<Announced>,
+}
+
+impl Sender {
+    /// What is true by now comes in.
+    fn take(&mut self, due: impl Fn(&Announced) -> bool) {
+        while let Some(a) = self.next.front().filter(|a| due(a)) {
+            self.now = a.harmony;
+            self.next.pop_front();
+        }
+    }
+}
+
+/// Whom to follow, and what they play now. It follows the first one that plays, for as long as that one plays, or the one
+/// that the user chose. Give it all that `push_midi::listen_all` gives.
+#[derive(Clone, Debug, Default)]
+pub struct Follower {
+    all: Vec<Sender>,
+    chosen: Option<Addr>,
+    /// Now, if nobody is chosen.
+    of: Option<Addr>,
+    /// The last clock.
+    clock: Option<Duration>,
+}
+
+impl Follower {
+    /// Takes our messages and Live's clock out of what the listener gives.
+    pub fn got(&mut self, got: &Got<'_>, now: Duration) {
+        match got {
+            Got::Event(Event::SysEx { from, bytes }) => {
+                if let Some(m) = Message::read(bytes) {
+                    self.hear(*from, m, now);
+                }
+            }
+            Got::Event(Event::Fixed { kind, .. }) if *kind == kind::CLOCK => self.clock(now),
+            Got::Event(_) => {}
+            // it can be another program now, or its last words are lost
+            Got::Connected { from } => self.all.retain(|s| s.from != *from),
+            Got::Lost => self.all.clear(),
+        }
+    }
+
+    /// `now`: since any moment, for all calls the same.
+    pub fn hear(&mut self, from: Addr, m: Message, now: Duration) {
+        self.forget(now);
+        let clock = self.clocks(now);
+        let at = self.all.iter().position(|s| s.from == from);
+        match (m, at) {
+            (Message::Bye, Some(at)) => _ = self.all.remove(at),
+            (Message::Harmony { harmony, after }, at) => {
+                let at = at.unwrap_or_else(|| {
+                    self.all.push(Sender {
+                        from,
+                        heard: now,
+                        now: Harmony::default(),
+                        next: VecDeque::new(),
+                    });
+                    self.all.len() - 1
+                });
+                let s = &mut self.all[at];
+                s.heard = now;
+                // what was announced for later than this is not true any more
+                let due = now + CLOCK * after.into();
+                s.next
+                    .retain(|a| if clock { a.left < after } else { a.at < due });
+                if after == 0 {
+                    s.now = harmony;
+                } else {
+                    s.next.push_back(Announced {
+                        left: after,
+                        at: due,
+                        harmony,
+                    });
+                }
+            }
+            (_, Some(at)) => self.all[at].heard = now,
+            (_, None) => {}
+        }
+    }
+
+    /// For each clock of Live, before you play what is due then. Live sends it only to a port that has Sync on in Push's
+    /// MIDI settings. Without it, what a sender announces comes by the time, as at 120 beats a minute.
+    pub fn clock(&mut self, now: Duration) {
+        self.clock = Some(now);
+        for s in &mut self.all {
+            s.next
+                .iter_mut()
+                .for_each(|a| a.left = a.left.saturating_sub(1));
+            s.take(|a| a.left == 0);
+        }
+    }
+
+    /// Only this one from now on, also while it is silent. None: again the first that plays. A sender that starts again can
+    /// have another address: look for its name in `push_midi::ports` at each `Got::Connected`.
+    pub fn choose(&mut self, sender: Option<Addr>) {
+        self.chosen = sender;
+    }
+
+    /// Who plays, and what. None: nobody to follow.
+    pub fn now(&mut self, now: Duration) -> Option<(Addr, Harmony)> {
+        self.forget(now);
+        let plays = |a: Addr| self.all.iter().find(|s| s.from == a && s.now.live());
+        let s = match (self.chosen, self.of.and_then(plays)) {
+            (Some(a), _) => plays(a),
+            (None, Some(s)) => Some(s),
+            (None, None) => self.all.iter().find(|s| s.now.live()),
+        };
+        let found = s.map(|s| (s.from, s.now));
+        if self.chosen.is_none() {
+            self.of = found.map(|f| f.0);
+        }
+        found
+    }
+
+    /// Live's clock comes.
+    fn clocks(&self, now: Duration) -> bool {
+        self.clock
+            .is_some_and(|c| now.saturating_sub(c) <= NO_CLOCK)
+    }
+
+    fn forget(&mut self, now: Duration) {
+        self.all.retain(|s| now.saturating_sub(s.heard) < GONE);
+        if !self.clocks(now) {
+            self.all.iter_mut().for_each(|s| s.take(|a| a.at <= now));
+        }
     }
 }
 

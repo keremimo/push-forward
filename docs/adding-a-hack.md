@@ -109,7 +109,7 @@ hack either: push-manager takes it while your hack owns the surface.
 push-manager switches the display and the MIDI intercept for you. Pass the
 buttons that Live should keep (such as Play and Record) in `Config::pass`.
 If your hack stops while it owns the surface, push-manager shows Home and
-says so. See push-manager's README, "Home", for the details.
+says so. If Push Display is missing or this start of Push left it out, no picture shows: the log of your hack has a line that starts with `screen:`. See push-manager's README, "Home", for the details.
 
 ## A hack with a web page
 

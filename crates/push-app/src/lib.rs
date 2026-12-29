@@ -9,12 +9,13 @@ pub mod live;
 #[path = "../../../hacks/push-manager/daemon/src/names.rs"]
 mod names; // the same as Push Manager and Push Catalog
 mod run;
+mod screen;
 pub mod script;
 pub mod store;
 pub mod web;
 
 pub use live::LiveMsg;
-pub use run::{App, Config, Light, News, Out, To, run};
+pub use run::{App, Config, Light, News, Out, To, Wake, run};
 
 #[cfg(test)]
 mod net_tests;

@@ -15,7 +15,8 @@ between minor versions).
 - Push Manager: an app of Home can share Push's Session button (`"session_button": true` in its `hack.json`). It goes round between Live's clips and the app, and from the notes it shows the one you saw last. Only a short tap does this, when you let go of the button. If you hold it, it is Live's: from the notes you see the clips for that time only, as always. For the Arrangement add-on
 - For add-ons in Rust: the crate `push-app` has the session with Home, the buttons and lights, and the line to Live. An add-on writes only what it shows and does ([docs/adding-a-hack.md](docs/adding-a-hack.md), "In Rust"). It can keep settings for the next start, hears the pressure of the pads and the touch strip, can give the screen back or leave the buttons or the pads to Live, and sends only the lights that changed.
 - For add-ons in Rust: the crate `push-device` shows an add-on's instruments and effects in Live as devices. The plugin for Live is the same file, so Sets keep their devices. A rack that the user saved under the name of one of the add-on's own racks now stays ([docs/live-devices.md](docs/live-devices.md)).
-- For add-ons in Rust: `push-app` can serve the add-on's web page (`App::web`, and `Out::page` for all open pages), tell other add-ons its key and chord and follow theirs (`push_app::harmony`, [docs/harmony-sync.md](docs/harmony-sync.md)).
+- For add-ons in Rust: `push-app` can serve the add-on's web page (`App::web`, and `Out::page` for all open pages), tell other add-ons its key and chord and follow theirs (`push_app::harmony`, [docs/harmony-sync.md](docs/harmony-sync.md)). `push_midi::listen_all` hears all senders at once, and `Follower` picks whom to follow.
+- For add-ons in Rust: threads of the add-on can wake its loop (`Wake`, `News::Woken`), also while another program has the screen. If Push Display is missing or Push has started without it, the add-on's log says so.
 
 ### Removed
 

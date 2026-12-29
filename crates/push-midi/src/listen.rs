@@ -77,10 +77,45 @@ pub fn listen_on<K: Kernel>(
         Source::Named { or, .. } => or,
         Source::Fixed(a) => Some(a),
     };
+    again(kernel, me, stop, |kept| {
+        connection(kernel, me, source, &mut known, stop, kept, &mut on)
+    });
+}
+
+/// Listens to each port that others can read and whose name `wanted` likes, for example all that end in " Harmony". A new
+/// one is found within 5 s. Our port is there all the time, so anyone can also send to it directly: `from` says who.
+///
+/// `Connected` comes for each of them, also again after lost events. That one of them is gone is not said. `Lost`: our
+/// own connection is, and with it all of theirs. Runs in its own thread, as [`listen`].
+pub fn listen_all(
+    s: &Settled,
+    me: Names,
+    wanted: impl Fn(&str) -> bool,
+    stop: &Stop,
+    on: impl FnMut(Got<'_>),
+) {
+    listen_all_on(&sys::Linux::new(s), me, wanted, stop, on);
+}
+
+/// [`listen_all`] for tests.
+pub fn listen_all_on<K: Kernel>(
+    kernel: &K,
+    me: Names,
+    wanted: impl Fn(&str) -> bool,
+    stop: &Stop,
+    mut on: impl FnMut(Got<'_>),
+) {
+    again(kernel, me, stop, |kept| {
+        all(kernel, me, &wanted, stop, kept, &mut on)
+    });
+}
+
+/// Until `stop.stop()`: connects, and 5 s after it failed once more.
+fn again<K: Kernel>(kernel: &K, me: Names, stop: &Stop, mut connect: impl FnMut(&mut Kept) -> End) {
     let mut kept = Kept::default();
     let mut said = String::new();
     loop {
-        let why = match connection(kernel, me, source, &mut known, stop, &mut kept, &mut on) {
+        let why = match connect(&mut kept) {
             End::Stopped => return,
             End::Moved => continue, // at most each 5 s
             End::Failed(why) => why,
@@ -167,7 +202,7 @@ fn connection<K: Kernel>(
     if known.is_some() {
         *known = Some(from);
     }
-    let client = match connect(kernel, me, from) {
+    let client = match port(kernel, me).and_then(|c| c.subscribe(from).map(|()| c)) {
         Ok(c) => c,
         Err(e) => return End::Failed(format!("{}:{}: {e}", from.client, from.port)),
     };
@@ -226,14 +261,130 @@ fn connection<K: Kernel>(
     end
 }
 
-fn connect<K: Kernel>(kernel: &K, me: Names, from: Addr) -> io::Result<Client<K>> {
+/// All of `wanted`, over one port.
+fn all<K: Kernel>(
+    kernel: &K,
+    me: Names,
+    wanted: &impl Fn(&str) -> bool,
+    stop: &Stop,
+    kept: &mut Kept,
+    on: &mut impl FnMut(Got<'_>),
+) -> End {
+    let client = match port(kernel, me) {
+        Ok(c) => c,
+        Err(e) => return End::Failed(e.to_string()),
+    };
+    let mut from: Vec<Sends> = Vec::new();
+    let mut no = Vec::new(); // refused, and in the log
+    let mut check = kernel.now();
+    let mut look = false; // as in `connection`
+    let end = loop {
+        let left = check.saturating_sub(kernel.now());
+        if left.is_zero() {
+            check = kernel.now().saturating_add(PAUSE);
+            look = true;
+            kept.say_losses(kernel, me);
+            join(kernel, me, wanted, &client, &mut from, &mut no, on);
+            continue;
+        }
+        let woken = client.wait(stop, if look { Duration::ZERO } else { left });
+        match woken {
+            Woken::Stop => return End::Stopped,
+            Woken::Time if !look => continue,
+            Woken::Time | Woken::Data => {}
+        }
+        look = true;
+        match client.read(&mut kept.buf, woken == Woken::Data) {
+            Ok(Read::Bytes(bytes)) => events(bytes).for_each(|e| on(Got::Event(e))),
+            Ok(Read::Overrun) => {
+                kept.losses += 1;
+                kept.say_losses(kernel, me);
+                from.iter()
+                    .for_each(|s| on(Got::Connected { from: s.from }));
+            }
+            Ok(Read::Empty) => look = false,
+            Ok(Read::Again) => {}
+            Err(e) => break End::Broken(e.to_string()),
+        }
+    };
+    drop(client);
+    on(Got::Lost);
+    end
+}
+
+/// One that sends to us.
+struct Sends {
+    from: Addr,
+    /// So many lists in a row did not have it.
+    misses: u32,
+}
+
+/// The look at the list each 5 s: subscribes to those that do not send to us yet.
+fn join<K: Kernel>(
+    kernel: &K,
+    me: Names,
+    wanted: &impl Fn(&str) -> bool,
+    client: &Client<K>,
+    all: &mut Vec<Sends>,
+    no: &mut Vec<Addr>,
+    on: &mut impl FnMut(Got<'_>),
+) {
+    let list = kernel.list();
+    let there: Vec<_> = parse_ports(&list)
+        .into_iter()
+        .filter(|p| p.caps.read && p.addr != client.addr() && wanted(&p.name))
+        .map(|p| p.addr)
+        .collect();
+    // twice in a row: the list can be cut while another program goes away
+    all.retain_mut(|s| {
+        s.misses = if there.contains(&s.from) {
+            0
+        } else {
+            s.misses + 1
+        };
+        s.misses < 2
+    });
+    no.retain(|a| there.contains(a));
+    for at in there {
+        let known = all.iter().any(|s| s.from == at);
+        let new = if subscribed(&list, at, client.addr()) {
+            !known // another program has connected it to us
+        } else {
+            match client.subscribe(at) {
+                Ok(()) => true,
+                // it is connected, the list only did not show it
+                Err(e) if Errno::from_io_error(&e) == Some(Errno::BUSY) => !known,
+                Err(e) => {
+                    if !no.contains(&at) {
+                        kernel.log(&format!("{}: {}:{}: {e}", me.port, at.client, at.port));
+                        no.push(at);
+                    }
+                    false
+                }
+            }
+        };
+        if new {
+            kernel.log(&format!("{}: hears {}:{}", me.port, at.client, at.port));
+            no.retain(|a| *a != at);
+            if !known {
+                all.push(Sends {
+                    from: at,
+                    misses: 0,
+                });
+            }
+            on(Got::Connected { from: at });
+        }
+    }
+}
+
+/// A file with our port. Nobody sends to it yet.
+fn port<K: Kernel>(kernel: &K, me: Names) -> io::Result<Client<K>> {
     let mut client = Client::open(kernel.clone())?;
     client.no_block()?;
     if let Some(name) = me.client {
         let _ = client.set_name(name); // only for people who look
     }
     client.create_port(me.port, WRITE | SUBS_WRITE, MIDI_APP)?;
-    client.subscribe(from)?;
     Ok(client)
 }
 

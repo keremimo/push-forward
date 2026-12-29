@@ -68,6 +68,8 @@ pub struct State {
     pub no_list: bool,
     /// The list does not show connections.
     pub hide: bool,
+    /// The list does not show this one.
+    pub cut: Option<Addr>,
     /// Arrives in the next read, after its look at `lost`.
     pub mid_read: Option<Vec<u8>>,
     /// So many opens, then the test ends.
@@ -179,6 +181,7 @@ impl Fake {
             ports: None,
             no_list: false,
             hide: false,
+            cut: None,
             mid_read: None,
             opens: None,
             fail: HashMap::new(),
@@ -433,7 +436,7 @@ impl Kernel for Fake {
             return s.list.clone();
         };
         let mut text = String::new();
-        for p in ports {
+        for p in ports.iter().filter(|p| s.cut != Some(p.addr)) {
             let Addr { client, port } = p.addr;
             text += &format!(
                 "Client {client} : \"C\"\n  Port {port} : \"{}\" ({})\n",

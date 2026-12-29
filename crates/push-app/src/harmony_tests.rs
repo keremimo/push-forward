@@ -215,3 +215,180 @@ fn a_hand_on_the_pads() {
     g.note_on(67, ms(1000));
     assert_eq!(chord(&mut g, 1040).unwrap(), "Am7");
 }
+
+const STACKS: Addr = Addr {
+    client: 130,
+    port: 0,
+};
+const RIFFS: Addr = Addr {
+    client: 131,
+    port: 0,
+};
+fn sec(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
+/// Plays a chord with this root.
+fn plays(root: u8, after: u16) -> Message {
+    let harmony = Harmony {
+        root: Some(root),
+        playing: true,
+        ..Harmony::default()
+    };
+    Message::Harmony { harmony, after }
+}
+fn silent() -> Message {
+    let harmony = Harmony::default();
+    Message::Harmony { harmony, after: 0 }
+}
+fn root(f: &mut Follower, now: Duration) -> Option<(Addr, u8)> {
+    f.now(now).map(|(from, h)| (from, h.root.unwrap()))
+}
+
+#[test]
+fn follows_the_first_as_long_as_it_plays() {
+    let mut f = Follower::default();
+    assert_eq!(f.now(sec(0)), None);
+    f.hear(STACKS, silent(), sec(1));
+    f.hear(RIFFS, plays(2, 0), sec(1));
+    assert_eq!(root(&mut f, sec(1)), Some((RIFFS, 2)));
+    f.hear(STACKS, plays(7, 0), sec(2));
+    assert_eq!(root(&mut f, sec(2)), Some((RIFFS, 2)), "it still plays");
+    f.hear(RIFFS, silent(), sec(3));
+    assert_eq!(root(&mut f, sec(3)), Some((STACKS, 7)));
+    f.hear(RIFFS, plays(4, 0), sec(3));
+    assert_eq!(root(&mut f, sec(3)), Some((STACKS, 7)));
+    f.hear(STACKS, Message::Bye, sec(4));
+    assert_eq!(root(&mut f, sec(4)), Some((RIFFS, 4)));
+}
+
+#[test]
+fn a_sender_that_says_nothing_for_3_seconds_is_gone() {
+    let mut f = Follower::default();
+    f.hear(STACKS, plays(7, 0), sec(1));
+    f.hear(STACKS, Message::Alive, sec(3));
+    assert_eq!(root(&mut f, sec(5)), Some((STACKS, 7)));
+    f.hear(STACKS, Message::Other(9), sec(5));
+    assert_eq!(root(&mut f, sec(7)), Some((STACKS, 7)));
+    assert_eq!(f.now(sec(8)), None);
+    f.hear(STACKS, Message::Alive, sec(9));
+    assert_eq!(f.now(sec(9)), None, "we do not know what it plays now");
+}
+
+#[test]
+fn a_change_comes_with_its_clock() {
+    let mut f = Follower::default();
+    let at = |f: &mut Follower| root(f, sec(1)).map(|r| r.1);
+    f.hear(STACKS, plays(0, 0), sec(1));
+    f.hear(STACKS, plays(5, 3), sec(1));
+    f.clock(sec(1));
+    f.hear(STACKS, plays(7, 4), sec(1));
+    f.clock(sec(1));
+    assert_eq!(at(&mut f), Some(0));
+    f.clock(sec(1));
+    assert_eq!(at(&mut f), Some(5));
+    f.clock(sec(1));
+    assert_eq!(at(&mut f), Some(5));
+    f.clock(sec(1));
+    assert_eq!(at(&mut f), Some(7));
+}
+
+/// The transport stops, or a hand plays: what was announced before does not come any more.
+#[test]
+fn a_newer_message_wins_from_its_time_on() {
+    let mut f = Follower::default();
+    f.hear(STACKS, plays(5, 2), sec(1));
+    f.hear(STACKS, plays(9, 6), sec(1));
+    f.hear(STACKS, plays(7, 4), sec(1));
+    (0..2).for_each(|_| f.clock(sec(1)));
+    assert_eq!(root(&mut f, sec(1)), Some((STACKS, 5)));
+    (0..20).for_each(|_| f.clock(sec(1)));
+    assert_eq!(root(&mut f, sec(1)), Some((STACKS, 7)), "9 was replaced");
+    f.hear(STACKS, plays(1, 2), sec(1));
+    f.hear(STACKS, plays(3, 0), sec(1));
+    (0..20).for_each(|_| f.clock(sec(1)));
+    assert_eq!(root(&mut f, sec(1)), Some((STACKS, 3)));
+}
+
+#[test]
+fn the_user_can_choose_a_sender() {
+    let mut f = Follower::default();
+    f.hear(STACKS, plays(7, 0), sec(1));
+    f.hear(RIFFS, plays(2, 0), sec(1));
+    f.choose(Some(RIFFS));
+    assert_eq!(root(&mut f, sec(1)), Some((RIFFS, 2)));
+    f.hear(RIFFS, silent(), sec(1));
+    assert_eq!(f.now(sec(1)), None, "no other one in its place");
+    f.choose(None);
+    assert_eq!(root(&mut f, sec(1)), Some((STACKS, 7)));
+}
+
+/// As the listener gives it: only our messages count, and Live's clock.
+#[test]
+fn reads_what_the_listener_gives() {
+    let mut f = Follower::default();
+    let sent = plays(5, 1).bytes();
+    let sysex = |bytes| {
+        Got::Event(Event::SysEx {
+            from: STACKS,
+            bytes,
+        })
+    };
+    f.got(&Got::Connected { from: STACKS }, sec(1));
+    f.got(&sysex(&sent), sec(1));
+    f.got(&sysex(&[0xF0, 0x7E, 0xF7]), sec(1));
+    assert_eq!(f.now(sec(1)), None);
+    let clock = Event::Fixed {
+        kind: kind::CLOCK,
+        from: RIFFS,
+        data: [0; 12],
+    };
+    f.got(&Got::Event(clock), sec(1));
+    assert_eq!(root(&mut f, sec(1)), Some((STACKS, 5)));
+}
+
+/// Live sends its clock only to ports with Sync on. Without it the change comes too, by the time at 120 beats a minute.
+#[test]
+fn without_a_clock_the_time_counts() {
+    let ms = Duration::from_millis;
+    let mut f = Follower::default();
+    f.hear(STACKS, plays(0, 0), ms(0));
+    f.hear(STACKS, plays(5, 6), ms(0));
+    f.hear(STACKS, plays(7, 12), ms(0));
+    assert_eq!(root(&mut f, ms(120)), Some((STACKS, 0)));
+    assert_eq!(root(&mut f, ms(130)), Some((STACKS, 5)));
+    assert_eq!(root(&mut f, ms(1000)), Some((STACKS, 7)));
+    // a slow clock is a clock
+    f.clock(ms(1000));
+    f.hear(STACKS, plays(9, 2), ms(1000));
+    f.clock(ms(1150));
+    assert_eq!(root(&mut f, ms(1290)), Some((STACKS, 7)));
+    f.clock(ms(1300));
+    assert_eq!(root(&mut f, ms(1300)), Some((STACKS, 9)));
+}
+
+/// Each change is announced before the one before it is due. No clock: none of them gets lost.
+#[test]
+fn fast_changes_without_a_clock() {
+    let mut f = Follower::default();
+    f.hear(STACKS, plays(11, 0), Duration::ZERO);
+    let mut heard = vec![];
+    for i in 0..10 {
+        let now = Duration::from_millis(100 * i);
+        f.hear(STACKS, plays(i as u8, 6), now);
+        heard.push(root(&mut f, now + Duration::from_millis(99)).unwrap().1);
+    }
+    assert_eq!(heard, [11, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+}
+
+/// Another program can have the address now, or its last words are lost: what we knew counts no more.
+#[test]
+fn a_new_connection_forgets() {
+    let mut f = Follower::default();
+    f.hear(STACKS, plays(7, 0), sec(1));
+    f.hear(RIFFS, plays(2, 0), sec(1));
+    f.got(&Got::Connected { from: STACKS }, sec(2));
+    f.hear(STACKS, Message::Alive, sec(2));
+    assert_eq!(root(&mut f, sec(2)), Some((RIFFS, 2)));
+    f.got(&Got::Lost, sec(2));
+    assert_eq!(f.now(sec(2)), None);
+}
