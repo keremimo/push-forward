@@ -17,7 +17,7 @@ use crate::live::look::Proc;
 use crate::run::how;
 use crate::short::{output, start};
 use crate::system::json_answer;
-use crate::web::{App, Refused, work};
+use crate::web::{App, Refused, route, work};
 use crate::{clock, log};
 use axum::Router;
 use axum::body::to_bytes;
@@ -25,7 +25,6 @@ use axum::extract::Request;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::any;
 use check::{Checker, TOO_SOON};
 use finish::Outcome;
 use rustix::fs::statvfs;
@@ -503,7 +502,7 @@ pub fn routes(updates: Arc<Updates>) -> Router {
     macro_rules! route {
         ($f:expr) => {{
             let updates = updates.clone();
-            any(
+            route(
                 async move |request: Request| match $f(updates, request).await {
                     Ok(answer) => answer,
                     Err(e) => Refused::into_response(e),

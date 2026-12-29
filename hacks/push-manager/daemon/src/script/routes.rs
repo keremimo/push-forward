@@ -3,14 +3,13 @@
 
 use super::{OLD, SHORT, Script, installed, tree};
 use crate::folders::{go_text, look};
-use crate::web::Refused;
+use crate::web::{Refused, route};
 use axum::Router;
 use axum::body::to_bytes;
 use axum::extract::Request;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{Method, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::any;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use std::thread;
@@ -22,7 +21,7 @@ pub fn routes(script: Arc<Script>) -> Router {
     macro_rules! route {
         ($f:expr) => {{
             let script = script.clone();
-            any(
+            route(
                 async move |request: Request| match $f(script, request).await {
                     Ok(value) => {
                         let text = go_text(&value, 2) + "\n";

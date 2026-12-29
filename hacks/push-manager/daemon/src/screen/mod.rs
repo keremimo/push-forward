@@ -138,6 +138,9 @@ pub struct Push {
     queue: (SyncSender<Work>, Mutex<Option<Receiver<Work>>>),
 }
 
+/// For a thread of its own.
+type Job = Box<dyn FnOnce(&Arc<Push>) + Send>;
+
 impl Push {
     fn new(app: Arc<App>, at: At, ask: Box<dyn Ask>) -> Arc<Push> {
         let (send, receive) = sync_channel(256);
@@ -175,6 +178,11 @@ impl Push {
     }
 
     fn spawn(&self, name: &str, f: impl FnOnce(&Arc<Push>) + Send + 'static) {
+        self.spawn_boxed(name, Box::new(f));
+    }
+
+    /// Once in the program, not for each `f`.
+    fn spawn_boxed(&self, name: &str, f: Job) {
         let me = self.me();
         let new = thread::Builder::new().name(name.into()).stack_size(STACK);
         let run = move || {

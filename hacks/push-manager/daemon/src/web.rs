@@ -11,6 +11,7 @@ use axum::http::StatusCode;
 use axum::http::header::{CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
+use axum::routing::{MethodRouter, any};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fs::File;
@@ -19,7 +20,7 @@ use std::io;
 use std::net::{TcpListener, TcpStream};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::task::Poll;
@@ -287,7 +288,7 @@ pub fn busy() -> Refused {
     Refused::new(StatusCode::SERVICE_UNAVAILABLE, BUSY)
 }
 
-fn bug() -> Refused {
+pub fn bug() -> Refused {
     Refused {
         status: StatusCode::INTERNAL_SERVER_ERROR,
         text: BUG.into(),
@@ -309,6 +310,13 @@ pub async fn work_until<T: Send + 'static>(
     until: tokio::time::Instant,
     f: impl FnOnce() -> Result<T, Refused> + Send + 'static,
 ) -> Result<T, Refused> {
+    boxed(until, Box::new(f)).await
+}
+
+type Work<T> = Box<dyn FnOnce() -> Result<T, Refused> + Send>;
+
+/// In a box: tokio is in the program once for each answer, and not for each work.
+async fn boxed<T: Send + 'static>(until: tokio::time::Instant, f: Work<T>) -> Result<T, Refused> {
     let ends = || Refused::new(StatusCode::SERVICE_UNAVAILABLE, "Push Manager is ending.");
     let place = match PLACES.try_acquire() {
         Err(TryAcquireError::NoPermits) => match timeout_at(until, PLACES.acquire()).await {
@@ -322,6 +330,20 @@ pub async fn work_until<T: Send + 'static>(
         f()
     });
     done.await.unwrap_or_else(|_| Err(bug()))
+}
+
+/// A route for all methods. Its future is in a box, so all routes are one type, and axum is in the program
+/// once and not again for each of them.
+pub fn route<F>(f: impl FnOnce(Request) -> F + Clone + Send + Sync + 'static) -> MethodRouter
+where
+    F: Future<Output: IntoResponse> + Send + 'static,
+{
+    type Boxed = Pin<Box<dyn Future<Output = Response> + Send>>;
+    let f: Arc<dyn Fn(Request) -> Boxed + Send + Sync> = Arc::new(move |request| {
+        let answer = f.clone()(request);
+        Box::pin(async move { answer.await.into_response() })
+    });
+    any(move |request: Request| f(request))
 }
 
 /// The worker. `door`: port 7701, already open. Comes back only with an error at the start.

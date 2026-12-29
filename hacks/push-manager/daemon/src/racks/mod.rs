@@ -10,12 +10,11 @@ use crate::folders::{answer, body, may, method};
 use crate::log;
 use crate::owner::Owner;
 use crate::run::{Run, Stop};
-use crate::web::{Refused, work};
+use crate::web::{Refused, route, work};
 use axum::Router;
 use axum::extract::Request;
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
-use axum::routing::any;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::ErrorKind;
@@ -302,7 +301,7 @@ pub fn routes(racks: Arc<Racks>) -> Router {
     macro_rules! route {
         ($f:path) => {{
             let racks = racks.clone();
-            any(async move |request: Request| $f(racks, request).await)
+            route(async move |request: Request| $f(racks, request).await)
         }};
     }
     Router::new()

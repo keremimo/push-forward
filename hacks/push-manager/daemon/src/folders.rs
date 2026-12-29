@@ -2,14 +2,13 @@
 
 use crate::owner::{Now, Owner};
 use crate::racks::top::{May, There, Top};
-use crate::web::{Refused, work};
+use crate::web::{Refused, route, work};
 use axum::Router;
 use axum::body::to_bytes;
 use axum::extract::Request;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::any;
 use serde_json::{Map, Value, json};
 use std::fmt::Write;
 use std::path::Path;
@@ -356,7 +355,7 @@ pub fn routes(owner: Owner) -> Router {
     macro_rules! route {
         ($f:expr) => {{
             let all = all.clone();
-            any(async move |request: Request| $f(all, request).await)
+            route(async move |request: Request| $f(all, request).await)
         }};
     }
     let add = |tree: &mut Tree, path: &[String], plugin: &str| tree.add(path, plugin);

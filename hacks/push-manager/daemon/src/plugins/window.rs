@@ -63,12 +63,12 @@ use crate::live::Live;
 use crate::log;
 use crate::owner::Owner;
 use crate::run::Stop;
-use crate::web::{AtEnd, Refused, work};
+use crate::web::{AtEnd, Refused, bug, route, work};
 use crate::winplugins::Wish;
 use axum::extract::Request;
 use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::{Method, StatusCode};
-use axum::routing::any;
+use axum::response::Response;
 use axum::{Extension, Router};
 pub use registry::NOT_GIVEN;
 use rustix::rand::{GetRandomFlags, getrandom};
@@ -401,6 +401,11 @@ fn home(paths: &Paths) -> PathBuf {
     parent.join("plugin-window")
 }
 
+/// The store, when it is open.
+type With = Arc<dyn Fn() -> Option<Arc<Store>> + Send + Sync>;
+/// What a route does with the texts that it was given.
+type Do = fn(&Arc<Windows>, &Arc<Store>, Vec<String>) -> Result<Value, Refused>;
+
 impl Windows {
     pub fn new(owner: &Owner, live: Arc<Live>) -> Arc<Windows> {
         let folder = home(&owner.paths);
@@ -440,31 +445,46 @@ impl Windows {
         all.session.as_mut().filter(|s| s.number == number).map(f)
     }
 
+    /// The same code for all: a copy for each route made the program 200 KB larger.
+    async fn post(
+        self: Arc<Self>,
+        store: With,
+        request: Request,
+        keys: &'static [&'static str],
+        most: usize,
+        f: Do,
+    ) -> Response {
+        if *request.method() != Method::POST {
+            return method("POST required");
+        }
+        if self.owner.app.hello.read_only {
+            return answer(Err(no(StatusCode::FORBIDDEN, "read-only mode")));
+        }
+        let texts = match texts_of(request, most, keys).await {
+            Ok(texts) => texts,
+            Err(e) => return answer(Err(e)),
+        };
+        let done = work(move || {
+            let store = store().ok_or_else(|| conflict(super::STARTS))?;
+            f(&self, &store, texts)
+        });
+        answer(done.await)
+    }
+
     pub fn router(
         self: Arc<Self>,
-        store: impl Fn() -> Option<Arc<Store>> + Clone + Send + Sync + 'static,
+        store: impl Fn() -> Option<Arc<Store>> + Send + Sync + 'static,
     ) -> Router {
+        let store: With = Arc::new(store);
         macro_rules! post {
-            ([$($key:literal),*], $f:expr) => { post!([$($key),*], super::BODY, $f) };
-            ([$($key:literal),*], $most:expr, $f:expr) => {{
+            ($keys:tt, $f:expr) => {
+                post!($keys, super::BODY, $f)
+            };
+            ($keys:tt, $most:expr, $f:expr) => {{
+                let f: Do =
+                    |all, store, texts| $f(all, store, texts.try_into().map_err(|_| bug())?);
                 let (all, store) = (self.clone(), store.clone());
-                any(async move |request: Request| {
-                    if *request.method() != Method::POST {
-                        return method("POST required");
-                    }
-                    if all.owner.app.hello.read_only {
-                        return answer(Err(no(StatusCode::FORBIDDEN, "read-only mode")));
-                    }
-                    let texts = match texts_of(request, $most, [$($key),*]).await {
-                        Ok(texts) => texts,
-                        Err(e) => return answer(Err(e)),
-                    };
-                    let done = work(move || {
-                        let store = store().ok_or_else(|| conflict(super::STARTS))?;
-                        $f(&all, &store, texts)
-                    });
-                    answer(done.await)
-                })
+                route(move |request| all.post(store, request, &$keys, $most, f))
             }};
         }
         let (all, with) = (self.clone(), store.clone());
@@ -568,13 +588,13 @@ impl Windows {
             .route("/inside/presets/forget", post!([], Windows::hand_forget))
             .route("/api/plugins/window/sign-in", axum::routing::get(sign_in))
             .route("/api/page/open", axum::routing::get(page))
-            .route("/api/plugins/window", any(get))
+            .route("/api/plugins/window", route(get))
             .route("/api/plugins/window/pin", post!(["plugin"], Windows::pin))
             .route(
                 "/api/plugins/window/cancel",
                 post!(["ask"], Windows::cancel),
             )
-            .route("/api/plugins/window/open", any(open))
+            .route("/api/plugins/window/open", route(open))
             .route(
                 "/api/plugins/window/forget",
                 post!(["session"], Windows::forget),

@@ -187,7 +187,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `turns.rs` | One thing at a time: job, change, restart, update, Prepare. A turn is a value: it is given back when it is dropped, also in a panic |
 | `screen/ask.rs` | Asks our own routes for what the screens show |
 | `query.rs` | Reads the query of an address as Go does, for all routes |
-| `main.rs`, `web.rs` | Start and end, the server, `work` for blocking code, errors with status and text |
+| `main.rs`, `web.rs` | Start and end, the server, `work` for blocking code, `route` for a route, errors with status and text. Both put what they get in a box: else axum and tokio are compiled into the program again for each route (800 KB in all) |
 | `link.rs` | What the modules share: settings, the turn, the PIN, downloads. |
 | `run.rs` | Starts other programs. `Run`: a helper as user `ableton`, with limits for time and output, stopped at once when asked. `Script`: `/etc/init.d/push3`, with what a boot gives it (nice 0, no ignored signal, limits of init), because Live keeps it |
 | `owner.rs` | What the plugin routes share: one change at a time here, then the turn |
