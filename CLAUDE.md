@@ -397,6 +397,9 @@ Rules that must not break:
   over another one. Never `wineserver -k`, never a kill of a process group with Wine in it: the plugins of
   the open Set use the same server. All that can start Wine goes through `winplugins::run_beside`.
   User ableton can change the Windows drive and `/data/.local`: as root go through no link there (`Folder`). `lib/links-out.sh` (`uninstall.sh --purge`) knows them by the same file: change both.
+  A silent plugin sleeps (`bridge/README.md`, patch 25). A new call to a plugin that only asks goes into `only_asks`
+  only when it is sure: a call that is missing there wakes the plugin, a wrong one there loses sound. The off switch is
+  a file in `windows-plugins/awake/`, never `yabridge.toml`.
   A plugin gets DXVK only while `windows-plugins/vulkan-works` is there, and only Push Manager's look at the
   driver (`look_at_vulkan`) makes that file. Wine's set-up and installers always get Wine's own Direct3D.
 - No new field in `state.json`: an older release drops it at the first save. New things get a file

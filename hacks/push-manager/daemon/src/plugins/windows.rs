@@ -8,7 +8,7 @@
 //! While they are off, their bundles lie in staged/. They go there and back only while Live is stopped,
 //! see `Change::take_aside`. The switch is no field of state.json: an older release would not read that.
 
-use super::bundles::{bundle_name, exists};
+use super::bundles::{bundle_name, exists, is_bundle};
 use super::disk::{self, Fault, base, enter, path_in, top};
 use super::job::Work;
 use super::state::{Plugin, READY, REMOVING, RESTART, STAGED, State};
@@ -157,6 +157,32 @@ impl Store {
             let mut at = [&self.vst3, &self.staged].into_iter();
             at.any(|folder| is_wrapped(path_in(folder, name)))
         })
+    }
+
+    /// The switches for sleep, for the Windows bundles of these paths: bundle, on.
+    pub fn sleepers<'a>(&self, paths: impl IntoIterator<Item = &'a String>) -> Vec<(String, bool)> {
+        let Some(wine) = self.wine().filter(|wine| wine.installed()) else {
+            return Vec::new();
+        };
+        let names = paths.into_iter().map(|path| base(path));
+        names
+            .filter(|name| self.windows_bundle(name))
+            .map(|name| (name.to_string(), wine.sleeps(name)))
+            .collect()
+    }
+
+    fn windows_bundle(&self, name: &str) -> bool {
+        let mut at = [&self.vst3, &self.staged].into_iter();
+        at.any(|folder| is_windows(path_in(folder, name)))
+    }
+
+    /// Works when the plugin loads the next time.
+    pub fn set_sleep(&self, bundle: &str, on: bool) -> Result<(), String> {
+        let wine = self
+            .wine()
+            .filter(|_| is_bundle(bundle) && !bundle.contains('/') && self.windows_bundle(bundle));
+        let wine = wine.ok_or_else(|| format!("{bundle} is not a Windows plugin"))?;
+        wine.set_sleep(bundle, on)
     }
 
     /// One of its bundles is where Live finds it. The user can have another plugin with this name there.

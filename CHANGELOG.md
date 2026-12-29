@@ -9,6 +9,7 @@ between minor versions).
 
 ### Added
 
+- A silent Windows plugin sleeps: after 20 seconds without sound it uses almost no processor time (Shrub on a Push: 12 in place of 235 microseconds for each block of audio). It wakes at once with a note, with sound, with a changed parameter, and when Live starts or stops. It is on for all Windows plugins. Each one has a switch, **Sleep when silent**, in its row on the Plugins page: turn it off if a plugin that plays by itself stays silent. This needs the new Wine bridge: press **Update** under **Windows plugins** on the Plugins page.
 - For add-ons in Rust: the crate `push-map` has the numbers and names of the controls of Push 2 and Push 3. It builds on macOS and Windows too. `push_midi::buttons` stays as it is.
 
 ## [1.1.1] - 2026-12-29

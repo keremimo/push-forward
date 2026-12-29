@@ -321,7 +321,7 @@ Many Windows plugins draw their window with Direct3D. For them, **Turn on** also
 driver for the graphics chip of the Push, and DXVK, which draws Direct3D with it. Push Manager asks
 the driver at each of its starts. If the driver does not answer, plugins draw as before. If you
 turned Windows plugins on with an older version, the page says "Wine needs an update": press
-**Turn on** again to get both. Seen on a Push 3 with Serum 2.
+**Update** to get both. Seen on a Push 3 with Serum 2.
 
 Push Manager first runs an installer without its window. If that is not possible, or if it brings no
 VST3 plugin, the page says **This installer needs you**:
@@ -339,6 +339,15 @@ what else it made, with the folders and their size. **Delete...** removes them,
 **Keep** forgets the list. Only files and folders that are new since the installer started are in it. But
 look at the names: a plugin that runs in Live can make a folder at the same time. The list also goes when
 the next installer brings a plugin, because that one can need the files. **Turn off and delete everything** removes the whole drive.
+
+**Sleep when silent.** A Windows plugin that gets and makes no sound for 20 seconds sleeps, so that Push has
+more power for the others. It wakes at once when you play a note, send sound into it, turn a parameter, or
+start or stop Live. You do not hear this. It does not sleep while a note is held, while you
+edit it in its window (**Edit live**), or while Live exports.
+
+Some plugins start to play by themselves after a long silence, for example a pattern in the middle of
+a song. If such a plugin stays silent, open its row on the Plugins page and turn off **Sleep when
+silent**. Then load the Set again. Plugins made for Linux do not have this.
 
 **Turn off** has two choices. Both work at the next **Restart Live**, and Sets that use a Windows plugin
 then open without it.

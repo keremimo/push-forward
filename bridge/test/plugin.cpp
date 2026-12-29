@@ -22,6 +22,13 @@
 //   S  process needs 8 s, two times
 //   L  process needs 14 s, once
 //   C  process calls the host's restartComponent, once
+//
+// With BRIDGE_QUIET=1 it copies its input, and a note sounds for 100 blocks. getLatencySamples gives the
+// number of blocks it was asked for. BRIDGE_ENDLESS=1: it has a tail without an end. States:
+//   E  the note comes back three times, 15 s after the last one
+//   P  it plays by itself when the transport starts
+//   N  soft noise all the time, 1e-5
+//   Q  softer than anyone can hear, 5e-7
 #include <windows.h>
 // Windows has a class of this name too
 #define IConnectionPoint WindowsConnectionPoint
@@ -42,6 +49,8 @@
 #include <pluginterfaces/base/ipluginbase.h>
 #include <pluginterfaces/gui/iplugview.h>
 #include <pluginterfaces/vst/ivstaudioprocessor.h>
+#include <pluginterfaces/vst/ivstevents.h>
+#include <pluginterfaces/vst/ivstprocesscontext.h>
 #include <pluginterfaces/vst/ivstcomponent.h>
 #include <pluginterfaces/vst/ivsteditcontroller.h>
 #include <pluginterfaces/vst/ivstmessage.h>
@@ -171,14 +180,39 @@ struct Component : IComponent, IAudioProcessor, IConnectionPoint {
         state.data.push_back(static_cast<char>(mode));
         return kResultOk;
     }
+    const bool quiet = on("BRIDGE_QUIET");
+    std::atomic_uint32_t blocks{0};
+    int64 since = 1ll << 40; // samples since the last note
+    bool playing = false;
+    void sing(ProcessData& data) {
+        blocks++;
+        const bool plays = data.processContext && data.processContext->state & ProcessContext::kPlaying;
+        const bool starts = plays && !playing && mood == 'P';
+        playing = plays;
+        if (starts) since = 0;
+        for (int32 i = 0; data.inputEvents && i < data.inputEvents->getEventCount(); i++) {
+            Event event{};
+            if (data.inputEvents->getEvent(i, event) == kResultOk && event.type == Event::kNoteOnEvent) since = 0;
+        }
+        constexpr int64 gap = 15 * 48000;
+        const int64 at = mood == 'E' && since < 4 * gap ? since % gap : since;
+        const float voice = at < 12800 ? 0.25f : mood == 'N' ? 1e-5f : mood == 'Q' ? 5e-7f : 0;
+        since += data.numSamples;
+        for (int32 ch = 0; data.numOutputs && ch < data.outputs[0].numChannels; ch++) {
+            for (int32 i = 0; i < data.numSamples; i++) {
+                const float in = data.numInputs ? data.inputs[0].channelBuffers32[ch][i] : 0;
+                data.outputs[0].channelBuffers32[ch][i] = in + voice;
+            }
+        }
+    }
     int32 PLUGIN_API getBusCount(MediaType type, BusDirection dir) override {
-        return type == kAudio && dir == kOutput ? 1 : 0;
+        return type == kAudio && (dir == kOutput || quiet) ? 1 : 0;
     }
     tresult PLUGIN_API getBusInfo(MediaType type, BusDirection dir, int32 index, BusInfo& bus) override {
-        if (type != kAudio || dir != kOutput || index != 0) return kInvalidArgument;
+        if (type != kAudio || (dir != kOutput && !quiet) || index != 0) return kInvalidArgument;
         bus = {};
         bus.mediaType = kAudio;
-        bus.direction = kOutput;
+        bus.direction = dir;
         bus.channelCount = 2;
         bus.busType = kMain;
         bus.flags = BusInfo::kDefaultActive;
@@ -224,17 +258,21 @@ struct Component : IComponent, IAudioProcessor, IConnectionPoint {
     }
     tresult PLUGIN_API getBusArrangement(BusDirection dir, int32, SpeakerArrangement& arr) override {
         arr = 3;
-        return dir == kOutput ? kResultOk : kInvalidArgument;
+        return dir == kOutput || quiet ? kResultOk : kInvalidArgument;
     }
     tresult PLUGIN_API canProcessSampleSize(int32 size) override {
         return size == kSample32 ? kResultOk : kResultFalse;
     }
-    uint32 PLUGIN_API getLatencySamples() override { return 7; }
+    uint32 PLUGIN_API getLatencySamples() override { return quiet ? blocks.load() : 7; }
     tresult PLUGIN_API setupProcessing(ProcessSetup&) override { return kResultOk; }
     tresult PLUGIN_API setProcessing(TBool) override { return kResultOk; }
     tresult PLUGIN_API process(ProcessData& data) override {
         here("process");
         act();
+        if (quiet) {
+            sing(data);
+            return kResultOk;
+        }
         for (int32 bus = 0; bus < data.numOutputs; bus++) {
             for (int32 ch = 0; ch < data.outputs[bus].numChannels; ch++) {
                 for (int32 i = 0; i < data.numSamples; i++) data.outputs[bus].channelBuffers32[ch][i] = 0.25f;
@@ -242,7 +280,7 @@ struct Component : IComponent, IAudioProcessor, IConnectionPoint {
         }
         return kResultOk;
     }
-    uint32 PLUGIN_API getTailSamples() override { return 9; }
+    uint32 PLUGIN_API getTailSamples() override { return on("BRIDGE_ENDLESS") ? kInfiniteTail : 9; }
 
     tresult PLUGIN_API connect(IConnectionPoint*) override { return kResultOk; }
     tresult PLUGIN_API disconnect(IConnectionPoint*) override { return kResultOk; }

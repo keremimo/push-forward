@@ -27,6 +27,8 @@ pub struct Row {
     pub recipe: bool,
     /// a Windows plugin, or a recipe for one
     pub windows: bool,
+    /// Windows bundles: may it sleep while it is silent?
+    pub sleep: Vec<(String, bool)>,
     pub packs: Vec<RowPack>,
     /// Task 8 empties it while a job runs
     pub missing: Missing,
@@ -88,6 +90,7 @@ impl Store {
                 let p = &state.plugins[i];
                 shown.manage(&mut row, p);
                 row.windows |= self.is_windows(p);
+                row.sleep = self.sleepers(p.bundles.keys());
                 names.push(clean(&p.name));
                 if row.installed {
                     row.missing = self.missing(state, p, r);
@@ -107,6 +110,7 @@ impl Store {
                 let mut row = named(p.id.clone(), &p.name);
                 shown.manage(&mut row, p);
                 row.windows = self.is_windows(p);
+                row.sleep = self.sleepers(p.bundles.keys());
                 row.packs = shown.packs(state, &[clean(&p.name)]);
                 rows.push(row);
             }
@@ -119,6 +123,7 @@ impl Store {
             let mut row = named(format!("disk:{}", &path[self.vst3.len() + 1..]), name);
             row.installed = true;
             row.windows = super::windows::is_windows(&path);
+            row.sleep = self.sleepers([&path]);
             row.packs = shown.packs(state, &[clean(name)]);
             rows.push(row);
         }

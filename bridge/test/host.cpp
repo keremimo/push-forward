@@ -40,6 +40,7 @@
 #include <pluginterfaces/vst/ivsthostapplication.h>
 #include <pluginterfaces/vst/ivstmessage.h>
 #include <pluginterfaces/vst/ivstmidicontrollers.h>
+#include <pluginterfaces/vst/ivstparameterchanges.h>
 #include <pluginterfaces/vst/ivstunits.h>
 
 using namespace Steinberg;
@@ -188,10 +189,18 @@ struct Memory : IBStream {
 
 struct Note : IEventList {
     int32 count = 0;
+    // The second one ends the note
+    int32 first = 0;
     REFS(IEventList::iid, IEventList)
     int32 PLUGIN_API getEventCount() override { return count; }
-    tresult PLUGIN_API getEvent(int32, Event& e) override {
+    tresult PLUGIN_API getEvent(int32 index, Event& e) override {
         e = {};
+        if (first + index > 0) {
+            e.type = Event::kNoteOffEvent;
+            e.noteOff.pitch = 60;
+            e.noteOff.noteId = -1;
+            return kResultOk;
+        }
         e.type = Event::kNoteOnEvent;
         e.noteOn.pitch = 60;
         e.noteOn.velocity = 0.9f;
@@ -1595,6 +1604,236 @@ static void case_noeditor(Module& module) {
     timed("closing", [&] { one.close(); });
 }
 
+struct Turn : IParamValueQueue {
+    REFS(IParamValueQueue::iid, IParamValueQueue)
+    ParamID PLUGIN_API getParameterId() override { return 0; }
+    int32 PLUGIN_API getPointCount() override { return 1; }
+    tresult PLUGIN_API getPoint(int32, int32& at, ParamValue& value) override {
+        at = 0;
+        value = 0.5;
+        return kResultOk;
+    }
+    tresult PLUGIN_API addPoint(int32, ParamValue, int32&) override { return kResultFalse; }
+};
+struct Turns : IParameterChanges {
+    int32 count = 0;
+    Turn turn;
+    REFS(IParameterChanges::iid, IParameterChanges)
+    int32 PLUGIN_API getParameterCount() override { return count; }
+    IParamValueQueue* PLUGIN_API getParameterData(int32) override { return &turn; }
+    IParamValueQueue* PLUGIN_API addParameterData(const ParamID&, int32&) override { return nullptr; }
+};
+
+constexpr int kSecond = 48000 / kBlock;
+
+// The host's side of the cases with a silent plugin
+struct Quiet {
+    Instance& one;
+    bool playing = false;
+    int32 mode = kRealtime;
+    uint64 flags = 0;
+    float in[kBlock] = {};
+    // What a note is: on and off, on, or off
+    enum { kShort, kOn, kOff } kind = kShort;
+
+    // Loudest sample of a block
+    float block(bool note = false, float input = 0, bool turned = false) {
+        std::fill_n(one.left, kBlock, 99.f);
+        std::fill_n(one.right, kBlock, 99.f);
+        in[kBlock - 1] = input;
+        float *from[2] = {in, in}, *to[2] = {one.left, one.right};
+        AudioBusBuffers bus_in, bus_out;
+        bus_in.numChannels = bus_out.numChannels = 2;
+        bus_in.channelBuffers32 = from;
+        bus_out.channelBuffers32 = to;
+        Note events;
+        events.count = !note ? 0 : kind == kShort ? 2 : 1;
+        events.first = kind == kOff;
+        Turns turns;
+        turns.count = turned;
+        ProcessContext context{};
+        context.sampleRate = 48000;
+        context.state = playing ? ProcessContext::kPlaying : 0;
+        ProcessData data;
+        data.processMode = mode;
+        data.symbolicSampleSize = kSample32;
+        data.numSamples = kBlock;
+        data.numInputs = data.numOutputs = 1;
+        data.inputs = &bus_in;
+        data.outputs = &bus_out;
+        data.inputEvents = &events;
+        data.inputParameterChanges = &turns;
+        data.processContext = &context;
+        if (one.proc->process(data) != kResultOk) fail("process failed");
+        flags = bus_out.silenceFlags;
+        float loud = 0;
+        for (int i = 0; i < kBlock; i++) loud = std::max({loud, std::fabs(one.left[i]), std::fabs(one.right[i])});
+        return loud;
+    }
+    void rest(double s) {
+        for (int i = 0; i < s * kSecond; i++) block();
+    }
+    bool sleeps() {
+        const uint32 before = one.proc->getLatencySamples();
+        for (int i = 0; i < 10; i++) block();
+        return one.proc->getLatencySamples() == before;
+    }
+    // Plays a note, then nothing for so long that it sleeps
+    void to_sleep() {
+        if (block(true) < 0.2f) fail("the note is silent");
+        rest(22);
+        if (!sleeps()) fail("does not sleep");
+    }
+};
+
+// A silent plugin must not cost anything, and nobody may hear that it slept
+static void case_sleep(Module& module, const std::string& name) {
+    Instance one(module), two(module);
+    if (!one.open(false)) fail("does not open");
+    Quiet quiet{one};
+    const auto stays_awake = [&](double s, const char* why) {
+        for (int i = 0; i < s / 5; i++) {
+            quiet.rest(5);
+            if (quiet.sleeps()) fail("sleeps after %d s: %s", i * 5 + 5, why);
+        }
+    };
+    if (name == "rest") {
+        quiet.block(true);
+        quiet.rest(19);
+        if (quiet.sleeps()) fail("sleeps too early");
+        quiet.rest(2);
+        if (!quiet.sleeps()) fail("does not sleep");
+        for (int i = 0; i < 60 * kSecond; i++) {
+            if (quiet.block() != 0) fail("not silent while it sleeps");
+        }
+        if (quiet.flags == 0) fail("the host does not hear that it is silent");
+        if (!quiet.sleeps()) fail("woke up by itself");
+    } else if (name == "note") {
+        for (int i = 0; i < 3; i++) quiet.to_sleep();
+    } else if (name == "input") {
+        quiet.to_sleep();
+        // The last sample of the block only. An amplifier can make this loud.
+        if (quiet.block(false, 1e-8f) != 1e-8f) fail("lost the first sound");
+        if (quiet.sleeps()) fail("sleeps again at once");
+    } else if (name == "turn") {
+        quiet.to_sleep();
+        quiet.block(false, 0, true);
+        if (quiet.sleeps()) fail("a turned knob does not wake it");
+    } else if (name == "calls") {
+        quiet.to_sleep();
+        // Live asks these all the time
+        std::string bytes;
+        one.ctrl->getParamNormalized(0);
+        one.ctrl->setParamNormalized(0, 0.5);
+        get_state(one.comp, bytes);
+        if (!quiet.sleeps()) fail("a question wakes it");
+        set_state(one.comp, "x");
+        if (quiet.sleeps()) fail("a new state does not wake it");
+        quiet.to_sleep();
+        one.proc->setProcessing(false);
+        one.comp->setActive(false);
+        one.comp->setActive(true);
+        one.proc->setProcessing(true);
+        if (quiet.sleeps()) fail("setActive does not wake it");
+    } else if (name == "play") {
+        set_state(one.comp, "P");
+        quiet.to_sleep();
+        quiet.playing = true;
+        if (quiet.block() < 0.2f) fail("lost the start of its own music");
+        quiet.rest(22);
+        if (!quiet.sleeps()) fail("does not sleep while Live plays");
+        quiet.playing = false;
+        quiet.block();
+        if (quiet.sleeps()) fail("a stop does not wake it");
+    } else if (name == "echo") {
+        set_state(one.comp, "E");
+        int heard = 0;
+        bool before = false;
+        for (int i = 0; i < 65 * kSecond; i++) {
+            const bool now = quiet.block(i == 0) > 0.2f;
+            heard += now && !before;
+            before = now;
+        }
+        fprintf(stderr, "  heard %d of 4\n", heard);
+        if (heard != 4) fail("lost an echo");
+        // Four times the gap of 14.7 s, of which 19.7 s are over
+        stays_awake(35, "it may still have an echo");
+        quiet.rest(10);
+        if (!quiet.sleeps()) fail("does not sleep after the last echo");
+    } else if (name == "noise") {
+        set_state(one.comp, "N");
+        stays_awake(60, "it still sounds");
+        set_state(one.comp, "Q");
+        quiet.rest(22);
+        if (!quiet.sleeps()) fail("does not sleep, but nobody can hear it");
+    } else if (name == "held") {
+        // It can play on after any pause
+        quiet.kind = Quiet::kOn;
+        quiet.block(true);
+        quiet.block(true);
+        stays_awake(60, "a note is held");
+        quiet.kind = Quiet::kOff;
+        quiet.block(true);
+        stays_awake(40, "one of two notes is held");
+        quiet.block(true);
+        quiet.rest(22);
+        if (!quiet.sleeps()) fail("does not sleep after the last note");
+        // One too many must not count
+        quiet.block(true);
+        quiet.kind = Quiet::kOn;
+        quiet.block(true);
+        stays_awake(40, "a note is held after one end too many");
+        // A host may forget the end
+        one.proc->setProcessing(false);
+        one.comp->setActive(false);
+        one.comp->setActive(true);
+        one.proc->setProcessing(true);
+        quiet.rest(22);
+        if (!quiet.sleeps()) fail("a forgotten note keeps it awake for ever");
+    } else if (name == "endless") {
+        quiet.block(true);
+        stays_awake(60, "its tail has no end");
+    } else if (name == "awake") {
+        quiet.block(true);
+        stays_awake(60, "it is switched off");
+    } else if (name == "offline") {
+        one.proc->setProcessing(false);
+        one.comp->setActive(false);
+        ProcessSetup setup{kOffline, kSample32, kBlock, 48000};
+        one.proc->setupProcessing(setup);
+        one.comp->setActive(true);
+        one.proc->setProcessing(true);
+        quiet.mode = kOffline;
+        quiet.block(true);
+        stays_awake(60, "this is an export");
+    } else if (name == "window") {
+        if (!one.open_editor()) fail("no editor");
+        quiet.block(true);
+        stays_awake(40, "its window is open");
+        one.close_editor();
+        quiet.rest(22);
+        if (!quiet.sleeps()) fail("does not sleep after its window closed");
+    } else if (name == "two") {
+        if (!two.open(false)) fail("does not open");
+        Quiet other{two};
+        quiet.to_sleep();
+        other.to_sleep();
+        if (other.block(true) < 0.2f) fail("the other one is silent");
+        if (!quiet.sleeps()) fail("a note for the other one wakes it");
+        two.close();
+    } else if (name == "lost") {
+        quiet.to_sleep();
+        for (int pid : hosts_of(module.name)) kill(pid, SIGKILL);
+        nap(300);
+        quiet.rest(1);
+        if (quiet.block(true) != 0) fail("sound from a dead plugin");
+        one.close();
+        must_work(module, "after the loss");
+        return;
+    }
+    one.close();
+}
+
 static void case_plain(Module& module) {
     must_work(module, "plain");
     must_work(module, "once more");
@@ -1654,6 +1893,7 @@ int main(int argc, char** argv) {
         else if (what == "plain") case_plain(module);
         else if (what.rfind("freeze:", 0) == 0) case_freeze(module, what.substr(7));
         else if (what.rfind("slow:", 0) == 0) case_slow(module, what.substr(5));
+        else if (what.rfind("sleep:", 0) == 0) case_sleep(module, what.substr(6));
         else if (what == "context") case_context(module);
         else if (what == "newframe") case_newframe(module);
         else if (what == "closeresize") case_closeresize(module);

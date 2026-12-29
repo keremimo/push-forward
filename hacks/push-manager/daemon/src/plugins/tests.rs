@@ -1141,6 +1141,12 @@ fn turns_windows_plugins_on_and_off() {
     put_in(&f.bench.read().unwrap().shop, "Win", "w");
     assert_eq!(f.get()["rows"][1]["windows"], true);
     assert_eq!(f.get()["rows"][0]["windows"], false);
+    assert_eq!(f.get()["rows"][0]["sleep"], json!({}));
+    assert_eq!(f.get()["rows"][1]["sleep"], json!({"Win.vst3": true}));
+    f.post("/sleep", r#"{"plugin":"Win.vst3","on":""}"#, 200);
+    assert_eq!(f.get()["rows"][1]["sleep"], json!({"Win.vst3": false}));
+    f.post("/sleep", r#"{"plugin":"Win.vst3","on":"on"}"#, 200);
+    assert_eq!(f.get()["rows"][1]["sleep"], json!({"Win.vst3": true}));
     f.post("/windows", OFF, 200);
     assert_eq!(windows_of(&f), shown(false, true, 2_600_000_000, true));
     assert_eq!(f.get()["restart_needed"], true);

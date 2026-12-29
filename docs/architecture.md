@@ -432,6 +432,11 @@ The switch is in `/data/push-hack/plugins/windows.json` (`windows_on`, `windows_
 - **On again:** they come back as every staged plugin does. While Wine is damaged, or of another build (`old`), none goes in.
 - **Edit live:** before a Windows plugin goes to `staged/`, our bundle of the link goes out from in front of
   it (`links_out`). The switch of the link stays, so the link is back in when the plugin is.
+- **Sleep:** a Windows plugin that is silent for some time sleeps in the bridge (`bridge/README.md`, patch 25).
+  The switch of each bundle is a file in `windows-plugins/awake/` (`Store::set_sleep`), because the bridge
+  reads it inside Live. It is not in `yabridge.toml`: that file can be the user's. It works when Live makes
+  the plugin active the next time, without a restart. A plugin for Linux does not go through the bridge, so
+  it never sleeps.
 - **Open window:** Wine is not deleted while the window of a Windows plugin is open. Delete then says so.
   It also deletes the window's own Wine folder, `plugin-window/run/wine/`, and `settings.json`.
 - **Settings:** what a plugin stores in the registry of its window waits in `windows-plugins/settings.json`.
@@ -554,6 +559,7 @@ Push and runs the installers of plugins. The switch and the plugins themselves b
   runtime/    Wine 11.0, libunwind, our yabridge, a Vulkan driver and DXVK. Can be replaced. Belongs to root
   prefix/     Wine's Windows drive: settings and licenses of the plugins. Belongs to ableton
   parts/      optional: packages that you put there by hand
+  awake/      an empty file X.vst3 for each plugin that must not sleep. The bridge looks for it
   vulkan-works  there while the Vulkan driver works on this Push. Holds the name of the chip
 /data/.local/share/yabridge -> runtime/yabridge
 ```

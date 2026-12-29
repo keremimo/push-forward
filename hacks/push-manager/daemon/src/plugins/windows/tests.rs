@@ -33,6 +33,7 @@ pub struct Wine {
     pub asks: AtomicBool,
     /// At `delete`: what is in this folder then.
     pub watch: PathBuf,
+    pub awake: Mutex<Vec<String>>,
 }
 
 impl Wine {
@@ -164,6 +165,19 @@ impl Windows for Wine {
             fails if fails.is_empty() => Ok(()),
             fails => Err(fails),
         }
+    }
+
+    fn sleeps(&self, bundle: &str) -> bool {
+        !self.awake.lock().unwrap().iter().any(|name| name == bundle)
+    }
+
+    fn set_sleep(&self, bundle: &str, on: bool) -> Result<(), String> {
+        let mut awake = self.awake.lock().unwrap();
+        awake.retain(|name| name != bundle);
+        if !on {
+            awake.push(bundle.into());
+        }
+        Ok(())
     }
 
     fn loader(&self) -> PathBuf {
@@ -523,6 +537,41 @@ pub fn put_in(sh: &Shop, name: &str, data: &str) {
     };
     sh.place(&job, p, &[from]).unwrap().keep();
     sh.drop_folder(&job.dir);
+}
+
+/// Each Windows bundle has a switch for sleep, also while it waits in staged/.
+#[test]
+fn a_windows_plugin_can_stay_awake() {
+    let (sh, wine) = shop();
+    put(
+        &sh.top.join("vst3/Mine.vst3/Contents/x86_64-win/Mine.vst3"),
+        b"m",
+    );
+    let shown = |id: &str| {
+        let rows = sh.rows(&sh.state());
+        rows.into_iter().find(|row| row.id == id).unwrap().sleep
+    };
+    let win = |on| vec![("Win.vst3".to_string(), on)];
+    assert_eq!(shown("win"), win(true));
+    assert_eq!(shown("user-linux"), []);
+    assert_eq!(shown("disk:Mine.vst3"), [("Mine.vst3".to_string(), true)]);
+    sh.set_sleep("Win.vst3", false).unwrap();
+    assert_eq!(shown("win"), win(false));
+    assert!(!sh.needs_restart(&sh.state()));
+    sh.set_switch(OFF).unwrap();
+    sh.restarted();
+    assert_eq!(shown("win"), win(false));
+    sh.set_sleep("Win.vst3", true).unwrap();
+    assert_eq!(shown("win"), win(true));
+
+    for bad in ["Linux.vst3", "None.vst3", "", "..", "../vst3/Win.vst3", "a"] {
+        let e = sh.set_sleep(bad, false).unwrap_err();
+        assert_eq!(e, format!("{bad} is not a Windows plugin"));
+    }
+    assert!(wine.awake.lock().unwrap().is_empty());
+    // no Wine of ours: nobody would read it
+    wine.installed.store(false, Relaxed);
+    assert_eq!(shown("disk:Mine.vst3"), []);
 }
 
 #[test]

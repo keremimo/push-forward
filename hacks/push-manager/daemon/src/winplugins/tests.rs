@@ -514,7 +514,7 @@ fn turn_on() {
     assert_eq!(bench.names(), ["prefix", "runtime"]);
     let dir = bench.dir();
     let version = fs::read_to_string(dir.join("runtime/version")).unwrap();
-    assert_eq!(version, "wine-11.0 yabridge-5.1.1-8 4");
+    assert_eq!(version, "wine-11.0 yabridge-5.1.1-9 4");
     let program = fs::read(dir.join("runtime/bin/wine")).unwrap();
     assert_eq!(program, [b"\x7fELF", PUSH_LOADER].concat());
     // for a plugin in Live that asks for a web page: it runs, and names the window's program beside us
@@ -680,6 +680,31 @@ fn repair_keeps_prefix() {
     assert!(bench.host().ready());
     assert_eq!(bench.calls()[0], "wineboot -u");
     assert_eq!(fs::read(license).unwrap(), b"mine");
+}
+
+/// The bridge looks for these files, see bridge/patches/0025. Live reads them as another user.
+#[test]
+fn a_file_keeps_a_plugin_awake() {
+    let bench = Bench::new();
+    let host = bench.host();
+    assert!(host.sleeps("A B.vst3"));
+    host.set_sleep("A B.vst3", true).unwrap(); // nothing there: fine
+    go(&host).unwrap();
+    host.set_sleep("A B.vst3", false).unwrap();
+    host.set_sleep("A B.vst3", false).unwrap();
+    assert!(!host.sleeps("A B.vst3") && host.sleeps("A.vst3"));
+    let awake = bench.dir().join("awake");
+    assert_eq!(fs::read(awake.join("A B.vst3")).unwrap(), b"");
+    let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o777;
+    assert_eq!(mode(&awake), 0o755);
+    assert_eq!(mode(&awake.join("A B.vst3")), 0o644);
+    go(&host).unwrap(); // an update of Wine keeps it
+    assert!(!host.sleeps("A B.vst3"));
+    host.set_sleep("A B.vst3", true).unwrap();
+    assert!(host.sleeps("A B.vst3"));
+    host.set_sleep("B.vst3", false).unwrap();
+    host.delete().unwrap();
+    assert!(!awake.exists());
 }
 
 #[test]

@@ -28,5 +28,7 @@ DEF_CLASS_IID(Vst::IMidiMapping)
 DEF_CLASS_IID(Vst::IConnectionPoint)
 DEF_CLASS_IID(Vst::IComponentHandler)
 DEF_CLASS_IID(Vst::IEventList)
+DEF_CLASS_IID(Vst::IParameterChanges)
+DEF_CLASS_IID(Vst::IParamValueQueue)
 DEF_CLASS_IID(Vst::IHostApplication)
 }  // namespace Steinberg

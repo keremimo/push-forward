@@ -1,0 +1,500 @@
+A plugin that gets and makes no sound for some time does not process audio until something happens. Also sets our version.
+
+diff --git a/meson.build b/meson.build
+index ff74436..2745e0d 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1,7 +1,7 @@
+ project(
+   'yabridge',
+   'cpp',
+-  version : '5.1.1-push-hack-8',
++  version : '5.1.1-push-hack-9',
+   meson_version : '>=0.56',
+   default_options : [
+     'warning_level=3',
+diff --git a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
+index 59abf30..70cefb9 100644
+--- a/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
++++ b/src/plugin/bridges/vst3-impls/plug-view-proxy.cpp
+@@ -99,7 +99,9 @@ RunLoopTasks::onFDIsSet(Steinberg::Linux::FileDescriptor /*fd*/) {
+ Vst3PlugViewProxyImpl::Vst3PlugViewProxyImpl(
+     Vst3PluginBridge& bridge,
+     Vst3PlugViewProxy::ConstructArgs&& args) noexcept
+-    : Vst3PlugViewProxy(std::move(args)), bridge_(bridge) {}
++    : Vst3PlugViewProxy(std::move(args)), bridge_(bridge) {
++    bridge_.num_plug_views_++;
++}
+ 
+ Vst3PlugViewProxyImpl::~Vst3PlugViewProxyImpl() noexcept {
+     bridge_.forget_plug_view(owner_instance_id(), this);
+@@ -108,6 +110,7 @@ Vst3PlugViewProxyImpl::~Vst3PlugViewProxyImpl() noexcept {
+     // dropped
+     bridge_.send_mutually_recursive_message(
+         Vst3PlugViewProxy::Destruct{.owner_instance_id = owner_instance_id()});
++    bridge_.num_plug_views_--;
+ }
+ 
+ tresult PLUGIN_API
+diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
+index cc959a4..908b573 100644
+--- a/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
++++ b/src/plugin/bridges/vst3-impls/plugin-proxy.cpp
+@@ -186,6 +186,7 @@ uint32 PLUGIN_API Vst3PluginProxyImpl::getLatencySamples() {
+ tresult PLUGIN_API
+ Vst3PluginProxyImpl::setupProcessing(Steinberg::Vst::ProcessSetup& setup) {
+     // The Wine plugin host then calls `process()` from the GUI thread
++    sample_rate_ = setup.sampleRate;
+     process_watch_.limit = setup.processMode == Steinberg::Vst::kOffline
+                                ? gui_call_limit
+                                : short_call_limit;
+@@ -248,6 +249,13 @@ Vst3PluginProxyImpl::process(Steinberg::Vst::ProcessData& data) {
+         return process_silence(data);
+     }
+ 
++    if (sleep_.skips(data,
++                     bridge_.num_changes_.load(std::memory_order_acquire),
++                     bridge_.num_plug_views_.load(std::memory_order_relaxed) >
++                         0)) {
++        return process_silence(data);
++    }
++
+     // We'll synchronize the scheduling priority of the audio thread on the Wine
+     // plugin host with that of the host's audio thread every once in a while
+     std::optional<int> new_realtime_priority = std::nullopt;
+@@ -302,6 +310,7 @@ Vst3PluginProxyImpl::process(Steinberg::Vst::ProcessData& data) {
+     // practice are only the silence flags), as well as any output parameter
+     // changes and events
+     process_request_.data.write_back_outputs(data, *process_buffers_);
++    sleep_.processed(data);
+ 
+     return process_response_.result;
+ }
+@@ -494,6 +503,15 @@ tresult PLUGIN_API Vst3PluginProxyImpl::setActive(TBool state) {
+         }
+     }
+ 
++    if (state) {
++        try {
++            sleep_.configure(bridge_.may_sleep(), sample_rate_,
++                             getTailSamples());
++        } catch (const std::exception&) {
++            sleep_.configure(false, sample_rate_, 0);
++        }
++    }
++
+     return response.result;
+ }
+ 
+diff --git a/src/plugin/bridges/vst3-impls/plugin-proxy.h b/src/plugin/bridges/vst3-impls/plugin-proxy.h
+index 2e6f0e3..c36954e 100644
+--- a/src/plugin/bridges/vst3-impls/plugin-proxy.h
++++ b/src/plugin/bridges/vst3-impls/plugin-proxy.h
+@@ -20,6 +20,7 @@
+ 
+ #include "../vst3.h"
+ #include "plug-view-proxy.h"
++#include "sleep.h"
+ 
+ /**
+  * Here we pass though all function calls made by the host to the Windows VST3
+@@ -445,6 +446,9 @@ class Vst3PluginProxyImpl : public Vst3PluginProxy {
+      */
+     time_t last_audio_thread_priority_synchronization_ = 0;
+ 
++    SilenceSleep sleep_;
++    double sample_rate_ = 44100;
++
+     /**
+      * Used to assign unique identifiers to context menus created by
+      * `IComponentHandler3::CreateContextMenu`.
+diff --git a/src/plugin/bridges/vst3-impls/sleep.h b/src/plugin/bridges/vst3-impls/sleep.h
+new file mode 100644
+index 0000000..754fa4c
+--- /dev/null
++++ b/src/plugin/bridges/vst3-impls/sleep.h
+@@ -0,0 +1,209 @@
++// yabridge: a Wine plugin bridge
++// Copyright (C) 2020-2024 Robbert van der Helm
++//
++// This program is free software: you can redistribute it and/or modify
++// it under the terms of the GNU General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// This program is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++// GNU General Public License for more details.
++//
++// You should have received a copy of the GNU General Public License
++// along with this program.  If not, see <https://www.gnu.org/licenses/>.
++
++#pragma once
++
++#include <algorithm>
++#include <atomic>
++#include <cmath>
++#include <cstdint>
++
++#include <pluginterfaces/vst/ivstaudioprocessor.h>
++#include <pluginterfaces/vst/ivstevents.h>
++#include <pluginterfaces/vst/ivstparameterchanges.h>
++#include <pluginterfaces/vst/ivstprocesscontext.h>
++
++/**
++ * Decides when a silent plugin doesn't have to process audio. Many plugins need
++ * just as much time for silence as they need for sound, and hosts like Live
++ * keep on calling them.
++ *
++ * Except for `configure()`, everything here is only used by the audio thread.
++ */
++class SilenceSleep {
++   public:
++    /**
++     * Nobody can hear this (-120 dB).
++     */
++    static constexpr double silent_output = 1e-6;
++    /**
++     * An input has to be a lot softer than that (-180 dB), since the plugin may
++     * amplify it.
++     */
++    static constexpr double silent_input = 1e-9;
++    static constexpr double min_seconds = 20;
++    /**
++     * A plugin that makes sound again by itself after a gap, like an echo or a
++     * sequencer, has to be silent for this many times that gap.
++     */
++    static constexpr uint64_t gap_factor = 4;
++
++    /**
++     * Called when the plugin gets activated.
++     *
++     * @param tail What the plugin returned from `getTailSamples()`.
++     */
++    void configure(bool allowed, double sample_rate, uint32_t tail) noexcept {
++        min_samples_ = std::max(
++            static_cast<uint64_t>(std::max(sample_rate, 1.0) * min_seconds),
++            static_cast<uint64_t>(tail));
++        allowed_ = allowed && tail != Steinberg::Vst::kInfiniteTail;
++        num_held_notes_ = 0;
++    }
++
++    /**
++     * Whether the plugin can skip this block, and the host gets silence.
++     *
++     * @param num_changes A number that changes with every call that may change
++     *   what the plugin does.
++     * @param keep_awake Whether the plugin should stay awake for some other
++     *   reason.
++     */
++    bool skips(Steinberg::Vst::ProcessData& data,
++               uint32_t num_changes,
++               bool keep_awake) noexcept {
++        const bool playing =
++            data.processContext && (data.processContext->state &
++                                    Steinberg::Vst::ProcessContext::kPlaying);
++        const bool active =
++            keep_awake || num_changes != last_num_changes_ ||
++            playing != last_playing_ ||
++            data.processMode == Steinberg::Vst::kOffline ||
++            (data.inputEvents && data.inputEvents->getEventCount() > 0) ||
++            (data.inputParameterChanges &&
++             data.inputParameterChanges->getParameterCount() > 0) ||
++            !is_silent(data.inputs, data.numInputs, data, silent_input);
++        last_num_changes_ = num_changes;
++        last_playing_ = playing;
++        count_held_notes(data.inputEvents);
++
++        // While a note is held the plugin may go on after any pause
++        if (active || num_held_notes_.load(std::memory_order_relaxed) > 0) {
++            since_active_ = 0;
++            asleep_ = false;
++            return false;
++        }
++
++        since_active_ += data.numSamples;
++        if (!asleep_) {
++            const uint64_t needed =
++                std::max(min_samples_.load(std::memory_order_relaxed),
++                         longest_gap_ * gap_factor);
++            asleep_ = allowed_.load(std::memory_order_relaxed) &&
++                      std::min(since_active_, since_sound_) >= needed;
++        }
++
++        return asleep_;
++    }
++
++    /**
++     * Called after the plugin has processed a block.
++     */
++    void processed(Steinberg::Vst::ProcessData& data) noexcept {
++        if (is_silent(data.outputs, data.numOutputs, data, silent_output)) {
++            since_sound_ += data.numSamples;
++        } else {
++            // Nothing has happened since this gap began, so the plugin does
++            // this by itself and it may do so again
++            if (since_active_ > since_sound_) {
++                longest_gap_ = std::max(longest_gap_, since_sound_);
++            }
++            since_sound_ = 0;
++        }
++    }
++
++   private:
++    void count_held_notes(Steinberg::Vst::IEventList* events) noexcept {
++        const int num_events = events ? events->getEventCount() : 0;
++        if (num_events <= 0) {
++            return;
++        }
++
++        int held = num_held_notes_.load(std::memory_order_relaxed);
++        for (int i = 0; i < num_events; i++) {
++            Steinberg::Vst::Event event{};
++            if (events->getEvent(i, event) != Steinberg::kResultOk) {
++                continue;
++            }
++
++            if (event.type == Steinberg::Vst::Event::kNoteOnEvent &&
++                event.noteOn.velocity > 0) {
++                held++;
++            } else if (event.type == Steinberg::Vst::Event::kNoteOffEvent) {
++                held = std::max(held - 1, 0);
++            }
++        }
++        num_held_notes_.store(held, std::memory_order_relaxed);
++    }
++
++    template <typename T>
++    static bool is_silent(const T* samples, int count, T limit) noexcept {
++        // No early return, so this can be vectorized. This way around so that
++        // NaN is not silent.
++        int loud = 0;
++        for (int i = 0; i < count; i++) {
++            loud |= !(std::fabs(samples[i]) <= limit);
++        }
++
++        return !loud;
++    }
++
++    static bool is_silent(const Steinberg::Vst::AudioBusBuffers* buses,
++                          int num_buses,
++                          const Steinberg::Vst::ProcessData& data,
++                          double limit) noexcept {
++        for (int bus = 0; buses && bus < num_buses; bus++) {
++            // This is a union, so it doesn't matter which one we use here
++            for (int channel = 0; buses[bus].channelBuffers32 &&
++                                  channel < buses[bus].numChannels;
++                 channel++) {
++                if (!buses[bus].channelBuffers32[channel]) {
++                    continue;
++                }
++
++                const bool silent =
++                    data.symbolicSampleSize == Steinberg::Vst::kSample64
++                        ? is_silent(buses[bus].channelBuffers64[channel],
++                                    data.numSamples, limit)
++                        : is_silent(buses[bus].channelBuffers32[channel],
++                                    data.numSamples, static_cast<float>(limit));
++                if (!silent) {
++                    return false;
++                }
++            }
++        }
++
++        return true;
++    }
++
++    std::atomic_bool allowed_ = false;
++    std::atomic_uint64_t min_samples_ = 0;
++    std::atomic_int num_held_notes_ = 0;
++
++    bool asleep_ = false;
++    bool last_playing_ = false;
++    uint32_t last_num_changes_ = 0;
++
++    /**
++     * Samples since the last input, note, turned knob, or other change.
++     */
++    uint64_t since_active_ = 0;
++    /**
++     * Samples since the plugin's last sound.
++     */
++    uint64_t since_sound_ = 0;
++    uint64_t longest_gap_ = 0;
++};
+diff --git a/src/plugin/bridges/vst3.cpp b/src/plugin/bridges/vst3.cpp
+index 06c70f9..c7daea7 100644
+--- a/src/plugin/bridges/vst3.cpp
++++ b/src/plugin/bridges/vst3.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include <pluginterfaces/base/ustring.h>
+ 
++#include "../../common/linking.h"
+ #include "../../common/serialization/vst3-impls/context-menu-target.h"
+ #include "../../common/serialization/vst3.h"
+ #include "vst3-impls/plugin-proxy.h"
+@@ -120,6 +121,7 @@ Vst3PluginBridge::Vst3PluginBridge(const ghc::filesystem::path& plugin_path)
+                         // all of our caches whenever a plugin requests a
+                         // restart
+                         proxy_object.clear_caches();
++                        num_changes_++;
+ 
+                         return existing(proxy_object.component_handler_)
+                             ->restartComponent(request.flags);
+@@ -707,7 +709,7 @@ void Vst3PluginBridge::register_plugin_proxy(
+     if (proxy_object.YaAudioProcessor::supported() ||
+         proxy_object.YaComponent::supported()) {
+         send_or_fail([&]() {
+-            const ActiveCall call(*this, loading_call_limit);
++            const ActiveCall call(*this, loading_call_limit, true);
+             sockets_.add_audio_processor_and_connect(
+                 proxy_object.instance_id());
+ 
+@@ -716,6 +718,24 @@ void Vst3PluginBridge::register_plugin_proxy(
+     }
+ }
+ 
++bool Vst3PluginBridge::may_sleep() const noexcept {
++    std::error_code err;
++    const fs::path library = fs::canonical(get_this_file_location(), err);
++    if (err) {
++        return true;
++    }
++
++    // The library is in `<bundle>.vst3/Contents/x86_64-linux`
++    const fs::path bundle = info_.native_library_path_.parent_path()
++                                .parent_path()
++                                .parent_path()
++                                .filename();
++    const fs::path marker =
++        library.parent_path().parent_path().parent_path() / "awake" / bundle;
++
++    return bundle.empty() || !fs::exists(marker, err);
++}
++
+ void Vst3PluginBridge::unregister_plugin_proxy(
+     Vst3PluginProxyImpl& proxy_object) {
+     std::lock_guard lock(plugin_proxies_mutex_);
+diff --git a/src/plugin/bridges/vst3.h b/src/plugin/bridges/vst3.h
+index 756e573..54eac6c 100644
+--- a/src/plugin/bridges/vst3.h
++++ b/src/plugin/bridges/vst3.h
+@@ -153,7 +153,7 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+     template <typename T>
+     typename T::Response send_message(const T& object) {
+         return send_or_fail([&]() {
+-            const ActiveCall call(*this, call_limit<T>);
++            const ActiveCall call(*this, call_limit<T>, !only_asks<T>);
+             return sockets_.host_plugin_control_.send_message(
+                 object, std::pair<Vst3Logger&, bool>(logger_, true));
+         });
+@@ -168,7 +168,7 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+     template <typename T>
+     typename T::Response send_audio_processor_message(const T& object) {
+         return send_or_fail([&]() {
+-            const ActiveCall call(*this, call_limit<T>);
++            const ActiveCall call(*this, call_limit<T>, !only_asks<T>);
+             return sockets_.send_audio_processor_message(
+                 object, std::pair<Vst3Logger&, bool>(logger_, true));
+         });
+@@ -346,6 +346,28 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+      */
+     std::atomic_uint32_t num_loading_calls_ = 0;
+ 
++    /**
++     * The number of finished calls that may change what a plugin does, for all
++     * instances together for the same reason. Wakes up plugins that sleep.
++     *
++     * @see SilenceSleep
++     */
++    std::atomic_uint32_t num_changes_ = 0;
++
++    /**
++     * The number of editors that exist. The user can do anything in there
++     * without us knowing about it, so no instance sleeps in the meantime.
++     */
++    std::atomic_int num_plug_views_ = 0;
++
++    /**
++     * Whether silent instances may sleep. That's the case unless there is a
++     * file with the name of the plugin's bundle in the directory `awake`, next
++     * to the directory that contains yabridge's own directory. This looks at
++     * the disk every time, so it should not be called from an audio thread.
++     */
++    bool may_sleep() const noexcept;
++
+    private:
+     /**
+      * Every VST3 call from the host ends up in here. The host won't catch any
+@@ -453,14 +475,49 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+             ? gui_call_limit
+             : short_call_limit;
+ 
++    /**
++     * Calls that don't change what the plugin does. Hosts make some of these
++     * all the time. When in doubt a call does not belong here. The host also
++     * passes changed parameters to `IAudioProcessor::process()`, so
++     * `setParamNormalized()` only has to change what the plugin shows.
++     */
++    template <typename T>
++    static constexpr bool only_asks =
++        is_any_of<T,
++                  Vst3PluginProxy::GetState,
++                  YaAudioProcessor::GetBusArrangement,
++                  YaAudioProcessor::CanProcessSampleSize,
++                  YaAudioProcessor::GetLatencySamples,
++                  YaAudioProcessor::GetTailSamples,
++                  YaComponent::GetControllerClassId,
++                  YaComponent::GetBusCount,
++                  YaComponent::GetBusInfo,
++                  YaComponent::GetRoutingInfo,
++                  YaEditController::GetParameterInfos,
++                  YaEditController::GetParamStringByValue,
++                  YaEditController::GetParamValueByString,
++                  YaEditController::NormalizedParamToPlain,
++                  YaEditController::PlainParamToNormalized,
++                  YaEditController::GetParamNormalized,
++                  YaEditController::SetParamNormalized,
++                  YaMidiMapping::GetMidiControllerAssignment,
++                  YaProcessContextRequirements::GetProcessContextRequirements,
++                  YaUnitInfo::GetUnitCount,
++                  YaUnitInfo::GetUnitInfo,
++                  YaUnitInfo::GetProgramListCount,
++                  YaUnitInfo::GetProgramListInfo,
++                  YaUnitInfo::GetProgramName,
++                  YaUnitInfo::GetSelectedUnit,
++                  YaUnitInfo::GetUnitByBus>;
++
+     /**
+      * A function call that's waiting for the plugin, for `watch_calls()`.
+      * `IAudioProcessor::process()` uses `ProcessWatch` instead, since the audio
+      * thread should not have to lock anything.
+      */
+     struct ActiveCall {
+-        ActiveCall(Vst3PluginBridge& bridge, int limit)
+-            : time_{.limit = limit}, bridge_(bridge) {
++        ActiveCall(Vst3PluginBridge& bridge, int limit, bool changes)
++            : time_{.limit = limit}, bridge_(bridge), changes_(changes) {
+             std::lock_guard lock(bridge_.active_calls_mutex_);
+             bridge_.active_calls_.push_back(this);
+         }
+@@ -468,6 +525,9 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+             if (time_.limit == loading_call_limit) {
+                 bridge_.num_loading_calls_++;
+             }
++            if (changes_) {
++                bridge_.num_changes_++;
++            }
+ 
+             std::lock_guard lock(bridge_.active_calls_mutex_);
+             bridge_.active_calls_.erase(std::find(bridge_.active_calls_.begin(),
+@@ -477,6 +537,7 @@ class Vst3PluginBridge : PluginBridge<Vst3Sockets<std::jthread>> {
+ 
+         WaitTime time_;
+         Vst3PluginBridge& bridge_;
++        const bool changes_;
+     };
+ 
+     /**
