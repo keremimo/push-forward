@@ -59,12 +59,13 @@ CACHE=$PWD/build/cargo
 mkdir -p "$CACHE"
 
 # Sources in as tar, result out on stdout: a shared folder can show an old state for a moment.
+# Not the VST3 SDK that plugin/build.sh downloads: 250 MB, and no Rust in it.
 # /small: a disk that tests can fill.
 # Same for /cargo: right after rm -r build it can be missing, so wait until it can be written.
 # RUSTUP_TOOLCHAIN: no download because of rust-toolchain.toml.
 in_box() { # <commands>
     # shellcheck disable=SC2086
-    tar -C "$ROOT" --no-xattrs -cf - "${SRC[@]}" | docker run --rm -i --platform "$PLATFORM" ${BOX_OPTIONS:-} $KEEP \
+    tar -C "$ROOT" --no-xattrs --exclude=crates/push-device/plugin/.sdk -cf - "${SRC[@]}" | docker run --rm -i --platform "$PLATFORM" ${BOX_OPTIONS:-} $KEEP \
         -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -e CC_x86_64_unknown_linux_musl=gcc -e CC_aarch64_unknown_linux_musl=gcc \
         --tmpfs /small:size=64m,exec,mode=1777 \
         -e PUSH_HACK_VERSION -e PUSH_HACK_NAME -e PUSH_HACK_SLUG -e PUSH_HACK_UPDATE_URL \
