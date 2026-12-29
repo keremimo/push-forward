@@ -634,7 +634,8 @@ def main(only):
         service("push-catalog", "start")
         until("Push Manager and its screen", 20, lambda: b'"connected":true' in core("DisplayStatus")[1].replace(b" ", b""))
         until("Push Catalog", 20, lambda: ask("GET", "/api/installed", to=CATALOG)[0] == 200)
-        until("the script", 20, lambda: core("Tempo")[0] == 200)
+        # 200 also while nobody listens: only the text says it
+        until("the script", 20, lambda: json.loads(core("Tempo")[1]).get("ok"))
         for f in tests:
             start, word = time.monotonic(), "ok"
             try:
