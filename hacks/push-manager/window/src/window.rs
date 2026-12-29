@@ -2,7 +2,7 @@
 
 use crate::compare::Base;
 use crate::compose::Compositor;
-use crate::link::{Link, Message};
+use crate::link::{Link, Message, keep};
 use crate::plugin::{Plugin, Room};
 use crate::screen::Screen;
 use rustix::event::{PollFd, PollFlags, poll};
@@ -413,6 +413,8 @@ fn turn(
     let mut settles = Instant::now(); // the plugin takes a sound in, and that can need a while
     let mut alive = Instant::now();
     let mut said = String::new();
+    // the file for the next state that comes
+    let mut keeps: Option<String> = None;
     // touched: something may have changed since `base`
     let (mut base, mut touched) = (None::<Base>, None::<Instant>);
     let mut gate = Gate::default();
@@ -454,6 +456,15 @@ fn turn(
                 }
                 if let Some(room) = said[..end].strip_prefix("size ").and_then(read_room) {
                     plugin.fit(room);
+                }
+                if let Some(file) = said[..end].strip_prefix("keep ") {
+                    match &mut link {
+                        Some(link) => {
+                            link.send(&Message::Give)?;
+                            keeps = Some(file.into());
+                        }
+                        None => writeln!(out, "kept no")?,
+                    }
                 }
                 loads = said[..end]
                     .strip_prefix("load ")
@@ -501,6 +512,11 @@ fn turn(
                     Message::Change(id, value) => {
                         plugin.turn(id, value);
                         changed = true;
+                    }
+                    // the sound in Live now. not for the window: it can have more than Live
+                    Message::State(state) if keeps.is_some() => {
+                        let file = keeps.take().unwrap_or_default();
+                        writeln!(out, "{}", keep(&file, &state))?;
                     }
                     Message::State(state) => {
                         for end in gate.close() {

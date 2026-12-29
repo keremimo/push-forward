@@ -178,14 +178,15 @@ impl Push {
     }
 
     /// Comes also for each change of a parameter.
-    fn selected(self: &Arc<Self>, data: &Value) {
+    pub(super) fn selected(self: &Arc<Self>, data: &Value) {
         let name = data["name"].as_str().unwrap_or("");
         let (track, device) = (&data["track"], data["device"].as_i64().unwrap_or(0));
         let new = Selected {
             name: name.into(),
             track: track.clone(),
             device,
-            key: format!("{track}/{device}/{name}"),
+            // in a rack only the path tells two of the same name apart
+            key: format!("{track}/{device}{}/{name}", data["path"]),
         };
         let mut s = lock(&self.devview.0);
         let same = s.live && s.selected.as_ref().is_some_and(|s| s.key == new.key);
@@ -194,6 +195,15 @@ impl Push {
         if !same {
             self.look_at_device();
         }
+    }
+
+    /// Another text for each device that is selected in Live. None: our script does not answer.
+    pub(super) fn selection(&self) -> Option<String> {
+        let s = lock(&self.devview.0);
+        s.selected
+            .as_ref()
+            .filter(|_| s.live)
+            .map(|s| s.key.clone())
     }
 
     /// Tells the surface which app has the selected device.

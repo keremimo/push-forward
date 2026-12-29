@@ -23,6 +23,7 @@ pub enum Own {
     Midi,
     Browser,
     Plugins,
+    Presets,
     Catalog,
 }
 
@@ -37,7 +38,7 @@ struct Known {
     about: [&'static str; 2],
 }
 
-const KNOWN: [Known; 6] = {
+const KNOWN: [Known; 7] = {
     const fn known(
         id: &'static str,
         label: &'static str,
@@ -95,6 +96,14 @@ const KNOWN: [Known; 6] = {
             Own::Plugins,
             "teal",
             ["VST3 IN LIVE", ""],
+        ),
+        known(
+            "presets",
+            "PRESETS",
+            NEEDS_SCRIPT,
+            Own::Presets,
+            "teal",
+            ["OF THE PLUGIN", "YOU PLAY"],
         ),
         known(
             "catalog",

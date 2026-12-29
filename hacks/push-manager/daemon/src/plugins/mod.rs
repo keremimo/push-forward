@@ -1105,7 +1105,15 @@ impl Plugins {
 
 /// The fields of a small request, all of them text.
 async fn texts<const N: usize>(request: Request, keys: [&str; N]) -> Result<[String; N], Refused> {
-    let all = body(request, BODY, &keys).await?;
+    texts_of(request, BODY, keys).await
+}
+
+async fn texts_of<const N: usize>(
+    request: Request,
+    most: usize,
+    keys: [&str; N],
+) -> Result<[String; N], Refused> {
+    let all = body(request, most, &keys).await?;
     if let Some(key) = keys.iter().find(|key| !all[**key].is_string()) {
         let text = format!("bad JSON: {key} is not a text");
         return Err(no(StatusCode::BAD_REQUEST, text));

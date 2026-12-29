@@ -176,6 +176,16 @@ impl Filter {
         }
     }
 
+    /// Only if Live gets the pads. The buttons, and "on", stay as they are: who turns the filter off at the
+    /// same time wins. Nothing before the first `set`.
+    pub fn let_pads(&self, pads: bool) {
+        let mut last = lock(&self.last);
+        if let Some(pass) = &mut *last {
+            pass.pads = pads;
+        }
+        self.set_pass(*last);
+    }
+
     fn enable(&self, on: bool) {
         self.filt.with(|m| m.store_byte(ENABLED, on.into()));
     }

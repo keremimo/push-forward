@@ -272,6 +272,19 @@ Presets that you add later need no restart. To take a plugin away, press **Remov
 
 If Live does not come up after an install, the page still works: press **Remove** on the new plugin, then **Restart Live**.
 
+### Another preset, on the Push alone
+
+1. In Live, select the plugin. A rack with the plugin in it is good too.
+2. Open Home (hold **Help**) and choose **PRESETS**.
+3. Turn the jog wheel and press it to load. The screen stays open and the pads play the plugin, so you hear each one.
+
+- **UNDO** brings back the sound from before the first load.
+- **FOLDERS** shows the folders of the plugin's presets. **BACK** goes up.
+- **SAVE** keeps the sound of now as a new preset, for example "Vital 1".
+- **LIVE** closes the screen.
+
+PRESETS shows the preset files of the User Library. It cannot show sounds that are only inside the plugin's own browser: load such a sound once in the plugin's window, then press **SAVE**. If the screen says that Edit live is off, turn it on in Push Manager, **Plugins**, and restart Live.
+
 ### A plugin's own window
 
 **Open window** shows the window that the plugin has on a computer: its presets, its settings, the place for its serial number. The first time in a browser, the Push shows a PIN. Type it in the web page.

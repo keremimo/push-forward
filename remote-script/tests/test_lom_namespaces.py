@@ -326,6 +326,58 @@ class DeviceTest(Base):
         self.song.tracks[0].view.selected_device = None
         self.assertEqual(self.ok("device", "selected")["device"], -1)
 
+    def parents(self):
+        """As in Live: a device knows its chain or track, a chain its rack."""
+        def walk(holder):
+            for d in holder.devices:
+                d.canonical_parent = holder
+                for c in d.chains:
+                    c.canonical_parent = d
+                    walk(c)
+        for t in self.song.tracks:
+            walk(t)
+
+    def test_selected_inside_a_rack(self):
+        self.parents()
+        self.song.tracks[0].view.selected_device = self.inner
+        self.assertEqual(self.ok("device", "selected"),
+                         {"track": 0, "device": -1, "path": [1, 0, 0], "name": "Inner"})
+        # no way up to the track: as before, without a path
+        self.inner.canonical_parent = None
+        self.assertEqual(self.ok("device", "selected"), {"track": 0, "device": -1, "name": "Inner"})
+
+    def test_plugins_of_the_selection(self):
+        view = self.song.tracks[0].view
+        deep = Device("Deep", plugin="Vital")
+        mine = Device("My bass", plugin="Vital")
+        rack = self.song.tracks[0].devices[1]
+        rack.chains[1].devices = [Device("Inside", chains=[Chain("c", [deep])]), Device("Comp")]
+        self.song.tracks[0].devices.append(mine)
+        self.parents()
+        ask = lambda: self.ok("device", "plugins")
+        # one of Live's own
+        self.assertEqual(ask(), {"track": 0, "name": "Synth", "plugins": []})
+        # the plugin itself
+        view.selected_device = mine
+        self.assertEqual(ask()["plugins"], [{"path": [2], "name": "My bass", "plugin": "Vital"}])
+        view.selected_device = deep
+        self.assertEqual(ask()["plugins"], [{"path": [1, 1, 0, 0, 0], "name": "Deep", "plugin": "Vital"}])
+        # those in a rack, at any depth
+        view.selected_device = rack
+        self.assertEqual([p["path"] for p in ask()["plugins"]], [[1, 1, 0, 0, 0]])
+        # each path finds its device
+        self.assertEqual(self.ok("device", "params", track=0, path=[1, 1, 0, 0, 0])["name"], "Deep")
+        view.selected_device = None
+        self.assertEqual(ask(), {"track": 0, "name": "", "plugins": []})
+
+    def test_plugins_stop_at_a_limit(self):
+        many = [Chain("c", [Device("P", plugin="P")]) for _ in range(200)]
+        big = Device("Kit", chains=many)
+        self.song.tracks[0].devices = [big]
+        self.song.tracks[0].view.selected_device = big
+        self.parents()
+        self.assertEqual(len(self.ok("device", "plugins")["plugins"]), 32)
+
     def test_selected_topic_carries_params(self):
         self.hub.on_line("c", b'{"cmd":"subscribe","topics":["device"]}')
         self.sent = []

@@ -29,11 +29,14 @@
 //!                                      {"plugin","port","at"}: where a plugin waits for its sign-in, or null
 //!     GET  /api/page/open              one of our pages is looked at, see window/awake.rs
 //!
+//! The screen of the Push loads presets without a window, see window/hand.rs.
+//!
 //! The plugin ":setup" is the installer that needs the user, see window/setup.rs.
 //!
 //! The WebSocket itself comes from front.rs, see `App::on_socket` and window/socket.rs.
 
 mod awake;
+mod hand;
 mod known;
 mod pace;
 mod pages;
@@ -52,7 +55,7 @@ use super::disk::{base, path_in, top};
 use super::links::{Link, sockets};
 use super::store::Store;
 use super::windows::is_windows;
-use super::{conflict, no, texts};
+use super::{conflict, no, texts, texts_of};
 use crate::folders::{answer, method};
 use crate::front::Ends;
 use crate::link::Paths;
@@ -89,6 +92,9 @@ const TOKEN: Duration = Duration::from_secs(30);
 /// After its end a session can open its window again without a PIN.
 const AGAIN: Duration = Duration::from_secs(15 * 60);
 
+/// Of a request with the values of a device: Live shows 128 at most.
+const VALUES: usize = 64 << 10;
+
 /// In the place of a plugin's name.
 const SETUP: &str = ":setup";
 const SETUP_OVER: &str = "The installer has ended.";
@@ -108,6 +114,8 @@ pub struct Windows {
     all: Mutex<All>,
     /// The thread of a window has it until nothing of it runs.
     one: Mutex<()>,
+    /// Presets from the screen of the Push. Held for each thing it does, never while `all` is.
+    hand: Mutex<hand::Hand>,
     _at_end: AtEnd,
 }
 
@@ -177,6 +185,8 @@ struct Session {
     class: String,
     /// As the page has seen them.
     presets: Vec<presets::Preset>,
+    /// The answer to `keep`: the whole sound is in the file.
+    kept: Option<bool>,
     /// Web pages that the plugin has opened, and the last one.
     opened: u64,
     page: Option<pages::Page>,
@@ -239,6 +249,7 @@ impl Session {
             gpu: false,
             class: String::new(),
             presets: Vec::new(),
+            kept: None,
             opened: 0,
             page: None,
             mark: Vec::new(),
@@ -405,6 +416,7 @@ impl Windows {
             live,
             all: Mutex::default(),
             one: Mutex::default(),
+            hand: Mutex::default(),
             _at_end: owner.app.at_end(move || awake::end(&folder)),
         });
         let sockets = all.clone();
@@ -433,7 +445,8 @@ impl Windows {
         store: impl Fn() -> Option<Arc<Store>> + Clone + Send + Sync + 'static,
     ) -> Router {
         macro_rules! post {
-            ([$($key:literal),*], $f:expr) => {{
+            ([$($key:literal),*], $f:expr) => { post!([$($key),*], super::BODY, $f) };
+            ([$($key:literal),*], $most:expr, $f:expr) => {{
                 let (all, store) = (self.clone(), store.clone());
                 any(async move |request: Request| {
                     if *request.method() != Method::POST {
@@ -442,7 +455,7 @@ impl Windows {
                     if all.owner.app.hello.read_only {
                         return answer(Err(no(StatusCode::FORBIDDEN, "read-only mode")));
                     }
-                    let texts = match texts(request, [$($key),*]).await {
+                    let texts = match texts_of(request, $most, [$($key),*]).await {
                         Ok(texts) => texts,
                         Err(e) => return answer(Err(e)),
                     };
@@ -532,6 +545,27 @@ impl Windows {
             answer(work(move || Ok(all.sign_in())).await)
         };
         Router::new()
+            .route(
+                "/inside/presets/find",
+                post!(["plugin"], Windows::hand_find),
+            )
+            .route(
+                "/inside/presets/match",
+                post!(["values"], VALUES, Windows::hand_match),
+            )
+            .route(
+                "/inside/presets/load",
+                post!(["device", "number"], Windows::hand_load),
+            )
+            .route(
+                "/inside/presets/undo",
+                post!(["device"], Windows::hand_undo),
+            )
+            .route(
+                "/inside/presets/save",
+                post!(["device"], Windows::hand_save),
+            )
+            .route("/inside/presets/forget", post!([], Windows::hand_forget))
             .route("/api/plugins/window/sign-in", axum::routing::get(sign_in))
             .route("/api/page/open", axum::routing::get(page))
             .route("/api/plugins/window", any(get))

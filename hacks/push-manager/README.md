@@ -549,7 +549,7 @@ gets used on a phone, next to the hardware.
 - Push 3 has 8 top buttons, so only the first 8 switched-on Shadow tabs are
   drawn. Anything past that is greyed out and labelled, rather than silently
   doing nothing.
-- An entry whose dependency is missing (the Browser and Plugins tabs need the
+- An entry whose dependency is missing (the Browser, Plugins and Presets tabs need the
   PushHack Remote Script) shows as unavailable and is skipped on the hardware.
 - A hack the config has never seen — one just installed — is appended at the
   end with both switches on, so new things show up rather than going missing.
@@ -598,6 +598,20 @@ With many plugins the flat list is long to scroll. The PLUGINS tab and the web B
 **VST3 scanning (button 8):** the last button under the screen shows `VST3 ON` (green) or `VST3 OFF` (red). It does the same as the System tab card in the web UI. The first press shows a notice over the list: Live restarts, the current set is lost, and the screen and MIDI come back in about 30 seconds. Press button 8 again within 8 seconds to confirm. Any other key, or the 8 seconds, cancels. After the confirm, MIDI intercept goes off, the Shadow UI closes, and Live restarts. The button is empty when the `Preferences.cfg` layout is not the expected one.
 
 **Airwindows:** `scripts/VST/make-plugin-folders.py` writes the file from `Airwindopedia.txt`, one folder for each category. See `docs/vst3-on-push3.md`.
+
+### Presets of the selected plugin (tab PRESETS)
+
+`daemon/src/screen/list/presets.rs` draws it, `daemon/src/plugins/window/hand.rs` does the work. It needs the PushHack Remote Script 0.6.4 or later, and **Edit live** for the plugin.
+
+- **Which plugin:** the one that is selected in Live. In a selected rack, the plugins inside it: with more than one, the screen asks. The tab looks again when another device is selected.
+- **Which device:** Live does not say which live link belongs to which device. With more than one device of the same bundle, Push Manager compares the names and values of the parameters that Live shows with those that each link gives. If exactly one is the same, it is this one. Else the screen asks for the number, the same number as in the web page. It never guesses. A device whose window is open cannot be asked, so then the screen asks too.
+- **Buttons:** 1 LOAD (or the jog wheel, or D-pad right), 2 BACK, 3 UNDO, 4 FOLDERS, 5 SAVE, 8 LIVE. A press while a preset loads is not lost: the last one counts.
+- **UNDO** has one step: the sound from before the first load. It is only in memory, until you choose another device or the screen closes.
+- **SAVE** writes `Plugin Presets/<plugin>/Saved/<plugin> <number>.vstpreset` in the User Library, with the first free number. It never writes over a file.
+- **Pads:** while this tab is in front, Live gets the pads, their pressure and the touch strip. On the other tabs it does not.
+- **The plugin's window is open in a web page:** it has the live link, so it loads the preset, and gives us the sound for UNDO and SAVE.
+- **Not in the list:** sounds that exist only in the plugin's own browser, in the maker's own format. Also not the programs that a plugin reports through VST3.
+- The routes are `/inside/presets/find`, `match`, `load`, `undo`, `save` and `forget`. Only the screen can ask them.
 
 ### Shadow UI tabs from other hacks
 

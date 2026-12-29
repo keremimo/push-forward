@@ -183,6 +183,17 @@ fn only_the_user_changes_the_set() {
     line.insert(5, b'/'); // not there
     stdin.write_all(&line).unwrap();
     assert_eq!(heard(&mut live), b"");
+
+    // the sound in Live, for a file. the window does not take it
+    std::fs::write(&path, "").unwrap();
+    let keep = format!("keep {}\n", path.display());
+    stdin.write_all(keep.as_bytes()).unwrap();
+    assert_eq!(heard(&mut live), Message::Give.write());
+    let answer = [Message::State(b"now".into()), Message::Controller(vec![])];
+    live.write_all(&bytes(&answer)).unwrap();
+    assert_eq!(heard(&mut live), b"");
+    assert_eq!(std::fs::read(&path).unwrap(), b"now");
+    std::fs::remove_file(&path).unwrap();
     drop(stdin);
     assert_eq!(runs.join().unwrap(), Ok(()));
 }

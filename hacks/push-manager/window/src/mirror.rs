@@ -5,7 +5,7 @@
 //! picture from there and draw it into our window, and what mouse and keyboard do in our window, we do
 //! there. So the page shows the real thing, and a knob that turns there has turned in Live.
 
-use crate::link::{Link, Message, View};
+use crate::link::{Link, Message, View, keep};
 use crate::pace::{Pace, Settle};
 use crate::screen::{Screen, keys};
 use rustix::event::{PollFd, PollFlags, poll};
@@ -587,6 +587,8 @@ pub fn run(
     writeln!(out, "open {} {} {name}", view.width, view.height)?;
     writeln!(out, "alive")?;
     let (mut alive, mut said) = (Instant::now(), String::new());
+    // the file for the next state that comes
+    let mut keeps: Option<String> = None;
     loop {
         let most = far.due().map_or(ALIVE / 2, |t| t.min(ALIVE / 2));
         let mut fds = [
@@ -657,11 +659,20 @@ pub fn run(
                     far.used();
                     link.send(&Message::State(state))?;
                 }
+                if let Some(file) = said[..end].strip_prefix("keep ") {
+                    link.send(&Message::Give)?;
+                    keeps = Some(file.into());
+                }
                 said.drain(..=end);
             }
         }
         if news[2] {
             for message in link.receive()? {
+                if let Message::State(state) = &message
+                    && let Some(file) = keeps.take()
+                {
+                    writeln!(out, "{}", keep(&file, state))?;
+                }
                 if let Message::View(view) = message {
                     far.window = view.window;
                     arrow(&far.x, view.window)?;

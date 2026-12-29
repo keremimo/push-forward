@@ -314,7 +314,10 @@ impl Push {
         if !matches!(cc, CC_NOTE | CC_SESSION) {
             return;
         }
-        if self.filter().is_some_and(|f| !f.on() || f.pass().pads) {
+        if self
+            .filter()
+            .is_some_and(|f| !f.on() || f.pass().ccs >> cc & 1 == 1)
+        {
             self.set_pad_mode(cc);
         }
     }
@@ -476,6 +479,18 @@ impl Push {
             self.tap(to, now);
             super::log!("lights: pads to Live, pad mode {now}, {other}, {now}");
         });
+    }
+
+    /// Pads that nobody plays now have no light.
+    pub(super) fn pads_dark(self: &Arc<Self>) {
+        let _one = lock(&self.lights.paint);
+        if self.filter().is_some_and(|f| f.on() && !f.pass().pads) && self.list.active() {
+            for note in PAD_NOTE_MIN..=PAD_NOTE_MAX {
+                if self.midi.note(0, note, 0).is_err() {
+                    break;
+                }
+            }
+        }
     }
 
     /// Once, however often it is asked. Nothing if we never took them, or if somebody has the buttons:

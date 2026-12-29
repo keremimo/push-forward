@@ -508,6 +508,10 @@ impl Opened {
                         }
                         Some("manual") => _ = all.with(number, |s| s.manual = true),
                         Some("own") => own = true,
+                        Some("kept") => {
+                            let good = words.next() != Some("no");
+                            all.with(number, |s| s.kept = Some(good));
+                        }
                         _ => {}
                     }
                 }

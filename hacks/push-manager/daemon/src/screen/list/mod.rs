@@ -10,6 +10,7 @@ mod files;
 mod icons;
 mod midi;
 mod plugins;
+mod presets;
 mod remote;
 mod system;
 #[cfg(test)]
@@ -100,6 +101,12 @@ trait Tab: Send + Sync {
     fn lights(&self, p: &Push) -> [u8; 8];
     /// Its button above the screen was pressed. `again`: it was open already.
     fn opened(&self, _again: bool) {}
+    /// The list closes.
+    fn closed(&self, _: &Push) {}
+    /// While it is in front, Live has the pads: the player hears what it does.
+    fn leaves_pads(&self) -> bool {
+        false
+    }
     /// Button with a question that wants a second press. 0: none.
     fn question(&self) -> u8 {
         0
@@ -180,6 +187,7 @@ impl List {
             drop(now);
             tab.opened(again);
             p.light_tab(top);
+            p.list_pads();
             return;
         }
         let Some(tab) = now.front().cloned() else {
@@ -357,6 +365,7 @@ impl Push {
             Own::Midi => Arc::new(midi::Midi::default()),
             Own::Browser => browser::Browser::new(self),
             Own::Plugins => plugins::Plugins::new(self),
+            Own::Presets => Arc::new(presets::Presets::default()),
             Own::Catalog => catalog::Catalog::new(self),
         }
     }
@@ -385,17 +394,23 @@ impl Push {
         if tabs > 0 {
             self.light_tab(0);
         }
+        self.list_pads();
         self.spawn("list", move |p| p.draw_list(number));
         log!("list: open, {tabs} tabs");
     }
 
     pub(super) fn list_stop(&self) {
-        {
+        let tabs = {
             let mut now = lock(&self.list.now);
             if !now.active {
                 return;
             }
             now.active = false;
+            self.let_pads(&now, false);
+            now.tabs.clone()
+        };
+        for (_, tab) in &tabs {
+            tab.closed(self);
         }
         if let Err(e) = self.set_mode(LIVE) {
             log!("list: give the screen back: {e}");
@@ -432,6 +447,7 @@ impl Push {
         if tabs > 0 {
             self.light_tab(at);
         }
+        self.list_pads();
     }
 
     /// Nothing if it is closed, or there is no such tab.
@@ -445,14 +461,43 @@ impl Push {
         now.at = i;
         drop(now);
         self.light_tab(i);
+        self.list_pads();
     }
 
-    /// Something was loaded in Live: the player wants to play it.
-    fn list_done(&self, name: &str) {
+    /// The tab in front can leave the pads to Live.
+    fn list_pads(&self) {
+        let now = lock(&self.list.now);
+        if now.active {
+            let leaves = now.front().is_some_and(|tab| tab.leaves_pads());
+            self.let_pads(&now, leaves);
+        }
+    }
+
+    /// `now` is held: who closes the list and gives the pads to another one comes before or after this.
+    fn let_pads(&self, _now: &Now, leave: bool) {
+        let Some(f) = self.filter() else { return };
+        if f.pass().pads == leave {
+            return;
+        }
+        f.let_pads(leave);
+        if leave {
+            self.later(|p| p.repaint_pads());
+        } else if f.on() {
+            self.later(Push::pads_dark);
+        }
+    }
+
+    /// Closes the list. Live has buttons and screen again.
+    fn to_live(&self) {
         if let Some(f) = self.filter() {
             f.set(false, f.pass());
         }
         self.list_stop();
+    }
+
+    /// Something was loaded in Live: the player wants to play it.
+    fn list_done(&self, name: &str) {
+        self.to_live();
         let lines = vec![
             (upper(NAME), 2),
             ("Loaded".into(), 1),

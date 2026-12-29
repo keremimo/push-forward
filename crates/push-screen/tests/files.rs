@@ -1076,3 +1076,25 @@ fn push3_starts_again_on_the_same_files() {
     hook();
     assert!(s.restarted());
 }
+
+#[test]
+fn only_the_pads_change() {
+    let folder = std::env::temp_dir().join(format!("push-screen-pads-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    let f = Filter::at(&folder);
+    assert!(f.ensure());
+    f.let_pads(true);
+    assert_eq!(
+        (f.on(), f.pass()),
+        (false, Pass::default()),
+        "nothing set yet"
+    );
+    let ccs = 1 << 3 | 1 << 100;
+    f.set(true, Pass { ccs, pads: false });
+    f.let_pads(true);
+    assert_eq!((f.on(), f.pass()), (true, Pass { ccs, pads: true }));
+    f.set(false, f.pass());
+    f.let_pads(false);
+    assert_eq!((f.on(), f.pass()), (false, Pass { ccs, pads: false }));
+    fs::remove_dir_all(&folder).unwrap();
+}

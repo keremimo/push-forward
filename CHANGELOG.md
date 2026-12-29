@@ -7,6 +7,15 @@ between minor versions).
 
 ## [Unreleased]
 
+### Added
+
+- Tool **PRESETS** on the Push screen: another preset for the plugin that is selected in Live, without the web page. It lists the `.vstpreset` files of the User Library for this plugin. The screen stays open and the pads go on playing. UNDO brings back the sound from before the first load, also one that you never saved. SAVE puts the sound of now into the User Library. The plugin needs **Edit live**, which is on for every plugin that Push Manager installed. If you have chosen your tabs before, PRESETS stands at the end of the list. Restart Live once after the update.
+- PushHack Remote Script 0.6.4: `device.plugins` gives the plugins of the selection, also inside a rack. `device.selected` and the topic `device` have a `path` for a device inside a rack.
+
+### Fixed
+
+- A press on Note or Session that only Push Manager saw no longer counts as a change of Live's pads. This was wrong for an app that leaves the pads, but not these buttons, to Live.
+
 ## [1.1.1] - 2026-12-29
 
 ### Added
