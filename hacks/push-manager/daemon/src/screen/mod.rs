@@ -19,6 +19,8 @@ mod midi_http;
 mod osd;
 mod power;
 mod remap;
+mod splash;
+mod stars;
 mod stream;
 mod surface;
 mod surface_http;
@@ -49,6 +51,8 @@ const QUIET: &str = concat!(env!("PRODUCT"), "'s screen is off for a system upda
 /// Modes of the shared file: Push3 draws, or we.
 const LIVE: u32 = 0;
 const OURS: u32 = 2;
+/// Only at power on, see splash.rs. No request can set it.
+const SPLASH: u32 = 3;
 
 /// Screen files that are new, see `shared`.
 const LOOK: Duration = Duration::from_secs(5);
@@ -370,6 +374,9 @@ impl Push {
         if self.app.quiet() {
             // it ends when Push3 has the hook all the same. Who has the screen then keeps it
             self.screen.keep_mode();
+        }
+        if splash::wanted(self) {
+            self.spawn("splash", |p| splash::at_power_on(p));
         }
         self.spawn("shared files", |p| p.shared());
         self.spawn("intercept", |p| p.watch_intercept());

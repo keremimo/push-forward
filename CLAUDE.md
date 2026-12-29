@@ -41,7 +41,7 @@ make -C hacks/push-display             # push_hook.so
 
 **Rust version:** `rust-toolchain.toml` at the repo root, and the same number with the image in `scripts/rust-program.sh`. The same source gives the same bytes on every computer. After a change of the version, rebuild all programs.
 
-**Name and addresses:** `brand.env` at the repo root is the one source of the product's name, the update address and the catalog address. Never write one of them anywhere else. The Makefiles stamp the values in, the scripts source the file. After a change, rebuild both binaries. If `UPDATE_URL` is empty, a build never asks for updates. `install.sh` stops if `CATALOG_URL` is empty. The keys for updates are in `keys/`, not in this file. The inner `push-hack` (folders, services) does not come from there and stays: hacks rely on it.
+**Name and addresses:** `brand.env` at the repo root is the one source of the product's name, the text at power on (`SPLASH`), the update address and the catalog address. Never write one of them anywhere else. The Makefiles stamp the values in, the scripts source the file. After a change, rebuild both binaries. If `UPDATE_URL` is empty, a build never asks for updates. `install.sh` stops if `CATALOG_URL` is empty. The keys for updates are in `keys/`, not in this file. The inner `push-hack` (folders, services) does not come from there and stays: hacks rely on it.
 
 **Committed pre-built binaries:** `hacks/push-manager/push-manager` and
 `hacks/push-catalog/push-catalog` are git-tracked (unlike `hacks/*/build/`,

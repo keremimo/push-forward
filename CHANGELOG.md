@@ -7,6 +7,10 @@ between minor versions).
 
 ## [Unreleased]
 
+### Added
+
+- A start picture at power on: "Push Forward loaded!" with stars that fly past, for 2.5 seconds, between the boot logo and Live's screen. Live loads and plays meanwhile. It comes only when you turn the Push on, not after a restart of Live. It needs the new `push_hook.so`, so after the update it comes the next time you turn the Push on. A message, a PIN, Home or an app takes the screen from it at once.
+
 ### Changed
 
 - Catalog: **Arrangement** is now the add-on that also edits (`keremimo/push-forward-arrangement`), in place of `federico-pepe/push-hack-arrangement`. It needs PushForward 1.1.0.

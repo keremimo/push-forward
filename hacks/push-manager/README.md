@@ -1325,16 +1325,42 @@ DELETE /api/midi/led/states   → {"cleared": N}   (turns off all active LEDs, c
 
 ---
 
-## No picture at the start
+## The start picture
 
-When the Push starts, Push Manager and the hook show nothing of their own. The screen is the Push app's from
-the first frame. There was a "Loading..." picture until 1.0.0. It could only come 8 seconds after the Push app
-started, it covered the Push app's own start screen for 5 seconds, and it knew nothing about what was loading.
+When you turn the Push on, "Push Forward loaded!" comes between the boot logo and Live's screen, for 2.5
+seconds. First, for about a second, there are stars that stand still and get brighter. Then they set off, race past
+and slow down, and the text opens from the middle. The version is small below it. At the end it fades to black, and Live's screen is there. Live loads and plays meanwhile, and the buttons are
+Live's. The text is `SPLASH` in `brand.env` (only ASCII, 34 characters at most). Empty means: no start picture.
 
-The hook still leaves the screen alone for its first 8 seconds (`BOOT_GRACE_SECS` in
-`hacks/push-display/hook/src/state.rs`). A hack that asks for the screen in that time gets it when the time
-is over. At its start the hook makes the picture in `framebuf` black, so that no old picture shows when a hack
-takes the screen before it has drawn.
+**When it comes** (`daemon/src/screen/splash.rs`): only if Push Manager started less than 60 seconds after power
+on. Not after a restart of Live, not after a crash of Push Manager, and not when the Push is prepared for a
+system update.
+
+**How it is there in time.** The hook leaves the screen alone for its first 8 seconds, because an early takeover
+was once seen with a dead USB-A port. The start picture has a mode of its own (3), which works from the start of
+the hook, for 12 seconds. Seen at one cold start (AbletonOS 3.23): a device on the USB-A port was there 10 seconds
+after power on, and the Push app opened the screen at 13 seconds. The hook only changes pictures that the Push app
+sends, so it cannot draw before that.
+
+1. Push Manager sets mode 3 before the Push app runs. The app can start twice at power on, and at each start the
+   hook sets the mode back to 0. Push Manager then sets it again, and puts still stars
+   in `framebuf`. So the first picture on the screen is ours, never Live's and never black.
+2. The Push app sends its first pictures while it still loads (about 1 second), and it can stop for a moment then
+   (346 ms, seen at a cold start). Nobody sees that in stars that stand still and get brighter with each picture.
+   So Push Manager waits until the pictures came evenly for half a second (never more than 30 ms between two). Then
+   the 2.5 seconds begin. 8 seconds after the start of the hook they begin in any case.
+3. Push Manager draws one picture (`stars.rs`) for each picture that the Push app sends, 60 a second.
+
+**When something goes wrong:** no picture goes to the screen within 60 seconds, or there is no `mirror`: the start
+picture is left out. If Push Manager hangs, the hook shows Live after its 12 seconds. If another part takes the
+screen, it keeps it. The log has a line that starts with `splash:`: how many pictures, and the longest time between
+two of them, during the start picture and before it. Or why it was left out.
+
+**After a change of this, or of the seconds in the hook:** turn the Push off, plug a device into the USB-A port, turn
+it on, and look if the device works. A restart does not show the problem.
+
+At its start the hook makes the picture in `framebuf` black, so that no old picture shows when a hack takes the
+screen before it has drawn.
 
 ---
 

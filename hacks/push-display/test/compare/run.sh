@@ -51,6 +51,10 @@ if [ "${1:-}" = --inside ]; then   # tools in /t, hook in /hook.so. Result: tar 
             sed -E 's/pid=[0-9]+/pid=N/; s/(bulk|submit|shm|seq_input)=0x[0-9a-f]+/\1=ADDR/g' "$f" >/tmp/clean
             cat /tmp/clean >"$f"
         done
+        L=data/push-hack/hacks/push-display/lights   # process number again, 4 bytes
+        if [ "$(stat -c %s "$L" 2>/dev/null || echo 0)" -ge 12 ]; then
+            printf NNNN | dd of="$L" bs=1 seek=8 conv=notrunc status=none
+        fi
         find . -mindepth 1 ! -name rec ! -name script ! -name status ! -name list \
             \( -type d -printf '%y %m %U - %P\n' -o -printf '%y %m %U %s %P\n' \) | LC_ALL=C sort -k5 >/tmp/list
         mv /tmp/list list

@@ -6,7 +6,7 @@
 #   scripts/rust-program.sh --clippy PACKAGE clippy there, for what only builds on Linux
 #   scripts/rust-program.sh --forget         throw away what --test and --clippy kept
 #
-# PUSH_HACK_VERSION, _NAME, _SLUG, _UPDATE_URL, _CATALOG_URL, _BRIDGE_URL, _HOME_URL, _HELP_URL and _RELEASE_KEYS go into the program (the
+# PUSH_HACK_VERSION, _NAME, _SLUG, _SPLASH, _UPDATE_URL, _CATALOG_URL, _BRIDGE_URL, _HOME_URL, _HELP_URL and _RELEASE_KEYS go into the program (the
 # Makefiles set them).
 # BOX_OPTIONS: more options for docker run, in all three. TEST_ARGS: for cargo test, only --test.
 # NATIVE=1: on this computer's own processor, not as an x86-64 program under Rosetta: three times as fast
@@ -68,7 +68,7 @@ in_box() { # <commands>
     tar -C "$ROOT" --no-xattrs --exclude=crates/push-device/plugin/.sdk -cf - "${SRC[@]}" | docker run --rm -i --platform "$PLATFORM" ${BOX_OPTIONS:-} $KEEP \
         -e RUSTUP_TOOLCHAIN=1.92.0 -e CARGO_HOME=/cargo -e CC_x86_64_unknown_linux_musl=gcc -e CC_aarch64_unknown_linux_musl=gcc \
         --tmpfs /small:size=64m,exec,mode=1777 \
-        -e PUSH_HACK_VERSION -e PUSH_HACK_NAME -e PUSH_HACK_SLUG -e PUSH_HACK_UPDATE_URL \
+        -e PUSH_HACK_VERSION -e PUSH_HACK_NAME -e PUSH_HACK_SLUG -e PUSH_HACK_SPLASH -e PUSH_HACK_UPDATE_URL \
         -e PUSH_HACK_CATALOG_URL -e PUSH_HACK_BRIDGE_URL -e PUSH_HACK_HOME_URL -e PUSH_HACK_HELP_URL -e PUSH_HACK_RELEASE_KEYS -v "$CACHE":/cargo "$IMAGE" \
         sh -ec "for i in 1 2 3 4 5; do touch /cargo/.new && break; sleep 1; done
             mkdir -p /w; cd /w; tar -xf -; rustup target add $TARGET >&2; $1"

@@ -236,7 +236,7 @@ static void scene_modes(void) {
         usb(0, 1, wire, 2); usb(0, 1, h, 15); usb(0, 1, wire, 5000); usb(0, 1, h, 17); usb(0, 1, wire, 5000);
         usb(0, 1, h, 16); usb(0, 1, h, 17); usb(0, 1, wire, 5000); rec_mirror();
     }
-    set_mode(3);           say("unknown mode 3");          frame(0, 16384, FRAME);
+    set_mode(4);           say("unknown mode 4");          frame(0, 16384, FRAME);
     set_mode(0xFFFFFFFFu); say("unknown mode 0xFFFFFFFF"); frame(0, 16384, FRAME);
     set_mode(2);
     say("files renamed away while running");

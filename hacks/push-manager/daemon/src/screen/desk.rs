@@ -411,7 +411,8 @@ impl Io for Push {
 
     fn release_held(&self) {
         self.close_tool();
-        if self.intercept() || self.mode() != super::LIVE {
+        // the splash waits for this new hook, and ends by itself
+        if self.intercept() || ![super::LIVE, super::SPLASH].contains(&self.mode()) {
             self.release();
         }
     }

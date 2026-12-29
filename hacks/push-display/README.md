@@ -27,7 +27,10 @@ neutralize MIDI into Live. Not a daemon — it lives inside Push3.
   filter goes off, push-manager sends Live's lights again from this file, at once.
 - **Filter file retry** — if `midiflt` cannot be opened (for example a root-owned file), the hook tries
   again every 2 seconds instead of staying without a filter until Push3 restarts.
-- **8s boot grace** — for its first 8 seconds the hook leaves the screen alone, whatever the mode says.
+- **8s boot grace** — for its first 8 seconds the hook leaves the screen alone in the modes 1 and 2.
+- **Splash** — in mode 3 the hook shows the picture in `framebuf` only in its first 12 seconds, also in the
+  first 8. Only Push Manager uses it, at power on. It ends by itself, also if Push Manager hangs. An older
+  hook does not know the mode and shows Live.
 - **No picture of its own** — at a start of the Push, the screen is the Push app's. The hook paints only when
   a hack or Push Manager asks for the screen.
 
@@ -116,7 +119,7 @@ R/W (`mirror` and `lights`: read-only). **The layouts are in `crates/push-shm`, 
 typedef struct __attribute__((packed)) {
     uint32_t magic;          // 0x50555348 ("PUSH")
     uint32_t version;        // 1 (SHM_VERSION in crates/push-shm; our updater compares it with the release)
-    uint32_t mode;           // 0=passthrough, 1=bar overlay, 2=full takeover
+    uint32_t mode;           // 0=passthrough, 1=bar overlay, 2=full takeover, 3=splash (first 12 s only)
     uint32_t frame_seq;      // incremented by push-manager on each frame write
     uint8_t  pixels[655360]; // raw BGR565 (960×160, stride 1024); hook applies XOR on copy
 } push_display_shm_t;        // total 655376 bytes

@@ -889,7 +889,7 @@ Push3 links against `/opt/push3/lib/libusb-1.0.so`. `LD_PRELOAD` resolves symbol
 typedef struct __attribute__((packed)) {
     uint32_t magic;               // 0x50555348 ("PUSH")
     uint32_t version;             // 1
-    uint32_t mode;                // 0=passthrough, 1=bar overlay, 2=full takeover
+    uint32_t mode;                // 0=passthrough, 1=bar overlay, 2=full takeover, 3=splash
     uint32_t frame_seq;           // incremented by push-manager on each frame write
     uint8_t  pixels[655360];      // raw BGR565, no XOR — hook applies XOR on copy
 } push_display_shm_t;             // total: 655376 bytes

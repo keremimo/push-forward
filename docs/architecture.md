@@ -28,8 +28,8 @@ Every script that connects to the Push calls it, most through
 ## Name and addresses (`brand.env`)
 
 `brand.env` in the repo root holds the product's name and all its addresses, as
-plain `KEY="value"` lines: `NAME`, `SLUG`, `REPO`, `UPDATE_URL`, `CATALOG_URL`,
-`HOME_URL`, `HELP_URL`, `BRIDGE_URL`. An empty `UPDATE_URL` means: this build never asks for
+plain `KEY="value"` lines: `NAME`, `SPLASH` (the text at power on), `SLUG`, `REPO`, `UPDATE_URL`,
+`CATALOG_URL`, `HOME_URL`, `HELP_URL`, `BRIDGE_URL`. An empty `UPDATE_URL` means: this build never asks for
 updates. An empty `REPO` means: we have no repo at GitHub yet. An empty
 `BRIDGE_URL` means: Windows plugins cannot be turned on, except with the file in
 `parts/` (see "Wine and yabridge").
@@ -177,7 +177,8 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `screen/surface.rs`, `home.rs`, `tabs.rs`, `hacks.rs`, `devview.rs` | Who has the screen: Live, Home, the list or an app. Home, its entries and favorites, an app's view in place of Push's device view |
 | `screen/list/` | The list (Shadow UI) and a file for each tab. It draws 30 times a second, only while it is on the screen |
 | `screen/midi.rs`, `decode.rs`, `lights.rs`, `remap.rs`, `power.rs` | MIDI in and out, the monitor, the lights and their restore, the mapping, the power button |
-| `screen/osd.rs`, `stars.rs`, `hook.rs` | Messages and the PIN, the picture at the start, how long the hook runs |
+| `screen/osd.rs` | Messages and the PIN |
+| `screen/splash.rs`, `stars.rs` | The start picture at power on: when it comes and goes, what it looks like |
 | `screen/{surface,midi,display}_http.rs`, `stream.rs` | The routes `/api/surface*`, `/api/ui/tabs`, `/api/midi/*`, `/api/display/*` |
 | `watch.rs`, `flags.rs`, `brand.rs` | The watcher; options and `hack.json`; name, version, addresses and keys of this build |
 | `front.rs`, `front/pages.rs`, `front/file.rs`, `front/pin.rs` | Port 7701: limits, order of the routes, a log line for each request; the web page, noVNC and `/api/status`; an opened file with ranges and dates; no picture of the screen while a PIN is on it |
@@ -668,8 +669,8 @@ An LD_PRELOAD hook — a shared library in Rust (`hook/`), injected into the Pus
 (it checks that `/proc/self/comm` equals `Push3`). It intercepts
 `libusb_bulk_transfer` for display overlay and takeover, and
 `snd_seq_event_input` for MIDI neutralization. For its first 8 seconds it leaves the screen alone,
-whatever the mode says. It shows no picture of its own: at a start of the Push, the screen is the Push app's
-until a hack or Push Manager asks for it.
+but for mode 3, the start picture of Push Manager, which works only in its first 12. It shows no picture of its own: the
+screen is the Push app's until a hack or Push Manager asks for it.
 
 For the shared-memory layout and display geometry, see
 [api-reference.md](api-reference.md).

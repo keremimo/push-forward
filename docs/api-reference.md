@@ -206,11 +206,14 @@ is in `crates/push-shm`:
 ```
 offset  0: uint32 magic      (0x50555348 "PUSH")
 offset  4: uint32 version    (1)
-offset  8: uint32 mode       (0=passthrough, 1=bar, 2=takeover)
+offset  8: uint32 mode       (0=passthrough, 1=bar, 2=takeover, 3=splash)
 offset 12: uint32 frame_seq  (incremented by push-manager on each image write)
 offset 16: uint8[655360]     BGR565 pixels (960x160, stride 1024, frame duplicated)
 total: 655376 bytes, permissions 0666
 ```
+
+Mode 3 is only for Push Manager's start picture, and works only in the first 12 seconds of the hook.
+`POST /api/display/mode` refuses it. `GET /api/display/status` can show it at power on.
 
 **Display geometry:** 960x160 px, BGR565, XOR-shaped
 (`{0xE7,0xF3,0xE7,0xFF}` repeated), stride 1024, with each frame sent twice.

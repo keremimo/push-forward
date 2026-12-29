@@ -5,15 +5,11 @@ use crate::line::{Addr, Hex4, HexEach};
 use crate::log::logf;
 use crate::{exports, frame, midi, plugins, shm};
 use libc::{O_CLOEXEC, O_RDONLY, c_int};
-use push_shm::{MODE_BAR, MODE_TAKEOVER};
 use std::ffi::CStr;
 use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// hands off the screen this long after load: Push3 still brings up its USB then.
-/// taking the screen at once was seen with a dead USB-A port.
-const BOOT_GRACE_SECS: u32 = 8;
 /// missing MIDI file: look again this often.
 const RETRY_SECS: i64 = 2;
 const LED_LOG_SECS: i64 = 10;
@@ -79,17 +75,17 @@ pub fn display_out(data: &mut [u8]) {
     let mut frame = lock(&FRAME);
     let chunk = frame.next(data);
     if let frame::Chunk::Pixels { offset, .. } = chunk {
-        let quiet = shm::now() - LOAD_TIME.load(Relaxed) < i64::from(BOOT_GRACE_SECS);
-        match shm::mode() {
-            Some(MODE_BAR) if !quiet => frame::overlay_bar(data, offset),
-            Some(MODE_TAKEOVER) if !quiet => {
+        let age = shm::now() - LOAD_TIME.load(Relaxed);
+        match frame::paint(shm::mode(), age) {
+            frame::Paint::Bar => frame::overlay_bar(data, offset),
+            frame::Paint::Picture => {
                 let n = frame::takeover_len(offset, data.len());
                 let ours = &mut data[..n];
                 if shm::copy_picture(ours, offset) {
                     frame::shape(ours, offset);
                 }
             }
-            _ => {}
+            frame::Paint::Nothing => {}
         }
     }
     shm::mirror_piece(data, chunk); // after paint: what panel shows

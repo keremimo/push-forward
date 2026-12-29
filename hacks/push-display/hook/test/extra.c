@@ -9,6 +9,7 @@
  *   Push3 submit   first call is libusb_submit_transfer
  *   Push3 load     the shared files are there and Push3 can use them
  *   Push3 long     3 GiB of pixels without a new header: C hook writes before mirror, ours must not
+ *   Push3 splash   mode 3: our picture in the first 12 s, also while mode 2 waits. Then Push3's again, by itself
  *   Push3 bench    1000 frames each: passthrough, takeover
  * With -DLIB: fake libusb and libasound for it. */
 #define _GNU_SOURCE
@@ -345,6 +346,30 @@ static void test_long(void) {
     check(memcmp(first, mir + 16, sizeof first) == 0 && ((uint32_t *)mir)[2] == 4, "next frame right again");
 }
 
+/* Is what goes to the screen Push3's own? */
+static int own_picture(void) {
+    static unsigned char head[16] = { 0xFF, 0xCC, 0xAA, 0x88 }, wire[FRAME];
+    int same = 1;
+    memset(wire, 0x5A, FRAME);
+    libusb_bulk_transfer(NULL, 1, head, 16, NULL, 0);
+    libusb_bulk_transfer(NULL, 1, wire, FRAME, NULL, 0);
+    for (int i = 0; i < FRAME; i++) same &= wire[i] == 0x5A;
+    return same;
+}
+
+static void test_splash(void) {
+    volatile uint32_t *fb = map(DIR "framebuf", 16 + FRAME);
+    check(own_picture(), "splash: Push3's picture before anybody asks");
+    fb[2] = 2; check(own_picture(), "splash: mode 2 waits");
+    fb[2] = 3; check(!own_picture(), "splash: mode 3 paints at once");
+    fb[2] = 0; check(own_picture(), "splash: mode 0 gives it back");
+    fb[2] = 3;
+    sleep(9);
+    check(!own_picture(), "splash: mode 3 still paints after 9 s");
+    sleep(4);
+    check(own_picture(), "splash: mode 3 ends by itself");
+}
+
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 
 /* Best of 5 rounds: other work on the machine only makes it slower. */
@@ -368,6 +393,7 @@ int main(int argc, char **argv) {
     const char *what = argc > 1 ? argv[1] : "";
     if (!strcmp(what, "errno")) test_errno();
     else if (!strcmp(what, "long")) test_long();
+    else if (!strcmp(what, "splash")) test_splash();
     else if (!strcmp(what, "pending") && argc > 2) {   /* only the log line */
         pending("log", 1, "cancel waits, log line, alone");
         unsigned char d[4] = { 9 };

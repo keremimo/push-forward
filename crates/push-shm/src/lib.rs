@@ -19,6 +19,9 @@ pub const LIGHTS_VERSION: u32 = 1;
 pub const MODE_PASS: u32 = 0; // Live's screen
 pub const MODE_BAR: u32 = 1; // orange bar
 pub const MODE_TAKEOVER: u32 = 2; // whole frame ours
+/// whole frame ours, but only in hook's first seconds, also while the others wait. then Live's screen again,
+/// by itself. older hook: Live's screen.
+pub const MODE_SPLASH: u32 = 3;
 
 /// one frame: 1024 px stride x 160 rows x 2 bytes.
 pub const FRAME_BYTES: usize = 1024 * 160 * 2;
@@ -181,7 +184,10 @@ mod tests {
         assert_eq!(MIDI_PASS_MAGIC, 0x5341504D);
         assert_eq!(LIGHTS_MAGIC, 0x4C495445);
         assert_eq!((SHM_VERSION, MIRROR_VERSION, LIGHTS_VERSION), (1, 1, 1));
-        assert_eq!((MODE_PASS, MODE_BAR, MODE_TAKEOVER), (0, 1, 2));
+        assert_eq!(
+            (MODE_PASS, MODE_BAR, MODE_TAKEOVER, MODE_SPLASH),
+            (0, 1, 2, 3)
+        );
         assert_eq!((FRAME_BYTES, TOTAL_BYTES), (327680, 655360));
     }
 }

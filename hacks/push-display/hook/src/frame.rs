@@ -1,7 +1,7 @@
 //! display frames: header, pieces, bar, takeover. pixels on wire = BGR565 XOR shape.
 #![forbid(unsafe_code)]
 
-use push_shm::{FRAME_BYTES, TOTAL_BYTES};
+use push_shm::{FRAME_BYTES, MODE_BAR, MODE_SPLASH, MODE_TAKEOVER, TOTAL_BYTES};
 
 // XOR shape, follows byte position in frame
 const XOR: [u8; 4] = [0xE7, 0xF3, 0xE7, 0xFF];
@@ -12,6 +12,29 @@ const BAR: [u8; 2] = [0xBF, 0x02];
 /// 16 bytes FF CC AA 88 ... = new frame.
 pub fn is_header(data: &[u8]) -> bool {
     data.len() == 16 && data.starts_with(&[0xFF, 0xCC, 0xAA, 0x88])
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Paint {
+    Nothing,
+    Bar,
+    Picture,
+}
+
+/// hands off the screen this many seconds after load: Push3 still brings up its USB then.
+/// taking the screen at once was seen with a dead USB-A port. only the splash may come before.
+const BOOT_GRACE_SECS: i64 = 8;
+/// splash only this long after load, so it ends even when push-manager hangs.
+const SPLASH_SECS: i64 = 12;
+
+/// age: whole seconds since load.
+pub fn paint(mode: Option<u32>, age: i64) -> Paint {
+    match mode {
+        Some(MODE_BAR) if age >= BOOT_GRACE_SECS => Paint::Bar,
+        Some(MODE_TAKEOVER) if age >= BOOT_GRACE_SECS => Paint::Picture,
+        Some(MODE_SPLASH) if age < SPLASH_SECS => Paint::Picture,
+        _ => Paint::Nothing,
+    }
 }
 
 /// paint bar into piece that starts at `offset` of the frame.
@@ -116,6 +139,18 @@ mod tests {
     use super::*;
 
     const HDR: [u8; 16] = [0xFF, 0xCC, 0xAA, 0x88, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    #[test]
+    fn who_paints_when() {
+        use Paint::*;
+        let all = |age| [None, Some(0), Some(1), Some(2), Some(3), Some(4)].map(|m| paint(m, age));
+        let early = [Nothing, Nothing, Nothing, Nothing, Picture, Nothing];
+        let late = [Nothing, Nothing, Bar, Picture, Nothing, Nothing];
+        assert_eq!((all(0), all(7)), (early, all(0)));
+        assert_eq!(all(8), [Nothing, Nothing, Bar, Picture, Picture, Nothing]);
+        assert_eq!(all(11), all(8));
+        assert_eq!((all(12), all(9999)), (late, all(12)));
+    }
 
     #[test]
     fn header() {
