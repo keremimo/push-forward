@@ -31,6 +31,9 @@ pub struct Osd {
     wishes: Mutex<Option<Receiver<Wish>>>,
     /// A message is there.
     pub shown: AtomicBool,
+    /// While the PIN is there: the picture below it. What others draw goes here. Take no other lock of the
+    /// surface or the list with it: they draw with theirs held.
+    pub under: Mutex<Option<Box<Frame>>>,
 }
 
 impl Osd {
@@ -40,6 +43,7 @@ impl Osd {
             send: Mutex::new(send),
             wishes: Mutex::new(Some(wishes)),
             shown: AtomicBool::new(false),
+            under: Mutex::default(),
         }
     }
 
@@ -85,7 +89,7 @@ pub fn run(p: &Arc<Push>) {
             None => wishes.recv().map_err(|_| RecvTimeoutError::Disconnected),
             Some((now, _)) => {
                 let left = now.until.saturating_duration_since(Instant::now());
-                // Live or a hack can draw over the PIN
+                // Live or a hack can take the screen from the PIN, and a new hook starts with an empty one
                 let most = if now.pin.is_some() { 1 } else { 3600 };
                 wishes.recv_timeout(left.min(Duration::from_secs(most)))
             }
@@ -95,11 +99,13 @@ pub fn run(p: &Arc<Push>) {
             Err(RecvTimeoutError::Timeout) => match shown.take() {
                 Some((now, before)) if Instant::now() >= now.until => over(p, now, before),
                 Some((now, before)) => {
-                    if let Some((_, frame)) = &now.pin
-                        && p.write(frame).is_ok()
-                        && p.mode() != OURS
-                    {
-                        let _ = p.set_mode(OURS);
+                    if let Some((_, frame)) = &now.pin {
+                        let under = lock(&p.osd.under);
+                        let done = p.put(frame);
+                        drop(under);
+                        if done.is_ok() && p.mode() != OURS {
+                            let _ = p.set_mode(OURS);
+                        }
                     }
                     shown = Some((now, before));
                 }
@@ -112,24 +118,37 @@ pub fn run(p: &Arc<Push>) {
             }
             Ok(Wish::Show { lines, time, pin }) => {
                 let old = shown.take();
-                let (old, before) = match old {
+                let first = old.is_none();
+                let (old, mut before) = match old {
                     Some((old, before)) => (Some(old), before),
                     None => {
-                        let mut frame = new_frame();
                         let ours = owned(p);
                         let mode = p.mode();
-                        let _ = p.screen.read(&mut frame);
+                        let frame = new_frame(); // read below
                         (None, Before { mode, ours, frame })
                     }
                 };
                 p.osd.shown.store(true, Ordering::SeqCst);
                 let mut frame = new_frame();
                 encode(&picture(&lines), &mut frame);
-                if let Err(e) = p.write(&frame).and_then(|_| p.set_mode(OURS)) {
+                let done = {
+                    let mut under = lock(&p.osd.under);
+                    if first {
+                        let _ = p.screen.read(&mut before.frame);
+                    } else if let Some(newer) = under.take() {
+                        before.frame = newer;
+                    }
+                    *under = pin.is_some().then(|| before.frame.clone());
+                    p.put(&frame)
+                };
+                if let Err(e) = done.and_then(|_| p.set_mode(OURS)) {
                     log!("osd: {e}");
                     match old {
                         Some(old) => over(p, old, before),
-                        None => p.osd.shown.store(false, Ordering::SeqCst),
+                        None => {
+                            *lock(&p.osd.under) = None;
+                            p.osd.shown.store(false, Ordering::SeqCst);
+                        }
                     }
                     continue; // `pin` drops: it was never shown
                 }
@@ -154,11 +173,15 @@ fn owned(p: &Push) -> bool {
 
 fn over(p: &Push, now: Shown, before: Before) {
     p.osd.shown.store(false, Ordering::SeqCst);
-    if now.pin.is_some() {
-        // also out of our own picture: that is /api/display/screenshot
-        let done = p.write(&before.frame);
-        if let Err(e) = done {
-            log!("osd: PIN: {e}");
+    {
+        let mut under = lock(&p.osd.under);
+        let frame = under.take().unwrap_or(before.frame);
+        if now.pin.is_some() {
+            // also out of our own picture: that is /api/display/screenshot
+            let done = p.put(&frame);
+            if let Err(e) = done {
+                log!("osd: PIN: {e}");
+            }
         }
     }
     // others can have come and gone meanwhile
@@ -258,12 +281,31 @@ mod tests {
         let _away = pin(&p);
         let covered = now(&p);
         p.with_surface(|s, io| s.gesture(io, 1));
-        let home = now(&p);
-        assert!(home != covered);
-        until("the PIN is back on top", || now(&p) == covered);
+        let home = lock(&p.osd.under).clone().unwrap();
+        assert!(home != covered && now(&p) == covered);
         p.osd.pin_away();
         until("Home", || now(&p) == home);
         assert_eq!(p.mode(), OURS);
+    }
+
+    /// The list and apps draw many times a second: the PIN stays, and their last picture comes after it.
+    #[test]
+    fn nobody_draws_over_the_pin() {
+        let (p, _part) = push();
+        p.set_mode(OURS).unwrap(); // the list has the screen
+        let _away = pin(&p);
+        let covered = now(&p);
+        let mut other = new_frame();
+        for i in 0..20 {
+            other.fill(i);
+            p.write(&other).unwrap();
+            assert!(now(&p) == covered, "picture {i} is over the PIN");
+        }
+        p.osd.pin_away();
+        assert!(now(&p) == other);
+        other.fill(99);
+        p.write(&other).unwrap();
+        assert!(now(&p) == other);
     }
 
     /// Gone again before anybody saw it, and never the other way round.

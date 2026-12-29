@@ -219,7 +219,18 @@ impl Push {
         self.screen.set_mode(mode).map_err(|e| e.to_string())
     }
 
+    /// While a PIN is there: below it, seen when it goes.
     fn write(&self, frame: &Frame) -> Result<(), String> {
+        let mut under = lock(&self.osd.under); // until it is written: no PIN comes between
+        if let Some(under) = &mut *under {
+            under.copy_from_slice(frame);
+            return Ok(());
+        }
+        self.put(frame)
+    }
+
+    /// Over all. Only for `write` and the messages, with the lock of `under`.
+    fn put(&self, frame: &Frame) -> Result<(), String> {
         self.ensure_screen();
         let done = self.screen.write(frame);
         if let Some(usb) = &*lock(&self.usb) {

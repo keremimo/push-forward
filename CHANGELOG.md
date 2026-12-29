@@ -13,6 +13,10 @@ between minor versions).
 - PushHack Remote Script 0.6.3: Live answers an add-on's request within about 10 ms in place of up to 100 ms. A timer reads the requests between Live's ticks, and it rests after slow work, so that Live keeps its time. Topics come as often as before. Restart Live after the update.
 - Installer app: **Get help** opens the Discord of the Push Hack community (https://discord.gg/8y6aYxy9nU).
 
+### Fixed
+
+- The PIN for a plugin's window no longer flashes when the Shadow UI, Home or an app has the screen. It stays on top until it goes away, then the last picture below it comes back ([issue 1](https://github.com/keremimo/push-forward/issues/1)).
+
 ## [1.1.0] - 2026-12-29
 
 ### Added
