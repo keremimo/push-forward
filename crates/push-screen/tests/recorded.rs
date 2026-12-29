@@ -120,9 +120,9 @@ impl Case {
         for name in NAMES {
             if let Ok(st) = fs::metadata(self.path(name)) {
                 let id = Id::of(&st);
-                if !self.seen.iter().any(|(i, _)| *i == id) {
-                    self.seen.push((id, name));
-                }
+                // ext4 gives the number of a file that is gone to the next new one: the name of now counts
+                self.seen.retain(|(i, _)| *i != id);
+                self.seen.push((id, name));
             }
         }
     }
