@@ -16,6 +16,9 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder
 const NAME: &str = env!("APP_NAME");
 const SLUG: &str = env!("APP_SLUG");
 const HELP: &str = env!("APP_HELP_URL");
+const HOME: &str = env!("APP_HOME_URL");
+/// The list of our releases. Empty: we never ask.
+const UPDATES: &str = env!("APP_UPDATE_URL");
 
 struct App {
     /// Key of this computer, and the Push that we know.
@@ -49,7 +52,35 @@ impl App {
 
 #[tauri::command]
 fn brand() -> Value {
-    json!({ "name": NAME, "host": HOST })
+    json!({ "name": NAME, "host": HOST, "updates": UPDATES })
+}
+
+/// `list`: what UPDATES answers. A release that has an installer and is newer than the one in this app:
+/// its version, and ours. Anything odd in the list is left out.
+#[tauri::command]
+fn newest(app: State<'_, App>, list: Value) -> Option<Value> {
+    let ours = std::fs::read(app.release.join("manifest.json")).ok()?;
+    let ours: Value = serde_json::from_slice(&ours).ok()?;
+    let ours = ours["version"].as_str()?;
+    Some(json!({ "version": newer_in(&list, ours)?, "has": ours }))
+}
+
+fn newer_in(list: &Value, ours: &str) -> Option<String> {
+    let version = |release: &Value| {
+        let version = release["tag_name"].as_str()?.strip_prefix('v')?;
+        let numbers: Vec<_> = version.split('.').collect();
+        // the page shows it
+        let good = |n: &&str| (1..=5).contains(&n.len()) && n.chars().all(|c| c.is_ascii_digit());
+        let good = numbers.len() == 3 && numbers.iter().all(good);
+        let out = release["draft"] == false && release["prerelease"] == false;
+        let has_app = release["assets"].as_array()?.iter().any(|file| {
+            let name = file["name"].as_str().unwrap_or_default();
+            name.contains("-Installer-")
+        });
+        (good && out && has_app && newer(version, ours) > 0).then(|| version.to_owned())
+    };
+    let all = list.as_array()?.iter().filter_map(version);
+    all.max_by(|a, b| newer(a, b).cmp(&0))
 }
 
 /// Finds the Push and looks at it. `stage` says which page comes.
@@ -272,6 +303,7 @@ fn show(handle: AppHandle, app: State<'_, App>, what: String) -> Said<()> {
     let to = match &*what {
         "push" => format!("http://{}:7701/", app.host()),
         "help" => HELP.into(),
+        "app" => format!("{HOME}/releases/latest"),
         "downloads" => handle
             .path()
             .download_dir()
@@ -314,6 +346,7 @@ fn main() {
         }))
         .invoke_handler(tauri::generate_handler![
             brand,
+            newest,
             begin,
             trust,
             ask_code,
@@ -354,6 +387,8 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     #[test]
     fn newer() {
         let cases = [
@@ -366,6 +401,43 @@ mod tests {
         ];
         for (ours, there, want) in cases {
             assert_eq!(super::newer(ours, there), want, "{ours} {there}");
+        }
+    }
+
+    #[test]
+    fn a_newer_app() {
+        let app = |tag: &str| {
+            json!({ "tag_name": tag, "draft": false, "prerelease": false,
+                "assets": [{ "name": "manifest.json" }, { "name": "Demo-Installer-1-Windows.exe" }] })
+        };
+        let with = |tag: &str, key: &str, value: Value| {
+            let mut release = app(tag);
+            release[key] = value;
+            release
+        };
+        let list = json!([
+            app("v1.9.0"),
+            app("v1.10.1"),
+            app("v1.10.0"),
+            with("v3.0.0", "draft", true.into()),
+            with("v3.0.1", "prerelease", true.into()),
+            with("v3.0.2", "assets", json!([{ "name": "manifest.json" }])),
+            with("v3.0.3", "assets", Value::Null),
+            app("v3.0"),
+            app("v3.0.4-beta.1"),
+            app("v3.0.<b>5</b>"),
+            app("v3.0.999999"),
+            app("3.0.6"),
+            json!({}),
+            Value::Null,
+        ]);
+        let newest = |ours: &str| super::newer_in(&list, ours);
+        assert_eq!(newest("1.1.1").as_deref(), Some("1.10.1"));
+        assert_eq!(newest("1.10.1-beta.1").as_deref(), Some("1.10.1"));
+        assert_eq!(newest("1.10.1"), None);
+        assert_eq!(newest("2.0.0"), None);
+        for odd in [json!([]), json!({ "message": "rate limit" }), Value::Null] {
+            assert_eq!(super::newer_in(&odd, "1.0.0"), None);
         }
     }
 }

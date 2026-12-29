@@ -41,5 +41,15 @@ async function flows() {
   state = pages.new; find(); await until("Did you just update"); press("No"); await until("Nothing was changed");
   state = pages.pair; tries = 1; find(); await until("Type the code"); await wait(50); code("9"); await until("Too many wrong codes");
   state = pages.nothing; find(); await until("No Push answers"); state = pages.same; await until("All is well");
+  // a newer app is out: only on pages where nothing runs, and one button for it
+  const told = () => !document.getElementById("news").hidden, gets = () => [...document.querySelectorAll("button")].filter((b) => b.textContent === "Get the newer app" && b.offsetParent).length;
+  if (told()) wrong.push("says a newer app without one");
+  await askForNews("data:application/json,[]"); if (!told() || gets() !== 1) wrong.push("does not say that a newer app is out");
+  press("Uninstall"); if (told()) wrong.push("says it on a page with a question"); press("Back"); if (!told()) wrong.push("does not say it again");
+  state = pages.none; find(); if (told()) wrong.push("says it while it looks"); await until("not on your Push yet"); if (!told()) wrong.push("not before an install");
+  press("Install"); press("Install now"); await wait(100); if (told()) wrong.push("says it while it installs"); await until("works on your Push"); press("Done"); await until("All is well");
+  state = pages.newer; find(); await until("older version"); if (told() || gets() !== 1) wrong.push("two buttons for the newer app"); press("Get the newer app");
+  if (!called.some(([c, a]) => c === "show" && a.what === "app")) wrong.push("the button does nothing");
+  news = null; state = pages.same; find(); await until("All is well"); await askForNews("http://127.0.0.1:9/").catch(() => {}); if (told()) wrong.push("no internet, and it says something");
   return wrong.length ? wrong : "all flows ok";
 }

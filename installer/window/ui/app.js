@@ -47,10 +47,28 @@ function pads(count = 8, at = -1, tone = "lit") {
 }
 function page(title, ...nodes) {
   turn += 1;
+  $("news").hidden = true;
   $("page").replaceChildren(make("h1", {}, title), ...nodes);
   ($("page").querySelector("input[type=text], .main") || $("page")).focus();
   return turn;
 }
+
+let news = null; // a newer app is out: its version, and ours
+let calm = 0; // the turn of a page on which we may say so: nothing runs, and nobody waits
+const getApp = () => button("Get the newer app", () => invoke("show", { what: "app" }));
+function tell() {
+  $("news").hidden = !news || calm !== turn;
+}
+/** Asks once at each launch. No answer, no internet: we say nothing. */
+async function askForNews(updates) {
+  if (!updates) return;
+  const list = await (await fetch(updates)).json();
+  news = await invoke("newest", { list });
+  if (!news) return;
+  $("news").replaceChildren(say(`Version ${news.version} is out. This app installs ${news.has}.`), getApp());
+  tell();
+}
+
 /** Runs `f`, and shows its page only if the user is still here. */
 async function call(command, args, then) {
   const mine = turn;
@@ -84,6 +102,8 @@ function welcome() {
   page("Add-ons, plugins and new screens for your Push",
     say("You can take it off again at any time, with this same app."),
     actions(button("Go on", terms, "main")));
+  calm = turn;
+  tell();
 }
 
 /** Until the user has said yes here, the app does not look for a Push. Asked once: the yes is kept on this computer. */
@@ -189,8 +209,14 @@ function buttons() {
   });
 }
 
-/** What is there, and only the buttons that fit. */
 function home() {
+  overview();
+  calm = turn;
+  // the Push is ahead: its page has the button
+  if (found.newer >= 0) tell();
+}
+/** What is there, and only the buttons that fit. */
+function overview() {
   const { look, has, newer } = found;
   const os = `AbletonOS ${look.os || "unknown"}`;
   const last = look.work;
@@ -221,8 +247,8 @@ function home() {
   pads(8, 8);
   const older = newer < 0;
   page(`${name} ${look.version} is on your Push`,
-    older ? say(`This app has the older version ${has}. Get the newer app to repair.`) : say("There is nothing to do here."), ...untested,
-    actions(button("Open its web page", () => invoke("show", { what: "push" }), "main"), more(["signIn", ...(older ? [] : ["repair"]), "uninstall", "report"])));
+    older ? say(`This app has the older version ${has}. With the newer one you can also repair.`) : say("There is nothing to do here."), ...untested,
+    actions(button("Open its web page", () => invoke("show", { what: "push" }), "main"), ...(older ? [getApp()] : []), more(["signIn", ...(older ? [] : ["repair"]), "uninstall", "report"])));
 }
 
 function ready(verb, word = { install: "Install", repair: "Repair" }[verb]) {
@@ -368,4 +394,5 @@ invoke("brand").then((said) => {
   ({ name, host } = said);
   document.title = `${name} Installer`;
   start();
+  askForNews(said.updates).catch(() => {});
 });

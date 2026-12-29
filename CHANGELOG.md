@@ -7,9 +7,12 @@ between minor versions).
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-29
+
 ### Added
 
 - A start picture at power on: "Push Forward loaded!" with stars that fly past, for 2.5 seconds, between the boot logo and Live's screen. Live loads and plays meanwhile. It comes only when you turn the Push on, not after a restart of Live. It needs the new `push_hook.so`, so after the update it comes the next time you turn the Push on. A message, a PIN, Home or an app takes the screen from it at once.
+- The installer app says when a newer version is out, with a button that opens the download page. It asks GitHub for the list of releases at each start. Without internet it goes on as before. If the Push has a newer version than the app, that page has the button too.
 
 ### Changed
 

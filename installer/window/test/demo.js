@@ -17,7 +17,8 @@ window.__TAURI__ = {
   core: { invoke: async (command, args = {}) => {
     window.called.push([command, args]);
     switch (command) {
-      case "brand": return { name: "Demo", host: "push.local" };
+      case "brand": return { name: "Demo", host: "push.local", updates: location.hash ? "data:application/json,[]" : "" };
+      case "newest": return { version: "1.2.0", has: "1.0.0" };
       case "begin": await wait(50); return state;
       case "answer": if (args.code === "123456") return { right: true }; tries -= 1; return tries ? { left: tries } : { locked: true };
       case "add_key": await wait(window.slow || 1500); state = pages.none; return true;
