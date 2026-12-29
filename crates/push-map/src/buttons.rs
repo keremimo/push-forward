@@ -219,7 +219,8 @@ pub const LIGHTS: [u8; 74] = [
     CC_JOG_CLICK_RIGHT,
 ];
 
-/// Light takes a colour of the palette, as pads do. All others are white: value = how bright.
+/// Push 3. For Push 2 too: `Model::is_rgb`. Light takes a colour of the palette, as pads do. All
+/// others are white: value = how bright.
 pub fn is_rgb(cc: u8) -> bool {
     matches!(cc, CC_SCREEN_TOP_1..=CC_SCREEN_TOP_8 | CC_SCREEN_BOT_1..=CC_SCREEN_BOT_8 | CC_SCENE_14..=CC_SCENE_132T)
 }

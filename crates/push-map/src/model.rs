@@ -88,6 +88,15 @@ impl Model {
         })
     }
 
+    /// Light takes a colour of the palette, as pads do. All others are white: value = how bright.
+    pub fn is_rgb(self, cc: u8) -> bool {
+        let only_push_2 = matches!(
+            cc,
+            b::CC_STOP_CLIPS | b::CC_MUTE | b::CC_SOLO | b::CC_PLAY | b::CC_RECORD | b::CC_AUTOMATE
+        );
+        b::is_rgb(cc) || (self == Model::Push2 && only_push_2)
+    }
+
     /// Controls that turn dark with "all lights off": all but encoders, lowest number first. Has
     /// presses on Push 3's tempo and volume too: no light there, no harm.
     pub fn lights(self) -> impl Iterator<Item = u8> {
