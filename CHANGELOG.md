@@ -7,6 +7,14 @@ between minor versions).
 
 ## [Unreleased]
 
+### Changed
+
+- The manual sends you to the installer app after an AbletonOS update, no longer to the Terminal. It also says what to do if the Push stays black or shows "error 19" after an update.
+
+### Fixed
+
+- The installer app no longer puts an older version over a newer one. After an AbletonOS update it offered **Repair** also if the app was older than the software on the Push. Now it shows a button to the newer app. This works from this version of the app on: get the newest app before a repair.
+
 ## [1.1.1] - 2026-12-29
 
 ### Added

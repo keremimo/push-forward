@@ -55,7 +55,7 @@ function page(title, ...nodes) {
 
 let news = null; // a newer app is out: its version, and ours
 let calm = 0; // the turn of a page on which we may say so: nothing runs, and nobody waits
-const getApp = () => button("Get the newer app", () => invoke("show", { what: "app" }));
+const getApp = (kind) => button("Get the newer app", () => invoke("show", { what: "app" }), kind);
 function tell() {
   $("news").hidden = !news || calm !== turn;
 }
@@ -215,6 +215,10 @@ function home() {
   // the Push is ahead: its page has the button
   if (found.newer >= 0) tell();
 }
+/** The Push has a newer version than this app. The app never puts its own over it. */
+const behind = () => found.look.found === "ours" && found.newer < 0;
+const olderApp = () => say(`This app has the older version ${found.has}. Your Push has version ${found.look.version}. Get the newer app first.`);
+
 /** What is there, and only the buttons that fit. */
 function overview() {
   const { look, has, newer } = found;
@@ -235,8 +239,8 @@ function overview() {
   }
   if (!look.start) {
     display("Repair needed", os, "lit");
-    return page("AbletonOS was updated", say(`An update takes ${name} out. Your add-ons, plugins and presets are still there. Repair brings it back.`), ...untested,
-      actions(button("Repair", () => ready("repair"), "main"), more(["uninstall", "report"])));
+    return page("AbletonOS was updated", say(`An update takes ${name} out. Your add-ons, plugins and presets are still there. Repair brings it back.`), ...(behind() ? [olderApp()] : []), ...untested,
+      actions(behind() ? getApp("main") : button("Repair", () => ready("repair"), "main"), more(["uninstall", "report"])));
   }
   if (newer > 0) {
     display("Update ready", os);
@@ -252,6 +256,7 @@ function overview() {
 }
 
 function ready(verb, word = { install: "Install", repair: "Repair" }[verb]) {
+  if (behind()) return page("A newer app is needed", olderApp(), actions(getApp("main"), button("Back", home)));
   page("Live restarts on your Push", say("Save your Set first. If there are changes, Live asks about them on your Push."),
     say("You can close this app while it works. Your Push goes on alone.", "quiet"),
     actions(button(`${word} now`, () => begin(verb, false), "main"), button("Back", home)));

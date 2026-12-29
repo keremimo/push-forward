@@ -4,6 +4,10 @@ const pages = {
   welcome: look({}), none: look({}), original: look({ found: "original", version: "0.2.1" }), old: look({ found: "ours", version: "0.9.0" }),
   same: { ...look({ found: "ours", version: "1.0.0" }), newer: 0 }, newer: { ...look({ found: "ours", version: "1.1.0" }), newer: -1 },
   update: look({ found: "ours", version: "1.0.0", start: false, os: "3.24", os_known: false }),
+  // AbletonOS was updated, and the Push has a newer version than the app
+  behind: { ...look({ found: "ours", version: "1.1.0", start: false, os: "3.24", os_known: false }), newer: -1 },
+  // the same, and what the newer app began there did not end well
+  behindCut: { ...look({ found: "ours", version: "1.1.0", work: { verb: "repair", step: "services", steps: ["check", "save", "files", "services", "hacks", "screen"], done: true, ok: false, error: "It was stopped before it was done. Start it again: that is safe." } }), newer: -1 },
   nothing: { stage: "nothing" }, new: { stage: "new", seen: "k" }, pair: { stage: "pair" },
   cut: look({ work: { verb: "install", step: "services", steps: ["check", "save", "files", "services", "screen"], done: true, ok: false, error: "It was stopped before it was done. Start it again: that is safe." } }),
   looking: new Promise(() => {}),

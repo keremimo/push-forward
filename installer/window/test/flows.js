@@ -50,6 +50,13 @@ async function flows() {
   press("Install"); press("Install now"); await wait(100); if (told()) wrong.push("says it while it installs"); await until("works on your Push"); press("Done"); await until("All is well");
   state = pages.newer; find(); await until("older version"); if (told() || gets() !== 1) wrong.push("two buttons for the newer app"); press("Get the newer app");
   if (!called.some(([c, a]) => c === "show" && a.what === "app")) wrong.push("the button does nothing");
+  // an older app never puts its version over a newer one
+  const has = (label) => [...document.querySelectorAll("button")].some((b) => b.textContent === label);
+  state = pages.behind; find(); await until("AbletonOS was updated"); if (has("Repair")) wrong.push("an older app offers a repair");
+  if (!text().includes("older version") || told() || gets() !== 1) wrong.push("no way to the newer app before a repair");
+  if (!has("Uninstall")) wrong.push("no uninstall with an older app");
+  state = pages.behindCut; find(); await until("The repair stopped"); press("Try again"); await wait(100);
+  if (has("Repair now") || !text().includes("older version") || gets() !== 1) wrong.push("an older app tries a repair again");
   news = null; state = pages.same; find(); await until("All is well"); await askForNews("http://127.0.0.1:9/").catch(() => {}); if (told()) wrong.push("no internet, and it says something");
   return wrong.length ? wrong : "all flows ok";
 }
