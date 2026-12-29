@@ -270,7 +270,7 @@ fn pads_that_a_hack_leaves_to_live() {
     let (p, tape, _part) = bench(true);
     p.take(Pass::default());
     tape.take();
-    p.set_pass(Pass { ccs: 0, pads: true });
+    p.set_pass(Pass { ccs: 0, pads: true, region: None });
     sleep(Duration::from_millis(500));
     let all = tape.take();
     assert_eq!(last(&all, 60), Some((0, 21)));

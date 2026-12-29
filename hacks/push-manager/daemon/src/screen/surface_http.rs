@@ -146,6 +146,7 @@ async fn session(p: Arc<Push>, q: Query) -> Answered {
     let mut pass = Pass {
         ccs: 0,
         pads: q.get("pads") == b"1",
+        region: None,
     };
     for cc in text(q.get("pass_cc")).split(',') {
         if let Some(cc) = cc.trim().parse().ok().filter(|cc: &u8| *cc < 128) {

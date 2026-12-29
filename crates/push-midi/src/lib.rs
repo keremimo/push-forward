@@ -14,6 +14,7 @@ mod out;
 mod ports;
 mod settle;
 mod sys;
+pub mod touchpad;
 
 pub use event::{Event, Raw, events, kind, raw};
 pub use listen::{Got, Names, Source, listen, listen_all};

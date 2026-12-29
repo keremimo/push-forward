@@ -25,6 +25,10 @@ neutralize MIDI into Live. Not a daemon — it lives inside Push3.
 - **LED memory** — the hook notes each light that Push3 sends in the shared file `lights`, also while it
   holds the light back. Push3 sends a light only when it changes, so nobody else knows them all. When the
   filter goes off, push-manager sends Live's lights again from this file, at once.
+- **Pad region** — `midipass` can name a rectangle of pads that stay with the hack. Then Live gets all
+  other pads with their pressure, and the touch strip, while the filter is on. A release always goes where
+  its press went: no note of Live hangs, and none ends that never began. With no region in the file, the
+  hook decides each event as it did before. See `midipass` below.
 - **Filter file retry** — if `midiflt` cannot be opened (for example a root-owned file), the hook tries
   again every 2 seconds instead of staying without a filter until Push3 restarts.
 - **8s boot grace** — for its first 8 seconds the hook leaves the screen alone in the modes 1 and 2.
@@ -154,6 +158,44 @@ typedef struct __attribute__((packed)) {
 `pass_cc` was reserved padding before, so an older writer leaves it zero, which means "pass
 nothing". The file must be writable by `ableton` (Push3 runs as that user); push-manager keeps it
 at mode 0666, owned like its folder.
+
+`midipass` — `/data/push-hack/hacks/push-display/midipass` (16 bytes). push-manager makes it. The hook
+only reads it, and only while the filter is on.
+
+```c
+typedef struct __attribute__((packed)) {
+    uint32_t magic;      // 0x5341504D ("MPAS")
+    uint8_t  pads;       // not 0: all pads, their pressure and the touch strip still reach Live
+    uint8_t  pass_hi[5]; // bit n of pass_hi[n/8]: CC 88+n still reaches Live
+    uint8_t  region[5];  // 0xA5, column, row, width, height: pads that stay with the hack
+    uint8_t  reserved;
+} push_midipass_shm_t;
+```
+
+A region counts only with `pads` 0, and only if it lies inside the 8 x 8 pads. Column 0 is the left one,
+row 0 the bottom one: the pad of note `n` (36-99) is in column `(n - 36) % 8` and row `(n - 36) / 8`.
+While a region is set:
+
+| Event from the Push | Does Live get it? |
+|---|---|
+| Press of a pad outside the region | Yes |
+| Press of a pad inside the region | No |
+| Release of a pad, and the pressure of one pad | It goes where the press went |
+| Touch strip (pitch bend, or CC 1, on channel 1) | Yes |
+| Pitch bend, pressure and CC 74 on the channels 2-16 (MPE: one finger on each) | Yes, but not while a finger on the region has that channel |
+| One pressure for all pads (on channel 1) | Yes, but not while only fingers on the region are down |
+| Buttons and encoders | As the pass lists say, as always |
+
+The light of a pad outside the region passes. A light inside is held back and noted in `lights`.
+
+The hook notes which pads are down also while the filter is off. So a pad that is held when a region is
+set still sends its release to Live.
+
+An older hook does not look at `region`. With `pads` 0 it holds all pads back. A hook that knows regions
+has the text `push_hook can: pad region` in its file. push-manager looks for this text in the
+`push_hook.so` that the running Push3 has loaded, and sets a region only then. The hook does not say it
+in a shared file: a file from an older hook would keep the word, and the hook changes no byte of an
+existing `mirror` when it starts.
 
 `lights` — `/data/push-hack/hacks/push-display/lights` (1,040 bytes). What Push3 wants each light to be.
 Only the hook writes it, and it empties it at each start of Push3. Hacks do not read it.

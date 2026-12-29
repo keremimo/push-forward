@@ -77,11 +77,11 @@ hacks in Go get it from the original project ([contract.md](contract.md)).
 | Crate | Contents | In place of, in `core` |
 |---|---|---|
 | `push-draw` | Draws the screen: `Canvas`, `text`, `widgets`, `palette`, `layout`, and the pixel formats (`encode`, `decode`, `to_wire`). Same pixels as Go. No `unsafe`, no new memory while it draws | `gfx`, colors of `push3`, `display/codec.go` |
-| `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads. Nothing opens `/dev/snd` before 30 s of uptime: `Out::open` and `listen` want a value that only `wait_settled` gives | `alsaseq`, buttons and encoders of `push3` |
+| `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads, a part of the pads as a touchpad (`touchpad`: pad messages in, moves and taps out, no clock and no device in it). Nothing opens `/dev/snd` before 30 s of uptime: `Out::open` and `listen` want a value that only `wait_settled` gives | `alsaseq`, buttons and encoders of `push3` |
 | `push-app` | For add-ons, not for Push Manager: the threads and the loop (`run`), the session with Home, the line to the Remote Script, the settings, a web page, the messages of [harmony-sync.md](harmony-sync.md) ([README](../crates/push-app/README.md)). No `unsafe` | `pmclient`, `httpx`, `sse`, `hackcfg`, `harmony` |
 | `push-device` | For add-ons: their instruments and effects as devices in Live ([README](../crates/push-device/README.md), [live-devices.md](live-devices.md)). `plugin/` is the VST3 plugin that Live loads (C++), built into the add-on. `unsafe` only in `sys.rs` | `livedevice` |
 | `push-rack` | The rack for a plugin in Push's browser. Push Manager and `push-device` use it | |
-| `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`), `Lights` (`lights`, only for reading). And `Usb`: the screen while Push3 is stopped | `display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
+| `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`, with `Pass` and its pad `Region`), `Lights` (`lights`, only for reading). And `Usb`: the screen while Push3 is stopped | `display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
 | `push-shm` | The layout of the shared files. The hook uses it too | |
 | none | The audio bus has no part here ([audio-bus.md](audio-bus.md)) | `audiobus`, `alsapcm` |
 | `plugin-link` | A VST3 that Live loads in front of a real plugin. See "The live link" below | |
@@ -108,6 +108,11 @@ How `push-screen` works:
   files in between. A new `midiflt` starts off, and the old one is switched
   off before it is given up. If only `midipass` is new, it gets the last list. If
   `midipass` cannot be made, each `recheck` tries again.
+- `Pass::region` names pads that stay ours while Live gets the other pads (layout and rules:
+  `hacks/push-display/README.md`, `midipass`). `Filter` writes it into `midipass` with the mark
+  last, and never writes the same region twice: for a moment the hook would see no region, and a
+  pad of Live that goes up just then would sound on. Set a region only if the loaded hook knows
+  regions.
 - If Push3 starts again on the same files (for example after a crash), `recheck` is
   false. The hook gives the screen to Live, but the filter stays on, so Live gets no
   buttons. `Screen::restarted` says true once. The caller must then give the screen and

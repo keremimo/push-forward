@@ -4,7 +4,7 @@
 
 use crate::link::{Link, Look, lock};
 use crate::map::{Access, Map, reserve};
-use push_shm::{MIDI_FILT_MAGIC, MIDI_PASS_MAGIC, MidiFilter, MidiPass};
+use push_shm::{MIDI_FILT_MAGIC, MIDI_PASS_MAGIC, MidiFilter, MidiPass, Region};
 use rustix::fs::OFlags;
 use std::fs::{File, OpenOptions, Permissions};
 use std::io;
@@ -25,8 +25,10 @@ const LOW_BYTES: usize = 11; // CC 0-87
 const PADS: usize = offset_of!(MidiPass, pads);
 const HIGH: usize = offset_of!(MidiPass, pass_hi);
 const HIGH_BYTES: usize = 5; // CC 88-127
-const _: () =
-    assert!(LOW + LOW_BYTES == LEN && HIGH + HIGH_BYTES == offset_of!(MidiPass, reserved));
+const REGION: usize = offset_of!(MidiPass, region);
+const REGION_BYTES: usize = 5; // mark, column, row, width, height
+const _: () = assert!(LOW + LOW_BYTES == LEN && HIGH + HIGH_BYTES == REGION);
+const _: () = assert!(REGION + REGION_BYTES == offset_of!(MidiPass, reserved));
 
 /// What Live still gets while the filter is on.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -35,6 +37,10 @@ pub struct Pass {
     pub ccs: u128,
     /// The pads, their pressure and the touch strip.
     pub pads: bool,
+    /// With `pads` off: these pads stay ours, Live gets the other pads, their pressure and the touch
+    /// strip. Only a hook with [`push_shm::CAN_REGION`] in its file knows this. An older one holds
+    /// all pads back.
+    pub region: Option<Region>,
 }
 
 pub struct Filter {
@@ -143,13 +149,16 @@ impl Filter {
             (at..).zip(to).for_each(|(at, b)| *b = m.load_byte(at));
         };
         self.filt.with(|m| get(m, LOW, low));
+        let mut region = [0; REGION_BYTES];
         let pads = self.pass.with(|m| {
             get(m, HIGH, high);
+            get(m, REGION, &mut region);
             m.load_byte(PADS) == 1
         });
         Pass {
             ccs: u128::from_le_bytes(ccs),
             pads: pads.unwrap_or_default(),
+            region: Region::read(region),
         }
     }
 
@@ -195,6 +204,19 @@ impl Filter {
         let Some(p) = p else { return };
         self.pass.with(|m| {
             put(m, HIGH, &p.ccs.to_le_bytes()[LOW_BYTES..]);
+            let want = p.region.map_or([0; REGION_BYTES], Region::write);
+            let mut now = [0; REGION_BYTES];
+            (REGION..)
+                .zip(&mut now)
+                .for_each(|(at, b)| *b = m.load_byte(at));
+            // The same region is not written again: for a moment the hook would see none, and a pad of
+            // Live that goes up just then would sound on. A new one: the mark goes first and comes
+            // last, so the hook never takes half a region for a whole one.
+            if now != want {
+                m.store_byte(REGION, 0);
+                put(m, REGION + 1, &want[1..]);
+                m.store_byte(REGION, want[0]);
+            }
             m.store_byte(PADS, p.pads.into());
         });
     }

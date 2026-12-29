@@ -68,7 +68,11 @@ fn no_new_memory() {
         assert_eq!(s.read(&mut frame), Some(MODE_PASS));
         assert_eq!(w.read_whole(&mut frame), Some(MODE_PASS));
         assert_eq!(m.read(&mut frame), Some(2));
-        let pass = Pass { ccs: i, pads: true };
+        let pass = Pass {
+            ccs: i,
+            pads: true,
+            region: None,
+        };
         f.set(i % 2 == 0, pass);
         assert!(f.pass() == pass && f.on() == (i % 2 == 0));
         s.ensure();

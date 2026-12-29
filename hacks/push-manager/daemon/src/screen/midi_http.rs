@@ -110,6 +110,7 @@ fn filter(p: &Arc<Push>, r: Asked) -> Answered {
     let pass = Pass {
         ccs: ccs.iter().fold(0, |all, cc| all | 1 << cc),
         pads: false,
+        region: None,
     };
     filter.set(on, pass);
     Ok(json_answer(&json!({"enabled": on, "pass_cc": ccs})))

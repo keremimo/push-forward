@@ -81,6 +81,7 @@ fn cut(path: &Path, len: u64) {
 const ALL: Pass = Pass {
     ccs: !0,
     pads: true,
+    region: None,
 };
 
 fn later() {
@@ -479,6 +480,7 @@ fn pass_lists_in_the_files() {
         let one = Pass {
             ccs: 1 << cc,
             pads: cc % 2 == 0,
+            region: None,
         };
         f.set(true, one);
         assert_eq!(f.pass(), one);
@@ -498,6 +500,90 @@ fn pass_lists_in_the_files() {
     assert!(f.on() && f.pass() == Pass::default());
 }
 
+const BOTTOM_RIGHT: Region = Region {
+    column: 4,
+    row: 0,
+    width: 4,
+    height: 4,
+};
+
+#[test]
+fn a_region_is_written_beside_the_pads() {
+    let dir = Folder::new();
+    let f = Filter::at(&dir.0);
+    assert!(f.ensure());
+    let read = || fs::read(dir.0.join("midipass")).unwrap();
+    let ours = Pass {
+        ccs: 1 << 100,
+        pads: false,
+        region: Some(BOTTOM_RIGHT),
+    };
+    f.set(true, ours);
+    assert_eq!(f.pass(), ours);
+    let bytes = read();
+    // mark, column, row, width, height, and the spare byte
+    assert_eq!(bytes[10..], [0xA5, 4, 0, 4, 4, 0]);
+    assert_eq!(bytes[4], 0, "pads off: an older hook holds all pads back");
+    // the pads for Live, as a tab does it: the region stays written
+    f.let_pads(true);
+    assert_eq!(f.pass(), Pass { pads: true, ..ours });
+    assert_eq!(read()[10..15], [0xA5, 4, 0, 4, 4]);
+    // another region, and none
+    let top = Region {
+        row: 4,
+        ..BOTTOM_RIGHT
+    };
+    f.set(
+        true,
+        Pass {
+            region: Some(top),
+            ..ours
+        },
+    );
+    assert_eq!(read()[10..], [0xA5, 4, 4, 4, 4, 0]);
+    f.set(
+        true,
+        Pass {
+            region: None,
+            ..ours
+        },
+    );
+    assert_eq!(read()[10..], [0; 6]);
+    assert_eq!(f.pass().region, None);
+    // off: stored all the same, as the lists are
+    f.set(false, ours);
+    assert!(!f.on());
+    assert_eq!(f.pass(), ours);
+}
+
+#[test]
+fn bytes_that_are_no_region_are_none() {
+    let dir = Folder::new();
+    let mut bytes = file([MIDI_PASS_MAGIC, 0, 0, 0], 16);
+    bytes[10..15].copy_from_slice(&[0xA5, 6, 0, 4, 4]); // over the edge of the pads
+    fs::write(dir.0.join("midipass"), &bytes).unwrap();
+    let f = Filter::at(&dir.0);
+    assert!(f.ensure());
+    assert_eq!(f.pass().region, None);
+    // a new midipass beside the same midiflt gets the last region again
+    f.set(
+        true,
+        Pass {
+            region: Some(BOTTOM_RIGHT),
+            ..Pass::default()
+        },
+    );
+    put(
+        &dir.0.join("midipass"),
+        &file([MIDI_PASS_MAGIC, 0, 0, 0], 16),
+    );
+    f.recheck();
+    assert_eq!(
+        fs::read(dir.0.join("midipass")).unwrap()[10..15],
+        [0xA5, 4, 0, 4, 4]
+    );
+}
+
 #[test]
 fn filter_follows_a_new_file() {
     let dir = Folder::new();
@@ -511,7 +597,11 @@ fn filter_follows_a_new_file() {
     };
     anew(&[]);
     let f = Filter::at(&folder);
-    let pads = Pass { ccs: 0, pads: true };
+    let pads = Pass {
+        ccs: 0,
+        pads: true,
+        region: None,
+    };
     assert!(
         !f.recheck() && !folder.join("midiflt").exists(),
         "ensure makes files"
@@ -606,7 +696,14 @@ fn new_files_while_in_use() {
                 assert_eq!(m.read(&mut out.borrow_mut()), Some(4));
                 assert!(*out.borrow() == want);
                 let ccs = i as u128;
-                f.set(i % 2 == 0, Pass { ccs, pads: true });
+                f.set(
+                    i % 2 == 0,
+                    Pass {
+                        ccs,
+                        pads: true,
+                        region: None,
+                    },
+                );
                 f.pass();
             });
         });
@@ -630,7 +727,14 @@ fn new_files_while_in_use() {
     f.recheck();
     s.write(&frame(9)).unwrap();
     let ccs = 1 << 100;
-    f.set(true, Pass { ccs, pads: true });
+    f.set(
+        true,
+        Pass {
+            ccs,
+            pads: true,
+            region: None,
+        },
+    );
     assert!(fs::read(fb).unwrap()[16..][..FRAME_BYTES] == frame(9)[..]);
     assert_eq!(fs::read(flt).unwrap()[4], 1);
     assert_eq!(fs::read(dir.0.join("midipass")).unwrap()[4..7], [1, 0, 16]);
@@ -900,7 +1004,11 @@ fn an_old_file_is_unmapped() {
 #[test]
 fn never_on_without_the_lists() {
     use std::sync::{Arc, mpsc::channel};
-    let one = Pass { ccs: 1, pads: true };
+    let one = Pass {
+        ccs: 1,
+        pads: true,
+        region: None,
+    };
     for (moment, at) in (0..18)
         .map(|n| (Now::Store, n))
         .chain((0..4).map(|n| (Now::Free, n)))
@@ -1090,11 +1198,38 @@ fn only_the_pads_change() {
         "nothing set yet"
     );
     let ccs = 1 << 3 | 1 << 100;
-    f.set(true, Pass { ccs, pads: false });
+    f.set(
+        true,
+        Pass {
+            ccs,
+            pads: false,
+            region: None,
+        },
+    );
     f.let_pads(true);
-    assert_eq!((f.on(), f.pass()), (true, Pass { ccs, pads: true }));
+    assert_eq!(
+        (f.on(), f.pass()),
+        (
+            true,
+            Pass {
+                ccs,
+                pads: true,
+                region: None
+            }
+        )
+    );
     f.set(false, f.pass());
     f.let_pads(false);
-    assert_eq!((f.on(), f.pass()), (false, Pass { ccs, pads: false }));
+    assert_eq!(
+        (f.on(), f.pass()),
+        (
+            false,
+            Pass {
+                ccs,
+                pads: false,
+                region: None
+            }
+        )
+    );
     fs::remove_dir_all(&folder).unwrap();
 }

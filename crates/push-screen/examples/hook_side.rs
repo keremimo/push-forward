@@ -69,7 +69,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "hold" => {
                 let ccs = 1 << number(1) | 1 << number(2);
                 let pads = number(3) == 1;
-                filter.set(true, Pass { ccs, pads });
+                filter.set(
+                    true,
+                    Pass {
+                        ccs,
+                        pads,
+                        region: None,
+                    },
+                );
                 filter.on()
             }
             "live" => {

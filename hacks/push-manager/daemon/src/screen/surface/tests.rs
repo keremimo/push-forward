@@ -159,6 +159,7 @@ fn ccs_of(ccs: &[u8]) -> Pass {
     Pass {
         ccs: ccs.iter().map(|cc| 1 << cc).sum(),
         pads: false,
+        region: None,
     }
 }
 

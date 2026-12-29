@@ -7,7 +7,9 @@ use crate::{exports, frame, midi, plugins, shm};
 use libc::{O_CLOEXEC, O_RDONLY, c_int};
 use std::ffi::CStr;
 use std::os::fd::OwnedFd;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{
+    AtomicBool, AtomicI64, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering::*,
+};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// missing MIDI file: look again this often.
@@ -40,7 +42,12 @@ fn is_push3() -> bool {
     comm[..n].strip_suffix(b"\n").unwrap_or(&comm[..n]) == b"Push3"
 }
 
+/// in our file for push-manager to find: this hook leaves a region of pads to a hack.
+static CAN: &[u8] = push_shm::CAN_REGION;
+
 pub fn start() {
+    // keeps the text in the file, does nothing here. exports_test.sh looks for it
+    std::hint::black_box(CAN);
     LOAD_TIME.store(shm::now(), Relaxed);
     let [bulk, submit, seq_input] = exports::find_real();
     if !is_push3() {
@@ -162,9 +169,34 @@ fn pass(filter: &push_shm::MidiFilter) -> midi::Pass {
     midi::Pass::new(filter, more.as_ref())
 }
 
-/// event from Push's hardware, filter on: does Live get it?
-pub fn input_passes(filter: &push_shm::MidiFilter, event: &[u8; 28]) -> bool {
-    midi::input_passes(&pass(filter), event)
+// midi::Held, see there
+static HELD_LIVE: AtomicU64 = AtomicU64::new(0);
+static HELD_OURS: AtomicU64 = AtomicU64::new(0);
+static HELD_CHANS: AtomicU16 = AtomicU16::new(0);
+
+/// event from Push's hardware: does Live get it? `filter` None: off, Live gets all. pads that go
+/// down are noted all the same. midipass is read only while the filter is on, as ever.
+pub fn input(filter: Option<&push_shm::MidiFilter>, event: &[u8; 28]) -> bool {
+    let pass = filter.map(pass);
+    let was = midi::Held {
+        live: HELD_LIVE.load(Relaxed),
+        ours: HELD_OURS.load(Relaxed),
+        chans: HELD_CHANS.load(Relaxed),
+    };
+    let mut held = was;
+    let passes = midi::input(pass.as_ref(), &mut held, event);
+    // only bits this event changed, and no write for all the events that change none.
+    // Push3 reads on one thread. two at once: a bit can be wrong until that pad goes up
+    if held.live != was.live {
+        HELD_LIVE.fetch_xor(held.live ^ was.live, Relaxed);
+    }
+    if held.ours != was.ours {
+        HELD_OURS.fetch_xor(held.ours ^ was.ours, Relaxed);
+    }
+    if held.chans != was.chans {
+        HELD_CHANS.fetch_xor(held.chans ^ was.chans, Relaxed);
+    }
+    passes
 }
 
 // --- LEDs ---
