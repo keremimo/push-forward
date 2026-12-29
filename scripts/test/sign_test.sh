@@ -293,6 +293,15 @@ early "hacks/push-manager/build/minisign.key"
 mv hacks/push-manager/build/minisign.key dist/my.KEY
 early "dist/my.KEY"
 rm dist/my.KEY
+# crates have public ones: not in what cargo downloaded, also not after a build from the root
+for DIR in build hacks/push-manager/build hacks/push-catalog/build hacks/push-display/build; do
+    mkdir -p $DIR/cargo/registry/src/crate
+    echo public >$DIR/cargo/registry/src/crate/some.gpg.key
+done
+sign || fail "key in a crate: exit $?"
+cp "$R/keys/minisign.key" build/cargo/my.key
+early "build/cargo/my.key"
+rm -r build hacks/push-manager/build/cargo hacks/push-catalog/build/cargo hacks/push-display/build/cargo
 cp "$R/keys/minisign.key" lib/my.key
 git add -f lib/my.key
 git commit -qm x

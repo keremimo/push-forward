@@ -183,7 +183,7 @@ The script stops before the build if:
 - `UPDATE_URL` in `brand.env` is empty.
 - `CHANGELOG.md` has no part `## [<version>]`.
 - something is not committed.
-- a private key is missing or is inside the repo, or any other `*.key` file is there, also one that git ignores. Only the test keys may be there.
+- a private key is missing or is inside the repo, or any other `*.key` file is there, also one that git ignores. Only the test keys may be there, and keys in what cargo downloaded (`build/cargo/registry/`): some crates have public ones.
 - the tag `v<version>` is missing or is on another commit.
 - `layout` in `releasemeta.json` is missing, or is smaller than in any other `v*` tag of the repo. A release from before the number counts as 0.
 
