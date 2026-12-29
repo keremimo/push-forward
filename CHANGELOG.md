@@ -7,6 +7,10 @@ between minor versions).
 
 ## [Unreleased]
 
+### Changed
+
+- Catalog: **Arrangement** is now the add-on that also edits (`keremimo/push-forward-arrangement`), in place of `federico-pepe/push-hack-arrangement`. It needs PushForward 1.1.0.
+
 ## [1.1.0] - 2026-12-29
 
 ### Added
