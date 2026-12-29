@@ -5,8 +5,7 @@ fn main() {
     let brand = "../../brand.env";
     println!("cargo:rerun-if-changed={brand}");
     for line in read_to_string(brand).unwrap().lines() {
-        if let Some((key @ ("NAME" | "SLUG" | "INSTALLER_HELP_URL"), value)) = line.split_once('=')
-        {
+        if let Some((key @ ("NAME" | "SLUG" | "HELP_URL"), value)) = line.split_once('=') {
             println!("cargo:rustc-env=APP_{key}={}", value.trim_matches('"'));
         }
     }

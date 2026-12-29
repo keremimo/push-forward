@@ -11,7 +11,7 @@ between minor versions).
 
 - Catalog: **Arrangement** is now the add-on that also edits (`keremimo/push-forward-arrangement`), in place of `federico-pepe/push-hack-arrangement`. It needs PushForward 1.1.0.
 - PushHack Remote Script 0.6.3: Live answers an add-on's request within about 10 ms in place of up to 100 ms. A timer reads the requests between Live's ticks, and it rests after slow work, so that Live keeps its time. Topics come as often as before. Restart Live after the update.
-- Installer app: **Get help** opens the Discord of the Push Hack community (https://discord.gg/8y6aYxy9nU).
+- Help is now the Discord of the Push Hack community, https://discord.gg/8y6aYxy9nU: in the installer app (**Get help**), on the web pages of Push Manager (**Help**) and in the manuals.
 
 ### Fixed
 
