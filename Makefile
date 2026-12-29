@@ -6,7 +6,7 @@ brand:
 	  sed "s|<!-- brand -->[^<]*<!-- /brand -->|<!-- brand -->$$NAME<!-- /brand -->|g" $$F >$$F.new && mv $$F.new $$F || exit 1; done
 
 # The crates that add-ons are made with. Needs only Rust
-CRATES = -p push-app -p push-device -p push-draw -p push-midi -p push-rack -p push-screen
+CRATES = -p push-app -p push-device -p push-draw -p push-map -p push-midi -p push-rack -p push-screen
 test:
 	cargo test --locked $(CRATES)
 	cargo clippy --locked --all-targets $(CRATES) -- -D warnings
@@ -23,7 +23,7 @@ test-remote-script:
 # made-up Push, and moves to and from the original. install and uninstall: make -C hacks/push-display test-guard
 BOX = sh scripts/box.sh debian:bookworm-slim /repo . installer ""
 # With the sources of push-manager
-BOX_RUST = sh scripts/box.sh debian:bookworm-slim /repo . "installer LICENSE THIRD-PARTY.txt keys Cargo.toml Cargo.lock crates/push-draw crates/push-midi crates/push-app crates/push-rack crates/push-screen crates/push-shm crates/plugin-link crates/web-view" ""
+BOX_RUST = sh scripts/box.sh debian:bookworm-slim /repo . "installer LICENSE THIRD-PARTY.txt keys Cargo.toml Cargo.lock crates/push-draw crates/push-map crates/push-midi crates/push-app crates/push-rack crates/push-screen crates/push-shm crates/plugin-link crates/web-view" ""
 test-scripts:
 	sh scripts/test/ok.sh package_test bash scripts/test/package_test.sh
 	sh scripts/test/ok.sh release_keys_test bash scripts/test/release_keys_test.sh

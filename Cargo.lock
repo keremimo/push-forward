@@ -785,9 +785,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "push-map"
+version = "0.1.0"
+
+[[package]]
 name = "push-midi"
 version = "0.1.0"
 dependencies = [
+ "push-map",
  "rustix",
  "serde_json",
 ]

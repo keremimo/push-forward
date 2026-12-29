@@ -7,6 +7,10 @@ between minor versions).
 
 ## [Unreleased]
 
+### Added
+
+- For add-ons in Rust: the crate `push-map` has the numbers and names of the controls of Push 2 and Push 3. It builds on macOS and Windows too. `push_midi::buttons` stays as it is.
+
 ## [1.1.1] - 2026-12-29
 
 ### Added

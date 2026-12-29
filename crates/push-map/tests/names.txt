@@ -1,0 +1,188 @@
+Push 2 note 0 Encoder 1 touch
+Push 2 note 1 Encoder 2 touch
+Push 2 note 2 Encoder 3 touch
+Push 2 cc 3 Tap Tempo false
+Push 2 note 3 Encoder 4 touch
+Push 2 note 4 Encoder 5 touch
+Push 2 note 5 Encoder 6 touch
+Push 2 note 6 Encoder 7 touch
+Push 2 note 7 Encoder 8 touch
+Push 2 note 8 Volume wheel touch
+Push 2 cc 9 Metronome false
+Push 2 note 9 Swing encoder touch
+Push 2 note 10 Tempo wheel touch
+Push 2 note 12 Touch strip touch
+Push 2 cc 14 Tempo wheel turn true
+Push 2 cc 15 Swing encoder turn true
+Push 2 cc 20 Screen bottom 1 false
+Push 2 cc 21 Screen bottom 2 false
+Push 2 cc 22 Screen bottom 3 false
+Push 2 cc 23 Screen bottom 4 false
+Push 2 cc 24 Screen bottom 5 false
+Push 2 cc 25 Screen bottom 6 false
+Push 2 cc 26 Screen bottom 7 false
+Push 2 cc 27 Screen bottom 8 false
+Push 2 cc 28 Master false
+Push 2 cc 29 Stop Clip false
+Push 2 cc 30 Settings false
+Push 2 cc 31 Layout false
+Push 2 cc 35 Convert false
+Push 2 cc 36 Scene 1/4 false
+Push 2 cc 37 Scene 1/4t false
+Push 2 cc 38 Scene 1/8 false
+Push 2 cc 39 Scene 1/8t false
+Push 2 cc 40 Scene 1/16 false
+Push 2 cc 41 Scene 1/16t false
+Push 2 cc 42 Scene 1/32 false
+Push 2 cc 43 Scene 1/32t false
+Push 2 cc 44 D-Pad left false
+Push 2 cc 45 D-Pad right false
+Push 2 cc 46 D-Pad up false
+Push 2 cc 47 D-Pad down false
+Push 2 cc 48 Select false
+Push 2 cc 49 Shift false
+Push 2 cc 50 Note false
+Push 2 cc 51 Session false
+Push 2 cc 52 Add Device false
+Push 2 cc 53 Add Track false
+Push 2 cc 54 Octave Down false
+Push 2 cc 55 Octave Up false
+Push 2 cc 56 Repeat false
+Push 2 cc 57 Accent false
+Push 2 cc 58 Scale false
+Push 2 cc 59 User Mode false
+Push 2 cc 60 Mute false
+Push 2 cc 61 Solo false
+Push 2 cc 62 Page Left false
+Push 2 cc 63 Page Right false
+Push 2 cc 71 Encoder 1 turn true
+Push 2 cc 72 Encoder 2 turn true
+Push 2 cc 73 Encoder 3 turn true
+Push 2 cc 74 Encoder 4 turn true
+Push 2 cc 75 Encoder 5 turn true
+Push 2 cc 76 Encoder 6 turn true
+Push 2 cc 77 Encoder 7 turn true
+Push 2 cc 78 Encoder 8 turn true
+Push 2 cc 79 Volume wheel turn true
+Push 2 cc 85 Play false
+Push 2 cc 86 Record false
+Push 2 cc 87 New false
+Push 2 cc 88 Duplicate false
+Push 2 cc 89 Automate false
+Push 2 cc 90 Fixed Length false
+Push 2 cc 102 Screen top 1 false
+Push 2 cc 103 Screen top 2 false
+Push 2 cc 104 Screen top 3 false
+Push 2 cc 105 Screen top 4 false
+Push 2 cc 106 Screen top 5 false
+Push 2 cc 107 Screen top 6 false
+Push 2 cc 108 Screen top 7 false
+Push 2 cc 109 Screen top 8 false
+Push 2 cc 110 Device View false
+Push 2 cc 111 Browse false
+Push 2 cc 112 Mixer View false
+Push 2 cc 113 Clip View false
+Push 2 cc 116 Quantize false
+Push 2 cc 117 Double Loop false
+Push 2 cc 118 Delete false
+Push 2 cc 119 Undo false
+Push 3 note 0 Encoder 1 touch
+Push 3 note 1 Encoder 2 touch
+Push 3 note 2 Encoder 3 touch
+Push 3 cc 3 Tap Tempo false
+Push 3 note 3 Encoder 4 touch
+Push 3 note 4 Encoder 5 touch
+Push 3 note 5 Encoder 6 touch
+Push 3 note 6 Encoder 7 touch
+Push 3 note 7 Encoder 8 touch
+Push 3 note 8 Volume wheel touch
+Push 3 cc 9 Metronome false
+Push 3 note 10 Tempo wheel touch
+Push 3 note 11 Jog wheel touch
+Push 3 note 12 Touch strip touch
+Push 3 note 13 D-Pad center touch
+Push 3 cc 14 Tempo wheel turn true
+Push 3 cc 15 Tempo encoder press false
+Push 3 cc 20 Screen bottom 1 false
+Push 3 cc 21 Screen bottom 2 false
+Push 3 cc 22 Screen bottom 3 false
+Push 3 cc 23 Screen bottom 4 false
+Push 3 cc 24 Screen bottom 5 false
+Push 3 cc 25 Screen bottom 6 false
+Push 3 cc 26 Screen bottom 7 false
+Push 3 cc 27 Screen bottom 8 false
+Push 3 cc 28 Select (main) false
+Push 3 cc 29 Stop Clips false
+Push 3 cc 30 Settings false
+Push 3 cc 31 Layout false
+Push 3 cc 32 Add false
+Push 3 cc 33 Swap false
+Push 3 cc 34 Session View false
+Push 3 cc 35 Convert false
+Push 3 cc 36 Scene 1/4 false
+Push 3 cc 37 Scene 1/4t false
+Push 3 cc 38 Scene 1/8 false
+Push 3 cc 39 Scene 1/8t false
+Push 3 cc 40 Scene 1/16 false
+Push 3 cc 41 Scene 1/16t false
+Push 3 cc 42 Scene 1/32 false
+Push 3 cc 43 Scene 1/32t false
+Push 3 cc 44 D-Pad left false
+Push 3 cc 45 D-Pad right false
+Push 3 cc 46 D-Pad up false
+Push 3 cc 47 D-Pad down false
+Push 3 cc 48 Select false
+Push 3 cc 49 Shift false
+Push 3 cc 50 Note false
+Push 3 cc 51 Session false
+Push 3 cc 54 Octave Down false
+Push 3 cc 55 Octave Up false
+Push 3 cc 56 Repeat false
+Push 3 cc 57 Accent false
+Push 3 cc 58 Scale false
+Push 3 cc 59 User Mode false
+Push 3 cc 60 Mute false
+Push 3 cc 61 Solo false
+Push 3 cc 62 Page Left false
+Push 3 cc 63 Page Right false
+Push 3 cc 65 Capture false
+Push 3 cc 70 Jog wheel turn true
+Push 3 cc 71 Encoder 1 turn true
+Push 3 cc 72 Encoder 2 turn true
+Push 3 cc 73 Encoder 3 turn true
+Push 3 cc 74 Encoder 4 turn true
+Push 3 cc 75 Encoder 5 turn true
+Push 3 cc 76 Encoder 6 turn true
+Push 3 cc 77 Encoder 7 turn true
+Push 3 cc 78 Encoder 8 turn true
+Push 3 cc 79 Volume wheel turn true
+Push 3 cc 80 Set false
+Push 3 cc 81 Help false
+Push 3 cc 82 Save false
+Push 3 cc 83 Lock false
+Push 3 cc 85 Play false
+Push 3 cc 86 Record false
+Push 3 cc 88 Duplicate false
+Push 3 cc 89 Automate false
+Push 3 cc 90 Fixed Length false
+Push 3 cc 91 D-Pad center false
+Push 3 cc 92 New false
+Push 3 cc 93 Jog click left false
+Push 3 cc 94 Jog press false
+Push 3 cc 95 Jog click right false
+Push 3 cc 102 Screen top 1 false
+Push 3 cc 103 Screen top 2 false
+Push 3 cc 104 Screen top 3 false
+Push 3 cc 105 Screen top 4 false
+Push 3 cc 106 Screen top 5 false
+Push 3 cc 107 Screen top 6 false
+Push 3 cc 108 Screen top 7 false
+Push 3 cc 109 Screen top 8 false
+Push 3 cc 110 Device View false
+Push 3 cc 111 Volume encoder press false
+Push 3 cc 112 Mixer View false
+Push 3 cc 113 Clip View false
+Push 3 cc 116 Quantize false
+Push 3 cc 117 Double Loop false
+Push 3 cc 118 Delete false
+Push 3 cc 119 Undo false
