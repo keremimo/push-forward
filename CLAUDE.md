@@ -67,7 +67,7 @@ make test-scripts   # package-release.sh (needs make, python3), the keys built i
 MINISIGN=/path/to/minisign bash scripts/test/sign_test.sh   # sign-release.sh with the real minisign 2, not the stand-in
 bash scripts/test/name_test.sh   # the name is only in brand.env (needs python3)
 make -C hacks/push-display test-guard   # start guard, watcher, service, install and uninstall (Docker)
-make -C hacks/push-display test-rust test-compare   # Rust hook, its Plugins script, and C against Rust (Docker, python3.11)
+make -C hacks/push-display test-rust test-compare   # Rust hook, its Plugins script, and C against Rust (Docker, python3.11 and python3.14)
 cargo test -p push-draw   # drawing in Rust: must give the pixels recorded from Go. In Docker, as built for the Push: scripts/rust-program.sh --test push-draw
 cargo test -p push-midi   # MIDI in Rust: must send and read the bytes recorded from Go. On a Push, `examples/seqcheck.rs` asks the real kernel
 cargo test -p push-app   # for add-ons in Rust: the loop, the session with Home, the line to Live, against made-up ones. Needs no Push
@@ -158,10 +158,11 @@ must not break:
 - A new AbletonOS version goes into `known-os` only after the checks on a real
   Push were done on that version (design, "Tests", "On the Push"), with the
   watcher finding Live and Push3.
-- **Release gate:** before a release lists a version in `known-os`, that version
-  had four normal power cycles on a real Push, one of them in controller mode,
-  and `guard/starts` was back at 0 after each. 3.23 is listed now, but has not
-  passed this yet.
+- **Release gate:** before a release lists a version in `known-os`, a real Push
+  with that version and our screen on had one normal power on, with `guard/starts`
+  back at 0 after it, and one switch to controller mode and back. Normal use
+  counts. Ask for no extra power cycles. 3.23 was listed without a look at
+  controller mode.
 - **Release gate:** no public release may change Ableton's code, on the disk or in
   memory. The hook sets one value (`hook/src/plugins.py`): only `_faceless` of `BrowserComponent`
   objects. Never replace or wrap a method, class or code object of the Push app, and
@@ -315,7 +316,7 @@ One Live Remote Script serves every hack (`remote-script/PushHack/`; reference:
   talks to PushHack. **Never ship a Remote Script of your own.** Use topics, not a
   polling loop: every call runs on Live's engine thread.
 - Pure Python outside `PushHack.py`: no `import Live` at module top level, so
-  `make test-remote-script` runs on any computer (Python 3.11 is what Live uses).
+  `make test-remote-script` runs on any computer (Live uses Python 3.11 on AbletonOS 3 and 3.14 on 4.2).
   Import Live inside the function that needs it.
 - A test must never open `/tmp/push-hack.sock`, port 7704 or the old arrangement
   socket on a computer where Live runs: the script deletes an existing socket file

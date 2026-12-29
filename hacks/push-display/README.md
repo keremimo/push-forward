@@ -106,7 +106,7 @@ from `True` to `False`. No code of Ableton changes, on the disk or in memory.
 | `browser: waiting for Push's browser` | The Push app got the file with the script |
 | `browser: Plugins category on` | The value was set for the first time. This comes after the first press of Add |
 | `browser: Plugins category left alone (...)` | Nothing was changed, or nothing more will be. The reason is in the brackets |
-| `browser: Plugins category goes on (no _xxsubinterpreters: ...)` | Python could not say if this is a second interpreter. The script runs as in the first one |
+| `browser: Plugins category goes on (no _xxsubinterpreters: ...)` | Python could not say if this is a second interpreter. The script runs as in the first one. Always there on AbletonOS 4.2: its Python 3.14 has no such module |
 
 ## Shared memory (control surface for push-manager)
 
@@ -185,7 +185,7 @@ Display geometry, protocol, and the XOR shaping are documented in
 
 `make test-guard` tests the guard, the watcher, the service and the install scripts in dash and BusyBox (Docker). It never contacts a Push.
 
-`make test-rust` tests the hook (`cargo test`, then `push_hook.so` in Docker; needs Rust and `python3.11` on your computer). `make test-plugins` runs only the test of the script that shows the Plugins category. `make test-compare HOOK_A=before.so` gives the same input to two builds of the hook and compares all that comes out. Do it after a change that must not change what the hook does.
+`make test-rust` tests the hook (`cargo test`, then `push_hook.so` in Docker; needs Rust, `python3.11` and `python3.14` on your computer: the Push app has 3.11 on AbletonOS 3 and 3.14 on 4.2). `make test-plugins` runs only the test of the script that shows the Plugins category. `make test-compare HOOK_A=before.so` gives the same input to two builds of the hook and compares all that comes out. Do it after a change that must not change what the hook does.
 
 `make` builds `push_hook.so` for linux/amd64 in Docker (no Rust needed). Commit the file too:
 
