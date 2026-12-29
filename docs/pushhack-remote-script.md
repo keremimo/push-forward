@@ -213,6 +213,17 @@ this Live has a property before you rely on it.
 
 A tick is about 100 ms (Live calls the script about 10 times a second).
 
+## How fast an answer comes
+
+Between two ticks, a timer of Live (`Live.Base.Timer`, 10 ms) reads the sockets, runs the requests and
+sends the answers. So a request does not wait for the next tick. Topics are still built on the tick only.
+
+After each run, the timer rests for 20 times as long as the run took. So requests use about 5% of Live's
+time at most between the ticks. A client that sends many slow requests gets its answers on the tick, as
+before script 0.6.3. If Live has no such timer, Live's log says `no timer`, and all answers come on the tick.
+
+`remote-script/tests/latency.py` measures the time to an answer. It only reads.
+
 ## Example: Braids
 
 [push-hack-braids](https://github.com/federico-pepe/push-hack-braids) uses the script in three ways. Its web page
@@ -234,6 +245,11 @@ select, a pad moved to a track); a sample loaded into a Simpler, its slices read
 the Simpler converted to a Drum Rack; an audio clip converted with `harmony`, `melody`, `drums`,
 `simpler` and `drum_rack`. Not checked: Windows and macOS Live (the code is the same Python), and a very
 large Set (topics have a time budget for it).
+
+Script 0.6.3, Live 12.4.17, an empty Set. An answer came after 7 ms (median, requests with random gaps between them), with
+0.6.2 after 54 to 60 ms. Live used no more processor time while no client asked. One Undo took back one
+`arrangement.edit`, small or over many ticks. When a new Set was opened, a client stayed connected, and its answers and
+topics went on.
 
 ## Limits and safety
 

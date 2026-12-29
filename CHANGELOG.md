@@ -10,6 +10,7 @@ between minor versions).
 ### Changed
 
 - Catalog: **Arrangement** is now the add-on that also edits (`keremimo/push-forward-arrangement`), in place of `federico-pepe/push-hack-arrangement`. It needs PushForward 1.1.0.
+- PushHack Remote Script 0.6.3: Live answers an add-on's request within about 10 ms in place of up to 100 ms. A timer reads the requests between Live's ticks, and it rests after slow work, so that Live keeps its time. Topics come as often as before. Restart Live after the update.
 
 ## [1.1.0] - 2026-12-29
 

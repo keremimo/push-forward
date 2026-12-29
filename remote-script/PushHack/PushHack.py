@@ -7,6 +7,7 @@
 from __future__ import absolute_import
 
 import logging
+import time
 
 try:
     from _Framework.ControlSurface import ControlSurface
@@ -30,10 +31,22 @@ class PushHack(ControlSurface):
     _active = None
     _started = False
 
+    # Live ticks about every 100 ms. A timer between the ticks reads the sockets,
+    # so an answer does not wait for the tick. Topics and tick hooks stay on the
+    # tick: they count ticks.
+    TIMER_MS = 10
+    TIMER_REST = 20         # work of 1 ms: the timer rests 20 ms, so about 5% of Live's time at most
+    _clock = staticmethod(time.perf_counter)
+    _timer = None
+    _timer_after = 0.0      # no work in the timer before this time
+    _timer_failed = False
+    _running = False        # Live can fire the timer inside a call of ours
+
     def __init__(self, c_instance):
         super(PushHack, self).__init__(c_instance)
         PushHack._active = self
         self._ensure_server()
+        self._start_timer()
         self._log("PushHack alive")
 
     def _song_obj(self):
@@ -84,16 +97,63 @@ class PushHack(ControlSurface):
             makers.append(("unix %s" % srv.UNIX_PATH, srv.open_unix))
         return makers
 
+    # ---- timer ----
+    @classmethod
+    def _start_timer(cls):
+        cls._stop_timer()
+        try:
+            import Live
+            timer = Live.Base.Timer(callback=cls._on_timer, interval=cls.TIMER_MS, repeat=True)
+            timer.start()
+            cls._timer = timer
+        except Exception as e:
+            cls._active_log("PushHack: no timer, answers wait for the tick: %r" % (e,))
+
+    @classmethod
+    def _stop_timer(cls):
+        timer, cls._timer = cls._timer, None
+        if timer is not None:
+            try:
+                timer.stop()
+            except Exception as e:
+                cls._active_log("PushHack: timer does not stop: %r" % (e,))
+
+    @classmethod
+    def _on_timer(cls):
+        # An exception out of here stops the timer for good.
+        if cls._running or cls._active is None or cls._server is None:
+            return
+        t0 = cls._clock()
+        if t0 < cls._timer_after:
+            return
+        try:
+            cls._run(tick=False)
+        except Exception as e:
+            if not cls._timer_failed:       # up to 100 times a second: log one
+                cls._timer_failed = True
+                cls._active_log("PushHack: timer error: %r" % (e,))
+        now = cls._clock()
+        cls._timer_after = now + (now - t0) * cls.TIMER_REST
+
+    @classmethod
+    def _run(cls, tick):
+        cls._running = True
+        try:
+            for client, _, data in cls._server.poll():
+                cls._hub.on_line(client, data)
+            if tick:
+                cls._hub.tick()
+            cls._server.flush()
+        finally:
+            cls._running = False
+
     # ---- Live tick ----
     def update_display(self):
         super(PushHack, self).update_display()
-        if PushHack._active is not self or PushHack._server is None:
+        if PushHack._active is not self or PushHack._server is None or PushHack._running:
             return
         try:
-            for client, _, data in PushHack._server.poll():
-                PushHack._hub.on_line(client, data)
-            PushHack._hub.tick()
-            PushHack._server.flush()
+            PushHack._run(tick=True)
         except Exception as e:
             self._log("PushHack: tick error: %r" % (e,))
 
@@ -101,5 +161,6 @@ class PushHack(ControlSurface):
         # Keep the listeners: Live calls disconnect on each old instance while
         # it builds the new one, and a rebind would race.
         if PushHack._active is self:
+            PushHack._stop_timer()
             PushHack._active = None
         super(PushHack, self).disconnect()
