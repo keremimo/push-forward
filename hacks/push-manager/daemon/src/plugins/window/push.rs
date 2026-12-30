@@ -1,7 +1,7 @@
 //! A plugin's own window for the screen of the Push. No page, no PIN, no screen program: the window is
 //! the one of the plugin that plays in Live (Edit live), and our program writes a part of it,
-//! 960 x 160, into one file (crates/push-draw/src/strip.rs). Only the screen worker asks (screen/window.rs),
-//! through routes that the network cannot reach (front.rs):
+//! 960 x 160, into one file (crates/push-draw/src/strip.rs). Only the screen worker asks, for the app that
+//! shows the window (screen/window/host.rs), through routes that the network cannot reach (front.rs):
 //!
 //!     POST /inside/window/open {"plugin","device"}   bundle and device in Live, as
 //!                                      /inside/presets/find gave them. Gives {"window","over"}. The

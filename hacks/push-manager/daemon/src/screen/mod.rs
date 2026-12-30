@@ -134,7 +134,7 @@ pub struct Push {
     desk: desk::Desk,
     tabs: tabs::Tabs,
     list: list::List,
-    window: window::Window,
+    window: window::host::Host,
     devview: devview::DevView,
     /// What the surface does, one after the other, so that the reader of the buttons never waits.
     queue: (SyncSender<Work>, Mutex<Option<Receiver<Work>>>),
@@ -407,13 +407,6 @@ impl Push {
             }
             devview::start(p);
             p.read_midi(&settled);
-        });
-        self.spawn("mouse", |p| {
-            // before a system update we open nothing
-            while p.app.quiet() {
-                thread::sleep(LOOK);
-            }
-            p.read_mouse(&push_midi::wait_settled());
         });
     }
 

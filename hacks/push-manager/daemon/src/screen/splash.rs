@@ -157,7 +157,7 @@ impl Beat {
 }
 
 fn others(p: &Push) -> bool {
-    p.osd.shown.load(Ordering::SeqCst) || p.tool_open() || !p.surface_outside() || p.app.quiet()
+    p.osd.shown.load(Ordering::SeqCst) || p.list.active() || !p.surface_outside() || p.app.quiet()
 }
 
 /// Takes the screen before Push3 has it, so that Live's never shows, and waits until pictures go to it evenly.

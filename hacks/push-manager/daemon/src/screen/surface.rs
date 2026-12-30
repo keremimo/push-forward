@@ -47,6 +47,9 @@ pub trait Io {
     fn set_device_view(&self, id: &str, on: bool);
     /// Buttons, screen and lights, but for what `pass` leaves to Live.
     fn take(&self, pass: Pass);
+    /// The same, after a press of `opened` that Push3 saw too: Push3 hears that this button went up. Else
+    /// it thinks that the button is held, and that changes what the next press of it does.
+    fn take_after(&self, pass: Pass, opened: u8);
     /// Another owner: another list.
     fn set_pass(&self, pass: Pass);
     /// Buttons to Live, the screen stays.
@@ -447,7 +450,7 @@ impl Surface {
         if !free || !self.sessions.contains_key(app) {
             return false;
         }
-        io.take(self.pass(io, app));
+        io.take_after(self.pass(io, app), CC_DEVICE_VIEW);
         self.focus(io, app, How::Plugin);
         self.auto_key = key.into();
         super::log!("surface: {app} shows the plugin's window");

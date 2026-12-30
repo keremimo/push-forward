@@ -133,11 +133,6 @@ impl Desk {
     fn forget(&self) {
         *lock(&self.lit) = None;
     }
-
-    /// Shift is down.
-    pub(super) fn shift(&self) -> bool {
-        lock(&self.gesture).shift
-    }
 }
 
 /// The buttons that `pass` leaves to Live.
@@ -300,14 +295,15 @@ impl Push {
         push_midi::unread(&String::from_utf8_lossy(&list), client)
     }
 
-    /// For a layout of ours beside Home (window.rs): as `take`, but the pads keep Live's lights, and
-    /// `anchor` is the one button that is lit.
-    pub(super) fn take_for(&self, pass: Pass, anchor: u8) {
-        self.settle_with(Some(anchor));
+    /// Buttons, screen and lights, but for what `pass` leaves to Live. `opened`: see `settle_with`.
+    fn take_with(&self, pass: Pass, opened: Option<u8>) {
+        self.settle_with(opened);
         self.set_filter(true, pass);
         self.desk.forget();
-        self.clear_lights_but(anchor, &kept(&pass), true);
-        self.desk.pads_live.store(pass.pads, Ordering::Relaxed);
+        // what stays Live's keeps its lights: Live does not paint them again
+        let pads = pads_live(&pass);
+        self.clear_lights_but(CC_HELP, &kept(&pass), pads);
+        self.desk.pads_live.store(pads, Ordering::Relaxed);
         self.take_screen();
     }
 
@@ -332,14 +328,11 @@ impl Io for Push {
     }
 
     fn take(&self, pass: Pass) {
-        self.settle();
-        self.set_filter(true, pass);
-        self.desk.forget();
-        // what stays Live's keeps its lights: Live does not paint them again
-        let pads = pads_live(&pass);
-        self.clear_lights_but(CC_HELP, &kept(&pass), pads);
-        self.desk.pads_live.store(pads, Ordering::Relaxed);
-        self.take_screen();
+        self.take_with(pass, None);
+    }
+
+    fn take_after(&self, pass: Pass, opened: u8) {
+        self.take_with(pass, Some(opened));
     }
 
     fn set_pass(&self, pass: Pass) {
@@ -426,7 +419,6 @@ impl Io for Push {
     }
 
     fn open_tool(&self, id: &str) {
-        self.window_stop();
         self.settle();
         self.set_filter(true, Pass::default());
         self.desk.forget();
@@ -439,7 +431,6 @@ impl Io for Push {
 
     fn close_tool(&self) {
         self.list_stop();
-        self.window_stop();
     }
 
     fn release_held(&self) {
@@ -471,10 +462,10 @@ impl Io for Push {
         });
     }
 
-    /// Nor the list, nor a plugin's window, nor an old hack through the web routes, nor direct USB.
+    /// Nor the list, nor an old hack through the web routes, nor direct USB.
     fn live_owns(&self) -> bool {
         let buttons = self.filter().is_some_and(|f| !f.on());
-        buttons && self.mode() == super::LIVE && !self.tool_open() && !self.direct()
+        buttons && self.mode() == super::LIVE && !self.list.active() && !self.direct()
     }
 
     fn pads(&self) -> u8 {

@@ -61,7 +61,7 @@ mod semver;
 mod setup;
 #[cfg(target_os = "linux")]
 mod short;
-// one layout for both: the window's program writes this file, we make and read it
+// one layout for all: we make this file, the window's program writes it, an app reads it
 #[cfg(target_os = "linux")]
 use push_draw::strip;
 #[cfg(target_os = "linux")]

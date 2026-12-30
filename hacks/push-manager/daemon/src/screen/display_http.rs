@@ -77,10 +77,7 @@ fn direct(p: &Arc<Push>, r: Asked) -> Answered {
         .map_err(|_| bad(NO_JSON))?;
     p.set_direct(on).map_err(conflict)?;
     if on {
-        if p.window_stop() {
-            // not what the layout let through: the next one who takes the buttons would get it
-            p.set_filter(false, Pass::default());
-        } else if let Some(f) = p.filter() {
+        if let Some(f) = p.filter() {
             f.set(false, f.pass());
         }
         p.list_stop();
@@ -100,7 +97,7 @@ fn frame(p: &Arc<Push>, r: Asked) -> Answered {
     };
     let all = r.body.as_deref().ok_or_else(wrong_size)?;
     let frame: &Frame = all.try_into().map_err(|_| wrong_size())?;
-    if !p.surface().may_draw(r.app()) || p.window.active() {
+    if !p.surface().may_draw(r.app()) {
         return Err(conflict(TAKEN));
     }
     p.write(frame).map_err(away)?;
@@ -124,7 +121,7 @@ async fn image(p: Arc<Push>, r: Request) -> Answered {
         }
     };
     work(move || {
-        if !p.surface().may_draw(&app) || p.window.active() {
+        if !p.surface().may_draw(&app) {
             return Err(conflict(TAKEN));
         }
         let (picture, format) = decode(&data).map_err(|e| bad(format!("decode image: {e}")))?;
@@ -217,7 +214,6 @@ fn jpeg(data: &[u8]) -> Result<Canvas, String> {
 impl Push {
     /// Before Live restarts.
     pub(super) fn make_way(&self) {
-        self.window_stop();
         self.set_filter(false, Pass::default());
         self.list_stop();
         if self.mode() != LIVE

@@ -104,6 +104,7 @@ See [docs/adding-a-hack.md](docs/adding-a-hack.md) for the full walkthrough — 
 - `docs/plugin-recipes.md` — write a recipe, so that the Plugins page can install one more plugin
 - `docs/scripts.md` — every flag for `discover.sh`, `install.sh`, `uninstall.sh`, and `hacks/push-display/deploy.sh`
 - `docs/adding-a-hack.md` — full walkthrough for a new hack: folder layout, `hack.json`/`Makefile` examples, port rules, the shared crates
+- `docs/stick-and-mouse.md` — one pad as a pointing stick and a mouse on the USB port, for an add-on that moves a pointer
 
 **Push hardware / OS** (`docs/`):
 - `docs/push3-internals.md` — OS, filesystem, XMOS USB protocol, display, MIDI routing

@@ -77,7 +77,7 @@ hacks in Go get it from the original project ([contract.md](contract.md)).
 | Crate | Contents | In place of, in `core` |
 |---|---|---|
 | `push-draw` | Draws the screen: `Canvas`, `text`, `widgets`, `palette`, `layout`, and the pixel formats (`encode`, `decode`, `to_wire`). Same pixels as Go. No `unsafe`, no new memory while it draws. Also `strip`: the file with the picture of a plugin's window, for the window program that writes it and for those that read it | `gfx`, colors of `push3`, `display/codec.go` |
-| `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads, one pad as a pointing stick with three pads as the buttons of a mouse (`stick`: pad messages in, moves, buttons and steps of the wheel out, no clock and no device in it), and 16 pads as a touchpad (`touchpad`, the same way; nothing uses it now). A mouse on the USB port (`mouse`): it is found in `/proc/bus/input/devices`, held alone, and read from `/dev/input` as moves, buttons and steps of the wheel. Nothing opens `/dev/snd` or a mouse before 30 s of uptime: `Out::open`, `listen` and `mouse::listen` want a value that only `wait_settled` gives | `alsaseq`, buttons and encoders of `push3` |
+| `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads, one pad as a pointing stick with three pads as the buttons of a mouse (`stick`: pad messages in, moves, buttons and steps of the wheel out, no clock and no device in it), and 16 pads as a touchpad (`touchpad`, the same way; nothing uses it now). A mouse on the USB port (`mouse`): it is found in `/proc/bus/input/devices`, held alone, and read from `/dev/input` as moves, buttons and steps of the wheel. How both work: [stick-and-mouse.md](stick-and-mouse.md). Nothing opens `/dev/snd` or a mouse before 30 s of uptime: `Out::open`, `listen` and `mouse::listen` want a value that only `wait_settled` gives | `alsaseq`, buttons and encoders of `push3` |
 | `push-app` | For add-ons, not for Push Manager: the threads and the loop (`run`), the session with Home, the line to the Remote Script, the settings, a web page, the messages of [harmony-sync.md](harmony-sync.md), and a plugin's own window (`window`) ([README](../crates/push-app/README.md)). No `unsafe` | `pmclient`, `httpx`, `sse`, `hackcfg`, `harmony` |
 | `push-device` | For add-ons: their instruments and effects as devices in Live ([README](../crates/push-device/README.md), [live-devices.md](live-devices.md)). `plugin/` is the VST3 plugin that Live loads (C++), built into the add-on. `unsafe` only in `sys.rs` | `livedevice` |
 | `push-rack` | The rack for a plugin in Push's browser. Push Manager and `push-device` use it | |
@@ -185,7 +185,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `screen/mod.rs` | `Push`: start, end, the shared files, the threads. Locks: the surface first, then the list |
 | `screen/surface.rs`, `home.rs`, `tabs.rs`, `hacks.rs`, `devview.rs` | Who has the screen: Live, Home, the list or an app. Home, its entries and favorites, an app's view in place of Push's device view |
 | `screen/list/` | The list (Shadow UI) and a file for each tab. It draws 30 times a second, only while it is on the screen |
-| `screen/window.rs`, `screen/window/` | The plugin's own window on the Push, a layout on the Device View button: `state.rs` notes what buttons, knobs and the four pads of the mouse did, `paint.rs` draws the picture, the pointer and the names, `hook.rs` asks if the loaded hook can share the pads, `places.rs` keeps where the player left each plugin, `pace.rs` counts the rounds of the drawing thread that woke late or took long. Two threads for each open layout: one draws 60 times a second, one asks the plugins' part |
+| `screen/window.rs`, `screen/window/` | A plugin's own window for the app that shows it (`surface.plugin_view`): `window.rs` gives that app the screen at the second press of Device View on a plugin, `host.rs` has the routes `/api/window/*` and asks the plugins' part for the app, `hook.rs` asks if the loaded hook can share the pads. Nothing here draws, and nothing reads pads, knobs or a mouse: the app does |
 | `screen/midi.rs`, `decode.rs`, `lights.rs`, `remap.rs`, `power.rs` | MIDI in and out, the monitor, the lights and their restore, the mapping, the power button |
 | `screen/osd.rs` | Messages and the PIN |
 | `screen/splash.rs`, `stars.rs` | The start picture at power on: when it comes and goes, what it looks like |
@@ -320,12 +320,15 @@ Push). Nobody sees that screen: it has no monitor, and Live's own window there i
   file in memory (`crates/push-draw/src/strip.rs`: a head with a count, then the pixels; the count is odd while
   the pixels are written, so a reader never shows half a picture). The part is what the screen shows,
   960 x 160 pixels, with 64 pixels more on the left and right and 48 more above and below: 1088 x 256.
-  Push Manager tells it in lines what the mouse does (`at`, `down`, `up`, `wheel`, `strip`), up to 60
-  times a second while the mouse moves. Its screen worker reads the file and draws it
-  (`daemon/src/screen/window.rs`), with one thread that only draws: the pointer 60 times a second, and
-  the picture that is there moved to where its part is now. So the pointer never waits for the plugin,
-  and a part that moves shows real pixels at its edge before the next picture comes (25 a second, 50
-  while the part moves). When nobody looks (`rest`), the program lets go of the
+  The app that shows the window (`surface.plugin_view` in its `hack.json`, for example the add-on
+  Plugin Window) tells it in lines what the mouse does (`at`, `down`, `up`, `wheel`, `strip`), up to 60
+  times a second while the mouse moves: through `/api/window/tell` of Push Manager
+  (`daemon/src/screen/window/host.rs`), which passes them on. The app reads the file and draws it, with
+  a thread that only draws: the pointer 60 times a second, and the picture that is there moved to where
+  its part is now. So the pointer never waits for the plugin, and a part that moves shows real pixels
+  at its edge before the next picture comes (25 a second, 50 while the part moves). The file belongs
+  to Push Manager's process: `tell` says its path under `/proc`, with device and inode, and the app
+  opens it only to read. When nobody looks (`rest`), the program lets go of the
   mouse buttons, puts the mouse into the window's corner, takes the pace away, and looks if another
   window lies over the plugin's: a menu or a question. It sends Escape to close it, four times at most,
   and says `over` if that did not help, `free` when it has gone. It closes the plugin's window (`close`)
@@ -335,8 +338,8 @@ Push). Nobody sees that screen: it has no monitor, and Live's own window there i
   While somebody looks, it reads which windows lie over the plugin's on Live's screen (`Reach`): every
   150 ms, at once when X tells of a window that came, went or moved, and again right before a click. The box around them is the size that it reports (`open W H`), the picture shows them and
   black beside them, and clicks go only into them: beside them is Live's own window. A window that
-  comes up where the strip does not show it is said once (`look X Y`), at a later look, and the screen
-  worker puts the pointer and the part there.
+  comes up where the strip does not show it is said once (`look X Y`), at a later look, and the app
+  puts the pointer and the part there.
 - **How far the mouse goes there.** The pace (below, "pictures at the rate of a monitor") switches an
   output on, and X keeps the mouse inside of it. For the page the output is as large as the plugin's
   window. For the Push it is as large as all that the mouse reaches (`pace_for`): a question in the middle

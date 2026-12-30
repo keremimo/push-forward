@@ -99,7 +99,7 @@ fn lines(why: &str) -> String {
 impl Push {
     /// One after another, on a thread that starts with the first of them.
     fn host_job(self: &Arc<Self>, job: Job) {
-        let mut jobs = lock(&self.window.1.jobs);
+        let mut jobs = lock(&self.window.jobs);
         let job = match jobs.as_ref() {
             Some(to) => match to.send(job) {
                 Ok(()) => return,
@@ -146,7 +146,7 @@ impl Push {
         let still = self.with_surface(|s, _| {
             let shown = s.plugin_shown(app) == Some(&*key);
             if shown {
-                *lock(&self.window.1.window) = Some(window.clone());
+                *lock(&self.window.window) = Some(window.clone());
             }
             shown
         });
@@ -188,7 +188,7 @@ impl Push {
     /// Only the window that an app got from us: its name is the key.
     fn host_rest(self: &Arc<Self>, _: &str, asked: &Value) -> Result<Value, Refused> {
         let window = text(asked, "window");
-        let ours = lock(&self.window.1.window)
+        let ours = lock(&self.window.window)
             .take_if(|name| *name == window)
             .is_some();
         if ours {
@@ -200,7 +200,7 @@ impl Push {
     /// The app that showed a plugin's window gave the surface away. The surface is held: the plugins' part
     /// is asked later.
     pub(in crate::screen) fn host_left(&self) {
-        if let Some(window) = lock(&self.window.1.window).take() {
+        if let Some(window) = lock(&self.window.window).take() {
             self.later(move |p| p.window_rest(&window));
         }
     }

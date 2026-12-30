@@ -168,7 +168,7 @@ pub fn run(p: &Arc<Push>) {
 
 /// The list, a plugin's window, Home or an app has the screen.
 fn owned(p: &Push) -> bool {
-    p.tool_open() || !p.surface_outside()
+    p.list.active() || !p.surface_outside()
 }
 
 fn over(p: &Push, now: Shown, before: Before) {

@@ -213,7 +213,7 @@ Limits:
 An older hook does not look at `region`. With `pads` 0 it holds all pads back. A hook that knows regions
 has the text `push_hook can: pad region` in its file. Rule for push-manager: look for this text in the
 `push_hook.so` that the running Push3 has loaded, and set a region only then. (push-manager does so for
-the plugin's window on the Push, `daemon/src/screen/window/hook.rs`.) The hook does not say it in a shared file: a file from an older hook would keep the word,
+an app that asks for a part of the pads, `daemon/src/screen/window/hook.rs`.) The hook does not say it in a shared file: a file from an older hook would keep the word,
 and the hook changes no byte of an existing `mirror` when it starts.
 
 The file stays on the disk. An older push-manager knows no regions and would leave one where it is. So

@@ -181,9 +181,9 @@ Help. Full behaviour: push-manager's README, "Home".
   surface, only the owning app's frames reach the screen; the rest get
   409. Frames without the header, and `/api/display/mode` and
   `/api/midi/filter` from anyone but the owning app, work only while the
-  surface is "outside" (Live, the Shadow UI, an older hack). While the
-  Push shows a plugin's own window, frames get 409 too, and
-  `/api/display/mode` and `/api/midi/filter` close that window first.
+  surface is "outside" (Live, the Shadow UI, an older hack). While an
+  app shows a plugin's own window, `/api/display/mode` and
+  `/api/midi/filter` from an older hack take the surface from it first.
 - **A plugin's window.** An app with `"plugin_view": true` under
   `surface` gets the surface when the user presses Device View on a
   plugin whose device view Push shows already. It has no card in Home.

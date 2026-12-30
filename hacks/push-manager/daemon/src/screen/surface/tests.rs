@@ -28,6 +28,8 @@ struct State {
     regions: bool,
     /// So often an app with a plugin's window gave the surface away.
     windows_left: u32,
+    /// Push3 heard that these buttons went up, when somebody took the surface after a press of them.
+    let_go: Vec<u8>,
 }
 
 struct Fake {
@@ -70,6 +72,10 @@ impl Io for Fake {
     fn take(&self, pass: Pass) {
         let mut s = self.state.borrow_mut();
         (s.intercept, s.display, s.pass) = (true, true, pass);
+    }
+    fn take_after(&self, pass: Pass, opened: u8) {
+        self.take(pass);
+        self.state.borrow_mut().let_go.push(opened);
     }
     fn set_pass(&self, pass: Pass) {
         let mut s = self.state.borrow_mut();
@@ -945,6 +951,8 @@ fn plugin_view() {
     assert_eq!(b.s.plugin_shown("window"), Some("a"));
     assert_eq!(b.s.plugin_shown("riffs"), None);
     assert!(b.io.state.borrow().pass == ccs_of(&[85]));
+    // the press that opened it reached Push3 too: it hears that the button is up again
+    assert_eq!(b.io.state.borrow().let_go, [CC_DEVICE_VIEW]);
     assert_eq!(b.events_of("window"), [("focus", focus(true, true, false))]);
     b.follow("", "a", true); // the plugin is still selected: no app has it, and the window stays
     b.is(Owner::App, "window");

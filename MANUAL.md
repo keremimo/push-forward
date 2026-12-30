@@ -287,7 +287,7 @@ PRESETS shows the preset files of the User Library. It cannot show sounds that a
 
 ### A plugin's own window, on the Push
 
-The screen of the Push can show the window that the plugin has on a computer. Four pads are the mouse: one is a pointing stick, as the one between the keys of some laptops, and three are its buttons.
+The screen of the Push can show the window that the plugin has on a computer. This needs the add-on **Plugin Window**: install it from the Catalog. Without it, nothing of this section happens. Four pads are the mouse: one is a pointing stick, as the one between the keys of some laptops, and three are its buttons. A mouse on the USB port of the Push works too.
 
 1. In Live, select the plugin, so that the Push shows its parameters.
 2. Press **Device View**. The plugin's window comes. The first time, this needs some seconds.

@@ -1,11 +1,10 @@
 //! A part of a plugin's window for the screen of the Push, in one file. The window's program of Push
 //! Manager writes it (hacks/push-manager/window, which builds this file too). Who shows the window reads
-//! it: Push Manager, or the add-on that shows a plugin's window (`push_app::window`). So all have one
-//! layout.
+//! it: the add-on that shows a plugin's window (`push_app::window`). So both have one layout.
 //!
 //! The screen shows 960 x 160 pixels. The picture has 64 more on the left and on the right, and 48
-//! more above and below: 1088 x 256. The player moves the part faster than a picture comes. So Push
-//! Manager moves the picture that it has on the screen at once, and what comes into sight there is
+//! more above and below: 1088 x 256. The player moves the part faster than a picture comes. So who
+//! shows it moves the picture that it has on the screen at once, and what comes into sight there is
 //! real, not black.
 //!
 //! The head, all u32 little-endian: "STR2". A count, odd while a picture is written. Left and top

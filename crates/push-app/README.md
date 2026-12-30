@@ -104,6 +104,8 @@ it back when the user selects something else or presses a view button, and `Blur
   your lights again.
 - A pad's own channel, its slide and its bend are not in `News`. For them, hear the Push yourself with
   `push_midi::listen` in a thread of your own.
+- For a pointer, `push-midi` has `stick` (one pad as a pointing stick, three pads as the buttons of a mouse) and
+  `mouse` (a mouse on the USB port, held alone). See [docs/stick-and-mouse.md](../../docs/stick-and-mouse.md).
 
 ## A web page
 

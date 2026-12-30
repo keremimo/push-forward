@@ -891,10 +891,10 @@ Read on a Push with a Razer Basilisk V3 Pro 35K on hub port `1-1.2`, as root, no
 - The modules `usbhid`, `hid_generic` and `usbmouse` were loaded, with the mouse plugged in. Nobody had run `modprobe`.
 - The mouse shows as four input devices. Only one is the mouse: `event4`, with `H: Handlers=mouse0 event4`, `B: EV=17`, `B: REL=1943` (sideways, up and down, two wheels and their fine steps) and `B: KEY=1f0000 0 0 0 0` (five buttons from `BTN_LEFT`). The other three are its keyboard parts (`event5`, `event6`, `event7`). The whole list is the test file `crates/push-midi/tests/input/devices.txt`.
 - X is `Xorg :0` with `libinput_drv.so` and `40-libinput.conf`, so it takes a mouse as it takes a keyboard (see above). Live's own window is on that screen, and nobody sees it: a click with the mouse goes there blind.
-- So Push Manager holds a mouse alone (`EVIOCGRAB`, request `0x40044590`, on the file of `event4`). Then only the holder gets its words: X gets none, and `/dev/input/mice` gets none. The hold ends when the file is closed. The keyboard parts stay with X.
+- So the program that reads a mouse holds it alone (`EVIOCGRAB`, request `0x40044590`, on the file of `event4`). That is the add-on that shows a plugin's window. Then only the holder gets its words: X gets none, and `/dev/input/mice` gets none. The hold ends when the file is closed. The keyboard parts stay with X.
 - One word of an input device is 24 bytes on this kernel: 16 for the time, 2 for the kind, 2 for the code, 4 for the value. A move is whole when the word `SYN_REPORT` comes.
 
-How Push Manager uses it: its README, "The plugin's window on the Push".
+How it is used: [stick-and-mouse.md](stick-and-mouse.md).
 
 ### Intercepting XMOS traffic — LD_PRELOAD hook (`hacks/push-display`)
 

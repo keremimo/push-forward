@@ -186,9 +186,6 @@ impl Push {
         if !has_light(cc) || (self.list.active() && is_bottom(cc)) || !self.surface_outside() {
             return;
         }
-        if self.window.active() {
-            return; // it lights its own, and Live the ones that it kept
-        }
         if !self.intercept() {
             return;
         }
@@ -482,23 +479,6 @@ impl Push {
             self.tap(to, now);
             super::log!("lights: pads to Live, pad mode {now}, {other}, {now}");
         });
-    }
-
-    /// Pads that we lit ourselves while Live had the others: they get what Live wants there. Not known:
-    /// dark, and Live paints them when they change.
-    pub(super) fn pads_back(&self, notes: impl Iterator<Item = u8>) {
-        let _one = lock(&self.lights.paint);
-        let wanted = self.wanted();
-        for note in notes {
-            let sends = wanted.as_ref().map(|lit| lit.pad(note));
-            let Some(sends) = sends else {
-                let _ = self.midi.note(0, note, 0);
-                continue;
-            };
-            for (channel, value) in sends.into_iter().flatten() {
-                let _ = self.midi.note(channel, note, value);
-            }
-        }
     }
 
     /// Pads that nobody plays now have no light.
