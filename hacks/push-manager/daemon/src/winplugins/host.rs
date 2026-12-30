@@ -32,9 +32,9 @@ use std::thread;
 use std::time::Duration;
 
 /// In runtime/version. Other parts or another way to prepare them: another text.
-const VERSION: &str = "wine-11.0 yabridge-5.1.1-8 4";
+const VERSION: &str = "wine-11.0 yabridge-5.1.1-9 4";
 /// All parts together.
-pub const DOWNLOAD: u64 = 268_571_055;
+pub const DOWNLOAD: u64 = 268_574_032;
 /// Must be free before the start.
 const FREE: u64 = 3 << 30;
 
@@ -59,6 +59,9 @@ const DRIVER_LIST: &str = "intel_icd.json";
 const DRIVER: &str = "libvulkan_intel.so";
 /// See `Wine::vulkan_mark`.
 const VULKAN: &str = "vulkan-works";
+/// An empty file for each bundle that must not sleep. yabridge looks here, see
+/// bridge/patches/0025: beside runtime/.
+const AWAKE: &str = "awake";
 /// While `import` runs.
 const IMPORT: &str = "settings.reg";
 
@@ -198,8 +201,8 @@ fn parts(bridge_url: &str) -> Vec<Part> {
         Part {
             name: bridge_name(bridge_url),
             url: bridge_url.into(),
-            sha256: "4d1fc8627fdebc74bfb84be1f0bf64d3dece4b710821861274e8270225d0075b".into(),
-            size: 1_547_745,
+            sha256: "5cfa05f622568a3882348bab8918d1577bf2063aef58c4baab4e247b2f915bb2".into(),
+            size: 1_550_722,
             kind: Kind::TarGz,
             takes: &[("yabridge", "yabridge")],
         },
@@ -549,7 +552,15 @@ impl Windows for Host {
             return Ok(());
         }
         let dir = top(&self.dir)?;
-        let all = [RUNTIME, PREFIX, NEW_RUNTIME, NEW_PREFIX, "left.json", VULKAN];
+        let all = [
+            RUNTIME,
+            PREFIX,
+            NEW_RUNTIME,
+            NEW_PREFIX,
+            "left.json",
+            VULKAN,
+            AWAKE,
+        ];
         all.into_iter().try_for_each(|name| remove(&dir, name))
     }
 
@@ -650,6 +661,31 @@ impl Windows for Host {
         });
         let _ = fs::remove_file(&path);
         done
+    }
+
+    fn sleeps(&self, bundle: &str) -> bool {
+        fs::symlink_metadata(self.dir.join(AWAKE).join(bundle)).is_err()
+    }
+
+    fn set_sleep(&self, bundle: &str, on: bool) -> Result<(), String> {
+        if self.sleeps(bundle) == on {
+            return Ok(());
+        }
+        let _one = lock(&self.work);
+        let dir = top(&self.dir)?;
+        let own = |e| String::from(fault(AWAKE.as_ref(), e));
+        if !there(&dir, AWAKE)? {
+            dir.make_hidden(AWAKE.as_ref(), 0o755, root())
+                .map_err(own)?;
+        }
+        let awake = enter(&dir, AWAKE)?;
+        if on {
+            return remove(&awake, bundle);
+        }
+        let file = awake.new_file(bundle.as_ref());
+        let file = file.map_err(|e| String::from(fault(bundle.as_ref(), e)))?;
+        root().give(&file, 0o644);
+        Ok(())
     }
 
     fn loader(&self) -> PathBuf {

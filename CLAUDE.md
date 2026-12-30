@@ -18,7 +18,7 @@ Shared facts for all Push repos (repo map, git identity, cross-repo hardware fac
 
 **No Go in this repo.** What was Go is Rust now. The old shared Go module `core/` was removed on 2026-12-29 (it is in git before that). Community hacks in Go get it from the original project's repository, with a tagged version: what they rely on here is in [docs/contract.md](docs/contract.md), tested by `make test-hacks`.
 
-Shared code goes into the Rust crates `push-draw`, `push-midi`, `push-rack`, `push-screen` and, for add-ons, `push-app` and `push-device` ([docs/architecture.md](docs/architecture.md), "Shared Rust crates"). Add-ons name them by git commit (`rev`), so a change reaches an add-on only when it takes a newer commit. `unsafe` there only in `push-midi/src/sys.rs`, `push-device/src/sys.rs`, `push-screen/src/map.rs` and `push-screen/src/usbfs.rs`, in `hacks/push-manager/window/src/plugin.rs` (the program that loads a plugin for its window), and in the tests that count memory (`tests/memory.rs` in `push-device`, `push-midi`, `push-draw` and `push-screen`). `plugin-link` runs inside Live, `unsafe` only in its `com.rs`, `real.rs`, `wrap.rs` and in `tests.rs`. `web-view` runs in the program of a Windows plugin's window, `unsafe` only in its `com.rs`, `win.rs` and `view.rs`. Never a reference into memory shared with Push3.
+Shared code goes into the Rust crates `push-draw`, `push-map`, `push-midi`, `push-rack`, `push-screen` and, for add-ons, `push-app` and `push-device` ([docs/architecture.md](docs/architecture.md), "Shared Rust crates"). Add-ons name them by git commit (`rev`), so a change reaches an add-on only when it takes a newer commit. `unsafe` there only in `push-midi/src/sys.rs`, `push-device/src/sys.rs`, `push-screen/src/map.rs` and `push-screen/src/usbfs.rs`, in `hacks/push-manager/window/src/plugin.rs` (the program that loads a plugin for its window), and in the tests that count memory (`tests/memory.rs` in `push-device`, `push-midi`, `push-draw` and `push-screen`). `plugin-link` runs inside Live, `unsafe` only in its `com.rs`, `real.rs`, `wrap.rs` and in `tests.rs`. `web-view` runs in the program of a Windows plugin's window, `unsafe` only in its `com.rs`, `win.rs` and `view.rs`. Never a reference into memory shared with Push3.
 
 **Core constraint:** Push is a live performance tool. Hacks must not crash it, hog CPU, or consume significant memory.
 
@@ -69,6 +69,7 @@ bash scripts/test/name_test.sh   # the name is only in brand.env (needs python3)
 make -C hacks/push-display test-guard   # start guard, watcher, service, install and uninstall (Docker)
 make -C hacks/push-display test-rust test-compare   # Rust hook, its Plugins script, and C against Rust (Docker, python3.11)
 cargo test -p push-draw   # drawing in Rust: must give the pixels recorded from Go. In Docker, as built for the Push: scripts/rust-program.sh --test push-draw
+cargo test -p push-map   # numbers and names of the controls of Push 2 and Push 3. Builds on every system
 cargo test -p push-midi   # MIDI in Rust: must send and read the bytes recorded from Go. On a Push, `examples/seqcheck.rs` asks the real kernel
 cargo test -p push-app   # for add-ons in Rust: the loop, the session with Home, the line to Live, against made-up ones. Needs no Push
 cargo test -p push-device   # an add-on's devices in Live, with a made-up plugin. With the real plugin and a VST3 host (Docker): crates/push-device/plugin/build.sh test
@@ -456,6 +457,9 @@ Rules that must not break:
   over another one. Never `wineserver -k`, never a kill of a process group with Wine in it: the plugins of
   the open Set use the same server. All that can start Wine goes through `winplugins::run_beside`.
   User ableton can change the Windows drive and `/data/.local`: as root go through no link there (`Folder`). `lib/links-out.sh` (`uninstall.sh --purge`) knows them by the same file: change both.
+  A silent plugin sleeps (`bridge/README.md`, patch 25). A new call to a plugin that only asks goes into `only_asks`
+  only when it is sure: a call that is missing there wakes the plugin, a wrong one there loses sound. The off switch is
+  a file in `windows-plugins/awake/`, never `yabridge.toml`.
   A plugin gets DXVK only while `windows-plugins/vulkan-works` is there, and only Push Manager's look at the
   driver (`look_at_vulkan`) makes that file. Wine's set-up and installers always get Wine's own Direct3D.
 - No new field in `state.json`: an older release drops it at the first save. New things get a file

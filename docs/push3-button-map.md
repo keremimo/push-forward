@@ -221,7 +221,8 @@ Velocity = pressure (1–127). Aftertouch = poly pressure (0xA0).
   the same encoding, and all of them accelerate — decode with `DecodeRel`.
 - Push 2 spec CC numbers mostly match Push 3 but are not identical — use this map,
   not the Push 2 doc. Measured differences: Push 2 uses CC 87 for New (Push 3: 92),
-  CC 52/53 for Master/Stop Clip, has a Browse button at CC 111 and a Swing encoder
+  CC 28 for Master (Push 3: Select), CC 52 for Add Device and CC 53 for Add Track.
+  Stop Clip is CC 29 on both. Push 2 has a Browse button at CC 111 and a Swing encoder
   at CC 15 — the two CCs Push 3 uses for the tempo and volume encoder presses.
 - **Aftertouch, tethered:** this doc records poly pressure (`0xA0`). On a
   *tethered* Push 3 with MPE active, per-note pressure was observed as channel

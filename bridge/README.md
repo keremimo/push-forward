@@ -6,7 +6,7 @@ In yabridge 5.1.1, Live crashes when a plugin's process ends. In our build Live 
 
 ## What we changed
 
-Version: `5.1.1-SLUG-8`, with `SLUG` from `brand.env` in place of the word, from yabridge's main branch of 8 November 2026 (after the tag 5.1.1). This newer code works with Wine 9.22 and later, the tag 5.1.1 does not. The changes are of 24 to 26 December 2026.
+Version: `5.1.1-SLUG-9`, with `SLUG` from `brand.env` in place of the word, from yabridge's main branch of 8 November 2026 (after the tag 5.1.1). This newer code works with Wine 9.22 and later, the tag 5.1.1 does not. The changes are of 24 to 29 December 2026.
 
 **`patches/0001-live-through-a-lost-process.patch`**
 
@@ -149,6 +149,15 @@ A plugin that lives but does not come back from a call made Live wait forever. N
 
 - Wine's Direct2D compiles all of its own shaders again for each new render target or device context (`d2d_device_context_init`). Some plugins make a new one each time they draw, and their window then used 60 to 70 % of a processor core on a Push. When an editor opens, Direct2D's call of `D3DCompile` goes to a function of our own, for this process only, that keeps the results. In the test, a new render target needs 0.5 ms and not 39 ms. The plugin's own calls stay as they are. Nothing happens if the plugin does not use Direct2D.
 
+**`patches/0025-let-silent-plugins-sleep.patch`**
+
+- Live asks each plugin for audio all the time, also when the plugin is silent, and many plugins need as much time for silence as for sound. Now a plugin that got and made no sound for some time sleeps: yabridge gives Live silence and does not ask the plugin.
+- It falls asleep after 20 s, or after the time that the plugin gives as its tail, if that is longer. Silent means: each sample that goes in is below -180 dB (the plugin can amplify it), and each one that comes out below -120 dB. A plugin that starts to sound again by itself after a gap, such as an echo, must be silent for 4 times its longest gap.
+- It wakes in the same block, so nothing is lost: when a note, a sound or a changed parameter comes in, when Live starts or stops, and after each call that can change the plugin, such as `setState`. The calls that only ask are in a list (`only_asks` in `vst3.h`). A call that is not in the list wakes all instances of that plugin.
+- It never sleeps while a note is held, in an export, while an editor of the plugin exists, or if its tail has no end.
+- What can go wrong: a plugin plays by itself after a long silence, for example a pattern that starts in the middle of a song. For such a plugin the user turns sleep off. Then there is an empty file `awake/X.vst3`, beside the folder that yabridge's folder is in. yabridge looks for it at each `setActive`.
+- Measured on a Push 3 outside of Live, for one block of 128 samples (2902 us), awake and asleep: Shrub 235 us and 12 us, Crystalline 216 and 7, TONE3000 98 and 18, Serum 2 56 and 4. The first block with a note after sleep: Shrub 336 us, Serum 2 1279 us (awake 258 and 926).
+
 ## Build
 
 You need Docker and git.
@@ -219,6 +228,7 @@ BRIDGE_PLUGINS=FOLDER bridge/test.sh OUT   # also with the .vst3 bundles in FOLD
 | `refused:<name>` | The system refuses a thread, shared memory or a socket |
 | `streams` | A stream of the host that gives only a few bytes at a time, one that is full, and one that refuses all |
 | `crash` | A real crash (a bad pointer) in `process` |
+| `sleep:<name>` | A silent plugin sleeps, and nobody hears it. `rest`, `note`, `input`, `turn`, `calls`, `play`: when it falls asleep and what wakes it. `held`, `echo`, `noise`, `endless`, `offline`, `window`, `awake`: when it must not sleep. `two`: another instance sleeps on. `lost`: its process ends while it sleeps |
 
 With `--plain` most cases fail. `plain` and the `slow` cases show that the rest still works, so they pass.
 

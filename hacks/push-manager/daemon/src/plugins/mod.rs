@@ -7,6 +7,7 @@
 //!     POST /api/plugins/remove       {"id"}           goes away at the next restart
 //!     POST /api/plugins/pack/remove  {"plugin","pack"}
 //!     POST /api/plugins/link         {"plugin","on"}  "on" or "": its window edits the one in Live
+//!     POST /api/plugins/sleep        {"plugin","on"}  "on" or "": a silent Windows plugin may sleep
 //!     POST /api/plugins/leftovers    {"delete"}  what an installer that did not finish left: a job, or keep it
 //!     POST /api/plugins/windows      {"on","delete"}  Windows plugins, see windows.rs. On: a job
 //!     POST /api/plugins/restart                       restarts Live
@@ -52,7 +53,7 @@ use job::{Did, Order, panicked};
 use recipe::Recipe;
 use rows::{Missing, Row, RowPack};
 use rustix::process::setpriority_process;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use state::{RESTART, State};
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -548,6 +549,7 @@ impl Plugins {
             .route("/api/plugins/cancel", post!(Plugins::cancel))
             .route("/api/plugins/remove", post!(Plugins::remove))
             .route("/api/plugins/link", post!(Plugins::link))
+            .route("/api/plugins/sleep", post!(Plugins::sleep))
             .route("/api/plugins/windows", post!(Plugins::switch_windows))
             .route("/api/plugins/leftovers", post!(Plugins::leftovers))
             .route("/api/plugins/pack/remove", post!(Plugins::remove_pack))
@@ -937,6 +939,18 @@ impl Plugins {
         .await
     }
 
+    /// Works when Live loads the plugin the next time.
+    async fn sleep(self: Arc<Self>, request: Request) -> Result<Value, Refused> {
+        let [plugin, on] = texts(request, ["plugin", "on"]).await?;
+        work(move || {
+            let _turn = self.begin(Turn::Change)?;
+            let done = self.store()?.set_sleep(&plugin, on == "on");
+            done.map_err(failed)?;
+            Ok(json!({ "ok": true }))
+        })
+        .await
+    }
+
     /// On: a job, it can take minutes. Off: at the next restart of Live. Off with `delete`: all of it
     /// goes too, at once if no plugin of it is in the plugin folder.
     async fn switch_windows(self: Arc<Self>, request: Request) -> Result<Value, Refused> {
@@ -1197,6 +1211,7 @@ fn row(row: &Row) -> Value {
         "installed": row.installed,
         "recipe": row.recipe,
         "windows": row.windows,
+        "sleep": row.sleep.iter().map(|(bundle, on)| (bundle.clone(), Value::Bool(*on))).collect::<Map<_, _>>(),
         "packs": row.packs.iter().map(pack).collect::<Vec<_>>(),
         "missing": {
             "names": row.missing.names,

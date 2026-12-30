@@ -2601,6 +2601,17 @@ function winSwitches(wins) {
   }).join('')}</div>`;
 }
 
+// For Windows plugins: sleep while silent, in the open row
+function sleepSwitches(sleep) {
+  const all = Object.entries(sleep || {});
+  if (!all.length) return '';
+  return `<div class="plug-live"><p>Sleep when silent: saves processor time while the plugin makes no sound. Turn it off if an echo or a pattern of this plugin stops.</p>
+    ${all.map(([w, on], i) => {
+    const name = esc(winName(w));
+    return `<button class="plug-btn plug-switch" role="switch" aria-checked="${on}" data-act="sleep" data-i="${i}" data-k="sleep${i}" aria-label="Sleep when silent ${name}">${all.length > 1 ? name + ': ' : ''}${on ? 'On' : 'Off'}</button>`;
+  }).join('')}</div>`;
+}
+
 function plugRowHTML(r, open, id) {
   const total = r.packs.reduce((n, p) => n + p.count, 0);
   const meta = [r.windows ? 'Windows' : '', r.kind, !r.installed && r.size ? plugMB(r.size) : '', total ? plugCount(total) : ''].filter(Boolean).join(' · ');
@@ -2641,7 +2652,7 @@ function plugRowHTML(r, open, id) {
     <div class="plug-more" id="${id}"${open ? '' : ' hidden'}>
       ${packs ? `<ul>${packs}</ul>` : missing ? '' : '<p>No presets added yet.</p>'}
       ${missing}
-      ${r.phase === 'removing' ? '' : winSwitches(wins)}
+      ${r.phase === 'removing' ? '' : winSwitches(wins) + sleepSwitches(r.sleep)}
       ${from || home ? `<p>${from} ${home}</p>` : ''}
     </div>`;
 }
@@ -2826,6 +2837,13 @@ const PLUG_ACTS = {
     const {on, is_in} = WIN.links[plugin] || {};
     if (await plugDo('link', {plugin, on: on ? '' : 'on'}))
       plugSay(!on === !!is_in ? 'No restart is needed.' : `Edit live goes ${on ? 'off' : 'on'} when you press Restart Live.`);
+  },
+  async sleep(r, btn) {
+    const [plugin, on] = Object.entries(r.sleep || {})[btn.dataset.i] || [];
+    if (!plugin || !await plugDo('sleep', {plugin, on: on ? '' : 'on'})) return;
+    const text = `Sleep when silent is ${on ? 'off' : 'on'} for ${winName(plugin)}, from the next time Live loads it.`;
+    toast(text, 'success');
+    plugSay(text);
   },
   async forget() {
     if (await plugAsk('Forget all browsers? Each one needs a new PIN before it opens a plugin window again.', 'Forget', '', true)

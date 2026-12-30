@@ -91,6 +91,10 @@ pub trait Windows: Send + Sync {
     fn sweep(&self, stop: &dyn Fn() -> bool) -> Result<(), String>;
     /// Puts this .reg file into the registry of the Windows drive. Live is stopped.
     fn import(&self, data: &[u8], limit: Duration) -> Result<(), String>;
+    /// The bridge lets this bundle (X.vst3) sleep while it is silent. The user can say no.
+    fn sleeps(&self, bundle: &str) -> bool;
+    /// Counts when the plugin loads the next time.
+    fn set_sleep(&self, bundle: &str, on: bool) -> Result<(), String>;
     /// libyabridge-chainloader-vst3.so
     fn loader(&self) -> PathBuf;
 }

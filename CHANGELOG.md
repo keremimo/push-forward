@@ -17,6 +17,8 @@ between minor versions).
 - Push Manager: an add-on can show a plugin's own window on the Push. It has `"plugin_view": true` under `surface` in its `hack.json`, gets the screen at the second press of Device View on a plugin, and has no card in Home. It asks for the window with `POST /api/window/open`, `tell` and `rest`. An app's session can ask for a part of the pads (`&region=`), and its `focus` event says `plugin_view` and `region`.
 - `push-app`: `push_app::window` (the window host and the picture), `Out::plugin_view`, `Out::region`, `Out::forget_lights`. `Config` has a new field `region`: an add-on that takes a newer commit of the crate adds `region: None`. `push-draw`: `strip`, the layout of the file with the picture of a plugin's window.
 - Screen hook: a hack can keep a part of the pads while Live gets all the others (`region` in the file `midipass`, see the README of push-display). A hook that knows regions has a mark in its file. The plugin's window on the Push uses it.
+- A silent Windows plugin sleeps: after 20 seconds without sound it uses almost no processor time (Shrub on a Push: 12 in place of 235 microseconds for each block of audio). It wakes at once with a note, with sound, with a changed parameter, and when Live starts or stops. It is on for all Windows plugins. Each one has a switch, **Sleep when silent**, in its row on the Plugins page: turn it off if a plugin that plays by itself stays silent. This needs the new Wine bridge: press **Update** under **Windows plugins** on the Plugins page.
+- For add-ons in Rust: the crate `push-map` has the numbers and names of the controls of Push 2 and Push 3. It builds on macOS and Windows too. `push_midi::buttons` stays as it is.
 
 ### Fixed
 

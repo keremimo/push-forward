@@ -59,6 +59,7 @@ For the list of published hacks, see
 | [`push-app`](../crates/push-app/README.md) | Home, buttons and lights, Live, settings, a web page, harmony with other add-ons |
 | `push-draw` | Drawing: texts, lists, knobs, colours |
 | `push-midi` | MIDI ports: play notes, hear notes and Live's clock |
+| `push-map` | Numbers and names of the controls of Push 2 and Push 3. `push_midi::buttons` has the numbers too |
 | [`push-device`](../crates/push-device/README.md) | Your instruments and effects as devices in Live |
 
 Another language is possible too. The interfaces are HTTP and files: [contract.md](contract.md) lists what stays.

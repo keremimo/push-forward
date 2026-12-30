@@ -6,7 +6,10 @@ mkdir -p $T/sdk $T/home/.local/share $T/run $T/vst3 $T/off
 export HOME=$T/home TMPDIR=$T/run XDG_RUNTIME_DIR=$T/run
 export WINEPREFIX=$T/prefix WINEARCH=win64 WINEDEBUG=-all
 export WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
-ln -s /w/yabridge $HOME/.local/share/yabridge
+# As on the Push: awake/ is beside the folder that holds yabridge
+mkdir -p $T/bridge/runtime $T/bridge/awake
+cp -R /w/yabridge $T/bridge/runtime/
+ln -s $T/bridge/runtime/yabridge $HOME/.local/share/yabridge
 
 tar -xf vst3_pluginterfaces.tar -C $T/sdk
 SDK=$T/sdk/vst3
@@ -105,6 +108,13 @@ ours() { # <case>
     vblank) run "$1" plain One BRIDGE_VBLANK=1 ;;
     direct2d:*) run "$1" plain One BRIDGE_DIRECT2D="${1#direct2d:}" ;;
     noeditor) DIR=off; run "$1" "$1" One BRIDGE_NO_EDITOR=1; DIR=vst3 ;;
+    sleep:awake)
+        : >$T/bridge/awake/One.vst3
+        run "$1" "$1" One BRIDGE_QUIET=1
+        rm $T/bridge/awake/One.vst3
+        ;;
+    sleep:endless) run "$1" "$1" One BRIDGE_QUIET=1 BRIDGE_ENDLESS=1 ;;
+    sleep:*) run "$1" "$1" One BRIDGE_QUIET=1 ;;
     storm) run "$1" storm One BRIDGE_STORM=1 ;;
     resize) run "$1" resize One BRIDGE_RESIZE=1 ;;
     child) run "$1" child One BRIDGE_CHILD=1 ;;
@@ -122,6 +132,7 @@ else
     ALL="$ALL slow:setState slow:paused slow:asleep slow:gui slow:host slow:process slow:callback slow:stopped slow:loading slow:offline slow:first"
     ALL="$ALL noload noload:next missing missing:next factory context closeresize closeinside closeinside:second newframe late:view late:handler late:instance"
     ALL="$ALL eintr eintr:main eintr:unload leftovers adding refused:thread refused:callback refused:shm refused:grow refused:socket streams crash"
+    for sleep in rest note held input turn calls play echo noise endless awake offline window two lost; do ALL="$ALL sleep:$sleep"; done
     for call in $($T/host list); do ALL="$ALL call:$call"; done
 fi
 for case in $ALL; do ours "$case"; done

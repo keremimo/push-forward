@@ -77,7 +77,8 @@ hacks in Go get it from the original project ([contract.md](contract.md)).
 | Crate | Contents | In place of, in `core` |
 |---|---|---|
 | `push-draw` | Draws the screen: `Canvas`, `text`, `widgets`, `palette`, `layout`, and the pixel formats (`encode`, `decode`, `to_wire`). Same pixels as Go. No `unsafe`, no new memory while it draws. Also `strip`: the file with the picture of a plugin's window, for the window program that writes it and for those that read it | `gfx`, colors of `push3`, `display/codec.go` |
-| `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads, one pad as a pointing stick with three pads as the buttons of a mouse (`stick`: pad messages in, moves, buttons and steps of the wheel out, no clock and no device in it), and 16 pads as a touchpad (`touchpad`, the same way; nothing uses it now). A mouse on the USB port (`mouse`): it is found in `/proc/bus/input/devices`, held alone, and read from `/dev/input` as moves, buttons and steps of the wheel. How both work: [stick-and-mouse.md](stick-and-mouse.md). Nothing opens `/dev/snd` or a mouse before 30 s of uptime: `Out::open`, `listen` and `mouse::listen` want a value that only `wait_settled` gives | `alsaseq`, buttons and encoders of `push3` |
+| `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), one pad as a pointing stick with three pads as the buttons of a mouse (`stick`: pad messages in, moves, buttons and steps of the wheel out, no clock and no device in it), and 16 pads as a touchpad (`touchpad`, the same way; nothing uses it now). A mouse on the USB port (`mouse`): it is found in `/proc/bus/input/devices`, held alone, and read from `/dev/input` as moves, buttons and steps of the wheel. How both work: [stick-and-mouse.md](stick-and-mouse.md). Nothing opens `/dev/snd` or a mouse before 30 s of uptime: `Out::open`, `listen` and `mouse::listen` want a value that only `wait_settled` gives | `alsaseq` |
+| `push-map` | Numbers and names of the controls of Push 2 and Push 3, and what differs between them (`Model`). No system calls, so it builds on macOS and Windows too: it is made for the desktop app `push-forward-tethered` as well. `push-midi` gives its numbers on as `push_midi::buttons`. No `unsafe` | buttons and encoders of `push3` |
 | `push-app` | For add-ons, not for Push Manager: the threads and the loop (`run`), the session with Home, the line to the Remote Script, the settings, a web page, the messages of [harmony-sync.md](harmony-sync.md), and a plugin's own window (`window`) ([README](../crates/push-app/README.md)). No `unsafe` | `pmclient`, `httpx`, `sse`, `hackcfg`, `harmony` |
 | `push-device` | For add-ons: their instruments and effects as devices in Live ([README](../crates/push-device/README.md), [live-devices.md](live-devices.md)). `plugin/` is the VST3 plugin that Live loads (C++), built into the add-on. `unsafe` only in `sys.rs` | `livedevice` |
 | `push-rack` | The rack for a plugin in Push's browser. Push Manager and `push-device` use it | |
@@ -486,6 +487,11 @@ The switch is in `/data/push-hack/plugins/windows.json` (`windows_on`, `windows_
 - **On again:** they come back as every staged plugin does. While Wine is damaged, or of another build (`old`), none goes in.
 - **Edit live:** before a Windows plugin goes to `staged/`, our bundle of the link goes out from in front of
   it (`links_out`). The switch of the link stays, so the link is back in when the plugin is.
+- **Sleep:** a Windows plugin that is silent for some time sleeps in the bridge (`bridge/README.md`, patch 25).
+  The switch of each bundle is a file in `windows-plugins/awake/` (`Store::set_sleep`), because the bridge
+  reads it inside Live. It is not in `yabridge.toml`: that file can be the user's. It works when Live makes
+  the plugin active the next time, without a restart. A plugin for Linux does not go through the bridge, so
+  it never sleeps.
 - **Open window:** Wine is not deleted while the window of a Windows plugin is open. Delete then says so.
   It also deletes the window's own Wine folder, `plugin-window/run/wine/`, and `settings.json`.
 - **Settings:** what a plugin stores in the registry of its window waits in `windows-plugins/settings.json`.
@@ -608,6 +614,7 @@ Push and runs the installers of plugins. The switch and the plugins themselves b
   runtime/    Wine 11.0, libunwind, our yabridge, a Vulkan driver and DXVK. Can be replaced. Belongs to root
   prefix/     Wine's Windows drive: settings and licenses of the plugins. Belongs to ableton
   parts/      optional: packages that you put there by hand
+  awake/      an empty file X.vst3 for each plugin that must not sleep. The bridge looks for it
   vulkan-works  there while the Vulkan driver works on this Push. Holds the name of the chip
 /data/.local/share/yabridge -> runtime/yabridge
 ```
