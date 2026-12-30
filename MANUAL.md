@@ -287,24 +287,34 @@ PRESETS shows the preset files of the User Library. It cannot show sounds that a
 
 ### A plugin's own window, on the Push
 
-The screen of the Push can show the window that the plugin has on a computer. You move a pointer with the pads.
+The screen of the Push can show the window that the plugin has on a computer. Four pads are the mouse: one is a pointing stick, as the one between the keys of some laptops, and three are its buttons.
 
 1. In Live, select the plugin, so that the Push shows its parameters.
 2. Press **Device View**. The plugin's window comes. The first time, this needs some seconds.
-3. Move a finger over the 16 pads at the bottom right: the pointer moves. A short tap is a click. All other pads play, as before.
+3. Use the four lit pads at the bottom right as the mouse (see the table). All other pads play, as before.
 4. Press **Device View** again for the parameters of the Push.
 
+| | Second pad from the right | Pad at the right edge |
+|---|---|---|
+| **Second row from the bottom** | Wheel (blue) | Right button (red) |
+| **Bottom row** | Left button (green) | Stick (white) |
+
+- **Stick:** put a finger on the pad and push it a little to one side. The pointer goes that way, and it goes on for as long as the finger stays there. Push farther and the pointer is faster. Let the finger come back, a little or all the way, or lift it: the pointer stands. Put the finger on the middle of the pad, so that it has room to each side.
+- **Left button** and **Right button:** the mouse button is down for as long as a finger presses the pad. Hold the left button and use the stick: that is a drag.
+- **Wheel:** hold this pad and push the stick up or down. A short press of it alone is the middle mouse button.
+- Knob 3 sets the speed of the stick, in 9 steps.
+- The pointer shows what the mouse does: amber with the left button down, red with the right one, blue while the stick is the wheel.
+
 - The screen shows a part of the window, and the part follows the pointer. Button 3 **ZOOM** shows more of the window, or less.
-- Knobs 1 and 2 move the pointer too. The jog wheel is the mouse wheel. A press on it is a click.
-- Button 1 **CLICK** is the mouse button. Button 4 **HOLD** keeps it down until you press it again. So you can drag a knob of the plugin with one finger.
-- Button 2 **TAP** turns the click by a tap off and on.
+- Knobs 1 and 2 move the pointer too. The jog wheel is the mouse wheel too. A press on it is a click.
+- Button 1 **CLICK** is the left mouse button, button 2 **RIGHT** the right one. Button 4 **HOLD** keeps the left one down until you press it again. So you can drag a knob of the plugin with one finger.
 - Button 8 **LIVE** closes the window too.
 - A menu or a list of the plugin can be longer than its window. Move the pointer into it: the picture follows. Beside the menu the screen is black.
 - If the plugin asks a question somewhere else, the picture goes there by itself.
 - When you leave, an open menu closes by itself, and a question gets the answer Cancel. If the plugin still waits for an answer, the next press of **Device View** shows that window again, with the line "Close the plugin's menu first." Answer it there.
 - You cannot type text here. For a serial number, use **Open window** on the **Plugins** page.
 - One window at a time. While the Push shows a plugin's window, the web page shows none: press **Device View** on the Push first. While the web page shows one, the Push shows none.
-- The plugin needs **Edit live** (see below). After the update, restart Live once: then the pads can be shared. Until then only the knobs move the pointer.
+- The plugin needs **Edit live** (see below). After the update, restart Live once: then the pads can be shared. Until then only the knobs move the pointer, and buttons 1 and 2 click.
 
 ### A plugin's own window, in a web page
 

@@ -19,13 +19,15 @@ const BLACK: Rgba = color(0, 0, 0);
 const WHITE: Rgba = color(255, 255, 255);
 const DARK: Rgba = color(30, 30, 30);
 const AMBER: Rgba = color(255, 170, 0);
+const RED: Rgba = color(255, 90, 70);
+const BLUE: Rgba = color(90, 170, 255);
 
 const fn color(r: u8, g: u8, b: u8) -> Rgba {
     Rgba { r, g, b, a: 255 }
 }
 
-/// The pointer, its tip at `x`, `y`. `down`: the mouse button is held, or a tap clicked just now.
-fn arrow(c: &mut Canvas, x: i32, y: i32, down: bool) {
+/// The pointer, its tip at `x`, `y`, filled with `inside`.
+fn arrow(c: &mut Canvas, x: i32, y: i32, inside: Rgba) {
     const SHAPE: [&[u8]; 13] = [
         b"#",
         b"##",
@@ -41,7 +43,6 @@ fn arrow(c: &mut Canvas, x: i32, y: i32, down: bool) {
         b"#.# #..#",
         b"##   ##",
     ];
-    let inside = if down { AMBER } else { WHITE };
     for (dy, row) in (0..).zip(SHAPE) {
         for (dx, sign) in (0..).zip(row) {
             let (x, y) = (x.saturating_add(dx), y.saturating_add(dy));
@@ -109,7 +110,14 @@ pub(super) fn paint(c: &mut Canvas, shot: &Shot, pixels: &[u8]) {
     }
     // last: our words never hide where the mouse is
     if let Some((x, y)) = shot.pointer {
-        arrow(c, x, y, shot.down || shot.tapped);
+        // what the mouse does now: the wheel, a button, nothing
+        let inside = match (shot.wheel, shot.down, shot.right) {
+            (true, ..) => BLUE,
+            (_, true, _) => AMBER,
+            (.., true) => RED,
+            _ => WHITE,
+        };
+        arrow(c, x, y, inside);
     }
 }
 
@@ -121,13 +129,9 @@ fn names(c: &mut Canvas, shot: &Shot) {
         50 => "Zoom 0.5x",
         _ => "Zoom 1x",
     };
-    let taps = match shot.taps {
-        None => ("", Look::Neutral),
-        Some(taps) => (if taps { "Tap on" } else { "Tap off" }, on(taps)),
-    };
     let names = [
         ("Click", Look::Neutral),
-        taps,
+        ("Right", Look::Neutral),
         (zoom, Look::Neutral),
         (if shot.held { "Holding" } else { "Hold" }, on(shot.held)),
         ("", Look::Neutral),
@@ -238,16 +242,38 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_that_clicked_shows_on_the_pointer() {
+    fn the_pointer_says_what_the_mouse_does() {
         let mut c = canvas();
         let now = Shot {
             pointer: Some((100, 50)),
             count: Some(2),
-            tapped: true,
             ..shot()
         };
-        paint(&mut c, &now, &window(10, 20, 30));
-        assert_eq!(c.get(101, 53), AMBER);
+        let mut inside = |shot: Shot| {
+            paint(&mut c, &shot, &window(10, 20, 30));
+            c.get(101, 53)
+        };
+        assert_eq!(inside(now.clone()), WHITE);
+        let right = Shot {
+            right: true,
+            ..now.clone()
+        };
+        assert_eq!(inside(right.clone()), RED);
+        // both buttons: the left one is the one that drags
+        assert_eq!(
+            inside(Shot {
+                down: true,
+                ..right
+            }),
+            AMBER
+        );
+        // the stick is the wheel: nothing else counts, the pointer stands
+        let wheel = Shot {
+            wheel: true,
+            down: true,
+            ..now
+        };
+        assert_eq!(inside(wheel), BLUE);
     }
 
     #[test]
@@ -324,7 +350,6 @@ mod tests {
         let now = Shot {
             notice: "Close the plugin's menu first.".into(),
             names: true,
-            taps: Some(true),
             held: true,
             count: Some(2),
             ..shot()
@@ -357,7 +382,7 @@ mod tests {
             };
             assert!(width(label) < COL);
         }
-        for label in ["Click", "Tap off", "Holding", "Live"] {
+        for label in ["Click", "Right", "Holding", "Live"] {
             assert!(width(label) < COL, "{label}");
         }
     }

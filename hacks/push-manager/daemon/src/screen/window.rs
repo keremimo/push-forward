@@ -3,12 +3,14 @@
 //! opens this, and Device View once more gives Push's own view back.
 //!
 //! The picture is a part of the plugin's real window in Live, 960 x 160 pixels. The plugins' part has it
-//! written (plugins/window/push.rs), `App::strip` holds it. The 4 x 4 pads at the bottom right are a
-//! touchpad, Live plays the other 48. A Push app with an older hook cannot share the pads: then all of
-//! them are Live's, and only knobs 1 and 2 move the pointer.
+//! written (plugins/window/push.rs), `App::strip` holds it. The 2 x 2 pads at the bottom right are the
+//! mouse: the corner one is a stick as between the keys of a laptop (`push_midi::stick`), the three
+//! beside it are the left button, the right button and the wheel. Live plays the other 60. A Push app
+//! with an older hook cannot share the pads: then all of them are Live's, and only knobs 1 and 2 move
+//! the pointer.
 //!
-//! Below the screen: 1 CLICK, 2 TAP ON/OFF, 3 ZOOM, 4 HOLD, 8 LIVE. Their names go after 3 seconds. The
-//! big wheel is the mouse wheel, its press a click.
+//! Below the screen: 1 CLICK, 2 RIGHT, 3 ZOOM, 4 HOLD, 8 LIVE. Their names go after 3 seconds. The
+//! big wheel is the mouse wheel, its press a click. Knob 3 is the speed of the stick.
 //!
 //! The thread that reads the buttons only notes what was done (state.rs). Each open layout has two
 //! threads. One draws (`draw_window`): 60 times a second it lets the pointer go on, reads the picture
@@ -29,7 +31,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use self::state::{LARGEST, Leave, REGION, Shot, State};
+use self::state::{LARGEST, Leave, NOTES, REGION, Shot, State};
 use super::list::ascii;
 use super::list::presets::{Plugin, found, matched, numbers, plugins, why};
 use super::surface::{Io, Owner, Surface};
@@ -39,7 +41,7 @@ use crate::strip::{self, Head};
 use push_draw::{Canvas, FRAME_H, FRAME_W, Frame, encode, new_frame};
 use push_midi::buttons::*;
 use push_midi::kind;
-use push_midi::touchpad::Pad;
+use push_midi::stick::Pad;
 use push_screen::Pass;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
@@ -66,8 +68,14 @@ const LIGHT: Duration = Duration::from_secs(1);
 const AGAIN: u32 = 2;
 /// Open so long, and it counts from the start again.
 const STEADY: Duration = Duration::from_secs(60);
-/// Light of a pad of the touchpad, as a number of the palette.
-const PAD_LIT: u8 = 124;
+/// Lights of the four pads of the mouse, as numbers of the palette: the stick white, the left button
+/// green, the right one red, the wheel blue.
+const PADS_LIT: [(u8, u8); 4] = [
+    (NOTES.stick, 122),
+    (NOTES.left, 126),
+    (NOTES.right, 127),
+    (NOTES.scroll, 125),
+];
 /// The surface is asked again to end the layout, if it still is there.
 const LEFT: Duration = Duration::from_secs(1);
 
@@ -78,7 +86,7 @@ const SAME: &str = "Live has this plugin more than once, and they sound the same
 const MENU: &str = "Close the plugin's menu first.";
 const CLOSED: &str = "The plugin's window has closed. Press Device View twice to open it again.";
 
-/// The notes of the pads of the touchpad.
+/// The notes of the pads of the mouse.
 fn region_notes() -> impl Iterator<Item = u8> {
     let rows = REGION.row..REGION.row + REGION.height;
     rows.flat_map(|row| {
@@ -87,8 +95,8 @@ fn region_notes() -> impl Iterator<Item = u8> {
     })
 }
 
-/// What Live still gets: all that plays and records. `touchpad`: the hook can share the pads.
-fn pass(touchpad: bool) -> Pass {
+/// What Live still gets: all that plays and records. `stick`: the hook can share the pads.
+fn pass(stick: bool) -> Pass {
     let scenes = CC_SCENE_14..=CC_SCENE_132T;
     let live = [
         CC_PLAY,
@@ -111,8 +119,8 @@ fn pass(touchpad: bool) -> Pass {
     let ccs = live.into_iter().chain(scenes);
     Pass {
         ccs: ccs.fold(0, |all, cc| all | 1 << cc),
-        pads: !touchpad,
-        region: touchpad.then_some(REGION),
+        pads: !stick,
+        region: stick.then_some(REGION),
     }
 }
 
@@ -242,7 +250,7 @@ impl Push {
             Ok(_) => return,
             Err(e) => return log!("window: {e}"),
         };
-        let touchpad = hook::knows_regions(&self.at.proc);
+        let stick = hook::knows_regions(&self.at.proc);
         if self.free_selection().as_ref() != Some(&key) {
             return; // another one meanwhile
         }
@@ -251,21 +259,22 @@ impl Push {
                 return None;
             }
             let mut now = lock(&self.window.0);
-            let number = now.number + 1;
-            *now = State::new(number, key, touchpad);
+            // the speed of the stick is the player's: it stays from one window to the next
+            let (number, speed) = (now.number + 1, now.speed);
+            *now = State::new(number, key, stick, speed);
             drop(now);
-            self.take_for(pass(touchpad), CC_DEVICE_VIEW);
+            self.take_for(pass(stick), CC_DEVICE_VIEW);
             Some(number)
         });
         let Some(number) = taken else { return };
-        log!("window: open, touchpad {touchpad}");
+        log!("window: open, stick {stick}");
         self.spawn("window", move |p| p.run_window(number, found));
         self.spawn("window-draw", move |p| p.draw_window(number));
     }
 
     /// The layout ends. Who calls gives screen and buttons to the next one. false: it was not open.
     pub(super) fn window_stop(&self) -> bool {
-        let (window, keep, touchpad) = {
+        let (window, keep, stick) = {
             let mut s = lock(&self.window.0);
             if !s.active {
                 return false;
@@ -273,9 +282,9 @@ impl Push {
             s.active = false;
             s.number += 1;
             let keep = (s.placed && !s.bundle.is_empty()).then(|| (s.bundle.clone(), s.place));
-            (s.window.take(), keep, s.touchpad.take().is_some())
+            (s.window.take(), keep, s.stick.take().is_some())
         };
-        if touchpad {
+        if stick {
             self.pads_back(region_notes());
         }
         // the plugins' part and the disk can wait: not here, the surface is held
@@ -352,7 +361,11 @@ impl Push {
         let [channel, note, velocity, _, n0, n1, n2, n3, v0, v1, v2, v3] = *data;
         let value = i32::from_le_bytes([v0, v1, v2, v3]);
         let pad = match kind {
-            kind::NOTE_ON if velocity > 0 => Pad::Press { note, channel },
+            kind::NOTE_ON if velocity > 0 => Pad::Press {
+                note,
+                channel,
+                velocity,
+            },
             kind::NOTE_ON | kind::NOTE_OFF => Pad::Release { note },
             kind::PITCH_BEND => Pad::Bend { channel, value },
             kind::CONTROLLER if u32::from_le_bytes([n0, n1, n2, n3]) == 74 => Pad::Slide {
@@ -624,9 +637,9 @@ impl Push {
             }
         }
         draw.lights = Some(lights);
-        if again && s.touchpad.is_some() {
-            for note in region_notes() {
-                let _ = self.midi.note(0, note, PAD_LIT);
+        if again && s.stick.is_some() {
+            for (note, light) in PADS_LIT {
+                let _ = self.midi.note(0, note, light);
             }
         }
     }

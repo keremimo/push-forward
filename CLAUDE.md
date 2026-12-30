@@ -264,7 +264,7 @@ app, the Shadow UI or an old hack.
 
 **The plugin's window on the Push:** with a plugin selected and Push's device view
 shown, a second press of Device View shows the plugin's own window on the Push
-screen, with the 4 x 4 pads at the bottom right as touchpad (push-manager
+screen, with the 2 x 2 pads at the bottom right as mouse: a stick and three buttons (push-manager
 `screen/window.rs`, README "The plugin's window on the Push"). Rules:
 
 - It is a layout on that button. Never a tab, never an entry of Home, never a

@@ -363,11 +363,15 @@ fn what_live_keeps_and_what_the_layout_takes() {
     let without = pass(false);
     assert_eq!((without.pads, without.region), (true, None));
     assert_eq!(without.ccs, with.ccs);
+    // the four pads at the bottom right: the stick is the corner of the Push
     let notes: Vec<u8> = region_notes().collect();
-    let right = [
-        40, 41, 42, 43, 48, 49, 50, 51, 56, 57, 58, 59, 64, 65, 66, 67,
-    ];
-    assert_eq!(notes, right);
+    assert_eq!(notes, [42, 43, 50, 51]);
+    assert_eq!(
+        (NOTES.left, NOTES.stick, NOTES.scroll, NOTES.right),
+        (42, 43, 50, 51)
+    );
+    let lit: Vec<u8> = PADS_LIT.iter().map(|(note, _)| *note).collect();
+    assert!(notes.iter().all(|note| lit.contains(note)) && lit.len() == notes.len());
 }
 
 #[test]
@@ -408,26 +412,33 @@ fn device_view_again_opens_the_window_and_once_more_gives_push_back() {
         b.pixel(5, 40).is_some_and(|at| at.2 > 200)
     });
 
-    // a pad that Live plays does not click
-    let click = "tell w1 down 1\nup 1\n";
+    // a pad that Live plays is no button of the mouse, and a finger that slides says so with a
+    // controller on its own channel: that is no button of ours either
     b.note(36, 100);
     b.note(36, 0);
-    sleep(Duration::from_millis(300));
-    assert_eq!(b.count(click), 0);
-    // a tap on a pad of the touchpad does. On a busy computer a tap can last too long: again then
-    let tapped = |_| {
-        b.note(41, 100);
-        b.note(41, 0);
-        within(Duration::from_secs(1), || b.count(click) > 0)
-    };
-    assert!((0..5).any(tapped), "{:?}", b.asked());
-    // a finger that slides says so with a controller on its own channel: that is no button
+    b.note(41, 100);
+    b.note(41, 0);
     b.controller(2, CC_SCREEN_BOT_4, 127);
     b.controller(2, 74, 90);
-    sleep(Duration::from_millis(200));
-    assert_eq!(b.count("tell w1 down 1\n"), 0);
-    b.controller(0, CC_SCREEN_BOT_4, 127);
+    sleep(Duration::from_millis(300));
+    let pressed = |b: &Bench| b.asked().iter().filter(|a| a.contains("down")).count();
+    assert_eq!(pressed(&b), 0, "{:?}", b.asked());
+    // the pad left of the stick is the left button, for as long as a finger is on it
+    b.note(42, 100);
     b.hears("tell w1 down 1\n");
+    b.note(42, 0);
+    b.hears("tell w1 up 1\n");
+    // and the one above the stick the right one
+    b.note(51, 100);
+    b.hears("tell w1 down 3\n");
+    b.note(51, 0);
+    b.hears("tell w1 up 3\n");
+    b.controller(0, CC_SCREEN_BOT_4, 127);
+    until("HOLD", || b.count("tell w1 down 1\n") == 2);
+    // knob 3 sets the speed of the stick
+    let speed = b.state(|s| s.speed);
+    b.p.button(0, CC_ENCODER_3, 12);
+    assert_eq!(b.state(|s| s.speed), speed + 1);
 
     // Device View once more: Push has its own view again, and nothing was pressed into Live
     b.press(CC_DEVICE_VIEW);
@@ -450,6 +461,7 @@ fn device_view_again_opens_the_window_and_once_more_gives_push_back() {
     until("the layout again", || b.p.window.active());
     b.hears("tell w1 strip 0 0 100\nat 484 80\n");
     assert_eq!(b.count("open A.vst3 7"), 2);
+    assert_eq!(b.state(|s| s.speed), speed + 1, "the speed is the player's");
 }
 
 #[test]
@@ -458,15 +470,20 @@ fn an_older_hook_leaves_all_pads_to_live() {
     b.open();
     let filter = b.p.filter().unwrap();
     assert_eq!(filter.pass(), pass(false));
-    assert!(b.state(|s| s.touchpad.is_none()));
+    assert!(b.state(|s| s.stick.is_none()));
     let said = b.state(|s| s.shot(None, Instant::now()).notice);
     assert!(said.contains("restart Live once"), "{said}");
     // a pad is a pad
-    b.note(41, 100);
-    b.note(41, 0);
+    b.note(42, 100);
+    b.note(42, 0);
+    sleep(Duration::from_millis(100));
     b.p.button(0, CC_ENCODER_2, 1);
     b.hears("tell w1 at 480 76\n");
-    assert_eq!(b.count("tell w1 down 1\nup 1\n"), 0);
+    assert!(
+        !b.asked().iter().any(|a| a.contains("down")),
+        "{:?}",
+        b.asked()
+    );
 }
 
 #[test]

@@ -1,0 +1,859 @@
+use super::*;
+
+const NOTES: Notes = Notes {
+    stick: 43,
+    left: 42,
+    right: 51,
+    scroll: 50,
+};
+/// The channel of the finger on the stick.
+const ONE: u8 = 3;
+/// And of another finger.
+const TWO: u8 = 6;
+
+struct Play {
+    stick: Stick,
+    at: u64,
+    /// All that came, with its time.
+    outs: Vec<(u64, Out)>,
+}
+
+impl Play {
+    fn new() -> Play {
+        Play::with(Numbers::default())
+    }
+
+    fn with(numbers: Numbers) -> Play {
+        Play {
+            stick: Stick::new(NOTES, numbers),
+            at: 0,
+            outs: Vec::new(),
+        }
+    }
+
+    fn with_notes(notes: Notes) -> Play {
+        Play {
+            stick: Stick::new(notes, Numbers::default()),
+            at: 0,
+            outs: Vec::new(),
+        }
+    }
+
+    fn keep(&mut self, outs: Outs) {
+        let at = self.at;
+        self.outs
+            .extend(outs.into_iter().flatten().map(|out| (at, out)));
+    }
+
+    /// Time goes on to `at`, with a call for each picture.
+    fn to(&mut self, at: u64) {
+        while self.at < at {
+            self.at = (self.at + 16).min(at);
+            let outs = self.stick.tick(self.at);
+            self.keep(outs);
+        }
+    }
+
+    fn hear(&mut self, pad: Pad) {
+        let outs = self.stick.hear(self.at, pad);
+        self.keep(outs);
+    }
+
+    /// A finger lands, as the Push says it: its place on the pad, then the note.
+    fn land(&mut self, note: u8, channel: u8, slide: u8, velocity: u8) {
+        self.hear(Pad::Slide {
+            channel,
+            value: slide,
+        });
+        self.hear(Pad::Press {
+            note,
+            channel,
+            velocity,
+        });
+    }
+
+    fn lift(&mut self, note: u8) {
+        self.hear(Pad::Release { note });
+    }
+
+    fn bend(&mut self, channel: u8, value: i32) {
+        self.hear(Pad::Bend { channel, value });
+    }
+
+    fn slide(&mut self, channel: u8, value: u8) {
+        self.hear(Pad::Slide { channel, value });
+    }
+
+    fn force(&mut self, channel: u8, value: u8) {
+        self.hear(Pad::Force {
+            channel,
+            note: None,
+            value,
+        });
+    }
+
+    /// The finger of the stick goes to this bend and this controller 74 in `ms`, in steps as a pad
+    /// says them.
+    fn glide(&mut self, from: (i32, u8), to: (i32, u8), ms: u64) {
+        let steps = (ms / 8).max(1);
+        let start = self.at;
+        for step in 1..=steps {
+            self.to(start + ms * step / steps);
+            let part = |a: i32, b: i32| a + (b - a) * step as i32 / steps as i32;
+            self.bend(ONE, part(from.0, to.0));
+            self.slide(ONE, part(from.1.into(), to.1.into()) as u8);
+        }
+    }
+
+    /// The way of the pointer after `from`, until `to`.
+    fn went(&self, from: u64, to: u64) -> (i32, i32) {
+        let in_time = self.outs.iter().filter(|(at, _)| *at > from && *at <= to);
+        in_time.fold((0, 0), |sum, (_, out)| match out {
+            Out::Move { dx, dy } => (sum.0 + dx, sum.1 + dy),
+            _ => sum,
+        })
+    }
+
+    /// All but the ways.
+    fn buttons(&self) -> Vec<Out> {
+        let all = self.outs.iter().map(|(_, out)| *out);
+        all.filter(|out| !matches!(out, Out::Move { .. })).collect()
+    }
+
+    fn moved(&self) -> bool {
+        self.outs
+            .iter()
+            .any(|(_, out)| matches!(out, Out::Move { .. }))
+    }
+}
+
+/// A finger on the middle of the stick, at rest.
+fn rested() -> Play {
+    let mut p = Play::new();
+    p.land(NOTES.stick, ONE, 64, 40);
+    p.to(300);
+    p
+}
+
+#[test]
+fn a_finger_that_rests_moves_nothing() {
+    let mut p = rested();
+    // it trembles, as a finger does
+    for (i, at) in (300..4000).step_by(70).enumerate() {
+        p.to(at);
+        p.bend(ONE, [1, -1, 0, 1, -1][i % 5]);
+        p.slide(ONE, [64, 65, 63, 64, 65][i % 3]);
+    }
+    p.to(4200);
+    assert_eq!(p.outs, vec![]);
+}
+
+#[test]
+fn as_far_as_the_finger_is_from_the_stick_so_fast_the_pointer_goes() {
+    let mut p = rested();
+    // 3 mm to the right, and it stays there: the pointer goes on, evenly
+    p.bend(ONE, 18);
+    p.to(1300);
+    let (dx, dy) = p.went(300, 1300);
+    assert!((235..=255).contains(&dx), "{dx}");
+    assert_eq!(dy, 0);
+    let halves = (p.went(500, 900).0, p.went(900, 1300).0);
+    assert!((halves.0 - halves.1).abs() <= 2, "{halves:?}");
+    // each picture has its step: nothing comes in bursts
+    let steps: Vec<u64> = p.outs.iter().map(|(at, _)| *at).collect();
+    assert!(steps.windows(2).all(|w| w[1] - w[0] <= 32), "{steps:?}");
+    // farther out is faster, and all the way out it is as fast as it gets
+    p.bend(ONE, 36);
+    p.to(2300);
+    let fast = p.went(1300, 2300).0;
+    assert!((1150..=1200).contains(&fast), "{fast}");
+    p.bend(ONE, 60);
+    p.to(3300);
+    let most = p.went(2300, 3300).0;
+    assert!((1190..=1205).contains(&most), "{most}");
+}
+
+#[test]
+fn near_the_stick_the_pointer_is_slow_enough_for_small_things() {
+    let mut p = rested();
+    // a millimetre and a half
+    p.bend(ONE, 9);
+    p.to(1300);
+    let dx = p.went(300, 1300).0;
+    assert!((20..=40).contains(&dx), "{dx}");
+}
+
+#[test]
+fn the_pointer_stands_as_soon_as_the_finger_is_in_the_air() {
+    let mut p = rested();
+    p.bend(ONE, 30);
+    p.to(1000);
+    assert!(p.went(300, 1000).0 > 300);
+    p.lift(NOTES.stick);
+    p.to(2000);
+    assert_eq!(p.went(1000, 2000), (0, 0));
+    // and a finger that comes again starts a new stick where it lands: the old way is forgotten
+    p.land(NOTES.stick, ONE, 20, 40);
+    p.to(3000);
+    assert_eq!(p.went(1000, 3000), (0, 0));
+}
+
+#[test]
+fn all_ways_and_both_at_once() {
+    for (bend, slide, right, up) in [
+        (-18, 64, -1, 0),
+        (0, 77, 0, 1),
+        (0, 51, 0, -1),
+        (13, 77, 1, 1),
+        (-13, 51, -1, -1),
+    ] {
+        let mut p = rested();
+        p.glide((0, 64), (bend, slide), 60);
+        p.to(1400);
+        let (dx, dy) = p.went(300, 1400);
+        assert_eq!((dx.signum(), dy.signum()), (right, up), "{bend} {slide}");
+        // as far up as sideways: as fast up as sideways
+        if right != 0 && up != 0 {
+            let (wide, high) = (dx.abs() as f32, dy.abs() as f32);
+            assert!((wide / high - 1.0).abs() < 0.2, "{dx} {dy}");
+        }
+    }
+}
+
+#[test]
+fn a_finger_that_rolls_as_it_lands_moves_nothing() {
+    let mut p = Play::new();
+    p.land(NOTES.stick, ONE, 64, 60);
+    // 12 of controller 74 in 120 ms, as recorded from a firm finger
+    p.glide((0, 64), (0, 52), 120);
+    p.to(2000);
+    assert_eq!(p.outs, vec![]);
+    // and from where it lies then, the stick is as any
+    p.bend(ONE, 18);
+    p.to(3000);
+    let dx = p.went(2000, 3000).0;
+    assert!((235..=255).contains(&dx), "{dx}");
+}
+
+#[test]
+fn a_finger_that_pushes_at_once_is_not_taken_for_a_roll() {
+    let mut p = Play::new();
+    p.land(NOTES.stick, ONE, 64, 40);
+    p.to(45);
+    p.glide((0, 64), (36, 64), 75);
+    p.to(250);
+    let dx = p.went(0, 250).0;
+    assert!(dx > 30, "{dx}");
+}
+
+#[test]
+fn a_finger_that_lets_go_a_little_stops_the_pointer() {
+    let mut p = rested();
+    p.glide((0, 64), (30, 64), 80);
+    p.to(1000);
+    assert!(p.went(300, 1000).0 > 300);
+    // it comes back a third of its way, and stays there: far from where it landed
+    p.glide((30, 64), (20, 64), 60);
+    p.to(1150);
+    let after = p.went(1150, 3000);
+    p.to(3000);
+    assert_eq!(p.went(1150, 3000), after);
+    assert_eq!(after, (0, 0));
+    // the stick is where the finger is now: on from there is on again, and back is back
+    p.glide((20, 64), (38, 64), 60);
+    p.to(4000);
+    let on = p.went(3000, 4000).0;
+    assert!((200..=260).contains(&on), "{on}");
+    // the other way: first the pointer stands, then it comes back
+    p.glide((38, 64), (-10, 64), 200);
+    p.to(5200);
+    let back = p.went(4300, 5200).0;
+    assert!(back < -300, "{back}");
+}
+
+#[test]
+fn a_finger_that_snaps_back_takes_the_pointer_nowhere() {
+    // as a hand does that knows a stick with a spring: out, and all the way back, fast or slowly
+    for ms in [60, 100, 250, 600] {
+        let mut p = rested();
+        p.glide((0, 64), (34, 77), 80);
+        p.to(1000);
+        assert!(p.went(300, 1000).0 > 400);
+        p.glide((34, 77), (0, 64), ms);
+        let back = p.at;
+        p.to(back + 3000);
+        // it stood before the finger was half the way back, and it never went back
+        assert_eq!(p.went(1000 + ms / 2, back + 3000), (0, 0), "{ms}");
+        let never =
+            |(_, out): &(u64, Out)| !matches!(out, Out::Move { dx, dy } if *dx < 0 || *dy < 0);
+        assert!(p.outs.iter().all(never), "{ms}");
+        // a little too far back is nothing either: half a millimetre past where it began
+        p.glide((0, 64), (-3, 62), 40);
+        p.to(p.at + 2000);
+        assert_eq!(p.went(back, p.at), (0, 0), "{ms}");
+    }
+}
+
+#[test]
+fn past_where_the_stick_stood_the_pointer_goes_the_other_way() {
+    let mut p = rested();
+    p.glide((0, 64), (30, 64), 80);
+    p.to(1000);
+    let right = p.went(600, 1000).0;
+    // one move to the other side, without a rest: as far out there, as fast there
+    p.glide((30, 64), (-30, 64), 200);
+    p.to(1800);
+    let left = p.went(1400, 1800).0;
+    assert!(
+        right > 300 && (right + left).abs() <= right / 10,
+        "{right} {left}"
+    );
+    // and from the moment it let go until it was back where the stick stood, the pointer stood
+    assert_eq!(p.went(1040, 1100), (0, 0));
+}
+
+#[test]
+fn a_finger_that_rested_has_a_new_place() {
+    let mut p = rested();
+    p.glide((0, 64), (30, 64), 80);
+    p.to(1000);
+    p.glide((30, 64), (20, 64), 60);
+    // it rests there. Where the stick stood before is forgotten: back from here is back at once
+    p.to(2500);
+    let from = p.at;
+    p.glide((20, 64), (2, 64), 60);
+    p.to(from + 1060);
+    let dx = p.went(from + 60, from + 1060).0;
+    assert!((-255..=-235).contains(&dx), "{dx}");
+}
+
+#[test]
+fn a_finger_that_comes_back_only_a_little_makes_the_pointer_slower() {
+    let mut p = rested();
+    p.glide((0, 64), (30, 64), 80);
+    p.to(1000);
+    let fast = p.went(600, 1000).0;
+    p.glide((30, 64), (26, 64), 40);
+    p.to(1100);
+    let slow = p.went(1100, 1500).0;
+    p.to(1500);
+    let slow = p.went(1100, 1500).0 - slow;
+    assert!(slow > 20 && slow * 2 < fast, "{slow} {fast}");
+    // and out again is fast again
+    p.glide((26, 64), (30, 64), 40);
+    p.to(1600);
+    p.to(2000);
+    let again = p.went(1600, 2000).0;
+    assert!((again - fast).abs() <= fast / 10, "{again} {fast}");
+}
+
+#[test]
+fn with_a_spring_the_stick_stays_where_the_finger_landed() {
+    let numbers = Numbers {
+        back: 0.0,
+        ..Numbers::default()
+    };
+    let mut p = Play::with(numbers);
+    p.land(NOTES.stick, ONE, 64, 40);
+    p.to(300);
+    p.bend(ONE, 30);
+    p.to(1000);
+    // half the way back: slower, but on
+    p.bend(ONE, 15);
+    p.to(1100);
+    p.to(2000);
+    let half = p.went(1100, 2000).0;
+    assert!((120..=180).contains(&half), "{half}");
+    // only at its place the pointer stands
+    p.bend(ONE, 0);
+    p.to(2100);
+    p.to(3000);
+    assert_eq!(p.went(2100, 3000), (0, 0));
+}
+
+#[test]
+fn the_stick_comes_to_a_finger_that_rests_where_the_pointer_stands() {
+    let mut p = rested();
+    // half a millimetre away, in many small steps, each with a rest
+    for bend in [3, 6, 9, 12] {
+        p.bend(ONE, bend);
+        p.to(p.at + 600);
+    }
+    p.to(p.at + 2000);
+    assert_eq!(p.outs, vec![]);
+    // 3 mm from there is 3 mm
+    p.bend(ONE, 30);
+    let from = p.at;
+    p.to(from + 1000);
+    let dx = p.went(from, from + 1000).0;
+    assert!((235..=255).contains(&dx), "{dx}");
+}
+
+#[test]
+fn a_pad_holds_its_button_while_a_finger_presses_it() {
+    for (note, button) in [(NOTES.left, Button::Left), (NOTES.right, Button::Right)] {
+        let mut p = Play::new();
+        p.to(100);
+        p.land(note, TWO, 60, 50);
+        assert_eq!(p.buttons(), [Out::Down(button)]);
+        p.to(900);
+        assert_eq!(p.buttons(), [Out::Down(button)]);
+        p.lift(note);
+        p.to(1000);
+        assert_eq!(p.buttons(), [Out::Down(button), Out::Up(button)]);
+        assert!(!p.moved());
+    }
+}
+
+#[test]
+fn skin_that_only_lies_on_a_pad_presses_nothing() {
+    let mut p = Play::new();
+    p.to(100);
+    p.land(NOTES.left, TWO, 60, 1);
+    p.force(TWO, 4);
+    p.to(600);
+    assert_eq!(p.buttons(), []);
+    // until it presses
+    p.force(TWO, 20);
+    assert_eq!(p.buttons(), [Out::Down(Button::Left)]);
+    // lighter again is still down: a drag is not dropped by a finger that gets tired
+    p.force(TWO, 0);
+    p.to(900);
+    assert_eq!(p.buttons(), [Out::Down(Button::Left)]);
+    p.lift(NOTES.left);
+    p.to(1000);
+    assert_eq!(
+        p.buttons(),
+        [Out::Down(Button::Left), Out::Up(Button::Left)]
+    );
+    // pressure of another finger is not of this pad
+    p.land(NOTES.left, TWO, 60, 1);
+    p.force(ONE, 90);
+    p.to(1200);
+    assert_eq!(p.buttons().len(), 2);
+}
+
+#[test]
+fn a_pad_that_loses_its_finger_for_a_moment_keeps_its_button() {
+    let mut p = Play::new();
+    p.to(100);
+    p.land(NOTES.left, TWO, 60, 50);
+    p.to(500);
+    p.lift(NOTES.left);
+    p.to(520);
+    p.land(NOTES.left, 9, 60, 1);
+    p.to(800);
+    assert_eq!(p.buttons(), [Out::Down(Button::Left)]);
+    p.lift(NOTES.left);
+    p.to(830);
+    assert_eq!(p.buttons(), [Out::Down(Button::Left)]);
+    p.to(900);
+    assert_eq!(
+        p.buttons(),
+        [Out::Down(Button::Left), Out::Up(Button::Left)]
+    );
+}
+
+#[test]
+fn a_finger_that_slides_off_the_stick_presses_nothing() {
+    let mut p = rested();
+    p.glide((0, 64), (-70, 64), 150);
+    let left = p.at;
+    // the stick goes and the pad beside it comes, in the same millisecond, on the same channel
+    p.lift(NOTES.stick);
+    p.land(NOTES.left, ONE, 64, 45);
+    p.force(ONE, 100);
+    p.to(left + 600);
+    assert_eq!(p.buttons(), []);
+    // and off the stick is off the stick: the pointer stands
+    assert_eq!(p.went(left, left + 600), (0, 0));
+    p.lift(NOTES.left);
+    p.to(left + 700);
+    assert_eq!(p.buttons(), []);
+    // the next finger there presses, as any
+    p.land(NOTES.left, TWO, 64, 45);
+    assert_eq!(p.buttons(), [Out::Down(Button::Left)]);
+}
+
+#[test]
+fn a_light_finger_that_slides_off_the_stick_presses_nothing() {
+    let mut p = rested();
+    p.glide((0, 64), (0, 127), 150);
+    p.lift(NOTES.stick);
+    // it lost the pads on the way: later, on another channel
+    p.to(p.at + 40);
+    p.land(NOTES.right, 9, 0, 1);
+    p.force(9, 60);
+    p.to(p.at + 300);
+    assert_eq!(p.buttons(), []);
+    p.lift(NOTES.right);
+    p.to(p.at + 100);
+    assert_eq!(p.buttons(), []);
+}
+
+#[test]
+fn a_finger_that_slides_from_one_button_onto_the_next_presses_only_the_first() {
+    let click = [Out::Down(Button::Left), Out::Up(Button::Left)];
+    let mut p = rested();
+    p.land(NOTES.left, TWO, 100, 60);
+    p.to(600);
+    // up, onto the scroll pad: no wheel, and no click of the middle button when it goes
+    p.lift(NOTES.left);
+    p.land(NOTES.scroll, TWO, 0, 70);
+    p.force(TWO, 120);
+    p.to(700);
+    assert!(!p.stick.scrolls());
+    p.lift(NOTES.scroll);
+    p.to(1000);
+    assert_eq!(p.buttons(), click);
+    // and a finger that plays, and slides onto a button from a pad of Live
+    p.land(41, TWO, 64, 90);
+    p.to(1200);
+    p.lift(41);
+    p.land(NOTES.left, TWO, 64, 60);
+    p.force(TWO, 120);
+    p.to(1400);
+    p.lift(NOTES.left);
+    p.to(1600);
+    assert_eq!(p.buttons(), click);
+}
+
+#[test]
+fn another_finger_clicks_right_after_the_stick_was_let_go() {
+    let mut p = rested();
+    p.bend(ONE, 30);
+    p.to(800);
+    p.lift(NOTES.stick);
+    p.to(810);
+    p.land(NOTES.left, TWO, 64, 60);
+    assert_eq!(p.buttons(), [Out::Down(Button::Left)]);
+}
+
+#[test]
+fn a_click_with_the_finger_on_the_stick_is_where_the_pointer_stands() {
+    let mut p = rested();
+    p.glide((0, 64), (24, 64), 60);
+    p.to(900);
+    p.glide((24, 64), (14, 64), 60);
+    p.to(1200);
+    let before = p.outs.len();
+    // the finger stays on the stick, another one clicks
+    p.land(NOTES.left, TWO, 60, 50);
+    p.to(1300);
+    p.lift(NOTES.left);
+    p.to(1500);
+    assert_eq!(
+        p.outs[before..]
+            .iter()
+            .map(|(_, out)| *out)
+            .collect::<Vec<_>>(),
+        [Out::Down(Button::Left), Out::Up(Button::Left)]
+    );
+}
+
+#[test]
+fn the_left_pad_and_the_stick_drag() {
+    let mut p = rested();
+    p.land(NOTES.left, TWO, 60, 50);
+    p.to(400);
+    p.bend(ONE, 18);
+    p.to(1000);
+    p.lift(NOTES.left);
+    p.to(1100);
+    let all: Vec<Out> = p.outs.iter().map(|(_, out)| *out).collect();
+    assert_eq!(all.first(), Some(&Out::Down(Button::Left)));
+    let up = all.iter().position(|out| *out == Out::Up(Button::Left));
+    let up = up.expect("the button goes up");
+    assert!(up > 10, "ways while it is held: {up}");
+    assert!(all[1..up].iter().all(|out| matches!(out, Out::Move { .. })));
+}
+
+#[test]
+fn the_scroll_pad_makes_the_stick_the_wheel() {
+    let mut p = rested();
+    p.land(NOTES.scroll, TWO, 60, 50);
+    assert!(p.stick.scrolls());
+    p.to(400);
+    // up
+    p.slide(ONE, 82);
+    p.to(1400);
+    let wheel = |p: &Play| -> i32 {
+        let all = p.buttons().into_iter();
+        all.map(|out| match out {
+            Out::Wheel(steps) => steps,
+            other => panic!("{other:?}"),
+        })
+        .sum()
+    };
+    let up = wheel(&p);
+    assert!((7..=10).contains(&up), "{up}");
+    // the pointer stands while the wheel turns
+    assert!(!p.moved());
+    // farther is faster, and down is down
+    p.slide(ONE, 30);
+    p.to(2400);
+    let down = wheel(&p) - up;
+    assert!(down < -15, "{down}");
+    // let go: no click of the middle button, the stick was used. And the stick is the stick again
+    p.lift(NOTES.scroll);
+    p.to(2500);
+    assert!(!p.stick.scrolls());
+    assert_eq!(wheel(&p), up + down);
+    // the finger is still down from where it was, but the pointer does not run: the stick stands
+    // where the finger is now
+    p.to(3000);
+    assert!(!p.moved());
+    p.slide(ONE, 12);
+    p.to(4000);
+    let dy = p.went(3000, 4000).1;
+    assert!((-255..=-225).contains(&dy), "{dy}");
+}
+
+#[test]
+fn the_wheel_starts_where_the_finger_is() {
+    let mut p = rested();
+    // the pointer goes up and to the right
+    p.glide((0, 64), (18, 82), 60);
+    p.to(1000);
+    assert!(p.went(400, 1000).1 > 50);
+    // the scroll pad comes: the pointer stands, and the wheel does not turn by what the pointer
+    // was told
+    p.land(NOTES.scroll, TWO, 60, 50);
+    let before = p.outs.len();
+    p.to(2000);
+    assert_eq!(p.outs.len(), before);
+    // it turns by what the finger says from now on
+    p.slide(ONE, 100);
+    p.to(3000);
+    let turned: Vec<Out> = p.outs[before..].iter().map(|(_, out)| *out).collect();
+    assert!(!turned.is_empty(), "the wheel turns");
+    assert!(
+        turned
+            .iter()
+            .all(|out| matches!(out, Out::Wheel(steps) if *steps > 0)),
+        "{turned:?}"
+    );
+}
+
+#[test]
+fn a_short_press_of_the_scroll_pad_alone_is_the_middle_button() {
+    let click = [Out::Down(Button::Middle), Out::Up(Button::Middle)];
+    let mut p = rested();
+    p.land(NOTES.scroll, TWO, 60, 50);
+    p.to(450);
+    assert_eq!(p.buttons(), []);
+    p.lift(NOTES.scroll);
+    p.to(600);
+    assert_eq!(p.buttons(), click);
+    // a long one is none
+    p.land(NOTES.scroll, TWO, 60, 50);
+    p.to(1400);
+    p.lift(NOTES.scroll);
+    p.to(1600);
+    assert_eq!(p.buttons(), click);
+    // and none with the stick sideways: that was meant for the wheel
+    p.land(NOTES.scroll, TWO, 60, 50);
+    p.bend(ONE, 20);
+    p.to(1700);
+    p.lift(NOTES.scroll);
+    p.to(1900);
+    assert_eq!(p.buttons(), click);
+    // a hand that shakes a millimetre as it presses the pad still clicks
+    let mut p = rested();
+    p.land(NOTES.scroll, TWO, 60, 50);
+    p.glide((0, 64), (5, 70), 40);
+    p.to(480);
+    p.lift(NOTES.scroll);
+    p.to(700);
+    assert_eq!(p.buttons(), click);
+    // while the pointer goes too: the click is where the pointer stands then
+    let mut p = rested();
+    p.bend(ONE, 30);
+    p.to(900);
+    p.land(NOTES.scroll, TWO, 60, 50);
+    let from = p.at;
+    p.to(1000);
+    p.lift(NOTES.scroll);
+    p.to(1500);
+    assert_eq!(p.buttons(), click);
+    assert_eq!(p.went(from, 1500), (0, 0));
+}
+
+#[test]
+fn a_pad_that_is_not_ours_says_nothing() {
+    let mut p = Play::new();
+    assert!(p.stick.has(43) && p.stick.has(42) && p.stick.has(51) && p.stick.has(50));
+    assert!(!p.stick.has(44) && !p.stick.has(36));
+    p.to(100);
+    p.land(60, ONE, 64, 90);
+    p.bend(ONE, 500);
+    p.slide(ONE, 127);
+    p.force(ONE, 127);
+    p.to(1000);
+    p.lift(60);
+    p.to(1200);
+    assert_eq!(p.outs, vec![]);
+    assert!(!p.stick.touched());
+}
+
+#[test]
+fn a_finger_that_loses_the_stick_for_a_moment_goes_on() {
+    let mut p = rested();
+    p.bend(ONE, 18);
+    p.to(800);
+    p.lift(NOTES.stick);
+    p.to(830);
+    // the same finger: it counts sideways from 0 again
+    p.land(NOTES.stick, 9, 64, 1);
+    p.to(2000);
+    let dx = p.went(1000, 2000).0;
+    assert!((235..=255).contains(&dx), "{dx}");
+}
+
+/// A recording of the pads of a real Push 3: lines of milliseconds and the bytes of the message.
+fn recording(text: &str) -> Vec<(u64, Pad)> {
+    let read = |line: &str| {
+        let (at, hex) = line.split_once(' ')?;
+        let byte = |n: usize| u8::from_str_radix(hex.get(2 * n..2 * n + 2)?, 16).ok();
+        let (channel, one) = (byte(0)? & 15, byte(1)?);
+        let pad = match (byte(0)? & 0xf0, byte(2)) {
+            (0x90, Some(velocity @ 1..)) => Pad::Press {
+                note: one,
+                channel,
+                velocity,
+            },
+            (0x80 | 0x90, _) => Pad::Release { note: one },
+            (0xe0, Some(high)) => Pad::Bend {
+                channel,
+                value: (i32::from(one) | i32::from(high) << 7) - 8192,
+            },
+            (0xb0, Some(value)) if one == 74 => Pad::Slide { channel, value },
+            (0xd0, _) => Pad::Force {
+                channel,
+                note: None,
+                value: one,
+            },
+            _ => return None,
+        };
+        Some((at.parse().ok()?, pad))
+    };
+    text.lines().filter_map(read).collect()
+}
+
+/// The owner's hand on pad 50, recorded: five taps from 32.6 s on, each 35 to 56 ms long, and from
+/// 39.06 s a firm press. That finger rolls 14 of controller 74 as it lands, lies still for a third
+/// of a second, goes up the pad and then to the left, and leaves the pad at 40.32 s.
+fn hand(notes: Notes) -> Play {
+    let all = recording(include_str!("../../tests/pads/use.txt"));
+    assert!(all.len() > 800);
+    let mut p = Play::with_notes(notes);
+    for (at, pad) in all.into_iter().filter(|(at, _)| *at >= 32_000) {
+        p.to(at);
+        p.hear(pad);
+    }
+    p.to(p.at + 1000);
+    p
+}
+
+#[test]
+fn a_real_hand_taps_and_presses_the_stick() {
+    let p = hand(Notes {
+        stick: 50,
+        left: 1,
+        right: 2,
+        scroll: 3,
+    });
+    // a tap on the stick is nothing, and so is a finger that lands hard and lies there
+    assert_eq!(p.buttons(), []);
+    assert_eq!(p.went(0, 39_062 + 500), (0, 0));
+    // up the pad: the pointer goes up, and only up
+    let up = p.went(39_062 + 500, 39_062 + 900);
+    assert!(up.0 == 0 && up.1 > 150, "{up:?}");
+    // then to the left too, with the finger still far up
+    let left = p.went(39_062 + 950, 39_062 + 1254);
+    assert!(left.0 < -30 && left.1 > 100, "{left:?}");
+    // off the pad: the pointer stands
+    assert_eq!(p.went(40_316, 50_000), (0, 0));
+}
+
+#[test]
+fn a_real_hand_taps_and_presses_a_button() {
+    // the pad above it is the scroll pad, as on the Push: the finger slides onto it at the end
+    let p = hand(Notes {
+        stick: 1,
+        left: 50,
+        right: 2,
+        scroll: 58,
+    });
+    let times: Vec<(u64, Out)> = p.outs.clone();
+    let click = [Out::Down(Button::Left), Out::Up(Button::Left)];
+    assert_eq!(p.buttons(), click.repeat(6), "{times:?}");
+    // each tap is down at once, and up 40 ms after its finger went
+    for (n, (down, up)) in [(32_607, 32_647), (33_796, 33_850), (37_685, 37_741)]
+        .into_iter()
+        .enumerate()
+    {
+        let n = [0, 1, 4][n] * 2;
+        assert_eq!(times[n].0, down);
+        assert!((up + 40..up + 60).contains(&times[n + 1].0), "{times:?}");
+    }
+    // the press holds the button for as long as the finger is on the pad, and no longer
+    assert_eq!(times[10].0, 39_062);
+    assert!(
+        (40_316 + 40..40_316 + 60).contains(&times[11].0),
+        "{times:?}"
+    );
+}
+
+/// Whatever the pads say, each button that went down goes up, and nothing breaks.
+#[test]
+fn any_words_of_the_pads() {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = |most: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % most
+    };
+    let notes = [NOTES.stick, NOTES.left, NOTES.right, NOTES.scroll, 60];
+    let mut p = Play::new();
+    for _ in 0..20_000 {
+        let at = p.at + next(30);
+        p.to(at);
+        let (note, channel) = (notes[next(5) as usize], next(18) as u8);
+        match next(6) {
+            0 => p.hear(Pad::Press {
+                note,
+                channel,
+                velocity: next(128) as u8,
+            }),
+            1 => p.lift(note),
+            2 => p.bend(channel, next(16384) as i32 - 8192),
+            3 => p.slide(channel, next(128) as u8),
+            4 => p.force(channel, next(128) as u8),
+            _ => p.hear(Pad::Force {
+                channel,
+                note: Some(note),
+                value: next(128) as u8,
+            }),
+        }
+    }
+    for note in notes {
+        p.lift(note);
+    }
+    p.to(p.at + 500);
+    for button in [Button::Left, Button::Middle, Button::Right] {
+        let of: Vec<Out> = p
+            .buttons()
+            .into_iter()
+            .filter(|out| matches!(out, Out::Down(b) | Out::Up(b) if *b == button))
+            .collect();
+        assert!(of.len().is_multiple_of(2), "{button:?}");
+        for pair in of.chunks(2) {
+            assert_eq!(pair, [Out::Down(button), Out::Up(button)]);
+        }
+    }
+    let after = p.outs.len();
+    p.to(p.at + 2000);
+    assert_eq!(p.outs.len(), after, "all fingers are in the air");
+}

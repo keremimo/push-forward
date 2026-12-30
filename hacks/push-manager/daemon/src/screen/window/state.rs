@@ -6,24 +6,43 @@ use super::super::lights::is_bottom;
 use super::super::surface::is_view;
 use crate::strip::{self, Head};
 use push_midi::buttons::*;
-use push_midi::touchpad::{Numbers, Out, Outs, Pad, Touchpad};
+use push_midi::stick::{Button, Notes, Numbers, Out, Outs, Pad, Stick};
 use push_screen::Region;
 use std::time::{Duration, Instant};
 
-/// The pads that are the touchpad: 4 x 4 at the bottom right.
+/// The pads of the mouse: 2 x 2 at the bottom right.
 pub(super) const REGION: Region = Region {
-    column: 4,
+    column: 6,
     row: 0,
-    width: 4,
-    height: 4,
+    width: 2,
+    height: 2,
 };
+
+/// A pad of them, counted from their left and from their bottom.
+const fn pad(column: u8, row: u8) -> u8 {
+    PAD_NOTE_MIN + (REGION.row + row) * 8 + REGION.column + column
+}
+
+/// The stick is the corner of the Push: a finger that slides off it finds a pad of ours or no pad,
+/// never one that plays.
+pub(super) const NOTES: Notes = Notes {
+    stick: pad(1, 0),
+    left: pad(0, 0),
+    right: pad(1, 1),
+    scroll: pad(0, 1),
+};
+
+/// The speeds of the stick that knob 3 chooses from, as parts of a hundred of its own.
+const SPEEDS: [u16; 9] = [40, 50, 64, 80, 100, 125, 156, 195, 244];
+/// The one of a new layout: the stick's own.
+const SPEED: usize = 4;
+/// Steps of knob 3 for the next speed.
+const TURN: i32 = 12;
 
 /// The names of the buttons, after a press.
 const NAMES: Duration = Duration::from_secs(3);
 /// A line over the picture.
 const NOTICE: Duration = Duration::from_secs(6);
-/// The pointer shows a tap that clicked for so long: the plugin answers later, or not where one sees it.
-const TAPPED: Duration = Duration::from_millis(130);
 /// Pixels of the screen for one step of knob 1 or 2.
 const KNOB: i32 = 4;
 /// So near the edge of the picture, in pixels of the screen, the pointer takes the picture with it.
@@ -37,13 +56,11 @@ pub(super) const LARGEST: i32 = 32767;
 
 /// Lights of the buttons below the screen, as numbers of the palette.
 const LIT: u8 = 122;
-const GREEN_LIT: u8 = 11;
 const AMBER_LIT: u8 = 8;
 
 pub(super) const LOOKING: &str = "Looking for the plugin...";
 const ASKS: &str = "The plugin has opened another window.";
-const NO_PADS: &str =
-    "For the touchpad, restart Live once: tool SYSTEM, Restart Live. Until then: knobs 1 and 2.";
+const NO_PADS: &str = "For the stick on the pads, restart Live once: tool SYSTEM, Restart Live. Until then: knobs 1 and 2.";
 
 /// Where the player left a plugin's window.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -121,9 +138,9 @@ pub(super) fn on_screen(pointer: (i32, i32), part: (i32, i32), zoom: u32) -> (i3
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Line {
     At(i32, i32),
-    /// The left button of the mouse.
-    Down,
-    Up,
+    /// A button of the mouse, as X counts them: 1 left, 2 middle, 3 right.
+    Down(u8),
+    Up(u8),
     Wheel(i32),
     Part(i32, i32, u32),
 }
@@ -144,8 +161,8 @@ pub(super) struct State {
     pub(super) number: u64,
     /// The selection in Live that this is for.
     pub(super) key: String,
-    /// None: all pads are Live's.
-    pub(super) touchpad: Option<Touchpad>,
+    /// The four pads of the mouse. None: all pads are Live's.
+    pub(super) stick: Option<Stick>,
     /// For its times.
     began: Instant,
     /// The window, as the plugins' part names it.
@@ -166,16 +183,16 @@ pub(super) struct State {
     notice: Option<(String, Instant)>,
     /// The names of the buttons show since.
     names: Option<Instant>,
-    /// What holds the left button of the mouse down: HOLD, CLICK, the wheel, a finger that
-    /// presses on the touchpad.
+    /// What holds the left button of the mouse down: HOLD, CLICK, the wheel, the left pad.
     held: bool,
     click: bool,
     wheel: bool,
     pressed: bool,
-    /// A tap on the touchpad clicks.
-    taps: bool,
-    /// The last one that did.
-    tapped: Option<Instant>,
+    /// And the right one: RIGHT below the screen, the right pad.
+    right: (bool, bool),
+    /// The speed of the stick, one of `SPEEDS`, and what knob 3 turned on the way to the next.
+    pub(super) speed: usize,
+    turned: i32,
     pub(super) touched: Instant,
     lines: Vec<Line>,
 }
@@ -187,7 +204,7 @@ impl Default for State {
             active: false,
             number: 0,
             key: String::new(),
-            touchpad: None,
+            stick: None,
             began: now,
             window: None,
             bundle: String::new(),
@@ -203,8 +220,9 @@ impl Default for State {
             click: false,
             wheel: false,
             pressed: false,
-            taps: true,
-            tapped: None,
+            right: (false, false),
+            speed: SPEED,
+            turned: 0,
             touched: now,
             lines: Vec::new(),
         }
@@ -212,26 +230,51 @@ impl Default for State {
 }
 
 impl State {
-    /// `touchpad`: the hook can leave us a part of the pads.
-    pub(super) fn new(number: u64, key: String, touchpad: bool) -> State {
+    /// `stick`: the hook can leave us a part of the pads. `speed`: as the player set it the last time.
+    pub(super) fn new(number: u64, key: String, stick: bool, speed: usize) -> State {
         let now = Instant::now();
-        let pads = Touchpad::new(
-            REGION.column,
-            REGION.row,
-            REGION.width,
-            REGION.height,
-            Numbers::default(),
-        );
-        State {
+        let mut new = State {
             active: true,
             number,
             key,
-            touchpad: touchpad.then_some(pads),
+            stick: stick.then(|| Stick::new(NOTES, Numbers::default())),
             line: LOOKING.into(),
-            notice: (!touchpad).then(|| (NO_PADS.into(), now)),
+            notice: (!stick).then(|| (NO_PADS.into(), now)),
             names: Some(now),
+            speed: speed.min(SPEEDS.len() - 1),
             ..State::default()
+        };
+        new.pace();
+        new
+    }
+
+    /// The stick is as fast as `speed` says.
+    fn pace(&mut self) {
+        let numbers = Numbers::default();
+        if let Some(stick) = self.stick.as_mut() {
+            stick.pace(numbers.top * f32::from(SPEEDS[self.speed]) / 100.0);
         }
+    }
+
+    /// Knob 3 chooses the speed of the stick.
+    fn turn(&mut self, by: i32) {
+        if self.stick.is_none() {
+            return;
+        }
+        self.turned = self.turned.saturating_add(by);
+        let steps = self.turned / TURN;
+        if steps == 0 {
+            return;
+        }
+        self.turned -= steps * TURN;
+        let most = SPEEDS.len() as i32 - 1;
+        self.speed = (self.speed as i32).saturating_add(steps).clamp(0, most) as usize;
+        self.pace();
+        self.notice(&format!(
+            "Stick speed {} of {}",
+            self.speed + 1,
+            SPEEDS.len()
+        ));
     }
 
     /// Over the picture, for a moment.
@@ -242,6 +285,11 @@ impl State {
     /// The left button of the mouse is down.
     fn down(&self) -> bool {
         self.held || self.click || self.wheel || self.pressed
+    }
+
+    /// The right one is.
+    fn right_down(&self) -> bool {
+        self.right.0 || self.right.1
     }
 
     /// For the program, when its window is open. Moves that follow each other are one: where the mouse
@@ -262,11 +310,15 @@ impl State {
             }
         }
         let full = self.lines.len() >= LINES;
+        // a button that goes up is never lost, and once is enough: the last lines say it already
+        let ups = self.lines.iter().rev();
+        let said = full
+            && ups
+                .take_while(|old| matches!(old, Line::Up(_)))
+                .any(|old| *old == line);
         match (self.lines.last_mut(), line) {
             (Some(Line::Wheel(steps)), Line::Wheel(by)) => *steps = steps.saturating_add(by),
-            // a button that goes up is never lost, and once is enough
-            (Some(Line::Up), Line::Up) if full => {}
-            (_, Line::Up) => self.lines.push(line),
+            (_, Line::Up(_)) if !said => self.lines.push(line),
             _ if !full => self.lines.push(line),
             _ => {}
         }
@@ -284,8 +336,8 @@ impl State {
         for line in &self.lines {
             let one = match *line {
                 Line::At(x, y) => format!("at {x} {y}\n"),
-                Line::Down => "down 1\n".into(),
-                Line::Up => "up 1\n".into(),
+                Line::Down(button) => format!("down {button}\n"),
+                Line::Up(button) => format!("up {button}\n"),
                 Line::Wheel(0) => String::new(),
                 Line::Wheel(steps) => format!("wheel {steps}\n"),
                 Line::Part(x, y, zoom) => format!("strip {x} {y} {zoom}\n"),
@@ -368,48 +420,52 @@ impl State {
         self.say(Line::Part(x, y, new));
     }
 
-    /// Nothing holds the button of the mouse any more.
+    /// Nothing holds a button of the mouse any more.
     fn let_go(&mut self) {
         (self.held, self.click, self.wheel, self.pressed) = (false, false, false, false);
+        self.right = (false, false);
     }
 
-    /// Something changes what holds the mouse button.
+    /// Something changes what holds the buttons of the mouse.
     fn button(&mut self, change: impl FnOnce(&mut State)) {
         if !self.open {
             return;
         }
-        let was = self.down();
+        let was = [self.down(), self.right_down()];
         change(self);
-        match (was, self.down()) {
-            (false, true) => self.say(Line::Down),
-            (true, false) => self.say(Line::Up),
-            _ => {}
+        let now = [self.down(), self.right_down()];
+        for (button, (was, now)) in [1, 3].into_iter().zip(was.into_iter().zip(now)) {
+            match (was, now) {
+                (false, true) => self.say(Line::Down(button)),
+                (true, false) => self.say(Line::Up(button)),
+                _ => {}
+            }
         }
     }
 
-    /// What the touchpad made of the pads.
-    fn touch(&mut self, out: Option<Out>) {
+    /// What the stick and its three pads made of what the pads said.
+    fn touch(&mut self, out: Out) {
         match out {
-            // up on the pads is up on the screen
-            Some(Out::Move { dx, dy }) => self.step(dx, dy.saturating_neg()),
-            Some(Out::Tap) if self.taps && !self.down() => {
-                self.say(Line::Down);
-                self.say(Line::Up);
-                self.tapped = self.open.then(Instant::now);
-            }
-            Some(Out::Down) => self.button(|s| s.pressed = true),
-            Some(Out::Up) => self.button(|s| s.pressed = false),
-            Some(Out::Tap) | None => {}
+            // up on the pad is up on the screen
+            Out::Move { dx, dy } => self.step(dx, dy.saturating_neg()),
+            Out::Down(Button::Left) => self.button(|s| s.pressed = true),
+            Out::Up(Button::Left) => self.button(|s| s.pressed = false),
+            Out::Down(Button::Right) => self.button(|s| s.right.1 = true),
+            Out::Up(Button::Right) => self.button(|s| s.right.1 = false),
+            // the middle one comes as a click only: nothing of ours holds it
+            Out::Down(Button::Middle) => self.say(Line::Down(2)),
+            Out::Up(Button::Middle) => self.say(Line::Up(2)),
+            Out::Wheel(steps) => self.say(Line::Wheel(steps)),
         }
     }
 
     fn touches(&mut self, outs: Option<Outs>) {
-        for out in outs.into_iter().flatten() {
+        for out in outs.into_iter().flatten().flatten() {
             self.touch(out);
         }
     }
 
-    /// The touchpad counts in milliseconds.
+    /// The stick counts in milliseconds.
     fn clock(&self) -> u64 {
         self.began.elapsed().as_millis() as u64
     }
@@ -421,17 +477,18 @@ impl State {
     }
 
     fn pad_at(&mut self, at: u64, pad: Pad) {
-        let outs = self.touchpad.as_mut().map(|pads| pads.hear(at, pad));
+        let outs = self.stick.as_mut().map(|stick| stick.hear(at, pad));
         self.touches(outs);
     }
 
-    /// Time went by: the pointer glides on, and a touch that is over can have been a tap.
+    /// Time went by: the pointer goes on while the finger is away from the stick, and a button whose
+    /// finger went goes up.
     pub(super) fn tick(&mut self) {
         self.tick_at(self.clock());
     }
 
     fn tick_at(&mut self, at: u64) {
-        let outs = self.touchpad.as_mut().map(|pads| pads.tick(at));
+        let outs = self.stick.as_mut().map(|stick| stick.tick(at));
         self.touches(outs);
     }
 
@@ -454,11 +511,12 @@ impl State {
             CC_ENCODER_1 => self.step(decode_rel(value).saturating_mul(KNOB), 0),
             // to the right is up, as with a knob for the height
             CC_ENCODER_2 => self.step(0, decode_rel(value).saturating_mul(-KNOB)),
+            CC_ENCODER_3 => self.turn(decode_rel(value)),
             // to the right is down, as in a list
             CC_JOG_WHEEL => self.say(Line::Wheel(decode_rel(value).saturating_neg())),
             CC_JOG_PRESS => self.button(|s| s.wheel = down),
             CC_SCREEN_BOT_1 => self.button(|s| s.click = down),
-            CC_SCREEN_BOT_2 if down && self.touchpad.is_some() => self.taps = !self.taps,
+            CC_SCREEN_BOT_2 => self.button(|s| s.right.0 = down),
             CC_SCREEN_BOT_3 if down => self.zoom(),
             CC_SCREEN_BOT_4 if down => self.button(|s| s.held = !s.held),
             _ => {}
@@ -468,13 +526,8 @@ impl State {
 
     /// The lights of the eight buttons below the screen.
     pub(super) fn lights(&self) -> [u8; 8] {
-        let taps = match (self.touchpad.is_some(), self.taps) {
-            (false, _) => 0,
-            (true, true) => GREEN_LIT,
-            (true, false) => LIT,
-        };
         let hold = if self.held { AMBER_LIT } else { LIT };
-        [LIT, taps, LIT, hold, 0, 0, 0, LIT]
+        [LIT, LIT, LIT, hold, 0, 0, 0, LIT]
     }
 
     /// The program has the window open, or has it open again. `saved`: where the player left this plugin's
@@ -486,7 +539,10 @@ impl State {
         self.place = before.unwrap_or(Place::new(size)).inside(size);
         self.line.clear();
         // held when the window went: the program may still have the button, and would drag from now on
-        let up = self.down().then_some(Line::Up);
+        let ups = [
+            self.down().then_some(Line::Up(1)),
+            self.right_down().then_some(Line::Up(3)),
+        ];
         self.let_go();
         self.rest = (0, 0);
         let Place {
@@ -495,7 +551,7 @@ impl State {
             zoom,
         } = self.place;
         // the program starts at the top left, with the mouse outside
-        self.lines = up.into_iter().collect();
+        self.lines = ups.into_iter().flatten().collect();
         self.lines.extend([
             Line::Part(part.0, part.1, zoom),
             Line::At(pointer.0, pointer.1),
@@ -540,17 +596,16 @@ impl State {
             Some(head) => (on_screen(pointer, (head.x, head.y), head.zoom), (0, 0)),
             None => (on_screen(pointer, part, zoom), (0, 0)),
         };
-        let tapped = |at: Instant| now.saturating_duration_since(at) < TAPPED;
         Shot {
             line: self.line.clone(),
             notice: self.notice.as_ref().and_then(fresh).unwrap_or_default(),
             names: self.names.is_some_and(names),
             pointer: picture.then_some(pointer),
             at,
-            tapped: picture && self.tapped.is_some_and(tapped),
             down: self.down(),
+            right: self.right_down(),
+            wheel: self.stick.as_ref().is_some_and(Stick::scrolls),
             held: self.held,
-            taps: self.touchpad.is_some().then_some(self.taps),
             zoom: self.place.zoom,
             count: head.map(|head| head.count),
         }
@@ -570,13 +625,12 @@ pub(super) struct Shot {
     /// Where on the screen the picture's part for the screen begins: 0, 0 when it is of the part that
     /// the player is at.
     pub(super) at: (i32, i32),
-    /// A tap clicked just now.
-    pub(super) tapped: bool,
-    /// The mouse button.
+    /// The left button of the mouse is down, the right one is.
     pub(super) down: bool,
+    pub(super) right: bool,
+    /// The stick is the wheel now.
+    pub(super) wheel: bool,
     pub(super) held: bool,
-    /// None: no touchpad.
-    pub(super) taps: Option<bool>,
     pub(super) zoom: u32,
     /// Of the window's picture. None: there is none.
     pub(super) count: Option<u32>,

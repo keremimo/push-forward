@@ -240,11 +240,19 @@ Velocity = pressure (1–127). Aftertouch = poly pressure (0xA0).
     and comes 38-45 ms after the note. It counts from where the finger is at that moment, not from where
     it landed. The next word comes about 25 ms later. For a fast finger the numbers run behind and then
     catch up: their sum is right, the speed between two words is not (up to twice the real one). Where
-    on the pad the finger landed, nothing says.
+    on the pad the finger landed, nothing says. No dead zone around that place: in 64 crossings of a
+    whole pad the last number was short by 1.7, and by 5 ms of the finger's speed.
   - Channel pressure: 0-127. A finger that points peaks at 41-74. A tap peaks at 23-54 and lasts
     35-56 ms. A firm press is at 127 within 55 ms and stays at 120-127. A hard fast sweep can land on a
     pad with 127 and stay above 110 for 50 ms.
   - Over an edge with a firm finger: note off and note on in the same millisecond, on the same channel,
     and the pressure says 0 and then its value again. With a light fast finger the next pad comes 5-30 ms
     later (70 at most), on another channel. Through a corner it can be more than 100 ms.
+  - The note's velocity: skin that only lies on a pad gives 1, with pressure 0. A tap gives 46-54, a
+    firm press 66 and more. A finger that slides onto a pad from the one beside it gives 38-73.
+  - At such a change of pad, all in one millisecond and on one channel: pressure 0, note off, pressure
+    0, CC 74 of the new pad, note on, pressure.
+  - On one pad, a moving finger gets a new bend or a new CC 74 every 6 to 13 ms, in steps of 1 to 5.
+    Both count about 6 for a millimetre. That is what the stick of the plugin's window uses
+    (`crates/push-midi/src/stick.rs`).
   - The recordings: `crates/push-midi/tests/pads/slides.txt` and `use.txt`.

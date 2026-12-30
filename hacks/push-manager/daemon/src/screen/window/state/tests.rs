@@ -6,7 +6,7 @@ const SIZE: (i32, i32) = (1200, 700);
 /// A layout whose window is open: 1200 x 700 pixels, never open before, and the program knows where
 /// the mouse is.
 fn open() -> State {
-    let mut s = State::new(1, "0/1/Bass".into(), true);
+    let mut s = State::new(1, "0/1/Bass".into(), true, SPEED);
     s.opened(SIZE, None);
     assert_eq!(s.take(), "strip 0 0 100\nat 480 80\n");
     s
@@ -67,7 +67,7 @@ fn the_part_follows_the_mouse_and_moves_as_little_as_it_can() {
 
 #[test]
 fn nothing_is_said_before_the_window_is_open() {
-    let mut s = State::new(1, "key".into(), true);
+    let mut s = State::new(1, "key".into(), true, SPEED);
     assert_eq!(s.line, LOOKING);
     turn(&mut s, CC_ENCODER_1, &[1, 5]);
     s.key(CC_SCREEN_BOT_1, 127, false);
@@ -75,8 +75,9 @@ fn nothing_is_said_before_the_window_is_open() {
     s.key(CC_SCREEN_BOT_4, 127, false);
     s.key(CC_JOG_WHEEL, 1, false);
     s.pad(Pad::Press {
-        note: 40,
+        note: NOTES.left,
         channel: 1,
+        velocity: 90,
     });
     assert!(!s.waits());
     assert_eq!(s.take(), "");
@@ -137,9 +138,9 @@ fn zoom_keeps_the_mouse_where_it_is_on_the_screen() {
     turn(&mut s, CC_ENCODER_1, &[1]);
     assert_eq!(s.take(), "at 482 80\n");
     // a finger that moves one pixel of the screen at a time loses nothing
-    s.touch(Some(Out::Move { dx: 1, dy: 0 }));
+    s.touch(Out::Move { dx: 1, dy: 0 });
     assert_eq!(s.take(), "");
-    s.touch(Some(Out::Move { dx: 1, dy: 0 }));
+    s.touch(Out::Move { dx: 1, dy: 0 });
     assert_eq!(s.take(), "at 483 80\n");
     // half as large: the whole width fits, so the window is in the middle
     s.key(CC_SCREEN_BOT_3, 127, false);
@@ -169,10 +170,11 @@ fn click_hold_and_the_wheel_share_one_mouse_button() {
     s.key(CC_SCREEN_BOT_4, 0, false);
     assert_eq!((s.take().as_str(), s.lights()[3]), ("down 1\n", AMBER_LIT));
     turn(&mut s, CC_ENCODER_1, &[2]);
-    // CLICK and a tap change nothing while it is held
+    // CLICK and the left pad change nothing while it is held
     s.key(CC_SCREEN_BOT_1, 127, false);
     s.key(CC_SCREEN_BOT_1, 0, false);
-    s.touch(Some(Out::Tap));
+    s.touch(Out::Down(Button::Left));
+    s.touch(Out::Up(Button::Left));
     assert_eq!(s.take(), "at 488 80\n");
     s.key(CC_SCREEN_BOT_4, 127, false);
     assert_eq!((s.take().as_str(), s.lights()[3]), ("up 1\n", LIT));
@@ -211,143 +213,193 @@ fn the_big_wheel_is_the_mouse_wheel() {
 }
 
 #[test]
-fn a_tap_on_the_touchpad_clicks_if_the_player_wants_it() {
+fn the_pads_beside_the_stick_are_the_buttons_of_the_mouse() {
     let mut s = open();
-    assert_eq!(s.lights(), [LIT, GREEN_LIT, LIT, LIT, 0, 0, 0, LIT]);
-    s.touch(Some(Out::Tap));
-    assert_eq!(s.take(), "down 1\nup 1\n");
-    // up on the pads is up on the screen
-    s.touch(Some(Out::Move { dx: 10, dy: 5 }));
+    assert_eq!(s.lights(), [LIT, LIT, LIT, LIT, 0, 0, 0, LIT]);
+    // up on the pad is up on the screen
+    s.touch(Out::Move { dx: 10, dy: 5 });
     assert_eq!(s.take(), "at 490 75\n");
-    s.touch(None);
+    s.touch(Out::Down(Button::Left));
+    assert_eq!(s.take(), "down 1\n");
+    s.touch(Out::Down(Button::Right));
+    assert_eq!(s.take(), "down 3\n");
+    let shot = s.shot(None, Instant::now());
+    assert!(shot.down && shot.right && !shot.wheel);
+    s.touch(Out::Up(Button::Left));
+    s.touch(Out::Up(Button::Right));
+    assert_eq!(s.take(), "up 1\nup 3\n");
+    // the middle one is a click, nothing holds it
+    s.touch(Out::Down(Button::Middle));
+    s.touch(Out::Up(Button::Middle));
+    assert_eq!(s.take(), "down 2\nup 2\n");
+    // the stick as the wheel: steps that follow each other are one line
+    s.touch(Out::Wheel(2));
+    s.touch(Out::Wheel(1));
+    assert_eq!(s.take(), "wheel 3\n");
+    // RIGHT below the screen is the right button too. It is down while one of the two holds it
     s.key(CC_SCREEN_BOT_2, 127, false);
+    assert_eq!(s.take(), "down 3\n");
+    s.touch(Out::Down(Button::Right));
     s.key(CC_SCREEN_BOT_2, 0, false);
-    assert_eq!(s.lights()[1], LIT);
-    s.touch(Some(Out::Tap));
     assert_eq!(s.take(), "");
-    s.key(CC_SCREEN_BOT_2, 127, false);
-    assert_eq!(s.lights()[1], GREEN_LIT);
+    s.touch(Out::Up(Button::Right));
+    assert_eq!(s.take(), "up 3\n");
 }
 
-#[test]
-fn pads_of_the_region_are_the_touchpad_and_the_others_are_not() {
-    let mut s = open();
-    // the times are made up, in milliseconds: no test waits, and none depends on a busy computer
-    let press = |note: u8| Pad::Press { note, channel: 1 };
-    let tap = |s: &mut State, at: u64, note: u8| {
-        s.pad_at(at, press(note));
-        s.pad_at(at + 50, Pad::Release { note });
-        s.tick_at(at + 60); // too early: the finger can still land on the pad beside it
-        assert_eq!(s.take(), "");
-        s.tick_at(at + 200);
-        s.take()
-    };
-    assert_eq!(tap(&mut s, 0, 40), "down 1\nup 1\n");
-    assert_eq!(tap(&mut s, 1000, 67), "down 1\nup 1\n");
-    // Live plays these
-    assert_eq!(tap(&mut s, 2000, 36), "");
-    assert_eq!(tap(&mut s, 3000, 39), "");
-    assert_eq!(tap(&mut s, 4000, 68), "");
-    // a finger that stays is no tap
-    s.pad_at(5000, press(40));
-    s.pad_at(5600, Pad::Release { note: 40 });
-    s.tick_at(6000);
-    assert_eq!(s.take(), "");
-    // from one pad to the next one: the mouse goes that way, and that is no tap. The pads say how
-    // far the finger went sideways since it landed, first 41 ms after it did
-    let bend = |value: i32| Pad::Bend { channel: 1, value };
-    s.pad_at(7000, press(40));
-    s.pad_at(7041, bend(0));
-    for n in 1..=10 {
-        s.pad_at(7041 + n * 6, bend(n as i32 * 12));
-    }
-    s.pad_at(7110, Pad::Release { note: 40 });
-    s.pad_at(7110, press(41));
-    s.pad_at(7151, bend(0));
-    for n in 1..=8 {
-        s.pad_at(7151 + n * 6, bend(n as i32 * 12));
-    }
-    s.pad_at(7210, Pad::Release { note: 41 });
-    for at in (7216..7400).step_by(16) {
-        s.tick_at(at);
-    }
-    let said = s.take();
-    assert!(said.starts_with("at ") && !said.contains("down"), "{said}");
-    // 1.3 pads of 120 pixels, and more than that for a finger this fast
-    let went = s.place.pointer.0 - 480;
-    assert!((150..=420).contains(&went), "{went}");
-    assert_eq!(s.place.pointer.1, 80, "and not up or down");
-}
-
-#[test]
-fn a_firm_press_holds_the_button_until_it_is_light_again() {
-    let mut s = open();
-    // taps are off: a press clicks all the same
-    s.key(CC_SCREEN_BOT_2, 127, false);
-    let force = |value: u8| Pad::Force {
-        channel: 3,
-        note: None,
-        value,
-    };
+/// A finger lands as the Push says it: its place on the pad, then the note.
+fn land(s: &mut State, at: u64, note: u8, channel: u8) {
+    s.pad_at(at, Pad::Slide { channel, value: 64 });
+    let velocity = 40;
     s.pad_at(
-        0,
+        at,
         Pad::Press {
-            note: 49,
-            channel: 3,
+            note,
+            channel,
+            velocity,
         },
     );
-    s.pad_at(100, force(10));
-    assert_eq!(s.take(), "");
-    // a finger that points presses this much too: no button
-    s.pad_at(150, force(80));
-    s.pad_at(300, force(80));
-    assert_eq!(s.take(), "");
-    // firm, and for a moment: a finger that lands hard is over it sooner
-    s.pad_at(350, force(125));
-    s.pad_at(380, force(125));
-    assert_eq!(s.take(), "");
-    s.pad_at(410, force(125));
-    assert_eq!(s.take(), "down 1\n");
-    assert!(s.shot(None, Instant::now()).down);
-    s.pad_at(500, force(5));
-    s.tick_at(700);
-    assert_eq!(s.take(), "up 1\n");
-    // the window goes while a finger presses: the button is not held for ever
-    s.pad_at(800, force(5));
-    s.pad_at(900, force(125));
-    s.pad_at(960, force(125));
-    assert_eq!(s.take(), "down 1\n");
-    s.closed();
-    assert!(!s.shot(None, Instant::now()).down);
+}
+
+/// Pictures until `to`, one every 16 ms.
+fn pictures(s: &mut State, from: u64, to: u64) {
+    for at in (from..=to).step_by(16) {
+        s.tick_at(at);
+    }
 }
 
 #[test]
-fn without_a_touchpad_the_knobs_still_work() {
-    let mut s = State::new(1, "key".into(), false);
+fn the_corner_pad_is_the_stick_and_the_pads_of_live_are_nothing_here() {
+    let mut s = open();
+    // the times are made up, in milliseconds: no test waits, and none depends on a busy computer.
+    // A finger on the stick goes 3 mm to the right of where it landed, and stays: the pointer goes
+    // right, on and on
+    land(&mut s, 0, NOTES.stick, 1);
+    pictures(&mut s, 16, 300);
+    assert_eq!(s.take(), "");
+    s.pad_at(
+        300,
+        Pad::Bend {
+            channel: 1,
+            value: 18,
+        },
+    );
+    pictures(&mut s, 316, 1300);
+    s.pad_at(1300, Pad::Release { note: NOTES.stick });
+    let went = s.place.pointer.0 - 480;
+    assert!((235..=255).contains(&went), "{went}");
+    assert_eq!(s.place.pointer.1, 80, "and not up or down");
+    assert_eq!(s.take(), format!("at {} 80\n", 480 + went));
+    // in the air the pointer stands
+    pictures(&mut s, 1316, 1600);
+    assert_eq!(s.take(), "");
+    // the three pads beside it
+    let mut press = |at: u64, note: u8| {
+        land(&mut s, at, note, 2);
+        s.pad_at(at + 100, Pad::Release { note });
+        pictures(&mut s, at + 116, at + 300);
+        s.take()
+    };
+    assert_eq!(press(2000, NOTES.left), "down 1\nup 1\n");
+    assert_eq!(press(3000, NOTES.right), "down 3\nup 3\n");
+    // the wheel's pad alone and short is the middle button
+    assert_eq!(press(4000, NOTES.scroll), "down 2\nup 2\n");
+    // Live plays all the others
+    for (at, note) in (5000..).step_by(1000).zip([36, 41, 49, 52, 58, 59, 99]) {
+        assert_eq!(press(at, note), "", "{note}");
+    }
+}
+
+#[test]
+fn the_wheels_pad_and_the_stick_turn_the_wheel() {
+    let mut s = open();
+    land(&mut s, 0, NOTES.stick, 1);
+    land(&mut s, 200, NOTES.scroll, 2);
+    assert!(s.shot(None, Instant::now()).wheel, "the pointer says so");
+    // the stick up: the wheel up, and the pointer stands
+    s.pad_at(
+        300,
+        Pad::Slide {
+            channel: 1,
+            value: 90,
+        },
+    );
+    pictures(&mut s, 316, 1300);
+    let said = s.take();
+    let steps: i32 = said
+        .trim()
+        .strip_prefix("wheel ")
+        .and_then(|n| n.parse().ok())
+        .expect(&said);
+    assert!((10..=25).contains(&steps), "{said}");
+    assert_eq!(s.place.pointer, (480, 80));
+    s.pad_at(1300, Pad::Release { note: NOTES.scroll });
+    s.pad_at(1300, Pad::Release { note: NOTES.stick });
+    pictures(&mut s, 1316, 1600);
+    assert_eq!(
+        s.take(),
+        "",
+        "no click of the middle button: the wheel was used"
+    );
+    assert!(!s.shot(None, Instant::now()).wheel);
+}
+
+#[test]
+fn a_window_that_goes_lets_the_buttons_go() {
+    let held = || {
+        let mut s = open();
+        s.touch(Out::Down(Button::Left));
+        s.touch(Out::Down(Button::Right));
+        assert_eq!(s.take(), "down 1\ndown 3\n");
+        let shot = s.shot(None, Instant::now());
+        assert!(shot.down && shot.right);
+        s
+    };
+    // the window goes while fingers press: no button is held for ever
+    let mut s = held();
+    s.closed();
+    let shot = s.shot(None, Instant::now());
+    assert!(!shot.down && !shot.right);
+    // it comes again while they press: the program may still have them, and gets them up first
+    let mut s = held();
+    s.opened(SIZE, None);
+    assert_eq!(s.take(), "up 1\nup 3\nstrip 0 0 100\nat 480 80\n");
+    // the fingers go later: nothing more to say
+    s.touch(Out::Up(Button::Left));
+    s.touch(Out::Up(Button::Right));
+    assert_eq!(s.take(), "");
+}
+
+#[test]
+fn without_the_pads_the_knobs_still_work() {
+    let mut s = State::new(1, "key".into(), false, SPEED);
     let now = Instant::now();
     assert_eq!(s.shot(None, now).notice, NO_PADS);
     assert_eq!(s.shot(None, now + NOTICE).notice, "");
     s.opened(SIZE, None);
     s.take();
-    assert_eq!(s.lights(), [LIT, 0, LIT, LIT, 0, 0, 0, LIT]);
-    assert_eq!(s.shot(None, now).taps, None);
-    s.pad_at(
-        0,
-        Pad::Press {
-            note: 40,
-            channel: 1,
-        },
-    );
-    s.pad_at(50, Pad::Release { note: 40 });
+    assert_eq!(s.lights(), [LIT, LIT, LIT, LIT, 0, 0, 0, LIT]);
+    // all pads are Live's: the left one of ours is no button
+    land(&mut s, 0, NOTES.left, 1);
+    s.pad_at(50, Pad::Release { note: NOTES.left });
     s.tick_at(300);
-    s.key(CC_SCREEN_BOT_2, 127, false);
     assert_eq!(s.take(), "");
+    // RIGHT below the screen works all the same
+    s.key(CC_SCREEN_BOT_2, 127, false);
+    s.key(CC_SCREEN_BOT_2, 0, false);
+    assert_eq!(s.take(), "down 3\nup 3\n");
+    // and knob 3 has no stick to set
+    turn(&mut s, CC_ENCODER_3, &[60]);
+    assert_eq!(
+        (s.speed, s.shot(None, now).notice.as_str()),
+        (SPEED, NO_PADS)
+    );
     // but playing is a touch: the layout stays open
     let before = s.touched;
     sleep(Duration::from_millis(5));
     s.pad(Pad::Press {
         note: 36,
         channel: 0,
+        velocity: 90,
     });
     s.tick();
     assert!(s.touched > before);
@@ -427,25 +479,51 @@ fn a_picture_of_another_part_goes_to_its_place_and_the_pointer_never_waits() {
 }
 
 #[test]
-fn a_tap_that_clicks_shows_for_a_moment() {
+fn knob_3_sets_the_speed_of_the_stick() {
+    // the way of the pointer in one second, with the finger 3 mm from the stick. `at`: the stick's
+    // clock never goes back
+    let way = |s: &mut State, at: u64| {
+        s.opened(SIZE, None);
+        let from = s.place.pointer.0;
+        land(s, at, NOTES.stick, 1);
+        let bend = Pad::Bend {
+            channel: 1,
+            value: 18,
+        };
+        s.pad_at(at + 300, bend);
+        pictures(s, at + 316, at + 1300);
+        s.pad_at(at + 1300, Pad::Release { note: NOTES.stick });
+        s.place.pointer.0 - from
+    };
     let mut s = open();
-    let now = Instant::now();
-    assert!(!s.shot(None, now).tapped);
-    s.touch(Some(Out::Tap));
-    assert_eq!(s.take(), "down 1\nup 1\n");
-    let at = Instant::now();
-    assert!(s.shot(None, at).tapped);
-    assert!(!s.shot(None, at + TAPPED).tapped, "and goes by itself");
-    // a tap that does not click shows nothing: taps are off
-    let mut s = open();
-    s.key(CC_SCREEN_BOT_2, 127, false);
-    s.touch(Some(Out::Tap));
-    assert!(!s.shot(None, Instant::now()).tapped);
-    // and no window, no pointer
-    let mut s = open();
-    s.touch(Some(Out::Tap));
-    s.closed();
-    assert!(!s.shot(None, Instant::now()).tapped);
+    // a little turn is none: the knob counts fine steps
+    turn(&mut s, CC_ENCODER_3, &[1, 1, 1]);
+    assert_eq!(
+        (s.speed, s.shot(None, Instant::now()).notice.as_str()),
+        (SPEED, "")
+    );
+    turn(&mut s, CC_ENCODER_3, &[9]);
+    assert_eq!(s.speed, SPEED + 1);
+    assert_eq!(s.shot(None, Instant::now()).notice, "Stick speed 6 of 9");
+    // to the left is slower, and both ends are ends
+    turn(&mut s, CC_ENCODER_3, &[116; 30]);
+    assert_eq!(s.shot(None, Instant::now()).notice, "Stick speed 1 of 9");
+    let slow = way(&mut s, 0);
+    turn(&mut s, CC_ENCODER_3, &[60; 10]);
+    assert_eq!(s.shot(None, Instant::now()).notice, "Stick speed 9 of 9");
+    let fast = way(&mut s, 2000);
+    assert!(
+        (90..=110).contains(&slow) && (570..=630).contains(&fast),
+        "{slow} {fast}"
+    );
+    // a new layout has the speed that it is given: the player's of the last time
+    let mut next = State::new(2, "key".into(), true, s.speed);
+    assert_eq!(way(&mut next, 0), fast);
+    // and a number that says nothing is the fastest, no more
+    assert_eq!(
+        State::new(3, "key".into(), true, 900).speed,
+        SPEEDS.len() - 1
+    );
 }
 
 #[test]
@@ -456,7 +534,7 @@ fn what_a_picture_is_made_of() {
     assert_eq!((first.pointer, first.count), (Some((480, 80)), None));
     assert!(first.names, "they show at the start");
     assert!(!s.shot(None, now + NAMES).names);
-    assert_eq!((first.zoom, first.taps), (100, Some(true)));
+    assert_eq!(first.zoom, 100);
     // the picture that is there has another zoom than we asked for last: the mouse is drawn where
     // it is on that one, and the picture stays where it is
     let head = Head {
@@ -497,7 +575,7 @@ fn what_a_picture_is_made_of() {
 
 #[test]
 fn the_place_of_another_day_and_the_place_of_today() {
-    let mut s = State::new(1, "key".into(), true);
+    let mut s = State::new(1, "key".into(), true, SPEED);
     let saved = Place {
         pointer: (500, 550),
         part: (200, 500),
@@ -524,7 +602,7 @@ fn the_place_of_another_day_and_the_place_of_today() {
 
 #[test]
 fn a_question_away_from_the_window_takes_the_mouse_there() {
-    let mut closed = State::new(1, "key".into(), true);
+    let mut closed = State::new(1, "key".into(), true, SPEED);
     closed.look_at((1279, 812));
     assert_eq!(closed.take(), "", "no window, nothing to look at");
 
@@ -549,7 +627,7 @@ fn a_question_away_from_the_window_takes_the_mouse_there() {
 
 #[test]
 fn a_window_of_another_size_keeps_the_mouse_inside() {
-    let mut s = State::new(1, "key".into(), true);
+    let mut s = State::new(1, "key".into(), true, SPEED);
     let saved = Place {
         pointer: (500, 550),
         part: (200, 500),
@@ -578,7 +656,7 @@ fn a_window_of_another_size_keeps_the_mouse_inside() {
         part: (i32::MIN, i32::MAX),
         zoom: 50,
     };
-    let mut s = State::new(1, "key".into(), true);
+    let mut s = State::new(1, "key".into(), true, SPEED);
     s.opened(SIZE, Some(wild));
     assert_eq!(s.place.pointer, (1199, 0));
     turn(&mut s, CC_ENCODER_1, &[63, 65]);
@@ -594,15 +672,24 @@ fn lines_that_nobody_takes_do_not_pile_up() {
     assert!(s.lines.len() <= LINES + 1, "{}", s.lines.len());
     assert_eq!(
         s.lines.last(),
-        Some(&Line::Up),
+        Some(&Line::Up(1)),
         "the button is up at the end"
     );
+    // the same with both buttons, in turns: each is up at the end, and said once
+    for _ in 0..LINES * 2 {
+        s.key(CC_SCREEN_BOT_1, 127, false);
+        s.key(CC_SCREEN_BOT_2, 127, false);
+        s.key(CC_SCREEN_BOT_1, 0, false);
+        s.key(CC_SCREEN_BOT_2, 0, false);
+    }
+    assert!(s.lines.len() <= LINES + 2, "{}", s.lines.len());
+    assert_eq!(s.lines[s.lines.len() - 2..], [Line::Up(1), Line::Up(3)]);
     // one request takes what fits, the next one the rest
     let mut s = open();
     for n in 0..80 {
         s.say(Line::At(10_000 + n, 20_000));
-        s.say(Line::Down);
-        s.say(Line::Up);
+        s.say(Line::Down(1));
+        s.say(Line::Up(1));
     }
     let mut all = String::new();
     while s.waits() {
