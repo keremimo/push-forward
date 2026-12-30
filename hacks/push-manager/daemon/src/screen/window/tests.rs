@@ -288,6 +288,47 @@ fn picture(b: &Bench, (red, green, blue): (u8, u8, u8), count: u32) -> Arc<File>
     Arc::new(file)
 }
 
+/// As `picture`, with the columns 100 to 109 of the screen's part in blue.
+fn striped(b: &Bench, count: u32) -> Arc<File> {
+    let file = picture(b, (255, 0, 0), count);
+    let mut pixels = Vec::new();
+    let head = strip::read(&file, &mut pixels).unwrap();
+    for row in pixels.chunks_exact_mut(strip::WIDE * 4) {
+        let from = (strip::MORE.0 + 100) * 4;
+        for pixel in row[from..from + 40].chunks_exact_mut(4) {
+            pixel.copy_from_slice(&[255, 0, 0, 0]);
+        }
+    }
+    strip::show(&file, head, &pixels).unwrap();
+    file
+}
+
+#[test]
+fn the_picture_goes_with_the_part_before_the_next_one_comes() {
+    let b = bench(Some(true));
+    b.open();
+    let red = |at: Option<(u8, u8, u8)>| at.is_some_and(|(r, _, b)| r > 200 && b < 40);
+    let blue = |at: Option<(u8, u8, u8)>| at.is_some_and(|(r, _, b)| r < 40 && b > 200);
+    b.p.app.strip.set(Some(striped(&b, 2)));
+    until("the window's picture", || blue(b.pixel(105, 40)));
+    assert!(red(b.pixel(99, 40)) && red(b.pixel(110, 40)));
+    // the pointer goes right, into the edge: 332 pixels, so the part goes 12 with it
+    b.p.button(0, CC_ENCODER_1, 63);
+    b.p.button(0, CC_ENCODER_1, 20);
+    // in one request or in two: the knob turned twice
+    until("the program hears of the new part", || {
+        b.asked().iter().any(|a| a.contains("strip 12 0 100\n"))
+    });
+    assert_eq!(b.state(|s| s.place.pointer), (812, 80));
+    // the program has not made a picture of that part yet. The one that is there is 12 pixels
+    // further left, and the pointer is where it is
+    until("the picture went with it", || blue(b.pixel(88, 40)));
+    assert!(red(b.pixel(87, 40)) && blue(b.pixel(97, 40)) && red(b.pixel(98, 40)));
+    assert_eq!(b.pixel(800, 80), Some((0, 0, 0)), "the tip of the pointer");
+    // what it has more than the screen is at the right edge now, not black
+    assert!(red(b.pixel(959, 40)));
+}
+
 #[test]
 fn what_live_keeps_and_what_the_layout_takes() {
     let with = pass(true);

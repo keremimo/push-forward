@@ -253,15 +253,30 @@ fn pads_of_the_region_are_the_touchpad_and_the_others_are_not() {
     s.pad_at(5600, Pad::Release { note: 40 });
     s.tick_at(6000);
     assert_eq!(s.take(), "");
-    // from one pad to the next one: the mouse goes that way, and that is no tap
+    // from one pad to the next one: the mouse goes that way, and that is no tap. The pads say how
+    // far the finger went sideways since it landed, first 41 ms after it did
+    let bend = |value: i32| Pad::Bend { channel: 1, value };
     s.pad_at(7000, press(40));
-    s.pad_at(7050, Pad::Release { note: 40 });
-    s.pad_at(7080, press(41));
-    s.pad_at(7130, Pad::Release { note: 41 });
-    s.tick_at(7400);
+    s.pad_at(7041, bend(0));
+    for n in 1..=10 {
+        s.pad_at(7041 + n * 6, bend(n as i32 * 12));
+    }
+    s.pad_at(7110, Pad::Release { note: 40 });
+    s.pad_at(7110, press(41));
+    s.pad_at(7151, bend(0));
+    for n in 1..=8 {
+        s.pad_at(7151 + n * 6, bend(n as i32 * 12));
+    }
+    s.pad_at(7210, Pad::Release { note: 41 });
+    for at in (7216..7400).step_by(16) {
+        s.tick_at(at);
+    }
     let said = s.take();
     assert!(said.starts_with("at ") && !said.contains("down"), "{said}");
-    assert!(s.place.pointer.0 > 480, "to the right");
+    // 1.3 pads of 120 pixels, and more than that for a finger this fast
+    let went = s.place.pointer.0 - 480;
+    assert!((150..=420).contains(&went), "{went}");
+    assert_eq!(s.place.pointer.1, 80, "and not up or down");
 }
 
 #[test]
@@ -283,15 +298,24 @@ fn a_firm_press_holds_the_button_until_it_is_light_again() {
     );
     s.pad_at(100, force(10));
     assert_eq!(s.take(), "");
+    // a finger that points presses this much too: no button
     s.pad_at(150, force(80));
+    s.pad_at(300, force(80));
+    assert_eq!(s.take(), "");
+    // firm, and for a moment: a finger that lands hard is over it sooner
+    s.pad_at(350, force(125));
+    s.pad_at(380, force(125));
+    assert_eq!(s.take(), "");
+    s.pad_at(410, force(125));
     assert_eq!(s.take(), "down 1\n");
     assert!(s.shot(None, Instant::now()).down);
-    s.pad_at(300, force(5));
-    s.tick_at(500);
+    s.pad_at(500, force(5));
+    s.tick_at(700);
     assert_eq!(s.take(), "up 1\n");
     // the window goes while a finger presses: the button is not held for ever
-    s.pad_at(600, force(5));
-    s.pad_at(700, force(90));
+    s.pad_at(800, force(5));
+    s.pad_at(900, force(125));
+    s.pad_at(960, force(125));
     assert_eq!(s.take(), "down 1\n");
     s.closed();
     assert!(!s.shot(None, Instant::now()).down);
@@ -357,6 +381,74 @@ fn which_buttons_end_the_layout() {
 }
 
 #[test]
+fn a_picture_of_another_part_goes_to_its_place_and_the_pointer_never_waits() {
+    let mut s = open();
+    let now = Instant::now();
+    let head = |x: i32, y: i32, zoom: u32| Head {
+        count: 2,
+        x,
+        y,
+        zoom,
+        width: 1200,
+        height: 700,
+        over: false,
+    };
+    // the picture is of the part that the player is at
+    let shot = s.shot(Some(&head(0, 0, 100)), now);
+    assert_eq!((shot.pointer, shot.at), (Some((480, 80)), (0, 0)));
+    // to the right, into the edge: the part goes with the mouse
+    s.step(350, 0);
+    assert_eq!((s.place.pointer, s.place.part), ((830, 80), (30, 0)));
+    // the picture is still the old one. It is 30 pixels further left now, and the mouse is where
+    // it is: 160 pixels from the edge, at once
+    let shot = s.shot(Some(&head(0, 0, 100)), now);
+    assert_eq!((shot.pointer, shot.at), (Some((800, 80)), (-30, 0)));
+    // the next picture is of the new part: nothing on the screen moves when it comes
+    let next = s.shot(Some(&head(30, 0, 100)), now);
+    assert_eq!((next.pointer, next.at), (Some((800, 80)), (0, 0)));
+    // down too, and at twice the size a pixel of the window is two of the screen
+    s.step(0, 100);
+    assert_eq!(s.place.part, (30, 60));
+    let shot = s.shot(Some(&head(30, 0, 100)), now);
+    assert_eq!((shot.pointer, shot.at), (Some((800, 120)), (0, -60)));
+    let mut s = open();
+    s.key(CC_SCREEN_BOT_3, 127, false);
+    assert_eq!(s.place.zoom, 200);
+    let part = s.place.part;
+    s.step(400, 0);
+    let went = s.place.part.0 - part.0;
+    assert!(went > 0, "{went}");
+    let shot = s.shot(Some(&head(part.0, part.1, 200)), now);
+    assert_eq!(shot.at, (-2 * went, 0));
+    // numbers that say nothing break nothing
+    for wild in [i32::MIN, -1, i32::MAX] {
+        s.shot(Some(&head(wild, wild, 200)), now);
+    }
+}
+
+#[test]
+fn a_tap_that_clicks_shows_for_a_moment() {
+    let mut s = open();
+    let now = Instant::now();
+    assert!(!s.shot(None, now).tapped);
+    s.touch(Some(Out::Tap));
+    assert_eq!(s.take(), "down 1\nup 1\n");
+    let at = Instant::now();
+    assert!(s.shot(None, at).tapped);
+    assert!(!s.shot(None, at + TAPPED).tapped, "and goes by itself");
+    // a tap that does not click shows nothing: taps are off
+    let mut s = open();
+    s.key(CC_SCREEN_BOT_2, 127, false);
+    s.touch(Some(Out::Tap));
+    assert!(!s.shot(None, Instant::now()).tapped);
+    // and no window, no pointer
+    let mut s = open();
+    s.touch(Some(Out::Tap));
+    s.closed();
+    assert!(!s.shot(None, Instant::now()).tapped);
+}
+
+#[test]
 fn what_a_picture_is_made_of() {
     let mut s = open();
     let now = Instant::now();
@@ -365,8 +457,8 @@ fn what_a_picture_is_made_of() {
     assert!(first.names, "they show at the start");
     assert!(!s.shot(None, now + NAMES).names);
     assert_eq!((first.zoom, first.taps), (100, Some(true)));
-    // the picture that is there is of another part than we asked for last: the mouse is drawn
-    // where it is on that one
+    // the picture that is there has another zoom than we asked for last: the mouse is drawn where
+    // it is on that one, and the picture stays where it is
     let head = Head {
         count: 4,
         x: 100,
@@ -378,6 +470,7 @@ fn what_a_picture_is_made_of() {
     };
     let other = s.shot(Some(&head), now);
     assert_eq!((other.pointer, other.count), (Some((760, 120)), Some(4)));
+    assert_eq!(other.at, (0, 0));
     assert_ne!(first, other);
     // a press of a button below the screen shows the names again
     let later = Instant::now() + NAMES;

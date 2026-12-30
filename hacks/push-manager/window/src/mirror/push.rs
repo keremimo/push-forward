@@ -56,6 +56,9 @@ const SURE: u32 = 2;
 const LOOKS: Duration = Duration::from_secs(2);
 /// While somebody looks: so often we look what lies over the window.
 const OVERS: Duration = Duration::from_millis(150);
+/// Between two pictures while the player moves the part: the screen has an old picture until the next
+/// one comes, so sooner than `FRAME`. That ends when the part stands.
+const MOVED: Duration = Duration::from_millis(20);
 /// So near to each other, and two windows hang together: a shadow stands beside its menu.
 const JOIN: i32 = 4;
 /// So far around what the screen shows, and the player still knows of a window: a hint at the mouse.
@@ -694,7 +697,8 @@ impl Far {
             self.whole = now;
             self.dirty = Some(Area(0, 0, i32::MAX, i32::MAX));
         }
-        if now.duration_since(self.drawn) < FRAME {
+        let wait = if all { MOVED } else { FRAME };
+        if now.duration_since(self.drawn) < wait {
             return Ok(None);
         }
         let Some(dirty) = self.dirty.take() else {
@@ -1052,7 +1056,8 @@ pub fn run(
                 }
             }
             let (x, y, zoom) = want;
-            if let Some(got) = far.grab(strip::part(x, y, zoom), moved, &reach)? {
+            // more than the screen shows: Push Manager moves the picture before the next one comes
+            if let Some(got) = far.grab(strip::around(x, y, zoom), moved, &reach)? {
                 moved = false;
                 let head = Head {
                     count: 0,

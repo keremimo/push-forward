@@ -227,14 +227,24 @@ Velocity = pressure (1–127). Aftertouch = poly pressure (0xA0).
   *tethered* Push 3 with MPE active, per-note pressure was observed as channel
   pressure (`0xD0`) on each note's member channel instead. The standalone
   device does the same in MPE mode, see the next point.
-- **Pads in MPE mode, standalone** (recorded on AbletonOS 4.2 on 2026-12-30, 437 touches). Each touch
-  has a channel of its own, 2-16. A pad sends its note as soon as a finger lies on it, also with pressure 0.
-  Nothing comes before that: a finger in the air is not seen.
+- **Pads in MPE mode, standalone** (recorded on AbletonOS 4.2 on 2026-12-30: 437 fast touches, and 49
+  seconds of pointing, taps and a press). Each touch has a channel of its own, 2-16. A pad sends its note
+  as soon as a finger lies on it, also with pressure 0. Nothing comes before that: a finger in the air is
+  not seen. One finger has one note at a time: in 458 landings, two pads were down together once, for
+  12 ms.
   - CC 74: how far up the pad, 0-127, absolute. The first one comes in the same millisecond as the note,
-    **before** it. Over an edge between two pads it goes on: 127, then 0.
-  - Pitch bend: how far sideways since the finger landed. The first one is 0, and comes 38-45 ms after the
-    note. One pad is about 171 (a semitone of 48). Where on the pad the finger landed, nothing says.
-  - Channel pressure: 0-127.
-  - Over an edge, one pad goes up and the next one goes down 5-30 ms later. Through a corner it can be
-    more than 100 ms.
-  - The recording: `crates/push-midi/tests/pads/slides.txt`.
+    **before** it. It counts only on the middle 72 % of the way from one pad to the next (median of 97
+    crossings). On the rest it stands still: at 127 on the lower pad, then at 0 on the upper one. At rest
+    it moves by 1 or 2. A finger that lands rolls: 12 in the first 120 ms was seen.
+  - Pitch bend: how far sideways, relative. One pad is about 171 (a semitone of 48). The first one is 0,
+    and comes 38-45 ms after the note. It counts from where the finger is at that moment, not from where
+    it landed. The next word comes about 25 ms later. For a fast finger the numbers run behind and then
+    catch up: their sum is right, the speed between two words is not (up to twice the real one). Where
+    on the pad the finger landed, nothing says.
+  - Channel pressure: 0-127. A finger that points peaks at 41-74. A tap peaks at 23-54 and lasts
+    35-56 ms. A firm press is at 127 within 55 ms and stays at 120-127. A hard fast sweep can land on a
+    pad with 127 and stay above 110 for 50 ms.
+  - Over an edge with a firm finger: note off and note on in the same millisecond, on the same channel,
+    and the pressure says 0 and then its value again. With a light fast finger the next pad comes 5-30 ms
+    later (70 at most), on another channel. Through a corner it can be more than 100 ms.
+  - The recordings: `crates/push-midi/tests/pads/slides.txt` and `use.txt`.

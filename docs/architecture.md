@@ -185,7 +185,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `screen/mod.rs` | `Push`: start, end, the shared files, the threads. Locks: the surface first, then the list |
 | `screen/surface.rs`, `home.rs`, `tabs.rs`, `hacks.rs`, `devview.rs` | Who has the screen: Live, Home, the list or an app. Home, its entries and favorites, an app's view in place of Push's device view |
 | `screen/list/` | The list (Shadow UI) and a file for each tab. It draws 30 times a second, only while it is on the screen |
-| `screen/window.rs`, `screen/window/` | The plugin's own window on the Push, a layout on the Device View button: `state.rs` notes what buttons, knobs and the touchpad did, `paint.rs` draws the picture, the pointer and the names, `hook.rs` asks if the loaded hook can share the pads, `places.rs` keeps where the player left each plugin. One thread for each open layout |
+| `screen/window.rs`, `screen/window/` | The plugin's own window on the Push, a layout on the Device View button: `state.rs` notes what buttons, knobs and the touchpad did, `paint.rs` draws the picture, the pointer and the names, `hook.rs` asks if the loaded hook can share the pads, `places.rs` keeps where the player left each plugin. Two threads for each open layout: one draws 60 times a second, one asks the plugins' part |
 | `screen/midi.rs`, `decode.rs`, `lights.rs`, `remap.rs`, `power.rs` | MIDI in and out, the monitor, the lights and their restore, the mapping, the power button |
 | `screen/osd.rs` | Messages and the PIN |
 | `screen/splash.rs`, `stars.rs` | The start picture at power on: when it comes and goes, what it looks like |
@@ -316,11 +316,16 @@ Push). Nobody sees that screen: it has no monitor, and Live's own window there i
 - **The cost:** the code of the plugin's window runs inside Live, on our thread. If it crashes, Live ends.
   The second copy below does not have this risk.
 - **For the screen of the Push** (`hacks/push-manager/window/src/mirror/push.rs`) the window program has no
-  window and no screen of its own, and never a second copy. It writes a part of the picture, 960 x 160
-  pixels, into one file in memory (`window/src/strip.rs`: a head with a count, then the pixels; the count
-  is odd while the pixels are written, so a reader never shows half a picture). Push Manager tells it in
-  lines what the mouse does (`at`, `down`, `up`, `wheel`, `strip`), and its screen worker reads the file
-  and draws it (`daemon/src/screen/window.rs`). When nobody looks (`rest`), the program lets go of the
+  window and no screen of its own, and never a second copy. It writes a part of the picture into one
+  file in memory (`window/src/strip.rs`: a head with a count, then the pixels; the count is odd while
+  the pixels are written, so a reader never shows half a picture). The part is what the screen shows,
+  960 x 160 pixels, with 64 pixels more on the left and right and 48 more above and below: 1088 x 256.
+  Push Manager tells it in lines what the mouse does (`at`, `down`, `up`, `wheel`, `strip`), up to 60
+  times a second while the mouse moves. Its screen worker reads the file and draws it
+  (`daemon/src/screen/window.rs`), with one thread that only draws: the pointer 60 times a second, and
+  the picture that is there moved to where its part is now. So the pointer never waits for the plugin,
+  and a part that moves shows real pixels at its edge before the next picture comes (25 a second, 50
+  while the part moves). When nobody looks (`rest`), the program lets go of the
   mouse buttons, puts the mouse into the window's corner, takes the pace away, and looks if another
   window lies over the plugin's: a menu or a question. It sends Escape to close it, four times at most,
   and says `over` if that did not help, `free` when it has gone. It closes the plugin's window (`close`)

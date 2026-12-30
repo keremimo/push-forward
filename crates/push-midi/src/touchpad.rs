@@ -1,17 +1,29 @@
 //! A region of the pads as a touchpad: what its pads say, as moves of a pointer, taps and presses.
 //!
-//! What the pads of a Push 3 say in MPE mode (recorded on one, 437 touches, `tests/pads/`):
+//! What the pads of a Push 3 say in MPE mode (recorded on one, `tests/pads/`):
 //!
-//! - A pad has a note as soon as skin lies on it, with pressure 0. A press is pressure on top.
-//! - Up and down: controller 74 says the place on the pad, 0 at its bottom, 127 at its top. It comes
-//!   right before the note, on the channel of the note. Over an edge it goes on without a jump.
-//! - Sideways: pitch bend counts from where the finger landed, 1/48 of the range for one pad. It
-//!   says nothing for about 41 ms after the note. Where on the pad the finger landed, nobody says.
-//! - At an edge one pad goes up and 5 to 30 ms later the next one goes down.
+//! - A pad has a note as soon as skin lies on it, with pressure 0. A finger that points presses with
+//!   up to 75 of 127, a tap with up to 55. A firm press goes to 127.
+//! - Up and down: controller 74 says the place of the finger, 0 to 127. It counts only on the middle
+//!   72 of 100 parts of the way from one pad to the next. On the rest it stays 0 or 127: there the
+//!   pads are blind. It comes right before the note, on the channel of the note.
+//! - Sideways: pitch bend, 1/48 of the range for one pad. A new pad says 0 after 41 ms and counts
+//!   from where the finger is then. Before that it is blind. And it says late what it counts: the
+//!   next word comes about 25 ms later, and for a fast finger the numbers run behind, then catch up.
+//! - At an edge one pad goes up and the next one goes down, in the same millisecond or up to 70 ms
+//!   later.
+//! - A finger rolls when it lands, taps or presses: up to 14 of controller 74, and no move is meant.
 //!
-//! So sideways the place is known only when the finger goes over an edge: it is on that edge then.
-//! From there the bend counts, and before the first bend the finger is taken to go on as fast as it
-//! came. Both directions are one place, and the pointer glides after it: a diagonal is a line.
+//! So nobody knows where on the pads the finger is. Known is how far it went, while the pads see it.
+//! The pointer goes that far, and a slow one never for another reason: no place is put right with a
+//! hop. Where the pads are blind (a new pad sideways, the edge between two rows, the time between two
+//! pads) the finger is taken to go on as fast as it came, for a short time and a short way. A finger
+//! in the air moves nothing. All of it comes to the pointer in about 12 ms, not at once: the pads talk
+//! in bursts.
+//!
+//! A fast finger leaves a pad before the pad says anything about sideways. Then one thing is still
+//! sure: from one edge to the next is one pad. The pointer of a fast finger gets what is missing of
+//! that, and takes its speed from it.
 //!
 //! Without MPE only the notes come. Then the pointer goes one pad for each pad.
 //!
@@ -56,28 +68,28 @@ pub type Outs = [Option<Out>; 2];
 pub struct Numbers {
     /// Pixels for the way from one pad to the next, before `slow` and `fast`.
     pub pad: i32,
-    /// So far a finger may wander around the place where it landed before the pointer follows.
-    /// A tap never moves the pointer.
+    /// So far a finger may roll around the place where it landed before the pointer follows, in
+    /// the same pixels. What it went until then is not made up for. A tap never moves the pointer.
     pub still: i32,
-    /// The same for a finger that has just pressed: a finger rolls when it presses.
+    /// The same for a finger that has just pressed or let go.
     pub drag: i32,
-    /// A touch that stayed still is a tap if it was not longer than this, in milliseconds.
+    /// A touch that stayed in place is a tap if it was not longer than this, in milliseconds.
     pub tap_ms: u64,
     /// A finger that lands on the pad beside the one it left, not later than this, is still the
-    /// same move. A tap waits this long, so that a quick slide over pads never clicks.
+    /// same move.
     pub join_ms: u64,
     /// Pitch bend for the way from one pad to the next.
     pub bend: i32,
-    /// Controller 74 for the way from the bottom of a pad to its top.
+    /// Controller 74 from one end of what it sees to the other.
     pub slide: i32,
-    /// The pads say nothing about sideways for so long after a note.
+    /// The part of the way from one pad to the next, up or down, that controller 74 sees.
+    pub band: f32,
+    /// A new pad says nothing about sideways for so long.
     pub mute_ms: u64,
-    /// The pointer is about so far behind the finger. It takes the stairs out of the way.
-    pub glide_ms: f32,
     /// A slow finger moves the pointer by less, a fast one by more.
     pub slow: f32,
     pub fast: f32,
-    /// A finger at rest that presses this hard holds the button. Below half of it lets go.
+    /// A finger that presses this hard holds the button. Below half of it lets go.
     pub press: u8,
 }
 
@@ -85,30 +97,84 @@ impl Default for Numbers {
     fn default() -> Self {
         Numbers {
             pad: 120,
-            still: 6,
+            still: 10,
             drag: 14,
             tap_ms: 200,
             join_ms: 100,
             // a pad is a semitone, the whole bend is 48 of them
             bend: 171,
             slide: 127,
+            band: 0.72,
             mute_ms: 41,
-            glide_ms: 18.0,
             slow: 0.6,
-            fast: 1.8,
-            press: 45,
+            fast: 2.4,
+            press: 110,
         }
     }
 }
 
 /// Pads per second of a slow finger, and of a fast one.
-const SPEEDS: (f32, f32) = (2.0, 14.0);
-/// So long a finger must be at rest before a press counts. A finger on its way presses too.
-const REST_MS: u64 = 80;
-/// The pressure must rise by this while the finger rests: a heavy finger that stops is no press.
-const RISE: u8 = 25;
+const SPEEDS: (f32, f32) = (1.0, 7.0);
+/// A tap is sure when no finger landed beside it for so long.
+const TAP_WAIT: u64 = 60;
 /// Controller 74 so long before the note is of this note. It comes in the same millisecond.
 const FRESH_MS: u64 = 20;
+/// The speed of the finger is what it went in about this time.
+const SPEED_MS: f32 = 20.0;
+/// A way that the pads see and that says nothing for so long: the finger slows down there.
+const QUIET_MS: u64 = 40;
+/// After so long without a word nobody knows in what time the next step was gone: it says no speed.
+const STALE_MS: u64 = 60;
+/// The speed that sets `slow` and `fast` follows this fast: the pointer must not jerk.
+const PACE_MS: f32 = 10.0;
+/// What the finger went comes to the pointer in about this time, not at once.
+const GLIDE_MS: f32 = 12.0;
+/// After a new pad's first bend, which is 0, the next one comes this late at most if the finger moves.
+const AFTER_MS: u64 = 40;
+/// A pad this long after its first bend still runs behind: its last steps say no speed. The speed
+/// is what it counted in all, and less of that the younger it is.
+const YOUNG_MS: u64 = 80;
+/// What the pointer went ahead of a new pad is forgotten after so long: the finger did stop there.
+const LEAD_MS: u64 = 150;
+/// A new pad that began to count and says no more: the finger slows down, to nothing in about this
+/// time. A finger that stops right behind an edge must not send the pointer on.
+const FADE_MS: f32 = 25.0;
+/// Sideways on a new pad: blind for this long more than `mute_ms` at most, and so many pads at most.
+const MUTE_MORE: u64 = 60;
+const MUTE_WAY: f32 = 0.8;
+/// In the time between two pads the finger goes this far at most.
+const GAP_WAY: f32 = 0.4;
+/// Between two rows the pointer goes on for this long at most.
+const BLIND_MS: f32 = 180.0;
+/// Pads per second. Slower than the first: the finger can stop anywhere, no guess. From the second
+/// on: for the whole time.
+const SURE: (f32, f32) = (0.3, 1.5);
+/// And this much further than the pads are blind, for a finger that is larger or smaller.
+const BLIND_MORE: f32 = 1.25;
+/// Two edges, one after the other and not further apart than this, are one sweep.
+const EDGE_MS: u64 = 500;
+/// A first pad that a finger left after less than this, and that said nothing about sideways: the
+/// finger landed somewhere on it, half a pad from the edge for all we know. It counts only when a
+/// second edge shows that the finger sweeps: one that lands on an edge and rolls over it goes nowhere.
+const FIRST_MS: u64 = 150;
+/// For so long after it landed a finger rolls by `still`. From the second time on it lies still.
+const LANDS: (u64, u64) = (120, 250);
+/// Pixels that a finger at rest trembles.
+const TREMBLE: f32 = 1.5;
+/// A pad this new has no pressure yet, also under a finger that presses.
+const NEW_PAD: u64 = 60;
+/// Pads per second. A finger that is faster does not press: one that sweeps hard is no press. And
+/// below this part of `press` a slow finger is light enough to press anew.
+const PRESS_PACE: f32 = 2.0;
+const PRESS_LOW: f32 = 0.7;
+/// A press counts when it is this old: a finger that sweeps hard lands like one that presses.
+const PRESS_MS: u64 = 50;
+/// A finger that lies on its pad and is light for so long has let go. Right before a finger leaves a
+/// pad for the next one, the pad says no pressure too.
+const LIGHT_MS: u64 = 30;
+/// Where the pads are blind, the pointer of a fast finger goes on for so long with no finger at all:
+/// between two pads there is none for a moment. A slow finger that goes up has stopped.
+const AIR_MS: u64 = 50;
 
 /// The finger on the region.
 #[derive(Clone, Copy, Debug)]
@@ -116,10 +182,14 @@ struct Finger {
     note: u8,
     channel: u8,
     since: u64,
-    /// Sideways where the bend is 0. None: no bend yet.
-    zero: Option<f32>,
-    /// The pads said how far up it is.
-    height: bool,
+    /// The last bend of this pad. None: none yet.
+    bend: Option<i32>,
+    /// The first bend of this pad, and when it came: the pad counts from where the finger was then.
+    zero: (u64, i32),
+    /// The pad said that the finger went sideways.
+    bent: bool,
+    /// The last controller 74 of this pad. None: the pads do not say it.
+    slide: Option<u8>,
 }
 
 /// The finger that went up last.
@@ -128,35 +198,60 @@ struct Gone {
     note: u8,
     since: u64,
     at: u64,
+    bent: bool,
     /// It was a tap, if no finger lands beside it in time.
     tap: bool,
-    bent: bool,
+    slide: Option<u8>,
 }
 
-/// One touch, also over many pads. Places are in pads: 1.5 is the middle of the second one.
+/// The pads do not see the finger this way. The pointer goes on until then, and so far at most.
+#[derive(Clone, Copy, Debug)]
+struct Blind {
+    until: u64,
+    left: f32,
+}
+
+/// The last edge that the finger went over, sideways or up: when, to which side, and how far the
+/// pointer went that way since, in pads. `half`: before it was the pad where the finger landed, and
+/// nothing is known of the way there.
+#[derive(Clone, Copy, Debug)]
+struct Edge {
+    at: u64,
+    step: i32,
+    went: f32,
+    half: bool,
+}
+
+/// One touch, also over many pads. Ways are in pads, sideways and up.
 #[derive(Clone, Copy, Debug, Default)]
 struct Way {
-    /// Where the finger is, sideways and up.
-    at: [f32; 2],
-    /// Where the pointer is on its way there.
-    shown: [f32; 2],
-    /// Where the finger landed, or pressed.
-    from: [f32; 2],
-    /// Sideways on the pad is a guess: it went over no edge yet.
-    guess: bool,
-    /// The pointer follows. Else it can still be a tap.
+    /// Pads in a millisecond, as the pads said, and when they said something last.
+    speed: [f32; 2],
+    told: [u64; 2],
+    blind: [Option<Blind>; 2],
+    edge: [Option<Edge>; 2],
+    /// What the finger went, and the pointer not yet.
+    owed: [f32; 2],
+    /// Sideways on a new pad: so far the pointer went ahead of what the pad counted, and how fast the
+    /// finger was when the pad began to count.
+    lead: f32,
+    came: f32,
+    /// The pointer follows.
     moves: bool,
-    /// Sideways, in pads per millisecond, and when the pads said so last.
-    speed: f32,
-    told: u64,
-    /// The last edge, and when.
-    edge: Option<(f32, u64)>,
-    /// At rest here since, and the lowest pressure since.
-    rest: ([f32; 2], u64),
-    low: u8,
+    /// It can still be a tap.
+    tap: bool,
+    /// How far the finger went from where it landed, pressed or let go.
+    wander: [f32; 2],
+    /// Landed, pressed or let go at.
+    since: u64,
     force: u8,
-    /// Too light to hold the button, since.
+    /// Too light to hold the button, since. And hard enough to press, since.
     weak: Option<u64>,
+    firm: Option<u64>,
+    /// It was slow and light: its next firm press counts.
+    armed: bool,
+    /// So long the pointer went on after the finger left its pad, where the pads were blind.
+    air: u64,
 }
 
 pub struct Touchpad {
@@ -173,7 +268,7 @@ pub struct Touchpad {
     /// Controller 74 of each channel: the one for a note comes before the note.
     slides: [(u8, Option<u64>); 16],
     now: u64,
-    /// Pads per second of the pointer.
+    /// Pads per second of the finger.
     pace: f32,
     /// Parts of a pixel that are left.
     rest: [f32; 2],
@@ -192,29 +287,21 @@ fn beside(from: u8, to: u8) -> Option<(i32, i32)> {
     (step != (0, 0) && step.0.abs() <= 1 && step.1.abs() <= 1).then_some(step)
 }
 
-fn far(a: [f32; 2], b: [f32; 2]) -> f32 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
-}
-
-impl Way {
-    /// The place gets another number, and nothing moves by it.
-    fn shift(&mut self, n: usize, to: f32) {
-        let by = to - self.at[n];
-        for place in [
-            &mut self.at,
-            &mut self.shown,
-            &mut self.from,
-            &mut self.rest.0,
-        ] {
-            place[n] += by;
-        }
-    }
+/// The part of what was that is left after `time` milliseconds, if all is gone in about `all`.
+fn left(time: f32, all: f32) -> f32 {
+    (-time / all.max(0.1)).exp()
 }
 
 impl Touchpad {
     /// The pads of the region: `width` x `height` pads from `column`, `row`. Column 0 is the left
     /// one, row 0 the bottom one, as in `push_shm::Region`.
-    pub fn new(column: u8, row: u8, width: u8, height: u8, numbers: Numbers) -> Touchpad {
+    pub fn new(column: u8, row: u8, width: u8, height: u8, mut numbers: Numbers) -> Touchpad {
+        // numbers that are no numbers would stop the pointer for good
+        let sane = Numbers::default();
+        let whole = |n: f32, or: f32| if n.is_finite() { n } else { or };
+        numbers.band = whole(numbers.band, sane.band).clamp(0.0, 1.0);
+        numbers.slow = whole(numbers.slow, sane.slow);
+        numbers.fast = whole(numbers.fast, sane.fast);
         Touchpad {
             column,
             row,
@@ -274,7 +361,6 @@ impl Touchpad {
                 };
                 if self.finger.is_some_and(ours) {
                     self.way.force = value;
-                    self.way.low = self.way.low.min(value);
                 }
                 None
             }
@@ -282,69 +368,130 @@ impl Touchpad {
         self.outs(tap)
     }
 
-    /// Call it at least 50 times a second while the region is in use: the pointer glides, a tap is
-    /// known only when no finger landed beside it in time, and a press must end.
+    /// Call it for each picture while the region is in use, 50 times a second or more: where the
+    /// pads are blind the pointer goes on by the clock, a tap is known only when no finger landed
+    /// beside it in time, and a press must end.
     pub fn tick(&mut self, at: u64) -> Outs {
         self.go_on(at);
-        let (now, join) = (self.now, self.numbers.join_ms);
-        let due = |g: &mut Gone| g.tap && now.saturating_sub(g.at) > join;
+        let now = self.now;
+        let due = |g: &mut Gone| g.tap && now.saturating_sub(g.at) > TAP_WAIT;
         let tap = self.gone.take_if(due).map(|_| Out::Tap);
         self.outs(tap)
     }
 
-    /// Time goes on: the finger and the pointer do too.
-    fn go_on(&mut self, at: u64) {
-        let by = at.saturating_sub(self.now);
-        self.now = self.now.max(at);
-        let part = (by as f32 / self.numbers.glide_ms.max(0.1)).min(50.0);
-        if let Some(f) = self.finger.filter(|f| f.zero.is_none() && f.channel != 0) {
-            // the pads say nothing yet: on with the speed it came with
-            let left = (f.since + self.numbers.mute_ms).saturating_sub(self.now - by);
-            self.way.at[0] += self.way.speed * by.min(left) as f32;
-            self.keep_on_pad(f.note);
-        }
-        let limit = if self.down {
-            self.numbers.drag
-        } else {
-            self.numbers.still
-        };
-        let px = self.numbers.pad.max(1) as f32;
-        let way = &mut self.way;
-        if !way.moves {
-            way.moves = far(way.at, way.from) * px > limit as f32;
-        }
-        if far(way.at, way.rest.0) * px > self.numbers.still.max(1) as f32 {
-            (way.rest, way.low) = ((way.at, self.now), way.force);
-        }
-        if !way.moves || by == 0 {
-            return;
-        }
-        let share = 1.0 - (-part).exp();
-        let old = way.shown;
-        for n in 0..2 {
-            let gap = way.at[n] - way.shown[n];
-            // the last half pixel at once: else it would creep for ever
-            way.shown[n] += if gap.abs() * px < 0.5 {
-                gap
-            } else {
-                gap * share
-            };
-        }
-        let speed = far(way.shown, old) * 1000.0 / by as f32;
-        self.pace += (speed - self.pace) * (by as f32 / 30.0).min(1.0);
+    /// The pointer goes so many pads.
+    fn add(&mut self, n: usize, pads: f32) {
         let (slow, fast) = SPEEDS;
         let much = ((self.pace - slow) / (fast - slow)).clamp(0.0, 1.0);
         let gain = self.numbers.slow + (self.numbers.fast - self.numbers.slow) * much;
-        for ((rest, new), old) in self.rest.iter_mut().zip(way.shown).zip(old) {
-            *rest += (new - old) * px * gain;
+        self.rest[n] += pads * self.numbers.pad.max(1) as f32 * gain;
+        if let Some(edge) = &mut self.way.edge[n] {
+            edge.went += pads;
         }
     }
 
-    /// After an edge we know the pad's own borders: the finger is between them.
-    fn keep_on_pad(&mut self, note: u8) {
-        if let (false, Some((column, _))) = (self.way.guess, place_of(note)) {
-            let left = column as f32;
-            self.way.at[0] = self.way.at[0].clamp(left, left + 1.0);
+    /// Time goes on: where the pads are blind the finger goes on, and what is owed comes.
+    fn go_on(&mut self, at: u64) {
+        let before = self.now;
+        let by = at.saturating_sub(before);
+        self.now = before.max(at);
+        if by == 0 {
+            return;
+        }
+        let time = by as f32;
+        let px = self.numbers.pad.max(1) as f32;
+        // in the air for a moment: a fast one can be on its way to the next pad
+        let air = self.gone.map_or(u64::MAX, |g| before.saturating_sub(g.at));
+        let lies = self.finger;
+        let touched = lies.is_some() || air < self.way.air;
+        let mut went = [0.0f32; 2];
+        for (n, went) in went.iter_mut().enumerate() {
+            let way = &mut self.way;
+            match way.blind[n] {
+                // a finger that stays in the air has stopped, for all we know. Sideways it stands in
+                // the air at once: a fast one would go a whole pad there
+                Some(mut blind) if touched && (n == 1 || lies.is_some()) => {
+                    let time = blind.until.saturating_sub(before).min(by) as f32;
+                    let step = (way.speed[n] * time).clamp(-blind.left, blind.left);
+                    blind.left -= step.abs();
+                    way.owed[n] += step;
+                    if n == 0 && lies.is_some_and(|f| f.bend.is_some()) {
+                        way.lead += step;
+                        way.speed[n] *= left(time, FADE_MS);
+                    }
+                    let over = self.now >= blind.until || blind.left <= 0.0;
+                    way.blind[n] = (!over).then_some(blind);
+                    if over {
+                        // it did not come out where it was going: it stands
+                        way.speed[n] = 0.0;
+                    }
+                }
+                Some(_) => {}
+                None if self.now.saturating_sub(way.told[n]) > QUIET_MS => {
+                    way.speed[n] *= left(time, SPEED_MS);
+                }
+                None => {}
+            }
+            if touched {
+                let owed = way.owed[n];
+                // the last half pixel at once: else it would creep for ever
+                let pay = match owed.abs() * px < 0.5 {
+                    true => owed,
+                    false => owed * (1.0 - left(time, GLIDE_MS)),
+                };
+                way.owed[n] -= pay;
+                *went = pay;
+            }
+        }
+        if lies.is_some_and(|f| self.now.saturating_sub(f.zero.0) > LEAD_MS) {
+            self.way.lead = 0.0;
+        }
+        let speed = self.way.speed[0].hypot(self.way.speed[1]) * 1000.0;
+        self.pace += (speed - self.pace) * (1.0 - left(time, PACE_MS));
+        for (n, went) in went.into_iter().enumerate() {
+            self.add(n, went);
+        }
+    }
+
+    /// So many pixels the finger may go before the pointer follows.
+    fn limit(&self) -> f32 {
+        if self.down {
+            return self.numbers.drag as f32;
+        }
+        let still = self.numbers.still as f32;
+        let (rolls, lies) = LANDS;
+        let age = self.now.saturating_sub(self.way.since);
+        let part = age.saturating_sub(rolls) as f32 / lies.saturating_sub(rolls).max(1) as f32;
+        still + (TREMBLE.min(still) - still) * part.clamp(0.0, 1.0)
+    }
+
+    /// The pads saw the finger go so many pads. `took`: so much of it the pointer went already.
+    /// `young`: the pad is so old, and counted so much in all.
+    fn moved(&mut self, n: usize, by: f32, took: f32, young: Option<(u64, f32)>) {
+        let px = self.numbers.pad.max(1) as f32;
+        let limit = self.limit();
+        let now = self.now;
+        let way = &mut self.way;
+        let since = now.saturating_sub(way.told[n]);
+        if since <= STALE_MS {
+            let time = since.max(3) as f32;
+            way.speed[n] += (by / time - way.speed[n]) * (1.0 - left(time, SPEED_MS));
+        }
+        if let Some((age, all)) = young.filter(|(age, _)| *age < YOUNG_MS) {
+            let part = age as f32 / YOUNG_MS as f32;
+            way.speed[n] = way.came + (all / age.max(10) as f32 - way.came) * part;
+        }
+        way.told[n] = now;
+        way.wander[n] += by;
+        let far = way.wander[0].hypot(way.wander[1]) * px;
+        if far > self.numbers.still as f32 {
+            way.tap = false;
+        }
+        if way.moves {
+            way.owed[n] += by - took;
+        } else if far > limit {
+            // what it went so far is the roll of a finger: the pointer never hops
+            way.moves = true;
         }
     }
 
@@ -363,74 +510,103 @@ impl Touchpad {
     fn button(&mut self) -> Option<Out> {
         let (now, press, join) = (self.now, self.numbers.press.max(2), self.numbers.join_ms);
         let way = &mut self.way;
-        let since = |at: u64| now.saturating_sub(at);
         if self.down {
             let light = self.finger.is_none() || way.force < press / 2;
-            // between two pads there is no pressure for a moment: a drag goes on over an edge
-            let weak = light.then(|| way.weak.unwrap_or(now));
-            way.weak = weak;
-            if weak.is_none_or(|at| since(at) <= join) {
+            way.weak = light.then(|| way.weak.unwrap_or(now));
+            let since = way.weak?;
+            // between two pads, and on a new one, there is no pressure for a moment: a drag goes
+            // on over an edge. A finger that lies on its pad and stays light has let go
+            let new = self
+                .finger
+                .is_none_or(|f| now.saturating_sub(f.since) < NEW_PAD);
+            let wait = if new { join } else { LIGHT_MS };
+            if now.saturating_sub(since) <= wait {
                 return None;
             }
         } else {
-            let firm = way.force >= press && way.force - way.low.min(way.force) >= RISE;
-            if self.finger.is_none() || !firm || since(way.rest.1) < REST_MS {
+            let slow = self.pace < PRESS_PACE;
+            let low = f32::from(way.force) < f32::from(press) * PRESS_LOW;
+            match (slow, low) {
+                (true, true) => way.armed = true,
+                (false, false) => way.armed = false,
+                _ => {}
+            }
+            let hard = self.finger.is_some() && way.force >= press;
+            way.firm = hard.then(|| way.firm.unwrap_or(now));
+            let held = way
+                .firm
+                .is_some_and(|since| now.saturating_sub(since) >= PRESS_MS);
+            if !way.armed || !slow || !held {
                 return None;
             }
         }
         self.down = !self.down;
         // the finger rolls now: the pointer waits until it really goes somewhere
-        (way.moves, way.from, way.shown) = (false, way.at, way.at);
-        (way.weak, way.low) = (None, way.force);
+        (way.moves, way.tap, way.wander) = (false, false, [0.0; 2]);
+        (way.since, way.weak, way.firm, way.armed) = (now, None, None, false);
         Some(if self.down { Out::Down } else { Out::Up })
     }
 
-    /// The speed sideways when the finger goes over an edge up or down, if it is still true.
-    fn drift(&self, bent: bool) -> f32 {
-        let old = self.now.saturating_sub(self.way.told) > 60;
-        if bent && old { 0.0 } else { self.way.speed }
+    /// The pads see this value of controller 74 as an end of their way.
+    fn at_end(&self, value: u8) -> bool {
+        value == 0 || i32::from(value) >= self.numbers.slide
+    }
+
+    /// Between two rows, for a finger that came with `speed`. None: too slow for a guess.
+    fn blind_rows(&self, speed: f32) -> Option<Blind> {
+        let fast = speed.abs() * 1000.0;
+        let (least, sure) = SURE;
+        if fast <= least {
+            return None;
+        }
+        let way = (1.0 - self.numbers.band).max(0.0) * BLIND_MORE;
+        let time = BLIND_MS * ((fast - least) / (sure - least)).min(1.0);
+        let time = time.min(way / speed.abs());
+        Some(Blind {
+            until: self.now.saturating_add(time as u64),
+            left: way,
+        })
     }
 
     fn press(&mut self, note: u8, channel: u8) -> Option<Out> {
         let now = self.now;
-        // from where the finger comes over: pad, since when, till when
+        // from where the finger comes over: pad, till when, how far up it was there, and how long
+        // it was there without a word about sideways
         let old = match (self.finger, self.gone) {
-            (Some(f), _) => Some((f.note, f.since, now, f.zero.is_some())),
+            (Some(f), _) => Some((f.note, now, f.slide, (!f.bent).then_some(now - f.since))),
             (None, Some(g)) if now.saturating_sub(g.at) <= self.numbers.join_ms => {
-                Some((g.note, g.since, g.at, g.bent))
+                Some((g.note, g.at, g.slide, (!g.bent).then_some(g.at - g.since)))
             }
             _ => None,
         };
-        let step = old.and_then(|(from, ..)| beside(from, note));
+        // the pad beside it. Or the same pad once more, for a finger that was on its way: a pad
+        // can lose a fast finger for a moment
+        let again =
+            |from: u8| (from == note && !self.gone.is_some_and(|g| g.tap)).then_some((0, 0));
+        let step = old.and_then(|(from, ..)| beside(from, note).or_else(|| again(from)));
         if step.is_none() && self.finger.is_some_and(|f| f.note != note) {
             return None; // a second finger somewhere else
         }
-        let (column, row) = place_of(note)?;
+        place_of(note)?;
         let (value, heard) = self.slides[usize::from(channel & 15)];
-        let height = channel != 0 && heard.is_some_and(|at| now.saturating_sub(at) <= FRESH_MS);
-        let up = row as f32
-            + match height {
-                true => self.up(value),
-                false => 0.5,
-            };
+        let fresh = heard.is_some_and(|at| now.saturating_sub(at) <= FRESH_MS);
+        let slide = (channel != 0 && fresh).then_some(value);
         let before = self.gone.take().is_some_and(|g| g.tap);
         self.finger = Some(Finger {
             note,
             channel,
             since: now,
-            zero: None,
-            height,
+            bend: None,
+            zero: (now, 0),
+            bent: false,
+            slide,
         });
-        let (Some(step), Some((_, since, till, bent))) = (step, old) else {
+        let (Some(step), Some((_, till, was, quiet))) = (step, old) else {
             // a new touch. A tap before this one is sure now
-            let at = [column as f32 + 0.5, up];
             let up = std::mem::take(&mut self.down);
             self.way = Way {
-                at,
-                shown: at,
-                from: at,
-                guess: true,
-                rest: (at, now),
+                tap: true,
+                since: now,
                 ..Way::default()
             };
             (self.rest, self.pace) = ([0.0; 2], 0.0);
@@ -440,40 +616,85 @@ impl Touchpad {
                 before.then_some(Out::Tap)
             };
         };
-        // one move goes on
-        let stood = till.saturating_sub(since) as f32;
-        let mute = self.numbers.mute_ms as f32;
-        let drift = self.drift(bent);
+        // one move goes on, on the pad beside. `gap`: so long no pad had the finger. `stood`: and so
+        // long of it the pointer stood, where the pads were blind before
+        let gap = now.saturating_sub(till);
+        let stood = gap.saturating_sub(self.way.air);
+        let ends = slide.is_none_or(|value| self.at_end(value));
+        let rows = self.blind_rows(self.way.speed[1]);
+        let (band, range) = (self.numbers.band, self.numbers.slide.max(1) as f32);
+        let mute = self.numbers.mute_ms;
         let way = &mut self.way;
-        way.force = 0;
-        way.at[1] = up;
-        if step.0 == 0 {
-            way.speed = drift;
-            way.at[0] += drift * now.saturating_sub(till) as f32;
-        } else {
-            // the finger is on the edge between the two, that is sure
-            let edge = (column - step.0.min(0)) as f32;
-            let to = step.0 as f32;
-            if way.guess {
-                // where it landed on the first pad, nobody said. What it went there before the
-                // pads said something, it went as fast as after it
-                let went = (way.at[0] - way.from[0]) * to;
-                let all = match bent && stood > mute + 1.0 {
-                    true => (went * stood / (stood - mute))
-                        .clamp(went.min(1.0), 1.0)
-                        .max(0.0),
-                    false => 0.5,
-                };
-                way.shift(0, edge - (all - went) * to);
-                way.speed = all * to / stood.max(10.0);
-            } else if let Some((last, at)) = way.edge {
-                way.speed = (edge - last) / now.saturating_sub(at).max(10) as f32;
-            }
-            (way.at[0], way.guess, way.edge, way.told) = (edge, false, Some((edge, now)), now);
+        (way.force, way.moves, way.tap) = (0, true, false);
+        if channel == 0 {
+            // no word about the place on a pad: one pad for each pad
+            way.owed[0] += step.0 as f32;
+            way.owed[1] += step.1 as f32;
+            return None;
         }
-        way.moves = true;
-        self.keep_on_pad(note);
+        for (n, step) in [step.0, step.1].into_iter().enumerate() {
+            if step != 0 {
+                Self::over_edge(way, n, step, now, quiet.filter(|_| n == 0));
+            }
+        }
+        // sideways the new pad is blind at first: on as fast as the finger came
+        way.owed[0] += (way.speed[0] * gap as f32).clamp(-GAP_WAY, GAP_WAY);
+        way.blind[0] = Some(Blind {
+            until: now.saturating_add(mute).saturating_add(MUTE_MORE),
+            left: MUTE_WAY,
+        });
+        (way.lead, way.came) = (0.0, way.speed[0]);
+        if step.1 == 0 {
+            // the same row, and both pads say how far up: that way is known
+            if let (Some(was), Some(new)) = (was, slide) {
+                way.owed[1] += (f32::from(new) - f32::from(was)) / range * band;
+            }
+        } else {
+            // over the edge between two rows: nobody saw the finger there
+            let time = if way.blind[1].is_some() { stood } else { gap };
+            let mut blind = way.blind[1].take().or(rows);
+            if let Some(blind) = &mut blind {
+                let went = (way.speed[1] * time as f32).clamp(-blind.left, blind.left);
+                blind.left -= went.abs();
+                blind.until = blind.until.saturating_add(time);
+                way.owed[1] += went;
+            }
+            way.blind[1] = blind;
+        }
+        if !ends {
+            way.blind[1] = None;
+        }
         None
+    }
+
+    /// The finger went over an edge, sideways (`n` 0) or up, to the side `step`. `quiet`: so long
+    /// it was on the pad that it left, and that pad said nothing about this way.
+    fn over_edge(way: &mut Way, n: usize, step: i32, now: u64, quiet: Option<u64>) {
+        let to = step as f32;
+        let landed = way.edge.iter().all(Option::is_none);
+        let mut half = false;
+        match way.edge[n] {
+            Some(edge) if edge.step == step && now.saturating_sub(edge.at) <= EDGE_MS => {
+                // from edge to edge is one pad, whatever the pads saw of it. Too far is too far:
+                // the pointer never goes back
+                let time = now.saturating_sub(edge.at).max(10) as f32;
+                let went = (edge.went + way.owed[n]) * to;
+                let more = if edge.half { 0.5 } else { 0.0 };
+                way.owed[n] += ((1.0 - went).clamp(0.0, 1.0) + more) * to;
+                if n == 0 {
+                    way.speed[n] = to / time;
+                }
+            }
+            None if landed => half = quiet.is_some_and(|time| time < FIRST_MS),
+            _ => {}
+        }
+        // what is still owed is of the way to this edge, not of the way from it
+        way.edge[n] = Some(Edge {
+            at: now,
+            step,
+            went: -way.owed[n],
+            half,
+        });
     }
 
     fn release(&mut self, note: u8) -> Option<Out> {
@@ -485,56 +706,78 @@ impl Touchpad {
             note,
             since: finger.since,
             at: self.now,
-            tap: !self.way.moves && !self.down && short,
-            bent: finger.zero.is_some(),
+            bent: finger.bent,
+            tap: self.way.tap && !self.down && short,
+            slide: finger.slide,
         });
+        // a finger in the air moves nothing, but a fast one can be on its way to the next pad
+        let fast = self.way.speed[0].hypot(self.way.speed[1]) * 1000.0 >= SURE.1;
+        self.way.air = if fast { AIR_MS } else { 0 };
         before.then_some(Out::Tap)
-    }
-
-    /// A value of controller 74 as a part of the pad.
-    fn up(&self, value: u8) -> f32 {
-        (f32::from(value) / self.numbers.slide.max(1) as f32).min(1.0)
     }
 
     fn slid(&mut self, channel: u8, value: u8) {
         self.slides[usize::from(channel & 15)] = (value, Some(self.now));
-        let up = self.up(value);
         // channel 1 is the touch strip, and all pads at once without MPE: no place of one finger
         let finger = self
             .finger
             .as_mut()
             .filter(|f| f.channel == channel && channel != 0);
         let Some(finger) = finger else { return };
-        let Some((_, row)) = place_of(finger.note) else {
+        // the first word only says where the finger landed
+        let Some(old) = finger.slide.replace(value) else {
             return;
         };
-        let to = row as f32 + up;
-        match std::mem::replace(&mut finger.height, true) {
-            true => self.way.at[1] = to,
-            // the first word only says where the finger landed
-            false => self.way.shift(1, to),
+        let range = self.numbers.slide.max(1) as f32;
+        let by = (f32::from(value) - f32::from(old)) / range * self.numbers.band;
+        if by != 0.0 {
+            self.moved(1, by, 0.0, None);
+        }
+        if !self.at_end(value) {
+            self.way.blind[1] = None;
+        } else if by != 0.0 && self.way.moves && self.way.blind[1].is_none() {
+            // it went to the end of what the pads see, and goes on where they are blind
+            self.way.blind[1] = self.blind_rows(self.way.speed[1]);
         }
     }
 
     fn bent(&mut self, channel: u8, value: i32) {
-        let by = value as f32 / self.numbers.bend.max(1) as f32;
+        let now = self.now;
+        let unit = self.numbers.bend.max(1) as f32;
         let finger = self
             .finger
             .as_mut()
             .filter(|f| f.channel == channel && channel != 0);
         let Some(finger) = finger else { return };
-        let old = self.way.at[0];
-        let first = finger.zero.is_none();
-        let zero = *finger.zero.get_or_insert(old - by);
-        let note = finger.note;
-        self.way.at[0] = zero + by;
-        self.keep_on_pad(note);
-        if !first {
-            let time = self.now.saturating_sub(self.way.told).max(4) as f32;
-            let speed = (self.way.at[0] - old) / time;
-            self.way.speed += (speed - self.way.speed) * 0.4;
+        let Some(old) = finger.bend.replace(value) else {
+            // the first one says: from here I count. The next word comes soon, if the finger moves
+            finger.zero = (now, value);
+            if let Some(blind) = &mut self.way.blind[0] {
+                blind.until = blind.until.min(now.saturating_add(AFTER_MS));
+            }
+            (self.way.lead, self.way.came) = (0.0, self.way.speed[0]);
+            return;
+        };
+        let by = (value - old) as f32 / unit;
+        if by == 0.0 {
+            return;
         }
-        self.way.told = self.now;
+        finger.bent = true;
+        let young = (
+            now.saturating_sub(finger.zero.0),
+            (value - finger.zero.1) as f32 / unit,
+        );
+        let way = &mut self.way;
+        way.blind[0] = None;
+        // the pointer went ahead of the pad: that part of the way it has already
+        let ahead = way.lead * by > 0.0;
+        let took = if ahead {
+            by.abs().min(way.lead.abs()).copysign(by)
+        } else {
+            0.0
+        };
+        way.lead = if ahead { way.lead - took } else { 0.0 };
+        self.moved(0, by, took, Some(young));
     }
 }
 

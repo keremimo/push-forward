@@ -10,8 +10,14 @@
 //! Below the screen: 1 CLICK, 2 TAP ON/OFF, 3 ZOOM, 4 HOLD, 8 LIVE. Their names go after 3 seconds. The
 //! big wheel is the mouse wheel, its press a click.
 //!
-//! The thread that reads the buttons only notes what was done (state.rs). One thread per open layout
-//! (`run_window`) asks the plugins' part, reads the picture and draws.
+//! The thread that reads the buttons only notes what was done (state.rs). Each open layout has two
+//! threads. One draws (`draw_window`): 60 times a second it lets the pointer go on, reads the picture
+//! if there is a new one, and draws if something changed. The other one (`run_window`) asks the
+//! plugins' part, which can take its time: the pointer never waits for an answer.
+//!
+//! The picture of the window comes a moment after the part that it is asked for. Until then the
+//! picture that is there is drawn where its part is now (it has more than the screen on each side,
+//! strip.rs), and the pointer is drawn where it is. Nothing on the screen jumps when a picture comes.
 //!
 //! Locks: the surface first, then the layout's. Nobody waits for a route, for Live or for the disk with
 //! one of them.
@@ -41,10 +47,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-/// One round of the layout's thread.
-const ROUND: Duration = Duration::from_millis(16);
+/// One round of the thread that asks.
+const ROUND: Duration = Duration::from_millis(8);
+/// One round of the thread that draws. The panel takes 60 pictures a second.
+const PICTURE: Duration = Duration::from_millis(16);
 /// The program is asked so often while the mouse does something, and so often when not.
-const FAST: Duration = Duration::from_millis(30);
+const FAST: Duration = Duration::from_millis(16);
 const SLOW: Duration = Duration::from_millis(250);
 /// For one answer of our own routes.
 const LIMIT: Duration = Duration::from_secs(10);
@@ -58,8 +66,6 @@ const LIGHT: Duration = Duration::from_secs(1);
 const AGAIN: u32 = 2;
 /// Open so long, and it counts from the start again.
 const STEADY: Duration = Duration::from_secs(60);
-/// From one picture to the next, at least: a plugin that moves all the time must not cost a processor.
-const DRAW: Duration = Duration::from_millis(33);
 /// Light of a pad of the touchpad, as a number of the palette.
 const PAD_LIT: u8 = 124;
 /// The surface is asked again to end the layout, if it still is there.
@@ -144,7 +150,7 @@ enum Step {
     Nothing,
 }
 
-/// What the thread of one layout keeps.
+/// What the thread that asks keeps.
 struct Run {
     step: Step,
     /// The window was opened again so often.
@@ -154,22 +160,6 @@ struct Run {
     /// The window is open since.
     since: Option<Instant>,
     asked: Instant,
-    /// Our lights went to the Push.
-    lit: Option<Instant>,
-    lights: Option<[u8; 8]>,
-    drawn: Option<Shot>,
-    /// When.
-    shown: Option<Instant>,
-    /// A message was over our picture.
-    covered: bool,
-    /// Of the picture in `pixels`.
-    head: Option<Head>,
-    pixels: Vec<u8>,
-    /// Room to read the next one.
-    next: Vec<u8>,
-    canvas: Canvas,
-    frame: Box<Frame>,
-    failed: bool,
     /// The surface was asked to end the layout.
     left: Option<Instant>,
 }
@@ -182,10 +172,35 @@ impl Run {
             placed: false,
             since: None,
             asked: Instant::now(),
+            left: None,
+        }
+    }
+}
+
+/// What the thread that draws keeps.
+struct Draw {
+    /// Our lights went to the Push.
+    lit: Option<Instant>,
+    lights: Option<[u8; 8]>,
+    drawn: Option<Shot>,
+    /// A message was over our picture.
+    covered: bool,
+    /// Of the picture in `pixels`.
+    head: Option<Head>,
+    pixels: Vec<u8>,
+    /// Room to read the next one.
+    next: Vec<u8>,
+    canvas: Canvas,
+    frame: Box<Frame>,
+    failed: bool,
+}
+
+impl Draw {
+    fn new() -> Draw {
+        Draw {
             lit: None,
             lights: None,
             drawn: None,
-            shown: None,
             covered: false,
             head: None,
             pixels: Vec::new(),
@@ -193,7 +208,6 @@ impl Run {
             canvas: Canvas::new(FRAME_W, FRAME_H),
             frame: new_frame(),
             failed: false,
-            left: None,
         }
     }
 }
@@ -246,6 +260,7 @@ impl Push {
         let Some(number) = taken else { return };
         log!("window: open, touchpad {touchpad}");
         self.spawn("window", move |p| p.run_window(number, found));
+        self.spawn("window-draw", move |p| p.draw_window(number));
     }
 
     /// The layout ends. Who calls gives screen and buttons to the next one. false: it was not open.
@@ -362,7 +377,24 @@ impl Push {
         }
     }
 
-    /// Until the layout ends, or another one is open.
+    /// Draws, until the layout ends or another one is open. It never asks anybody: a pointer that waits
+    /// for an answer is a pointer that jerks.
+    fn draw_window(&self, number: u64) {
+        let mut draw = Draw::new();
+        let mut next = Instant::now();
+        loop {
+            // as often as the panel shows a picture, also after a round that took long
+            next = (next + PICTURE).max(Instant::now());
+            sleep(next.saturating_duration_since(Instant::now()));
+            // the pointer goes on by the clock, and a touch that is over can have been a tap
+            if self.in_window(number, State::tick).is_none() {
+                return;
+            }
+            self.window_show(number, &mut draw);
+        }
+    }
+
+    /// Asks the plugins' part, until the layout ends or another one is open.
     fn run_window(self: &Arc<Self>, number: u64, plugins: Vec<Plugin>) {
         let mut run = Run::new(plugins);
         loop {
@@ -382,12 +414,9 @@ impl Push {
                     }
                     continue;
                 }
-                s.tick();
                 let wait = if s.waits() { FAST } else { SLOW };
                 (run.asked.elapsed() >= wait).then(|| s.take())
             };
-            // first the picture: an answer can take its time
-            self.window_show(number, &mut run);
             run.step = match std::mem::replace(&mut run.step, Step::Nothing) {
                 Step::Find(plugins) => self.window_find(number, &plugins),
                 Step::Open(bundle, device) => self.window_open(number, &mut run, bundle, device),
@@ -447,12 +476,12 @@ impl Push {
     }
 
     fn window_open(&self, number: u64, run: &mut Run, bundle: String, device: u64) -> Step {
+        // the answer can take seconds: another window goes first
         self.in_window(number, |s| {
             if !s.open {
                 s.line = OPENING.into();
             }
         });
-        self.window_show(number, run); // the answer can take seconds: another window goes first
         let body = json!({ "plugin": bundle, "device": device.to_string() }).to_string();
         let opened = match self.get("POST", "/inside/window/open", &body, OPEN) {
             Ok(opened) => opened,
@@ -533,41 +562,37 @@ impl Push {
     }
 
     /// The picture and the lights, if something is new.
-    fn window_show(&self, number: u64, run: &mut Run) {
+    fn window_show(&self, number: u64, draw: &mut Draw) {
         let now = Instant::now();
         let Some(open) = self.in_window(number, |s| s.open) else {
             return;
         };
         // a message was over our picture, and has gone
         let covered = self.osd.shown.load(Ordering::SeqCst);
-        if run.covered && !covered {
-            run.drawn = None;
+        if draw.covered && !covered {
+            draw.drawn = None;
         }
-        run.covered = covered;
-        let due = run
-            .shown
-            .is_none_or(|at| now.saturating_duration_since(at) >= DRAW);
+        draw.covered = covered;
         match self.app.strip.get().filter(|_| open) {
-            // read only what is drawn: a plugin can make 60 pictures a second
-            Some(file) if due => {
-                let new = strip::head(&file).is_some_and(|head| run.head != Some(head));
+            Some(file) => {
+                // only the head, 32 bytes: the picture is read when it is another one
+                let new = strip::head(&file).is_some_and(|head| draw.head != Some(head));
                 // into the other one: a picture that changed while we read is never shown
-                if new && let Some(head) = strip::read(&file, &mut run.next) {
-                    std::mem::swap(&mut run.pixels, &mut run.next);
-                    run.head = Some(head);
+                if new && let Some(head) = strip::read(&file, &mut draw.next) {
+                    std::mem::swap(&mut draw.pixels, &mut draw.next);
+                    draw.head = Some(head);
                 }
             }
-            Some(_) => {}
             // the next window has another file: its first picture is new, whatever its count
-            None => run.head = None,
+            None => draw.head = None,
         }
-        let Some(shot) = self.in_window(number, |s| s.shot(run.head.as_ref(), now)) else {
+        let Some(shot) = self.in_window(number, |s| s.shot(draw.head.as_ref(), now)) else {
             return;
         };
-        let new = due && run.drawn.as_ref() != Some(&shot);
+        let new = draw.drawn.as_ref() != Some(&shot);
         if new {
-            paint::paint(&mut run.canvas, &shot, &run.pixels);
-            encode(&run.canvas, &mut run.frame);
+            paint::paint(&mut draw.canvas, &shot, &draw.pixels);
+            encode(&draw.canvas, &mut draw.frame);
         }
         // with the lock: after `window_stop` nothing of ours goes to the Push
         let s = lock(&self.window.0);
@@ -575,28 +600,30 @@ impl Push {
             return;
         }
         if new {
-            let done = self.write(&run.frame);
+            let done = self.write(&draw.frame);
             if let Err(e) = &done
-                && !run.failed
+                && !draw.failed
             {
                 log!("window: draw: {e}");
             }
-            run.failed = done.is_err();
-            (run.drawn, run.shown) = (Some(shot), Some(now));
+            draw.failed = done.is_err();
+            draw.drawn = Some(shot);
         }
         // Live paints over ours when it changes its own: all again from time to time
-        let again = run.lit.is_none_or(|at| at.elapsed() >= LIGHT);
+        let again = draw.lit.is_none_or(|at| at.elapsed() >= LIGHT);
         if again {
-            (run.lit, run.lights) = (Some(now), None);
+            (draw.lit, draw.lights) = (Some(now), None);
         }
         let lights = s.lights();
         for (cc, value) in (CC_SCREEN_BOT_1..).zip(lights) {
-            let old = run.lights.map(|old| old[usize::from(cc - CC_SCREEN_BOT_1)]);
+            let old = draw
+                .lights
+                .map(|old| old[usize::from(cc - CC_SCREEN_BOT_1)]);
             if old != Some(value) {
                 let _ = self.midi.cc(0, cc, value);
             }
         }
-        run.lights = Some(lights);
+        draw.lights = Some(lights);
         if again && s.touchpad.is_some() {
             for note in region_notes() {
                 let _ = self.midi.note(0, note, PAD_LIT);

@@ -24,7 +24,7 @@ const fn color(r: u8, g: u8, b: u8) -> Rgba {
     Rgba { r, g, b, a: 255 }
 }
 
-/// The pointer, its tip at `x`, `y`. `down`: the mouse button is held.
+/// The pointer, its tip at `x`, `y`. `down`: the mouse button is held, or a tap clicked just now.
 fn arrow(c: &mut Canvas, x: i32, y: i32, down: bool) {
     const SHAPE: [&[u8]; 13] = [
         b"#",
@@ -54,13 +54,38 @@ fn arrow(c: &mut Canvas, x: i32, y: i32, down: bool) {
     }
 }
 
+/// The window's picture, with the left top of its part for the screen at `at`. The picture has more
+/// on each side, so the screen can be a little away from the part that the picture was made for. What
+/// the picture does not have is black, until the next one comes.
+fn picture(c: &mut Canvas, pixels: &[u8], at: (i32, i32)) {
+    let (wide, high) = (strip::WIDE as i64, strip::HIGH as i64);
+    // the place in the picture of the screen's first pixel
+    let left = strip::MORE.0 as i64 - i64::from(at.0);
+    let top = strip::MORE.1 as i64 - i64::from(at.1);
+    // the columns of the screen that the picture has
+    let from = (-left).clamp(0, W.into()) as usize;
+    let to = (wide - left).clamp(0, W.into()) as usize;
+    for (y, row) in (0..).zip(c.pixels_mut().chunks_exact_mut(FRAME_W)) {
+        let line = top + y;
+        if line < 0 || line >= high || from >= to {
+            row.fill(BLACK);
+            continue;
+        }
+        row[..from].fill(BLACK);
+        row[to..].fill(BLACK);
+        let start = (line * wide + left) as usize + from;
+        let has = &pixels[start * 4..(start + to - from) * 4];
+        // X has blue first
+        for (to, from) in row[from..to].iter_mut().zip(has.chunks_exact(4)) {
+            *to = color(from[2], from[1], from[0]);
+        }
+    }
+}
+
 /// `pixels`: the window's picture, as strip.rs has it. Not whole: black.
 pub(super) fn paint(c: &mut Canvas, shot: &Shot, pixels: &[u8]) {
     if shot.count.is_some() && pixels.len() == strip::PIXELS {
-        // X has blue first
-        for (to, from) in c.pixels_mut().iter_mut().zip(pixels.chunks_exact(4)) {
-            *to = color(from[2], from[1], from[0]);
-        }
+        picture(c, pixels, shot.at);
     } else {
         c.fill(0, 0, W, H, BLACK);
     }
@@ -84,7 +109,7 @@ pub(super) fn paint(c: &mut Canvas, shot: &Shot, pixels: &[u8]) {
     }
     // last: our words never hide where the mouse is
     if let Some((x, y)) = shot.pointer {
-        arrow(c, x, y, shot.down);
+        arrow(c, x, y, shot.down || shot.tapped);
     }
 }
 
@@ -155,6 +180,73 @@ mod tests {
         assert_eq!(c.get(99, 50), color(30, 20, 10));
         // with the mouse button down it says so
         paint(&mut c, &Shot { down: true, ..now }, &window(10, 20, 30));
+        assert_eq!(c.get(101, 53), AMBER);
+    }
+
+    /// A picture in which each pixel says where it is: blue the column, green the row, as far as a
+    /// byte counts. `at` reads the one for a place of the screen's part.
+    fn places() -> Vec<u8> {
+        let all = (0..strip::HIGH).flat_map(|y| (0..strip::WIDE).map(move |x| (x, y)));
+        all.flat_map(|(x, y)| [x as u8, y as u8, 7, 0]).collect()
+    }
+
+    fn of_place(x: i32, y: i32) -> Rgba {
+        let (x, y) = (x + strip::MORE.0 as i32, y + strip::MORE.1 as i32);
+        color(7, y as u8, x as u8)
+    }
+
+    #[test]
+    fn a_picture_of_another_part_goes_where_its_part_is() {
+        let mut c = canvas();
+        let shot = |at| Shot {
+            count: Some(2),
+            at,
+            ..shot()
+        };
+        // of the part that the player is at: the screen shows the middle of it
+        paint(&mut c, &shot((0, 0)), &places());
+        assert_eq!(c.get(0, 0), of_place(0, 0));
+        assert_eq!(c.get(959, 159), of_place(959, 159));
+        // the player went 30 right and 20 down since: the picture is 30 left and 20 up, and what
+        // it has more than the screen comes into sight
+        paint(&mut c, &shot((-30, -20)), &places());
+        assert_eq!(c.get(0, 0), of_place(30, 20));
+        assert_eq!(c.get(959, 159), of_place(989, 179));
+        // the other way
+        paint(&mut c, &shot((64, 48)), &places());
+        assert_eq!(c.get(0, 0), of_place(-64, -48));
+        // further than it has more: black there, the rest is real
+        paint(&mut c, &shot((-70, 50)), &places());
+        assert_eq!(
+            (c.get(953, 80), c.get(954, 80)),
+            (of_place(1023, 30), BLACK)
+        );
+        assert_eq!((c.get(100, 1), c.get(100, 2)), (BLACK, of_place(170, -48)));
+        // far away, and numbers that say nothing: all black, nothing breaks
+        for at in [
+            (2000, 0),
+            (0, -300),
+            (i32::MAX, i32::MIN),
+            (i32::MIN, i32::MAX),
+        ] {
+            paint(&mut c, &shot(at), &places());
+            assert_eq!(
+                (c.get(0, 0), c.get(480, 80), c.get(959, 159)),
+                (BLACK, BLACK, BLACK)
+            );
+        }
+    }
+
+    #[test]
+    fn a_tap_that_clicked_shows_on_the_pointer() {
+        let mut c = canvas();
+        let now = Shot {
+            pointer: Some((100, 50)),
+            count: Some(2),
+            tapped: true,
+            ..shot()
+        };
+        paint(&mut c, &now, &window(10, 20, 30));
         assert_eq!(c.get(101, 53), AMBER);
     }
 

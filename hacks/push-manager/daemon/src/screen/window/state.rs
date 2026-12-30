@@ -22,6 +22,8 @@ pub(super) const REGION: Region = Region {
 const NAMES: Duration = Duration::from_secs(3);
 /// A line over the picture.
 const NOTICE: Duration = Duration::from_secs(6);
+/// The pointer shows a tap that clicked for so long: the plugin answers later, or not where one sees it.
+const TAPPED: Duration = Duration::from_millis(130);
 /// Pixels of the screen for one step of knob 1 or 2.
 const KNOB: i32 = 4;
 /// So near the edge of the picture, in pixels of the screen, the pointer takes the picture with it.
@@ -172,6 +174,8 @@ pub(super) struct State {
     pressed: bool,
     /// A tap on the touchpad clicks.
     taps: bool,
+    /// The last one that did.
+    tapped: Option<Instant>,
     pub(super) touched: Instant,
     lines: Vec<Line>,
 }
@@ -200,6 +204,7 @@ impl Default for State {
             wheel: false,
             pressed: false,
             taps: true,
+            tapped: None,
             touched: now,
             lines: Vec::new(),
         }
@@ -390,6 +395,7 @@ impl State {
             Some(Out::Tap) if self.taps && !self.down() => {
                 self.say(Line::Down);
                 self.say(Line::Up);
+                self.tapped = self.open.then(Instant::now);
             }
             Some(Out::Down) => self.button(|s| s.pressed = true),
             Some(Out::Up) => self.button(|s| s.pressed = false),
@@ -518,15 +524,30 @@ impl State {
             (now.saturating_duration_since(*at) < NOTICE).then(|| text.clone())
         };
         let names = |at: Instant| now.saturating_duration_since(at) < NAMES;
+        let Place {
+            pointer,
+            part,
+            zoom,
+        } = self.place;
+        // the picture that is there can be of another part: one for the new part comes a moment
+        // later. It goes to where its part is now, and the pointer never waits for it. At another
+        // zoom that cannot be: there the pointer is drawn where it is on the picture that is there
+        let (pointer, at) = match head {
+            Some(head) if head.zoom == zoom => (
+                on_screen(pointer, part, zoom),
+                on_screen((head.x, head.y), part, zoom),
+            ),
+            Some(head) => (on_screen(pointer, (head.x, head.y), head.zoom), (0, 0)),
+            None => (on_screen(pointer, part, zoom), (0, 0)),
+        };
+        let tapped = |at: Instant| now.saturating_duration_since(at) < TAPPED;
         Shot {
             line: self.line.clone(),
             notice: self.notice.as_ref().and_then(fresh).unwrap_or_default(),
             names: self.names.is_some_and(names),
-            // on the picture that is there: one for a new part comes a moment later
-            pointer: picture.then(|| match head {
-                Some(head) => on_screen(self.place.pointer, (head.x, head.y), head.zoom),
-                None => on_screen(self.place.pointer, self.place.part, self.place.zoom),
-            }),
+            pointer: picture.then_some(pointer),
+            at,
+            tapped: picture && self.tapped.is_some_and(tapped),
             down: self.down(),
             held: self.held,
             taps: self.touchpad.is_some().then_some(self.taps),
@@ -546,6 +567,11 @@ pub(super) struct Shot {
     pub(super) names: bool,
     /// On the screen. None: no window is shown.
     pub(super) pointer: Option<(i32, i32)>,
+    /// Where on the screen the picture's part for the screen begins: 0, 0 when it is of the part that
+    /// the player is at.
+    pub(super) at: (i32, i32),
+    /// A tap clicked just now.
+    pub(super) tapped: bool,
     /// The mouse button.
     pub(super) down: bool,
     pub(super) held: bool,
