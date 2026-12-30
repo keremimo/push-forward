@@ -21,6 +21,7 @@ impl Module {
     /// opens it and starts it as Live does
     pub fn open(path: &Path) -> Result<(Module, Com<FactoryV>), String> {
         let name = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+        x_for_threads();
         // SAFETY: Live loads the same file in the same way without us
         let handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
         if handle.is_null() {
@@ -81,6 +82,24 @@ impl Module {
     fn unload(self) {
         // SAFETY: opened once, closed once
         unsafe { libc::dlclose(self.0) };
+    }
+}
+
+/// the plugin's window runs on our thread, and many plugins draw in one of their own (JUCE with OpenGL).
+/// libX11 before 1.8 then ends Live, if nobody has told it before the plugin opens its connection. Live
+/// does not. a connection that is open already stays as it was. more than once does nothing
+fn x_for_threads() {
+    // SAFETY: the system's own library, it stays open. XInitThreads takes nothing and gives a number
+    unsafe {
+        let x11 = libc::dlopen(c"libX11.so.6".as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
+        if x11.is_null() {
+            return; // then the plugin does not use it
+        }
+        let init = libc::dlsym(x11, c"XInitThreads".as_ptr());
+        if !init.is_null() {
+            let init: unsafe extern "C" fn() -> i32 = std::mem::transmute(init);
+            init();
+        }
     }
 }
 

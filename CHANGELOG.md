@@ -17,6 +17,7 @@ between minor versions).
 
 ### Fixed
 
+- Live no longer ends when you open the window of a Linux plugin that draws with OpenGL (seen with Vital). The plugin used Live's screen from two threads, and nobody had told the X library that this can happen. It was a matter of luck, also for the window in the web page, since 1.1.0.
 - A press on Note or Session that only Push Manager saw no longer counts as a change of Live's pads. This was wrong for an app that leaves the pads, but not these buttons, to Live.
 - A pad that you hold while Home or an app takes the pads: its release now reaches Live, so its note ends. Before, the screen hook held this release back. The same the other way round: a pad that you hold in an app while Live gets the pads back sends nothing to Live. It needs the new `push_hook.so`, which loads at the next start of the Push app.
 

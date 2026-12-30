@@ -529,3 +529,30 @@ fn exit_while_a_call_hangs() {
     assert_eq!(module_said(), "in out ");
     let _ = std::fs::remove_dir(&live.folder);
 }
+
+/// a plugin that starts only if X is ready for more than one thread. Vital draws in a thread of its
+/// own, and libX11 before 1.8 ended Live there (seen on a Push on 2026-12-30)
+#[test]
+fn x_is_ready_for_threads_before_the_plugin_starts() {
+    let folder = std::env::temp_dir().join(format!("push-link-x-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (source, file) = (folder.join("p.c"), folder.join("p.so"));
+    // XInitThreads sets this pointer, and nothing else does
+    let text = "#include <dlfcn.h>\n\
+        _Bool ModuleEntry(void *own) {\n\
+            void *x = dlopen(\"libX11.so.6\", RTLD_NOW);\n\
+            void **fn = x ? dlsym(x, \"_XLockMutex_fn\") : 0;\n\
+            return fn && *fn;\n\
+        }\n";
+    std::fs::write(&source, text).unwrap();
+    let made = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .args([&file, &source])
+        .arg("-ldl")
+        .status();
+    assert!(made.unwrap().success());
+    let why = crate::real::Module::open(&file).err().unwrap();
+    let _ = std::fs::remove_dir_all(&folder);
+    // it has started: only the factory is missing
+    assert_eq!(why, "the plugin has no factory");
+}

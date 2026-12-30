@@ -268,6 +268,10 @@ Push). Nobody sees that screen: it has no monitor, and Live's own window there i
   (`createView`), makes a window on Live's screen, in the corner, on top and without the window manager, and
   puts the plugin's window in it (`src/view.rs`). It is the frame and the run loop of that window: the
   plugin's timers and its X events run on the link's thread, only while the page shows the window.
+- Before the link loads the real plugin, it calls `XInitThreads` (`x_for_threads` in `src/real.rs`). Live does
+  not, and libX11 before 1.8 does not do it alone. A plugin that draws with OpenGL in a thread of its own
+  (Vital) uses one X connection from two threads then, and libX11 ended Live, not each time (seen on a Push on
+  2026-12-30). X connections that Live has open already stay as they were.
 - Live's screen is 1024 x 768 at first. Before the link loads the real plugin, it makes the screen 2560 x 1600
   (`roomy` in `src/view.rs`), and it stays so. A Windows plugin needs that: Wine keeps the size that the
   screen had when its first program started, and draws nothing outside of it. If a plugin's window is larger

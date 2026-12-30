@@ -60,7 +60,8 @@ const OVERS: Duration = Duration::from_millis(150);
 const JOIN: i32 = 4;
 /// So far around what the screen shows, and the player still knows of a window: a hint at the mouse.
 const SEEN: i32 = 48;
-/// A window below ours that is smaller than this on one side is no menu and no question.
+/// A window that is smaller than this on one side is no menu and no question. Wine keeps one of a single
+/// pixel over the plugin's (Serum 2, seen on a Push on 2026-12-30).
 const LEAST: i32 = 4;
 /// Our window opens only for a window below it that is so large on each side. The shadow of a menu is
 /// a window too, some pixels thin: behind our window it is where a shadow belongs.
@@ -375,6 +376,11 @@ fn is_plugins(above: bool, known: Known, plugin: Option<u32>) -> bool {
     above || !known.old || (plugin.is_some() && known.process == plugin)
 }
 
+/// Too small to be a menu or a question, wherever it is in the stack.
+fn is_speck(there: Area) -> bool {
+    there.2 - there.0 < LEAST || there.3 - there.1 < LEAST
+}
+
 /// Does a window that is not the plugin's lie over one of the plugin's that is below ours? `at`: its
 /// place in the stack, the lowest first. `walls`: those that are not the plugin's, each with its place.
 /// Live can put its own window over a question of the plugin. Then what the screen has there is
@@ -551,15 +557,13 @@ impl Far {
             let Some(there) = there.and(screen).filter(|_| seen) else {
                 continue;
             };
+            if is_speck(there) {
+                continue;
+            }
             let below = at < ours;
-            if below {
-                if there.2 - there.0 < LEAST || there.3 - there.1 < LEAST {
-                    continue;
-                }
-                if !is_plugins(false, self.known(*other)?, plugin) {
-                    walls.push((at, there));
-                    continue;
-                }
+            if below && !is_plugins(false, self.known(*other)?, plugin) {
+                walls.push((at, there));
+                continue;
             }
             let other = Other {
                 window: *other,
@@ -1305,6 +1309,14 @@ mod tests {
         assert!(!is_plugins(false, known(true, plugin), None));
         assert!(!is_plugins(false, known(true, None), None));
         assert!(!is_plugins(false, known(true, None), plugin));
+    }
+
+    #[test]
+    fn a_window_of_one_pixel_is_nothing() {
+        assert!(is_speck(Area(0, 0, 1, 1)));
+        assert!(is_speck(Area(10, 10, 300, 13)));
+        assert!(!is_speck(Area(10, 10, 14, 14)));
+        assert!(!is_speck(Area(0, 0, 1190, 740)));
     }
 
     #[test]
