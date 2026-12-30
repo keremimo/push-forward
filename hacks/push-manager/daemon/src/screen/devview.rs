@@ -143,7 +143,8 @@ impl Push {
     /// press says only what the light cannot: that the player wants the app again, and the view of a Push3
     /// that has sent no light yet.
     pub(super) fn view_pressed(self: &Arc<Self>, cc: u8) {
-        let known = lock(&self.devview.0).push.is_some();
+        let shown = lock(&self.devview.0).push;
+        let known = shown.is_some();
         if cc != CC_DEVICE_VIEW {
             if !known {
                 self.push_shows(false);
@@ -157,7 +158,26 @@ impl Push {
                 lock(&p.devview.0).push = Some(true);
             }
             p.look_at_device();
+            // Push had its device view already: the press asks for the plugin's own window
+            if shown == Some(true) && p.push_shows_device() {
+                p.window_wanted();
+            }
         });
+    }
+
+    /// The selection that no app has, as `selection` names it. None: an app has it, or nobody answers.
+    pub(super) fn free_selection(&self) -> Option<String> {
+        let s = lock(&self.devview.0);
+        let selected = s
+            .selected
+            .as_ref()
+            .filter(|_| s.live && s.target.is_empty());
+        selected.map(|s| s.key.clone())
+    }
+
+    /// Push shows its device view, as far as its lights say.
+    pub(super) fn push_shows_device(&self) -> bool {
+        lock(&self.devview.0).push == Some(true)
     }
 
     /// Events of our script. Each question runs on Live's engine thread, so we never ask in a loop.

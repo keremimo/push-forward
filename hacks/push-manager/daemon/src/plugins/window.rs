@@ -29,7 +29,8 @@
 //!                                      {"plugin","port","at"}: where a plugin waits for its sign-in, or null
 //!     GET  /api/page/open              one of our pages is looked at, see window/awake.rs
 //!
-//! The screen of the Push loads presets without a window, see window/hand.rs.
+//! The screen of the Push loads presets without a window, see window/hand.rs. It shows a window too,
+//! without a page: window/push.rs. That one is not in the answers here.
 //!
 //! The plugin ":setup" is the installer that needs the user, see window/setup.rs.
 //!
@@ -42,6 +43,7 @@ mod pace;
 mod pages;
 mod ports;
 mod presets;
+mod push;
 mod registry;
 mod run;
 pub(crate) mod screen;
@@ -194,6 +196,8 @@ struct Session {
     mark: Vec<u8>,
     /// Its window is a web page, if the plugin says so.
     web: Option<Arc<web::Web>>,
+    /// Its window is on the screen of the Push, not in a page.
+    push: Option<push::OnPush>,
 }
 
 /// In real pixels, and how many of them make one of the page.
@@ -254,6 +258,7 @@ impl Session {
             page: None,
             mark: Vec::new(),
             web: None,
+            push: None,
         }
     }
 
@@ -512,7 +517,9 @@ impl Windows {
                 };
                 let links: Map<_, _> = links.into_iter().map(link).collect();
                 let all = all.all();
-                let window = all.session.as_ref().map(Session::json);
+                // one on the screen of the Push is not a page's
+                let in_page = all.session.as_ref().filter(|s| s.push.is_none());
+                let window = in_page.map(Session::json);
                 Ok(json!({ "plugins": plugins, "links": links, "known": known, "window": window }))
             });
             answer(look.await)
@@ -586,6 +593,15 @@ impl Windows {
                 post!(["device"], Windows::hand_save),
             )
             .route("/inside/presets/forget", post!([], Windows::hand_forget))
+            .route(
+                "/inside/window/open",
+                post!(["plugin", "device"], Windows::push_open),
+            )
+            .route(
+                "/inside/window/tell",
+                post!(["window", "lines"], push::MOST, Windows::push_tell),
+            )
+            .route("/inside/window/rest", post!(["window"], Windows::push_rest))
             .route("/api/plugins/window/sign-in", axum::routing::get(sign_in))
             .route("/api/page/open", axum::routing::get(page))
             .route("/api/plugins/window", route(get))
@@ -757,7 +773,8 @@ impl Windows {
     fn forget(self: &Arc<Self>, store: &Store, [mine]: [String; 1]) -> Result<Value, Refused> {
         known::forget_all(store).map_err(super::failed)?;
         let mut all = self.all();
-        if let Some(s) = all.session.as_mut().filter(|s| !same(&s.secret, &mine)) {
+        let other = |s: &&mut Session| s.push.is_none() && !same(&s.secret, &mine);
+        if let Some(s) = all.session.as_mut().filter(other) {
             s.secret = secret(); // nobody gets it
             s.stop.stop();
         }
@@ -767,7 +784,13 @@ impl Windows {
     /// In the place of the one before.
     fn start(self: &Arc<Self>, store: &Arc<Store>, mut session: Session) -> Result<Value, Refused> {
         let secret = session.secret.clone();
+        self.push_away(session.push.is_none())?;
         let mut all = self.all();
+        // another request came in between: a window on the Push is never replaced while it runs
+        let runs = |s: &&Session| s.push.is_some() && s.phase != Phase::Ended;
+        if let Some(s) = all.session.as_ref().filter(runs) {
+            return Err(conflict(push::closing(&s.plugin)));
+        }
         let is_setup = session.plugin == SETUP;
         match &all.setup {
             None if is_setup => return Err(conflict(SETUP_OVER)),
@@ -806,6 +829,7 @@ impl Windows {
                 log::line(&format!("window: {why}"));
             }
             let _ = fs::remove_file(home(&store.paths).join(PRESET));
+            all.owner.app.strip.set(None); // also after a panic
             all.with(number, |s| {
                 s.phase = Phase::Ended;
                 s.error = why;

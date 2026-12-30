@@ -115,7 +115,7 @@ README, "Plugins page", has the full field list and the table of status codes.
 | GET | `/api/plugins/window` | | `{plugins, links, known, window}`. `known`: this browser needs no PIN. `plugins`: for each row's ID its bundles that have a window. `links`: for each installed bundle, and each other one with "Edit live", `{on, is_in, waits, devices}`; `is_in`: Live has it since its last start, `waits`: somebody turned the switch and Live must restart, `devices`: numbers of the ones in the Set. `window`: `null` or `{number, plugin, phase, step, done, total, width, height, linked, manual, error, page, web}`, `page` is the number of the web page that the plugin wants to open, or 0, `web` is `null` or where the plugin's own web page is: `{number, state, x, y, width, height, scale}`, in pixels of the picture, `state` is `open`, `covered` (by a menu) or `cannot`, `linked` is the number of the device in Live or `null`, `phase` is `starts`, `open` or `ended` |
 | POST | `/api/plugins/window/pin` | `{"plugin"}`, a bundle | `{ask, seconds}`. Shows a PIN on the Push for 90 s at most. As long as it shows, the routes that read the screen say 409 |
 | POST | `/api/plugins/window/cancel` | `{"ask"}` | Takes this PIN away |
-| POST | `/api/plugins/window/open` | `{"plugin", "pin", "device", "room"}`. `device`: one of `devices`, or `""` for the first. `pin` may be `""` for a browser that had a right PIN: it has a cookie then (`window_browser`, 90 days from the last use). `room`: `"W H SCALE"`, the room in the page in real pixels and its `devicePixelRatio`, or `""` | `{session}`. Ends the window that was open. 5 wrong PINs: 403, then 429 for a minute |
+| POST | `/api/plugins/window/open` | `{"plugin", "pin", "device", "room"}`. `device`: one of `devices`, or `""` for the first. `pin` may be `""` for a browser that had a right PIN: it has a cookie then (`window_browser`, 90 days from the last use). `room`: `"W H SCALE"`, the room in the page in real pixels and its `devicePixelRatio`, or `""` | `{session}`. Ends the window that was open. 409 while the Push shows a plugin's window, or while such a window still closes (push-manager's README, "The plugin's window on the Push"). 5 wrong PINs: 403, then 429 for a minute |
 | POST | `/api/plugins/window/forget` | `{"session"}` | All browsers need a PIN again. Closes the open window if it is not of this session |
 | POST | `/api/plugins/window/again` | `{"session", "device"}` | Opens it again without a PIN, up to 15 minutes after it ended by itself. `device`: `""` = as before |
 | POST | `/api/plugins/window/size` | `{"session", "room"}` | The page has another size |
@@ -172,7 +172,9 @@ Help. Full behaviour: push-manager's README, "Home".
   surface, only the owning app's frames reach the screen; the rest get
   409. Frames without the header, and `/api/display/mode` and
   `/api/midi/filter` from anyone but the owning app, work only while the
-  surface is "outside" (Live, the Shadow UI, an older hack).
+  surface is "outside" (Live, the Shadow UI, an older hack). While the
+  Push shows a plugin's own window, frames get 409 too, and
+  `/api/display/mode` and `/api/midi/filter` close that window first.
 - **State.** `GET /api/surface`: the owner (`outside`, `home`, `app`), the
   app, the last app and Home's entries. 404 on a push-manager without
   Home. `device_view`: Push's view as its lights show it, the selected

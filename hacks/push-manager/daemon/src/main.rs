@@ -61,6 +61,10 @@ mod semver;
 mod setup;
 #[cfg(target_os = "linux")]
 mod short;
+// one layout for both: the window's program writes this file, we make and read it
+#[cfg(target_os = "linux")]
+#[path = "../../window/src/strip.rs"]
+mod strip;
 #[cfg(target_os = "linux")]
 mod system;
 #[cfg(all(test, target_os = "linux"))]

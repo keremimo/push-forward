@@ -185,6 +185,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `screen/mod.rs` | `Push`: start, end, the shared files, the threads. Locks: the surface first, then the list |
 | `screen/surface.rs`, `home.rs`, `tabs.rs`, `hacks.rs`, `devview.rs` | Who has the screen: Live, Home, the list or an app. Home, its entries and favorites, an app's view in place of Push's device view |
 | `screen/list/` | The list (Shadow UI) and a file for each tab. It draws 30 times a second, only while it is on the screen |
+| `screen/window.rs`, `screen/window/` | The plugin's own window on the Push, a layout on the Device View button: `state.rs` notes what buttons, knobs and the touchpad did, `paint.rs` draws the picture, the pointer and the names, `hook.rs` asks if the loaded hook can share the pads, `places.rs` keeps where the player left each plugin. One thread for each open layout |
 | `screen/midi.rs`, `decode.rs`, `lights.rs`, `remap.rs`, `power.rs` | MIDI in and out, the monitor, the lights and their restore, the mapping, the power button |
 | `screen/osd.rs` | Messages and the PIN |
 | `screen/splash.rs`, `stars.rs` | The start picture at power on: when it comes and goes, what it looks like |
@@ -208,7 +209,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `plugins/job.rs`, `plugins/{install,add}.rs` | A job. Each thing it does leaves an `Undo`; an error, a stop or a panic runs them from last to first. A job is done or stopped, never both |
 | `plugins/fetch.rs`, `plugins/upload.rs` | What comes from the net: a download (`https.rs`, then size and SHA-256) and the user's files. An upload holds no thread while it waits |
 | `plugins/helper.rs` | `plugin_job.py`: how it is asked, and what of its answer is believed |
-| `plugins/window.rs`, `plugins/window/` | A plugin's own window: PIN, session and tokens; `screen.rs` fetches Xvnc and the compositor, `run.rs` starts and watches both programs, `pace.rs` limits their processor time, `awake.rs` keeps the Wi-Fi awake, `socket.rs` is the WebSocket, `pages.rs` catches a web page that the plugin opens, `ports.rs` gives the plugin the answer of a sign-in, `web.rs` is the door to a window that is a web page, `hand.rs` loads and saves presets for the tab PRESETS without a window. `front.rs` gives it the connection, `screen/osd.rs` draws the PIN |
+| `plugins/window.rs`, `plugins/window/` | A plugin's own window: PIN, session and tokens; `screen.rs` fetches Xvnc and the compositor, `run.rs` starts and watches both programs, `pace.rs` limits their processor time, `awake.rs` keeps the Wi-Fi awake, `socket.rs` is the WebSocket, `pages.rs` catches a web page that the plugin opens, `ports.rs` gives the plugin the answer of a sign-in, `web.rs` is the door to a window that is a web page, `hand.rs` loads and saves presets for the tab PRESETS without a window, `push.rs` runs the window program for the screen of the Push (no page, no PIN, no screen of ours). `front.rs` gives it the connection, `screen/osd.rs` draws the PIN |
 | `../window/` | Crate `plugin-window`, the program that loads the plugin: glibc, because plugins need it. `scripts/rust-program.sh` builds it first and `daemon/build.rs` puts it into the program. `src/plugin.rs` is its only file with `unsafe` |
 | `plugins/store.rs`, `plugins/{state,disk,apply,bundles,packs,rows}.rs` | What we installed, `state.json`. Every change on the disk is one step of `disk.rs`. New files are synced one by one, never the whole disk. After a power cut before any step, the next start (`fill_empty`, `clean_up`) makes the old or the new state of it. Exceptions: of two bundles one can be in while the other still waits (the next restart of Live ends it), or a new plugin has only one of them; an update that still waited can be lost, then the plugin is what is in the plugin folder; of a job that was taking its work back a whole part can stay; and a bundle that is out already can be listed until the next restart. No file of the user changes in any of them. No step begins after Go has ended. `plugins/disk/cut.rs` cuts there in tests. `owner.lock` in the plugins folder: only one program changes it |
 | `folders.rs` | `/api/live/plugin-folders`: the user's folders for plugins. |
@@ -310,6 +311,41 @@ Push). Nobody sees that screen: it has no monitor, and Live's own window there i
   nothing is done, about a fifth of one processor core while the mouse moves.
 - **The cost:** the code of the plugin's window runs inside Live, on our thread. If it crashes, Live ends.
   The second copy below does not have this risk.
+- **For the screen of the Push** (`hacks/push-manager/window/src/mirror/push.rs`) the window program has no
+  window and no screen of its own, and never a second copy. It writes a part of the picture, 960 x 160
+  pixels, into one file in memory (`window/src/strip.rs`: a head with a count, then the pixels; the count
+  is odd while the pixels are written, so a reader never shows half a picture). Push Manager tells it in
+  lines what the mouse does (`at`, `down`, `up`, `wheel`, `strip`), and its screen worker reads the file
+  and draws it (`daemon/src/screen/window.rs`). When nobody looks (`rest`), the program lets go of the
+  mouse buttons, puts the mouse into the window's corner, takes the pace away, and looks if another
+  window lies over the plugin's: a menu or a question. It sends Escape to close it, four times at most,
+  and says `over` if that did not help, `free` when it has gone. It closes the plugin's window (`close`)
+  only when two looks in a row found nothing over it. Push Manager never puts such a window away while
+  its program runs: another window, on the Push or in a page, comes after its end, and a page gets none
+  while the Push shows one (`push_away` in `plugins/window/push.rs`).
+  While somebody looks, it reads which windows lie over the plugin's on Live's screen (`Reach`): every
+  150 ms, at once when X tells of a window that came, went or moved, and again right before a click. The box around them is the size that it reports (`open W H`), the picture shows them and
+  black beside them, and clicks go only into them: beside them is Live's own window. A window that
+  comes up where the strip does not show it is said once (`look X Y`), at a later look, and the screen
+  worker puts the pointer and the part there.
+- **How far the mouse goes there.** The pace (below, "pictures at the rate of a monitor") switches an
+  output on, and X keeps the mouse inside of it. For the page the output is as large as the plugin's
+  window. For the Push it is as large as all that the mouse reaches (`pace_for`): a question in the middle
+  of Live's screen is outside of the window. An output that is too small goes at once, and the larger one
+  comes when the size has been still for 400 ms. Before each click the program asks X where the mouse is
+  (`points`), and does not click if X held it back.
+- **Where a plugin's other windows are.** Live's screen has a window manager, xfwm4. It keeps every
+  window that it manages below four windows of its own at the edges of the screen, and the link's window
+  takes no window manager and is raised: so a managed window can never lie over the plugin's window. A
+  menu of Windows itself is not managed and lies above. A question and a menu of a JUCE plugin are
+  managed and lie below. The window program counts both as the plugin's (`is_plugins`): all above ours,
+  and below ours what came after we came or says the plugin's own process (`_NET_WM_PID`, which Wine
+  sets). What showed when we came is Live's own. Live's process is the other end of the link's socket
+  (`SO_PEERCRED`): a window that says that process is never the plugin's. A window of the plugin that a
+  window of Live lies over (`covered`) counts for the wait, but is not shown and gets no click. Where a counted window is behind ours, ours gets a hole
+  (`uncover`, X Shape on the link's window), so X shows the lower window there and gives it the mouse.
+  xfwm4 does not let another program change the stack of its windows, so this is the only way from
+  outside of Live. Only the window for the Push does it, not the one in a web page.
 
 **A second copy** is still what the page shows for a Windows plugin whose window is a web page, and for a
 plugin that is not in the Set.

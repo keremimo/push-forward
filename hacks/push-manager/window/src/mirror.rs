@@ -27,6 +27,8 @@ use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat, InputFocus, Windo
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 
+pub mod push;
+
 type Done<T = ()> = Result<T, Box<dyn Error>>;
 
 /// For the link to say that it knows how to open a window.
@@ -229,6 +231,8 @@ struct Far {
     settle: Settle,
     /// The mouse cursor there has a new shape. None: X there does not tell.
     cursor: Option<bool>,
+    /// For the screen of the Push: the other windows there, the plugin's and Live's own.
+    others: push::Others,
 }
 
 impl Far {
@@ -276,6 +280,7 @@ impl Far {
             pace,
             settle: Settle::default(),
             cursor,
+            others: push::Others::default(),
         };
         far.give_focus()?;
         Ok(far)
@@ -299,6 +304,18 @@ impl Far {
         while let Some(event) = self.x.poll_for_event()? {
             if let Event::XfixesCursorNotify(_) = event {
                 self.cursor = self.cursor.map(|_| true);
+            }
+            // only for the screen of the Push: it asked for these
+            if matches!(
+                event,
+                Event::MapNotify(_)
+                    | Event::UnmapNotify(_)
+                    | Event::ConfigureNotify(_)
+                    | Event::DestroyNotify(_)
+                    | Event::ReparentNotify(_)
+                    | Event::CirculateNotify(_)
+            ) {
+                self.others.stir();
             }
             if let Event::DamageNotify(e) = event {
                 let (x, y) = (i32::from(e.area.x), i32::from(e.area.y));

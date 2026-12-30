@@ -35,13 +35,13 @@ use std::time::{Duration, Instant};
 pub type Report<'a> = dyn Fn(&str, u64, u64) + 'a;
 
 /// Bytes: the window ends above it. And what must be free before it opens.
-const MEMORY: u64 = 800 << 20;
-const FREE: u64 = 1000 << 20;
+pub(super) const MEMORY: u64 = 800 << 20;
+pub(super) const FREE: u64 = 1000 << 20;
 /// From the start to its window. A big plugin reads much.
-const OPEN: Duration = Duration::from_secs(180);
+pub(super) const OPEN: Duration = Duration::from_secs(180);
 const SCREEN: Duration = Duration::from_secs(30);
 /// Without a sign of life. Long: both get only what Live leaves, and we hold them, see pace.rs.
-const FROZEN: Duration = Duration::from_secs(60);
+pub(super) const FROZEN: Duration = Duration::from_secs(60);
 /// Without a page.
 const ALONE: Duration = Duration::from_secs(30);
 /// Without input, in seconds. Xvnc looks itself.
@@ -56,20 +56,20 @@ const SOON: Duration = Duration::from_secs(15);
 const COMPOSITOR: &str = "PUSH_HACK_COMPOSITOR";
 /// Nice 15, as the kernel counts it for its limit.
 const BACK: u64 = 5;
-const LOOK: Duration = Duration::from_secs(1);
+pub(super) const LOOK: Duration = Duration::from_secs(1);
 /// An installer goes on without a page: a phone sleeps.
 const SETUP_ALONE: Duration = Duration::from_secs(15 * 60);
 /// Of its error text, for the log.
 const TAIL: usize = 2000;
 
-enum News {
+pub(super) enum News {
     Line(String),
     /// Its output has ended.
     Over,
 }
 
 /// Ends its whole group when dropped.
-struct Program(Child);
+pub(super) struct Program(pub(super) Child);
 
 impl Drop for Program {
     fn drop(&mut self) {
@@ -81,11 +81,32 @@ impl Drop for Program {
 
 impl Program {
     /// Resident bytes. Memory of libraries counts twice, that is fine.
-    fn memory(&self) -> u64 {
-        let text = fs::read_to_string(format!("/proc/{}/statm", self.0.id()));
-        let text = text.unwrap_or_default();
-        let pages = text.split(' ').nth(1).and_then(|n| n.parse::<u64>().ok());
-        pages.unwrap_or(0) * page_size() as u64
+    pub(super) fn memory(&self) -> u64 {
+        memory_of(self.0.id())
+    }
+}
+
+/// Resident bytes of one process. 0: it is gone.
+pub(super) fn memory_of(process: u32) -> u64 {
+    let text = fs::read_to_string(format!("/proc/{process}/statm"));
+    let text = text.unwrap_or_default();
+    let pages = text.split(' ').nth(1).and_then(|n| n.parse::<u64>().ok());
+    pages.unwrap_or(0) * page_size() as u64
+}
+
+/// The programs of a window may leave the idle class for nice 15, not for more. See be_small in
+/// window/src/window.rs. Ours: children have it from us.
+pub(super) fn may_go_back() {
+    let has = getrlimit(Resource::Nice);
+    if [has.current, has.maximum]
+        .iter()
+        .all(|n| n.is_some_and(|n| n < BACK))
+    {
+        let back = Rlimit {
+            current: Some(BACK),
+            maximum: Some(BACK),
+        };
+        let _ = setrlimit(Resource::Nice, back);
     }
 }
 
@@ -100,6 +121,9 @@ enum What<'a> {
 
 /// Err: for the user. Empty: it was closed.
 pub fn window(all: &Windows, store: &Store, number: u64) -> Result<(), String> {
+    if all.with(number, |s| s.push.is_some()) == Some(true) {
+        return super::push::window(all, store, number);
+    }
     let Some((stop, plugin)) = all.with(number, |s| (s.stop.clone(), s.plugin.clone())) else {
         return Ok(());
     };
@@ -223,7 +247,7 @@ struct Opened {
     setup: Option<Own>,
 }
 
-type Said = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
+pub(super) type Said = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
 
 impl Opened {
     fn new(
@@ -279,18 +303,7 @@ impl Opened {
                 .map(Program)
                 .map_err(|e| format!("The window cannot start: {e}"))
         };
-        // they may leave the idle class for nice 15, not for more. See be_small in window/src/window.rs
-        let has = getrlimit(Resource::Nice);
-        if [has.current, has.maximum]
-            .iter()
-            .all(|n| n.is_some_and(|n| n < BACK))
-        {
-            let back = Rlimit {
-                current: Some(BACK),
-                maximum: Some(BACK),
-            };
-            let _ = setrlimit(Resource::Nice, back); // ours: children have it from us
-        }
+        may_go_back();
         let environment = environment(all.live.number(), &user);
         let said = Said::default();
 
@@ -473,7 +486,7 @@ impl Opened {
         let both = [&self.screen, &self.program].map(|p| Pid::from_child(&p.0));
         let touch = all.with(number, |s| s.touch.clone()).unwrap_or_default();
         let crowd = self.wine.as_ref().map(|(held, _)| held.0.clone());
-        let _pace = Pace::hold(both, crowd, SHARES[usize::from(!self.gpu)], touch);
+        let _pace = Pace::hold(&both, crowd, SHARES[usize::from(!self.gpu)], touch);
         let begun = Instant::now();
         let (mut open, mut last) = (false, Instant::now());
         // the window is the one of the plugin in Live: no program of Wine is ours to watch
@@ -613,12 +626,12 @@ impl Opened {
 }
 
 /// From /proc/.../stat: ended, and its parent has not looked yet.
-fn is_zombie(stat: &str) -> bool {
+pub(super) fn is_zombie(stat: &str) -> bool {
     stat.rsplit(')').next().is_some_and(|s| s.starts_with(" Z"))
 }
 
 /// Lines of its output, and the end of its error text.
-fn listen(child: &mut Child, send: Sender<News>, said: &Said) -> Result<(), String> {
+pub(super) fn listen(child: &mut Child, send: Sender<News>, said: &Said) -> Result<(), String> {
     let (Some(out), Some(mut errors)) = (child.stdout.take(), child.stderr.take()) else {
         return Err("no pipes".into());
     };
@@ -650,7 +663,7 @@ fn listen(child: &mut Child, send: Sender<News>, said: &Said) -> Result<(), Stri
 }
 
 /// An address that a plugin prints can hold a secret.
-fn text_of(said: &Said) -> String {
+pub(super) fn text_of(said: &Said) -> String {
     let said = said.lock().map(|s| s.clone()).unwrap_or_default();
     without_addresses(&String::from_utf8_lossy(&said), said.len() >= TAIL)
 }
@@ -704,7 +717,7 @@ fn give(place: &Path, key: &Path, user: &User) -> io::Result<()> {
 
 /// A licence must land where the plugin in Live looks. So the same home as Live, and its other
 /// places for settings.
-fn environment(live: Option<u32>, user: &User) -> Vec<(OsString, OsString)> {
+pub(super) fn environment(live: Option<u32>, user: &User) -> Vec<(OsString, OsString)> {
     let mut all: Vec<(OsString, OsString)> = vec![
         ("PATH".into(), "/usr/local/bin:/usr/bin:/bin".into()),
         ("USER".into(), user.name.clone().into()),
@@ -730,7 +743,7 @@ fn environment(live: Option<u32>, user: &User) -> Vec<(OsString, OsString)> {
 }
 
 /// Bytes that programs can still get. None: cannot be read.
-fn available() -> Option<u64> {
+pub(super) fn available() -> Option<u64> {
     let text = fs::read_to_string("/proc/meminfo").ok()?;
     let line = text.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
     Some(line.trim().split(' ').next()?.parse::<u64>().ok()? << 10)

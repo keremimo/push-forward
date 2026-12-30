@@ -142,9 +142,28 @@ Relevant processes at boot (from `ps aux`):
 | `/opt/push3/UpdateDBusService` | root | OTA update service (front-end, `--with-live-service`) |
 | `/usr/bin/swupdate` | root | **SWUpdate A/B slot updater** — `swupdate -v -p /opt/push3/reboot.sh -e stable secondary`; writes new OS to inactive slot, reboots via `reboot.sh` |
 | `/opt/push3/XCrashpadHandler` | ableton | Crash reporter → Sentry |
-| `x-window-manager` | root | Minimal X window manager for display |
+| `x-window-manager` | root | The window manager of Live's screen: a link to `/usr/bin/xfwm4` |
 | `Xorg :0` | root | X server for Push display |
 | `avahi-daemon` | avahi | mDNS → `push.local` hostname |
+
+### Live's X screen (read 2026-12-30, AbletonOS 4.2, Live 13)
+
+Nobody sees this screen: it has no monitor. Facts for code that looks at it or sends the mouse there:
+
+- The window manager is xfwm4, and it blends the windows itself (it owns `_NET_WM_CM_S0`).
+- Live's main window is a normal managed window with a title bar, 810 x 654 at (219, 143), in a window
+  of xfwm4 of 820 x 688 at (214, 114). It is not in the corner and not as large as the screen.
+- xfwm4 has four windows without a picture at the edges of the screen. All windows that it manages are
+  kept below them, in its own order. A window that takes no window manager (override-redirect) and is
+  raised lies above all of them, and no managed window can come over it. xfwm4 does not let another
+  program change the place of its windows in the stack.
+- The screen is 2560 x 1600 after our live link has loaded a plugin (1024 x 768 before).
+- No output is on. While a program switches one on (the pace of a plugin's window does, with a mode of
+  1024 x 768 or more, in the corner), X keeps the mouse inside of that output: a window elsewhere on the
+  screen gets no click. Seen with the window in a web page, when the mode was smaller than a large
+  window.
+- No `xwininfo`, `xprop` or `xdotool` on the Push. Python 3 is there: the X protocol by hand over
+  `/tmp/.X11-unix/X0` works for user `ableton`.
 
 ### Launcher log and Live options
 

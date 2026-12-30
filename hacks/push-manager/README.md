@@ -613,6 +613,44 @@ With many plugins the flat list is long to scroll. The PLUGINS tab and the web B
 - **Not in the list:** sounds that exist only in the plugin's own browser, in the maker's own format. Also not the programs that a plugin reports through VST3.
 - The routes are `/inside/presets/find`, `match`, `load`, `undo`, `save` and `forget`. Only the screen can ask them.
 
+### The plugin's window on the Push
+
+The window that a plugin has on a computer, on the screen of the Push. It is a layout of Push's device view, not a tab and not an entry of Home. `daemon/src/screen/window.rs` draws it and reads the buttons, `daemon/src/plugins/window/push.rs` runs the window program, and `window/src/mirror/push.rs` is the part of that program. It needs the PushHack Remote Script 0.6.4 or later, and **Edit live** for the plugin. The window is the one of the plugin that plays in Live. No second copy of the plugin is loaded.
+
+**Open and close:** select a plugin in Live, so that Push shows its device view. Press **Device View** again: the plugin's window opens. Press **Device View** once more: Push's own parameters are back.
+
+| Control | What it does |
+|---|---|
+| The 4 x 4 pads at the bottom right | A touchpad. Move a finger over them and the pointer moves. A short tap is a click. They have a dim light. |
+| The other 48 pads | They play, as before. |
+| Knob 1 and knob 2 | Move the pointer sideways, and up and down. |
+| Jog wheel | The mouse wheel. A press is a click. |
+| Button 1 CLICK | The mouse button, as long as you hold it. |
+| Button 2 TAP | Taps on the touchpad click (green), or they do not. |
+| Button 3 ZOOM | 100 %, 200 %, 50 %. |
+| Button 4 HOLD | Keeps the mouse button down until you press it again (amber). So you can drag a knob of the plugin with one finger. |
+| Button 8 LIVE, Help | Close the layout. |
+| Mixer, Clip, Session View, Add, Swap, Settings, Set, User, New | Close the layout, and the press goes on to Push. |
+
+The names of the buttons stand on the screen for 3 seconds after a press of one of them. Knobs 3 to 8 do nothing here. Play, Record, Capture, Metronome, Tap Tempo, Undo, Octave, Repeat, Accent, Note, Session, the tempo and volume knobs and the scene buttons stay with Live.
+
+- **The picture** is a part of the window, 960 x 160 pixels of the screen. At 100 % that is 960 x 160 pixels of the window, at 50 % it is 1920 x 320, at 200 % it is 480 x 80. The part follows the pointer.
+- **The touchpad needs a new hook.** Live keeps 48 pads while we keep 16 (a pad region, see the README of push-display). Push Manager looks for the text `push_hook can: pad region` in the `push_hook.so` that the running Push app has loaded (`screen/window/hook.rs`). If it is not there, all pads stay with Live, only the knobs move the pointer, and the screen says: restart Live once.
+- **Which plugin and which device:** as for the tab PRESETS. A rack with more than one plugin: the screen asks you to select one. Two devices of the same plugin that sound the same: the screen asks you to turn a knob of the one you mean. It never guesses.
+- **Where you were:** the pointer, the part and the zoom of each plugin are kept in `window-places.json` in Push Manager's folder, for 200 plugins. Then the oldest goes.
+- **It closes by itself** when another device is selected, when Home, an app or the Shadow UI takes the screen, when an older hack takes or gives back the screen or the buttons (`/api/display/mode`, `/api/midi/filter`), when Live or the Push app restarts, and after 15 minutes without a touch. Playing the pads counts as a touch. While it shows, no other hack can draw over it (`/api/display/frame` and `image` answer 409).
+- **At rest:** when the layout closes, the plugin's window stays open in Live for 30 seconds. So the next press of Device View shows it at once. Then it closes. The tab PRESETS closes it earlier, when it needs the same device.
+- **It needs the hook in the Push app.** If a start left the hook out (safe start), the layout does not open: nothing of it would show, and Live would get each press too.
+- **One window at a time.** While a web page shows a plugin's window, the layout says so and shows none. While the Push shows a plugin's window, a web page gets none and says: "The Push shows a plugin's window now. Press Device View on the Push first." A window at rest on the Push closes first, and the page waits for that, 3 seconds at most. A window on the Push is never put away while its program still runs: the next window comes when that program has ended.
+- **Menus and questions of the plugin.** A menu, a list or a question of a plugin is a window of its own on Live's screen. The picture shows them and the pointer reaches them, also where they hang out of the plugin's window: a long list of presets can be twice as high as the window. What is beside them is Live's own window: it is black here, and no click goes there. If a window of the plugin comes up where the screen does not show it, the picture and the pointer go there once, and the screen says "The plugin has opened another window." Windows puts a question into the middle of its screen, far from the plugin's window.
+- **Above or below the plugin's window.** Live's screen on the Push has a window manager (xfwm4, read on a Push with AbletonOS 4.2 on 2026-12-30). A window that takes no window manager lies above the plugin's window: a menu of Windows itself. A window that the window manager has is kept below the plugin's window, and nobody can raise it: a question, and the menus of many plugins (those made with JUCE). Behind the plugin's window it would not show and would get no click. So the window program opens our window where such a window is behind it (X Shape: a hole in the window of the link, which is ours), and makes it whole again when that window goes. The shadow beside a menu is a window too, less than 16 pixels thin: no hole for it. A window below ours counts as the plugin's when it came up after the plugin's window, or when it is of the plugin's own process: Wine writes the process on each window. Live's own window showed before, so it never counts, and the process of Live is known for sure: it is the other end of the link's socket. If Live puts a window of its own over such a window of the plugin, that one is not shown and gets no click, but the plugin's window still does not close under it. Tried in Docker with xfwm4 and a real plugin (2026-12-30): without the hole, the first three entries of its menu were behind its window. The window in a web page does not do this yet: there such a part of a menu stays hidden.
+- **How far the pointer goes.** Live's screen has no monitor. While you use the window, the window program switches on an output that nothing is plugged into, so that pictures come 30 times a second (as for the window in a web page, `window/src/pace.rs`). X keeps the mouse inside of that output. So the output is made as large as all that the pointer must reach: the plugin's window, a menu that hangs out of it, a question in the middle of Live's screen. When a window of the plugin comes up outside of it, the output goes off at once and comes back larger half a second later. Until then pictures come once a second. Before each click the program asks X where the mouse really is, and does not click when it is not where the pointer shows. Docker has no such output, so this part was not tried yet: it needs a look on a Push.
+- **Leaving with a menu open.** When the layout closes, the window program lets go of the mouse button, puts the pointer into the window's corner and sends the key Escape, four times at most. That closes a menu, and it answers a question as Cancel does. Only then does the program tell Push Manager that something stays, a second and a half after the layout closed. If something still lies over the plugin's window, the window stays open in Live and the program looks again every 2 seconds. Before the window closes, the program looks twice, a quarter of a second apart: a question that was on its way is there by then. The next press of Device View shows it again, with the line "Close the plugin's menu first.", and no other plugin's window opens until it is answered: the screen names the plugin that waits.
+- **Why it waits.** A window is never closed under an open menu or question. Tried with our bridge (2026-12-30): a Windows plugin does not answer the call that closes its window while its menu is open, the bridge ends a plugin that hangs for 60 seconds, and then this plugin is silent until Live starts again. Live itself goes on playing. With the wait, a window with an open menu closed in less than a second.
+- **Not possible here:** typing text (use the web page for a serial number), a Windows plugin whose window is a web page, and an app's own device.
+- **Limits.** Knobs 3 to 8 do nothing while the window shows. A plugin for Linux lives in Live's process: a question that it had on the screen before its window opened here is not known as its own. If two windows of the plugin come up away from its window at the same time, the screen goes to the upper one only. A question of the plugin that a window of Live covers cannot be answered on the Push. With two devices of one plugin, a window that waits for an answer comes first, whichever of the two is selected. Push Manager ends the window program by force only when Live or the device is gone, or when the program itself is lost: no window after 40 seconds, no sign of life for 60 seconds, or more than 96 MB of memory. If a menu is open at that moment, the plugin can hang as described above. If Push Manager itself ends, the window program closes its window in the same careful way. If Push Manager is killed at a moment when it holds the window program back (a plugin that draws all the time gets a share of a processor), the program stays stopped, and that plugin's window opens again only after a restart of Live.
+- The routes are `/inside/window/open`, `tell` and `rest`. Only the screen can ask them. The picture is a file in memory (`/dev/shm`), written by the window program and read by the screen (`window/src/strip.rs`).
+
 ### Shadow UI tabs from other hacks
 
 A hack can own a Shadow UI tab without any code of its own in push-manager.
@@ -1108,6 +1146,11 @@ it left Push in its old view. The selected device comes from the PushHack
 Remote Script's `device` topic and is matched by name against the class
 file in the app's bundle (`/data/.vst3/<live_devices>.vst3`). A
 view button within 300 ms of the app opening is the press that opened it.
+
+A plugin has no app. There, a second press of Device View opens the plugin's
+own window, see "The plugin's window on the Push". An app's device comes
+first: while an app stands in, or while you have left it for Push's own view,
+Device View belongs to the app.
 
 `GET /api/surface` reports it under `device_view`: `push_view` (`device`,
 `other`, `unknown` until Push has lit a view button since push-manager

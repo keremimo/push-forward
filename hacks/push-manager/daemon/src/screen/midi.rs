@@ -356,7 +356,7 @@ impl Push {
         self.midi.add("IN", bytes.len(), bytes.to_vec(), None);
     }
 
-    fn fixed(self: &Arc<Self>, kind: u8, data: &[u8; 12]) {
+    pub(super) fn fixed(self: &Arc<Self>, kind: u8, data: &[u8; 12]) {
         let shown = raw(kind, data);
         if let Some(bytes) = &shown {
             self.emit(bytes);
@@ -366,10 +366,18 @@ impl Push {
                 let [ch, note, velocity, ..] = *data;
                 self.remap("note", ch, note, velocity);
                 self.surface_pad(note, velocity); // Home's row of pads, while Home is open
+                self.window_pad(kind, data);
             }
-            kind::NOTE_OFF => self.remap("note", data[0], data[1], 0),
+            kind::NOTE_OFF => {
+                self.remap("note", data[0], data[1], 0);
+                self.window_pad(kind, data);
+            }
+            kind::PITCH_BEND => self.window_pad(kind, data),
             kind::CONTROLLER => {
-                if let Some([_, cc, value]) = shown.as_deref() {
+                // a finger on a pad says where it is, on a channel of its own: that is no knob
+                if data[0] != 0 && self.window.active() {
+                    self.window_pad(kind, data);
+                } else if let Some([_, cc, value]) = shown.as_deref() {
                     self.button(data[0], *cc, *value);
                 }
             }
@@ -385,16 +393,22 @@ impl Push {
 
     pub(super) fn button(self: &Arc<Self>, ch: u8, cc: u8, value: u8) {
         self.remap("cc", ch, cc, value);
+        // before the press can close it: a button that leaves the layout is no part of a chord
+        let window = self.window.active();
         // Home first: its gesture, and each press while it is open. What it takes, nobody else gets
         let took = self.surface_cc(cc, value);
         if self.list.active() && !took {
             self.list.key(self, cc, value);
         }
+        if !took {
+            self.window_key(cc, value);
+        }
         if value == 0x7F {
             self.track_mode(cc);
             let chords = self.midi.press(cc);
-            // another program has screen and buttons (Mixxx), or Home, or an app
-            if !chords.is_empty() && !self.direct() && self.surface_outside() {
+            // another program has screen and buttons (Mixxx), or Home, or an app, or a plugin's window
+            let free = !self.direct() && self.surface_outside() && !window;
+            if !chords.is_empty() && free {
                 for chord in chords {
                     self.later(chord.act);
                 }

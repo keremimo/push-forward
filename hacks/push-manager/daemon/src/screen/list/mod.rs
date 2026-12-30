@@ -10,7 +10,7 @@ mod files;
 mod icons;
 mod midi;
 mod plugins;
-mod presets;
+pub(super) mod presets;
 mod remote;
 mod system;
 #[cfg(test)]
@@ -275,7 +275,7 @@ impl Question {
 }
 
 /// Not ASCII: "?". At most `n` letters.
-fn ascii(s: &str, n: usize) -> String {
+pub(super) fn ascii(s: &str, n: usize) -> String {
     let all: String = s
         .chars()
         .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
@@ -307,7 +307,13 @@ fn yes(v: &Value, key: &str) -> bool {
 
 impl Push {
     /// JSON of one of our own routes. Err: a line for the screen.
-    fn get(&self, method: &str, path: &str, body: &str, limit: Duration) -> Result<Value, String> {
+    pub(super) fn get(
+        &self,
+        method: &str,
+        path: &str,
+        body: &str,
+        limit: Duration,
+    ) -> Result<Value, String> {
         let (status, body) = self
             .ask
             .ask(method, path, body.as_bytes(), limit)

@@ -27,6 +27,7 @@ mod surface_http;
 mod tabs;
 #[cfg(test)]
 mod tests;
+mod window;
 
 use crate::web::App;
 use crate::{link, picture};
@@ -133,6 +134,7 @@ pub struct Push {
     desk: desk::Desk,
     tabs: tabs::Tabs,
     list: list::List,
+    window: window::Window,
     devview: devview::DevView,
     /// What the surface does, one after the other, so that the reader of the buttons never waits.
     queue: (SyncSender<Work>, Mutex<Option<Receiver<Work>>>),
@@ -161,6 +163,7 @@ impl Push {
             desk: Default::default(),
             tabs: tabs::Tabs::at(&at.own),
             list: Default::default(),
+            window: Default::default(),
             devview: Default::default(),
             queue: (send, Mutex::new(Some(receive))),
             at,

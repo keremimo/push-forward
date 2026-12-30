@@ -99,6 +99,7 @@ fn filter(p: &Arc<Push>, r: Asked) -> Answered {
         return Err(super::http::away(text));
     };
     p.surface().may_take(r.app()).map_err(conflict)?;
+    p.window_gives_way();
     // only what always was in this list. The rest is for sessions
     let ccs: Vec<i64> = ccs
         .into_iter()

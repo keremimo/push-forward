@@ -20,12 +20,12 @@ const NONE: &str = "Select a plugin in Live.";
 
 /// A plugin of the selection.
 #[derive(Clone, Debug, PartialEq)]
-struct Plugin {
+pub(in crate::screen) struct Plugin {
     track: Value,
     /// Null: Live cannot name it.
     path: Value,
-    name: String,
-    plugin: String,
+    pub(in crate::screen) name: String,
+    pub(in crate::screen) plugin: String,
 }
 
 /// What the rows are.
@@ -78,12 +78,12 @@ struct State {
 pub struct Presets(Arc<Mutex<State>>);
 
 /// The text of a refusal, in letters of the screen.
-fn why(e: &str) -> String {
+pub(in crate::screen) fn why(e: &str) -> String {
     let json = serde_json::from_str::<Value>(e).map(|v| text(&v, "error"));
     ascii(&json.unwrap_or_else(|_| e.into()), 118)
 }
 
-fn numbers(v: &Value) -> Vec<u64> {
+pub(in crate::screen) fn numbers(v: &Value) -> Vec<u64> {
     let all = v.as_array().into_iter().flatten();
     all.filter_map(Value::as_u64).collect()
 }
@@ -190,7 +190,7 @@ impl State {
 }
 
 /// The plugins of the selection. Err: a line for the screen.
-fn plugins(p: &Push) -> Result<(String, Vec<Plugin>), String> {
+pub(in crate::screen) fn plugins(p: &Push) -> Result<(String, Vec<Plugin>), String> {
     let all = live::call(p.at.bridge, "device", "plugins", json!({}), ASK);
     let all = all.map_err(|e| match e.to_string().contains("unknown_cmd") {
         true => OLD,
@@ -222,8 +222,8 @@ fn values(p: &Push, plugin: &Plugin) -> Vec<(String, f64)> {
     .collect()
 }
 
-/// Its presets, and its devices that it can be. The second is with the first if that is certain.
-fn find(p: &Push, plugin: &Plugin) -> Result<(Value, Vec<u64>), String> {
+/// Its bundle, its devices in Live and its presets.
+pub(in crate::screen) fn found(p: &Push, plugin: &Plugin) -> Result<Value, String> {
     let ask = |name: &str| {
         let body = json!({ "plugin": name }).to_string();
         p.get("POST", "/inside/presets/find", &body, READ)
@@ -232,15 +232,25 @@ fn find(p: &Push, plugin: &Plugin) -> Result<(Value, Vec<u64>), String> {
     if found.is_err() && plugin.name != plugin.plugin {
         found = ask(&plugin.name).or(found);
     }
-    let found = found.map_err(|e| why(&e))?;
+    found.map_err(|e| why(&e))
+}
+
+/// Which of the devices that were found can it be, by what Live shows of it?
+pub(in crate::screen) fn matched(p: &Push, plugin: &Plugin) -> Result<Value, String> {
+    let values = json!(values(p, plugin)).to_string();
+    let body = json!({ "values": values }).to_string();
+    let fits = p.get("POST", "/inside/presets/match", &body, READ);
+    fits.map_err(|e| why(&e))
+}
+
+/// Its presets, and its devices that it can be. The second is with the first if that is certain.
+fn find(p: &Push, plugin: &Plugin) -> Result<(Value, Vec<u64>), String> {
+    let found = found(p, plugin)?;
     let devices = numbers(&found["devices"]);
     if devices.len() < 2 {
         return Ok((found, devices));
     }
-    let values = json!(values(p, plugin)).to_string();
-    let body = json!({ "values": values }).to_string();
-    let fits = p.get("POST", "/inside/presets/match", &body, READ);
-    let fits = numbers(&fits.map_err(|e| why(&e))?["fits"]);
+    let fits = numbers(&matched(p, plugin)?["fits"]);
     // none: something changed just now
     Ok((found, if fits.is_empty() { devices } else { fits }))
 }

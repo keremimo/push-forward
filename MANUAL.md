@@ -285,9 +285,30 @@ If Live does not come up after an install, the page still works: press **Remove*
 
 PRESETS shows the preset files of the User Library. It cannot show sounds that are only inside the plugin's own browser: load such a sound once in the plugin's window, then press **SAVE**. If the screen says that Edit live is off, turn it on in Push Manager, **Plugins**, and restart Live.
 
-### A plugin's own window
+### A plugin's own window, on the Push
 
-**Open window** shows the window that the plugin has on a computer: its presets, its settings, the place for its serial number. The first time in a browser, the Push shows a PIN. Type it in the web page.
+The screen of the Push can show the window that the plugin has on a computer. You move a pointer with the pads.
+
+1. In Live, select the plugin, so that the Push shows its parameters.
+2. Press **Device View**. The plugin's window comes. The first time, this needs some seconds.
+3. Move a finger over the 16 pads at the bottom right: the pointer moves. A short tap is a click. All other pads play, as before.
+4. Press **Device View** again for the parameters of the Push.
+
+- The screen shows a part of the window, and the part follows the pointer. Button 3 **ZOOM** shows more of the window, or less.
+- Knobs 1 and 2 move the pointer too. The jog wheel is the mouse wheel. A press on it is a click.
+- Button 1 **CLICK** is the mouse button. Button 4 **HOLD** keeps it down until you press it again. So you can drag a knob of the plugin with one finger.
+- Button 2 **TAP** turns the click by a tap off and on.
+- Button 8 **LIVE** closes the window too.
+- A menu or a list of the plugin can be longer than its window. Move the pointer into it: the picture follows. Beside the menu the screen is black.
+- If the plugin asks a question somewhere else, the picture goes there by itself.
+- When you leave, an open menu closes by itself, and a question gets the answer Cancel. If the plugin still waits for an answer, the next press of **Device View** shows that window again, with the line "Close the plugin's menu first." Answer it there.
+- You cannot type text here. For a serial number, use **Open window** on the **Plugins** page.
+- One window at a time. While the Push shows a plugin's window, the web page shows none: press **Device View** on the Push first. While the web page shows one, the Push shows none.
+- The plugin needs **Edit live** (see below). After the update, restart Live once: then the pads can be shared. Until then only the knobs move the pointer.
+
+### A plugin's own window, in a web page
+
+**Open window** on the **Plugins** page shows the window that the plugin has on a computer: its presets, its settings, the place for its serial number. The first time in a browser, the Push shows a PIN. Type it in the web page.
 
 - The window changes the plugin in your Set. If the plugin is not in your Set, the changes stay in the window.
 - If a plugin makes trouble, unfold its row, turn off **Edit live** and press **Restart Live**. For a plugin that you copied by hand, it is off until you turn it on.

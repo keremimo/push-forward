@@ -262,6 +262,46 @@ read it left Push in its old view (seen on device). A light value of 0 is a
 repaint, not a view. It never takes the surface from Home, a user-opened
 app, the Shadow UI or an old hack.
 
+**The plugin's window on the Push:** with a plugin selected and Push's device view
+shown, a second press of Device View shows the plugin's own window on the Push
+screen, with the 4 x 4 pads at the bottom right as touchpad (push-manager
+`screen/window.rs`, README "The plugin's window on the Push"). Rules:
+
+- It is a layout on that button. Never a tab, never an entry of Home, never a
+  button combination. An app's device view comes first.
+- The pads' region is set only when the `push_hook.so` that the running Push3 has
+  loaded has the text `push_hook can: pad region` (`screen/window/hook.rs`). Else
+  all pads stay with Live.
+- It is the window of the plugin that plays in Live (Edit live). Never a second
+  copy, never a screen of our own (`plugins/window/push.rs`).
+- A plugin's window is never closed under a menu or a question of the plugin. The
+  window program is asked (`rest`, `close`), sends Escape, and goes by itself when
+  nothing lies over the window. Push Manager ends it only when Live or the device
+  is gone, or when the program itself is lost (no window in time, no sign of life,
+  too much memory). "Gone" is only what a look says (no such process, no such
+  file), never a look that failed.
+- A window on the Push is never put away while its program runs. Another window, on
+  the Push or in a page, comes only after its end, and a page gets none while the
+  Push shows one (`push_away` in `plugins/window/push.rs`).
+- A menu or a question of the plugin is a window of its own on Live's screen. It is
+  shown, and the mouse reaches it. Beside it is Live's own window: never shown, and
+  no click goes there (`Reach` in `window/src/mirror/push.rs`). Before a click on a
+  menu, the program looks again if the menu is still there, and before each click
+  it asks X where the mouse is (`points`): X keeps the mouse inside of the output
+  that the pace switched on, so that output is as large as all that the mouse
+  reaches (`pace_for`).
+- The Push's window manager (xfwm4) keeps its windows below the plugin's window. For
+  such a window of the plugin, only our own window (the link's) gets a hole
+  (`uncover`). Never change the stack, and never another program's window. What
+  showed on the screen when the window program came is Live's, never the plugin's,
+  but for a window that says the plugin's own process (`is_plugins`). Live's process
+  is the other end of the link's socket, never a guess.
+- The layout opens only when the running Push3 has the hook loaded
+  (`safestart::hook::hook_in`). While it is open, nobody else draws, and an old hack
+  that takes screen or buttons ends it first (`window_gives_way`).
+- Locks: the surface first, then the layout's. Nobody waits for a route, for Live
+  or for the disk with one of them.
+
 **Watching the screen:** `GET /api/display/mirror` (a canvas page; frames from
 `/api/display/mirror/frame`) shows what the panel really shows, Live's own UI
 included. Its source is the hook's `mirror` file: the hook is the only writer,

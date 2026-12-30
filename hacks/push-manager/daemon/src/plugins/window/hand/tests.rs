@@ -236,20 +236,32 @@ fn the_right_one_of_two_by_its_values() {
         let shown = [("Cutoff".into(), cutoff), ("Drive".into(), drive)];
         t.all.match_in(&shown, LIVE).unwrap()
     };
-    assert_eq!(shows(0.5, 0.75001), json!({"fits": [2], "sure": true}));
+    assert_eq!(
+        shows(0.5, 0.75001),
+        json!({"fits": [2], "sure": true, "busy": []})
+    );
     // none has these now: a knob moves. Never a guess, but never the other plugin
-    assert_eq!(shows(0.5, 0.5), json!({"fits": [1, 2], "sure": false}));
+    assert_eq!(
+        shows(0.5, 0.5),
+        json!({"fits": [1, 2], "sure": false, "busy": []})
+    );
     let part = [("Cutoff".into(), 0.5)];
     let part = t.all.match_in(&part, LIVE).unwrap();
-    assert_eq!(part, json!({"fits": [1, 2], "sure": false}));
+    assert_eq!(part, json!({"fits": [1, 2], "sure": false, "busy": []}));
     // the only one with such a parameter, whatever its value is now
     let fx = t.all.match_in(&[("Mix".into(), 0.9)], LIVE).unwrap();
-    assert_eq!(fx, json!({"fits": [3], "sure": true}));
+    assert_eq!(fx, json!({"fits": [3], "sure": true, "busy": []}));
     let nothing = t.all.match_in(&[], LIVE).unwrap();
-    assert_eq!(nothing, json!({"fits": [1, 2, 3], "sure": false}));
+    assert_eq!(
+        nothing,
+        json!({"fits": [1, 2, 3], "sure": false, "busy": []})
+    );
     // a window has one of them: it cannot be asked
     let mut program = window(&t, 2);
-    assert_eq!(shows(0.5, 0.25), json!({"fits": [1, 2], "sure": false}));
+    assert_eq!(
+        shows(0.5, 0.25),
+        json!({"fits": [1, 2], "sure": false, "busy": [2]})
+    );
     t.all.all().session = None;
     program.wait().unwrap();
 }

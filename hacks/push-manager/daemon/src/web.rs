@@ -22,7 +22,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::task::Poll;
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
@@ -81,6 +81,26 @@ pub struct App {
     pub inside: OnceLock<(Handle, Router)>,
     /// Where browsers find us. Not set: a test.
     port: OnceLock<u16>,
+    /// The picture of a plugin's window for the screen of the Push, while there is one.
+    pub strip: Strip,
+}
+
+/// A file with a part of a plugin's window, as window/src/strip.rs has it. Who shows the window puts it
+/// here (plugins/window/push.rs), the screen reads it. Never a path: the file has no name.
+#[derive(Default)]
+pub struct Strip(Mutex<Option<Arc<File>>>);
+
+impl Strip {
+    pub fn set(&self, file: Option<Arc<File>>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = file;
+    }
+
+    pub fn get(&self) -> Option<Arc<File>> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 /// Percent, and a word for the page.
@@ -180,6 +200,7 @@ impl App {
             pin: Shown::default(),
             inside: OnceLock::new(),
             port: OnceLock::new(),
+            strip: Strip::default(),
         }
     }
 

@@ -6,7 +6,8 @@
 //!     POST /inside/presets/find   {"plugin"}   its name in Live. Gives {"bundle","devices":[..],
 //!                                 "presets":[{"name","folder"}],"undo":device or null}
 //!     POST /inside/presets/match  {"values"}   text: JSON [[name, value], ..] as Live shows them. Gives
-//!                                 {"fits":[..],"sure"}: devices that can be it. sure: only one, for certain
+//!                                 {"fits":[..],"sure","busy":[..]}: devices that can be it. sure: only one,
+//!                                 for certain. busy: those that a window keeps, so nobody could ask them
 //!     POST /inside/presets/load   {"device","number"}   one of the list
 //!     POST /inside/presets/undo   {"device"}   the sound from before the first load
 //!     POST /inside/presets/save   {"device"}   gives {"name"}
@@ -233,7 +234,7 @@ impl Windows {
         let mut hand = self.hand();
         let found = class_of(listed, plugin, |bundle| !devices(bundle, live).is_empty());
         let (bundle, class) = found
-            .ok_or_else(|| conflict("Only VST3 plugins that Live lists have presets here."))?;
+            .ok_or_else(|| conflict("Only VST3 plugins that Live lists can be reached here."))?;
         let all: Vec<_> = devices(&bundle, live).into_iter().map(|d| d.0).collect();
         if all.is_empty() {
             let link = store.links().map_err(failed)?;
@@ -286,10 +287,14 @@ impl Windows {
         let hand = self.hand();
         let all = devices(&hand.bundle, live);
         let (mut can, mut same, mut doubt) = (Vec::new(), Vec::new(), shown.is_empty());
+        let mut busy = Vec::new();
         for (device, socket) in &all {
-            if self.window_of(&hand.bundle, *device).is_some() {
-                // its window has the link: nobody can ask it now
+            // its window has the link: nobody can ask it now. One at rest on the Push goes first
+            if self.window_of(&hand.bundle, *device).is_some()
+                && !self.push_gives_back(&hand.bundle, *device)
+            {
                 can.push(*device);
+                busy.push(*device);
                 doubt = true;
                 continue;
             }
@@ -309,7 +314,7 @@ impl Windows {
         }
         let fits = if doubt || same.is_empty() { can } else { same };
         let sure = !doubt && fits.len() == 1;
-        Ok(json!({ "fits": fits, "sure": sure }))
+        Ok(json!({ "fits": fits, "sure": sure, "busy": busy }))
     }
 
     pub(super) fn hand_load(

@@ -11,7 +11,7 @@ use std::fs;
 use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -86,16 +86,46 @@ impl Purse {
 }
 
 /// Until dropped. Then nothing is sent any more, and nobody is held.
-pub struct Pace(Option<(Sender<()>, JoinHandle<()>)>);
+pub struct Pace(Option<(Sender<()>, JoinHandle<()>)>, Free);
+
+/// Lets the programs go for good, when Push Manager ends and nobody drops the pace. A program that
+/// nothing ends then (plugins/window/push.rs) would stay stopped, with the plugin's window, until Live
+/// restarts. Only the programs' own groups, not the crowd.
+#[derive(Clone)]
+pub struct Free {
+    /// true: no stop goes out any more. Held for each signal, so that none comes after ours.
+    over: Arc<Mutex<bool>>,
+    programs: Vec<Pid>,
+}
+
+impl Free {
+    pub fn now(&self) {
+        let mut over = self.over.lock().unwrap_or_else(PoisonError::into_inner);
+        *over = true;
+        for pid in &self.programs {
+            let _ = kill_process_group(*pid, Signal::CONT);
+        }
+    }
+}
 
 impl Pace {
     /// `programs`: each the first of its process group, and children of ours that nobody has waited for.
     /// `crowd`: more, in other groups.
-    pub fn hold(programs: [Pid; 2], crowd: Option<Crowd>, share: f64, touch: Touch) -> Pace {
+    pub fn hold(programs: &[Pid], crowd: Option<Crowd>, share: f64, touch: Touch) -> Pace {
         let (end, ends) = channel::<()>();
+        let (programs, all) = (programs.to_vec(), programs.to_vec());
+        let free = Free {
+            over: Arc::default(),
+            programs: programs.clone(),
+        };
+        let over = free.over.clone();
         let send = move |more: &HashMap<Pid, OwnedFd>, signal| {
-            for pid in programs {
-                let _ = kill_process_group(pid, signal);
+            let over = over.lock().unwrap_or_else(PoisonError::into_inner);
+            if *over && signal == Signal::STOP {
+                return;
+            }
+            for pid in &all {
+                let _ = kill_process_group(*pid, signal);
             }
             for handle in more.values() {
                 let _ = pidfd_send_signal(handle, signal);
@@ -144,7 +174,11 @@ impl Pace {
             }
         };
         let begun = thread::Builder::new().name("window pace".into()).spawn(run);
-        Pace(begun.ok().map(|thread| (end, thread)))
+        Pace(begun.ok().map(|thread| (end, thread)), free)
+    }
+
+    pub fn free(&self) -> Free {
+        self.1.clone()
     }
 }
 
@@ -233,7 +267,7 @@ mod tests {
         busy.args(["-c", "while :; do :; done"]).process_group(0);
         let mut busy = busy.spawn().unwrap();
         let pid = Pid::from_child(&busy);
-        let pace = Pace::hold([pid, pid], None, 0.15, Touch::default());
+        let pace = Pace::hold(&[pid, pid], None, 0.15, Touch::default());
         thread::sleep(Duration::from_secs(4));
         let before = used(&[pid]);
         thread::sleep(Duration::from_secs(3));
@@ -246,5 +280,24 @@ mod tests {
         busy.wait().unwrap();
         assert!(share < 0.25, "{share}");
         assert!(after > 0.1, "it is still held: {after}");
+    }
+
+    #[test]
+    fn at_our_end_a_held_program_goes_on() {
+        let mut busy = Command::new("sh");
+        busy.args(["-c", "while :; do :; done"]).process_group(0);
+        let mut busy = busy.spawn().unwrap();
+        let pid = Pid::from_child(&busy);
+        let pace = Pace::hold(&[pid], None, 0.15, Touch::default());
+        thread::sleep(Duration::from_secs(4));
+        // as at the end of Push Manager: the pace is not dropped, its thread still runs
+        pace.free().now();
+        let before = used(&[pid]);
+        thread::sleep(Duration::from_secs(2));
+        let share = (used(&[pid]) - before) / 2.0;
+        let _ = kill_process_group(pid, Signal::KILL);
+        busy.wait().unwrap();
+        drop(pace);
+        assert!(share > 0.5, "it is still held: {share}");
     }
 }

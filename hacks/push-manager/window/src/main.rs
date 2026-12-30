@@ -3,6 +3,9 @@
 //! in Live opens its own window on Live's screen, and we show that one here (mirror.rs).
 //!
 //!     plugin-window BUNDLE.vst3 [--class HEX] [--link SOCKET] [--room "W H SCALE"] [--kind windows]
+//!     plugin-window BUNDLE.vst3 --link SOCKET --push FILE [--kind windows]
+//!                                                 for the screen of the Push: no screen of ours, a part
+//!                                                 of the picture goes into FILE, see mirror/push.rs
 //!     plugin-window --watch                       no plugin: only gives the keys to new windows
 //!     plugin-window --run PROGRAM ARGUMENTS...    another program (Xvnc) with the same limits
 //!     plugin-window --page ADDRESS                stands for a browser, see pages.rs in the daemon
@@ -28,6 +31,7 @@ mod pace;
 mod plugin;
 #[cfg(target_os = "linux")]
 mod screen;
+mod strip;
 #[cfg(target_os = "linux")]
 mod window;
 
