@@ -42,8 +42,9 @@ def _has(t, port):
 
 
 def _put_back(t, before, port):
-    # another input than ours is there: the user picked it, it stays
-    if _input(t)["type"] == port:
+    # another input than ours is there: the user picked it, it stays.
+    # No name: our port is gone, the add-on was killed
+    if _input(t)["type"] in (port, ""):
         types = _available(t, "input", "types") or []
         kind = _find(types, before.get("type", "")) or (types[0] if types else None)
         if kind is not None:
@@ -60,7 +61,7 @@ class Loan(object):
     def __init__(self, t, port):
         before = _input(t)
         old = safe(lambda: t.get_data(MARK, None))
-        if isinstance(old, dict) and before["type"] == old.get("port"):
+        if isinstance(old, dict) and before["type"] in (old.get("port"), ""):
             before = {"type": old.get("type", ""), "channel": old.get("channel", "")}
         self.track, self.port, self.before = t, port, before
         # first the mark: Live can end between the two

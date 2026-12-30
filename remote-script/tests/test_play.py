@@ -127,6 +127,15 @@ class GiveBackTest(PlayCase):
         self.assertEqual(self.input(t)[0], "All Ins")
         self.assertFalse(t.data.get(play.MARK))
 
+    def test_our_port_is_gone(self):
+        """The add-on was killed: Live has no name for the input then."""
+        self.take()
+        self.bass._in._type.display_name = ""
+        del self.bass._in._options[PORT]
+        self.wait(6)
+        self.assertEqual(self.input(self.bass)[0], "All Ins")
+        self.assertFalse(self.bass.data.get(play.MARK))
+
     def test_the_old_input_is_not_there_any_more(self):
         self.pick(self.bass, "Computer Keyboard", "All Channels")
         self.take()
