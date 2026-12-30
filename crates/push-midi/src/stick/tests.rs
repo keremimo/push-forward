@@ -17,6 +17,7 @@ const PLAIN: Numbers = Numbers {
     top: 1200.0,
     curve: 2.0,
     firm: 40,
+    doubt_ms: 30,
     settle_ms: 200,
     roll: 0.12,
     rise_ms: 60,
@@ -250,9 +251,13 @@ fn all_ways_and_both_at_once() {
 #[test]
 fn a_finger_that_rolls_as_it_lands_moves_nothing() {
     let mut p = Play::new();
-    p.land(NOTES.stick, ONE, 64, 60);
-    // 12 of controller 74 in 120 ms, as recorded from a firm finger
-    p.glide((0, 64), (0, 52), 120);
+    p.land(NOTES.stick, ONE, 64, 66);
+    // as recorded from a firm finger: it presses at once, lies still for 57 ms, and then goes 13 of
+    // controller 74 in 82 ms
+    p.to(14);
+    p.force(ONE, 60);
+    p.to(57);
+    p.glide((0, 64), (0, 51), 82);
     p.to(2000);
     assert_eq!(p.outs, vec![]);
     // and from where it lies then, the stick is as any
@@ -290,12 +295,14 @@ fn a_finger_that_pushes_as_it_lands_moves_the_pointer_at_once() {
 
 #[test]
 fn what_a_landing_finger_does_up_and_down_its_pad_moves_nothing() {
-    // as recorded from taps: up 7 steps of controller 74 in 25 ms. And then down as it gets flat
+    // as recorded from taps: up 7 steps of controller 74 in 25 ms. And then down as it gets flat,
+    // which only a finger does that presses
     let mut p = Play::new();
     p.land(NOTES.stick, ONE, 74, 53);
     for (at, slide) in [(6, 76), (13, 77), (19, 79), (25, 81)] {
         p.to(at);
         p.slide(ONE, slide);
+        p.force(ONE, 20 + 2 * at as u8);
     }
     p.glide((0, 81), (0, 62), 110);
     p.to(2000);
@@ -303,6 +310,7 @@ fn what_a_landing_finger_does_up_and_down_its_pad_moves_nothing() {
     // sideways it counts all the time, also while it rolls
     let mut p = Play::new();
     p.land(NOTES.stick, ONE, 64, 60);
+    p.force(ONE, 82);
     p.glide((0, 64), (24, 52), 120);
     let (dx, dy) = p.went(0, 120);
     assert!(dx >= 4 && dy == 0, "{dx} {dy}");
@@ -1152,7 +1160,7 @@ fn pulls() -> Play {
 fn a_real_hand_that_pulls_a_little_towards_itself_moves_the_pointer() {
     let p = pulls();
     // with a wait for every finger that lands, the stick went with all of these, and the pointer
-    // went 3, 7 and 30 pixels. The third finger was 3.8 mm out after 0.25 s, and stayed out for 0.7 s
+    // went 3, 7 and 46 pixels. The third finger was 3.8 mm out after 0.25 s, and stayed out for 0.7 s
     for (landed, lifted, least) in [(714, 1048, 30), (1291, 1613, 30), (7062, 8049, 100)] {
         let (dx, dy) = p.went(landed, lifted + 20);
         assert!(dx.abs() <= 5 && dy <= -least, "{landed}: {dx} {dy}");
@@ -1163,10 +1171,77 @@ fn a_real_hand_that_pulls_a_little_towards_itself_moves_the_pointer() {
         assert!(dx == 0 && dy >= 60, "{landed}: {dx} {dy}");
     }
     // five short pulls in a row, half a second apart: with the wait the pointer stood for all five.
-    // The first still moves nothing: its pressure came to 40 within 0.4 mm of where it landed, and
-    // then it went 1.6 mm towards the hand, as a finger does that gets flat
-    let (dx, dy) = p.went(14_493, 16_742);
-    assert!(dx == 0 && dy <= -150, "{dx} {dy}");
-    // and the finger that lands hard and gets flat moves nothing
-    assert_eq!(p.went(18_483, 18_483 + 600), (0, 0));
+    // The first came to a pressure of 40 within 0.4 mm of where it landed, and was 0.6 mm towards
+    // the hand 5 ms later: a finger that gets flat begins 60 ms after that
+    for (landed, lifted) in [
+        (14_493, 14_811),
+        (14_928, 15_236),
+        (15_460, 15_689),
+        (15_922, 16_142),
+        (16_388, 16_722),
+    ] {
+        let (dx, dy) = p.went(landed, lifted + 20);
+        assert!(dx == 0 && dy <= -20, "{landed}: {dx} {dy}");
+    }
+    // the last finger lands harder and goes towards the hand from its first word, 2 mm in 0.2 s,
+    // and stays out. Its pressure comes to 40 when it is 0.8 mm away: it does not rest, it pulls
+    let (dx, dy) = p.went(18_483, 18_483 + 600);
+    assert!(dx == 0 && dy <= -80, "{dx} {dy}");
+}
+
+/// The same hand with the scroll pad held: the finger lands on the stick with a velocity of 49, is
+/// at a pressure of 54 after 40 ms, and goes towards the hand from its first word, 5.6 mm in 0.2 s.
+#[test]
+fn a_real_hand_that_scrolls_has_the_wheel_with_it() {
+    let all = recording(include_str!("../../tests/pads/scroll.txt"));
+    assert!(all.len() > 150);
+    let mut p = Play::with_notes(NOTES);
+    for (at, pad) in all {
+        p.to(at);
+        p.hear(pad);
+    }
+    p.to(p.at + 500);
+    // the stick lands at 504 ms. When the stick went with every finger that lands hard, the wheel
+    // began 0.2 s after it
+    let first = p.outs.iter().find(|(_, out)| matches!(out, Out::Wheel(_)));
+    let first = first.map(|(at, _)| at - 504);
+    assert!(first.is_some_and(|ms| ms <= 140), "{first:?}");
+    let steps: i32 = p
+        .outs
+        .iter()
+        .map(|(_, out)| if let Out::Wheel(n) = out { *n } else { 0 })
+        .sum();
+    assert!(steps <= -30, "{steps}");
+    assert!(!p.moved());
+}
+
+#[test]
+fn a_finger_that_presses_harder_as_it_pulls_is_not_taken_for_a_roll() {
+    // as recorded: it lands lightly, and comes to `firm` as it sets off towards the hand. It is out
+    // of where the pointer stands 8 ms after that
+    let mut p = Play::new();
+    p.land(NOTES.stick, ONE, 64, 25);
+    p.to(80);
+    p.force(ONE, 35);
+    p.to(85);
+    p.slide(ONE, 61);
+    p.to(88);
+    p.force(ONE, 44);
+    p.to(96);
+    p.slide(ONE, 58);
+    p.glide((0, 58), (0, 48), 50);
+    p.to(600);
+    let dy = p.went(88, 600).1;
+    assert!(dy <= -30, "{dy}");
+    // one that still rests then, and goes the same way 60 ms later, gets flat
+    let mut p = Play::new();
+    p.land(NOTES.stick, ONE, 64, 25);
+    p.to(80);
+    p.force(ONE, 35);
+    p.to(88);
+    p.force(ONE, 44);
+    p.to(148);
+    p.glide((0, 64), (0, 48), 60);
+    p.to(600);
+    assert_eq!(p.outs, vec![]);
 }

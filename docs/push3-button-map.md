@@ -239,21 +239,27 @@ Velocity = pressure (1–127). Aftertouch = poly pressure (0xA0).
     the first 18 to 35 ms. A finger that stays then goes down as it gets flat: 15 between 30 and 140 ms
     after the note was seen, and 2 back up after that. Sideways nothing of this shows. Only pressure
     makes a finger flat: in two touches the pressure went through 46, and the number began to go down
-    50 ms later, 14 to 16 in 60 ms. A light finger does none of this: in seven strokes on one pad
+    50 ms later, 14 to 16 in 60 ms. Counted from a pressure of 40, these two fingers were 0.4 mm away
+    after 62 and 63 ms. A finger that pulls towards the hand and presses harder as it does is on its
+    way long before that: two such fingers were 4 steps away 5 and 6 ms after their pressure came to
+    40, one of them a finger that had landed with a velocity of 49. A light finger does none of this: in seven strokes on one pad
     (velocity 3 to 38, pressure 0 for the first 60 ms) the number went where the stroke went, from its
     first word, and two light fingers that only lay on a pad for 230 ms did not change it at all.
   - Pitch bend: how far sideways, relative. One pad is about 171 (a semitone of 48). The first one is 0,
     and comes 38-45 ms after the note. It counts from where the finger is at that moment, not from where
     it landed. Around that place is a zone where the bend stays 0, so that a played note stays in tune:
-    Push's setting *In Tune Width*. It was at 10 mm for all recordings here (`flat_zone_size` 64 of 127,
+    Push's setting *In Tune Width*. It was at 13 mm for the recordings here (`flat_zone_size` 64,
     `in_tune_location` `Finger`, in `PushPreferences.json` of Live's folder in `/data/.config/Ableton/`).
+    Which number is how many millimetres, the names of Push's own pictures say
+    ([push3-assets.md](push3-assets.md)): 0 is 0 mm, 4 is 1, 8 is 2, 16 is 3, 24 is 5, 32 is 7, 48 is 10,
+    64 is 13, 96 is 20. An earlier text here took 64 for 10 mm.
     In 59 crossings of a pad at 230 to 475 mm a second, the next word came after (8.5 mm / speed) less
     5 ms: the finger was about 6 mm away. After that the numbers grow faster than the finger goes, 8 to
     13 for a millimetre and not 6, until they have caught up: at the end of a crossing the last number
     was short by 1.7. So the sum is right, the speed between two words is not. A finger that goes up
     and down only says exactly 0 sideways: in 4.9 s of pointing on one pad, 44 % of the time, once for
     327 ms while the finger went 9.8 mm down. An earlier text here said that there is no dead zone:
-    that was wrong, it took the zone for a delay of a fast finger. With the setting at 48 of 127, the
+    that was wrong, it took the zone for a delay of a fast finger. With the setting at 10 mm (48), the
     first word that was not 0 came 176 to 302 ms after the note, in eight touches of a finger that
     pointed. Not measured: the bend with *In Tune Width* at 0 mm. Where on the pad the finger landed
     sideways, nothing says.
@@ -271,4 +277,10 @@ Velocity = pressure (1–127). Aftertouch = poly pressure (0xA0).
     Both count about 6 for a millimetre, the bend only outside of its zone. That is what the stick
     of the plugin's window uses (`crates/push-midi/src/stick.rs`).
   - The recordings: `crates/push-midi/tests/pads/slides.txt` and `use.txt`, and from one pad seven
-    strokes in `stick.txt` and short pulls towards the hand in `pulls.txt`.
+    strokes in `stick.txt`, short pulls towards the hand in `pulls.txt`, and a pull with a second pad
+    held in `scroll.txt`.
+  - Millimetres up and down a pad are not measured with a ruler. These notes take the way from one pad
+    to the next as 28 mm, so a step of CC 74 as 0.16 mm. Push's setting *Slide Height* was at 13 mm
+    (`slide_height` 39). If that is the way of all 127 steps, a step is 0.10 mm, and every way up and
+    down in these notes is 1.6 times too long. Sideways the 28 mm fit: the zone of the bend came out
+    as about 6 mm to each side, with *In Tune Width* at 13 mm.

@@ -304,8 +304,8 @@ The screen of the Push can show the window that the plugin has on a computer. Fo
 - **Wheel:** hold this pad and push the stick up or down. A short press of it alone is the middle mouse button.
 - Knob 3 sets the speed of the stick, in 9 steps.
 - Knob 4 sets its acceleration, in 5 steps: how much faster the pointer gets as you push farther. Turn it to the left for less. The screen says the step.
-- You can leave the finger on the stick between two moves, or lift it after each one. A light finger is read from the moment it lands. A finger that lands hard is read a moment later, up and down.
-- Sideways a pad feels a finger only when it is some millimetres away from where it landed: about 5 mm with *In Tune Width* at 10 mm in the setup of the Push. Up and down it feels it at once. For a small step sideways, turn knob 1.
+- You can leave the finger on the stick between two moves, or lift it after each one. A finger is read from the moment it lands. Only a finger that lies still and then presses is read a moment later: it gets flat first.
+- Sideways a pad feels a finger only when it is some millimetres away from where it landed: about half of *In Tune Width* in the setup of the Push, so 5 mm with 10 mm. Up and down it feels it at once. For a small step sideways, turn knob 1.
 - The pointer shows what the mouse does: amber with the left button down, red with the right one, blue while the stick is the wheel.
 
 - The screen shows a part of the window, and the part follows the pointer. Button 3 **ZOOM** shows more of the window, or less.
