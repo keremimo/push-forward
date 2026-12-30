@@ -10,6 +10,8 @@ from .common import (bad, clamp, device_of, index_of, safe, to_float, to_int,
                      track_of)
 
 MAX_PARAMS = 128
+MAX_PLUGINS = 32   # in one rack: a drum kit can hold 128
+MAX_DEPTH = 16     # racks in racks
 
 
 def _chains(dev):
@@ -105,16 +107,69 @@ def select(song, msg):
     song.view.select_device(dev)
 
 
+def _path_to(track, dev):
+    """The "path" of a device: up from it through chains and racks to its track.
+    None if it cannot be named, for example on a return chain of a rack."""
+    path = []
+    for _ in range(MAX_DEPTH):
+        i = index_of(safe(lambda: list(track.devices), []), dev)
+        if i >= 0:
+            return [i] + path
+        chain = safe(lambda: dev.canonical_parent)
+        rack = safe(lambda: chain.canonical_parent)
+        if chain is None or rack is None:
+            return None
+        i = index_of(safe(lambda: list(chain.devices), []), dev)
+        c = index_of(_chains(rack), chain)
+        if i < 0 or c < 0:
+            return None
+        path = [c, i] + path
+        dev = rack
+    return None
+
+
 def selected(song, msg=None):
-    """Which device is selected in Live: track reference and device index."""
+    """Which device is selected in Live: track reference and device index. Inside
+    a rack the index is -1, and "path" names it."""
     from .track import ref_of
     track = song.view.selected_track
     dev = safe(lambda: track.view.selected_device)
     if dev is None:
         return {"track": ref_of(song, track), "device": -1}
+    out = {"track": ref_of(song, track),
+           "device": index_of(list(track.devices), dev),
+           "name": safe(lambda: dev.name, "")}
+    path = _path_to(track, dev) if out["device"] < 0 else None
+    if path is not None:
+        out["path"] = path
+    return out
+
+
+def _plugins_in(dev, path, out):
+    if len(out) >= MAX_PLUGINS or (path and len(path) > 2 * MAX_DEPTH):
+        return
+    if safe(lambda: dev.class_name) == "PluginDevice":
+        name = safe(lambda: dev.name, "")
+        # `name` can be the user's own word for it, this one is the plugin's
+        out.append({"path": path, "name": name,
+                    "plugin": safe(lambda: str(dev.class_display_name)) or name})
+        return
+    for c, chain in enumerate(_chains(dev)):
+        for i, d in enumerate(safe(lambda: list(chain.devices), [])):
+            _plugins_in(d, path + [c, i] if path else None, out)
+
+
+def plugins(song, msg=None):
+    """The plugins of the selection: the selected device, or all in a selected rack."""
+    from .track import ref_of
+    track = song.view.selected_track
+    dev = safe(lambda: track.view.selected_device)
+    out = []
+    if dev is not None:
+        _plugins_in(dev, _path_to(track, dev), out)
     return {"track": ref_of(song, track),
-            "device": index_of(list(track.devices), dev),
-            "name": safe(lambda: dev.name, "")}
+            "name": safe(lambda: dev.name, "") if dev is not None else "",
+            "plugins": out}
 
 
 def selected_with_params(song):
@@ -191,6 +246,7 @@ def register(reg):
     reg.command("device", "set_active", set_active)
     reg.command("device", "select", select)
     reg.command("device", "selected", selected)
+    reg.command("device", "plugins", plugins)
     reg.command("device", "delete", delete)
     reg.command("device", "move", move)
     reg.command("device", "chains", chains)

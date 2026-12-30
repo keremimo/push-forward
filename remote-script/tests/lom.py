@@ -95,8 +95,11 @@ class Scene(object):
 
 
 class Device(object):
-    def __init__(self, name, params=None, chains=None, drum_pads=None):
+    def __init__(self, name, params=None, chains=None, drum_pads=None, plugin=None):
         self.name, self.class_name, self.type, self.is_active = name, name, 1, True
+        self.class_display_name = name
+        if plugin:
+            self.class_name, self.class_display_name = "PluginDevice", plugin
         self.parameters = params or [Param("Device On", 1.0, 0.0, 1.0, True, ["Off", "On"]),
                                      Param("Gain", 0.5), Param("Mode", 1.0, 0.0, 3.0, True, ["a", "b", "c", "d"])]
         self.chains = chains or []
