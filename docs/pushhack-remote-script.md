@@ -207,7 +207,7 @@ Drum Rack. Track indexes after the source shift by one. By `clip_id`, the select
 
 `quantize`: `grid` has the same numbers as `record_quantize`, 1 to 8. With `pitch`, only the notes of this pitch.
 
-- `edit_notes {add: [{pitch, start, length, velocity, mute, chance}], change: [{id, ...}], remove: [id]}`: all or nothing. Answers `{added: [id]}`. The `id` of
+- `edit_notes {add: [{pitch, start, length, velocity, mute, chance}], change: [{id, ...}], remove: [id]}`: all or nothing. Answers `{added: [id]}`, or `busy` while an edit of the arrangement runs. The `id` of
   a note is in the topic `own.notes`. It counts only for its clip.
 - `copy_notes {from, to, at, pitch}`: the notes that start in this part, once more at `at`.
 - `double`: the loop twice as long, with its notes twice (MIDI).
@@ -413,7 +413,8 @@ Script 0.7.0, Live 13.0b32 (AbletonOS 4.2), a small test Set: all commands and t
 deletes, and then Undo, ended Live if both were in one step. Since 0.7.0 they are two steps.
 
 Times in Live on that Push, for one build: `own.window` 0.6 ms for 8 x 8, 2 ms for 16 x 16 and 31 ms for 64 x 64 full of clips (so it comes about every
-0.7 seconds then), `own.track` 0.5 ms, `own.device` 1 ms with 195 parameters and 4.5 ms for a drum rack with 128 chains, `own.drums` 0.2 to 0.6 ms, the others 0.1 ms. A
+0.7 seconds then), `own.track` 0.5 ms, `own.device` 1 ms with 195 parameters and 4.5 ms for a drum rack with 128 chains, `own.drums` 0.2 to 0.6 ms, the others 0.1 ms.
+All eight topics together, with 8 x 8, a drum kit and a Set that plays, take 1.7 % of Live's time, and the whole script 3.1 %. A
 command that changes one value takes less than 1 ms. A new, copied or deleted clip takes 5 to 25 ms, a scene 60 ms, a track 90 to 115 ms, an effect 70 ms, a kit
 700 ms: that is Live's own time. `browser.open` takes 1 to 9 ms, 32 ms for Samples (5250 items), and 40 ms for the effects the first time.
 
