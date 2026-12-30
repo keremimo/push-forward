@@ -257,7 +257,7 @@ class SessionTest(Base):
         self.ok("session", "duplicate_scene", scene=0)
         self.fails("session", "delete_scene", "bad_scene", scene=9)
         self.ok("session", "delete_scene", scene=0)
-        self.assertEqual(len(self.song.scenes), 3)   # 3, +1 captured, -1 deleted
+        self.assertEqual(len(self.song.scenes), 4)   # 3, +1 captured, +1 doubled, -1 deleted
 
     def test_the_last_scene_cannot_be_deleted(self):
         self.song.scenes = self.song.scenes[:1]
@@ -322,6 +322,8 @@ class DeviceTest(Base):
         self.assertEqual(self.synth.parameters[0].value, 0.0)
         self.ok("device", "select", track=0, device=1)
         self.assertEqual(self.song.view.selected[-1].name, "Rack")
+        self.assertEqual(self.ok("device", "selected"), {"track": 0, "device": 1, "name": "Rack"})
+        self.ok("device", "select", track=0, device=0)
         self.assertEqual(self.ok("device", "selected"), {"track": 0, "device": 0, "name": "Synth"})
         self.song.tracks[0].view.selected_device = None
         self.assertEqual(self.ok("device", "selected")["device"], -1)

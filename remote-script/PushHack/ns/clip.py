@@ -1,10 +1,11 @@
-# clip: one clip's properties, loop, notes and conversion to MIDI.
+# clip: one clip's properties, loop, notes and conversion to MIDI. More on its notes: clip_edit.
 #
-# A clip is named by "track" and "scene" (the session slot), or "detail": true
-# for the clip shown in Live's detail view.
+# A clip is named by "track" and "scene" (the session slot), by "clip_id", or
+# "detail": true for the clip shown in Live's detail view.
 
 from ..errors import CommandError
 from .common import (bad, clamp, clip_of, color_int, safe, to_float, to_int)
+from .keep import Held, late
 
 MAX_NOTES = 2000
 
@@ -29,6 +30,27 @@ SETTABLE = {
     "warping": (bool, "audio"),
     "warp_mode": (to_int, "audio"),
 }
+
+
+# The names of the topic own.clip for some of them. What Live refuses here is "refused", with the name.
+SHORT = {"start": "start_marker", "end": "end_marker", "pitch": "pitch_coarse", "fine": "pitch_fine"}
+PAIRS = (("loop_start", "loop_end"), ("start", "end"), ("start_marker", "end_marker"))
+
+
+def _order(c, msg):
+    """The keys in an order that Live takes: a start is never behind its end, not even for a moment."""
+    keys = [k for k in list(SETTABLE) + list(SHORT) if k in msg]
+    for low, high in PAIRS:
+        if low in msg and high in msg and to_float(msg[low]) >= getattr(c, SHORT.get(high, high)):
+            keys.remove(high)
+            keys.insert(keys.index(low), high)
+    return keys
+
+
+def _signature(value):
+    if not isinstance(value, list) or len(value) != 2:
+        raise bad("bad_arg")
+    return [to_int(x) for x in value]
 
 
 def get(song, msg):
@@ -72,13 +94,26 @@ def set_(song, msg):
     c = clip_of(song, msg)
     midi = bool(safe(lambda: c.is_midi_clip, False))
     done = []
-    for key, (conv, only) in SETTABLE.items():
-        if key not in msg:
-            continue
+    signature = _signature(msg["signature"]) if "signature" in msg else None
+    for key in _order(c, msg):
+        attr = SHORT.get(key, key)
+        conv, only = SETTABLE[attr]
         if (only == "midi" and not midi) or (only == "audio" and midi):
             raise bad("wrong_clip_kind")
-        setattr(c, key, conv(msg[key]))
+        value = conv(msg[key])
+        try:
+            setattr(c, attr, value)
+        except Exception:
+            if key in SHORT:
+                raise CommandError("refused", {"name": key, "changed": done})
+            raise
         done.append(key)
+    if signature is not None:
+        try:
+            c.signature_numerator, c.signature_denominator = signature
+        except Exception:
+            raise CommandError("refused", {"name": "signature", "changed": done})
+        done.append("signature")
     if not done:
         raise bad("no_changes")
     return {"changed": done}
@@ -93,11 +128,16 @@ def stop(song, msg):
 
 
 def quantize(song, msg):
-    """Quantize a MIDI clip's notes: `grid` is Live's grid index, `amount` 0..1."""
+    """Quantize a MIDI clip's notes: `grid` is Live's grid index, `amount` 0..1.
+    `pitch`: only the notes with it."""
     c = clip_of(song, msg)
     if not safe(lambda: c.is_midi_clip, False):
         raise bad("wrong_clip_kind")
-    c.quantize(to_int(msg.get("grid")), clamp(to_float(msg.get("amount", 1.0)), 0.0, 1.0))
+    grid, amount = to_int(msg.get("grid")), clamp(to_float(msg.get("amount", 1.0)), 0.0, 1.0)
+    if msg.get("pitch") is None:
+        c.quantize(grid, amount)
+    else:
+        c.quantize_pitch(clamp(to_int(msg["pitch"]), 0, 127), grid, amount)
 
 
 def crop(song, msg):
@@ -190,15 +230,21 @@ def convert(song, msg):
         raise bad("wrong_clip_kind")
     kind = msg.get("kind")
     conv = _conversions()
+    held = Held(song) if "clip_id" in msg else None
     if kind in ("harmony", "melody", "drums"):
         t = getattr(conv.AudioToMidiType, kind + "_to_midi")
-        conv.audio_to_midi_clip(song, c, t)
+        conv.audio_to_midi_clip(song, c, t)       # the track comes later
+        if held is not None:
+            late.wait(song, held)
+            return
     elif kind == "simpler":
         conv.create_midi_track_with_simpler(song, c)
     elif kind == "drum_rack":
         conv.create_drum_rack_from_audio_clip(song, c)
     else:
         raise bad("bad_arg")
+    if held is not None:       # else, as before 0.7.0, the new track stays selected
+        held.back(song)
 
 
 def register(reg):

@@ -6,8 +6,9 @@
 # (between min and max); `display` is Live's text for the value. Parameter 0 is
 # "Device On" in Live.
 
-from .common import (MAX_DEPTH, bad, clamp, device_of, id_of, index_of, safe,
-                     to_float, to_int, track_of)
+from ..errors import CommandError
+from .common import (MAX_DEPTH, bad, chain_of, clamp, device_of, id_of, index_of,
+                     param_of, parent_of, safe, to_float, to_int, track_of)
 
 MAX_PARAMS = 128
 MAX_PLUGINS = 32   # in one rack: a drum kit can hold 128
@@ -48,7 +49,7 @@ def list_(song, msg):
     return {"devices": [summary(i, d) for i, d in enumerate(devices)]}
 
 
-def _param(i, p):
+def param(i, p):
     out = {"i": i, "name": safe(lambda: p.name, ""),
            "v": round(float(p.value), 5), "min": float(p.min), "max": float(p.max),
            "default": safe(lambda: float(p.default_value)),
@@ -67,17 +68,32 @@ def params(song, msg):
     n = clamp(to_int(msg.get("count", MAX_PARAMS)), 1, MAX_PARAMS)
     ps = list(dev.parameters)
     return {"name": safe(lambda: dev.name, ""), "total": len(ps),
-            "params": [_param(off + i, p) for i, p in enumerate(ps[off:off + n])]}
+            "params": [param(off + i, p) for i, p in enumerate(ps[off:off + n])]}
 
 
-def set_param(song, msg):
-    """Set parameter `index` to `value` (raw), or to `norm` (0..1 of its range)."""
-    dev = device_of(song, msg)
-    ps = list(dev.parameters)
+def _told(p, i):
+    out = param(i, p)
+    if i is None:
+        del out["i"]
+        out["id"] = id_of(p)
+    return out
+
+
+def _param_named(song, msg):
+    """(parameter, its index). By "param_id" the index is None: nobody needs it."""
+    if "param_id" in msg:
+        return param_of(song, msg), None
+    ps = list(device_of(song, msg).parameters)
     i = to_int(msg.get("index"), "bad_param")
     if not 0 <= i < len(ps):
         raise bad("bad_param")
-    p = ps[i]
+    return ps[i], i
+
+
+def set_param(song, msg):
+    """Set parameter `index` (or the one with the number `param_id`) to `value`
+    (raw), or to `norm` (0..1 of its range)."""
+    p, i = _param_named(song, msg)
     if not safe(lambda: p.is_enabled, True):
         raise bad("param_disabled")
     lo, hi = float(p.min), float(p.max)
@@ -90,7 +106,19 @@ def set_param(song, msg):
     if safe(lambda: p.is_quantized, False):
         v = float(round(v))
     p.value = v
-    return _param(i, p)
+    return _told(p, i)
+
+
+def reset_param(song, msg):
+    """Back to the start value. Live has none for a list of choices."""
+    p, i = _param_named(song, msg)
+    if not safe(lambda: p.is_enabled, True):
+        raise bad("param_disabled")
+    v = safe(lambda: float(p.default_value))
+    if v is None:
+        raise CommandError("refused", {"name": "default"})
+    p.value = v
+    return _told(p, i)
 
 
 def set_active(song, msg):
@@ -180,12 +208,17 @@ def selected_with_params(song):
         return sel
     track = track_of(song, sel["track"])
     dev = list(track.devices)[sel["device"]]
-    sel["params"] = [_param(i, p) for i, p in enumerate(list(dev.parameters)[:MAX_PARAMS])]
+    sel["params"] = [param(i, p) for i, p in enumerate(list(dev.parameters)[:MAX_PARAMS])]
     return sel
 
 
 def delete(song, msg):
-    """Delete a device from a track, or from inside a rack (path)."""
+    """Delete a device from a track, or from inside a rack (path), or by device_id."""
+    if "device_id" in msg:
+        dev = device_of(song, msg)
+        holder = parent_of(dev)
+        holder.delete_device(index_of(list(holder.devices), dev))
+        return
     path = msg.get("path")
     if path and len(path) > 1:
         parent_path = path[:-1]
@@ -203,13 +236,31 @@ def delete(song, msg):
 
 
 def move(song, msg):
-    """Move a device to another place on the same track (or another track)."""
+    """Move a device to another place on the same track (or another track).
+    {device_id, by: -1 | 1}: one place, also in a rack."""
     dev = device_of(song, msg)
+    if "by" in msg:
+        return _move_by(song, dev, to_int(msg["by"]))
     dest = track_of(song, msg.get("to_track", msg.get("track")))
     pos = to_int(msg.get("to_index"), "bad_device")
     if not 0 <= pos <= len(list(dest.devices)):
         raise bad("bad_device")
     song.move_device(dev, dest, pos)
+
+
+def _move_by(song, dev, by):
+    if by not in (-1, 1):
+        raise bad("bad_arg")
+    holder = parent_of(dev)
+    beside = list(holder.devices)
+    i = index_of(beside, dev)
+    if 0 <= i + by < len(beside):
+        try:
+            # the place counts with the device still there: 2 is behind the next one
+            song.move_device(dev, holder, i + by + (1 if by > 0 else 0))
+        except RuntimeError:       # an effect does not go before the instrument
+            raise CommandError("refused", {"name": "by"})
+    return {"index": index_of(list(holder.devices), dev)}
 
 
 def chains(song, msg):
@@ -221,20 +272,32 @@ def chains(song, msg):
                        for i, c in enumerate(_chains(dev))]}
 
 
-def set_chain(song, msg):
-    dev = device_of(song, msg)
-    cs = _chains(dev)
+def _chain_named(song, msg):
+    if "chain_id" in msg:
+        return chain_of(song, msg)
+    cs = _chains(device_of(song, msg))
     i = to_int(msg.get("chain"), "bad_device")
     if not 0 <= i < len(cs):
         raise bad("bad_device")
+    return cs[i]
+
+
+def set_chain(song, msg):
+    """Any of: mute, solo, name, volume, pan (raw values of the chain's mixer)."""
+    c = _chain_named(song, msg)
+    mix = {k: (getattr(c.mixer_device, p), to_float(msg[k]))
+           for k, p in (("volume", "volume"), ("pan", "panning")) if k in msg}
     done = []
     for key in ("mute", "solo"):
         if key in msg:
-            setattr(cs[i], key, bool(msg[key]))
+            setattr(c, key, bool(msg[key]))
             done.append(key)
     if "name" in msg:
-        cs[i].name = str(msg["name"])[:64]
+        c.name = str(msg["name"])[:64]
         done.append("name")
+    for key, (p, v) in mix.items():
+        p.value = clamp(v, float(p.min), float(p.max))
+        done.append(key)
     if not done:
         raise bad("no_changes")
     return {"changed": done}
@@ -244,6 +307,7 @@ def register(reg):
     reg.command("device", "list", list_)
     reg.command("device", "params", params)
     reg.command("device", "set_param", set_param)
+    reg.command("device", "reset_param", reset_param)
     reg.command("device", "set_active", set_active)
     reg.command("device", "select", select)
     reg.command("device", "selected", selected)

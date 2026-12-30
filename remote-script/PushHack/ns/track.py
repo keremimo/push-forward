@@ -6,8 +6,9 @@
 # strings come from Live.
 
 from ..errors import CommandError
-from .common import (bad, clamp, color_int, id_of, index_of, safe, to_float, to_int,
+from .common import (bad, clamp, color_int, id_of, index_of, known, safe, to_float, to_int,
                      track_of)
+from .keep import Held
 
 KINDS = ("midi", "audio", "return")
 
@@ -299,6 +300,23 @@ def ensure(song, msg):
             "routing": routing(song, {"track": ref})}
 
 
+def reset(song, msg):
+    """{track, what: "volume" | "pan" | "send:N"}: back to the start value."""
+    m, what = track_of(song, msg.get("track")).mixer_device, msg.get("what")
+    if what == "volume":
+        p = m.volume
+    elif what == "pan":
+        p = m.panning
+    elif isinstance(what, str) and what.startswith("send:"):
+        i, sends = to_int(what[len("send:"):]), list(m.sends)
+        if not 0 <= i < len(sends):
+            raise bad("bad_arg")
+        p = sends[i]
+    else:
+        raise bad("bad_arg")
+    p.value = p.default_value
+
+
 def select(song, msg):
     song.view.selected_track = track_of(song, msg.get("track"))
 
@@ -315,13 +333,20 @@ def create(song, msg):
     if kind not in KINDS:
         raise bad("bad_arg")
     idx = to_int(msg.get("index", -1))
+    held = None
+    if "after" in msg:          # and the selection of the Push comes back: Live selects a new track
+        held = Held(song)
+        at = index_of(list(song.tracks), track_of(song, msg["after"]))
+        idx = at + 1 if at >= 0 else -1
     if kind == "midi":
-        song.create_midi_track(idx)
+        t = song.create_midi_track(idx)
     elif kind == "audio":
-        song.create_audio_track(idx)
+        t = song.create_audio_track(idx)
     else:
-        song.create_return_track()
-    return {"tracks": len(list(song.tracks)), "returns": len(list(song.return_tracks))}
+        t = song.create_return_track()
+    if held is not None:
+        held.back(song)
+    return {"tracks": len(list(song.tracks)), "returns": len(list(song.return_tracks)), "id": known("track", t)}
 
 
 def _meters(t):
@@ -339,6 +364,7 @@ def register(reg):
     reg.command("track", "list", list_)
     reg.command("track", "get", get)
     reg.command("track", "set", set_)
+    reg.command("track", "reset", reset)
     reg.command("track", "routing", routing)
     reg.command("track", "set_routing", set_routing)
     reg.command("track", "ensure", ensure)

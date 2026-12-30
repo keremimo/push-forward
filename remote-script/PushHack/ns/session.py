@@ -4,8 +4,9 @@
 # [color, name, state, length]. state: 0 stopped, 1 playing, 2 triggered
 # (queued), 3 recording.
 
-from .common import (bad, color_int, safe, scene_of, slot_of, to_float,
-                     to_int, track_of)
+from .common import (bad, color_int, id_of, index_of, parent_of, safe, scene_index, scene_of,
+                     slot_of, to_float, to_int, track_of)
+from .keep import Held
 
 DEFAULT_TRACKS = 24
 DEFAULT_SCENES = 40
@@ -98,6 +99,53 @@ def delete_clip(song, msg):
     slot.delete_clip()
 
 
+def _free(track):
+    if safe(lambda: track.is_frozen, False):
+        raise bad("track_frozen")
+
+
+def copy_clip(song, msg):
+    """The clip at track x scene (or clip_id) to to_track x to_scene, over what is there."""
+    a = slot_of(song, msg)
+    b = slot_of(song, {"track": msg.get("to_track"), "scene": msg.get("to_scene")})
+    if not a.has_clip:
+        raise bad("no_clip")
+    if a == b or any(safe(lambda: s.is_group_slot, False) for s in (a, b)):
+        raise bad("bad_target")
+    _free(parent_of(b))
+    if bool(a.clip.is_midi_clip) != bool(parent_of(b).has_midi_input):
+        raise bad("wrong_track_kind")
+    a.duplicate_clip_to(b)
+
+
+def duplicate_clip(song, msg):
+    """Into the next free slot of its track. Makes a scene if there is none."""
+    slot = slot_of(song, msg)
+    if not slot.has_clip:
+        raise bad("no_clip")
+    t, held = parent_of(slot), Held(song)
+    _free(t)
+    i = t.duplicate_clip_slot(index_of(list(t.clip_slots), slot))
+    held.back(song)
+    return {"scene": int(i)}
+
+
+def new(song, msg):
+    """Stop the track, and find the next empty slot behind the clip that played. Makes a scene if there is none."""
+    t = track_of(song, msg.get("track"))
+    slots = safe(lambda: list(t.clip_slots), [])
+    if not slots or safe(lambda: t.is_foldable, False):
+        raise bad("bad_track")
+    at = max(int(t.playing_slot_index), int(t.fired_slot_index)) + 1
+    i = next((i for i in range(max(0, at), len(slots)) if not slots[i].has_clip), None)
+    t.stop_all_clips()
+    if i is None:
+        held, i = Held(song), len(slots)
+        song.create_scene(-1)
+        held.back(song)
+    return {"scene": i, "scene_id": id_of(list(song.scenes)[i]), "track_id": id_of(t)}
+
+
 def capture_scene(song, msg):
     """Capture the playing clips into a new scene (Live's Capture and Insert)."""
     song.capture_and_insert_scene()
@@ -119,15 +167,17 @@ def create_scene(song, msg):
 
 
 def duplicate_scene(song, msg):
-    i = to_int(msg.get("scene"), "bad_scene")
-    if not 0 <= i < len(list(song.scenes)):
-        raise bad("bad_scene")
+    i, by_id = scene_index(song, msg.get("scene")), isinstance(msg.get("scene"), str)
+    held = Held(song)
     song.duplicate_scene(i)
+    if by_id:
+        held.back(song)
+        return {"scene": i + 1, "id": id_of(list(song.scenes)[i + 1])}
 
 
 def delete_scene(song, msg):
-    i = to_int(msg.get("scene"), "bad_scene")
-    if not 0 <= i < len(list(song.scenes)) or len(list(song.scenes)) <= 1:
+    i = scene_index(song, msg.get("scene"))
+    if len(list(song.scenes)) <= 1:
         raise bad("bad_scene")
     song.delete_scene(i)
 
@@ -160,6 +210,9 @@ def register(reg):
     reg.command("session", "stop_all", stop_all)
     reg.command("session", "create_clip", create_clip)
     reg.command("session", "delete_clip", delete_clip)
+    reg.command("session", "copy_clip", copy_clip)
+    reg.command("session", "duplicate_clip", duplicate_clip)
+    reg.command("session", "new", new)
     reg.command("session", "capture_scene", capture_scene)
     reg.command("session", "select_scene", select_scene)
     reg.command("session", "select_clip_slot", select_clip_slot)

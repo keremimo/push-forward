@@ -1,7 +1,8 @@
 # notes: the Set's scale, drum pads and Simpler slices.
 
 from ..errors import CommandError
-from .common import bad, device_of, safe, to_int
+from .common import bad, color_int, device_of, known, safe, to_int
+from .keep import Held
 
 
 def scale(song, msg=None):
@@ -69,8 +70,10 @@ def drum_pads(song, msg):
     return {"pads": [{"note": int(p.note), "name": safe(lambda: p.name, "") or "",
                       "mute": bool(safe(lambda: p.mute, False)),
                       "solo": bool(safe(lambda: p.solo, False)),
-                      "chains": len(safe(lambda: list(p.chains), [])),
-                      "selected": sel is not None and p == sel} for p in pads]}
+                      "chains": len(cs), "color": color_int(cs[0]) if cs else None,
+                      "chain_id": known("chain", cs[0]) if cs else None,
+                      "selected": sel is not None and p == sel}
+                     for p in pads for cs in [safe(lambda: list(p.chains), [])]]}
 
 
 def set_drum_pad(song, msg):
@@ -90,11 +93,24 @@ def select_drum_pad(song, msg):
     dev.view.selected_drum_pad = p
 
 
+def copy_drum_pad(song, msg):
+    """{from, to}: notes. What is on `to` goes."""
+    dev, pads = _pads(song, msg)
+    a, b = to_int(msg.get("from"), "bad_pad"), to_int(msg.get("to"), "bad_pad")
+    full = {int(p.note): bool(len(safe(lambda: list(p.chains), []))) for p in pads}
+    if a == b or not full.get(a) or b not in full:
+        raise bad("bad_pad")
+    dev.copy_pad(a, b)
+
+
 def pad_to_track(song, msg):
-    """Move a drum pad's chain into a new MIDI track."""
+    """Move a drum pad's chain into a new MIDI track. By device_id, what is selected on the Push comes back."""
     _, p = _pad_at(song, msg)
     import Live
+    held = Held(song) if "device_id" in msg else None
     Live.Conversions.create_midi_track_from_drum_pad(song, p)
+    if held is not None:
+        held.back(song)
 
 
 # ---- Simpler slices ----
@@ -141,6 +157,7 @@ def register(reg):
     reg.command("notes", "set_scale", set_scale)
     reg.command("notes", "drum_pads", drum_pads)
     reg.command("notes", "set_drum_pad", set_drum_pad)
+    reg.command("notes", "copy_drum_pad", copy_drum_pad)
     reg.command("notes", "select_drum_pad", select_drum_pad)
     reg.command("notes", "pad_to_track", pad_to_track)
     reg.command("notes", "slices", slices)

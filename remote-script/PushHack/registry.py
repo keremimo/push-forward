@@ -3,6 +3,16 @@
 #   command  fn(song, msg) -> dict | None     runs on Live's engine thread
 #   topic    fn(song) -> JSON-able value      polled each tick while subscribed
 
+#
+# A topic that gives None is not sent. NULL is: the client gets null, once.
+
+
+class _Null(object):
+    pass
+
+
+NULL = _Null()
+
 
 class Registry(object):
     def __init__(self):
@@ -10,10 +20,12 @@ class Registry(object):
         self._topics = {}
         self._ticks = []
         self._renewed = set()
+        self._again = set()
         self.log = lambda msg: None   # the hub points this at Live's log
         self.undo = lambda song: song.undo()   # a namespace with edits over many ticks has its own
         self.redo = lambda song: song.redo()
         self.busy = lambda: False              # such an edit runs
+        self.before = lambda song, ns, cmd, msg: None      # called before each command
 
     def command(self, ns, name, fn):
         self._commands[(ns, name)] = fn
@@ -33,6 +45,15 @@ class Registry(object):
             return False
         self._renewed.discard(name)
         return True
+
+    def send_again(self, names):
+        """Built and sent in the next tick, also if it is the same as before."""
+        self._renewed.update(names)
+        self._again.update(names)
+
+    def take_again(self):
+        names, self._again = self._again, set()
+        return names
 
     def on_tick(self, fn):
         """fn(song) runs once per Live tick, even with nobody connected."""

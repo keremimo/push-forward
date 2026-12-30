@@ -6,7 +6,7 @@ import time
 
 from . import protocol
 from .errors import CommandError
-from .registry import Registry
+from .registry import NULL, Registry
 from . import ns as namespaces
 
 
@@ -44,7 +44,9 @@ class Hub(object):
             self._send(client, protocol.err(req_id, code))
             return
         try:
-            data = fn(self._get_song(), msg)
+            song = self._get_song()
+            self.registry.before(song, ns, cmd, msg)
+            data = fn(song, msg)
         except CommandError as e:
             self._send(client, protocol.err(req_id, e.code, e.data))
             return
@@ -89,6 +91,10 @@ class Hub(object):
                 self._log("PushHack: tick hook failed: %r" % (e,))
         if not self._subs:
             return
+        for t in self.registry.take_again():
+            for subs in self._subs.values():
+                if t in subs:
+                    subs[t] = None
         current = {}
         for subs in self._subs.values():
             for t in subs:
@@ -99,7 +105,7 @@ class Hub(object):
                 value = current.get(t)
                 if value is not None and value != subs[t]:
                     subs[t] = value
-                    self._send(client, protocol.event(t, value))
+                    self._send(client, protocol.event(t, None if value is NULL else value))
 
     # A topic is recomputed at most every `every` ticks, and after a slow
     # build it waits (seconds x BUDGET_TICKS_PER_SEC) ticks, so building uses

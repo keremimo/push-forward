@@ -1,6 +1,6 @@
 # PushHack Remote Script
 
-PushHack is one Remote Script for every hack that needs Live. It ships with this software. Hacks talk
+PushHack is one Remote Script for every add-on that needs Live. It ships with this software. Add-ons talk
 to it over a local socket. It runs each request on Live's engine thread.
 
 Source: `remote-script/PushHack/`. Tests: `make test-remote-script`.
@@ -59,13 +59,17 @@ line, `{"ok":false,"error":"old_protocol"}`, and the script closes the connectio
 | What | How to name it |
 |---|---|
 | track | An index into the Set's tracks, `"return:N"`, `"master"`, `"selected"` or `"id:N"` |
-| scene | An index |
-| clip | `"track"` and `"scene"` (the session slot), or `"detail": true` for the clip in the detail view |
+| scene | An index, or `"id:N"` |
+| clip | `"track"` and `"scene"` (the session slot), or `"clip_id"` alone, or `"detail": true` for the clip in the detail view |
 | device | `"track"` and `"device"` (an index), or `"path"`: `[device, chain, device, ...]` to go into racks, or `"device_id"` alone |
+| chain, parameter | `"chain_id"`, `"param_id"`, alone (`device.set_chain`, `device.set_param`, `device.reset_param`, `clip.clear_automation`) |
 
-`track.list` and `device.list` give an `id` for each track and device: Live's own number of it. It stays when the track or device
+An `id` is Live's own number of a thing. `track.list`, `device.list` and the `own.*` topics give them. It stays when the thing
 moves or gets a new name. It ends when Live restarts or another Set opens. An index can mean another track a moment later, an `id`
 cannot. If this Live has no such numbers, `id` is missing.
+
+A thing that was deleted and comes back with Undo has a **new** `id`. The old one gives `bad_track`, `bad_scene`, `no_clip`,
+`bad_device`, `bad_chain` or `bad_param`.
 
 Volume is the raw mixer value, 0 to 1 (0.85 is 0 dB). Pan is -1 to 1. Parameter values are raw
 (between `min` and `max`); `display` is Live's text for the value.
@@ -76,10 +80,23 @@ An error reply may carry `data` with detail (for example the valid names for `ba
 
 `bad_json`, `old_protocol`, `bad_routing`, `wrong_track_kind`, `no_cmd`, `unknown_ns`, `unknown_cmd`, `unknown_topic`, `failed` (Live refused; see
 Live's Log.txt), `bad_arg`, `no_changes`, `bad_track`, `bad_scene`, `bad_device`, `bad_param`,
-`param_disabled`, `bad_pad`, `bad_view`, `no_clip`, `slot_taken`, `too_big`, `cannot_arm`,
+`param_disabled`, `bad_chain`, `bad_note` (`data.ids`: the notes that are not there), `not_armed`, `gone` (an old item of the browser),
+`refused` (Live does not take this value: `data` has `name`, and `changed`, what was set before it), `bad_pad`, `bad_view`, `no_clip`, `slot_taken`, `too_big`, `cannot_arm`,
 `wrong_clip_kind`, `not_looping`, `not_a_drum_rack`, `not_a_simpler`, `not_sliced`, `not_found`, `not_loadable`,
 `nothing_to_undo`, `nothing_to_redo`, `no_cue`, `nothing_to_capture`, `busy`, `clip_changed`, `bad_target`,
 `track_frozen`, `recording`, `not_warped`, `song_too_long`, `too_many`, `playing`.
+
+## Undo
+
+Live puts all changes of a script into one step of Undo, with no time limit. So the script parts them:
+
+- Each command that edits (clips, notes, devices, tracks, scenes, loading) is a step of its own.
+- One turn of a knob is one step. Send `"turn": true` with each value of the turn. The turn ends after 1 second without a value,
+  with another command that edits, or with `undo.end` (send it when the finger leaves the knob). Two knobs that turn at the same time are one step.
+- `"turn": true` works with every command, for example with `clip.transpose` or `clip.edit_notes`.
+- The settings in `clip.set`, `device.set_chain`, `session.set_scene`, `notes.set_drum_pad` and `notes.set_scale` are always a turn.
+
+Undo in Live can also change which track is selected on the Push.
 
 ## Namespaces
 
@@ -88,15 +105,20 @@ Live's Log.txt), `bad_arg`, `no_changes`, `bad_track`, `bad_scene`, `bad_device`
 starts at its own start mark, not at the play position), `stop`,
 `play_toggle`, `continue`, `set_tempo {v}`, `set_time {v}`, `set_loop {start, length}`,
 `set_loop_on {on}`, `set_punch_in {on}`, `set_punch_out {on}`,
-`set {metronome, record_mode, session_record, overdub, groove_amount, swing}`, `undo`, `redo`,
-`tap_tempo`, `jump_cue {to: "next"|"prev"}`, `capture_midi`.
+`set {metronome, record_mode, session_record, overdub, automation, record_quantize, groove_amount, swing}`, `undo`, `redo`,
+`restore_automation`, `tap_tempo`, `jump_cue {to: "next"|"prev"}`, `capture_midi`.
+
+`automation`: Live records what you turn into the clips. `automation_overridden`: something was turned by hand, and
+`restore_automation` lets the automation play again. `record_quantize`: 0 off, 1 1/4, 2 1/8, 3 1/8T, 4 1/8 and 1/8T, 5 1/16, 6 1/16T, 7 1/16 and
+1/16T, 8 1/32. `count_in` (0 none, 1 one bar, 2 two bars, 3 four bars) can only be read: `set {count_in}` answers `refused`.
 
 ### track
 `list` (tracks, returns, master, selected), `get {track}`, `set {track, name, color, mute, solo, arm,
 volume, pan, send: {index, value}, monitoring, fold}`, `select {track}`, `stop {track}`,
-`create {kind: "midi"|"audio"|"return"}`, `routing {track}` (the current input and output type and channel, and the names Live offers), `set_routing {track, input_type, input_channel, output_type, output_channel}`.
+`create {kind: "midi"|"audio"|"return", after}` (answers `id` too. With `after`, a track, the selection on the Push comes back),
+`reset {track, what: "volume"|"pan"|"send:N"}` (the start value), `routing {track}` (the current input and output type and channel, and the names Live offers), `set_routing {track, input_type, input_channel, output_type, output_channel}`.
 
-Routing is set by display name ("Ext. In", "1/2", "Main"; case does not matter). The type is set before the channel, because the channels Live offers depend on the type. A name Live does not offer fails with `bad_routing`, and `data` has `side`, `what`, `want`, `options` (the valid names) and `changed` (what was already set). Master and return tracks have output only. A channel may be a list of names: the first one Live offers is used (for a hack that does not know which pair the user enabled).
+Routing is set by display name ("Ext. In", "1/2", "Main"; case does not matter). The type is set before the channel, because the channels Live offers depend on the type. A name Live does not offer fails with `bad_routing`, and `data` has `side`, `what`, `want`, `options` (the valid names) and `changed` (what was already set). Master and return tracks have output only. A channel may be a list of names: the first one Live offers is used (for an add-on that does not know which pair the user enabled).
 
 `ensure {kind: "audio"|"midi", name, <routing keys>, monitoring}` finds the track called `name`, or creates it, and sets its routing and monitoring (monitoring: 0 In, 1 Auto, 2 Off). It returns `{track, created, changed, routing}`. Calling it again does not create a second track. If a track of that name exists but is the other kind, it fails with `wrong_track_kind`. If the routing fails after the track was created, the new track stays and the next call finds it. This changes the user's Set: call it because the user asked for it, not silently on every start.
 
@@ -122,10 +144,27 @@ Errors: `bad_track`, `wrong_track_kind`, `track_frozen`, `bad_routing`, `bad_arg
 length}`, `delete_clip`, `capture_scene`, `select_scene`, `select_clip_slot`, `create_scene`,
 `duplicate_scene`, `delete_scene`, `set_scene {scene, name, color, tempo}`.
 
+For an add-on with a track of its own. What is selected on the Push stays:
+
+- `copy_clip {track, scene, to_track, to_scene}`: over the clip that is there, too. Errors: `no_clip`, `wrong_track_kind`, `bad_target` (a group
+  track, or the same slot), `track_frozen`.
+- `duplicate_clip {track, scene}`: into the next free slot. Makes a scene if there is none. Answers `{scene}`.
+- `new {track}`: stops the track, and picks the next empty slot. Makes a scene if there is none. Answers `{scene, scene_id, track_id}`.
+- `record {track, scene, length, only_empty}`: answers `{does}`. An empty slot: `record`, for `length` beats, or until you say it again (`end`). The track
+  must be armed, or be played with `play.take`: else `not_armed`. A slot with a MIDI clip: `overdub`, and `stop` when you say it again. With `"only_empty": true` a slot
+  with a clip gives `slot_taken`.
+- `duplicate_scene` with `"id:N"` answers `{scene, id}`.
+
+Live records one bar at least. For a shorter `length` the script makes the loop shorter when the recording ends. While a clip records with no end, its
+`length` and `loop_end` are 63072000. If other tracks are armed by hand, Live's overdub is on for them too.
+
 ### device
 `list {track, path, chain}`, `params {track, device, offset, count}`, `set_param {track, device, index,
 value | norm}`, `set_active {on}`, `select`, `selected`, `plugins`, `delete`, `move {to_index, to_track}`,
-`chains`, `set_chain {chain, mute, solo, name}`.
+`chains`, `set_chain {chain, mute, solo, name, volume, pan}`, `reset_param` (the start value; a list of choices has none: `refused`).
+
+`delete` and `set_active` take a `device_id` too, also of a device in a rack. `move {device_id, by: -1 | 1}` moves it one place in its track or
+chain and answers `{index}`. Live can refuse it (`refused`).
 
 `selected` returns `{track, device, name}`. If the device is inside a rack, `device` is -1 and `path` names it
 (script 0.6.4 and later). A device on a return chain of a rack has no `path`.
@@ -142,11 +181,36 @@ warping, warp_mode (audio)}`, `fire`, `stop`, `quantize {grid, amount}`, `crop`,
 velocity, mute}]}`, `remove_notes {same range}`, `convert_options`,
 `convert {kind: "harmony"|"melody"|"drums"|"simpler"|"drum_rack"}` (audio clips). `harmony`, `melody` and
 `drums` make a new MIDI track with a MIDI clip; `simpler` and `drum_rack` make a new track with a Simpler or a
-Drum Rack. Track indexes after the source shift by one.
+Drum Rack. Track indexes after the source shift by one. By `clip_id`, the selection on the Push comes back, also for
+`harmony`, `melody` and `drums`, where the new track comes about 2 seconds later.
+
+`set` also takes `start`, `end`, `pitch`, `fine` and `signature: [n, d]`, the names of the topic `own.clip`. A value that Live does not take is
+`refused` for these, and `failed` for the older names.
+
+`quantize`: `grid` has the same numbers as `record_quantize`, 1 to 8. With `pitch`, only the notes of this pitch.
+
+- `edit_notes {add: [{pitch, start, length, velocity, mute, chance}], change: [{id, ...}], remove: [id]}`: all or nothing. Answers `{added: [id]}`. The `id` of
+  a note is in the topic `own.notes`. It counts only for its clip.
+- `copy_notes {from, to, at, pitch}`: the notes that start in this part, once more at `at`.
+- `double`: the loop twice as long, with its notes twice (MIDI).
+- `transpose {by, pitches}`: all notes, or only those of `pitches`. An audio clip: its pitch. `bad_arg` if a note would leave 0 to 127.
+- `clear_automation {param_id}`: for one parameter, or for all.
+
+| Number | `launch_mode` | `launch_quantization` | `warp_mode` |
+|---|---|---|---|
+| 0 | Trigger | Global | Beats |
+| 1 | Gate | None | Tones |
+| 2 | Toggle | 8 bars | Texture |
+| 3 | Repeat | 4 bars | Re-Pitch |
+| 4 | | 2 bars | Complex |
+| 5 | | 1 bar | REX (only for such a file) |
+| 6 | | 1/2 | Complex Pro |
+| 7 to 14 | | 1/2T, 1/4, 1/4T, 1/8, 1/8T, 1/16, 1/16T, 1/32 | |
 
 ### notes
 `scale`, `set_scale {root, name, mode}`, `drum_pads {track, device, filled}` (`filled: true` lists only
-pads that hold a chain), `set_drum_pad {note, mute, solo}`, `select_drum_pad {note}`,
+pads that hold a chain; each pad has the `color` and `chain_id` of its first chain, or `null`), `copy_drum_pad {device_id, from, to}` (notes; what is on `to` goes),
+`set_drum_pad {note, mute, solo}`, `select_drum_pad {note}`,
 `pad_to_track {note}` (a new MIDI track with that pad's chain, inserted after the source track),
 `slices` (Simpler), `set_simpler {playback_mode: 0 classic | 1 one-shot | 2 slicing}`,
 `slices_to_drum_rack` (the Simpler must be in slicing mode; it becomes a Drum Rack on the same track).
@@ -154,6 +218,23 @@ pads that hold a chain), `set_drum_pad {note, mute, solo}`, `select_drum_pad {no
 ### browser
 `load {name, scope}`, `load_sample {name}`, `load_uri {uri}`, `load_plugin {plugin, preset}`,
 `list_plugins`, `dump {root, depth}`. A load returns when Live has loaded the item, or why not.
+
+One folder at a time:
+
+- `open {item, offset, count}`: what is in the folder `item`. Without `item`: the roots. Answers `{item, name, total, items}`, 100 items at most. Each one has
+  `item` (a number of the script), `name`, `folder` (it can be opened: a device with presets too), `loadable`, `device`, and `kind` if Live says it:
+  `instrument`, `audio_effect`, `midi_effect`, `plugin`, `preset`, `sample`, `clip`, `midi_file`, `groove` or `set`. A root has `key` in place of `kind`:
+  `sounds`, `drums`, `instruments`, `audio_effects`, `midi_effects`, `max_for_live`, `plugins`, `clips`, `samples`, `packs`, `user_library`, `user_folders`,
+  `current_project`, `colors`. The key is the same in each language of Live. The numbers are valid until 512 more folders were opened. Then: `gone`.
+- `preview {item}`, `preview_stop`.
+- `load_on {item, track}`: loads it on this track. What is selected on the Push comes back. The place: `replace`, `after` or `before` with a `device_id`, also in
+  a rack, or `pad` with a note of the first drum rack of the track (`device_id`: another drum rack). Without a place: at the end.
+  A sample on an audio track becomes a clip in `scene`, or in the next empty slot from the selected scene on.
+
+`load_on` answers `{device_id, track, track_id, placed}`, and `scene` and `clip_id` for a clip. Live puts an instrument for an audio track, and each clip with
+devices (`.alc`), on a **new** track. `placed` is `false` then, and `track` says where it is. `replace` deletes the old device only
+if the new one is at its place. `device_id` is `null` if there is no device (yet). A preset for the instrument that is there already keeps the `device_id`.
+To replace an effect is two steps of Undo in Live, all other loads are one.
 
 ### listen
 `get`, `on {port}`, `off`: the silent MIDI track that follows the selected track (used by Stacks).
@@ -218,6 +299,28 @@ Views: `Browser`, `Arranger`, `Session`, `Detail`, `Detail/Clip`, `Detail/Device
 ### meters
 `get`: output levels (left, right) for tracks, returns and master.
 
+### undo
+`end`: the turn of the knob is over (see "Undo").
+
+### own
+For an add-on that shows one track, device and clip of its own, whatever is selected on the Push. There is one for all add-ons.
+
+`set {track, device_id, clip_id, window: {track, scene, tracks, scenes}, notes: {from, to}}` changes only the keys that are there, and answers all of them.
+`null` is none. `"track": "selected"` is the track selected on the Push, `"device_id": "selected"` the device that is selected on the own track, and
+`"clip_id": "playing"` the clip that plays on the own track: these follow Live. A window has 64 x 64 at most. After `set`, each topic that shows a
+changed key comes once more. Something that is not there is no error: the topic says `null`, once.
+
+The data is in the topics:
+
+| Topic | Data |
+|---|---|
+| `own.window` | `{track, scene, total_tracks, total_scenes, tracks, scenes, grid}`. `tracks`: `{id, ref, name, color, kind, playing, fired, arm, mute, solo}`. `scenes`: `{id, name, color, triggered}`. `grid[scene][track]`: `{id, name, color, playing, triggered, recording, midi}`, `null` (empty) or `false` (empty, no stop button) |
+| `own.track` | as `track.get` without `meters`, and `devices: [{id, name, class, type, on, chains, drums}]`, `drum_rack` (the `id` of the first one, also in a rack), `playing_slot`, `fired_slot`, `clip_id`. `volume`, `pan` and `sends` have `id` and `auto` |
+| `own.device` | `{id, name, class, type, on, track, index, path, params, chains, drums, macros, parent, siblings}`. `params`: as `device.params`, with `id`, `default` and `auto` (0 no automation, 1 it plays, 2 turned by hand). `path`: the racks and chains around it, from the track down. `chains`: `{id, name, color, mute, solo, volume, devices}`. `parent`: `{device_id, chain_id}` or `null` |
+| `own.clip` | `{id, track, scene, name, color, midi, length, looping, loop_start, loop_end, start, end, signature, launch_mode, launch_quantization, legato, muted, playing, triggered, recording, overdub, automation}`, and for audio `warping, warp_mode, gain, gain_text, pitch, fine` |
+| `own.play` | `{playing, beat, tempo, pos}`: `pos` is the place in the own clip, in beats, or `null` |
+| `own.notes` | `{clip_id, from, to, notes: [[id, pitch, start, length, velocity, mute, chance]]}`. 2000 at most, then `more: true` |
+
 ### debug
 `dir {root: "Live"|"song"|"app", path}`: names of Live's Python API (read only). Use it to check that
 this Live has a property before you rely on it.
@@ -236,6 +339,9 @@ this Live has a property before you rely on it.
 | `device` | the selected device and its parameters | 2 ticks |
 | `selection` | selected track, scene, device, detail clip, focused view | 2 ticks |
 | `meters` | the `meters.get` data | every tick |
+| `own.play` | see `own` | every tick |
+| `own.window`, `own.track`, `own.device`, `own.clip` | see `own` | 2 ticks |
+| `own.notes` | see `own` | 3 ticks |
 
 A tick is about 100 ms (Live calls the script about 10 times a second).
 
@@ -277,10 +383,14 @@ Script 0.6.3, Live 12.4.17, an empty Set. An answer came after 7 ms (median, req
 `arrangement.edit`, small or over many ticks. When a new Set was opened, a client stayed connected, and its answers and
 topics went on.
 
+Script 0.7.0, Live 13.0b32 (AbletonOS 4.2), a small test Set: all commands and topics of `own`, `undo`, and the new ones of `session`, `clip`,
+`device`, `track`, `notes`, `transport` and `browser`, with the steps of Undo of each. In that Live, a recording that a script
+deletes, and then Undo, ended Live if both were in one step. Since 0.7.0 they are two steps.
+
 ## Limits and safety
 
 - A request that would change the Set (clips, notes, devices, tracks) is one Live can undo with
-  Live's own undo. Only `arrangement.edit` groups its changes into one step.
+  Live's own undo.
 - It does not delete tracks.
 - `session.get` asks for at most 2000 cells; `clip.notes` returns at most 2000 notes.
 - Every Live call runs on Live's engine thread. A hack must not call in a tight loop: use topics.
