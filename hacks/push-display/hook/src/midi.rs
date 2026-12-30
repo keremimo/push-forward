@@ -16,6 +16,8 @@ const PITCHBEND: u8 = 13;
 const LENGTH_VARIABLE: u8 = 0x04; // flags
 // touch strip in mod wheel mode sends CC 1, else pitch bend
 const STRIP_MOD_CC: u32 = 1;
+// a pad's slide in MPE mode, on the pad's own channel. On channel 1 the same number is the fourth encoder
+const PAD_SLIDE_CC: u32 = 74;
 
 /// what still reaches Live while the filter is on. copy of the two shared files.
 pub struct Pass {
@@ -66,7 +68,8 @@ pub fn input_passes(p: &Pass, event: &[u8; EVENT]) -> bool {
     match event[0] {
         CONTROLLER => {
             let cc = param(event);
-            cc_passes(p, cc) || (p.pads && cc == STRIP_MOD_CC)
+            cc_passes(p, cc)
+                || (p.pads && (cc == STRIP_MOD_CC || (cc == PAD_SLIDE_CC && event[16] != 0)))
         }
         NOTEON | NOTEOFF | KEYPRESS => p.pads && is_pad(event[17]),
         CHANPRESS | PITCHBEND => p.pads,
@@ -272,8 +275,27 @@ mod tests {
             }
             assert_eq!(input_passes(&pass, &e), want, "input type {kind} n {n}");
         }
+        // CC 74: a pad's slide on the pad's channel, the fourth encoder on channel 1
+        let cc_on = |cc, channel| {
+            let mut e = ev(10, 0, cc);
+            e[16] = channel;
+            e
+        };
+        assert!(input_passes(&pass, &cc_on(74, 3)), "a pad's slide held");
+        assert!(
+            !input_passes(&pass, &cc_on(74, 0)),
+            "the fourth encoder reached Live"
+        );
+        assert!(
+            !input_passes(&pass, &cc_on(20, 3)),
+            "CC 20 on a pad's channel passed"
+        );
         mp.pads = 0; // strip, mod wheel and pads stay the hack's
         let pass = Pass::new(&f, Some(&mp));
+        assert!(
+            !input_passes(&pass, &cc_on(74, 3)),
+            "a pad's slide passed with pads off"
+        );
         assert!(
             !input_passes(&pass, &ev(10, 0, 1)),
             "CC 1 passed with pads off"

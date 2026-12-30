@@ -11,6 +11,10 @@ between minor versions).
 
 - For add-ons in Rust: the crate `push-map` has the numbers and names of the controls of Push 2 and Push 3. It builds on macOS and Windows too. `push_midi::buttons` stays as it is.
 
+### Fixed
+
+- A pad's slide reaches Live while a hack that leaves the pads to Live has the screen. In MPE mode it is CC 74 on the pad's own channel, and it was held back as the fourth encoder, which has the same number on channel 1.
+
 ## [1.1.1] - 2026-12-29
 
 ### Added
