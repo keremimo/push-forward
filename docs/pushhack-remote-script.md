@@ -102,8 +102,8 @@ Routing is set by display name ("Ext. In", "1/2", "Main"; case does not matter).
 
 ### play
 For an add-on with pads of its own, which plays one track. `take {track, input}`: the track gets the MIDI port `input` as its input, and it
-sounds without its Arm button. The answer has `track`, `id`, `before` (the input that was there) and `also` (other MIDI tracks that hear the
-same notes now). `give`: the track gets its old input back.
+sounds. The script sets the track to monitor **In**, and to **Arm** while a clip runs on it, so that you hear the clip and can record. The answer has `track`, `id`, `before` (the input that was there) and `also` (other MIDI tracks that hear the
+same notes now). `give`: the track gets its old input, monitor and Arm back.
 
 Call `take` again every 2 seconds while you play. After 5 seconds without it, the script gives the input back, so nothing stays
 changed if the add-on ends. Another track in `take` gives back the first one. If the user picks another input in the meantime, it stays.
