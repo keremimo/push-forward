@@ -106,6 +106,11 @@ hack either: push-manager takes it while your hack owns the surface.
 4. If your hack has its own "back to Live" button, call
    `Out::leave(To::Live)`.
 
+A hack can also be the one that shows a plugin's own window on the Push:
+`"plugin_view": true` in `surface`. It then has no card in Home, and gets
+the screen when the user presses Device View a second time on a plugin.
+See [push-app's README](../crates/push-app/README.md), "A plugin's window".
+
 push-manager switches the display and the MIDI intercept for you. Pass the
 buttons that Live should keep (such as Play and Record) in `Config::pass`.
 If your hack stops while it owns the surface, push-manager shows Home and

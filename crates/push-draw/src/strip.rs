@@ -1,6 +1,7 @@
-//! A part of a plugin's window for the screen of the Push, in one file. The window's program writes
-//! it, Push Manager reads it. Push Manager builds this file too (daemon/src/plugins/window/push.rs),
-//! so both have one layout.
+//! A part of a plugin's window for the screen of the Push, in one file. The window's program of Push
+//! Manager writes it (hacks/push-manager/window, which builds this file too). Who shows the window reads
+//! it: Push Manager, or the add-on that shows a plugin's window (`push_app::window`). So all have one
+//! layout.
 //!
 //! The screen shows 960 x 160 pixels. The picture has 64 more on the left and on the right, and 48
 //! more above and below: 1088 x 256. The player moves the part faster than a picture comes. So Push

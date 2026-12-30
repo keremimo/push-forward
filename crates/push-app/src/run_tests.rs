@@ -17,6 +17,7 @@ const CONFIG: Config = Config {
     version: "1.2.3",
     pass: &[3, 9],
     pads_to_live: false,
+    region: None,
 };
 const FOCUS: News = News::Focus { device_view: false };
 
@@ -120,6 +121,8 @@ const LEAVE: u8 = 26;
 const INPUT: u8 = 27;
 const OPEN: u8 = 28;
 const SAVE_IT: u8 = 29;
+const FLAGS: u8 = 30;
+const FORGET: u8 = 31;
 
 fn plain(red: u8) -> Vec<u8> {
     let mut c = Canvas::new(FRAME_W, FRAME_H);
@@ -166,6 +169,11 @@ impl App for Probe {
             News::Control { cc: INPUT, value } => out.input(value > 0),
             News::Control { cc: OPEN, .. } => out.open(),
             News::Control { cc: SAVE_IT, value } => out.save(json!({"grid": value})),
+            News::Control { cc: FLAGS, .. } => {
+                let (plugin, region) = (out.plugin_view(), out.region());
+                out.card([format!("plugin {plugin}"), format!("region {region}")]);
+            }
+            News::Control { cc: FORGET, .. } => out.forget_lights(),
             News::Woken => out.card(["WOKEN".into(), String::new()]),
             News::Blur => {
                 // too late: both are Live's again
@@ -613,6 +621,37 @@ fn a_light_goes_out_only_when_it_changes_or_is_forgotten() {
     r.press(CARD, 1);
     r.until(&News::Control { cc: CARD, value: 1 });
     assert_eq!(r.lamps.try_iter().collect::<Vec<_>>(), [lamp(2)]);
+    // Live painted over a pad beside the ones that it plays: the add-on sends its light again
+    r.press(FORGET, 1);
+    r.press(LIGHT, 2);
+    assert_eq!(r.lamps.recv_timeout(WAIT).unwrap(), lamp(2));
+}
+
+/// An add-on for a plugin's window: how it got the screen, and if its part of the pads is its own.
+#[test]
+fn says_how_the_screen_came_and_what_of_the_pads_is_ours() {
+    let m = manager();
+    let r = rig(m.addr, nobody());
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    let card = || loop {
+        let (path, body) = m.posts.recv_timeout(WAIT).unwrap();
+        if path == "/api/surface/status" {
+            return String::from_utf8(body).unwrap();
+        }
+    };
+    r.press(FLAGS, 1); // not ours: not heard
+    let all = br#"{"device_view": true, "plugin_view": true, "region": true}"#;
+    s.write_all(&[b"event: focus\ndata: ", &all[..], b"\n\n"].concat())
+        .unwrap();
+    assert_eq!(r.next(), News::Focus { device_view: true });
+    r.press(FLAGS, 1);
+    assert!(card().contains(r#"["plugin true","region true"]"#));
+    say(&mut s, "blur");
+    r.until(&News::Blur);
+    say(&mut s, "focus"); // from Home, and with an older Push Display
+    r.until(&FOCUS);
+    r.press(FLAGS, 2);
+    assert!(card().contains(r#"["plugin false","region false"]"#));
 }
 
 /// A pad and a button with the same number are two lights.

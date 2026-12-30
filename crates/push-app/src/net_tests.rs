@@ -40,9 +40,20 @@ fn head(s: &mut TcpStream) -> String {
 }
 fn home_on(addr: SocketAddr) -> Receiver<Home> {
     let (tx, rx) = channel();
-    thread::spawn(move || home::run(addr, "braids", &[3, 9], true, QUIET, |h| tx.send(h).is_ok()));
+    thread::spawn(move || {
+        home::run(addr, "braids", &[3, 9], true, None, QUIET, |h| {
+            tx.send(h).is_ok()
+        })
+    });
     rx
 }
+
+/// The screen is ours, as an app that the player chose.
+const CHOSEN: Home = Home::Focus {
+    device_view: false,
+    plugin_view: false,
+    region: false,
+};
 
 #[test]
 fn reads_ready_focus_blur() {
@@ -67,9 +78,13 @@ fn reads_ready_focus_blur() {
         got,
         [
             Home::Ready,
-            Home::Focus { device_view: true },
+            Home::Focus {
+                device_view: true,
+                plugin_view: false,
+                region: false
+            },
             Home::Blur,
-            Home::Focus { device_view: false },
+            CHOSEN,
             Home::Blur
         ]
     );
@@ -89,10 +104,55 @@ fn a_404_waits_and_tries_again() {
             thread::sleep(WAIT);
         },
     ]);
-    assert_eq!(
-        home_on(addr).recv_timeout(WAIT),
-        Ok(Home::Focus { device_view: false })
-    );
+    assert_eq!(home_on(addr).recv_timeout(WAIT), Ok(CHOSEN));
+}
+
+/// An add-on for a plugin's window: it asks for its corner of the pads, and hears how it got the screen.
+#[test]
+fn asks_for_a_region_and_reads_a_plugin_view() {
+    let addr = server(vec![|s| {
+        let head = head(s);
+        let want =
+            "GET /api/surface/session?app=view&pass_cc=85&pads=1&region=6,0,2,2 HTTP/1.0\r\n";
+        assert!(head.starts_with(want), "{head}");
+        s.write_all(b"HTTP/1.0 200 OK\r\n\r\nevent: focus\ndata: {\"device_view\": true, \"plugin_view\": true, \"region\": true}\n\n")
+            .unwrap();
+        thread::sleep(WAIT);
+    }]);
+    let (tx, rx) = channel();
+    let region = Some([6, 0, 2, 2]);
+    thread::spawn(move || {
+        home::run(addr, "view", &[85], true, region, QUIET, |h| {
+            tx.send(h).is_ok()
+        })
+    });
+    let want = Home::Focus {
+        device_view: true,
+        plugin_view: true,
+        region: true,
+    };
+    assert_eq!(rx.recv_timeout(WAIT), Ok(want));
+}
+
+/// All pads are the add-on's: it needs no part of them.
+#[test]
+fn no_region_without_pads_to_live() {
+    let addr = server(vec![|s| {
+        // only that path gets the screen
+        if head(s).starts_with("GET /api/surface/session?app=view&pass_cc= HTTP/1.0\r\n") {
+            s.write_all(b"HTTP/1.0 200 OK\r\n\r\nevent: focus\ndata: {}\n\n")
+                .unwrap();
+        }
+        thread::sleep(WAIT);
+    }]);
+    let (tx, rx) = channel();
+    let region = Some([6, 0, 2, 2]);
+    thread::spawn(move || {
+        home::run(addr, "view", &[], false, region, QUIET, |h| {
+            tx.send(h).is_ok()
+        })
+    });
+    assert_eq!(rx.recv_timeout(WAIT), Ok(CHOSEN));
 }
 
 #[test]
@@ -128,6 +188,89 @@ fn frames_go_over_one_connection_and_a_new_one_if_it_ends() {
             "{i}"
         );
     }
+}
+
+/// Reads one request with a body of 2 bytes, and counts it.
+fn asked(s: &mut TcpStream, count: &AtomicUsize) {
+    head(s);
+    s.read_exact(&mut [0; 2]).unwrap();
+    count.fetch_add(1, SeqCst);
+}
+
+#[test]
+fn an_answer_is_read_and_a_connection_that_ended_is_made_again() {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let addr = server(vec![
+        |s| {
+            asked(s, &COUNT);
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n{\"a\":1}")
+                .unwrap();
+            // and the connection ends
+        },
+        |s| {
+            asked(s, &COUNT);
+            s.write_all(b"HTTP/1.1 409 Conflict\r\nContent-Length: 2\r\n\r\nno")
+                .unwrap();
+            thread::sleep(WAIT);
+        },
+    ]);
+    let mut p = Poster::new(addr, "view");
+    let first = p.ask("/api/window/open", b"{}", WAIT).unwrap();
+    assert_eq!(first, (200, b"{\"a\":1}".to_vec()));
+    thread::sleep(Duration::from_millis(100)); // until the end has come to us
+    let second = p.ask("/api/window/open", b"{}", WAIT).unwrap();
+    assert_eq!(second, (409, b"no".to_vec()));
+    assert_eq!(COUNT.load(SeqCst), 2);
+}
+
+/// What was asked can have happened: so an answer that comes too late is an error, and never a second ask.
+#[test]
+fn an_answer_that_comes_too_late_is_not_asked_for_again() {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let addr = server(vec![
+        |s| {
+            asked(s, &COUNT);
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                .unwrap();
+            asked(s, &COUNT);
+            thread::sleep(WAIT); // no answer
+        },
+        |s| {
+            asked(s, &COUNT);
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                .unwrap();
+            thread::sleep(WAIT);
+        },
+    ]);
+    let mut p = Poster::new(addr, "view");
+    assert!(p.ask("/api/window/open", b"{}", WAIT).is_ok());
+    assert!(p.ask("/api/window/open", b"{}", QUIET).is_err());
+    thread::sleep(QUIET);
+    assert_eq!(COUNT.load(SeqCst), 2, "asked a second time");
+    // the next one goes over a new connection: the late answer of the old one is not its answer
+    assert!(p.ask("/api/window/open", b"{}", WAIT).is_ok());
+    assert_eq!(COUNT.load(SeqCst), 3);
+}
+
+#[test]
+fn an_answer_that_is_too_long_or_cut_is_an_error() {
+    let addr = server(vec![
+        |s| {
+            head(s);
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2000000\r\n\r\n")
+                .unwrap();
+            let _ = s.write_all(&vec![b' '; 2_000_000]); // all of it: we do not take it
+            thread::sleep(WAIT);
+        },
+        |s| {
+            head(s);
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{}")
+                .unwrap();
+        },
+    ]);
+    let mut p = Poster::new(addr, "view");
+    assert!(p.ask("/api/window/tell", b"{}", WAIT).is_err());
+    assert!(p.ask("/api/window/tell", b"{}", WAIT).is_err());
 }
 
 fn live_on(addr: SocketAddr) -> (live::Sender, Receiver<LiveMsg>) {

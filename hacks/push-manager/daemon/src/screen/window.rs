@@ -26,6 +26,7 @@
 //! one of them.
 
 mod hook;
+pub(super) mod host;
 mod pace;
 mod paint;
 mod places;
@@ -141,7 +142,7 @@ fn text(v: &Value, key: &str) -> String {
 }
 
 #[derive(Default)]
-pub struct Window(Mutex<State>);
+pub struct Window(Mutex<State>, host::Host);
 
 impl Window {
     pub fn active(&self) -> bool {
@@ -253,12 +254,17 @@ impl Push {
             Ok(_) => return,
             Err(e) => return log!("window: {e}"),
         };
-        let stick = hook::knows_regions(&self.at.proc);
+        let stick = self.look_for_regions();
+        // an app for this, if one is there: then the window is its own, and we only open it (host.rs)
+        let viewer = self.plugin_view_app();
         if self.free_selection().as_ref() != Some(&key) {
             return; // another one meanwhile
         }
         let taken = self.with_surface(|s, io| {
             if !free(s, io) {
+                return None;
+            }
+            if viewer.is_some_and(|app| s.plugin_view(io, &app, &key)) {
                 return None;
             }
             let mut now = lock(&self.window.0);
@@ -313,13 +319,23 @@ impl Push {
 
     /// Somebody uses the old routes for screen or buttons, an old hack or a page of ours: the layout ends
     /// first, and Live has all until that one has what it asked for. Also when it gives them back: the
-    /// layout would go on with a screen that shows Live, and a mouse that nobody sees.
+    /// layout would go on with a screen that shows Live, and a mouse that nobody sees. The same for an
+    /// app that shows a plugin's window.
     pub(super) fn window_gives_way(&self) {
-        self.with_surface(|_, io| {
+        self.with_surface(|s, io| {
             if self.window_stop() {
                 io.release();
             }
+            s.plugin_gives_way(io);
         });
+    }
+
+    /// Can the hook that the Push app has loaded leave an owner a part of the pads? Looks, and keeps the
+    /// answer for the surface. Reads files: never with a lock.
+    pub(super) fn look_for_regions(&self) -> bool {
+        let can = hook::knows_regions(&self.at.proc);
+        self.desk.regions.store(can, Ordering::Relaxed);
+        can
     }
 
     /// The window's program can let go of the mouse and of a menu. It goes by itself later.
@@ -493,32 +509,34 @@ impl Push {
         Step::Nothing
     }
 
-    /// Never a guess: one device, or the one that a window keeps.
     fn window_find(&self, number: u64, plugins: &[Plugin]) -> Step {
+        match self.device_of(plugins) {
+            Ok((bundle, device)) => Step::Open(bundle, device),
+            Err(why) => self.window_no(number, &why),
+        }
+    }
+
+    /// Bundle and device in Live of the plugin that is selected. Never a guess: one device, or the one
+    /// that a window keeps. Err: why not, as lines for the screen.
+    fn device_of(&self, plugins: &[Plugin]) -> Result<(String, u64), String> {
         let [plugin] = plugins else {
-            return self.window_no(number, RACK);
+            return Err(RACK.into());
         };
-        let found = match found(self, plugin) {
-            Ok(found) => found,
-            Err(e) => return self.window_no(number, &reason(&e)),
-        };
+        let found = found(self, plugin).map_err(|e| reason(&e))?;
         let device = match numbers(&found["devices"])[..] {
             [one] => one,
             _ => {
-                let fits = match matched(self, plugin) {
-                    Ok(fits) => fits,
-                    Err(e) => return self.window_no(number, &reason(&e)),
-                };
+                let fits = matched(self, plugin).map_err(|e| reason(&e))?;
                 match (&numbers(&fits["fits"])[..], &numbers(&fits["busy"])[..]) {
                     ([one], _) => *one,
                     // a window keeps one of them, so nobody could ask it. That is no guess: until
                     // that window is gone no one can tell them apart, and to open it says what to do
                     (_, [one]) => *one,
-                    _ => return self.window_no(number, SAME),
+                    _ => return Err(SAME.into()),
                 }
             }
         };
-        Step::Open(text(&found, "bundle"), device)
+        Ok((text(&found, "bundle"), device))
     }
 
     fn window_open(&self, number: u64, run: &mut Run, bundle: String, device: u64) -> Step {

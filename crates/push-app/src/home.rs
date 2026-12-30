@@ -11,27 +11,37 @@ use std::time::Duration;
 pub enum Home {
     /// A new session: it knows nothing of our card yet.
     Ready,
-    /// `device_view`: we stand in for Push's device view, one of our Live devices is selected.
+    /// `device_view`: we stand in for Push's device view. One of our Live devices is selected, or with
+    /// `plugin_view` a plugin whose own window we show. `region`: our part of the pads is only ours.
     Focus {
         device_view: bool,
+        plugin_view: bool,
+        region: bool,
     },
     Blur,
 }
 
 /// Holds the session, and makes a new one when Push Manager starts again. `quiet`: it sends a line each
-/// second, so longer without one means it is gone. `pads_to_live`: it plays the pads. Ends when `on` says false.
+/// second, so longer without one means it is gone. `pads_to_live`: it plays the pads. `region`: but for these,
+/// column, row, width and height from the bottom left. Ends when `on` says false.
 pub fn run(
     addr: SocketAddr,
     app: &str,
     pass: &[u8],
     pads_to_live: bool,
+    region: Option<[u8; 4]>,
     quiet: Duration,
     mut on: impl FnMut(Home) -> bool,
 ) {
     let pass: Vec<_> = pass.iter().map(u8::to_string).collect();
     let pads = if pads_to_live { "&pads=1" } else { "" };
+    // a part of the pads only while Live plays them: else all are ours
+    let region = region
+        .filter(|_| pads_to_live)
+        .map(|r| r.map(|n| n.to_string()));
+    let region = region.map_or(String::new(), |r| format!("&region={}", r.join(",")));
     let path = format!(
-        "/api/surface/session?app={app}&pass_cc={}{pads}",
+        "/api/surface/session?app={app}&pass_cc={}{pads}{region}",
         pass.join(",")
     );
     let first = Duration::from_millis(500);
@@ -65,6 +75,8 @@ pub fn run(
                             ours = true;
                             on(Home::Focus {
                                 device_view: data["device_view"] == true,
+                                plugin_view: data["plugin_view"] == true,
+                                region: data["region"] == true,
                             })
                         }
                         "blur" if std::mem::take(&mut ours) => on(Home::Blur),

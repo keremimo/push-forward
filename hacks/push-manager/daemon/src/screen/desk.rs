@@ -113,8 +113,10 @@ pub struct Desk {
     tap: Mutex<Tap>,
     /// What Home lit last: only what is new goes to the Push. None: all is new.
     lit: Mutex<Option<(Lit, Lit)>>,
-    /// The owner leaves the pads to Live.
+    /// The owner leaves the pads to Live: all, or all but a part of them.
     pads_live: AtomicBool,
+    /// The hook that the Push app has loaded can leave an owner a part of the pads. From the last look.
+    pub(super) regions: AtomicBool,
 }
 
 impl Desk {
@@ -141,6 +143,11 @@ impl Desk {
 /// The buttons that `pass` leaves to Live.
 fn kept(pass: &Pass) -> BTreeSet<u8> {
     (0..128).filter(|cc| pass.ccs >> cc & 1 == 1).collect()
+}
+
+/// Live plays the pads: all of them, or all but the part that the owner keeps. Then it lights them too.
+fn pads_live(pass: &Pass) -> bool {
+    pass.pads || pass.region.is_some()
 }
 
 /// Why the catalog did not start it: the last line it says. None: it did.
@@ -329,17 +336,19 @@ impl Io for Push {
         self.set_filter(true, pass);
         self.desk.forget();
         // what stays Live's keeps its lights: Live does not paint them again
-        self.clear_lights_but(CC_HELP, &kept(&pass), pass.pads);
-        self.desk.pads_live.store(pass.pads, Ordering::Relaxed);
+        let pads = pads_live(&pass);
+        self.clear_lights_but(CC_HELP, &kept(&pass), pads);
+        self.desk.pads_live.store(pads, Ordering::Relaxed);
         self.take_screen();
     }
 
     fn set_pass(&self, pass: Pass) {
         self.set_filter(true, pass);
-        if pass.pads && !self.desk.pads_live.load(Ordering::Relaxed) {
+        let pads = pads_live(&pass);
+        if pads && !self.desk.pads_live.load(Ordering::Relaxed) {
             self.later(|p| p.repaint_pads());
         }
-        self.desk.pads_live.store(pass.pads, Ordering::Relaxed);
+        self.desk.pads_live.store(pads, Ordering::Relaxed);
     }
 
     fn screen_only(&self) {
@@ -474,6 +483,14 @@ impl Io for Push {
 
     fn set_pads(&self, cc: u8) {
         self.set_pad_mode(cc);
+    }
+
+    fn regions(&self) -> bool {
+        self.desk.regions.load(Ordering::Relaxed)
+    }
+
+    fn window_left(&self) {
+        self.host_left();
     }
 
     /// Never between the taps that paint Live's lights.

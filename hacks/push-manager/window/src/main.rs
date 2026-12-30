@@ -31,6 +31,8 @@ mod pace;
 mod plugin;
 #[cfg(target_os = "linux")]
 mod screen;
+// the layout of the picture's file, as all its readers have it
+#[path = "../../../../crates/push-draw/src/strip.rs"]
 mod strip;
 #[cfg(target_os = "linux")]
 mod window;

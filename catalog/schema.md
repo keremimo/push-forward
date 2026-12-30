@@ -219,6 +219,7 @@ the crate `push-app` does it).
 | `color` | A name from Push's palette ([docs/push3-led-colors.md](../docs/push3-led-colors.md), for example `sky`, `amber`, `lime`, `violet`): the card's stripe and the pad column's LEDs. |
 | `device_view` | `true`: the app can show its own view instead of Push's device view while one of its Live devices is selected. Needs `live_devices` (above). On by default; the user switches it per app (Home's `DEVICE` button, or Display → Tabs). See push-manager's README, "The device view". |
 | `session_button` | `true`: Push's Session button goes round between Live's clips and this app. Only one app can have it: with more, the first one in Home. See push-manager's README, "The Session button". |
+| `plugin_view` | `true`: the app shows a plugin's own window on the Push. It gets the surface when the user presses Device View on a plugin whose device view Push shows already, and it has no card in Home. Only one app can have it: with more, the first one by `id`. See push-manager's README, "The plugin's window on the Push". |
 
 `surface` needs the hack's `port` like the other two hooks, and a running
 service: Home starts a stopped app through push-catalog's `enable`. Like

@@ -2,6 +2,7 @@
 //! /proc with a Push app in it, and the screen file that the hook would make.
 
 use super::super::ask::{Answer, Ask as Asks};
+use super::super::surface::Event;
 use super::super::tests::push_at;
 use super::state::Place;
 use super::*;
@@ -12,6 +13,7 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write as _};
 use std::net::{SocketAddr, TcpListener};
 use std::os::unix::fs::MetadataExt;
+use tokio::sync::mpsc::Receiver;
 
 /// What the plugins' part answers, and what it was asked.
 struct Made {
@@ -818,4 +820,271 @@ fn closed_while_its_window_opens_the_program_still_rests() {
     sleep(Duration::from_millis(100));
     assert_eq!(b.count("rest w1"), 1);
     assert!(!b.asked().iter().any(|a| a.starts_with("tell")));
+}
+
+// ---- an app shows the window, and we only open it for the app (host.rs)
+
+const VIEWER: &str = "viewer";
+
+/// A Push with an app for a plugin's window, which runs and is connected. It wants the corner of the pads.
+fn with_viewer(hook: Option<bool>) -> (Bench, Receiver<Event>) {
+    let b = bench(hook);
+    let hack = b.p.at.hacks.join(VIEWER);
+    fs::create_dir_all(&hack).unwrap();
+    let text = r#"{"id":"viewer","name":"Viewer","port":7790,"surface":{"label":"VIEW","plugin_view":true}}"#;
+    fs::write(hack.join("hack.json"), text).unwrap();
+    let pass = Pass {
+        ccs: 1 << CC_PLAY,
+        pads: true,
+        region: None,
+    };
+    let (_, events) =
+        b.p.with_surface(|s, io| s.connect(io, VIEWER, pass, Some(REGION)));
+    (b, events)
+}
+
+/// A POST of an app to a route of host.rs: status and answer.
+fn host(b: &Bench, app: &str, path: &str, body: Value) -> (u16, Value) {
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("x-push-hack-app", app)
+        .body(axum::body::Body::from(body.to_string()))
+        .unwrap();
+    let answer = Part::ask(host::routes(&b.p), request);
+    let said = serde_json::from_slice(answer.body()).unwrap_or_default();
+    (answer.status().as_u16(), said)
+}
+
+/// Who has the surface, and the selection whose window the app shows.
+fn shown(b: &Bench) -> (Owner, Option<String>) {
+    b.p.with_surface(|s, _| (s.owner().0, s.plugin_shown(VIEWER).map(String::from)))
+}
+
+#[test]
+fn device_view_gives_the_window_to_its_app() {
+    let (b, mut events) = with_viewer(Some(true));
+    b.select("Bass");
+    b.p.window_wanted();
+    assert!(!b.p.window.active()); // not our own layout
+    let (owner, key) = shown(&b);
+    assert_eq!(owner, Owner::App);
+    assert!(key.is_some_and(|key| key.ends_with("Bass")));
+    // the corner is the app's, Live plays the other pads
+    let pass = b.p.filter().unwrap().pass();
+    assert_eq!((pass.pads, pass.region), (false, Some(REGION)));
+    assert_eq!(pass.ccs, 1 << CC_PLAY);
+    let (name, said) = events.try_recv().unwrap();
+    assert_eq!(name, "focus");
+    assert_eq!(said["plugin_view"], true);
+    assert_eq!(said["region"], true);
+    // the plugins' part is asked only when the app asks
+    assert_eq!(b.asked(), [""; 0]);
+    // another device in Live: the window is not the selection's any more
+    b.select("Lead");
+    until("Live has the surface", || shown(&b).0 == Owner::Outside);
+    until("Live has the buttons", || !b.p.intercept());
+    assert_eq!(events.try_recv().unwrap().0, "blur");
+}
+
+#[test]
+fn an_app_with_an_older_hook_gets_no_pads() {
+    let (b, mut events) = with_viewer(Some(false));
+    b.select("Bass");
+    b.p.window_wanted();
+    assert_eq!(shown(&b).0, Owner::App);
+    let pass = b.p.filter().unwrap().pass();
+    assert_eq!((pass.pads, pass.region), (true, None)); // Live plays all of them
+    assert_eq!(events.try_recv().unwrap().1["region"], false);
+}
+
+#[test]
+fn without_its_app_the_window_is_our_own_layout() {
+    let (b, _events) = with_viewer(Some(true));
+    // the app has stopped
+    let number =
+        b.p.with_surface(|s, io| s.connect(io, VIEWER, Pass::default(), None).0);
+    b.p.with_surface(|s, io| s.close(io, VIEWER, number));
+    b.open();
+    assert_eq!(shown(&b).0, Owner::Outside);
+}
+
+#[test]
+fn the_app_opens_its_window_and_tells_it() {
+    let (b, _events) = with_viewer(Some(true));
+    let nothing = json!({});
+    // only while it shows a plugin's window
+    assert_eq!(host(&b, VIEWER, "/api/window/open", nothing.clone()).0, 409);
+    b.select("Bass");
+    b.p.window_wanted();
+    assert_eq!(
+        host(&b, "another", "/api/window/open", nothing.clone()).0,
+        409
+    );
+    assert_eq!(b.asked(), [""; 0]);
+    let (status, opened) = host(&b, VIEWER, "/api/window/open", nothing.clone());
+    assert_eq!(status, 200);
+    assert_eq!(
+        opened,
+        json!({"window": "w1", "bundle": "A.vst3", "over": false})
+    );
+    assert_eq!(b.asked(), ["find Vital", "open A.vst3 7"]);
+    let lines = json!({"window": "w1", "lines": "at 10 20\n"});
+    let (status, said) = host(&b, VIEWER, "/api/window/tell", lines.clone());
+    assert_eq!(status, 200);
+    assert_eq!(
+        (&said["phase"], &said["width"]),
+        (&json!("open"), &json!(1200))
+    );
+    assert!(said["picture"].is_null()); // the plugins' part has no picture yet
+    assert_eq!(b.count("tell w1 at 10 20\n"), 1);
+    assert_eq!(
+        host(&b, "another", "/api/window/tell", lines.clone()).0,
+        409
+    );
+    assert_eq!(b.count("tell w1 at 10 20\n"), 1);
+    // the picture: a file of this process, and which one it is
+    let file = picture(&b, (255, 0, 0), 2);
+    b.p.app.strip.set(Some(file.clone()));
+    let (_, said) = host(
+        &b,
+        VIEWER,
+        "/api/window/tell",
+        json!({"window": "w1", "lines": ""}),
+    );
+    let path = said["picture"]["path"].as_str().unwrap();
+    assert!(path.starts_with(&format!("/proc/{}/fd/", std::process::id())));
+    let is = file.metadata().unwrap();
+    assert_eq!(said["picture"]["inode"], is.ino());
+    assert_eq!(said["picture"]["device"], is.dev());
+    if cfg!(target_os = "linux") {
+        let mut pixels = Vec::new();
+        let read = strip::read(&File::open(path).unwrap(), &mut pixels);
+        assert_eq!(read.map(|head| head.count), Some(2));
+    }
+    // a window at rest has no picture for the app
+    lock(&b.made).tell.1["rests"] = json!(true);
+    let (_, said) = host(
+        &b,
+        VIEWER,
+        "/api/window/tell",
+        json!({"window": "w1", "lines": ""}),
+    );
+    assert!(said["picture"].is_null());
+}
+
+#[test]
+fn the_app_hears_why_there_is_no_window() {
+    let (b, _events) = with_viewer(Some(true));
+    b.select("Bass");
+    b.p.window_wanted();
+    lock(&b.made).open = (
+        409,
+        json!({"error": "Close the plugin's window in the page first."}),
+    );
+    let (status, said) = host(&b, VIEWER, "/api/window/open", json!({}));
+    assert_eq!(status, 200);
+    let why = said["error"].as_str().unwrap();
+    assert!(
+        why.starts_with(CANNOT) && why.contains("in the page first"),
+        "{why}"
+    );
+    assert!(said["window"].is_null());
+    // a rack with two plugins: no guess
+    lock(&b.live).plugins["plugins"] = json!([vital(), vital()]);
+    let (_, said) = host(&b, VIEWER, "/api/window/open", json!({}));
+    assert_eq!(said["error"], RACK);
+    // the window's program says why it ended
+    lock(&b.made).tell = (
+        200,
+        json!({"phase": "ended", "error": "The plugin has no window."}),
+    );
+    let (_, said) = host(
+        &b,
+        VIEWER,
+        "/api/window/tell",
+        json!({"window": "w1", "lines": ""}),
+    );
+    let why = said["error"].as_str().unwrap();
+    assert!(
+        why.starts_with(CANNOT) && why.ends_with("The plugin has no window."),
+        "{why}"
+    );
+    // the plugins' part does not know the window any more: it has ended, and the app opens it again
+    lock(&b.made).tell = (404, json!({"error": "no such window"}));
+    let (status, said) = host(
+        &b,
+        VIEWER,
+        "/api/window/tell",
+        json!({"window": "w1", "lines": ""}),
+    );
+    assert_eq!((status, &said["phase"]), (200, &json!("ended")));
+}
+
+#[test]
+fn a_window_rests_when_its_app_goes() {
+    let (b, _events) = with_viewer(Some(true));
+    b.select("Bass");
+    b.p.window_wanted();
+    host(&b, VIEWER, "/api/window/open", json!({}));
+    // not a window that we did not give
+    let (_, said) = host(&b, VIEWER, "/api/window/rest", json!({"window": "w9"}));
+    assert_eq!(said["ok"], false);
+    assert_eq!(b.count("rest w9"), 0);
+    // Device View again: Push's own view of the plugin, and nobody looks at the window
+    std::thread::sleep(Duration::from_millis(350)); // not the press that opened it
+    b.press(CC_DEVICE_VIEW);
+    until("Live has the surface", || shown(&b).0 == Owner::Outside);
+    b.hears("rest w1");
+    // and once only: the app says it too, late
+    let (_, said) = host(&b, VIEWER, "/api/window/rest", json!({"window": "w1"}));
+    assert_eq!(said["ok"], false);
+    assert_eq!(b.count("rest w1"), 1);
+    // the app itself says it
+    b.p.window_wanted();
+    assert_eq!(shown(&b).0, Owner::App);
+    host(&b, VIEWER, "/api/window/open", json!({}));
+    let (_, said) = host(&b, VIEWER, "/api/window/rest", json!({"window": "w1"}));
+    assert_eq!(said["ok"], true);
+    assert_eq!(b.count("rest w1"), 2);
+}
+
+#[test]
+fn a_window_that_opens_for_an_app_that_went_rests_at_once() {
+    let (b, _events) = with_viewer(Some(true));
+    b.select("Bass");
+    b.p.window_wanted();
+    lock(&b.made).hold = true;
+    let asks = b.p.clone();
+    let opened = std::thread::spawn(move || {
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/window/open")
+            .header("x-push-hack-app", VIEWER)
+            .body(axum::body::Body::from("{}"))
+            .unwrap();
+        Part::ask(host::routes(&asks), request).status().as_u16()
+    });
+    b.hears("open A.vst3 7");
+    // the app gives the surface away while the window opens
+    b.p.with_surface(|s, io| s.leave(io, VIEWER, false))
+        .unwrap();
+    lock(&b.made).hold = false;
+    assert_eq!(opened.join().unwrap(), 409);
+    b.hears("rest w1");
+}
+
+/// An old hack takes the screen by itself: the app's window ends first, as our own layout does.
+#[test]
+fn the_apps_window_gives_way_to_an_old_hack() {
+    let (b, mut events) = with_viewer(Some(true));
+    b.select("Bass");
+    b.p.window_wanted();
+    host(&b, VIEWER, "/api/window/open", json!({}));
+    assert!(b.p.surface().may_take("").is_ok());
+    b.p.window_gives_way();
+    assert_eq!(shown(&b).0, Owner::Outside);
+    b.hears("rest w1");
+    assert_eq!(events.try_recv().unwrap().0, "focus");
+    assert_eq!(events.try_recv().unwrap().0, "blur");
 }

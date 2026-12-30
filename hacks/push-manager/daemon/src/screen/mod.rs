@@ -312,6 +312,7 @@ impl Push {
                 self.filter.recheck(),
             ];
             if new.contains(&true) {
+                self.look_for_regions(); // another hook can be in the Push app now
                 self.surface_soon(|s, io| s.new_hook(io));
             }
         }
@@ -546,4 +547,5 @@ fn router(p: &Arc<Push>) -> Router {
     midi_http::routes(p)
         .merge(display_http::routes(p))
         .merge(surface_http::routes(p))
+        .merge(window::host::routes(p))
 }

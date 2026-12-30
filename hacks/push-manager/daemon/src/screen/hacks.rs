@@ -22,6 +22,9 @@ pub struct App {
     pub device_view: bool,
     /// Push's Session button goes round between Live's clips and this app.
     pub session_button: bool,
+    /// It shows the own window of the plugin that is selected, on Push's Device View button. Such an app
+    /// has no card in Home.
+    pub plugin_view: bool,
 }
 
 pub struct Hack {
@@ -59,6 +62,7 @@ fn read(text: &[u8]) -> Option<Hack> {
             color: f.text("color")?,
             device_view: f.yes("device_view")?,
             session_button: f.yes("session_button")?,
+            plugin_view: f.yes("plugin_view")?,
         })
     };
     let hack = || {
@@ -92,6 +96,9 @@ impl Hack {
             let mut app = json!({"label": a.label, "color": a.color});
             if a.device_view {
                 app["device_view"] = json!(true);
+            }
+            if a.plugin_view {
+                app["plugin_view"] = json!(true);
             }
             out.insert("surface".into(), app);
         }

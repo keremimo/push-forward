@@ -76,9 +76,9 @@ hacks in Go get it from the original project ([contract.md](contract.md)).
 
 | Crate | Contents | In place of, in `core` |
 |---|---|---|
-| `push-draw` | Draws the screen: `Canvas`, `text`, `widgets`, `palette`, `layout`, and the pixel formats (`encode`, `decode`, `to_wire`). Same pixels as Go. No `unsafe`, no new memory while it draws | `gfx`, colors of `push3`, `display/codec.go` |
+| `push-draw` | Draws the screen: `Canvas`, `text`, `widgets`, `palette`, `layout`, and the pixel formats (`encode`, `decode`, `to_wire`). Same pixels as Go. No `unsafe`, no new memory while it draws. Also `strip`: the file with the picture of a plugin's window, for the window program that writes it and for those that read it | `gfx`, colors of `push3`, `display/codec.go` |
 | `push-midi` | The ALSA sequencer with our own system calls: list of ports, sending (`Out`), one loop for all listeners (`listen`), names of buttons and pads, one pad as a pointing stick with three pads as the buttons of a mouse (`stick`: pad messages in, moves, buttons and steps of the wheel out, no clock and no device in it), and 16 pads as a touchpad (`touchpad`, the same way; nothing uses it now). A mouse on the USB port (`mouse`): it is found in `/proc/bus/input/devices`, held alone, and read from `/dev/input` as moves, buttons and steps of the wheel. Nothing opens `/dev/snd` or a mouse before 30 s of uptime: `Out::open`, `listen` and `mouse::listen` want a value that only `wait_settled` gives | `alsaseq`, buttons and encoders of `push3` |
-| `push-app` | For add-ons, not for Push Manager: the threads and the loop (`run`), the session with Home, the line to the Remote Script, the settings, a web page, the messages of [harmony-sync.md](harmony-sync.md) ([README](../crates/push-app/README.md)). No `unsafe` | `pmclient`, `httpx`, `sse`, `hackcfg`, `harmony` |
+| `push-app` | For add-ons, not for Push Manager: the threads and the loop (`run`), the session with Home, the line to the Remote Script, the settings, a web page, the messages of [harmony-sync.md](harmony-sync.md), and a plugin's own window (`window`) ([README](../crates/push-app/README.md)). No `unsafe` | `pmclient`, `httpx`, `sse`, `hackcfg`, `harmony` |
 | `push-device` | For add-ons: their instruments and effects as devices in Live ([README](../crates/push-device/README.md), [live-devices.md](live-devices.md)). `plugin/` is the VST3 plugin that Live loads (C++), built into the add-on. `unsafe` only in `sys.rs` | `livedevice` |
 | `push-rack` | The rack for a plugin in Push's browser. Push Manager and `push-device` use it | |
 | `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`, with `Pass` and its pad `Region`), `Lights` (`lights`, only for reading). And `Usb`: the screen while Push3 is stopped | `display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
@@ -317,7 +317,7 @@ Push). Nobody sees that screen: it has no monitor, and Live's own window there i
   The second copy below does not have this risk.
 - **For the screen of the Push** (`hacks/push-manager/window/src/mirror/push.rs`) the window program has no
   window and no screen of its own, and never a second copy. It writes a part of the picture into one
-  file in memory (`window/src/strip.rs`: a head with a count, then the pixels; the count is odd while
+  file in memory (`crates/push-draw/src/strip.rs`: a head with a count, then the pixels; the count is odd while
   the pixels are written, so a reader never shows half a picture). The part is what the screen shows,
   960 x 160 pixels, with 64 pixels more on the left and right and 48 more above and below: 1088 x 256.
   Push Manager tells it in lines what the mouse does (`at`, `down`, `up`, `wheel`, `strip`), up to 60

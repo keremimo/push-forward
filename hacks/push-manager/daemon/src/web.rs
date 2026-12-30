@@ -85,7 +85,7 @@ pub struct App {
     pub strip: Strip,
 }
 
-/// A file with a part of a plugin's window, as window/src/strip.rs has it. Who shows the window puts it
+/// A file with a part of a plugin's window, as `push_draw::strip` has it. Who shows the window puts it
 /// here (plugins/window/push.rs), the screen reads it. Never a path: the file has no name.
 #[derive(Default)]
 pub struct Strip(Mutex<Option<Arc<File>>>);

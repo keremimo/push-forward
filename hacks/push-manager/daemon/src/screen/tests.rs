@@ -207,7 +207,7 @@ fn session_button_opens_its_app() {
     p.set_filter(false, Pass::default());
     let worker = p.clone();
     std::thread::spawn(move || worker.run_surface());
-    let (_, events) = p.with_surface(|s, io| s.connect(io, "song", Pass::default()));
+    let (_, events) = p.with_surface(|s, io| s.connect(io, "song", Pass::default(), None));
     let press = |cc, time| {
         p.button(0, cc, 127);
         std::thread::sleep(Duration::from_millis(time));

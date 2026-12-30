@@ -272,6 +272,13 @@ screen, with the 2 x 2 pads at the bottom right as mouse: a stick and three butt
 - The pads' region is set only when the `push_hook.so` that the running Push3 has
   loaded has the text `push_hook can: pad region` (`screen/window/hook.rs`). Else
   all pads stay with Live.
+- An add-on with `surface.plugin_view` shows the window in place of our layout
+  (`plugin_view` in `screen/surface.rs`). It gets the window only through
+  `/api/window/*` (`screen/window/host.rs`), and only while it shows the window of
+  the selected plugin (409 else). It never names a plugin or a device: we take the
+  selection. It can say `rest`, never end a window. When it loses the surface, we
+  say `rest` for it. Its part of the pads follows the rule above. Its picture is a
+  file of our process that it only reads.
 - It is the window of the plugin that plays in Live (Edit live). Never a second
   copy, never a screen of our own (`plugins/window/push.rs`).
 - A plugin's window is never closed under a menu or a question of the plugin. The

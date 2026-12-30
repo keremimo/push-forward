@@ -162,7 +162,16 @@ Help. Full behaviour: push-manager's README, "Home".
   when it no longer does, with a `: ping` comment every second. While the
   session is open the app is RUNNING in Home; if it closes while the app
   owns the surface, Home takes over. A newer session for the same app
-  replaces the older.
+  replaces the older. With `&pads=1` Live goes on playing the pads while
+  the app owns the surface, and the app hears them too. With
+  `&region=<column>,<row>,<width>,<height>` as well (counted from the pad
+  at the bottom left, 0 to 7; `6,0,2,2` is the corner at the bottom
+  right), that part of the pads is only the app's, and Live plays the
+  others. This needs a Push Display that knows regions. Each `focus` says
+  how it is: `"region": true` when the part is only the app's, else Live
+  plays all pads. `focus` also has `device_view` (the app stands in for
+  Push's device view) and `plugin_view` (it shows the window of the
+  plugin that is selected, see below).
 - **The app's calls.** `POST /api/surface/status` (`{"app", "lines"}`, the
   card's two lines), `/api/surface/input` (`{"app", "input": bool}`,
   screen only or the whole surface), `/api/surface/leave` (`{"app", "to":
@@ -175,6 +184,29 @@ Help. Full behaviour: push-manager's README, "Home".
   surface is "outside" (Live, the Shadow UI, an older hack). While the
   Push shows a plugin's own window, frames get 409 too, and
   `/api/display/mode` and `/api/midi/filter` close that window first.
+- **A plugin's window.** An app with `"plugin_view": true` under
+  `surface` gets the surface when the user presses Device View on a
+  plugin whose device view Push shows already. It has no card in Home.
+  Its `focus` has `"plugin_view": true`, and it keeps the surface while
+  that plugin is selected. In that time, and only then (else 409), it can
+  ask for the window with the header `X-Push-Hack-App`:
+  - `POST /api/window/open` (`{}`): the window of the plugin that is
+    selected in Live. Gives `{"window", "bundle", "over"}`, or
+    `{"error": "<lines for the screen>"}` when there is none. The app
+    never names a plugin.
+  - `POST /api/window/tell` (`{"window", "lines"}`): passes lines to the
+    window's program (`at`, `down`, `up`, `wheel`, `strip`) and gives
+    `{"phase", "width", "height", "over", "rests", "look", "error"}`.
+    `phase` is `starts`, `open` or `ended`. While the window is open, it
+    also gives `"picture": {"path", "device", "inode"}`: the file with
+    the picture (`crates/push-draw/src/strip.rs`), a file of
+    push-manager's own process. The app opens it only to read, and looks
+    first if it is still that file. A window that nobody asks about for
+    10 seconds is put to rest.
+  - `POST /api/window/rest` (`{"window"}`): nobody looks any more.
+    push-manager says this itself when the app loses the surface.
+
+  The crate `push-app` has all of it as `push_app::window`.
 - **State.** `GET /api/surface`: the owner (`outside`, `home`, `app`), the
   app, the last app and Home's entries. 404 on a push-manager without
   Home. `device_view`: Push's view as its lights show it, the selected

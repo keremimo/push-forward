@@ -4,12 +4,15 @@
 //! - Home: the switcher that we draw (home.rs)
 //! - an app: a hack with an open session, opened from Home
 //!
+//! An app can also stand in for Push's device view: for a device of its own in Live (`follow`), or for the
+//! window of the plugin that is selected (`plugin_view`). Then Push's view buttons leave it.
+//!
 //! Shift + Help: Home, and back to Live. Shift + Help, Help: the superstar, and back. Help alone, in Home
 //! or an app: Live. Help held: Home. All that it does to the Push goes through `Io`. As Go's surface.go.
 
 use super::home::{Entry, PAD_ROW, PER, View, upper};
 use push_midi::buttons::*;
-use push_screen::Pass;
+use push_screen::{Pass, Region};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -71,6 +74,11 @@ pub trait Io {
     fn pads(&self) -> u8;
     /// Live has this one when it gets its pads back. Before `release`.
     fn set_pads(&self, cc: u8);
+    /// The hook in the Push app can leave an app a part of the pads, while Live plays the others. Only
+    /// what is known already: this never waits.
+    fn regions(&self) -> bool;
+    /// An app that showed a plugin's window gave the surface away: nobody looks at that window any more.
+    fn window_left(&self);
     fn now(&self) -> Instant {
         Instant::now()
     }
@@ -80,6 +88,8 @@ pub trait Io {
 struct Session {
     number: u64,
     pass: Pass,
+    /// These pads it wants for itself, while Live plays the others.
+    region: Option<Region>,
     status: [String; 2],
     /// Dropped: the session ends.
     events: Sender<Event>,
@@ -89,6 +99,17 @@ struct Session {
 enum Tap {
     Open,
     Leave,
+}
+
+/// How an app comes to the surface.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum How {
+    /// The player chose it: in Home, or with a button.
+    Chosen,
+    /// In place of Push's device view: a device of its own is selected in Live.
+    Device,
+    /// In place of that view too: it shows the window of the plugin that is selected.
+    Plugin,
 }
 
 /// Name and data, for the app.
@@ -112,6 +133,9 @@ pub struct Surface {
     auto: Option<Instant>,
     /// The selection that it shows.
     auto_key: String,
+    /// It stands in with the window of a plugin: that device is no one's, and the app stays only while
+    /// it is selected.
+    plugin: bool,
     /// The player left the app on this selection: not again before that changes.
     hold: String,
     /// The Session button showed its app last, not Live's clips.
@@ -135,6 +159,7 @@ impl Default for Surface {
             shift: false,
             auto: None,
             auto_key: String::new(),
+            plugin: false,
             hold: String::new(),
             app_last: false,
             tap: None,
@@ -171,6 +196,8 @@ impl Surface {
         match self.own {
             Owner::Outside => Ok(()),
             Owner::App if app == self.app => Ok(()),
+            // a plugin's window is a layout of Push's device view, and that is Live's: see `plugin_gives_way`
+            Owner::App if self.plugin_shown(&self.app).is_some() => Ok(()),
             Owner::App => Err(format!("the surface belongs to {}", self.app)),
             Owner::Home => Err("the surface belongs to Home".into()),
         }
@@ -238,20 +265,29 @@ impl Surface {
     }
 
     /// A newer session of the same app ends the older. The number is for `close`.
-    pub fn connect(&mut self, io: &dyn Io, app: &str, pass: Pass) -> (u64, Receiver<Event>) {
+    /// `region`: pads that the app wants for itself while Live plays the others (`pass.pads`).
+    pub fn connect(
+        &mut self,
+        io: &dyn Io,
+        app: &str,
+        pass: Pass,
+        region: Option<Region>,
+    ) -> (u64, Receiver<Event>) {
         let (events, receiver) = channel(16);
         self.count += 1;
         let number = self.count;
         let session = Session {
             number,
             pass,
+            // an app that has all pads needs no part of them
+            region: region.filter(|_| pass.pads),
             status: Default::default(),
             events,
         };
         self.sessions.insert(app.into(), session);
         super::log!("surface: {app} connected");
         if self.starting.take_if(|(s, _)| s == app).is_some() && self.own == Owner::Home {
-            self.focus(io, app, false);
+            self.focus(io, app, How::Chosen);
         } else {
             self.redraw(io);
         }
@@ -292,7 +328,7 @@ impl Surface {
         }
         self.input = on;
         if on {
-            io.set_pass(self.pass(app));
+            io.set_pass(self.pass(io, app));
         } else {
             io.screen_only();
         }
@@ -375,13 +411,20 @@ impl Surface {
             self.hold.clear();
         }
         let there = self.sessions.contains_key(target);
+        if self.plugin_shown(&self.app).is_some() {
+            if key == self.auto_key {
+                return; // the plugin is no app's device, and its window stays
+            }
+            self.auto = None; // Live closed it: no hold
+            self.go_live(io); // and on: an app can have the device that is selected now
+        }
         if self.own == Owner::App && self.auto.is_some() {
             if !there {
                 self.auto = None; // Live closed it: no hold
                 return self.go_live(io);
             }
             if target != self.app {
-                self.focus(io, target, true);
+                self.focus(io, target, How::Device);
             }
             self.auto_key = key.into();
             return;
@@ -390,10 +433,39 @@ impl Surface {
         if !device_view || !there || !free || !io.live_owns() {
             return;
         }
-        io.take(self.pass(target));
-        self.focus(io, target, true);
+        io.take(self.pass(io, target));
+        self.focus(io, target, How::Device);
         self.auto_key = key.into();
         super::log!("surface: {target} stands in for Push's device view");
+    }
+
+    /// Device View was pressed on a plugin that no app has, while Push showed its device view: `app` shows
+    /// the plugin's own window in place of that view. `key` names the selection. false: the app does not
+    /// run, or Live has not all of the surface.
+    pub fn plugin_view(&mut self, io: &dyn Io, app: &str, key: &str) -> bool {
+        let free = self.own == Owner::Outside && io.live_owns();
+        if !free || !self.sessions.contains_key(app) {
+            return false;
+        }
+        io.take(self.pass(io, app));
+        self.focus(io, app, How::Plugin);
+        self.auto_key = key.into();
+        super::log!("surface: {app} shows the plugin's window");
+        true
+    }
+
+    /// The selection whose window this app shows now. None: it does not.
+    pub fn plugin_shown(&self, app: &str) -> Option<&str> {
+        let shown = self.plugin && self.auto.is_some() && self.owns(app);
+        shown.then_some(&*self.auto_key)
+    }
+
+    /// An old hack takes screen or buttons by itself: a plugin's window ends first, as our own list does.
+    pub fn plugin_gives_way(&mut self, io: &dyn Io) {
+        if self.plugin_shown(&self.app).is_some() {
+            self.auto = None; // not the player's wish: no hold
+            self.go_live(io);
+        }
     }
 
     /// The player wants the app's view again.
@@ -452,8 +524,8 @@ impl Surface {
         match tap {
             Tap::Leave if self.owns(&app) => self.layout(io, CC_SESSION),
             Tap::Open if there && self.own == Owner::Outside && io.live_owns() => {
-                io.take(self.pass(&app));
-                self.focus(io, &app, false);
+                io.take(self.pass(io, &app));
+                self.focus(io, &app, How::Chosen);
             }
             _ => {}
         }
@@ -476,9 +548,10 @@ impl Surface {
         }
     }
 
-    pub fn device_view(&self) -> [(&'static str, Value); 3] {
+    pub fn device_view(&self) -> [(&'static str, Value); 4] {
         [
             ("auto", json!(self.stands_in())),
+            ("plugin", json!(self.plugin_shown(&self.app).is_some())),
             ("key", json!(self.auto_key)),
             ("hold", json!(self.hold)),
         ]
@@ -499,7 +572,7 @@ impl Surface {
         self.notice = notice;
         match self.own {
             Owner::App => {
-                self.send(&self.app, ("blur", json!({})));
+                self.blur(io);
                 io.set_pass(Pass::default());
             }
             Owner::Outside => {
@@ -511,6 +584,7 @@ impl Surface {
             Owner::Home => {}
         }
         self.own = Owner::Home;
+        self.plugin = false;
         self.app.clear();
         self.redraw(io);
     }
@@ -536,14 +610,24 @@ impl Surface {
 
     fn let_go(&self, io: &dyn Io) {
         match self.own {
-            Owner::App => self.send(&self.app, ("blur", json!({}))),
+            Owner::App => self.blur(io),
             Owner::Home => io.hide(),
             Owner::Outside => {}
         }
     }
 
+    /// The app that has the surface is told that it goes. After `leave_auto`: `plugin` still says what
+    /// the app showed.
+    fn blur(&self, io: &dyn Io) {
+        self.send(&self.app, ("blur", json!({})));
+        if self.plugin {
+            io.window_left();
+        }
+    }
+
     fn outside(&mut self) {
         self.own = Owner::Outside;
+        self.plugin = false;
         self.app.clear();
         self.notice.clear();
     }
@@ -571,31 +655,56 @@ impl Surface {
         }
         if self.own == Owner::Outside {
             io.close_tool();
-            io.take(self.pass(id));
+            io.take(self.pass(io, id));
         }
-        self.focus(io, id, false);
+        self.focus(io, id, How::Chosen);
     }
 
-    /// `stands_in`: in place of Push's device view. The app is told.
-    fn focus(&mut self, io: &dyn Io, id: &str, stands_in: bool) {
+    /// The app is told how it came, and what it has of the pads.
+    fn focus(&mut self, io: &dyn Io, id: &str, how: How) {
+        let stands_in = how != How::Chosen;
         self.auto = stands_in.then(|| io.now());
         self.tap = None;
-        match self.own {
-            Owner::App if self.app == id => {}
-            _ => self.let_go(io),
+        if !self.owns(id) {
+            self.let_go(io);
+        } else if self.plugin && how != How::Plugin {
+            io.window_left(); // the app stays, the plugin's window does not
         }
-        io.set_pass(self.pass(id));
+        self.plugin = how == How::Plugin;
+        let pass = self.pass(io, id);
+        io.set_pass(pass);
         (self.own, self.input) = (Owner::App, true);
-        (self.app, self.last) = (id.into(), id.into());
+        self.app = id.into();
+        if how != How::Plugin {
+            self.last = id.into(); // an app for a plugin's window has no card: Home does not go back to it
+        }
         self.notice.clear();
         self.app_last |= io.entries().iter().any(|e| e.id == id && e.session_button);
-        let data = json!({"device_view": stands_in, "input": true});
+        let data = json!({
+            "device_view": stands_in,
+            "plugin_view": how == How::Plugin,
+            "input": true,
+            "region": pass.region.is_some(),
+        });
         self.send(id, ("focus", data));
         super::log!("surface: {id} has the surface");
     }
 
-    fn pass(&self, app: &str) -> Pass {
-        self.sessions.get(app).map_or(Pass::default(), |s| s.pass)
+    /// What Live keeps while this app has the surface.
+    fn pass(&self, io: &dyn Io, app: &str) -> Pass {
+        let Some(session) = self.sessions.get(app) else {
+            return Pass::default();
+        };
+        match session.region {
+            // an older hook would hold all pads back, and the player would hear nothing: then Live keeps
+            // all of them, and the app is told
+            Some(region) if io.regions() => Pass {
+                pads: false,
+                region: Some(region),
+                ..session.pass
+            },
+            _ => session.pass,
+        }
     }
 
     fn send(&self, app: &str, event: Event) {

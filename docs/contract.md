@@ -12,6 +12,7 @@ Community hacks live in their own repositories. Many are in Go, and have a fixed
 | Ports | 7701 Push Manager, 7702 Push Catalog, 7704 the Remote Script, 7705 the web page of a plugin's window while it is open, 7711 and up for hacks. A hack keeps its port in an update | all |
 | Screen and buttons | `/api/display/{status,mode,image,frame}`, `/api/midi/filter`, `/api/midi/filter/status` (with `pass_cc`) | `old_hack_takes_the_screen`, `requests_without_core` |
 | Apps of Home | `/api/surface` and `/api/surface/{session,status,input,leave,open}`; the events `ready`, `focus` (`input`, `device_view`), `blur` and a line each second; the header `X-Push-Hack-App`; 409 for all others | `app_of_home`, `pads_and_focus_info`, `manager_starts_again` |
+| An app for a plugin's window | `surface.plugin_view` in `hack.json` (no card in Home); the session's `region`; the `focus` fields `plugin_view` and `region`; `/api/window/{open,tell,rest}` with their fields, and 409 while the app does not show a plugin's window | `app_for_a_plugins_window`, `cargo test -p push-app window` |
 | Tab in the list | `shadow_ui`: `GET` of `title`, `status`, `rows`, `cursor`, `buttons`, `hint` from the hack; each press as `POST {"cc", "value"}` | `tab_of_a_hack` (the presses: `screen/list/tests.rs`) |
 | Live | `/api/live/{tempo,scale,listen,play,stop}` | `live` |
 | Installed hacks | `/api/hacks/installed`: `id`, `name`, `port`, `web_ui`, `shadow_ui`, `surface`, `enabled` | `hack_from_the_catalog`, `port_of_a_service` |
@@ -28,6 +29,7 @@ The container has no ALSA, no Push and no Live. So these need a look on a real P
 
 - Buttons, pads, lights and the MIDI routes (`/api/midi/{ports,stream,led}`).
 - An app that stands in for Push's device view.
+- An app that shows a plugin's own window: the press of Device View, the window, its picture, and the part of the pads.
 - The audio bus ([audio-bus.md](audio-bus.md)) with the service push-audio-loopback. The service is a hack of its own.
 - The download of a hack from GitHub. In the test the address of `release.json` is a file.
 - The commands of the Remote Script: `make test-remote-script` checks them with a made-up Live.
