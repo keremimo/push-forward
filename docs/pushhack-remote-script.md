@@ -101,13 +101,16 @@ Routing is set by display name ("Ext. In", "1/2", "Main"; case does not matter).
 `ensure {kind: "audio"|"midi", name, <routing keys>, monitoring}` finds the track called `name`, or creates it, and sets its routing and monitoring (monitoring: 0 In, 1 Auto, 2 Off). It returns `{track, created, changed, routing}`. Calling it again does not create a second track. If a track of that name exists but is the other kind, it fails with `wrong_track_kind`. If the routing fails after the track was created, the new track stays and the next call finds it. This changes the user's Set: call it because the user asked for it, not silently on every start.
 
 ### play
-For an add-on with pads of its own, which plays one track. `take {track, input}`: the track gets the MIDI port `input` as its input, and it
-sounds. The script sets the track to monitor **In**, and to **Arm** while a clip runs on it, so that you hear the clip and can record. The answer has `track`, `id`, `before` (the input that was there) and `also` (other MIDI tracks that hear the
-same notes now). `give`: the track gets its old input, monitor and Arm back.
+For an add-on with pads of its own, which plays one track beside the Push. `take {track, input, apart}`: the track gets the MIDI port `input`
+as its input. It sounds without its Arm button, together with its clips, and an empty slot of it records. The answer has `track`, `id`, `before`
+(the input that was there) and `also` (other MIDI tracks that hear the same notes now). `give`: the track gets its old input back.
 
 Call `take` again every 2 seconds while you play. After 5 seconds without it, the script gives the input back, so nothing stays
 changed if the add-on ends. Another track in `take` gives back the first one. If the user picks another input in the meantime, it stays.
 The old input is also noted in the Set, so that a Set which was saved while you played gets it back when it is opened again.
+
+A track with the input **All Ins** hears your notes too when it is selected on the Push. So the script gives it the Push's own port as
+input as long as it is selected and you play. A keyboard on another MIDI port does not reach that track then. `"apart": false` turns this off.
 
 Errors: `bad_track`, `wrong_track_kind`, `track_frozen`, `bad_routing`, `bad_arg`. Give your notes an end before `give` or another track.
 

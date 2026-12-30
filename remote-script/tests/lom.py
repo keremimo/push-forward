@@ -165,7 +165,7 @@ def audio_in():
 
 def midi_in():
     return {"All Ins": ["All Channels", "Ch. 1"], "Computer Keyboard": ["All Channels"],
-            "Push 2 Out": ["All Channels", "Ch. 1"], "No Input": []}
+            "Push 2 Out": ["All Channels", "Ch. 1"], "FromPush": ["All Channels"], "No Input": []}
 
 
 def outs():
