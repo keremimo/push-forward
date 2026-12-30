@@ -235,6 +235,7 @@ One folder at a time:
 devices (`.alc`), on a **new** track. `placed` is `false` then, and `track` says where it is. `replace` deletes the old device only
 if the new one is at its place. `device_id` is `null` if there is no device (yet). A preset for the instrument that is there already keeps the `device_id`.
 To replace an effect is two steps of Undo in Live, all other loads are one.
+The first sample in a Set without clips changes the tempo of the Set to its own. That is Live. Undo takes it back.
 
 ### listen
 `get`, `on {port}`, `off`: the silent MIDI track that follows the selected track (used by Stacks).
