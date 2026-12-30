@@ -556,6 +556,69 @@ fn a_region_is_written_beside_the_pads() {
     assert_eq!(f.pass(), ours);
 }
 
+/// What the hook would decide from these bytes of midipass: do the pads outside `r` go to Live, and
+/// the ones in it?
+fn decides(bytes: &[u8; 16], r: Region) -> (bool, bool) {
+    let region = Region::read(bytes[10..15].try_into().unwrap());
+    let inside = 36 + r.row * 8 + r.column;
+    let outside = if r.column > 0 {
+        inside - 1
+    } else {
+        inside + r.width
+    };
+    let live = |note| bytes[4] != 0 || region.is_some_and(|x| !x.has(note));
+    (live(outside), live(inside))
+}
+
+// the hook reads while we write: after each single byte, the pads must be as before or as after
+#[test]
+fn between_two_stores_the_pads_are_as_before_or_as_after() {
+    let top = Region {
+        row: 4,
+        ..BOTTOM_RIGHT
+    };
+    let states = [
+        (false, None),
+        (true, None),
+        (false, Some(BOTTOM_RIGHT)),
+        (true, Some(BOTTOM_RIGHT)),
+    ];
+    for (pads, region) in states {
+        for (next_pads, next) in states {
+            let mut bytes = [0u8; 16];
+            bytes[4] = pads.into();
+            bytes[10..15].copy_from_slice(&region.map_or([0; 5], Region::write));
+            let before = decides(&bytes, BOTTOM_RIGHT);
+            let mut end = bytes;
+            end[4] = next_pads.into();
+            end[10..15].copy_from_slice(&next.map_or([0; 5], Region::write));
+            let after = decides(&end, BOTTOM_RIGHT);
+            let now = bytes[10..15].try_into().unwrap();
+            for (at, byte) in crate::filter::stores(now, next_pads, next) {
+                bytes[at] = byte;
+                let here = decides(&bytes, BOTTOM_RIGHT);
+                assert!(
+                    here == before || here == after,
+                    "{pads} {region:?} to {next_pads} {next:?}: {bytes:?}"
+                );
+            }
+            assert_eq!(bytes, end);
+        }
+    }
+    // from one region to another: a moment with none, never a mix of the two
+    let mut bytes = [0u8; 16];
+    bytes[10..15].copy_from_slice(&BOTTOM_RIGHT.write());
+    let now = bytes[10..15].try_into().unwrap();
+    for (at, byte) in crate::filter::stores(now, false, Some(top)) {
+        bytes[at] = byte;
+        let region = Region::read(bytes[10..15].try_into().unwrap());
+        assert!([None, Some(BOTTOM_RIGHT), Some(top)].contains(&region));
+    }
+    // the same region again: nothing is stored but the pads
+    let again = crate::filter::stores(now, false, Some(BOTTOM_RIGHT));
+    assert_eq!(again.collect::<Vec<_>>(), [(4, 0)]);
+}
+
 #[test]
 fn bytes_that_are_no_region_are_none() {
     let dir = Folder::new();

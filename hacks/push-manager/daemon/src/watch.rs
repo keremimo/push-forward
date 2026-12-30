@@ -409,38 +409,61 @@ fn taken(display: &Path) -> bool {
 }
 
 /// Buttons and screen to Live, only bytes in files that are there: "off" and no pass list in midiflt, the
-/// mode in framebuf. When a worker has ended, and before a quiet start: nothing is mapped or made. true:
-/// Live did not have the buttons.
+/// mode in framebuf, and no region of pads in midipass. When a worker has ended, and before a quiet
+/// start: nothing is mapped or made. true: Live did not have the buttons.
 pub fn free_screen(display: &Path) -> bool {
     let had = clear(&display.join("midiflt"), FILTER, 4, 12);
     clear(&display.join("framebuf"), 0x5055_5348, 8, 4);
+    // After "off". The file stays on the disk: a Push Manager from before regions would take all pads,
+    // and the hook would still give Live the ones outside of the region.
+    forget_region(&display.join("midipass"));
     had
 }
 
 /// First number in midiflt. It and the others: push-shm.
 const FILTER: u32 = 0x4d46_4c54;
+/// First number in midipass, and where the mark of a region is.
+const PASS: u32 = 0x5341_504d;
+const REGION: u64 = 10;
+// push-shm is here only for tests
+#[cfg(test)]
+const _: () = assert!(FILTER == push_shm::MIDI_FILT_MAGIC && PASS == push_shm::MIDI_PASS_MAGIC);
+#[cfg(test)]
+const _: () = assert!(REGION as usize == std::mem::offset_of!(push_shm::MidiPass, region));
+
+/// Never through a link, never waits. None: not there, or not the file with this first number.
+fn ours(path: &Path, magic: u32) -> Option<File> {
+    let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32;
+    let mut options = OpenOptions::new();
+    let file = options.read(true).write(true).custom_flags(flags);
+    let file = file.open(path).ok()?; // else: never used
+    let mut head = [0; 4];
+    (file.read_exact_at(&mut head, 0).is_ok() && u32::from_le_bytes(head) == magic).then_some(file)
+}
 
 /// Was the first byte set?
 fn clear(path: &Path, magic: u32, at: u64, n: usize) -> bool {
-    let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32;
-    let Ok(file) = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .custom_flags(flags)
-        .open(path)
-    else {
-        return false; // never used
-    };
-    let mut head = [0; 4];
-    if file.read_exact_at(&mut head, 0).is_err() || u32::from_le_bytes(head) != magic {
+    let Some(file) = ours(path, magic) else {
         return false;
-    }
+    };
     let mut first = [0];
     let _ = file.read_exact_at(&mut first, at);
     if let Err(e) = file.write_all_at(&vec![0; n], at) {
         log::line(&format!("{}: {e}", path.display()));
     }
     first[0] != 0
+}
+
+/// Only the mark, and only if one is there: the file never grows by this.
+fn forget_region(path: &Path) {
+    let Some(file) = ours(path, PASS) else { return };
+    let mut mark = [0];
+    if file.read_exact_at(&mut mark, REGION).is_ok()
+        && mark[0] != 0
+        && let Err(e) = file.write_all_at(&[0], REGION)
+    {
+        log::line(&format!("{}: {e}", path.display()));
+    }
 }
 
 #[cfg(test)]
@@ -507,6 +530,34 @@ mod tests {
         assert_eq!(fs::read(&filter).unwrap(), [9; 16]);
         fs::write(&filter, &on).unwrap();
         assert!(free_screen(&folder.0));
+    }
+
+    // the worker dies with a plugin's window open: its touchpad must not stay in the file
+    #[test]
+    fn a_region_of_pads_does_not_outlive_its_worker() {
+        let folder = Folder::new();
+        let pass = folder.0.join("midipass");
+        let head = 0x5341_504du32.to_le_bytes();
+        // pads, 5 bytes of buttons, the region with its mark, one spare byte
+        let with = [&head[..], &[0, 1, 2, 3, 4, 5, 0xA5, 4, 0, 4, 4, 9]].concat();
+        fs::write(&pass, &with).unwrap();
+        assert!(!free_screen(&folder.0), "no midiflt: Live had the buttons");
+        let mut without = with.clone();
+        without[10] = 0;
+        assert_eq!(fs::read(&pass).unwrap(), without, "only the mark goes");
+        // no region in it, somebody else's file, a file that ends before the mark: as they are
+        for other in [&without[..], &[9; 16][..], &with[..10], &head[..]] {
+            fs::write(&pass, other).unwrap();
+            free_screen(&folder.0);
+            assert_eq!(fs::read(&pass).unwrap(), other);
+        }
+        // a link: not followed
+        let far = folder.0.join("far");
+        fs::write(&far, &with).unwrap();
+        fs::remove_file(&pass).unwrap();
+        std::os::unix::fs::symlink(&far, &pass).unwrap();
+        free_screen(&folder.0);
+        assert_eq!(fs::read(&far).unwrap(), with);
     }
 
     #[test]

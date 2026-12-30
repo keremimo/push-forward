@@ -5,8 +5,8 @@
 use push_draw::new_frame;
 use push_screen::{Filter, Mirror, Pass, Screen};
 use push_shm::{
-    FRAME_BYTES, MIRROR_MAGIC, MIRROR_VERSION, MODE_PASS, MODE_TAKEOVER, SHM_MAGIC, SHM_VERSION,
-    TOTAL_BYTES,
+    FRAME_BYTES, MIRROR_MAGIC, MIRROR_VERSION, MODE_PASS, MODE_TAKEOVER, Region, SHM_MAGIC,
+    SHM_VERSION, TOTAL_BYTES,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -68,10 +68,17 @@ fn no_new_memory() {
         assert_eq!(s.read(&mut frame), Some(MODE_PASS));
         assert_eq!(w.read_whole(&mut frame), Some(MODE_PASS));
         assert_eq!(m.read(&mut frame), Some(2));
+        // none, a region, another region: every way through `set`
+        let region = (i % 3 != 0).then_some(Region {
+            column: 4,
+            row: (i % 3) as u8,
+            width: 4,
+            height: 4,
+        });
         let pass = Pass {
             ccs: i,
-            pads: true,
-            region: None,
+            pads: i % 5 == 0,
+            region,
         };
         f.set(i % 2 == 0, pass);
         assert!(f.pass() == pass && f.on() == (i % 2 == 0));

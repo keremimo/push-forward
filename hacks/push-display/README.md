@@ -26,9 +26,13 @@ neutralize MIDI into Live. Not a daemon — it lives inside Push3.
   holds the light back. Push3 sends a light only when it changes, so nobody else knows them all. When the
   filter goes off, push-manager sends Live's lights again from this file, at once.
 - **Pad region** — `midipass` can name a rectangle of pads that stay with the hack. Then Live gets all
-  other pads with their pressure, and the touch strip, while the filter is on. A release always goes where
-  its press went: no note of Live hangs, and none ends that never began. With no region in the file, the
-  hook decides each event as it did before. See `midipass` below.
+  other pads with their pressure, and the touch strip, while the filter is on. See `midipass` below.
+- **A release follows its press** — while the filter is on, the release and the pressure of a pad go
+  where its press went, also when the pass lists changed in between. So the note of a pad that you hold
+  while a hack takes the pads ends when you lift the finger. (Before, the hook held this release back.)
+  And a pad of the hack that you hold while Live gets the pads back sends nothing to Live. In all other
+  cases the hook decides as it did before regions. When the filter goes off, Live gets every event again,
+  as before, also the release of a pad that the hack had.
 - **Filter file retry** — if `midiflt` cannot be opened (for example a root-owned file), the hook tries
   again every 2 seconds instead of staying without a filter until Push3 restarts.
 - **8s boot grace** — for its first 8 seconds the hook leaves the screen alone in the modes 1 and 2.
@@ -189,13 +193,31 @@ While a region is set:
 The light of a pad outside the region passes. A light inside is held back and noted in `lights`.
 
 The hook notes which pads are down also while the filter is off. So a pad that is held when a region is
-set still sends its release to Live.
+set still sends its release to Live. This holds without a region too: see "A release follows its press"
+above.
+
+Limits:
+
+- The hook only lets an event pass or holds it back. It sends nothing itself. If the pads send one
+  pressure for all pads, and the last pad of Live goes up while a finger is on the region, Live keeps the
+  last pressure value until the next one passes.
+- The rows about the channels 2-16 and about one pressure for all pads follow the MPE standard. What the
+  pads of a standalone Push 3 really send for bend, slide and pressure is not recorded yet (see
+  [push3-button-map.md](../../docs/push3-button-map.md), "Notes").
+- push-manager writes the bytes one after the other while the hook reads them. It writes them in an
+  order in which the pads are, after each byte, as before or as after the change. Only from one region to
+  another there is a moment with no region. The hook copies the file byte by byte too, so one event in
+  these nanoseconds can meet a mix. The worst case is one press that goes to the wrong side. Its release
+  follows it.
 
 An older hook does not look at `region`. With `pads` 0 it holds all pads back. A hook that knows regions
-has the text `push_hook can: pad region` in its file. push-manager looks for this text in the
-`push_hook.so` that the running Push3 has loaded, and sets a region only then. The hook does not say it
-in a shared file: a file from an older hook would keep the word, and the hook changes no byte of an
-existing `mirror` when it starts.
+has the text `push_hook can: pad region` in its file. Rule for push-manager: look for this text in the
+`push_hook.so` that the running Push3 has loaded, and set a region only then. (push-manager sets no
+region yet.) The hook does not say it in a shared file: a file from an older hook would keep the word,
+and the hook changes no byte of an existing `mirror` when it starts.
+
+The file stays on the disk. An older push-manager knows no regions and would leave one where it is. So
+when push-manager's worker ends, its watcher takes the mark out of the file, after "off" in `midiflt`.
 
 `lights` — `/data/push-hack/hacks/push-display/lights` (1,040 bytes). What Push3 wants each light to be.
 Only the hook writes it, and it empties it at each start of Push3. Hacks do not read it.

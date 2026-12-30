@@ -49,8 +49,9 @@ impl Pass {
     }
 }
 
-/// pads that are down, by who got the press. kept also while the filter is off, so that with a
-/// region a release goes where its press went: no note of Live hangs, none ends that never began.
+/// pads that are down, by who got the press. kept also while the filter is off, so that a release
+/// goes where its press went, whatever the lists say by then: no note of Live hangs, none ends that
+/// never began.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Held {
     /// bit note - 36: Live got the press.
@@ -69,6 +70,9 @@ impl Held {
             self.ours &= !bit;
             // the channel carries a note of Live now. a lost release must not keep it from Live
             self.chans &= !(1 << channel);
+            if self.ours == 0 {
+                self.chans = 0; // as in `release`
+            }
         } else {
             self.ours |= bit;
             self.live &= !bit;
@@ -117,9 +121,13 @@ fn param(event: &[u8; EVENT]) -> u32 {
 /// event from Push's hardware: does Live get it? `p` None: filter off, Live gets all. `held` is kept
 /// either way.
 ///
-/// no region: decides as the hook did before regions, also for a release. with a region:
+/// a pad that is down: its release and its pressure go where the press went, also when the lists
+/// changed since. so a pad of Live that is held while a hack takes the pads does not sound on, and a
+/// pad of the hack that is held while Live gets the pads ends nothing in Live. a finger of the hack
+/// keeps its MPE channel until it lifts.
+///
+/// else, no region: as the hook did before regions. with a region:
 /// - pad outside: Live's, with its pressure. inside: the hack's.
-/// - release and pressure go where the press went.
 /// - strip: Live's.
 /// - bend, pressure and slide on a channel above 1 (MPE): Live's, unless a finger of ours has the
 ///   channel.
@@ -130,25 +138,28 @@ pub fn input(p: Option<&Pass>, held: &mut Held, event: &[u8; EVENT]) -> bool {
     match kind {
         NOTEON | NOTEOFF | KEYPRESS if is_pad(note) => {
             let bit = 1u64 << (note - 36);
-            let as_ever = p.is_none_or(|p| p.pads);
-            let outside = split.is_some_and(|r| !r.has(note));
-            // where the press went. press never seen: as a new one
-            let follows = held.live & bit != 0 || (held.ours & bit == 0 && outside);
+            // a new press, or a pad whose press we never saw
+            let new = match (p, split) {
+                (None, _) => true,
+                (Some(_), Some(region)) => !region.has(note),
+                (Some(p), None) => p.pads,
+            };
             if kind == NOTEON && event[18] != 0 {
-                let to_live = if split.is_some() { outside } else { as_ever };
-                held.press(bit, channel, to_live);
-                return to_live;
+                held.press(bit, channel, new);
+                return new;
             }
+            let to_live = p.is_none() || held.live & bit != 0 || (held.ours & bit == 0 && new);
             if kind != KEYPRESS {
                 held.release(bit, channel);
             }
-            if split.is_some() { follows } else { as_ever }
+            to_live
         }
         // touch of a knob or encoder: no pad
         NOTEON | NOTEOFF | KEYPRESS => p.is_none(),
         CHANPRESS | PITCHBEND => match (p, split) {
             (None, _) => true,
-            (Some(p), None) => p.pads,
+            // channel 1 is never in `chans`
+            (Some(p), None) => p.pads && held.chans & (1 << channel) == 0,
             (Some(_), Some(_)) if channel == 0 => {
                 kind == PITCHBEND || held.live != 0 || held.ours == 0
             }
@@ -157,9 +168,12 @@ pub fn input(p: Option<&Pass>, held: &mut Held, event: &[u8; EVENT]) -> bool {
         CONTROLLER => {
             let Some(p) = p else { return true };
             let cc = param(event);
+            let slide = channel != 0 && cc == SLIDE_CC;
+            if slide && held.chans & (1 << channel) != 0 {
+                return false; // finger of ours
+            }
             match split {
-                Some(_) if channel != 0 && cc == SLIDE_CC => held.chans & (1 << channel) == 0,
-                Some(_) => cc_passes(p, cc) || cc == STRIP_MOD_CC,
+                Some(_) => slide || cc_passes(p, cc) || cc == STRIP_MOD_CC,
                 None => cc_passes(p, cc) || (p.pads && cc == STRIP_MOD_CC),
             }
         }
@@ -173,7 +187,8 @@ fn pad_light_passes(p: &Pass, note: u8) -> bool {
     is_pad(note) && (p.pads || p.split().is_some_and(|r| !r.has(note)))
 }
 
-/// the rule before regions, filter on. tests: with no region, `input` must give the same.
+/// the rule before regions, filter on. tests: with no region, `input` must give the same, but for
+/// what belongs to a pad that is down.
 #[cfg(test)]
 pub(crate) fn before_regions(p: &Pass, event: &[u8; EVENT]) -> bool {
     match event[0] {
@@ -185,6 +200,27 @@ pub(crate) fn before_regions(p: &Pass, event: &[u8; EVENT]) -> bool {
         CHANPRESS | PITCHBEND => p.pads,
         UNUSED | PGMCHANGE => false,
         _ => true,
+    }
+}
+
+/// what belongs to a pad that is down goes where its press went: Some(does Live get it). None: the
+/// lists decide. tests: this is all that differs from `before_regions` when there is no region.
+#[cfg(test)]
+pub(crate) fn of_a_held_pad(held: &Held, event: &[u8; EVENT]) -> Option<bool> {
+    let (kind, channel, note) = (event[0], event[16] & 15, event[17]);
+    match kind {
+        NOTEON if event[18] != 0 => None,
+        NOTEON | NOTEOFF | KEYPRESS if is_pad(note) => {
+            let bit = 1u64 << (note - 36);
+            match (held.live & bit != 0, held.ours & bit != 0) {
+                (true, _) => Some(true),
+                (false, true) => Some(false),
+                (false, false) => None,
+            }
+        }
+        CHANPRESS | PITCHBEND if held.chans & (1 << channel) != 0 => Some(false),
+        CONTROLLER if param(event) == SLIDE_CC && held.chans & (1 << channel) != 0 => Some(false),
+        _ => None,
     }
 }
 
@@ -523,7 +559,6 @@ mod tests {
             [false]
         );
         assert_ne!(held.ours, 0);
-        // with no region the hook decides as it ever did: pads off holds all back
         assert_eq!(
             play(Some(&NONE), &mut held, &[on(RELEASE, 0, 40, 0)]),
             [false]
@@ -541,6 +576,87 @@ mod tests {
             play(Some(&REGION), &mut held, &[on(RELEASE, 0, 36, 0)]),
             [false]
         );
+    }
+
+    // the player holds a chord beside the touchpad and opens Home: Home takes all pads
+    #[test]
+    fn a_pad_of_live_does_not_sound_on_when_a_hack_takes_all_pads() {
+        let mut held = Held::default();
+        assert_eq!(
+            play(Some(&REGION), &mut held, &[on(PRESS, 0, 36, 90)]),
+            [true]
+        );
+        let got = play(
+            Some(&NONE),
+            &mut held,
+            &[
+                on(PRESSURE, 0, 36, 50), // still Live's note
+                on(RELEASE, 0, 36, 0),
+                on(PRESS, 0, 36, 90), // from now on the hack's
+                on(PRESSURE, 0, 36, 50),
+                on(RELEASE, 0, 36, 0),
+            ],
+        );
+        assert_eq!(got, [true, true, false, false, false]);
+        assert_eq!(held, Held::default());
+
+        // no region at all: Live had all, then a hack takes all. this note hung before
+        let mut held = Held::default();
+        play(
+            None,
+            &mut held,
+            &[on(PRESS, 0, 60, 90), on(PRESS, 0, 61, 90)],
+        );
+        let got = play(
+            Some(&NONE),
+            &mut held,
+            &[on(RELEASE, 0, 60, 0), on(PRESS, 0, 61, 0)],
+        );
+        assert_eq!(got, [true, true]);
+        assert_eq!(held, Held::default());
+
+        // the hack left the pads to Live, and takes them back
+        let pads = Pass { pads: true, ..NONE };
+        let mut held = Held::default();
+        play(Some(&pads), &mut held, &[on(PRESS, 0, 60, 90)]);
+        assert_eq!(
+            play(Some(&NONE), &mut held, &[on(RELEASE, 0, 60, 0)]),
+            [true]
+        );
+    }
+
+    // a finger is on the touchpad when Live gets all pads: the region stays written, pads goes on
+    #[test]
+    fn a_pad_of_the_hack_that_is_held_ends_nothing_in_live() {
+        let mut all = Pass {
+            pads: true,
+            ..REGION
+        };
+        all.cc[74 / 8] |= 1 << (74 % 8);
+        let mut held = Held::default();
+        play(Some(&REGION), &mut held, &[on(PRESS, 5, 40, 90)]);
+        let got = play(
+            Some(&all),
+            &mut held,
+            &[
+                on(PRESSURE, 5, 40, 9),
+                on(BEND, 5, 0, 30),
+                on(CHANNEL_PRESSURE, 5, 0, 30),
+                on(CONTROL, 5, 74, 30), // slide. the list has number 74: encoder 4 is Live's
+                on(BEND, 6, 0, 30),     // a channel of Live
+                on(RELEASE, 5, 40, 0),
+                on(BEND, 5, 0, 30), // the finger is gone: the channel is Live's again
+                on(CONTROL, 5, 74, 30),
+            ],
+        );
+        assert_eq!(got, [false, false, false, false, true, false, true, true]);
+        assert_eq!(held, Held::default());
+
+        // the same pad again without a release, now Live's: no finger of ours is left
+        let mut held = Held::default();
+        play(Some(&REGION), &mut held, &[on(PRESS, 5, 40, 90)]);
+        assert_eq!(play(Some(&all), &mut held, &[on(PRESS, 6, 40, 90)]), [true]);
+        assert_eq!((held.ours, held.chans), (0, 0));
     }
 
     #[test]
@@ -732,7 +848,7 @@ mod tests {
         all
     }
 
-    // with no region the hook must decide as before, whatever was held
+    // with no region, and lists that stay as they are, the hook must decide as before
     #[test]
     fn no_region_decides_as_before() {
         let mut cc = filt().pass_cc;

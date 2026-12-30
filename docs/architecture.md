@@ -109,10 +109,11 @@ How `push-screen` works:
   off before it is given up. If only `midipass` is new, it gets the last list. If
   `midipass` cannot be made, each `recheck` tries again.
 - `Pass::region` names pads that stay ours while Live gets the other pads (layout and rules:
-  `hacks/push-display/README.md`, `midipass`). `Filter` writes it into `midipass` with the mark
-  last, and never writes the same region twice: for a moment the hook would see no region, and a
-  pad of Live that goes up just then would sound on. Set a region only if the loaded hook knows
-  regions.
+  `hacks/push-display/README.md`, `midipass`). `Filter` writes the bytes in an order in which the
+  pads are, after each byte, as before or as after the change (`stores` in `filter.rs`): `pads`
+  first when Live gets all pads, last when they are taken from it, and the numbers of a region
+  before its mark. It never writes the same region twice. Set a region only if the loaded hook
+  knows regions.
 - If Push3 starts again on the same files (for example after a crash), `recheck` is
   false. The hook gives the screen to Live, but the filter stays on, so Live gets no
   buttons. `Screen::restarted` says true once. The caller must then give the screen and
@@ -162,7 +163,8 @@ processes".
 The worker gets its settings over standard input and the open port as standard output. So the port stays open while
 a new worker starts: requests wait and do not fail. When the watcher dies, the kernel sends SIGTERM to the worker.
 When the worker ends by itself, the watcher first writes "off" into `midiflt` and `framebuf` (`free_screen`), so
-Live has its buttons and its screen at once. The next worker gets `again` and `freed`, and paints the lights of
+Live has its buttons and its screen at once. It also takes the mark of a region of pads out of `midipass`: the file
+stays on the disk, and a Push Manager from before regions would leave the region there. The next worker gets `again` and `freed`, and paints the lights of
 Live again. A panic in a thread of the screen ends the whole worker, for the same reason.
 
 While Live has no buttons (`midiflt` says "on"), the watcher asks the worker each 10 s if it is still there. Two

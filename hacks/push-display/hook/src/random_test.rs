@@ -151,12 +151,13 @@ fn random_buffers() {
         assert_eq!(plugins::with_script(data).is_none(), data.is_empty());
 
         if let Some(e) = data.first_chunk::<28>() {
-            // no region: as the hook before regions, whatever pads were down
+            // no region: as the hook before regions, but for what belongs to a pad that is down
             let was = down;
-            assert_eq!(
-                midi::input(Some(&p), &mut down, e),
-                midi::before_regions(&p, e)
-            );
+            let got = midi::input(Some(&p), &mut down, e);
+            let want = midi::of_a_held_pad(&was, e).unwrap_or_else(|| midi::before_regions(&p, e));
+            assert_eq!(got, want);
+            assert_eq!(down.live & down.ours, 0);
+            assert!(down.ours != 0 || down.chans == 0);
             // filter off: all passes
             down = was;
             assert!(midi::input(None, &mut down, e));

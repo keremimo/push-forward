@@ -475,7 +475,7 @@ Rules that must not break:
   are `Opened`: to close one can hang too.
 - **The screen has one owner**, the worker (`daemon/src/screen/`). Only it draws, writes
   `midiflt` and `midipass`, and opens `/dev/snd`. When it ends, the watcher only writes "off" into the files that are
-  there (`free_screen`), so that Live has its buttons and screen at once.
+  there, and takes a region of pads out of `midipass` (`free_screen`), so that Live has its buttons and screen at once.
 - In `daemon/src/screen/`: never sleep or wait with the lock of the surface, and never take it while a lock of
   the list is held. A lock in a `match` or `if let` lives until its end.
 - The worker is called `pm-parts`, as `argv[0]` and as `comm`. Its command line never contains

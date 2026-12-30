@@ -204,20 +204,13 @@ impl Filter {
         let Some(p) = p else { return };
         self.pass.with(|m| {
             put(m, HIGH, &p.ccs.to_le_bytes()[LOW_BYTES..]);
-            let want = p.region.map_or([0; REGION_BYTES], Region::write);
             let mut now = [0; REGION_BYTES];
             (REGION..)
                 .zip(&mut now)
                 .for_each(|(at, b)| *b = m.load_byte(at));
-            // The same region is not written again: for a moment the hook would see none, and a pad of
-            // Live that goes up just then would sound on. A new one: the mark goes first and comes
-            // last, so the hook never takes half a region for a whole one.
-            if now != want {
-                m.store_byte(REGION, 0);
-                put(m, REGION + 1, &want[1..]);
-                m.store_byte(REGION, want[0]);
+            for (at, byte) in stores(now, p.pads, p.region) {
+                m.store_byte(at, byte);
             }
-            m.store_byte(PADS, p.pads.into());
         });
     }
 
@@ -229,6 +222,41 @@ impl Filter {
 
 fn put(m: &Map, at: usize, from: &[u8]) {
     (at..).zip(from).for_each(|(at, b)| m.store_byte(at, *b));
+}
+
+/// The bytes to store for `pads` and `region`, in this order. `now`: the bytes of the region as they are.
+///
+/// The hook reads while we write. So what stands there between two stores is, for the pads, what
+/// stood there before or what stands there after: when Live gets all pads, `pads` goes first, since
+/// no region counts from then on. When they are taken from it, `pads` goes last. A region has all its
+/// numbers before its mark comes. The same region is not written again. Only from one region to
+/// another there is a moment with none, in which all pads are ours.
+///
+/// The hook reads the bytes one by one, so one event in these nanoseconds can still meet a mix. The
+/// worst case is one press that goes to the wrong side: its release follows it, see the hook.
+pub(crate) fn stores(
+    now: [u8; REGION_BYTES],
+    pads: bool,
+    region: Option<Region>,
+) -> impl Iterator<Item = (usize, u8)> {
+    let want = region.map_or([0; REGION_BYTES], Region::write);
+    // no Vec: `set` takes no new memory
+    let region = (now != want).then(|| {
+        let [mark, column, row, width, height] = want;
+        [
+            (REGION, 0),
+            (REGION + 1, column),
+            (REGION + 2, row),
+            (REGION + 3, width),
+            (REGION + 4, height),
+            (REGION, mark),
+        ]
+    });
+    let (first, last) = (pads.then_some((PADS, 1)), (!pads).then_some((PADS, 0)));
+    first
+        .into_iter()
+        .chain(region.into_iter().flatten())
+        .chain(last)
 }
 
 // --- the files ---
