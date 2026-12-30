@@ -5,7 +5,6 @@
 //! USB-A: nothing opens `/dev/snd` in the first 30 s after power on, else a device on that port can
 //! stay dead until the next power off. So [`Out::open`] and [`listen`] want a [`Settled`].
 
-pub mod buttons;
 mod event;
 #[doc(hidden)] // for the tests and examples/seqcheck.rs
 pub mod kernel;
@@ -19,6 +18,7 @@ pub use event::{Event, Raw, events, kind, raw};
 pub use listen::{Got, Names, Source, listen, listen_all};
 pub use out::Out;
 pub use ports::{Addr, Caps, Port, find, parse_ports, ports, subscribed, unread};
+pub use push_map::buttons;
 pub use settle::{Settled, wait_settled};
 pub use sys::Stop;
 
