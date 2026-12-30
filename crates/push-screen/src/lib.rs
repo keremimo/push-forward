@@ -32,7 +32,7 @@ pub use lights::{Lights, Lit, Sends};
 pub use mirror::Mirror;
 pub use screen::{NoHook, Screen, Watch};
 #[cfg(target_os = "linux")]
-pub use usb::Usb;
+pub use usb::{PUSH_2, PUSH_3, Usb, usb_device};
 
 /// Folder of the shared files on the Push, for [`Filter::at`].
 pub const DIR: &str = "/data/push-hack/hacks/push-display";

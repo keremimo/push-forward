@@ -82,7 +82,7 @@ hacks in Go get it from the original project ([contract.md](contract.md)).
 | `push-app` | For add-ons, not for Push Manager: the threads and the loop (`run`), the session with Home, the line to the Remote Script, the settings, a web page, the messages of [harmony-sync.md](harmony-sync.md) ([README](../crates/push-app/README.md)). No `unsafe` | `pmclient`, `httpx`, `sse`, `hackcfg`, `harmony` |
 | `push-device` | For add-ons: their instruments and effects as devices in Live ([README](../crates/push-device/README.md), [live-devices.md](live-devices.md)). `plugin/` is the VST3 plugin that Live loads (C++), built into the add-on. `unsafe` only in `sys.rs` | `livedevice` |
 | `push-rack` | The rack for a plugin in Push's browser. Push Manager and `push-device` use it | |
-| `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`), `Lights` (`lights`, only for reading). And `Usb`: the screen while Push3 is stopped | `display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
+| `push-screen` | The files shared with the screen hook: `Screen` (`framebuf`), `Watch` (`framebuf`, only for reading), `Mirror` (`mirror`), `Filter` (`midiflt` and `midipass`), `Lights` (`lights`, only for reading). And `Usb`: the screen of the Push 3 while Push3 is stopped, or of a Push 2 on the USB-A port | `display/{shm,mirror,usb}.go`, the mapping code of Push Manager |
 | `push-shm` | The layout of the shared files. The hook uses it too | |
 | none | The audio bus has no part here ([audio-bus.md](audio-bus.md)) | `audiobus`, `alsapcm` |
 | `plugin-link` | A VST3 that Live loads in front of a real plugin. See "The live link" below | |

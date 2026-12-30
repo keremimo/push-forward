@@ -35,7 +35,7 @@ use axum::Router;
 use push_draw::{Frame, new_frame};
 use push_midi::Port;
 use push_midi::buttons::CC_SAVE;
-use push_screen::{DIR, FRAMEBUF, Filter, Mirror, Pass, Screen, Usb};
+use push_screen::{DIR, FRAMEBUF, Filter, Mirror, PUSH_3, Pass, Screen, Usb};
 use std::io;
 use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -278,7 +278,7 @@ impl Push {
         } else if self.app.quiet() {
             return Err(QUIET.into());
         } else {
-            *usb = Some(Usb::claim().map_err(|e| e.to_string())?);
+            *usb = Some(Usb::claim(PUSH_3).map_err(|e| e.to_string())?);
         }
         log!("display: direct USB {}", if on { "on" } else { "off" });
         Ok(())
