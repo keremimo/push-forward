@@ -235,7 +235,9 @@ Velocity = pressure (1–127). Aftertouch = poly pressure (0xA0).
   - CC 74: how far up the pad, 0-127, absolute. The first one comes in the same millisecond as the note,
     **before** it. It counts only on the middle 72 % of the way from one pad to the next (median of 97
     crossings). On the rest it stands still: at 127 on the lower pad, then at 0 on the upper one. At rest
-    it moves by 1 or 2. A finger that lands rolls: 12 in the first 120 ms was seen.
+    it moves by 1 or 2. A finger that lands is not at rest: in five taps the number went up by 5 to 8 in
+    the first 18 to 35 ms. A finger that stays then goes down as it gets flat: 15 between 30 and 140 ms
+    after the note was seen, and 2 back up after that. Sideways nothing of this shows.
   - Pitch bend: how far sideways, relative. One pad is about 171 (a semitone of 48). The first one is 0,
     and comes 38-45 ms after the note. It counts from where the finger is at that moment, not from where
     it landed. The next word comes about 25 ms later. For a fast finger the numbers run behind and then

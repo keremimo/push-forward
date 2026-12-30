@@ -6,6 +6,31 @@ const NOTES: Notes = Notes {
     right: 51,
     scroll: 50,
 };
+/// The numbers of most tests here: round ones, and they stay. The ones of the Push follow what a
+/// hand says about them, and have their own tests at the end.
+const PLAIN: Numbers = Numbers {
+    bend: 171.0,
+    slide: 127.0,
+    band: 0.72,
+    dead: 0.025,
+    full: 0.20,
+    top: 1200.0,
+    curve: 2.0,
+    settle_ms: 200,
+    roll: 0.12,
+    rise_ms: 60,
+    rise: 0.06,
+    still: 0.015,
+    back: 3.0,
+    rest_ms: 300,
+    smooth_ms: 25.0,
+    lead_ms: 0.0,
+    press: 12,
+    hold_ms: 40,
+    wheel: 30.0,
+    wheel_curve: 1.5,
+    middle_ms: 500,
+};
 /// The channel of the finger on the stick.
 const ONE: u8 = 3;
 /// And of another finger.
@@ -20,7 +45,7 @@ struct Play {
 
 impl Play {
     fn new() -> Play {
-        Play::with(Numbers::default())
+        Play::with(PLAIN)
     }
 
     fn with(numbers: Numbers) -> Play {
@@ -31,6 +56,7 @@ impl Play {
         }
     }
 
+    /// With the numbers of the Push.
     fn with_notes(notes: Notes) -> Play {
         Play {
             stick: Stick::new(notes, Numbers::default()),
@@ -247,6 +273,84 @@ fn a_finger_that_pushes_at_once_is_not_taken_for_a_roll() {
 }
 
 #[test]
+fn a_finger_that_pushes_as_it_lands_moves_the_pointer_at_once() {
+    // 3 mm in 150 ms, from the moment it lands: no faster than a finger rolls. This push was
+    // taken for a roll once, all of it, and the pointer stood
+    let mut p = Play::new();
+    p.land(NOTES.stick, ONE, 64, 40);
+    p.glide((0, 64), (18, 64), 150);
+    let (dx, dy) = p.went(0, 150);
+    assert!(dx >= 4 && dy == 0, "{dx} {dy}");
+    // and it goes on as from a finger that rested first
+    p.to(1150);
+    let dx = p.went(150, 1150).0;
+    assert!((235..=255).contains(&dx), "{dx}");
+}
+
+#[test]
+fn what_a_landing_finger_does_up_and_down_its_pad_moves_nothing() {
+    // as recorded from taps: up 7 steps of controller 74 in 25 ms. And then down as it gets flat
+    let mut p = Play::new();
+    p.land(NOTES.stick, ONE, 74, 53);
+    for (at, slide) in [(6, 76), (13, 77), (19, 79), (25, 81)] {
+        p.to(at);
+        p.slide(ONE, slide);
+    }
+    p.glide((0, 81), (0, 62), 110);
+    p.to(2000);
+    assert_eq!(p.outs, vec![]);
+    // sideways it counts all the time, also while it rolls
+    let mut p = Play::new();
+    p.land(NOTES.stick, ONE, 64, 60);
+    p.glide((0, 64), (24, 52), 120);
+    let (dx, dy) = p.went(0, 120);
+    assert!(dx >= 4 && dy == 0, "{dx} {dy}");
+}
+
+#[test]
+fn farther_than_a_finger_rolls_is_a_push() {
+    // down the pad as it lands, 6 mm: the first 3.4 mm can be a roll, the rest is meant
+    let mut p = Play::new();
+    p.land(NOTES.stick, ONE, 90, 40);
+    p.glide((0, 90), (0, 52), 150);
+    p.to(190);
+    let (dx, dy) = p.went(0, 190);
+    assert!(dx == 0 && dy < -3, "{dx} {dy}");
+    // up the pad: after the first moment it is a push at once
+    let mut p = Play::new();
+    p.land(NOTES.stick, ONE, 40, 40);
+    p.to(70);
+    p.glide((0, 40), (0, 70), 100);
+    let (dx, dy) = p.went(0, 190);
+    assert!(dx == 0 && dy > 3, "{dx} {dy}");
+}
+
+#[test]
+fn the_pointer_is_ahead_while_the_finger_pushes_on() {
+    let with = |lead_ms: f32| {
+        let mut p = Play::with(Numbers { lead_ms, ..PLAIN });
+        p.land(NOTES.stick, ONE, 64, 40);
+        p.to(300);
+        p.glide((0, 64), (18, 64), 60);
+        let soon = p.went(300, 360).0;
+        p.to(1300);
+        let held = p.went(360, 1300).0;
+        // back a little, not enough to let go, and out to the same place again: nothing more
+        p.glide((18, 64), (16, 64), 40);
+        p.glide((16, 64), (18, 64), 40);
+        p.to(2380);
+        (soon, held, p.went(1380, 2380).0)
+    };
+    let (trails, leads) = (with(0.0), with(50.0));
+    // 250 pixels a second out there: 50 ms of that is 12 pixels
+    let ahead = leads.0 - trails.0;
+    assert!((10..=14).contains(&ahead), "{trails:?} {leads:?}");
+    // a finger that stays is as fast as without, and so is one that comes again to where it was
+    assert!((leads.1 - trails.1).abs() <= 1, "{trails:?} {leads:?}");
+    assert!((leads.2 - trails.2).abs() <= 1, "{trails:?} {leads:?}");
+}
+
+#[test]
 fn a_finger_that_lets_go_a_little_stops_the_pointer() {
     let mut p = rested();
     p.glide((0, 64), (30, 64), 80);
@@ -349,10 +453,7 @@ fn a_finger_that_comes_back_only_a_little_makes_the_pointer_slower() {
 
 #[test]
 fn with_a_spring_the_stick_stays_where_the_finger_landed() {
-    let numbers = Numbers {
-        back: 0.0,
-        ..Numbers::default()
-    };
+    let numbers = Numbers { back: 0.0, ..PLAIN };
     let mut p = Play::with(numbers);
     p.land(NOTES.stick, ONE, 64, 40);
     p.to(300);
@@ -856,4 +957,75 @@ fn any_words_of_the_pads() {
     let after = p.outs.len();
     p.to(p.at + 2000);
     assert_eq!(p.outs.len(), after, "all fingers are in the air");
+}
+
+/// A finger at rest on the stick, with the numbers of the Push.
+fn rested_on_the_push() -> Play {
+    let mut p = Play::with(Numbers::default());
+    p.land(NOTES.stick, ONE, 64, 40);
+    p.to(300);
+    p
+}
+
+/// Pixels in the second after the finger went `bend` to the side and stayed.
+fn pace_at(bend: i32) -> i32 {
+    let mut p = rested_on_the_push();
+    p.bend(ONE, bend);
+    p.to(500);
+    p.to(1500);
+    p.went(500, 1500).0
+}
+
+#[test]
+fn the_numbers_of_the_push_are_fast_near_the_stick_and_not_steep() {
+    // 1 mm, 1.5 mm, 2 mm and 3 mm to the side, and all the way
+    let pace = [6, 9, 12, 18, 30].map(pace_at);
+    for (pace, about) in pace.iter().zip([46, 111, 191, 379, 500]) {
+        assert!((pace - about).abs() <= about / 12, "{pace:?}");
+    }
+    // the numbers before these gave 5, 30, 83 and 264 there, 546 at 4 mm and 1200 at 5.6 mm: nothing
+    // near the stick, and then all at once. The owner said of them: laggy, and too much acceleration
+    assert!(pace[3] < pace[1] * 4, "{pace:?}");
+}
+
+#[test]
+fn the_player_chooses_how_the_speed_grows() {
+    let half = |curve: f32| {
+        let mut p = rested_on_the_push();
+        p.stick.shape(curve);
+        // half of the way from where the pointer starts to where it is as fast as it gets
+        p.bend(ONE, 12);
+        p.to(500);
+        p.to(1500);
+        p.went(500, 1500).0
+    };
+    let (even, steep) = (half(1.0), half(2.0));
+    assert!((240..=262).contains(&even), "{even}");
+    assert!((118..=132).contains(&steep), "{steep}");
+    // all the way out it is as fast with each
+    let mut p = rested_on_the_push();
+    p.stick.shape(2.0);
+    p.bend(ONE, 30);
+    p.to(500);
+    p.to(1500);
+    let most = p.went(500, 1500).0;
+    assert!((493..=503).contains(&most), "{most}");
+}
+
+#[test]
+fn a_real_hand_that_pushes_has_the_pointer_with_it() {
+    let p = hand(Notes {
+        stick: 50,
+        left: 1,
+        right: 2,
+        scroll: 3,
+    });
+    // the finger begins to go up its pad at 39.573 s, slowly: 1 mm in the first 70 ms
+    let began = 39_573;
+    let first = p.outs.iter().find(|(at, _)| *at > began).map(|(at, _)| *at);
+    let first = first.expect("the pointer goes") - began;
+    // 113 ms with the numbers before these
+    assert!(first <= 60, "{first}");
+    let soon = p.went(began, began + 130).1;
+    assert!(soon >= 18, "{soon}");
 }

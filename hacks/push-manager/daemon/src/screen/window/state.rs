@@ -36,8 +36,31 @@ pub(super) const NOTES: Notes = Notes {
 const SPEEDS: [u16; 9] = [40, 50, 64, 80, 100, 125, 156, 195, 244];
 /// The one of a new layout: the stick's own.
 const SPEED: usize = 4;
-/// Steps of knob 3 for the next speed.
+/// How the speed grows with the way of the finger, for knob 4 to choose from: `Numbers::curve`. The
+/// first is even, the last is slow near the stick and steep far from it.
+const CURVES: [f32; 5] = [1.0, 1.2, 1.4, 1.7, 2.0];
+/// The stick's own.
+const CURVE: usize = 2;
+/// Steps of knob 3 or 4 for the next one.
 const TURN: i32 = 12;
+
+/// How the player set the stick. It stays from one window to the next.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Feel {
+    /// One of `SPEEDS`.
+    pub(super) speed: usize,
+    /// One of `CURVES`.
+    pub(super) curve: usize,
+}
+
+impl Default for Feel {
+    fn default() -> Feel {
+        Feel {
+            speed: SPEED,
+            curve: CURVE,
+        }
+    }
+}
 
 /// The names of the buttons, after a press.
 const NAMES: Duration = Duration::from_secs(3);
@@ -190,9 +213,9 @@ pub(super) struct State {
     pressed: bool,
     /// And the right one: RIGHT below the screen, the right pad.
     right: (bool, bool),
-    /// The speed of the stick, one of `SPEEDS`, and what knob 3 turned on the way to the next.
-    pub(super) speed: usize,
-    turned: i32,
+    /// The stick as the player set it, and what knobs 3 and 4 turned on the way to the next step.
+    pub(super) feel: Feel,
+    turned: (i32, i32),
     pub(super) touched: Instant,
     lines: Vec<Line>,
 }
@@ -221,8 +244,8 @@ impl Default for State {
             wheel: false,
             pressed: false,
             right: (false, false),
-            speed: SPEED,
-            turned: 0,
+            feel: Feel::default(),
+            turned: (0, 0),
             touched: now,
             lines: Vec::new(),
         }
@@ -230,8 +253,8 @@ impl Default for State {
 }
 
 impl State {
-    /// `stick`: the hook can leave us a part of the pads. `speed`: as the player set it the last time.
-    pub(super) fn new(number: u64, key: String, stick: bool, speed: usize) -> State {
+    /// `stick`: the hook can leave us a part of the pads. `feel`: as the player set it the last time.
+    pub(super) fn new(number: u64, key: String, stick: bool, feel: Feel) -> State {
         let now = Instant::now();
         let mut new = State {
             active: true,
@@ -241,40 +264,55 @@ impl State {
             line: LOOKING.into(),
             notice: (!stick).then(|| (NO_PADS.into(), now)),
             names: Some(now),
-            speed: speed.min(SPEEDS.len() - 1),
+            feel: Feel {
+                speed: feel.speed.min(SPEEDS.len() - 1),
+                curve: feel.curve.min(CURVES.len() - 1),
+            },
             ..State::default()
         };
         new.pace();
         new
     }
 
-    /// The stick is as fast as `speed` says.
+    /// The stick is as `feel` says.
     fn pace(&mut self) {
         let numbers = Numbers::default();
         if let Some(stick) = self.stick.as_mut() {
-            stick.pace(numbers.top * f32::from(SPEEDS[self.speed]) / 100.0);
+            stick.pace(numbers.top * f32::from(SPEEDS[self.feel.speed]) / 100.0);
+            stick.shape(CURVES[self.feel.curve]);
         }
     }
 
-    /// Knob 3 chooses the speed of the stick.
-    fn turn(&mut self, by: i32) {
+    /// Knob 3 chooses the speed of the stick. Knob 4 (`curve`) chooses how it grows with the way of
+    /// the finger: what a mouse calls acceleration.
+    fn turn(&mut self, curve: bool, by: i32) {
         if self.stick.is_none() {
             return;
         }
-        self.turned = self.turned.saturating_add(by);
-        let steps = self.turned / TURN;
+        let (turned, now, all, name) = match curve {
+            false => (
+                &mut self.turned.0,
+                &mut self.feel.speed,
+                SPEEDS.len(),
+                "speed",
+            ),
+            true => (
+                &mut self.turned.1,
+                &mut self.feel.curve,
+                CURVES.len(),
+                "acceleration",
+            ),
+        };
+        *turned = turned.saturating_add(by);
+        let steps = *turned / TURN;
         if steps == 0 {
             return;
         }
-        self.turned -= steps * TURN;
-        let most = SPEEDS.len() as i32 - 1;
-        self.speed = (self.speed as i32).saturating_add(steps).clamp(0, most) as usize;
+        *turned -= steps * TURN;
+        *now = (*now as i32).saturating_add(steps).clamp(0, all as i32 - 1) as usize;
+        let said = format!("Stick {name} {} of {all}", *now + 1);
         self.pace();
-        self.notice(&format!(
-            "Stick speed {} of {}",
-            self.speed + 1,
-            SPEEDS.len()
-        ));
+        self.notice(&said);
     }
 
     /// Over the picture, for a moment.
@@ -511,7 +549,8 @@ impl State {
             CC_ENCODER_1 => self.step(decode_rel(value).saturating_mul(KNOB), 0),
             // to the right is up, as with a knob for the height
             CC_ENCODER_2 => self.step(0, decode_rel(value).saturating_mul(-KNOB)),
-            CC_ENCODER_3 => self.turn(decode_rel(value)),
+            CC_ENCODER_3 => self.turn(false, decode_rel(value)),
+            CC_ENCODER_4 => self.turn(true, decode_rel(value)),
             // to the right is down, as in a list
             CC_JOG_WHEEL => self.say(Line::Wheel(decode_rel(value).saturating_neg())),
             CC_JOG_PRESS => self.button(|s| s.wheel = down),

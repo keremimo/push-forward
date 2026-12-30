@@ -6,7 +6,7 @@ const SIZE: (i32, i32) = (1200, 700);
 /// A layout whose window is open: 1200 x 700 pixels, never open before, and the program knows where
 /// the mouse is.
 fn open() -> State {
-    let mut s = State::new(1, "0/1/Bass".into(), true, SPEED);
+    let mut s = State::new(1, "0/1/Bass".into(), true, Feel::default());
     s.opened(SIZE, None);
     assert_eq!(s.take(), "strip 0 0 100\nat 480 80\n");
     s
@@ -67,7 +67,7 @@ fn the_part_follows_the_mouse_and_moves_as_little_as_it_can() {
 
 #[test]
 fn nothing_is_said_before_the_window_is_open() {
-    let mut s = State::new(1, "key".into(), true, SPEED);
+    let mut s = State::new(1, "key".into(), true, Feel::default());
     assert_eq!(s.line, LOOKING);
     turn(&mut s, CC_ENCODER_1, &[1, 5]);
     s.key(CC_SCREEN_BOT_1, 127, false);
@@ -271,8 +271,8 @@ fn pictures(s: &mut State, from: u64, to: u64) {
 fn the_corner_pad_is_the_stick_and_the_pads_of_live_are_nothing_here() {
     let mut s = open();
     // the times are made up, in milliseconds: no test waits, and none depends on a busy computer.
-    // A finger on the stick goes 3 mm to the right of where it landed, and stays: the pointer goes
-    // right, on and on
+    // A finger on the stick goes 1.5 mm to the right of where it landed, and stays: the pointer
+    // goes right, on and on
     land(&mut s, 0, NOTES.stick, 1);
     pictures(&mut s, 16, 300);
     assert_eq!(s.take(), "");
@@ -280,13 +280,15 @@ fn the_corner_pad_is_the_stick_and_the_pads_of_live_are_nothing_here() {
         300,
         Pad::Bend {
             channel: 1,
-            value: 18,
+            value: 9,
         },
     );
     pictures(&mut s, 316, 1300);
     s.pad_at(1300, Pad::Release { note: NOTES.stick });
+    // how fast is the stick's own matter (push-midi), and changes with what hands say of it. Here
+    // only: it goes, and not so far that the view must go with it
     let went = s.place.pointer.0 - 480;
-    assert!((235..=255).contains(&went), "{went}");
+    assert!((50..=400).contains(&went), "{went}");
     assert_eq!(s.place.pointer.1, 80, "and not up or down");
     assert_eq!(s.take(), format!("at {} 80\n", 480 + went));
     // in the air the pointer stands
@@ -330,15 +332,16 @@ fn the_wheels_pad_and_the_stick_turn_the_wheel() {
         .strip_prefix("wheel ")
         .and_then(|n| n.parse().ok())
         .expect(&said);
-    assert!((10..=25).contains(&steps), "{said}");
+    assert!((5..=40).contains(&steps), "{said}");
     assert_eq!(s.place.pointer, (480, 80));
     s.pad_at(1300, Pad::Release { note: NOTES.scroll });
     s.pad_at(1300, Pad::Release { note: NOTES.stick });
     pictures(&mut s, 1316, 1600);
-    assert_eq!(
-        s.take(),
-        "",
-        "no click of the middle button: the wheel was used"
+    // the wheel can have turned one more step until the finger went
+    let after = s.take();
+    assert!(
+        !after.contains("down") && !after.contains("up"),
+        "no click of the middle button: the wheel was used. {after}"
     );
     assert!(!s.shot(None, Instant::now()).wheel);
 }
@@ -371,7 +374,7 @@ fn a_window_that_goes_lets_the_buttons_go() {
 
 #[test]
 fn without_the_pads_the_knobs_still_work() {
-    let mut s = State::new(1, "key".into(), false, SPEED);
+    let mut s = State::new(1, "key".into(), false, Feel::default());
     let now = Instant::now();
     assert_eq!(s.shot(None, now).notice, NO_PADS);
     assert_eq!(s.shot(None, now + NOTICE).notice, "");
@@ -387,11 +390,12 @@ fn without_the_pads_the_knobs_still_work() {
     s.key(CC_SCREEN_BOT_2, 127, false);
     s.key(CC_SCREEN_BOT_2, 0, false);
     assert_eq!(s.take(), "down 3\nup 3\n");
-    // and knob 3 has no stick to set
+    // and knobs 3 and 4 have no stick to set
     turn(&mut s, CC_ENCODER_3, &[60]);
+    turn(&mut s, CC_ENCODER_4, &[60]);
     assert_eq!(
-        (s.speed, s.shot(None, now).notice.as_str()),
-        (SPEED, NO_PADS)
+        (s.feel, s.shot(None, now).notice.as_str()),
+        (Feel::default(), NO_PADS)
     );
     // but playing is a touch: the layout stays open
     let before = s.touched;
@@ -480,15 +484,15 @@ fn a_picture_of_another_part_goes_to_its_place_and_the_pointer_never_waits() {
 
 #[test]
 fn knob_3_sets_the_speed_of_the_stick() {
-    // the way of the pointer in one second, with the finger 3 mm from the stick. `at`: the stick's
-    // clock never goes back
+    // the way of the pointer in one second, with the finger 1.5 mm from the stick: at the fastest
+    // step it still ends inside the window. `at`: the stick's clock never goes back
     let way = |s: &mut State, at: u64| {
         s.opened(SIZE, None);
         let from = s.place.pointer.0;
         land(s, at, NOTES.stick, 1);
         let bend = Pad::Bend {
             channel: 1,
-            value: 18,
+            value: 9,
         };
         s.pad_at(at + 300, bend);
         pictures(s, at + 316, at + 1300);
@@ -499,11 +503,11 @@ fn knob_3_sets_the_speed_of_the_stick() {
     // a little turn is none: the knob counts fine steps
     turn(&mut s, CC_ENCODER_3, &[1, 1, 1]);
     assert_eq!(
-        (s.speed, s.shot(None, Instant::now()).notice.as_str()),
+        (s.feel.speed, s.shot(None, Instant::now()).notice.as_str()),
         (SPEED, "")
     );
     turn(&mut s, CC_ENCODER_3, &[9]);
-    assert_eq!(s.speed, SPEED + 1);
+    assert_eq!(s.feel.speed, SPEED + 1);
     assert_eq!(s.shot(None, Instant::now()).notice, "Stick speed 6 of 9");
     // to the left is slower, and both ends are ends
     turn(&mut s, CC_ENCODER_3, &[116; 30]);
@@ -512,18 +516,64 @@ fn knob_3_sets_the_speed_of_the_stick() {
     turn(&mut s, CC_ENCODER_3, &[60; 10]);
     assert_eq!(s.shot(None, Instant::now()).notice, "Stick speed 9 of 9");
     let fast = way(&mut s, 2000);
-    assert!(
-        (90..=110).contains(&slow) && (570..=630).contains(&fast),
-        "{slow} {fast}"
-    );
+    // 40 and 244 parts of a hundred of the stick's own speed, whatever that is
+    let times = fast as f32 / slow as f32;
+    assert!(slow > 20 && (5.6..=6.6).contains(&times), "{slow} {fast}");
     // a new layout has the speed that it is given: the player's of the last time
-    let mut next = State::new(2, "key".into(), true, s.speed);
+    let mut next = State::new(2, "key".into(), true, s.feel);
     assert_eq!(way(&mut next, 0), fast);
     // and a number that says nothing is the fastest, no more
+    let wild = Feel {
+        speed: 900,
+        curve: 900,
+    };
     assert_eq!(
-        State::new(3, "key".into(), true, 900).speed,
-        SPEEDS.len() - 1
+        State::new(3, "key".into(), true, wild).feel,
+        Feel {
+            speed: SPEEDS.len() - 1,
+            curve: CURVES.len() - 1
+        }
     );
+}
+
+#[test]
+fn knob_4_sets_how_the_speed_grows() {
+    // the way of the pointer in one second, with the finger 1.5 mm from the stick: near it
+    let way = |s: &mut State, at: u64| {
+        s.opened(SIZE, None);
+        let from = s.place.pointer.0;
+        land(s, at, NOTES.stick, 1);
+        let bend = Pad::Bend {
+            channel: 1,
+            value: 9,
+        };
+        s.pad_at(at + 300, bend);
+        pictures(s, at + 316, at + 1300);
+        s.pad_at(at + 1300, Pad::Release { note: NOTES.stick });
+        s.place.pointer.0 - from
+    };
+    let mut s = open();
+    let own = way(&mut s, 0);
+    turn(&mut s, CC_ENCODER_4, &[1, 1, 1]);
+    assert_eq!(s.feel.curve, CURVE);
+    // to the left: less of it. At the end the speed grows evenly, and near the stick the pointer is
+    // faster than before
+    turn(&mut s, CC_ENCODER_4, &[116; 30]);
+    assert_eq!(
+        s.shot(None, Instant::now()).notice,
+        "Stick acceleration 1 of 5"
+    );
+    let even = way(&mut s, 2000);
+    turn(&mut s, CC_ENCODER_4, &[60; 10]);
+    assert_eq!(
+        s.shot(None, Instant::now()).notice,
+        "Stick acceleration 5 of 5"
+    );
+    let steep = way(&mut s, 4000);
+    assert!(steep < own && own < even, "{steep} {own} {even}");
+    // the speed of knob 3 is as it was, and the next layout has both
+    assert_eq!(s.feel.speed, SPEED);
+    assert_eq!(State::new(2, "key".into(), true, s.feel).feel, s.feel);
 }
 
 #[test]
@@ -575,7 +625,7 @@ fn what_a_picture_is_made_of() {
 
 #[test]
 fn the_place_of_another_day_and_the_place_of_today() {
-    let mut s = State::new(1, "key".into(), true, SPEED);
+    let mut s = State::new(1, "key".into(), true, Feel::default());
     let saved = Place {
         pointer: (500, 550),
         part: (200, 500),
@@ -602,7 +652,7 @@ fn the_place_of_another_day_and_the_place_of_today() {
 
 #[test]
 fn a_question_away_from_the_window_takes_the_mouse_there() {
-    let mut closed = State::new(1, "key".into(), true, SPEED);
+    let mut closed = State::new(1, "key".into(), true, Feel::default());
     closed.look_at((1279, 812));
     assert_eq!(closed.take(), "", "no window, nothing to look at");
 
@@ -627,7 +677,7 @@ fn a_question_away_from_the_window_takes_the_mouse_there() {
 
 #[test]
 fn a_window_of_another_size_keeps_the_mouse_inside() {
-    let mut s = State::new(1, "key".into(), true, SPEED);
+    let mut s = State::new(1, "key".into(), true, Feel::default());
     let saved = Place {
         pointer: (500, 550),
         part: (200, 500),
@@ -656,7 +706,7 @@ fn a_window_of_another_size_keeps_the_mouse_inside() {
         part: (i32::MIN, i32::MAX),
         zoom: 50,
     };
-    let mut s = State::new(1, "key".into(), true, SPEED);
+    let mut s = State::new(1, "key".into(), true, Feel::default());
     s.opened(SIZE, Some(wild));
     assert_eq!(s.place.pointer, (1199, 0));
     turn(&mut s, CC_ENCODER_1, &[63, 65]);

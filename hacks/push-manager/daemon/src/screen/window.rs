@@ -10,7 +10,8 @@
 //! the pointer.
 //!
 //! Below the screen: 1 CLICK, 2 RIGHT, 3 ZOOM, 4 HOLD, 8 LIVE. Their names go after 3 seconds. The
-//! big wheel is the mouse wheel, its press a click. Knob 3 is the speed of the stick.
+//! big wheel is the mouse wheel, its press a click. Knob 3 is the speed of the stick, knob 4 how the
+//! speed grows with the way of the finger (acceleration).
 //!
 //! The thread that reads the buttons only notes what was done (state.rs). Each open layout has two
 //! threads. One draws (`draw_window`): 60 times a second it lets the pointer go on, reads the picture
@@ -25,12 +26,14 @@
 //! one of them.
 
 mod hook;
+mod pace;
 mod paint;
 mod places;
 mod state;
 #[cfg(test)]
 mod tests;
 
+use self::pace::Pace;
 use self::state::{LARGEST, Leave, NOTES, REGION, Shot, State};
 use super::list::ascii;
 use super::list::presets::{Plugin, found, matched, numbers, plugins, why};
@@ -259,9 +262,9 @@ impl Push {
                 return None;
             }
             let mut now = lock(&self.window.0);
-            // the speed of the stick is the player's: it stays from one window to the next
-            let (number, speed) = (now.number + 1, now.speed);
-            *now = State::new(number, key, stick, speed);
+            // how the stick is set is the player's: it stays from one window to the next
+            let (number, feel) = (now.number + 1, now.feel);
+            *now = State::new(number, key, stick, feel);
             drop(now);
             self.take_for(pass(stick), CC_DEVICE_VIEW);
             Some(number)
@@ -274,7 +277,7 @@ impl Push {
 
     /// The layout ends. Who calls gives screen and buttons to the next one. false: it was not open.
     pub(super) fn window_stop(&self) -> bool {
-        let (window, keep, stick) = {
+        let (window, keep, stick, feel) = {
             let mut s = lock(&self.window.0);
             if !s.active {
                 return false;
@@ -282,7 +285,7 @@ impl Push {
             s.active = false;
             s.number += 1;
             let keep = (s.placed && !s.bundle.is_empty()).then(|| (s.bundle.clone(), s.place));
-            (s.window.take(), keep, s.stick.take().is_some())
+            (s.window.take(), keep, s.stick.take().is_some(), s.feel)
         };
         if stick {
             self.pads_back(region_notes());
@@ -298,7 +301,12 @@ impl Push {
                 log!("window: its place: {e}");
             }
         });
-        log!("window: closed");
+        // how the player set the stick: the numbers of a new layout come from what hands chose
+        log!(
+            "window: closed, stick speed {} acceleration {}",
+            feel.speed + 1,
+            feel.curve + 1
+        );
         true
     }
 
@@ -395,16 +403,22 @@ impl Push {
     fn draw_window(&self, number: u64) {
         let mut draw = Draw::new();
         let mut next = Instant::now();
+        let mut pace = Pace::default();
         loop {
             // as often as the panel shows a picture, also after a round that took long
             next = (next + PICTURE).max(Instant::now());
             sleep(next.saturating_duration_since(Instant::now()));
+            let woke = Instant::now();
             // the pointer goes on by the clock, and a touch that is over can have been a tap
             if self.in_window(number, State::tick).is_none() {
-                return;
+                break;
             }
-            self.window_show(number, &mut draw);
+            let wrote = self.window_show(number, &mut draw);
+            let late = woke.saturating_duration_since(next);
+            pace.round(PICTURE, late, woke.elapsed(), wrote);
         }
+        // what the Push did, from real use: no test has its processor, shared with Live
+        log!("window: drew {pace}");
     }
 
     /// Asks the plugins' part, until the layout ends or another one is open.
@@ -574,11 +588,11 @@ impl Push {
         Step::Has(window, bundle, device)
     }
 
-    /// The picture and the lights, if something is new.
-    fn window_show(&self, number: u64, draw: &mut Draw) {
+    /// The picture and the lights, if something is new. true: a picture went to the screen.
+    fn window_show(&self, number: u64, draw: &mut Draw) -> bool {
         let now = Instant::now();
         let Some(open) = self.in_window(number, |s| s.open) else {
-            return;
+            return false;
         };
         // a message was over our picture, and has gone
         let covered = self.osd.shown.load(Ordering::SeqCst);
@@ -600,7 +614,7 @@ impl Push {
             None => draw.head = None,
         }
         let Some(shot) = self.in_window(number, |s| s.shot(draw.head.as_ref(), now)) else {
-            return;
+            return false;
         };
         let new = draw.drawn.as_ref() != Some(&shot);
         if new {
@@ -610,7 +624,7 @@ impl Push {
         // with the lock: after `window_stop` nothing of ours goes to the Push
         let s = lock(&self.window.0);
         if !s.active || s.number != number {
-            return;
+            return false;
         }
         if new {
             let done = self.write(&draw.frame);
@@ -642,5 +656,6 @@ impl Push {
                 let _ = self.midi.note(0, note, light);
             }
         }
+        new
     }
 }

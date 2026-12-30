@@ -303,6 +303,8 @@ The screen of the Push can show the window that the plugin has on a computer. Fo
 - **Left button** and **Right button:** the mouse button is down for as long as a finger presses the pad. Hold the left button and use the stick: that is a drag.
 - **Wheel:** hold this pad and push the stick up or down. A short press of it alone is the middle mouse button.
 - Knob 3 sets the speed of the stick, in 9 steps.
+- Knob 4 sets its acceleration, in 5 steps: how much faster the pointer gets as you push farther. Turn it to the left for less. The screen says the step.
+- You can leave the finger on the stick between two moves. A finger that has just landed is read at once sideways, and a moment later up and down.
 - The pointer shows what the mouse does: amber with the left button down, red with the right one, blue while the stick is the wheel.
 
 - The screen shows a part of the window, and the part follows the pointer. Button 3 **ZOOM** shows more of the window, or less.

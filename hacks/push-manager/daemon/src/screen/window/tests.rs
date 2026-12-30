@@ -435,10 +435,16 @@ fn device_view_again_opens_the_window_and_once_more_gives_push_back() {
     b.hears("tell w1 up 3\n");
     b.controller(0, CC_SCREEN_BOT_4, 127);
     until("HOLD", || b.count("tell w1 down 1\n") == 2);
-    // knob 3 sets the speed of the stick
-    let speed = b.state(|s| s.speed);
+    // knob 3 sets the speed of the stick, knob 4 how it grows
+    let feel = b.state(|s| s.feel);
     b.p.button(0, CC_ENCODER_3, 12);
-    assert_eq!(b.state(|s| s.speed), speed + 1);
+    b.p.button(0, CC_ENCODER_4, 116);
+    let set = b.state(|s| s.feel);
+    assert_eq!(
+        (set.speed, set.curve),
+        (feel.speed + 1, feel.curve - 1),
+        "{set:?}"
+    );
 
     // Device View once more: Push has its own view again, and nothing was pressed into Live
     b.press(CC_DEVICE_VIEW);
@@ -461,7 +467,11 @@ fn device_view_again_opens_the_window_and_once_more_gives_push_back() {
     until("the layout again", || b.p.window.active());
     b.hears("tell w1 strip 0 0 100\nat 484 80\n");
     assert_eq!(b.count("open A.vst3 7"), 2);
-    assert_eq!(b.state(|s| s.speed), speed + 1, "the speed is the player's");
+    assert_eq!(
+        b.state(|s| s.feel),
+        set,
+        "the stick is as the player set it"
+    );
 }
 
 #[test]

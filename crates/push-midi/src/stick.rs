@@ -12,8 +12,16 @@
 //! stands. The way comes from the caller's clock and not from how often the pad speaks, so the
 //! pointer goes evenly, also when the pad says nothing new.
 //!
-//! - A finger rolls when it lands. For a moment the stick follows it, but only as fast as a finger
-//!   rolls: a finger that pushes at once is faster, and moves the pointer at once.
+//! - A finger that lands is not at rest yet (recorded): what the pad feels of it goes up the pad for
+//!   a moment, about 1 mm in 30 ms, and then towards the hand as the finger gets flat, about 2 mm
+//!   until 140 ms. So far the stick goes with it, up and down only. Sideways, and farther than that,
+//!   is a push, and moves the pointer at once.
+//! - Full speed is no farther away than a finger can lean without sliding. A pad is sticky: a finger
+//!   that must slide for its speed starts late and goes in jerks.
+//! - A finger needs time for its way, and the pointer would trail it: a tenth of a second for the
+//!   first pixel, recorded. So while the finger pushes on, the pointer is ahead by what it would go
+//!   in `lead_ms`. Only on the way out, and never twice for the same speed: a hand that trembles
+//!   cannot pump the pointer on.
 //! - A pad has no spring, and a finger that slid away does not come back by itself. So the stick
 //!   comes to the finger: for each part of the way that the finger comes back, the stick comes
 //!   `back` parts towards it. A finger that lets go a little stops the pointer, and where it is then
@@ -99,7 +107,7 @@ pub struct Numbers {
     pub band: f32,
     /// So near to the stick, and the pointer stands. A finger at rest trembles by less.
     pub dead: f32,
-    /// So far from it, and the pointer is as fast as it gets.
+    /// So far from it, and the pointer is as fast as it gets. Not farther than a finger leans.
     pub full: f32,
     /// That speed, in pixels a second.
     pub top: f32,
@@ -108,8 +116,11 @@ pub struct Numbers {
     pub curve: f32,
     /// A finger that lands rolls for so long.
     pub settle_ms: u64,
-    /// And so fast, in pads a second: the stick follows it that fast, and no faster.
+    /// And so far at most, towards the hand: so far the stick goes with it.
     pub roll: f32,
+    /// Before that it goes up its pad, for so long and so far at most.
+    pub rise_ms: u64,
+    pub rise: f32,
     /// A finger that went less than this has not moved.
     pub still: f32,
     /// For each part of the way that the finger comes back towards the stick, the stick comes so
@@ -122,6 +133,8 @@ pub struct Numbers {
     pub rest_ms: u64,
     /// The speed follows the finger in about this time: the pad counts in steps.
     pub smooth_ms: f32,
+    /// While the finger pushes on, the pointer is ahead by its way of so long. 0: it trails.
+    pub lead_ms: f32,
     /// A button pad is pressed from this velocity or this pressure on.
     pub press: u8,
     /// A pad without a finger for so long has let its button go. Shorter: the finger only lost it.
@@ -141,16 +154,24 @@ impl Default for Numbers {
             bend: 171.0,
             slide: 127.0,
             band: 0.72,
-            dead: 0.025,
-            full: 0.20,
-            top: 1200.0,
-            curve: 2.0,
+            // 0.4 mm: controller 74 of a finger at rest moves by 2 of its steps, 0.3 mm
+            dead: 0.015,
+            // 3.5 mm
+            full: 0.125,
+            // the first numbers gave 550 to 1200 from 4 mm on, and the owner said: less
+            top: 500.0,
+            curve: 1.4,
             settle_ms: 200,
-            roll: 0.7,
+            // 3.4 mm: the owner's finger rolls 1.7 to 2.5 mm
+            roll: 0.12,
+            // and it goes up 0.8 to 1.3 mm first, in 18 to 35 ms
+            rise_ms: 60,
+            rise: 0.06,
             still: 0.015,
             back: 3.0,
             rest_ms: 300,
-            smooth_ms: 25.0,
+            smooth_ms: 8.0,
+            lead_ms: 50.0,
             press: 12,
             hold_ms: 40,
             wheel: 30.0,
@@ -189,8 +210,11 @@ struct Finger {
     stick: (f32, f32),
     /// The farthest that the finger was from the stick, since the stick stands there.
     peak: f32,
-    /// Until then the finger rolls: it has just landed.
+    /// Until then the finger rolls: it has just landed. And where it landed, up its pad.
     settles: u64,
+    landed: f32,
+    /// The fastest that the pointer was told to go since it stood: the lead for it is given.
+    led: f32,
     /// The finger let go, and can still be on its way back.
     home: Option<Home>,
 }
@@ -209,9 +233,9 @@ impl Finger {
         (self.x, self.y.unwrap_or(self.stick.1))
     }
 
-    /// The stick stands where the finger is.
+    /// The stick stands where the finger is, and the pointer stands.
     fn here(&mut self) {
-        (self.stick, self.peak) = (self.place(), 0.0);
+        (self.stick, self.peak, self.led) = (self.place(), 0.0, 0.0);
     }
 
     /// It let go, and it comes back towards where the stick stood before: the stick comes with it.
@@ -357,6 +381,11 @@ impl Stick {
         self.n.top = top.max(0.0);
     }
 
+    /// Another way for the speed to grow, as `Numbers::curve`. The player chooses it too.
+    pub fn shape(&mut self, curve: f32) {
+        self.n.curve = curve.clamp(0.25, 8.0);
+    }
+
     /// A pad said something at `at`, in milliseconds of any clock that never goes back.
     pub fn hear(&mut self, at: u64, pad: Pad) -> Outs {
         let mut said = Said::default();
@@ -409,7 +438,7 @@ impl Stick {
                 if let Some(finger) = self.finger.as_mut().filter(|f| f.channel == channel) {
                     if finger.y.is_none() {
                         // its first word: the finger landed there
-                        finger.stick.1 = y;
+                        (finger.stick.1, finger.landed) = (y, y);
                     }
                     finger.y = Some(y);
                 }
@@ -482,6 +511,8 @@ impl Stick {
                     stick: place,
                     peak: 0.0,
                     settles: at.saturating_add(self.n.settle_ms),
+                    landed: place.1,
+                    led: 0.0,
                     home: None,
                 }
             }
@@ -593,41 +624,48 @@ impl Stick {
             stick.0 += (place.0 - stick.0) * part;
             stick.1 += (place.1 - stick.1) * part;
         };
+        if at < finger.settles {
+            // it has just landed: up its pad for a moment, then towards the hand as it gets flat.
+            // So far the stick goes with it. Sideways and farther is a push, and counts at once
+            let began = finger.settles.saturating_sub(n.settle_ms);
+            let stick = finger.stick.1;
+            if place.1 < stick {
+                finger.stick.1 = place.1.max(finger.landed - n.roll).min(stick);
+            } else if at.saturating_sub(began) < n.rise_ms {
+                finger.stick.1 = place.1.min(finger.landed + n.rise).max(stick);
+            }
+            if finger.stick.1 != stick {
+                // the stick came nearer: that is not the finger that came back
+                finger.peak = finger.peak.min(far(place, finger.stick));
+            }
+        }
         // what is left of the way, after what the finger came back
         let mut left = f32::MAX;
-        if at < finger.settles {
-            // it rolls: the stick goes with it, as fast as a roll is
-            let (way, reach) = (far(place, finger.stick), n.roll * seconds);
-            let part = if way > reach { reach / way } else { 1.0 };
+        finger.comes_back(at, n.rest_ms);
+        let way = far(place, finger.stick);
+        if way <= n.dead {
+            // the pointer stands: the stick comes to where the finger rests
+            let part = (ms as f32 / n.rest_ms.max(1) as f32).min(1.0);
             towards(&mut finger.stick, part);
-            finger.peak = far(place, finger.stick);
+            (finger.peak, finger.led) = (far(place, finger.stick), 0.0);
         } else {
-            finger.comes_back(at, n.rest_ms);
-            let way = far(place, finger.stick);
-            if way <= n.dead {
-                // the pointer stands: the stick comes to where the finger rests
-                let part = (ms as f32 / n.rest_ms.max(1) as f32).min(1.0);
-                towards(&mut finger.stick, part);
-                finger.peak = far(place, finger.stick);
-            } else {
-                // it pushes: where the stick stood before that counts no more
-                finger.home = None;
-                finger.peak = finger.peak.max(way);
-                // the finger came back by so much, and the stick came towards it
-                let came = (finger.peak - way - n.still).max(0.0);
-                left = way - n.back * came;
-                if came > 0.0 && n.back > 0.0 && left <= n.dead {
-                    // it let go: the stick stands where the finger is, and the pointer stands at
-                    // once, as for a finger in the air. It is on its target now
-                    (self.speed, self.rest) = ((0.0, 0.0), (0.0, 0.0));
-                    let stood = finger.stick;
-                    finger.home = Some(Home {
-                        place: stood,
-                        near: way,
-                        since: at,
-                    });
-                    finger.here();
-                }
+            // it pushes: where the stick stood before that counts no more
+            finger.home = None;
+            finger.peak = finger.peak.max(way);
+            // the finger came back by so much, and the stick came towards it
+            let came = (finger.peak - way - n.still).max(0.0);
+            left = way - n.back * came;
+            if came > 0.0 && n.back > 0.0 && left <= n.dead {
+                // it let go: the stick stands where the finger is, and the pointer stands at
+                // once, as for a finger in the air. It is on its target now
+                (self.speed, self.rest) = ((0.0, 0.0), (0.0, 0.0));
+                let stood = finger.stick;
+                finger.home = Some(Home {
+                    place: stood,
+                    near: way,
+                    since: at,
+                });
+                finger.here();
             }
         }
         let out = (place.0 - finger.stick.0, place.1 - finger.stick.1);
@@ -664,6 +702,13 @@ impl Stick {
         } else {
             (0.0, 0.0)
         };
+        if pace > finger.led {
+            // it pushes on: the pointer is ahead by its way of `lead_ms`, for what is new of the speed
+            let ahead = (pace - finger.led) / pace * n.lead_ms.max(0.0) / 1000.0;
+            self.rest.0 += want.0 * ahead;
+            self.rest.1 += want.1 * ahead;
+            finger.led = pace;
+        }
         let blend = 1.0 - (-(ms.min(STALL_MS) as f32) / n.smooth_ms.max(0.001)).exp();
         self.speed.0 += (want.0 - self.speed.0) * blend;
         self.speed.1 += (want.1 - self.speed.1) * blend;
