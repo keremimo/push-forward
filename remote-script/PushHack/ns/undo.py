@@ -27,7 +27,7 @@ EDITS = {
              "double", "transpose", "clear_automation"),
     "device": ("delete", "move", "set_active", "reset_param"),
     "track": ("create", "reset"),
-    "notes": ("pad_to_track", "slices_to_drum_rack", "set_simpler", "copy_drum_pad"),
+    "notes": ("pad_to_track", "slices_to_drum_rack", "set_simpler", "copy_drum_pad", "clear_drum_pad"),
     "browser": ("load", "load_sample", "load_uri", "load_plugin", "load_on"),
     "transport": ("capture_midi",),
 }

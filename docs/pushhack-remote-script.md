@@ -209,7 +209,7 @@ Drum Rack. Track indexes after the source shift by one. By `clip_id`, the select
 
 ### notes
 `scale`, `set_scale {root, name, mode}`, `drum_pads {track, device, filled}` (`filled: true` lists only
-pads that hold a chain; each pad has the `color` and `chain_id` of its first chain, or `null`), `copy_drum_pad {device_id, from, to}` (notes; what is on `to` goes),
+pads that hold a chain; each pad has the `color` and `chain_id` of its first chain, or `null`), `copy_drum_pad {device_id, from, to}` (notes; what is on `to` goes), `clear_drum_pad {note}` (what is on the pad goes),
 `set_drum_pad {note, mute, solo}`, `select_drum_pad {note}`,
 `pad_to_track {note}` (a new MIDI track with that pad's chain, inserted after the source track),
 `slices` (Simpler), `set_simpler {playback_mode: 0 classic | 1 one-shot | 2 slicing}`,
@@ -315,11 +315,13 @@ The data is in the topics:
 | Topic | Data |
 |---|---|
 | `own.window` | `{track, scene, total_tracks, total_scenes, tracks, scenes, grid}`. `tracks`: `{id, ref, name, color, kind, playing, fired, arm, mute, solo}`. `scenes`: `{id, name, color, triggered}`. `grid[scene][track]`: `{id, name, color, playing, triggered, recording, midi}`, `null` (empty) or `false` (empty, no stop button) |
-| `own.track` | as `track.get` without `meters`, and `devices: [{id, name, class, type, on, chains, drums}]`, `drum_rack` (the `id` of the first one, also in a rack), `playing_slot`, `fired_slot`, `clip_id`. `volume`, `pan` and `sends` have `id` and `auto` |
-| `own.device` | `{id, name, class, type, on, track, index, path, params, chains, drums, macros, parent, siblings}`. `params`: as `device.params`, with `id`, `default` and `auto` (0 no automation, 1 it plays, 2 turned by hand). `path`: the racks and chains around it, from the track down. `chains`: `{id, name, color, mute, solo, volume, devices}`. `parent`: `{device_id, chain_id}` or `null` |
+| `own.track` | as `track.get` without `meters`, and `devices: [{id, name, class, type, on, chains, drums, instrument}]` (`type`: 1 instrument, 2 audio effect, 4 MIDI effect; `chains`: how many; `instrument`: only for a rack, the class of the first instrument in it, or `null`), `drum_rack` (the `id` of the first one, also in a rack), `playing_slot`, `fired_slot`, `clip_id`. `volume`, `pan` and `sends` have `id` and `auto` |
+| `own.device` | `{id, name, class, type, on, track, index, path, params, chains, drums, macros, parent, siblings}`. `params`: as `device.params`, with `id`, `default` and `auto` (0 no automation, 1 it plays, 2 turned by hand). `path`: the racks and chains around it, from the track down. `chains`: `{id, name, color, mute, solo, volume, devices}`, no `volume` if there are more than 32. `devices` and `siblings`: `{id, name, type, on, chains}`. `parent`: `{device_id, chain_id}` or `null` |
 | `own.clip` | `{id, track, scene, name, color, midi, length, looping, loop_start, loop_end, start, end, signature, launch_mode, launch_quantization, legato, muted, playing, triggered, recording, overdub, automation}`, and for audio `warping, warp_mode, gain, gain_text, pitch, fine` |
 | `own.play` | `{playing, beat, tempo, pos}`: `pos` is the place in the own clip, in beats, or `null` |
 | `own.notes` | `{clip_id, from, to, notes: [[id, pitch, start, length, velocity, mute, chance]]}`. 2000 at most, then `more: true` |
+| `own.drums` | the first drum rack of the own track, also in a rack: `{device_id, selected, pads: [{note, name, mute, solo, color, chain_id}]}`, only pads with a sound. `selected` is the note of the pad selected in Live |
+| `own.slices` | the first Simpler in slicing mode on the own track, not in a rack: the `notes.slices` data and `device_id`. The first slice plays with note 36 |
 
 ### debug
 `dir {root: "Live"|"song"|"app", path}`: names of Live's Python API (read only). Use it to check that
@@ -342,6 +344,7 @@ this Live has a property before you rely on it.
 | `own.play` | see `own` | every tick |
 | `own.window`, `own.track`, `own.device`, `own.clip` | see `own` | 2 ticks |
 | `own.notes` | see `own` | 3 ticks |
+| `own.drums`, `own.slices` | see `own` | 5 ticks |
 
 A tick is about 100 ms (Live calls the script about 10 times a second).
 
@@ -386,6 +389,11 @@ topics went on.
 Script 0.7.0, Live 13.0b32 (AbletonOS 4.2), a small test Set: all commands and topics of `own`, `undo`, and the new ones of `session`, `clip`,
 `device`, `track`, `notes`, `transport` and `browser`, with the steps of Undo of each. In that Live, a recording that a script
 deletes, and then Undo, ended Live if both were in one step. Since 0.7.0 they are two steps.
+
+Times in Live on that Push, for one build: `own.window` 0.6 ms for 8 x 8, 2 ms for 16 x 16 and 31 ms for 64 x 64 full of clips (so it comes about every
+0.7 seconds then), `own.track` 0.5 ms, `own.device` 1 ms with 195 parameters and 4.5 ms for a drum rack with 128 chains, `own.drums` 0.2 to 0.6 ms, the others 0.1 ms. A
+command that changes one value takes less than 1 ms. A new, copied or deleted clip takes 5 to 25 ms, a scene 60 ms, a track 90 to 115 ms, an effect 70 ms, a kit
+700 ms: that is Live's own time. `browser.open` takes 1 to 9 ms, 32 ms for Samples (5250 items), and 40 ms for the effects the first time.
 
 ## Limits and safety
 

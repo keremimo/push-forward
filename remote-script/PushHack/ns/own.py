@@ -7,16 +7,19 @@
 from ..errors import CommandError
 from ..registry import NULL
 from . import device as devices
+from . import notes as sounds
 from . import track as tracks
 from .common import (MAX_DEPTH, bad, chains_of, clip_of, color_int, device_of, devices_in, index_of, known,
                      mixer_params, parent_of, safe, to_float, to_int, track_of)
 
 MAX_SIDE = 64
 MAX_NOTES = 2000
+MAX_VOLUMES = 32          # chains. 128 volumes cost 2 ms
 GONE = "id:0"
+INSTRUMENT = 1             # Device.type
 
 # a key of own.set -> the topics that show it
-SHOWN_IN = {"track": ("own.track",), "device_id": ("own.device",), "clip_id": ("own.clip", "own.play", "own.notes"),
+SHOWN_IN = {"track": ("own.track", "own.drums", "own.slices"), "device_id": ("own.device",), "clip_id": ("own.clip", "own.play", "own.notes"),
             "window": ("own.window",), "notes": ("own.notes",)}
 
 
@@ -72,15 +75,22 @@ def window(song, w):
             "grid": [[_cell(col[i]) if i < len(col) else None for col in slots] for i in range(len(ss))]}
 
 
+def _on_track(dev):
+    out = dict(_short(dev), **{"class": safe(lambda: dev.class_name, ""), "drums": _is_drums(dev)})
+    if out["chains"] and not out["drums"]:
+        out["instrument"] = next((d.class_name for c in chains_of(dev) for d in devices_in(c)
+                                  if int(d.type) == INSTRUMENT and not (d.can_have_chains and not _is_drums(d))), None)
+    return out
+
+
 def track(song, t):
     out = tracks.get(song, {"track": "id:%d" % known("track", t)})
     del out["meters"]          # another one in each tick. The topic "meters" has them
     for d, p in zip([out["volume"], out["pan"]] + out["sends"], mixer_params(t)):
         d.update(id=known("param", p), auto=_auto(p))
-    out["devices"] = [dict(_short(d), **{"class": safe(lambda: d.class_name, ""),
-                                         "drums": _is_drums(d)})
-                      for d in t.devices]
-    out["drum_rack"] = next((known("device", d) for d in devices_in(t) if _is_drums(d)), None)
+    out["devices"] = [_on_track(d) for d in t.devices]
+    kit = _drum_rack(t)
+    out["drum_rack"] = known("device", kit) if kit is not None else None
     clip = _playing_clip(t)
     out["clip_id"] = known("clip", clip) if clip is not None else None
     return out
@@ -103,8 +113,18 @@ def _volume(chain):
     return None if p is None else dict(tracks._param(p), id=known("param", p))
 
 
+def _chain(c, with_volume):
+    out = {"id": known("chain", c), "name": safe(lambda: c.name, ""), "color": color_int(c),
+           "mute": bool(safe(lambda: c.mute, False)), "solo": bool(safe(lambda: c.solo, False)),
+           "devices": [dict(_short(d), drums=_is_drums(d)) for d in safe(lambda: list(c.devices), [])]}
+    if with_volume:
+        out["volume"] = _volume(c)
+    return out
+
+
 def device(song, dev):
     way, t = _way_to(dev)
+    chains = chains_of(dev)
     holder = way[-1] if way else t
     beside = safe(lambda: list(holder.devices), [])
     ids = [known("chain" if i % 2 else "device", x) for i, x in enumerate(way)]
@@ -112,14 +132,24 @@ def device(song, dev):
         "class": safe(lambda: dev.class_name, ""), "track": tracks.ref_of(song, t), "index": index_of(beside, dev),
         "path": [{"id": n, "name": safe(lambda: x.name, "")} for n, x in zip(ids, way)],
         "params": [_param(i, p) for i, p in enumerate(dev.parameters)],
-        "chains": [{"id": known("chain", c), "name": safe(lambda: c.name, ""), "color": color_int(c),
-                    "mute": bool(safe(lambda: c.mute, False)), "solo": bool(safe(lambda: c.solo, False)),
-                    "volume": _volume(c),
-                    "devices": [dict(_short(d), drums=_is_drums(d)) for d in safe(lambda: list(c.devices), [])]}
-                   for c in chains_of(dev)],
+        "chains": [_chain(c, len(chains) <= MAX_VOLUMES) for c in chains],
         "drums": _is_drums(dev), "macros": safe(lambda: int(dev.visible_macro_count), 0),
         "parent": {"device_id": ids[-2], "chain_id": ids[-1]} if way else None,
         "siblings": [_short(d) for d in beside]})
+
+
+def drums(rack):
+    pads = []
+    for p in rack.drum_pads:
+        cs = p.chains
+        if len(cs):
+            pads.append({"note": int(p.note), "name": p.name, "mute": bool(p.mute), "solo": bool(p.solo),
+                         "color": color_int(cs[0]), "chain_id": known("chain", cs[0])})
+    return {"device_id": known("device", rack), "selected": safe(lambda: int(rack.view.selected_drum_pad.note)), "pads": pads}
+
+
+def slices(simpler):
+    return dict(sounds.slices_of(simpler), device_id=known("device", simpler))
 
 
 def clip(song, c):
@@ -154,6 +184,14 @@ def notes(c, part):
 
 
 # ---- what is picked ----
+def _drum_rack(t):
+    return next((d for d in devices_in(t) if _is_drums(d)), None)
+
+
+def _sliced(t):
+    return next((d for d in t.devices if hasattr(d, "sample") and safe(lambda: int(d.playback_mode)) == sounds.SLICING), None)
+
+
 def _playing_clip(t):
     i = safe(lambda: int(t.playing_slot_index), -1)
     slot = safe(lambda: t.clip_slots[i]) if i >= 0 else None
@@ -266,6 +304,17 @@ class Own(object):
             return NULL
         return _or_null(self._clip, song, lambda c: notes(c, part) if c.is_midi_clip else NULL)
 
+    def drums(self, song):
+        return self._part_of_track(song, _drum_rack, drums)
+
+    def slices(self, song):
+        return self._part_of_track(song, _sliced, slices)
+
+    def _part_of_track(self, song, find, build):
+        t = _found(self._track, song)
+        x = find(t) if t is not None else None
+        return NULL if x is None else build(x)
+
     def play(self, song):
         c = _found(self._clip, song)
         return {"playing": bool(song.is_playing), "beat": round(float(song.current_song_time), 3),
@@ -294,3 +343,5 @@ def register(reg):
     reg.topic("own.clip", own.clip, every=2)
     reg.topic("own.play", own.play, every=1)
     reg.topic("own.notes", own.notes, every=3)
+    reg.topic("own.drums", own.drums, every=5)
+    reg.topic("own.slices", own.slices, every=5)

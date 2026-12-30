@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from lom import Chain, Clip, Device, Note, Pad, Slot, Track, steps, with_live  # noqa: E402
+from lom import LOG, Chain, Clip, Device, Note, Pad, Slot, steps, with_live  # noqa: E402
 from test_lom_namespaces import Base  # noqa: E402
 
 
@@ -354,6 +354,10 @@ class DeviceTest(SurfaceCase):
         none.chains = []
         self.fails("notes", "copy_drum_pad", "bad_pad", **dict(n, **{"from": 43, "to": 36}))
         self.fails("notes", "copy_drum_pad", "bad_pad", **dict(n, **{"from": 36, "to": 128}))
+        self.fails("notes", "clear_drum_pad", "bad_pad", note=43, **n)
+        del LOG[:]
+        self.ok("notes", "clear_drum_pad", note=42, **n)
+        self.assertEqual((hat.chains, len(steps())), ([], 1))
         self.ok("notes", "pad_to_track", note=36, **n)
         self.assertIs(self.view.selected_track, self.keys)
 

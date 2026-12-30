@@ -386,6 +386,10 @@ class Pad(object):
     def __init__(self, note, name="Pad"):
         self.note, self.name, self.mute, self.solo, self.chains = note, name, False, False, [object()]
 
+    def delete_all_chains(self):
+        self.chains = []
+        did("delete_all_chains")
+
 
 class Name(object):
     def __init__(self, display_name):

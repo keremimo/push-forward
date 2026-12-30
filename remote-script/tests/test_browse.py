@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from lom import Chain, Clip, Device, Item, Pad, steps  # noqa: E402
+from lom import Chain, Device, Item, Pad, steps  # noqa: E402
 from test_surface import SurfaceCase  # noqa: E402
 from PushHack.ns import load  # noqa: E402
 

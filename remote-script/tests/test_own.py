@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from lom import Chain, Clip, Device, Note, Pad, Slot, Track  # noqa: E402
 from test_lom_namespaces import Base  # noqa: E402
 
-TOPICS = ["own.window", "own.track", "own.device", "own.clip", "own.play", "own.notes"]
+TOPICS = ["own.window", "own.track", "own.device", "own.clip", "own.play", "own.notes", "own.drums", "own.slices"]
 
 
 class OwnCase(Base):
@@ -173,7 +173,8 @@ class DataTest(OwnCase):
         self.assertEqual((d["volume"]["auto"], d["pan"]["auto"], [x["auto"] for x in d["sends"]]), (0, 1, [0, 2]))
         self.assertEqual(d["devices"], [
             {"id": self.synth._live_ptr, "name": "Synth", "class": "Synth", "type": 1, "on": False, "chains": 0, "drums": False},
-            {"id": self.rack._live_ptr, "name": "Rack", "class": "Rack", "type": 1, "on": True, "chains": 2, "drums": False}])
+            {"id": self.rack._live_ptr, "name": "Rack", "class": "Rack", "type": 1, "on": True, "chains": 2, "drums": False,
+             "instrument": "Inner"}])
         self.assertIsNone(d["drum_rack"])
         self.assertNotIn("meters", d)       # else it is another one in each tick
 
@@ -183,6 +184,46 @@ class DataTest(OwnCase):
         self.listen("own.track")
         self.set(track=0)
         self.assertEqual(self.one("own.track")["drum_rack"], kit._live_ptr)
+
+    def kit(self):
+        kick, hat, none = Pad(36, "Kick"), Pad(42, "Hat"), Pad(43, "")
+        kick.chains, hat.chains, none.chains, hat.mute = [Chain("k", [Device("Drum Sampler")])], [Chain("h")], [], True
+        kit = Device("Kit", drum_pads=[kick, hat, none])
+        kit.view.selected_drum_pad = none
+        return kit
+
+    def test_drums(self):
+        kit = self.kit()
+        self.chain.devices.append(kit)
+        self.listen("own.drums")
+        self.set(track=0)
+        d = self.one("own.drums", 6)
+        kick, hat, _ = kit.drum_pads
+        self.assertEqual(d, {"device_id": kit._live_ptr, "selected": 43, "pads": [
+            {"note": 36, "name": "Kick", "mute": False, "solo": False, "color": 5, "chain_id": kick.chains[0]._live_ptr},
+            {"note": 42, "name": "Hat", "mute": True, "solo": False, "color": 5, "chain_id": hat.chains[0]._live_ptr}]})
+        self.set(track=1)
+        self.assertEqual(self.got("own.drums", 6), [None])
+
+    def test_slices(self):
+        simpler = Device("Simpler")
+        simpler.playback_mode, simpler.slicing_playback_mode = 2, 0
+        simpler.sample = type("S", (), {"slices": [0, 500, 900], "length": 1000})()
+        self.bass.devices.insert(1, simpler)
+        self.listen("own.slices")
+        self.set(track=0)
+        self.assertEqual(self.one("own.slices", 6), {"device_id": simpler._live_ptr, "playback_mode": 2, "slicing_mode": 0,
+                                                     "slices": [0, 500, 900], "length": 1000})
+        simpler.playback_mode = 0
+        self.assertEqual(self.got("own.slices", 6), [None])
+
+    def test_the_instrument_in_a_rack(self):
+        effect, small = Device("Amp"), Device("Small", chains=[Chain("x", [Device("Wavetable")])])
+        effect.type = 2
+        self.chain.devices = [effect, small]
+        self.listen("own.track")
+        self.set(track=0)
+        self.assertEqual([d.get("instrument") for d in self.one("own.track")["devices"]], [None, "Wavetable"])
 
     def test_device_in_a_rack(self):
         self.listen("own.device")
@@ -212,6 +253,13 @@ class DataTest(OwnCase):
         self.assertEqual(d["chains"][0]["volume"], {"id": v._live_ptr, "v": 0.85, "min": 0.0, "max": 1.0, "display": v.str_for_value(0.85)})
         self.chain.devices.append(Device("Small", chains=[Chain("x", []), Chain("y", [])]))
         self.assertEqual([x["chains"] for x in self.one("own.device")["chains"][0]["devices"]], [0, 0, 2])
+
+    def test_many_chains_have_no_volume(self):
+        """128 of them cost 2 ms in Live."""
+        self.rack.chains = [Chain("c%d" % i) for i in range(33)]
+        self.listen("own.device")
+        self.set(device_id=self.rack._live_ptr)
+        self.assertNotIn("volume", self.one("own.device")["chains"][0])
 
     def test_midi_and_audio_clip(self):
         self.listen("own.clip")

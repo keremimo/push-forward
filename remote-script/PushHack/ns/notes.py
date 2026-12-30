@@ -1,6 +1,5 @@
 # notes: the Set's scale, drum pads and Simpler slices.
 
-from ..errors import CommandError
 from .common import bad, color_int, device_of, known, safe, to_int
 from .keep import Held
 
@@ -103,6 +102,14 @@ def copy_drum_pad(song, msg):
     dev.copy_pad(a, b)
 
 
+def clear_drum_pad(song, msg):
+    """What is on the pad goes."""
+    _, p = _pad_at(song, msg)
+    if not len(safe(lambda: list(p.chains), [])):
+        raise bad("bad_pad")
+    p.delete_all_chains()
+
+
 def pad_to_track(song, msg):
     """Move a drum pad's chain into a new MIDI track. By device_id, what is selected on the Push comes back."""
     _, p = _pad_at(song, msg)
@@ -122,7 +129,10 @@ def _simpler(song, msg):
 
 
 def slices(song, msg):
-    dev = _simpler(song, msg)
+    return slices_of(_simpler(song, msg))
+
+
+def slices_of(dev):
     sample = dev.sample
     return {"playback_mode": safe(lambda: int(dev.playback_mode)),
             "slicing_mode": safe(lambda: int(dev.slicing_playback_mode)),
@@ -158,6 +168,7 @@ def register(reg):
     reg.command("notes", "drum_pads", drum_pads)
     reg.command("notes", "set_drum_pad", set_drum_pad)
     reg.command("notes", "copy_drum_pad", copy_drum_pad)
+    reg.command("notes", "clear_drum_pad", clear_drum_pad)
     reg.command("notes", "select_drum_pad", select_drum_pad)
     reg.command("notes", "pad_to_track", pad_to_track)
     reg.command("notes", "slices", slices)
