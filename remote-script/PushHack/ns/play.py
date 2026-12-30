@@ -27,6 +27,7 @@ clock = time.monotonic
 LEASE = 5.0
 SWEEP = 50              # ticks between two looks for tracks nobody plays
 MARK = "pushhack.play"
+MAX_GIVEN = 8
 MONITOR_IN = 0
 ALL_INS = "All Ins"
 FROM_PUSH = "FromPush"
@@ -55,14 +56,50 @@ def _put_back(t, before, port):
     safe(lambda: t.set_data(MARK, None))
 
 
+class Given(object):
+    """Loans that are over. Undo in Live brings our input back, but not the mark, and then nobody would give it
+    back: the track is silent, or plays only what the add-on sends."""
+
+    def __init__(self):
+        self._loans = []
+        self._undone = []
+
+    def add(self, loan):
+        self._loans = [x for x in self._loans if x.track != loan.track][-(MAX_GIVEN - 1):] + [loan]
+
+    def before(self, t, port):
+        """What the track had when it got this input from us. None: we did not, or the user picked it again."""
+        return next((x.before for x in self._undone if x.track == t and x.port == port), None)
+
+    def look(self, song):
+        """Undo makes Redo possible. A pick of the user ends it."""
+        for x in list(self._loans):
+            if id_of(x.track) is None:
+                self._loans.remove(x)
+            elif _input(x.track)["type"] == x.port:
+                self._loans.remove(x)
+                if song.can_redo:
+                    self._undone.append(x)
+
+    def put_back(self, held):
+        """Not at once: a change ends Redo."""
+        undone, self._undone = self._undone, []
+        for x in undone:
+            if id_of(x.track) is not None and not held(x.track):
+                _put_back(x.track, x.before, x.port)
+                self.add(x)
+
+
 class Loan(object):
     """A track with an input of ours, and what it had before."""
 
-    def __init__(self, t, port):
+    def __init__(self, t, port, given=None):
         before = _input(t)
         old = safe(lambda: t.get_data(MARK, None))
         if isinstance(old, dict) and before["type"] in (old.get("port"), ""):
             before = {"type": old.get("type", ""), "channel": old.get("channel", "")}
+        elif before["type"] == port:
+            before = (given and given.before(t, port)) or {"type": "", "channel": ""}      # "": Live's first, All Ins
         self.track, self.port, self.before = t, port, before
         # first the mark: Live can end between the two
         safe(lambda: t.set_data(MARK, dict(before, port=port)))
@@ -102,17 +139,19 @@ class Play(object):
         self._apart = True
         self._until = 0.0
         self._ticks = 0
+        self._given = Given()
 
     def _end_push(self, song):
         loan, self._push = self._push, None
-        if loan is not None:
-            loan.end(song)
+        if loan is not None and loan.end(song):
+            self._given.add(loan)
 
     def _give(self, song):
         self._end_push(song)
         loan, self._own = self._own, None
         if loan is None or not loan.end(song):
             return False
+        self._given.add(loan)
         if song.view.selected_track != loan.track:      # else it is Push's
             loan.track.implicit_arm = False
         return True
@@ -147,7 +186,8 @@ class Play(object):
                     "side": "input", "what": "type", "want": [port], "changed": [],
                     "options": _names(_available(t, "input", "types") or [])})
             self._give(song)
-            self._own = Loan(t, port)
+            self._given.look(song)
+            self._own = Loan(t, port, self._given)
         self._apart = msg.get("apart", True) is not False
         self._until = clock() + LEASE
         self._look(song)
@@ -163,9 +203,11 @@ class Play(object):
                 self._give(song)
             else:
                 self._look(song)
+        self._given.look(song)
         self._ticks += 1
         if self._ticks % SWEEP:
             return
+        self._given.put_back(lambda t: any(x is not None and x.holds(t) for x in (self._own, self._push)))
         for t in song.tracks:
             if any(x is not None and x.holds(t) for x in (self._own, self._push)):
                 continue

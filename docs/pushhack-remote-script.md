@@ -108,6 +108,7 @@ as its input. It sounds without its Arm button, together with its clips, and an 
 Call `take` again every 2 seconds while you play. After 5 seconds without it, the script gives the input back, so nothing stays
 changed if the add-on ends. Another track in `take` gives back the first one. If the user picks another input in the meantime, it stays.
 The old input is also noted in the Set, so that a Set which was saved while you played gets it back when it is opened again.
+Live has the change of the input in its Undo. If an Undo brings your port back on a track that you gave back, the script takes it out again within 5 seconds. Redo is not possible after that.
 
 A track with the input **All Ins** hears your notes too when it is selected on the Push. So the script gives it the Push's own port as
 input as long as it is selected and you play. A keyboard on another MIDI port does not reach that track then. `"apart": false` turns this off.

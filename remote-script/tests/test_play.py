@@ -100,6 +100,43 @@ class GiveBackTest(PlayCase):
         self.ok("play", "give")
         self.assertEqual(self.input(self.bass)[0], "Computer Keyboard")
 
+    def test_undo_brings_our_input_back(self):
+        """Live has the change of the input in its Undo, but not our mark."""
+        self.pick(self.bass, "All Ins", "Ch. 1")
+        self.take()
+        self.ok("play", "give")
+        self.pick(self.bass, PORT, "All Channels")
+        self.song.can_redo = True
+        self.wait(1)
+        self.assertEqual(self.input(self.bass)[0], PORT)      # a change now would end Redo
+        self.wait(10)
+        self.assertEqual(self.input(self.bass), ("All Ins", "Ch. 1"))
+
+    def test_undo_and_then_we_take_it_again(self):
+        self.pick(self.bass, "All Ins", "Ch. 1")
+        self.take()
+        self.ok("play", "give")
+        self.pick(self.bass, PORT, "All Channels")
+        self.song.can_redo = True
+        self.assertEqual(self.take()["before"], {"type": "All Ins", "channel": "Ch. 1"})
+        self.wait(1)
+        self.ok("play", "give")
+        self.assertEqual(self.input(self.bass), ("All Ins", "Ch. 1"))
+
+    def test_our_input_and_nobody_knows_what_was_before(self):
+        self.pick(self.bass, PORT, "All Channels")
+        self.take()
+        self.ok("play", "give")
+        self.assertEqual(self.input(self.bass)[0], "All Ins")
+
+    def test_the_user_picks_the_same_input_later(self):
+        self.song.view.selected_track = self.keys
+        self.take()
+        self.ok("play", "give")
+        self.pick(self.keys, play.FROM_PUSH, "All Channels")
+        self.wait(12)
+        self.assertEqual(self.input(self.keys)[0], play.FROM_PUSH)
+
     def test_the_track_is_gone(self):
         self.take()
         del self.song.tracks[0]
