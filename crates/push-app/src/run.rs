@@ -101,7 +101,8 @@ pub enum News {
     /// Where a finger is on the touch strip: -8192 (bottom) to 8191. That it comes and goes is a [`News::Note`], number 12.
     /// Only while the screen is ours.
     Strip(i16),
-    /// A button or a knob. Only while the screen is ours.
+    /// A button or a knob. Only while the screen is ours. Where a finger is on its pad (MPE) does not come here: listen to
+    /// Push yourself for that, with `push_midi::listen`.
     Control {
         cc: u8,
         value: u8,
@@ -442,9 +443,11 @@ fn hear(got: Got, open: &AtomicBool) -> Option<Inside> {
                 note: None,
                 value: data[8] & 0x7F,
             },
-            // the kernel has it as a number with a sign
-            kind::PITCH_BEND => News::Strip(i16::from_le_bytes([data[8], data[9]])),
-            kind::CONTROLLER => News::Control {
+            // With MPE a finger on a pad has a channel of its own, and says there how far sideways and how far up its pad
+            // it is: a pitch bend and controller 74. The touch strip, the buttons and the knobs are on the first channel.
+            // The kernel has a bend as a number with a sign
+            kind::PITCH_BEND if data[0] == 0 => News::Strip(i16::from_le_bytes([data[8], data[9]])),
+            kind::CONTROLLER if data[0] == 0 => News::Control {
                 cc: data[4],
                 value: data[8] & 0x7F,
             },

@@ -558,6 +558,37 @@ fn reads_its_arguments() {
     assert!(args(&["-version"]).is_none());
 }
 
+/// With MPE each finger on a pad has a channel of its own, 2 to 16, and says there how far up its pad it is (controller
+/// 74) and how far sideways (pitch bend). Knob 4 is controller 74 too, and the touch strip is a pitch bend: on channel 1.
+#[test]
+fn a_finger_on_a_pad_is_no_knob_and_no_touch_strip() {
+    let open = AtomicBool::new(true);
+    let said = |kind: u8, channel: u8, number: u8, value: i32| {
+        let mut data = [0; 12];
+        (data[0], data[4]) = (channel, number);
+        data[8..].copy_from_slice(&value.to_le_bytes());
+        let got = Got::Event(Event::Fixed {
+            kind,
+            from: AT,
+            data,
+        });
+        match hear(got, &open) {
+            Some(Inside::News(n)) => Some(n),
+            _ => None,
+        }
+    };
+    let knob = News::Control { cc: 74, value: 1 };
+    assert_eq!(said(kind::CONTROLLER, 0, 74, 1), Some(knob));
+    assert_eq!(
+        said(kind::PITCH_BEND, 0, 0, -8192),
+        Some(News::Strip(-8192))
+    );
+    for finger in 1..16 {
+        assert_eq!(said(kind::CONTROLLER, finger, 74, 100), None, "{finger}");
+        assert_eq!(said(kind::PITCH_BEND, finger, 0, 300), None, "{finger}");
+    }
+}
+
 /// The pads are played in Live then: the loop shall sleep.
 #[test]
 fn a_press_in_live_does_not_wake_the_loop() {

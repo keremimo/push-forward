@@ -57,6 +57,7 @@ More that you can do with the screen:
 | `Out::plugin_view()` | You are open in place of Push's device view to show the window of the plugin that is selected (see "A plugin's window") |
 | `Out::forget_lights()` | The next `Out::light` goes out again, also for a light that you think is on. For lights beside pads that Live paints |
 | `Pressure`, `Strip` | How hard a pad is held, and where a finger is on the touch strip |
+| A finger on a pad (MPE) | Where a finger is on its pad does not come as news: it has a MIDI channel of its own, and `Control` and `Strip` are only what the first channel says. Listen to Push yourself for it, with `push_midi::listen` and `push_midi::stick` |
 
 ## Threads of your own
 

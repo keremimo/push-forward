@@ -22,6 +22,7 @@ between minor versions).
 
 - Live no longer ends when you open the window of a Linux plugin that draws with OpenGL (seen with Vital). The plugin used Live's screen from two threads, and nobody had told the X library that this can happen. It was a matter of luck, also for the window in the web page, since 1.1.0.
 - A press on Note or Session that only Push Manager saw no longer counts as a change of Live's pads. This was wrong for an app that leaves the pads, but not these buttons, to Live.
+- `push-app`: a finger on a pad is no longer a turn of knob 4 or a touch of the touch strip for an add-on. With MPE each finger has a MIDI channel of its own, and says there how far up its pad it is with controller 74, the number of knob 4, and how far sideways with a pitch bend, as the touch strip does. `News::Control` and `News::Strip` now come only from the first channel. An add-on gets the fix when it takes a newer commit of the crate.
 - A pad that you hold while Home or an app takes the pads: its release now reaches Live, so its note ends. Before, the screen hook held this release back. The same the other way round: a pad that you hold in an app while Live gets the pads back sends nothing to Live. It needs the new `push_hook.so`, which loads at the next start of the Push app.
 
 ## [1.1.1] - 2026-12-29
