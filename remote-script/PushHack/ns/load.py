@@ -1,13 +1,15 @@
 # load: something of Live's browser at a place we name. What is selected on the Push comes back.
 #
 # Live loads only by what is selected, and does not always do what we want: an instrument for an audio track comes on a
-# new track. So we look where it landed, and delete nothing if it is not where it was meant to be.
+# new track, one for a track with a synth takes the place of that synth, a preset of the synth goes into it, whatever
+# effect is selected. So we look where it landed, and delete nothing if it is not where it was meant to be.
 #
 # Never the hot-swap of Live (Browser.hotswap_target): it filters the browser, and all folders are empty then.
 # So "replace" loads behind the old device and deletes that.
 
-from .common import (all_devices, all_tracks, bad, device_of, devices_in, id_of, index_of, known, parent_of, safe,
-                     scene_index, to_int, track_of)
+from .browser import is_set
+from .common import (all_devices, bad, device_of, devices_in, id_of, index_of, known, parent_of, safe, scene_index,
+                     to_int, track_around, track_of)
 from .keep import Held
 from .track import ref_of
 
@@ -44,6 +46,8 @@ class Place(object):
         if where:
             self.beside = _on_track(song, t, msg[where[0]])
             self.holder = parent_of(self.beside)
+            self.was = [id_of(d) for d in self.holder.devices]
+            self.at = self.was.index(id_of(self.beside))
         if msg.get("pad") is not None:
             self._find_pad(song, msg)
 
@@ -72,7 +76,19 @@ class Place(object):
         up = parent_of(dev)
         if self.pad is not None:
             return any(c == up for c in self.pad.chains)
-        return up == self.holder if self.holder is not None else _track_around(song, dev) == self.track
+        return up == self.holder if self.holder is not None else track_around(song, dev) == self.track
+
+    def took(self, song, dev, is_new):
+        """dev stands where it was meant to be, and all others stand where they were."""
+        if not self.has(song, dev):
+            return False
+        if self.beside is None:
+            return True
+        if not is_new:
+            return self.how == "replace" and dev == self.beside
+        now, i = [id_of(d) for d in self.holder.devices], self.at + (self.how != "before")
+        return now == self.was[:i] + [id_of(dev)] + self.was[i:] \
+            or self.how == "replace" and now == self.was[:self.at] + [id_of(dev)] + self.was[i:]
 
 
 def _is_drums(dev):
@@ -86,26 +102,21 @@ def _on_track(song, t, number):
     return dev
 
 
-def _track_around(song, dev):
-    x, tracks = parent_of(dev), all_tracks(song)
-    while x is not None and not any(t == x for t in tracks):
-        x = parent_of(x)
-    return x
-
-
 def _new_one(song, names, place, kind):
-    """The device that was loaded. None: a clip, or a plugin that comes later."""
+    """(the device that was loaded, it was not there before). None: a clip, or a plugin that comes later."""
     dev = next((d for d in all_devices(song) if id_of(d) not in names), None)
-    if dev is None:
-        # a preset of the device that is there: Live loads it into that one
-        dev = next((d for d in devices_in(place.track) if names.get(id_of(d)) != d.name), None)
+    if dev is not None:
+        return dev, True
+    # a preset of the synth that is there: Live loads it into that one
+    dev = next((d for d in devices_in(place.track) if names.get(id_of(d)) != d.name), None)
     if dev is None and kind in ("preset", "instrument"):  # the same once more
-        dev = place.beside if place.how == "replace" else _instrument(place.track)
-    return dev if dev is None or id_of(dev) is not None else None
+        dev = place.beside if place.beside is not None and _is_instrument(place.beside) \
+            else next((d for d in place.track.devices if _is_instrument(d)), None)
+    return dev, False
 
 
-def _instrument(t):
-    return next((d for d in t.devices if safe(lambda: int(d.type)) == INSTRUMENT), None)
+def _is_instrument(dev):
+    return safe(lambda: int(dev.type)) == INSTRUMENT
 
 
 def _slot_for(song, t, msg):
@@ -134,7 +145,7 @@ def _delete(dev):
 def load_on(song, browser, item, msg):
     """{track, replace | after | before: a device_id, or pad: a note and maybe device_id: the drum rack, or scene}."""
     t = track_of(song, msg.get("track"))
-    if not item.is_loadable:
+    if not item.is_loadable or is_set(item):
         raise bad("not_loadable")
     if safe(lambda: t.is_frozen, False):
         raise bad("track_frozen")
@@ -143,7 +154,7 @@ def load_on(song, browser, item, msg):
 
     import Live
     mode = Live.Track.DeviceInsertMode
-    held, scene, new = Held(song), None, None
+    held, scene, new, placed = Held(song), None, None, False
     old_pad = place.rack.view.selected_drum_pad if place.rack is not None else None
     names = {id_of(d): d.name for d in all_devices(song)}
     try:
@@ -151,8 +162,9 @@ def load_on(song, browser, item, msg):
         if as_clip:
             scene = _slot_for(song, t, msg)
         browser.load_item(item)
-        new = _new_one(song, names, place, kind)
-        if new is not None and place.how == "replace" and new != place.beside and place.has(song, new):
+        new, is_new = _new_one(song, names, place, kind)
+        placed = new is not None and place.took(song, new, is_new)
+        if placed and is_new and place.how == "replace":
             _delete(place.beside)
     finally:
         safe(lambda: setattr(t.view, "device_insert_mode", mode.default))
@@ -162,9 +174,9 @@ def load_on(song, browser, item, msg):
             # Live selects it some ms later, unless a device is selected after the load
             safe(lambda: song.view.select_device(new))
         held.back(song)
-    home = _track_around(song, new) if new is not None else t
+    home = track_around(song, new) if new is not None else t
     out = {"device_id": None if new is None else known("device", new), "track": ref_of(song, home),
-           "track_id": known("track", home), "placed": new is not None and place.has(song, new)}
+           "track_id": known("track", home), "placed": placed}
     if new is None and scene is not None:
         slot = t.clip_slots[scene]
         out.update(scene=scene, placed=bool(slot.has_clip), clip_id=known("clip", slot.clip) if slot.has_clip else None)

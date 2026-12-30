@@ -249,9 +249,12 @@ One folder at a time:
   a rack, or `pad` with a note of the first drum rack of the track (`device_id`: another drum rack). Without a place: at the end.
   A sample on an audio track becomes a clip in `scene`, or in the next empty slot from the selected scene on.
 
+A Set (`kind` is `set`) cannot be loaded: `not_loadable`. A device in place of another: `replace` is for the same kind. Live puts an instrument in the place of the instrument, an effect
+behind it, and a MIDI effect in front. With an effect in `replace`, `after` or `before`, an instrument does not go there.
+
 `load_on` answers `{device_id, track, track_id, placed}`, and `scene` and `clip_id` for a clip. Live puts an instrument for an audio track, and each clip with
 devices (`.alc`), on a **new** track. `placed` is `false` then, and `track` says where it is. `replace` deletes the old device only
-if the new one is at its place. `device_id` is `null` if there is no device (yet). A preset for the instrument that is there already keeps the `device_id`.
+if the new one stands beside it or in its place, and all others stand where they were. `device_id` is `null` if there is no device (yet). A preset for the instrument that is there already keeps the `device_id`.
 To replace an effect is two steps of Undo in Live, all other loads are one.
 The first sample in a Set without clips changes the tempo of the Set to its own. That is Live. Undo takes it back.
 

@@ -20,7 +20,7 @@ class Browse(object):
         self._pages = OrderedDict()   # the number of the first item on a page -> its items
         self._next = 1
         self._presets = set()         # the devices with presets below them
-        self._last = (None, [])       # the folder that was opened last, and all in it: "Samples" takes 30 ms
+        self._last = (-1, [])         # the folder that was opened last, and all in it: "Samples" takes 30 ms
 
     def _item(self, msg):
         n = to_int(msg.get("item"))

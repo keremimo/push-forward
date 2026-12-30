@@ -13,6 +13,7 @@ class BrowseTest(SurfaceCase):
     def setUp(self):
         super().setUp()
         self.synth, self.eq = Device("Synth"), Device("EQ")
+        self.eq.type = 2
         self.bass.devices = [self.synth, self.eq]
         self.keys.devices = [Device("Piano"), Device("Hall")]
         self.keys.view.selected_device = self.keys.devices[0]
@@ -182,6 +183,72 @@ class BrowseTest(SurfaceCase):
         self.assertEqual(self.ok("browser", "load_on", item=s7, track=2)["scene"], 3)               # a new scene
         self.assertIs(self.view.selected_scene, self.song.scenes[0])
         self.comes_back()
+
+    def test_replace_an_effect_by_what_goes_elsewhere(self):
+        """Live puts an instrument in the place of the synth, a preset into it, a MIDI effect before it."""
+        self.browser.sounds.children[0]._children.append(Item("Arp", what="midi"))
+        for what, there in (("Warm.adv", ["Warm", "EQ"]), ("Wobble.adg", ["Wobble", "EQ"]), ("Arp", ["Arp", "Wobble", "EQ"])):
+            d = self.load("Sounds", "Bass", what, replace=self.eq._live_ptr)
+            self.assertEqual((self.names(), d["placed"]), (there, False))
+            self.assertEqual(d["device_id"], self.bass.devices[0]._live_ptr)
+        self.comes_back()
+
+    def test_beside_but_it_took_the_place_of_another(self):
+        arp = Device("Arp")
+        arp.type = 4
+        self.bass.devices.insert(0, arp)
+        d = self.load("Sounds", "Bass", "Wobble.adg", replace=arp._live_ptr)
+        self.assertEqual((self.names(), d["placed"]), (["Arp", "Wobble", "EQ"], False))
+        d = self.load("Sounds", "Bass", "Wobble.adg", after=self.bass.devices[1]._live_ptr)    # took its place
+        self.assertEqual((self.names(), d["placed"]), (["Arp", "Wobble", "EQ"], False))
+        d = self.load("Sounds", "Bass", "Wobble.adg", after=self.eq._live_ptr)
+        self.assertEqual((self.names(), d["placed"]), (["Arp", "Wobble", "EQ"], False))
+
+    def test_the_same_preset_of_the_synth_once_more(self):
+        self.synth.name = "Warm"
+        d = self.load("Sounds", "Bass", "Warm.adv", replace=self.eq._live_ptr)
+        self.assertEqual((self.names(), d["device_id"], d["placed"]), (["Warm", "EQ"], self.synth._live_ptr, False))
+
+    def test_an_instrument_in_a_rack_and_on_a_pad(self):
+        inner, last = Device("Inner"), Device("Last")
+        last.type = 2
+        chain = Chain("c", [inner, last])
+        self.bass.devices = [Device("Rack", chains=[chain])]
+        d = self.load("Sounds", "Bass", "Wobble.adg", replace=inner._live_ptr)
+        self.assertEqual(([x.name for x in chain.devices], d["placed"]), (["Wobble", "Last"], True))
+        kick = Pad(36, "Kick")
+        kick.chains = [Chain("k", [Device("Simpler"), Device("Dirt")])]
+        kick.chains[0].devices[1].type = 2
+        self.bass.devices = [Device("Kit", chains=kick.chains, drum_pads=[kick])]
+        d = self.load("Audio Effects", "Amp", replace=kick.chains[0].devices[1]._live_ptr)
+        self.assertEqual(([x.name for x in kick.chains[0].devices], d["placed"]), (["Simpler", "Amp"], True))
+
+    def test_live_selects_what_it_loaded_some_ms_later(self):
+        self.load("Audio Effects", "Amp")
+        self.view.later()
+        self.comes_back()
+        self.view.selected_track = self.audio                # with no device to select again
+        self.load("Audio Effects", "Amp")
+        self.view.later()
+        self.assertIs(self.view.selected_track, self.audio)
+
+    def test_live_refuses_the_load(self):
+        def refuse(item):
+            raise RuntimeError("no")
+        self.browser.load_item = refuse
+        self.fails("browser", "load_on", "failed", item=self.item("Audio Effects", "Amp"), track=0, after=self.synth._live_ptr)
+        self.assertEqual(self.names(), ["Synth", "EQ"])
+        self.comes_back()
+
+    def test_a_set_is_never_loaded(self):
+        self.browser.sounds.children[0]._children.append(Item("Song.als", what="effect"))
+        self.fails("browser", "load_on", "not_loadable", item=self.item("Sounds", "Bass", "Song.als"), track=0)
+        self.fails("browser", "load", "not_loadable", name="Song", scope="sounds")
+        self.assertEqual((self.names(), self.view.selected, steps()), (["Synth", "EQ"], [], []))
+
+    def test_the_first_look_can_start_further_down(self):
+        d = self.ok("browser", "open", offset=3)
+        self.assertEqual(([i["name"] for i in d["items"]], d["total"]), (["Samples", "My Folder"], 5))
 
     def test_which_drum_rack(self):
         def kit(name):

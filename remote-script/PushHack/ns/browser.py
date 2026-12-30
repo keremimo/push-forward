@@ -61,6 +61,11 @@ def name_matches(cname, target):
     return False
 
 
+def is_set(item):
+    """Loaded, it would take the place of the Set that is open, with all that is not saved."""
+    return item.name.lower().endswith(".als")
+
+
 class Browser(object):
     def __init__(self, log, get_browser=live_browser):
         self._log = log
@@ -165,7 +170,7 @@ class Browser(object):
         if item is None:
             self._log("PushHack: no matching browser item")
             return "not_found"
-        if not item.is_loadable:
+        if not item.is_loadable or is_set(item):
             self._log("PushHack: item not loadable: %s" % item.name)
             return "not_loadable"
         self._get_browser().load_item(item)
