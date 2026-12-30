@@ -11,6 +11,10 @@ between minor versions).
 
 - For add-ons in Rust: the crate `push-map` has the numbers and names of the controls of Push 2 and Push 3. It builds on macOS and Windows too. `push_midi::buttons` stays as it is.
 
+### Fixed
+
+- Add-ons with devices in Live: pitch bend reaches a device, and so do bend, mod wheel, pressure, sustain and slide of each channel, so that an instrument can follow each finger (MPE). A device now gets these messages on the channel they came on, no longer all on channel 1.
+
 ## [1.1.1] - 2026-12-29
 
 ### Added
