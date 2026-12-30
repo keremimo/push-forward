@@ -6,12 +6,11 @@
 # (between min and max); `display` is Live's text for the value. Parameter 0 is
 # "Device On" in Live.
 
-from .common import (bad, clamp, device_of, index_of, safe, to_float, to_int,
-                     track_of)
+from .common import (MAX_DEPTH, bad, clamp, device_of, id_of, index_of, safe,
+                     to_float, to_int, track_of)
 
 MAX_PARAMS = 128
 MAX_PLUGINS = 32   # in one rack: a drum kit can hold 128
-MAX_DEPTH = 16     # racks in racks
 
 
 def _chains(dev):
@@ -25,6 +24,8 @@ def summary(i, dev):
          "active": bool(safe(lambda: dev.is_active, True)),
          "params": len(safe(lambda: list(dev.parameters), [])),
          "chains": len(_chains(dev))}
+    if id_of(dev) is not None:
+        d["id"] = id_of(dev)
     if safe(lambda: dev.can_have_drum_pads, False):
         d["drum_pads"] = True
     d["collapsed"] = bool(safe(lambda: dev.view.is_collapsed, False))

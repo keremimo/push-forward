@@ -3,10 +3,10 @@
 #
 # References:
 #   track   an index into song.tracks, "master", "return:N" (return track N),
-#           or "selected"
+#           "selected", or "id:N" (Live's own number, stays when tracks move)
 #   scene   an index into song.scenes
 #   device  a "device" index on the track, or a "path" list: [device, chain,
-#           device, ...] to walk into racks
+#           device, ...] to walk into racks, or "device_id": Live's own number
 
 from ..errors import CommandError
 
@@ -37,6 +37,40 @@ def clamp(v, lo, hi):
     return max(lo, min(hi, v))
 
 
+MAX_DEPTH = 16     # racks in racks
+
+
+def id_of(obj):
+    """Live's own number of a track, device, ...: stays when it moves or gets a
+    new name, until Live ends or another Set opens. None: this Live has none.
+    Each access gives another wrapper object, so `is` says nothing."""
+    n = safe(lambda: int(obj._live_ptr))
+    return n or None
+
+
+def _by_id(seq, n):
+    for x in seq:
+        if id_of(x) == n:
+            return x
+    return None
+
+
+def _device_by_id(devices, n, depth=0):
+    for d in devices:
+        if id_of(d) == n:
+            return d
+        if depth < MAX_DEPTH:
+            for chain in safe(lambda: list(d.chains), []):
+                found = _device_by_id(safe(lambda: list(chain.devices), []), n, depth + 1)
+                if found is not None:
+                    return found
+    return None
+
+
+def all_tracks(song):
+    return list(song.tracks) + list(song.return_tracks) + [song.master_track]
+
+
 def track_of(song, ref):
     """The Track a client names. Raises bad_track."""
     if ref == "master":
@@ -49,6 +83,11 @@ def track_of(song, ref):
         if not 0 <= i < len(rts):
             raise bad("bad_track")
         return rts[i]
+    if isinstance(ref, str) and ref.startswith("id:"):
+        t = _by_id(all_tracks(song), to_int(ref[len("id:"):], "bad_track"))
+        if t is None:
+            raise bad("bad_track")
+        return t
     i = to_int(ref, "bad_track")
     tracks = list(song.tracks)
     if not 0 <= i < len(tracks):
@@ -90,7 +129,15 @@ def clip_of(song, msg):
 
 
 def device_of(song, msg):
-    """The Device at msg["track"] and msg["device"] (or msg["path"])."""
+    """The Device at msg["track"] and msg["device"] (or msg["path"]), or the one
+    with the number msg["device_id"], wherever it is."""
+    if "device_id" in msg:
+        n = to_int(msg["device_id"], "bad_device")
+        for t in all_tracks(song):
+            dev = _device_by_id(safe(lambda: list(t.devices), []), n)
+            if dev is not None:
+                return dev
+        raise bad("bad_device")
     track = track_of(song, msg.get("track"))
     path = msg.get("path")
     if path is None:

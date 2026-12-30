@@ -1,5 +1,9 @@
 # A small fake of Live's object model, enough for the namespace tests.
+import itertools
+
 from fakes import FakeSong
+
+PTR = itertools.count(1000)    # Live's own number of an object
 
 
 class Param(object):
@@ -97,6 +101,7 @@ class Scene(object):
 class Device(object):
     def __init__(self, name, params=None, chains=None, drum_pads=None, plugin=None):
         self.name, self.class_name, self.type, self.is_active = name, name, 1, True
+        self._live_ptr = next(PTR)
         self.class_display_name = name
         if plugin:
             self.class_name, self.class_display_name = "PluginDevice", plugin
@@ -159,7 +164,8 @@ def audio_in():
 
 
 def midi_in():
-    return {"All Ins": ["All Channels", "Ch. 1"], "Computer Keyboard": ["All Channels"], "No Input": []}
+    return {"All Ins": ["All Channels", "Ch. 1"], "Computer Keyboard": ["All Channels"],
+            "Push 2 Out": ["All Channels", "Ch. 1"], "No Input": []}
 
 
 def outs():
@@ -175,7 +181,10 @@ class Track(object):
         self.group_track = None
         self.mute = self.solo = self.arm = False
         self.can_be_armed = True
+        self.implicit_arm = False
         self.is_frozen = False
+        self._live_ptr = next(PTR)
+        self.data = {}
         self.is_visible = True
         self.current_monitoring_state = 1
         self.mixer_device = Mixer()
@@ -190,6 +199,8 @@ class Track(object):
 
     def stop_all_clips(self): self.calls.append("stop_all_clips")
     def delete_device(self, i): del self.devices[i]
+    def get_data(self, key, default): return self.data.get(key, default)
+    def set_data(self, key, value): self.data[key] = value
 
     available_input_routing_types = property(lambda self: self._in.types)
     available_input_routing_channels = property(lambda self: self._in.channels)

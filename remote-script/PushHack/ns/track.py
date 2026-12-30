@@ -6,7 +6,7 @@
 # strings come from Live.
 
 from ..errors import CommandError
-from .common import (bad, clamp, color_int, index_of, safe, to_float, to_int,
+from .common import (bad, clamp, color_int, id_of, index_of, safe, to_float, to_int,
                      track_of)
 
 KINDS = ("midi", "audio", "return")
@@ -54,6 +54,8 @@ def summary(song, track):
     kind = kind_of(song, track)
     out = {"ref": ref_of(song, track), "name": safe(lambda: track.name, ""),
            "kind": kind, "color": color_int(track)}
+    if id_of(track) is not None:
+        out["id"] = id_of(track)
     if kind not in ("master", "return"):
         group = safe(lambda: track.group_track)
         out["group"] = index_of(list(song.tracks), group) if group is not None else -1

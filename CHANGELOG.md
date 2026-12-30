@@ -9,6 +9,7 @@ between minor versions).
 
 ### Added
 
+- PushHack Remote Script 0.7.0: an add-on with pads of its own can play one track, with `play.take` and `play.give`. The track gets its old MIDI input back at the end, also when the add-on is killed. Tracks and devices have an `id` that stays when they move, and can be named by it.
 - A silent Windows plugin sleeps: after 20 seconds without sound it uses almost no processor time (Shrub on a Push: 12 in place of 235 microseconds for each block of audio). It wakes at once with a note, with sound, with a changed parameter, and when Live starts or stops. It is on for all Windows plugins. Each one has a switch, **Sleep when silent**, in its row on the Plugins page: turn it off if a plugin that plays by itself stays silent. This needs the new Wine bridge: press **Update** under **Windows plugins** on the Plugins page.
 - For add-ons in Rust: the crate `push-map` has the numbers and names of the controls of Push 2 and Push 3. It builds on macOS and Windows too. `push_midi::buttons` stays as it is.
 - For add-ons in Rust: `push_midi::Out::connect`. Call it before you send to a MIDI device that no other program uses, such as a Push 2 on the USB-A port. Without it, nothing you send arrives there.

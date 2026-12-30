@@ -1,8 +1,8 @@
 from . import (arrangement, browser, clip, debug, device, listen, modes, notes,
-               session, track, transport)
+               play, session, track, transport)
 
 ALL = (transport, browser, notes, listen, arrangement, debug, track, session,
-       device, clip, modes)
+       device, clip, modes, play)
 
 
 def register_all(registry):

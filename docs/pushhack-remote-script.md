@@ -58,10 +58,14 @@ line, `{"ok":false,"error":"old_protocol"}`, and the script closes the connectio
 
 | What | How to name it |
 |---|---|
-| track | An index into the Set's tracks, `"return:N"`, `"master"` or `"selected"` |
+| track | An index into the Set's tracks, `"return:N"`, `"master"`, `"selected"` or `"id:N"` |
 | scene | An index |
 | clip | `"track"` and `"scene"` (the session slot), or `"detail": true` for the clip in the detail view |
-| device | `"track"` and `"device"` (an index), or `"path"`: `[device, chain, device, ...]` to go into racks |
+| device | `"track"` and `"device"` (an index), or `"path"`: `[device, chain, device, ...]` to go into racks, or `"device_id"` alone |
+
+`track.list` and `device.list` give an `id` for each track and device: Live's own number of it. It stays when the track or device
+moves or gets a new name. It ends when Live restarts or another Set opens. An index can mean another track a moment later, an `id`
+cannot. If this Live has no such numbers, `id` is missing.
 
 Volume is the raw mixer value, 0 to 1 (0.85 is 0 dB). Pan is -1 to 1. Parameter values are raw
 (between `min` and `max`); `display` is Live's text for the value.
@@ -96,6 +100,17 @@ Routing is set by display name ("Ext. In", "1/2", "Main"; case does not matter).
 
 `ensure {kind: "audio"|"midi", name, <routing keys>, monitoring}` finds the track called `name`, or creates it, and sets its routing and monitoring (monitoring: 0 In, 1 Auto, 2 Off). It returns `{track, created, changed, routing}`. Calling it again does not create a second track. If a track of that name exists but is the other kind, it fails with `wrong_track_kind`. If the routing fails after the track was created, the new track stays and the next call finds it. This changes the user's Set: call it because the user asked for it, not silently on every start.
 
+### play
+For an add-on with pads of its own, which plays one track. `take {track, input}`: the track gets the MIDI port `input` as its input, and it
+sounds without its Arm button. The answer has `track`, `id`, `before` (the input that was there) and `also` (other MIDI tracks that hear the
+same notes now). `give`: the track gets its old input back.
+
+Call `take` again every 2 seconds while you play. After 5 seconds without it, the script gives the input back, so nothing stays
+changed if the add-on ends. Another track in `take` gives back the first one. If the user picks another input in the meantime, it stays.
+The old input is also noted in the Set, so that a Set which was saved while you played gets it back when it is opened again.
+
+Errors: `bad_track`, `wrong_track_kind`, `track_frozen`, `bad_routing`, `bad_arg`. Give your notes an end before `give` or another track.
+
 ### session
 `get {track_offset, track_count, scene_offset, scene_count}`: a window of the clip grid. A slot is
 `0` (no clip) or `[color, name, state, length]` (state: 0 stopped, 1 playing, 2 queued, 3 recording).
@@ -105,8 +120,15 @@ length}`, `delete_clip`, `capture_scene`, `select_scene`, `select_clip_slot`, `c
 
 ### device
 `list {track, path, chain}`, `params {track, device, offset, count}`, `set_param {track, device, index,
-value | norm}`, `set_active {on}`, `select`, `selected`, `delete`, `move {to_index, to_track}`,
+value | norm}`, `set_active {on}`, `select`, `selected`, `plugins`, `delete`, `move {to_index, to_track}`,
 `chains`, `set_chain {chain, mute, solo, name}`.
+
+`selected` returns `{track, device, name}`. If the device is inside a rack, `device` is -1 and `path` names it
+(script 0.6.4 and later). A device on a return chain of a rack has no `path`.
+
+`plugins` returns `{track, name, plugins}`: the VST3 and VST2 plugins of the selection. That is the selected device
+itself, or all plugins inside a selected rack, 32 at most. Each one is `{path, name, plugin}`: `name` is the name in
+Live, `plugin` the plugin's own name. `path` is `null` if the device has no path. Script 0.6.4 and later.
 
 ### clip
 `get`, `set {name, color, looping, muted, loop_start, loop_end, start_marker, end_marker,
