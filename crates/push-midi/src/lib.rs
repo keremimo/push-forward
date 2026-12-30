@@ -10,6 +10,7 @@ mod event;
 #[doc(hidden)] // for the tests and examples/seqcheck.rs
 pub mod kernel;
 mod listen;
+pub mod mouse;
 mod out;
 mod ports;
 mod settle;

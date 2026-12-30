@@ -307,6 +307,7 @@ The screen of the Push can show the window that the plugin has on a computer. Fo
 - You can leave the finger on the stick between two moves, or lift it after each one. A finger is read from the moment it lands. Only a finger that lies still and then presses is read a moment later: it gets flat first.
 - Sideways a pad feels a finger only when it is some millimetres away from where it landed: about half of *In Tune Width* in the setup of the Push, so 5 mm with 10 mm. Up and down it feels it at once. For a small step sideways, turn knob 1.
 - The pointer shows what the mouse does: amber with the left button down, red with the right one, blue while the stick is the wheel.
+- **A real mouse:** plug a mouse into the USB port of the Push. While a plugin's window shows, the pointer follows it, and its buttons and its wheel work as on a computer. Knob 5 sets its speed, in 9 steps: turn it to the left for a slower pointer. You can use the pads and the mouse at the same time. Outside of a plugin's window the mouse does nothing.
 
 - The screen shows a part of the window, and the part follows the pointer. Button 3 **ZOOM** shows more of the window, or less.
 - Knobs 1 and 2 move the pointer too. The jog wheel is the mouse wheel too. A press on it is a click.

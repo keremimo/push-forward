@@ -446,11 +446,24 @@ fn device_view_again_opens_the_window_and_once_more_gives_push_back() {
         "{set:?}"
     );
 
+    // a mouse on the USB port is the same mouse, with a middle button
+    b.p.window_mouse(mouse::Said::Down(mouse::Button::Middle));
+    b.hears("tell w1 down 2\n");
+    b.p.window_mouse(mouse::Said::Up(mouse::Button::Middle));
+    b.hears("tell w1 up 2\n");
+
     // Device View once more: Push has its own view again, and nothing was pressed into Live
     b.press(CC_DEVICE_VIEW);
     b.closes();
     assert!(b.p.with_surface(|_, io| io.live_owns()));
     b.hears("rest w1");
+    let touched = b.state(|s| s.touched);
+    b.p.window_mouse(mouse::Said::Down(mouse::Button::Left));
+    assert_eq!(
+        b.state(|s| s.touched),
+        touched,
+        "no layout: the mouse is nothing"
+    );
     let left = Place {
         pointer: (484, 80),
         part: (0, 0),

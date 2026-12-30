@@ -43,8 +43,8 @@ use crate::safestart::hook::{Hook, hook_in};
 use crate::strip::{self, Head};
 use push_draw::{Canvas, FRAME_H, FRAME_W, Frame, encode, new_frame};
 use push_midi::buttons::*;
-use push_midi::kind;
 use push_midi::stick::Pad;
+use push_midi::{Settled, Stop, kind, mouse};
 use push_screen::Pass;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
@@ -303,9 +303,10 @@ impl Push {
         });
         // how the player set the stick: the numbers of a new layout come from what hands chose
         log!(
-            "window: closed, stick speed {} acceleration {}",
+            "window: closed, stick speed {} acceleration {}, mouse speed {}",
             feel.speed + 1,
-            feel.curve + 1
+            feel.curve + 1,
+            feel.mouse + 1
         );
         true
     }
@@ -395,6 +396,24 @@ impl Push {
         let mut s = lock(&self.window.0);
         if s.active {
             s.pad(pad);
+        }
+    }
+
+    /// A mouse on the USB port, for as long as we run. It is ours alone, also while no window shows: X
+    /// takes every mouse, and each click would go to Live's own window, which nobody sees.
+    pub(super) fn read_mouse(&self, settled: &Settled) {
+        let stop = match Stop::new() {
+            Ok(stop) => stop,
+            Err(e) => return log!("mouse: {e}"),
+        };
+        mouse::listen(settled, &stop, |said| self.window_mouse(said));
+    }
+
+    /// What the mouse said. Without a layout it is nothing.
+    pub(super) fn window_mouse(&self, said: mouse::Said) {
+        let mut s = lock(&self.window.0);
+        if s.active {
+            s.mouse(said);
         }
     }
 

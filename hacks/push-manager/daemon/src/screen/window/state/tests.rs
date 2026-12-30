@@ -526,12 +526,14 @@ fn knob_3_sets_the_speed_of_the_stick() {
     let wild = Feel {
         speed: 900,
         curve: 900,
+        mouse: 900,
     };
     assert_eq!(
         State::new(3, "key".into(), true, wild).feel,
         Feel {
             speed: SPEEDS.len() - 1,
-            curve: CURVES.len() - 1
+            curve: CURVES.len() - 1,
+            mouse: MOUSE_SPEEDS.len() - 1
         }
     );
 }
@@ -750,4 +752,121 @@ fn lines_that_nobody_takes_do_not_pile_up() {
     assert_eq!(all.lines().count(), 240);
     assert!(all.len() > TEXT, "more than one request takes");
     assert!(all.ends_with("at 10079 20000\ndown 1\nup 1\n"));
+}
+
+#[test]
+fn a_mouse_on_the_usb_port_is_the_mouse_of_the_window() {
+    let mut s = open();
+    // right and down on the table are right and down on the screen. A new layout takes 64 of a
+    // hundred of what the mouse counts
+    s.mouse(Said::Move { dx: 100, dy: 50 });
+    assert_eq!(s.take(), "at 544 112\n");
+    // what is less than a pixel is not lost
+    s.mouse(Said::Move { dx: 1, dy: 0 });
+    assert_eq!(s.take(), "");
+    s.mouse(Said::Move { dx: 1, dy: 0 });
+    assert_eq!(s.take(), "at 545 112\n");
+    // its three buttons, as X counts them
+    s.mouse(Said::Down(Button::Left));
+    s.mouse(Said::Down(Button::Right));
+    s.mouse(Said::Down(Button::Middle));
+    assert_eq!(s.take(), "down 1\ndown 3\ndown 2\n");
+    let shot = s.shot(None, Instant::now());
+    assert!(shot.down && shot.right);
+    s.mouse(Said::Up(Button::Middle));
+    s.mouse(Said::Up(Button::Right));
+    s.mouse(Said::Up(Button::Left));
+    assert_eq!(s.take(), "up 2\nup 3\nup 1\n");
+    // the wheel: away from the hand is up, and steps that follow each other are one line
+    s.mouse(Said::Wheel(1));
+    s.mouse(Said::Wheel(2));
+    s.mouse(Said::Wheel(-5));
+    assert_eq!(s.take(), "wheel -2\n");
+    // the left button of the mouse and the left pad are one button: down once, up when both are up
+    s.mouse(Said::Down(Button::Left));
+    s.touch(Out::Down(Button::Left));
+    s.mouse(Said::Up(Button::Left));
+    assert_eq!(s.take(), "down 1\n");
+    s.touch(Out::Up(Button::Left));
+    assert_eq!(s.take(), "up 1\n");
+    // a drag: the button, the way, the button. 32 pixels back, less the 28 hundredths that were left
+    s.mouse(Said::Down(Button::Left));
+    s.mouse(Said::Move { dx: -50, dy: 0 });
+    s.mouse(Said::Up(Button::Left));
+    assert_eq!(s.take(), "down 1\nat 514 112\nup 1\n");
+    // a hand on the mouse is a touch: the layout stays open
+    let before = s.touched;
+    sleep(Duration::from_millis(5));
+    s.mouse(Said::Move { dx: 0, dy: 0 });
+    assert!(s.touched > before);
+    assert_eq!(s.take(), "");
+}
+
+#[test]
+fn a_mouse_that_comes_or_goes_says_so_on_the_screen() {
+    let mut s = open();
+    let notice = |s: &State| s.shot(None, Instant::now()).notice;
+    // not its name: a name can have letters that the screen cannot draw
+    s.mouse(Said::Here("M\u{e4}use".into()));
+    assert_eq!(notice(&s), "Mouse connected");
+    s.mouse(Said::Gone);
+    assert_eq!(notice(&s), "Mouse disconnected");
+    assert!(notice(&s).is_ascii());
+    assert_eq!(s.take(), "");
+}
+
+#[test]
+fn a_window_that_goes_lets_the_buttons_of_the_mouse_go() {
+    let mut s = open();
+    s.mouse(Said::Down(Button::Left));
+    s.mouse(Said::Down(Button::Middle));
+    assert_eq!(s.take(), "down 1\ndown 2\n");
+    // it comes again while the hand presses: the program may still have them, and gets them up first
+    s.opened(SIZE, None);
+    assert_eq!(s.take(), "up 1\nup 2\nstrip 0 0 100\nat 480 80\n");
+    // the hand lets go later: nothing more to say
+    s.mouse(Said::Up(Button::Left));
+    s.mouse(Said::Up(Button::Middle));
+    assert_eq!(s.take(), "");
+    // no window: the mouse says nothing, and holds nothing for later
+    s.closed();
+    s.mouse(Said::Down(Button::Left));
+    s.mouse(Said::Move { dx: 9, dy: 9 });
+    s.mouse(Said::Wheel(1));
+    s.opened(SIZE, None);
+    assert_eq!(s.take(), "strip 0 0 100\nat 480 80\n");
+    assert!(!s.shot(None, Instant::now()).down);
+}
+
+#[test]
+fn knob_5_sets_the_speed_of_the_mouse() {
+    let mut s = open();
+    let notice = |s: &State| s.shot(None, Instant::now()).notice;
+    // a little turn is none: the knob counts fine steps
+    turn(&mut s, CC_ENCODER_5, &[1, 1, 1]);
+    assert_eq!((s.feel.mouse, notice(&s).as_str()), (MOUSE_SPEED, ""));
+    turn(&mut s, CC_ENCODER_5, &[9]);
+    assert_eq!(notice(&s), "Mouse speed 6 of 9");
+    s.mouse(Said::Move { dx: 100, dy: 0 });
+    assert_eq!(s.take(), "at 570 80\n");
+    // to the left is slower, and both ends are ends
+    turn(&mut s, CC_ENCODER_5, &[116; 30]);
+    assert_eq!(notice(&s), "Mouse speed 1 of 9");
+    s.mouse(Said::Move { dx: 100, dy: 0 });
+    assert_eq!(s.take(), "at 586 80\n");
+    turn(&mut s, CC_ENCODER_5, &[60; 10]);
+    assert_eq!(notice(&s), "Mouse speed 9 of 9");
+    s.mouse(Said::Move { dx: -100, dy: 0 });
+    assert_eq!(s.take(), "at 330 80\n");
+    // the stick is as it was
+    assert_eq!((s.feel.speed, s.feel.curve), (SPEED, CURVE));
+    // a new layout has it as the player set it, also one without the pads: the mouse needs none
+    let mut next = State::new(2, "key".into(), false, s.feel);
+    assert_eq!(next.feel.mouse, MOUSE_SPEEDS.len() - 1);
+    next.opened(SIZE, None);
+    next.take();
+    turn(&mut next, CC_ENCODER_5, &[116]);
+    assert_eq!(next.feel.mouse, MOUSE_SPEEDS.len() - 2);
+    next.mouse(Said::Move { dx: 10, dy: 0 });
+    assert_eq!(next.take(), "at 498 80\n");
 }

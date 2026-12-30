@@ -884,6 +884,18 @@ any desktop app.
 input Live doesn't already expose a shortcut for still needs the
 `/dev/input/eventN` route from the previous section.
 
+### A mouse on the USB-A port (2026-12-30, AbletonOS 4.2 beta)
+
+Read on a Push with a Razer Basilisk V3 Pro 35K on hub port `1-1.2`, as root, nothing changed:
+
+- The modules `usbhid`, `hid_generic` and `usbmouse` were loaded, with the mouse plugged in. Nobody had run `modprobe`.
+- The mouse shows as four input devices. Only one is the mouse: `event4`, with `H: Handlers=mouse0 event4`, `B: EV=17`, `B: REL=1943` (sideways, up and down, two wheels and their fine steps) and `B: KEY=1f0000 0 0 0 0` (five buttons from `BTN_LEFT`). The other three are its keyboard parts (`event5`, `event6`, `event7`). The whole list is the test file `crates/push-midi/tests/input/devices.txt`.
+- X is `Xorg :0` with `libinput_drv.so` and `40-libinput.conf`, so it takes a mouse as it takes a keyboard (see above). Live's own window is on that screen, and nobody sees it: a click with the mouse goes there blind.
+- So Push Manager holds a mouse alone (`EVIOCGRAB`, request `0x40044590`, on the file of `event4`). Then only the holder gets its words: X gets none, and `/dev/input/mice` gets none. The hold ends when the file is closed. The keyboard parts stay with X.
+- One word of an input device is 24 bytes on this kernel: 16 for the time, 2 for the kind, 2 for the code, 4 for the value. A move is whole when the word `SYN_REPORT` comes.
+
+How Push Manager uses it: its README, "The plugin's window on the Push".
+
 ### Intercepting XMOS traffic — LD_PRELOAD hook (`hacks/push-display`)
 
 **Status: IMPLEMENTED and deployed.**

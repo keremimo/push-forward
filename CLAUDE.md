@@ -301,6 +301,11 @@ screen, with the 2 x 2 pads at the bottom right as mouse: a stick and three butt
   that takes screen or buttons ends it first (`window_gives_way`).
 - Locks: the surface first, then the layout's. Nobody waits for a route, for Live
   or for the disk with one of them.
+- A mouse on the USB port is read from `/dev/input` and held alone (`push_midi::mouse`,
+  `EVIOCGRAB`), for as long as the worker runs: X takes every mouse, and a click would go to
+  Live's own window, which nobody sees. A mouse that cannot be held is not read. Only the
+  device that is a mouse is held, never a keyboard. Nothing there is opened in the first
+  30 s after power on (`wait_settled`).
 
 **Watching the screen:** `GET /api/display/mirror` (a canvas page; frames from
 `/api/display/mirror/frame`) shows what the panel really shows, Live's own UI
@@ -514,7 +519,7 @@ Rules that must not break:
   a drive that hangs must not take the threads of the others. Files that stay open between two works
   are `Opened`: to close one can hang too.
 - **The screen has one owner**, the worker (`daemon/src/screen/`). Only it draws, writes
-  `midiflt` and `midipass`, and opens `/dev/snd`. When it ends, the watcher only writes "off" into the files that are
+  `midiflt` and `midipass`, opens `/dev/snd`, and holds a mouse (`/dev/input`). When it ends, the watcher only writes "off" into the files that are
   there, and takes a region of pads out of `midipass` (`free_screen`), so that Live has its buttons and screen at once.
 - In `daemon/src/screen/`: never sleep or wait with the lock of the surface, and never take it while a lock of
   the list is held. A lock in a `match` or `if let` lives until its end.

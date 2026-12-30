@@ -407,6 +407,13 @@ impl Push {
             devview::start(p);
             p.read_midi(&settled);
         });
+        self.spawn("mouse", |p| {
+            // before a system update we open nothing
+            while p.app.quiet() {
+                thread::sleep(LOOK);
+            }
+            p.read_mouse(&push_midi::wait_settled());
+        });
     }
 
     fn open_wire(&self, settled: &push_midi::Settled) -> io::Result<()> {

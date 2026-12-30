@@ -6,6 +6,7 @@ use super::super::lights::is_bottom;
 use super::super::surface::is_view;
 use crate::strip::{self, Head};
 use push_midi::buttons::*;
+use push_midi::mouse::Said;
 use push_midi::stick::{Button, Notes, Numbers, Out, Outs, Pad, Stick};
 use push_screen::Region;
 use std::time::{Duration, Instant};
@@ -41,8 +42,23 @@ const SPEED: usize = 4;
 const CURVES: [f32; 5] = [1.0, 1.2, 1.4, 1.7, 2.0];
 /// The stick's own.
 const CURVE: usize = 2;
-/// Steps of knob 3 or 4 for the next one.
+/// The speeds of a mouse on the USB port that knob 5 chooses from: hundredths of a pixel of the
+/// screen for one count of the mouse. Mice count 400 to some thousand times on an inch, and nobody
+/// says which: so the steps are wide.
+const MOUSE_SPEEDS: [u16; 9] = [16, 22, 32, 45, 64, 90, 128, 180, 256];
+/// The one of a new layout: an inch of the table is the width of the screen, for a mouse that counts
+/// 1600 times on it.
+const MOUSE_SPEED: usize = 4;
+/// Steps of knob 3, 4 or 5 for the next one.
 const TURN: i32 = 12;
+
+/// What a knob sets.
+#[derive(Clone, Copy)]
+enum Set {
+    Speed,
+    Curve,
+    Mouse,
+}
 
 /// How the player set the stick. It stays from one window to the next.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -51,6 +67,8 @@ pub(super) struct Feel {
     pub(super) speed: usize,
     /// One of `CURVES`.
     pub(super) curve: usize,
+    /// One of `MOUSE_SPEEDS`.
+    pub(super) mouse: usize,
 }
 
 impl Default for Feel {
@@ -58,6 +76,7 @@ impl Default for Feel {
         Feel {
             speed: SPEED,
             curve: CURVE,
+            mouse: MOUSE_SPEED,
         }
     }
 }
@@ -83,6 +102,8 @@ const AMBER_LIT: u8 = 8;
 
 pub(super) const LOOKING: &str = "Looking for the plugin...";
 const ASKS: &str = "The plugin has opened another window.";
+const MOUSE_HERE: &str = "Mouse connected";
+const MOUSE_GONE: &str = "Mouse disconnected";
 const NO_PADS: &str = "For the stick on the pads, restart Live once: tool SYSTEM, Restart Live. Until then: knobs 1 and 2.";
 
 /// Where the player left a plugin's window.
@@ -213,9 +234,12 @@ pub(super) struct State {
     pressed: bool,
     /// And the right one: RIGHT below the screen, the right pad.
     right: (bool, bool),
-    /// The stick as the player set it, and what knobs 3 and 4 turned on the way to the next step.
+    /// What a mouse on the USB port holds down: left, right, middle.
+    mouse: [bool; 3],
+    /// Stick and mouse as the player set them, and what knobs 3, 4 and 5 turned on the way to the
+    /// next step.
     pub(super) feel: Feel,
-    turned: (i32, i32),
+    turned: [i32; 3],
     pub(super) touched: Instant,
     lines: Vec<Line>,
 }
@@ -244,8 +268,9 @@ impl Default for State {
             wheel: false,
             pressed: false,
             right: (false, false),
+            mouse: [false; 3],
             feel: Feel::default(),
-            turned: (0, 0),
+            turned: [0; 3],
             touched: now,
             lines: Vec::new(),
         }
@@ -267,6 +292,7 @@ impl State {
             feel: Feel {
                 speed: feel.speed.min(SPEEDS.len() - 1),
                 curve: feel.curve.min(CURVES.len() - 1),
+                mouse: feel.mouse.min(MOUSE_SPEEDS.len() - 1),
             },
             ..State::default()
         };
@@ -283,24 +309,26 @@ impl State {
         }
     }
 
-    /// Knob 3 chooses the speed of the stick. Knob 4 (`curve`) chooses how it grows with the way of
-    /// the finger: what a mouse calls acceleration.
-    fn turn(&mut self, curve: bool, by: i32) {
-        if self.stick.is_none() {
+    /// Knob 3 chooses the speed of the stick. Knob 4 chooses how it grows with the way of the finger:
+    /// what a mouse calls acceleration. Knob 5 chooses the speed of a mouse on the USB port.
+    fn turn(&mut self, set: Set, by: i32) {
+        if self.stick.is_none() && !matches!(set, Set::Mouse) {
             return;
         }
-        let (turned, now, all, name) = match curve {
-            false => (
-                &mut self.turned.0,
-                &mut self.feel.speed,
-                SPEEDS.len(),
-                "speed",
-            ),
-            true => (
-                &mut self.turned.1,
+        let [speed, curve, mouse] = &mut self.turned;
+        let (turned, now, all, name) = match set {
+            Set::Speed => (speed, &mut self.feel.speed, SPEEDS.len(), "Stick speed"),
+            Set::Curve => (
+                curve,
                 &mut self.feel.curve,
                 CURVES.len(),
-                "acceleration",
+                "Stick acceleration",
+            ),
+            Set::Mouse => (
+                mouse,
+                &mut self.feel.mouse,
+                MOUSE_SPEEDS.len(),
+                "Mouse speed",
             ),
         };
         *turned = turned.saturating_add(by);
@@ -310,7 +338,7 @@ impl State {
         }
         *turned -= steps * TURN;
         *now = (*now as i32).saturating_add(steps).clamp(0, all as i32 - 1) as usize;
-        let said = format!("Stick {name} {} of {all}", *now + 1);
+        let said = format!("{name} {} of {all}", *now + 1);
         self.pace();
         self.notice(&said);
     }
@@ -322,12 +350,17 @@ impl State {
 
     /// The left button of the mouse is down.
     fn down(&self) -> bool {
-        self.held || self.click || self.wheel || self.pressed
+        self.held || self.click || self.wheel || self.pressed || self.mouse[0]
     }
 
     /// The right one is.
     fn right_down(&self) -> bool {
-        self.right.0 || self.right.1
+        self.right.0 || self.right.1 || self.mouse[1]
+    }
+
+    /// The middle one is: only a mouse on the USB port holds it.
+    fn middle_down(&self) -> bool {
+        self.mouse[2]
     }
 
     /// For the program, when its window is open. Moves that follow each other are one: where the mouse
@@ -392,13 +425,18 @@ impl State {
 
     /// The pointer goes by so many pixels of the screen, and the picture with it.
     fn step(&mut self, dx: i32, dy: i32) {
+        self.slide(dx.saturating_mul(100), dy.saturating_mul(100));
+    }
+
+    /// By so many hundredths of a pixel of the screen.
+    fn slide(&mut self, dx: i32, dy: i32) {
         if !self.open {
             return;
         }
         let zoom = self.place.zoom.max(1) as i32;
         // at 200 percent, two pixels of the screen are one of the window: nothing is lost
         let go = |rest: &mut i32, by: i32| {
-            *rest = rest.saturating_add(by.saturating_mul(100));
+            *rest = rest.saturating_add(by);
             let whole = *rest / zoom;
             *rest -= whole * zoom;
             whole
@@ -462,6 +500,7 @@ impl State {
     fn let_go(&mut self) {
         (self.held, self.click, self.wheel, self.pressed) = (false, false, false, false);
         self.right = (false, false);
+        self.mouse = [false; 3];
     }
 
     /// Something changes what holds the buttons of the mouse.
@@ -469,10 +508,11 @@ impl State {
         if !self.open {
             return;
         }
-        let was = [self.down(), self.right_down()];
+        let all = |s: &State| [s.down(), s.right_down(), s.middle_down()];
+        let was = all(self);
         change(self);
-        let now = [self.down(), self.right_down()];
-        for (button, (was, now)) in [1, 3].into_iter().zip(was.into_iter().zip(now)) {
+        let now = all(self);
+        for (button, (was, now)) in [1, 3, 2].into_iter().zip(was.into_iter().zip(now)) {
             match (was, now) {
                 (false, true) => self.say(Line::Down(button)),
                 (true, false) => self.say(Line::Up(button)),
@@ -494,6 +534,29 @@ impl State {
             Out::Down(Button::Middle) => self.say(Line::Down(2)),
             Out::Up(Button::Middle) => self.say(Line::Up(2)),
             Out::Wheel(steps) => self.say(Line::Wheel(steps)),
+        }
+    }
+
+    /// What a mouse on the USB port said. Its buttons are the buttons of the pads and of the screen:
+    /// one is down while anything holds it.
+    pub(super) fn mouse(&mut self, said: Said) {
+        self.touched = Instant::now();
+        let at = |button: Button| match button {
+            Button::Left => 0,
+            Button::Right => 1,
+            Button::Middle => 2,
+        };
+        match said {
+            Said::Move { dx, dy } => {
+                let speed = i32::from(MOUSE_SPEEDS[self.feel.mouse]);
+                self.slide(dx.saturating_mul(speed), dy.saturating_mul(speed));
+            }
+            Said::Down(button) => self.button(|s| s.mouse[at(button)] = true),
+            Said::Up(button) => self.button(|s| s.mouse[at(button)] = false),
+            Said::Wheel(steps) => self.say(Line::Wheel(steps)),
+            // not its name: it can have letters that the screen has no picture of
+            Said::Here(_) => self.notice(MOUSE_HERE),
+            Said::Gone => self.notice(MOUSE_GONE),
         }
     }
 
@@ -549,8 +612,9 @@ impl State {
             CC_ENCODER_1 => self.step(decode_rel(value).saturating_mul(KNOB), 0),
             // to the right is up, as with a knob for the height
             CC_ENCODER_2 => self.step(0, decode_rel(value).saturating_mul(-KNOB)),
-            CC_ENCODER_3 => self.turn(false, decode_rel(value)),
-            CC_ENCODER_4 => self.turn(true, decode_rel(value)),
+            CC_ENCODER_3 => self.turn(Set::Speed, decode_rel(value)),
+            CC_ENCODER_4 => self.turn(Set::Curve, decode_rel(value)),
+            CC_ENCODER_5 => self.turn(Set::Mouse, decode_rel(value)),
             // to the right is down, as in a list
             CC_JOG_WHEEL => self.say(Line::Wheel(decode_rel(value).saturating_neg())),
             CC_JOG_PRESS => self.button(|s| s.wheel = down),
@@ -581,6 +645,7 @@ impl State {
         let ups = [
             self.down().then_some(Line::Up(1)),
             self.right_down().then_some(Line::Up(3)),
+            self.middle_down().then_some(Line::Up(2)),
         ];
         self.let_go();
         self.rest = (0, 0);
