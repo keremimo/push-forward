@@ -160,9 +160,17 @@ impl<K: Kernel> Client<K> {
 
     /// Our port gets what `from` sends.
     pub fn subscribe(&self, from: Addr) -> io::Result<()> {
+        self.link(from, self.addr)
+    }
+
+    /// `to` gets what our port sends without a name on it.
+    pub fn subscribe_to(&self, to: Addr) -> io::Result<()> {
+        self.link(self.addr, to)
+    }
+
+    fn link(&self, from: Addr, to: Addr) -> io::Result<()> {
         let mut sub = [0; Request::SubscribePort.size()];
-        let me = self.addr;
-        put(&mut sub, 0, &[from.client, from.port, me.client, me.port]);
+        put(&mut sub, 0, &[from.client, from.port, to.client, to.port]);
         self.kernel
             .ioctl(&self.file, Request::SubscribePort, &mut sub)
     }

@@ -1,8 +1,10 @@
-//! Sends lights and notes. No subscription: each event names its port.
+//! Sends lights and notes. Each event names its port, so a subscription is only for a device that no other program
+//! uses: see [`Out::connect`].
 
 use crate::event::{SIZE, VAR_LEN};
 use crate::kernel::{Client, Kernel, MIDI_APP, READ, SUBS_READ};
 use crate::{Addr, Settled, kind, sys};
+use rustix::io::Errno;
 use std::io;
 
 /// Deliver now, not through a queue.
@@ -31,6 +33,15 @@ pub fn out_from<K: Kernel>(client: Client<K>) -> Out<K> {
 }
 
 impl<K: Kernel> Out<K> {
+    /// For a device: the kernel opens its output only while some program is subscribed to it, else all we send is
+    /// ENODEV. On the Live Port of the Push 3 the Push app is, on that of a Push 2 nobody. Again after each plug.
+    pub fn connect(&self, to: Addr) -> io::Result<()> {
+        match self.0.subscribe_to(to) {
+            Err(e) if Errno::from_io_error(&e) == Some(Errno::BUSY) => Ok(()), // we are
+            r => r,
+        }
+    }
+
     /// Controller. `ch` from 0, `cc` and `value` 0 to 127.
     pub fn cc(&self, to: Addr, ch: u8, cc: u8, value: i32) -> io::Result<()> {
         let [a, b, c, d] = value.to_le_bytes();

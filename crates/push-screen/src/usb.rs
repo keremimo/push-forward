@@ -146,8 +146,8 @@ fn run(shared: &Shared, times: usize, mut send: impl FnMut(&[u8]) -> io::Result<
     }
 }
 
-/// The Push in the kernel's list of USB devices, as its file in /dev.
-/// Its file in /dev/bus/usb. Another name after each plug. None: not there.
+/// The device in the kernel's list of USB devices, as its file in /dev/bus/usb. Another name after each plug.
+/// None: not there.
 pub fn usb_device(product: u16) -> Option<PathBuf> {
     find(Path::new(DEVICES), product)
 }

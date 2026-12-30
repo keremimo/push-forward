@@ -18,6 +18,7 @@ pub const EPERM: i32 = 1;
 pub const EBADF: i32 = 9;
 pub const EAGAIN: i32 = 11;
 pub const EBUSY: i32 = 16;
+pub const ENODEV: i32 = 19;
 pub const EINVAL: i32 = 22;
 pub const ENOSPC: i32 = 28;
 
@@ -42,6 +43,7 @@ struct Queue {
     client: u8,
     port: u8,
     from: Vec<Addr>, // subscriptions
+    to: Vec<Addr>,
     no_block: bool,
 }
 
@@ -77,6 +79,8 @@ pub struct State {
     pub fail: HashMap<String, VecDeque<i32>>,
     pub largest_read: usize,
     pub log: Vec<String>,
+    /// A device: the kernel opens its output only while somebody is subscribed to it.
+    pub device: Option<Addr>,
     next_file: i32,
     files: HashMap<i32, Queue>,
     steps: VecDeque<(u64, Step)>,
@@ -130,6 +134,18 @@ impl State {
         match name {
             "CREATE_PORT" if b[0] != q.client => EPERM,
             "GET_CLIENT_INFO" | "SET_CLIENT_INFO" if b[..4] != [q.client, 0, 0, 0] => EPERM,
+            "SUBSCRIBE_PORT" if b[..2] == [q.client, q.port] => {
+                let to = Addr {
+                    client: b[2],
+                    port: b[3],
+                };
+                match self.ports.iter().flatten().find(|p| p.addr == to) {
+                    None => EINVAL,
+                    Some(p) if !p.caps.contains('W') => EPERM,
+                    Some(_) if q.to.contains(&to) => EBUSY,
+                    Some(_) => 0,
+                }
+            }
             "SUBSCRIBE_PORT" if b[2..4] != [q.client, q.port] => EPERM,
             "SUBSCRIBE_PORT" => match &self.ports {
                 None => 0,
@@ -187,6 +203,7 @@ impl Fake {
             fail: HashMap::new(),
             largest_read: 0,
             log: Vec::new(),
+            device: None,
             next_file: 100,
             files: HashMap::new(),
             steps: VecDeque::new(),
@@ -216,9 +233,10 @@ impl Fake {
     pub fn gone(&self, addr: Addr) {
         let mut s = self.state();
         s.ports.get_or_insert_default().retain(|p| p.addr != addr);
-        s.files
-            .values_mut()
-            .for_each(|q| q.from.retain(|a| *a != addr));
+        s.files.values_mut().for_each(|q| {
+            q.from.retain(|a| *a != addr);
+            q.to.retain(|a| *a != addr);
+        });
     }
 
     pub fn send(&self, ev: &[u8]) {
@@ -313,6 +331,10 @@ impl Kernel for Fake {
                     s.client += 1;
                 }
                 "CREATE_PORT" => (b[1], q.port) = (port, port),
+                "SUBSCRIBE_PORT" if b[..2] == [q.client, q.port] => q.to.push(Addr {
+                    client: b[2],
+                    port: b[3],
+                }),
                 "SUBSCRIBE_PORT" => q.from.push(Addr {
                     client: b[0],
                     port: b[1],
@@ -396,7 +418,13 @@ impl Kernel for Fake {
         } else {
             0
         };
+        let to = Addr {
+            client: b[14],
+            port: b[15],
+        };
+        let shut = s.device == Some(to) && !s.files.values().any(|q| q.to.contains(&to));
         let e = match () {
+            () if shut => ENODEV,
             () if b.len() != 28 + more || b[12..14] != [q.client, q.port] => EINVAL,
             () => s.answer("write"),
         };

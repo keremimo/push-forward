@@ -3,7 +3,7 @@
 mod fake;
 
 use fake::Fake;
-use push_midi::kernel::{Client, Request, listen_all_on, listen_on, settle_time};
+use push_midi::kernel::{Client, Request, listen_all_on, listen_on, open_on, settle_time};
 use push_midi::{
     Addr, Caps, Event, Got, Names, Source, Stop, events, find, kind, parse_ports, raw, subscribed,
 };
@@ -697,4 +697,29 @@ fn connected_by_somebody_else() {
     k.step(20_000, |_| {});
     let got = follow(&k);
     assert_eq!(got.first().unwrap(), "0 150:0", "{got:?}");
+}
+
+/// Nobody else may be connected to a device, and then the kernel has its output closed.
+#[test]
+fn lights_reach_a_device_that_nobody_uses() {
+    let push_2 = Addr {
+        client: 20,
+        port: 0,
+    };
+    let k = Fake::new();
+    k.port(push_2, "Ableton Push 2 Live Port", "RWeX");
+    k.state().device = Some(push_2);
+    let out = open_on(k.clone(), "Out").unwrap();
+    let error = |e: std::io::Result<()>| e.err().and_then(|e| e.raw_os_error());
+    assert_eq!(error(out.note(push_2, 0, 36, 1)), Some(fake::ENODEV));
+    out.connect(push_2).unwrap();
+    out.note(push_2, 0, 36, 1).unwrap();
+    out.connect(push_2).unwrap(); // again: fine
+    // pulled out, and in again with the same number
+    k.port(push_2, "Ableton Push 2 Live Port", "RWeX");
+    assert_eq!(error(out.note(push_2, 0, 36, 1)), Some(fake::ENODEV));
+    out.connect(push_2).unwrap();
+    out.note(push_2, 0, 36, 1).unwrap();
+    k.gone(push_2);
+    assert_eq!(error(out.connect(push_2)), Some(fake::EINVAL));
 }
