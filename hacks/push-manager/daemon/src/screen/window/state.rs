@@ -6,7 +6,7 @@ use super::super::lights::is_bottom;
 use super::super::surface::is_view;
 use crate::strip::{self, Head};
 use push_midi::buttons::*;
-use push_midi::touchpad::{Numbers, Out, Pad, Touchpad};
+use push_midi::touchpad::{Numbers, Out, Outs, Pad, Touchpad};
 use push_screen::Region;
 use std::time::{Duration, Instant};
 
@@ -164,10 +164,12 @@ pub(super) struct State {
     notice: Option<(String, Instant)>,
     /// The names of the buttons show since.
     names: Option<Instant>,
-    /// What holds the left button of the mouse down: HOLD, CLICK, the wheel.
+    /// What holds the left button of the mouse down: HOLD, CLICK, the wheel, a finger that
+    /// presses on the touchpad.
     held: bool,
     click: bool,
     wheel: bool,
+    pressed: bool,
     /// A tap on the touchpad clicks.
     taps: bool,
     pub(super) touched: Instant,
@@ -196,6 +198,7 @@ impl Default for State {
             held: false,
             click: false,
             wheel: false,
+            pressed: false,
             taps: true,
             touched: now,
             lines: Vec::new(),
@@ -233,7 +236,7 @@ impl State {
 
     /// The left button of the mouse is down.
     fn down(&self) -> bool {
-        self.held || self.click || self.wheel
+        self.held || self.click || self.wheel || self.pressed
     }
 
     /// For the program, when its window is open. Moves that follow each other are one: where the mouse
@@ -330,7 +333,7 @@ impl State {
             return;
         }
         // a drag ends here: the question has the mouse now
-        self.button(|s| (s.click, s.wheel, s.held) = (false, false, false));
+        self.button(State::let_go);
         let (_, _, wide, high) = strip::part(0, 0, self.place.zoom);
         self.place.pointer = to;
         self.place.part = (to.0.saturating_sub(wide / 2), to.1.saturating_sub(high / 2));
@@ -360,6 +363,11 @@ impl State {
         self.say(Line::Part(x, y, new));
     }
 
+    /// Nothing holds the button of the mouse any more.
+    fn let_go(&mut self) {
+        (self.held, self.click, self.wheel, self.pressed) = (false, false, false, false);
+    }
+
     /// Something changes what holds the mouse button.
     fn button(&mut self, change: impl FnOnce(&mut State)) {
         if !self.open {
@@ -383,7 +391,15 @@ impl State {
                 self.say(Line::Down);
                 self.say(Line::Up);
             }
+            Some(Out::Down) => self.button(|s| s.pressed = true),
+            Some(Out::Up) => self.button(|s| s.pressed = false),
             Some(Out::Tap) | None => {}
+        }
+    }
+
+    fn touches(&mut self, outs: Option<Outs>) {
+        for out in outs.into_iter().flatten() {
+            self.touch(out);
         }
     }
 
@@ -399,18 +415,18 @@ impl State {
     }
 
     fn pad_at(&mut self, at: u64, pad: Pad) {
-        let out = self.touchpad.as_mut().and_then(|pads| pads.hear(at, pad));
-        self.touch(out);
+        let outs = self.touchpad.as_mut().map(|pads| pads.hear(at, pad));
+        self.touches(outs);
     }
 
-    /// Time went by: a touch that is over can have been a tap.
+    /// Time went by: the pointer glides on, and a touch that is over can have been a tap.
     pub(super) fn tick(&mut self) {
         self.tick_at(self.clock());
     }
 
     fn tick_at(&mut self, at: u64) {
-        let out = self.touchpad.as_mut().and_then(|pads| pads.tick(at));
-        self.touch(out);
+        let outs = self.touchpad.as_mut().map(|pads| pads.tick(at));
+        self.touches(outs);
     }
 
     /// A button or a knob. Some: the layout ends.
@@ -465,7 +481,8 @@ impl State {
         self.line.clear();
         // held when the window went: the program may still have the button, and would drag from now on
         let up = self.down().then_some(Line::Up);
-        (self.held, self.click, self.wheel, self.rest) = (false, false, false, (0, 0));
+        self.let_go();
+        self.rest = (0, 0);
         let Place {
             pointer,
             part,
@@ -490,7 +507,7 @@ impl State {
     /// No window any more, or not yet again.
     pub(super) fn closed(&mut self) {
         (self.open, self.window) = (false, None);
-        (self.held, self.click, self.wheel) = (false, false, false);
+        self.let_go();
         self.lines.clear();
     }
 

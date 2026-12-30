@@ -372,7 +372,7 @@ impl Push {
                 self.remap("note", data[0], data[1], 0);
                 self.window_pad(kind, data);
             }
-            kind::PITCH_BEND => self.window_pad(kind, data),
+            kind::PITCH_BEND | kind::CHANNEL_PRESS | kind::KEY_PRESS => self.window_pad(kind, data),
             kind::CONTROLLER => {
                 // a finger on a pad says where it is, on a channel of its own: that is no knob
                 if data[0] != 0 && self.window.active() {

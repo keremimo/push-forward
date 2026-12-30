@@ -201,8 +201,8 @@ Limits:
 - The hook only lets an event pass or holds it back. It sends nothing itself. If the pads send one
   pressure for all pads, and the last pad of Live goes up while a finger is on the region, Live keeps the
   last pressure value until the next one passes.
-- The rows about the channels 2-16 and about one pressure for all pads follow the MPE standard. What the
-  pads of a standalone Push 3 really send for bend, slide and pressure is not recorded yet (see
+- The rows about the channels 2-16 and about one pressure for all pads follow the MPE standard. A
+  standalone Push 3 in MPE mode sends bend, slide and pressure that way, recorded on 2026-12-30 (see
   [push3-button-map.md](../../docs/push3-button-map.md), "Notes").
 - push-manager writes the bytes one after the other while the hook reads them. It writes them in an
   order in which the pads are, after each byte, as before or as after the change. Only from one region to

@@ -621,7 +621,7 @@ The window that a plugin has on a computer, on the screen of the Push. It is a l
 
 | Control | What it does |
 |---|---|
-| The 4 x 4 pads at the bottom right | A touchpad. Move a finger over them and the pointer moves. A short tap is a click. They have a dim light. |
+| The 4 x 4 pads at the bottom right | A touchpad. Move a light finger over them and the pointer moves, also diagonally. A slow finger moves it by less, a fast one by more. A short tap is a click. Rest the finger and press firmly: the mouse button is down until you press less, so you can press and drag. They have a dim light. |
 | The other 48 pads | They play, as before. |
 | Knob 1 and knob 2 | Move the pointer sideways, and up and down. |
 | Jog wheel | The mouse wheel. A press is a click. |
@@ -635,6 +635,7 @@ The window that a plugin has on a computer, on the screen of the Push. It is a l
 The names of the buttons stand on the screen for 3 seconds after a press of one of them. Knobs 3 to 8 do nothing here. Play, Record, Capture, Metronome, Tap Tempo, Undo, Octave, Repeat, Accent, Note, Session, the tempo and volume knobs and the scene buttons stay with Live.
 
 - **The picture** is a part of the window, 960 x 160 pixels of the screen. At 100 % that is 960 x 160 pixels of the window, at 50 % it is 1920 x 320, at 200 % it is 480 x 80. The part follows the pointer.
+- **How the touchpad reads a finger.** A pad has a note as soon as skin lies on it, with pressure 0, so a light finger is enough. The pads say how far up the finger is, but sideways only how far it went since it landed, and nothing for the first 41 ms. The code takes the finger's place from the edges between pads, fills these 41 ms with the speed it had, and lets the pointer glide after it (18 ms). A press counts only when the finger is at rest: a finger that slides presses too. The numbers are in `Numbers` of `crates/push-midi/src/touchpad.rs`, and `crates/push-midi/tests/pads/slides.txt` is a real finger to test them with. It needs the pads in MPE mode. In the other two modes the pointer goes one pad for each pad.
 - **The touchpad needs a new hook.** Live keeps 48 pads while we keep 16 (a pad region, see the README of push-display). Push Manager looks for the text `push_hook can: pad region` in the `push_hook.so` that the running Push app has loaded (`screen/window/hook.rs`). If it is not there, all pads stay with Live, only the knobs move the pointer, and the screen says: restart Live once.
 - **Which plugin and which device:** as for the tab PRESETS. A rack with more than one plugin: the screen asks you to select one. Two devices of the same plugin that sound the same: the screen asks you to turn a knob of the one you mean. It never guesses.
 - **Where you were:** the pointer, the part and the zoom of each plugin are kept in `window-places.json` in Push Manager's folder, for 200 plugins. Then the oldest goes.

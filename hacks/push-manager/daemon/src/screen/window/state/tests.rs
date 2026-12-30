@@ -265,6 +265,39 @@ fn pads_of_the_region_are_the_touchpad_and_the_others_are_not() {
 }
 
 #[test]
+fn a_firm_press_holds_the_button_until_it_is_light_again() {
+    let mut s = open();
+    // taps are off: a press clicks all the same
+    s.key(CC_SCREEN_BOT_2, 127, false);
+    let force = |value: u8| Pad::Force {
+        channel: 3,
+        note: None,
+        value,
+    };
+    s.pad_at(
+        0,
+        Pad::Press {
+            note: 49,
+            channel: 3,
+        },
+    );
+    s.pad_at(100, force(10));
+    assert_eq!(s.take(), "");
+    s.pad_at(150, force(80));
+    assert_eq!(s.take(), "down 1\n");
+    assert!(s.shot(None, Instant::now()).down);
+    s.pad_at(300, force(5));
+    s.tick_at(500);
+    assert_eq!(s.take(), "up 1\n");
+    // the window goes while a finger presses: the button is not held for ever
+    s.pad_at(600, force(5));
+    s.pad_at(700, force(90));
+    assert_eq!(s.take(), "down 1\n");
+    s.closed();
+    assert!(!s.shot(None, Instant::now()).down);
+}
+
+#[test]
 fn without_a_touchpad_the_knobs_still_work() {
     let mut s = State::new(1, "key".into(), false);
     let now = Instant::now();

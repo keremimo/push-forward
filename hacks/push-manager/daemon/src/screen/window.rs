@@ -332,7 +332,7 @@ impl Push {
         }
     }
 
-    /// A note, a bend or controller 74 of a pad, as the kernel gives them. The same thread.
+    /// A note, a bend, a pressure or controller 74 of a pad, as the kernel gives them. The same thread.
     pub(super) fn window_pad(&self, kind: u8, data: &[u8; 12]) {
         let [channel, note, velocity, _, n0, n1, n2, n3, v0, v1, v2, v3] = *data;
         let value = i32::from_le_bytes([v0, v1, v2, v3]);
@@ -343,6 +343,16 @@ impl Push {
             kind::CONTROLLER if u32::from_le_bytes([n0, n1, n2, n3]) == 74 => Pad::Slide {
                 channel,
                 value: value.clamp(0, 127) as u8,
+            },
+            kind::CHANNEL_PRESS => Pad::Force {
+                channel,
+                note: None,
+                value: value.clamp(0, 127) as u8,
+            },
+            kind::KEY_PRESS => Pad::Force {
+                channel,
+                note: Some(note),
+                value: velocity,
             },
             _ => return,
         };

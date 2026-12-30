@@ -225,5 +225,16 @@ Velocity = pressure (1–127). Aftertouch = poly pressure (0xA0).
   at CC 15 — the two CCs Push 3 uses for the tempo and volume encoder presses.
 - **Aftertouch, tethered:** this doc records poly pressure (`0xA0`). On a
   *tethered* Push 3 with MPE active, per-note pressure was observed as channel
-  pressure (`0xD0`) on each note's member channel instead. Not investigated on
-  the standalone device — treat the tethered behaviour as unconfirmed here.
+  pressure (`0xD0`) on each note's member channel instead. The standalone
+  device does the same in MPE mode, see the next point.
+- **Pads in MPE mode, standalone** (recorded on AbletonOS 4.2 on 2026-12-30, 437 touches). Each touch
+  has a channel of its own, 2-16. A pad sends its note as soon as a finger lies on it, also with pressure 0.
+  Nothing comes before that: a finger in the air is not seen.
+  - CC 74: how far up the pad, 0-127, absolute. The first one comes in the same millisecond as the note,
+    **before** it. Over an edge between two pads it goes on: 127, then 0.
+  - Pitch bend: how far sideways since the finger landed. The first one is 0, and comes 38-45 ms after the
+    note. One pad is about 171 (a semitone of 48). Where on the pad the finger landed, nothing says.
+  - Channel pressure: 0-127.
+  - Over an edge, one pad goes up and the next one goes down 5-30 ms later. Through a corner it can be
+    more than 100 ms.
+  - The recording: `crates/push-midi/tests/pads/slides.txt`.

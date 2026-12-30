@@ -1,9 +1,19 @@
-//! A region of the pads as a touchpad: what its pads say, as moves of a pointer and taps.
+//! A region of the pads as a touchpad: what its pads say, as moves of a pointer, taps and presses.
 //!
-//! The pads always tell which pad a finger is on. If they also tell where on the pad it is (pitch
-//! bend sideways and controller 74 up and down, each finger on a channel of its own, as MPE does),
-//! the pointer follows the finger. If not, it moves one step each time the finger goes over to the
-//! pad beside it.
+//! What the pads of a Push 3 say in MPE mode (recorded on one, 437 touches, `tests/pads/`):
+//!
+//! - A pad has a note as soon as skin lies on it, with pressure 0. A press is pressure on top.
+//! - Up and down: controller 74 says the place on the pad, 0 at its bottom, 127 at its top. It comes
+//!   right before the note, on the channel of the note. Over an edge it goes on without a jump.
+//! - Sideways: pitch bend counts from where the finger landed, 1/48 of the range for one pad. It
+//!   says nothing for about 41 ms after the note. Where on the pad the finger landed, nobody says.
+//! - At an edge one pad goes up and 5 to 30 ms later the next one goes down.
+//!
+//! So sideways the place is known only when the finger goes over an edge: it is on that edge then.
+//! From there the bend counts, and before the first bend the finger is taken to go on as fast as it
+//! came. Both directions are one place, and the pointer glides after it: a diagonal is a line.
+//!
+//! Without MPE only the notes come. Then the pointer goes one pad for each pad.
 //!
 //! No clock and no device in here. The caller gives the time, so a test can play a recording.
 
@@ -16,8 +26,14 @@ pub enum Pad {
     Release { note: u8 },
     /// Pitch bend, -8192 to 8191: the finger of this channel moved sideways.
     Bend { channel: u8, value: i32 },
-    /// Controller 74, 0 to 127: the finger of this channel moved up or down.
+    /// Controller 74, 0 to 127: the finger of this channel is so far up its pad.
     Slide { channel: u8, value: u8 },
+    /// How hard a finger presses, 0 to 127. `note`: some modes say the pad, MPE says the channel.
+    Force {
+        channel: u8,
+        note: Option<u8>,
+        value: u8,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,16 +44,23 @@ pub enum Out {
         dy: i32,
     },
     Tap,
+    /// The finger presses firmly. `Up` comes later for sure, if `tick` is called.
+    Down,
+    Up,
 }
 
-/// All of them are first guesses, until the pads of a Push were recorded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// First the button, then the way. Most of the time there is nothing.
+pub type Outs = [Option<Out>; 2];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Numbers {
-    /// Pixels for the way from one pad to the next.
+    /// Pixels for the way from one pad to the next, before `slow` and `fast`.
     pub pad: i32,
     /// So far a finger may wander around the place where it landed before the pointer follows.
     /// A tap never moves the pointer.
     pub still: i32,
+    /// The same for a finger that has just pressed: a finger rolls when it presses.
+    pub drag: i32,
     /// A touch that stayed still is a tap if it was not longer than this, in milliseconds.
     pub tap_ms: u64,
     /// A finger that lands on the pad beside the one it left, not later than this, is still the
@@ -47,6 +70,15 @@ pub struct Numbers {
     pub bend: i32,
     /// Controller 74 for the way from the bottom of a pad to its top.
     pub slide: i32,
+    /// The pads say nothing about sideways for so long after a note.
+    pub mute_ms: u64,
+    /// The pointer is about so far behind the finger. It takes the stairs out of the way.
+    pub glide_ms: f32,
+    /// A slow finger moves the pointer by less, a fast one by more.
+    pub slow: f32,
+    pub fast: f32,
+    /// A finger at rest that presses this hard holds the button. Below half of it lets go.
+    pub press: u8,
 }
 
 impl Default for Numbers {
@@ -54,13 +86,29 @@ impl Default for Numbers {
         Numbers {
             pad: 120,
             still: 6,
+            drag: 14,
             tap_ms: 200,
-            join_ms: 80,
-            bend: 170,
+            join_ms: 100,
+            // a pad is a semitone, the whole bend is 48 of them
+            bend: 171,
             slide: 127,
+            mute_ms: 41,
+            glide_ms: 18.0,
+            slow: 0.6,
+            fast: 1.8,
+            press: 45,
         }
     }
 }
+
+/// Pads per second of a slow finger, and of a fast one.
+const SPEEDS: (f32, f32) = (2.0, 14.0);
+/// So long a finger must be at rest before a press counts. A finger on its way presses too.
+const REST_MS: u64 = 80;
+/// The pressure must rise by this while the finger rests: a heavy finger that stops is no press.
+const RISE: u8 = 25;
+/// Controller 74 so long before the note is of this note. It comes in the same millisecond.
+const FRESH_MS: u64 = 20;
 
 /// The finger on the region.
 #[derive(Clone, Copy, Debug)]
@@ -68,23 +116,47 @@ struct Finger {
     note: u8,
     channel: u8,
     since: u64,
-    /// Where it is on its pad, in pixels. None: the pads did not say yet.
-    place: [Option<i32>; 2],
-    /// What it moved while it was still.
-    wander: [i32; 2],
-    /// The pointer follows it. Else it can still be a tap.
-    moves: bool,
+    /// Sideways where the bend is 0. None: no bend yet.
+    zero: Option<f32>,
+    /// The pads said how far up it is.
+    height: bool,
 }
 
 /// The finger that went up last.
 #[derive(Clone, Copy, Debug)]
 struct Gone {
     note: u8,
+    since: u64,
     at: u64,
-    /// The pads said where it was, sideways and up.
-    placed: [bool; 2],
     /// It was a tap, if no finger lands beside it in time.
     tap: bool,
+    bent: bool,
+}
+
+/// One touch, also over many pads. Places are in pads: 1.5 is the middle of the second one.
+#[derive(Clone, Copy, Debug, Default)]
+struct Way {
+    /// Where the finger is, sideways and up.
+    at: [f32; 2],
+    /// Where the pointer is on its way there.
+    shown: [f32; 2],
+    /// Where the finger landed, or pressed.
+    from: [f32; 2],
+    /// Sideways on the pad is a guess: it went over no edge yet.
+    guess: bool,
+    /// The pointer follows. Else it can still be a tap.
+    moves: bool,
+    /// Sideways, in pads per millisecond, and when the pads said so last.
+    speed: f32,
+    told: u64,
+    /// The last edge, and when.
+    edge: Option<(f32, u64)>,
+    /// At rest here since, and the lowest pressure since.
+    rest: ([f32; 2], u64),
+    low: u8,
+    force: u8,
+    /// Too light to hold the button, since.
+    weak: Option<u64>,
 }
 
 pub struct Touchpad {
@@ -95,6 +167,16 @@ pub struct Touchpad {
     numbers: Numbers,
     finger: Option<Finger>,
     gone: Option<Gone>,
+    way: Way,
+    /// The button is held by a press.
+    down: bool,
+    /// Controller 74 of each channel: the one for a note comes before the note.
+    slides: [(u8, Option<u64>); 16],
+    now: u64,
+    /// Pads per second of the pointer.
+    pace: f32,
+    /// Parts of a pixel that are left.
+    rest: [f32; 2],
 }
 
 /// Column and row of a pad, column 0 left, row 0 at the bottom. None: no pad.
@@ -110,6 +192,25 @@ fn beside(from: u8, to: u8) -> Option<(i32, i32)> {
     (step != (0, 0) && step.0.abs() <= 1 && step.1.abs() <= 1).then_some(step)
 }
 
+fn far(a: [f32; 2], b: [f32; 2]) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+impl Way {
+    /// The place gets another number, and nothing moves by it.
+    fn shift(&mut self, n: usize, to: f32) {
+        let by = to - self.at[n];
+        for place in [
+            &mut self.at,
+            &mut self.shown,
+            &mut self.from,
+            &mut self.rest.0,
+        ] {
+            place[n] += by;
+        }
+    }
+}
+
 impl Touchpad {
     /// The pads of the region: `width` x `height` pads from `column`, `row`. Column 0 is the left
     /// one, row 0 the bottom one, as in `push_shm::Region`.
@@ -122,6 +223,12 @@ impl Touchpad {
             numbers,
             finger: None,
             gone: None,
+            way: Way::default(),
+            down: false,
+            slides: [(0, None); 16],
+            now: 0,
+            pace: 0.0,
+            rest: [0.0; 2],
         }
     }
 
@@ -141,428 +248,295 @@ impl Touchpad {
     }
 
     /// `at`: milliseconds from any start, never back.
-    pub fn hear(&mut self, at: u64, pad: Pad) -> Option<Out> {
-        match pad {
-            Pad::Press { note, channel } if self.has(note) => self.press(at, note, channel),
-            Pad::Release { note } => self.release(at, note),
-            Pad::Bend { channel, value } => self.placed(0, channel, value, self.numbers.bend),
-            Pad::Slide { channel, value } => {
-                self.placed(1, channel, i32::from(value), self.numbers.slide)
-            }
+    pub fn hear(&mut self, at: u64, pad: Pad) -> Outs {
+        self.go_on(at);
+        let tap = match pad {
+            Pad::Press { note, channel } if self.has(note) => self.press(note, channel),
             Pad::Press { .. } => None,
+            Pad::Release { note } => self.release(note),
+            Pad::Bend { channel, value } => {
+                self.bent(channel, value);
+                None
+            }
+            Pad::Slide { channel, value } => {
+                self.slid(channel, value);
+                None
+            }
+            Pad::Force {
+                channel,
+                note,
+                value,
+            } => {
+                // channel 1 without a pad: all pads together, also those that Live plays
+                let ours = |f: Finger| match note {
+                    Some(note) => f.note == note,
+                    None => f.channel == channel && channel != 0,
+                };
+                if self.finger.is_some_and(ours) {
+                    self.way.force = value;
+                    self.way.low = self.way.low.min(value);
+                }
+                None
+            }
+        };
+        self.outs(tap)
+    }
+
+    /// Call it at least 50 times a second while the region is in use: the pointer glides, a tap is
+    /// known only when no finger landed beside it in time, and a press must end.
+    pub fn tick(&mut self, at: u64) -> Outs {
+        self.go_on(at);
+        let (now, join) = (self.now, self.numbers.join_ms);
+        let due = |g: &mut Gone| g.tap && now.saturating_sub(g.at) > join;
+        let tap = self.gone.take_if(due).map(|_| Out::Tap);
+        self.outs(tap)
+    }
+
+    /// Time goes on: the finger and the pointer do too.
+    fn go_on(&mut self, at: u64) {
+        let by = at.saturating_sub(self.now);
+        self.now = self.now.max(at);
+        let part = (by as f32 / self.numbers.glide_ms.max(0.1)).min(50.0);
+        if let Some(f) = self.finger.filter(|f| f.zero.is_none() && f.channel != 0) {
+            // the pads say nothing yet: on with the speed it came with
+            let left = (f.since + self.numbers.mute_ms).saturating_sub(self.now - by);
+            self.way.at[0] += self.way.speed * by.min(left) as f32;
+            self.keep_on_pad(f.note);
+        }
+        let limit = if self.down {
+            self.numbers.drag
+        } else {
+            self.numbers.still
+        };
+        let px = self.numbers.pad.max(1) as f32;
+        let way = &mut self.way;
+        if !way.moves {
+            way.moves = far(way.at, way.from) * px > limit as f32;
+        }
+        if far(way.at, way.rest.0) * px > self.numbers.still.max(1) as f32 {
+            (way.rest, way.low) = ((way.at, self.now), way.force);
+        }
+        if !way.moves || by == 0 {
+            return;
+        }
+        let share = 1.0 - (-part).exp();
+        let old = way.shown;
+        for n in 0..2 {
+            let gap = way.at[n] - way.shown[n];
+            // the last half pixel at once: else it would creep for ever
+            way.shown[n] += if gap.abs() * px < 0.5 {
+                gap
+            } else {
+                gap * share
+            };
+        }
+        let speed = far(way.shown, old) * 1000.0 / by as f32;
+        self.pace += (speed - self.pace) * (by as f32 / 30.0).min(1.0);
+        let (slow, fast) = SPEEDS;
+        let much = ((self.pace - slow) / (fast - slow)).clamp(0.0, 1.0);
+        let gain = self.numbers.slow + (self.numbers.fast - self.numbers.slow) * much;
+        for ((rest, new), old) in self.rest.iter_mut().zip(way.shown).zip(old) {
+            *rest += (new - old) * px * gain;
         }
     }
 
-    /// Call it some times a second: a tap is known only when no finger landed beside it in time.
-    pub fn tick(&mut self, at: u64) -> Option<Out> {
-        let due = |g: &Gone| g.tap && at.saturating_sub(g.at) > self.numbers.join_ms;
-        self.gone.take_if(|g| due(g)).map(|_| Out::Tap)
+    /// After an edge we know the pad's own borders: the finger is between them.
+    fn keep_on_pad(&mut self, note: u8) {
+        if let (false, Some((column, _))) = (self.way.guess, place_of(note)) {
+            let left = column as f32;
+            self.way.at[0] = self.way.at[0].clamp(left, left + 1.0);
+        }
     }
 
-    fn press(&mut self, at: u64, note: u8, channel: u8) -> Option<Out> {
-        let new = |moves| Finger {
-            note,
-            channel,
-            since: at,
-            place: [None; 2],
-            wander: [0; 2],
-            moves,
-        };
-        // from where the finger comes over, and what the pads said about its place there
-        let from = match (self.finger, self.gone) {
-            (Some(f), _) => Some((f.note, f.place.map(|p| p.is_some()), true)),
-            (None, Some(g)) if at.saturating_sub(g.at) <= self.numbers.join_ms => {
-                Some((g.note, g.placed, false))
+    /// What there is to say now.
+    fn outs(&mut self, tap: Option<Out>) -> Outs {
+        let button = tap.or_else(|| self.button());
+        let whole = self.rest.map(|r| r.trunc());
+        for (rest, whole) in self.rest.iter_mut().zip(whole) {
+            *rest -= whole;
+        }
+        let [dx, dy] = whole.map(|w| w as i32);
+        [button, ((dx, dy) != (0, 0)).then_some(Out::Move { dx, dy })]
+    }
+
+    /// Does a press begin or end?
+    fn button(&mut self) -> Option<Out> {
+        let (now, press, join) = (self.now, self.numbers.press.max(2), self.numbers.join_ms);
+        let way = &mut self.way;
+        let since = |at: u64| now.saturating_sub(at);
+        if self.down {
+            let light = self.finger.is_none() || way.force < press / 2;
+            // between two pads there is no pressure for a moment: a drag goes on over an edge
+            let weak = light.then(|| way.weak.unwrap_or(now));
+            way.weak = weak;
+            if weak.is_none_or(|at| since(at) <= join) {
+                return None;
+            }
+        } else {
+            let firm = way.force >= press && way.force - way.low.min(way.force) >= RISE;
+            if self.finger.is_none() || !firm || since(way.rest.1) < REST_MS {
+                return None;
+            }
+        }
+        self.down = !self.down;
+        // the finger rolls now: the pointer waits until it really goes somewhere
+        (way.moves, way.from, way.shown) = (false, way.at, way.at);
+        (way.weak, way.low) = (None, way.force);
+        Some(if self.down { Out::Down } else { Out::Up })
+    }
+
+    /// The speed sideways when the finger goes over an edge up or down, if it is still true.
+    fn drift(&self, bent: bool) -> f32 {
+        let old = self.now.saturating_sub(self.way.told) > 60;
+        if bent && old { 0.0 } else { self.way.speed }
+    }
+
+    fn press(&mut self, note: u8, channel: u8) -> Option<Out> {
+        let now = self.now;
+        // from where the finger comes over: pad, since when, till when
+        let old = match (self.finger, self.gone) {
+            (Some(f), _) => Some((f.note, f.since, now, f.zero.is_some())),
+            (None, Some(g)) if now.saturating_sub(g.at) <= self.numbers.join_ms => {
+                Some((g.note, g.since, g.at, g.bent))
             }
             _ => None,
         };
-        match from.and_then(|(old, placed, down)| Some((beside(old, note)?, placed, down))) {
-            Some((step, placed, _)) => {
-                // one move goes on. What the pads told about the place, the pointer has done already:
-                // only the rest is a step
-                (self.finger, self.gone) = (Some(new(true)), None);
-                let part = |n: usize, steps: i32| match placed[n] {
-                    true => 0,
-                    false => steps * self.numbers.pad,
-                };
-                let (dx, dy) = (part(0, step.0), part(1, step.1));
-                ((dx, dy) != (0, 0)).then_some(Out::Move { dx, dy })
-            }
-            // a second finger somewhere else
-            None if self.finger.is_some_and(|f| f.note != note) => None,
-            None => {
-                self.finger = Some(new(false));
-                // the tap before this one is sure now
-                let tap = self.gone.take().is_some_and(|g| g.tap);
-                tap.then_some(Out::Tap)
-            }
+        let step = old.and_then(|(from, ..)| beside(from, note));
+        if step.is_none() && self.finger.is_some_and(|f| f.note != note) {
+            return None; // a second finger somewhere else
         }
+        let (column, row) = place_of(note)?;
+        let (value, heard) = self.slides[usize::from(channel & 15)];
+        let height = channel != 0 && heard.is_some_and(|at| now.saturating_sub(at) <= FRESH_MS);
+        let up = row as f32
+            + match height {
+                true => self.up(value),
+                false => 0.5,
+            };
+        let before = self.gone.take().is_some_and(|g| g.tap);
+        self.finger = Some(Finger {
+            note,
+            channel,
+            since: now,
+            zero: None,
+            height,
+        });
+        let (Some(step), Some((_, since, till, bent))) = (step, old) else {
+            // a new touch. A tap before this one is sure now
+            let at = [column as f32 + 0.5, up];
+            let up = std::mem::take(&mut self.down);
+            self.way = Way {
+                at,
+                shown: at,
+                from: at,
+                guess: true,
+                rest: (at, now),
+                ..Way::default()
+            };
+            (self.rest, self.pace) = ([0.0; 2], 0.0);
+            return if up {
+                Some(Out::Up)
+            } else {
+                before.then_some(Out::Tap)
+            };
+        };
+        // one move goes on
+        let stood = till.saturating_sub(since) as f32;
+        let mute = self.numbers.mute_ms as f32;
+        let drift = self.drift(bent);
+        let way = &mut self.way;
+        way.force = 0;
+        way.at[1] = up;
+        if step.0 == 0 {
+            way.speed = drift;
+            way.at[0] += drift * now.saturating_sub(till) as f32;
+        } else {
+            // the finger is on the edge between the two, that is sure
+            let edge = (column - step.0.min(0)) as f32;
+            let to = step.0 as f32;
+            if way.guess {
+                // where it landed on the first pad, nobody said. What it went there before the
+                // pads said something, it went as fast as after it
+                let went = (way.at[0] - way.from[0]) * to;
+                let all = match bent && stood > mute + 1.0 {
+                    true => (went * stood / (stood - mute))
+                        .clamp(went.min(1.0), 1.0)
+                        .max(0.0),
+                    false => 0.5,
+                };
+                way.shift(0, edge - (all - went) * to);
+                way.speed = all * to / stood.max(10.0);
+            } else if let Some((last, at)) = way.edge {
+                way.speed = (edge - last) / now.saturating_sub(at).max(10) as f32;
+            }
+            (way.at[0], way.guess, way.edge, way.told) = (edge, false, Some((edge, now)), now);
+        }
+        way.moves = true;
+        self.keep_on_pad(note);
+        None
     }
 
-    fn release(&mut self, at: u64, note: u8) -> Option<Out> {
+    fn release(&mut self, note: u8) -> Option<Out> {
         let finger = self.finger.take_if(|f| f.note == note)?;
         // a tap before this one that still waits: both count
         let before = self.gone.take().is_some_and(|g| g.tap);
+        let short = self.now.saturating_sub(finger.since) <= self.numbers.tap_ms;
         self.gone = Some(Gone {
             note,
-            at,
-            placed: finger.place.map(|p| p.is_some()),
-            tap: !finger.moves && at.saturating_sub(finger.since) <= self.numbers.tap_ms,
+            since: finger.since,
+            at: self.now,
+            tap: !self.way.moves && !self.down && short,
+            bent: finger.zero.is_some(),
         });
         before.then_some(Out::Tap)
     }
 
-    /// The finger of this channel is at `value` on axis `n` (0: sideways), `whole` is one pad.
-    fn placed(&mut self, n: usize, channel: u8, value: i32, whole: i32) -> Option<Out> {
-        let (pad, still) = (self.numbers.pad, self.numbers.still);
+    /// A value of controller 74 as a part of the pad.
+    fn up(&self, value: u8) -> f32 {
+        (f32::from(value) / self.numbers.slide.max(1) as f32).min(1.0)
+    }
+
+    fn slid(&mut self, channel: u8, value: u8) {
+        self.slides[usize::from(channel & 15)] = (value, Some(self.now));
+        let up = self.up(value);
         // channel 1 is the touch strip, and all pads at once without MPE: no place of one finger
         let finger = self
             .finger
             .as_mut()
-            .filter(|f| f.channel == channel && channel != 0)?;
-        let now = (i64::from(value) * i64::from(pad) / i64::from(whole.max(1))) as i32;
-        // the first word about the place only says where the finger landed
-        let moved = now - finger.place[n].replace(now)?;
-        if moved == 0 {
-            return None;
+            .filter(|f| f.channel == channel && channel != 0);
+        let Some(finger) = finger else { return };
+        let Some((_, row)) = place_of(finger.note) else {
+            return;
+        };
+        let to = row as f32 + up;
+        match std::mem::replace(&mut finger.height, true) {
+            true => self.way.at[1] = to,
+            // the first word only says where the finger landed
+            false => self.way.shift(1, to),
         }
-        if finger.moves {
-            let mut by = [0; 2];
-            by[n] = moved;
-            return Some(Out::Move {
-                dx: by[0],
-                dy: by[1],
-            });
+    }
+
+    fn bent(&mut self, channel: u8, value: i32) {
+        let by = value as f32 / self.numbers.bend.max(1) as f32;
+        let finger = self
+            .finger
+            .as_mut()
+            .filter(|f| f.channel == channel && channel != 0);
+        let Some(finger) = finger else { return };
+        let old = self.way.at[0];
+        let first = finger.zero.is_none();
+        let zero = *finger.zero.get_or_insert(old - by);
+        let note = finger.note;
+        self.way.at[0] = zero + by;
+        self.keep_on_pad(note);
+        if !first {
+            let time = self.now.saturating_sub(self.way.told).max(4) as f32;
+            let speed = (self.way.at[0] - old) / time;
+            self.way.speed += (speed - self.way.speed) * 0.4;
         }
-        finger.wander[n] += moved;
-        if finger.wander.iter().all(|w| w.abs() <= still) {
-            return None;
-        }
-        finger.moves = true;
-        let [dx, dy] = std::mem::take(&mut finger.wander);
-        Some(Out::Move { dx, dy })
+        self.way.told = self.now;
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The 4 x 4 pads at the bottom right: notes 40-43, 48-51, 56-59, 64-67.
-    fn pad() -> Touchpad {
-        Touchpad::new(4, 0, 4, 4, Numbers::default())
-    }
-
-    fn press(note: u8) -> Pad {
-        Pad::Press { note, channel: 0 }
-    }
-
-    fn release(note: u8) -> Pad {
-        Pad::Release { note }
-    }
-
-    fn moved(dx: i32, dy: i32) -> Option<Out> {
-        Some(Out::Move { dx, dy })
-    }
-
-    /// Each one with its time. The answers that are not None.
-    fn play(t: &mut Touchpad, all: &[(u64, Pad)]) -> Vec<Out> {
-        all.iter().filter_map(|(at, p)| t.hear(*at, *p)).collect()
-    }
-
-    #[test]
-    fn the_region_has_its_pads_only() {
-        let t = pad();
-        for note in [40, 43, 48, 64, 67] {
-            assert!(t.has(note), "{note}");
-        }
-        for note in [36, 39, 44, 47, 68, 99, 35, 100, 0, 255] {
-            assert!(!t.has(note), "{note}");
-        }
-    }
-
-    #[test]
-    fn a_tap_is_a_click_and_moves_nothing() {
-        let mut t = pad();
-        assert_eq!(play(&mut t, &[(0, press(40)), (100, release(40))]), []);
-        assert!(!t.touched());
-        // it waits until no finger can land beside it any more
-        assert_eq!(t.tick(150), None);
-        assert_eq!(t.tick(181), Some(Out::Tap));
-        assert_eq!(t.tick(500), None, "only once");
-    }
-
-    #[test]
-    fn a_long_touch_is_no_tap() {
-        let mut t = pad();
-        assert_eq!(play(&mut t, &[(0, press(40)), (201, release(40))]), []);
-        assert_eq!(t.tick(1000), None);
-    }
-
-    #[test]
-    fn two_taps_are_two_clicks() {
-        let mut t = pad();
-        // the second press comes before the first tap is due: it is sure then
-        let got = play(
-            &mut t,
-            &[
-                (0, press(40)),
-                (60, release(40)),
-                (100, press(40)),
-                (160, release(40)),
-            ],
-        );
-        assert_eq!(got, [Out::Tap]);
-        assert_eq!(t.tick(300), Some(Out::Tap));
-        // and a tap on a pad far away, before the first one is due
-        let mut t = pad();
-        let got = play(
-            &mut t,
-            &[(0, press(40)), (60, release(40)), (100, press(67))],
-        );
-        assert_eq!(got, [Out::Tap]);
-    }
-
-    #[test]
-    fn over_to_the_pad_beside_it_is_one_step() {
-        let mut t = pad();
-        assert_eq!(t.hear(0, press(40)), None);
-        // the next pad goes down before the first one goes up
-        assert_eq!(t.hear(50, press(41)), moved(120, 0));
-        assert_eq!(t.hear(60, release(40)), None);
-        assert_eq!(t.hear(90, press(42)), moved(120, 0));
-        assert_eq!(t.hear(100, release(41)), None);
-        assert_eq!(t.hear(120, release(42)), None);
-        assert_eq!(t.tick(1000), None, "a slide is no tap, however quick");
-    }
-
-    #[test]
-    fn up_is_up_and_a_corner_is_both() {
-        let mut t = pad();
-        t.hear(0, press(40));
-        assert_eq!(t.hear(10, press(48)), moved(0, 120));
-        assert_eq!(t.hear(20, press(41)), moved(120, -120));
-        assert_eq!(t.hear(30, press(40)), moved(-120, 0));
-    }
-
-    #[test]
-    fn up_and_down_again_beside_it_is_one_move() {
-        let mut t = pad();
-        // the finger is light: each pad goes up before the next one goes down
-        let got = play(
-            &mut t,
-            &[
-                (0, press(40)),
-                (30, release(40)),
-                (60, press(41)),
-                (90, release(41)),
-            ],
-        );
-        assert_eq!(got, [Out::Move { dx: 120, dy: 0 }]);
-        assert_eq!(t.tick(1000), None, "and no pad of it was a tap");
-        // too late: a new touch, and the old one was a tap
-        let mut t = pad();
-        let got = play(
-            &mut t,
-            &[(0, press(40)), (30, release(40)), (111, press(41))],
-        );
-        assert_eq!(got, [Out::Tap]);
-    }
-
-    #[test]
-    fn a_second_finger_somewhere_else_does_nothing() {
-        let mut t = pad();
-        t.hear(0, press(40));
-        assert_eq!(
-            t.hear(
-                10,
-                Pad::Press {
-                    note: 67,
-                    channel: 4
-                }
-            ),
-            None
-        );
-        assert_eq!(
-            t.hear(
-                20,
-                Pad::Bend {
-                    channel: 4,
-                    value: 900
-                }
-            ),
-            None
-        );
-        assert_eq!(t.hear(30, release(67)), None);
-        assert!(t.touched(), "the first finger is still the one");
-        assert_eq!(t.hear(40, press(41)), moved(120, 0));
-    }
-
-    #[test]
-    fn pads_outside_are_not_ours() {
-        let mut t = pad();
-        assert_eq!(t.hear(0, press(36)), None);
-        assert!(!t.touched());
-        assert_eq!(t.hear(10, release(36)), None);
-        assert_eq!(t.tick(1000), None);
-        // from our pad over to one outside: the finger left the region
-        t.hear(2000, press(40));
-        assert_eq!(t.hear(2010, press(39)), None);
-    }
-
-    // MPE: each finger on a channel of its own, with its place on the pad
-
-    fn bend(value: i32) -> Pad {
-        Pad::Bend { channel: 3, value }
-    }
-
-    fn slide(value: u8) -> Pad {
-        Pad::Slide { channel: 3, value }
-    }
-
-    const DOWN: Pad = Pad::Press {
-        note: 40,
-        channel: 3,
-    };
-
-    #[test]
-    fn the_pointer_follows_the_finger_on_its_pad() {
-        let mut t = pad();
-        // the first words say where the finger landed: nothing moves
-        assert_eq!(play(&mut t, &[(0, DOWN), (1, bend(0)), (1, slide(64))]), []);
-        // half a pad to the right is half of 120 pixels
-        assert_eq!(t.hear(20, bend(85)), moved(60, 0));
-        assert_eq!(t.hear(30, bend(170)), moved(60, 0));
-        // 160 of 170 is 112 pixels of 120, cut and not rounded
-        assert_eq!(t.hear(40, bend(160)), moved(-8, 0));
-        // a quarter of a pad up
-        assert_eq!(t.hear(50, slide(96)), moved(0, 30));
-        assert_eq!(t.hear(60, release(40)), None);
-        assert_eq!(t.tick(1000), None, "it moved: no tap");
-    }
-
-    #[test]
-    fn a_finger_that_wanders_a_little_is_still_a_tap() {
-        let mut t = pad();
-        // 8 of 170 is 5 pixels, 6 of 127 is 5 pixels: inside of the still zone
-        let got = play(
-            &mut t,
-            &[
-                (0, DOWN),
-                (1, bend(0)),
-                (1, slide(60)),
-                (20, bend(8)),
-                (30, slide(66)),
-                (90, release(40)),
-            ],
-        );
-        assert_eq!(got, []);
-        assert_eq!(t.tick(200), Some(Out::Tap));
-    }
-
-    #[test]
-    fn what_a_finger_wandered_is_not_lost_when_it_goes() {
-        let mut t = pad();
-        play(&mut t, &[(0, DOWN), (1, bend(0)), (10, bend(8))]);
-        // 5 pixels were kept back. With the next 5 it leaves the still zone: all 10 come
-        assert_eq!(t.hear(20, bend(15)), moved(10, 0));
-        assert_eq!(t.hear(30, bend(16)), moved(1, 0), "from now on each one");
-    }
-
-    #[test]
-    fn bend_and_slide_before_the_press_move_nothing() {
-        // MPE sends them just before the press, for the note that comes
-        let mut t = pad();
-        let got = play(
-            &mut t,
-            &[(0, bend(400)), (0, slide(100)), (1, DOWN), (5, bend(400))],
-        );
-        assert_eq!(got, []);
-        assert_eq!(t.hear(9, bend(485)), moved(60, 0));
-    }
-
-    #[test]
-    fn over_to_the_next_pad_is_no_step_when_the_pads_tell_the_place() {
-        let mut t = pad();
-        play(&mut t, &[(0, DOWN), (1, bend(0)), (1, slide(64))]);
-        assert_eq!(t.hear(10, bend(85)), moved(60, 0));
-        // the pointer has gone that way already. Up was told too: no step there either
-        let next = Pad::Press {
-            note: 49,
-            channel: 5,
-        };
-        assert_eq!(t.hear(20, next), None);
-        // sideways only: the step up still counts
-        let mut t = pad();
-        play(&mut t, &[(0, DOWN), (1, bend(0)), (10, bend(85))]);
-        assert_eq!(t.hear(20, next), moved(0, 120));
-    }
-
-    #[test]
-    fn the_touch_strip_and_other_fingers_are_no_finger_of_ours() {
-        let mut t = pad();
-        t.hear(0, DOWN);
-        // channel 1: the strip. Another channel: a finger that plays
-        for other in [0, 4] {
-            let (first, then) = (
-                Pad::Bend {
-                    channel: other,
-                    value: 0,
-                },
-                Pad::Bend {
-                    channel: other,
-                    value: 4000,
-                },
-            );
-            assert_eq!(play(&mut t, &[(5, first), (9, then)]), []);
-        }
-        // without MPE all pads are on channel 1: the strip must not move the pointer
-        let mut t = pad();
-        t.hear(0, press(40));
-        let all = [
-            (
-                1,
-                Pad::Bend {
-                    channel: 0,
-                    value: 0,
-                },
-            ),
-            (
-                2,
-                Pad::Bend {
-                    channel: 0,
-                    value: 4000,
-                },
-            ),
-        ];
-        assert_eq!(play(&mut t, &all), []);
-    }
-
-    #[test]
-    fn numbers_that_are_nonsense_break_nothing() {
-        let numbers = Numbers {
-            pad: i32::MAX,
-            bend: 0,
-            slide: 0,
-            still: 0,
-            ..Numbers::default()
-        };
-        let mut t = Touchpad::new(0, 0, 8, 8, numbers);
-        let all = [
-            (0, DOWN),
-            (1, bend(-8192)),
-            (2, bend(8191)),
-            (3, slide(127)),
-            (4, release(40)),
-        ];
-        play(&mut t, &all);
-        t.tick(u64::MAX);
-        // time that goes back
-        let mut t = pad();
-        play(
-            &mut t,
-            &[(500, press(40)), (100, release(40)), (0, press(41))],
-        );
-        t.tick(0);
-    }
-}
+mod tests;
