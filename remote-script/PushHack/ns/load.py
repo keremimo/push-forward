@@ -75,8 +75,18 @@ class Place(object):
     def has(self, song, dev):
         up = parent_of(dev)
         if self.pad is not None:
-            return any(c == up for c in self.pad.chains)
+            return self._on_pad(up)
         return up == self.holder if self.holder is not None else track_around(song, dev) == self.track
+
+    def _on_pad(self, chain):
+        """The pad can have its old chains for a moment. So: a chain of the rack that is on no other pad."""
+        n = id_of(chain)
+        return parent_of(chain) == self.rack \
+            and not any(id_of(c) == n for p in self.rack.drum_pads if p.note != self.pad.note for c in p.chains)
+
+    def on_it(self):
+        """The first device on the pad."""
+        return next((d for c in self.pad.chains for d in c.devices), None)
 
     def took(self, song, dev, is_new):
         """dev stands where it was meant to be, and all others stand where they were."""
@@ -109,7 +119,12 @@ def _new_one(song, names, place, kind):
         return dev, True
     # a preset of the synth that is there: Live loads it into that one
     dev = next((d for d in devices_in(place.track) if names.get(id_of(d)) != d.name), None)
-    if dev is None and kind in ("preset", "instrument"):  # the same once more
+    if dev is not None or kind not in ("preset", "instrument", "sample"):
+        return dev, False
+    # the same once more
+    if place.pad is not None:
+        dev = place.on_it()
+    elif kind != "sample":
         dev = place.beside if place.beside is not None and _is_instrument(place.beside) \
             else next((d for d in place.track.devices if _is_instrument(d)), None)
     return dev, False

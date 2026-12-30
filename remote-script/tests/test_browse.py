@@ -209,6 +209,44 @@ class BrowseTest(SurfaceCase):
         d = self.load("Sounds", "Bass", "Warm.adv", replace=self.eq._live_ptr)
         self.assertEqual((self.names(), d["device_id"], d["placed"]), (["Warm", "EQ"], self.synth._live_ptr, False))
 
+    def kit(self, *pads):
+        kit = Device("Kit", chains=[c for p in pads for c in p.chains], drum_pads=list(pads))
+        self.bass.devices = [kit]
+        return kit
+
+    def pad(self, note, *devices):
+        p = Pad(note)
+        p.chains = [Chain("Pad %d" % note, list(devices))] if devices else []
+        return p
+
+    def test_a_sample_on_a_pad_that_live_shows_late(self):
+        """Seen on a Push: the new chain is in the rack, but the pad had the old one still."""
+        for what in ((Device("Snare", chains=[Chain("in", [Device("Synth")])]),), ()):
+            pad = self.pad(38, *what)
+            pad.is_behind = True
+            self.kit(self.pad(36, Device("Kick")), pad)
+            d = self.load("Samples", "s3.wav", pad=38)
+            self.assertTrue(d["placed"])
+            self.assertEqual(self.bass.devices[0].chains[-1].devices[0]._live_ptr, d["device_id"])
+
+    def test_a_sample_on_a_pad_with_a_simpler(self):
+        old = Device("Old")
+        old.class_name = "OriginalSimpler"
+        self.kit(self.pad(36, Device("Kick")), self.pad(38, old))
+        for _ in range(2):                                   # the same sample twice: nothing is new, nothing has a new name
+            d = self.load("Samples", "s3.wav", pad=38)
+            self.assertEqual((d["placed"], d["device_id"]), (True, old._live_ptr))
+
+    def test_a_plugin_that_comes_later_on_a_pad(self):
+        self.kit(self.pad(36, Device("Kick")))
+        d = self.load("Plug-Ins", "Maker", "Reverb X", pad=36)
+        self.assertEqual((d["placed"], d["device_id"]), (False, None))
+
+    def test_a_sample_on_another_pad_than_we_said(self):
+        kit = self.kit(self.pad(36), self.pad(38))
+        kit.view = type("V", (), {"selected_drum_pad": property(lambda v: kit.drum_pads[0], lambda v, p: None)})()
+        self.assertFalse(self.load("Samples", "s3.wav", pad=38)["placed"])
+
     def test_an_instrument_in_a_rack_and_on_a_pad(self):
         inner, last = Device("Inner"), Device("Last")
         last.type = 2

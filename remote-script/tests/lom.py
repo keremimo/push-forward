@@ -498,9 +498,8 @@ class Track(Holder):
         self.is_foldable = False
         self.fold_state = 0
         self.group_track = None
-        self.mute = self.solo = self.arm = False
+        self.mute = self.solo = self._arm = self._implicit_arm = False
         self.can_be_armed = True
-        self.implicit_arm = False
         self.is_frozen = False
         self._live_ptr = next(PTR)
         self.data = {}
@@ -515,6 +514,18 @@ class Track(Holder):
         self._out = Routing(outs())
         self.view = type("V", (), {"selected_device": None, "device_insert_mode": 0})()
         self.calls = []
+
+    def _set_arm(self, on):
+        self._arm = on
+        WORLD[-1].push_arms()
+        WORLD[-1].unheard()
+
+    def _set_implicit_arm(self, on):
+        self._implicit_arm = on
+        WORLD[-1].unheard()
+
+    arm = property(lambda self: self._arm, _set_arm)
+    implicit_arm = property(lambda self: self._implicit_arm, _set_implicit_arm)
 
     def stop_all_clips(self): self.calls.append("stop_all_clips")
 
@@ -561,7 +572,7 @@ MasterTrack.output_routing_channel = property(lambda self: self._out._chan, lamb
 
 class View(object):
     def __init__(self, song):
-        self.selected_track = song.tracks[0]
+        self._song, self._track = song, song.tracks[0]
         self.selected_scene = song.scenes[0]
         self.detail_clip = None
         self.highlighted_clip_slot = None
@@ -569,6 +580,12 @@ class View(object):
         self.draw_mode = False
         self.selected = []
         self.soon = None       # Live selects a loaded device some ms later, unless one is selected after the load
+
+    def _select(self, t):
+        self._track = t
+        self._song.push_arms()
+
+    selected_track = property(lambda self: self._track, _select)
 
     def later(self):
         if self.soon is not None:
@@ -611,6 +628,30 @@ class LomSong(FakeSong):
         self.clip_trigger_quantization = 4       # one bar
         self.calls = []
         WORLD[:] = [self]
+
+    push = False         # Push's script runs too
+
+    def push_arms(self):
+        """Its rule, each time something is selected or armed: only the selected track, and none while one is armed."""
+        if self.push:
+            for t in self.tracks:
+                t.implicit_arm = False
+            if not any(t.arm for t in self.tracks) and hasattr(self.view.selected_track, "clip_slots"):
+                self.view.selected_track.implicit_arm = True
+
+    def unheard(self):
+        """Live ends a recording at once when its track is not armed any more."""
+        if not self.push:
+            return
+        for t in self.tracks:
+            if t.arm or t.implicit_arm:
+                continue
+            for s in t.clip_slots:
+                if s.has_clip and s.clip.is_recording:
+                    s.clip.is_recording = s.clip.is_overdubbing = self._recording = False
+                elif not s.has_clip:
+                    s.is_triggered = False
+            t.fired_slot_index = -1
 
     # a test can say it
     can_undo = property(lambda self: self._can.get("undo", bool(self.history.done)), lambda self, v: self._can.update(undo=v))
@@ -760,8 +801,15 @@ class Browser(object):
         sel = t.view.selected_device
         pad = getattr(getattr(sel, "view", None), "selected_drum_pad", None)
         if item.what == "sample" and pad is not None:
-            pad.chains, pad.name = [Chain(dev.name, [dev])], dev.name
-            sel.chains.append(pad.chains[0])
+            old = pad.chains[0] if pad.chains else None
+            inside = getattr(old, "devices", [])
+            if inside and inside[0].class_name == "OriginalSimpler":     # it gets another sample
+                inside[0].name = dev.name
+                return
+            new = Chain(dev.name, [dev])
+            sel.chains[:] = [c for c in sel.chains if c is not old] + [new]
+            if not getattr(pad, "is_behind", False):
+                pad.chains, pad.name = [new], dev.name
             song.view.soon = dev
             return
         if item.what == "sample" and not getattr(t, "has_midi_input", False):
