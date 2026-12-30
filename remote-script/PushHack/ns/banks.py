@@ -1,0 +1,111 @@
+# banks: a device's parameters on pages with names, 8 on each, from the table that Live has for control surfaces.
+#
+# The table knows a parameter by its original name, and some knobs depend on the value of another parameter. Live's own
+# code decides those. It gets a copy of the parameters, no real ones: it puts listeners on them, and nobody would take
+# them off again. The copy also notes what was asked for, so we ask again only when one of those has changed.
+#
+# Not the table of Push itself (Push2.custom_bank_definitions): it is full of knobs that only Push's script has.
+
+import copy
+
+from .common import safe
+
+SIZE = 8
+MAX_BANKS = 64
+MAIN = -1               # a Max device's bank of the best ones
+
+_table = None           # (definitions, the key of the parameters in a bank). (): this Live has none
+
+
+def forget():
+    global _table
+    _table = None
+
+
+def _live_table():
+    global _table
+    if _table is None:
+        _table = ()                    # looked for once, also if that fails
+        from ableton.v2.control_surface import default_bank_definitions as d
+        _table = (d.BANK_DEFINITIONS, d.BANK_PARAMETERS_KEY)
+    return _table
+
+
+class _Copy(object):
+    """A parameter as the table's code sees it."""
+
+    def __init__(self, i, original, told, asked):
+        self._i, self._told, self._asked = i, told, asked
+        self.name, self.original_name = told["name"], original
+
+    def __str__(self):
+        self._asked[self._i] = self._told["display"]
+        return self._told["display"]
+
+    @property
+    def value(self):
+        str(self)
+        return self._told["v"]
+
+    def add_value_listener(self, fn): pass
+    def remove_value_listener(self, fn): pass
+    def value_has_listener(self, fn): return False
+
+
+class _Host(object):
+    def __init__(self, parameters):
+        self.parameters = parameters
+
+
+class Banks(object):
+    """Of one kind of device, the last that was asked for."""
+
+    def __init__(self):
+        self._of = None
+
+    def of(self, dev, params):
+        """[{name, params: [a place in params, or None]}]. `params` is what own.device says. None: it has no banks."""
+        if safe(lambda: dev.can_have_chains, False):
+            return None
+        if safe(lambda: dev.get_bank_count(), 0) > 0:
+            return safe(lambda: _of_max(dev, len(params)))
+        this = (dev.class_name, len(params))
+        try:
+            if this != self._of:
+                self._of, self._banks = this, None
+                self._load(dev)
+            if self._pages and (self._banks is None or any(params[i]["display"] != d for i, d in self._asked.items())):
+                self._banks = self._resolve(params)
+        except Exception:
+            self._pages, self._banks = [], None        # not again and again
+        return self._banks
+
+    def _load(self, dev):
+        self._pages = []
+        table = _live_table()
+        if table and dev.class_name in table[0]:
+            pages = copy.deepcopy(table[0][dev.class_name])
+            self._pages = [(str(name), list(pages[name][table[1]])[:SIZE]) for name in pages.keys()]
+            self._names = [safe(lambda: p.original_name, p.name) for p in dev.parameters]
+            self._place = {n: i for i, n in reversed(list(enumerate(self._names)))}        # the first of two, as Live
+
+    def _resolve(self, params):
+        self._asked = {}
+        host = _Host([_Copy(i, n, p, self._asked) for i, (n, p) in enumerate(zip(self._names, params))])
+        out = [{"name": name, "params": [self._look(slot, host) for slot in slots]} for name, slots in self._pages]
+        return out if any(i is not None for b in out for i in b["params"]) else None
+
+    def _look(self, slot, host):
+        if hasattr(slot, "set_parameter_host"):
+            slot.set_parameter_host(host)
+        return self._place.get(str(slot))
+
+
+def _of_max(dev, total):
+    def bank(i, name):
+        places = [int(n) for n in dev.get_bank_parameters(i)][:SIZE]
+        return {"name": name, "params": [n if 0 <= n < total else None for n in places]}
+
+    main = bank(MAIN, "Main")
+    return ([main] if any(n is not None for n in main["params"]) else []) + \
+        [bank(i, str(dev.get_bank_name(i)) or "Bank %d" % (i + 1)) for i in range(min(MAX_BANKS, int(dev.get_bank_count())))]

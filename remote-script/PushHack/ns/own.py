@@ -9,6 +9,7 @@ from ..registry import NULL
 from . import device as devices
 from . import notes as sounds
 from . import track as tracks
+from .banks import Banks
 from .common import (MAX_DEPTH, bad, chains_of, clip_of, color_int, device_of, devices_in, index_of, known,
                      mixer_params, parent_of, safe, to_float, to_int, track_of)
 
@@ -122,20 +123,22 @@ def _chain(c, with_volume):
     return out
 
 
-def device(song, dev):
+def device(song, dev, banks):
     way, t = _way_to(dev)
     chains = chains_of(dev)
     holder = way[-1] if way else t
     beside = safe(lambda: list(holder.devices), [])
     ids = [known("chain" if i % 2 else "device", x) for i, x in enumerate(way)]
+    params = [_param(i, p) for i, p in enumerate(dev.parameters)]
+    pages = banks.of(dev, params)
     return dict(_short(dev), **{
         "class": safe(lambda: dev.class_name, ""), "track": tracks.ref_of(song, t), "index": index_of(beside, dev),
         "path": [{"id": n, "name": safe(lambda: x.name, "")} for n, x in zip(ids, way)],
-        "params": [_param(i, p) for i, p in enumerate(dev.parameters)],
+        "params": params,
         "chains": [_chain(c, len(chains) <= MAX_VOLUMES) for c in chains],
         "drums": _is_drums(dev), "macros": safe(lambda: int(dev.visible_macro_count), 0),
         "parent": {"device_id": ids[-2], "chain_id": ids[-1]} if way else None,
-        "siblings": [_short(d) for d in beside]})
+        "siblings": [_short(d) for d in beside]}, **({"banks": pages} if pages else {}))
 
 
 def drums(rack):
@@ -255,6 +258,7 @@ class Own(object):
         self.forget()
 
     def forget(self):
+        self._banks = Banks()
         self._is = dict.fromkeys(KEYS)
 
     def set(self, song, msg):
@@ -296,7 +300,7 @@ class Own(object):
         return _or_null(self._track, song, lambda t: track(song, t))
 
     def device(self, song):
-        return _or_null(self._device, song, lambda d: device(song, d))
+        return _or_null(self._device, song, lambda d: device(song, d, self._banks))
 
     def clip(self, song):
         return _or_null(self._clip, song, lambda c: clip(song, c))
