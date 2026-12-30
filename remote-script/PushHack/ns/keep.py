@@ -3,7 +3,7 @@
 
 import time
 
-from .common import all_tracks, id_of, safe
+from .common import id_of, index_of, parent_of, safe
 
 clock = time.monotonic
 
@@ -29,27 +29,39 @@ class Held(object):
 
 
 class Late(object):
-    """For a track that Live makes some seconds after we asked: it is selected then."""
+    """For the track that Live makes from a clip some seconds after we asked: it is selected then. Only that one, right
+    behind the track of the clip and with a clip in the same scene. A new track of somebody else stays selected."""
 
     def __init__(self):
         self._held = None
 
-    def wait(self, song, held):
-        self._held, self._song, self._until = held, song, clock() + LATE
-        self._tracks = set(id_of(t) for t in all_tracks(song))
+    def wait(self, song, held, slot):
+        self._held, self._until = held, clock() + LATE
+        self._source = parent_of(slot)
+        self._scene = index_of(safe(lambda: list(self._source.clip_slots), []), slot)
+        self._tracks = set(id_of(t) for t in song.tracks)
+
+    def _ours(self, song):
+        tracks = list(song.tracks)
+        i = index_of(tracks, self._source) + 1
+        if not 0 < i < len(tracks) or id_of(tracks[i]) in self._tracks:
+            return None
+        t = tracks[i]
+        return t if safe(lambda: t.has_midi_input and t.clip_slots[self._scene].has_clip, False) else None
 
     def tick(self, song):
         if self._held is None:
             return
-        if song != self._song or clock() > self._until:
+        if clock() > self._until:
             self._held = None
-        elif len(all_tracks(song)) > len(self._tracks):
-            # another one is selected: somebody picked it meanwhile
-            if id_of(song.view.selected_track) not in self._tracks:
-                self._held.back(song)
-            self._held = None
-        else:
+            return
+        ours = self._ours(song)
+        if ours is None:
             self._held = Held(song)       # what the user picks meanwhile comes back
+            return
+        if song.view.selected_track == ours:
+            self._held.back(song)
+        self._held = None
 
 
 late = Late()

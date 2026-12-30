@@ -1,7 +1,7 @@
-from . import (arrangement, browse, browser, clip, clip_edit, debug, device, keep, listen, modes,
+from . import (arrangement, browse, browser, clip, clip_edit, common, debug, device, keep, listen, modes,
                notes, own, play, record, session, track, transport, undo)
 
-ALL = (transport, browser, browse, notes, listen, arrangement, debug, track, session, record,
+ALL = (common, transport, browser, browse, notes, listen, arrangement, debug, track, session, record,
        device, clip, clip_edit, modes, play, keep, undo, own)
 
 

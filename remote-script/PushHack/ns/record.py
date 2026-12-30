@@ -45,8 +45,8 @@ def _tired(wait, slot):
 
 class Record(object):
     def __init__(self):
-        self._waits = []              # [slot, length, ticks without a clip]
-        self._starts = []             # [slot, ticks]: overdubs when its clip plays. One at most
+        self._waits = []              # [slot, length, the clip that we saw recording, ticks without one]
+        self._starts = []             # [slot, its clip, ticks]: overdubs when it plays. One at most
 
     def record(self, song, msg):
         """{track, scene, length, only_empty}. Answers what it does: record, end, overdub or stop."""
@@ -57,6 +57,7 @@ class Record(object):
             raise bad("slot_taken")
         if slot.has_clip:
             return {"does": self._overdub(song, slot)}
+        self._waits = [w for w in self._waits if w[0] != slot]
         t = parent_of(slot)
         if not (safe(lambda: t.arm, False) or safe(lambda: t.implicit_arm, False)):
             raise bad("not_armed")    # Live would only stop the track
@@ -65,7 +66,7 @@ class Record(object):
             return {"does": "record"}
         q = _launch(song, length)
         slot.fire(**dict({"record_length": length}, **({} if q is None else {"launch_quantization": q})))
-        self._waits.append([slot, length, 0])
+        self._waits.append([slot, length, None, 0])
         return {"does": "record"}
 
     def _overdub(self, song, slot):
@@ -75,7 +76,7 @@ class Record(object):
             return "end"
         if not c.is_midi_clip:
             raise bad("wrong_clip_kind")
-        if c.is_overdubbing or any(s == slot for s, _ in self._starts):
+        if c.is_overdubbing or any(s[0] == slot for s in self._starts):
             self._starts = []
             song.session_record = False
             return "stop"
@@ -83,12 +84,12 @@ class Record(object):
             _overdub_on(song, parent_of(slot))
         else:
             slot.fire()
-            self._starts = [[slot, 0]]
+            self._starts = [[slot, c, 0]]
         return "overdub"
 
     def _started(self, song, start):
-        slot = start[0]
-        if id_of(slot) is None or not slot.has_clip:
+        slot, clip, _ = start
+        if id_of(slot) is None or not slot.has_clip or slot.clip != clip:
             return True
         if slot.clip.is_playing:
             _overdub_on(song, parent_of(slot))
@@ -96,14 +97,17 @@ class Record(object):
         return _tired(start, slot)
 
     def _done(self, wait):
-        slot, length, _ = wait
+        slot, length, seen, _ = wait
         if id_of(slot) is None:
             return True
-        if not slot.has_clip:
-            return _tired(wait, slot)
-        c = slot.clip
-        if c.is_recording:
+        c = slot.clip if slot.has_clip else None
+        if seen is not None and c != seen:
+            return True                # deleted, or another clip is there
+        if c is not None and c.is_recording:
+            wait[2] = c
             return False
+        if seen is None:
+            return _tired(wait, slot)
         if c.loop_end - c.loop_start > length:
             c.loop_end = c.loop_start + length
             c.end_marker = c.loop_end

@@ -4,7 +4,7 @@
 # [color, name, state, length]. state: 0 stopped, 1 playing, 2 triggered
 # (queued), 3 recording.
 
-from .common import (bad, color_int, id_of, index_of, parent_of, safe, scene_index, scene_of,
+from .common import (bad, color_int, id_of, index_of, not_recording, parent_of, safe, scene_index, scene_of,
                      slot_of, to_float, to_int, track_of)
 from .keep import Held
 
@@ -110,6 +110,9 @@ def copy_clip(song, msg):
     b = slot_of(song, {"track": msg.get("to_track"), "scene": msg.get("to_scene")})
     if not a.has_clip:
         raise bad("no_clip")
+    for s in (a, b):
+        if s.has_clip:
+            not_recording(s.clip)
     if a == b or any(safe(lambda: s.is_group_slot, False) for s in (a, b)):
         raise bad("bad_target")
     _free(parent_of(b))
@@ -123,6 +126,7 @@ def duplicate_clip(song, msg):
     slot = slot_of(song, msg)
     if not slot.has_clip:
         raise bad("no_clip")
+    not_recording(slot.clip)
     t, held = parent_of(slot), Held(song)
     _free(t)
     i = t.duplicate_clip_slot(index_of(list(t.clip_slots), slot))
@@ -156,9 +160,12 @@ def select_scene(song, msg):
 
 
 def select_clip_slot(song, msg):
-    song.view.highlighted_clip_slot = slot_of(song, msg)
-    song.view.selected_track = track_of(song, msg.get("track"))
-    song.view.selected_scene = scene_of(song, msg.get("scene"))
+    slot = slot_of(song, msg)
+    track = parent_of(slot)
+    scene = list(song.scenes)[index_of(list(track.clip_slots), slot)]
+    song.view.highlighted_clip_slot = slot
+    song.view.selected_track = track
+    song.view.selected_scene = scene
 
 
 def create_scene(song, msg):

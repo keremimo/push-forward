@@ -13,6 +13,9 @@
 # The track selected on Push hears our notes too if its input is "All Ins". So
 # it gets Push's own port as input while it is selected and we play.
 #
+# Each input that we set ends Redo, and an Undo can bring it back or take it away: see past. A track that a person
+# selects gets it at once all the same, two sounds for one note are worse. One that an Undo selected waits.
+#
 # What was there before is on the track too, in the Set: a Set that is saved
 # while somebody plays and opened later gets its inputs back.
 
@@ -20,6 +23,7 @@ import time
 
 from ..errors import CommandError
 from .common import bad, id_of, index_of, safe, track_of
+from .past import Past, input_of
 from .track import _apply_routing, _available, _names, _find, kind_of, ref_of
 
 clock = time.monotonic
@@ -27,6 +31,7 @@ clock = time.monotonic
 LEASE = 5.0
 SWEEP = 50              # ticks between two looks for tracks nobody plays
 MARK = "pushhack.play"
+MOVES = 0.25
 MAX_GIVEN = 8
 MONITOR_IN = 0
 ALL_INS = "All Ins"
@@ -81,12 +86,26 @@ class Given(object):
                 if song.can_redo:
                     self._undone.append(x)
 
-    def put_back(self, held):
-        """Not at once: a change ends Redo."""
+    def _may(self, song, x):
+        """Each change ends Redo: a second time only when the track is used, or Redo is over anyway."""
+        return not x.back or not song.can_redo or song.view.selected_track == x.track
+
+    def waits(self, song):
+        return any(self._may(song, x) for x in self._undone)
+
+    def put_back(self, song, held):
+        """Not at once, but in the sweep."""
         undone, self._undone = self._undone, []
         for x in undone:
-            if id_of(x.track) is not None and not held(x.track):
-                _put_back(x.track, x.before, x.port)
+            if id_of(x.track) is None or held(x.track):
+                continue
+            if input_of(x.track) != x.port:          # Redo took it away again
+                self.add(x)
+            elif not self._may(song, x):
+                self._undone.append(x)
+            else:
+                x.back = True
+                safe(lambda: _put_back(x.track, x.before, x.port))
                 self.add(x)
 
 
@@ -101,6 +120,7 @@ class Loan(object):
         elif before["type"] == port:
             before = (given and given.before(t, port)) or {"type": "", "channel": ""}      # "": Live's first, All Ins
         self.track, self.port, self.before = t, port, before
+        self.back = self.undone = False
         # first the mark: Live can end between the two
         safe(lambda: t.set_data(MARK, dict(before, port=port)))
         _apply_routing(t, "midi", {"input_type": port})
@@ -132,14 +152,51 @@ def _also(song, track, port):
     return out
 
 
-class Play(object):
+def _shape(song):
+    return [(id_of(t), len(safe(lambda: t.devices, ()))) for t in song.tracks]
+
+
+class Picked(object):
+    """Who moved the selection: a person, or an Undo or a Redo? Live does not say. It moves it when tracks or devices
+    come or go, up to 30 ms later."""
+
     def __init__(self):
+        self.asked = False          # a client asked for the Undo
+        self._track = None
+        self._shape = None          # while there is a Redo
+        self._by_undo = False
+        self._until = 0.0           # so long it is the Undo that moves it
+
+    def waits(self, song):
+        """The selection was moved by an Undo, and Redo is there still."""
+        track, shape = song.view.selected_track, _shape(song) if song.can_redo else None
+        if self.asked or shape != self._shape:
+            self._until = clock() + MOVES
+        if self._track is None or shape is None:
+            self._by_undo = False
+        elif track != self._track:
+            self._by_undo = clock() < self._until
+        self._track, self._shape, self.asked = track, shape, False
+        return self._by_undo
+
+
+class Play(object):
+    def __init__(self, reg):
+        self._past = Past(reg)
+        self.forget()
+
+    def forget(self):
         self._own = None        # the track that we play
         self._push = None       # the one selected on Push, kept apart from our notes
         self._apart = True
         self._until = 0.0
         self._ticks = 0
         self._given = Given()
+        self._picked = Picked()
+        self._past.forget()
+
+    def _held(self, t):
+        return any(x is not None and x.holds(t) for x in (self._own, self._push))
 
     def _end_push(self, song):
         loan, self._push = self._push, None
@@ -149,12 +206,18 @@ class Play(object):
     def _give(self, song):
         self._end_push(song)
         loan, self._own = self._own, None
+        self._picked = Picked()
         if loan is None or not loan.end(song):
             return False
         self._given.add(loan)
         if song.view.selected_track != loan.track:      # else it is Push's
             loan.track.implicit_arm = False
         return True
+
+    def _see(self, song):
+        """Before a change of ours ends Redo: was it an Undo that took the input of the Push's track away?"""
+        if self._push is not None and song.can_redo and not self._push.intact():
+            self._push.undone = True
 
     def _look(self, song):
         """Holds what Push changes: our implicit_arm, and which track is selected."""
@@ -163,13 +226,23 @@ class Play(object):
             return
         if not own.implicit_arm:
             own.implicit_arm = True
-        sel = song.view.selected_track
-        if self._push is not None and (not self._apart or not self._push.holds(sel)):
-            self._end_push(song)
-        # one that has a loan and another input: the user picked it, no second try
-        if self._apart and self._push is None and sel != own and kind_of(song, sel) == "midi" \
-                and _input(sel)["type"] == ALL_INS and _has(sel, FROM_PUSH):
-            self._push = Loan(sel, FROM_PUSH)
+        if self._picked.waits(song):
+            return
+        sel, loan = song.view.selected_track, self._push
+        if loan is not None and self._apart and loan.holds(sel):
+            # it has another input than ours: an Undo did that, or the user picked it, and then no second try
+            if loan.intact() or not loan.undone or song.can_redo:
+                return
+            loan = self._push = None
+        to = sel if self._apart and sel != own and kind_of(song, sel) == "midi" and input_of(sel) == ALL_INS \
+            and _has(sel, FROM_PUSH) else None
+        if loan is not None or to is not None:
+            self._past.set(song, lambda: self._lend(song, to))
+
+    def _lend(self, song, to):
+        self._end_push(song)
+        if to is not None:
+            self._push = Loan(to, FROM_PUSH)
 
     def take(self, song, msg):
         t, port = track_of(song, msg.get("track")), msg.get("input")
@@ -185,39 +258,58 @@ class Play(object):
                 raise CommandError("bad_routing", {
                     "side": "input", "what": "type", "want": [port], "changed": [],
                     "options": _names(_available(t, "input", "types") or [])})
-            self._give(song)
-            self._given.look(song)
-            self._own = Loan(t, port, self._given)
+            self._see(song)
+            self._past.set(song, lambda: self._change(song, t, port))
         self._apart = msg.get("apart", True) is not False
         self._until = clock() + LEASE
         self._look(song)
         return {"track": ref_of(song, t), "id": id_of(t), "before": self._own.before,
                 "also": _also(song, t, port)}
 
+    def _change(self, song, t, port):
+        self._give(song)
+        self._given.look(song)
+        self._own = Loan(t, port, self._given)
+        self._given.put_back(song, self._held)       # Redo is over now, and it is one step for all
+
     def give(self, song, msg):
-        return {"given": self._give(song)}
+        return {"given": self._past.set(song, lambda: self._give(song))}
+
+    def undone(self, song):
+        """A client asked for an Undo or a Redo."""
+        self._picked.asked = True
+        self._see(song)
+        self._past.look(song)
 
     def tick(self, song):
+        self._see(song)
+        self._past.look(song)
         if self._own is not None:
             if clock() > self._until:
-                self._give(song)
+                self._past.set(song, lambda: self._give(song))
             else:
                 self._look(song)
         self._given.look(song)
         self._ticks += 1
-        if self._ticks % SWEEP:
-            return
-        self._given.put_back(lambda t: any(x is not None and x.holds(t) for x in (self._own, self._push)))
-        for t in song.tracks:
-            if any(x is not None and x.holds(t) for x in (self._own, self._push)):
-                continue
-            old = safe(lambda: t.get_data(MARK, None))
-            if isinstance(old, dict):
-                _put_back(t, old, old.get("port", ""))
+        if not self._ticks % SWEEP:
+            self._sweep(song)
+
+    def _sweep(self, song):
+        left = [t for t in song.tracks if not self._held(t) and isinstance(safe(lambda: t.get_data(MARK, None)), dict)]
+        if left or self._given.waits(song):
+            self._past.set(song, lambda: self._tidy(song, left))
+
+    def _tidy(self, song, left):
+        self._given.put_back(song, self._held)
+        for t in left:
+            old = t.get_data(MARK, None)
+            safe(lambda: _put_back(t, old, old.get("port", "")))
 
 
 def register(reg):
-    p = Play()
+    p = Play(reg)
     reg.command("play", "take", p.take)
     reg.command("play", "give", p.give)
+    reg.undone = p.undone
+    reg.on_new_set(p.forget)
     reg.on_tick(p.tick)

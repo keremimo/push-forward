@@ -1,5 +1,7 @@
 # transport: play state, tempo, position, loop, punch, time signature.
 
+import math
+
 from ..errors import CommandError
 from .common import to_int
 
@@ -35,6 +37,13 @@ def snapshot(song):
     }
 
 
+def _finite(value):
+    v = float(value)
+    if not math.isfinite(v):
+        raise CommandError("bad_arg")
+    return v
+
+
 def tempo(song):
     return {"tempo": round(float(song.tempo), 4)}
 
@@ -46,7 +55,7 @@ def _get(song, msg):
 def _play(song, msg):
     """{from}: this beat. Without it Live starts at its start mark, wherever the song stands."""
     if msg.get("from") is not None:
-        song.current_song_time = song.start_time = max(0.0, float(msg["from"]))
+        song.current_song_time = song.start_time = max(0.0, _finite(msg["from"]))
     song.start_playing()
 
 
@@ -62,16 +71,16 @@ def _play_toggle(song, msg):
 
 
 def _set_tempo(song, msg):
-    song.tempo = min(MAX_TEMPO, max(MIN_TEMPO, float(msg["v"])))
+    song.tempo = min(MAX_TEMPO, max(MIN_TEMPO, _finite(msg["v"])))
 
 
 def _set_time(song, msg):
-    song.current_song_time = max(0.0, float(msg["v"]))
+    song.current_song_time = max(0.0, _finite(msg["v"]))
 
 
 def _set_loop(song, msg):
-    song.loop_start = max(0.0, float(msg.get("start", song.loop_start)))
-    song.loop_length = max(0.0001, float(msg.get("length", song.loop_length)))
+    song.loop_start = max(0.0, _finite(msg.get("start", song.loop_start)))
+    song.loop_length = max(0.0001, _finite(msg.get("length", song.loop_length)))
 
 
 def _flag(attr):
@@ -95,10 +104,10 @@ def _set(song, msg):
             setattr(song, attr, bool(msg[key]))
             done.append(key)
     if "groove_amount" in msg:
-        song.groove_amount = max(0.0, min(1.0, float(msg["groove_amount"])))
+        song.groove_amount = max(0.0, min(1.0, _finite(msg["groove_amount"])))
         done.append("groove_amount")
     if "swing" in msg:
-        song.swing_amount = max(0.0, min(1.0, float(msg["swing"])))
+        song.swing_amount = max(0.0, min(1.0, _finite(msg["swing"])))
         done.append("swing")
     if "record_quantize" in msg:        # Live's list: 0 off, 1 1/4, 2 1/8, 5 1/16, 8 1/32, 3, 4, 6 and 7 triplets
         v = to_int(msg["record_quantize"])
@@ -128,6 +137,7 @@ def _undo(reg):
         if not song.can_undo:
             raise CommandError("nothing_to_undo")
         reg.undo(song)
+        reg.undone(song)
     return fn
 
 
@@ -138,6 +148,7 @@ def _redo(reg):
         if not song.can_redo:
             raise CommandError("nothing_to_redo")
         reg.redo(song)
+        reg.undone(song)
     return fn
 
 

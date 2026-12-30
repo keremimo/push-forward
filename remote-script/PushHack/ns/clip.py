@@ -4,7 +4,7 @@
 # "detail": true for the clip shown in Live's detail view.
 
 from ..errors import CommandError
-from .common import (bad, clamp, clip_of, color_int, safe, to_float, to_int)
+from .common import bad, clamp, clip_of, color_int, not_recording, parent_of, safe, to_float, to_int
 from .keep import Held, late
 
 MAX_NOTES = 2000
@@ -109,9 +109,11 @@ def set_(song, msg):
             raise
         done.append(key)
     if signature is not None:
+        before = c.signature_numerator
         try:
             c.signature_numerator, c.signature_denominator = signature
         except Exception:
+            safe(lambda: setattr(c, "signature_numerator", before))
             raise CommandError("refused", {"name": "signature", "changed": done})
         done.append("signature")
     if not done:
@@ -130,7 +132,7 @@ def stop(song, msg):
 def quantize(song, msg):
     """Quantize a MIDI clip's notes: `grid` is Live's grid index, `amount` 0..1.
     `pitch`: only the notes with it."""
-    c = clip_of(song, msg)
+    c = not_recording(clip_of(song, msg))
     if not safe(lambda: c.is_midi_clip, False):
         raise bad("wrong_clip_kind")
     grid, amount = to_int(msg.get("grid")), clamp(to_float(msg.get("amount", 1.0)), 0.0, 1.0)
@@ -141,11 +143,11 @@ def quantize(song, msg):
 
 
 def crop(song, msg):
-    clip_of(song, msg).crop()
+    not_recording(clip_of(song, msg)).crop()
 
 
 def duplicate_loop(song, msg):
-    c = clip_of(song, msg)
+    c = not_recording(clip_of(song, msg))
     if not safe(lambda: c.looping, False):
         raise bad("not_looping")
     c.duplicate_loop()
@@ -230,12 +232,12 @@ def convert(song, msg):
         raise bad("wrong_clip_kind")
     kind = msg.get("kind")
     conv = _conversions()
-    held = Held(song) if "clip_id" in msg else None
+    held, slot = Held(song) if "clip_id" in msg else None, parent_of(c)
     if kind in ("harmony", "melody", "drums"):
         t = getattr(conv.AudioToMidiType, kind + "_to_midi")
         conv.audio_to_midi_clip(song, c, t)       # the track comes later
         if held is not None:
-            late.wait(song, held)
+            late.wait(song, held, slot)
             return
     elif kind == "simpler":
         conv.create_midi_track_with_simpler(song, c)

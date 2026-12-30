@@ -4,6 +4,9 @@
 # Undo: Live joins all changes of a script into one step, until begin_undo_step + end_undo_step part them. LOG has the
 # changes of the last LomSong, "|" where they were parted. steps() gives them as Undo would take them back.
 #
+# LomSong.undo takes a step back where the fake says how (clips and routing), and a change after an Undo is a step of its
+# own and ends Redo: also a change of an input. OPEN counts begins without an end: Base looks that none is left.
+#
 # An object that is deleted has the number 0 from then on, also when Undo brings it back: that is a new object.
 import copy
 import itertools
@@ -15,10 +18,43 @@ from fakes import FakeSong
 PTR = itertools.count(1000)    # Live's own number of an object
 LOG = []
 WORLD = []                     # the last LomSong
+OPEN = [0]
 
 
-def did(what):
+def did(what, back=None, again=None):
     LOG.append(what)
+    changed(back, again)
+
+
+def changed(back=None, again=None):
+    """A change that Undo knows. LOG does not have it."""
+    if WORLD:
+        WORLD[-1].history.change(back, again)
+
+
+class History(object):
+    def __init__(self):
+        self.done, self.undone, self.parted = [], [], True
+
+    def change(self, back, again):
+        if self.parted or not self.done:
+            self.done.append([])
+        self.done[-1].append((back or (lambda: None), again or (lambda: None)))
+        self.undone, self.parted = [], False
+
+    def undo(self):
+        if self.done:
+            self.undone.append(self.done.pop())
+            for back, _ in reversed(self.undone[-1]):
+                back()
+        self.parted = True
+
+    def redo(self):
+        if self.undone:
+            self.done.append(self.undone.pop())
+            for _, again in self.done[-1]:
+                again()
+        self.parted = True
 
 
 def steps():
@@ -272,7 +308,9 @@ class Clip(Obj):
 class Spec(object):
     """Live.Clip.MidiNoteSpecification"""
 
-    def __init__(self, pitch, start_time, duration, velocity=100.0, mute=False, probability=1.0):
+    def __init__(self, pitch, start_time, duration, velocity=100.0, mute=False, probability=1.0, velocity_deviation=0.0,
+                 release_velocity=64.0):
+        self.velocity_deviation, self.release_velocity = velocity_deviation, release_velocity
         self.pitch, self.start_time, self.duration = pitch, start_time, duration
         self.velocity, self.mute, self.probability = velocity, mute, probability
 
@@ -281,6 +319,7 @@ class Note(object):
     def __init__(self, i, pitch, start, dur=0.25, vel=100.0):
         self.note_id, self.pitch, self.start_time, self.duration = i, pitch, start, dur
         self.velocity, self.mute, self.probability = vel, False, 1.0
+        self.velocity_deviation, self.release_velocity = 0.0, 64.0
 
 
 class Slot(Obj):
@@ -301,14 +340,22 @@ class Slot(Obj):
 
     def stop(self): self.calls.append("stop")
 
+    def _put(self, clip):
+        if self.clip is not None:
+            gone(self.clip)
+        self.clip = clip
+        if clip is not None:
+            clip._live_ptr = next(PTR)
+
     def create_clip(self, length):
-        self.clip = Clip("new", True, length)
-        did("create_clip")
+        new = Clip("new", True, length)
+        self._put(new)
+        did("create_clip", lambda: self._put(None), lambda: self._put(new))
 
     def delete_clip(self):
-        gone(self.clip)
-        self.clip = None
-        did("delete_clip")
+        old = self.clip
+        self._put(None)
+        did("delete_clip", lambda: self._put(old), lambda: self._put(None))
 
     def duplicate_clip_to(self, other):
         a, b = self.canonical_parent, other.canonical_parent
@@ -412,15 +459,23 @@ class Routing(object):
     def channels(self):
         return [Name(n) for n in self._options[self._type.display_name]]
 
+    def _set(self, kind, chan):
+        self._type, self._chan = kind, chan
+
+    def _change(self, kind, chan):
+        old = self._type, self._chan
+        self._set(kind, chan)
+        if (old[0].display_name, old[1].display_name) != (kind.display_name, chan.display_name):
+            changed(lambda: self._set(*old), lambda: self._set(kind, chan))
+
     def set_type(self, rt):
         assert rt.display_name in self._options
-        self._type = Name(rt.display_name)
         ch = self._options[rt.display_name]
-        self._chan = Name(ch[0] if ch else "")
+        self._change(Name(rt.display_name), Name(ch[0] if ch else ""))
 
     def set_channel(self, rc):
         assert rc.display_name in self._options[self._type.display_name]
-        self._chan = Name(rc.display_name)
+        self._change(self._type, Name(rc.display_name))
 
 
 def audio_in():
@@ -513,9 +568,15 @@ class View(object):
         self.follow_song = True
         self.draw_mode = False
         self.selected = []
+        self.soon = None       # Live selects a loaded device some ms later, unless one is selected after the load
+
+    def later(self):
+        if self.soon is not None:
+            self.select_device(self.soon)
 
     def select_device(self, dev):
         self.selected.append(dev)
+        self.soon = None
         up = dev
         while not isinstance(up, (Track, MasterTrack)):
             up = up.canonical_parent
@@ -529,7 +590,9 @@ class LomSong(FakeSong):
     def __init__(self):
         FakeSong.__init__(self)
         del LOG[:]
-        WORLD[:] = [self]
+        WORLD[:] = []
+        self.history = History()
+        self._can = {}
         self.tracks = [Track("Bass"), Track("Keys"), Track("Audio", midi=False)]
         self.return_tracks = [Track("A Reverb")]
         self.master_track = MasterTrack()
@@ -538,7 +601,6 @@ class LomSong(FakeSong):
         self.metronome = self.record_mode = self._recording = False
         self.arrangement_overdub = False
         self.is_counting_in = False
-        self.can_undo = self.can_redo = False
         self.can_jump_to_next_cue = self.can_jump_to_prev_cue = False
         self.can_capture_midi = False
         self.groove_amount = self.swing_amount = 0.0
@@ -548,6 +610,11 @@ class LomSong(FakeSong):
         self.midi_recording_quantization = 0
         self.clip_trigger_quantization = 4       # one bar
         self.calls = []
+        WORLD[:] = [self]
+
+    # a test can say it
+    can_undo = property(lambda self: self._can.get("undo", bool(self.history.done)), lambda self, v: self._can.update(undo=v))
+    can_redo = property(lambda self: self._can.get("redo", bool(self.history.undone)), lambda self, v: self._can.update(redo=v))
 
     def _record(self, on):
         """Overdub in each armed track with a clip that plays, else a new clip in the scene that is selected."""
@@ -566,8 +633,12 @@ class LomSong(FakeSong):
 
     count_in_duration = property(lambda self: 1)      # Live has no setter for it
 
-    def begin_undo_step(self): LOG.append("|")
-    def end_undo_step(self): pass
+    def begin_undo_step(self):
+        LOG.append("|")
+        OPEN[0] += 1
+        self.history.parted = True
+
+    def end_undo_step(self): OPEN[0] -= 1
     def re_enable_automation(self): self.re_enable_automation_enabled = False
     def stop_all_clips(self): self.calls.append("stop_all_clips")
     def capture_and_insert_scene(self): self.calls.append("capture"); self.scenes.append(Scene("Captured"))
@@ -619,8 +690,14 @@ class LomSong(FakeSong):
         did("move_device")
         return pos
 
-    def undo(self): self.calls.append("undo")
-    def redo(self): self.calls.append("redo")
+    def undo(self):
+        self.calls.append("undo")
+        self.history.undo()
+
+    def redo(self):
+        self.calls.append("redo")
+        self.history.redo()
+
     def tap_tempo(self): self.calls.append("tap")
     def continue_playing(self): self.calls.append("continue")
 
@@ -669,8 +746,11 @@ class Browser(object):
         self.plugins.at("query:Plugins")
 
     def load_item(self, item):
+        """An instrument takes the place of the one that is there. A preset goes into the instrument it is for. A MIDI
+        effect goes before the instrument, an effect never does. Whatever is selected."""
         song, t = self.song, self.song.view.selected_track
         dev = Device(item.name.split(".")[0])
+        dev.type = {"effect": 2, "midi": 4}.get(item.what, 1)
         did("load")
         if item.what == "late":
             self.late.append((t, dev))
@@ -678,25 +758,37 @@ class Browser(object):
         if item.what == "instrument" and not getattr(t, "has_midi_input", False):
             t = song.create_midi_track(-1)       # Live makes a track that fits
         sel = t.view.selected_device
-        if item.what == "preset":                # of the device that is there: Live keeps it
-            (sel or t.devices[0]).name = dev.name
-            return
         pad = getattr(getattr(sel, "view", None), "selected_drum_pad", None)
         if item.what == "sample" and pad is not None:
             pad.chains, pad.name = [Chain(dev.name, [dev])], dev.name
             sel.chains.append(pad.chains[0])
+            song.view.soon = dev
             return
         if item.what == "sample" and not getattr(t, "has_midi_input", False):
             t.clip_slots[song.scenes.index(song.view.selected_scene)].clip = Clip(dev.name, midi=False)
             return                               # over what was there
         up = sel.canonical_parent if sel is not None else t
+        synth = next((d for d in up.devices if d.type == 1), None)
+        first = up.devices.index(synth) if synth is not None else -1
+        if item.what == "preset":                # Live keeps the device
+            synth.name = dev.name
+            return
         at = up.devices.index(sel) + 1 if sel is not None else len(up.devices)
         if t.view.device_insert_mode == 1:
             at -= 1
         elif t.view.device_insert_mode == 0 and sel is not None:
             up, at = t, len(t.devices)
-        up.devices.insert(at, dev)
+        if item.what == "instrument" and synth is not None:
+            gone(synth)
+            up.devices[first] = dev
+        else:
+            if item.what == "midi":
+                at = min(at, max(first, 0))
+            elif item.what == "effect":
+                at = max(at, first + 1)
+            up.devices.insert(at, dev)
         song.view.select_device(dev)
+        song.view.soon = dev
 
     def arrive(self):
         for t, dev in self.late:
@@ -709,7 +801,8 @@ class Browser(object):
 
 
 class Conversions(object):
-    """harmony, melody and drums come seconds later, the others at once."""
+    """harmony, melody and drums come seconds later, right behind the track of the clip and with a clip in its scene.
+    The others come at once."""
 
     AudioToMidiType = types.SimpleNamespace(harmony_to_midi="harmony", melody_to_midi="melody", drums_to_midi="drums")
 
@@ -719,11 +812,13 @@ class Conversions(object):
     def is_convertible_to_midi(self, song, clip): return True
 
     def audio_to_midi_clip(self, song, clip, kind):
-        self.pending.append(kind)
+        self.pending.append(clip.canonical_parent)
 
     def arrive(self, song):
-        for _ in self.pending:
-            song.create_midi_track(-1)
+        for slot in self.pending:
+            source = slot.canonical_parent
+            t = song.create_midi_track(song.tracks.index(source) + 1)
+            t.clip_slots[source.clip_slots.index(slot)].clip = Clip("to MIDI")
         self.pending = []
 
     def create_midi_track_with_simpler(self, song, clip): song.create_midi_track(-1)

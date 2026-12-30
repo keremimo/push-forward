@@ -24,8 +24,11 @@ class Registry(object):
         self.log = lambda msg: None   # the hub points this at Live's log
         self.undo = lambda song: song.undo()   # a namespace with edits over many ticks has its own
         self.redo = lambda song: song.redo()
+        self.undone = lambda song: None        # called behind an Undo or a Redo that a client asked for
         self.busy = lambda: False              # such an edit runs
-        self.before = lambda song, ns, cmd, msg: None      # called before each command
+        self.before = lambda song, ns, cmd, msg, client: None      # called before each command
+        self.part = lambda song: False         # what comes next is a step of Undo of its own. False: not now
+        self._forgets = []
 
     def command(self, ns, name, fn):
         self._commands[(ns, name)] = fn
@@ -54,6 +57,14 @@ class Registry(object):
     def take_again(self):
         names, self._again = self._again, set()
         return names
+
+    def on_new_set(self, fn):
+        """fn() runs when another Set is open: what was remembered of the old one is of no use."""
+        self._forgets.append(fn)
+
+    def new_set(self):
+        for fn in self._forgets:
+            fn()
 
     def on_tick(self, fn):
         """fn(song) runs once per Live tick, even with nobody connected."""

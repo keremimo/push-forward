@@ -252,6 +252,9 @@ KEYS = {"track": _a_track, "device_id": _an_id("selected"), "clip_id": _an_id("p
 class Own(object):
     def __init__(self, send_again):
         self._send_again = send_again
+        self.forget()
+
+    def forget(self):
         self._is = dict.fromkeys(KEYS)
 
     def set(self, song, msg):
@@ -337,6 +340,7 @@ def _or_null(pick, song, build):
 def register(reg):
     own = Own(reg.send_again)
     reg.command("own", "set", own.set)
+    reg.on_new_set(own.forget)
     reg.topic("own.window", own.window, every=2)
     reg.topic("own.track", own.track, every=2)
     reg.topic("own.device", own.device, every=2)

@@ -12,7 +12,8 @@ from . import ns as namespaces
 
 class Hub(object):
     def __init__(self, get_song, send, close=None, log=None, clock=None):
-        self._get_song = get_song
+        self._live_song = get_song
+        self._song = None
         self._clock = clock or time.time
         self._tstate = {}   # topic -> [ticks seen, next recompute tick, last value]
         self._send = send
@@ -22,6 +23,17 @@ class Hub(object):
         self.registry.log = self._log
         namespaces.register_all(self.registry)
         self._subs = {}    # client -> {topic: last sent data (None = not sent yet)}
+
+    def _get_song(self):
+        song = self._live_song()
+        try:
+            other = self._song is not None and song != self._song
+        except Exception:          # the old one is gone
+            other = True
+        if other:
+            self.registry.new_set()
+        self._song = song
+        return song
 
     # ---- input ----
     def on_line(self, client, line):
@@ -45,7 +57,7 @@ class Hub(object):
             return
         try:
             song = self._get_song()
-            self.registry.before(song, ns, cmd, msg)
+            self.registry.before(song, ns, cmd, msg, client)
             data = fn(song, msg)
         except CommandError as e:
             self._send(client, protocol.err(req_id, e.code, e.data))

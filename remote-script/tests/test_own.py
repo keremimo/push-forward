@@ -4,8 +4,9 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from lom import Chain, Clip, Device, Note, Pad, Slot, Track  # noqa: E402
+from lom import Chain, Clip, Device, LomSong, Note, Pad, Slot, Track  # noqa: E402
 from test_lom_namespaces import Base  # noqa: E402
+from PushHack.ns import common  # noqa: E402
 
 TOPICS = ["own.window", "own.track", "own.device", "own.clip", "own.play", "own.notes", "own.drums", "own.slices"]
 
@@ -331,6 +332,57 @@ class NamesTest(OwnCase):
         self.chain.delete_device(0)
         self.fails("device", "params", "bad_device", device_id=n)
         self.fails("device", "set_param", "bad_param", param_id=p, value=0.7)
+
+    def walks(self):
+        """How often all of the Set was gone through, by name."""
+        seen = {}
+        for name in ("all_devices", "_all_clips", "_all_params", "_all_chains"):
+            real = getattr(common, name)
+            self.addCleanup(setattr, common, name, real)
+
+            def counted(song, name=name, real=real):
+                seen[name] = seen.get(name, 0) + 1
+                return real(song)
+            setattr(common, name, counted)
+        return seen
+
+    def test_what_is_gone_is_searched_once(self):
+        self.listen(*TOPICS)
+        self.set(track=0, device_id=self.inner._live_ptr, clip_id=self.clip._live_ptr, notes={"from": 0, "to": 4})
+        self.got("own.clip")
+        self.chain.delete_device(0)
+        self.bass.clip_slots[1].delete_clip()
+        seen = self.walks()
+        self.got("own.clip", 40)
+        self.assertEqual(seen, {"all_devices": 1, "_all_clips": 1})
+        for _ in range(50):
+            self.fails("device", "set_param", "bad_param", param_id=5, value=0.1, turn=True)
+            self.fails("device", "set_chain", "bad_chain", chain_id=5, mute=True)
+        self.assertEqual((seen["_all_params"], seen["_all_chains"]), (1, 1))
+
+    def test_a_number_that_live_gives_again(self):
+        self.fails("device", "params", "bad_device", device_id=77)
+        new = Device("New")
+        new._live_ptr = 77
+        self.bass.devices.append(new)
+        self.assertEqual(self.ok("device", "list", track=0)["devices"][-1]["id"], 77)
+        self.assertEqual(self.ok("device", "params", device_id=77)["name"], "New")
+
+    def test_another_set_forgets_all(self):
+        self.listen(*TOPICS)
+        n = self.inner._live_ptr
+        self.set(track=0, device_id=n, clip_id="playing", window={"track": 0, "scene": 0}, notes={"from": 0, "to": 4})
+        self.fails("device", "params", "bad_device", device_id=77)
+        self.got("own.device")
+        self.song = LomSong()
+        self.song.tracks[0].devices = [Device("Other")]
+        self.song.tracks[0].devices[0]._live_ptr = 77
+        self.events = []
+        self.got("own.device", 12)
+        self.assertEqual(sorted(t for t, d in self.events if d is None), ["own.device", "own.track", "own.window"])
+        self.fails("device", "params", "bad_device", device_id=n)
+        self.assertEqual(self.ok("device", "params", device_id=77)["name"], "Other")
+        self.assertEqual(self.ok("own", "set", device_id="selected")["window"], None)
 
     def test_the_second_time_nothing_is_searched(self):
         self.ok("clip", "get", clip_id=self.clip._live_ptr)

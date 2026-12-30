@@ -3,9 +3,9 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from lom import Chain, Device, LomSong, Track  # noqa: E402
+from lom import Chain, Device, LomSong, Slot, Track  # noqa: E402
 from test_lom_namespaces import Base  # noqa: E402
-from PushHack.ns import play  # noqa: E402
+from PushHack.ns import play, undo  # noqa: E402
 
 PORT = "Push 2 Out"
 
@@ -274,6 +274,336 @@ class PushThreeTest(PlayCase):
         self.wait(6)
         self.assertEqual(self.input(self.keys)[0], "All Ins")
         self.assertEqual(self.keys.data.get(play.MARK), None)
+
+
+class UndoTest(PlayCase):
+    """Live has each change of an input in its Undo. After an Undo it is a step of its own, and Redo is over."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, undo, "clock", undo.clock)
+        undo.clock = lambda: self.now
+        self.on = 0
+        self.slots()
+
+    def slots(self):
+        for t in self.song.tracks:
+            t.clip_slots = [Slot() for _ in range(9)]
+
+    def edits(self, n):
+        for _ in range(n):
+            self.ok("session", "create_clip", track=2, scene=self.clips(), length=4)
+            self.play(1)
+
+    def clips(self):
+        return len([s for s in self.audio.clip_slots if s.has_clip])
+
+    def play(self, seconds, track=None):
+        """The add-on plays: it says take each second."""
+        self.on = self.on if track is None else track
+        for _ in range(int(seconds)):
+            self.take(self.on)
+            self.wait(1)
+        self.assertEqual(self.input(self.song.tracks[self.on])[0], PORT)
+        self.assertTrue(self.song.tracks[self.on].implicit_arm)
+
+    def on_the_push(self):
+        """The Undo of the Push 3: it does not go through us."""
+        self.song.undo()
+        self.wait(0.1)
+
+    def through_us(self):
+        self.ok("transport", "undo")
+
+    def test_a_slow_undo_reaches_the_oldest_edit(self):
+        for press in (self.on_the_push, self.through_us):
+            self.slots()
+            self.song.view.selected_track = self.audio
+            for k in range(4):
+                self.edits(2)
+                self.play(1, k % 2)
+            for left in range(7, -1, -1):
+                press()
+                self.assertEqual(self.clips(), left)
+                self.play(6)
+
+    def test_live_closes_a_step_by_itself(self):
+        """Seen on a Push: an edit and an input of ours half a second later were two steps, all others were one."""
+        for k in range(6):
+            self.edits(1)
+            self.song.history.parted = k % 2 == 0
+            self.play(1, (k + 1) % 2)
+        for left in range(5, -1, -1):
+            self.on_the_push()
+            self.assertEqual(self.clips(), left)
+            self.play(6)
+
+    def test_what_comes_right_behind_our_step_is_not_in_it(self):
+        self.edits_of_a_person(2)
+        self.take(1)
+        self.ok("track", "set", track=2, volume=0.3)
+        self.on_the_push()                                   # the volume
+        self.assertEqual((self.clips(), self.input(self.keys)[0]), (2, PORT))
+        self.on_the_push()
+        self.assertEqual(self.clips(), 1)
+
+    def test_a_take_between_two_writes_of_one_clip(self):
+        self.edits_of_a_person(1)
+        n = self.audio.clip_slots[0].clip._live_ptr
+        self.ok("clip", "remove_notes", clip_id=n)
+        self.take(1)
+        self.ok("clip", "set", clip_id=n, loop_end=2.0)
+        steps = len(self.song.history.done)
+        self.on_the_push()
+        self.assertEqual((len(self.song.history.done), self.input(self.keys)[0]), (steps - 1, PORT))
+
+    def test_a_take_inside_a_turn_joins_it(self):
+        self.edits(2)
+        self.ok("track", "set", track=2, volume=0.3, turn=True)
+        self.take(1)
+        self.ok("track", "set", track=2, volume=0.4, turn=True)
+        self.wait(2)
+        self.on_the_push()
+        self.assertEqual(self.clips(), 2)
+
+    def test_undo_while_a_knob_turns_somewhere(self):
+        self.edits(2)
+        self.on_the_push()
+        self.play(1, 1)
+        self.ok("track", "set", track=0, volume=0.3)       # joins what is there: not our input
+        self.wait(1)
+        self.on_the_push()
+        self.assertEqual((self.clips(), self.input(self.keys)[0]), (1, PORT))
+        self.on_the_push()
+        self.assertEqual(self.clips(), 0)
+
+    def test_an_undo_that_takes_back_an_edit_goes_no_further(self):
+        """Our input was given back meanwhile: it looks like an Undo of it."""
+        self.edits(3)
+        self.on_the_push()
+        self.play(1, 0)
+        self.play(1, 1)
+        self.edits(1)
+        self.on_the_push()
+        self.assertEqual(self.clips(), 2)
+        self.play(2)
+        self.on_the_push()
+        self.assertEqual(self.clips(), 1)
+
+    def test_two_undos_between_two_looks_of_ours(self):
+        self.edits(5)
+        self.on_the_push()
+        self.play(1, 1)
+        self.edits(1)
+        self.song.undo()                                     # the edit
+        self.on_the_push()                                   # our input, and so the edit below it
+        self.assertEqual(self.clips(), 3)
+        self.play(6)
+        self.on_the_push()
+        self.assertEqual(self.clips(), 2)
+
+    def test_two_undos_through_two_steps_of_ours(self):
+        """Both are taken back at once: two presses, two edits, and no third."""
+        self.edits(2)
+        self.ok("play", "give")                              # joins the second edit
+        self.edits_of_a_person(2)
+        self.song.undo()
+        self.wait(0.1)
+        self.take(1)
+        self.wait(1)
+        self.song.undo()                                     # the input of keys
+        self.on_the_push()                                   # and the third edit is what it stands for
+        self.assertEqual(self.clips(), 1)
+
+    def test_two_undos_of_a_step_of_ours_and_an_edit_with_an_input(self):
+        self.edits_of_a_person(2)
+        self.take(0)                                         # joins the second edit
+        self.wait(1)
+        self.edits_of_a_person(1)
+        self.on_the_push()
+        self.take(1)
+        self.wait(1)
+        self.song.undo()
+        self.on_the_push()
+        self.assertEqual(self.clips(), 0)
+
+    def edits_of_a_person(self, n):
+        for _ in range(n):
+            self.ok("session", "create_clip", track=2, scene=self.clips(), length=4)
+
+    def test_somebody_picks_another_input_for_the_track(self):
+        """That is no Undo. And the Undo of an edit after it is not the one of our input."""
+        self.edits_of_a_person(3)
+        self.on_the_push()
+        self.take(1)
+        self.wait(0.5)
+        self.pick(self.keys, "All Ins", "All Channels")
+        self.wait(0.1)
+        self.assertEqual((self.clips(), self.input(self.keys)[0]), (2, "All Ins"))
+        self.edits_of_a_person(1)
+        self.on_the_push()
+        self.assertEqual((self.clips(), self.input(self.keys)[0]), (2, "All Ins"))
+
+    def test_an_input_that_comes_back_by_hand(self):
+        """What we remember is of no use then: better one press too many than one edit."""
+        self.edits_of_a_person(2)
+        self.take(1)
+        self.pick(self.keys, "All Ins", "All Channels")
+        self.wait(0.1)
+        self.song.history.parted = True
+        self.pick(self.keys, PORT, "All Channels")
+        self.wait(0.1)
+        self.on_the_push()                                   # that pick
+        self.assertEqual((self.clips(), self.input(self.keys)[0]), (2, "All Ins"))
+
+    def test_two_steps_of_ours_one_behind_the_other(self):
+        self.edits_of_a_person(4)
+        self.on_the_push()
+        self.take(0)
+        self.wait(1)
+        self.edits_of_a_person(1)
+        self.on_the_push()
+        self.song.view.selected_track = self.keys
+        self.wait(1)
+        self.song.undo()
+        self.on_the_push()
+        self.assertEqual(self.clips(), 1)
+
+    def test_the_push_selects_right_behind_our_step(self):
+        self.edits_of_a_person(3)
+        self.on_the_push()
+        self.take(0)
+        self.song.view.selected_track = self.keys
+        self.wait(0.1)
+        self.assertEqual((self.input(self.bass)[0], self.input(self.keys)[0]), (PORT, "FromPush"))
+        self.wait(1)
+        self.on_the_push()
+        self.assertEqual(self.clips(), 1)
+
+    def test_not_while_an_edit_of_the_arrangement_runs(self):
+        self.edits(2)
+        self.on_the_push()
+        self.play(1, 1)
+        self.hub.registry.busy = lambda: True
+        self.on_the_push()
+        self.assertEqual(self.clips(), 1)
+
+    def select_with(self, t, press):
+        """An Undo or a Redo that moves the selection, as Live does it for a device."""
+        press()
+        self.song.view.selected_track = t
+        self.wait(0.1)
+
+    def test_a_selection_by_undo_leaves_redo(self):
+        self.play(1)
+        self.edits(3)
+        self.select_with(self.keys, self.song.undo)
+        self.play(3)
+        self.assertEqual((self.song.can_redo, self.input(self.keys)[0]), (True, "All Ins"))
+        self.keys.devices.append(Device("back"))
+        self.select_with(self.audio, self.song.undo)
+        self.keys.devices.pop()
+        self.select_with(self.keys, self.song.undo)
+        self.play(3)
+        self.assertTrue(self.song.can_redo)
+        self.select_with(self.keys, self.song.redo)
+        self.play(3)
+        self.assertTrue(self.song.can_redo)
+        self.song.redo()
+        self.wait(0.1)
+        self.edits(1)                                        # Redo is over: the Push does not hear us any more
+        self.assertEqual(self.input(self.keys)[0], "FromPush")
+
+    def test_live_moves_the_selection_a_moment_after_the_undo(self):
+        self.play(1)
+        self.edits(3)
+        for undo_it in (self.song.undo, lambda: self.ok("transport", "undo")):
+            self.keys.devices.append(Device("back"))
+            undo_it()
+            self.wait(0.1)
+            self.take(0)
+            self.song.view.selected_track = self.keys
+            self.play(2)
+            self.assertEqual((self.song.can_redo, self.input(self.keys)[0]), (True, "All Ins"))
+            self.song.view.selected_track = self.audio
+            self.wait(1)
+
+    def test_a_selection_by_our_own_undo_leaves_redo(self):
+        self.edits(3)
+        self.ok("transport", "undo")
+        self.wait(1)
+        real = self.song.undo
+        self.song.undo = lambda: (real(), setattr(self.song.view, "selected_track", self.keys))
+        self.ok("transport", "undo")
+        self.play(2)
+        self.assertEqual((self.song.can_redo, self.input(self.keys)[0]), (True, "All Ins"))
+
+    def test_a_loan_stays_when_undo_moves_the_selection_away(self):
+        self.song.view.selected_track = self.keys
+        self.play(1)
+        self.edits(2)
+        self.assertEqual(self.input(self.keys)[0], "FromPush")
+        self.select_with(self.audio, self.song.undo)
+        self.play(2)
+        self.assertEqual((self.song.can_redo, self.input(self.keys)[0]), (True, "FromPush"))
+        self.edits(1)
+        self.assertEqual(self.input(self.keys)[0], "All Ins")
+
+    def test_a_selection_by_a_person_is_kept_apart_at_once(self):
+        """Two sounds for one note are worse than no Redo."""
+        self.edits(3)
+        self.on_the_push()
+        self.play(1)
+        self.song.view.selected_track = self.keys
+        self.wait(0.1)
+        self.assertEqual(self.input(self.keys)[0], "FromPush")
+
+    def test_undo_takes_the_loan_of_the_push_too(self):
+        self.play(1)
+        self.edits(2)
+        self.song.view.selected_track = self.keys
+        self.wait(0.1)
+        self.on_the_push()
+        self.assertEqual((self.clips(), self.input(self.keys)[0]), (1, "All Ins"))
+        self.play(2)
+        self.assertTrue(self.song.can_redo)
+        self.edits(1)
+        self.assertEqual(self.input(self.keys)[0], "FromPush")
+
+    def test_a_track_that_nobody_plays_is_put_back_once(self):
+        self.on = 1
+        self.edits(4)
+        self.ok("play", "give")                              # joins the last edit
+        self.on_the_push()
+        self.assertEqual((self.input(self.keys)[0], self.clips()), (PORT, 3))
+        self.wait(6)
+        self.assertEqual((self.input(self.keys)[0], self.song.can_redo), ("All Ins", False))
+        self.on_the_push()                                   # the put back, and the edit below it
+        self.assertEqual((self.input(self.keys)[0], self.clips()), (PORT, 2))
+        self.wait(12)
+        self.assertEqual((self.input(self.keys)[0], self.song.can_redo), (PORT, True))
+        self.song.view.selected_track = self.keys            # used
+        self.wait(6)
+        self.assertEqual(self.input(self.keys)[0], "All Ins")
+
+    def test_a_track_that_is_played_again_is_not_put_back(self):
+        self.edits(1)
+        self.edits(1)
+        self.ok("play", "give")                              # joins the edit
+        self.on_the_push()
+        self.assertEqual(self.input(self.bass)[0], PORT)
+        self.play(1, 0)
+        self.play(12)
+
+    def test_one_track_that_live_refuses_does_not_stop_the_others(self):
+        def refuse(kind):
+            raise RuntimeError("frozen")
+        for t in (self.bass, self.keys):
+            t.data = {play.MARK: {"type": "All Ins", "channel": "All Channels", "port": PORT}}
+            self.pick(t, PORT, "All Channels")
+        self.bass._in.set_type = refuse
+        self.wait(6)
+        self.assertEqual(self.input(self.keys)[0], "All Ins")
 
 
 class AlsoTest(PlayCase):

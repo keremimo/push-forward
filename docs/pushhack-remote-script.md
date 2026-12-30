@@ -95,8 +95,18 @@ Live puts all changes of a script into one step of Undo, with no time limit. So 
   with another command that edits, or with `undo.end` (send it when the finger leaves the knob). Two knobs that turn at the same time are one step.
 - `"turn": true` works with every command, for example with `clip.transpose` or `clip.edit_notes`.
 - The settings in `clip.set`, `device.set_chain`, `session.set_scene`, `notes.set_drum_pad` and `notes.set_scale` are always a turn.
+- A value in `device.set_param`, or only `volume`, `pan` or `send` in `track.set`, without `"turn"`: it joins the step before it, as before 0.7.0. It does not end a turn.
+- `create_clip`, `add_notes`, `remove_notes`, `edit_notes` and `clip.set` from one add-on, for one clip, less than 0.2 seconds apart, are one step. Not while Live
+  records. To delete a clip is always a step of its own.
+
+To write a pattern again, use `clip.edit_notes` (one command), or send `remove_notes` and `add_notes` in one packet: that was one step each time (20 of 20). If you wait for the first answer, Live itself sometimes makes two
+steps of them (about 1 of 4, with 10 to 30 ms between them), also with `"turn"`. After one Undo the clip is empty then.
+
+Before 0.7.0, edits of an add-on that came one after the other were one step. If yours belong together, send `"turn": true` with all of them.
 
 Undo in Live can also change which track is selected on the Push.
+
+When another Set opens, the script forgets all `id`s, turns and what you sent with `own.set`. Send `own.set` again.
 
 ## Namespaces
 
@@ -130,7 +140,14 @@ as its input. It sounds without its Arm button, together with its clips, and an 
 Call `take` again every 2 seconds while you play. After 5 seconds without it, the script gives the input back, so nothing stays
 changed if the add-on ends. Another track in `take` gives back the first one. If the user picks another input in the meantime, it stays.
 The old input is also noted in the Set, so that a Set which was saved while you played gets it back when it is opened again.
-Live has the change of the input in its Undo. If an Undo brings your port back on a track that you gave back, the script takes it out again within 5 seconds. Redo is not possible after that.
+Live has each change of an input in its Undo, and a change after an Undo ends Redo. So:
+
+- `take` and `give` are no edits for the user. If an Undo takes back only such a change, the script goes one step further: one press of Undo is one edit.
+- If an Undo or a Redo selects another track on the Push, the script changes no input for that while Redo is possible. If the user selects a track, it does so at once, and Redo is over.
+- If an Undo brings your port back on a track that you gave back, the script takes it out again within 5 seconds. It does so only once while the track is not used, so that the user can go on with Undo.
+
+A Set that was saved while you played has your port in it on that track, and the Push's port on the track that was selected. PushHack puts both back when it opens the Set. A Live without PushHack does not:
+the tracks then hear no other keyboard. Set **MIDI From** of both tracks to **All Ins** again (or to what was there before).
 
 A track with the input **All Ins** hears your notes too when it is selected on the Push. So the script gives it the Push's own port as
 input as long as it is selected and you play. A keyboard on another MIDI port does not reach that track then. `"apart": false` turns this off.
@@ -153,17 +170,18 @@ For an add-on with a track of its own. What is selected on the Push stays:
 - `record {track, scene, length, only_empty}`: answers `{does}`. An empty slot: `record`, for `length` beats, or until you say it again (`end`). The track
   must be armed, or be played with `play.take`: else `not_armed`. A slot with a MIDI clip: `overdub`, and `stop` when you say it again. With `"only_empty": true` a slot
   with a clip gives `slot_taken`.
+- `select_clip_slot` takes a `clip_id` alone, too. This one does change the selection on the Push.
 - `duplicate_scene` with `"id:N"` answers `{scene, id}`.
 
 Live records one bar at least. For a shorter `length` the script makes the loop shorter when the recording ends. While a clip records with no end, its
-`length` and `loop_end` are 63072000. If other tracks are armed by hand, Live's overdub is on for them too.
+`length` and `loop_end` are 63072000. `copy_clip`, `duplicate_clip`, `clip.quantize`, `crop`, `duplicate_loop`, `double` and `copy_notes` answer `recording` for it. If other tracks are armed by hand, Live's overdub is on for them too.
 
 ### device
 `list {track, path, chain}`, `params {track, device, offset, count}`, `set_param {track, device, index,
 value | norm}`, `set_active {on}`, `select`, `selected`, `plugins`, `delete`, `move {to_index, to_track}`,
 `chains`, `set_chain {chain, mute, solo, name, volume, pan}`, `reset_param` (the start value; a list of choices has none: `refused`).
 
-`delete` and `set_active` take a `device_id` too, also of a device in a rack. `move {device_id, by: -1 | 1}` moves it one place in its track or
+`delete`, `select` and `set_active` take a `device_id` too, also of a device in a rack. `move {device_id, by: -1 | 1}` moves it one place in its track or
 chain and answers `{index}`. Live can refuse it (`refused`).
 
 `selected` returns `{track, device, name}`. If the device is inside a rack, `device` is -1 and `path` names it

@@ -4,8 +4,9 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from lom import LOG, Chain, Clip, Device, Note, Pad, Slot, steps, with_live  # noqa: E402
+from lom import LOG, Chain, Clip, Device, LomSong, Note, Pad, Slot, steps, with_live  # noqa: E402
 from test_lom_namespaces import Base  # noqa: E402
+from PushHack.ns import keep  # noqa: E402
 
 
 class SurfaceCase(Base):
@@ -59,6 +60,15 @@ class SessionTest(SurfaceCase):
         self.assertEqual(len(self.song.scenes), 4)
         self.assertIs(self.view.selected_scene, scene)
         self.fails("session", "duplicate_clip", "no_clip", track=0, scene=0)
+
+    def test_select_by_the_number_alone(self):
+        self.ok("session", "select_clip_slot", **self.id)
+        self.assertIs(self.view.highlighted_clip_slot, self.bass.clip_slots[1])
+        self.assertEqual((self.view.selected_track, self.view.selected_scene), (self.bass, self.song.scenes[1]))
+        self.view.selected_track, self.view.highlighted_clip_slot = self.keys, None
+        for k in ({"clip_id": 5}, {"track": 0, "scene": 9}, {"track": "master", "scene": 0}, {"track": 0}):
+            self.assertFalse(self.call("session", "select_clip_slot", **k)["ok"])
+        self.assertEqual((self.view.selected_track, self.view.highlighted_clip_slot), (self.keys, None))
 
     def test_new_picks_the_next_empty_slot(self):
         self.bass.playing_slot_index = 1
@@ -119,6 +129,56 @@ class RecordTest(SurfaceCase):
         c.loop_end = 3.0                        # the user, later
         self.tick(3)
         self.assertEqual(c.loop_end, 3.0)
+
+    def appears(self, clip, slot=0):
+        clip.is_recording = True
+        self.bass.clip_slots[slot].clip = clip
+        self.tick(3)
+        return clip
+
+    def test_an_old_length_does_not_cut_the_next_recording(self):
+        self.bass.arm = True
+        self.rec(length=4)
+        self.appears(Clip("a"))
+        self.ok("session", "delete_clip", track=0, scene=0)
+        self.rec(length=16)
+        c = self.appears(Clip("b", length=16.0))
+        c.is_recording = False
+        self.tick(3)
+        self.assertEqual(c.loop_end, 16.0)
+
+    def test_another_length_before_it_begins(self):
+        self.bass.arm = True
+        self.rec(length=4)
+        self.rec(length=16)
+        c = self.appears(Clip("b", length=16.0))
+        c.is_recording = False
+        self.tick(3)
+        self.assertEqual(c.loop_end, 16.0)
+
+    def test_an_old_length_does_not_cut_a_clip_of_the_user(self):
+        self.bass.arm = True
+        self.rec(length=2)
+        self.tick(3)                            # stopped before it began
+        self.bass.clip_slots[0].clip = c = Clip("mine", length=32.0)
+        self.tick(3)
+        self.rec(length=2)
+        self.assertEqual(c.loop_end, 32.0)
+        self.bass.clip_slots[0].clip = None
+        self.rec(length=2)
+        self.appears(Clip("a"))
+        self.bass.clip_slots[0].clip = c        # copied over it while it recorded
+        self.tick(3)
+        self.assertEqual(c.loop_end, 32.0)
+
+    def test_overdub_waits_for_its_own_clip(self):
+        self.bass.arm = True
+        self.rec(scene=1)
+        other = Clip("other")
+        other.is_playing = True
+        self.bass.clip_slots[1].clip = other
+        self.tick(2)
+        self.assertFalse(self.song.session_record)
 
     def test_not_armed(self):
         self.fails("session", "record", "not_armed", track=0, scene=0)
@@ -200,6 +260,18 @@ class ClipSetTest(SurfaceCase):
         self.ok("clip", "set", loop_start=0, loop_end=4, start=16, end=20, **self.id)
         self.assertEqual((self.clip.loop_start, self.clip.loop_end, self.clip.start_marker), (0.0, 4.0, 16.0))
 
+    def test_a_signature_is_all_or_nothing(self):
+        class Odd(Clip):
+            def _set(self, v):
+                if v == 5:
+                    raise RuntimeError("no")
+                self.__dict__["low"] = v
+            signature_denominator = property(lambda self: self.__dict__["low"], _set)
+        c = Odd("x")
+        self.bass.clip_slots[2] = Slot(c)
+        self.fails("clip", "set", "refused", clip_id=c._live_ptr, signature=[7, 5])
+        self.assertEqual((c.signature_numerator, c.signature_denominator), (4, 4))
+
     def test_what_live_refuses(self):
         r = self.call("clip", "set", start=9, **self.id)
         self.assertEqual((r["error"], r["data"]), ("refused", {"name": "start", "changed": []}))
@@ -233,11 +305,66 @@ class NotesEditTest(SurfaceCase):
         self.fails("clip", "edit_notes", "wrong_clip_kind", clip_id=self.loop._live_ptr, remove=[1])
         self.assertEqual((self.clip.notes, steps()), (before, []))
 
+    def told(self):
+        return sorted((n.pitch, n.start_time, n.duration, n.velocity, n.mute, n.probability) for n in self.clip.notes)
+
     def test_live_refuses_halfway(self):
-        self.clip.add_new_notes = lambda specs: 1 / 0
-        self.song.can_undo = True
-        self.fails("clip", "edit_notes", "failed", add=[{"pitch": 72, "start": 3}], remove=[1], **self.id)
-        self.assertEqual(self.song.calls, ["undo"])
+        """The old notes are written back. Never by Undo: that takes back all of a turn, or an edit of somebody else."""
+        before, real = self.told(), self.clip.add_new_notes
+        self.clip.notes[0].mute, self.clip.notes[0].probability = True, 0.5
+        before = self.told()
+
+        def once(specs):
+            self.clip.add_new_notes = real
+            raise RuntimeError("no")
+        self.clip.add_new_notes = once
+        self.ok("clip", "set", loop_end=3.0, turn=True, **self.id)
+        self.fails("clip", "edit_notes", "failed", add=[{"pitch": 72, "start": 3}], remove=[1],
+                   change=[{"id": 2, "pitch": 70}], turn=True, **self.id)
+        self.assertEqual((self.told(), self.song.calls, self.clip.loop_end), (before, [], 3.0))
+
+        def refuse(ids):
+            raise RuntimeError("no")
+        ids, self.clip.remove_notes_by_id = [n.note_id for n in self.clip.notes], refuse
+        gone = next(n.note_id for n in self.clip.notes if n.pitch == 60)
+        self.fails("clip", "edit_notes", "failed", change=[{"id": 2, "pitch": 70}, {"id": 3, "start": 0}], remove=[gone], **self.id)
+        self.assertEqual((self.told(), self.song.calls), (before, []))
+        self.assertEqual([n.note_id for n in self.clip.notes], ids)
+
+    def test_no_edit_inside_one_of_the_arrangement(self):
+        self.hub.registry.busy = lambda: True
+        self.fails("clip", "edit_notes", "busy", add=[{"pitch": 72, "start": 3}], **self.id)
+        self.assertEqual((len(self.clip.notes), steps()), (3, []))
+
+    def test_only_numbers_that_are_numbers(self):
+        for bad in ("Infinity", "-Infinity", "NaN", "1e999", '"inf"'):
+            line = '{"ns":"clip","cmd":"edit_notes","clip_id":%d,"add":[{"pitch":60,"start":%s}]}' % (self.clip._live_ptr, bad)
+            self.sent = []
+            self.hub.on_line("c", line.encode())
+            self.assertEqual(self.sent[0].get("error"), "bad_arg", bad)
+            self.sent = []
+            self.hub.on_line("c", ('{"ns":"track","cmd":"get","track":%s}' % bad).encode())
+            self.assertEqual(self.sent[0].get("error"), "bad_track", bad)
+            for cmd, key in (("set_tempo", "v"), ("set_time", "v"), ("play", "from"), ("set_loop", "start"), ("set", "swing")):
+                self.sent = []
+                self.hub.on_line("c", ('{"ns":"transport","cmd":"%s","%s":%s}' % (cmd, key, bad)).encode())
+                self.assertEqual(self.sent[0].get("error"), "bad_arg", (cmd, bad))
+        self.assertEqual((len(self.clip.notes), self.song.tempo, self.song.current_song_time), (3, 120.0, 0.0))
+
+    def test_a_clip_that_records(self):
+        """Its loop is 63072000 beats long until it is done."""
+        c, to = self.clip, {"to_track": 1, "to_scene": 0}
+        c.is_recording = True
+        for ns, cmd, more in (("clip", "double", {}), ("clip", "duplicate_loop", {}), ("clip", "crop", {}),
+                              ("clip", "quantize", {"grid": 5}), ("clip", "copy_notes", {"from": 0, "to": 1, "at": 2}),
+                              ("session", "copy_clip", to), ("session", "duplicate_clip", {})):
+            self.fails(ns, cmd, "recording", **dict(self.id, **more))
+        self.keys.clip_slots[2] = Slot(Clip("Good"))
+        self.fails("session", "copy_clip", "recording", track=1, scene=2, to_track=0, to_scene=1)
+        self.assertEqual((c.calls, steps()), ([], []))
+        c.is_overdubbing = True                 # its loop has its length
+        self.ok("clip", "double", **self.id)
+        self.ok("clip", "quantize", grid=5, **self.id)
 
     def test_copy_notes(self):
         self.ok("clip", "copy_notes", **dict(self.id, **{"from": 0, "to": 2, "at": 4}))
@@ -292,6 +419,46 @@ class ConvertTest(SurfaceCase):
         self.tick()
         self.assertIs(self.view.selected_track, self.audio)
 
+    def convert(self):
+        self.now = 100.0
+        self.addCleanup(setattr, keep, "clock", keep.clock)
+        keep.clock = lambda: self.now
+        self.ok("clip", "convert", clip_id=self.loop._live_ptr, kind="drums")
+        self.tick(3)
+
+    def test_the_new_track_of_somebody_else_stays_selected(self):
+        self.convert()
+        mine = self.song.create_midi_track(3)       # right behind the audio track, and empty
+        self.tick(3)
+        self.assertIs(self.view.selected_track, mine)
+        self.live.Conversions.arrive(self.song)
+        self.tick()
+        self.assertIs(self.view.selected_track, mine)
+
+    def test_the_users_new_track_comes_together_with_ours(self):
+        self.convert()
+        self.live.Conversions.arrive(self.song)
+        mine = self.song.create_audio_track(-1)
+        self.tick()
+        self.assertIs(self.view.selected_track, mine)
+
+    def test_it_never_comes(self):
+        self.convert()
+        self.now += 31
+        self.tick()
+        self.live.Conversions.arrive(self.song)     # by hand, later
+        ours = self.view.selected_track
+        self.tick(2)
+        self.assertIs(self.view.selected_track, ours)
+
+    def test_another_set_opens_meanwhile(self):
+        self.convert()
+        self.song = LomSong()
+        picked = self.song.view.selected_track = self.song.create_midi_track(1)
+        picked.clip_slots[0].clip = Clip("x")
+        self.tick(3)
+        self.assertIs(self.song.view.selected_track, picked)
+
     def test_by_track_and_scene_as_before(self):
         self.ok("clip", "convert", track=2, scene=0, kind="simpler")
         self.tick(3)
@@ -308,6 +475,14 @@ class DeviceTest(SurfaceCase):
 
     def names(self, holder):
         return [d.name for d in holder.devices]
+
+    def test_select_by_the_number_alone(self):
+        self.ok("device", "select", device_id=self.b._live_ptr)
+        self.assertEqual((self.view.selected_track, self.bass.view.selected_device), (self.bass, self.b))
+        self.view.selected_track = self.keys
+        self.fails("device", "select", "bad_device", device_id=5)
+        self.fails("device", "select", "bad_track", device_id=self.b._live_ptr, track=9)
+        self.assertEqual((self.view.selected_track, self.view.selected), (self.keys, [self.b]))
 
     def test_move_and_delete_by_number(self):
         self.assertEqual(self.ok("device", "move", device_id=self.a._live_ptr, by=1), {"index": 1})

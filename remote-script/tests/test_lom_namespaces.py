@@ -4,22 +4,26 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from lom import (Chain, Clip, Device, LomSong, Note, Pad, Param,  # noqa: E402
+from lom import (OPEN, Chain, Clip, Device, LomSong, Note, Pad, Param,  # noqa: E402
                  Slot)
 from PushHack.hub import Hub  # noqa: E402
 
 
 class Base(unittest.TestCase):
     def setUp(self):
+        OPEN[0] = 0
+        self.addCleanup(lambda: self.assertEqual(OPEN[0], 0, "a step of Undo is open"))
         self.song = LomSong()
         self.sent = []
         self.hub = Hub(lambda: self.song, lambda c, t: self.sent.append(json.loads(t)))
+
+    client = "c"
 
     def call(self, ns, cmd, **kw):
         self.sent = []
         msg = {"id": 1, "ns": ns, "cmd": cmd}
         msg.update(kw)
-        self.hub.on_line("c", json.dumps(msg).encode())
+        self.hub.on_line(self.client, json.dumps(msg).encode())
         return self.sent[0]
 
     def ok(self, ns, cmd, **kw):

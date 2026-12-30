@@ -7,8 +7,8 @@
 # "Device On" in Live.
 
 from ..errors import CommandError
-from .common import (MAX_DEPTH, bad, chain_of, clamp, device_of, id_of, index_of,
-                     param_of, parent_of, safe, to_float, to_int, track_of)
+from .common import (MAX_DEPTH, bad, chain_of, clamp, device_of, id_of, index_of, known,
+                     param_of, parent_of, safe, to_float, to_int, track_around, track_of)
 
 MAX_PARAMS = 128
 MAX_PLUGINS = 32   # in one rack: a drum kit can hold 128
@@ -26,7 +26,7 @@ def summary(i, dev):
          "params": len(safe(lambda: list(dev.parameters), [])),
          "chains": len(_chains(dev))}
     if id_of(dev) is not None:
-        d["id"] = id_of(dev)
+        d["id"] = known("device", dev)
     if safe(lambda: dev.can_have_drum_pads, False):
         d["drum_pads"] = True
     d["collapsed"] = bool(safe(lambda: dev.view.is_collapsed, False))
@@ -75,7 +75,7 @@ def _told(p, i):
     out = param(i, p)
     if i is None:
         del out["i"]
-        out["id"] = id_of(p)
+        out["id"] = known("param", p)
     return out
 
 
@@ -132,7 +132,8 @@ def set_active(song, msg):
 
 def select(song, msg):
     dev = device_of(song, msg)
-    song.view.selected_track = track_of(song, msg.get("track"))
+    by_id = "device_id" in msg and "track" not in msg
+    song.view.selected_track = track_around(song, dev) if by_id else track_of(song, msg.get("track"))
     song.view.select_device(dev)
 
 

@@ -11,6 +11,8 @@
 #   chain   "chain_id"
 #   param   "param_id": of a device, or of the mixer of a track
 
+import math
+
 from ..errors import CommandError
 
 
@@ -23,7 +25,7 @@ def to_int(value, code="bad_arg"):
         if isinstance(value, bool):
             raise ValueError
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise bad(code)
 
 
@@ -31,9 +33,12 @@ def to_float(value, code="bad_arg"):
     try:
         if isinstance(value, bool):
             raise ValueError
-        return float(value)
-    except (TypeError, ValueError):
+        v = float(value)
+    except (TypeError, ValueError, OverflowError):
         raise bad(code)
+    if not math.isfinite(v):
+        raise bad(code)
+    return v
 
 
 def clamp(v, lo, hi):
@@ -55,6 +60,15 @@ def id_of(obj):
 # gives a deleted object the number 0, so an old one is never taken for another.
 _known = {"track": {}, "device": {}, "chain": {}, "param": {}, "clip": {}}
 MAX_KNOWN = 20000      # of one kind
+# Numbers that were searched and not found: a client that did not see that a device is gone asks for it again and
+# again, and so do we for the topics of own. A track is found at once.
+_missed = {"device": set(), "chain": set(), "param": set(), "clip": set()}
+
+
+def forget():
+    """Another Set is open."""
+    for of_a_kind in list(_known.values()) + list(_missed.values()):
+        of_a_kind.clear()
 
 
 def known(kind, obj):
@@ -75,10 +89,15 @@ def _named(kind, value, code, objects):
         if id_of(obj) == n:
             return obj
         del _known[kind][n]
-    for obj in objects():
-        if id_of(obj) == n:
-            known(kind, obj)
-            return obj
+    missed = _missed.get(kind, set())
+    if n not in missed:
+        for obj in objects():
+            if id_of(obj) == n:
+                known(kind, obj)
+                return obj
+        if len(missed) >= MAX_KNOWN:
+            missed.clear()
+        missed.add(n)
     raise bad(code)
 
 
@@ -148,6 +167,14 @@ def parent_of(obj):
 
 def all_tracks(song):
     return list(song.tracks) + list(song.return_tracks) + [song.master_track]
+
+
+def track_around(song, obj):
+    """The track that a device or a chain is on."""
+    x, tracks = parent_of(obj), all_tracks(song)
+    while x is not None and not any(t == x for t in tracks):
+        x = parent_of(x)
+    return x
 
 
 def track_of(song, ref):
@@ -259,6 +286,13 @@ def device_of(song, msg):
     return dev
 
 
+def not_recording(clip):
+    """Until a new recording is done its loop is 63072000 beats long. In an overdub it has its length."""
+    if safe(lambda: clip.is_recording, False) and not safe(lambda: clip.is_overdubbing, False):
+        raise bad("recording")
+    return clip
+
+
 def index_of(seq, item):
     for i, x in enumerate(seq):
         if x == item:
@@ -278,3 +312,8 @@ def safe(fn, default=None):
         return fn()
     except Exception:
         return default
+
+
+def register(reg):
+    forget()          # Live can start the script again for another Set, and keeps the modules
+    reg.on_new_set(forget)
