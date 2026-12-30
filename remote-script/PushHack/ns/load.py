@@ -124,7 +124,7 @@ def _new_one(song, names, place, kind):
     # the same once more
     if place.pad is not None:
         dev = place.on_it()
-    elif kind != "sample":
+    else:
         dev = place.beside if place.beside is not None and _is_instrument(place.beside) \
             else next((d for d in place.track.devices if _is_instrument(d)), None)
     return dev, False

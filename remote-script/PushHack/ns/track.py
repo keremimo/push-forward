@@ -8,6 +8,7 @@
 from ..errors import CommandError
 from .common import (bad, clamp, color_int, id_of, index_of, known, safe, to_float, to_int,
                      track_of)
+from .hold import hold
 from .keep import Held
 
 KINDS = ("midi", "audio", "return")
@@ -132,6 +133,7 @@ def set_(song, msg):
         if kind in ("master", "return") or not t.can_be_armed:
             raise bad("cannot_arm")
         t.arm = bool(msg["arm"])
+        hold.by_a_client(t)
         done.append("arm")
     if "volume" in msg:
         _set_param(t.mixer_device.volume, msg["volume"])

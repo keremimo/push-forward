@@ -247,6 +247,11 @@ class BrowseTest(SurfaceCase):
         kit.view = type("V", (), {"selected_drum_pad": property(lambda v: kit.drum_pads[0], lambda v, p: None)})()
         self.assertFalse(self.load("Samples", "s3.wav", pad=38)["placed"])
 
+    def test_a_sample_beside_the_rack(self):
+        kit = self.kit(self.pad(36), self.pad(38))
+        kit.view = type("V", (), {"selected_drum_pad": property(lambda v: None, lambda v, p: None)})()
+        self.assertFalse(self.load("Samples", "s3.wav", pad=38)["placed"])
+
     def test_an_instrument_in_a_rack_and_on_a_pad(self):
         inner, last = Device("Inner"), Device("Last")
         last.type = 2

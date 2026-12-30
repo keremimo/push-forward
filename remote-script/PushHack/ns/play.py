@@ -23,6 +23,7 @@ import time
 
 from ..errors import CommandError
 from .common import bad, id_of, index_of, safe, track_of
+from .hold import hold
 from .past import Past, input_of
 from .track import _apply_routing, _available, _names, _find, kind_of, ref_of
 
@@ -205,6 +206,7 @@ class Play(object):
 
     def _give(self, song):
         self._end_push(song)
+        hold.look(song)         # a recording goes on
         loan, self._own = self._own, None
         self._picked = Picked()
         if loan is None or not loan.end(song):
@@ -213,6 +215,9 @@ class Play(object):
         if song.view.selected_track != loan.track:      # else it is Push's
             loan.track.implicit_arm = False
         return True
+
+    def track(self):
+        return self._own.track if self._own is not None else None
 
     def _see(self, song):
         """Before a change of ours ends Redo: was it an Undo that took the input of the Push's track away?"""
@@ -308,6 +313,7 @@ class Play(object):
 
 def register(reg):
     p = Play(reg)
+    hold.played = p.track
     reg.command("play", "take", p.take)
     reg.command("play", "give", p.give)
     reg.undone = p.undone

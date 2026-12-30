@@ -152,6 +152,10 @@ the tracks then hear no other keyboard. Set **MIDI From** of both tracks to **Al
 A track with the input **All Ins** hears your notes too when it is selected on the Push. So the script gives it the Push's own port as
 input as long as it is selected and you play. A keyboard on another MIDI port does not reach that track then. `"apart": false` turns this off.
 
+While a clip records on the track that you play, or is about to, the script turns on the track's Arm button. Without it, the recording ends when the user selects another
+track on the Push. When the recording has ended, the script turns Arm off again. An Arm that the user turned on stays, and one that the user turns off stays off. The recording goes on
+after `give`, and also if the add-on ends. This is for clips, not for a recording in the arrangement. `track.get` and the topics say `arm: true` in that time.
+
 Errors: `bad_track`, `wrong_track_kind`, `track_frozen`, `bad_routing`, `bad_arg`. Give your notes an end before `give` or another track.
 
 ### session

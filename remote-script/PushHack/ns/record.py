@@ -4,6 +4,7 @@
 # not on the next bar, and the loop gets its length when the recording has ended.
 
 from .common import bad, id_of, parent_of, safe, slot_of, to_float
+from .hold import hold
 
 MAX_LENGTH = 1024.0
 BAR, BEAT = 4, 7                      # Song.clip_trigger_quantization
@@ -24,9 +25,11 @@ def _launch(song, length):
     return None
 
 
-def _overdub_on(song, track):
+def _overdub_on(song, slot):
     """Live's switch is for all armed tracks. One without a clip that plays would record a new one: the track
     selected on the Push is armed too, so not that one for this moment."""
+    track = parent_of(slot)
+    hold.begins(song, slot, slot.clip)
     others = [t for t in song.tracks if t != track and safe(lambda: t.implicit_arm, False)]
     for t in others:
         t.implicit_arm = False
@@ -61,6 +64,7 @@ class Record(object):
         t = parent_of(slot)
         if not (safe(lambda: t.arm, False) or safe(lambda: t.implicit_arm, False)):
             raise bad("not_armed")    # Live would only stop the track
+        hold.begins(song, slot)
         if not length:
             slot.fire()
             return {"does": "record"}
@@ -81,7 +85,7 @@ class Record(object):
             song.session_record = False
             return "stop"
         if c.is_playing:
-            _overdub_on(song, parent_of(slot))
+            _overdub_on(song, slot)
         else:
             slot.fire()
             self._starts = [[slot, c, 0]]
@@ -92,7 +96,7 @@ class Record(object):
         if id_of(slot) is None or not slot.has_clip or slot.clip != clip:
             return True
         if slot.clip.is_playing:
-            _overdub_on(song, parent_of(slot))
+            _overdub_on(song, slot)
             return True
         return _tired(start, slot)
 
