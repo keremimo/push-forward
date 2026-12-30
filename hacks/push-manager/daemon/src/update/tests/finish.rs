@@ -455,12 +455,9 @@ fn cut_at(way: &str, missing: bool, n: usize) -> bool {
         .unwrap()
         .1
         .to_owned();
-    let left = fs::read_dir(&place.0)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
+    // "helper" makes two folders. The first is the Push, and the disk gives them in any order
+    let all = fs::read_dir(&place.0).unwrap();
+    let left = all.map(|e| e.unwrap().path()).min().unwrap();
     // the same Push, in this process
     let mut w = World::new(OLD);
     fs::remove_dir_all(&w.top.0).unwrap();
