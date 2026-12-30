@@ -12,10 +12,19 @@
 //! stands. The way comes from the caller's clock and not from how often the pad speaks, so the
 //! pointer goes evenly, also when the pad says nothing new.
 //!
-//! - A finger that lands is not at rest yet (recorded): what the pad feels of it goes up the pad for
-//!   a moment, about 1 mm in 30 ms, and then towards the hand as the finger gets flat, about 2 mm
-//!   until 140 ms. So far the stick goes with it, up and down only. Sideways, and farther than that,
-//!   is a push, and moves the pointer at once.
+//! - A finger that lands hard is not at rest yet (recorded): what the pad feels of it goes up the
+//!   pad for a moment, about 1 mm in 30 ms, and then towards the hand as the finger gets flat, about
+//!   2 mm until 140 ms. So far the stick goes with it, up and down only. Sideways, and farther than
+//!   that, is a push, and moves the pointer at once.
+//! - Only pressure makes a finger flat: one that lies on the pad lightly does none of this
+//!   (recorded too, the owner's strokes on the stick: velocity 3 to 38, no pressure for 60 ms). All
+//!   it does is a push, from its first word. With a wait for every finger that lands, a pull
+//!   towards the hand came up to 130 ms late. A finger that rests and then presses gets flat then.
+//! - Sideways the pad says nothing at first (recorded, 59 crossings of a pad): Push keeps a played
+//!   note in tune while the finger is near where it landed, its setting In Tune Width, 10 mm on that
+//!   Push. The bend stays 0 for about 5 mm, and then grows faster than the finger goes, until it is
+//!   right again. A push sideways that is shorter is not seen in here, by nothing. Up and down there
+//!   is no such zone.
 //! - Full speed is no farther away than a finger can lean without sliding. A pad is sticky: a finger
 //!   that must slide for its speed starts late and goes in jerks.
 //! - A finger needs time for its way, and the pointer would trail it: a tenth of a second for the
@@ -114,7 +123,10 @@ pub struct Numbers {
     /// How the speed grows on the way there. 1.0: evenly. More: slow for longer near the stick, for
     /// small things, and steep at the end.
     pub curve: f32,
-    /// A finger that lands rolls for so long.
+    /// A finger that lands with this velocity, or that rests and comes to this pressure, gets flat:
+    /// it is not at rest yet. A lighter one is where it is meant to be.
+    pub firm: u8,
+    /// A finger that gets flat rolls for so long.
     pub settle_ms: u64,
     /// And so far at most, towards the hand: so far the stick goes with it.
     pub roll: f32,
@@ -161,6 +173,9 @@ impl Default for Numbers {
             // the first numbers gave 550 to 1200 from 4 mm on, and the owner said: less
             top: 500.0,
             curve: 1.4,
+            // taps land with 46 to 54 and go up their pad first. The pressure of a finger that
+            // rolled went through 46 before, and the owner's strokes all landed with less than 40
+            firm: 40,
             settle_ms: 200,
             // 3.4 mm: the owner's finger rolls 1.7 to 2.5 mm
             roll: 0.12,
@@ -210,9 +225,13 @@ struct Finger {
     stick: (f32, f32),
     /// The farthest that the finger was from the stick, since the stick stands there.
     peak: f32,
-    /// Until then the finger rolls: it has just landed. And where it landed, up its pad.
-    settles: u64,
+    /// Until then the finger can go up its pad, and until then it can roll towards the hand: it
+    /// gets flat. 0: it does not. And where it was when that began, up its pad.
+    rises: u64,
+    rolls: u64,
     landed: f32,
+    /// How hard it presses, as the pad said last.
+    force: u8,
     /// The fastest that the pointer was told to go since it stood: the lead for it is given.
     led: f32,
     /// The finger let go, and can still be on its way back.
@@ -448,6 +467,7 @@ impl Stick {
                 note,
                 value,
             } => {
+                self.presses(at, channel & 15, note, value);
                 let of = |key: &Key| key.channel == Some(channel & 15);
                 let key = match note {
                     Some(note) => self.key_of(note),
@@ -486,7 +506,7 @@ impl Stick {
     }
 
     /// A finger comes onto the stick.
-    fn land(&mut self, at: u64, channel: u8, _velocity: u8) {
+    fn land(&mut self, at: u64, channel: u8, velocity: u8) {
         let (slide, when) = self.slides[usize::from(channel)];
         let y = (at.saturating_sub(when) <= FRESH_MS).then(|| self.up(slide));
         // the same finger, which lost the pad for a moment: the stick stays where it stood. The bend
@@ -503,6 +523,11 @@ impl Stick {
             },
             None => {
                 let place = (0.0, y.unwrap_or(0.0));
+                // only a finger that lands hard gets flat by itself
+                let until = |ms: u64| match velocity >= self.n.firm {
+                    true => at.saturating_add(ms),
+                    false => 0,
+                };
                 Finger {
                     channel,
                     x: 0.0,
@@ -510,13 +535,38 @@ impl Stick {
                     y,
                     stick: place,
                     peak: 0.0,
-                    settles: at.saturating_add(self.n.settle_ms),
+                    rises: until(self.n.rise_ms),
+                    rolls: until(self.n.settle_ms),
                     landed: place.1,
+                    force: 0,
                     led: 0.0,
                     home: None,
                 }
             }
         });
+    }
+
+    /// The finger on the stick presses so hard now. One that rests and comes to `firm` gets flat,
+    /// and rolls towards the hand a moment later. One that is on its way already does not rest: the
+    /// stick stays where it stands, or the push would be taken for the roll.
+    fn presses(&mut self, at: u64, channel: u8, note: Option<u8>, value: u8) {
+        let n = self.n;
+        let stick = self.notes.stick;
+        let Some(finger) = self.finger.as_mut() else {
+            return;
+        };
+        if note.map_or(finger.channel != channel, |note| note != stick) {
+            return;
+        }
+        let was = std::mem::replace(&mut finger.force, value);
+        let rests = far(finger.place(), finger.stick) <= n.dead;
+        if was < n.firm && value >= n.firm && rests {
+            finger.rolls = at.saturating_add(n.settle_ms);
+            if at >= finger.rises {
+                // not the landing any more: it rolls from where it lies now
+                finger.landed = finger.stick.1;
+            }
+        }
     }
 
     /// The stick becomes the wheel, or the pointer's again: it stands where the finger is. Else the
@@ -624,20 +674,17 @@ impl Stick {
             stick.0 += (place.0 - stick.0) * part;
             stick.1 += (place.1 - stick.1) * part;
         };
-        if at < finger.settles {
-            // it has just landed: up its pad for a moment, then towards the hand as it gets flat.
-            // So far the stick goes with it. Sideways and farther is a push, and counts at once
-            let began = finger.settles.saturating_sub(n.settle_ms);
-            let stick = finger.stick.1;
-            if place.1 < stick {
-                finger.stick.1 = place.1.max(finger.landed - n.roll).min(stick);
-            } else if at.saturating_sub(began) < n.rise_ms {
-                finger.stick.1 = place.1.min(finger.landed + n.rise).max(stick);
-            }
-            if finger.stick.1 != stick {
-                // the stick came nearer: that is not the finger that came back
-                finger.peak = finger.peak.min(far(place, finger.stick));
-            }
+        // it gets flat: up its pad for a moment, then towards the hand. So far the stick goes with
+        // it. Sideways and farther is a push, and counts at once
+        let stick = finger.stick.1;
+        if at < finger.rolls && place.1 < stick {
+            finger.stick.1 = place.1.max(finger.landed - n.roll).min(stick);
+        } else if at < finger.rises && place.1 > stick {
+            finger.stick.1 = place.1.min(finger.landed + n.rise).max(stick);
+        }
+        if finger.stick.1 != stick {
+            // the stick came nearer: that is not the finger that came back
+            finger.peak = finger.peak.min(far(place, finger.stick));
         }
         // what is left of the way, after what the finger came back
         let mut left = f32::MAX;

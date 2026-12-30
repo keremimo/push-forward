@@ -16,6 +16,7 @@ const PLAIN: Numbers = Numbers {
     full: 0.20,
     top: 1200.0,
     curve: 2.0,
+    firm: 40,
     settle_ms: 200,
     roll: 0.12,
     rise_ms: 60,
@@ -1028,4 +1029,144 @@ fn a_real_hand_that_pushes_has_the_pointer_with_it() {
     assert!(first <= 60, "{first}");
     let soon = p.went(began, began + 130).1;
     assert!(soon >= 18, "{soon}");
+}
+
+/// The owner's hand on the stick itself, recorded on a Push 3 on 2026-12-30: seven strokes. Each
+/// lands lightly (velocity 3 to 38, no pressure for 60 ms), slides 8 to 17 mm and goes.
+fn strokes() -> Play {
+    let all = recording(include_str!("../../tests/pads/stick.txt"));
+    assert!(all.len() > 600);
+    let mut p = Play::with_notes(NOTES);
+    for (at, pad) in all {
+        p.to(at);
+        p.hear(pad);
+    }
+    p.to(p.at + 500);
+    p
+}
+
+/// When each stroke landed, and where the pointer must have gone by its end: down, down, up, down
+/// and right, up and right, down and right, up.
+const STROKES: [(u64, (i32, i32)); 7] = [
+    (942, (0, -1)),
+    (2457, (0, -1)),
+    (3454, (0, 1)),
+    (4327, (1, -1)),
+    (5116, (1, 1)),
+    (5938, (1, -1)),
+    (6952, (0, 1)),
+];
+
+#[test]
+fn a_real_hand_that_strokes_has_the_pointer_with_it() {
+    let p = strokes();
+    let mut waits = Vec::new();
+    for (landed, (right, up)) in STROKES {
+        let first = p.outs.iter().find(|(at, _)| *at > landed);
+        waits.push(first.expect("the pointer goes").0 - landed);
+        // the first 400 ms of it: the way it began
+        let (dx, dy) = p.went(landed, landed + 400);
+        assert!(dy * up > 40, "{landed}: {dx} {dy}");
+        assert!(right == 0 || dx * right > 15, "{landed}: {dx} {dy}");
+    }
+    // a light finger does not roll: all it does is a push, from its first word. With a wait for
+    // every finger that lands, these were 229, 94, 112, 128, 71, 71 and 79 ms
+    assert!(waits.iter().all(|wait| *wait <= 100), "{waits:?}");
+    assert!(waits.iter().sum::<u64>() <= 480, "{waits:?}");
+}
+
+#[test]
+fn a_light_finger_that_pulls_as_it_lands_moves_the_pointer_at_once() {
+    // towards the hand, 3 mm in 150 ms, as a firm finger rolls. But this one lies on the pad as
+    // light as the owner's: nothing makes it flat, so nothing of it is a roll
+    let mut p = Play::new();
+    p.land(NOTES.stick, ONE, 64, 5);
+    p.glide((0, 64), (0, 45), 150);
+    let (dx, dy) = p.went(0, 150);
+    assert!(dx == 0 && dy <= -4, "{dx} {dy}");
+    // up its pad too: 3.2 mm in its first 60 ms. The stick went with the first 1.7 mm of that
+    let mut p = Play::new();
+    p.land(NOTES.stick, ONE, 64, 5);
+    p.glide((0, 64), (0, 84), 60);
+    p.to(100);
+    let (dx, dy) = p.went(0, 100);
+    assert!(dx == 0 && dy >= 4, "{dx} {dy}");
+}
+
+#[test]
+fn a_light_finger_that_rests_and_then_presses_rolls_and_moves_nothing() {
+    // recorded: the pressure goes through 46, and 50 ms later the finger is on its way towards
+    // the hand, 14 steps of controller 74 in 60 ms
+    let mut p = Play::new();
+    p.land(NOTES.stick, ONE, 64, 10);
+    p.to(600);
+    for (at, force) in [(600, 15), (640, 22), (660, 31), (680, 46), (700, 52)] {
+        p.to(at);
+        p.force(ONE, force);
+    }
+    p.to(730);
+    p.glide((0, 64), (0, 50), 60);
+    p.to(3000);
+    assert_eq!(p.outs, vec![]);
+    // and from where it lies then, the stick is as any
+    p.bend(ONE, 18);
+    p.to(4000);
+    let dx = p.went(3000, 4000).0;
+    assert!((235..=255).contains(&dx), "{dx}");
+}
+
+#[test]
+fn a_finger_that_pushes_and_presses_harder_is_not_held_back() {
+    // the owner's strokes: the pressure comes while the finger is on its way. That is no finger
+    // at rest that gets flat, and the stick stays where it stands
+    let mut p = Play::new();
+    p.land(NOTES.stick, ONE, 100, 5);
+    p.glide((0, 100), (0, 85), 100);
+    p.force(ONE, 30);
+    p.force(ONE, 55);
+    let before = p.went(0, 100).1;
+    p.glide((0, 85), (0, 55), 200);
+    let after = p.went(100, 300).1;
+    assert!(before < 0, "{before}");
+    // 4.8 mm more in 200 ms: with the stick behind it, the first 3.4 mm of that were lost
+    assert!(after <= -100, "{after}");
+}
+
+/// The owner's hand half an hour later, with the pointer on small things: nine short pulls towards
+/// the hand of 1.6 to 5.9 mm and two pushes up its pad, all landing with a velocity of 3 to 38. The
+/// last finger lands harder (47, and a pressure of 55 after 120 ms) and does what a finger does
+/// that gets flat: 1.9 mm towards the hand in 160 ms, and 1.3 mm more in the 0.9 s that it lies.
+fn pulls() -> Play {
+    let all = recording(include_str!("../../tests/pads/pulls.txt"));
+    assert!(all.len() > 400);
+    let mut p = Play::with_notes(NOTES);
+    for (at, pad) in all {
+        p.to(at);
+        p.hear(pad);
+    }
+    p.to(p.at + 500);
+    p
+}
+
+#[test]
+fn a_real_hand_that_pulls_a_little_towards_itself_moves_the_pointer() {
+    let p = pulls();
+    // with a wait for every finger that lands, the stick went with all of these, and the pointer
+    // went 3, 7 and 30 pixels. The third finger was 3.8 mm out after 0.25 s, and stayed out for 0.7 s
+    for (landed, lifted, least) in [(714, 1048, 30), (1291, 1613, 30), (7062, 8049, 100)] {
+        let (dx, dy) = p.went(landed, lifted + 20);
+        assert!(dx.abs() <= 5 && dy <= -least, "{landed}: {dx} {dy}");
+    }
+    // up its pad the pointer went before too
+    for (landed, lifted) in [(12_329, 13_593), (13_822, 14_210)] {
+        let (dx, dy) = p.went(landed, lifted + 20);
+        assert!(dx == 0 && dy >= 60, "{landed}: {dx} {dy}");
+    }
+    // five short pulls in a row, half a second apart: with the wait the pointer stood for all five.
+    // The first still moves nothing: its pressure came to 40 within 0.4 mm of where it landed, and
+    // then it went 1.6 mm towards the hand, as a finger does that gets flat
+    let (dx, dy) = p.went(14_493, 16_742);
+    assert!(dx == 0 && dy <= -150, "{dx} {dy}");
+    // and the finger that lands hard and gets flat moves nothing
+    assert_eq!(p.went(18_483, 18_483 + 600), (0, 0));
 }

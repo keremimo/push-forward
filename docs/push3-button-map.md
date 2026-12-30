@@ -237,13 +237,26 @@ Velocity = pressure (1–127). Aftertouch = poly pressure (0xA0).
     crossings). On the rest it stands still: at 127 on the lower pad, then at 0 on the upper one. At rest
     it moves by 1 or 2. A finger that lands is not at rest: in five taps the number went up by 5 to 8 in
     the first 18 to 35 ms. A finger that stays then goes down as it gets flat: 15 between 30 and 140 ms
-    after the note was seen, and 2 back up after that. Sideways nothing of this shows.
+    after the note was seen, and 2 back up after that. Sideways nothing of this shows. Only pressure
+    makes a finger flat: in two touches the pressure went through 46, and the number began to go down
+    50 ms later, 14 to 16 in 60 ms. A light finger does none of this: in seven strokes on one pad
+    (velocity 3 to 38, pressure 0 for the first 60 ms) the number went where the stroke went, from its
+    first word, and two light fingers that only lay on a pad for 230 ms did not change it at all.
   - Pitch bend: how far sideways, relative. One pad is about 171 (a semitone of 48). The first one is 0,
     and comes 38-45 ms after the note. It counts from where the finger is at that moment, not from where
-    it landed. The next word comes about 25 ms later. For a fast finger the numbers run behind and then
-    catch up: their sum is right, the speed between two words is not (up to twice the real one). Where
-    on the pad the finger landed, nothing says. No dead zone around that place: in 64 crossings of a
-    whole pad the last number was short by 1.7, and by 5 ms of the finger's speed.
+    it landed. Around that place is a zone where the bend stays 0, so that a played note stays in tune:
+    Push's setting *In Tune Width*. It was at 10 mm for all recordings here (`flat_zone_size` 64 of 127,
+    `in_tune_location` `Finger`, in `PushPreferences.json` of Live's folder in `/data/.config/Ableton/`).
+    In 59 crossings of a pad at 230 to 475 mm a second, the next word came after (8.5 mm / speed) less
+    5 ms: the finger was about 6 mm away. After that the numbers grow faster than the finger goes, 8 to
+    13 for a millimetre and not 6, until they have caught up: at the end of a crossing the last number
+    was short by 1.7. So the sum is right, the speed between two words is not. A finger that goes up
+    and down only says exactly 0 sideways: in 4.9 s of pointing on one pad, 44 % of the time, once for
+    327 ms while the finger went 9.8 mm down. An earlier text here said that there is no dead zone:
+    that was wrong, it took the zone for a delay of a fast finger. With the setting at 48 of 127, the
+    first word that was not 0 came 176 to 302 ms after the note, in eight touches of a finger that
+    pointed. Not measured: the bend with *In Tune Width* at 0 mm. Where on the pad the finger landed
+    sideways, nothing says.
   - Channel pressure: 0-127. A finger that points peaks at 41-74. A tap peaks at 23-54 and lasts
     35-56 ms. A firm press is at 127 within 55 ms and stays at 120-127. A hard fast sweep can land on a
     pad with 127 and stay above 110 for 50 ms.
@@ -255,6 +268,7 @@ Velocity = pressure (1–127). Aftertouch = poly pressure (0xA0).
   - At such a change of pad, all in one millisecond and on one channel: pressure 0, note off, pressure
     0, CC 74 of the new pad, note on, pressure.
   - On one pad, a moving finger gets a new bend or a new CC 74 every 6 to 13 ms, in steps of 1 to 5.
-    Both count about 6 for a millimetre. That is what the stick of the plugin's window uses
-    (`crates/push-midi/src/stick.rs`).
-  - The recordings: `crates/push-midi/tests/pads/slides.txt` and `use.txt`.
+    Both count about 6 for a millimetre, the bend only outside of its zone. That is what the stick
+    of the plugin's window uses (`crates/push-midi/src/stick.rs`).
+  - The recordings: `crates/push-midi/tests/pads/slides.txt` and `use.txt`, and from one pad seven
+    strokes in `stick.txt` and short pulls towards the hand in `pulls.txt`.
