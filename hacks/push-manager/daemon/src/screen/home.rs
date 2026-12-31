@@ -25,6 +25,8 @@ const DIM: Rgba = color(110, 120, 128);
 const INK: Rgba = color(214, 220, 226);
 const BRIGHT: Rgba = color(250, 250, 250);
 const AMBER: Rgba = color(255, 180, 84);
+const GREEN: Rgba = color(96, 200, 120);
+const RED: Rgba = color(240, 72, 64);
 
 /// One card.
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -74,12 +76,21 @@ impl Entry {
     }
 }
 
+/// How full Live is, in percent.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Load {
+    pub average: u8,
+    pub peak: u8,
+}
+
 #[derive(Default)]
 pub struct View {
     pub entries: Vec<Entry>,
     pub cursor: usize,
     pub last: String,
     pub notice: String,
+    /// None: Live does not say it.
+    pub load: Option<Load>,
 }
 
 impl View {
@@ -247,9 +258,46 @@ fn bottom(c: &mut Canvas, v: &View) {
         if v.pages() > 1 {
             hint += &format!("     PAGE {}/{}", v.page() + 1, v.pages());
         }
-        center(c, 3 * COL, 4 * COL, &truncate(hint.trim(), 64), DIM);
+        let (cols, letters) = match v.load {
+            Some(_) => (3, 50),
+            None => (4, 64),
+        };
+        center(c, 3 * COL, cols * COL, &truncate(hint.trim(), letters), DIM);
+        if let Some(load) = v.load {
+            meter(c, load);
+        }
     }
     center(c, 7 * COL, COL, "LIVE", INK);
+}
+
+/// The bar left of LIVE. The line in it is the peak.
+fn meter(c: &mut Canvas, load: Load) {
+    const X: i32 = 6 * COL + 8;
+    const WIDE: i32 = COL - 16;
+    let color = match load.average {
+        _ if load.peak >= 100 => RED,
+        85.. => RED,
+        60.. => AMBER,
+        _ => GREEN,
+    };
+    let at = |percent: u8| WIDE * i32::from(percent.min(100)) / 100;
+    c.fill(X, BOTTOM + 2, WIDE, 15, blend(GROUND, color, 0.2));
+    c.fill(
+        X,
+        BOTTOM + 2,
+        at(load.average),
+        15,
+        blend(GROUND, color, 0.55),
+    );
+    c.fill(
+        X + at(load.peak).clamp(1, WIDE) - 1,
+        BOTTOM + 2,
+        1,
+        15,
+        color,
+    );
+    let text = format!("LOAD {}%", load.average);
+    center(c, 6 * COL, COL, &text, BRIGHT);
 }
 
 fn ring(c: &mut Canvas, cx: i32, cy: i32, r: i32) {

@@ -188,7 +188,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `screen/list/` | The list (Shadow UI) and a file for each tab. It draws 30 times a second, only while it is on the screen |
 | `screen/window.rs`, `screen/window/` | A plugin's own window for the app that shows it (`surface.plugin_view`): `window.rs` gives that app the screen at the second press of Device View on a plugin, `host.rs` has the routes `/api/window/*` and asks the plugins' part for the app, `hook.rs` asks if the loaded hook can share the pads. Nothing here draws, and nothing reads pads, knobs or a mouse: the app does |
 | `screen/midi.rs`, `decode.rs`, `lights.rs`, `remap.rs`, `power.rs` | MIDI in and out, the monitor, the lights and their restore, the mapping, the power button |
-| `screen/osd.rs` | Messages and the PIN |
+| `screen/osd.rs`, `meter.rs` | Messages and the PIN. How full Live is, for Home |
 | `screen/splash.rs`, `stars.rs` | The start picture at power on: when it comes and goes, what it looks like |
 | `screen/{surface,midi,display}_http.rs`, `stream.rs` | The routes `/api/surface*`, `/api/ui/tabs`, `/api/midi/*`, `/api/display/*` |
 | `watch.rs`, `flags.rs`, `brand.rs` | The watcher; options and `hack.json`; name, version, addresses and keys of this build |
@@ -238,7 +238,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `files/drives.rs` | Limits for work on drives, so that one that hangs cannot take all 24 threads: 3 for each drive, 12 for all. All file routes start their work through it. A request waits for its drive before it takes a thread, and holds no other drive while it waits. A file or folder that is dropped on the thread of the server is closed on another thread (`Opened`), because closing can hang too |
 | `files/shelf.rs`, `files/steps.rs` | Where new files lie until they are whole, and what is saved before the answer. Writing in steps, 1 GiB free, one writer for each disk. `steps/way.rs`: the disk of `/data`, where Live records. New files and folders are synced one by one there, in groups of 64. `steps/range.rs`: `sync_file_range`, the only `unsafe` of this program |
 | `files/zip.rs`, `files/zip/sound.rs` | Writes a ZIP while it reads. Looks at each block of 256 KB first: leaves it as it is, packs it with our own small packer for sound, or with `miniz_oxide` |
-| `system.rs`, `system/` | `roots`, `stats`, `unmount`, USB input with a time limit for `modprobe` |
+| `system.rs`, `system/` | `roots`, `stats`, `unmount`, USB input with a time limit for `modprobe`. `watch.rs`: the warnings for battery, memory, disk and heat, and the time until the battery is empty |
 | `picture.rs` | `screenshot` and `mirror`. No work without a viewer |
 | `report.rs`, `qr.rs` | The support report: a ZIP in memory for one hour, made from the report of `setup/` and the ends of our logs. `qr.rs`: a QR code as squares and as SVG, for the report and for the System tab of the Push |
 | `tests.rs`, `tests/go.rs`, `tests/part.rs` | What all tests share. `Part` in `part.rs`: an `App` and an `Owner` for a test of one module, with our own end to play with |

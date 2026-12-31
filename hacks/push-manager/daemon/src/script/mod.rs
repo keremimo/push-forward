@@ -46,6 +46,38 @@ pub struct Plugin {
     pub presets: Value,
 }
 
+/// Live's `performance_impact` of a track that costs something. Empty ones have up to 0.008, a synth that plays
+/// a chord 0.06.
+const MUCH: f64 = 0.02;
+
+/// How full Live is, by Live itself. Percent of the time that it has for each block of sound.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Usage {
+    pub average: f64,
+    pub peak: f64,
+    /// Names of the tracks that cost the most, the first one first. Empty: none costs much.
+    pub heaviest: Vec<String>,
+}
+
+impl Usage {
+    /// From the script's `usage.get`. None: no answer that we know.
+    pub fn read(data: &Value) -> Option<Usage> {
+        let track = |t: &Value| {
+            let much = t["impact"].as_f64()? >= MUCH;
+            much.then(|| t["name"].as_str().map(Into::into))?
+        };
+        Some(Usage {
+            average: data["average"].as_f64()?,
+            peak: data["peak"].as_f64()?,
+            heaviest: data["tracks"]
+                .as_array()?
+                .iter()
+                .filter_map(track)
+                .collect(),
+        })
+    }
+}
+
 impl Script {
     /// None: not here, as in some tests.
     pub fn new(hello: &Hello) -> Option<Arc<Script>> {
@@ -101,6 +133,11 @@ impl Script {
             _ if line.is_empty() => Err("EOF".into()),
             _ => Ok(line),
         }
+    }
+
+    /// None: Live or the script does not say it in time.
+    pub fn usage(&self, limit: Duration) -> Option<Usage> {
+        Usage::read(&self.call("usage", "get", Value::Null, limit).ok()?)
     }
 
     /// Version and protocol of the script that runs.

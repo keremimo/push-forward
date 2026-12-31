@@ -355,6 +355,18 @@ Do not show the copied address to others: for a short time it is like a password
 
 The full guide is in [docs/vst3-on-push3.md](docs/vst3-on-push3.md).
 
+## How full your Push is
+
+Open Home (hold **Help**). The bar at the bottom right, `LOAD`, shows how much of its time Live needs for the sound. The thin line in the bar is the peak.
+
+- Green: all is well.
+- Yellow, from 60 %: take care with more plugins.
+- Red, from 85 %, or when the peak reaches 100 %: the sound can break up. Freeze a track, or remove a plugin.
+
+**SYSTEM**, on the Push or in Push Manager on the web page, shows the same number and the track that costs the most. This needs the PushHack Remote Script (see "PushHack Remote Script"). After an update from an older version, restart Live once.
+
+Your Push also shows a short message when the battery is at 20 % and at 10 %, when memory or the disk is nearly full, and when the Push is very hot. Each message comes once, and again only when it gets worse. After about 5 minutes on battery, **SYSTEM** says how many minutes are left.
+
 ## A Push 2 beside the Push 3
 A Push 2 on the USB-A port of your Push can control the same Live, with a view of its own: another track, another clip, other devices. This needs the add-on **Push 2**: install it from the Catalog. The PushHack Remote Script must be on in Live, see the next section.
 

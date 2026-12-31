@@ -113,6 +113,7 @@ impl Io for Fake {
             cursor: v.cursor,
             last: v.last.clone(),
             notice: v.notice.clone(),
+            load: None,
         };
     }
     fn hide(&self) {

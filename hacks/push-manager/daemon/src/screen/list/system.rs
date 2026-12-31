@@ -465,12 +465,19 @@ impl System {
         }
         let number = |v: &Value, key: &str| v[key].as_f64().unwrap_or(0.0);
         let s = &f.stats;
-        let mut left = vec![("CPU", format!("{:.1}%", number(s, "cpu_percent")))];
+        // one line for both: the yellow bar can be over a seventh one
+        let heat = s["temperature"].as_i64();
+        let heat = heat.map_or(String::new(), |n| format!(", {n} C"));
+        let mut left = vec![("CPU", format!("{:.1}%{heat}", number(s, "cpu_percent")))];
+        let live = &s["live"];
+        if live.is_object() {
+            let (average, peak) = (number(live, "average"), number(live, "peak"));
+            let most = live["heaviest"][0].as_str();
+            let most = most.map_or(String::new(), |name| format!(". Most: {name}"));
+            left.insert(0, ("Live", format!("{average:.0}%, peak {peak:.0}%{most}")));
+        }
         let used = |v: &Value, size: f64| (number(v, "used") / size, number(v, "total") / size);
         const MB: f64 = 1048576.0;
-        if let Some(heat) = s["temperature"].as_i64() {
-            left.push(("Temperature", format!("{heat} C")));
-        }
         if s["memory"].is_object() {
             let (used, total) = used(&s["memory"], MB);
             left.push(("Memory", format!("{used:.0} / {total:.0} MB")));
@@ -481,10 +488,10 @@ impl System {
         }
         let b = &s["battery"];
         if b.is_object() {
-            left.push((
-                "Battery",
-                format!("{}% {}", b["percent"], text(b, "status")),
-            ));
+            let left_over = b["minutes_left"].as_u64();
+            let left_over = left_over.map_or(String::new(), |n| format!(", {n} min left"));
+            let level = format!("{}% {}{left_over}", b["percent"], text(b, "status"));
+            left.push(("Battery", level));
         }
         let minutes = number(s, "uptime_seconds") as u64 / 60;
         left.push(("Uptime", format!("{}h {:02}m", minutes / 60, minutes % 60)));

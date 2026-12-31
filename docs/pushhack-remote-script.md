@@ -334,6 +334,13 @@ Views: `Browser`, `Arranger`, `Session`, `Detail`, `Detail/Clip`, `Detail/Device
 ### meters
 `get`: output levels (left, right) for tracks, returns and master.
 
+### usage
+`get`: how full Live is, `{average, peak, tracks}` (script 0.8.0 and later). `average` and `peak` are percent of the time that Live has for each block of
+sound. It is the number in the corner of Live on a computer. At 100 the sound breaks up. Windows plugins count too: their work is in another process,
+so the processor time of Live alone does not show it. `tracks`: the 3 tracks that cost the most, the first one first, `{ref, id, name, impact}`.
+`impact` is Live's `performance_impact`. We do not know its unit: use it only to compare tracks. An empty track has up to 0.008.
+`failed`: this Live does not say it.
+
 ### undo
 `end`: the turn of the knob is over (see "Undo").
 
@@ -376,6 +383,7 @@ this Live has a property before you rely on it.
 | `device` | the selected device and its parameters | 2 ticks |
 | `selection` | selected track, scene, device, detail clip, focused view | 2 ticks |
 | `meters` | the `meters.get` data | every tick |
+| `usage` | the `usage.get` data | 10 ticks |
 | `own.play` | see `own` | every tick |
 | `own.window`, `own.track`, `own.device`, `own.clip` | see `own` | 2 ticks |
 | `own.notes` | see `own` | 3 ticks |

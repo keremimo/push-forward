@@ -6,8 +6,13 @@ mod modprobe;
 mod stats;
 #[cfg(test)]
 mod tests;
+mod watch;
+
+pub use stats::temperature;
+pub use watch::begin;
 
 use crate::query::{Query, text};
+use crate::script::Script;
 use crate::web::{App, Refused, busy, work};
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -48,6 +53,7 @@ struct At {
     modprobe: PathBuf,
     unmount: fn(&Path) -> io::Result<()>,
     disk: fn(&Path) -> io::Result<[u64; 2]>,
+    script: Option<Arc<Script>>,
 }
 
 struct System {
@@ -68,6 +74,7 @@ pub fn routes(app: Arc<App>) -> Router {
         // NOFOLLOW: a link must not take another disk away
         unmount: |drive| Ok(unmount(drive, UnmountFlags::NOFOLLOW)?),
         disk: stats::disk,
+        script: Script::new(&app.hello),
     };
     routes_at(app, at)
 }

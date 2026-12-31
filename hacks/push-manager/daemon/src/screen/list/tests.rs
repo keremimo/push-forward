@@ -656,11 +656,47 @@ fn the_system_tab_shows_the_temperature() {
         (f.stats, f.loaded) = (stats, true);
         drop(f);
         let [left, _] = system.lines(&p);
-        left.into_iter().find(|(name, _)| *name == "Temperature")
+        let cpu = left.into_iter().find(|(name, _)| *name == "CPU");
+        cpu.expect("a line CPU").1
     };
-    assert_eq!(shown(json!({})), None);
-    let got = shown(json!({"temperature": 54}));
-    assert_eq!(got, Some(("Temperature", "54 C".into())));
+    assert_eq!(shown(json!({"cpu_percent": 12.34})), "12.3%");
+    let got = shown(json!({"cpu_percent": 12.34, "temperature": 54}));
+    assert_eq!(got, "12.3%, 54 C");
+}
+
+#[test]
+fn the_system_tab_shows_the_load_of_live_and_the_time_left() {
+    let system = system::System::default();
+    let (p, _part) = push();
+    let shown = |stats: Value| {
+        let mut f = lock(&system.facts);
+        (f.stats, f.loaded) = (stats, true);
+        drop(f);
+        let [left, _] = system.lines(&p);
+        assert!(
+            left.len() <= 6,
+            "the yellow bar would be over the last line"
+        );
+        let line = |what: &str| {
+            let found = left.iter().find(|(name, _)| *name == what);
+            found.map(|(_, value)| value.clone()).unwrap_or_default()
+        };
+        [line("Live"), line("Battery")]
+    };
+    let all = json!({"total": 9, "used": 1});
+    let mut stats = json!({
+        "temperature": 54, "memory": all, "disk": all,
+        "battery": {"percent": 62, "status": "Discharging", "minutes_left": 75},
+        "live": {"average": 16.6, "peak": 20.4, "heaviest": ["Lead", "Bass"]},
+    });
+    assert_eq!(
+        shown(stats.clone()),
+        ["17%, peak 20%. Most: Lead", "62% Discharging, 75 min left"]
+    );
+    stats["live"]["heaviest"] = json!([]);
+    stats["battery"] = json!({"percent": 62, "status": "Discharging"});
+    assert_eq!(shown(stats), ["17%, peak 20%", "62% Discharging"]);
+    assert_eq!(shown(json!({})), ["", ""]);
 }
 
 /// Makes a report at once.

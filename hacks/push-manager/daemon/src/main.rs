@@ -123,6 +123,7 @@ fn main() {
 /// Of all slices.
 #[cfg(target_os = "linux")]
 fn routes(app: std::sync::Arc<web::App>) -> axum::Router {
+    system::begin(app.clone());
     let mut routes = files::routes(app.clone())
         .merge(system::routes(app.clone()))
         .merge(report::routes(app.clone()))

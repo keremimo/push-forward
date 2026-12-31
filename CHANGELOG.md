@@ -10,6 +10,11 @@ between minor versions).
 ### Added
 
 - **A warning before an AbletonOS update.** When Ableton offers an update for your Push, the Push shows it once at each power on, and tells you to press **Prepare for update** first. The bar on the web page and the tab SYSTEM say it too. The same comes when somebody opens the update page of the Push in a browser. If an update runs and the Push is not prepared, the Push says once to let it finish. While it runs, Push Manager begins no restart of Live, no plugin install and no update of its own. It knows all of this from Ableton's logs, so it cannot warn of every update. `GET /api/safestart` has a new field `offer`.
+- **A load meter.** Home on the Push has a bar that shows how full Live is. The tab SYSTEM and the System page show the same number, its peak, and the track that costs the most. It is Live's own number, as in the corner of Live on a computer, so Windows plugins count too. Restart Live once after the update.
+- **Warnings before it is too late.** The Push says once when the battery is at 20 % and at 10 %, when memory or the disk is nearly full, and when the Push is very hot. It says it again only when it gets worse.
+- The time until the battery is empty, in the tab SYSTEM, on the System page and in `/api/stats` (`battery.minutes_left`). It comes after about 5 minutes without a plug.
+- PushHack Remote Script 0.8.0: `usage.get` and the topic `usage` say how full Live is. `/api/stats` has it as `live`.
+- The card SYSTEM in Home shows the temperature and the battery.
 - The temperature of the processor, in the SYSTEM tab on the Push, on the System page and in `/api/stats` (`temperature`). The card SYSTEM in Home already promised it.
 
 ### Changed

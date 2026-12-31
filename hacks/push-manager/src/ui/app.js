@@ -286,6 +286,13 @@ function renderStats(s) {
   const procRows = (s.top_procs||[]).map(p =>
     `<div class="stat-proc"><span class="stat-proc-name">${esc(p.name)}</span><span class="stat-proc-cpu">${p.cpu.toFixed(1)}%</span></div>`
   ).join('');
+  if (s.live) {
+    // Live's own number. A peak of 100 % is sound that breaks up.
+    const { average, peak, heaviest } = s.live;
+    const most = (heaviest||[]).length ? `<div class="stat-proc"><span class="stat-proc-name">Costs most: ${esc(heaviest.join(', '))}</span></div>` : '';
+    rows.push(`<div class="stat-row"><div class="stat-label">Live load</div><div class="stat-body">
+      <div class="stat-val">${average.toFixed(0)}% · peak ${peak.toFixed(0)}%</div>${mkBar(average,60,85,peak>=100?'crit':null)}${most}</div></div>`);
+  }
   rows.push(`<div class="stat-row"><div class="stat-label">CPU</div><div class="stat-body">
     <div class="stat-val">${cpu.toFixed(1)}%</div>${mkBar(cpu,60,85)}${procRows}</div></div>`);
   if (s.memory) {
@@ -307,7 +314,7 @@ function renderStats(s) {
     // Blue above 10 %, red at 10 % or less, green when full.
     const cls = pct>=100 ? 'full' : pct<=10 ? 'crit' : '';
     rows.push(`<div class="stat-row"><div class="stat-label">Battery</div><div class="stat-body">
-      <div class="stat-val">${pct}% · ${esc(s.battery.status)}</div>${mkBar(pct,0,0,cls)}</div></div>`);
+      <div class="stat-val">${pct}% · ${esc(s.battery.status)}${s.battery.minutes_left ? ` · about ${s.battery.minutes_left} min left` : ''}</div>${mkBar(pct,0,0,cls)}</div></div>`);
   }
   if (s.ip_addresses && s.ip_addresses.length) {
     const pwLine = s.hotspot_password

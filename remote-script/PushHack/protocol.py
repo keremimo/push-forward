@@ -9,7 +9,7 @@
 import json
 
 PROTOCOL = 1
-SCRIPT_VERSION = "0.7.0"
+SCRIPT_VERSION = "0.8.0"
 
 MAX_LINE_BYTES = 1024 * 1024
 

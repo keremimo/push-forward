@@ -21,7 +21,7 @@ use std::net::{TcpListener, TcpStream};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::pin::{Pin, pin};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::task::Poll;
 use std::thread::{self, sleep};
@@ -83,6 +83,8 @@ pub struct App {
     port: OnceLock<u16>,
     /// The picture of a plugin's window for the screen of the Push, while there is one.
     pub strip: Strip,
+    /// Until the battery is empty. 0: not known, or on a plug. system/watch.rs writes it.
+    pub minutes_left: AtomicU32,
 }
 
 /// A file with a part of a plugin's window, as `push_draw::strip` has it. Who shows the window puts it
@@ -200,6 +202,7 @@ impl App {
             inside: OnceLock::new(),
             port: OnceLock::new(),
             strip: Strip::default(),
+            minutes_left: AtomicU32::new(0),
         }
     }
 

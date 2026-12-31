@@ -316,7 +316,18 @@ impl Push {
 
 impl Io for Push {
     fn entries(&self) -> Vec<Entry> {
-        self.home_entries()
+        let mut all = self.home_entries();
+        let card = lock(&self.meter.seen).card.clone();
+        if !card[0].is_empty()
+            && let Some(system) = all.iter_mut().find(|e| e.id == "stats")
+        {
+            system.about = card;
+        }
+        all
+    }
+
+    fn load(&self) -> Option<home::Load> {
+        lock(&self.meter.seen).load
     }
 
     fn set_star(&self, id: &str, star: bool, first: bool) {

@@ -7,10 +7,11 @@ use rustix::fs::{CWD, FileType, Mode, OFlags, mknodat};
 use rustix::mount::{MountFlags, UnmountFlags, mount, unmount};
 use serde_json::{Value, json};
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -47,7 +48,19 @@ fn started_part() {
                 until_gone(&root.join("hangs"));
                 fs::metadata(root).map(|_| [1000, 300])
             },
+            script: fs::read_to_string(dir.join("script")).ok().map(|port| {
+                Arc::new(Script {
+                    address: ([127, 0, 0, 1], port.parse().unwrap()).into(),
+                    root: dir.clone(),
+                    folders: dir.clone(),
+                })
+            }),
         };
+        if let Ok(minutes) = fs::read_to_string(dir.join("minutes")) {
+            app.on_battery(|| Some((62, "Discharging")));
+            let minutes = minutes.parse().unwrap();
+            app.minutes_left.store(minutes, Ordering::Relaxed);
+        }
         if dir.join("real").exists() {
             routes(app)
         } else {
@@ -981,4 +994,74 @@ fn real_places() {
     for _ in 0..2 {
         assert_eq!(get_on(&mut one, "/api/stats").0, 200); // the connection lives on
     }
+}
+
+/// Live's script with this answer. "": it takes the question and says nothing.
+fn live(answer: &'static str) -> String {
+    let all = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = all.local_addr().unwrap().port().to_string();
+    std::thread::spawn(move || {
+        for to in all.incoming() {
+            let mut to = to.unwrap();
+            let mut line = String::new();
+            BufReader::new(&to).read_line(&mut line).unwrap();
+            assert!(line.contains(r#""ns":"usage""#), "{line}");
+            if answer.is_empty() {
+                sleep(Duration::from_secs(20));
+            }
+            writeln!(to, "{answer}").unwrap();
+        }
+    });
+    port
+}
+
+#[test]
+fn stats_say_how_full_live_is() {
+    let port = live(
+        r#"{"id":1,"ok":true,"data":{"average":16.5,"peak":20.4,"tracks":[
+        {"ref":1,"name":"Lead","impact":0.316},{"ref":"master","name":"Main","impact":0.02},
+        {"ref":2,"name":"Quiet","impact":0.008}]}}"#
+            .replace('\n', "")
+            .leak(),
+    );
+    let s = System::with(|dir| fs::write(dir.join("script"), &port).unwrap(), |h| h);
+    assert_eq!(
+        s.json("/api/stats")["live"],
+        json!({"average": 16.5, "peak": 20.4, "heaviest": ["Lead", "Main"]})
+    );
+}
+
+/// An old script, and a Live that loads a Set: all the rest comes, and soon.
+#[test]
+fn stats_without_the_load() {
+    for answer in [
+        r#"{"id":1,"ok":false,"error":"unknown_ns"}"#,
+        r#"{"ok":true,"data":{}}"#,
+        "",
+    ] {
+        let port = live(answer);
+        let s = System::with(|dir| fs::write(dir.join("script"), &port).unwrap(), |h| h);
+        let start = Instant::now();
+        let got = s.json("/api/stats");
+        assert!(
+            got["live"].is_null() && got["cpu_percent"].is_number(),
+            "{got}"
+        );
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+}
+
+#[test]
+fn stats_say_how_long_the_battery_lasts() {
+    let battery = |minutes: &str| {
+        let s = System::with(
+            |dir| fs::write(dir.join("minutes"), minutes).unwrap(),
+            |h| h,
+        );
+        s.json("/api/stats")["battery"].clone()
+    };
+    let mut want = json!({"percent": 62, "status": "Discharging"});
+    assert_eq!(battery("0"), want);
+    want["minutes_left"] = 75.into();
+    assert_eq!(battery("75"), want);
 }

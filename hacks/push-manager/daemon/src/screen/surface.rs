@@ -10,7 +10,7 @@
 //! Shift + Help: Home, and back to Live. Shift + Help, Help: the superstar, and back. Help alone, in Home
 //! or an app: Live. Help held: Home. All that it does to the Push goes through `Io`. As Go's surface.go.
 
-use super::home::{Entry, PAD_ROW, PER, View, upper};
+use super::home::{Entry, Load, PAD_ROW, PER, View, upper};
 use push_midi::buttons::*;
 use push_screen::{Pass, Region};
 use serde_json::{Value, json};
@@ -43,6 +43,10 @@ impl Owner {
 /// All that Home does to the Push, and what it lists.
 pub trait Io {
     fn entries(&self) -> Vec<Entry>;
+    /// For the bar in Home.
+    fn load(&self) -> Option<Load> {
+        None
+    }
     fn set_star(&self, id: &str, star: bool, first: bool);
     fn set_device_view(&self, id: &str, on: bool);
     /// Buttons, screen and lights, but for what `pass` leaves to Live.
@@ -746,6 +750,7 @@ impl Surface {
             cursor: self.cursor,
             last: self.last.clone(),
             notice: self.notice.clone(),
+            load: io.load(),
         }
     }
 

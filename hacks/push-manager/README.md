@@ -29,7 +29,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/update/ack` | Forget how the last update ended. |
 | `POST` | `/api/update/dismiss` | Body `{"version":"0.1.11-alpha"}`. Hides the bar for that version. |
 | `GET`/`POST` | `/api/update/settings` | `{"auto_check":bool,"include_prerelease":bool}`; POST takes either or both. |
-| `GET` | `/api/stats` | System stats: CPU %, temperature, memory, disk, IP addresses, battery, uptime, hotspot password. `temperature` is the hottest sensor of the processor (`coretemp`), in whole degrees Celsius. A value that cannot be read is left out. |
+| `GET` | `/api/stats` | System stats: CPU %, temperature, memory, disk, IP addresses, battery, uptime, hotspot password, and how full Live is (`live`, see "Load and warnings"). `temperature` is the hottest sensor of the processor (`coretemp`), in whole degrees Celsius. A value that cannot be read is left out. |
 | `GET` | `/api/vst3` | VST3 scanning: `{state, file, plugins, busy, asks, error}`. `asks`: Live asks on the Push if it should save the Set. `state` is `on`, `off` or `unknown` (the `Preferences.cfg` layout is not the expected one). `error` says why the file cannot be read, or what the last restart of Live could not do. `plugins` counts `.vst3` folders in `/data/.vst3`. |
 | `POST` | `/api/vst3` | Body `{"enabled": bool}`. Sets the flag `AreSystemPathsEnabled` and restarts the Push stack (`restarting: true`). `true` also turns on Push's own **Plugins** category. If the flag has this value already, nothing happens. 409 while a restart runs, while a job of the [Plugins page](#plugins-page) runs, while a plugin or preset set is being removed, or while this software updates itself. 422 when the file is missing or its layout is wrong. **The Live session ends.** |
 | `GET` | `/api/safestart` | Is our screen on, why not, and what the next start does. See [Safe start](#safe-start). |
@@ -170,7 +170,21 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 
 CPU is sampled over a single 250ms window: two `/proc/stat` readings for overall CPU%, plus two `/proc/<pid>/stat` readings per watched process. `top_procs` lists Ableton Index, Live, Push3, and push-manager sorted in that fixed order; a process is omitted if its PID is not found. "Push Manager" counts both of its processes together. `hotspot_password` is read from the first non-empty `hotspot_password` key found in any `PushPreferences.json` matching `/data/.config/Ableton/Live */PushPreferences.json`; omitted if not found.
 
-**Battery:** The `battery` field comes from the power-state SysEx on the Live Port (`daemon/src/screen/power.rs`), not from sysfs (`/sys/class/power_supply/` is empty on Push 3). push-manager only listens: Push3 asks for the state once a second. `percent` is the battery level. `status` is `Charging`, `Plugged in` or `Discharging`. The Stats bar is blue, red at 10 % or less, green at 100 %. The field is left out until the first reply arrives (about 30 s after a cold boot) and when no reply came for 5 s.
+**Battery:** The `battery` field comes from the power-state SysEx on the Live Port (`daemon/src/screen/power.rs`), not from sysfs (`/sys/class/power_supply/` is empty on Push 3). push-manager only listens: Push3 asks for the state once a second. `percent` is the battery level. `status` is `Charging`, `Plugged in` or `Discharging`. The Stats bar is blue, red at 10 % or less, green at 100 %. The field is left out until the first reply arrives (about 30 s after a cold boot) and when no reply came for 5 s. `minutes_left` is the time until the battery is empty, from how fast the level fell in the last 20 minutes. It is left out on a plug, and until the level fell by 4 (about 5 minutes).
+
+**Load and warnings:** `live` in `/api/stats` is `{average, peak, heaviest}`. The numbers are percent, from Live itself (`usage.get` of the PushHack Remote Script 0.8.0). `heaviest` has the names of up to 3 tracks that cost the most. It is empty if no track costs much. `live` is left out if Live does not answer within 0.7 s, for example while it loads a Set, or if the script is older. Live is asked only when somebody asks for `/api/stats` or while Home is open (once a second, `daemon/src/screen/meter.rs`). In Home the bar is green, yellow from 60 %, and red from 85 % or with a peak of 100 %. The line in it is the peak.
+
+`daemon/src/system/watch.rs` looks every 10 seconds, and shows a message on the Push for 6 seconds:
+
+| What | First | Again |
+|---|---|---|
+| Battery, without a plug | 20 % | 10 % |
+| Memory for Windows plugins (`/dev/shm`) free | 300 MB | 100 MB |
+| Memory free | 500 MB | 250 MB |
+| Disk free | 2 GB | 500 MB |
+| Processor | 95 °C | 99 °C |
+
+A value must be low in three looks in a row. Each message comes once. It can come anew after the room was twice the first limit again, or after the Push was on a plug. No message comes while an AbletonOS update runs. The load of Live has no message on purpose: it would cover the screen while you play.
 
 ---
 

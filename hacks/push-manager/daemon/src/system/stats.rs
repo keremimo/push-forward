@@ -16,15 +16,25 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::time::sleep;
 
 const BETWEEN: Duration = Duration::from_millis(250);
+/// Live answers in its next tick. While it loads a Set, nobody waits longer for it.
+const LIVE: Duration = Duration::from_millis(700);
 
 /// The hotspot password is in the answer: never log it.
 pub async fn answer(s: Arc<System>) -> Result<Response, Refused> {
     let battery = s.app.battery();
-    let battery = battery.map(|(percent, status)| json!({"percent": percent, "status": status}));
+    let minutes = s.app.minutes_left.load(Ordering::Relaxed);
+    let battery = battery.map(|(percent, status)| {
+        let mut battery = json!({"percent": percent, "status": status});
+        if minutes > 0 {
+            battery["minutes_left"] = minutes.into();
+        }
+        battery
+    });
     let first = {
         let s = s.clone();
         look(s.stats.clone(), move || {
@@ -32,18 +42,27 @@ pub async fn answer(s: Arc<System>) -> Result<Response, Refused> {
         })
         .await?
     };
-    sleep(BETWEEN).await;
-    let all = look(s.stats.clone(), move || all(&s, first, battery));
+    let asks = s.clone();
+    let live = look(s.stats.clone(), move || {
+        let live = asks.at.script.as_ref()?.usage(LIVE)?;
+        Some(json!({"average": live.average, "peak": live.peak, "heaviest": live.heaviest}))
+    });
+    let (_, live) = tokio::join!(sleep(BETWEEN), live);
+    let live = live?;
+    let all = look(s.stats.clone(), move || all(&s, first, battery, live));
     Ok(json_answer(&all.await?))
 }
 
 /// In the order of Go's SystemStats. What is not known is left out.
-fn all(s: &System, first: First, battery: Option<Value>) -> Value {
+fn all(s: &System, first: First, battery: Option<Value>, live: Option<Value>) -> Value {
     let mut out = Map::new();
     let hello = &s.app.hello;
     let mut read = Reader::new(&s.at.proc);
     let (percent, programs) = first.second(&mut read);
     out.insert("cpu_percent".into(), json!(percent));
+    if let Some(live) = live {
+        out.insert("live".into(), live);
+    }
     if !programs.is_empty() {
         out.insert("top_procs".into(), Value::Array(programs));
     }
@@ -295,6 +314,10 @@ fn holds(text: &[u8], what: &[u8]) -> bool {
         .any(|w| w[0] == what[0] && w == what)
 }
 
+pub fn memory_free(proc: &Path) -> Option<u64> {
+    memory(Reader::new(proc).file("meminfo"))?["free"].as_u64()
+}
+
 fn memory(meminfo: &str) -> Option<Value> {
     let bytes = |name: &str| {
         let line = meminfo
@@ -309,7 +332,7 @@ fn memory(meminfo: &str) -> Option<Value> {
 }
 
 /// Of the processor, in degrees Celsius: its hottest sensor. The chips have another number after each start.
-fn temperature(sys: &Path) -> Option<i64> {
+pub fn temperature(sys: &Path) -> Option<i64> {
     let chips = sys.join("class/hwmon");
     let chip = |(name, _): (OsString, _)| {
         let chip = chips.join(name);

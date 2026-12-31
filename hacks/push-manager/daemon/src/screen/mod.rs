@@ -14,6 +14,7 @@ mod http;
 mod lights;
 mod list;
 mod live;
+mod meter;
 mod midi;
 mod midi_http;
 mod osd;
@@ -130,6 +131,7 @@ pub struct Push {
     remap: remap::Remap,
     power: power::Power,
     osd: osd::Osd,
+    meter: meter::Meter,
     surface: Mutex<Surface>,
     desk: desk::Desk,
     tabs: tabs::Tabs,
@@ -159,6 +161,7 @@ impl Push {
             remap: Default::default(),
             power: Default::default(),
             osd: osd::Osd::new(),
+            meter: meter::Meter::default(),
             surface: Mutex::default(),
             desk: Default::default(),
             tabs: tabs::Tabs::at(&at.own),
@@ -390,6 +393,7 @@ impl Push {
         if splash::wanted(self) {
             self.spawn("splash", |p| splash::at_power_on(p));
         }
+        self.spawn("meter", meter::run);
         self.spawn("shared files", |p| p.shared());
         self.spawn("intercept", |p| p.watch_intercept());
         self.ensure_screen();

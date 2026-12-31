@@ -251,6 +251,8 @@ mod tests {
         p.osd.show(lines, Duration::from_secs(60), Some(send));
         until("the PIN", || p.osd.shown.load(Ordering::SeqCst));
         until("our screen", || p.mode() == OURS);
+        // `shown` comes first. This lock is held while the picture is drawn
+        until("its picture", || lock(&p.osd.under).is_some());
         away
     }
 

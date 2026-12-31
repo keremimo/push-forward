@@ -179,6 +179,7 @@ fn home_view(v: &Value) -> home::View {
         cursor: v["Cursor"].as_u64().unwrap_or(0) as usize,
         last: v["Last"].as_str().unwrap_or("").into(),
         notice: v["Notice"].as_str().unwrap_or("").into(),
+        load: None,
     }
 }
 
@@ -239,4 +240,127 @@ fn session_button_opens_its_app() {
     press(CC_SESSION, 20);
     hears("focus");
     assert!(!p.surface_outside());
+}
+
+fn drawn(v: &home::View) -> push_draw::Canvas {
+    let mut c = push_draw::Canvas::new(push_draw::FRAME_W, push_draw::FRAME_H);
+    home::render(&mut c, v);
+    c
+}
+
+/// Where two pictures differ: from x, y to x, y.
+fn differs(a: &push_draw::Canvas, b: &push_draw::Canvas) -> Option<[usize; 4]> {
+    let all = a.pixels().iter().zip(b.pixels()).enumerate();
+    all.filter(|(_, (a, b))| a != b).fold(None, |r, (i, _)| {
+        let (x, y) = (i % push_draw::FRAME_W, i / push_draw::FRAME_W);
+        let [x1, y1, x2, y2] = r.unwrap_or([x, y, x, y]);
+        Some([x1.min(x), y1.min(y), x2.max(x), y2.max(y)])
+    })
+}
+
+/// A bar in the bottom row, left of LIVE. It grows with the load, and changes nothing else.
+#[test]
+fn home_shows_how_full_live_is() {
+    let load = |average, peak| home::View {
+        load: Some(home::Load { average, peak }),
+        ..Default::default()
+    };
+    let (none, low) = (drawn(&home::View::default()), drawn(&load(5, 5)));
+    let [x1, y1, x2, y2] = differs(&none, &low).expect("a bar");
+    assert!(
+        x1 >= 720 && x2 < 840 && y1 > 142 && y2 < 160,
+        "{x1} {y1} {x2} {y2}"
+    );
+    let wide = |average| {
+        let c = drawn(&load(average, average));
+        let row = &c.pixels()[(y1 + 1) * push_draw::FRAME_W..][x1..=x2];
+        let fill = row[0];
+        row.iter().take_while(|p| **p == fill).count()
+    };
+    assert!(wide(50) > wide(25) + 20 && wide(90) > wide(50) + 30);
+    // more than full is full
+    assert_eq!(differs(&drawn(&load(100, 100)), &none).unwrap()[2], x2);
+    let _ = drawn(&load(255, 255));
+    // each step has a colour of its own, a peak that is too much is red too
+    let color =
+        |average, peak| drawn(&load(average, peak)).pixels()[(y1 + 1) * push_draw::FRAME_W + x1];
+    let (good, much, full) = (color(30, 30), color(60, 60), color(85, 85));
+    assert!(good != much && much != full && full != good);
+    assert_eq!(color(30, 100), full);
+}
+
+/// Live's script, once for each answer in the list. "": it does not answer in time.
+fn script(answers: &'static [&'static str]) -> SocketAddr {
+    use std::io::{BufRead, BufReader, Write};
+    let all = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = all.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for answer in answers {
+            let (mut to, _) = all.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&to).read_line(&mut line).unwrap();
+            assert!(line.contains(r#""ns":"usage""#), "{line}");
+            match *answer {
+                "" => held.push(to),
+                answer => writeln!(to, "{answer}").unwrap(),
+            }
+        }
+        std::thread::sleep(Duration::from_secs(30)); // later ones wait
+    });
+    at
+}
+
+const FULL_17: &str = r#"{"id":1,"ok":true,"data":{"average":16.6,"peak":20.4,"tracks":[]}}"#;
+
+#[test]
+fn the_meter_reads_only_for_home() {
+    let at = script(&[FULL_17, FULL_17, "", "", ""]);
+    let (p, _part) = push_at(Box::new(Nobody), |_| {}, |here| here.bridge = at);
+    assert!(!meter::step(&p)); // Live has the screen: nobody is asked
+    p.with_surface(|s, io| s.gesture(io, 1));
+    assert!(!p.surface_outside());
+    let seen = || p.with_surface(|s, io| s.view(io)).load;
+    assert_eq!(seen(), None);
+    let full = Some(home::Load {
+        average: 17,
+        peak: 20,
+    });
+    assert!(meter::step(&p));
+    assert_eq!(seen(), full);
+    assert!(!meter::step(&p)); // the same: nothing to draw
+    // Live is busy for a moment
+    assert!(!meter::step(&p) && !meter::step(&p));
+    assert_eq!(seen(), full);
+    assert!(meter::step(&p));
+    assert_eq!(seen(), None);
+}
+
+/// It would draw Home over the message.
+#[test]
+fn the_meter_waits_for_a_message() {
+    let at = script(&[FULL_17]);
+    let (p, _part) = push_at(Box::new(Nobody), |_| {}, |here| here.bridge = at);
+    p.with_surface(|s, io| s.gesture(io, 1));
+    p.osd.shown.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(!meter::step(&p));
+    p.osd
+        .shown
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(meter::step(&p));
+}
+
+#[test]
+fn the_system_card_has_heat_and_battery() {
+    let (p, part) = push();
+    let card = || {
+        let all = p.with_surface(|s, io| s.view(io)).entries;
+        all.into_iter().find(|e| e.id == "stats").unwrap().about
+    };
+    assert_eq!(card(), ["CPU, MEMORY", "TEMPERATURE"]);
+    assert_eq!(meter::card(Some(64), None), ["64 C", ""]);
+    assert_eq!(meter::card(None, Some(85)), ["BATTERY 85%", ""]);
+    lock(&p.meter.seen).card = meter::card(Some(64), Some(85));
+    assert_eq!(card(), ["64 C", "BATTERY 85%"]);
+    drop(part);
 }
