@@ -220,14 +220,26 @@ class BrowseTest(SurfaceCase):
         return p
 
     def test_a_sample_on_a_pad_that_live_shows_late(self):
-        """Seen on a Push: the new chain is in the rack, but the pad had the old one still."""
-        for what in ((Device("Snare", chains=[Chain("in", [Device("Synth")])]),), ()):
+        """The new chain is in the rack, but the pad has the old one still."""
+        for what in ((Device("Snare"),), ()):
             pad = self.pad(38, *what)
             pad.is_behind = True
             self.kit(self.pad(36, Device("Kick")), pad)
             d = self.load("Samples", "s3.wav", pad=38)
             self.assertTrue(d["placed"])
             self.assertEqual(self.bass.devices[0].chains[-1].devices[0]._live_ptr, d["device_id"])
+
+    def test_a_sample_on_a_pad_with_a_rack(self):
+        """Seen on a Push with the 808 Core Kit: Live puts it into that rack, a level deeper."""
+        rack = lambda name: Device(name, chains=[Chain(name, [Device("Synth")])])
+        self.kit(self.pad(36, rack("Kick")), self.pad(38, rack("Snare")))
+        self.assertTrue(self.load("Samples", "s3.wav", pad=38)["placed"])
+
+    def test_a_sample_in_the_rack_on_another_pad(self):
+        rack = lambda name: Device(name, chains=[Chain(name, [Device("Synth")])])
+        kit = self.kit(self.pad(36, rack("Kick")), self.pad(38, rack("Snare")))
+        kit.view = type("V", (), {"selected_drum_pad": property(lambda v: kit.drum_pads[0], lambda v, p: None)})()
+        self.assertFalse(self.load("Samples", "s3.wav", pad=38)["placed"])
 
     def test_a_sample_on_a_pad_with_a_simpler(self):
         old = Device("Old")

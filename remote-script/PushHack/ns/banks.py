@@ -5,6 +5,8 @@
 # them off again. The copy also notes what was asked for, so we ask again only when one of those has changed.
 #
 # Not the table of Push itself (Push2.custom_bank_definitions): it is full of knobs that only Push's script has.
+#
+# What is in no bank comes behind them: the table has 8 of Meld's 129 parameters.
 
 import copy
 
@@ -13,6 +15,10 @@ from .common import safe
 SIZE = 8
 MAX_BANKS = 64
 MAIN = -1               # a Max device's bank of the best ones
+# Names in the table that only Push's own script has. Seen on a Push: 2 of 8 knobs of Main, none of Warp. All other
+# devices of Live are fine. None: no such page
+OURS = {"OriginalSimpler": {"Main": ("S Start", "S Length", "S Loop Length", "S Loop Fade", "Filter Freq", "Transpose",
+                                     "Detune", "Volume"), "Warp": None}}
 
 _table = None           # (definitions, the key of the parameters in a bank). (): this Live has none
 
@@ -57,6 +63,12 @@ class _Host(object):
         self.parameters = parameters
 
 
+def _with_rest(banks, total):
+    shown = set(i for b in banks for i in b["params"])
+    rest = [i for i in range(1, total) if i not in shown]           # 0 is Device On
+    return banks + [{"name": "More %d" % (n // SIZE + 1), "params": rest[n:n + SIZE]} for n in range(0, len(rest), SIZE)]
+
+
 class Banks(object):
     """Of one kind of device, the last that was asked for."""
 
@@ -85,7 +97,9 @@ class Banks(object):
         table = _live_table()
         if table and dev.class_name in table[0]:
             pages = copy.deepcopy(table[0][dev.class_name])
-            self._pages = [(str(name), list(pages[name][table[1]])[:SIZE]) for name in pages.keys()]
+            ours = OURS.get(dev.class_name, {})
+            self._pages = [(str(name), list(ours.get(name) or pages[name][table[1]])[:SIZE])
+                           for name in pages.keys() if ours.get(name, "") is not None]
             self._names = [safe(lambda: p.original_name, p.name) for p in dev.parameters]
             self._place = {n: i for i, n in reversed(list(enumerate(self._names)))}        # the first of two, as Live
 
@@ -93,7 +107,7 @@ class Banks(object):
         self._asked = {}
         host = _Host([_Copy(i, n, p, self._asked) for i, (n, p) in enumerate(zip(self._names, params))])
         out = [{"name": name, "params": [self._look(slot, host) for slot in slots]} for name, slots in self._pages]
-        return out if any(i is not None for b in out for i in b["params"]) else None
+        return _with_rest(out, len(params)) if any(i is not None for b in out for i in b["params"]) else None
 
     def _look(self, slot, host):
         if hasattr(slot, "set_parameter_host"):
@@ -107,5 +121,7 @@ def _of_max(dev, total):
         return {"name": name, "params": [n if 0 <= n < total else None for n in places]}
 
     main = bank(MAIN, "Main")
-    return ([main] if any(n is not None for n in main["params"]) else []) + \
-        [bank(i, str(dev.get_bank_name(i)) or "Bank %d" % (i + 1)) for i in range(min(MAX_BANKS, int(dev.get_bank_count())))]
+    return _with_rest(
+        ([main] if any(n is not None for n in main["params"]) else []) +
+        [bank(i, str(dev.get_bank_name(i)) or "Bank %d" % (i + 1)) for i in range(min(MAX_BANKS, int(dev.get_bank_count())))],
+        total)

@@ -806,6 +806,10 @@ class Browser(object):
             if inside and inside[0].class_name == "OriginalSimpler":     # it gets another sample
                 inside[0].name = dev.name
                 return
+            if inside and inside[0].chains:                              # a rack on the pad stays, with the sound in it
+                inside[0].chains[0].devices[:] = [dev]
+                song.view.soon = dev
+                return
             new = Chain(dev.name, [dev])
             sel.chains[:] = [c for c in sel.chains if c is not old] + [new]
             if not getattr(pad, "is_behind", False):

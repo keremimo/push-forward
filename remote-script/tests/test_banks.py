@@ -56,8 +56,46 @@ class BankTest(OwnCase):
         m.BANK_DEFINITIONS, m.BANK_PARAMETERS_KEY = definitions, "Parameters"
         self.module = m
 
-    def banks(self):
+    def all(self):
         return self.one("own.device").get("banks", "none")
+
+    def banks(self):
+        """Those of the table."""
+        got = self.all()
+        return got if got == "none" else [b for b in got if not b["name"].startswith("More ")]
+
+    def test_what_is_in_no_bank_comes_behind_them(self):
+        """Seen on a Push: 8 of Meld's 129 parameters are in Live's table."""
+        self.assertEqual(self.all()[2:], [{"name": "More 1", "params": [2, 4, 5]}])       # all but Device On
+        self.synth.parameters[2].value = 1.0
+        self.assertEqual(self.all()[2:], [{"name": "More 1", "params": [2, 5]}])          # 4 is in Main now
+        for i in range(8):
+            p = Param("Extra %d" % i, 0.0)
+            p.original_name = p.name
+            self.synth.parameters.append(p)
+        self.assertEqual(self.all()[2:], [{"name": "More 1", "params": [2, 5, 6, 7, 8, 9, 10, 11]}, {"name": "More 2", "params": [12, 13]}])
+
+    def test_nothing_is_left(self):
+        self.module.BANK_DEFINITIONS["Synth"] = {"Main": {"Parameters": ("Freq", "Mode", "Reso", "Rate")}}
+        self.synth.parameters = self.synth.parameters[:5]
+        self.assertEqual([b["name"] for b in self.all()], ["Main"])
+
+    def test_the_rest_of_a_max_device(self):
+        d = self.synth
+        d.get_bank_count, d.get_bank_name, d.get_bank_parameters = lambda: 1, lambda i: "Tone", lambda i: [1, 2] if i == 0 else []
+        self.assertEqual(self.all(), [{"name": "Tone", "params": [1, 2]}, {"name": "More 1", "params": [3, 4, 5]}])
+
+    def test_simpler_gets_real_knobs_on_its_first_page(self):
+        """Live's table has names there that only Push's own script knows, and a page Warp with nothing on it."""
+        self.synth.class_name = "OriginalSimpler"
+        names = ("Device On", "S Start", "S Length", "S Loop Length", "S Loop Fade", "Filter Freq", "Transpose", "Detune", "Volume", "Pan")
+        self.synth.parameters = [Param(n, 0.0) for n in names]
+        for p in self.synth.parameters:
+            p.original_name = p.name
+        self.module.BANK_DEFINITIONS["OriginalSimpler"] = {
+            "Main": {"Parameters": ("Start", "End", "", "", "", "Transpose", "Detune", "Mode")},
+            "Warp": {"Parameters": ("Warp", "")}, "Pan": {"Parameters": ("Pan",)}}
+        self.assertEqual(self.all(), [{"name": "Main", "params": [1, 2, 3, 4, 5, 6, 7, 8]}, {"name": "Pan", "params": [9]}])
 
     def test_places_in_params(self):
         self.assertEqual(self.banks(), [{"name": "Main", "params": [1, 3, None, None, 1]},

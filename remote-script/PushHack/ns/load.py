@@ -79,9 +79,12 @@ class Place(object):
         return up == self.holder if self.holder is not None else track_around(song, dev) == self.track
 
     def _on_pad(self, chain):
-        """The pad can have its old chains for a moment. So: a chain of the rack that is on no other pad."""
+        """If the pad has a rack, Live puts a sound into that one. So we go up to the chain of our rack.
+        The pad can have its old chains for a moment. So: a chain that is on no other pad."""
+        while chain is not None and parent_of(chain) != self.rack:
+            chain = parent_of(chain)
         n = id_of(chain)
-        return parent_of(chain) == self.rack \
+        return chain is not None \
             and not any(id_of(c) == n for p in self.rack.drum_pads if p.note != self.pad.note for c in p.chains)
 
     def on_it(self):
