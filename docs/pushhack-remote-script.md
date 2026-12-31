@@ -149,6 +149,9 @@ Live has each change of an input in its Undo, and a change after an Undo ends Re
 A Set that was saved while you played has your port in it on that track, and the Push's port on the track that was selected. PushHack puts both back when it opens the Set. A Live without PushHack does not:
 the tracks then hear no other keyboard. Set **MIDI From** of both tracks to **All Ins** again (or to what was there before).
 
+If Live ends without saving and recovers the Set, your port can still be on a track, but the note about the old input is gone. So the first `take` in a Set gives **All Ins** to
+each other track that has your port and no note. If it finds one (your own track counts too), tracks with the Push's port and no note get **All Ins** too.
+
 A track with the input **All Ins** hears your notes too when it is selected on the Push. So the script gives it the Push's own port as
 input as long as it is selected and you play. A keyboard on another MIDI port does not reach that track then. `"apart": false` turns this off.
 

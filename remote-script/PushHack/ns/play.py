@@ -17,7 +17,8 @@
 # selects gets it at once all the same, two sounds for one note are worse. One that an Undo selected waits.
 #
 # What was there before is on the track too, in the Set: a Set that is saved
-# while somebody plays and opened later gets its inputs back.
+# while somebody plays and opened later gets its inputs back. After a crash Live does its history again: our inputs are
+# in it, the marks are not. So the first take in a Set takes our input away from all other tracks: see _recovered.
 
 import time
 
@@ -192,6 +193,7 @@ class Play(object):
         self._apart = True
         self._until = 0.0
         self._ticks = 0
+        self._first = True      # no take yet in this Set
         self._given = Given()
         self._picked = Picked()
         self._past.forget()
@@ -271,7 +273,19 @@ class Play(object):
         return {"track": ref_of(song, t), "id": id_of(t), "before": self._own.before,
                 "also": _also(song, t, port)}
 
+    def _recovered(self, song, port):
+        """Tracks with an input of ours and no mark. Later than the first take it is a pick of the user.
+        Push's own port alone can be one too: ours only when our port is there."""
+        bare = [(t, _input(t)["type"]) for t in song.tracks
+                if safe(lambda: t.has_midi_input, False) and not isinstance(safe(lambda: t.get_data(MARK, None)), dict)]
+        return [x for x in bare if x[1] in (port, FROM_PUSH)] if any(kind == port for _, kind in bare) else []
+
     def _change(self, song, t, port):
+        if self._first:
+            self._first = False
+            for x, kind in self._recovered(song, port):
+                if x != t:
+                    safe(lambda: _put_back(x, {}, kind))
         self._give(song)
         self._given.look(song)
         self._own = Loan(t, port, self._given)

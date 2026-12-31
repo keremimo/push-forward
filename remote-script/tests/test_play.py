@@ -164,6 +164,46 @@ class GiveBackTest(PlayCase):
         self.assertEqual(self.input(t)[0], "All Ins")
         self.assertFalse(t.data.get(play.MARK))
 
+    def test_live_recovered_the_set_without_our_marks(self):
+        """After a crash Live does its history again: the inputs are in it, our marks are not."""
+        self.pick(self.keys, PORT, "All Channels")
+        self.take()
+        self.assertEqual([self.input(t)[0] for t in (self.bass, self.keys)], [PORT, "All Ins"])
+        self.pick(self.keys, PORT, "All Channels")            # now it is the user
+        self.wait(1)
+        self.take()
+        self.ok("play", "give")
+        self.wait(12)
+        self.assertEqual(self.input(self.keys)[0], PORT)
+
+    def test_live_recovered_the_set_and_the_track_of_the_push_too(self):
+        self.pick(self.bass, PORT, "All Channels")
+        self.pick(self.keys, play.FROM_PUSH, "All Channels")
+        self.take()
+        self.assertEqual([self.input(t)[0] for t in (self.bass, self.keys)], [PORT, "All Ins"])
+
+    def test_live_recovered_the_track_that_the_push_plays(self):
+        self.pick(self.keys, PORT, "All Channels")
+        self.song.view.selected_track = self.keys
+        self.take()
+        self.assertEqual(self.input(self.keys)[0], play.FROM_PUSH)
+        self.ok("play", "give")
+        self.assertEqual(self.input(self.keys)[0], "All Ins")
+
+    def test_the_input_of_the_push_alone_is_the_users(self):
+        self.pick(self.keys, play.FROM_PUSH, "All Channels")
+        self.take()
+        self.wait(6)
+        self.assertEqual(self.input(self.keys)[0], play.FROM_PUSH)
+
+    def test_another_recovered_set(self):
+        self.take()
+        self.song = LomSong()
+        self.wait(1)
+        self.pick(self.song.tracks[1], PORT, "All Channels")
+        self.take()
+        self.assertEqual(self.input(self.song.tracks[1])[0], "All Ins")
+
     def test_our_port_is_gone(self):
         """The add-on was killed: Live has no name for the input then."""
         self.take()
