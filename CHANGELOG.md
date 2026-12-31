@@ -25,6 +25,7 @@ between minor versions).
 
 - A track that you play on a Push 2 with the Push 2 add-on can be played on the Push 3 at the same time. Before, the pads of the Push 3 were dark and silent when that track was selected there. Restart Live once after the update.
 - When an add-on arms a track, for example on a Push 2, the Push 3 can still play the track that is selected on it. Before, it said "Press [Note] to arm the track" and its pads were silent. Restart Live once after the update.
+- `session.record` ends a recording as the Push does: Live's overdub is off after it. Before, more notes went into the clip. If another track records at the same time, overdub stays on. The new `only_end` never starts overdub.
 - Plugins, installers and archives of more than 2 GB can be installed on the Plugins page. The fixed limit is gone: the limit is now the free space on the Push, without its last 3 GB. If an upload is too large, the page says so before it sends anything. An upload may take 6 hours (before: 1 hour), and one archive 30 minutes to unpack (before: 5).
 - While an update of this software waits, button 8 in the tabs PLUGINS and PRESETS does its own work again (VST3 scanning, LIVE). Before, UPDATE took it. UPDATE is in the other tabs.
 - A long path in FILES and "Refreshing..." in BROWSER no longer show a wrong character on the Push.

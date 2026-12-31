@@ -46,6 +46,15 @@ def _overdub_on(song, slot):
             t.implicit_arm = True
 
 
+def _end(song, slot):
+    """As Push does it. Live's overdub is on while a new clip records: to start the clip ends the recording, but its notes
+    go into the clip still. Overdub off ends both, but on all tracks: not while another one records."""
+    if safe(lambda: song.session_record, False) and not any(records(t) for t in song.tracks if t != parent_of(slot)):
+        song.session_record = False
+    else:
+        slot.fire()
+
+
 def _tired(wait, slot):
     """Nothing plays and nothing is about to: the user stopped it."""
     wait[-1] = 0 if slot.is_triggered else wait[-1] + 1
@@ -58,13 +67,15 @@ class Record(object):
         self._starts = []             # [slot, its clip, ticks]: overdubs when it plays. One at most
 
     def record(self, song, msg):
-        """{track, scene, length, only_empty}. Answers what it does: record, end, overdub or stop."""
+        """{track, scene, length, only_empty, only_end}. Answers what it does: record, end, overdub or stop."""
         slot, length = slot_of(song, msg), to_float(msg.get("length", 0))
         if not 0 <= length <= MAX_LENGTH:
             raise bad("bad_arg")
         if slot.has_clip and msg.get("only_empty"):
             raise bad("slot_taken")
         if slot.has_clip:
+            if msg.get("only_end") and not slot.clip.is_recording:
+                return {"does": "end"}    # it did by itself
             return {"does": self._overdub(song, slot)}
         self._waits = [w for w in self._waits if w[0] != slot]
         t = parent_of(slot)
@@ -82,7 +93,7 @@ class Record(object):
     def _overdub(self, song, slot):
         c = slot.clip
         if c.is_recording and not c.is_overdubbing:
-            slot.fire()
+            _end(song, slot)
             return "end"
         if not c.is_midi_clip:
             raise bad("wrong_clip_kind")

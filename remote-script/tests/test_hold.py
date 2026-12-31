@@ -538,5 +538,60 @@ class ArmedByAnAddOnTest(HoldCase):
             self.assertEqual([t["arm"] for t in d["tracks"]], [False, False, True, False])
 
 
+class EndTest(HoldCase):
+    """Live has its overdub on while a new clip records. To start the clip ends the recording, and overdub goes on."""
+
+    def end(self, clip, **more):
+        del self.bass.clip_slots[0].calls[:]
+        return self.ok("session", "record", clip_id=clip._live_ptr, **more)["does"]
+
+    def fires(self):
+        return self.bass.clip_slots[0].calls
+
+    def test_the_end_turns_overdub_off(self):
+        for more in ({}, {"only_end": True}):
+            clip = self.records()
+            self.play(0.3)
+            self.assertEqual(self.end(clip, **more), "end")
+            self.assertEqual((clip.is_recording, clip.is_overdubbing, clip.is_playing, self.song.session_record, self.fires()),
+                             (False, False, True, False, []))
+            self.play(1)
+            self.assertFalse(self.bass.arm)          # that was ours
+            self.bass.clip_slots[0].clip = None
+
+    def test_the_arm_of_the_user_stays(self):
+        self.ok("track", "set", track=0, arm=True)
+        clip = self.records()
+        self.play(0.3)
+        self.end(clip)
+        self.play(1)
+        self.assertTrue(self.bass.arm)
+
+    def test_a_recording_on_another_track_goes_on(self):
+        ours, theirs = self.records(), self.push_records()
+        self.play(0.3)
+        self.assertEqual(self.end(ours), "end")
+        self.assertEqual((theirs.is_recording, self.song.session_record, len(self.fires())), (True, True, 1))
+
+    def test_live_records_without_overdub(self):
+        clip = self.records()
+        self.song._recording = False
+        self.assertEqual((self.end(clip), len(self.fires())), ("end", 1))
+
+    def test_only_end_begins_nothing(self):
+        clip = self.records()
+        self.ends(clip)                              # a moment before
+        self.assertEqual(self.end(clip, only_end=True), "end")
+        self.play(1)
+        self.assertEqual((clip.is_overdubbing, self.song.session_record, self.fires()), (False, False, []))
+
+    def test_only_end_of_an_overdub(self):
+        clip = self.bass.clip_slots[0].clip = Clip("old")
+        clip.is_playing, self.bass.playing_slot_index = True, 0
+        self.ok("session", "record", track=0, scene=0)
+        self.assertTrue(clip.is_overdubbing)
+        self.assertEqual((self.end(clip, only_end=True), clip.is_overdubbing), ("stop", False))
+
+
 if __name__ == "__main__":
     unittest.main()

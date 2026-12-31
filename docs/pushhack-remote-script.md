@@ -186,9 +186,10 @@ For an add-on with a track of its own. What is selected on the Push stays:
   track, or the same slot), `track_frozen`.
 - `duplicate_clip {track, scene}`: into the next free slot. Makes a scene if there is none. Answers `{scene}`.
 - `new {track}`: stops the track, and picks the next empty slot. Makes a scene if there is none. Answers `{scene, scene_id, track_id}`.
-- `record {track, scene, length, only_empty}`: answers `{does}`. An empty slot: `record`, for `length` beats, or until you say it again (`end`). The track
+- `record {track, scene, length, only_empty, only_end}`: answers `{does}`. An empty slot: `record`, for `length` beats, or until you say it again (`end`). The track
   must be armed, or be played with `play.take`: else `not_armed`. A slot with a MIDI clip: `overdub`, and `stop` when you say it again. With `"only_empty": true` a slot
-  with a clip gives `slot_taken`.
+  with a clip gives `slot_taken`. With `"only_end": true` a clip that does not record is left alone, and the answer is `end`.
+  The end turns Live's overdub off, as on the Push. Only while another track records too, overdub stays on: it is one switch for all tracks.
 - `select_clip_slot` takes a `clip_id` alone, too. This one does change the selection on the Push.
 - `duplicate_scene` with `"id:N"` answers `{scene, id}`.
 
