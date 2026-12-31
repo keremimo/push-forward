@@ -6,14 +6,17 @@
 #
 # Not the table of Push itself (Push2.custom_bank_definitions): it is full of knobs that only Push's script has.
 #
-# What is in no bank comes behind them: the table has 8 of Meld's 129 parameters.
+# What no bank can ever show comes behind them: the table has 8 of Meld's 129 parameters. Those pages stay as they are
+# when a mode changes: a finger can be on one of their knobs, and it would turn another parameter.
 
 import copy
+from collections import OrderedDict
 
 from .common import safe
 
 SIZE = 8
 MAX_BANKS = 64
+MAX_KINDS = 8           # kinds of devices whose pages we keep: they take 10 ms to make
 MAIN = -1               # a Max device's bank of the best ones
 # Names in the table that only Push's own script has. Seen on a Push: 2 of 8 knobs of Main, none of Warp. All other
 # devices of Live are fine. None: no such page
@@ -63,17 +66,60 @@ class _Host(object):
         self.parameters = parameters
 
 
-def _with_rest(banks, total):
-    shown = set(i for b in banks for i in b["params"])
+def _behind(shown, total):
     rest = [i for i in range(1, total) if i not in shown]           # 0 is Device On
-    return banks + [{"name": "More %d" % (n // SIZE + 1), "params": rest[n:n + SIZE]} for n in range(0, len(rest), SIZE)]
+    return [{"name": "More %d" % (n // SIZE + 1), "params": rest[n:n + SIZE]} for n in range(0, len(rest), SIZE)]
+
+
+def _places(banks):
+    return set(i for b in banks for i in b["params"])
+
+
+class _Kind(object):
+    """The pages of one kind of device."""
+
+    def __init__(self, dev, pages):
+        self._pages = pages
+        self._names = [safe(lambda: p.original_name, p.name) for p in dev.parameters]
+        self._place = {n: i for i, n in reversed(list(enumerate(self._names)))}        # the first of two, as Live
+        self._asked, self._now, self._more = {}, None, None
+        self._can = set(self._place.get(n) for _, slots in pages for slot in slots for n in self._can_show(slot))
+
+    def _can_show(self, slot):
+        """All names that this knob can get, in any mode. Not behind a parameter that this device has not."""
+        if not hasattr(slot, "set_parameter_host"):
+            return [str(slot)]
+        cases = safe(lambda: [c["ResultingName"] for c in slot._conditions
+                              if all(x["ConditionName"] in self._place for x in c["ConditionsListName"])], [])
+        return cases + [safe(lambda: slot._default_parameter_name, "")]
+
+    def banks(self, params):
+        if self._now is None or any(params[i]["display"] != d for i, d in self._asked.items()):
+            self._asked = {}
+            host = _Host([_Copy(i, n, p, self._asked) for i, (n, p) in enumerate(zip(self._names, params))])
+            self._now = [{"name": name, "params": [self._look(slot, host) for slot in slots]} for name, slots in self._pages]
+            if self._more is None:
+                self._more = _behind(self._can | _places(self._now), len(params))
+        return self._now + self._more if any(i is not None for i in _places(self._now)) else None
+
+    def _look(self, slot, host):
+        if hasattr(slot, "set_parameter_host"):
+            slot.set_parameter_host(host)
+        return self._place.get(str(slot))
+
+
+def _pages_of(kind):
+    table = _live_table()
+    if not table or kind not in table[0]:
+        return None
+    pages, ours = copy.deepcopy(table[0][kind]), OURS.get(kind, {})
+    return [(str(name), list(ours.get(name) or pages[name][table[1]])[:SIZE])
+            for name in pages.keys() if ours.get(name, "") is not None]
 
 
 class Banks(object):
-    """Of one kind of device, the last that was asked for."""
-
     def __init__(self):
-        self._of = None
+        self._kinds = OrderedDict()        # (class, number of parameters): _Kind, or None
 
     def of(self, dev, params):
         """[{name, params: [a place in params, or None]}]. `params` is what own.device says. None: it has no banks."""
@@ -83,36 +129,19 @@ class Banks(object):
             return safe(lambda: _of_max(dev, len(params)))
         this = (dev.class_name, len(params))
         try:
-            if this != self._of:
-                self._of, self._banks = this, None
-                self._load(dev)
-            if self._pages and (self._banks is None or any(params[i]["display"] != d for i, d in self._asked.items())):
-                self._banks = self._resolve(params)
+            if this not in self._kinds:
+                self._kinds[this] = None
+                while len(self._kinds) > MAX_KINDS:
+                    self._kinds.popitem(last=False)
+                pages = _pages_of(dev.class_name)
+                if pages:
+                    self._kinds[this] = _Kind(dev, pages)
+            self._kinds.move_to_end(this)
+            kind = self._kinds[this]
+            return kind.banks(params) if kind is not None else None
         except Exception:
-            self._pages, self._banks = [], None        # not again and again
-        return self._banks
-
-    def _load(self, dev):
-        self._pages = []
-        table = _live_table()
-        if table and dev.class_name in table[0]:
-            pages = copy.deepcopy(table[0][dev.class_name])
-            ours = OURS.get(dev.class_name, {})
-            self._pages = [(str(name), list(ours.get(name) or pages[name][table[1]])[:SIZE])
-                           for name in pages.keys() if ours.get(name, "") is not None]
-            self._names = [safe(lambda: p.original_name, p.name) for p in dev.parameters]
-            self._place = {n: i for i, n in reversed(list(enumerate(self._names)))}        # the first of two, as Live
-
-    def _resolve(self, params):
-        self._asked = {}
-        host = _Host([_Copy(i, n, p, self._asked) for i, (n, p) in enumerate(zip(self._names, params))])
-        out = [{"name": name, "params": [self._look(slot, host) for slot in slots]} for name, slots in self._pages]
-        return _with_rest(out, len(params)) if any(i is not None for b in out for i in b["params"]) else None
-
-    def _look(self, slot, host):
-        if hasattr(slot, "set_parameter_host"):
-            slot.set_parameter_host(host)
-        return self._place.get(str(slot))
+            self._kinds[this] = None       # not again and again
+            return None
 
 
 def _of_max(dev, total):
@@ -121,7 +150,6 @@ def _of_max(dev, total):
         return {"name": name, "params": [n if 0 <= n < total else None for n in places]}
 
     main = bank(MAIN, "Main")
-    return _with_rest(
-        ([main] if any(n is not None for n in main["params"]) else []) +
-        [bank(i, str(dev.get_bank_name(i)) or "Bank %d" % (i + 1)) for i in range(min(MAX_BANKS, int(dev.get_bank_count())))],
-        total)
+    out = ([main] if any(n is not None for n in main["params"]) else []) + \
+        [bank(i, str(dev.get_bank_name(i)) or "Bank %d" % (i + 1)) for i in range(min(MAX_BANKS, int(dev.get_bank_count())))]
+    return out + _behind(_places(out), total)

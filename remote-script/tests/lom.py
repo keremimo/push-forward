@@ -517,7 +517,7 @@ class Track(Holder):
 
     def _set_arm(self, on):
         self._arm = on
-        WORLD[-1].push_arms()
+        WORLD[-1].push_soon = True
         WORLD[-1].unheard()
 
     def _set_implicit_arm(self, on):
@@ -544,7 +544,14 @@ class Track(Holder):
 
     available_input_routing_types = property(lambda self: self._in.types)
     available_input_routing_channels = property(lambda self: self._in.channels)
-    input_routing_type = property(lambda self: self._in._type, lambda self, v: self._in.set_type(v))
+
+    def _set_input(self, v):
+        if self.raw is not None:
+            self.raw.ended = True
+        self._in.set_type(v)
+
+    raw = None          # the Song, until Live had a moment for a track that is new
+    input_routing_type = property(lambda self: self._in._type, _set_input)
     input_routing_channel = property(lambda self: self._in._chan, lambda self, v: self._in.set_channel(v))
     available_output_routing_types = property(lambda self: self._out.types)
     available_output_routing_channels = property(lambda self: self._out.channels)
@@ -631,13 +638,36 @@ class LomSong(FakeSong):
 
     push = False         # Push's script runs too
 
+    def _automatic(self, t):
+        return bool(getattr(t, "has_midi_input", False)) and hasattr(t, "clip_slots") \
+            and t.input_routing_type.display_name.startswith(("All Ins", "FromPush"))
+
+    def _must_restore(self):
+        """Live's option Exclusive Arm is on. "Press [Note] to arm the track" is on the screen."""
+        sel = self.view.selected_track
+        return self._automatic(sel) and not sel.arm and any(t.arm for t in self.tracks)
+
     def push_arms(self):
-        """Its rule, each time something is selected or armed: only the selected track, and none while one is armed."""
+        """Its rule, each time something is selected: only the selected track, and none while another one is armed."""
+        self.push_soon = False
         if self.push:
+            on = not self._must_restore()
             for t in self.tracks:
-                t.implicit_arm = False
-            if not any(t.arm for t in self.tracks) and hasattr(self.view.selected_track, "clip_slots"):
-                self.view.selected_track.implicit_arm = True
+                t.implicit_arm = on and t is self.view.selected_track and self._automatic(t)
+
+    push_soon = False    # after a change of arm it does that some 10 ms later
+
+    def push_note(self):
+        """A press of Note on the Push."""
+        if self.push and self._must_restore():
+            for t in self.tracks:
+                t.arm = False
+            self.push_arms()
+
+    def push_track(self, t):
+        """A press of a track button on the Push, in the mode of notes. In the mode of clips it only selects."""
+        self.view.selected_track = t
+        self.push_note()
 
     def unheard(self):
         """Live ends a recording at once when its track is not armed any more."""
@@ -689,8 +719,17 @@ class LomSong(FakeSong):
         t = Track({"midi": "MIDI", "audio": "Audio"}[kind], midi=kind == "midi", slots=len(self.tracks[0].clip_slots))
         self.tracks.insert(len(self.tracks) if i == -1 else i, t)
         self.view.selected_track = t
+        t.raw = self
         did("create_track")
         return t
+
+    ended = False
+
+    def breathe(self):
+        """Live's own work between two turns of ours. Seen on a Push, Live 13.0b32: another input for a track that is
+        1 ms old ends Live a moment later. 16 ms are enough."""
+        for t in self.tracks:
+            t.raw = None
 
     def create_midi_track(self, i=-1): return self._make("midi", i)
     def create_audio_track(self, i=-1): return self._make("audio", i)

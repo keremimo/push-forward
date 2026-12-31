@@ -29,6 +29,8 @@ class PlayCase(Base):
         """As Live does it: a tick each 100 ms."""
         for _ in range(int(round(seconds * 10))):
             self.now += 0.1
+            if getattr(self.song, "push_soon", False):
+                self.song.push_arms()
             self.hub.tick()
 
     def pick(self, t, kind, channel):
@@ -687,6 +689,45 @@ class IdTest(PlayCase):
         self.assertNotIn("id", self.ok("track", "list")["tracks"][0])
         self.assertIsNone(self.take()["id"])
         self.assertEqual(self.take()["before"]["type"], "All Ins")
+
+
+
+class RecoveredTest(PlayCase):
+    """Live has done its history again after a crash: our inputs are in it, our marks are not."""
+
+    def kinds(self):
+        return [self.input(t)[0] for t in (self.bass, self.keys)]
+
+    def go_on(self, seconds, track=0):
+        for _ in range(int(seconds * 2)):
+            self.wait(0.5)
+            self.take(track)
+
+    def test_the_first_track_is_the_one_that_the_push_had(self):
+        self.pick(self.bass, PORT, "All Channels")
+        self.pick(self.keys, "FromPush", "All Channels")
+        self.take(1)
+        self.go_on(1, 1)
+        self.assertEqual(self.kinds(), ["All Ins", PORT])
+        self.ok("play", "give")
+        self.wait(6)
+        self.assertEqual(self.kinds(), ["All Ins", "All Ins"])
+
+    def test_undo_behind_it_does_not_bring_our_input_back_for_good(self):
+        self.pick(self.keys, PORT, "All Channels")
+        self.song.begin_undo_step()
+        self.song.end_undo_step()
+        self.song.create_scene(-1)                   # the user's last edit before the crash
+        self.song.begin_undo_step()
+        self.song.end_undo_step()
+        self.take(0)
+        self.go_on(1.5)
+        self.assertEqual(self.kinds(), [PORT, "All Ins"])
+        self.ok("transport", "undo")
+        self.wait(0.3)
+        self.song.create_scene(-1)                   # the user goes on: Redo is over
+        self.go_on(7)
+        self.assertEqual(self.kinds(), [PORT, "All Ins"])
 
 
 if __name__ == "__main__":

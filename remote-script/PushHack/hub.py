@@ -5,9 +5,20 @@
 import time
 
 from . import protocol
-from .errors import CommandError
+from .errors import CommandError, Later
 from .registry import NULL, Registry
 from . import ns as namespaces
+
+
+class _Waiting(object):
+    """A line of a client that goes on in a later tick. go: see Later."""
+
+    def __init__(self, client, line, go=None, turns=0):
+        self.client, self.line, self.go, self.turns = client, line, go, turns
+
+
+class _Gone(object):
+    """In place of a client that has closed its line. What it said before is done, nobody gets the answer."""
 
 
 class Hub(object):
@@ -16,13 +27,14 @@ class Hub(object):
         self._song = None
         self._clock = clock or time.time
         self._tstate = {}   # topic -> [ticks seen, next recompute tick, last value]
-        self._send = send
+        self._send = lambda client, text: None if isinstance(client, _Gone) else send(client, text)
         self._close = close
         self._log = log or (lambda msg: None)
         self.registry = Registry()
         self.registry.log = self._log
         namespaces.register_all(self.registry)
         self._subs = {}    # client -> {topic: last sent data (None = not sent yet)}
+        self._waiting = []
 
     def _get_song(self):
         song = self._live_song()
@@ -31,12 +43,39 @@ class Hub(object):
         except Exception:          # the old one is gone
             other = True
         if other:
+            self._end_waiting()
             self.registry.new_set()
         self._song = song
+        self.registry.start(song)
         return song
 
     # ---- input ----
     def on_line(self, client, line):
+        if any(w.client is client for w in self._waiting):      # one after the other
+            self._waiting.append(_Waiting(client, line))
+        else:
+            self._run(client, line)
+
+    def _go_on(self):
+        """What waited, in the order it came. Who has to wait again keeps the rest of his."""
+        waiting, self._waiting = self._waiting, []
+        while waiting:
+            w = waiting.pop(0)
+            if any(x.client is w.client for x in self._waiting):
+                self._waiting.append(w)
+            else:
+                self._run(w.client, w.line, w.go, w.turns)
+
+    def _end_waiting(self):
+        """Another Set is open: the numbers of tracks in what waits mean others there."""
+        waiting, self._waiting = self._waiting, []
+        for w in waiting:
+            msg = protocol.decode(w.line)
+            self._send(w.client, protocol.err(msg.get("id") if msg else None, "bad_track"))
+
+    MAX_TURNS = 20      # a client never waits for ever
+
+    def _run(self, client, line, go=None, turns=0):
         msg = protocol.decode(line)
         if msg is None:
             self._send(client, protocol.err(None, "bad_json"))
@@ -48,7 +87,8 @@ class Hub(object):
             self._send(client, protocol.err(req_id, "no_cmd"))
             return
         if ns is None:
-            self._builtin(client, req_id, cmd, msg)
+            if not isinstance(client, _Gone):
+                self._builtin(client, req_id, cmd, msg)
             return
         fn = self.registry.find_command(ns, cmd)
         if fn is None:
@@ -57,8 +97,18 @@ class Hub(object):
             return
         try:
             song = self._get_song()
-            self.registry.before(song, ns, cmd, msg, client)
-            data = fn(song, msg)
+            if go is None:
+                self.registry.before(song, ns, cmd, msg, client)
+                data = fn(song, msg)
+            else:
+                data = go(song)
+        except Later as e:
+            if turns < self.MAX_TURNS:
+                self._waiting.append(_Waiting(client, line, e.go, turns + 1))
+                return
+            self._log("PushHack: %s.%s waited too long" % (ns, cmd))
+            self._send(client, protocol.err(req_id, "failed"))
+            return
         except CommandError as e:
             self._send(client, protocol.err(req_id, e.code, e.data))
             return
@@ -96,6 +146,7 @@ class Hub(object):
     def tick(self):
         """Run tick hooks and push changed topics."""
         song = self._get_song()
+        self._go_on()
         for fn in self.registry.tick_fns():
             try:
                 fn(song)
@@ -141,3 +192,7 @@ class Hub(object):
 
     def drop_client(self, client):
         self._subs.pop(client, None)
+        gone = _Gone()
+        for w in self._waiting:
+            if w.client is client:
+                w.client = gone

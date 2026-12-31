@@ -45,6 +45,89 @@ class HoldTest(PlayCase):
     def marked(self):
         return [t.name for t in self.song.tracks if t.get_data(hold.MARK, None)]
 
+    def hears(self):
+        return [t.name for t in self.song.tracks if t.arm or t.implicit_arm]
+
+    def push_records(self):
+        slot = self.keys.clip_slots[1]
+        slot.clip = Clip("theirs")
+        slot.clip.is_recording = slot.clip.is_playing = True
+        self.keys.playing_slot_index = 1
+        return slot.clip
+
+    def test_a_recording_on_the_push_goes_on_when_ours_begins_and_ends(self):
+        theirs = self.push_records()
+        self.ok("session", "record", track=0, scene=0)
+        self.play(0.3)
+        ours = self.records()
+        self.play(1)
+        self.assertTrue(theirs.is_recording and ours.is_recording)
+        self.ends(ours)
+        self.play(1)
+        self.assertEqual((theirs.is_recording, self.bass.arm, self.keys.arm, self.marked()), (True, False, False, []))
+        self.assertEqual(self.hears(), ["Bass", "Keys"])
+
+    def test_the_same_when_somebody_else_began_ours(self):
+        theirs, ours = self.push_records(), self.records()
+        self.play(1)
+        self.assertTrue(theirs.is_recording and ours.is_recording)
+
+    def test_note_on_the_push_does_not_end_it(self):
+        clip = self.records()
+        self.play(0.3)
+        self.song.push_note()
+        self.play(0.3)
+        self.assertTrue(clip.is_recording and self.bass.arm)
+        self.select(self.other)
+        self.play(0.1)
+        self.song.push_note()
+        self.play(0.3)
+        self.assertTrue(clip.is_recording and self.bass.arm)
+        self.assertEqual(self.hears(), ["Bass", "Other"])
+
+    def test_a_track_button_of_the_push_ends_it_and_nothing_is_left(self):
+        clip = self.records()                        # Live's rule for the mode of notes. We cannot help it
+        self.play(0.3)
+        self.song.push_track(self.other)
+        self.play(1)
+        self.assertEqual((clip.is_recording, [t.arm for t in self.song.tracks], self.marked()), (False, [False] * 4, []))
+        self.assertEqual(self.hears(), ["Bass", "Other"])
+
+    def test_the_user_takes_the_arm_off_on_the_pushs_track(self):
+        clip = self.records()
+        self.play(0.3)
+        self.ok("track", "set", track=1, arm=False)
+        self.play(1)
+        self.assertEqual((self.keys.arm, clip.is_recording), (False, True))
+
+    def test_the_user_arms_the_pushs_track(self):
+        clip = self.records()
+        self.play(0.3)
+        self.ok("track", "set", track=1, arm=True)
+        self.ends(clip)
+        self.play(1)
+        self.assertEqual((self.keys.arm, self.bass.arm, self.marked()), (True, False, []))
+
+    def test_an_arm_of_a_saved_set_is_taken_over(self):
+        self.bass.set_data(hold.MARK, True)          # saved while it recorded, and just opened
+        self.bass.arm = True
+        self.ok("session", "record", track=0, scene=0)
+        clip = self.records()
+        self.play(8)                                 # the sweep comes
+        self.assertTrue(clip.is_recording and self.bass.arm and self.keys.arm)
+        self.ends(clip)
+        self.play(1)
+        self.assertEqual(([t.arm for t in self.song.tracks], self.marked()), ([False] * 4, []))
+
+    def test_the_pushs_track_is_deleted(self):
+        clip = self.records()
+        self.play(0.3)
+        self.song.tracks.remove(self.keys)
+        self.keys._live_ptr = 0
+        self.select(self.other)
+        self.play(0.5)
+        self.assertTrue(clip.is_recording and self.other.arm)
+
     def test_it_goes_on_when_the_push_selects_other_tracks(self):
         self.fired()
         self.play(0.1)
@@ -54,8 +137,7 @@ class HoldTest(PlayCase):
             self.select(t)
             self.assertTrue(clip.is_recording, t.name)
             self.play(0.2)
-            self.assertEqual([x.name for x in self.song.tracks if x.implicit_arm],
-                             ["Bass"] + ([t.name] if t in (self.keys, self.other) else []))
+            self.assertEqual(self.hears(), ["Bass"] + ([t.name] if t in (self.keys, self.other) else []))
         self.ends(clip)
         self.play(1)
         self.assertEqual((self.bass.arm, self.bass.implicit_arm, self.other.implicit_arm, self.marked()),
@@ -172,20 +254,20 @@ class HoldTest(PlayCase):
         self.song.push = False
         self.select(self.other)
         self.play(0.1)
-        self.assertTrue(self.bass.implicit_arm and self.other.implicit_arm)
+        self.assertEqual(self.hears(), ["Bass", "Other"])
 
     def test_the_user_has_another_track_armed(self):
         self.other.arm = True
+        self.play(0.2)
         clip = self.records()
         self.play(0.3)
         self.assertEqual((self.keys.implicit_arm, self.bass.arm), (False, True))
         self.other.arm = False
-        self.play(0.1)
-        self.assertTrue(self.keys.implicit_arm)
-        self.other.arm = True                        # Push's script does not run each time
-        self.keys._implicit_arm = True
-        self.play(0.1)
-        self.assertEqual((self.keys.implicit_arm, self.other.arm, clip.is_recording), (False, True, True))
+        self.play(0.2)
+        self.assertEqual(self.hears(), ["Bass", "Keys"])
+        self.other.arm = True
+        self.play(0.2)
+        self.assertEqual((self.hears(), self.keys.arm, clip.is_recording), (["Bass", "Other"], False, True))
 
     def test_the_last_track_of_the_push_is_let_go(self):
         self.records()
@@ -193,7 +275,7 @@ class HoldTest(PlayCase):
         self.song.push = False
         self.select(self.other)
         self.play(0.1)
-        self.assertEqual((self.keys.implicit_arm, self.other.implicit_arm), (False, True))
+        self.assertEqual((self.keys.arm, self.other.arm), (False, True))
 
     def test_the_add_on_is_killed(self):
         clip = self.records()
@@ -261,6 +343,25 @@ class HoldTest(PlayCase):
         self.ok("session", "record", track=0, scene=0)
         self.play(1)
         self.assertEqual((clip.is_overdubbing, self.bass.arm), (False, False))
+
+    def test_overdub_leaves_a_recording_on_the_push_alone(self):
+        theirs = self.push_records()
+        clip = self.bass.clip_slots[0].clip = Clip("old")
+        clip.is_playing, self.bass.playing_slot_index = True, 0
+        self.ok("session", "record", track=0, scene=0)
+        self.play(1)
+        self.assertTrue(theirs.is_recording and clip.is_overdubbing)
+        self.assertEqual(self.hears(), ["Bass", "Keys"])
+
+    def test_overdub_while_we_hold_a_track_of_the_push(self):
+        self.records()
+        self.play(0.3)                               # keys has an arm of ours
+        clip = self.bass.clip_slots[1].clip = Clip("old")
+        clip.is_playing, self.bass.playing_slot_index = True, 1
+        self.ok("session", "record", track=0, scene=1)
+        self.assertEqual([s.has_clip for s in self.keys.clip_slots], [False] * 3)
+        self.play(0.3)
+        self.assertTrue(self.keys.arm)
 
     def test_overdub_that_somebody_else_started(self):
         clip = self.bass.clip_slots[0].clip = Clip("old")

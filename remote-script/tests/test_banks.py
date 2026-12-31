@@ -19,6 +19,8 @@ class Slot(object):
 
     def __init__(self, name, when, value, other):
         self.name, self.when, self.value, self.other, self.now = name, when, value, other, ""
+        self._default_parameter_name = other
+        self._conditions = [{"ResultingName": name, "ConditionsListName": [{"ConditionName": when, "Predicate": None}]}]
 
     def set_parameter_host(self, host):
         p = next((p for p in host.parameters if p.original_name == self.when), None)
@@ -66,14 +68,48 @@ class BankTest(OwnCase):
 
     def test_what_is_in_no_bank_comes_behind_them(self):
         """Seen on a Push: 8 of Meld's 129 parameters are in Live's table."""
-        self.assertEqual(self.all()[2:], [{"name": "More 1", "params": [2, 4, 5]}])       # all but Device On
-        self.synth.parameters[2].value = 1.0
-        self.assertEqual(self.all()[2:], [{"name": "More 1", "params": [2, 5]}])          # 4 is in Main now
+        self.assertEqual(self.all()[2:], [{"name": "More 1", "params": [2, 5]}])   # 0 is Device On, 4 can be in Main
         for i in range(8):
             p = Param("Extra %d" % i, 0.0)
             p.original_name = p.name
             self.synth.parameters.append(p)
         self.assertEqual(self.all()[2:], [{"name": "More 1", "params": [2, 5, 6, 7, 8, 9, 10, 11]}, {"name": "More 2", "params": [12, 13]}])
+
+    def more(self):
+        return [b for b in self.all() if b["name"].startswith("More ")]
+
+    def test_what_comes_behind_does_not_move_when_a_mode_changes(self):
+        """A finger can be on one of those knobs."""
+        self.table({"Synth": {"Main": {"Parameters": ("Freq", Slot("Rate", "Mode", "sync", "Reso"))}}})
+        before = self.more()
+        self.assertEqual(before, [{"name": "More 1", "params": [2, 5]}])      # not the hidden one of Rate and Reso
+        self.synth.parameters[2].value = 1.0
+        self.assertEqual(self.more(), before)
+
+    def test_the_same_with_a_table_of_a_newer_live(self):
+        slot = Slot("Rate", "Mode", "sync", "Reso")
+        del slot._conditions, slot._default_parameter_name
+        self.table({"Synth": {"Main": {"Parameters": ("Freq", slot)}}})
+        before = self.more()
+        self.synth.parameters[2].value = 1.0
+        self.assertEqual(self.more(), before)
+
+    def test_two_devices_in_turn_need_the_table_once_each(self):
+        copies = []
+        old = banks.copy.deepcopy
+        banks.copy.deepcopy = lambda x: copies.append(1) or old(x)
+        self.addCleanup(setattr, banks.copy, "deepcopy", old)
+        two = Device("Two", [Param("Device On", 1.0), Param("Freq", 0.2)])
+        two.class_name = "Other"
+        for p in two.parameters:
+            p.original_name = p.name
+        self.module.BANK_DEFINITIONS["Other"] = {"Main": {"Parameters": ("Freq",)}}
+        b = banks.Banks()
+        said = lambda d: [{"name": p.name, "display": str(p.value), "v": p.value} for p in d.parameters]
+        for _ in range(3):
+            for d in (self.synth, two):
+                self.assertTrue(b.of(d, said(d)))
+        self.assertEqual(len(copies), 2)
 
     def test_nothing_is_left(self):
         self.module.BANK_DEFINITIONS["Synth"] = {"Main": {"Parameters": ("Freq", "Mode", "Reso", "Rate")}}

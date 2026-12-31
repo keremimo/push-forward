@@ -28,6 +28,7 @@ class Registry(object):
         self.busy = lambda: False              # such an edit runs
         self.before = lambda song, ns, cmd, msg, client: None      # called before each command
         self.part = lambda song: False         # what comes next is a step of Undo of its own. False: not now
+        self.start = lambda song: None         # called before anything is done with a Set
         self._forgets = []
 
     def command(self, ns, name, fn):

@@ -133,6 +133,8 @@ Routing is set by display name ("Ext. In", "1/2", "Main"; case does not matter).
 
 `ensure {kind: "audio"|"midi", name, <routing keys>, monitoring}` finds the track called `name`, or creates it, and sets its routing and monitoring (monitoring: 0 In, 1 Auto, 2 Off). It returns `{track, created, changed, routing}`. Calling it again does not create a second track. If a track of that name exists but is the other kind, it fails with `wrong_track_kind`. If the routing fails after the track was created, the new track stays and the next call finds it. This changes the user's Set: call it because the user asked for it, not silently on every start.
 
+Live ends if a track gets another input in the moment in which it was made (seen with Live 13.0b32, also in an empty Set). So `ensure`, `set_routing` and `play.take` wait for two ticks when the track is new and an input is to be set: the answer comes about 0.2 seconds later, and the other commands of the same client wait behind it. If another Set is opened meanwhile, the answer is `bad_track`. You do not have to do anything for this. Scripts before 0.7.0 do not wait: there, make the track without an input, and send `set_routing` 0.2 seconds later.
+
 ### play
 For an add-on with pads of its own, which plays one track beside the Push. `take {track, input, apart}`: the track gets the MIDI port `input`
 as its input. It sounds without its Arm button, together with its clips, and an empty slot of it records. The answer has `track`, `id`, `before`
@@ -157,8 +159,11 @@ A track with the input **All Ins** hears your notes too when it is selected on t
 input as long as it is selected and you play. A keyboard on another MIDI port does not reach that track then. `"apart": false` turns this off.
 
 While a clip records on the track that you play, or is about to, the script turns on the track's Arm button. Without it, the recording ends when the user selects another
-track on the Push. When the recording has ended, the script turns Arm off again. An Arm that the user turned on stays, and one that the user turns off stays off. The recording goes on
+track on the Push. The MIDI track that is selected on the Push gets Arm too in that time. Else the Push takes its own track for not armed: its pads are silent, and its **Note** button ends your recording.
+A recording on the Push and one of yours can go on together. When the recording has ended, the script turns Arm off again. An Arm that the user turned on stays, and one that the user turns off stays off. The recording goes on
 after `give`, and also if the add-on ends. This is for clips, not for a recording in the arrangement. `track.get` and the topics say `arm: true` in that time.
+
+One case ends your recording: the Push is in Note mode, and the user presses the button of another MIDI track on it. The Push then takes Arm off all tracks. This is a rule of the Push. It does the same to a recording of its own.
 
 Errors: `bad_track`, `wrong_track_kind`, `track_frozen`, `bad_routing`, `bad_arg`. Give your notes an end before `give` or another track.
 
@@ -346,7 +351,7 @@ The data is in the topics:
 |---|---|
 | `own.window` | `{track, scene, total_tracks, total_scenes, tracks, scenes, grid}`. `tracks`: `{id, ref, name, color, kind, playing, fired, arm, mute, solo}`. `scenes`: `{id, name, color, triggered}`. `grid[scene][track]`: `{id, name, color, playing, triggered, recording, midi}`, `null` (empty) or `false` (empty, no stop button) |
 | `own.track` | as `track.get` without `meters`, and `devices: [{id, name, class, type, on, chains, drums, instrument}]` (`type`: 1 instrument, 2 audio effect, 4 MIDI effect; `chains`: how many; `instrument`: only for a rack, the class of the first instrument in it, or `null`), `drum_rack` (the `id` of the first one, also in a rack), `playing_slot`, `fired_slot`, `clip_id`. `volume`, `pan` and `sends` have `id` and `auto` |
-| `own.device` | `{id, name, class, type, on, track, index, path, params, chains, drums, macros, parent, siblings, banks}`. `banks`: `[{name, params}]`, the pages of Live's table for control surfaces: `params` are up to 8 places in the list `params` of this message, `null` is an empty knob. Parameters that are on no page of the table come behind it, on `More 1`, `More 2` and so on. A knob can change with the value of another parameter. No `banks` for racks, plugins, devices that Live has no pages for, and Max devices without banks. `params`: as `device.params`, with `id`, `default` and `auto` (0 no automation, 1 it plays, 2 turned by hand). `path`: the racks and chains around it, from the track down. `chains`: `{id, name, color, mute, solo, volume, devices}`, no `volume` if there are more than 32. `devices` and `siblings`: `{id, name, type, on, chains}`. `parent`: `{device_id, chain_id}` or `null` |
+| `own.device` | `{id, name, class, type, on, track, index, path, params, chains, drums, macros, parent, siblings, banks}`. `banks`: `[{name, params}]`, the pages of Live's table for control surfaces: `params` are up to 8 places in the list `params` of this message, `null` is an empty knob. Parameters that are on no page of the table come behind it, on `More 1`, `More 2` and so on. These pages stay the same when a mode of the device changes. They have no parameter that the table shows in another mode only. A knob can change with the value of another parameter. No `banks` for racks, plugins, devices that Live has no pages for, and Max devices without banks. `params`: as `device.params`, with `id`, `default` and `auto` (0 no automation, 1 it plays, 2 turned by hand). `path`: the racks and chains around it, from the track down. `chains`: `{id, name, color, mute, solo, volume, devices}`, no `volume` if there are more than 32. `devices` and `siblings`: `{id, name, type, on, chains}`. `parent`: `{device_id, chain_id}` or `null` |
 | `own.clip` | `{id, track, scene, name, color, midi, length, looping, loop_start, loop_end, start, end, signature, launch_mode, launch_quantization, legato, muted, playing, triggered, recording, overdub, automation}`, and for audio `warping, warp_mode, gain, gain_text, pitch, fine` |
 | `own.play` | `{playing, beat, tempo, pos}`: `pos` is the place in the own clip, in beats, or `null` |
 | `own.notes` | `{clip_id, from, to, notes: [[id, pitch, start, length, velocity, mute, chance]]}`. 2000 at most, then `more: true` |
@@ -419,6 +424,7 @@ topics went on.
 Script 0.7.0, Live 13.0b32 (AbletonOS 4.2), a small test Set: all commands and topics of `own`, `undo`, and the new ones of `session`, `clip`,
 `device`, `track`, `notes`, `transport` and `browser`, with the steps of Undo of each. In that Live, a recording that a script
 deletes, and then Undo, ended Live if both were in one step. Since 0.7.0 they are two steps.
+A new track that got another input 1 ms after it was made ended Live each time. After 16 ms and more it never did (60 tracks). With the wait of 0.7.0, 60 new tracks with an input, sent as fast as possible, did no harm.
 
 Times in Live on that Push, for one build: `own.window` 0.6 ms for 8 x 8, 2 ms for 16 x 16 and 31 ms for 64 x 64 full of clips (so it comes about every
 0.7 seconds then), `own.track` 0.5 ms, `own.device` 1 ms with 195 parameters and 4.5 ms for a drum rack with 128 chains, `own.drums` 0.2 to 0.6 ms, the others 0.1 ms.

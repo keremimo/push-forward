@@ -349,6 +349,15 @@ Do not show the copied address to others: for a short time it is like a password
 
 The full guide is in [docs/vst3-on-push3.md](docs/vst3-on-push3.md).
 
+## A Push 2 beside the Push 3
+A Push 2 on the USB-A port of your Push can control the same Live, with a view of its own: another track, another clip, other devices. This needs the add-on **Push 2**: install it from the Catalog. The PushHack Remote Script must be on in Live, see the next section.
+
+1. Install **Push 2** from the Catalog.
+2. Plug the Push 2 into the USB-A port. After you switch on the Push, wait about 30 seconds.
+3. Plug in the power supply of the Push 2, if you have it. The USB port alone cannot feed all its lights: without the supply the lights are dim, and the Push 2 can switch off for a moment.
+
+What each button does is in the [guide of the add-on](https://github.com/keremimo/push-forward-push2#readme).
+
 ## Additional Set up
 Some add-ons required additional set up to work properly. Please follow these instructions.
 

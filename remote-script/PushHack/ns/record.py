@@ -4,7 +4,7 @@
 # not on the next bar, and the loop gets its length when the recording has ended.
 
 from .common import bad, id_of, parent_of, safe, slot_of, to_float
-from .hold import hold
+from .hold import hold, records
 
 MAX_LENGTH = 1024.0
 BAR, BEAT = 4, 7                      # Song.clip_trigger_quantization
@@ -27,16 +27,22 @@ def _launch(song, length):
 
 def _overdub_on(song, slot):
     """Live's switch is for all armed tracks. One without a clip that plays would record a new one: the track
-    selected on the Push is armed too, so not that one for this moment."""
+    selected on the Push is armed too, so not that one for this moment. One that records stays: its recording ends
+    with the arm, and it gets no new one. An arm of the user stays too."""
     track = parent_of(slot)
     hold.begins(song, slot, slot.clip)
-    others = [t for t in song.tracks if t != track and safe(lambda: t.implicit_arm, False)]
-    for t in others:
+    others = [(t, safe(lambda: t.arm, False)) for t in song.tracks if t != track and not hold.is_of_the_user(t)
+              and (safe(lambda: t.arm, False) or safe(lambda: t.implicit_arm, False)) and not records(t)]
+    for t, armed in others:
         t.implicit_arm = False
+        if armed:
+            t.arm = False
     try:
         song.session_record = True
     finally:
-        for t in others:
+        for t, armed in others:
+            if armed:
+                t.arm = True
             t.implicit_arm = True
 
 

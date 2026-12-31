@@ -24,6 +24,9 @@ class Base(unittest.TestCase):
         msg = {"id": 1, "ns": ns, "cmd": cmd}
         msg.update(kw)
         self.hub.on_line(self.client, json.dumps(msg).encode())
+        for _ in range(3):              # a new track gets its input some ticks later: see born
+            if not self.sent:
+                self.hub.tick()
         return self.sent[0]
 
     def ok(self, ns, cmd, **kw):

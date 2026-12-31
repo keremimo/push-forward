@@ -22,7 +22,8 @@
 
 import time
 
-from ..errors import CommandError
+from ..errors import CommandError, Later
+from .born import born
 from .common import bad, id_of, index_of, safe, track_of
 from .hold import hold
 from .past import Past, input_of
@@ -109,6 +110,13 @@ class Given(object):
                 x.back = True
                 safe(lambda: _put_back(x.track, x.before, x.port))
                 self.add(x)
+
+
+class Mended(object):
+    """A track that got its input back after a crash: an Undo can take that back."""
+
+    def __init__(self, t, port):
+        self.track, self.port, self.before, self.back = t, port, {"type": "", "channel": ""}, False
 
 
 class Loan(object):
@@ -243,6 +251,8 @@ class Play(object):
             loan = self._push = None
         to = sel if self._apart and sel != own and kind_of(song, sel) == "midi" and input_of(sel) == ALL_INS \
             and _has(sel, FROM_PUSH) else None
+        if to is not None and born.is_new(to):
+            return
         if loan is not None or to is not None:
             self._past.set(song, lambda: self._lend(song, to))
 
@@ -265,6 +275,8 @@ class Play(object):
                 raise CommandError("bad_routing", {
                     "side": "input", "what": "type", "want": [port], "changed": [],
                     "options": _names(_available(t, "input", "types") or [])})
+            if born.any_new(song):          # other tracks can get an input back with it
+                raise Later()
             self._see(song)
             self._past.set(song, lambda: self._change(song, t, port))
         self._apart = msg.get("apart", True) is not False
@@ -284,8 +296,9 @@ class Play(object):
         if self._first:
             self._first = False
             for x, kind in self._recovered(song, port):
-                if x != t:
+                if x != t or kind != port:         # t with Push's port: else it would get that one back later
                     safe(lambda: _put_back(x, {}, kind))
+                    self._given.add(Mended(x, kind))
         self._give(song)
         self._given.look(song)
         self._own = Loan(t, port, self._given)
@@ -314,7 +327,7 @@ class Play(object):
             self._sweep(song)
 
     def _sweep(self, song):
-        left = [t for t in song.tracks if not self._held(t) and isinstance(safe(lambda: t.get_data(MARK, None)), dict)]
+        left = [t for t in song.tracks if not self._held(t) and not born.is_new(t) and isinstance(safe(lambda: t.get_data(MARK, None)), dict)]
         if left or self._given.waits(song):
             self._past.set(song, lambda: self._tidy(song, left))
 

@@ -1,19 +1,45 @@
 # hold: a real arm on the track of play while it records.
 #
-# play's implicit_arm is not enough for that: Push's script takes it off each time something is selected, and Live ends
-# the recording at once, before our next tick. Seen on a Push: the clip was cut. With `arm` the recording goes on.
+# play's implicit_arm is not enough for that: Push's script takes it off each time something is selected, and a track
+# that has neither arm for a moment has lost its recording, also if one comes back at once. Seen on a Push.
 #
-# But while a track is armed, Push's script gives implicit_arm to none, and the pads of the Push are silent. So as long
-# as the arm is ours, we give it to the track that is selected there.
+# But an armed track that is not the selected one wakes a rule of Push's script (Live's option Exclusive Arm is on):
+# it takes implicit_arm off all tracks, so the pads of the Push are silent and what it records ends, and Note takes
+# arm off all, so what we record ends. So the track that is selected on the Push gets an arm of ours too, before ours.
 #
-# This goes on until the recording has ended, also when the add-on is gone. The arm is marked in the Set: one that was
-# saved meanwhile loses it when it is opened.
+# One way to lose the recording is left, and we cannot help it: the button of another MIDI track, in the mode of notes.
+# Push's script takes arm off all tracks and selects in one go. It means to: with one Push that ends a recording too.
+#
+# This goes on until the recording has ended, also when the add-on is gone. Our arms are marked in the Set: one that was
+# saved meanwhile loses them when it is opened.
 
 from .common import id_of, parent_of, safe
 
 MARK = "pushhack.arm"
 KEEP = 3                # ticks. Between "about to" and "records" Live can say neither
 SWEEP = 50
+
+
+def _is_marked(t):
+    return bool(safe(lambda: t.get_data(MARK, None)))
+
+
+def _put(t):
+    """False: somebody else has armed it."""
+    if t.arm and not _is_marked(t):
+        return False
+    safe(lambda: t.set_data(MARK, True))           # first: Live can end between the two
+    if not t.arm:
+        t.arm = True
+    return True
+
+
+def _forget(t):
+    safe(lambda: t.set_data(MARK, None))
+
+
+def records(t):
+    return any(safe(lambda: s.clip.is_recording, False) for s in safe(lambda: t.clip_slots, ()) if s.has_clip)
 
 
 class _Recording(object):
@@ -24,15 +50,13 @@ class _Recording(object):
         self.idle = 0
 
     def arm(self):
-        if not self.track.arm:
-            safe(lambda: self.track.set_data(MARK, True))      # first: Live can end between the two
-            self.track.arm = self.ours = True
+        self.ours = self.ours or _put(self.track)
 
     def let_go(self):
         """The arm is somebody else's from now on, or off."""
         if self.ours:
             self.ours = False
-            safe(lambda: self.track.set_data(MARK, None))
+            _forget(self.track)
 
     def runs(self):
         """It records, or is about to."""
@@ -54,7 +78,7 @@ class Hold(object):
 
     def forget(self):
         self._all = []
-        self._lent = None                  # the track of the Push that has implicit_arm from us
+        self._lent = None                  # the track of the Push that has an arm from us
         self._ticks = 0
 
     def _of(self, t):
@@ -72,36 +96,48 @@ class Hold(object):
             return
         x = self._of(t) or self._add(t)
         x.slot, x.overdub, x.idle = slot, overdub, 0
+        self._arm(song, x)
+
+    def _arm(self, song, x):
+        if not x.track.arm or _is_marked(x.track):
+            self._beside(song, x.track)
         x.arm()
-        self._beside(song)
 
     def look(self, song):
         """A recording on the track of play that somebody else began."""
         t = self.played()
         if t is not None and id_of(t) is not None and self._of(t) is None and _Recording(t).runs():
-            self._add(t).arm()
-            self._beside(song)
+            self._arm(song, self._add(t))
 
     def by_a_client(self, t):
         """track.set has set arm: it is the user's now."""
         x = self._of(t)
         if x is not None:
             x.let_go()
+        if t == self._lent:
+            _forget(t)
 
-    def _beside(self, song):
-        """Push's rule, as if our arm were not there."""
-        ours = [x.track for x in self._all if x.ours]
-        if not ours:
-            self._lent = None
-            return
-        sel = song.view.selected_track
-        free = safe(lambda: sel.has_midi_input, False) \
-            and not any(safe(lambda: t.arm, False) and t not in ours for t in song.tracks)
-        old, self._lent = self._lent, sel if free else None
-        if old is not None and old != self._lent and old != self.played():
-            safe(lambda: setattr(old, "implicit_arm", False))
-        if free and not sel.implicit_arm:
-            sel.implicit_arm = True
+    def is_of_the_user(self, t):
+        """Somebody else than we has armed it."""
+        return safe(lambda: t.arm, False) and not _is_marked(t)
+
+    def _beside(self, song, coming=None):
+        """The track that is selected on the Push gets an arm too. Not while the user has one armed."""
+        ours = [x.track for x in self._all if x.ours or x.track == coming]
+        old, sel = self._lent, song.view.selected_track
+        new = sel if ours and sel not in ours and safe(lambda: sel.has_midi_input, False) \
+            and not any(self.is_of_the_user(t) and t not in ours for t in song.tracks) else None
+        if new == old:
+            return                         # also if the user took it off
+        self._lent = new
+        if new is not None:
+            _put(new)                      # before the old one goes: never a moment with only ours
+        if old is not None and old not in ours and _is_marked(old):
+            if old == sel:
+                old.implicit_arm = True    # it can record
+            if old.arm:
+                old.arm = False
+            _forget(old)
 
     def _end(self, x):
         self._all.remove(x)
@@ -130,9 +166,9 @@ class Hold(object):
     def _sweep(self, song):
         for t in song.tracks:
             x = self._of(t)
-            if not (x and x.ours) and safe(lambda: t.get_data(MARK, None)):
+            if not (x and x.ours) and t != self._lent and _is_marked(t):
                 safe(lambda: setattr(t, "arm", False))
-                safe(lambda: t.set_data(MARK, None))
+                _forget(t)
 
 
 hold = Hold()

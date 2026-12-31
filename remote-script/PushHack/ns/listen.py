@@ -11,6 +11,7 @@
 # sounds nothing; its monitoring is Off while nobody listens.
 
 from ..errors import CommandError
+from .born import born
 
 LISTEN_NAME = "Stacks Listen"
 MONITOR_IN = 0
@@ -65,6 +66,8 @@ class Listen(object):
             self.on, self.src = False, None
             return
         sel = song.view.selected_track
+        if born.is_new(lt) or born.is_new(sel):      # the next tick asks again
+            return
         if sel == lt or sel == self.src or not getattr(sel, "has_midi_input", False):
             return
         if self.point_input(lt, sel):

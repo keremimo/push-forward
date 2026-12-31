@@ -6,6 +6,7 @@
 # strings come from Live.
 
 from ..errors import CommandError
+from .born import born
 from .common import (bad, clamp, color_int, id_of, index_of, known, safe, to_float, to_int,
                      track_of)
 from .hold import hold
@@ -249,6 +250,10 @@ def _apply_routing(t, kind, msg):
 ROUTING_KEYS = ("input_type", "input_channel", "output_type", "output_channel")
 
 
+def _sets_input(msg):
+    return "input_type" in msg or "input_channel" in msg
+
+
 def set_routing(song, msg):
     """Set any of input_type, input_channel, output_type, output_channel, by
     display name. The type is set before the channel, because the channels Live
@@ -258,6 +263,8 @@ def set_routing(song, msg):
     t = track_of(song, msg.get("track"))
     if not any(k in msg for k in ROUTING_KEYS):
         raise bad("no_changes")
+    if _sets_input(msg):
+        born.wait(t)
     changed = _apply_routing(t, kind_of(song, t), msg)
     return {"changed": changed, "routing": routing(song, {"track": msg.get("track")})}
 
@@ -290,16 +297,28 @@ def ensure(song, msg):
     elif kind == "audio" and safe(lambda: found.has_midi_input, False) or \
             kind == "midi" and not safe(lambda: found.has_midi_input, False):
         raise bad("wrong_track_kind")   # a track of that name exists, but it is the other kind
-    ref = ref_of(song, found)
-    changed = _apply_routing(found, kind_of(song, found), msg)
-    if "monitoring" in msg:
-        v = to_int(msg["monitoring"])
-        if v not in (0, 1, 2):
-            raise bad("bad_arg")
-        found.current_monitoring_state = v
-        changed.append("monitoring")
-    return {"track": ref, "created": created, "changed": changed,
-            "routing": routing(song, {"track": ref})}
+
+    def finish(song):
+        ref = ref_of(song, found)
+        changed = _apply_routing(found, kind_of(song, found), msg)
+        if "monitoring" in msg:
+            v = to_int(msg["monitoring"])
+            if v not in (0, 1, 2):
+                raise bad("bad_arg")
+            found.current_monitoring_state = v
+            changed.append("monitoring")
+        return {"track": ref, "created": created, "changed": changed,
+                "routing": routing(song, {"track": ref})}
+
+    def later(song):
+        if id_of(found) is None:            # deleted meanwhile
+            raise bad("bad_track")
+        born.wait(found, later)
+        return finish(song)
+
+    if _sets_input(msg):
+        born.wait(found, later)
+    return finish(song)
 
 
 def reset(song, msg):
