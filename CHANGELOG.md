@@ -30,6 +30,7 @@ between minor versions).
 - While an update of this software waits, button 8 in the tabs PLUGINS and PRESETS does its own work again (VST3 scanning, LIVE). Before, UPDATE took it. UPDATE is in the other tabs.
 - A long path in FILES and "Refreshing..." in BROWSER no longer show a wrong character on the Push.
 - The CATALOG tab writes "removing", "enabling" and "disabling" without a spelling mistake.
+- A pad's slide (MPE) reaches Live while an app has the screen and leaves the pads to Live. Before, only pitch bend and pressure did. Restart the Push once after the update.
 
 ## [1.2.0] - 2026-12-31
 

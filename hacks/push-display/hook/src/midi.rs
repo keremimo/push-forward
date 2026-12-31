@@ -24,7 +24,7 @@ const SLIDE_CC: u32 = 74;
 pub struct Pass {
     pub cc: [u8; 11], // CC 0-87
     pub hi: [u8; 5],  // CC 88-127
-    pub pads: bool,   // pads, pressure, strip
+    pub pads: bool,   // pads, pressure, slide, strip
     /// these pads stay the hack's. Live gets the other pads, their pressure, and the strip.
     /// counts only with pads off: pads on gives Live all, as ever.
     pub region: Option<Region>,
@@ -126,7 +126,7 @@ fn param(event: &[u8; EVENT]) -> u32 {
 /// pad of the hack that is held while Live gets the pads ends nothing in Live. a finger of the hack
 /// keeps its MPE channel until it lifts.
 ///
-/// else, no region: as the hook did before regions. with a region:
+/// else, no region: as the hook did before regions, and slide goes with the pads. with a region:
 /// - pad outside: Live's, with its pressure. inside: the hack's.
 /// - strip: Live's.
 /// - bend, pressure and slide on a channel above 1 (MPE): Live's, unless a finger of ours has the
@@ -174,7 +174,7 @@ pub fn input(p: Option<&Pass>, held: &mut Held, event: &[u8; EVENT]) -> bool {
             }
             match split {
                 Some(_) => slide || cc_passes(p, cc) || cc == STRIP_MOD_CC,
-                None => cc_passes(p, cc) || (p.pads && cc == STRIP_MOD_CC),
+                None => cc_passes(p, cc) || (p.pads && (slide || cc == STRIP_MOD_CC)),
             }
         }
         UNUSED | PGMCHANGE => p.is_none(),
@@ -187,14 +187,15 @@ fn pad_light_passes(p: &Pass, note: u8) -> bool {
     is_pad(note) && (p.pads || p.split().is_some_and(|r| !r.has(note)))
 }
 
-/// the rule before regions, filter on. tests: with no region, `input` must give the same, but for
+/// the rule before regions, filter on, and slide goes with the pads. tests: with no region, `input` must give the same, but for
 /// what belongs to a pad that is down.
 #[cfg(test)]
 pub(crate) fn before_regions(p: &Pass, event: &[u8; EVENT]) -> bool {
     match event[0] {
         CONTROLLER => {
             let cc = param(event);
-            cc_passes(p, cc) || (p.pads && cc == STRIP_MOD_CC)
+            let slide = event[16] & 15 != 0 && cc == SLIDE_CC;
+            cc_passes(p, cc) || (p.pads && (slide || cc == STRIP_MOD_CC))
         }
         NOTEON | NOTEOFF | KEYPRESS => p.pads && is_pad(event[17]),
         CHANPRESS | PITCHBEND => p.pads,
@@ -422,8 +423,22 @@ mod tests {
             }
             assert_eq!(live(&pass, &e), want, "input type {kind} n {n}");
         }
+        // CC 74: a pad's slide on the pad's channel, encoder 4 on channel 1
+        assert!(live(&pass, &on(CONTROL, 3, 74, 30)), "a pad's slide held");
+        assert!(
+            !live(&pass, &on(CONTROL, 0, 74, 30)),
+            "encoder 4 reached Live"
+        );
+        assert!(
+            !live(&pass, &on(CONTROL, 3, 20, 30)),
+            "CC 20 on a pad's channel passed"
+        );
         mp.pads = 0; // strip, mod wheel and pads stay the hack's
         let pass = Pass::new(&f, Some(&mp));
+        assert!(
+            !live(&pass, &on(CONTROL, 3, 74, 30)),
+            "a pad's slide passed with pads off"
+        );
         assert!(!live(&pass, &ev(10, 0, 1)), "CC 1 passed with pads off");
         assert!(
             !live(&pass, &ev(13, 0, 0)),

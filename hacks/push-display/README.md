@@ -169,12 +169,15 @@ only reads it, and only while the filter is on.
 ```c
 typedef struct __attribute__((packed)) {
     uint32_t magic;      // 0x5341504D ("MPAS")
-    uint8_t  pads;       // not 0: all pads, their pressure and the touch strip still reach Live
+    uint8_t  pads;       // not 0: all pads, their pressure, bend and slide, and the touch strip still reach Live
     uint8_t  pass_hi[5]; // bit n of pass_hi[n/8]: CC 88+n still reaches Live
     uint8_t  region[5];  // 0xA5, column, row, width, height: pads that stay with the hack
     uint8_t  reserved;
 } push_midipass_shm_t;
 ```
+
+In MPE mode, slide is CC 74 on the channel of the pad (2-16). It passes with `pads`. CC 74 on channel 1 is
+encoder 4, and goes by the pass lists.
 
 A region counts only with `pads` 0, and only if it lies inside the 8 x 8 pads. Column 0 is the left one,
 row 0 the bottom one: the pad of note `n` (36-99) is in column `(n - 36) % 8` and row `(n - 36) / 8`.
