@@ -32,7 +32,7 @@ const WAITS: u64 = 16 << 20;
 /// A small file or a folder counts as that much.
 const BLOCK: u64 = 4096;
 /// Stays free on the disk of /data, for Live.
-const RESERVE: u64 = 1 << 30;
+pub const RESERVE: u64 = 1 << 30;
 /// So many new things are synced in one go on the disk of /data, then others have their turn.
 pub const GROUP: usize = 64;
 

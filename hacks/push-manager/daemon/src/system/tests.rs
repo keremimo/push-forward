@@ -332,6 +332,23 @@ fn the_processor_time_can_go_back() {
     }
 }
 
+/// The hottest sensor of the processor. Others in the folder are of the Wi-Fi and the board.
+#[test]
+fn temperature() {
+    let s = System::new();
+    let sensor = |chip: u8, file: &str, text: &str| {
+        s.write(&format!("sys/class/hwmon/hwmon{chip}/{file}"), text);
+        s.json("/api/stats")["temperature"].clone()
+    };
+    assert_eq!(sensor(0, "name", "acpitz\n"), Value::Null);
+    assert_eq!(sensor(0, "temp1_input", "99000\n"), Value::Null);
+    assert_eq!(sensor(1, "name", "coretemp\n"), Value::Null);
+    assert_eq!(sensor(1, "temp1_input", "broken\n"), Value::Null);
+    assert_eq!(sensor(1, "temp2_input", "46000\n"), 46);
+    assert_eq!(sensor(1, "temp3_input", "54600\n"), 55);
+    assert_eq!(sensor(1, "temp3_max", "100000\n"), 55);
+}
+
 #[test]
 fn hotspot_password() {
     let s = System::new();

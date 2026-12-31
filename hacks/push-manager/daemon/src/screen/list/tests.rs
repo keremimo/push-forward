@@ -309,7 +309,10 @@ fn same_as_go() {
                 calls = Some(Canvas::new(FRAME_W, FRAME_H));
                 let mut c = Canvas::new(FRAME_W, FRAME_H);
                 p.picture(&mut c, &names, number(&v["Active"]), &*front);
-                drawn = Some((c, p.list.update.lights(front.lights(&p))));
+                drawn = Some((
+                    c,
+                    p.list.update.lights(front.lights(&p), front.has_button_8()),
+                ));
                 screens += 1;
             }
             "FillRect" | "Draw" => {
@@ -338,6 +341,9 @@ fn same_as_go() {
             "end" => {
                 if let Some((c, _)) = &drawn {
                     let calls = calls.take().unwrap();
+                    if case == "Files/long path" {
+                        continue; // cut with "..." now, see `own_words_are_ascii`
+                    }
                     if case.starts_with("Midi/monitor")
                         || case.starts_with("System/")
                         || case.starts_with("Plugins/scan o")
@@ -504,6 +510,130 @@ fn an_update_needs_two_buttons() {
     lock(&p.list.update.0).asks = Some(Instant::now()); // 15 s are over
     assert!(!asks());
     assert!(!p.update_key(CC_SCREEN_BOT_7, 127));
+}
+
+/// These two have a button 8 of their own, so an update is offered in the other tabs only.
+#[test]
+fn an_update_leaves_button_8_to_a_tab_that_has_it() {
+    let files = Arc::new(files::Files::default());
+    let plugins = Arc::new(plugins::Plugins::default());
+    let presets = Arc::new(presets::Presets::default());
+    let tabs: [(Arc<dyn Tab>, bool); 3] = [(files, false), (plugins, true), (presets, true)];
+    for (tab, own) in tabs {
+        let label = tab.label().to_string();
+        let (p, _part) = open(vec![tab.clone()]);
+        lock(&p.list.update.0).info.pending = "1.3.0".into();
+        let (soft, _) = p.list.update.strip(tab.strip(&p), tab.has_button_8());
+        assert_eq!(soft[7].label == "UPDATE", !own, "{label}");
+        let lights = p.list.update.lights(tab.lights(&p), tab.has_button_8());
+        assert_eq!(lights == tab.lights(&p), own, "{label}");
+        assert_eq!(p.update_key(CC_SCREEN_BOT_8, 127), !own, "{label}");
+        assert_eq!(lock(&p.list.update.0).asks(), !own, "{label}");
+    }
+}
+
+#[test]
+fn remove_asks_first() {
+    let catalog = Arc::new(catalog::Catalog::default());
+    let hack = |id: &str| catalog::Hack {
+        id: id.into(),
+        name: id.to_uppercase(),
+        ..Default::default()
+    };
+    {
+        let mut s = lock(&catalog.0);
+        s.hacks = vec![hack("riffs"), hack("stacks")];
+        s.installed = [("riffs".into(), true)].into();
+        s.read = Some(Instant::now());
+    }
+    let (p, _part) = open(vec![catalog.clone()]);
+    let key = |cc| p.list.key(&p, cc, 127);
+    let state = || {
+        let s = lock(&catalog.0);
+        (s.question.open(), s.busy)
+    };
+    key(CC_SCREEN_BOT_2);
+    assert_eq!(state(), (true, false));
+    let (soft, hint) = catalog.strip(&p);
+    assert_eq!(soft[1], Soft::new("CONFIRM?", Look::Confirm));
+    assert_eq!(hint, "press again to remove RIFFS");
+    assert_eq!(catalog.lights(&p)[1], GREEN_LIT);
+    p.list.key(&p, CC_SCREEN_BOT_2, 0); // let go: still asks
+    assert_eq!(state(), (true, false));
+    key(CC_DPAD_DOWN); // another key: no more
+    assert_eq!(state(), (false, false));
+    key(CC_SCREEN_BOT_2); // not installed: nothing to ask
+    assert_eq!(state(), (false, false));
+    key(CC_DPAD_UP);
+    key(CC_SCREEN_BOT_2);
+    p.list.key(&p, CC_JOG_WHEEL, 1);
+    assert_eq!(state(), (false, false));
+    p.list.key(&p, CC_JOG_WHEEL, 127);
+    key(CC_SCREEN_BOT_2);
+    key(CC_SCREEN_BOT_2);
+    let s = lock(&catalog.0);
+    assert!(!s.question.open());
+    assert_eq!(s.acting, "removing riffs");
+}
+
+/// The list came new and another add-on is under the cursor: the second press must not remove that one.
+#[test]
+fn remove_forgets_the_question_when_the_list_changes() {
+    let hack = |id: &str| catalog::Hack {
+        id: id.into(),
+        ..Default::default()
+    };
+    let mut s = catalog::State {
+        hacks: vec![hack("riffs"), hack("stacks")],
+        ..Default::default()
+    };
+    s.question.press();
+    s.replace(vec![hack("riffs"), hack("stacks"), hack("chords")]);
+    assert!(s.question.open());
+    s.replace(vec![hack("chords"), hack("riffs")]);
+    assert!(!s.question.open());
+}
+
+/// The panel has pictures for ASCII only.
+#[test]
+fn own_words_are_ascii() {
+    let crumb = |path: &str| {
+        let s = files::State {
+            stack: vec![path.into()],
+            ..Default::default()
+        };
+        s.crumb()
+    };
+    let short = "/data/Music/Ableton";
+    assert_eq!(crumb(short), short);
+    let long = format!("/data/Music/{}/end", "x".repeat(60));
+    let cut = crumb(&long);
+    assert_eq!(cut, format!("...{}", &long[long.len() - 47..]));
+    // letters of more than one byte are cut between letters
+    let cut = crumb(&format!("/data/{}", "\u{e4}".repeat(60)));
+    assert_eq!(cut, format!("...{}", "?".repeat(47)));
+
+    let browser = browser::Browser::default();
+    let (p, _part) = push();
+    let mut s = lock(&browser.0); // its answer waits for this lock
+    browser.refresh(&p, &mut s);
+    assert_eq!(s.said.text(), "Refreshing...");
+}
+
+#[test]
+fn the_system_tab_shows_the_temperature() {
+    let system = system::System::default();
+    let (p, _part) = push();
+    let shown = |stats: Value| {
+        let mut f = lock(&system.facts);
+        (f.stats, f.loaded) = (stats, true);
+        drop(f);
+        let [left, _] = system.lines(&p);
+        left.into_iter().find(|(name, _)| *name == "Temperature")
+    };
+    assert_eq!(shown(json!({})), None);
+    let got = shown(json!({"temperature": 54}));
+    assert_eq!(got, Some(("Temperature", "54 C".into())));
 }
 
 /// Makes a report at once.

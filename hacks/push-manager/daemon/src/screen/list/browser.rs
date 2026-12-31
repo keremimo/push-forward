@@ -163,8 +163,8 @@ impl Browser {
         });
     }
 
-    fn refresh(&self, p: &Push, s: &mut State) {
-        s.said.say("Refreshing\u{2026}");
+    pub(super) fn refresh(&self, p: &Push, s: &mut State) {
+        s.said.say("Refreshing...");
         let tab = Browser(self.0.clone());
         p.later(move |p| {
             let done = p.get("POST", "/api/presets/refresh", "", REFRESH);

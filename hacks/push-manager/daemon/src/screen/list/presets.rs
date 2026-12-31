@@ -489,6 +489,10 @@ impl Tab for Presets {
         true
     }
 
+    fn has_button_8(&self) -> bool {
+        true // LIVE
+    }
+
     fn strip(&self, _: &Push) -> Strip {
         let s = lock(&self.0);
         let on =

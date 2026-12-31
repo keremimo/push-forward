@@ -78,6 +78,8 @@ const SETTLED: Duration = Duration::from_secs(if cfg!(test) { 1 << 30 } else { 3
 const SETTLED_US: Duration = Duration::from_secs(60);
 /// Between two looks if somebody needs the Push.
 const QUIET: Duration = Duration::from_millis(500);
+/// `room` in the answer goes in such steps, down.
+const ROOM: u64 = 64 << 20;
 /// Of the helper that reads Live's list.
 const LIST: Duration = Duration::from_secs(20);
 
@@ -194,6 +196,8 @@ struct Shows {
     job: Shown,
     scan: Scan,
     restart_needed: bool,
+    /// Bytes that an upload may have now. None: not known.
+    room: Option<u64>,
     restarting: bool,
     asks: bool,
     windows: windows::Shown,
@@ -611,6 +615,8 @@ impl Plugins {
             scan: self.others.scan(),
             restart_needed: store.is_some_and(|s| s.needs_restart(&state) || s.links_wait()),
             restarting,
+            // in steps, so that the answer stays the same for a while
+            room: store.and_then(|s| Some(s.spare().ok()? / ROOM * ROOM)),
             asks: self.others.asks(),
             windows: store.map(|s| s.windows_shown(&state)).unwrap_or_default(),
             error: error.trim().into(),
@@ -877,6 +883,7 @@ impl Plugins {
         let kind = head.headers.get(CONTENT_TYPE);
         let coming = upload::Coming {
             kind: kind.map_or(Vec::new(), |kind| kind.as_bytes().to_vec()),
+            size: total,
             limits: self.limits,
             stop: claimed.stop.clone(),
             told: Box::new(move |done| self.report("Uploading", done, total)),
@@ -1146,6 +1153,7 @@ impl Shows {
             "restart_needed": self.restart_needed,
             "asks": self.asks,
             "restarting": self.restarting,
+            "room": self.room,
             "windows": {
                 "on": self.windows.on,
                 "ready": self.windows.ready,

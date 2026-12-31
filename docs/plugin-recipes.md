@@ -76,8 +76,8 @@ release.
 
 The package and the preset files can be a `.zip`, `.deb`, `.tar.gz`, `.tar.xz` or
 `.tar`. A `.deb` must hold `data.tar`, `data.tar.gz` or `data.tar.xz`. Only the bundles
-and the files that match `from` are unpacked. The limits are the same as on the page: 2 GB and
-20,000 files in one job.
+and the files that match `from` are unpacked. The limits are the same as on the page: the free
+space but the last 1 GB, and 20,000 files in one job.
 
 Push Manager reads these presets: `.vital` and `.vitalbank` (Vital), `.fxp` (Surge XT),
 `.h2p` (Diva), `.vpreset` (Valhalla Supermassive) and `.vstpreset` (any plugin). For another format, add a reader to

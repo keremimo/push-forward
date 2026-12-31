@@ -1,5 +1,6 @@
 //! The bar about a new version of Push Hack, over all tabs. Button 8 opens a question, then 7 is OK and 8
-//! is CANCEL: two quick presses never install. The update itself: update/mod.rs.
+//! is CANCEL: two quick presses never install. A tab that has a button 8 of its own keeps it: the bar shows
+//! there too, and sends the user to another tab. The update itself: update/mod.rs.
 
 use super::super::{Push, lock};
 use super::*;
@@ -128,8 +129,8 @@ impl Bar {
         ascii(&line, 120)
     }
 
-    /// Progress, a note, the last result, the offer.
-    fn text(&mut self) -> String {
+    /// Progress, a note, the last result, the offer. `own`: the tab has a button 8 of its own.
+    fn text(&mut self, own: bool) -> String {
         let i = &self.info;
         match &*i.phase {
             "" => {}
@@ -144,7 +145,14 @@ impl Bar {
             return ascii(note, 120);
         }
         match self.result() {
-            line if line.is_empty() => format!("{NAME} {} is available", self.info.pending),
+            line if line.is_empty() => {
+                let more = if own {
+                    ". UPDATE is in the other tabs"
+                } else {
+                    ""
+                };
+                format!("{NAME} {} is available{more}", self.info.pending)
+            }
             line => line,
         }
     }
@@ -160,7 +168,7 @@ impl Update {
         }
     }
 
-    pub fn strip(&self, (mut soft, hint): Strip) -> Strip {
+    pub fn strip(&self, (mut soft, hint): Strip, own: bool) -> Strip {
         let b = lock(&self.0);
         if b.asks() {
             let mut soft: [Soft; 8] = Default::default();
@@ -168,7 +176,7 @@ impl Update {
             soft[7] = Soft::new("CANCEL", Look::Off);
             return (soft, String::new());
         }
-        if b.pending() {
+        if b.pending() && !own {
             soft[7] = Soft {
                 color: bar(),
                 ..Soft::plain("UPDATE")
@@ -177,18 +185,18 @@ impl Update {
         (soft, hint)
     }
 
-    pub fn lights(&self, mut all: [u8; 8]) -> [u8; 8] {
+    pub fn lights(&self, mut all: [u8; 8], own: bool) -> [u8; 8] {
         let b = lock(&self.0);
         if b.asks() {
             return [0, 0, 0, 0, 0, 0, light("green_vv"), light("red")];
         }
-        if b.pending() {
+        if b.pending() && !own {
             all[7] = light("yellow");
         }
         all
     }
 
-    pub fn draw(&self, c: &mut Canvas) {
+    pub fn draw(&self, c: &mut Canvas, own: bool) {
         let mut b = lock(&self.0);
         if b.asks() {
             const WIDE: i32 = 600;
@@ -211,7 +219,7 @@ impl Update {
             return;
         }
         let line = if b.pending() {
-            b.text()
+            b.text(own)
         } else {
             // after a good update nothing is pending, but it still says how it went
             let new = &b.info.installer;
@@ -249,6 +257,9 @@ impl Push {
 
     /// true: it was for the bar, and the tab does not get it.
     pub(super) fn update_key(&self, cc: u8, value: u8) -> bool {
+        let own = lock(&self.list.now)
+            .front()
+            .is_some_and(|tab| tab.has_button_8());
         let mut b = lock(&self.list.update.0);
         let press = value == 127;
         if b.asks() {
@@ -261,7 +272,7 @@ impl Push {
             }
             return true;
         }
-        let ours = b.pending() && cc == OPEN;
+        let ours = b.pending() && cc == OPEN && !own;
         if ours && press {
             b.asks = Some(Instant::now() + WAIT);
         }

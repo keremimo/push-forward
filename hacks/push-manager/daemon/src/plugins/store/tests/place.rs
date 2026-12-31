@@ -279,7 +279,10 @@ fn no_room() {
         "Push cannot do this now: ",
     );
     assert_eq!(tree(sh.dir("tmp")), before);
-    assert_eq!(cut::with_free(|| FREE, || sh.room()), Ok(()));
+    assert_eq!(cut::with_free(|| FREE, || sh.room()), Ok(2 << 30));
+    for (free, spare) in [(0, 0), (FREE - 1, 0), (FREE, 0), (FREE + 5, 5)] {
+        assert_eq!(cut::with_free(move || free, || sh.spare()), Ok(spare));
+    }
     let real = rustix::fs::statvfs(&sh.top).unwrap();
     assert!((1..=real.f_blocks * real.f_frsize).contains(&sh.free().unwrap()));
 }

@@ -1,5 +1,7 @@
+use super::super::disk::cut::with_free;
 use super::super::job::LIMITS;
 use super::super::job::tests::{Bench, PRESET1, PRESET2, did, notes, tries, zipped};
+use super::super::store::FREE;
 use super::super::store::tests::shop::{SO, SURGE, want_err};
 use super::*;
 use crate::run::Stop;
@@ -257,8 +259,8 @@ fn presets_before_plugin() {
 
 #[test]
 fn job_budget() {
-    assert_eq!((LIMITS.bytes, LIMITS.files), (2 << 30, 20_000));
-    for (bytes, files, why) in [(2 << 30, 3, "too many files"), (150, 20_000, "too big")] {
+    assert_eq!((LIMITS.bytes, LIMITS.files), (u64::MAX, 20_000));
+    for (bytes, files, why) in [(u64::MAX, 3, "too many files"), (150, 20_000, "too big")] {
         let mut sh = Bench::new();
         (sh.limits.bytes, sh.limits.files) = (bytes, files);
         let a = zipped(&[("a.txt", &[b'a'; 50]), ("b.txt", &[b'b'; 50])]);
@@ -267,6 +269,30 @@ fn job_budget() {
         assert_eq!(got.len(), 2);
         assert!(got[0].starts_with("2.zip could not be unpacked: "));
         assert!(got[0].contains(why), "{got:?}");
+    }
+}
+
+/// The free space of now is the limit, not a number of ours. A bomb never fills the disk.
+#[test]
+fn unpacks_what_the_disk_has_room_for() {
+    let mut sh = Bench::new();
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (helps, told) = (sh.helps.clone(), asked.clone());
+    sh.helps = Arc::new(move |args| {
+        let most = args
+            .iter()
+            .filter_map(|a| a.to_str()?.strip_prefix("--max-bytes="));
+        told.lock().unwrap().extend(most.map(String::from));
+        helps(args)
+    });
+    let a = zipped(&[("a.txt", &[b'a'; 100])]);
+    for (free, most) in [(FREE, 2_u64 << 30), (101 << 30, 100 << 30)] {
+        let got = with_free(move || free, || sh.adds(&[("1.zip", &a)]).notes);
+        assert_eq!(got, [UNKNOWN]);
+        assert_eq!(
+            asked.lock().unwrap().drain(..).collect::<Vec<_>>(),
+            [most.to_string()]
+        );
     }
 }
 

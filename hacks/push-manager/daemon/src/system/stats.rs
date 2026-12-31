@@ -8,6 +8,7 @@ use rustix::fs::{CWD, Mode, OFlags, RawDir, openat, statfs};
 use rustix::io::retry_on_intr;
 use rustix::process::getppid;
 use serde_json::{Map, Value, json};
+use std::ffi::OsString;
 use std::fmt::Write;
 use std::fs;
 use std::io;
@@ -45,6 +46,9 @@ fn all(s: &System, first: First, battery: Option<Value>) -> Value {
     out.insert("cpu_percent".into(), json!(percent));
     if !programs.is_empty() {
         out.insert("top_procs".into(), Value::Array(programs));
+    }
+    if let Some(heat) = temperature(&s.at.sys) {
+        out.insert("temperature".into(), json!(heat));
     }
     if let Some(memory) = memory(read.file("meminfo")) {
         out.insert("memory".into(), memory);
@@ -302,6 +306,26 @@ fn memory(meminfo: &str) -> Option<Value> {
     let total = bytes("MemTotal").filter(|n| *n > 0)?;
     let free = bytes("MemAvailable").unwrap_or(0);
     Some(json!({"total": total, "used": total.saturating_sub(free), "free": free}))
+}
+
+/// Of the processor, in degrees Celsius: its hottest sensor. The chips have another number after each start.
+fn temperature(sys: &Path) -> Option<i64> {
+    let chips = sys.join("class/hwmon");
+    let chip = |(name, _): (OsString, _)| {
+        let chip = chips.join(name);
+        let is = fs::read_to_string(chip.join("name")).ok()?;
+        (is.trim() == "coretemp").then_some(chip)
+    };
+    let chip = names(&chips).into_iter().find_map(chip)?;
+    let sensor = |(name, _): (OsString, _)| {
+        if !name.as_bytes().ends_with(b"_input") {
+            return None;
+        }
+        let heat = fs::read_to_string(chip.join(name)).ok()?;
+        heat.trim().parse::<i64>().ok()
+    };
+    let hottest = names(&chip).into_iter().filter_map(sensor).max()?;
+    Some((hottest + 500).div_euclid(1000))
 }
 
 /// Push's settings, one file for each version of Live. The first one that has a password.

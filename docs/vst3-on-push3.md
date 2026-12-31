@@ -379,9 +379,15 @@ Library. Live can still use them. To remove them too, use the page before you un
 ### Limits
 
 - Free space: 3 GB on `/data` before a job starts, and again before each big step.
-- One upload: 2 GB and 20,000 files at most. It ends after 1 hour, or after 1 minute
-  with no data.
-- All archives of one job: 2 GB and 20,000 files at most when unpacked.
+- Size: there is no fixed limit. An upload can use all free space but the last 3 GB, and
+  what an archive unpacks all but the last 1 GB. A ZIP needs room for itself and for the files in it, and for a
+  short time a second copy of the plugin. Nothing is loaded into memory: all of it goes to
+  the disk piece by piece.
+- One upload: 20,000 files at most. It ends after 6 hours, or after 1 minute with no data.
+- All archives of one job: 20,000 files at most when unpacked. One archive has 30 minutes.
+- While Live is stopped for a restart, there are 20 seconds to check the plugins that wait. A
+  `.vst3` of about 9 GB or more can be too large for that. It then stays as it was, and the
+  page says so. The samples that an installer puts on the Windows drive do not count.
 - One job at a time. No restart of Live during a job.
 - An archive with a link, a password, or a path that leaves its folder is refused. A
   `.deb` must hold `data.tar`, `data.tar.gz` or `data.tar.xz`.

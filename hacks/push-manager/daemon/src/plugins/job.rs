@@ -101,7 +101,7 @@ pub fn one_line(text: &str) -> String {
     lines.collect::<Vec<_>>().join("; ")
 }
 
-/// What all archives of one job may unpack together.
+/// What all archives of one job may unpack together. Never more than `Store::room`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
     pub bytes: u64,
@@ -109,7 +109,7 @@ pub struct Limits {
 }
 
 pub const LIMITS: Limits = Limits {
-    bytes: 2 << 30,
+    bytes: u64::MAX,
     files: 20_000,
 };
 
@@ -256,9 +256,10 @@ impl Work<'_> {
 
     pub fn unpack(&mut self, name: &str, file: &Path, only: &[String]) -> Result<PathBuf, String> {
         self.job.step(&format!("Unpacking {name}"))?;
-        self.store.room()?;
+        // also against a bomb: a small archive that never ends
+        let bytes = self.left.bytes.min(self.store.room()?);
         let folder = self.job.path(&self.job.work, "in");
-        let bytes = format!("--max-bytes={}", self.left.bytes);
+        let bytes = format!("--max-bytes={bytes}");
         let files = format!("--max-files={}", self.left.files);
         let only: Vec<_> = only.iter().map(|glob| format!("--only={glob}")).collect();
         let mut args: Vec<&OsStr> = vec!["unpack".as_ref(), file.as_ref(), folder.as_ref()];

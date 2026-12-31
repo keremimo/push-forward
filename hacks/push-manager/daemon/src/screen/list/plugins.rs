@@ -309,6 +309,10 @@ impl Tab for Plugins {
         CC_SCREEN_BOT_8
     }
 
+    fn has_button_8(&self) -> bool {
+        true // the VST3 switch
+    }
+
     fn no_question(&self) {
         lock(&self.0).question.close();
     }

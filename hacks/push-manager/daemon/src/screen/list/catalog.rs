@@ -57,6 +57,8 @@ pub struct State {
     /// Bytes, and of how many.
     pub done: (i64, i64),
     pub looked: Option<Instant>,
+    /// "Remove" wants a second press.
+    pub question: Question,
 }
 
 #[derive(Default)]
@@ -95,15 +97,12 @@ fn refresh(p: &Push, tab: &Mutex<State>) {
         author: text(v, "author"),
         repo: text(v, "github_repo"),
     };
-    s.hacks = all.iter().map(hack).collect();
+    s.replace(all.iter().map(hack).collect());
     let installed = installed.unwrap_or_default();
     let installed = installed.as_array().into_iter().flatten();
     s.installed = installed
         .map(|v| (text(v, "id"), yes(v, "enabled")))
         .collect();
-    if s.cursor.at >= s.hacks.len() {
-        s.cursor = Cursor::default();
-    }
     if matches!(&*s.status, LOADING | OFFLINE | NO_LIST) {
         s.status.clear();
     }
@@ -152,6 +151,19 @@ struct Can {
 }
 
 impl State {
+    /// A new list. The question was about one add-on: never about another one that is in its place now.
+    pub fn replace(&mut self, hacks: Vec<Hack>) {
+        let id = |s: &State| s.hacks.get(s.cursor.at).map(|h| h.id.clone());
+        let before = id(self);
+        self.hacks = hacks;
+        if self.cursor.at >= self.hacks.len() {
+            self.cursor = Cursor::default();
+        }
+        if id(self) != before {
+            self.question.close();
+        }
+    }
+
     fn can(&self) -> Can {
         let Some(hack) = self.hacks.get(self.cursor.at) else {
             return Can::default();
@@ -185,7 +197,7 @@ impl Catalog {
             return;
         }
         s.busy = true;
-        s.acting = format!("{verb}ing {id}");
+        s.acting = format!("{}ing {id}", verb.strip_suffix('e').unwrap_or(verb));
         s.status = format!("{}...", s.acting);
         s.done = (0, 0);
         let tab = self.0.clone();
@@ -222,7 +234,11 @@ impl Tab for Catalog {
         match (cc, can.on) {
             (CC_DPAD_DOWN, _) => s.cursor.step(1, s.hacks.len(), FIT),
             (CC_DPAD_UP, _) => s.cursor.step(-1, s.hacks.len(), FIT),
-            (CC_SCREEN_BOT_2, Some(_)) => self.start(p, s, "remove"),
+            (CC_SCREEN_BOT_2, Some(_)) => {
+                if !s.busy && s.question.press() {
+                    self.start(p, s, "remove");
+                }
+            }
             (CC_SCREEN_BOT_3, Some(true)) => self.start(p, s, "disable"),
             (CC_SCREEN_BOT_3, Some(false)) => self.start(p, s, "enable"),
             _ if (is_enter(cc) || cc == CC_SCREEN_BOT_1) && can.install => {
@@ -238,33 +254,48 @@ impl Tab for Catalog {
         s.cursor.step(turned(value), rows, FIT);
     }
 
+    fn question(&self) -> u8 {
+        CC_SCREEN_BOT_2
+    }
+
+    fn no_question(&self) {
+        lock(&self.0).question.close();
+    }
+
     fn strip(&self, _: &Push) -> Strip {
         let s = lock(&self.0);
         let can = s.can();
         let mut b: [Soft; 8] = Default::default();
         let look = if can.install { Look::On } else { Look::Neutral };
         b[0] = Soft::new(if can.update { "Update" } else { "Install" }, look);
-        b[1] = Soft::new("Remove", can.on.map_or(Look::Neutral, |_| Look::Off));
+        let asks = s.question.open();
+        b[1] = match asks {
+            true => Soft::new("CONFIRM?", Look::Confirm),
+            false => Soft::new("Remove", can.on.map_or(Look::Neutral, |_| Look::Off)),
+        };
         b[2] = match can.on {
             None => Soft::plain("Enable"),
             Some(false) => Soft::new("Enable", Look::On),
             Some(true) => Soft::new("Disable", Look::Off),
         };
-        let hint = match s.busy {
-            true => "working...",
-            false => "jog / up-down move, press to install",
+        let hint = match s.hacks.get(s.cursor.at) {
+            Some(hack) if asks => format!("press again to remove {}", ascii(&hack.name, 40)),
+            _ if s.busy => "working...".into(),
+            _ => "jog / up-down move, press to install".into(),
         };
-        (b, hint.into())
+        (b, hint)
     }
 
     fn lights(&self, _: &Push) -> [u8; 8] {
-        let can = lock(&self.0).can();
+        let s = lock(&self.0);
+        let can = s.can();
         let install = if can.install { GREEN_LIT } else { 0 };
         let (remove, switch) = match can.on {
             None => (0, 0),
             Some(true) => (LIT, LIT),
             Some(false) => (LIT, GREEN_LIT),
         };
+        let remove = if s.question.open() { GREEN_LIT } else { remove };
         [install, remove, switch, 0, 0, 0, 0, 0]
     }
 

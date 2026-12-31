@@ -1,3 +1,4 @@
+use super::super::disk::cut::with_free;
 use super::super::job::tests::Bench;
 use super::super::store::tests::shop::tree;
 use super::super::tests::{Files, KIND, form};
@@ -39,6 +40,7 @@ fn coming(body: impl Into<Body>) -> Coming {
     Coming {
         body: body.into(),
         kind: KIND.into(),
+        size: 0,
         limits: LIMITS,
         stop: Stop::default(),
         told: Box::new(|_| {}),
@@ -142,8 +144,8 @@ fn refuses_what_is_no_upload() {
 #[test]
 fn exact_limits() {
     let hour = Duration::from_secs(3600);
-    assert_eq!((LIMITS.bytes, LIMITS.files), (2 << 30, 20_000));
-    assert_eq!((LIMITS.silence, LIMITS.whole), (hour / 60, hour));
+    assert_eq!((LIMITS.bytes, LIMITS.files), (u64::MAX, 20_000)); // the disk is the limit
+    assert_eq!((LIMITS.silence, LIMITS.whole), (hour / 60, 6 * hour));
     let sh = Bench::new();
     let ten = |body| Coming {
         limits: Limits {
@@ -157,8 +159,8 @@ fn exact_limits() {
         &sh,
         ten(form(&[(b"", "a", b"12345"), (b"", "b", b"123456")])),
     );
-    let big = "The upload is too big: 2 GB at most.";
-    assert_eq!(e, Err((413, big.into())));
+    let big = "There is not enough free space for this upload: 0.0 GB at most now.";
+    assert_eq!(e, Err((507, big.into())));
     let all: Files = &[
         (b"", "a", b"12345"),
         (b"", "b", b"12345"),
@@ -314,11 +316,39 @@ fn a_broken_one_goes_without_a_place() {
     });
 }
 
+/// All that is free may come, but for the 3 GB that stay.
+#[test]
+fn as_big_as_the_disk_has_room() {
+    let sh = Bench::new();
+    let store = sh.store.clone().unwrap();
+    let begins = |free: u64, limits, size| {
+        let begun = with_free(move || free, || Upload::new(store.clone(), limits, size));
+        begun.map(|(folder, upload)| {
+            sh.drop_folder(&folder);
+            upload.most
+        })
+    };
+    let gb = 1 << 30;
+    // more than the 2 GB of before, and more than 32 bits
+    assert_eq!(begins(103 * gb, LIMITS, 90 * gb).ok(), Some(100 * gb));
+    assert_eq!(begins(103 * gb, LIMITS, 0).ok(), Some(100 * gb)); // the size is not known
+    let small = Limits {
+        bytes: 10,
+        ..LIMITS
+    };
+    assert_eq!(begins(103 * gb, small, 0).ok(), Some(10));
+    // it says so before anything comes
+    let e = begins(8 * gb, LIMITS, 6 * gb).unwrap_err();
+    let want = "There is not enough free space for this upload: 5.0 GB at most now.";
+    assert_eq!((e.status.as_u16(), &e.text[..]), (507, want));
+    sh.clean();
+}
+
 /// What was there stays, whatever the cut.
 #[test]
 fn full_disk() {
     let sh = Bench::new();
-    let e = super::super::disk::cut::with_free(|| 1 << 30, || new_upload(&sh).err());
+    let e = with_free(|| 1 << 30, || new_upload(&sh).err());
     let want = "Push cannot do this now: there is not enough free space, 3 GB are needed";
     assert!(e.unwrap().starts_with(want));
     sh.clean();

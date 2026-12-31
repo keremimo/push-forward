@@ -189,7 +189,7 @@ class Out:
         for chunk in chunks:
             self.bytes += len(chunk)
             if self.bytes > self.max_bytes:
-                raise JobError("The unpacked files are too big.")
+                raise JobError("The unpacked files are too big for the free space.")
             yield chunk
 
 

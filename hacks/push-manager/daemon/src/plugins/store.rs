@@ -5,7 +5,7 @@ use super::recipe::Recipe;
 use super::state::{READY, REMOVING, State};
 use super::windows;
 use crate::files::place::{Folder, Owner};
-use crate::files::steps::Steps;
+use crate::files::steps::{RESERVE, Steps};
 use crate::helpers::Info;
 use crate::link::{Link, Paths};
 use crate::run::User;
@@ -28,7 +28,7 @@ const LOCK: &str = "owner.lock";
 /// Between two tries to get it.
 const LOCK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1000 });
 /// Bytes that must be free before each big write.
-const FREE: u64 = 3 << 30;
+pub(super) const FREE: u64 = 3 << 30;
 
 /// Loads a bundle. The job gets one, so another kind of plugin brings its own.
 pub trait Check: Send + Sync {
@@ -331,12 +331,23 @@ impl Store {
         })
     }
 
-    /// Half a sentence when there is less than 3 GB.
-    pub fn room(&self) -> Result<(), String> {
+    /// Half a sentence when there is less than 3 GB. Else so many bytes one step may write.
+    pub fn room(&self) -> Result<u64, String> {
+        let free = self.free_now()?;
+        enough(free)?;
+        Ok(free.saturating_sub(RESERVE))
+    }
+
+    /// So many bytes an upload may have: the step after it needs `FREE` again.
+    pub fn spare(&self) -> Result<u64, String> {
+        Ok(self.free_now()?.saturating_sub(FREE))
+    }
+
+    fn free_now(&self) -> Result<u64, String> {
         #[cfg(test)]
-        return enough(disk::cut::free());
+        return Ok(disk::cut::free());
         #[cfg(not(test))]
-        enough(self.free()?)
+        self.free()
     }
 
     /// Bytes.

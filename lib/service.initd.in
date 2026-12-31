@@ -22,7 +22,7 @@ start() {
         return 0
     fi
     mkdir -p "$(dirname "$LOGFILE")"
-    # Run at lowest CPU priority (nice 19), limit to 64MB virtual memory
+    # Run at lowest CPU priority (nice 19). No limit for memory
     nice -n 19 "$DAEMON" -config "$CONFIG" >> "$LOGFILE" 2>&1 &
     echo $! > "$PIDFILE"
     echo "{{SVC_NAME}} started (PID $(cat $PIDFILE))"

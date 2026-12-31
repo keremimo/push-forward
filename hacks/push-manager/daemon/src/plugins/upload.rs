@@ -38,7 +38,7 @@ const PIECE: usize = 256 << 10;
 /// Between two reports.
 const REPORT: Duration = Duration::from_millis(200);
 
-/// Of one upload.
+/// Of one upload. `bytes`: never more than `Store::spare`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
     pub bytes: u64,
@@ -49,10 +49,10 @@ pub struct Limits {
 }
 
 pub const LIMITS: Limits = Limits {
-    bytes: 2 << 30,
+    bytes: u64::MAX,
     files: 20_000,
     silence: Duration::from_secs(60),
-    whole: Duration::from_secs(60 * 60),
+    whole: Duration::from_secs(6 * 60 * 60), // many GB over a slow Wi-Fi
 };
 
 /// What comes, and how far it may go.
@@ -60,6 +60,8 @@ pub struct Coming {
     pub body: Body,
     /// Content-Type
     pub kind: Vec<u8>,
+    /// Content-Length. 0: not known
+    pub size: u64,
     pub limits: Limits,
     pub stop: Stop,
     /// bytes so far, not often
@@ -78,9 +80,10 @@ fn cut_off(why: impl std::fmt::Display) -> Refused {
     wrong(format!("The upload was cut off: {why}"))
 }
 
-fn too_big() -> Refused {
-    let text = "The upload is too big: 2 GB at most.";
-    no(StatusCode::PAYLOAD_TOO_LARGE, text)
+fn too_big(most: u64) -> Refused {
+    let most = most as f64 / f64::from(1 << 30);
+    let text = format!("There is not enough free space for this upload: {most:.1} GB at most now.");
+    no(StatusCode::INSUFFICIENT_STORAGE, text)
 }
 
 fn not_stored(e: impl Into<Refused>) -> Refused {
@@ -94,25 +97,10 @@ fn not_stored(e: impl Into<Refused>) -> Refused {
 /// Gives the folder, for `add::add`. An error leaves nothing.
 pub async fn receive(store: Arc<Store>, mut coming: Coming) -> Result<PathBuf, Refused> {
     let end = Instant::now() + coming.limits.whole;
-    let (own, limits) = (store.clone(), coming.limits);
-    let (folder, mut upload) = work(move || {
-        let full = |e| no(StatusCode::INSUFFICIENT_STORAGE, e);
-        let (folder, files) = new_upload(&own).map_err(full)?;
-        let upload = Upload {
-            batch: own.disk.steps().batch(),
-            store: own,
-            files,
-            at: None,
-            path: None,
-            field: None,
-            file: None,
-            left: limits.bytes,
-            count: 0,
-            most: limits.files,
-        };
-        Ok((folder, Some(upload)))
-    })
-    .await?;
+    let (own, limits, size) = (store.clone(), coming.limits, coming.size);
+    let (folder, upload) = work(move || Upload::new(own, limits, size)).await?;
+    coming.limits.bytes = upload.most;
+    let mut upload = Some(upload);
     let done = store_all(&mut coming, end, &mut upload).await;
     let done = done.map_err(|e| match () {
         () if coming.stop.stopped() => {
@@ -132,7 +120,7 @@ pub async fn receive(store: Arc<Store>, mut coming: Coming) -> Result<PathBuf, R
             batch.forget();
         }
     };
-    // a thread of its own: up to 2 GB must not stay because all places of `work` are taken
+    // a thread of its own: many GB must not stay because all places of `work` are taken
     let (over, wait) = oneshot::channel::<()>();
     let clear = move || {
         let _over = over; // also after a panic
@@ -192,7 +180,7 @@ async fn store_all(
                     size += data.len();
                     all += data.len() as u64;
                     if all > coming.limits.bytes.saturating_add(AROUND) {
-                        return Err(too_big());
+                        return Err(too_big(coming.limits.bytes));
                     }
                     form.read(data, &mut pieces).map_err(cut_off)?;
                 }
@@ -237,12 +225,42 @@ struct Upload {
     /// The field that comes now. None in it: nobody wants it.
     field: Option<Option<Vec<u8>>>,
     file: Option<(OsString, File)>,
+    /// Bytes, of the files.
+    most: u64,
     left: u64,
     count: usize,
-    most: usize,
+    most_files: usize,
 }
 
 impl Upload {
+    /// `size`: as in `Coming`. Too much is refused before anything comes.
+    fn new(store: Arc<Store>, limits: Limits, size: u64) -> Result<(PathBuf, Upload), Refused> {
+        let full = |e| no(StatusCode::INSUFFICIENT_STORAGE, e);
+        let (folder, files) = new_upload(&store).map_err(full)?;
+        let most = store.spare().map_err(full).and_then(|spare| {
+            let most = limits.bytes.min(spare);
+            match size > most.saturating_add(AROUND) {
+                true => Err(too_big(most)),
+                false => Ok(most),
+            }
+        });
+        let most = most.inspect_err(|_| store.drop_folder(&folder))?;
+        let upload = Upload {
+            batch: store.disk.steps().batch(),
+            store,
+            files,
+            at: None,
+            path: None,
+            field: None,
+            file: None,
+            most,
+            left: most,
+            count: 0,
+            most_files: limits.files,
+        };
+        Ok((folder, upload))
+    }
+
     fn take(&mut self, piece: Piece) -> Result<(), Refused> {
         match piece {
             Piece::Field(name) => {
@@ -284,8 +302,8 @@ impl Upload {
         let path = std::str::from_utf8(path).ok().filter(|path| is_good(path));
         let path = path.ok_or_else(bad)?;
         self.count += 1;
-        if self.count > self.most {
-            let text = format!("Too many files: {} at most.", self.most);
+        if self.count > self.most_files {
+            let text = format!("Too many files: {} at most.", self.most_files);
             return Err(no(StatusCode::PAYLOAD_TOO_LARGE, text));
         }
         let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
@@ -329,7 +347,7 @@ impl Upload {
 
     fn store(&mut self, data: &Bytes) -> Result<(), Refused> {
         let left = self.left.checked_sub(data.len() as u64);
-        self.left = left.ok_or_else(too_big)?;
+        self.left = left.ok_or_else(|| too_big(self.most))?;
         let Some((name, file)) = &self.file else {
             return Ok(());
         };

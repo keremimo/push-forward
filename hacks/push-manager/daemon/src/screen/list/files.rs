@@ -8,6 +8,8 @@ use serde_json::json;
 const ROW: i32 = 16;
 /// As Go: one more than fits below the line with the path.
 const FIT: usize = (HIGH / ROW) as usize;
+/// Letters of the path.
+const CRUMB: usize = 50;
 /// Reading a folder.
 const READ: Duration = Duration::from_secs(20);
 /// Copying or deleting a lot.
@@ -79,16 +81,15 @@ impl State {
         self.cursor.step(by, self.files.len(), FIT);
     }
 
-    fn crumb(&self) -> String {
+    /// The end of a long path says more than its start.
+    pub(super) fn crumb(&self) -> String {
         let Some(path) = self.stack.last() else {
             return "/ roots".into();
         };
+        let path = ascii(path, usize::MAX);
         match path.len() {
-            0..=50 => path.clone(),
-            n => format!(
-                "\u{2026}{}",
-                String::from_utf8_lossy(&path.as_bytes()[n - 49..])
-            ),
+            0..=CRUMB => path,
+            n => format!("...{}", &path[n + 3 - CRUMB..]),
         }
     }
 }

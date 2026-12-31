@@ -122,7 +122,7 @@ Push Manager asks GitHub once a day if a newer release exists. A yellow bar then
 - On the web page, at the bottom of every tab.
 - On the Push screen, at the bottom of the Shadow UI. The bar shows only while the Shadow UI is open.
 
-The right-most button under the screen shows UPDATE. Its light is yellow.
+The right-most button under the screen shows UPDATE. Its light is yellow. In the tabs PLUGINS and PRESETS this button does something else: open another tab first.
 
 ### Install the update from the Push
 

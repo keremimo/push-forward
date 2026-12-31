@@ -5,6 +5,23 @@ All notable changes to this project are documented here. Format follows
 [Semantic Versioning](https://semver.org/) (before 1.0, expect breaking changes
 between minor versions).
 
+## [Unreleased]
+
+### Added
+
+- The temperature of the processor, in the SYSTEM tab on the Push, on the System page and in `/api/stats` (`temperature`). The card SYSTEM in Home already promised it.
+
+### Changed
+
+- **Remove** in the CATALOG tab on the Push asks first. Press the button again within 8 seconds to remove the add-on.
+
+### Fixed
+
+- Plugins, installers and archives of more than 2 GB can be installed on the Plugins page. The fixed limit is gone: the limit is now the free space on the Push, without its last 3 GB. If an upload is too large, the page says so before it sends anything. An upload may take 6 hours (before: 1 hour), and one archive 30 minutes to unpack (before: 5).
+- While an update of this software waits, button 8 in the tabs PLUGINS and PRESETS does its own work again (VST3 scanning, LIVE). Before, UPDATE took it. UPDATE is in the other tabs.
+- A long path in FILES and "Refreshing..." in BROWSER no longer show a wrong character on the Push.
+- The CATALOG tab writes "removing", "enabling" and "disabling" without a spelling mistake.
+
 ## [1.2.0] - 2026-12-31
 
 ### Added

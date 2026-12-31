@@ -174,7 +174,9 @@ minute it writes one line (checked 2026-11-09):
 T0=23.0 T1=22.0 LiveCPU=None PushCPU=None RootFree=4.30 DataFree=140.11
 ```
 
-`T0` and `T1` are temperatures in degrees Celsius. `RootFree` and `DataFree` are free space in GB.
+`T0` and `T1` are temperatures in degrees Celsius. `T0` is the processor: the same value as `Package id 0` of
+the chip `coretemp` in `/sys/class/hwmon` (checked 2026-12-31: 54 in both). Everybody can read it there, in
+thousandths of a degree. The number of the chip's folder (`hwmon1`) is not fixed: look for the `name`. `RootFree` and `DataFree` are free space in GB.
 
 `/opt/push3/Options.txt` holds the Live options of the Push. It includes `-_LinuxMidiBackend=Alsa`,
 `-DontLoadMaxForLiveAtStartup`, `-_LaunchPushAsFaceless` and `-_DisableAutoUpdates`.

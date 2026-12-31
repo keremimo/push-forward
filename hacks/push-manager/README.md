@@ -29,7 +29,7 @@ Web-based file browser for Ableton Push 3. Lets you browse, upload, download, re
 | `POST` | `/api/update/ack` | Forget how the last update ended. |
 | `POST` | `/api/update/dismiss` | Body `{"version":"0.1.11-alpha"}`. Hides the bar for that version. |
 | `GET`/`POST` | `/api/update/settings` | `{"auto_check":bool,"include_prerelease":bool}`; POST takes either or both. |
-| `GET` | `/api/stats` | System stats: CPU %, memory, disk, IP addresses, battery, uptime, hotspot password |
+| `GET` | `/api/stats` | System stats: CPU %, temperature, memory, disk, IP addresses, battery, uptime, hotspot password. `temperature` is the hottest sensor of the processor (`coretemp`), in whole degrees Celsius. A value that cannot be read is left out. |
 | `GET` | `/api/vst3` | VST3 scanning: `{state, file, plugins, busy, asks, error}`. `asks`: Live asks on the Push if it should save the Set. `state` is `on`, `off` or `unknown` (the `Preferences.cfg` layout is not the expected one). `error` says why the file cannot be read, or what the last restart of Live could not do. `plugins` counts `.vst3` folders in `/data/.vst3`. |
 | `POST` | `/api/vst3` | Body `{"enabled": bool}`. Sets the flag `AreSystemPathsEnabled` and restarts the Push stack (`restarting: true`). `true` also turns on Push's own **Plugins** category. If the flag has this value already, nothing happens. 409 while a restart runs, while a job of the [Plugins page](#plugins-page) runs, while a plugin or preset set is being removed, or while this software updates itself. 422 when the file is missing or its layout is wrong. **The Live session ends.** |
 | `GET` | `/api/safestart` | Is our screen on, why not, and what the next start does. See [Safe start](#safe-start). |
@@ -289,6 +289,7 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
   "scan": "on",
   "restart_needed": false,
   "restarting": false,
+  "room": 183588880384,
   "windows": {
     "on": false,
     "ready": false,
@@ -319,6 +320,7 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
 | `restart_needed` | A plugin waits for `/restart`. Windows plugins that are off and out of the way do not count. Also when `windows.settings` is there. |
 | `windows` | The switch for Windows plugins. `on`: the switch. `ready`: Wine and yabridge are whole, and of this version of Push Manager. `old`: there (`true`) only when they are whole, but another version made them. The page then says "Wine needs an update", not "Wine is damaged". Turning on again makes them new. `installed`: they are on the disk. `bytes`: how much they use. `download`: what turning on downloads. `waits`: it is off, and a Windows plugin is still in Live's folder, until `/restart`. `settings`: only there, and `true`, when a plugin stored something in its window that Live gets at `/restart`. |
 | `restarting` | A Live restart is going on. |
+| `room` | So many bytes an upload can have now: the free space without its last 3 GB, rounded down to 64 MB. `null` while Push Manager is starting. The page asks this before it sends. |
 | `error` | Why nothing can change now, or what went wrong at the last restart: Live could not be stopped (then no plugin changed), scanning could not be switched, or Live did not start again. It stays until the next restart. `""` if all is well. |
 
 **The POST routes** answer `{"ok": true}`. `/pack/remove` adds `"kept"`: the number of presets that stay because the user changed them. An error is `{"ok": false, "error": "<sentence>"}`, but 405 is plain text. A JSON body can have 4096 bytes. `/install` and `/add` answer when the job has started; read `GET /api/plugins` for the end.
@@ -330,14 +332,14 @@ The **Plugins** page installs VST3 plugins with their presets, and removes them.
 | 403 | all POST routes | The request comes from another web site, or `read_only` is on |
 | 404 | `install`, `remove`, `pack/remove` | No such recipe, no such managed plugin, no such set |
 | 405 | all | Wrong method |
-| 408 | `add` | The upload took more than 1 hour |
+| 408 | `add` | The upload took more than 6 hours |
 | 409 | all POST routes but `cancel` | A job runs, Live restarts, something else is being changed (a removal, or Prepare for update), this software updates itself, or Push Manager is still starting |
 | 409 | `cancel` | No job runs |
-| 413 | `add` | More than 2 GB or more than 20,000 files |
+| 413 | `add` | More than 20,000 files |
 | 422 | `restart` | VST3 scanning must go on, and `Preferences.cfg` is missing or has an unknown layout. Live is not restarted |
 | 500 | `add`, `remove`, `pack/remove`, `restart` | A file cannot be read or written. Also `add`, when the user stopped the job during the upload |
 | 503 | all POST routes but `cancel` | Plugins cannot be installed on this system: the user `ableton` or the group `users` is missing |
-| 507 | `add` | Less than 3 GB is free, or the work folder cannot be made |
+| 507 | `add` | The upload is larger than the free space without its last 3 GB (said before the first file, if the request has a `Content-Length`), less than 3 GB is free, or the work folder cannot be made |
 
 **Requests from another web site** get 403, as on all routes that change something. See [Security model](#security-model).
 
@@ -603,6 +605,10 @@ With many plugins the flat list is long to scroll. The PLUGINS tab and the web B
 
 **Airwindows:** `scripts/VST/make-plugin-folders.py` writes the file from `Airwindopedia.txt`, one folder for each category. See `docs/vst3-on-push3.md`.
 
+### Add-ons on the Push (tab CATALOG)
+
+Button 1 installs or updates the add-on under the cursor, button 2 removes it, button 3 turns it on or off. **Remove** asks first: the button shows `CONFIRM?`. Press it again within 8 seconds. Any other key, or the 8 seconds, cancels.
+
 ### Presets of the selected plugin (tab PRESETS)
 
 `daemon/src/screen/list/presets.rs` draws it, `daemon/src/plugins/window/hand.rs` does the work. It needs the PushHack Remote Script 0.6.4 or later, and **Edit live** for the plugin.
@@ -812,7 +818,7 @@ Push Manager can tell you that a newer release exists, and can install it after 
 
 - The web page shows a yellow bar at the bottom. **Dismiss** hides it for that version. A newer release shows it again.
 - The System page has a card with the installed and latest version, **Check now**, **Update now**, and two switches. One switch turns the automatic check on or off. With the check off, Push Manager makes no request. The other switch includes or excludes alpha and beta releases.
-- The Shadow UI shows a yellow bar over the last 14 px of the content area. The 8th button under the screen shows UPDATE, and its light is yellow. The bar shows only while the Shadow UI is open, not under Home or an app. A Dismiss on the web page hides it here too.
+- The Shadow UI shows a yellow bar over the last 14 px of the content area. The 8th button under the screen shows UPDATE, and its light is yellow. The tabs PLUGINS and PRESETS have a button 8 of their own (VST3 scanning, LIVE) and keep it: there the bar says that UPDATE is in the other tabs. The bar shows only while the Shadow UI is open, not under Home or an app. A Dismiss on the web page hides it here too.
 - UPDATE opens a question. Button 7 is OK. Button 8 is CANCEL. The button that opened the question also cancels it, so a double tap does not install. Other buttons do nothing while the question is open. It closes by itself after 15 seconds.
 
 **Install**

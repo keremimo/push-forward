@@ -387,6 +387,8 @@ fn install_restart_remove() {
         (&json!(false), &json!([]))
     );
     assert_eq!(a["scan"], "on");
+    // the page asks this before an upload
+    assert!(a["room"].as_u64().is_some_and(|room| room > 2 << 30));
     assert_eq!(
         (&a["restart_needed"], &a["error"]),
         (&json!(false), &json!(""))

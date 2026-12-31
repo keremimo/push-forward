@@ -447,7 +447,7 @@ impl System {
         });
     }
 
-    fn lines(&self, p: &Push) -> [Vec<Fact>; 2] {
+    pub(super) fn lines(&self, p: &Push) -> [Vec<Fact>; 2] {
         let f = lock(&self.facts);
         if !f.loaded {
             return [vec![("System", "reading...".into())], Vec::new()];
@@ -457,6 +457,9 @@ impl System {
         let mut left = vec![("CPU", format!("{:.1}%", number(s, "cpu_percent")))];
         let used = |v: &Value, size: f64| (number(v, "used") / size, number(v, "total") / size);
         const MB: f64 = 1048576.0;
+        if let Some(heat) = s["temperature"].as_i64() {
+            left.push(("Temperature", format!("{heat} C")));
+        }
         if s["memory"].is_object() {
             let (used, total) = used(&s["memory"], MB);
             left.push(("Memory", format!("{used:.0} / {total:.0} MB")));

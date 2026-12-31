@@ -508,7 +508,7 @@ For a recipe it downloads, unpacks, checks the plugin, puts it in place, then co
 preset set. For the user's own files (`plugins/add.rs`) it does the same without a download.
 
 - **Helpers.** They read untrusted files and load plugins, so they run as user
-  `ableton`, at nice 19, in their own process group, with a time limit: 5 minutes for
+  `ableton`, at nice 19, in their own process group, with a time limit: 30 minutes for
   each command and 20 seconds for the check of a plugin. A helper also ends itself 10
   seconds after that limit (`PUSH_HACK_LIMIT`), if push-manager died and cannot stop it.
   push-manager writes them to `helper/` before it uses them. `plugin_job.py try` loads
@@ -717,7 +717,7 @@ brings no VST3 plugin, are shown to the user (`plugins/window/setup.rs`):
   the screen's programs, not the installer: it has nice 19, and Wine's server could wait for it.
 
 After any run: new `.vst3` files and folders move out of the Windows drive. New files in `ProgramData` and
-`users` are copied (2 GB and 20,000 files at most). It follows no links.
+`users` are copied, only presets (2 GB and 20,000 files at most). It follows no links.
 If there is no VST3 plugin, the page names the new VST2, AAX and CLAP plugins.
 After an error or **Cancel**, only the new `.vst3` files go: what else the installer wrote stays on the drive, and
 the page says so. Services and autostart entries of an installer are not looked for: Wine can start them

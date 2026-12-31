@@ -23,8 +23,9 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Of one command, and of one look into a bundle.
-const LIMIT: Duration = Duration::from_secs(5 * 60);
+/// Of one command: an archive can have many GB. A user who does not want to wait presses Cancel.
+const LIMIT: Duration = Duration::from_secs(30 * 60);
+/// Of one look into a bundle.
 const INFO_LIMIT: Duration = Duration::from_secs(20);
 /// Left-over helpers get this long to go.
 const GONE: Duration = Duration::from_secs(1);

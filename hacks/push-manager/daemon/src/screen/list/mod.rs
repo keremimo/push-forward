@@ -107,6 +107,10 @@ trait Tab: Send + Sync {
     fn leaves_pads(&self) -> bool {
         false
     }
+    /// The last button is its own. An update is offered in the other tabs then.
+    fn has_button_8(&self) -> bool {
+        false
+    }
     /// Button with a question that wants a second press. 0: none.
     fn question(&self) -> u8 {
         0
@@ -551,7 +555,8 @@ impl Push {
             let ink = if i == at { BLACK } else { GRAY };
             draw(c, x + (COL - width(name)) / 2, TOP - 4, name, ink);
         }
-        let (soft, hint) = self.list.update.strip(front.strip(self));
+        let own = front.has_button_8();
+        let (soft, hint) = self.list.update.strip(front.strip(self), own);
         let soft = soft.each_ref().map(|b| SoftButton {
             label: &b.label,
             state: b.state,
@@ -560,12 +565,13 @@ impl Push {
         });
         draw_bot_strip(c, &Theme::DEFAULT, BOTTOM, W, COL, TOP, &soft, &hint);
         front.draw(self, c);
-        self.list.update.draw(c);
+        self.list.update.draw(c, own);
     }
 
     /// Only what is new goes to the Push.
     fn lights_below(&self, front: &dyn Tab) {
-        let want = self.list.update.lights(front.lights(self));
+        let lights = front.lights(self);
+        let want = self.list.update.lights(lights, front.has_button_8());
         let old = lock(&self.list.lit).replace(want);
         if !self.list.active() {
             return; // closed meanwhile: they are dark

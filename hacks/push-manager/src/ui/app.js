@@ -298,6 +298,10 @@ function renderStats(s) {
     rows.push(`<div class="stat-row"><div class="stat-label">Storage</div><div class="stat-body">
       <div class="stat-val">${fmtBytes(s.disk.used)} / ${fmtBytes(s.disk.total)} · ${pct}%</div>${mkBar(pct,80,92)}</div></div>`);
   }
+  if (s.temperature !== undefined) {
+    rows.push(`<div class="stat-row"><div class="stat-label">Temperature</div><div class="stat-body">
+      <div class="stat-val">${esc(String(s.temperature))} °C</div></div></div>`);
+  }
   if (s.battery) {
     const pct = s.battery.percent;
     // Blue above 10 %, red at 10 % or less, green when full.
@@ -2875,10 +2879,16 @@ document.querySelectorAll('.plug-dlg').forEach(dlg => dlg.addEventListener('clic
 // ── Plugins: files ──
 // list: [{file, path}]. The server wants relativePath before each file.
 async function plugAdd(list) {
-  if (!await plugFresh(PLUG_AGAIN) || PLUG.acting) return; // somebody else may have started a job
+  const now = await plugFresh(PLUG_AGAIN);
+  if (!now || PLUG.acting) return; // somebody else may have started a job
   if (!list.length) { plugFail('There are no files in it.'); return; }
   if (list.length > 20000) { plugFail('Too many files: 20,000 at most.'); return; }
-  if (list.reduce((n, f) => n + f.file.size, 0) > 2 * 2 ** 30) { plugFail('The upload is too big: 2 GB at most.'); return; }
+  // the server says no too, but a browser does not show an answer that comes while it still sends
+  const size = list.reduce((n, f) => n + f.file.size, 0);
+  if (now.room != null && size > now.room) {
+    plugFail(`There is not enough free space on the Push: this has ${fmtBytes(size)}, and 3 GB must stay free.`);
+    return;
+  }
   const form = new FormData();
   for (const f of list) {
     form.append('relativePath', f.path);
