@@ -33,6 +33,7 @@ test-scripts:
 	sh scripts/test/ok.sh links_test $(BOX) bash /repo/scripts/test/links_test.sh
 	sh scripts/test/ok.sh category_test $(BOX) bash /repo/scripts/test/category_test.sh
 	sh scripts/test/ok.sh name_test bash scripts/test/name_test.sh
+	sh scripts/test/ok.sh leftovers_test bash scripts/test/leftovers_test.sh
 	sh scripts/test/ok.sh moveover_test bash scripts/test/moveover_test.sh
 
 # What community hacks rely on, against the committed programs (Docker; half a minute): docs/contract.md

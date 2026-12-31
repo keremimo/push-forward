@@ -14,6 +14,9 @@
 #      only when Live's log shows that exact question after this restart.
 #   4. Waits for the PushHack Remote Script (127.0.0.1:7704), then 10 s more:
 #      a Set can crash Live while it is being recovered.
+#   5. Removes what a Live that was killed left in memory: 35 MB each time
+#      (/dev/shm/RT_Client_*), until the Push starts again. Only this step:
+#      restart-live.sh --leftovers
 #
 # It never answers "While recovering your work, Live crashed again ...": a
 # Yes there can crash again. It stops and says so; someone decides on the
@@ -25,14 +28,63 @@
 # Live 13.0b25 crashes while restoring it. Remove a plugin only after the Set
 # no longer needs it, and never just before this script.
 set -u
+
+say() { echo "restart-live: $*"; }
+
+# Files of a Live that ended. One that a program has open or mapped stays, and one of the last minute. If a program
+# cannot be looked at, all stay. PROC and SHM: for the test.
+leftovers() {
+  python3 - "${PROC:-/proc}" "${SHM:-/dev/shm}" <<'PY'
+import os, re, stat, sys, time
+proc, shm = sys.argv[1:]
+name = re.compile(r"RT_Client_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+
+def used():
+    ids = set()
+    for p in filter(str.isdigit, os.listdir(proc)):
+        try:
+            with open("%s/%s/maps" % (proc, p)) as maps:
+                for line in maps:
+                    x = line.split(None, 5)
+                    if len(x) > 5 and "/RT_Client_" in x[5]:
+                        ids.add(int(x[4]))
+            for fd in os.listdir("%s/%s/fd" % (proc, p)):
+                try:
+                    ids.add(os.stat("%s/%s/fd/%s" % (proc, p, fd)).st_ino)
+                except (FileNotFoundError, ProcessLookupError):
+                    pass
+        except (FileNotFoundError, ProcessLookupError):
+            pass                    # it ended
+    return ids
+
+def dead(path):
+    s = os.lstat(path)
+    return s if stat.S_ISREG(s.st_mode) and s.st_mtime < time.time() - 60 else None
+
+try:
+    all_ = {p: dead(p) for p in (os.path.join(shm, f) for f in os.listdir(shm) if name.match(f))}
+    ids = used() if any(all_.values()) else set()
+    gone = [(p, s) for p, s in all_.items() if s and s.st_ino not in ids]
+    for p, _ in gone:
+        os.unlink(p)
+except OSError as e:
+    sys.exit("restart-live: leftovers in memory stay: %s" % e)
+if gone:
+    print("restart-live: removed %d file(s) of a Live that ended, %d MB" % (len(gone), sum(s.st_blocks for _, s in gone) // 2048))
+PY
+}
+
+if [ "${1:-}" = --leftovers ]; then
+  leftovers
+  exit
+fi
+
 # the running Live's log: the newest Log.txt of any "Live <version>" folder
 LOG=$(ls -t /data/.config/Ableton/Live\ */Log.txt 2>/dev/null | head -1)
 [ -n "$LOG" ] || { echo "restart-live: no Live log found"; exit 1; }
 MID=/data/push-hack/data/restart-live-yes.mid
 mkdir -p /data/push-hack/data
 QUESTION="Would you like to recover your work?"
-
-say() { echo "restart-live: $*"; }
 
 remote_up() {
   python3 -c "import socket,sys
@@ -92,6 +144,7 @@ for _ in $(seq 1 60); do
       say "Live crashed after it came up (the Set?). See the Push."
       exit 3
     fi
+    leftovers # Live runs, whatever comes of this
     say "Live is ready (Remote Script up)"
     exit 0
   fi

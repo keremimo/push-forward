@@ -9,7 +9,7 @@ This page lists the shell scripts in `scripts/` and `hacks/push-display/`. Use t
 | `./scripts/uninstall.sh` | Remove all hacks and services |
 | `./scripts/package-release.sh` | Build the release files into `dist/` |
 | `./scripts/sign-release.sh` | Build the release of this commit and sign it. Only for the owner |
-| `scripts/restart-live.sh` | Runs on the Push: restart Live with no one there, and answer Yes when it offers to recover the Set ([live-devices.md](live-devices.md), "Test") |
+| `scripts/restart-live.sh` | Runs on the Push: restart Live with no one there, answer Yes when it offers to recover the Set, and free the memory that the old Live left. `--leftovers`: only that ([live-devices.md](live-devices.md), "Test") |
 | `hacks/push-display/deploy.sh` | Build and deploy `push_hook.so` on its own, without the rest of the framework |
 
 ## A new SSH key
