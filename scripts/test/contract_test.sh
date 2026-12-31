@@ -16,7 +16,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 
 # Each hack with Live devices has a copy of this plugin, and Sets have its number. A wanted change: try
 # an old Set on a Push (docs/live-devices.md), then write the new number here
-WANT=4c1312b066daedfde5ec1ac16bea1b096b6c4050c7d4388c8ef87a5b46b671ad
+WANT=bce3f6d3f96f951c40f77a37ef95a88f81f92560317727580768dc53f137a7d7
 GOT=$(openssl dgst -sha256 -r "$ROOT/crates/push-device/plugin/livedevice.so" | cut -d' ' -f1)
 [ "$GOT" = "$WANT" ] || fail "livedevice.so is another one: $GOT"
 

@@ -56,6 +56,15 @@ parameter). It runs on a realtime thread at Live's own audio priority. It must
 not wait, take memory, print or touch files. A `State` is what Live saves in
 the Set. It is called in other threads than the sound.
 
+Notes, pitch bend, mod wheel (CC 1), pressure, sustain (CC 64) and slide (CC 74)
+come in `events` on the channel that Live sent them on. With MPE each finger has
+a channel of its own, so its bend, pressure and slide belong to the note on that
+channel. A `Sound` that does not know MPE must take these messages from all
+channels, not only from channel 1. VST3 gives the plugin no other controllers.
+Live sends MPE to a plugin only when MPE is on for that device, and it is off in a
+new one. Then only the bend of the touch strip arrives, on channel 1, and the
+pads' pressure comes as pressure of one note (seen with Live 13.0b32).
+
 The plugin does not wait without end: 2 seconds for `State::save` (then Live keeps the
 state from before), 3 seconds for `State::load`, 20 seconds for `Provider::open`. After
 that it asks for a new device. So load big files in a thread of your own. An error of
@@ -145,7 +154,9 @@ Push Manager's own restart lets Live quit, so there is nothing to recover.
   on Linux: `NATIVE=1 scripts/rust-program.sh --test push-device`.
 - `crates/push-device/plugin/build.sh` builds `livedevice.so` in Docker
   (Ubuntu 22.04, the same glibc as the Push). Then it runs Steinberg's
-  validator and a playtest of each device of the example.
+  validator and a playtest of each device of the example. The playtest also
+  checks that bend, mod wheel, pressure, sustain and slide of all 16 channels
+  have a parameter of their own.
   `build.sh test` checks the committed binary without building it. Both work
   on a copy of the files and build from clean, so no old file or object can
   get in. A new `livedevice.so` replaces the old one only if all tests passed.

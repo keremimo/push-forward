@@ -13,13 +13,17 @@
 #include "public.sdk/source/vst/utility/stringconvert.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
+#include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "pluginterfaces/vst/ivstmidicontrollers.h"
 
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <set>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
@@ -53,6 +57,25 @@ int main(int argc, char** argv) {
     }
     FUnknownPtr<IAudioProcessor> proc(component);
     bool effect = component->getBusCount(kAudio, kInput) > 0;
+    // bend, mod wheel, pressure, sustain and slide of each channel: a parameter of its own (MPE).
+    // channel 1 keeps its four numbers
+    std::vector<ParamID> controllers;
+    if (!effect) {
+        FUnknownPtr<IMidiMapping> map(provider->getControllerPtr());
+        const CtrlNumber numbers[] = {kPitchBend, kCtrlModWheel, kAfterTouch, kCtrlSustainOnOff, 74};
+        for (int16 ch = 0; map && ch < 16; ch++)
+            for (CtrlNumber n : numbers) {
+                ParamID id = 0;
+                if (map->getMidiControllerAssignment(0, ch, n, id) == kResultTrue) controllers.push_back(id);
+            }
+        bool good = std::set<ParamID>(controllers.begin(), controllers.end()).size() == 80;
+        for (int i = 0; good && i < 4; i++) good = controllers[i] == ParamID(1000 + i);
+        if (!good) {
+            std::fprintf(stderr, "FAIL: %zu of 80 controllers have a parameter, or two have the same, or channel 1 has new ones\n",
+                         controllers.size());
+            return 4;
+        }
+    }
     bool midiOnly = component->getBusCount(kAudio, kOutput) == 0;
     bool midiOut = component->getBusCount(kEvent, kOutput) > 0;
 
@@ -92,6 +115,12 @@ int main(int argc, char** argv) {
     for (int b = 0; b < blocks; b++) {
         events.clear();
         outEvents.clear();
+        changes.clearQueue();
+        if (b == 20) // all controllers in one block
+            for (ParamID id : controllers) {
+                int32 at = 0;
+                if (auto* q = changes.addParameterData(id, at)) q->addPoint(0, 0.75, at);
+            }
         if (!effect && b % 100 == 0) {
             Event e{};
             e.type = Event::kNoteOnEvent;

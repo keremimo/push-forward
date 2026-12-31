@@ -31,6 +31,7 @@ between minor versions).
 - A long path in FILES and "Refreshing..." in BROWSER no longer show a wrong character on the Push.
 - The CATALOG tab writes "removing", "enabling" and "disabling" without a spelling mistake.
 - A pad's slide (MPE) reaches Live while an app has the screen and leaves the pads to Live. Before, only pitch bend and pressure did. Restart the Push once after the update.
+- For add-ons with devices in Live: pitch bend reaches a device. Pitch bend, mod wheel, pressure, sustain and slide come on the channel of their note, so an instrument can follow each finger (MPE). Before, all of them came on channel 1. An add-on gets this when it takes a newer commit of `push-device`. If it reads only channel 1, change it to read all channels.
 
 ## [1.2.0] - 2026-12-31
 
