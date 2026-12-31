@@ -71,6 +71,7 @@ class NewTrackTest(PlayCase):
 
     def test_a_new_track_is_played_a_moment_later(self):
         self.say(1, "track", "create", kind="midi")
+        self.song.view.selected_track = self.audio          # else the Push plays it too: All Ins, as it is
         self.say(2, "play", "take", track=3, input=PORT)
         self.wait(0.3)
         self.assertEqual(self.answers(), [(1, True), (2, True)])

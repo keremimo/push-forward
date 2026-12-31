@@ -1,4 +1,5 @@
 """The track of play.take records, and somebody uses the Push meanwhile. Here Push's own script runs too."""
+import json
 import os
 import sys
 import unittest
@@ -9,7 +10,7 @@ from test_play import PORT, PlayCase  # noqa: E402
 from PushHack.ns import hold  # noqa: E402
 
 
-class HoldTest(PlayCase):
+class HoldCase(PlayCase):
     def setUp(self):
         super().setUp()
         self.other = Track("Other")
@@ -55,6 +56,8 @@ class HoldTest(PlayCase):
         self.keys.playing_slot_index = 1
         return slot.clip
 
+
+class HoldTest(HoldCase):
     def test_a_track_of_the_push_that_cannot_be_armed(self):
         class Frozen(Track):
             arm = property(lambda self: False, lambda self, v: self.refuse(v))
@@ -265,7 +268,10 @@ class HoldTest(PlayCase):
         self.ok("track", "set", track=0, arm=True)
         self.ends(clip)
         self.play(1)
-        self.assertEqual((self.bass.arm, self.marked()), (True, []))
+        self.assertEqual((self.bass.arm, self.marked()), (True, ["Keys"]))       # the Push goes on
+        self.ok("track", "set", track=0, arm=False)
+        self.play(0.2)
+        self.assertEqual(([t.arm for t in self.song.tracks], self.marked()), ([False] * 4, []))
 
     def test_the_user_takes_it_off_and_arms_again(self):
         clip = self.records()
@@ -399,6 +405,137 @@ class HoldTest(PlayCase):
         self.song.session_record = True
         self.play(0.5)
         self.assertEqual((clip.is_overdubbing, self.bass.arm), (True, False))
+
+
+class ArmedByAnAddOnTest(HoldCase):
+    """Push says "Press [Note] to arm the track", and its pads are silent, while another track than its own is armed."""
+
+    def arm(self, track, on=True):
+        self.ok("track", "set", track=track, arm=on)
+
+    def notice(self):
+        return self.song._must_restore()
+
+    def said(self):
+        """What the add-ons hear."""
+        return [t["arm"] for t in self.ok("track", "list")["tracks"]]
+
+    def test_the_push_goes_on_when_an_add_on_arms_another_track(self):
+        self.arm(2)
+        self.assertFalse(self.notice())                       # at once, not in the next tick
+        self.play(0.3)
+        self.assertEqual((self.notice(), self.other.arm), (False, True))
+        self.assertIn("Keys", self.hears())
+        self.arm(2, False)
+        self.play(0.3)
+        self.assertEqual(([t.arm for t in self.song.tracks], self.marked()), ([False] * 4, []))
+        self.assertIn("Keys", self.hears())
+
+    def test_without_play_too(self):
+        self.ok("play", "give")
+        self.arm(2)
+        self.wait(1)
+        self.assertEqual((self.notice(), self.keys.arm), (False, True))
+        self.arm(2, False)
+        self.wait(1)
+        self.assertEqual((self.keys.arm, self.keys.implicit_arm), (False, True))
+
+    def test_the_push_selects_another_track(self):
+        self.arm(2)
+        self.play(0.2)
+        self.select(self.bass)
+        self.play(0.2)
+        self.assertEqual((self.notice(), self.keys.arm, self.other.arm), (False, False, True))
+        self.select(self.other)                               # the armed one itself
+        self.play(0.2)
+        self.assertEqual((self.notice(), [t.arm for t in self.song.tracks]), (False, [False, False, True, False]))
+        self.assertEqual(self.marked(), [])
+
+    def test_an_audio_track(self):
+        self.audio.can_be_armed = True
+        self.arm(3)
+        self.play(0.2)
+        self.assertEqual((self.notice(), self.audio.arm, self.keys.arm), (False, True, True))
+
+    def test_the_add_on_hears_only_of_its_own_arm(self):
+        self.arm(2)
+        self.play(0.2)
+        self.assertEqual(self.said(), [False, False, True, False])
+        self.assertTrue(self.keys.arm)
+        self.assertFalse(self.ok("track", "get", track=1)["arm"])
+        self.arm(1)                                           # now it is meant: it stays
+        self.play(0.2)
+        self.assertEqual(self.said(), [False, True, True, False])
+        self.arm(2, False)
+        self.play(0.3)
+        self.assertEqual((self.said(), self.keys.arm, self.marked()), ([False, True, False, False], True, []))
+
+    def test_what_the_user_arms_in_live_is_as_before(self):
+        self.other.arm = True
+        self.play(0.3)
+        self.assertEqual((self.notice(), self.keys.arm), (True, False))
+        self.arm(0)
+        self.play(0.3)
+        self.assertEqual(self.keys.arm, False)
+
+    def test_the_push_takes_all_arms_off(self):
+        self.arm(2)
+        self.play(0.2)
+        for t in self.song.tracks:
+            t.arm = False
+        self.play(0.3)
+        self.assertEqual(([t.arm for t in self.song.tracks], self.marked()), ([False] * 4, []))
+        self.other.arm = True                                 # later, by hand: not ours any more
+        self.play(0.3)
+        self.assertFalse(self.keys.arm)
+
+    def test_the_armed_track_is_deleted(self):
+        self.arm(2)
+        self.play(0.2)
+        self.song.tracks.remove(self.other)
+        self.other._live_ptr = 0
+        self.play(0.3)
+        self.assertEqual((self.keys.arm, self.marked()), (False, []))
+
+    def test_a_recording_on_our_track_begins_and_ends_meanwhile(self):
+        self.arm(2)
+        self.play(0.2)
+        clip = self.records()
+        self.play(0.5)
+        self.assertEqual((self.notice(), self.bass.arm, self.keys.arm), (False, True, True))
+        self.ends(clip)
+        self.play(1)
+        self.assertEqual((self.notice(), self.bass.arm, self.keys.arm, self.other.arm), (False, False, True, True))
+
+    def test_an_arm_while_both_record_ends_neither(self):
+        ours = self.records()
+        self.play(0.3)
+        theirs = self.push_records()
+        for on in (True, False):
+            self.arm(2, on)
+            self.play(0.5)
+            self.assertEqual((ours.is_recording, theirs.is_recording, self.notice()), (True, True, False), on)
+
+    def test_the_topics_do_not_tell_of_it(self):
+        self.arm(2)
+        self.play(0.2)
+        self.assertTrue(self.keys.arm)
+        told, send = [self.ok("session", "get")], self.hub._send
+
+        def hear(client, text):
+            m = json.loads(text)
+            if m.get("topic") == "own.window":
+                told.append(m["data"])
+            else:
+                send(client, text)
+
+        self.hub._send = hear
+        self.ok("own", "set", window={"track": 0, "scene": 0, "tracks": 4, "scenes": 2})
+        self.hub.on_line("c", json.dumps({"cmd": "subscribe", "topics": ["own.window"]}).encode())
+        self.play(0.5)
+        self.assertGreater(len(told), 1)
+        for d in told:
+            self.assertEqual([t["arm"] for t in d["tracks"]], [False, False, True, False])
 
 
 if __name__ == "__main__":

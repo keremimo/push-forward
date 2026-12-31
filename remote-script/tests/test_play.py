@@ -263,20 +263,82 @@ class PushThreeTest(PlayCase):
         self.assertEqual(self.input(self.audio)[0], "Ext. In")
 
     def test_both_on_the_same_track(self):
+        """All Ins hears both. With our port alone the Push has no sound there, and its pads stay dark."""
         self.select(self.keys)
         self.take(0)
         self.select(self.bass)
         self.wait(0.1)
-        self.assertEqual((self.input(self.bass)[0], self.input(self.keys)[0]), (PORT, "All Ins"))
-        self.ok("play", "give")
+        self.assertEqual((self.input(self.bass)[0], self.input(self.keys)[0]), ("All Ins", "All Ins"))
+        self.wait(2)
+        self.take(0)                                          # does not take it away again
         self.assertEqual(self.input(self.bass)[0], "All Ins")
-        self.assertTrue(self.bass.implicit_arm)               # Push still has it selected
         self.select(self.keys)
-        self.take(0)
+        self.wait(0.1)
+        self.assertEqual((self.input(self.bass)[0], self.input(self.keys)[0]), (PORT, "FromPush"))
         self.take(1)                                          # the one that we kept apart
-        self.assertEqual(self.input(self.keys)[0], PORT)
+        self.assertEqual((self.input(self.bass)[0], self.input(self.keys)[0]), ("All Ins", "All Ins"))
         self.ok("play", "give")
         self.assertEqual(self.input(self.keys)[0], "All Ins")
+        self.assertTrue(self.keys.implicit_arm)               # Push still has it selected
+
+    def test_the_same_track_from_the_start_changes_nothing(self):
+        self.select(self.bass)
+        steps = len(self.song.history.done)
+        self.assertEqual(self.take()["before"], {"type": "All Ins", "channel": "All Channels"})
+        self.wait(1)
+        self.ok("play", "give")
+        self.assertEqual(self.input(self.bass), ("All Ins", "All Channels"))
+        self.assertEqual(len(self.song.history.done), steps)
+
+    def test_the_same_track_gets_its_channel_back(self):
+        self.pick(self.bass, "All Ins", "Ch. 1")
+        self.select(self.bass)
+        self.take()
+        self.assertEqual(self.input(self.bass), ("All Ins", "All Channels"))
+        self.ok("play", "give")
+        self.assertEqual(self.input(self.bass), ("All Ins", "Ch. 1"))
+
+    def test_the_same_track_with_the_input_of_the_push(self):
+        self.pick(self.bass, play.FROM_PUSH, "All Channels")
+        self.select(self.bass)
+        self.take()
+        self.assertEqual(self.input(self.bass)[0], "All Ins")
+        self.wait(6)                                          # nobody renews
+        self.assertEqual(self.input(self.bass)[0], play.FROM_PUSH)
+
+    def test_the_same_track_that_the_push_did_not_play_before(self):
+        self.pick(self.bass, "Computer Keyboard", "All Channels")
+        self.select(self.bass)
+        self.take()
+        self.wait(1)
+        self.assertEqual(self.input(self.bass)[0], PORT)
+
+    def test_the_same_track_also_when_not_kept_apart(self):
+        self.select(self.bass)
+        self.ok("play", "take", track=0, input=PORT, apart=False)
+        self.assertEqual(self.input(self.bass)[0], "All Ins")
+
+    def test_a_set_that_was_saved_while_both_played_one_track(self):
+        self.pick(self.bass, "All Ins", "Ch. 1")
+        self.select(self.bass)
+        self.take()
+        saved = dict(self.bass.data)
+        self.song = LomSong()
+        t = self.song.tracks[1]
+        t.data = saved
+        self.wait(6)
+        self.assertEqual(self.input(t), ("All Ins", "Ch. 1"))
+        self.assertFalse(t.data.get(play.MARK))
+
+    def test_what_the_user_picks_on_the_same_track_stays(self):
+        self.select(self.bass)
+        self.take()
+        self.pick(self.bass, "Computer Keyboard", "All Channels")
+        self.select(self.keys)
+        self.wait(0.1)
+        self.assertEqual(self.input(self.bass)[0], "Computer Keyboard")
+        self.ok("play", "give")
+        self.assertEqual(self.input(self.bass)[0], "Computer Keyboard")
 
     def test_another_input_than_all_ins_stays(self):
         self.pick(self.keys, "Computer Keyboard", "All Channels")
@@ -521,6 +583,23 @@ class UndoTest(PlayCase):
         self.wait(1)
         self.on_the_push()
         self.assertEqual(self.clips(), 1)
+
+    def test_undo_gets_past_the_input_of_a_shared_track(self):
+        self.play(1)
+        self.edits(3)
+        self.on_the_push()
+        self.play(1)
+        self.song.view.selected_track = self.bass            # a person
+        self.wait(1)
+        self.assertEqual(self.input(self.bass)[0], "All Ins")
+        self.on_the_push()
+        self.assertEqual(self.clips(), 1)                    # one press, one edit
+        for _ in range(3):
+            self.take(0)
+            self.wait(1)
+        self.assertEqual(self.input(self.bass)[0], "All Ins")
+        self.on_the_push()
+        self.assertEqual(self.clips(), 0)
 
     def test_not_while_an_edit_of_the_arrangement_runs(self):
         self.edits(2)

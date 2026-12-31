@@ -64,7 +64,7 @@ def summary(song, track):
         out["group"] = index_of(list(song.tracks), group) if group is not None else -1
         out["foldable"] = bool(safe(lambda: track.is_foldable, False))
         out["folded"] = bool(safe(lambda: track.fold_state, False))
-        out["arm"] = bool(safe(lambda: track.arm, False))
+        out["arm"] = hold.is_armed(track)
         out["can_arm"] = bool(safe(lambda: track.can_be_armed, False))
         out["frozen"] = bool(safe(lambda: track.is_frozen, False))
         out["visible"] = bool(safe(lambda: track.is_visible, True))
@@ -133,8 +133,7 @@ def set_(song, msg):
     if "arm" in msg:
         if kind in ("master", "return") or not t.can_be_armed:
             raise bad("cannot_arm")
-        t.arm = bool(msg["arm"])
-        hold.by_a_client(t)
+        hold.by_a_client(song, t, bool(msg["arm"]))
         done.append("arm")
     if "volume" in msg:
         _set_param(t.mixer_device.volume, msg["volume"])

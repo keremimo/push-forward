@@ -6,6 +6,7 @@
 
 from .common import (bad, color_int, id_of, index_of, not_recording, parent_of, safe, scene_index, scene_of,
                      slot_of, to_float, to_int, track_of)
+from .hold import hold
 from .keep import Held
 
 DEFAULT_TRACKS = 24
@@ -52,7 +53,7 @@ def grid(song, msg=None):
     return {
         "track_offset": t0, "scene_offset": s0,
         "tracks": [{"name": safe(lambda: t.name, ""), "color": color_int(t),
-                    "arm": bool(safe(lambda: t.arm, False)),
+                    "arm": hold.is_armed(t),
                     "playing": safe(lambda: int(t.playing_slot_index), -1),
                     "fired": safe(lambda: int(t.fired_slot_index), -1)} for t in tracks],
         "scenes": [{"name": safe(lambda: s.name, ""), "color": color_int(s),

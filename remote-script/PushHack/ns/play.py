@@ -13,6 +13,9 @@
 # The track selected on Push hears our notes too if its input is "All Ins". So
 # it gets Push's own port as input while it is selected and we play.
 #
+# Both on one track: with our port alone it does not hear the Push, and Push's script does not arm it, so the pads there
+# are dark. Then it has "All Ins", which hears both, as long as it is selected.
+#
 # Each input that we set ends Redo, and an Undo can bring it back or take it away: see past. A track that a person
 # selects gets it at once all the same, two sounds for one note are worse. One that an Undo selected waits.
 #
@@ -53,7 +56,7 @@ def _has(t, port):
 def _put_back(t, before, port):
     # another input than ours is there: the user picked it, it stays.
     # No name: our port is gone, the add-on was killed
-    if _input(t)["type"] in (port, ""):
+    if _input(t)["type"] in (port, "") and _input(t) != before:
         types = _available(t, "input", "types") or []
         kind = _find(types, before.get("type", "")) or (types[0] if types else None)
         if kind is not None:
@@ -120,9 +123,9 @@ class Mended(object):
 
 
 class Loan(object):
-    """A track with an input of ours, and what it had before."""
+    """A track with an input of ours, and what it had before. Shared: the Push plays it too."""
 
-    def __init__(self, t, port, given=None):
+    def __init__(self, t, port, given=None, shared=False):
         before = _input(t)
         old = safe(lambda: t.get_data(MARK, None))
         if isinstance(old, dict) and before["type"] in (old.get("port"), ""):
@@ -131,21 +134,40 @@ class Loan(object):
             before = (given and given.before(t, port)) or {"type": "", "channel": ""}      # "": Live's first, All Ins
         self.track, self.port, self.before = t, port, before
         self.back = self.undone = False
+        self.share(shared)
+
+    def share(self, on):
+        self.shared = on and self.can_share()
+        self.now = ALL_INS if self.shared else self.port
+        t = self.track
         # first the mark: Live can end between the two
-        safe(lambda: t.set_data(MARK, dict(before, port=port)))
-        _apply_routing(t, "midi", {"input_type": port})
+        safe(lambda: t.set_data(MARK, dict(self.before, port=self.now)))
+        if not self.shared:
+            _apply_routing(t, "midi", {"input_type": self.port})
+            return
+        # what is there already is no change: Live would have it in its Undo
+        if _input(t)["type"] != ALL_INS:
+            _apply_routing(t, "midi", {"input_type": ALL_INS})
+        channels = _available(t, "input", "channels") or []
+        if channels and _input(t)["channel"] != channels[0].display_name:
+            t.input_routing_channel = channels[0]
+
+    def can_share(self):
+        """Not if it had another input: the Push did not play it before either."""
+        return self.before["type"] in (ALL_INS, FROM_PUSH, "")
 
     def holds(self, t):
         return t == self.track
 
     def intact(self):
-        return _input(self.track)["type"] == self.port
+        return _input(self.track)["type"] == self.now
 
     def end(self, song):
         """False: the track is deleted, or another Set is open."""
         if index_of(list(song.tracks), self.track) < 0:
             return False
-        _put_back(self.track, self.before, self.port)
+        kind = _input(self.track)["type"]
+        _put_back(self.track, self.before, kind if kind == self.now else self.port)
         return True
 
 
@@ -244,6 +266,9 @@ class Play(object):
         if self._picked.waits(song):
             return
         sel, loan = song.view.selected_track, self._push
+        shared = sel == own and self._own.can_share()
+        if not self._own.intact():          # the user picked another input, or an Undo did: the next take looks at that
+            shared = self._own.shared
         if loan is not None and self._apart and loan.holds(sel):
             # it has another input than ours: an Undo did that, or the user picked it, and then no second try
             if loan.intact() or not loan.undone or song.can_redo:
@@ -253,11 +278,13 @@ class Play(object):
             and _has(sel, FROM_PUSH) else None
         if to is not None and born.is_new(to):
             return
-        if loan is not None or to is not None:
-            self._past.set(song, lambda: self._lend(song, to))
+        if loan is not None or to is not None or shared != self._own.shared:
+            self._past.set(song, lambda: self._lend(song, to, shared))
 
-    def _lend(self, song, to):
+    def _lend(self, song, to, shared):
         self._end_push(song)
+        if shared != self._own.shared:
+            self._own.share(shared)
         if to is not None:
             self._push = Loan(to, FROM_PUSH)
 
@@ -304,7 +331,7 @@ class Play(object):
                     self._given.add(Mended(x, kind))
         self._give(song)
         self._given.look(song)
-        self._own = Loan(t, port, self._given)
+        self._own = Loan(t, port, self._given, song.view.selected_track == t)
         self._given.put_back(song, self._held)       # Redo is over now, and it is one step for all
 
     def give(self, song, msg):

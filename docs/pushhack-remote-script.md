@@ -158,10 +158,16 @@ each other track that has your port and no note. If it finds one (your own track
 A track with the input **All Ins** hears your notes too when it is selected on the Push. So the script gives it the Push's own port as
 input as long as it is selected and you play. A keyboard on another MIDI port does not reach that track then. `"apart": false` turns this off.
 
+If the track that you play is also the one selected on the Push, both play it: it has **All Ins** in that time, because with your port alone the Push is silent there and
+its pads are dark. Other keyboards reach it too. If its input before was neither **All Ins** nor the Push's port, it has your port alone. Scripts before this change always gave it your port alone.
+
 While a clip records on the track that you play, or is about to, the script turns on the track's Arm button. Without it, the recording ends when the user selects another
 track on the Push. The MIDI track that is selected on the Push gets Arm too in that time. Else the Push takes its own track for not armed: its pads are silent, and its **Note** button ends your recording.
 A recording on the Push and one of yours can go on together. When the recording has ended, the script turns Arm off again. An Arm that the user turned on stays, and one that the user turns off stays off. The recording goes on
-after `give`, and also if the add-on ends. This is for clips, not for a recording in the arrangement. `track.get` and the topics say `arm: true` in that time.
+after `give`, and also if the add-on ends. This is for clips, not for a recording in the arrangement. For the track that you play, `track.get` and the topics say `arm: true` in that time.
+
+The same happens when you arm a track with `track.set`: the MIDI track that is selected on the Push gets Arm too, as long as yours is armed. Else the Push says "Press [Note] to arm the track", and its pads are silent.
+You do not hear of this second Arm: `track.get`, `track.list`, `session.get` and the topics say `arm: false` for that track, until the user or an add-on arms it. A track that the user armed in Live or on the Push changes nothing: there, the rule of the Push stays.
 
 One case ends your recording: the Push is in Note mode, and the user presses the button of another MIDI track on it. The Push then takes Arm off all tracks. This is a rule of the Push. It does the same to a recording of its own.
 
