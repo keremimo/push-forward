@@ -121,6 +121,26 @@
       "asset_name": "arrangement.tar.gz"
     },
     {
+      "id": "push2",
+      "name": "Push 2",
+      "description": "Plug a Push 2 into the USB-A port and it controls the same Live, with a view of its own: clips, notes, drums, steps, devices, mixer and browser. Play one track on the Push 2 and another one on the Push 3. Needs PushForward 1.2.0 and the PushHack Remote Script enabled once in Live.",
+      "author": "keremimo",
+      "homepage": "https://github.com/keremimo/push-forward-push2",
+      "github_repo": "keremimo/push-forward-push2",
+      "default_branch": "main",
+      "asset_name": "push2.tar.gz"
+    },
+    {
+      "id": "plugin-window",
+      "name": "Plugin Window",
+      "description": "Shows the window that a plugin has on a computer on the Push 3 screen. Select a plugin and press Device View a second time. Point and click with four pads, the knobs, or a mouse on the USB port. Needs PushForward 1.2.0, a plugin with Edit live on, and the PushHack Remote Script enabled once in Live.",
+      "author": "keremimo",
+      "homepage": "https://github.com/keremimo/push-forward-plugin-window",
+      "github_repo": "keremimo/push-forward-plugin-window",
+      "default_branch": "main",
+      "asset_name": "plugin-window.tar.gz"
+    },
+    {
       "id": "netmidi",
       "name": "Net MIDI",
       "description": "The Push's MIDI on the network as Apple MIDI (RTP-MIDI): an iPad, iPhone or Mac sees the Push as a network MIDI peer, with one port for Live and routes for other add-ons' ports.",
