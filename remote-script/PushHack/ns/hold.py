@@ -6,6 +6,8 @@
 # But an armed track that is not the selected one wakes a rule of Push's script (Live's option Exclusive Arm is on):
 # it takes implicit_arm off all tracks, so the pads of the Push are silent and what it records ends, and Note takes
 # arm off all, so what we record ends. So the track that is selected on the Push gets an arm of ours too, before ours.
+# The same when an add-on arms a track (track.set): the user did that on another surface, and the Push shall go on.
+# Add-ons do not hear of the arm that the Push's track has from us.
 #
 # One way to lose the recording is left, and we cannot help it: the button of another MIDI track, in the mode of notes.
 # Push's script takes arm off all tracks and selects in one go. It means to: with one Push that ends a recording too.
@@ -79,6 +81,7 @@ class Hold(object):
     def forget(self):
         self._all = []
         self._lent = None                  # the track of the Push that has an arm from us
+        self._asked = []                   # armed by an add-on, for the user
         self._ticks = 0
 
     def _of(self, t):
@@ -109,13 +112,23 @@ class Hold(object):
         if t is not None and id_of(t) is not None and self._of(t) is None and _Recording(t).runs():
             self._arm(song, self._add(t))
 
-    def by_a_client(self, t):
-        """track.set has set arm: it is the user's now."""
+    def by_a_client(self, song, t, on):
+        """track.set sets arm: it is the user's from now on."""
+        if not on:
+            t.arm = False
         x = self._of(t)
         if x is not None:
             x.let_go()
         if t == self._lent:
             _forget(t)
+        self._asked = [a for a in self._asked if a != t] + ([t] if on else [])
+        self._beside(song)                 # before the arm, as for a recording
+        if on:
+            t.arm = True
+
+    def is_armed(self, t):
+        """For add-ons: without the arm that the track of the Push has from us."""
+        return bool(safe(lambda: t.arm, False)) and not (t == self._lent and _is_marked(t))
 
     def is_of_the_user(self, t):
         """Somebody else than we has armed it."""
@@ -123,7 +136,7 @@ class Hold(object):
 
     def _beside(self, song, coming=None):
         """The track that is selected on the Push gets an arm too. Not while the user has one armed."""
-        ours = [x.track for x in self._all if x.ours or x.track == coming]
+        ours = [x.track for x in self._all if x.ours or x.track == coming] + self._asked
         old, sel = self._lent, song.view.selected_track
         new = sel if ours and sel not in ours and safe(lambda: sel.has_midi_input, False) \
             and safe(lambda: sel.can_be_armed, False) and not any(self.is_of_the_user(t) and t not in ours for t in song.tracks) else None
@@ -160,6 +173,7 @@ class Hold(object):
                 self._end(x)
         if self._lent is not None and _is_marked(self._lent) and not safe(lambda: self._lent.arm, True):
             _forget(self._lent)            # the next one to arm it is the user
+        self._asked = [t for t in self._asked if id_of(t) is not None and safe(lambda: t.arm, False)]
         self._beside(song)
         self._ticks += 1
         if not self._ticks % SWEEP:

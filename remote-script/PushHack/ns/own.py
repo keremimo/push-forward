@@ -12,6 +12,7 @@ from . import track as tracks
 from .banks import Banks
 from .common import (MAX_DEPTH, bad, chains_of, clip_of, color_int, device_of, devices_in, index_of, known,
                      mixer_params, parent_of, safe, to_float, to_int, track_of)
+from .hold import hold
 
 MAX_SIDE = 64
 MAX_NOTES = 2000
@@ -52,7 +53,7 @@ def _window_track(t, i):
             "kind": "group" if safe(lambda: t.is_foldable, False)
                     else "midi" if safe(lambda: t.has_midi_input, False) else "audio",
             "playing": safe(lambda: int(t.playing_slot_index), -1), "fired": safe(lambda: int(t.fired_slot_index), -1),
-            "arm": bool(safe(lambda: t.arm, False)), "mute": bool(safe(lambda: t.mute, False)),
+            "arm": hold.is_armed(t), "mute": bool(safe(lambda: t.mute, False)),
             "solo": bool(safe(lambda: t.solo, False))}
 
 
