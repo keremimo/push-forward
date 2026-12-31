@@ -3,6 +3,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from lom import LomSong, Track  # noqa: E402
 from PushHack.errors import Later  # noqa: E402
 from test_play import PORT, PlayCase  # noqa: E402
 
@@ -100,9 +101,11 @@ class NewTrackTest(PlayCase):
         self.bass.name = "Computer"             # an input of that name is there
         self.song.view.selected_track = self.bass
         self.say(1, "listen", "on", port="Ext. Out")
-        self.assertEqual(self.answers(), [(1, True)])
+        self.assertEqual(self.answers(), [])
         self.song.view.selected_track = self.bass           # Live selected the new one
         self.wait(0.4)
+        self.assertEqual((self.answers(), self.sent[0]["data"]["source"]), ([(1, True)], "Computer"))
+        self.assertEqual(len(self.song.tracks), 4)
         self.assertEqual(self.input(self.made())[0], "Computer Keyboard")
 
     def test_the_number_of_a_deleted_track_comes_again(self):
@@ -113,6 +116,45 @@ class NewTrackTest(PlayCase):
         self.assertEqual(self.answers(), [])
         self.wait(0.3)
         self.assertEqual(self.answers(), [(1, True)])
+
+    def test_what_waits_keeps_its_track(self):
+        """The number of a track and "selected" can mean another one by then."""
+        for ref, move in ((3, lambda: self.song.tracks.insert(0, Track("First"))),
+                          ("selected", lambda: setattr(self.song.view, "selected_track", self.keys))):
+            self.song.tracks[:] = [self.bass, self.keys, self.audio]
+            self.wait(0.3)
+            self.say(1, "track", "create", kind="midi")
+            new = self.made()
+            self.say(2, "track", "set_routing", track=ref, input_type="No Input")
+            move()
+            self.wait(0.3)
+            self.assertEqual([self.input(t)[0] for t in (new, self.bass, self.keys)], ["No Input", "All Ins", "All Ins"])
+
+    def test_the_track_is_deleted_while_its_command_waits(self):
+        for cmd in (("track", "set_routing", {"input_type": "No Input"}), ("play", "take", {"input": PORT})):
+            self.sent = []
+            self.say(1, "track", "create", kind="midi", index=0)
+            self.say(2, *cmd[:2], track=0, **cmd[2])
+            self.song.tracks.pop(0)._live_ptr = 0
+            self.wait(0.3)
+            self.assertEqual([m.get("error") for m in self.sent], [None, "bad_track"])
+            self.assertEqual(self.input(self.bass)[0], "All Ins")
+
+    def test_play_keeps_its_track_too(self):
+        self.say(1, "track", "create", kind="midi")
+        self.say(2, "play", "take", track=1, input=PORT)
+        self.song.tracks.insert(0, Track("First"))
+        self.wait(0.4)
+        self.assertEqual([self.input(t)[0] for t in (self.bass, self.keys)], ["All Ins", PORT])
+        self.assertEqual(self.sent[-1]["data"]["track"], 2)
+
+    def test_what_has_no_track_is_answered_with_another_set_too(self):
+        self.say(1, "track", "ensure", kind="midi", name="Bass 2", input_type=PORT)
+        self.hub.on_line("c", b'{"id": 2, "cmd": "subscribe", "topics": ["tracks"]}')
+        self.song = LomSong()
+        self.wait(0.3)
+        self.assertEqual(self.answers(), [(1, False), (2, True)])
+        self.assertTrue([m for m in self.sent if m.get("topic") == "tracks"])
 
     def test_master_and_returns_do_not_wait(self):
         self.say(1, "track", "set_routing", track="master", input_type="Ext. In")
@@ -129,7 +171,6 @@ class NewTrackTest(PlayCase):
         self.assertEqual(self.answers(), [(1, False), (2, True)])
 
     def test_another_set_is_opened_while_a_command_waits(self):
-        from lom import LomSong
         self.say(1, "track", "ensure", kind="midi", name="Bass 2", input_type=PORT)
         self.song = LomSong()
         self.wait(0.3)

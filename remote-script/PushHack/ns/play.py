@@ -22,7 +22,7 @@
 
 import time
 
-from ..errors import CommandError, Later
+from ..errors import CommandError
 from .born import born
 from .common import bad, id_of, index_of, safe, track_of
 from .hold import hold
@@ -262,7 +262,10 @@ class Play(object):
             self._push = Loan(to, FROM_PUSH)
 
     def take(self, song, msg):
-        t, port = track_of(song, msg.get("track")), msg.get("input")
+        return self._take(song, msg, track_of(song, msg.get("track")))
+
+    def _take(self, song, msg, t):
+        port = msg.get("input")
         if not isinstance(port, str) or not port:
             raise bad("bad_arg")
         if kind_of(song, t) != "midi":
@@ -276,7 +279,7 @@ class Play(object):
                     "side": "input", "what": "type", "want": [port], "changed": [],
                     "options": _names(_available(t, "input", "types") or [])})
             if born.any_new(song):          # other tracks can get an input back with it
-                raise Later()
+                return born.then(song, t, lambda song: self._take(song, msg, t), all_tracks=True)
             self._see(song)
             self._past.set(song, lambda: self._change(song, t, port))
         self._apart = msg.get("apart", True) is not False

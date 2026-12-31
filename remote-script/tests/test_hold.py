@@ -55,6 +55,36 @@ class HoldTest(PlayCase):
         self.keys.playing_slot_index = 1
         return slot.clip
 
+    def test_a_track_of_the_push_that_cannot_be_armed(self):
+        class Frozen(Track):
+            arm = property(lambda self: False, lambda self, v: self.refuse(v))
+
+            def refuse(self, v):
+                if v:
+                    raise RuntimeError("cannot be armed")
+
+        for says_so in (True, False):
+            t = Frozen("Frozen")
+            t.can_be_armed = not says_so
+            self.song.tracks.append(t)
+            self.select(t)
+            self.play(0.1)
+            self.ok("session", "record", track=0, scene=0)
+            self.assertTrue(self.bass.arm)
+            self.play(1)
+
+    def test_the_user_arms_the_track_of_the_push_again(self):
+        clip = self.records()
+        self.play(0.3)
+        self.assertTrue(self.keys.arm)
+        self.keys.arm = False
+        self.play(0.3)
+        self.keys.arm = True
+        self.play(0.3)
+        self.ends(clip)
+        self.play(1)
+        self.assertTrue(self.keys.arm)
+
     def test_a_recording_on_the_push_goes_on_when_ours_begins_and_ends(self):
         theirs = self.push_records()
         self.ok("session", "record", track=0, scene=0)

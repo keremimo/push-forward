@@ -100,6 +100,7 @@ class Listen(object):
             self.on, self.src = False, None
             return self.status(song)
         if on:
+            born.wait(lt, lambda song: self.set(song, on, port))       # the answer says what it listens to
             outs = list(lt.available_output_routing_types)
             out = next((o for o in outs if port and port in o.display_name), None)
             if out is None:

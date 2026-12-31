@@ -20,7 +20,9 @@ add = song.create_midi_track
 
 def create(i):
     """A new track can be fed by the first one and can feed the port of a hack."""
+    was = song.view.selected_track
     add(i)
+    song.view.selected_track = was      # Live selects the new one, and the user goes back
     new = song.tracks[-1]
     new._in._options[song.tracks[0].name] = ["Post FX"]
     new._out._options["Contract"] = ["Ch. 1"]

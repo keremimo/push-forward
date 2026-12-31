@@ -71,7 +71,10 @@ class Hub(object):
         waiting, self._waiting = self._waiting, []
         for w in waiting:
             msg = protocol.decode(w.line)
-            self._send(w.client, protocol.err(msg.get("id") if msg else None, "bad_track"))
+            if msg is None or msg.get("ns") is None:        # subscribe: has no track
+                self._run(w.client, w.line)
+            else:
+                self._send(w.client, protocol.err(msg.get("id"), "bad_track"))
 
     MAX_TURNS = 20      # a client never waits for ever
 

@@ -263,10 +263,12 @@ def set_routing(song, msg):
     t = track_of(song, msg.get("track"))
     if not any(k in msg for k in ROUTING_KEYS):
         raise bad("no_changes")
-    if _sets_input(msg):
-        born.wait(t)
-    changed = _apply_routing(t, kind_of(song, t), msg)
-    return {"changed": changed, "routing": routing(song, {"track": msg.get("track")})}
+
+    def finish(song):
+        ref = ref_of(song, t)
+        return {"changed": _apply_routing(t, kind_of(song, t), msg), "routing": routing(song, {"track": ref})}
+
+    return born.then(song, t, finish) if _sets_input(msg) else finish(song)
 
 
 def ensure(song, msg):
@@ -310,15 +312,7 @@ def ensure(song, msg):
         return {"track": ref, "created": created, "changed": changed,
                 "routing": routing(song, {"track": ref})}
 
-    def later(song):
-        if id_of(found) is None:            # deleted meanwhile
-            raise bad("bad_track")
-        born.wait(found, later)
-        return finish(song)
-
-    if _sets_input(msg):
-        born.wait(found, later)
-    return finish(song)
+    return born.then(song, found, finish) if _sets_input(msg) else finish(song)
 
 
 def reset(song, msg):

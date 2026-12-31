@@ -8,7 +8,7 @@
 # We count ticks, not time: they come through Live's own loop, so when Live is busy we wait longer.
 
 from ..errors import Later
-from .common import id_of, safe
+from .common import bad, id_of, index_of, safe
 
 TICKS = 2
 
@@ -40,10 +40,22 @@ class Born(object):
     def any_new(self, song):
         return any(self.is_new(t) for t in _tracks(song))
 
-    def wait(self, t, go=None):
-        """Before a command sets the input of t. The command goes on in a later tick: see Later."""
+    def wait(self, t, go):
+        """Before a command sets the input of t. It goes on with go(song) in a later tick: see Later."""
         if self.is_new(t):
             raise Later(go)
+
+    def then(self, song, t, go, all_tracks=False):
+        """go(song), when t is no longer new. It keeps the track: its number, or "selected", can mean another one by
+        then. all_tracks: go sets the input of others too."""
+        if self.is_new(t) or all_tracks and self.any_new(song):
+            raise Later(lambda song: self._again(song, t, go, all_tracks))
+        return go(song)
+
+    def _again(self, song, t, go, all_tracks):
+        if index_of(_tracks(song), t) < 0:         # deleted meanwhile
+            raise bad("bad_track")
+        return self.then(song, t, go, all_tracks)
 
     def tick(self, song):
         """After all others in the tick."""

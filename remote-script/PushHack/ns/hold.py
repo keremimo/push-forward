@@ -126,12 +126,12 @@ class Hold(object):
         ours = [x.track for x in self._all if x.ours or x.track == coming]
         old, sel = self._lent, song.view.selected_track
         new = sel if ours and sel not in ours and safe(lambda: sel.has_midi_input, False) \
-            and not any(self.is_of_the_user(t) and t not in ours for t in song.tracks) else None
+            and safe(lambda: sel.can_be_armed, False) and not any(self.is_of_the_user(t) and t not in ours for t in song.tracks) else None
         if new == old:
             return                         # also if the user took it off
         self._lent = new
         if new is not None:
-            _put(new)                      # before the old one goes: never a moment with only ours
+            safe(lambda: _put(new))        # before the old one goes: never a moment with only ours
         if old is not None and old not in ours and _is_marked(old):
             if old == sel:
                 old.implicit_arm = True    # it can record
@@ -158,6 +158,8 @@ class Hold(object):
             x.idle = 0 if x.runs() else x.idle + 1
             if x.idle > KEEP:
                 self._end(x)
+        if self._lent is not None and _is_marked(self._lent) and not safe(lambda: self._lent.arm, True):
+            _forget(self._lent)            # the next one to arm it is the user
         self._beside(song)
         self._ticks += 1
         if not self._ticks % SWEEP:
