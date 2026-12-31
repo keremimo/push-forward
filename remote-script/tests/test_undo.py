@@ -236,6 +236,26 @@ class EditTest(UndoCase):
         self.ok("clip", "add_notes", track=0, scene=0, notes=[{"pitch": 60, "start": 0}])
         self.assertEqual([len(x) for x in steps()], [1, 1, 1, 1, 1])
 
+    def test_the_end_of_a_recording_is_no_step(self):
+        """Its start is one. The end belongs to it: else one more press of Undo that does nothing."""
+        self.song.tracks[0].arm = True
+        self.ok("session", "record", track=0, scene=1)
+        for overdubs in (False, True):
+            clip = self.song.tracks[0].clip_slots[0].clip
+            clip.is_recording, clip.is_overdubbing = True, overdubs
+            did("notes")
+            self.ok("session", "record", track=0, scene=0)
+            did("the rest")
+            self.assertEqual([x for x in steps() if "notes" in x][-1][-2:], ["notes", "the rest"])
+
+    def test_but_a_turn_ends_there(self):
+        clip = self.song.tracks[0].clip_slots[0].clip
+        clip.is_recording = True
+        self.knob(0.5)
+        self.ok("session", "record", track=0, scene=0)
+        did("the rest")
+        self.assertEqual(steps()[-1], ["the rest"])
+
     def test_new_tracks_and_routing_are_steps_too(self):
         self.ok("track", "ensure", kind="midi", name="Z")
         self.ok("track", "set_routing", track=0, input_type="No Input")

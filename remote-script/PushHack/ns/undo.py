@@ -89,6 +89,11 @@ def _records(song, msg):
                 or safe(lambda: clip_of(song, msg).is_recording))
 
 
+def _ends_recording(song, ns, cmd, msg):
+    """The end belongs to the recording. A step between them is a press of Undo that does nothing, seen on a Push."""
+    return (ns, cmd) == ("session", "record") and bool(safe(lambda: slot_of(song, msg).clip.is_recording))
+
+
 def _is_turn(ns, cmd, msg):
     if msg.get("turn") is True or cmd in VALUES.get(ns, ()):
         return True
@@ -139,7 +144,7 @@ class Undo(object):
             self._last = now
         elif joins:
             self._last = now
-        elif cmd in EDITS.get(ns, ()):
+        elif cmd in EDITS.get(ns, ()) and (self._keys or not _ends_recording(song, ns, cmd, msg)):
             self._part(song)
         elif (ns, cmd) in (("transport", "undo"), ("transport", "redo")):
             self._keys = set()

@@ -105,6 +105,7 @@ steps of them (about 1 of 4, with 10 to 30 ms between them), also with `"turn"`.
 Before 0.7.0, edits of an add-on that came one after the other were one step. If yours belong together, send `"turn": true` with all of them.
 
 Undo in Live can also change which track is selected on the Push.
+A recording is two steps in Live most of the time: the notes, then the clip. `session.record` adds none at its end.
 
 When another Set opens, the script forgets all `id`s, turns and what you sent with `own.set`. Send `own.set` again.
 
