@@ -71,15 +71,28 @@ pub struct Programs {
     pub home: PathBuf,
 }
 
-/// Fetches what is not there.
-pub fn ready(store: &Store, link: &Link, stop: &Stop, report: &Report) -> Result<Programs, String> {
+/// Our folder, and our own program in it as this build has it.
+fn home(store: &Store) -> Result<(PathBuf, Folder), String> {
     if OURS.is_empty() {
         return Err("This build of Push Manager cannot open windows.".into());
     }
     let parent = store.paths.dir.parent().ok_or("no folder")?;
-    let home = parent.join("plugin-window");
     let folder = store.disk.make(&top(parent)?, "plugin-window")?;
-    let run = |name: &OsStr, folder: &Folder| -> Done { mode(folder, name, 0o755) };
+    if !read(&folder, PROGRAM.as_ref()).is_ok_and(|now| now == OURS) {
+        store.disk.write(&folder, PROGRAM, OURS)?;
+    }
+    mode(&folder, PROGRAM.as_ref(), 0o755)?;
+    Ok((parent.join("plugin-window"), folder))
+}
+
+/// Only our own program: a window on the screen of the Push needs nothing else, see push.rs.
+pub fn ours(store: &Store) -> Result<PathBuf, String> {
+    Ok(home(store)?.0.join(PROGRAM))
+}
+
+/// Fetches what is not there.
+pub fn ready(store: &Store, link: &Link, stop: &Stop, report: &Report) -> Result<Programs, String> {
+    let (home, folder) = home(store)?;
     if !there(&folder, FOLDER)? {
         let cannot = |e: String| match stop.stopped() {
             true => String::new(),
@@ -90,10 +103,6 @@ pub fn ready(store: &Store, link: &Link, stop: &Stop, report: &Report) -> Result
         };
         get(store, link, stop, report, &folder).map_err(cannot)?;
     }
-    if !read(&folder, PROGRAM.as_ref()).is_ok_and(|now| now == OURS) {
-        store.disk.write(&folder, PROGRAM, OURS)?;
-    }
-    run(PROGRAM.as_ref(), &folder)?;
     // nothing depends on it: a window without it is as before
     let compositor = match compositor(store, link, stop, &folder) {
         Ok(()) => Some(home.join(COMPOSITOR_FOLDER)),
@@ -168,7 +177,10 @@ fn compositor(store: &Store, link: &Link, stop: &Stop, folder: &Folder) -> Resul
     if there(folder, COMPOSITOR_FOLDER)? {
         return Ok(());
     }
-    let (archive, new) = (OsStr::new("compositor.deb.tmp"), OsStr::new("compositor.tmp"));
+    let (archive, new) = (
+        OsStr::new("compositor.deb.tmp"),
+        OsStr::new("compositor.tmp"),
+    );
     for left in [archive, new] {
         store.disk.remove_tree(folder, left)?; // of a cut before
     }

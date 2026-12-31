@@ -261,15 +261,14 @@ pub unsafe extern "C-unwind" fn snd_seq_event_input(
             if ret < 0 || ev.is_null() {
                 return;
             }
-            let Some(filter) = shm::filter_on() else {
-                return;
-            };
+            // filter off: event is only read, to note which pads are down
+            let filter = shm::filter_on();
             // SAFETY: ev not null and call went well: it holds null or the event alsa-lib gives us,
             // 28 bytes in its own buffer, ours until the next call on this seq.
             unsafe {
                 let event = (*ev).cast::<u8>();
                 if !event.is_null()
-                    && !state::input_passes(&filter, &event.cast::<[u8; 28]>().read())
+                    && !state::input(filter.as_ref(), &event.cast::<[u8; 28]>().read())
                 {
                     event.write(0); // SND_SEQ_EVENT_NONE: RtMidi skips it
                 }

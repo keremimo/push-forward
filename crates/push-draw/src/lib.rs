@@ -3,6 +3,9 @@
 //!
 //! Nothing here allocates while it draws, and no argument makes it panic: outside is not drawn.
 //! A frame is 320 KB: too much for the stack, take [`new_frame`].
+//!
+//! [`strip`] draws nothing: it is the file with the picture of a plugin's window, for the program that
+//! writes it and for those that read it.
 #![forbid(unsafe_code)]
 
 mod canvas;
@@ -10,6 +13,8 @@ mod codec;
 pub mod gomath;
 mod knobs;
 pub mod palette;
+#[cfg(unix)]
+pub mod strip;
 pub mod text;
 pub mod widgets;
 

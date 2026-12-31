@@ -263,6 +263,66 @@ read it left Push in its old view (seen on device). A light value of 0 is a
 repaint, not a view. It never takes the surface from Home, a user-opened
 app, the Shadow UI or an old hack.
 
+**The plugin's window on the Push:** with a plugin selected and Push's device view
+shown, a second press of Device View gives the screen to the add-on that shows the
+plugin's own window (Plugin Window, `"plugin_view": true` under `surface` in its
+`hack.json`). Push Manager shows nothing itself: it finds the plugin, opens its window,
+runs the window program, and gives the add-on the screen and a part of the pads
+(push-manager `screen/window.rs`, `screen/window/host.rs`, README "The plugin's window
+on the Push"). Rules:
+
+- It is a layout on that button. Never a tab, never an entry of Home, never a
+  button combination. An app's device view comes first. Without such an add-on, the
+  press is Push's alone.
+- What the user sees and touches is the add-on's: the picture, the pointer, the pads,
+  the knobs, a mouse. Never put that back into Push Manager.
+- The pads' region is set only when the `push_hook.so` that the running Push3 has
+  loaded has the text `push_hook can: pad region` (`screen/window/hook.rs`). Else
+  all pads stay with Live.
+- The add-on gets the window only through `/api/window/*` (`screen/window/host.rs`),
+  and only while it shows the window of the selected plugin (409 else). It never names
+  a plugin or a device: we take the selection. It can say `rest`, never end a window.
+  When it loses the surface, we say `rest` for it. Its picture is a file of our
+  process that it only reads.
+- It is the window of the plugin that plays in Live (Edit live). Never a second
+  copy, never a screen of our own (`plugins/window/push.rs`).
+- A plugin's window is never closed under a menu or a question of the plugin. The
+  window program is asked (`rest`, `close`), sends Escape, and goes by itself when
+  nothing lies over the window. Push Manager ends it only when Live or the device
+  is gone, or when the program itself is lost (no window in time, no sign of life,
+  too much memory). "Gone" is only what a look says (no such process, no such
+  file), never a look that failed.
+- A window on the Push is never put away while its program runs. Another window, on
+  the Push or in a page, comes only after its end, and a page gets none while the
+  Push shows one (`push_away` in `plugins/window/push.rs`).
+- A menu or a question of the plugin is a window of its own on Live's screen. It is
+  shown, and the mouse reaches it. Beside it is Live's own window: never shown, and
+  no click goes there (`Reach` in `window/src/mirror/push.rs`). Before a click on a
+  menu, the program looks again if the menu is still there, and before each click
+  it asks X where the mouse is (`points`): X keeps the mouse inside of the output
+  that the pace switched on, so that output is as large as all that the mouse
+  reaches (`pace_for`).
+- The Push's window manager (xfwm4) keeps its windows below the plugin's window. For
+  such a window of the plugin, only our own window (the link's) gets a hole
+  (`uncover`). Never change the stack, and never another program's window. What
+  showed on the screen when the window program came is Live's, never the plugin's,
+  but for a window that says the plugin's own process (`is_plugins`). Live's process
+  is the other end of the link's socket, never a guess.
+- The add-on gets the screen only when the running Push3 has the hook loaded
+  (`safestart::hook::hook_in`). While it has it, nobody else draws, and an old hack
+  that takes screen or buttons ends it first (`window_gives_way`).
+- Locks: the surface first, then the host's. Nobody waits for a route, for Live
+  or for the disk with one of them.
+- Push Manager never opens `/dev/input`. The add-on reads a mouse on the USB port and
+  holds it alone (`push_midi::mouse`, `EVIOCGRAB`), for as long as it runs: X takes
+  every mouse, and a click would go to Live's own window, which nobody sees. A mouse
+  that cannot be held is not read. Only the device that is a mouse is held, never a
+  keyboard. Nothing there is opened in the first 30 s after power on (`wait_settled`).
+- A finger on a pad is no button and no knob: with MPE it has a MIDI channel of its
+  own, and says there how far up its pad it is with the number of knob 4. Buttons,
+  knobs and the touch strip are on the first channel (`fixed` in `screen/midi.rs`,
+  `hear` in `push-app`).
+
 **Watching the screen:** `GET /api/display/mirror` (a canvas page; frames from
 `/api/display/mirror/frame`) shows what the panel really shows, Live's own UI
 included. Its source is the hook's `mirror` file: the hook is the only writer,
@@ -478,8 +538,8 @@ Rules that must not break:
   a drive that hangs must not take the threads of the others. Files that stay open between two works
   are `Opened`: to close one can hang too.
 - **The screen has one owner**, the worker (`daemon/src/screen/`). Only it draws, writes
-  `midiflt` and `midipass`, and opens `/dev/snd`. When it ends, the watcher only writes "off" into the files that are
-  there (`free_screen`), so that Live has its buttons and screen at once.
+  `midiflt` and `midipass`, and opens `/dev/snd`. It never opens `/dev/input`: a mouse is the add-on's. When it ends, the watcher only writes "off" into the files that are
+  there, and takes a region of pads out of `midipass` (`free_screen`), so that Live has its buttons and screen at once.
 - In `daemon/src/screen/`: never sleep or wait with the lock of the surface, and never take it while a lock of
   the list is held. A lock in a `match` or `if let` lives until its end.
 - The worker is called `pm-parts`, as `argv[0]` and as `comm`. Its command line never contains
@@ -560,6 +620,7 @@ Framework and API (`docs/`):
 - `docs/live-devices.md` — `crates/push-device`: a hack's engines as Live devices (the plugin, the block protocol, banks, MIDI devices, tests, measured Live facts)
 - `docs/pushhack-remote-script.md` — PushHack Remote Script: how a hack connects to Live (JSON over `127.0.0.1:7704` or `/tmp/push-hack.sock`), references, every namespace and topic, error codes
 - `docs/harmony-sync.md` — Push Hack Harmony: how one hack tells others what it plays over MIDI (ports, the SysEx message, timing), and how a follower uses it
+- `docs/stick-and-mouse.md` — `push_midi::stick` and `push_midi::mouse`: one pad as a pointing stick, a mouse on the USB port, with what was measured on a Push
 - `docs/scripts.md` — every flag for `discover.sh`, `install.sh`, `uninstall.sh`, `package-release.sh`, `sign-release.sh`, and `hacks/push-display/deploy.sh`
 - `docs/adding-a-hack.md` — full walkthrough for a new hack: folder layout, examples, port rules, the shared crates
 

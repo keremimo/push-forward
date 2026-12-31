@@ -5,7 +5,7 @@
 //! picture from there and draw it into our window, and what mouse and keyboard do in our window, we do
 //! there. So the page shows the real thing, and a knob that turns there has turned in Live.
 
-use crate::link::{Link, Message, View};
+use crate::link::{Link, Message, View, keep};
 use crate::pace::{Pace, Settle};
 use crate::screen::{Screen, keys};
 use rustix::event::{PollFd, PollFlags, poll};
@@ -26,6 +26,8 @@ use x11rb::protocol::xfixes::{ConnectionExt as _, CursorNotifyMask};
 use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat, InputFocus, Window};
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
+
+pub mod push;
 
 type Done<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -229,6 +231,8 @@ struct Far {
     settle: Settle,
     /// The mouse cursor there has a new shape. None: X there does not tell.
     cursor: Option<bool>,
+    /// For the screen of the Push: the other windows there, the plugin's and Live's own.
+    others: push::Others,
 }
 
 impl Far {
@@ -276,6 +280,7 @@ impl Far {
             pace,
             settle: Settle::default(),
             cursor,
+            others: push::Others::default(),
         };
         far.give_focus()?;
         Ok(far)
@@ -299,6 +304,18 @@ impl Far {
         while let Some(event) = self.x.poll_for_event()? {
             if let Event::XfixesCursorNotify(_) = event {
                 self.cursor = self.cursor.map(|_| true);
+            }
+            // only for the screen of the Push: it asked for these
+            if matches!(
+                event,
+                Event::MapNotify(_)
+                    | Event::UnmapNotify(_)
+                    | Event::ConfigureNotify(_)
+                    | Event::DestroyNotify(_)
+                    | Event::ReparentNotify(_)
+                    | Event::CirculateNotify(_)
+            ) {
+                self.others.stir();
             }
             if let Event::DamageNotify(e) = event {
                 let (x, y) = (i32::from(e.area.x), i32::from(e.area.y));
@@ -587,6 +604,8 @@ pub fn run(
     writeln!(out, "open {} {} {name}", view.width, view.height)?;
     writeln!(out, "alive")?;
     let (mut alive, mut said) = (Instant::now(), String::new());
+    // the file for the next state that comes
+    let mut keeps: Option<String> = None;
     loop {
         let most = far.due().map_or(ALIVE / 2, |t| t.min(ALIVE / 2));
         let mut fds = [
@@ -657,11 +676,20 @@ pub fn run(
                     far.used();
                     link.send(&Message::State(state))?;
                 }
+                if let Some(file) = said[..end].strip_prefix("keep ") {
+                    link.send(&Message::Give)?;
+                    keeps = Some(file.into());
+                }
                 said.drain(..=end);
             }
         }
         if news[2] {
             for message in link.receive()? {
+                if let Message::State(state) = &message
+                    && let Some(file) = keeps.take()
+                {
+                    writeln!(out, "{}", keep(&file, state))?;
+                }
                 if let Message::View(view) = message {
                     far.window = view.window;
                     arrow(&far.x, view.window)?;

@@ -47,6 +47,11 @@ pub struct Config {
     /// The pads, their pressure and the touch strip play in Live also while the screen is ours. We hear them too. Put the
     /// buttons that change what the pads do (Note, Layout, Scale, the octaves) into `pass` then.
     pub pads_to_live: bool,
+    /// With `pads_to_live`: these pads are only ours while the screen is ours, and Live plays the others. Column and row
+    /// of the first one from the bottom left (0 to 7), then width and height: `[6, 0, 2, 2]` is the corner at the bottom
+    /// right. Only a newer Push Display can do that: [`Out::region`] says after each [`News::Focus`] if it is so. If
+    /// not, Live plays all pads, and we must not use ours.
+    pub region: Option<[u8; 4]>,
 }
 
 /// The add-on itself. All of it runs in one thread: never wait in here.
@@ -68,7 +73,8 @@ pub trait App {
 pub enum News {
     /// The screen, the buttons and the pads are ours. Draw all, and send all lights. Can come again.
     /// `device_view`: in place of Push's device view, because one of our Live devices is selected
-    /// (`surface.device_view` in `hack.json`).
+    /// (`surface.device_view` in `hack.json`), or a plugin whose own window we show (`surface.plugin_view`:
+    /// then [`Out::plugin_view`] says so).
     Focus {
         device_view: bool,
     },
@@ -95,7 +101,8 @@ pub enum News {
     /// Where a finger is on the touch strip: -8192 (bottom) to 8191. That it comes and goes is a [`News::Note`], number 12.
     /// Only while the screen is ours.
     Strip(i16),
-    /// A button or a knob. Only while the screen is ours.
+    /// A button or a knob. Only while the screen is ours. Where a finger is on its pad (MPE) does not come here: listen to
+    /// Push yourself for that, with `push_midi::listen`.
     Control {
         cc: u8,
         value: u8,
@@ -167,6 +174,10 @@ struct Kept {
     open: bool,
     /// The buttons are ours too.
     input: bool,
+    /// The screen is ours for the window of the plugin that is selected.
+    plugin_view: bool,
+    /// Our part of the pads is only ours.
+    region: bool,
 }
 
 /// Where the add-on's answers go. Pictures and lights only while the screen is ours, else they are dropped.
@@ -186,6 +197,24 @@ impl Out<'_> {
         let mut f = new_frame();
         encode(&self.kept.canvas, &mut f);
         self.to.post.put(|next| next.frame = Some(f));
+    }
+
+    /// The screen is ours because Device View was pressed on a plugin: we show the plugin's own window (`surface.plugin_view`
+    /// in `hack.json`, see [`crate::window`]). It stays ours while that plugin is selected.
+    pub fn plugin_view(&self) -> bool {
+        self.kept.open && self.kept.plugin_view
+    }
+
+    /// The pads of [`Config::region`] are only ours now, and Live plays the others. false: Live plays all of them, and
+    /// hears ours too.
+    pub fn region(&self) -> bool {
+        self.kept.open && self.kept.region
+    }
+
+    /// Live lights the pads that it plays, and paints over ours beside them from time to time. After this, each light
+    /// goes out again, also one that we think is on.
+    pub fn forget_lights(&mut self) {
+        self.kept.lit = Lit([None; 256]);
     }
 
     /// Goes out only if the light shows something else now. After [`News::Focus`] and [`News::Push`] we know of none, so
@@ -262,6 +291,12 @@ impl Out<'_> {
 #[derive(Debug)]
 enum Inside {
     News(News),
+    /// The screen is ours: how, and what of the pads.
+    Focus {
+        device_view: bool,
+        plugin_view: bool,
+        region: bool,
+    },
     /// Push is there: send lights to this port.
     Push(Addr),
     NewSession,
@@ -408,9 +443,11 @@ fn hear(got: Got, open: &AtomicBool) -> Option<Inside> {
                 note: None,
                 value: data[8] & 0x7F,
             },
-            // the kernel has it as a number with a sign
-            kind::PITCH_BEND => News::Strip(i16::from_le_bytes([data[8], data[9]])),
-            kind::CONTROLLER => News::Control {
+            // With MPE a finger on a pad has a channel of its own, and says there how far sideways and how far up its pad
+            // it is: a pitch bend and controller 74. The touch strip, the buttons and the knobs are on the first channel.
+            // The kernel has a bend as a number with a sign
+            kind::PITCH_BEND if data[0] == 0 => News::Strip(i16::from_le_bytes([data[8], data[9]])),
+            kind::CONTROLLER if data[0] == 0 => News::Control {
                 cc: data[4],
                 value: data[8] & 0x7F,
             },
@@ -461,10 +498,19 @@ fn start(c: Config, at: Where) -> (Sides, Receiver<Inside>) {
     });
     let t = sides.tx.clone();
     thread::spawn(move || {
-        home::run(at.manager, c.id, c.pass, c.pads_to_live, at.quiet, |h| {
+        let (pads, region) = (c.pads_to_live, c.region);
+        home::run(at.manager, c.id, c.pass, pads, region, at.quiet, |h| {
             t.send(match h {
                 Home::Ready => Inside::NewSession,
-                Home::Focus { device_view } => Inside::News(News::Focus { device_view }),
+                Home::Focus {
+                    device_view,
+                    plugin_view,
+                    region,
+                } => Inside::Focus {
+                    device_view,
+                    plugin_view,
+                    region,
+                },
                 Home::Blur => Inside::News(News::Blur),
             })
             .is_ok()
@@ -490,6 +536,8 @@ fn work(
         push: None,
         open: false,
         input: false,
+        plugin_view: false,
+        region: false,
     };
     let mut focus = News::Focus { device_view: false };
     let wake = Wake::new(sides.tx.clone());
@@ -514,6 +562,14 @@ fn work(
                 None
             }
             Some(Inside::News(n)) => Some(n),
+            Some(Inside::Focus {
+                device_view,
+                plugin_view,
+                region,
+            }) => {
+                (kept.plugin_view, kept.region) = (plugin_view, region);
+                Some(News::Focus { device_view })
+            }
             Some(Inside::Woken) => {
                 wake.taken();
                 Some(News::Woken)
@@ -615,6 +671,12 @@ fn read_args(id: &str, mut args: impl Iterator<Item = String>) -> Option<Where> 
         }
     }
     Some(at)
+}
+
+/// Where Push Manager is: on this computer, or where the argument `-manager` says (tests).
+pub(crate) fn manager() -> SocketAddr {
+    let here = SocketAddr::from(([127, 0, 0, 1], 7701));
+    read_args("", std::env::args().skip(1)).map_or(here, |at| at.manager)
 }
 
 /// Runs the add-on. Never ends. `make` gets what [`Out::save`] kept, Null at the first start.

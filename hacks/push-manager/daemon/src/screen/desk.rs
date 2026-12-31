@@ -113,8 +113,10 @@ pub struct Desk {
     tap: Mutex<Tap>,
     /// What Home lit last: only what is new goes to the Push. None: all is new.
     lit: Mutex<Option<(Lit, Lit)>>,
-    /// The owner leaves the pads to Live.
+    /// The owner leaves the pads to Live: all, or all but a part of them.
     pads_live: AtomicBool,
+    /// The hook that the Push app has loaded can leave an owner a part of the pads. From the last look.
+    pub(super) regions: AtomicBool,
 }
 
 impl Desk {
@@ -136,6 +138,11 @@ impl Desk {
 /// The buttons that `pass` leaves to Live.
 fn kept(pass: &Pass) -> BTreeSet<u8> {
     (0..128).filter(|cc| pass.ccs >> cc & 1 == 1).collect()
+}
+
+/// Live plays the pads: all of them, or all but the part that the owner keeps. Then it lights them too.
+fn pads_live(pass: &Pass) -> bool {
+    pass.pads || pass.region.is_some()
 }
 
 /// Why the catalog did not start it: the last line it says. None: it did.
@@ -252,12 +259,18 @@ impl Push {
     /// away first, Live believes Shift is held, and Play comes as Shift + Play. The same with
     /// Session. So tell Push3 again, and wait until it has read all. That is half a millisecond, as a rule.
     fn settle(&self) {
+        self.settle_with(None);
+    }
+
+    /// `opened`: the button that brought us here. If it is still down, Push3 never sees it go up, and a
+    /// button that Push3 thinks is held changes what the next press of it does.
+    fn settle_with(&self, opened: Option<u8>) {
         if self.filter().is_none_or(|f| f.on()) {
             return;
         }
         let to = self.app_input();
         if let Some(to) = to {
-            for cc in [CC_HELP, CC_SHIFT, CC_SESSION] {
+            for cc in [CC_HELP, CC_SHIFT, CC_SESSION].into_iter().chain(opened) {
                 let _ = self.midi.cc_to(to, 0, cc, 0);
             }
         }
@@ -282,6 +295,18 @@ impl Push {
         push_midi::unread(&String::from_utf8_lossy(&list), client)
     }
 
+    /// Buttons, screen and lights, but for what `pass` leaves to Live. `opened`: see `settle_with`.
+    fn take_with(&self, pass: Pass, opened: Option<u8>) {
+        self.settle_with(opened);
+        self.set_filter(true, pass);
+        self.desk.forget();
+        // what stays Live's keeps its lights: Live does not paint them again
+        let pads = pads_live(&pass);
+        self.clear_lights_but(CC_HELP, &kept(&pass), pads);
+        self.desk.pads_live.store(pads, Ordering::Relaxed);
+        self.take_screen();
+    }
+
     fn cover_with(&self, v: &View) {
         if let Err(e) = self.show(|c| home::render(c, v)) {
             log!("surface: draw Home: {e}");
@@ -303,21 +328,20 @@ impl Io for Push {
     }
 
     fn take(&self, pass: Pass) {
-        self.settle();
-        self.set_filter(true, pass);
-        self.desk.forget();
-        // what stays Live's keeps its lights: Live does not paint them again
-        self.clear_lights_but(CC_HELP, &kept(&pass), pass.pads);
-        self.desk.pads_live.store(pass.pads, Ordering::Relaxed);
-        self.take_screen();
+        self.take_with(pass, None);
+    }
+
+    fn take_after(&self, pass: Pass, opened: u8) {
+        self.take_with(pass, Some(opened));
     }
 
     fn set_pass(&self, pass: Pass) {
         self.set_filter(true, pass);
-        if pass.pads && !self.desk.pads_live.load(Ordering::Relaxed) {
+        let pads = pads_live(&pass);
+        if pads && !self.desk.pads_live.load(Ordering::Relaxed) {
             self.later(|p| p.repaint_pads());
         }
-        self.desk.pads_live.store(pass.pads, Ordering::Relaxed);
+        self.desk.pads_live.store(pads, Ordering::Relaxed);
     }
 
     fn screen_only(&self) {
@@ -450,6 +474,14 @@ impl Io for Push {
 
     fn set_pads(&self, cc: u8) {
         self.set_pad_mode(cc);
+    }
+
+    fn regions(&self) -> bool {
+        self.desk.regions.load(Ordering::Relaxed)
+    }
+
+    fn window_left(&self) {
+        self.host_left();
     }
 
     /// Never between the taps that paint Live's lights.

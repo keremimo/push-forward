@@ -9,10 +9,13 @@ mod event;
 #[doc(hidden)] // for the tests and examples/seqcheck.rs
 pub mod kernel;
 mod listen;
+pub mod mouse;
 mod out;
 mod ports;
 mod settle;
 mod sys;
+pub mod stick;
+pub mod touchpad;
 
 pub use event::{Event, Raw, events, kind, raw};
 pub use listen::{Got, Names, Source, listen, listen_all};

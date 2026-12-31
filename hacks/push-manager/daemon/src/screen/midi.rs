@@ -356,7 +356,7 @@ impl Push {
         self.midi.add("IN", bytes.len(), bytes.to_vec(), None);
     }
 
-    fn fixed(self: &Arc<Self>, kind: u8, data: &[u8; 12]) {
+    pub(super) fn fixed(self: &Arc<Self>, kind: u8, data: &[u8; 12]) {
         let shown = raw(kind, data);
         if let Some(bytes) = &shown {
             self.emit(bytes);
@@ -370,7 +370,12 @@ impl Push {
             kind::NOTE_OFF => self.remap("note", data[0], data[1], 0),
             kind::CONTROLLER => {
                 if let Some([_, cc, value]) = shown.as_deref() {
-                    self.button(data[0], *cc, *value);
+                    match data[0] {
+                        0 => self.button(0, *cc, *value),
+                        // a finger on a pad says where it is, on a channel of its own (MPE), with the
+                        // number of knob 4: that is no button and no knob
+                        channel => self.remap("cc", channel, *cc, *value),
+                    }
                 }
             }
             _ => {}
@@ -394,7 +399,8 @@ impl Push {
             self.track_mode(cc);
             let chords = self.midi.press(cc);
             // another program has screen and buttons (Mixxx), or Home, or an app
-            if !chords.is_empty() && !self.direct() && self.surface_outside() {
+            let free = !self.direct() && self.surface_outside();
+            if !chords.is_empty() && free {
                 for chord in chords {
                     self.later(chord.act);
                 }
@@ -464,5 +470,28 @@ impl Push {
         let mut all = (self.at.ports)()?;
         all.retain(|p| if write { p.caps.write } else { p.caps.read });
         Ok(all)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screen::tests::push;
+
+    #[test]
+    fn a_finger_on_a_pad_is_no_button() {
+        let (p, _part) = push();
+        let controller = |channel: u8, number: u8, value: u8| {
+            let data = [channel, 0, 0, 0, number, 0, 0, 0, value, 0, 0, 0];
+            p.fixed(kind::CONTROLLER, &data);
+        };
+        // a finger at the top of its pad, on its own channel (MPE): the number of knob 4, as far as it goes
+        controller(3, CC_ENCODER_4, 127);
+        assert!(lock(&p.midi.chords).held.is_empty());
+        // a button, on the channel of the buttons
+        controller(0, CC_SHIFT, 127);
+        assert!(lock(&p.midi.chords).held.contains(&CC_SHIFT));
+        controller(0, CC_SHIFT, 0);
+        assert!(lock(&p.midi.chords).held.is_empty());
     }
 }

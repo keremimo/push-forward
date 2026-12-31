@@ -5,6 +5,7 @@
  *   Push3 plugins  flag show-plugins: logging file of Python has our script at its end, all else is real
  *   Push3 unseen   browser code without a logging file before it: one line in the log
  *   Push3 lights   lights file: whose it is, each light that Push3 sends, held back or not
+ *   Push3 region   a region of pads in midipass: who gets each pad, and a release goes where its press went
  *   Push3 full     no room for the shared files: Push3 lives, frames and events go through
  *   Push3 submit   first call is libusb_submit_transfer
  *   Push3 load     the shared files are there and Push3 can use them
@@ -55,11 +56,13 @@ int fallocate(int fd, int mode, off_t at, off_t n) {
     if (broken_off()) { errno = EINTR; return -1; }
     return (int)syscall(SYS_fallocate, fd, mode, at, n);
 }
+/* The event that the sequencer gives next: type, channel, note, velocity. The program sets it. */
+unsigned char next_event[4] = { 6 };
 int snd_seq_event_input(void *seq, void **ev) {
     static unsigned char e[28];
     (void)seq;
     memset(e, 0, sizeof e);
-    e[0] = 6;
+    e[0] = next_event[0]; e[16] = next_event[1]; e[17] = next_event[2]; e[18] = next_event[3];
     *ev = e;
     return 1;
 }
@@ -153,6 +156,39 @@ static void put(const char *path, const void *data, size_t n) {
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     check(fd >= 0 && write(fd, data, n) == (ssize_t)n, path);
     close(fd);
+}
+
+/* One event from the sequencer, through the hook: does Push3 get it? */
+extern unsigned char next_event[4];
+static int passes(unsigned char type, unsigned char channel, unsigned char note, unsigned char velocity) {
+    void *ev = NULL;
+    next_event[0] = type; next_event[1] = channel; next_event[2] = note; next_event[3] = velocity;
+    return snd_seq_event_input(NULL, &ev) == 1 && ev && *(unsigned char *)ev == type;
+}
+
+/* A region of pads in the real library: only there the pads that are down are kept (state.rs).
+ * 6 = press, 7 = release, 8 = pressure of one pad, 13 = bend. The rules: src/midi.rs. */
+static void test_region(void) {
+    static const unsigned char with[16] = { 0x4D, 0x50, 0x41, 0x53, 0, 0, 0, 0, 0, 0, 0xA5, 4, 0, 4, 4, 0 };
+    unsigned char *filt = map(DIR "midiflt", 16);
+    filt[4] = 0;
+    put(DIR "midipass", with, 16);
+    unsigned char *pass = map(DIR "midipass", 16);
+    check(passes(6, 0, 36, 90) && passes(6, 0, 41, 90), "filter off: Push3 gets all pads");
+    filt[4] = 1;   /* a hack takes the 4 x 4 pads at the bottom right: notes 40-43, 48-51, 56-59, 64-67 */
+    check(passes(8, 0, 41, 50) && passes(7, 0, 41, 0), "pad in the region, held since before: Push3 gets pressure and release");
+    check(!passes(6, 0, 41, 90) && !passes(8, 0, 41, 50) && !passes(7, 0, 41, 0), "pressed again: the hack's");
+    check(passes(6, 0, 37, 90) && passes(6, 0, 99, 90), "pads outside of the region: Push3's");
+    check(!passes(6, 5, 40, 90), "pad in the region: held back");
+    check(!passes(13, 5, 0, 0) && passes(13, 6, 0, 0) && passes(13, 0, 0, 0), "bend: all but the channel of that finger");
+    pass[10] = 0;  /* no region, pads off: a hack has all pads */
+    check(passes(8, 0, 37, 50) && passes(7, 0, 37, 0) && passes(6, 0, 99, 0), "pads held since before: Push3 gets their release");
+    check(passes(7, 0, 36, 0), "also the one from before the filter");
+    check(!passes(6, 0, 37, 90) && !passes(7, 0, 37, 0), "pressed again: the hack's");
+    pass[4] = 1;   /* Push3 gets all pads back. The finger of the hack is still down */
+    check(!passes(13, 5, 0, 0) && !passes(7, 5, 40, 0), "pad of the hack, held since before: Push3 gets nothing of it");
+    check(passes(6, 5, 40, 90) && passes(13, 5, 0, 0) && passes(7, 5, 40, 0), "pressed again: Push3's");
+    filt[4] = 0;
 }
 static int times_in_log(const char *text) {
     static char b[1 << 16];
@@ -404,6 +440,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(what, "plugins")) test_plugins();
     else if (!strcmp(what, "unseen")) test_unseen();
     else if (!strcmp(what, "lights")) test_lights();
+    else if (!strcmp(what, "region")) test_region();
     else if (!strcmp(what, "full")) test_full();
     else if (!strcmp(what, "load")) check(in_log("shm=0x") && in_log("mirror: ready") && in_log("midi_filt: initialized") && in_log("lights: ready"), "all shared files in use");
     else if (!strcmp(what, "submit")) {

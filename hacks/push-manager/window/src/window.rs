@@ -2,7 +2,7 @@
 
 use crate::compare::Base;
 use crate::compose::Compositor;
-use crate::link::{Link, Message};
+use crate::link::{Link, Message, keep};
 use crate::plugin::{Plugin, Room};
 use crate::screen::Screen;
 use rustix::event::{PollFd, PollFlags, poll};
@@ -15,6 +15,7 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -51,12 +52,14 @@ pub fn main(args: &[OsString]) -> Done {
         return watch();
     }
     let (mut link, mut class, mut room, mut windows) = (None, None, None, false);
+    let mut push = None;
     let (bundle, rest) = args.split_first().ok_or("which plugin?")?;
     for pair in rest.chunks(2) {
         match (pair[0].to_str(), pair.get(1)) {
             (Some("--link"), Some(path)) => link = Some(PathBuf::from(path)),
             (Some("--room"), Some(text)) => room = text.to_str().and_then(read_room),
             (Some("--kind"), Some(kind)) => windows = kind == "windows",
+            (Some("--push"), Some(file)) => push = Some(PathBuf::from(file)),
             (Some("--class"), Some(hex)) => {
                 class = Some(read_class(hex.to_str()).ok_or("bad class")?)
             }
@@ -68,6 +71,13 @@ pub fn main(args: &[OsString]) -> Done {
     rustix::stdio::dup2_stdout(io::stderr())?;
 
     let link = link.map(|path| Link::open(&path)).transpose()?;
+    if let Some(file) = push {
+        let ended = on_push(Path::new(bundle), link, &file, windows, &mut out);
+        if let Err(e) = &ended {
+            eprintln!("{e}");
+        }
+        std::process::exit(i32::from(ended.is_err()))
+    }
     let screen = Rc::new(Screen::open().map_err(|e| format!("no screen: {e}"))?);
     // a plugin that plays in Live shows its own window: no second copy. not one of Windows whose window is
     // a web page: in Live nothing stands where it looks for the browser, its window stays white there
@@ -126,6 +136,40 @@ pub fn main(args: &[OsString]) -> Done {
         eprintln!("{e}");
     }
     std::process::exit(i32::from(ended.is_err()))
+}
+
+/// For the screen of the Push: the window of the plugin that plays in Live, or none. Never a second copy,
+/// and no screen of ours. Why not, for Push Manager, in a line: `cannot web`, `cannot old`.
+fn on_push(
+    bundle: &Path,
+    link: Option<(Link, Vec<u8>, Vec<u8>)>,
+    file: &Path,
+    windows: bool,
+    out: &mut File,
+) -> Done {
+    let (mut link, ..) = link.ok_or("no link")?;
+    // not with our parent, as be_small has it: an end under a menu of the plugin can hold Live's copy of
+    // it. Push Manager's end is the end of our input, and then we go when nothing lies over the window
+    let _ = rustix::process::set_parent_process_death_signal(None);
+    // made by Push Manager, for us to write
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(file)?;
+    // in Live nothing stands where such a window looks for its browser: it stays white there
+    if windows && is_web(bundle) {
+        writeln!(out, "cannot web")?;
+        return Err("its window is a web page".into());
+    }
+    let Some(view) = crate::mirror::ask(&mut link, 1.0)? else {
+        writeln!(out, "cannot old")?;
+        return Err("the link in Live has no windows".into());
+    };
+    let name = bundle.file_stem().unwrap_or_default();
+    let name = name.to_string_lossy().replace(char::is_control, " ");
+    let mut input = File::from(rustix::io::dup(io::stdin())?);
+    crate::mirror::push::run(link, view, (&name, windows), &file, &mut input, out)
 }
 
 /// Push Manager shows it to the user. `gio open ADDRESS`: the last one is it. Nothing here says the
@@ -413,6 +457,8 @@ fn turn(
     let mut settles = Instant::now(); // the plugin takes a sound in, and that can need a while
     let mut alive = Instant::now();
     let mut said = String::new();
+    // the file for the next state that comes
+    let mut keeps: Option<String> = None;
     // touched: something may have changed since `base`
     let (mut base, mut touched) = (None::<Base>, None::<Instant>);
     let mut gate = Gate::default();
@@ -454,6 +500,15 @@ fn turn(
                 }
                 if let Some(room) = said[..end].strip_prefix("size ").and_then(read_room) {
                     plugin.fit(room);
+                }
+                if let Some(file) = said[..end].strip_prefix("keep ") {
+                    match &mut link {
+                        Some(link) => {
+                            link.send(&Message::Give)?;
+                            keeps = Some(file.into());
+                        }
+                        None => writeln!(out, "kept no")?,
+                    }
                 }
                 loads = said[..end]
                     .strip_prefix("load ")
@@ -501,6 +556,11 @@ fn turn(
                     Message::Change(id, value) => {
                         plugin.turn(id, value);
                         changed = true;
+                    }
+                    // the sound in Live now. not for the window: it can have more than Live
+                    Message::State(state) if keeps.is_some() => {
+                        let file = keeps.take().unwrap_or_default();
+                        writeln!(out, "{}", keep(&file, &state))?;
                     }
                     Message::State(state) => {
                         for end in gate.close() {

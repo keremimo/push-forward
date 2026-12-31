@@ -30,6 +30,7 @@ mod usbfs;
 pub use filter::{Filter, Pass};
 pub use lights::{Lights, Lit, Sends};
 pub use mirror::Mirror;
+pub use push_shm::{CAN_REGION, Region};
 pub use screen::{NoHook, Screen, Watch};
 #[cfg(target_os = "linux")]
 pub use usb::{PUSH_2, PUSH_3, Usb, usb_device};

@@ -482,6 +482,38 @@ def test_pads_and_focus_info():
         assert read(SCREEN + "/midipass")[4] == 0
 
 
+def test_app_for_a_plugins_window():
+    """An app that shows a plugin's own window ("plugin_view"): no card in Home, a session with its part of the pads,
+    and the window only while the screen is its own for that. The window itself needs Live and a Push."""
+    write(HACKS + "/view/hack.json", json.dumps({
+        "id": "view", "name": "view", "port": 7791, "binary": "", "surface": {"label": "VIEW", "plugin_view": True}}))
+    try:
+        assert installed()["view"]["surface"].get("plugin_view") is True, installed()["view"]
+        assert all(e["ID"] != "view" for e in surface()["entries"]), "a card in Home"
+        path = "/api/surface/session?app=view&pass_cc=85&pads=1&region="
+        for bad in ("7,0,2,2", "6,0,2", "a,b,c,d"):
+            code, text = ask("GET", path + bad)
+            assert code == 400, (bad, code, text)
+        with socket.create_connection(MANAGER, 5) as s:
+            s.sendall(("GET %s6,0,2,2 HTTP/1.0\r\n\r\n" % path).encode())
+            r = http.client.HTTPResponse(s)
+            r.begin()
+            assert r.status == 200, r.status
+            assert r.readline() == b"event: ready\n", "no session"
+            # the screen is not its own
+            mine = {"X-Push-Hack-App": "view", "Content-Type": "application/json"}
+            for call, body in (("open", "{}"), ("tell", '{"window": "1", "lines": ""}')):
+                code, text = ask("POST", "/api/window/" + call, body, mine)
+                assert code == 409, (call, code, text)
+            assert ask("POST", "/api/window/open", "{}")[0] == 409, "without the app's name"
+            assert ask("GET", "/api/window/open", headers=mine)[0] == 405
+            # a window that it never got
+            code, text = ask("POST", "/api/window/rest", '{"window": "1"}', mine)
+            assert code == 200 and fields(text, ok=bool)["ok"] is False, (code, text)
+    finally:
+        shutil.rmtree(HACKS + "/view")
+
+
 def test_unknown_app():
     """Only installed apps get a session."""
     code, text = core("app RunSurface none", "nobody")

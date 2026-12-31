@@ -75,6 +75,7 @@ fn random_buffers() {
     let mut pixels = vec![0u8; TOTAL_BYTES];
     r.fill(&mut pixels);
     let mut stream = frame::Frame::new();
+    let mut down = midi::Held::default();
     // miri: 100 x slower
     for _ in 0..if cfg!(miri) { 300 } else { 20_000 } {
         let len = r.below(600);
@@ -94,9 +95,23 @@ fn random_buffers() {
             cc: [0; 11],
             hi: [0; 5],
             pads: r.below(2) == 1,
+            region: None,
         };
         r.fill(&mut p.cc);
         r.fill(&mut p.hi);
+        // bytes of midipass as they come: mostly no region, sometimes one
+        let mut spare = [0u8; 5];
+        r.fill(&mut spare);
+        if r.below(4) == 0 {
+            spare = [
+                0xA5,
+                r.below(9) as u8,
+                r.below(9) as u8,
+                r.below(9) as u8,
+                r.below(9) as u8,
+            ];
+        }
+        let region = push_shm::Region::read(spare);
         let mut b = all.clone();
         midi::each_light(&b[inside.clone()], |place, channel, value| {
             assert!(place < push_shm::LIGHT_COUNT && channel < 16 && value < 128)
@@ -136,7 +151,26 @@ fn random_buffers() {
         assert_eq!(plugins::with_script(data).is_none(), data.is_empty());
 
         if let Some(e) = data.first_chunk::<28>() {
-            midi::input_passes(&p, e);
+            // no region: as the hook before regions, but for what belongs to a pad that is down
+            let was = down;
+            let got = midi::input(Some(&p), &mut down, e);
+            let want = midi::of_a_held_pad(&was, e).unwrap_or_else(|| midi::before_regions(&p, e));
+            assert_eq!(got, want);
+            assert_eq!(down.live & down.ours, 0);
+            assert!(down.ours != 0 || down.chans == 0);
+            // filter off: all passes
+            down = was;
+            assert!(midi::input(None, &mut down, e));
+            // with a region: no panic, and a pad is never both Live's and ours
+            p.region = region;
+            down = was;
+            midi::input(Some(&p), &mut down, e);
+            assert_eq!(down.live & down.ours, 0);
+            assert!(down.ours != 0 || down.chans == 0);
+            let mut b = all.clone();
+            let n = midi::filter_write(&p, &mut b[inside.clone()]);
+            assert_eq!(b.iter().zip(&before).filter(|(a, z)| a != z).count(), n);
+            assert!(outside_same(&b));
         }
         midi::cc_passes(&p, r.next() as u32);
     }

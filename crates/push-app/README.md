@@ -52,8 +52,12 @@ More that you can do with the screen:
 | `Out::open()` | Asks for the screen, as if the user had chosen you in Home |
 | `Out::input(false)` | You keep the screen, Live gets buttons, pads and lights. With `true` you get them back, and `Focus` comes |
 | `Config::pads_to_live` | Live keeps the pads and the touch strip all the time. You hear them too |
+| `Config::region` | With `pads_to_live`: a part of the pads is only yours, and Live plays the others. `Out::region()` says if it is so |
 | `Focus { device_view }` | You are open in place of Push's device view, because one of your Live devices is selected |
+| `Out::plugin_view()` | You are open in place of Push's device view to show the window of the plugin that is selected (see "A plugin's window") |
+| `Out::forget_lights()` | The next `Out::light` goes out again, also for a light that you think is on. For lights beside pads that Live paints |
 | `Pressure`, `Strip` | How hard a pad is held, and where a finger is on the touch strip |
+| A finger on a pad (MPE) | Where a finger is on its pad does not come as news: it has a MIDI channel of its own, and `Control` and `Strip` are only what the first channel says. Listen to Push yourself for it, with `push_midi::listen` and `push_midi::stick` |
 
 ## Threads of your own
 
@@ -76,6 +80,32 @@ fn start(&mut self, wake: Wake) {
 - Many calls can come as one `Woken`. So take all that is there.
 - Do not call `wake` from the thread that makes sound (`Sound::process` of `push-device`): that thread must never wait. Let
   it write into atomic values, and look at them in `Tick`.
+
+## A plugin's window
+
+An add-on can be the one that shows a plugin's own window on the Push. Put `"plugin_view": true` under `surface` in
+`hack.json`. You then have no card in Home. You get the screen when the user presses Device View a second time on a plugin:
+`Focus` comes, and `Out::plugin_view()` is true. The screen stays yours while that plugin is selected. Push Manager takes
+it back when the user selects something else or presses a view button, and `Blur` comes.
+
+- `push_app::window::Host` asks Push Manager for the window: `open`, `tell` and `rest`. Push Manager decides which plugin
+  it is: the one that is selected in Live. Each call waits for the answer, and `open` can take half a minute. So call them
+  from a thread of your own, never from `App::on`.
+- `tell` gives a `Picture` while the window is open. `Picture::open` gives its file, and `push_draw::strip::read` the
+  pixels: 1088 x 256, each with blue, green, red and one byte that says nothing. The file belongs to Push Manager's
+  process, so your add-on must run as root. Every add-on from the catalog does.
+- Call `tell` about once a second also when you have no lines. A window that nobody asks about for 10 seconds is put to
+  rest. `open` wakes it.
+- With `pads_to_live: true` and `Config::region` you get a part of the pads for yourself, for example
+  `Some([6, 0, 2, 2])` for the four pads at the bottom right. Live plays all the others. After each `Focus`, ask
+  `Out::region()`. It is false when the Push Display on this Push cannot do that. Then Live plays all pads and hears
+  yours too: do not use them.
+- Live paints the pads that it plays, and sometimes yours too. Call `Out::forget_lights()` about once a second and send
+  your lights again.
+- A pad's own channel, its slide and its bend are not in `News`. For them, hear the Push yourself with
+  `push_midi::listen` in a thread of your own.
+- For a pointer, `push-midi` has `stick` (one pad as a pointing stick, three pads as the buttons of a mouse) and
+  `mouse` (a mouse on the USB port, held alone). See [docs/stick-and-mouse.md](../../docs/stick-and-mouse.md).
 
 ## A web page
 

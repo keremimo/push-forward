@@ -193,11 +193,11 @@ value | norm}`, `set_active {on}`, `select`, `selected`, `plugins`, `delete`, `m
 chain and answers `{index}`. Live can refuse it (`refused`).
 
 `selected` returns `{track, device, name}`. If the device is inside a rack, `device` is -1 and `path` names it
-(script 0.6.4 and later). A device on a return chain of a rack has no `path`.
+(script 0.7.0 and later). A device on a return chain of a rack has no `path`.
 
 `plugins` returns `{track, name, plugins}`: the VST3 and VST2 plugins of the selection. That is the selected device
 itself, or all plugins inside a selected rack, 32 at most. Each one is `{path, name, plugin}`: `name` is the name in
-Live, `plugin` the plugin's own name. `path` is `null` if the device has no path. Script 0.6.4 and later.
+Live, `plugin` the plugin's own name. `path` is `null` if the device has no path. Script 0.7.0 and later.
 
 ### clip
 `get`, `set {name, color, looping, muted, loop_start, loop_end, start_marker, end_marker,

@@ -143,7 +143,8 @@ impl Push {
     /// press says only what the light cannot: that the player wants the app again, and the view of a Push3
     /// that has sent no light yet.
     pub(super) fn view_pressed(self: &Arc<Self>, cc: u8) {
-        let known = lock(&self.devview.0).push.is_some();
+        let shown = lock(&self.devview.0).push;
+        let known = shown.is_some();
         if cc != CC_DEVICE_VIEW {
             if !known {
                 self.push_shows(false);
@@ -157,7 +158,26 @@ impl Push {
                 lock(&p.devview.0).push = Some(true);
             }
             p.look_at_device();
+            // Push had its device view already: the press asks for the plugin's own window
+            if shown == Some(true) && p.push_shows_device() {
+                p.window_wanted();
+            }
         });
+    }
+
+    /// The selection that no app has, as `selection` names it. None: an app has it, or nobody answers.
+    pub(super) fn free_selection(&self) -> Option<String> {
+        let s = lock(&self.devview.0);
+        let selected = s
+            .selected
+            .as_ref()
+            .filter(|_| s.live && s.target.is_empty());
+        selected.map(|s| s.key.clone())
+    }
+
+    /// Push shows its device view, as far as its lights say.
+    pub(super) fn push_shows_device(&self) -> bool {
+        lock(&self.devview.0).push == Some(true)
     }
 
     /// Events of our script. Each question runs on Live's engine thread, so we never ask in a loop.
@@ -178,14 +198,15 @@ impl Push {
     }
 
     /// Comes also for each change of a parameter.
-    fn selected(self: &Arc<Self>, data: &Value) {
+    pub(super) fn selected(self: &Arc<Self>, data: &Value) {
         let name = data["name"].as_str().unwrap_or("");
         let (track, device) = (&data["track"], data["device"].as_i64().unwrap_or(0));
         let new = Selected {
             name: name.into(),
             track: track.clone(),
             device,
-            key: format!("{track}/{device}/{name}"),
+            // in a rack only the path tells two of the same name apart
+            key: format!("{track}/{device}{}/{name}", data["path"]),
         };
         let mut s = lock(&self.devview.0);
         let same = s.live && s.selected.as_ref().is_some_and(|s| s.key == new.key);
@@ -194,6 +215,15 @@ impl Push {
         if !same {
             self.look_at_device();
         }
+    }
+
+    /// Another text for each device that is selected in Live. None: our script does not answer.
+    pub(super) fn selection(&self) -> Option<String> {
+        let s = lock(&self.devview.0);
+        s.selected
+            .as_ref()
+            .filter(|_| s.live)
+            .map(|s| s.key.clone())
     }
 
     /// Tells the surface which app has the selected device.

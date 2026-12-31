@@ -11,7 +11,7 @@ use axum::extract::RawQuery;
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::any;
-use push_screen::Pass;
+use push_screen::{Pass, Region};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
@@ -136,6 +136,28 @@ fn ui_tabs(p: &Arc<Push>, r: Asked) -> Answered {
 
 // ---- an app that runs
 
+const NO_REGION: &str =
+    "region: column,row,width,height of pads inside the 8 x 8, for example 6,0,2,2";
+
+/// "6,0,2,2": column and row from the bottom left, width, height. None: not four numbers inside the pads.
+fn region(asked: &str) -> Option<Region> {
+    let all: Vec<u8> = asked
+        .split(',')
+        .map(|n| n.trim().parse().ok())
+        .collect::<Option<_>>()?;
+    let [column, row, width, height] = all[..] else {
+        return None;
+    };
+    let region = Region {
+        column,
+        row,
+        width,
+        height,
+    };
+    // as the hook reads it: what it would not take is no region
+    Region::read(region.write()).map(|_| region)
+}
+
 /// Open as long as the app runs: server-sent events, and a line each second, so that both sides see soon
 /// when the other one is gone.
 async fn session(p: Arc<Push>, q: Query) -> Answered {
@@ -146,6 +168,11 @@ async fn session(p: Arc<Push>, q: Query) -> Answered {
     let mut pass = Pass {
         ccs: 0,
         pads: q.get("pads") == b"1",
+        region: None,
+    };
+    let region = match &*text(q.get("region")) {
+        "" => None,
+        asked => Some(region(asked).ok_or_else(|| bad(NO_REGION))?),
     };
     for cc in text(q.get("pass_cc")).split(',') {
         if let Some(cc) = cc.trim().parse().ok().filter(|cc: &u8| *cc < 128) {
@@ -154,14 +181,18 @@ async fn session(p: Arc<Push>, q: Query) -> Answered {
     }
     let (at, name) = (p.clone(), app.clone());
     let (number, events, owner) = work(move || {
-        if !at.home_entries().iter().any(|e| e.app && e.id == name) {
+        let card = at.home_entries().iter().any(|e| e.app && e.id == name);
+        if !card && at.plugin_view_app().as_deref() != Some(&*name) {
             let text = format!(
                 "no app {name:?}: an installed, enabled hack with \"surface\" in its hack.json"
             );
             return Err(Refused::new(StatusCode::NOT_FOUND, text));
         }
+        if region.is_some() {
+            at.look_for_regions(); // reads the hook: not with the surface
+        }
         Ok(at.with_surface(|s, io| {
-            let (number, events) = s.connect(io, &name, pass);
+            let (number, events) = s.connect(io, &name, pass, region);
             let (owner, app) = s.owner();
             (number, events, json!({"owner": owner.name(), "app": app}))
         }))

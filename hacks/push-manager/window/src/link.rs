@@ -1,6 +1,6 @@
 //! The link to the plugin in Live. Each message: length of the data (u32), type (u8), data. All
 //! little-endian. B, E: parameter (u32). P: parameter, value (f64). S: state of the component.
-//! K: state of the controller, comes once, after the first S.
+//! K: state of the controller, comes once, after the first S. G asks for both again.
 //! W: scale (f32), opens the own window of the plugin in Live. X closes it. The answer is V: window, width,
 //! height (u32), class (16 bytes), display (text). Or F: why not (text). Before both comes A, at once: a link
 //! that does not know W says nothing.
@@ -22,6 +22,8 @@ pub enum Message {
     End(u32),
     State(Vec<u8>),
     Controller(Vec<u8>),
+    /// Asks for both states.
+    Give,
     Show(f32),
     Hide,
     View(View),
@@ -60,6 +62,7 @@ impl Message {
             Message::Change(id, v) => (b'P', [&id.to_le_bytes()[..], &v.to_le_bytes()].concat()),
             Message::State(state) => (b'S', state.clone()),
             Message::Controller(state) => (b'K', state.clone()),
+            Message::Give => (b'G', Vec::new()),
             Message::Show(scale) => (b'W', scale.to_le_bytes().to_vec()),
             Message::Hide => (b'X', Vec::new()),
             // only Live's side sends them
@@ -208,6 +211,19 @@ impl Link {
     }
 }
 
+/// The answer to `keep FILE`: this state in the file, that Push Manager made for us. A line for its output.
+pub fn keep(file: &str, state: &[u8]) -> &'static str {
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(file);
+    let done = file.and_then(|mut file| file.write_all(state));
+    match done.is_ok() && !state.is_empty() {
+        true => "kept",
+        false => "kept no",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +239,7 @@ mod tests {
         assert_eq!(Message::State(b"abc".into()).write(), b"\x03\0\0\0Sabc");
         assert_eq!(Message::Show(2.0).write(), b"\x04\0\0\0W\0\0\0\x40");
         assert_eq!(Message::Hide.write(), b"\0\0\0\0X");
+        assert_eq!(Message::Give.write(), b"\0\0\0\0G");
         let mut view = vec![5, 0, 0, 0, 0x20, 3, 0, 0, 0x58, 2, 0, 0];
         view.extend([9; 16]);
         view.extend(b":0");
@@ -269,6 +286,18 @@ mod tests {
         link.send(&Message::Begin(3)).unwrap();
         other.join().unwrap();
         while link.receive().is_ok() {} // it has gone, and we see it
+    }
+
+    #[test]
+    fn a_state_is_kept_only_in_a_file_that_is_there() {
+        let path = std::env::temp_dir().join(format!("plugin-window-keep-{}", std::process::id()));
+        let file = path.to_str().unwrap();
+        assert_eq!(keep(file, b"sound"), "kept no");
+        std::fs::write(&path, "older and longer").unwrap();
+        assert_eq!(keep(file, b"sound"), "kept");
+        assert_eq!(std::fs::read(&path).unwrap(), b"sound");
+        assert_eq!(keep(file, b""), "kept no");
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

@@ -54,6 +54,7 @@ fn mode(p: &Arc<Push>, r: Asked) -> Answered {
         return Err(bad("mode must be 0 (off), 1 (bar) or 2 (custom)"));
     }
     p.surface().may_take(r.app()).map_err(conflict)?;
+    p.window_gives_way();
     if mode == OURS && p.mode() != OURS {
         // what stood there is old
         if let Err(e) = p.write(&new_frame()) {

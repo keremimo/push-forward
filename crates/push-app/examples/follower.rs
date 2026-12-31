@@ -15,6 +15,7 @@ const CONFIG: Config = Config {
     version: env!("CARGO_PKG_VERSION"),
     pass: &[],
     pads_to_live: false,
+    region: None,
 };
 const GREY: fn(u8) -> Rgba = |v| Rgba {
     r: v,

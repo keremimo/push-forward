@@ -871,6 +871,12 @@ shows `(N presets)` after its name.
 no presets also loads when you press the jog wheel. Press **Refresh** (button 3)
 about 40 seconds after you copy new files.
 
+**Another preset for a plugin that is in the Set already (on the Push):** select the
+plugin in Live and open the **PRESETS** tab. It loads a preset into this plugin and
+does not add a new one. The pads go on playing. It needs **Edit live** for the plugin.
+See "Presets of the selected plugin" in
+[hacks/push-manager/README.md](../hacks/push-manager/README.md).
+
 **Web (`http://push.local:7701`):** open the **Browser** tool. The **Plugins**
 list is above the preset rows. Each plugin has **Load**, which loads the default
 patch. A plugin that has presets also has a menu with **Load preset**. Type in

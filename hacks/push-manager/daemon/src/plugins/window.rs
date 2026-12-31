@@ -29,16 +29,21 @@
 //!                                      {"plugin","port","at"}: where a plugin waits for its sign-in, or null
 //!     GET  /api/page/open              one of our pages is looked at, see window/awake.rs
 //!
+//! The screen of the Push loads presets without a window, see window/hand.rs. It shows a window too,
+//! without a page: window/push.rs. That one is not in the answers here.
+//!
 //! The plugin ":setup" is the installer that needs the user, see window/setup.rs.
 //!
 //! The WebSocket itself comes from front.rs, see `App::on_socket` and window/socket.rs.
 
 mod awake;
+mod hand;
 mod known;
 mod pace;
 mod pages;
 mod ports;
 mod presets;
+mod push;
 mod registry;
 mod run;
 pub(crate) mod screen;
@@ -52,7 +57,7 @@ use super::disk::{base, path_in, top};
 use super::links::{Link, sockets};
 use super::store::Store;
 use super::windows::is_windows;
-use super::{conflict, no, texts};
+use super::{conflict, no, texts, texts_of};
 use crate::folders::{answer, method};
 use crate::front::Ends;
 use crate::link::Paths;
@@ -60,12 +65,12 @@ use crate::live::Live;
 use crate::log;
 use crate::owner::Owner;
 use crate::run::Stop;
-use crate::web::{AtEnd, Refused, work};
+use crate::web::{AtEnd, Refused, bug, route, work};
 use crate::winplugins::Wish;
 use axum::extract::Request;
 use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::{Method, StatusCode};
-use axum::routing::any;
+use axum::response::Response;
 use axum::{Extension, Router};
 pub use registry::NOT_GIVEN;
 use rustix::rand::{GetRandomFlags, getrandom};
@@ -89,6 +94,9 @@ const TOKEN: Duration = Duration::from_secs(30);
 /// After its end a session can open its window again without a PIN.
 const AGAIN: Duration = Duration::from_secs(15 * 60);
 
+/// Of a request with the values of a device: Live shows 128 at most.
+const VALUES: usize = 64 << 10;
+
 /// In the place of a plugin's name.
 const SETUP: &str = ":setup";
 const SETUP_OVER: &str = "The installer has ended.";
@@ -108,6 +116,8 @@ pub struct Windows {
     all: Mutex<All>,
     /// The thread of a window has it until nothing of it runs.
     one: Mutex<()>,
+    /// Presets from the screen of the Push. Held for each thing it does, never while `all` is.
+    hand: Mutex<hand::Hand>,
     _at_end: AtEnd,
 }
 
@@ -177,6 +187,8 @@ struct Session {
     class: String,
     /// As the page has seen them.
     presets: Vec<presets::Preset>,
+    /// The answer to `keep`: the whole sound is in the file.
+    kept: Option<bool>,
     /// Web pages that the plugin has opened, and the last one.
     opened: u64,
     page: Option<pages::Page>,
@@ -184,6 +196,8 @@ struct Session {
     mark: Vec<u8>,
     /// Its window is a web page, if the plugin says so.
     web: Option<Arc<web::Web>>,
+    /// Its window is on the screen of the Push, not in a page.
+    push: Option<push::OnPush>,
 }
 
 /// In real pixels, and how many of them make one of the page.
@@ -239,10 +253,12 @@ impl Session {
             gpu: false,
             class: String::new(),
             presets: Vec::new(),
+            kept: None,
             opened: 0,
             page: None,
             mark: Vec::new(),
             web: None,
+            push: None,
         }
     }
 
@@ -390,6 +406,11 @@ fn home(paths: &Paths) -> PathBuf {
     parent.join("plugin-window")
 }
 
+/// The store, when it is open.
+type With = Arc<dyn Fn() -> Option<Arc<Store>> + Send + Sync>;
+/// What a route does with the texts that it was given.
+type Do = fn(&Arc<Windows>, &Arc<Store>, Vec<String>) -> Result<Value, Refused>;
+
 impl Windows {
     pub fn new(owner: &Owner, live: Arc<Live>) -> Arc<Windows> {
         let folder = home(&owner.paths);
@@ -405,6 +426,7 @@ impl Windows {
             live,
             all: Mutex::default(),
             one: Mutex::default(),
+            hand: Mutex::default(),
             _at_end: owner.app.at_end(move || awake::end(&folder)),
         });
         let sockets = all.clone();
@@ -428,30 +450,46 @@ impl Windows {
         all.session.as_mut().filter(|s| s.number == number).map(f)
     }
 
+    /// The same code for all: a copy for each route made the program 200 KB larger.
+    async fn post(
+        self: Arc<Self>,
+        store: With,
+        request: Request,
+        keys: &'static [&'static str],
+        most: usize,
+        f: Do,
+    ) -> Response {
+        if *request.method() != Method::POST {
+            return method("POST required");
+        }
+        if self.owner.app.hello.read_only {
+            return answer(Err(no(StatusCode::FORBIDDEN, "read-only mode")));
+        }
+        let texts = match texts_of(request, most, keys).await {
+            Ok(texts) => texts,
+            Err(e) => return answer(Err(e)),
+        };
+        let done = work(move || {
+            let store = store().ok_or_else(|| conflict(super::STARTS))?;
+            f(&self, &store, texts)
+        });
+        answer(done.await)
+    }
+
     pub fn router(
         self: Arc<Self>,
-        store: impl Fn() -> Option<Arc<Store>> + Clone + Send + Sync + 'static,
+        store: impl Fn() -> Option<Arc<Store>> + Send + Sync + 'static,
     ) -> Router {
+        let store: With = Arc::new(store);
         macro_rules! post {
-            ([$($key:literal),*], $f:expr) => {{
+            ($keys:tt, $f:expr) => {
+                post!($keys, super::BODY, $f)
+            };
+            ($keys:tt, $most:expr, $f:expr) => {{
+                let f: Do =
+                    |all, store, texts| $f(all, store, texts.try_into().map_err(|_| bug())?);
                 let (all, store) = (self.clone(), store.clone());
-                any(async move |request: Request| {
-                    if *request.method() != Method::POST {
-                        return method("POST required");
-                    }
-                    if all.owner.app.hello.read_only {
-                        return answer(Err(no(StatusCode::FORBIDDEN, "read-only mode")));
-                    }
-                    let texts = match texts(request, [$($key),*]).await {
-                        Ok(texts) => texts,
-                        Err(e) => return answer(Err(e)),
-                    };
-                    let done = work(move || {
-                        let store = store().ok_or_else(|| conflict(super::STARTS))?;
-                        $f(&all, &store, texts)
-                    });
-                    answer(done.await)
-                })
+                route(move |request| all.post(store, request, &$keys, $most, f))
             }};
         }
         let (all, with) = (self.clone(), store.clone());
@@ -479,7 +517,9 @@ impl Windows {
                 };
                 let links: Map<_, _> = links.into_iter().map(link).collect();
                 let all = all.all();
-                let window = all.session.as_ref().map(Session::json);
+                // one on the screen of the Push is not a page's
+                let in_page = all.session.as_ref().filter(|s| s.push.is_none());
+                let window = in_page.map(Session::json);
                 Ok(json!({ "plugins": plugins, "links": links, "known": known, "window": window }))
             });
             answer(look.await)
@@ -532,15 +572,45 @@ impl Windows {
             answer(work(move || Ok(all.sign_in())).await)
         };
         Router::new()
+            .route(
+                "/inside/presets/find",
+                post!(["plugin"], Windows::hand_find),
+            )
+            .route(
+                "/inside/presets/match",
+                post!(["values"], VALUES, Windows::hand_match),
+            )
+            .route(
+                "/inside/presets/load",
+                post!(["device", "number"], Windows::hand_load),
+            )
+            .route(
+                "/inside/presets/undo",
+                post!(["device"], Windows::hand_undo),
+            )
+            .route(
+                "/inside/presets/save",
+                post!(["device"], Windows::hand_save),
+            )
+            .route("/inside/presets/forget", post!([], Windows::hand_forget))
+            .route(
+                "/inside/window/open",
+                post!(["plugin", "device"], Windows::push_open),
+            )
+            .route(
+                "/inside/window/tell",
+                post!(["window", "lines"], push::MOST, Windows::push_tell),
+            )
+            .route("/inside/window/rest", post!(["window"], Windows::push_rest))
             .route("/api/plugins/window/sign-in", axum::routing::get(sign_in))
             .route("/api/page/open", axum::routing::get(page))
-            .route("/api/plugins/window", any(get))
+            .route("/api/plugins/window", route(get))
             .route("/api/plugins/window/pin", post!(["plugin"], Windows::pin))
             .route(
                 "/api/plugins/window/cancel",
                 post!(["ask"], Windows::cancel),
             )
-            .route("/api/plugins/window/open", any(open))
+            .route("/api/plugins/window/open", route(open))
             .route(
                 "/api/plugins/window/forget",
                 post!(["session"], Windows::forget),
@@ -703,7 +773,8 @@ impl Windows {
     fn forget(self: &Arc<Self>, store: &Store, [mine]: [String; 1]) -> Result<Value, Refused> {
         known::forget_all(store).map_err(super::failed)?;
         let mut all = self.all();
-        if let Some(s) = all.session.as_mut().filter(|s| !same(&s.secret, &mine)) {
+        let other = |s: &&mut Session| s.push.is_none() && !same(&s.secret, &mine);
+        if let Some(s) = all.session.as_mut().filter(other) {
             s.secret = secret(); // nobody gets it
             s.stop.stop();
         }
@@ -713,7 +784,13 @@ impl Windows {
     /// In the place of the one before.
     fn start(self: &Arc<Self>, store: &Arc<Store>, mut session: Session) -> Result<Value, Refused> {
         let secret = session.secret.clone();
+        self.push_away(session.push.is_none())?;
         let mut all = self.all();
+        // another request came in between: a window on the Push is never replaced while it runs
+        let runs = |s: &&Session| s.push.is_some() && s.phase != Phase::Ended;
+        if let Some(s) = all.session.as_ref().filter(runs) {
+            return Err(conflict(push::closing(&s.plugin)));
+        }
         let is_setup = session.plugin == SETUP;
         match &all.setup {
             None if is_setup => return Err(conflict(SETUP_OVER)),
@@ -752,6 +829,7 @@ impl Windows {
                 log::line(&format!("window: {why}"));
             }
             let _ = fs::remove_file(home(&store.paths).join(PRESET));
+            all.owner.app.strip.set(None); // also after a panic
             all.with(number, |s| {
                 s.phase = Phase::Ended;
                 s.error = why;

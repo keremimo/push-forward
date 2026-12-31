@@ -13,6 +13,8 @@ mod screen;
 pub mod script;
 pub mod store;
 pub mod web;
+#[cfg(unix)]
+pub mod window;
 
 pub use live::LiveMsg;
 pub use run::{App, Config, Light, News, Out, To, Wake, run};

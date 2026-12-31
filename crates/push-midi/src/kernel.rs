@@ -27,6 +27,9 @@ pub enum Request {
     SetClientInfo,
     CreatePort,
     SubscribePort,
+    /// Not of the sequencer: an input device (/dev/input/event*) is ours alone from now on, until
+    /// its file is closed (EVIOCGRAB). The kernel only looks if the pointer is there.
+    Hold,
 }
 
 impl Request {
@@ -38,6 +41,7 @@ impl Request {
             Self::SetClientInfo => 0x40BC_5311,
             Self::CreatePort => 0xC0A8_5320,
             Self::SubscribePort => 0x4050_5330,
+            Self::Hold => 0x4004_4590,
         }
     }
     pub const fn size(self) -> usize {
@@ -67,6 +71,10 @@ pub trait Kernel: Clone {
     fn wait(&self, file: Option<&Self::File>, stop: &Stop, time: Duration) -> Woken;
     /// /proc/asound/seq/clients. Empty if it cannot be read.
     fn list(&self) -> String;
+    /// /proc/bus/input/devices. Empty if it cannot be read: then there is no mouse.
+    fn inputs(&self) -> String {
+        String::new()
+    }
     /// Since some moment.
     fn now(&self) -> Duration;
     /// One line. Tests keep it.

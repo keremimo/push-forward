@@ -4,7 +4,7 @@
 
 use crate::link::{Link, Look, lock};
 use crate::map::{Access, Map, reserve};
-use push_shm::{MIDI_FILT_MAGIC, MIDI_PASS_MAGIC, MidiFilter, MidiPass};
+use push_shm::{MIDI_FILT_MAGIC, MIDI_PASS_MAGIC, MidiFilter, MidiPass, Region};
 use rustix::fs::OFlags;
 use std::fs::{File, OpenOptions, Permissions};
 use std::io;
@@ -25,8 +25,10 @@ const LOW_BYTES: usize = 11; // CC 0-87
 const PADS: usize = offset_of!(MidiPass, pads);
 const HIGH: usize = offset_of!(MidiPass, pass_hi);
 const HIGH_BYTES: usize = 5; // CC 88-127
-const _: () =
-    assert!(LOW + LOW_BYTES == LEN && HIGH + HIGH_BYTES == offset_of!(MidiPass, reserved));
+const REGION: usize = offset_of!(MidiPass, region);
+const REGION_BYTES: usize = 5; // mark, column, row, width, height
+const _: () = assert!(LOW + LOW_BYTES == LEN && HIGH + HIGH_BYTES == REGION);
+const _: () = assert!(REGION + REGION_BYTES == offset_of!(MidiPass, reserved));
 
 /// What Live still gets while the filter is on.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -35,6 +37,10 @@ pub struct Pass {
     pub ccs: u128,
     /// The pads, their pressure and the touch strip.
     pub pads: bool,
+    /// With `pads` off: these pads stay ours, Live gets the other pads, their pressure and the touch
+    /// strip. Only a hook with [`push_shm::CAN_REGION`] in its file knows this. An older one holds
+    /// all pads back.
+    pub region: Option<Region>,
 }
 
 pub struct Filter {
@@ -143,13 +149,16 @@ impl Filter {
             (at..).zip(to).for_each(|(at, b)| *b = m.load_byte(at));
         };
         self.filt.with(|m| get(m, LOW, low));
+        let mut region = [0; REGION_BYTES];
         let pads = self.pass.with(|m| {
             get(m, HIGH, high);
+            get(m, REGION, &mut region);
             m.load_byte(PADS) == 1
         });
         Pass {
             ccs: u128::from_le_bytes(ccs),
             pads: pads.unwrap_or_default(),
+            region: Region::read(region),
         }
     }
 
@@ -176,6 +185,16 @@ impl Filter {
         }
     }
 
+    /// Only if Live gets the pads. The buttons, and "on", stay as they are: who turns the filter off at the
+    /// same time wins. Nothing before the first `set`.
+    pub fn let_pads(&self, pads: bool) {
+        let mut last = lock(&self.last);
+        if let Some(pass) = &mut *last {
+            pass.pads = pads;
+        }
+        self.set_pass(*last);
+    }
+
     fn enable(&self, on: bool) {
         self.filt.with(|m| m.store_byte(ENABLED, on.into()));
     }
@@ -185,7 +204,13 @@ impl Filter {
         let Some(p) = p else { return };
         self.pass.with(|m| {
             put(m, HIGH, &p.ccs.to_le_bytes()[LOW_BYTES..]);
-            m.store_byte(PADS, p.pads.into());
+            let mut now = [0; REGION_BYTES];
+            (REGION..)
+                .zip(&mut now)
+                .for_each(|(at, b)| *b = m.load_byte(at));
+            for (at, byte) in stores(now, p.pads, p.region) {
+                m.store_byte(at, byte);
+            }
         });
     }
 
@@ -197,6 +222,41 @@ impl Filter {
 
 fn put(m: &Map, at: usize, from: &[u8]) {
     (at..).zip(from).for_each(|(at, b)| m.store_byte(at, *b));
+}
+
+/// The bytes to store for `pads` and `region`, in this order. `now`: the bytes of the region as they are.
+///
+/// The hook reads while we write. So what stands there between two stores is, for the pads, what
+/// stood there before or what stands there after: when Live gets all pads, `pads` goes first, since
+/// no region counts from then on. When they are taken from it, `pads` goes last. A region has all its
+/// numbers before its mark comes. The same region is not written again. Only from one region to
+/// another there is a moment with none, in which all pads are ours.
+///
+/// The hook reads the bytes one by one, so one event in these nanoseconds can still meet a mix. The
+/// worst case is one press that goes to the wrong side: its release follows it, see the hook.
+pub(crate) fn stores(
+    now: [u8; REGION_BYTES],
+    pads: bool,
+    region: Option<Region>,
+) -> impl Iterator<Item = (usize, u8)> {
+    let want = region.map_or([0; REGION_BYTES], Region::write);
+    // no Vec: `set` takes no new memory
+    let region = (now != want).then(|| {
+        let [mark, column, row, width, height] = want;
+        [
+            (REGION, 0),
+            (REGION + 1, column),
+            (REGION + 2, row),
+            (REGION + 3, width),
+            (REGION + 4, height),
+            (REGION, mark),
+        ]
+    });
+    let (first, last) = (pads.then_some((PADS, 1)), (!pads).then_some((PADS, 0)));
+    first
+        .into_iter()
+        .chain(region.into_iter().flatten())
+        .chain(last)
 }
 
 // --- the files ---

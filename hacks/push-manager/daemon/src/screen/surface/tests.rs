@@ -1,6 +1,7 @@
 //! Go's surface_test.go: the same steps, the same rules.
 
 use super::*;
+use push_screen::Region;
 use std::cell::RefCell;
 
 /// The Push, as Home sees it.
@@ -23,6 +24,12 @@ struct State {
     device_views: Vec<(String, bool)>,
     /// The layout of Live's pads: CC_NOTE or CC_SESSION.
     pads: u8,
+    /// The hook in the Push app can leave an app a part of the pads.
+    regions: bool,
+    /// So often an app with a plugin's window gave the surface away.
+    windows_left: u32,
+    /// Push3 heard that these buttons went up, when somebody took the surface after a press of them.
+    let_go: Vec<u8>,
 }
 
 struct Fake {
@@ -65,6 +72,10 @@ impl Io for Fake {
     fn take(&self, pass: Pass) {
         let mut s = self.state.borrow_mut();
         (s.intercept, s.display, s.pass) = (true, true, pass);
+    }
+    fn take_after(&self, pass: Pass, opened: u8) {
+        self.take(pass);
+        self.state.borrow_mut().let_go.push(opened);
     }
     fn set_pass(&self, pass: Pass) {
         let mut s = self.state.borrow_mut();
@@ -141,6 +152,12 @@ impl Io for Fake {
     fn set_pads(&self, cc: u8) {
         self.state.borrow_mut().pads = cc;
     }
+    fn regions(&self) -> bool {
+        self.state.borrow().regions
+    }
+    fn window_left(&self) {
+        self.state.borrow_mut().windows_left += 1;
+    }
     fn now(&self) -> Instant {
         *self.now.borrow()
     }
@@ -159,6 +176,7 @@ fn ccs_of(ccs: &[u8]) -> Pass {
     Pass {
         ccs: ccs.iter().map(|cc| 1 << cc).sum(),
         pads: false,
+        region: None,
     }
 }
 
@@ -191,16 +209,28 @@ impl Bench {
     }
 
     fn connect(&mut self, app: &str, ccs: &[u8]) -> u64 {
-        let (number, events) = self.s.connect(&self.io, app, ccs_of(ccs));
+        self.connect_with(app, ccs_of(ccs), None)
+    }
+
+    fn connect_with(&mut self, app: &str, pass: Pass, region: Option<Region>) -> u64 {
+        let (number, events) = self.s.connect(&self.io, app, pass, region);
         self.events.insert(app.into(), events);
         number
     }
 
     fn heard(&mut self, app: &str) -> Vec<&'static str> {
+        let all = self.events_of(app).into_iter();
+        all.map(|(name, _)| name).collect()
+    }
+
+    /// With what they say.
+    fn events_of(&mut self, app: &str) -> Vec<Event> {
         let events = self.events.get_mut(app).unwrap();
-        std::iter::from_fn(|| events.try_recv().ok())
-            .map(|(name, _)| name)
-            .collect()
+        std::iter::from_fn(|| events.try_recv().ok()).collect()
+    }
+
+    fn windows_left(&self) -> u32 {
+        self.io.state.borrow().windows_left
     }
 
     fn cc(&mut self, cc: u8) {
@@ -899,5 +929,219 @@ fn in_any_order() {
     assert!(
         screen_only >= 100 && stopped >= 100,
         "{screen_only} {stopped}"
+    );
+}
+
+// ---- an app for a plugin's own window: no card in Home, it opens on Device View
+
+/// What an app hears when the surface is its own.
+fn focus(device_view: bool, plugin_view: bool, region: bool) -> Value {
+    json!({"device_view": device_view, "plugin_view": plugin_view, "input": true, "region": region})
+}
+
+#[test]
+fn plugin_view() {
+    let mut b = Bench::new();
+    assert!(!b.s.plugin_view(&b.io, "window", "a")); // it does not run
+    b.is(Owner::Outside, "");
+    b.connect("window", &[85]);
+    assert!(b.s.plugin_view(&b.io, "window", "a"));
+    b.is(Owner::App, "window");
+    assert!(b.s.stands_in());
+    assert_eq!(b.s.plugin_shown("window"), Some("a"));
+    assert_eq!(b.s.plugin_shown("riffs"), None);
+    assert!(b.io.state.borrow().pass == ccs_of(&[85]));
+    // the press that opened it reached Push3 too: it hears that the button is up again
+    assert_eq!(b.io.state.borrow().let_go, [CC_DEVICE_VIEW]);
+    assert_eq!(b.events_of("window"), [("focus", focus(true, true, false))]);
+    b.follow("", "a", true); // the plugin is still selected: no app has it, and the window stays
+    b.is(Owner::App, "window");
+    assert_eq!(b.windows_left(), 0);
+    b.follow("", "b", true); // another device
+    b.is(Owner::Outside, "");
+    assert_eq!(b.s.plugin_shown("window"), None);
+    assert_eq!(b.s.hold, ""); // Live closed it, not the player
+    assert_eq!(b.heard("window"), ["blur"]);
+    assert_eq!(b.windows_left(), 1);
+    assert_eq!(b.s.last, ""); // it has no card: Home does not go back to it
+}
+
+#[test]
+fn plugin_view_never_takes() {
+    let mut b = Bench::new();
+    b.connect("window", &[]);
+    b.connect("riffs", &[]);
+    b.gesture(1);
+    assert!(!b.s.plugin_view(&b.io, "window", "a"));
+    b.is(Owner::Home, "");
+    b.cc(CC_SCREEN_TOP_1);
+    b.is(Owner::App, "riffs");
+    assert!(!b.s.plugin_view(&b.io, "window", "a"));
+    b.is(Owner::App, "riffs");
+    b.s.help_alone(&b.io);
+    b.io.state.borrow_mut().old_hack = true;
+    assert!(!b.s.plugin_view(&b.io, "window", "a"));
+    b.is(Owner::Outside, "");
+    assert_eq!(b.heard("window"), [""; 0]);
+}
+
+#[test]
+fn plugin_view_and_an_app_with_the_next_device() {
+    let mut b = Bench::new();
+    b.connect("window", &[]);
+    b.connect("riffs", &[]);
+    assert!(b.s.plugin_view(&b.io, "window", "a"));
+    b.follow("riffs", "b", true); // a device of Riffs is selected now: its view comes
+    b.is(Owner::App, "riffs");
+    assert!(b.s.stands_in());
+    assert_eq!(b.s.plugin_shown("riffs"), None);
+    assert_eq!(b.heard("window"), ["focus", "blur"]);
+    assert_eq!(b.events_of("riffs"), [("focus", focus(true, false, false))]);
+    assert_eq!(b.windows_left(), 1);
+    assert_eq!(b.s.last, "riffs");
+}
+
+#[test]
+fn plugin_view_and_the_view_buttons() {
+    let mut b = Bench::new();
+    let second = Duration::from_secs(1);
+    b.connect("window", &[]);
+    assert!(b.s.plugin_view(&b.io, "window", "a"));
+    b.s.view_button(&b.io, CC_DEVICE_VIEW); // the press that opened it, read late
+    b.is(Owner::App, "window");
+    b.wait(second);
+    b.s.view_button(&b.io, CC_DEVICE_VIEW); // Push's own view of the plugin
+    b.is(Owner::Outside, "");
+    assert!(b.io.state.borrow().live_taps.is_empty());
+    assert_eq!(b.windows_left(), 1);
+    b.follow("", "a", true); // never by itself
+    b.is(Owner::Outside, "");
+    assert!(b.s.plugin_view(&b.io, "window", "a")); // the next press
+    b.wait(second);
+    b.s.view_button(&b.io, CC_MIXER_VIEW);
+    b.is(Owner::Outside, "");
+    assert_eq!(b.io.state.borrow().live_taps, [CC_MIXER_VIEW]);
+    assert_eq!(b.windows_left(), 2);
+    assert!(b.s.plugin_view(&b.io, "window", "a"));
+    b.s.help_alone(&b.io);
+    b.is(Owner::Outside, "");
+    assert!(b.s.plugin_view(&b.io, "window", "a"));
+    b.s.long_help(&b.io, false);
+    b.is(Owner::Home, "");
+    assert_eq!(b.windows_left(), 4);
+    assert_eq!(b.s.plugin_shown("window"), None);
+}
+
+#[test]
+fn plugin_view_ends_with_its_app() {
+    let mut b = Bench::new();
+    let window = b.connect("window", &[]);
+    assert!(b.s.plugin_view(&b.io, "window", "a"));
+    b.s.close(&b.io, "window", window);
+    b.is(Owner::Outside, ""); // not Home: it has no card to start it from
+    assert_eq!(b.windows_left(), 1);
+    assert!(!b.s.plugin_view(&b.io, "window", "a"));
+    b.connect("window", &[]);
+    assert!(b.s.plugin_view(&b.io, "window", "a"));
+    assert!(b.s.leave(&b.io, "window", false).is_ok()); // its own LIVE button
+    b.is(Owner::Outside, "");
+    assert_eq!(b.windows_left(), 2);
+}
+
+/// As our own list does: Push's device view is Live's, and an old hack may take that.
+#[test]
+fn plugin_view_gives_way_to_an_old_hack() {
+    let mut b = Bench::new();
+    b.connect("window", &[]);
+    b.connect("riffs", &[]);
+    assert!(b.s.plugin_view(&b.io, "window", "a"));
+    assert!(b.s.may_take("").is_ok() && b.s.may_take("riffs").is_ok());
+    b.s.plugin_gives_way(&b.io);
+    b.is(Owner::Outside, "");
+    assert_eq!(b.s.hold, "");
+    assert_eq!(b.windows_left(), 1);
+    b.follow("riffs", "b", true); // an app with a device of its own does not
+    assert!(b.s.may_take("").is_err());
+    b.s.plugin_gives_way(&b.io);
+    b.is(Owner::App, "riffs");
+}
+
+// ---- a part of the pads for an app, while Live has the others
+
+const CORNER: Region = Region {
+    column: 6,
+    row: 0,
+    width: 2,
+    height: 2,
+};
+
+/// What the app asked for: Live plays the pads.
+fn pads_to_live(ccs: &[u8]) -> Pass {
+    Pass {
+        pads: true,
+        ..ccs_of(ccs)
+    }
+}
+
+#[test]
+fn region_of_pads() {
+    let mut b = Bench::new();
+    let with_region = Pass {
+        region: Some(CORNER),
+        ..ccs_of(&[85])
+    };
+    b.connect_with("riffs", pads_to_live(&[85]), Some(CORNER));
+    b.open("riffs").unwrap();
+    // an older hook would hold all pads back: Live has all of them, and the app is told
+    assert!(b.io.state.borrow().pass == pads_to_live(&[85]));
+    assert_eq!(
+        b.events_of("riffs"),
+        [("focus", focus(false, false, false))]
+    );
+    b.s.help_alone(&b.io);
+    b.io.state.borrow_mut().regions = true;
+    b.open("riffs").unwrap();
+    assert!(b.io.state.borrow().pass == with_region);
+    assert_eq!(
+        b.events_of("riffs"),
+        [("blur", json!({})), ("focus", focus(false, false, true))]
+    );
+    b.s.set_input(&b.io, "riffs", false).unwrap();
+    b.s.set_input(&b.io, "riffs", true).unwrap();
+    assert!(b.io.state.borrow().pass == with_region);
+    b.s.help_alone(&b.io);
+    b.follow("riffs", "a", true); // in place of Push's device view
+    assert!(b.io.state.borrow().pass == with_region);
+    assert_eq!(
+        b.events_of("riffs"),
+        [("blur", json!({})), ("focus", focus(true, false, true))]
+    );
+}
+
+#[test]
+fn region_of_pads_for_a_plugin_view() {
+    let mut b = Bench::new();
+    b.io.state.borrow_mut().regions = true;
+    b.connect_with("window", pads_to_live(&[]), Some(CORNER));
+    assert!(b.s.plugin_view(&b.io, "window", "a"));
+    let want = Pass {
+        region: Some(CORNER),
+        ..ccs_of(&[])
+    };
+    assert!(b.io.state.borrow().pass == want);
+    assert_eq!(b.events_of("window"), [("focus", focus(true, true, true))]);
+}
+
+/// An app that has all pads needs no part of them.
+#[test]
+fn region_of_pads_only_while_live_plays_them() {
+    let mut b = Bench::new();
+    b.io.state.borrow_mut().regions = true;
+    b.connect_with("riffs", ccs_of(&[]), Some(CORNER));
+    b.open("riffs").unwrap();
+    assert!(b.io.state.borrow().pass == ccs_of(&[]));
+    assert_eq!(
+        b.events_of("riffs"),
+        [("focus", focus(false, false, false))]
     );
 }

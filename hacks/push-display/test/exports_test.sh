@@ -44,5 +44,8 @@ lost=$(nm -D --undefined-only "$SO" | awk '$1 == "U" && $2 !~ /@/ && $2 != "__tl
 
 grep -q panic-test "$SO" && fail "test build: panics in every function"
 
+# push-manager reads this text in the file that the running Push3 has loaded, see push_shm::CAN_REGION
+grep -q 'push_hook can: pad region' "$SO" || fail "no mark that this hook knows a region of pads"
+
 [ $bad = 0 ] && echo "ok: $NAME: 6 exports, needs $(echo $libs), newest GLIBC_$newest"
 exit $bad

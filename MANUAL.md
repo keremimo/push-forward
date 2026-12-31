@@ -272,9 +272,57 @@ Presets that you add later need no restart. To take a plugin away, press **Remov
 
 If Live does not come up after an install, the page still works: press **Remove** on the new plugin, then **Restart Live**.
 
-### A plugin's own window
+### Another preset, on the Push alone
 
-**Open window** shows the window that the plugin has on a computer: its presets, its settings, the place for its serial number. The first time in a browser, the Push shows a PIN. Type it in the web page.
+1. In Live, select the plugin. A rack with the plugin in it is good too.
+2. Open Home (hold **Help**) and choose **PRESETS**.
+3. Turn the jog wheel and press it to load. The screen stays open and the pads play the plugin, so you hear each one.
+
+- **UNDO** brings back the sound from before the first load.
+- **FOLDERS** shows the folders of the plugin's presets. **BACK** goes up.
+- **SAVE** keeps the sound of now as a new preset, for example "Vital 1".
+- **LIVE** closes the screen.
+
+PRESETS shows the preset files of the User Library. It cannot show sounds that are only inside the plugin's own browser: load such a sound once in the plugin's window, then press **SAVE**. If the screen says that Edit live is off, turn it on in Push Manager, **Plugins**, and restart Live.
+
+### A plugin's own window, on the Push
+
+The screen of the Push can show the window that the plugin has on a computer. This needs the add-on **Plugin Window**: install it from the Catalog. Without it, nothing of this section happens. Four pads are the mouse: one is a pointing stick, as the one between the keys of some laptops, and three are its buttons. A mouse on the USB port of the Push works too.
+
+1. In Live, select the plugin, so that the Push shows its parameters.
+2. Press **Device View**. The plugin's window comes. The first time, this needs some seconds.
+3. Use the four lit pads at the bottom right as the mouse (see the table). All other pads play, as before.
+4. Press **Device View** again for the parameters of the Push.
+
+| | Second pad from the right | Pad at the right edge |
+|---|---|---|
+| **Second row from the bottom** | Wheel (blue) | Right button (red) |
+| **Bottom row** | Left button (green) | Stick (white) |
+
+- **Stick:** put a finger on the pad and push it a little to one side. The pointer goes that way, and it goes on for as long as the finger stays there. Push farther and the pointer is faster. Let the finger come back, a little or all the way, or lift it: the pointer stands. Put the finger on the middle of the pad, so that it has room to each side.
+- **Left button** and **Right button:** the mouse button is down for as long as a finger presses the pad. Hold the left button and use the stick: that is a drag.
+- **Wheel:** hold this pad and push the stick up or down. A short press of it alone is the middle mouse button.
+- Knob 3 sets the speed of the stick, in 9 steps.
+- Knob 4 sets its acceleration, in 5 steps: how much faster the pointer gets as you push farther. Turn it to the left for less. The screen says the step.
+- You can leave the finger on the stick between two moves, or lift it after each one. A finger is read from the moment it lands. Only a finger that lies still and then presses is read a moment later: it gets flat first.
+- Sideways a pad feels a finger only when it is some millimetres away from where it landed: about half of *In Tune Width* in the setup of the Push, so 5 mm with 10 mm. Up and down it feels it at once. For a small step sideways, turn knob 1.
+- The pointer shows what the mouse does: amber with the left button down, red with the right one, blue while the stick is the wheel.
+- **A real mouse:** plug a mouse into the USB port of the Push. While a plugin's window shows, the pointer follows it, and its buttons and its wheel work as on a computer. Knob 5 sets its speed, in 9 steps: turn it to the left for a slower pointer. You can use the pads and the mouse at the same time. Outside of a plugin's window the mouse does nothing.
+
+- The screen shows a part of the window, and the part follows the pointer. Button 3 **ZOOM** shows more of the window, or less.
+- Knobs 1 and 2 move the pointer too. The jog wheel is the mouse wheel too. A press on it is a click.
+- Button 1 **CLICK** is the left mouse button, button 2 **RIGHT** the right one. Button 4 **HOLD** keeps the left one down until you press it again. So you can drag a knob of the plugin with one finger.
+- Button 8 **LIVE** closes the window too.
+- A menu or a list of the plugin can be longer than its window. Move the pointer into it: the picture follows. Beside the menu the screen is black.
+- If the plugin asks a question somewhere else, the picture goes there by itself.
+- When you leave, an open menu closes by itself, and a question gets the answer Cancel. If the plugin still waits for an answer, the next press of **Device View** shows that window again, with the line "Close the plugin's menu first." Answer it there.
+- You cannot type text here. For a serial number, use **Open window** on the **Plugins** page.
+- One window at a time. While the Push shows a plugin's window, the web page shows none: press **Device View** on the Push first. While the web page shows one, the Push shows none.
+- The plugin needs **Edit live** (see below). After the update, restart Live once: then the pads can be shared. Until then only the knobs move the pointer, and buttons 1 and 2 click.
+
+### A plugin's own window, in a web page
+
+**Open window** on the **Plugins** page shows the window that the plugin has on a computer: its presets, its settings, the place for its serial number. The first time in a browser, the Push shows a PIN. Type it in the web page.
 
 - The window changes the plugin in your Set. If the plugin is not in your Set, the changes stay in the window.
 - If a plugin makes trouble, unfold its row, turn off **Edit live** and press **Restart Live**. For a plugin that you copied by hand, it is off until you turn it on.

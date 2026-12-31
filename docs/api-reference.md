@@ -116,7 +116,7 @@ README, "Plugins page", has the full field list and the table of status codes.
 | GET | `/api/plugins/window` | | `{plugins, links, known, window}`. `known`: this browser needs no PIN. `plugins`: for each row's ID its bundles that have a window. `links`: for each installed bundle, and each other one with "Edit live", `{on, is_in, waits, devices}`; `is_in`: Live has it since its last start, `waits`: somebody turned the switch and Live must restart, `devices`: numbers of the ones in the Set. `window`: `null` or `{number, plugin, phase, step, done, total, width, height, linked, manual, error, page, web}`, `page` is the number of the web page that the plugin wants to open, or 0, `web` is `null` or where the plugin's own web page is: `{number, state, x, y, width, height, scale}`, in pixels of the picture, `state` is `open`, `covered` (by a menu) or `cannot`, `linked` is the number of the device in Live or `null`, `phase` is `starts`, `open` or `ended` |
 | POST | `/api/plugins/window/pin` | `{"plugin"}`, a bundle | `{ask, seconds}`. Shows a PIN on the Push for 90 s at most. As long as it shows, the routes that read the screen say 409 |
 | POST | `/api/plugins/window/cancel` | `{"ask"}` | Takes this PIN away |
-| POST | `/api/plugins/window/open` | `{"plugin", "pin", "device", "room"}`. `device`: one of `devices`, or `""` for the first. `pin` may be `""` for a browser that had a right PIN: it has a cookie then (`window_browser`, 90 days from the last use). `room`: `"W H SCALE"`, the room in the page in real pixels and its `devicePixelRatio`, or `""` | `{session}`. Ends the window that was open. 5 wrong PINs: 403, then 429 for a minute |
+| POST | `/api/plugins/window/open` | `{"plugin", "pin", "device", "room"}`. `device`: one of `devices`, or `""` for the first. `pin` may be `""` for a browser that had a right PIN: it has a cookie then (`window_browser`, 90 days from the last use). `room`: `"W H SCALE"`, the room in the page in real pixels and its `devicePixelRatio`, or `""` | `{session}`. Ends the window that was open. 409 while the Push shows a plugin's window, or while such a window still closes (push-manager's README, "The plugin's window on the Push"). 5 wrong PINs: 403, then 429 for a minute |
 | POST | `/api/plugins/window/forget` | `{"session"}` | All browsers need a PIN again. Closes the open window if it is not of this session |
 | POST | `/api/plugins/window/again` | `{"session", "device"}` | Opens it again without a PIN, up to 15 minutes after it ended by itself. `device`: `""` = as before |
 | POST | `/api/plugins/window/size` | `{"session", "room"}` | The page has another size |
@@ -163,7 +163,16 @@ Help. Full behaviour: push-manager's README, "Home".
   when it no longer does, with a `: ping` comment every second. While the
   session is open the app is RUNNING in Home; if it closes while the app
   owns the surface, Home takes over. A newer session for the same app
-  replaces the older.
+  replaces the older. With `&pads=1` Live goes on playing the pads while
+  the app owns the surface, and the app hears them too. With
+  `&region=<column>,<row>,<width>,<height>` as well (counted from the pad
+  at the bottom left, 0 to 7; `6,0,2,2` is the corner at the bottom
+  right), that part of the pads is only the app's, and Live plays the
+  others. This needs a Push Display that knows regions. Each `focus` says
+  how it is: `"region": true` when the part is only the app's, else Live
+  plays all pads. `focus` also has `device_view` (the app stands in for
+  Push's device view) and `plugin_view` (it shows the window of the
+  plugin that is selected, see below).
 - **The app's calls.** `POST /api/surface/status` (`{"app", "lines"}`, the
   card's two lines), `/api/surface/input` (`{"app", "input": bool}`,
   screen only or the whole surface), `/api/surface/leave` (`{"app", "to":
@@ -173,7 +182,32 @@ Help. Full behaviour: push-manager's README, "Home".
   surface, only the owning app's frames reach the screen; the rest get
   409. Frames without the header, and `/api/display/mode` and
   `/api/midi/filter` from anyone but the owning app, work only while the
-  surface is "outside" (Live, the Shadow UI, an older hack).
+  surface is "outside" (Live, the Shadow UI, an older hack). While an
+  app shows a plugin's own window, `/api/display/mode` and
+  `/api/midi/filter` from an older hack take the surface from it first.
+- **A plugin's window.** An app with `"plugin_view": true` under
+  `surface` gets the surface when the user presses Device View on a
+  plugin whose device view Push shows already. It has no card in Home.
+  Its `focus` has `"plugin_view": true`, and it keeps the surface while
+  that plugin is selected. In that time, and only then (else 409), it can
+  ask for the window with the header `X-Push-Hack-App`:
+  - `POST /api/window/open` (`{}`): the window of the plugin that is
+    selected in Live. Gives `{"window", "bundle", "over"}`, or
+    `{"error": "<lines for the screen>"}` when there is none. The app
+    never names a plugin.
+  - `POST /api/window/tell` (`{"window", "lines"}`): passes lines to the
+    window's program (`at`, `down`, `up`, `wheel`, `strip`) and gives
+    `{"phase", "width", "height", "over", "rests", "look", "error"}`.
+    `phase` is `starts`, `open` or `ended`. While the window is open, it
+    also gives `"picture": {"path", "device", "inode"}`: the file with
+    the picture (`crates/push-draw/src/strip.rs`), a file of
+    push-manager's own process. The app opens it only to read, and looks
+    first if it is still that file. A window that nobody asks about for
+    10 seconds is put to rest.
+  - `POST /api/window/rest` (`{"window"}`): nobody looks any more.
+    push-manager says this itself when the app loses the surface.
+
+  The crate `push-app` has all of it as `push_app::window`.
 - **State.** `GET /api/surface`: the owner (`outside`, `home`, `app`), the
   app, the last app and Home's entries. 404 on a push-manager without
   Home. `device_view`: Push's view as its lights show it, the selected

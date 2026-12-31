@@ -27,6 +27,7 @@ mod surface_http;
 mod tabs;
 #[cfg(test)]
 mod tests;
+mod window;
 
 use crate::web::App;
 use crate::{link, picture};
@@ -133,10 +134,14 @@ pub struct Push {
     desk: desk::Desk,
     tabs: tabs::Tabs,
     list: list::List,
+    window: window::host::Host,
     devview: devview::DevView,
     /// What the surface does, one after the other, so that the reader of the buttons never waits.
     queue: (SyncSender<Work>, Mutex<Option<Receiver<Work>>>),
 }
+
+/// For a thread of its own.
+type Job = Box<dyn FnOnce(&Arc<Push>) + Send>;
 
 impl Push {
     fn new(app: Arc<App>, at: At, ask: Box<dyn Ask>) -> Arc<Push> {
@@ -158,6 +163,7 @@ impl Push {
             desk: Default::default(),
             tabs: tabs::Tabs::at(&at.own),
             list: Default::default(),
+            window: Default::default(),
             devview: Default::default(),
             queue: (send, Mutex::new(Some(receive))),
             at,
@@ -175,6 +181,11 @@ impl Push {
     }
 
     fn spawn(&self, name: &str, f: impl FnOnce(&Arc<Push>) + Send + 'static) {
+        self.spawn_boxed(name, Box::new(f));
+    }
+
+    /// Once in the program, not for each `f`.
+    fn spawn_boxed(&self, name: &str, f: Job) {
         let me = self.me();
         let new = thread::Builder::new().name(name.into()).stack_size(STACK);
         let run = move || {
@@ -301,6 +312,7 @@ impl Push {
                 self.filter.recheck(),
             ];
             if new.contains(&true) {
+                self.look_for_regions(); // another hook can be in the Push app now
                 self.surface_soon(|s, io| s.new_hook(io));
             }
         }
@@ -528,4 +540,5 @@ fn router(p: &Arc<Push>) -> Router {
     midi_http::routes(p)
         .merge(display_http::routes(p))
         .merge(surface_http::routes(p))
+        .merge(window::host::routes(p))
 }

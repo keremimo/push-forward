@@ -11,14 +11,13 @@ mod transfer;
 pub mod zip;
 
 use crate::query::{Query, text};
-use crate::web::{App, Refused, THREAD_WAIT};
+use crate::web::{App, Refused, THREAD_WAIT, route};
 use axum::Router;
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
-use axum::routing::any;
 use drives::{Claim, Drives, Names};
 use place::Roots;
 use std::collections::HashMap;
@@ -63,7 +62,7 @@ fn routes_with(app: Arc<App>, steps: impl Into<Arc<Steps>>) -> Router {
     macro_rules! route {
         ($f:path) => {{
             let files = files.clone();
-            any(async move |request: Request| $f(files, request).await)
+            route(async move |request: Request| $f(files, request).await)
         }};
     }
     Router::new()

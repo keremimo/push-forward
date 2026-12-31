@@ -17,6 +17,7 @@ const CONFIG: Config = Config {
     version: "1.2.3",
     pass: &[3, 9],
     pads_to_live: false,
+    region: None,
 };
 const FOCUS: News = News::Focus { device_view: false };
 
@@ -120,6 +121,8 @@ const LEAVE: u8 = 26;
 const INPUT: u8 = 27;
 const OPEN: u8 = 28;
 const SAVE_IT: u8 = 29;
+const FLAGS: u8 = 30;
+const FORGET: u8 = 31;
 
 fn plain(red: u8) -> Vec<u8> {
     let mut c = Canvas::new(FRAME_W, FRAME_H);
@@ -166,6 +169,11 @@ impl App for Probe {
             News::Control { cc: INPUT, value } => out.input(value > 0),
             News::Control { cc: OPEN, .. } => out.open(),
             News::Control { cc: SAVE_IT, value } => out.save(json!({"grid": value})),
+            News::Control { cc: FLAGS, .. } => {
+                let (plugin, region) = (out.plugin_view(), out.region());
+                out.card([format!("plugin {plugin}"), format!("region {region}")]);
+            }
+            News::Control { cc: FORGET, .. } => out.forget_lights(),
             News::Woken => out.card(["WOKEN".into(), String::new()]),
             News::Blur => {
                 // too late: both are Live's again
@@ -550,6 +558,37 @@ fn reads_its_arguments() {
     assert!(args(&["-version"]).is_none());
 }
 
+/// With MPE each finger on a pad has a channel of its own, 2 to 16, and says there how far up its pad it is (controller
+/// 74) and how far sideways (pitch bend). Knob 4 is controller 74 too, and the touch strip is a pitch bend: on channel 1.
+#[test]
+fn a_finger_on_a_pad_is_no_knob_and_no_touch_strip() {
+    let open = AtomicBool::new(true);
+    let said = |kind: u8, channel: u8, number: u8, value: i32| {
+        let mut data = [0; 12];
+        (data[0], data[4]) = (channel, number);
+        data[8..].copy_from_slice(&value.to_le_bytes());
+        let got = Got::Event(Event::Fixed {
+            kind,
+            from: AT,
+            data,
+        });
+        match hear(got, &open) {
+            Some(Inside::News(n)) => Some(n),
+            _ => None,
+        }
+    };
+    let knob = News::Control { cc: 74, value: 1 };
+    assert_eq!(said(kind::CONTROLLER, 0, 74, 1), Some(knob));
+    assert_eq!(
+        said(kind::PITCH_BEND, 0, 0, -8192),
+        Some(News::Strip(-8192))
+    );
+    for finger in 1..16 {
+        assert_eq!(said(kind::CONTROLLER, finger, 74, 100), None, "{finger}");
+        assert_eq!(said(kind::PITCH_BEND, finger, 0, 300), None, "{finger}");
+    }
+}
+
 /// The pads are played in Live then: the loop shall sleep.
 #[test]
 fn a_press_in_live_does_not_wake_the_loop() {
@@ -613,6 +652,37 @@ fn a_light_goes_out_only_when_it_changes_or_is_forgotten() {
     r.press(CARD, 1);
     r.until(&News::Control { cc: CARD, value: 1 });
     assert_eq!(r.lamps.try_iter().collect::<Vec<_>>(), [lamp(2)]);
+    // Live painted over a pad beside the ones that it plays: the add-on sends its light again
+    r.press(FORGET, 1);
+    r.press(LIGHT, 2);
+    assert_eq!(r.lamps.recv_timeout(WAIT).unwrap(), lamp(2));
+}
+
+/// An add-on for a plugin's window: how it got the screen, and if its part of the pads is its own.
+#[test]
+fn says_how_the_screen_came_and_what_of_the_pads_is_ours() {
+    let m = manager();
+    let r = rig(m.addr, nobody());
+    let mut s = m.sessions.recv_timeout(WAIT).unwrap();
+    let card = || loop {
+        let (path, body) = m.posts.recv_timeout(WAIT).unwrap();
+        if path == "/api/surface/status" {
+            return String::from_utf8(body).unwrap();
+        }
+    };
+    r.press(FLAGS, 1); // not ours: not heard
+    let all = br#"{"device_view": true, "plugin_view": true, "region": true}"#;
+    s.write_all(&[b"event: focus\ndata: ", &all[..], b"\n\n"].concat())
+        .unwrap();
+    assert_eq!(r.next(), News::Focus { device_view: true });
+    r.press(FLAGS, 1);
+    assert!(card().contains(r#"["plugin true","region true"]"#));
+    say(&mut s, "blur");
+    r.until(&News::Blur);
+    say(&mut s, "focus"); // from Home, and with an older Push Display
+    r.until(&FOCUS);
+    r.press(FLAGS, 2);
+    assert!(card().contains(r#"["plugin false","region false"]"#));
 }
 
 /// A pad and a button with the same number are two lights.

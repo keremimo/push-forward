@@ -40,7 +40,7 @@ use crate::log;
 use crate::owner::{Busy, Now, Owner};
 use crate::racks::Racks;
 use crate::run::{Run, Stop};
-use crate::web::{AtEnd, Refused, work};
+use crate::web::{AtEnd, Refused, bug, route, work};
 use crate::winplugins::{self, Windows};
 use axum::Router;
 use axum::body::Bytes;
@@ -48,7 +48,6 @@ use axum::extract::Request;
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::any;
 use helper::Tools;
 use job::{Did, Order, panicked};
 use recipe::Recipe;
@@ -530,7 +529,7 @@ impl Plugins {
         macro_rules! post {
             ($f:expr) => {{
                 let all = self.clone();
-                any(async move |request: Request| all.post(request, $f).await)
+                route(async move |request: Request| all.post(request, $f).await)
             }};
         }
         let all = self.clone();
@@ -544,7 +543,7 @@ impl Plugins {
             }
         };
         Router::new()
-            .route("/api/plugins", any(get))
+            .route("/api/plugins", route(get))
             .route("/api/plugins/install", post!(Plugins::install))
             .route("/api/plugins/add", post!(Plugins::add))
             .route("/api/plugins/cancel", post!(Plugins::cancel))
@@ -1119,12 +1118,19 @@ impl Plugins {
 
 /// The fields of a small request, all of them text.
 async fn texts<const N: usize>(request: Request, keys: [&str; N]) -> Result<[String; N], Refused> {
-    let all = body(request, BODY, &keys).await?;
+    let all = texts_of(request, BODY, &keys).await?;
+    all.try_into().map_err(|_| bug())
+}
+
+/// As many as `keys`.
+async fn texts_of(request: Request, most: usize, keys: &[&str]) -> Result<Vec<String>, Refused> {
+    let all = body(request, most, keys).await?;
     if let Some(key) = keys.iter().find(|key| !all[**key].is_string()) {
         let text = format!("bad JSON: {key} is not a text");
         return Err(no(StatusCode::BAD_REQUEST, text));
     }
-    Ok(keys.map(|key| all[key].as_str().unwrap_or_default().into()))
+    let text = |key: &&str| all[*key].as_str().unwrap_or_default().into();
+    Ok(keys.iter().map(text).collect())
 }
 
 impl Shows {

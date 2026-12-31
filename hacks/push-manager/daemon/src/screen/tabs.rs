@@ -2,7 +2,7 @@
 //! Push, links in the menu of the web page, cards in Home. ui_tabs.json, same as Go's.
 
 use super::config::replace;
-use super::hacks::NEEDS_SCRIPT;
+use super::hacks::{Hack, NEEDS_SCRIPT};
 use super::home;
 use super::http::{Fields, Type};
 use super::{Push, lock, log};
@@ -23,6 +23,7 @@ pub enum Own {
     Midi,
     Browser,
     Plugins,
+    Presets,
     Catalog,
 }
 
@@ -37,7 +38,7 @@ struct Known {
     about: [&'static str; 2],
 }
 
-const KNOWN: [Known; 6] = {
+const KNOWN: [Known; 7] = {
     const fn known(
         id: &'static str,
         label: &'static str,
@@ -95,6 +96,14 @@ const KNOWN: [Known; 6] = {
             Own::Plugins,
             "teal",
             ["VST3 IN LIVE", ""],
+        ),
+        known(
+            "presets",
+            "PRESETS",
+            NEEDS_SCRIPT,
+            Own::Presets,
+            "teal",
+            ["OF THE PLUGIN", "YOU PLAY"],
         ),
         known(
             "catalog",
@@ -316,7 +325,9 @@ impl Push {
         });
         let mut out: Vec<Entry> = own.collect();
         for h in self.hacks() {
-            let shows = h.web.is_some() || h.tab.is_some() || h.app.is_some();
+            // an app for a plugin's window opens on Device View: it has no card in Home (`plugin_view_app`)
+            let app = h.app.filter(|a| !a.plugin_view);
+            let shows = h.web.is_some() || h.tab.is_some() || app.is_some();
             if h.port == 0 || !shows || !h.enabled {
                 continue;
             }
@@ -326,7 +337,7 @@ impl Push {
                 port: h.port,
                 ..empty.clone()
             };
-            if let Some(a) = h.app {
+            if let Some(a) = app {
                 (e.app, e.color) = (true, a.color);
                 e.label = or(a.label, &e.label);
                 e.has_device_view = a.device_view && !h.devices.is_empty();
@@ -435,6 +446,14 @@ impl Push {
                 c.device_view = Some(on);
             }
         });
+    }
+
+    /// The app that shows the own window of the plugin that is selected (`surface.plugin_view` in its
+    /// hack.json). More than one: the first by id. Reads the disk.
+    pub(super) fn plugin_view_app(&self) -> Option<String> {
+        let viewer =
+            |h: &Hack| h.enabled && h.port != 0 && h.app.as_ref().is_some_and(|a| a.plugin_view);
+        self.hacks().into_iter().find(viewer).map(|h| h.id)
     }
 
     /// Apps whose view stands in for Push's, and the plugin of each.

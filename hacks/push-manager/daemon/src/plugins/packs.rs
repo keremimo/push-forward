@@ -16,7 +16,7 @@ const LONGEST: usize = 200;
 const TEMP: &str = ".push-hack-new";
 const PRESET: &str = ".vstpreset";
 /// In the User Library.
-const ROOT: &str = "Plugin Presets";
+pub const ROOT: &str = "Plugin Presets";
 
 /// "1 preset", "2 presets".
 pub fn count(n: u64, what: &str) -> String {

@@ -3,6 +3,7 @@
 
 use crate::files::place::{Folder, Kind};
 use crate::plugins::disk::{Done, Fault, enter, plain, top};
+use crate::plugins::packs::ROOT;
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::Path;
@@ -31,13 +32,21 @@ impl Preset {
         let (name, above) = texts.split_last().expect("a file has a name");
         let name = name[..name.len() - END.len()].into();
         // "Plugin Presets/<plugin>/" says nothing here
-        let skip = if above.first().is_some_and(|a| a == "Plugin Presets") {
+        let skip = if above.first().is_some_and(|a| a == ROOT) {
             2
         } else {
             0
         };
         let folder = above.get(skip..).unwrap_or_default().join("/");
         Preset { way, name, folder }
+    }
+
+    /// Of "Plugin Presets/<plugin>/<pack>/<name>": the plugin.
+    pub fn plugin_folder(&self) -> Option<&str> {
+        match &self.way[..] {
+            [root, plugin, _, _, ..] if root == ROOT => plugin.to_str(),
+            _ => None,
+        }
     }
 }
 

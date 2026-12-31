@@ -15,6 +15,12 @@ pub const MIDI_FILT_MAGIC: u32 = 0x4D46_4C54; // "MFLT"
 pub const MIDI_PASS_MAGIC: u32 = 0x5341_504D; // "MPAS"
 pub const LIGHTS_MAGIC: u32 = 0x4C49_5445; // "LITE"
 pub const LIGHTS_VERSION: u32 = 1;
+/// first byte of `MidiPass::region` while a region is set.
+pub const REGION_MARK: u8 = 0xA5;
+/// text in the file of a hook that knows `MidiPass::region`. push-manager looks for it in the
+/// push_hook.so that the running Push3 has loaded. not a bit in a shared file: a file from an older
+/// hook would keep it, and no existing file may change when a hook starts.
+pub const CAN_REGION: &[u8] = b"push_hook can: pad region";
 
 pub const MODE_PASS: u32 = 0; // Live's screen
 pub const MODE_BAR: u32 = 1; // orange bar
@@ -66,7 +72,55 @@ pub struct MidiPass {
     pub magic: u32,
     pub pads: u8,         // 1: pads, pressure, strip go to Live
     pub pass_hi: [u8; 5], // bit n: CC 88+n reaches Live
-    pub reserved: [u8; 6],
+    pub region: [u8; 5],  // see Region. only with pads 0. older hook: does not look here
+    pub reserved: u8,
+}
+
+/// pads that stay the hack's while Live gets all the others. column 0: left. row 0: bottom.
+/// pad of note n (36-99): column (n - 36) % 8, row (n - 36) / 8.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Region {
+    pub column: u8,
+    pub row: u8,
+    pub width: u8,
+    pub height: u8,
+}
+
+impl Region {
+    /// None: no mark, empty, or not inside the 8 x 8 pads. bytes come from outside: all checked.
+    pub const fn read(bytes: [u8; 5]) -> Option<Region> {
+        let [mark, column, row, width, height] = bytes;
+        // u16: 255 + 2 must not wrap to a good value
+        const fn fits(from: u8, len: u8) -> bool {
+            len >= 1 && from as u16 + len as u16 <= 8
+        }
+        if mark == REGION_MARK && fits(column, width) && fits(row, height) {
+            Some(Region {
+                column,
+                row,
+                width,
+                height,
+            })
+        } else {
+            None
+        }
+    }
+
+    pub const fn write(self) -> [u8; 5] {
+        [REGION_MARK, self.column, self.row, self.width, self.height]
+    }
+
+    /// is the pad of this note in it. not a pad: no.
+    pub const fn has(self, note: u8) -> bool {
+        if note < 36 || note > 99 {
+            return false;
+        }
+        let (column, row) = ((note - 36) % 8, (note - 36) / 8);
+        column >= self.column
+            && column - self.column < self.width
+            && row >= self.row
+            && row - self.row < self.height
+    }
 }
 
 /// notes, then controllers.
@@ -150,6 +204,55 @@ mod tests {
         assert_eq!(sends(&[(8, 9)]), [Some((0, 0)), Some((8, 9))]);
     }
 
+    const BOTTOM_RIGHT: Region = Region {
+        column: 4,
+        row: 0,
+        width: 4,
+        height: 4,
+    };
+
+    #[test]
+    fn a_region_knows_its_pads() {
+        for note in [40, 43, 48, 51, 64, 67] {
+            assert!(BOTTOM_RIGHT.has(note), "{note}");
+        }
+        // left of it, above it, and no pad at all
+        for note in [36, 39, 44, 47, 68, 71, 99, 0, 35, 100, 127, 255] {
+            assert!(!BOTTOM_RIGHT.has(note), "{note}");
+        }
+        let all = Region {
+            column: 0,
+            row: 0,
+            width: 8,
+            height: 8,
+        };
+        assert_eq!((0..=255).filter(|n| all.has(*n)).count(), 64);
+        assert_eq!((0..=255).filter(|n| BOTTOM_RIGHT.has(*n)).count(), 16);
+    }
+
+    #[test]
+    fn a_region_is_read_only_if_whole() {
+        assert_eq!(Region::read([0xA5, 4, 0, 4, 4]), Some(BOTTOM_RIGHT));
+        assert_eq!(Region::read(BOTTOM_RIGHT.write()), Some(BOTTOM_RIGHT));
+        assert_eq!(BOTTOM_RIGHT.write(), [0xA5, 4, 0, 4, 4]);
+        let bad = [
+            [0, 4, 0, 4, 4],    // no mark: the bytes of an older push-manager
+            [0xA4, 4, 0, 4, 4], // other mark
+            [0xA5, 5, 0, 4, 4], // over the right edge
+            [0xA5, 4, 5, 4, 4], // over the top
+            [0xA5, 4, 0, 0, 4], // empty
+            [0xA5, 4, 0, 4, 0],
+            [0xA5, 8, 0, 1, 1],   // starts outside
+            [0xA5, 255, 0, 2, 1], // 255 + 2 must not wrap to a good value
+            [0xA5, 0, 0, 255, 255],
+        ];
+        for bytes in bad {
+            assert_eq!(Region::read(bytes), None, "{bytes:?}");
+        }
+        assert!(Region::read([0xA5, 0, 0, 8, 8]).is_some());
+        assert!(Region::read([0xA5, 7, 7, 1, 1]).is_some_and(|r| r.has(99)));
+    }
+
     #[test]
     fn offsets() {
         assert_eq!(offset_of!(Framebuf, magic), 0);
@@ -168,7 +271,8 @@ mod tests {
         assert_eq!(offset_of!(MidiPass, magic), 0);
         assert_eq!(offset_of!(MidiPass, pads), 4);
         assert_eq!(offset_of!(MidiPass, pass_hi), 5);
-        assert_eq!(offset_of!(MidiPass, reserved), 10);
+        assert_eq!(offset_of!(MidiPass, region), 10);
+        assert_eq!(offset_of!(MidiPass, reserved), 15);
         assert_eq!(offset_of!(Lights, magic), 0);
         assert_eq!(offset_of!(Lights, version), 4);
         assert_eq!(offset_of!(Lights, pid), 8);
@@ -184,6 +288,8 @@ mod tests {
         assert_eq!(MIDI_PASS_MAGIC, 0x5341504D);
         assert_eq!(LIGHTS_MAGIC, 0x4C495445);
         assert_eq!((SHM_VERSION, MIRROR_VERSION, LIGHTS_VERSION), (1, 1, 1));
+        assert_eq!(REGION_MARK, 0xA5);
+        assert_eq!(CAN_REGION, b"push_hook can: pad region");
         assert_eq!(
             (MODE_PASS, MODE_BAR, MODE_TAKEOVER, MODE_SPLASH),
             (0, 1, 2, 3)

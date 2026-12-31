@@ -36,8 +36,9 @@ struct Call<'a> {
 }
 
 // SAFETY: the kernel reads and writes `request.size()` bytes at the pointer: the size stands in the
-// number. `bytes` has so many, and is borrowed for the call. None of the five requests keeps the
-// pointer, or follows one in the bytes (port info has one, only for clients inside the kernel).
+// number. `bytes` has so many, and is borrowed for the call. None of the six requests keeps the
+// pointer, or follows one in the bytes (port info has one, only for clients inside the kernel). The
+// one for an input device (`Hold`) reads nothing there: it only looks if the pointer is null.
 unsafe impl Ioctl for Call<'_> {
     type Output = ();
     const IS_MUTATING: bool = true;
@@ -64,8 +65,8 @@ impl Kernel for Linux {
         if bytes.len() < request.size() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        // SAFETY: `Call` is right for these requests of the sequencer, and long enough, see above.
-        // Another kind of file does not know the numbers and gives ENOTTY.
+        // SAFETY: `Call` is right for these requests of the sequencer and of an input device, and
+        // long enough, see above. Another kind of file does not know the numbers and gives ENOTTY.
         Ok(unsafe { ioctl(file, Call { request, bytes }) }?)
     }
 
@@ -112,6 +113,10 @@ impl Kernel for Linux {
 
     fn list(&self) -> String {
         read_list().unwrap_or_default()
+    }
+
+    fn inputs(&self) -> String {
+        std::fs::read_to_string("/proc/bus/input/devices").unwrap_or_default()
     }
 
     fn now(&self) -> Duration {

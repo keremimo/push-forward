@@ -11,6 +11,7 @@ const CONFIG: Config = Config {
     version: env!("CARGO_PKG_VERSION"),
     pass: &[b::CC_VOLUME, b::CC_VOLUME_PRESS, b::CC_PLAY],
     pads_to_live: false,
+    region: None,
 };
 const BLACK: Rgba = Rgba {
     r: 0,

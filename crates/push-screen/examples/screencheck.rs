@@ -94,7 +94,7 @@ fn look_at_filter(dir: &Path, temp: &Path) -> Res<()> {
     if !f.ensure() {
         return Err("no filter in the temporary folder".into());
     }
-    let Pass { ccs, pads } = f.pass();
+    let Pass { ccs, pads, .. } = f.pass();
     let ccs: Vec<u32> = (0..128).filter(|n| ccs >> n & 1 == 1).collect();
     println!("filter: on {}, Live gets CCs {ccs:?}, pads {pads}", f.on());
 
@@ -102,7 +102,14 @@ fn look_at_filter(dir: &Path, temp: &Path) -> Res<()> {
     for i in 0..10_000u32 {
         times.of(|| {
             let ccs = i.into();
-            f.set(i % 2 == 0, Pass { ccs, pads: true });
+            f.set(
+                i % 2 == 0,
+                Pass {
+                    ccs,
+                    pads: true,
+                    region: None,
+                },
+            );
             f.on()
         });
     }

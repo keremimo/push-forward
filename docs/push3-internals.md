@@ -142,9 +142,28 @@ Relevant processes at boot (from `ps aux`):
 | `/opt/push3/UpdateDBusService` | root | OTA update service (front-end, `--with-live-service`) |
 | `/usr/bin/swupdate` | root | **SWUpdate A/B slot updater** — `swupdate -v -p /opt/push3/reboot.sh -e stable secondary`; writes new OS to inactive slot, reboots via `reboot.sh` |
 | `/opt/push3/XCrashpadHandler` | ableton | Crash reporter → Sentry |
-| `x-window-manager` | root | Minimal X window manager for display |
+| `x-window-manager` | root | The window manager of Live's screen: a link to `/usr/bin/xfwm4` |
 | `Xorg :0` | root | X server for Push display |
 | `avahi-daemon` | avahi | mDNS → `push.local` hostname |
+
+### Live's X screen (read 2026-12-30, AbletonOS 4.2, Live 13)
+
+Nobody sees this screen: it has no monitor. Facts for code that looks at it or sends the mouse there:
+
+- The window manager is xfwm4, and it blends the windows itself (it owns `_NET_WM_CM_S0`).
+- Live's main window is a normal managed window with a title bar, 810 x 654 at (219, 143), in a window
+  of xfwm4 of 820 x 688 at (214, 114). It is not in the corner and not as large as the screen.
+- xfwm4 has four windows without a picture at the edges of the screen. All windows that it manages are
+  kept below them, in its own order. A window that takes no window manager (override-redirect) and is
+  raised lies above all of them, and no managed window can come over it. xfwm4 does not let another
+  program change the place of its windows in the stack.
+- The screen is 2560 x 1600 after our live link has loaded a plugin (1024 x 768 before).
+- No output is on. While a program switches one on (the pace of a plugin's window does, with a mode of
+  1024 x 768 or more, in the corner), X keeps the mouse inside of that output: a window elsewhere on the
+  screen gets no click. Seen with the window in a web page, when the mode was smaller than a large
+  window.
+- No `xwininfo`, `xprop` or `xdotool` on the Push. Python 3 is there: the X protocol by hand over
+  `/tmp/.X11-unix/X0` works for user `ableton`.
 
 ### Launcher log and Live options
 
@@ -864,6 +883,18 @@ any desktop app.
 *directly* — everything above flows through Live. A hack wanting keyboard
 input Live doesn't already expose a shortcut for still needs the
 `/dev/input/eventN` route from the previous section.
+
+### A mouse on the USB-A port (2026-12-30, AbletonOS 4.2 beta)
+
+Read on a Push with a Razer Basilisk V3 Pro 35K on hub port `1-1.2`, as root, nothing changed:
+
+- The modules `usbhid`, `hid_generic` and `usbmouse` were loaded, with the mouse plugged in. Nobody had run `modprobe`.
+- The mouse shows as four input devices. Only one is the mouse: `event4`, with `H: Handlers=mouse0 event4`, `B: EV=17`, `B: REL=1943` (sideways, up and down, two wheels and their fine steps) and `B: KEY=1f0000 0 0 0 0` (five buttons from `BTN_LEFT`). The other three are its keyboard parts (`event5`, `event6`, `event7`). The whole list is the test file `crates/push-midi/tests/input/devices.txt`.
+- X is `Xorg :0` with `libinput_drv.so` and `40-libinput.conf`, so it takes a mouse as it takes a keyboard (see above). Live's own window is on that screen, and nobody sees it: a click with the mouse goes there blind.
+- So the program that reads a mouse holds it alone (`EVIOCGRAB`, request `0x40044590`, on the file of `event4`). That is the add-on that shows a plugin's window. Then only the holder gets its words: X gets none, and `/dev/input/mice` gets none. The hold ends when the file is closed. The keyboard parts stay with X.
+- One word of an input device is 24 bytes on this kernel: 16 for the time, 2 for the kind, 2 for the code, 4 for the value. A move is whole when the word `SYN_REPORT` comes.
+
+How it is used: [stick-and-mouse.md](stick-and-mouse.md).
 
 ### Intercepting XMOS traffic — LD_PRELOAD hook (`hacks/push-display`)
 
