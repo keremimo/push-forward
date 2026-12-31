@@ -9,6 +9,7 @@ between minor versions).
 
 ### Added
 
+- **A warning before an AbletonOS update.** When Ableton offers an update for your Push, the Push shows it once at each power on, and tells you to press **Prepare for update** first. The bar on the web page and the tab SYSTEM say it too. The same comes when somebody opens the update page of the Push in a browser. If an update runs and the Push is not prepared, the Push says once to let it finish. While it runs, Push Manager begins no restart of Live, no plugin install and no update of its own. It knows all of this from Ableton's logs, so it cannot warn of every update. `GET /api/safestart` has a new field `offer`.
 - The temperature of the processor, in the SYSTEM tab on the Push, on the System page and in `/api/stats` (`temperature`). The card SYSTEM in Home already promised it.
 
 ### Changed

@@ -59,7 +59,7 @@ static PLACES: Semaphore = Semaphore::const_new(THREADS);
 /// The server still has connections.
 static SERVES: AtomicBool = AtomicBool::new(false);
 
-type Say = Box<dyn Fn(&[&str]) + Send + Sync>;
+type Say = Box<dyn Fn(&[&str], Duration) -> bool + Send + Sync>;
 
 /// What all slices share. What only one needs, it makes itself in `routes`.
 pub struct App {
@@ -142,14 +142,13 @@ impl App {
     }
 
     /// Who shows some lines on the Push, over all else. Only one can.
-    pub fn on_say(&self, f: impl Fn(&[&str]) + Send + Sync + 'static) {
+    pub fn on_say(&self, f: impl Fn(&[&str], Duration) -> bool + Send + Sync + 'static) {
         let _ = self.say.set(Box::new(f));
     }
 
-    pub fn say(&self, lines: &[&str]) {
-        if let Some(f) = self.say.get() {
-            f(lines);
-        }
+    /// false: not shown.
+    pub fn say(&self, lines: &[&str], time: Duration) -> bool {
+        self.say.get().is_some_and(|f| f(lines, time))
     }
 
     /// Can a picture be shown? Who has the screen says it. Only one can.

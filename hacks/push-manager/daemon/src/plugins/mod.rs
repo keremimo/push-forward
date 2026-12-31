@@ -766,7 +766,7 @@ impl Plugins {
             Ok(did) => {
                 job.notes.extend(did.notes);
                 if !did.plugins.is_empty() {
-                    self.owner.app.say(&NEW);
+                    self.owner.app.say(&NEW, Duration::from_secs(6));
                     page.seen = Some(seen);
                 }
             }

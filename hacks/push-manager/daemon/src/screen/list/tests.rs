@@ -492,6 +492,33 @@ fn keys_and_questions() {
     assert!(!lock(&system.prepare).question.open());
 }
 
+/// "Start the update" and "turn it off" are wrong words while it runs.
+#[test]
+fn the_tab_tells_of_a_system_update() {
+    let u = |prepared: &str, offer: &str| {
+        let prepare = system::Prepare {
+            prepared: prepared.into(),
+            offer: offer.into(),
+            loaded: true,
+            ..Default::default()
+        };
+        let lines = prepare.lines();
+        assert!(lines.iter().all(|l| l.is_ascii() && l.len() <= 135));
+        lines.join(" ")
+    };
+    let offer = "An AbletonOS update is offered. Press PREPARE UPDATE before you start it.";
+    let runs = "An AbletonOS update runs. Let it finish.";
+    assert_eq!(u("", ""), "");
+    assert_eq!(
+        (u("", "offered"), u("", "page")),
+        (offer.into(), offer.into())
+    );
+    for prepared in ["", "restart", "ready"] {
+        assert_eq!(u(prepared, "runs"), runs);
+    }
+    assert_eq!(u("ready", "offered"), u("ready", ""));
+}
+
 #[test]
 fn an_update_needs_two_buttons() {
     let files = Arc::new(files::Files::default());

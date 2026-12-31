@@ -6,6 +6,7 @@ use super::update::{BAR, DARK as BAR_INK, bar};
 use super::*;
 use crate::qr::{Code, link};
 use crate::report::ip;
+use crate::safestart::offer::RUNS;
 
 const ROW: i32 = 16;
 /// Facts are read again after.
@@ -45,6 +46,9 @@ const TEXTS: [(&str, &str); 4] = [
     ),
 ];
 
+const OFFER: &str = "An AbletonOS update is offered. Press PREPARE UPDATE before you start it.";
+const UPDATE_RUNS: &str = "An AbletonOS update runs. Let it finish.";
+
 const ASK: [&str; 4] = [
     "Prepare for update?",
     concat!(
@@ -77,6 +81,8 @@ pub struct Facts {
 pub struct Prepare {
     /// "": not prepared. Else how far it is: TEXTS.
     pub prepared: String,
+    /// A system update: "", or a word of safestart/offer.rs.
+    pub offer: String,
     pub loaded: bool,
     pub busy: bool,
     /// End of the last run.
@@ -156,12 +162,16 @@ impl Prepare {
         fresh.map_or("", |(text, _)| text)
     }
 
-    fn lines(&self) -> Vec<String> {
+    pub fn lines(&self) -> Vec<String> {
         if self.busy {
             return vec!["Working...".into()];
         }
         let mut out = lines(self.note());
-        if !self.prepared.is_empty() {
+        if self.offer == RUNS {
+            out.extend(lines(UPDATE_RUNS)); // "start the update" would be wrong now
+        } else if self.prepared.is_empty() && !self.offer.is_empty() {
+            out.extend(lines(OFFER));
+        } else if !self.prepared.is_empty() {
             let known = TEXTS.iter().find(|(name, _)| *name == self.prepared);
             out.extend(lines(known.unwrap_or(&TEXTS[2]).1));
         }
@@ -383,6 +393,7 @@ impl System {
             let read = |path| p.get("GET", path, "", READ);
             if let Ok(state) = read("/api/safestart") {
                 let mut u = lock(&prepare);
+                u.offer = text(&state, "offer");
                 let prepared = text(&state, "prepared");
                 if !u.busy && u.runs == runs {
                     if u.prepared.is_empty() != prepared.is_empty() {

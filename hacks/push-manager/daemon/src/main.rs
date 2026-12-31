@@ -174,6 +174,7 @@ fn updates(app: &std::sync::Arc<web::App>) -> axum::Router {
         let environment = app.hello.environment.clone();
         let guard = safestart::Guard::new(&paths.push_display, environment, quiet);
         let guard = std::sync::Arc::new(guard);
+        safestart::offer::begin(guard.clone(), app.clone());
         let newest = guard.clone();
         let text = |e: safestart::Trouble| e.text().to_owned();
         app.link

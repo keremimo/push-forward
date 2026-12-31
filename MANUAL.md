@@ -170,6 +170,10 @@ The original Push Hack does not update to this software. See [Coming from Push H
 
 AbletonOS is the software of your Push. Never start an AbletonOS update while our screen is running. The Push can freeze in the middle of the update.
 
+Push Manager warns you when it can. If Ableton offers an update for your Push, the Push shows "ABLETONOS UPDATE OFFERED" for some seconds after you turn it on. The yellow bar in the browser says it too, with the button **Prepare for update**. Do not wait for this warning: it does not come for every update, for example when your Push stays on for days. No warning does not mean that no update is there.
+
+If an update runs already and you did not prepare, let it finish. Never turn the Push off in the middle. If the screen is black for 5 minutes after it, turn the Push off and on. Until the update has ended, Push Manager does not restart Live and does not install anything.
+
 You have two ways to get ready.
 
 **The sure way: uninstall first.** We have not seen a real AbletonOS update with **Prepare for update** yet. So this is still the safest way.
@@ -255,6 +259,8 @@ Open Push Manager in a browser. A yellow bar at the top says why the screen is o
 | "Not ready yet: turn your Push off and on with its power button. ..." | You pressed **Prepare for update**, and the Push was not turned off and on since. Our screen can still be running | Turn the Push off and on. Do not start the update before the bar says "Ready". Or press **Cancel** |
 | "Not ready yet: the Push app does not run. ..." | The Push is still starting | Wait a moment |
 | "Not ready: ... cannot check if its screen is off. ..." | The check failed | Do not start the update. Use the sure way, see [Before an AbletonOS update](#before-an-abletonos-update) |
+| "An AbletonOS update is offered. ..." or "The update page of your Push was opened. ..." | An update can start soon, and our screen is still on | Press **Prepare for update**, see [Before an AbletonOS update](#before-an-abletonos-update). If you do not want the update, do nothing |
+| "An AbletonOS update runs. ..." | It is being written now | Let it finish |
 | "Live or the Push app stopped several times, so ... screen is off." | Something kept crashing, or three short starts in a row | Press **Try again**. If the bar names new plugins, you can first remove them on the **Plugins** page |
 | "This AbletonOS version is new to ..., so its screen is off." | Nobody has tested the screen on this version | Wait for a newer version of this software, or press **Turn on anyway**. It counts for this one version |
 | "... screen is off: its state could not be saved. ..." | The check could not write its notes | See in **Files** if the storage is full. Free some space, then press **Try again** |

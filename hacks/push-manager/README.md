@@ -375,7 +375,22 @@ If `push-catalog -resume` needs more than 2 minutes, it goes on by itself. Until
 
 Nothing here restarts Live or the Push app. The user turns the Push off and on.
 
-**On the web page:** a yellow bar on every page tells why the screen is off (or that the hacks are still off, reason `suspended`), with one button. It reads the state when the page loads, when the tab comes back to the front, and when you open System. While the Push is prepared, it also reads it every 5 seconds. "Ready" shows only from an answer that is less than 10 seconds old, never while a press runs, and never from before the tab was hidden. If a request fails or takes more than 4 seconds, the page says "Push Manager does not answer", and asks again by itself. After a press it says what to do next. An error stays in the bar until you press **Dismiss** or the state changes. For the reason `crashes` it names the newest plugins. The System page has the card **AbletonOS update** with the button **Prepare for update**. It asks once.
+**The warning before an AbletonOS update.** Push Manager reads two logs of Ableton, `/data/logs/Push3.log` and `/data/logs/PushWebServiceCli.log`, and knows three things from them:
+
+| `offer` | What happened | On the Push | On the web page, and in the tab SYSTEM |
+|---|---|---|---|
+| `offered` | The Push app asked Ableton for a new version, and there is one. It asks once at each start | A message of 6 seconds, once at each power on, when Live is there | The bar, with the button **Prepare for update**, for as long as it is offered |
+| `page` | Somebody opened the update page of the Push in a browser | The same message, at once | The same, for 30 minutes |
+| `runs` | The update runs | A message of 8 seconds, once, in the first minute: let it finish | The same words, until the Push app starts again or the update fails |
+
+- The first two are told only while the Push is not prepared. The third is not told on the Push when `prepared` is `ready`.
+- While an update runs, nothing else begins: a restart of Live, a plugin install, an update of this software, **Prepare for update** and **Turn it back on** get 409 `An AbletonOS update runs. Let it finish, then try again.` A job that runs already goes on. Only a Live that is off is started again.
+- It is only as good as the logs. The Push app asks only when it starts, so a Push that stays on hears of nothing new. If Ableton changes the words, no warning comes. So no text of ours says that no update is coming.
+- It reads only. Nothing here asks Ableton's updater or its server. Every 2 seconds it looks at the size of the files, and reads only what is new, 64 KB at most. It opens no links, and shows no text from the logs.
+
+Not seen yet: the warning with a real update. Code: `daemon/src/safestart/offer.rs`, the hold is in `daemon/src/turns.rs`.
+
+**On the web page:** a yellow bar on every page tells why the screen is off (or that the hacks are still off, reason `suspended`), with one button. It reads the state when the page loads, when the tab comes back to the front, and when you open System. While the Push is prepared, or an AbletonOS update is offered or runs, it also reads it every 5 seconds, else every 15 seconds. "Ready" shows only from an answer that is less than 10 seconds old, never while a press runs, and never from before the tab was hidden. If a request fails or takes more than 4 seconds, the page says "Push Manager does not answer", and asks again by itself. After a press it says what to do next. An error stays in the bar until you press **Dismiss** or the state changes. For the reason `crashes` it names the newest plugins. The System page has the card **AbletonOS update** with the button **Prepare for update**. It asks once.
 
 **Restart Live on the Push:** the SYSTEM tab has `RESTART LIVE` on button 3. Press it twice. It does the same as **Restart Live** on the Plugins page. After an install the Push shows for 6 seconds that new plugins are ready.
 
@@ -477,7 +492,7 @@ If the worker ends by itself, Live gets its screen and buttons back at once. The
 
 If the worker ends while it restarts Live, a third process, `pm-live`, starts Live again. It does not need the other two. Updates and Prepare then say `Live is restarting. Try again when it is done.` until Live had time to come back (3 minutes at most, or as long as `pm-live` works).
 
-Only one of these runs at a time, no matter who does it: a job of the Plugins page, a change of plugins, a restart of Live, an update of this software, Prepare for update.
+Only one of these runs at a time, no matter who does it: a job of the Plugins page, a change of plugins, a restart of Live, an update of this software, Prepare for update. While an AbletonOS update runs, none of them begins.
 
 A USB drive that hangs can keep an old worker alive after a restart of Push Manager. Then the new one cannot start, because only one may use `files-tmp/`. This does not count as one of the five ends. The watcher tries again after 5 seconds, after 10 seconds, and then every 30 seconds, until the drive answers or is pulled out. The log says `the Push Manager before this one still runs` for the first three tries, and then once an hour.
 

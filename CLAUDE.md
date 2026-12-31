@@ -141,6 +141,10 @@ must not break:
   a quiet start, a running Push3, no hook in any Push3. Cannot be read: not ready.
   One place decides (`prepared` in `daemon/src/safestart/mod.rs`), pages only show its word, and
   only from a fresh answer (`safeReady` in `app.js`).
+- **Never a text that says no AbletonOS update comes.** `safestart/offer.rs` knows of one only
+  from the words in Ableton's logs. It reads only, never the updater's socket, D-Bus or server, and
+  shows no text from a log. While an update runs, `turns.rs` refuses every turn but `Recover`: new
+  risky work must take a turn.
 - The line in `push3` stays one line that ends in `# push_hook`, so old
   uninstallers still remove it. Only the exact hook path is accepted.
 - `service.initd start` runs at boot, before push3 (S20, push3 is S21; S99 without

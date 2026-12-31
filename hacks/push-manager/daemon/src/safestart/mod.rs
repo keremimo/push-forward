@@ -4,6 +4,7 @@
 
 pub mod hook;
 mod http;
+pub mod offer;
 
 pub use http::{Changes, routes};
 
@@ -61,6 +62,8 @@ pub struct State {
     /// power cycle has not come yet. "starting": it came, no Push3 yet, the next one can still have the
     /// hook. "unchecked": Push3 cannot be read.
     pub prepared: &'static str,
+    /// What we know of a system update: "", or a word of offer.rs.
+    pub offer: &'static str,
 }
 
 impl State {
@@ -75,6 +78,7 @@ impl State {
             "hacks_off": self.hacks_off,
             "quiet": self.quiet,
             "prepared": self.prepared,
+            "offer": self.offer,
         })
     }
 }
@@ -152,6 +156,7 @@ pub struct Guard {
     running: AtomicBool,
     /// A -resume runs past its limit.
     late: AtomicBool,
+    pub offer: offer::Offer,
 }
 
 /// One change. `late` can still run after it.
@@ -183,6 +188,7 @@ impl Guard {
             change: Mutex::default(),
             running: AtomicBool::new(false),
             late: AtomicBool::new(false),
+            offer: Default::default(),
         }
     }
 
@@ -313,6 +319,7 @@ impl Guard {
         let mut state = self.screen(hook);
         state.quiet = (self.quiet)();
         state.prepared = prepared(&state, hook);
+        state.offer = self.offer.word();
         state.hacks_off = self.has_note() && !self.running();
         // before why the screen is off now, when it comes back by itself: the hacks do not
         if state.hacks_off && (state.reason.is_empty() || state.next) {

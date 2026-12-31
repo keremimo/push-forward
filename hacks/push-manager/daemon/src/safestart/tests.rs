@@ -322,8 +322,10 @@ fn the_files_say_why() {
 #[test]
 fn the_page_gets_the_fields_of_go() {
     let p = Push::new(&[]);
-    let want = r#"{"screen":"on","reason":"","next":"on","os":"3.23","newest_plugins":[],"hacks_off":false,"quiet":false,"prepared":""}"#;
+    let want = r#"{"screen":"on","reason":"","next":"on","os":"3.23","newest_plugins":[],"hacks_off":false,"quiet":false,"prepared":"","offer":""}"#;
     assert_eq!(p.guard.state().json().to_string(), want);
+    p.guard.offer.set(offer::OFFERED);
+    assert_eq!(p.guard.state().json()["offer"], "offered");
     p.guard
         .set_newest(&["Vital".into(), "Two\nlines".into()])
         .unwrap();
@@ -949,6 +951,13 @@ fn the_routes_take_the_turn() {
     let refused = ask(&changes, "POST", "/api/safestart/prepare");
     assert_eq!(refused, (409, no.into()));
     drop(held);
+    part.app.link.system_update(true);
+    let no =
+        "{\"error\":\"An AbletonOS update runs. Let it finish, then try again.\",\"ok\":false}\n";
+    for path in ["/api/safestart/prepare", "/api/safestart/on"] {
+        assert_eq!(ask(&changes, "POST", path), (409, no.into()));
+    }
+    part.app.link.system_update(false);
     assert!(p.calls().is_empty());
 
     let (status, text) = ask(&changes, "POST", "/api/safestart/prepare");

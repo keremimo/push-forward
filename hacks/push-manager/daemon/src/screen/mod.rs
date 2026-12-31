@@ -436,16 +436,17 @@ impl Push {
     }
 
     /// The first line is large. Not over an app that has the screen.
-    fn say(&self, lines: &[&str]) {
+    fn say(&self, lines: &[&str], time: Duration) -> bool {
         if self.mode() > OURS || !self.screen.connected() {
-            return;
+            return false;
         }
         let size = |i| if i == 0 { 3 } else { 2 };
         let lines = lines
             .iter()
             .enumerate()
             .map(|(i, l)| (String::from(*l), size(i)));
-        self.osd.show(lines.collect(), Duration::from_secs(6), None);
+        self.osd.show(lines.collect(), time, None);
+        true
     }
 
     /// A PIN for a plugin window. None: it goes away. Comes back at once.
@@ -512,7 +513,7 @@ pub fn routes(app: Arc<App>) -> Router {
         p.app.on_restart(move || restart.make_way());
         let (save, say) = (p.clone(), p.clone());
         p.app.on_save(move || save.press_for_live(CC_SAVE));
-        p.app.on_say(move |lines| say.say(lines));
+        p.app.on_say(move |lines, time| say.say(lines, time));
         p.app.on_battery(move || {
             let state = power.power.latest(Instant::now())?;
             Some((state.level, state.label()))

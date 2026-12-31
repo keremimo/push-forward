@@ -308,6 +308,19 @@ mod tests {
         assert!(now(&p) == other);
     }
 
+    /// Who asked hears if it was shown: the picture at power on and old hacks keep the screen.
+    #[test]
+    fn a_message_says_if_it_is_shown() {
+        let (p, _part) = push();
+        assert!(p.say(&["A", "b"], Duration::from_millis(50)));
+        until("the message", || p.osd.shown.load(Ordering::SeqCst));
+        until("Live again", || {
+            !p.osd.shown.load(Ordering::SeqCst) && p.mode() == LIVE
+        });
+        p.set_mode(super::super::SPLASH).unwrap();
+        assert!(!p.say(&["A", "b"], Duration::from_millis(50)));
+    }
+
     /// Gone again before anybody saw it, and never the other way round.
     #[test]
     fn show_and_away_in_order() {

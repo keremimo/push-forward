@@ -175,6 +175,15 @@ impl Link {
         held.map_err(|text| Refused::new(StatusCode::CONFLICT, text))
     }
 
+    /// It runs, or not any more: safestart/offer.rs knows it.
+    pub fn system_update(&self, runs: bool) {
+        self.0.turns.system_update(runs);
+    }
+
+    pub fn in_system_update(&self) -> bool {
+        self.0.turns.in_system_update()
+    }
+
     /// Only https. `stop` ends it within a moment, also in the middle of a `read`. Read until 0 comes:
     /// only that says that there was no trouble. The hash is not checked here.
     pub fn fetch(&self, url: &str, size: u64, stop: &Stop) -> io::Result<Download> {

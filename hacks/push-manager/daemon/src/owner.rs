@@ -77,7 +77,8 @@ impl Owner {
     /// then that can be over: the user hears no although a new try would work. That is fine, never
     /// ask again here. Can wait: call it from a thread.
     pub fn begin(&self, what: Turn, refuse: impl FnOnce(&Now) -> Refused) -> Result<Busy, Refused> {
-        if what == Turn::Restart {
+        // while AbletonOS is updated the turn is refused below: then no job ends for it
+        if what == Turn::Restart && !self.app.link.in_system_update() {
             self.clear_the_way();
         }
         let here = {
@@ -243,6 +244,18 @@ mod tests {
         drop(owner.begin(Turn::Restart, |_| busy()).unwrap());
         waits.join().unwrap();
         assert_eq!(owner.now(), Now::Nothing);
+    }
+
+    /// Refused is refused: the job that would give way goes on.
+    #[test]
+    fn a_restart_while_the_system_is_updated_ends_no_job() {
+        let part = Part::new();
+        let (owner, stop) = (part.owner.clone(), Stop::default());
+        let _job = owner.begin(Turn::Job, |_| busy()).unwrap();
+        let _lent = owner.lend(&stop);
+        part.app.link.system_update(true);
+        assert!(owner.begin(Turn::Restart, |_| busy()).is_err());
+        assert!(!stop.stopped());
     }
 
     #[test]

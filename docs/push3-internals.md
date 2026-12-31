@@ -1087,8 +1087,29 @@ The web page says "Ready" only from an answer that is less than 10 seconds old. 
 seconds. While it has no such answer, or while **Turn it back on** runs, it says not to start
 the update.
 
+### What the logs say of an update
+
+Read on one Push, with Push software 1.1.2, 1.2.23, 2.4.17 and 13.0b32. Each line of
+`/data/logs/Push3.log` is `<time>=info { "message": "..." }`, but for `pid=<n>` and
+`commit_id=<...>` at each start of the Push app.
+
+| Moment | Message |
+|---|---|
+| The Push app starts | `pid=<n>` alone, then `Push 3 <version> - started` |
+| It asks for a new version, 1 to 20 seconds later | `Getting next version URL https://hardware-updates.ableton.com/...`. Some versions ask two addresses at once |
+| The answer | `Response was 200`: there is one. `404`: none. `Client request for next version failed: ...`: no network |
+| An update starts, from the Push or from a file | `Software update state changed 'SWUpdateStatus::start' (0%)` |
+| It is written | the same with `run` and the percentage, then `success` and `done`. The Push restarts after it |
+| It was stopped | `Cancelling the update`, then the same with `failure` |
+| The update page is opened in a browser | in `PushWebServiceCli.log`: `transfer-completed:download;...` with the path of `update.html` |
+
+The browser can load the update page again after the restart. The times in the lines can be years
+behind: a Push without network does not know the time. Push Manager reads these lines
+(`daemon/src/safestart/offer.rs`).
+
 ### Open questions
 
+- **A message of ours in an update.** Is it seen over Ableton's own update page on the Push?
 - **Controller mode.** Do Live and the Push app keep running, with the same process numbers,
   when the Push is a controller? If they do not run, no start becomes healthy there, and the
   guard would leave the hook out after three starts.

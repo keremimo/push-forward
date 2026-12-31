@@ -3713,6 +3713,7 @@ const SAFE = {
 // then maybe -resume, 2 minutes each
 const SAFE_LIMIT = {state: 4000, on: 130e3, prepare: 250e3};
 const SAFE_EVERY = 5000, SAFE_FRESH = 10e3; // poll + limit fit in
+const SAFE_SELDOM = 15e3; // nothing to wait for, but an AbletonOS update can begin
 const SAFE_POWER = 'Turn your Push off and on with its power button.';
 // Prepared for an update, by the word in "prepared". Only "ready" says that the
 // update may start. Same texts on the Push: ui_safestart.go
@@ -3727,6 +3728,13 @@ const SAFE_BACK = "Do not start the update. {{NAME}}'s screen is being turned ba
 const SAFE_BUSY = 'Something else is running (a plugin install, a restart or an update). Try again when it is done.';
 const SAFE_BROKEN = "{{NAME}}'s screen is off: a part of it is missing or broken. Run install.sh from a computer.";
 const SAFE_HACKS_OFF = 'Some or all of your add-ons are still off.', SAFE_HACKS_ON = 'Turn add-ons back on';
+// By the word in "offer". Never say that no update comes: we only read what Ableton logs
+const SAFE_OFFER = new Map([
+  ['offered', 'An AbletonOS update is offered. Before you start it, press Prepare for update.'],
+  ['page',    'The update page of your Push was opened. Before you start an update, press Prepare for update.'],
+]);
+const SAFE_RUNS = 'An AbletonOS update runs. Let it finish.';
+const SAFE_RUNS_ON = "An AbletonOS update runs, and {{NAME}}'s screen is still on. Let it finish. Is the screen of your Push black for 5 minutes after it? Then turn your Push off and on.";
 // Map, not an object: the word comes from a file
 const SAFE_WHY = new Map([
   ['update',    ["Ready for an AbletonOS update. {{NAME}}'s screen is off.", 'Turn it back on']],
@@ -3739,6 +3747,8 @@ const SAFE_WHY = new Map([
 ]);
 
 const safePrepared = s => !!s && !!s.prepared;
+const safeRuns = s => !!s && s.offer === 'runs';
+const safeOffer = s => s && !s.prepared && SAFE_OFFER.get(s.offer) || '';
 // "Ready" only from an answer that is fresh. A wrong one can freeze the Push.
 // Date, not performance: it goes on while the computer sleeps.
 function safeReady() {
@@ -3750,6 +3760,8 @@ function safeReady() {
 function safeWhy() {
   const s = SAFE.state;
   if (!s) return ['', ''];
+  if (safeRuns(s)) return [s.screen === 'on' ? SAFE_RUNS_ON : SAFE_RUNS, '']; // over all: nothing else may be pressed now
+  if (!s.reason && safeOffer(s)) return [safeOffer(s), ''];
   if (!s.reason) return [s.screen === 'off' && s.next === 'on' ? SAFE_POWER : '', '']; // Push app was started without it
   if (s.reason === 'suspended' && SAFE.busy === 'prepare') return ['', '']; // not cut short: it runs
   if (safePrepared(s)) {
@@ -3779,15 +3791,19 @@ function safeRender() {
   $('safe-newest').hidden = !newest.length;
   part('safe-on', button && (SAFE.busy === 'on' ? 'Working...' : button));
   $('safe-on').setAttribute('aria-disabled', String(!!SAFE.busy));
+  part('safe-now', why && why === safeOffer(s) && (SAFE.busy ? 'Working...' : 'Prepare for update'));
+  $('safe-now').setAttribute('aria-disabled', String(!!SAFE.busy));
   $('safe-dismiss').hidden = !SAFE.note;
   $('safe-bar').hidden = !why && !SAFE.note;
   plugText('safe-say', SAFE.busy ? 'Working...' : [SAFE.note, why, $('safe-names').textContent].filter(Boolean).join(' '));
 
   plugText('safe-os', s && s.os || '-');
   plugText('safe-msg', SAFE.busy === 'prepare' ? 'Working...'
+    : safeRuns(s) ? SAFE_RUNS
+    : safeOffer(s) ? safeOffer(s)
     : !safePrepared(s) ? 'Recommended before you update AbletonOS.'
     : safeReady() ? "Ready. Start the update in Push's settings." : why);
-  $('safe-prepare').setAttribute('aria-disabled', String(!s || !!SAFE.busy || safePrepared(s)));
+  $('safe-prepare').setAttribute('aria-disabled', String(!s || !!SAFE.busy || safePrepared(s) || safeRuns(s)));
 }
 
 // fetch with a time limit, over the whole answer. Gives [response, JSON or null].
@@ -3819,9 +3835,11 @@ async function safeLoad(after = false) {
 }
 
 // Prepared: the power cycle and the start of the Push app change what the bar
-// must say, so look again until it is over. Also until we know the state.
+// must say, so look again until it is over. Also until we know the state, and
+// while an update is near. Else seldom.
 setInterval(() => {
-  if (document.hidden || !(SAFE.lost || safePrepared(SAFE.state))) return;
+  const near = SAFE.lost || safePrepared(SAFE.state) || SAFE.state && SAFE.state.offer;
+  if (document.hidden || !near && Date.now() - SAFE.at < SAFE_SELDOM) return;
   safeRender(); // "Ready" can be too old by now
   safeLoad();
 }, SAFE_EVERY);
@@ -3856,7 +3874,7 @@ async function safePost(what) {
   if (bar.hidden || at !== from && at !== document.body) return; // the user went on
   bar.scrollIntoView({block: 'nearest'});
   // pressed button is gone: keyboard goes on at the bar
-  if (from && (from.id === 'safe-on' || from.id === 'safe-prepare')) bar.focus({preventScroll: true});
+  if (from && ['safe-on', 'safe-now', 'safe-prepare'].includes(from.id)) bar.focus({preventScroll: true});
 }
 
 function safeOn() { if (performance.now() - SAFE.shown > 500) safePost('on'); }

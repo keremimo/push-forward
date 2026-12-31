@@ -1,9 +1,11 @@
 //! One thing at a time: a job, a change of plugins, a restart of Live, an update of Push Hack, hacks
-//! off or on for a system update. Each asks here first, and has its turn until `Held` is dropped.
+//! off or on for a system update. Each asks here first, and has its turn until `Held` is dropped. While
+//! AbletonOS itself is updated, nobody gets one.
 
 use crate::link::Turn;
 use crate::live;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -16,6 +18,7 @@ pub const UPDATE: &str = concat!(
     " is being updated. Try again when it is done."
 );
 const CHANGE: &str = "Something else is being changed. Try again in a moment.";
+const SYSTEM: &str = "An AbletonOS update runs. Let it finish, then try again.";
 const HACKS: &str = "Add-ons are being turned off or on. Try again when it is done.";
 
 /// So long after a stop of Live we believe that somebody starts it.
@@ -29,6 +32,8 @@ struct All {
     /// "live-stopped". None: there is no Live here.
     marker: Option<PathBuf>,
     now: Mutex<Now>,
+    /// An AbletonOS update runs.
+    system: AtomicBool,
     /// "Job", "Job over": what began and ended.
     #[cfg(test)]
     log: Mutex<Vec<String>>,
@@ -59,6 +64,7 @@ impl Turns {
         Turns(Arc::new(All {
             marker,
             now,
+            system: AtomicBool::new(false),
             #[cfg(test)]
             log: Mutex::default(),
         }))
@@ -74,6 +80,8 @@ impl Turns {
         let mut now = self.now();
         if what == Turn::Recover {
             (now.recovers, now.left) = (true, false);
+        } else if self.in_system_update() {
+            return Err(SYSTEM);
         } else {
             // updates and Prepare have words of their own
             let long = matches!(what, Turn::Update | Turn::Prepare);
@@ -102,6 +110,16 @@ impl Turns {
     #[cfg(test)]
     pub fn log(&self) -> MutexGuard<'_, Vec<String>> {
         self.0.log.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Ableton's updater runs, or not any more. While it does nothing begins, but `Recover`. What has its
+    /// turn already goes on.
+    pub fn system_update(&self, runs: bool) {
+        self.0.system.store(runs, Ordering::SeqCst);
+    }
+
+    pub fn in_system_update(&self) -> bool {
+        self.0.system.load(Ordering::SeqCst)
     }
 
     fn guarded(&self) -> bool {
@@ -173,6 +191,22 @@ mod tests {
             drop(recover);
             assert!(turns.take(Job).is_ok());
         }
+    }
+
+    /// All but the start of a Live that is off.
+    #[test]
+    fn nothing_begins_while_the_system_is_updated() {
+        let turns = Turns::new(None);
+        let before = turns.take(Job).unwrap();
+        turns.system_update(true);
+        for what in [Job, Change, Restart, Update, Prepare] {
+            assert_eq!(turns.take(what).err(), Some(SYSTEM), "{what:?}");
+        }
+        assert!(turns.take(Recover).is_ok());
+        drop(before); // what ran goes on to its end
+        assert_eq!(turns.take(Job).err(), Some(SYSTEM));
+        turns.system_update(false);
+        assert!(turns.take(Restart).is_ok());
     }
 
     #[test]

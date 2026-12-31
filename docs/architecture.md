@@ -219,7 +219,7 @@ The worker keeps `framebuf` and `mirror` open for the live picture, only for rea
 | `update/apply.rs`, `update/swap.rs` | Download, checks and trial run, then the renames. `ORDER` is the order; `pending.json` is written before each step |
 | `update/finish.rs` | The helper after the swap, and the way back. An older version looks for `-finish-update` in its command line |
 | `setup/` | `push-manager -setup look\|install\|repair\|uninstall\|state\|report\|clean`, for the installer app. `place.rs`: what goes where. `kept.rs`: copies of all that was there, and the way back. `install.rs`, `remove.rs`, `report.rs`. `push.rs`: services and Live. The service scripts are built in: the same files that `install.sh` uses. |
-| `safestart/` | `/api/safestart*`: the state, **Prepare for update** and the way back. `hook.rs`: does Push3 have the hook. The quiet start: `web.rs` |
+| `safestart/` | `/api/safestart*`: the state, **Prepare for update** and the way back. `hook.rs`: does Push3 have the hook. `offer.rs`: is an AbletonOS update offered, does one run. The quiet start: `web.rs` |
 | `presets.rs` | `/api/presets*`: the scan, filters, favourites and tags |
 | `script/` | `/api/live/*` but the plugin folders: the client of the Remote Script (`Script::call`), its files, the plugin tree |
 | `live_log.rs` | Our line in Live's `Log.txt` |
@@ -750,7 +750,7 @@ The hook is loaded only when a check says so. The parts:
 | `hacks/push-display/known-os` | AbletonOS versions that were tested |
 | `hacks/push-display/service.initd` | Puts the line in `push3`, takes it out, restarts the Push app once |
 | `push-display/guard/` on the Push | Plain text state files |
-| push-manager `daemon/src/safestart/` | Reads the state. **Prepare for update** and the way back. Quiet start |
+| push-manager `daemon/src/safestart/` | Reads the state. **Prepare for update** and the way back. Quiet start. Warns before an AbletonOS update |
 | push-catalog | Keeps `enabled-hacks`. `-suspend`, `-resume` and `-repair` |
 
 Nothing here restarts Live by itself. Every error leads to a start without the

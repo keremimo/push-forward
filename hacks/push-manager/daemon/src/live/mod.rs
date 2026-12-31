@@ -429,9 +429,8 @@ impl Live {
             let _ = catch_unwind(AssertUnwindSafe(|| stack.recover(self.uptime())));
         }
         if stack.step == NEVER_SAVED {
-            self.owner
-                .app
-                .say(&["Live was not restarted.", "Save your Set, then try again."]);
+            let lines = ["Live was not restarted.", "Save your Set, then try again."];
+            self.owner.app.say(&lines, Duration::from_secs(6));
         }
         self.keep(stack);
         if let Some(rest) = rest.or_else(|| work.map(Work::skipped)) {

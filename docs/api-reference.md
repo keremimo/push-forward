@@ -59,13 +59,17 @@ Tells if our screen is on, and turns it off before a system update of the Push.
 
 | Method | Path | Answer |
 |---|---|---|
-| GET | `/api/safestart` | `{screen, reason, next, os, newest_plugins, hacks_off, quiet, prepared}`, always 200 |
+| GET | `/api/safestart` | `{screen, reason, next, os, newest_plugins, hacks_off, quiet, prepared, offer}`, always 200 |
 | POST | `/api/safestart/prepare` | Turns the catalog hacks off now, and the screen off from the next start |
 | POST | `/api/safestart/on` | Turns the screen on from the next start, and the hacks on now if `prepare` turned them off |
 
 - `prepared`: may the user start the system update now? Only `ready` is a yes. `""`: not prepared.
   `restart`: turn the Push off and on first. `starting`: the Push app does not run yet.
   `unchecked`: the Push app cannot be read. Treat a word that you do not know as `unchecked`.
+- `offer`: what we know of an AbletonOS update. `offered`: Ableton has one for this Push. `page`:
+  its update page was opened in a browser. `runs`: it runs, and every route that installs,
+  restarts or prepares something answers 409. `""`: we know of none, which does not mean that
+  none comes.
 - `screen`: `on` or `off`, what the running Push app has. If that cannot be seen, what the last
   start did. `next`: the same for the next start.
 - `quiet`: Push Manager runs its web page only. `hacks_off`: some or all hacks can still be off
