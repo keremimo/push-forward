@@ -262,9 +262,9 @@ S99stop-bootlogd
 
 push-hack services are registered with `update-rc.d <name> defaults`. This gives `S20push-hack-<id>`, before `S21push3`, and `K20push-hack-<id>` in `rc0.d` and `rc6.d`, after `K19push3` (seen on a Push). So at boot our services start before the Push app. Only without `update-rc.d` the links are `S99push-hack-<id>`, after `S21push3`.
 
-> **⚠️ Firmware updates wipe init.d symlinks.** A Push firmware update removes our services, their rc links and our line in `/etc/init.d/push3`. Run `./scripts/install.sh --repair` afterwards. Binary and data under `/data/push-hack/` survive updates unchanged.
+> **⚠️ Firmware updates wipe init.d symlinks.** A Push firmware update removes our services, their rc links and our line in `/etc/init.d/push3`. Press **Repair** in the installer app afterwards, or run `./scripts/install.sh --repair`. Binary and data under `/data/push-hack/` survive updates unchanged.
 
-> **⛔ No hook in the Push app that starts an Ableton OS update.** Push3 itself drives the update and flashes the co-processor firmware over USB — the same `libusb_bulk_transfer` path the push-display LD_PRELOAD hook interposes. An active hook collides and **freezes the device mid-update** (observed stuck at `SWUpdateStatus::run (6%)`, drowning in `MidiHub: Failed to push MIDI message to outgoing queue`; requires a hard power-off). There is **no in-process mitigation** — an LD_PRELOAD interposition cannot be removed from a running process, and by the time the update signal (`SWUpdateStatus::start`) appears, Push3 is already the hooked process performing the update (a detect-and-neutralize monitor was tried and confirmed insufficient: the hook was neutralized yet the update still froze). Before the update, run `./scripts/uninstall.sh` (the sure way), or press **Prepare for update** and power cycle (not yet seen with a real update). See "Safe start" below. Push3's update-state machine, for reference: `SWUpdateStatus::start` → `::run (N%)` → `::done` → `::success`/`::failure`, emitted to `/data/logs/Push3.log`. The underlying updater is the **`swupdate`** daemon (`S70swupdate`): it writes the new OS image to the inactive root slot (`nvme0n1p4`) and flips the boot pointer, while Push3 flashes the co-processor firmware over USB — it's the USB flash step that collides with the display hook.
+> **⛔ No hook in the Push app that starts an Ableton OS update.** Push3 itself drives the update and flashes the co-processor firmware over USB — the same `libusb_bulk_transfer` path the push-display LD_PRELOAD hook interposes. An active hook collides and **freezes the device mid-update** (observed stuck at `SWUpdateStatus::run (6%)`, drowning in `MidiHub: Failed to push MIDI message to outgoing queue`; requires a hard power-off). There is **no in-process mitigation** — an LD_PRELOAD interposition cannot be removed from a running process, and by the time the update signal (`SWUpdateStatus::start`) appears, Push3 is already the hooked process performing the update (a detect-and-neutralize monitor was tried and confirmed insufficient: the hook was neutralized yet the update still froze). Before the update, run `./scripts/uninstall.sh` (the sure way), or press **Prepare for update** and power cycle (not yet seen with a real update). The update from 3.23 to 4.2 on 2026-12-29 ran with the hook loaded and reached `success`. The restart after it then hung with a black screen, and the Push showed "error 19". The next power on was normal. We do not know if the hook had a part in it. See "Safe start" below. Push3's update-state machine, for reference: `SWUpdateStatus::start` → `::run (N%)` → `::done` → `::success`/`::failure`, emitted to `/data/logs/Push3.log`. The underlying updater is the **`swupdate`** daemon (`S70swupdate`): it writes the new OS image to the inactive root slot (`nvme0n1p4`) and flips the boot pointer, while Push3 flashes the co-processor firmware over USB — it's the USB flash step that collides with the display hook.
 
 ---
 
@@ -1004,7 +1004,8 @@ the hook can ask for each one if it goes to the sequencer.
 
 ## Safe start: the start guard (2026-12-23)
 
-Not yet tested on a Push. Code: `hacks/push-display/`.
+Code: `hacks/push-display/`. Seen on a Push 3 with AbletonOS 4.2 (2026-12-29): a normal power on
+with the hook, the watcher found Live and the Push app, and `starts` went back to 0.
 
 `service.initd` puts two lines before the launcher start in `/etc/init.d/push3`:
 
@@ -1089,10 +1090,10 @@ the update.
 - **Controller mode.** Do Live and the Push app keep running, with the same process numbers,
   when the Push is a controller? If they do not run, no start becomes healthy there, and the
   guard would leave the hook out after three starts.
-- **Which `timeout` the Push has**, and if it has one. BusyBox `timeout` ends only the guard's shell, not a child
-  that hangs: the start can then wait longer than 3 seconds. GNU coreutils `timeout` ends the
-  whole process group, the watcher included, if the guard runs into the limit. Check with
-  `readlink -f "$(command -v timeout)"`.
+- **Which `timeout` the Push has.** AbletonOS 4.2 has GNU coreutils 9.0. It ends the whole process
+  group, the watcher included, if the guard runs into the limit. We did not look on other versions.
+  BusyBox `timeout` ends only the guard's shell, not a child that hangs: the start can then wait
+  longer than 3 seconds. Check with `readlink -f "$(command -v timeout)"`.
 - How long after Live does the launcher bring the Push app back? One planned note covers one
   restart. If the two come back more than about 5 seconds apart, the second one is counted.
 

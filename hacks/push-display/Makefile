@@ -63,10 +63,12 @@ HOOK_B = $(HOOK_OUT)
 test-compare:
 	test/compare/run.sh "$(HOOK_A)" "$(HOOK_B)"
 
-# Script that shows Plugins, in a real Python. 3.11: what the Push app has inside
-PYTHON = python3.11
+# Script that shows Plugins, in a real Python. What the Push app has inside: 3.11 on AbletonOS 3, 3.14 on 4.2
+PYTHONS = 3.11 3.14
 test-plugins:
-	$(OK) plugins_test $(PYTHON) test/plugins_test.py
+	$(MAKE) -j2 $(PYTHONS:%=test-plugins-%)
+test-plugins-%:
+	$(OK) plugins_test python$* test/plugins_test.py
 
 # The logic, on this computer. Then the file push_hook.so, what test-compare cannot do: file from outside,
 # a panic in every function, errno, cancelled threads, full disk, 3 GiB

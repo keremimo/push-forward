@@ -9,7 +9,7 @@ SCRIPT = os.path.join(HERE, "..", "hook", "src", "plugins.py")
 
 # runs first in each child. no logging, no threads of our own yet.
 START = r'''
-import gc, os, sys, time, types, threading, weakref, _thread
+import gc, importlib.util, os, sys, time, types, threading, weakref, _thread
 TMP = os.getcwd()
 searches = []
 def counted(real):
@@ -45,12 +45,16 @@ def until(what, secs):
             return True
         time.sleep(0.005)
     return False
-def log(name="/hook.log"):
+# Python 3.13 and newer: module gone, so script says once that it cannot tell. not what most cases ask
+UNSURE = "browser: Plugins category goes on (no _xxsubinterpreters: cannot tell a second interpreter)\n"
+GONE = importlib.util.find_spec("_xxsubinterpreters") is None
+def log(name="/hook.log", all=False):
     try:
         with open(TMP + name) as f:
-            return f.read()
+            text = f.read()
     except FileNotFoundError:
         return ""
+    return text.replace(UNSURE, "", 1) if GONE and not all else text
 ON = "browser: Plugins category on\n"
 '''
 
@@ -206,7 +210,7 @@ sys.modules["_xxsubinterpreters"] = None
 import importlib
 importlib.reload(load()); show(); o = B(True)
 assert until(lambda: o._faceless is False, 1.5) and until(lambda: ON in log(), 1)
-assert log().count("no _xxsubinterpreters") == 1 and log().count("\\n") == 2, log()
+assert log(all=True) == UNSURE + ON, log(all=True)
 ''')
 
 case("text from a cache, no flag: no thread", '''
@@ -342,7 +346,8 @@ assert until(lambda: log("/hook2.log") == ON, 1.5)
 
 case("no thread to have: logging works", '''
 def no(*a, **k): raise RuntimeError("can't start new thread")
-threading._start_new_thread = no
+name = "_start_joinable_thread" if hasattr(threading, "_start_joinable_thread") else "_start_new_thread"   # 3.13
+assert hasattr(threading, name); setattr(threading, name, no)
 logging = load()
 assert not ours() and callable(logging.info)
 ''')

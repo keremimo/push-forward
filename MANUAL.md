@@ -177,7 +177,7 @@ You have two ways to get ready.
 1. Run `./scripts/uninstall.sh` (see [Uninstalling](#uninstalling)). The script must end with "Uninstall complete". If not, do not start the update. Do what the script says, then run it again.
 2. Turn your Push off and on with its power button.
 3. Start the update in Push's settings.
-4. After the update, run `./scripts/install.sh`. It may ask you to trust a new key, see [After an AbletonOS update](#after-an-abletonos-update).
+4. After the update, install again with the installer app, or run `./scripts/install.sh`. It may ask you to trust a new key, see [After an AbletonOS update](#after-an-abletonos-update).
 5. Install your add-ons from the Catalog again. The uninstall removes them, and their settings can be lost.
 
 **The short way: Prepare for update.** Before the update it needs no Terminal, but you need a phone or a computer with a browser for the check in step 5. Your add-ons stay on the Push.
@@ -194,7 +194,13 @@ If the bar says "Push Manager does not answer", wait: the page asks again by its
 
 **You changed your mind.** Before step 4, press **Cancel**. After step 4, press **Turn it back on**, then turn your Push off and on.
 
-If you forgot all of this and the Push froze or stays black after an update: hold the power button until the Push turns off. Wait a few seconds. Turn it on again. Then check in Push's settings that the update is installed.
+**The Push froze, stays black or shows "error 19".** This can happen if you forgot all of this. We saw "error 19" once: the update was complete, only the restart hung.
+
+1. Wait 10 minutes. Never turn the Push off while it shows the progress of the update.
+2. Hold the power button until the Push turns off. Wait a few seconds. Turn it on again.
+3. Check in Push's settings that the update is installed. Then go on with [After an AbletonOS update](#after-an-abletonos-update).
+
+If it does not start after that, ask Ableton's support. A factory reset deletes your Sets on the Push.
 
 ## After an AbletonOS update
 
@@ -202,11 +208,13 @@ This is for you if you did not uninstall first. The update removes the part that
 
 1. Connect your computer and your Push to the same Wi-Fi.
 2. Save your work in Live. Live restarts once at the end.
-3. Open the Terminal, go to the folder of this software, and run:
+3. Get the newest installer app from the [Releases page](https://github.com/keremimo/push-forward/releases) and open it. An older app would put its older version on your Push.
+4. The app asks if you just updated or reset your Push, because the Push has a new key. If you did, press **Yes, go on**. If not, press **No**: another device may be using its name. It can then ask you to connect again with a code.
+5. It says "AbletonOS was updated". Press **Repair**, then **Repair now**. Wait until it says "Repaired".
 
-   `./scripts/install.sh --repair`
+If the app says that we did not test this AbletonOS version, everything else comes back and the screen stays off. This is the safe answer. You can turn the screen on later in Push Manager with **Turn on anyway**. If a show is coming up, leave it off.
 
-The script may ask you two things:
+**With the scripts.** Open the Terminal, go to the folder of this software, and run `./scripts/install.sh --repair`. The script may ask you two things:
 
 - **"Trust the new key? [y/N]"** The Push has a new SSH key. This is normal after an update or a reset. Type `y`. If you did not update or reset your Push, type `n`: another device may be using its name. If the script then asks you to add your SSH key to the Push again, follow its steps.
 - **"AbletonOS ... is new to ... Turn ... screen on anyway? [y/N]"** Nobody has tested our screen on this version. If you type `n`, everything else comes back and the screen stays off. This is the safe answer. You can turn the screen on later in Push Manager. If a show is coming up, type `n`.
@@ -250,7 +258,7 @@ Open Push Manager in a browser. A yellow bar at the top says why the screen is o
 | "Live or the Push app stopped several times, so ... screen is off." | Something kept crashing, or three short starts in a row | Press **Try again**. If the bar names new plugins, you can first remove them on the **Plugins** page |
 | "This AbletonOS version is new to ..., so its screen is off." | Nobody has tested the screen on this version | Wait for a newer version of this software, or press **Turn on anyway**. It counts for this one version |
 | "... screen is off: its state could not be saved. ..." | The check could not write its notes | See in **Files** if the storage is full. Free some space, then press **Try again** |
-| "... screen is off: a part of it is missing or broken. ..." | A file is missing or damaged | Run `./scripts/install.sh` from your computer |
+| "... screen is off: a part of it is missing or broken. ..." | A file is missing or damaged | Open the installer app and press **Repair**, or run `./scripts/install.sh` from your computer |
 | "Some or all of your add-ons are still off." | **Prepare for update** did not finish, or not every add-on could be turned on again. It can also stand after another message | Press **Turn add-ons back on** |
 | "... screen is off (a word)." | A reason that this page does not know | Press **Try again** |
 

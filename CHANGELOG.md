@@ -23,18 +23,20 @@ between minor versions).
 - For add-ons in Rust: the crate `push-map` has the numbers and names of the controls of Push 2 and Push 3. It builds on macOS and Windows too. `push_midi::buttons` stays as it is.
 - For add-ons in Rust: `push_midi::Out::connect`. Call it before you send to a MIDI device that no other program uses, such as a Push 2 on the USB-A port. Without it, nothing you send arrives there.
 
+### Changed
+
+- The manual sends you to the installer app after an AbletonOS update, no longer to the Terminal. It also says what to do if the Push stays black or shows "error 19" after an update.
+
 ### Fixed
 
 - Live no longer ends itself when an add-on deletes a clip that was just recorded and you press Undo.
 - With a Push 2 on the USB-A port, the picture while Live restarts comes on the Push 3 again, not on the Push 2.
-
-### Fixed
-
 - Live no longer ends when you open the window of a Linux plugin that draws with OpenGL (seen with Vital). The plugin used Live's screen from two threads, and nobody had told the X library that this can happen. It was a matter of luck, also for the window in the web page, since 1.1.0.
 - Push Manager no longer takes a finger on a pad for a button. With MPE each finger has a MIDI channel of its own and says there how far up its pad it is, with the number of knob 4. Such a message could end a Help gesture, or count as a press in Home.
 - A press on Note or Session that only Push Manager saw no longer counts as a change of Live's pads. This was wrong for an app that leaves the pads, but not these buttons, to Live.
 - `push-app`: a finger on a pad is no longer a turn of knob 4 or a touch of the touch strip for an add-on. With MPE each finger has a MIDI channel of its own, and says there how far up its pad it is with controller 74, the number of knob 4, and how far sideways with a pitch bend, as the touch strip does. `News::Control` and `News::Strip` now come only from the first channel. An add-on gets the fix when it takes a newer commit of the crate.
 - A pad that you hold while Home or an app takes the pads: its release now reaches Live, so its note ends. Before, the screen hook held this release back. The same the other way round: a pad that you hold in an app while Live gets the pads back sends nothing to Live. It needs the new `push_hook.so`, which loads at the next start of the Push app.
+- The installer app no longer puts an older version over a newer one. After an AbletonOS update it offered **Repair** also if the app was older than the software on the Push. Now it shows a button to the newer app. This works from this version of the app on: get the newest app before a repair.
 
 ## [1.1.1] - 2026-12-29
 
