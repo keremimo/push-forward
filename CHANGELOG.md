@@ -5,7 +5,7 @@ All notable changes to this project are documented here. Format follows
 [Semantic Versioning](https://semver.org/) (before 1.0, expect breaking changes
 between minor versions).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-31
 
 ### Added
 
