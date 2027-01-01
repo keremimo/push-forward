@@ -413,6 +413,7 @@ impl Push {
     }
 
     fn toggle_intercept(self: &Arc<Self>) {
+        self.settle_with(Some(CC_SETTINGS)); // else Live thinks that both are held
         let on = self.filter().is_some_and(|f| {
             let on = !f.on();
             f.set(on, f.pass());
@@ -437,6 +438,7 @@ impl Push {
             self.list_stop();
             return;
         }
+        self.settle_with(Some(CC_SET));
         if let Some(f) = filter {
             f.set(true, f.pass());
         }

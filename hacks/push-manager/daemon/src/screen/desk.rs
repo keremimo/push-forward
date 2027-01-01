@@ -264,13 +264,14 @@ impl Push {
 
     /// `opened`: the button that brought us here. If it is still down, Push3 never sees it go up, and a
     /// button that Push3 thinks is held changes what the next press of it does.
-    fn settle_with(&self, opened: Option<u8>) {
+    pub(super) fn settle_with(&self, opened: Option<u8>) {
         if self.filter().is_none_or(|f| f.on()) {
             return;
         }
         let to = self.app_input();
         if let Some(to) = to {
-            for cc in [CC_HELP, CC_SHIFT, CC_SESSION].into_iter().chain(opened) {
+            // `opened` before Shift, as a hand does: without Shift it is another button
+            for cc in opened.into_iter().chain([CC_HELP, CC_SHIFT, CC_SESSION]) {
                 let _ = self.midi.cc_to(to, 0, cc, 0);
             }
         }

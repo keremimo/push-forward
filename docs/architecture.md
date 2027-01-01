@@ -166,7 +166,14 @@ a new worker starts: requests wait and do not fail. When the watcher dies, the k
 When the worker ends by itself, the watcher first writes "off" into `midiflt` and `framebuf` (`free_screen`), so
 Live has its buttons and its screen at once. It also takes the mark of a region of pads out of `midipass`: the file
 stays on the disk, and a Push Manager from before regions would leave the region there. The next worker gets `again` and `freed`, and paints the lights of
-Live again. A panic in a thread of the screen ends the whole worker, for the same reason.
+Live again.
+
+When Push Manager is stopped, also for an update, the worker gives Live its buttons (`lights_at_end`). Then it tells
+Live that Shift, Preference, Set, Help and Session are up, because the hook can have held back their release. Last, it
+sends Live's lights. Each start does the same (`lights_at_start`), because versions up to 1.2.0 did not do it at their
+end. Both use only what the hook noted in `lights`, and press nothing in Live.
+
+A panic in a thread of the screen ends the whole worker, for the same reason.
 
 While Live has no buttons (`midiflt` says "on"), the watcher asks the worker each 10 s if it is still there. Two
 questions without an answer in 5 s each: the worker is killed, and a new one starts, as after a crash. The worker
