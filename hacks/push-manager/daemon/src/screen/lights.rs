@@ -535,6 +535,43 @@ impl Push {
         }
     }
 
+    /// Live has the buttons again, and we end: nothing of ours stays. No presses in Live: cut off in the
+    /// middle, one would stay down.
+    pub(super) fn lights_at_end(&self) {
+        self.buttons_up();
+        if self.paint_live() == Painted::Yes {
+            sleep(LAST_ONES);
+            self.paint_live(); // what Live changed with the buttons up, and what an app sent late
+        }
+    }
+
+    /// `taken`: somebody had the buttons before this start. Else Live gets its lights too: a Push Manager
+    /// up to 1.2.0 left its own on the Push when it ended, and Shift held in Live.
+    pub(super) fn lights_at_start(&self, taken: bool) {
+        self.buttons_up();
+        if taken {
+            self.me().restore_soon();
+        } else {
+            self.paint_live();
+            self.later(|p| {
+                sleep(LAST_ONES);
+                p.paint_live();
+            });
+        }
+    }
+
+    /// The hook can have held back that a button went up, and then Live thinks that it is still down. So say
+    /// it for all that open something of ours. Shift last, as a hand does: Preference alone is another button.
+    fn buttons_up(&self) {
+        if self.intercept() {
+            return; // the hook would hold these back too
+        }
+        let Some(to) = self.app_input() else { return };
+        for cc in [CC_SETTINGS, CC_SET, CC_HELP, CC_SESSION, CC_SHIFT] {
+            let _ = self.midi.cc_to(to, 0, cc, 0);
+        }
+    }
+
     /// Whoever turns the intercept off (a hack can write the file itself): Live gets its lights back.
     pub(super) fn watch_intercept(self: &Arc<Self>) {
         let mut was = false;

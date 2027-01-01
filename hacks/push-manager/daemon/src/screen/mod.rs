@@ -406,9 +406,7 @@ impl Push {
                 log!("midi out: {e}. New try each 30 s, for 5 minutes");
                 p.spawn("midi out", move |p| p.try_wire(taken));
             }
-            if taken {
-                p.restore_soon();
-            }
+            p.lights_at_start(taken);
             devview::start(p);
             p.read_midi(&settled);
         });
@@ -428,9 +426,7 @@ impl Push {
             match self.open_wire(&settled) {
                 Ok(()) => {
                     log!("midi out: open");
-                    if taken {
-                        self.me().restore_soon();
-                    }
+                    self.lights_at_start(taken);
                     return;
                 }
                 Err(e) if left == 0 => log!("midi out: {e}. No lights until the next start"),
@@ -500,10 +496,14 @@ impl Push {
         thread::sleep(picture::GAP * 2);
     }
 
-    /// The program ends: nothing of ours stays on the Push. Short, no waiting.
+    /// The program ends: nothing of ours stays on the Push, no light either. Short.
     fn end(&self) {
         self.osd.pin_away();
+        let had = self.intercept();
         self.free();
+        if had {
+            self.lights_at_end();
+        }
     }
 }
 

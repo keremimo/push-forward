@@ -23,6 +23,7 @@ between minor versions).
 
 ### Fixed
 
+- After an update that you start on the Push, all controls are Live's again. Before, Live thought that Shift and Preference were still held, and the colors of Push Manager stayed, until you opened and closed it ([issue 7](https://github.com/keremimo/push-forward/issues/7)). The same occurred at each stop or restart of Push Manager while it was open. The update to this version corrects it too.
 - A track that you play on a Push 2 with the Push 2 add-on can be played on the Push 3 at the same time. Before, the pads of the Push 3 were dark and silent when that track was selected there. Restart Live once after the update.
 - When an add-on arms a track, for example on a Push 2, the Push 3 can still play the track that is selected on it. Before, it said "Press [Note] to arm the track" and its pads were silent. Restart Live once after the update.
 - `session.record` ends a recording as the Push does: Live's overdub is off after it. Before, more notes went into the clip. If another track records at the same time, overdub stays on. The new `only_end` never starts overdub.

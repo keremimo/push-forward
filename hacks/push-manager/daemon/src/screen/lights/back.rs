@@ -100,6 +100,9 @@ impl Tape {
         }
         self.push3_lights(60, light_after(0, 0, pad));
     }
+    fn all_now(&self) -> Vec<Sent> {
+        lock(&self.all).clone()
+    }
     fn take(&self) -> Vec<Sent> {
         std::mem::take(&mut lock(&self.all))
     }
@@ -302,6 +305,91 @@ fn the_list_closes() {
     let all = tape.take();
     assert_eq!(last(&all, 60), Some((0, 21)));
     assert_eq!(last(&all, 128 + usize::from(CC_PLAY)), Some((8, 9)));
+}
+
+// ---- Push Manager ends and starts, as in an update
+
+#[test]
+fn push_manager_ends_while_it_has_the_buttons() {
+    let (p, tape, _part) = bench(true);
+    p.spawn("osd", super::super::osd::run); // else the end waits for it in vain
+    p.take(Pass::default());
+    let _ = p.midi.note(0, 61, 9);
+    tape.take();
+    let start = Instant::now();
+    p.end();
+    let took = start.elapsed();
+    let all = tape.take();
+    assert!(!p.intercept());
+    assert_eq!(last(&all, 60), Some((0, 21)));
+    assert_eq!(last(&all, 61), Some((0, 0)));
+    assert_eq!(last(&all, 128 + usize::from(CC_PLAY)), Some((8, 9)));
+    assert!(all.iter().all(|s| !s.held));
+    assert!(took < Duration::from_millis(250), "{took:?}"); // the end has 300 ms at least
+}
+
+#[test]
+fn push_manager_ends_while_live_has_the_buttons() {
+    let (p, tape, _part) = bench(true);
+    p.set_filter(false, Pass::default());
+    p.end();
+    assert_eq!(tape.take(), []);
+}
+
+/// Live hears that all buttons are up that can have opened something of ours, Shift last.
+fn all_up() -> Vec<(usize, u8)> {
+    let all = [CC_SETTINGS, CC_SET, CC_HELP, CC_SESSION, CC_SHIFT];
+    all.map(|cc| (usize::from(cc), 0)).into()
+}
+
+#[test]
+fn live_does_not_think_that_shift_is_held_after_the_end() {
+    let (p, tape, _part) = bench(true);
+    p.set_filter(true, Pass::default());
+    p.end();
+    let all = tape.take();
+    assert_eq!(to_live(&all), all_up());
+    assert!(all.iter().all(|s| !s.held), "the hook would hold it back");
+}
+
+/// Shift + Preference: Live saw both go down, and the hook holds back that they go up.
+#[test]
+fn the_buttons_that_open_the_list_go_up_in_live() {
+    for opens in [CC_SETTINGS, CC_SET] {
+        let (p, tape, _part) = bench(true);
+        unread(&p, 0);
+        p.set_filter(false, Pass::default());
+        p.button(0, CC_SHIFT, 127);
+        p.button(0, opens, 127);
+        crate::tests::go::until("open", || p.list.active());
+        let all = tape.take();
+        let up = [opens, CC_HELP, CC_SHIFT, CC_SESSION].map(|cc| (usize::from(cc), 0));
+        assert_eq!(to_live(&all), up);
+        assert!(all.iter().all(|s| s.to == PUSH || !s.held));
+        p.list_stop();
+    }
+}
+
+/// The one before gave the buttons back, but not the lights, and Live thinks Shift is held: 1.2.0 and older.
+#[test]
+fn a_start_gives_live_what_the_last_end_did_not() {
+    let (p, tape, _part) = bench(true);
+    p.set_filter(false, Pass::default());
+    p.lights_at_start(false);
+    assert_eq!(last(&tape.all_now(), 60), Some((0, 21)));
+    sleep(LONG);
+    assert_eq!(to_live(&tape.take()), all_up(), "no presses in Live");
+}
+
+#[test]
+fn a_start_without_notes_presses_nothing() {
+    let (p, tape, _part) = bench(false);
+    p.set_filter(false, Pass::default());
+    p.lights_at_start(false);
+    sleep(LONG);
+    let all = tape.take();
+    assert_eq!(to_live(&all), all_up());
+    assert!(all.iter().all(|s| s.to == LIVE_IN));
 }
 
 // ---- the way in
